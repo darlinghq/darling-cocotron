@@ -951,6 +951,14 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
     return _running;
 }
 
+// Private AppKit method that Apple frameworks look up on NSApplication and
+// require to exist (Mac Catalyst apps such as Stocks and Clock raise
+// NSInternalInconsistencyException without it). It posts the application
+// launch signpost, a diagnostics-only event, and Darling has no signpost
+// backend, so this deliberately does nothing.
+- (void) _emitApplicationLaunchSignpost {
+}
+
 // Full keyboard access is on when the user lets the keyboard move the focus between all controls.
 // QUIRK: the AppleKeyboardUIMode global default holds it: 0 moves the focus between text boxes and
 // lists only, 2 and 3 between all controls (the Keyboard pane of System Preferences writes 3).
