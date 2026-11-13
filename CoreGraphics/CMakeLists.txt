@@ -145,6 +145,7 @@ set(CoreGraphics_sources
 	CGSKeySymToUnicode.m
 	CGSDisplaySPI.c
 	CGSSessionSPI.c
+	CGUnimplemented.c
 	CGSRegion.m
 	CGSScreen.m
 	CGSServerSPI.m
