@@ -33,6 +33,6 @@ CORETEXT_EXPORT void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontMa
 
 // Not in Apple's public headers: exported because applications import it.
 // The signature is a guess.
-CORETEXT_EXPORT void CTFontManagerEnableSystemVisibleFonts(void);
+CORETEXT_EXPORT bool CTFontManagerEnableSystemVisibleFonts(void);
 
 CF_IMPLICIT_BRIDGING_DISABLED
