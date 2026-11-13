@@ -916,6 +916,12 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
     [self _checkForAppActivation];
 }
 
+// Private, required by Mac Catalyst frameworks and not documented. The name
+// asks the same question as the public -isActive.
+- (BOOL) _isActiveApp {
+    return [self isActive];
+}
+
 - (BOOL) isHidden {
     return NS_EXTRA(NSApplication, self)->_isHidden;
 }
