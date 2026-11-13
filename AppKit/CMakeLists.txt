@@ -309,6 +309,7 @@ set(AppKit_sources
 	NSPrintProgressPanelController.m
 	NSHelpManager.m
 	UIFont.m
+	NSLocalizedUserInterface.m
 	NSProgressIndicator.m
 	NSQuickDrawView.m
 	NSFontCollection.m
