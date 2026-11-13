@@ -152,6 +152,7 @@ set(CoreGraphics_sources
 	CGSInputMethod.m
 	CGSCursor.m
 	DarlingFileURIList.m
+	CGSUnimplemented.c
 	CGEvent.m
 	CGEventKeyboardCharacters.m
 	CGEventSource.m
