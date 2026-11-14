@@ -38,6 +38,11 @@ NSString *const NSTableViewColumnDidResizeNotification =
 
 NSString *const NSTableViewRowViewKey = @"NSTableViewRowViewKey";
 
+// Private: AppKit exports this name but no public header declares it. GUESS: a notification name, with the
+// value following the public notifications above (the name itself).
+extern NSString *const NSTableViewCurrentRowSizeStyleDidChange;
+NSString *const NSTableViewCurrentRowSizeStyleDidChange = @"NSTableViewCurrentRowSizeStyleDidChange";
+
 // The row height of a new table view, as macOS 10.14.4 gives it (17 points;
 // the intercell spacing is {3, 2}).
 const CGFloat NSTableViewDefaultRowHeight = 17.0f;
