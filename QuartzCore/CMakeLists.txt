@@ -25,6 +25,7 @@ set(QuartzCore_sources
 	CAAnimationGroup.m
 	CAAnimation.m
 	CADisplayLink.m
+	CAPackage.m
 	CABase.m
 	CABasicAnimation.m
 	CAKeyframeAnimation.m
