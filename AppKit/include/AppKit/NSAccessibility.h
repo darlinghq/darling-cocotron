@@ -1,25 +1,31 @@
 #import <AppKit/AppKitExport.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSGeometry.h>
+@class NSView;
 
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSAccessibilityProtocols.h>
 
-@class NSView;
+// Namespace for the NSAccessibility.* names Swift nests (AppKit.apinotes); not instantiated. The protocol of
+// the same name lives in the separate protocol namespace.
+typedef struct NSAccessibility {
+    void *_reserved;
+} NSAccessibility;
 
 APPKIT_EXPORT void NSAccessibilityPostNotification(id element,
-                                                   NSString *notification);
+                                                   NSAccessibilityNotificationName notification);
 
 APPKIT_EXPORT NSRect NSAccessibilityFrameInView(NSView *parentView, NSRect frame);
 APPKIT_EXPORT NSPoint NSAccessibilityPointInView(NSView *parentView, NSPoint point);
 
-APPKIT_EXPORT NSString *NSAccessibilityRoleDescription(NSString *role,
-                                                       NSString *subrole);
+APPKIT_EXPORT NSString *NSAccessibilityRoleDescription(NSAccessibilityRole role,
+                                                       NSAccessibilitySubrole subrole);
 APPKIT_EXPORT NSString *NSAccessibilityRoleDescriptionForUIElement(id element);
 APPKIT_EXPORT void NSAccessibilityRaiseBadArgumentException(id element,
-                                                            NSString *attribute,
+                                                            NSAccessibilityAttributeName attribute,
                                                             id value);
 
-APPKIT_EXPORT NSString *NSAccessibilityActionDescription(NSString *action);
+APPKIT_EXPORT NSString *NSAccessibilityActionDescription(NSAccessibilityActionName action);
 
 APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(id element);
 APPKIT_EXPORT id NSAccessibilityUnignoredDescendant(id element);
