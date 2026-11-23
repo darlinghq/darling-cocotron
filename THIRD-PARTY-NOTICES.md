@@ -248,3 +248,12 @@ and the licence.
   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 - Use: unmodified SVG icons rendered for documented SF Symbols that have no Adwaita symbolic icon in
   `AppKit/SystemSymbols/`.
+
+## stb_image.h
+
+- Location: `Onyx2D/stb_image.h`
+- Source: https://github.com/nothings/stb (`stb_image.h`, v2.34)
+- Commit: 1da9ade1e66195252114f5da497f244704a6c58d
+- Copyright: 2017 Sean Barrett
+- Licence: MIT or public domain (the Unlicense), at the user's choice. The text of both is at the end of the file.
+  The file is kept unmodified; `O2ImageDecoder_JPEG_stb.m` configures it with `STBI_*` macros before including it.
