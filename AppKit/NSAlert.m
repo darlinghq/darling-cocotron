@@ -316,6 +316,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #define ICON_MAIN_GAP 20
 #define MAIN_BUTTON_GAP 20
 
+// Width at which the message texts wrap, and the narrowest main column.
+#define MAX_TEXT_WIDTH 400.
+#define MIN_MAIN_WIDTH 160.
+
     NSSize screenSize = [[NSScreen mainScreen] visibleFrame].size;
     NSSize textSize = NSZeroSize;
     NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
@@ -383,14 +387,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             allButtonsSize.width += OTHER_GAP;
     }
 
-    // Size the main reasonable and at least wide enough to make all buttons
-    // fit.
-    mainSize.width = MAX(screenSize.width / 3.,
-                         allButtonsSize.width - iconSize.width - ICON_MAIN_GAP);
-    mainSize.width = MAX(mainSize.width, accessorySize.width);
-
-    // Size the texts.
-    textSize = NSMakeSize(mainSize.width - TEXTFIELD_MARGIN * 2,
+    // The text wraps at a fixed width that does not depend on the screen (a
+    // short message gives a narrow alert, as on macOS); only a screen narrower
+    // than three times that width shrinks it.
+    CGFloat wrapWidth = MIN(MAX_TEXT_WIDTH, MAX(screenSize.width / 3., MIN_MAIN_WIDTH));
+    wrapWidth = MAX(wrapWidth, accessorySize.width);
+    textSize = NSMakeSize(wrapWidth - TEXTFIELD_MARGIN * 2,
                           NSStringDrawerLargeDimension);
 
     if (_messageText != nil) {
@@ -408,6 +410,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         informativeSize.width += TEXTFIELD_MARGIN * 2;
         informativeSize.height += TEXTFIELD_MARGIN * 2;
     }
+
+    if (_showsSuppressionButton)
+        supressionSize = [drawer sizeOfString: [_suppressionButton title]
+                               withAttributes: suppressionAttributes
+                                       inSize: textSize];
+
+    // The main column is as wide as its widest content, at least wide enough
+    // to make all buttons fit, and never narrower than MIN_MAIN_WIDTH.
+    mainSize.width = MAX(messageSize.width, informativeSize.width);
+    mainSize.width = MAX(mainSize.width, supressionSize.width);
+    mainSize.width = MAX(mainSize.width, accessorySize.width);
+    mainSize.width = MAX(mainSize.width,
+                         allButtonsSize.width - iconSize.width - ICON_MAIN_GAP);
+    mainSize.width = MAX(mainSize.width, MIN_MAIN_WIDTH);
 
     if (_messageText != nil && _informativeText != nil)
         messageInformativeGap = INTERTEXT_GAP;
