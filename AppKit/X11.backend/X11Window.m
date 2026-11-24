@@ -80,6 +80,11 @@ static BOOL alphaSurfaceFailed;
 }
 @end
 
+// What a window delegate that has rounded corners of its own (a menu window) answers.
+@protocol X11ShapedWindowDelegate
+- (CGFloat) _shapedCornerRadius;
+@end
+
 @implementation X11Window
 
 #pragma mark - Input method
@@ -528,6 +533,7 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 - (void) updateDecorationsForStyleMask: (NSUInteger) mask {
     // The window system's window follows the kind, but a window that is invisible for want of a compositor has no frame.
     [_cgsWindow setToplevelTitlebarKind: _invisibleWithoutCompositor ? kCGSToplevelTitlebarNone : _titlebarKind];
+    [self updateMenuCornerShape];
     BOOL chromeless = _titlebarKind == kCGSToplevelTitlebarHidden;
     if (_window != 0 && chromeless != _chromeless) {
         _chromeless = chromeless;
@@ -548,6 +554,18 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 // of such windows on macOS 10.14.4 (tier 2).
 // Test: tests/x11-chromeless-corners.sh (shape of the window), tests/x11-rounded-shape.c (the shape).
 static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCornerRadius;
+
+// Rounds the corners of a window that has rounded corners of its own (a menu window, -_shapedCornerRadius) while no
+// compositing manager runs. With one, the window's alpha channel gives the corners and the compositor draws the shadow
+// around them; without one, the alpha channel would show as black corners, so the window system's window cuts them from
+// its bounding shape instead.
+- (void) updateMenuCornerShape {
+    if (_titlebarKind == kCGSToplevelTitlebarHidden || ![_delegate respondsToSelector: @selector(_shapedCornerRadius)])
+        return;
+    CGFloat radius = [_cgsWindow toplevelWindowSystemComposites] ? 0 : [(id<X11ShapedWindowDelegate>) _delegate _shapedCornerRadius];
+
+    [_cgsWindow setToplevelCornerRadius: radius];
+}
 
 // Whether the window promises a compositing manager that all of it is opaque, an occlusion hint it may
 // ignore; the window system's window follows its size.
