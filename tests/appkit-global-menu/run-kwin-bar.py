@@ -19,7 +19,8 @@
 #     the top of the output that stays mapped (it is not recreated), the
 #     window has no strip, and with the pointer a click on a title opens its
 #     menu right below the bar and a click on an item runs its action;
-#   - no global menu and no window at all, or a titled window: the same bar;
+#   - no global menu and no window at all, or a titled window: the same bar; a titled window that cannot
+#     be resized keeps its size;
 #   - windows ordered out and in, a key window change and windows closing: the\n#     bar stays the same surface and is shown at the end;\n#   - no session bus reachable: the bar is shown;\n#   - a global menu (fake-registrar.c) from the start: no bar;
 #   - a global menu that appears or goes away while the application runs:
 #     the bar goes away and comes back.
@@ -237,6 +238,18 @@ def main():
             check(len(wait_until(session.bars, 10) or []) == 1, mode + ": the bar is shown")
             check("strip window=0" in read(log), mode + ": no strip in the window")
             stop(process)
+
+        # A titled window that cannot be resized keeps its size: when the bar appears KWin configures a
+        # window as low as this one with a taller size (the work area changed), and the window must not follow
+        # it, or it would draw a taller surface around content of the old size, with an unpainted strip below
+        # the title bar.
+        log, process = session.guest("fixed", "fixed")
+        check(len(wait_until(session.bars, 10) or []) == 1, "fixed size window: the bar is shown")
+        time.sleep(3)
+        fixed = [w for w in session.windows() if w["cw"] == 400]
+        check(len(fixed) == 1 and fixed[0]["ch"] == 100,
+              "a window that cannot be resized keeps its size under the bar (%s)" % [(w["cw"], w["ch"]) for w in fixed])
+        stop(process)
 
         # Windows come and go (ordered out and in, the key window changes, one closes, one replaces
         # another): the bar is not hidden and shown again for each, and it is there at the end.

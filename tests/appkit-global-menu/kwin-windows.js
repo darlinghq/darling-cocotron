@@ -10,9 +10,9 @@ function out(text) {
 }
 var windows = workspace.windowList();
 for (var i = 0; i < windows.length; i++) {
-    var w = windows[i], g = w.frameGeometry;
+    var w = windows[i], g = w.frameGeometry, c = w.clientGeometry;
     out("WIN id=" + w.internalId + " pid=" + w.pid + " x=" + Math.round(g.x) + " y=" + Math.round(g.y) +
-        " w=" + Math.round(g.width) + " h=" + Math.round(g.height) + " popup=" + (w.popupWindow ? 1 : 0) +
+        " w=" + Math.round(g.width) + " h=" + Math.round(g.height) + " cw=" + Math.round(c.width) + " ch=" + Math.round(c.height) + " popup=" + (w.popupWindow ? 1 : 0) +
         " skipTaskbar=" + (w.skipTaskbar ? 1 : 0));
 }
 out("END");

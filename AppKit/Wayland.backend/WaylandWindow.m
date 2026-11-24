@@ -1705,6 +1705,16 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
             _pendingWidth - (_clientDecorated ? 2 * WaylandBorder : 0),
             _pendingHeight - (_clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0),
             &width, &height);
+    // A window that cannot be resized keeps the size it asked for (its minimum and maximum size are both that
+    // size). A compositor may still configure another one, for instance after the work area changed when a
+    // layer-shell bar appeared; xdg-shell lets the client choose the surface size, and following the compositor
+    // here would draw a window of the new size around content that stays the old size, leaving an unpainted strip.
+    if (_popupParent == nil && !_pendingFullscreen && !_pendingMaximized &&
+        !(_styleMask & NSWindowStyleMaskResizable) && _frame.size.width > 0 && _frame.size.height > 0)
+    {
+        width = WaylandFullscreenRound(_frame.size.width);
+        height = WaylandFullscreenRound(_frame.size.height);
+    }
     BOOL firstConfigure = !_configured;
     _configured = YES;
     if (firstConfigure) {
