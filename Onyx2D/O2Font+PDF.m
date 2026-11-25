@@ -62,11 +62,11 @@ O2PDFArray *O2FontCreatePDFWidthsWithEncoding(O2FontRef self,
     }
 }
 
+// PDF names are bytes, UTF-8 by convention. The Latin-1 conversion returned
+// NULL for other names (CJK fallback fonts) and drawing text into a PDF context crashed.
 - (const char *) pdfFontName {
-    // possibly wrong encoding
-    return [[[self->_name componentsSeparatedByString: @" "]
-            componentsJoinedByString: @","]
-            cStringUsingEncoding: NSISOLatin1StringEncoding];
+    NSString *name = [[self->_name componentsSeparatedByString: @" "] componentsJoinedByString: @","];
+    return [name length] > 0 ? [name UTF8String] : "Unknown";
 }
 
 - (O2PDFDictionary *) _pdfFontDescriptorWithSize: (CGFloat) size {
