@@ -313,6 +313,19 @@ Boolean CGDisplayIsMain(CGDirectDisplayID display) {
     return display != kCGNullDirectDisplay && display == CGMainDisplayID();
 }
 
+// A display is active when it is drawable, that is in CGGetActiveDisplayList().
+boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
+    CGDirectDisplayID active[32];
+    uint32_t count = 0;
+    if (display == kCGNullDirectDisplay || CGGetActiveDisplayList(32, active, &count) != kCGErrorSuccess)
+        return false;
+    for (uint32_t i = 0; i < count; i++) {
+        if (active[i] == display)
+            return true;
+    }
+    return false;
+}
+
 uint32_t CGDisplayUnitNumber(CGDirectDisplayID display) {
     return (display > 0) ? (display - 1) : 0;
 }
