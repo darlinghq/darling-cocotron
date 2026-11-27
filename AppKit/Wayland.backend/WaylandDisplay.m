@@ -221,6 +221,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
         [self release];
         return nil;
     }
+    _CGSProcessNativeConnectionEvents();
     if (_compositor == NULL || _shm == NULL) {
         NSLog(@"Wayland backend: the compositor lacks%s%s, trying the next "
               @"backend",
