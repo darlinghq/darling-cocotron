@@ -208,8 +208,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
-// The grab zone on the edge between a column and the one after it, taken from the right edge of the column before
-// (the rectangle of a hidden column is at x 0, so it does not say where the edge is).
+// The grab zone on the right edge of the column before the given one (so on the edge between two columns, or at the
+// right edge of the last column for the index one past it), taken from that column's header rectangle (the
+// rectangle of a hidden column is at x 0, so it does not say where the edge is).
 - (NSRect) _resizeRectBeforeColumn: (int) column {
     NSRect rect = [self headerRectOfColumn: column - 1];
 
@@ -242,7 +243,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         if ([_tableView editedColumn] != -1 || [_tableView editedRow] != -1)
             [[self window] endEditingFor: nil];
 
-        for (i = 1; i < count; ++i) {
+        for (i = 1; i <= count; ++i) {
             // The edge before a column is the right edge of the one before it; a hidden one has none
             if ([[[_tableView tableColumns] objectAtIndex: i - 1] isHidden])
                 continue;
@@ -402,7 +403,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) resetCursorRects {
     NSInteger i;
 
-    for (i = 1; i < [[_tableView tableColumns] count]; ++i) {
+    for (i = 1; i <= (NSInteger) [[_tableView tableColumns] count]; ++i) {
         // A hidden column has no edge to grab (see -mouseDown:)
         if ([[[_tableView tableColumns] objectAtIndex: i - 1] isHidden])
             continue;
