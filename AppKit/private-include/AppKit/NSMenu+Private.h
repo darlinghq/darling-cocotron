@@ -20,7 +20,11 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
 
-@class NSFont;
+@class NSAppearance, NSFont;
+
+// The appearance a menu is drawn in: the nearest menu up the supermenu chain that has one set, else the
+// application's (see the NSAppearanceCustomization documentation).
+NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 
 @interface NSMenu (Private)
 

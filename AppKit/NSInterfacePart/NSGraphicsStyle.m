@@ -246,10 +246,15 @@ static NSDictionary *sScrollerButtonAttributes = nil;
 - (void) drawMenuSeparatorInRect: (NSRect) rect {
     // A one point line in the middle of the row. It lies on a pixel boundary at the 1x scale and so covers two
     // rows of pixels at half strength, which is what the original shows (a pair of equal pixel rows).
-    // The colour is that of a black line at 13.8% opacity.
+    // The colour is that of a black line at 13.8% opacity; under DarkAqua that of a white line at 35% (two pixel rows
+    // of grey 90 over the dark menu background 55, measured on macOS 10.14.4, black-box, tier 2).
+    // Test: appkit-menu-dark.m
     CGFloat y = rect.origin.y + [self menuItemSeparatorSize].height / 2 - 0.5;
 
-    [[NSColor colorWithSRGBRed: 0 green: 0 blue: 0 alpha: 0.138f] setFill];
+    if (NSAquaDrawsDark())
+        [[NSColor colorWithSRGBRed: 1 green: 1 blue: 1 alpha: 0.35f] setFill];
+    else
+        [[NSColor colorWithSRGBRed: 0 green: 0 blue: 0 alpha: 0.138f] setFill];
     NSRectFillUsingOperation(NSMakeRect(rect.origin.x, y, rect.size.width, 1), NSCompositeSourceOver);
 }
 

@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - Christopher Lloyd <cjwl@objc.net>
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSGraphicsStyle.h>
@@ -43,6 +44,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 + (NSFont *) menuFont {
     return [NSFont menuBarFontOfSize: 0];
+}
+
+// The menu bar is part of the system's look and follows no menu's or application's appearance; only the light
+// appearance of the bar was measured (macOS 10.14.4, black-box), so it is always drawn in it.
+- (NSAppearance *) effectiveAppearance {
+    return [NSAppearance appearanceNamed: NSAppearanceNameAqua];
 }
 
 // The menu bar is 22 points high on macOS 10.14.4 (-[NSMenu menuBarHeight], the thickness of the status bar and

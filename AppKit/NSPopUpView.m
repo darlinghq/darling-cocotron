@@ -19,6 +19,7 @@
  SOFTWARE. */
 
 #import <AppKit/NSGraphicsStyle.h>
+#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPopUpView.h>
 #import <AppKit/NSStringDrawer.h>
@@ -44,6 +45,11 @@ static const NSTimeInterval kMenuInitialClickThreshold = .3f;
 #define WINDOW_BORDER_THICKNESS 0
 #define WINDOW_VERTICAL_PADDING 4
 #define IMAGE_ROW_EXTRA 5
+
+// The menu is drawn in its own appearance, else the nearest one up its supermenus, else the application's.
+- (NSAppearance *) effectiveAppearance {
+    return _NSMenuDrawingAppearance([self menu]);
+}
 
 // Note: moved these above init to avoid compiler warnings
 - (NSDictionary *) itemAttributes {

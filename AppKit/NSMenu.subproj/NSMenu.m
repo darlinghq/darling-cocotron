@@ -459,6 +459,14 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
 }
 
 // The size of the pop-up form of the menu: the one its view lays out for the visible items.
+NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu) {
+    for (NSMenu *m = menu; m != nil; m = [m supermenu]) {
+        if ([m appearance] != nil)
+            return [m appearance];
+    }
+    return [NSApp effectiveAppearance];
+}
+
 - (NSFont *) _explicitFont {
     return NS_EXTRA(NSMenu, self)->_font;
 }
