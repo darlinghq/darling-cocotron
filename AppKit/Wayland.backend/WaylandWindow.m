@@ -804,7 +804,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self updateIdleInhibitor];
     _configureUpdatePending = NO;
     _configured = NO;
-    _lastConfiguredWidth = _lastConfiguredHeight = 0;
+    _committedWidth = _committedHeight = 0;
     // The compositor moves the focus away from a window that is unmapped without telling the client,
     // so the window tells its application, which stops being active when another window of it is
     // still shown and none has the focus (as the X11 backend learns from the focus-out event). That
@@ -993,9 +993,6 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
                                   : kCGSToplevelTitlebarNone;
     [_cgsWindow setToplevelPrefersClientDecoration: _decorationForcedClient];
     [_cgsWindow setToplevelTitlebarKind: kind];
-    if (_configured && kind != _requestedTitlebarKind)
-        _titlebarKindChanged = YES;
-    _requestedTitlebarKind = kind;
 }
 
 - (void) setTitlebarKind: (int) kind {
@@ -1009,20 +1006,21 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _styleMask = mask;
     if (_toplevel == NULL)
         return;
-    _titlebarKindChanged = NO;
     [self updateDecorationMode];
     [self updateClientDecorationLayout];
-    if (_configured && [self wantsClientDecoration] != _clientDecorated) {
-        if (!_pendingMaximized && !_pendingFullscreen) {
-            BOOL framed = [self wantsClientDecoration];
-            _pendingWidth = (int32_t) ceil(_frame.size.width) + (framed ? 2 * WaylandBorder : 0);
-            _pendingHeight = (int32_t) ceil(_frame.size.height) + (framed ? 2 * WaylandBorder + WaylandTitleHeight : 0);
-        }
-        [self applyConfigure];
+    // A compositor that was asked which side draws the frame answers with a configure, which applies the new mode
+    // (see -applyConfigure); until then the mode it reported last is not what the window will have.
+    if (!_configured || [_cgsWindow toplevelAwaitsDecorationAnswer] ||
+        [self wantsClientDecoration] == _clientDecorated) {
+        [_display flush];
+        return;
     }
-    // The compositor's answer to the new kind is still to come.
-    if (_titlebarKindChanged)
-        _decorationRequestTime = CFAbsoluteTimeGetCurrent();
+    if (!_pendingMaximized && !_pendingFullscreen) {
+        BOOL framed = [self wantsClientDecoration];
+        _pendingWidth = (int32_t) ceil(_frame.size.width) + (framed ? 2 * WaylandBorder : 0);
+        _pendingHeight = (int32_t) ceil(_frame.size.height) + (framed ? 2 * WaylandBorder + WaylandTitleHeight : 0);
+    }
+    [self applyConfigure];
     [_display flush];
 }
 
@@ -1804,6 +1802,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         WaylandMarshal(_surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scale);
     }
     NSSize logical = [self logicalSurfaceSize];
+    _committedWidth = (int32_t) logical.width;
+    _committedHeight = (int32_t) logical.height;
     if (_viewport) {
         union wl_argument destination[] = {{.i = (int32_t)logical.width}, {.i = (int32_t)logical.height}};
         WaylandMarshal(_viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
@@ -1980,6 +1980,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     _pendingActivated = configure->activated;
     _pendingMaximized = configure->maximized;
     _pendingFullscreen = configure->fullscreen;
+    _pendingTiled = configure->tiled;
+    _pendingResizing = configure->resizing;
+    // Configures that are applied together answer the changes of all of them.
+    _pendingAnswersDecoration = _pendingAnswersDecoration || configure->answersDecorationRequest;
     if (_popup != NULL) {
         _pendingPopupX = configure->popupX;
         _pendingPopupY = configure->popupY;
@@ -2038,6 +2042,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     BOOL clientDecorated = [self wantsClientDecoration];
     BOOL decorationChanged = clientDecorated != _clientDecorated;
     _clientDecorated = clientDecorated;
+    if (decorationChanged && _configured && !_pendingMaximized && !_pendingFullscreen && !_pendingTiled &&
+        !_pendingResizing && _popupParent == nil) {
+        // The frame keeps its size: the surface gets or loses the client-side frame around it.
+        _pendingWidth = (int32_t) ceil(_frame.size.width) + (clientDecorated ? 2 * WaylandBorder : 0);
+        _pendingHeight = (int32_t) ceil(_frame.size.height) + (clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0);
+    }
     _maximized = _pendingMaximized;
     if (decorationChanged) {
         [_context release];
@@ -2077,20 +2087,18 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _frame.origin = origin;
         [self syncCGFrame];
     }
-    // A configure that asks for the size the previous one did is not a request to resize (it answers a change of
-    // decoration mode, of activation or of the state): a client that resized the window since keeps the size it
-    // chose, until the compositor has seen it.
-    BOOL ordinary = _popupParent == nil && !_pendingFullscreen && !_pendingMaximized;
-    // The answer to a new title bar kind (a compositor that draws the title bar takes its height out of the old
-    // frame) must not change the size the application has; the window system sees the size at the next commit.
-    BOOL answersDecoration = ordinary && _decorationRequestTime != 0 &&
-                             CFAbsoluteTimeGetCurrent() - _decorationRequestTime < 1.0;
-    _decorationRequestTime = 0;
-    BOOL repeatsRequest = answersDecoration ||
-                          (width == _lastConfiguredWidth && height == _lastConfiguredHeight && ordinary);
-    _lastConfiguredWidth = width;
-    _lastConfiguredHeight = height;
-    if (width > 0 && height > 0 && !repeatsRequest &&
+    // On a floating window a configure is not a request for a size when it carries the size the compositor already
+    // knows (the surface it saw committed last: it answers a mode, a state or an activation change), and neither is
+    // a size the compositor chose while it handled our request for the decoration mode (the configures that come
+    // before its answer to the sync that follows the request): a compositor that draws the title bar takes it out
+    // of the old frame. The client keeps the size it chose since, and the compositor sees it at the next commit. A compositor that
+    // resizes the window to another size is obeyed, also back to a size of the past. Where xdg-shell makes the
+    // size binding (maximized, fullscreen, tiled, being resized) the size is always taken.
+    BOOL binding = _popupParent != nil || _pendingFullscreen || _pendingMaximized || _pendingTiled || _pendingResizing;
+    BOOL known = _committedWidth > 0 && _pendingWidth == _committedWidth && _pendingHeight == _committedHeight;
+    BOOL notARequest = !binding && (_pendingAnswersDecoration || known);
+    _pendingAnswersDecoration = NO;
+    if (width > 0 && height > 0 && !notARequest &&
         (width != WaylandFullscreenRound(_frame.size.width) ||
          height != WaylandFullscreenRound(_frame.size.height)))
     {

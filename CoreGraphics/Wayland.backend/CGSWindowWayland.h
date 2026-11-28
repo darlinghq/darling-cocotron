@@ -104,6 +104,13 @@ typedef enum {
     int _uiDecorationRequest;
     // What the compositor said about the frame, once it said.
     BOOL _uiDecorationReported, _uiClientDecorated;
+    // A decoration configure (the compositor's answer to a set_mode request) came since the last xdg_surface configure.
+    BOOL _uiSawDecorationConfigure;
+    // The serial and size of the last xdg_surface configure that answered a decoration request (0 for none), so
+    // that the configure the compositor sends right after it with the same size (one that draws the title bar sends
+    // two) is recognized as part of the answer.
+    uint32_t _uiAnswerSerial, _uiConfigureSerial;
+    int32_t _uiAnswerWidth, _uiAnswerHeight;
     // The window's frame drawn by the UI layer inside the surface: where the content starts, in points from the top left
     // corner of the surface.
     CGPoint _uiContentOffset;

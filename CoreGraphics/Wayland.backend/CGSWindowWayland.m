@@ -795,6 +795,13 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [self applyUIDecoration];
 }
 
+- (BOOL) toplevelAwaitsDecorationAnswer {
+    if (_decoration == NULL || _uiDecorationRequest == 0 || _uiDecorationRequest == 3)
+        return NO;
+    // The request is for the client side when it is 2; the answer is the mode of the last decoration configure.
+    return !_uiDecorationReported || (_uiDecorationRequest == 2) != _uiClientDecorated;
+}
+
 - (CGError) setToplevelTitlebarKind: (CGSToplevelTitlebarKind) kind {
     if (!_ui)
         return kCGErrorNotImplemented;
@@ -1189,6 +1196,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         if (opcode == WP_XDG_SURFACE_EV_CONFIGURE) {
             union wl_argument ack[1] = {{.u = args[0].u}};
             WaylandMarshal(_xdgSurface, WP_XDG_SURFACE_ACK_CONFIGURE, NULL, 0, ack);
+            _uiConfigureSerial = args[0].u;
             [self postConfigured];
         }
         break;
@@ -1214,6 +1222,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
             _uiPending.height = args[1].i;
             struct wl_array *states = args[2].a;
             _uiPending.activated = _uiPending.maximized = _uiPending.fullscreen = _uiPending.suspended = false;
+            _uiPending.tiled = _uiPending.resizing = false;
             const uint32_t *state;
             if (states != NULL)
                 wl_array_for_each(state, states) {
@@ -1222,6 +1231,11 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                     case WP_TOPLEVEL_STATE_MAXIMIZED: _uiPending.maximized = true; break;
                     case WP_TOPLEVEL_STATE_FULLSCREEN: _uiPending.fullscreen = true; break;
                     case WP_TOPLEVEL_STATE_SUSPENDED: _uiPending.suspended = true; break;
+                    case WP_TOPLEVEL_STATE_RESIZING: _uiPending.resizing = true; break;
+                    case WP_TOPLEVEL_STATE_TILED_LEFT:
+                    case WP_TOPLEVEL_STATE_TILED_RIGHT:
+                    case WP_TOPLEVEL_STATE_TILED_TOP:
+                    case WP_TOPLEVEL_STATE_TILED_BOTTOM: _uiPending.tiled = true; break;
                     }
                 }
         } else if (opcode == WP_TOPLEVEL_EV_CLOSE) {
@@ -1242,6 +1256,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     case CGSWaylandObjectDecoration:
         if (opcode == WP_TOPLEVEL_DECORATION_EV_CONFIGURE) {
             _uiDecorationReported = YES;
+            _uiSawDecorationConfigure = YES;
             _uiClientDecorated = args[0].u != WP_TOPLEVEL_DECORATION_MODE_SERVER_SIDE;
         }
         break;
@@ -1270,6 +1285,21 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     event.configure.decorationReported = _uiDecorationReported;
     event.configure.clientDecorated = _uiClientDecorated;
     BOOL first = !_uiConfigured;
+    // The configure that completes a decoration answer is the compositor's handling of a request of ours (not the
+    // first configure, which maps the window), and so is the one that follows it with the next serial and the same
+    // size: a compositor that draws the title bar takes it out of the old frame and sends the result twice.
+    BOOL answers = !first && (_uiSawDecorationConfigure ||
+                              (_uiAnswerSerial != 0 && _uiConfigureSerial == _uiAnswerSerial + 1 &&
+                               _uiPending.width == _uiAnswerWidth && _uiPending.height == _uiAnswerHeight));
+    event.configure.answersDecorationRequest = answers;
+    if (answers) {
+        _uiAnswerSerial = _uiConfigureSerial;
+        _uiAnswerWidth = _uiPending.width;
+        _uiAnswerHeight = _uiPending.height;
+    } else {
+        _uiAnswerSerial = 0;
+    }
+    _uiSawDecorationConfigure = NO;
     _uiConfigured = YES;
     [self postToplevelEvent: &event];
     [self applyConfiguredState];
