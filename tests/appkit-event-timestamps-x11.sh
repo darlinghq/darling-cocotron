@@ -9,7 +9,7 @@ test_binary=$1
 runner=$2
 out=$3
 : > "$out"
-$runner "$test_binary" input 960 540 > "$out" 2>&1 < /dev/null &
+$runner "$test_binary" input 960 540 exact > "$out" 2>&1 < /dev/null &
 guest=$!
 trap 'set +e; kill "$guest" 2>/dev/null' EXIT
 for _ in $(seq 300); do grep -q '^READY' "$out" && break; sleep 0.1; done
