@@ -7,6 +7,9 @@
 # checks that each click did what the button is for. Usage:
 #   appkit-window-standard-buttons-x11.sh <command that runs "appkit-window-standard-buttons <seconds>">
 # Needs xdotool.
+# The program keeps its windows for <seconds> and then exits on its own; killing the launcher when the checks are
+# done does not end it. Pass a short <seconds> (8 is enough), or run `darling shutdown` before the next GUI test, so
+# that its windows are gone when the next test starts.
 set -u
 out=$(mktemp)
 "$@" > "$out" 2>&1 < /dev/null &

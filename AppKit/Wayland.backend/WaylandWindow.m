@@ -985,7 +985,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     [self updateDecorationMode];
     [self updateClientDecorationLayout];
-    if (!_configured || [self wantsClientDecoration] == _clientDecorated) {
+    // A compositor that was asked which side draws the frame answers with a configure, which applies the new mode
+    // (see -applyConfigure); until then the mode it reported last is not what the window will have.
+    if (!_configured || [_cgsWindow toplevelAwaitsDecorationAnswer] ||
+        [self wantsClientDecoration] == _clientDecorated) {
         [_display flush];
         return;
     }
@@ -1719,6 +1722,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     _pendingActivated = configure->activated;
     _pendingMaximized = configure->maximized;
     _pendingFullscreen = configure->fullscreen;
+    _pendingTiled = configure->tiled;
+    _pendingResizing = configure->resizing;
+    // Configures that are applied together answer the changes of all of them.
+    _pendingAnswersDecoration = _pendingAnswersDecoration || configure->answersDecorationRequest;
     if (_popup != NULL) {
         _pendingPopupX = configure->popupX;
         _pendingPopupY = configure->popupY;
@@ -1777,6 +1784,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     BOOL clientDecorated = [self wantsClientDecoration];
     BOOL decorationChanged = clientDecorated != _clientDecorated;
     _clientDecorated = clientDecorated;
+    if (decorationChanged && _configured && !_pendingMaximized && !_pendingFullscreen && !_pendingTiled &&
+        !_pendingResizing && _popupParent == nil) {
+        // The frame keeps its size: the surface gets or loses the client-side frame around it.
+        _pendingWidth = (int32_t) ceil(_frame.size.width) + (clientDecorated ? 2 * WaylandBorder : 0);
+        _pendingHeight = (int32_t) ceil(_frame.size.height) + (clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0);
+    }
     _maximized = _pendingMaximized;
     if (decorationChanged) {
         [_context release];
@@ -1791,6 +1804,16 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
             _pendingWidth - (_clientDecorated ? 2 * WaylandBorder : 0),
             _pendingHeight - (_clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0),
             &width, &height);
+    // A window that cannot be resized keeps the size it asked for (its minimum and maximum size are both that
+    // size). A compositor may still configure another one, for instance after the work area changed when a
+    // layer-shell bar appeared; xdg-shell lets the client choose the surface size, and following the compositor
+    // here would draw a window of the new size around content that stays the old size, leaving an unpainted strip.
+    if (_popupParent == nil && !_pendingFullscreen && !_pendingMaximized &&
+        !(_styleMask & NSWindowStyleMaskResizable) && _frame.size.width > 0 && _frame.size.height > 0)
+    {
+        width = WaylandFullscreenRound(_frame.size.width);
+        height = WaylandFullscreenRound(_frame.size.height);
+    }
     BOOL firstConfigure = !_configured;
     _configured = YES;
     if (firstConfigure) {
@@ -1816,7 +1839,19 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _frame.origin = origin;
         [self syncCGFrame];
     }
-    if (width > 0 && height > 0 &&
+    // On a floating window a configure is not a request for a size when it carries the size the compositor already
+    // knows (the surface it saw committed last: it answers a mode, a state or an activation change), and neither is
+    // a size the compositor chose while it handled our request for the decoration mode (the configures that come
+    // before its answer to the sync that follows the request): a compositor that draws the title bar takes it out
+    // of the old frame. The client keeps the size it chose since, and the compositor sees it at the next commit. A compositor that
+    // resizes the window to another size is obeyed, also back to a size of the past. Where xdg-shell makes the
+    // size binding (maximized, fullscreen, tiled, being resized) the size is always taken.
+    BOOL binding = _popupParent != nil || _pendingFullscreen || _pendingMaximized || _pendingTiled || _pendingResizing;
+    CGSize committed = [_cgsWindow presentedBackingLogicalSize];
+    BOOL known = committed.width > 0 && _pendingWidth == (int32_t) committed.width && _pendingHeight == (int32_t) committed.height;
+    BOOL notARequest = !binding && (_pendingAnswersDecoration || known);
+    _pendingAnswersDecoration = NO;
+    if (width > 0 && height > 0 && !notARequest &&
         (width != WaylandFullscreenRound(_frame.size.width) ||
          height != WaylandFullscreenRound(_frame.size.height)))
     {

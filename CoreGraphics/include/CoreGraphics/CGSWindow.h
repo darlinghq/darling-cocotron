@@ -99,6 +99,12 @@ typedef struct {
 	// A pop-up's position in its parent window, in points from the parent's top left corner.
 	int32_t popupX, popupY;
 	bool activated, maximized, fullscreen, suspended;
+	// The toplevel is tiled against an edge or is being resized interactively: the size is then binding.
+	bool tiled, resizing;
+	// The configure was made by the window system while it handled a request for the decoration mode (the mode is
+	// answered, in the configure or in ones before the window system has seen anything that follows the request):
+	// its size may only make room for the title bar in the old frame, and is not a request for a size.
+	bool answersDecorationRequest;
 	// Whether the window system minimizes windows when asked.
 	bool minimizeAdvertised;
 	// Whether the window system told who draws the window's frame (decorationReported), and that it is the client
@@ -274,6 +280,10 @@ typedef enum {
 // system where a client can ask for that: Wayland) even when the window system offers to draw it. See
 // -setToplevelClientDecorationLayout:. Does nothing on a window system whose manager always draws the frame.
 -(CGError) setToplevelPrefersClientDecoration:(BOOL) prefers;
+// Whether the window system was asked which side draws the frame and has not answered yet (Wayland: the decoration
+// configure that follows the request). The UI layer then waits for the answer, which comes with a configure, instead of
+// assuming the side it was told last. NO on a window system that answers at once or never asks.
+-(BOOL) toplevelAwaitsDecorationAnswer;
 
 // The frame the UI layer draws around a window in its surface, as hit-testing of the window system needs it, in points
 // from the top left corner of the surface. The UI layer draws the pixels (the theme is its); the window system answers the
@@ -446,6 +456,9 @@ typedef struct {
 // times 120, integerScale the whole scale for a window system that has no fractional scale, logicalSize the size of the
 // window in points (the backing is shown scaled to it).
 -(void) setPresentedBackingScale:(uint32_t) scale120 integerScale:(int32_t) integerScale logicalSize:(CGSize) logicalSize;
+// The size in points of the window's backing as the window system last committed it, zero before the first frame and after the
+// window was hidden: what the window system's manager has seen of the window's size.
+-(CGSize) presentedBackingLogicalSize;
 // The scale the window system prefers for the window (times 120), 0 until it said, or when it does not say; changes are
 // posted as kCGSToplevelEventPreferredScaleChanged.
 -(uint32_t) toplevelPreferredScale120;

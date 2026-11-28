@@ -154,6 +154,9 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 // The size the menu has when it is shown as a pop-up, in points.
 @property(readonly) NSSize size;
 
+// The height of the menu bar when this is the application's main menu, 0 for any other menu.
+@property(readonly) CGFloat menuBarHeight;
+
 @end
 
 @interface NSObject (NSMenu_validateItem)

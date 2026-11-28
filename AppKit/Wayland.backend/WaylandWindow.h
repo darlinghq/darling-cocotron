@@ -96,6 +96,9 @@ typedef enum {
     // Once a surface has committed, a saved session state can no longer be restored on it.
     BOOL _surfaceCommitted;
     int32_t _pendingWidth, _pendingHeight;
+    // The size of the surface the compositor last saw committed (0 before the first commit): what it knows of the size.
+    // The configure that is pending has the toplevel tiled or being resized, or answers a request for the decoration mode.
+    BOOL _pendingTiled, _pendingResizing, _pendingAnswersDecoration;
     BOOL _pendingActivated;
     BOOL _mapped;
     // The window has been ordered in, whether or not it is mapped (a window with alpha 0 is not).

@@ -87,8 +87,9 @@ click $outside
 wait_menus 0; expect "a click outside closes the menu" $?
 sleep 0.6
 
-# Press on the title, drag onto the first item, release there.
-echo "drag $file_x $file_y 0 36" >&3
+# Press on the title, drag onto the first item, release there. The menu bar is 22 points high and the first row of the
+# menu is 4 points of padding and half a row (9.5) below its bottom edge: 24 points below the middle of the title.
+echo "drag $file_x $file_y 0 24" >&3
 for _ in $(seq 100); do grep -q '^DRAGGED' "$vpout" && break; sleep 0.1; done
 for _ in $(seq 40); do grep -q '^CHOSE New' "$out" && break; sleep 0.1; done
 grep -q '^CHOSE New' "$out"; expect "press on a title, drag to the first item, release chooses it" $?

@@ -283,6 +283,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (BOOL) toplevelAwaitsDecorationAnswer {
+    return NO;
+}
+
 - (CGError) setToplevelClientDecorationLayout: (const CGSToplevelDecorationLayout *) layout {
     return kCGErrorNotImplemented;
 }
@@ -435,6 +439,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 }
 
 - (void) setPresentedBackingScale: (uint32_t) scale120 integerScale: (int32_t) integerScale logicalSize: (CGSize) logicalSize {
+}
+
+- (CGSize) presentedBackingLogicalSize {
+    return CGSizeZero;
 }
 
 - (uint32_t) toplevelPreferredScale120 {

@@ -164,6 +164,11 @@ void _NSMenuCancelTracking(NSMenu *menu) {
     return [NSArray arrayWithArray: [self visibleItemArray]];
 }
 
+// The menu is drawn in its own appearance, else the nearest one up its supermenus, else the application's.
+- (NSAppearance *) effectiveAppearance {
+    return _NSMenuDrawingAppearance([self menu]);
+}
+
 // The items shown: not hidden, and of an item and its alternates only the one
 // for the modifier keys held now.
 - (NSArray *) visibleItemArray {

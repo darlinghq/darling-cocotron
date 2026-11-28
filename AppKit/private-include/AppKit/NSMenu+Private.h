@@ -20,6 +20,12 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
 
+@class NSAppearance, NSFont;
+
+// The appearance a menu is drawn in: the nearest menu up the supermenu chain that has one set, else the
+// application's (see the NSAppearanceCustomization documentation).
+NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
+
 @interface NSMenu (Private)
 
 // Asks for padding at one edge of the menu. Menus have no edge padding
@@ -32,5 +38,9 @@
 // one item is shown: the one for the modifier keys held in `flags`, else the
 // first.
 - (NSArray *) _shownItemsWithModifierFlags: (NSEventModifierFlags) flags;
+
+// The font set with -setFont:, or nil while the menu has none and its items are drawn in the default menu font
+// (the getter answers with the menu font of the default size then).
+- (NSFont *) _explicitFont;
 
 @end
