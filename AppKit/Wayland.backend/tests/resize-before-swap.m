@@ -33,7 +33,7 @@ static void expectResult(BOOL pass, const char *label) {
         if (requested != stage) return;
     }
     if (stage == 0) {
-        child = [[window _createSubWindowWithFrame:NSMakeRect(20,20,120,80)] retain];
+        child = [[window _createSubWindowWithFrame:CGRectMake(20,20,120,80)] retain];
         expectResult(child != nil, "native child");
         expectResult(CGLCreateContext(NULL,NULL,&context) == kCGLNoError, "context");
         drawable = CGLGetWindow([child nativeWindow]);
@@ -46,8 +46,8 @@ static void expectResult(BOOL pass, const char *label) {
     glClear(GL_COLOR_BUFFER_BIT);
     // Allocate/render the backbuffer before geometry changes, as a configure
     // dispatched during EGL presentation can do in a real application.
-    if (stage == 1) [child setFrame:NSMakeRect(20,20,320,180)];
-    if (stage == 3) [child setFrame:NSMakeRect(20,20,90,60)];
+    if (stage == 1) [child setFrame:CGRectMake(20,20,320,180)];
+    if (stage == 3) [child setFrame:CGRectMake(20,20,90,60)];
     expectResult(CGLFlushDrawable(context) == kCGLNoError, "swap after resize");
     [child flush];
     printf("PRESENTED stage=%u\n", stage); fflush(stdout);
