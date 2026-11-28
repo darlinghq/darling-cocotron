@@ -270,6 +270,8 @@ typedef enum {
 // The windows' input method (see CGSInputMethod.h): the text input of the seat.
 - (void) inputMethodWindowChanged: (CGSWindow *) window;
 - (void) inputMethodWindowUnmapped: (CGSWindow *) window;
+// The window's surface is being unmapped by the process.
+- (void) surfaceUnmapped: (struct wl_proxy *) surface;
 - (void) inputMethodWindowDestroyed: (uint32_t) windowID;
 // Asks the compositor, through xdg-activation, to focus a window of this process. The compositor decides: it may only mark
 // the window as wanting attention. The token carries the serial of the last key or button press when there is one,

@@ -43,6 +43,7 @@ struct wl_proxy;
     CGSConnectionWayland *_connection; // not retained: the connection owns the keyboard
     CGSWaylandKeymap *_keymap;         // not retained either
     struct wl_proxy *_focus;           // the surface with the keyboard focus, compared by value only
+    struct wl_proxy *_unmappedFocus;   // the focused surface the process unmapped itself, compared by value only
     NSMutableDictionary *_heldKeyIdentities;
     NSMutableDictionary *_heldHotKeys; // keycode -> uids of the hot keys its press selected
     NSMutableSet *_composingKeys;      // keycodes held down whose press went into a dead key or compose sequence
@@ -71,6 +72,9 @@ struct wl_proxy;
 // The seat has no keyboard any more, or the connection closes.
 - (void) flushPendingModifier;
 - (void) stop;
+// The process is unmapping the surface: if it has the keyboard focus, the compositor ends it with a leave event that
+// does not mean another client has the focus.
+- (void) surfaceUnmapped: (struct wl_proxy *) surface;
 // The window system object is gone: the focus on it ends without a leave event.
 - (void) surfaceDestroyed: (struct wl_proxy *) surface;
 
