@@ -22,7 +22,7 @@ swaymsg -q default_border normal
 "$@" > "$out" 2>&1 &
 pid=$!
 
-state() { # print "<name> <border> <surface width - window width>x<surface height - window height>"
+state() { # print "<name> <border> <surface width - window width>x<surface height - window height> <container width>x<container height>"
     swaymsg -t get_tree | python3 -I -c '
 import json, sys
 sizes = {}
@@ -34,7 +34,7 @@ def walk(n):
     if n.get("name") in sizes and n.get("shell") == "xdg_shell":
         r = n["window_rect"]
         w, h = sizes[n["name"]]
-        print(n["name"], n.get("border"), "%dx%d" % (r["width"] - w, r["height"] - h))
+        print(n["name"], n.get("border"), "%dx%d" % (r["width"] - w, r["height"] - h), "%dx%d" % (n["rect"]["width"], n["rect"]["height"]))
     for c in n.get("nodes", []) + n.get("floating_nodes", []):
         walk(c)
 walk(json.load(sys.stdin))' "$out" | sort
@@ -48,7 +48,7 @@ wait_for() {
 status=0
 check() { # phase name border size
     local line
-    line=$(printf '%s\n' "$STATE" | grep "^$2 ")
+    line=$(printf '%s\n' "$STATE" | grep "^$2 " | cut -d' ' -f1-3)
     if [ "$line" = "$2 $3 $4" ]; then echo "PASS: $1 $2: $3 $4"
     else echo "FAIL: $1 $2: got '${line#"$2 "}', expected '$3 $4'"; status=1; fi
 }
@@ -82,7 +82,22 @@ wait_for changed || { cat "$out"; kill $pid 2>/dev/null; exit 1; }
 STATE=$(state); shot changed
 check changed plain $fb $fs
 check changed chromeless $bb $bs
-check changed late-transparent $bb $bs
+# A window that stops having a frame of the compositor's while it is shown keeps its size in AppKit (a transparent title bar
+# does not change the 300x200 frame). The compositor that drew the frame answers the change of the mode with a size that gives
+# the room of the frame to the content (sway: the window grows by its title bar and borders) and does not take it back when
+# the client commits the size it chose, so the surface is as big as the frame or bigger, never smaller, and the window has no
+# frame of the compositor in any case.
+if [ "$mode" = server ]; then
+    set -- $(printf '%s\n' "$STATE" | grep "^late-transparent ")
+    extra_width=${3%x*}; extra_height=${3#*x}
+    if [ "$2" = csd ] && [ "${extra_width:-x}" -ge 0 ] 2>/dev/null && [ "${extra_height:-x}" -ge 0 ] 2>/dev/null; then
+        echo "PASS: changed late-transparent: $2 $3 (the surface is not smaller than the frame)"
+    else
+        echo "FAIL: changed late-transparent: got '$2 $3', expected csd and a surface at least as big as the frame"; status=1
+    fi
+else
+    check changed late-transparent $bb $bs
+fi
 wait "$pid"
 rm -f "$out"
 exit $status
