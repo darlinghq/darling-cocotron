@@ -152,6 +152,21 @@ enum { kSurfaceSetOpaqueRegion = 4, kRegionAdd = 1 };
     WL.wl_egl_window_resize(_eglWindow, (int) size.width, (int) size.height, 0, 0);
 }
 
+// Hides the surface by taking its buffer away: a subsurface without one is not shown. Showing it is up to the next
+// swap of buffers, which attaches one again, so it stays hidden only while nothing is swapped. The surface that is
+// the window's own drawing is shown with the window.
+- (CGError) setVisible: (BOOL) visible {
+    if (_ownSurface == NULL || visible)
+        return kCGSErrorSuccess;
+    CGSConnectionWayland *connection = _waylandWindow->_waylandConnection;
+    union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_ownSurface, WP_SURFACE_ATTACH, NULL, 0, attach);
+    WaylandMarshal(_ownSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [connection flush];
+    return kCGSErrorSuccess;
+}
+
 - (CGError) setBounds: (CGRect) rect {
     if (!(rect.size.width >= 1) || !(rect.size.height >= 1))
         return kCGErrorIllegalArgument;
