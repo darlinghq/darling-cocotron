@@ -9,10 +9,14 @@
 # stage 2, and under the main window at stage 8, where it is not seen), so the anchor is placed in the top left corner.
 # Needs sway, swaymsg, grim, magick and python3. Nothing of the running desktop session is used or touched.
 #   egltest-wayland.sh <runner> <guest binary> [output scale] [plain|deep]
+# Known: in the deep mode stages 13 to 16 often fail. At stage 12 the fixture makes the window 80 points wide and sway
+# accepts that, but when the fixture sets the size limits again at stage 13 (the size it asks for is 440) sway answers with
+# a configure that makes the window 114 points wide, which the window takes over the size the application chose, so the
+# window stays narrow and the views of the later stages are not in it.
 # <runner> runs a guest command (for example "darling shell"); the guest binary is the host path of the program built from
 # egltest.m (linked with -framework Foundation -framework AppKit -framework OpenGL -framework QuartzCore -framework CoreGraphics
-# -framework ApplicationServices). With "deep" the layer-backed view, the OpenGL view and the overlapping sub-windows are
-# tested as well.
+# -framework ApplicationServices). The plain mode has the layer-backed view; with "deep" the OpenGL view and the overlapping
+# sub-windows are tested as well.
 set -u
 runner=${1:-}
 binary=${2:-}
@@ -59,7 +63,7 @@ done
 export WAYLAND_DISPLAY="$socket" SWAYSOCK=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
 mkdir "$work/cap"
 
-extra=()
+extra=(LAYER_TEST=1)
 [ "$mode" = deep ] && extra=(DEEP_TEST=1 LAYER_TEST=1 OPENGL_VIEW_TEST=1)
 $runner env DARLING_APPKIT_BACKEND=wayland WAYLAND_DISPLAY="$WAYLAND_DISPLAY" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" "${extra[@]}" \
     "$guest_root$binary" > "$work/guest.out" 2>&1 < /dev/null &
