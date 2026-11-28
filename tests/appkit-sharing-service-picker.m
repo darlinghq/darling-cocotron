@@ -8,6 +8,8 @@
 //  - when a service is chosen the picker tells the delegate, and the service receives the items
 //    after that call returns;
 //  - the delegate can give the chosen service its own delegate;
+//  - QUIRK (order not documented; macOS 10.14.4 and 26.7.3 x86_64 black-box observation, via -menu):
+//    didChooseSharingService: is sent before delegateForSharingService:, then will, handler, did;
 //  - NSSharingServiceDelegate: when a service performs, its delegate is sent
 //    sharingService:willShareItems: before the service shares and
 //    sharingService:didShareItems: after it (public NSSharingService.h; a probe on macOS 26.1
@@ -15,13 +17,17 @@
 //  - QUIRK (not documented; macOS 26.1 arm64 probe, 15 of 15 cases): showRelativeToRect:ofView:preferredEdge:
 //    returns before the picker is on screen, and the delegate is asked for the services inside the call;
 //    -close before the picker is on screen means it never appears;
-//  - QUIRK (same probe, 8 of 8 edge cases): the picker touches the named edge of the rectangle (gap 0) and is
-//    centred on the middle of that edge, whatever its size. The tests measure the size, they do not assume one.
-//    A flipped view was not probed: GUESS that the edge is read in the view's own coordinates.
+//  - QUIRK (same probe, 8 of 8 edge cases; macOS 26.7.3 x86_64 again for all four edges): the picker touches the
+//    named edge of the rectangle (gap 0) and is centred on the middle of that edge, whatever its size. The tests
+//    measure the size, they do not assume one. The edge is read as the screen sees it also in a flipped view:
+//    maxY is above the rectangle, minY below it (26.7.3 and 10.14.4 x86_64);
+//  - QUIRK (macOS 26.7.3 x86_64): a second show before the first has presented replaces it, the delegate being
+//    asked in each call (test_second_show_replaces_the_first);
+//  - QUIRK (macOS 10.14.4 x86_64): a show made while the picker is up asks the delegate, sends it
+//    didChooseSharingService: nil and leaves the picker that is up alone (test_show_while_up_is_ignored).
 // Darling has no system services, so the proposed list is empty and the services here are
 // custom ones made with a handler. The menu of services is read through -menu, which is not in
 // the reference. Showing the picker runs a menu: those tests need a window server.
-// Written from the documentation; not yet run in a guest.
 // Build: clang -framework AppKit appkit-sharing-service-picker.m (no ARC)
 #import <AppKit/AppKit.h>
 #import "../AppKit/NSMenu.subproj/NSMenuWindow.h"
@@ -43,6 +49,7 @@ static NSMutableArray *log_;
     ServiceDelegate *serviceDelegate;
     NSArray *seenProposed;
     NSArray *seenItems;
+    int asked;
 }
 @end
 @implementation PickerDelegate
@@ -50,6 +57,7 @@ static NSMutableArray *log_;
            proposedSharingServices: (NSArray *) proposed {
     seenItems = items;
     seenProposed = proposed;
+    asked++;
     NSMutableArray *services = [NSMutableArray arrayWithArray: proposed];
     [services addObject: custom];
     return services;
@@ -60,7 +68,7 @@ static NSMutableArray *log_;
     return serviceDelegate;
 }
 - (void) sharingServicePicker: (NSSharingServicePicker *) picker didChooseSharingService: (NSSharingService *) service {
-    [log_ addObject: service == custom ? @"didChoose" : @"didChoose-other"];
+    [log_ addObject: service == custom ? @"didChoose" : (service == nil ? @"didChoose-nil" : @"didChoose-other")];
 }
 @end
 
@@ -82,7 +90,7 @@ static void test_delegate_services_and_choice(void) {
     log_ = [NSMutableArray array];
     [menu performActionForItemAtIndex: 0];
     CHECK([[delegate->custom delegate] isEqual: delegate->serviceDelegate]);
-    NSArray *expected = [NSArray arrayWithObjects: @"delegateFor", @"didChoose", @"handler", nil];
+    NSArray *expected = [NSArray arrayWithObjects: @"didChoose", @"delegateFor", @"handler", nil];
     CHECK([log_ isEqual: expected]);
 }
 
@@ -313,13 +321,91 @@ static void test_placement(void) {
     checkPlacement(pickerFrame(plain, rect, NSMinYEdge), anchor, 2, "minY");
     checkPlacement(pickerFrame(plain, rect, NSMaxYEdge), anchor, 3, "maxY");
 
-    // GUESS: in a flipped view minY is visually the top.
+    // QUIRK: the edge is read as the screen sees it, so in a flipped view minY is still below the
+    // rectangle and maxY above it.
     FlippedView *flipped = [[[FlippedView alloc] initWithFrame: [plain bounds]] autorelease];
     [plain addSubview: flipped];
     anchor = screenRect(flipped, rect);
-    checkPlacement(pickerFrame(flipped, rect, NSMinYEdge), anchor, 3, "flipped minY");
-    checkPlacement(pickerFrame(flipped, rect, NSMaxYEdge), anchor, 2, "flipped maxY");
+    checkPlacement(pickerFrame(flipped, rect, NSMinYEdge), anchor, 2, "flipped minY");
+    checkPlacement(pickerFrame(flipped, rect, NSMaxYEdge), anchor, 3, "flipped maxY");
     checkPlacement(pickerFrame(flipped, rect, NSMinXEdge), anchor, 0, "flipped minX");
+    checkPlacement(pickerFrame(flipped, rect, NSMaxXEdge), anchor, 1, "flipped maxX");
+    [host close];
+}
+
+// QUIRK: a second show before the first has presented replaces it: the delegate is asked in each call and
+// only the second ends up on screen, beside the second rectangle.
+static void test_second_show_replaces_the_first(void) {
+    NSWindow *host = makeHost();
+    PickerDelegate *delegate = [[PickerDelegate new] autorelease];
+    delegate->custom = [[[NSSharingService alloc] initWithTitle: @"Custom" image: nil alternateImage: nil handler: ^{}] autorelease];
+    NSSharingServicePicker *picker = [[[NSSharingServicePicker alloc] initWithItems: [NSArray arrayWithObject: @"item"]] autorelease];
+    NSView *view = [host contentView];
+    NSRect first = NSMakeRect(100, 100, 60, 30), second = NSMakeRect(300, 250, 60, 30);
+    __block NSRect frame = NSZeroRect;
+    __block int windows = 0;
+
+    [picker setDelegate: delegate];
+    poll(^(NSTimer *timer) {
+        NSWindow *window = openMenuWindow();
+
+        if (window == nil)
+            return;
+        frame = [window frame];
+        for (NSWindow *other in [NSApp windows])
+            if ([other isKindOfClass: [NSMenuWindow class]] && [other isVisible])
+                windows++;
+        [timer invalidate];
+        [picker close];
+    });
+    [picker showRelativeToRect: first ofView: view preferredEdge: NSMinYEdge];
+    [picker showRelativeToRect: second ofView: view preferredEdge: NSMinYEdge];
+    CHECK(delegate->asked == 2);
+    spin(3.0, ^BOOL { return !NSIsEmptyRect(frame); });
+    spin(0.3, nil);
+    CHECK(windows == 1);
+    checkPlacement(frame, screenRect(view, second), 2, "second show");
+    [host close];
+}
+
+// QUIRK: a show made while the picker is up leaves it alone: the delegate is asked, then told
+// didChooseSharingService: nil, and the picker that is up stays where it was.
+static void test_show_while_up_is_ignored(void) {
+    NSWindow *host = makeHost();
+    PickerDelegate *delegate = [[PickerDelegate new] autorelease];
+    delegate->custom = [[[NSSharingService alloc] initWithTitle: @"Custom" image: nil alternateImage: nil handler: ^{}] autorelease];
+    NSSharingServicePicker *picker = [[[NSSharingServicePicker alloc] initWithItems: [NSArray arrayWithObject: @"item"]] autorelease];
+    NSView *view = [host contentView];
+    __block NSRect before = NSZeroRect, after = NSZeroRect;
+    __block BOOL finished = NO;
+    __block int ticks = 0;
+
+    log_ = [NSMutableArray array];
+    [picker setDelegate: delegate];
+    poll(^(NSTimer *timer) {
+        if (openMenuWindow() == nil)
+            return;
+        if (NSIsEmptyRect(before)) {
+            before = [openMenuWindow() frame];
+            [picker showRelativeToRect: NSMakeRect(300, 250, 60, 30) ofView: view preferredEdge: NSMinYEdge];
+            return;
+        }
+        if (++ticks > 15) {
+            NSWindow *window = openMenuWindow();
+
+            after = window != nil ? [window frame] : NSZeroRect;
+            finished = YES;
+            [timer invalidate];
+            [picker close];
+        }
+    });
+    [picker showRelativeToRect: NSMakeRect(100, 100, 60, 30) ofView: view preferredEdge: NSMinYEdge];
+    spin(5.0, ^BOOL { return finished; });
+    spin(0.3, nil);
+    CHECK(finished);
+    CHECK(delegate->asked == 2);
+    CHECK([log_ isEqual: [NSArray arrayWithObject: @"didChoose-nil"]]);
+    CHECK(NSEqualRects(before, after));
     [host close];
 }
 
@@ -360,6 +446,8 @@ int main(void) {
     RUN(test_show_returns_before_presenting());
     RUN(test_main_queue_runs_while_picker_is_up());
     RUN(test_close_before_presenting());
+    RUN(test_second_show_replaces_the_first());
+    RUN(test_show_while_up_is_ignored());
     RUN(test_placement());
     if (failures == 0)
         printf("PASS appkit-sharing-service-picker\n");
