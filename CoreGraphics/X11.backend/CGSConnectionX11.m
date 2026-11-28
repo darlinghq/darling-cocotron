@@ -2209,29 +2209,45 @@ static BOOL windowBelongsToProcess(Display* display, Window window, int depth)
 	if (cursor == None)
 		return;
 	BOOL undefine = [self cursorIsVisible] && [self cursor] == nil;
+	// The cursor is set again whenever the pointer moves (the UI layer reports the cursor of the window under it with
+	// every motion), and the connection's windows already show it then: each repeat would be a request per window
+	// and a walk of the window under the pointer, a round trip to the server for each of its windows.
+	BOOL changed = cursor != _appliedCursor || undefine != _appliedUndefine;
 
-	@synchronized (_windows)
+	if (changed)
 	{
-		for (NSNumber* key in _windows)
+		@synchronized (_windows)
 		{
-			CGSWindow* window = [_windows objectForKey: key];
+			for (NSNumber* key in _windows)
+			{
+				CGSWindow* window = [_windows objectForKey: key];
 
-			// A window of the UI layer shows the cursor the UI layer gives it.
-			if (![window isKindOfClass: [CGSWindowX11 class]])
-				continue;
-			if (undefine)
-				XUndefineCursor(_display, ((CGSWindowX11*) window)->_window);
-			else
-				XDefineCursor(_display, ((CGSWindowX11*) window)->_window, cursor);
+				// A window of the UI layer shows the cursor the UI layer gives it.
+				if (![window isKindOfClass: [CGSWindowX11 class]])
+					continue;
+				if (undefine)
+					XUndefineCursor(_display, ((CGSWindowX11*) window)->_window);
+				else
+					XDefineCursor(_display, ((CGSWindowX11*) window)->_window, cursor);
+			}
 		}
+		_appliedCursor = cursor;
+		_appliedUndefine = undefine;
+		_appliedUnderPointer = None;
 	}
 
 	Window root = DefaultRootWindow(_display), returnedRoot = None, child = None;
 	int rootX, rootY, windowX, windowY;
 	unsigned int mask;
 	if (XQueryPointer(_display, root, &returnedRoot, &child, &rootX, &rootY, &windowX, &windowY, &mask) &&
-		child != None && windowBelongsToProcess(_display, child, 2))
-		XDefineCursor(_display, child, cursor);
+		child != None && (changed || child != _appliedUnderPointer))
+	{
+		// The window under the pointer is checked once, until the cursor or that window changes.
+		_appliedUnderPointer = child;
+		_appliedUnderPointerBelongs = windowBelongsToProcess(_display, child, 2);
+		if (_appliedUnderPointerBelongs)
+			XDefineCursor(_display, child, cursor);
+	}
 	XFlush(_display);
 }
 

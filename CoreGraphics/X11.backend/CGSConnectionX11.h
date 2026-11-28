@@ -111,6 +111,13 @@
 	// The arrow shown over the windows of the framework above while no cursor is selected.
 	Cursor _defaultArrow;
 	CGFloat _defaultArrowScale;
+	// What -_applyCursor last did, so that it repeats nothing: the cursor given to the connection's windows (and
+	// whether they were set to none), and the window under the pointer that was last checked for belonging to the
+	// process.
+	Cursor _appliedCursor;
+	BOOL _appliedUndefine;
+	Window _appliedUnderPointer;
+	BOOL _appliedUnderPointerBelongs;
 }
 
 -(instancetype) initWithConnectionID:(CGSConnectionID)connId;
