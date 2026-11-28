@@ -214,6 +214,8 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         BOOL _dataSourceCheckPending;
         NSString *_autosaveName;
         BOOL _autosaveTableColumns;
+        // The columns were fitted to the clip view by an autoresize (see -resizeWithOldSuperviewSize:)
+        BOOL _columnsFitClip;
     NS_EXTRA_IVARS_END(NSTableView)
 }
 

@@ -2159,27 +2159,44 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 // QUIRK: when the clip view changes width, the autoresizing style resizes the
-// columns only if they did not fit the new width (it shrinks) or exactly
-// filled the old width (it grows); columns narrower than the clip view keep
-// their widths while it grows. Not documented. Evidence: black-box observation
-// on macOS 10.14.4 (tier 2), probes mac-probes/aqua-metric-followups.m and -2.m
-// of the research notes; macOS 26.7.3 also widens columns that leave space, we
-// follow 10.14. Test: appkit-table-default-metrics.m
-// (test_quirk_autoresizing_with_space_left)
+// columns only in these cases; everything else leaves the widths alone, which
+// is why a table whose scroll view starts out narrow does not collapse:
+//  - the clip view shrinks below the columns, which fitted (or left space in)
+//    the old width. Columns that already overflowed the old width stay as they
+//    are, however narrow the clip view gets;
+//  - the clip view grows, and the columns exactly filled the old width, or the
+//    columns were fitted to the clip view before (even if a width was changed
+//    by hand afterwards), or they overflowed the old width and fit the new
+//    one. Columns that left space at the old width keep their widths while the
+//    clip view grows, until one of the cases above fitted them once.
+// Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2),
+// probes mac-probes/aqua-metric-followups.m and -2.m of the research notes
+// for the space-left case; a probe of scroll view widths for the overflow and
+// refit cases: a 100-point column in a scroll view 0, 12, 210 and 600 points
+// wide stays 100, 100, then becomes 207 and 597; three 130-point columns in a
+// scroll view 200, 210 and 150 points wide stay 130, and the last becomes 231
+// at 500 points. macOS 26.7.3 also widens columns that leave space and keeps
+// extra margins; we follow 10.14.
+// Test: appkit-table-default-metrics.m (test_quirk_autoresizing_with_space_left)
+// and appkit-table-column-regrow.m
 - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
     NSSize size = [self frame].size;
     CGFloat newWidth = [[self superview] bounds].size.width;
     CGFloat columnsWidth = [self _displayWidthOfColumns];
-    BOOL overflows = columnsWidth > newWidth + 0.5;
-    BOOL filled = fabs(columnsWidth - oldSize.width) < 0.5;
+    BOOL overflowsNew = columnsWidth > newWidth + 0.5;
+    BOOL overflowsOld = columnsWidth > oldSize.width + 0.5;
+    BOOL filled = fabs(columnsWidth - oldSize.width) < 0.5 || NS_EXTRA(NSTableView, self)->_columnsFitClip;
 
     if (size.width < newWidth) {
         size.width = newWidth;
         [self setFrameSize: size];
     }
 
-    if ((newWidth < oldSize.width && overflows) || (newWidth > oldSize.width && filled))
+    if ((newWidth < oldSize.width && overflowsNew && !overflowsOld) ||
+        (newWidth > oldSize.width && (filled || (overflowsOld && !overflowsNew)))) {
         [self _autoresizeColumnsToFitClipView];
+        NS_EXTRA(NSTableView, self)->_columnsFitClip = YES;
+    }
     [self tile];
 }
 
