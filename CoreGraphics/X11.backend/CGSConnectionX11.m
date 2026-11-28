@@ -102,6 +102,50 @@ static int errorHandler(Display* display, XErrorEvent* errorEvent)
 	return 0;
 }
 
+// Windows (a window manager's frame, when a window closes) can be destroyed while the tree is walked: XQueryTree
+// then fails with BadWindow, which is no error there. The same holds for a window of another client that the server
+// named a moment ago, such as the focused one. Any other error goes to the handler that was installed
+// before. The handler is swapped through the process-wide XSetErrorHandler and a file-scope variable, which is
+// safe only because the connection and these methods are used from the main thread alone.
+static XErrorHandler previousOrderingErrorHandler;
+
+static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEvent)
+{
+	if (errorEvent->error_code == BadWindow)
+		return 0;
+	return previousOrderingErrorHandler != NULL ? previousOrderingErrorHandler(display, errorEvent) : 0;
+}
+
+// Runs requests about a window that can be destroyed at any moment. A request that has no reply (XSelectInput) is
+// answered by an error only when the server gets to it, so those are followed by a round trip before the handler is
+// put back; the requests that have a reply (property reads) get their error back as they return.
+static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, void (^requests)(void))
+{
+	if (requestsWithoutReply)
+		XSync(display, False);
+	XErrorHandler previousHandler = XSetErrorHandler(ignoreBadWindowWhileOrdering);
+	previousOrderingErrorHandler = previousHandler;
+	@try
+	{
+		requests();
+		if (requestsWithoutReply)
+			XSync(display, False);
+	}
+	@finally
+	{
+		XSetErrorHandler(previousHandler);
+		previousOrderingErrorHandler = NULL;
+	}
+}
+
+// The process that owns a window of any client (0 when unknown, also when the window is gone).
+static pid_t ownerOfWindow(Display* display, Window window)
+{
+	__block pid_t owner = 0;
+	withBadWindowIgnored(display, NO, ^{ owner = X11WindowOwnerPID(display, window); });
+	return owner;
+}
+
 static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef address,
     const void *data, void *info)
 {
@@ -632,7 +676,7 @@ static double windowOpacity(Display* display, Window window)
 		if (client == None)
 			continue;
 
-		pid_t owner = X11WindowOwnerPID(_display, client);
+		pid_t owner = ownerOfWindow(_display, client);
 		if (owner <= 0)
 			continue;
 
@@ -960,7 +1004,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 
 	if ([active count] == 0 || [active[0] unsignedLongValue] == None)
 		return;
-	BOOL ours = X11WindowOwnerPID(_display, (Window) [active[0] unsignedLongValue]) == getpid();
+	BOOL ours = ownerOfWindow(_display, (Window) [active[0] unsignedLongValue]) == getpid();
 	_CGSNativeFocusReport(ours);
 	// The application is no longer active when the focus is not in one of its toplevel windows (a
 	// display overlay window of the process is not one).
@@ -1197,19 +1241,6 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	[[self _toplevelForNativeWindow: event->xfocus.window] windowSystemFocusChanged: gained];
 }
 
-// Windows (a window manager's frame, when a window closes) can be destroyed while the tree is walked: XQueryTree
-// then fails with BadWindow, which is no error there. Any other error goes to the handler that was installed
-// before. The handler is swapped through the process-wide XSetErrorHandler and a file-scope variable, which is
-// safe only because the connection and these methods are used from the main thread alone.
-static XErrorHandler previousOrderingErrorHandler;
-
-static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEvent)
-{
-	if (errorEvent->error_code == BadWindow)
-		return 0;
-	return previousOrderingErrorHandler != NULL ? previousOrderingErrorHandler(display, errorEvent) : 0;
-}
-
 // With a reparenting window manager the top-level windows are children of frame windows, so each root child is
 // matched against our windows and their ancestors.
 -(NSArray<NSNumber*>*) orderedToplevelWindowIDs
@@ -1429,10 +1460,15 @@ static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEven
 	// this client's earlier selection on that window.
 	if (active != _occlusionWatchWindow)
 	{
-		X11OcclusionStopWatching(_display, _occlusionWatchWindow, [self _cgsWindowForNativeWindow: _occlusionWatchWindow] != nil);
+		Window previouslyWatched = _occlusionWatchWindow;
+		BOOL previousIsOurs = [self _cgsWindowForNativeWindow: previouslyWatched] != nil;
+		BOOL activeIsOurs = [self _cgsWindowForNativeWindow: active] != nil;
 		_occlusionWatchWindow = active;
-		if (active != None && [self _cgsWindowForNativeWindow: active] == nil)
-			XSelectInput(_display, active, StructureNotifyMask | PropertyChangeMask);
+		withBadWindowIgnored(_display, YES, ^{
+			X11OcclusionStopWatching(_display, previouslyWatched, previousIsOurs);
+			if (active != None && !activeIsOurs)
+				XSelectInput(_display, active, StructureNotifyMask | PropertyChangeMask);
+		});
 	}
 
 	X11FullscreenRect cover = {0};
@@ -1443,9 +1479,13 @@ static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEven
 	{
 		if (!_occlusionCoverValid)
 		{
-			X11FullscreenRect info = {0};
-			bool fullscreen = false, opaque = false;
-			_occlusionCoverOK = X11OcclusionCoverInfo(_display, active, &info, &fullscreen, &opaque);
+			__block X11FullscreenRect info = {0};
+			__block bool fullscreen = false, opaque = false;
+			__block BOOL known = NO;
+			withBadWindowIgnored(_display, NO, ^{
+				known = X11OcclusionCoverInfo(_display, active, &info, &fullscreen, &opaque);
+			});
+			_occlusionCoverOK = known;
 			_occlusionCoverX = info.x;
 			_occlusionCoverY = info.y;
 			_occlusionCoverWidth = info.width;
@@ -2182,7 +2222,7 @@ static BOOL windowBelongsToProcess(Display* display, Window window, int depth)
 {
 	if (window == None)
 		return NO;
-	if (X11WindowOwnerPID(display, window) == getpid())
+	if (ownerOfWindow(display, window) == getpid())
 		return YES;
 	if (depth <= 0)
 		return NO;
@@ -2384,7 +2424,7 @@ static Time currentServerTime(Display* display)
 	NSMutableArray<NSNumber*>* targets = [NSMutableArray array];
 	for (NSNumber* client in clients)
 	{
-		if (X11WindowOwnerPID(display, (Window) [client unsignedLongValue]) == pid)
+		if (ownerOfWindow(display, (Window) [client unsignedLongValue]) == pid)
 			[targets addObject: client];
 	}
 	if ([targets count] == 0)
@@ -2437,7 +2477,7 @@ static Time currentServerTime(Display* display)
 	NSArray<NSNumber*>* active = rootWindowList(display, "_NET_ACTIVE_WINDOW");
 	pid_t owner = 0;
 	if ([active count] > 0 && [active[0] unsignedLongValue] != None)
-		owner = X11WindowOwnerPID(display, (Window) [active[0] unsignedLongValue]);
+		owner = ownerOfWindow(display, (Window) [active[0] unsignedLongValue]);
 	if (shared == nil)
 		XCloseDisplay(display);
 	[shared release];
