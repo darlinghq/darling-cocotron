@@ -219,6 +219,11 @@ def main():
                 check(not session.bars(), tag + ": a window with the strip: still no menu bar surface")
             rkb.stop(process)
 
+        # Not covered here: an application with no window at all, in front with no keyboard focus, while another
+        # application takes the focus. KWin tells such an application nothing: it has no surface that gets a
+        # leave, and the lists of toplevels it offers (org_kde_plasma_window_management) are for privileged
+        # clients only. The sway and X11 scripts cover it.
+
         # The menu bar owner and a helper that is not a regular application.
         for name, helper, helper_mode in owner_flavors(work, program):
             if only == "focus":

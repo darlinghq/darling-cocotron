@@ -56,6 +56,19 @@ anchored along the top edge.
   provided the copyright notice appears in all copies and supporting documentation; no warranty). It is
   permissive and compatible with this project's MIT licence.
 
+## wlr-foreign-toplevel-management-unstable-v1.xml
+
+Also a wlroots protocol, kept byte for byte. CoreGraphics' Wayland backend uses only the `state` and `done` events of
+the toplevel handles, to learn that a toplevel of another client has the focus while the process has no window of
+its own that could be told (xdg-shell and wl_keyboard report nothing then).
+
+- Source: https://gitlab.freedesktop.org/wlroots/wlr-protocols, `unstable/wlr-foreign-toplevel-management-unstable-v1.xml`
+- Commit: 1106a4a1c57562ddd438c547da4c0d6dc150d624
+- Copyright: 2018 Ilia Bozhinov
+- Licence: the permission notice at the top of the file (use, copy, modify, distribute and sell without fee,
+  provided the copyright notice appears in all copies and supporting documentation; no warranty). It is
+  permissive and compatible with this project's MIT licence.
+
 ## xdg-toplevel-icon
 
 `xdg-toplevel-icon-v1.xml` is the staging protocol `xdg_toplevel_icon_manager_v1`, with which a client gives a
