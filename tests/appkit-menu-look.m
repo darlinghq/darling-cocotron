@@ -8,7 +8,8 @@
 //
 // The drawing part renders the menu's view (NSSubmenuView, Darling's AppKit) into a bitmap and runs only
 // where that class exists. With "-popup <kind> -secs <seconds>" the program instead shows that menu on screen
-// for the given time (default 3), for screenshots.
+// for the given time (default 3), for screenshots; "-popupbutton 1" shows the menu of a pop-up button, "-bar 1" a
+// window with a main menu; with "-dark 1" the application's appearance is DarkAqua.
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 
@@ -298,10 +299,11 @@ static void testBar(void) {
     CHECK(NEAR(((CGFloat (*)(id, SEL))objc_msgSend)(main, @selector(menuBarHeight)), 22, 0.01), "menuBarHeight of the main menu is %.2f, expected 22", ((CGFloat (*)(id, SEL))objc_msgSend)(main, @selector(menuBarHeight)));
     CHECK(((CGFloat (*)(id, SEL))objc_msgSend)(other, @selector(menuBarHeight)) == 0, "menuBarHeight of another menu is not 0");
     CHECK(NEAR([[NSStatusBar systemStatusBar] thickness], 22, 0.01), "status bar thickness is %.2f, expected 22", [[NSStatusBar systemStatusBar] thickness]);
-    // The font sizes: menus 14 (a new menu's font, the menu bar's) and 13 (menuFontOfSize:0).
+    // The font sizes: the menu bar's is 14, the default menu font 13 (menuFontOfSize:0).
     CHECK(NEAR([[NSFont menuFontOfSize: 0] pointSize], 13, 0.01), "menuFontOfSize:0 is %.1f, expected 13", [[NSFont menuFontOfSize: 0] pointSize]);
     CHECK(NEAR([[NSFont menuBarFontOfSize: 0] pointSize], 14, 0.01), "menuBarFontOfSize:0 is %.1f, expected 14", [[NSFont menuBarFontOfSize: 0] pointSize]);
-    CHECK(NEAR([[[NSMenu alloc] init] font].pointSize, 14, 0.01), "a new menu's font is %.1f, expected 14", [[[NSMenu alloc] init] font].pointSize);
+    // -[NSMenu font] of a new menu answers with the default menu font (appkit-menu-font-properties); the items of
+    // a menu that has none are drawn in the 14 point menu font, which the row heights above pin.
 }
 
 // A pop-up button's menu (NSPopUpView): 4 point padding, 18 point rows for the 13 point control font, the
@@ -341,6 +343,16 @@ static NSMenu *gMenu;
 }
 - (void) mouseDown: (NSEvent *) e {
     [[NSRunLoop currentRunLoop] addTimer: [NSTimer timerWithTimeInterval: 1.0 target: self selector: @selector(dump:) userInfo: nil repeats: NO] forMode: NSRunLoopCommonModes];
+    if (gMenu == nil) {
+        // "-popupbutton 1": the menu of a pop-up button, as it opens from the control
+        NSPopUpButton *pb = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(50, 200, 120, 26) pullsDown: NO];
+        for (int i = 0; i < 4; i++)
+            [pb addItemWithTitle: [NSString stringWithFormat: @"Choice %d", i]];
+        [pb selectItemAtIndex: 1];
+        [self addSubview: pb];
+        [pb performClick: nil];
+        exit(0);
+    }
     [NSMenu popUpContextMenu: gMenu withEvent: e forView: self];
     exit(0);
 }
@@ -349,6 +361,9 @@ static NSMenu *gMenu;
 int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        // "-dark 1" (with the screenshot modes below): the application's appearance is DarkAqua
+        if ([[NSUserDefaults standardUserDefaults] boolForKey: @"dark"])
+            [NSApp setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameDarkAqua]];
         // "-popup <kind> -secs <n>" (user defaults syntax, so that AppKit does not take them for files to open)
         // "-bar 1 -secs <n>": a window with a main menu (the menu bar, in the window by default) for screenshots
         if ([[NSUserDefaults standardUserDefaults] objectForKey: @"bar"] != nil) {
@@ -375,8 +390,11 @@ int main(int argc, char **argv) {
             }
             return 0;
         }
-        if ([[NSUserDefaults standardUserDefaults] objectForKey: @"popup"] != nil) {
-            gMenu = makeMenu((int)[[NSUserDefaults standardUserDefaults] integerForKey: @"popup"]);
+        if ([[NSUserDefaults standardUserDefaults] objectForKey: @"popup"] != nil ||
+            [[NSUserDefaults standardUserDefaults] objectForKey: @"popupbutton"] != nil) {
+            gMenu = [[NSUserDefaults standardUserDefaults] objectForKey: @"popup"] != nil
+                            ? makeMenu((int)[[NSUserDefaults standardUserDefaults] integerForKey: @"popup"])
+                            : nil;
             double secs = [[NSUserDefaults standardUserDefaults] objectForKey: @"secs"] ? [[NSUserDefaults standardUserDefaults] doubleForKey: @"secs"] : 3;
             NSWindow *w = [[NSWindow alloc] initWithContentRect: NSMakeRect(200, 400, 400, 300)
                                                       styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
