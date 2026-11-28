@@ -853,17 +853,64 @@ static const char arrangedConstraintsKey;
     }
 }
 
+// The rectangle in which a press grabs the divider: the divider as drawn, which a thin divider extends by two points
+// on both sides across its length; the delegate may change that (splitView:effectiveRect:forDrawnRect:ofDividerAtIndex:).
+// QUIRK: that the default grab zone of a thin divider is wider than the divider is not documented. Evidence:
+// black-box observation on macOS 10.14.4 and 26.7.3 (tier 2): presses 2 points beside a one point thin divider
+// drag it, in side by side and stacked split views, while thick and pane splitter dividers are grabbed on the
+// divider only (probe of mouse presses at offsets from a divider).
+// Test: tests/appkit-split-view-divider-grab.m (test_quirk_thin_divider_grab_zone)
+- (NSRect) _effectiveRectOfDividerAtIndex: (NSUInteger) index {
+    NSRect drawn = [self dividerRectAtIndex: index];
+    NSRect effective = drawn;
+
+    if (NS_EXTRA(NSSplitView, self)->_dividerStyle == NSSplitViewDividerStyleThin) {
+        if ([self isVertical]) {
+            effective.origin.x -= 2;
+            effective.size.width += 4;
+        } else {
+            effective.origin.y -= 2;
+            effective.size.height += 4;
+        }
+    }
+
+    id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
+
+    if ([delegate respondsToSelector: @selector(splitView:effectiveRect:forDrawnRect:ofDividerAtIndex:)])
+        effective = [delegate splitView: self effectiveRect: effective forDrawnRect: drawn ofDividerAtIndex: index];
+    return effective;
+}
+
 - (NSUInteger) dividerIndexAtPoint: (NSPoint) point {
     int i, count = [[self _arrangedList] count];
+    id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
+    BOOL hasAdditional = [delegate respondsToSelector: @selector(splitView:additionalEffectiveRectOfDividerAtIndex:)];
 
     for (i = 0; i < count - 1; i++) {
-        NSRect rect = [self dividerRectAtIndex: i];
-
-        if (NSMouseInRect(point, rect, [self isFlipped]))
+        // A collapsed subview keeps its old frame, which does not say where its divider is
+        if ([self isSubviewCollapsed: [[self _arrangedList] objectAtIndex: i]])
+            continue;
+        if (NSMouseInRect(point, [self _effectiveRectOfDividerAtIndex: i], [self isFlipped]))
+            return i;
+        if (hasAdditional && NSMouseInRect(point, [delegate splitView: self additionalEffectiveRectOfDividerAtIndex: i],
+                                           [self isFlipped]))
             return i;
     }
 
     return NSNotFound;
+}
+
+// The grab zone of a divider reaches over the edges of the subviews beside it, which would take the press
+- (NSView *) hitTest: (NSPoint) point {
+    NSView *superview = [self superview];
+
+    if (superview != nil && ![self isHidden]) {
+        NSPoint local = [self convertPoint: point fromView: superview];
+
+        if (NSMouseInRect(local, [self bounds], [self isFlipped]) && [self dividerIndexAtPoint: local] != NSNotFound)
+            return self;
+    }
+    return [super hitTest: point];
 }
 
 static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
@@ -926,15 +973,25 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     else
         cursor = [NSCursor resizeUpDownCursor];
 
+    id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
+
     for (i = 0; i < count - 1; i++) {
-        NSRect rect = [self dividerRectAtIndex: i];
+        NSRect rect = [self _effectiveRectOfDividerAtIndex: i];
 
-        // FIX
-        // The cursor is activated one pixel past NSMaxY(rect) if we don't do
-        // this, not sure where the problem is.
-        rect.origin.y -= 1.;
+        // A divider the delegate made undraggable (an empty rectangle) shows no resize cursor either
+        if (!NSIsEmptyRect(rect)) {
+            // FIX
+            // The cursor is activated one pixel past NSMaxY(rect) if we don't do
+            // this, not sure where the problem is.
+            rect.origin.y -= 1.;
 
-        [self addCursorRect: rect cursor: cursor];
+            [self addCursorRect: rect cursor: cursor];
+        }
+        if ([delegate respondsToSelector: @selector(splitView:additionalEffectiveRectOfDividerAtIndex:)]) {
+            rect = [delegate splitView: self additionalEffectiveRectOfDividerAtIndex: i];
+            if (!NSIsEmptyRect(rect))
+                [self addCursorRect: rect cursor: cursor];
+        }
     }
 }
 
