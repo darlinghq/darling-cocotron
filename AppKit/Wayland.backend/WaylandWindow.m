@@ -740,23 +740,6 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
                                            objectPath: [_display applicationMenuObjectPath]];
 }
 
-- (void) discardBuffer: (struct WaylandBuffer *) buffer {
-    if (buffer->buffer != NULL) {
-        [[_display renderManager] bufferDestroyed: buffer->buffer];
-        sendRequest(buffer->buffer, WP_BUFFER_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    }
-    if (buffer->data != NULL)
-        munmap(buffer->data, buffer->size);
-    if (buffer->surface != NULL)
-        CFRelease(buffer->surface);
-    memset(buffer, 0, sizeof(*buffer));
-}
-
-- (void) destroyBuffers {
-    for (int i = 0; i < 2; i++)
-        [self discardBuffer: &_buffers[i]];
-}
-
 // Unmapping an xdg surface requires a new configure sequence before it can be
 // shown again, so the role objects are destroyed and created again on show.
 - (BOOL) isPopupWaitingForParent { return _popupWaitingForParent; }
@@ -777,10 +760,6 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
     [_display unmapPopupsForParent: self];
 
-    if (_frameCallback != NULL) {
-        WL.wl_proxy_destroy(_frameCallback);
-        _frameCallback = NULL;
-    }
     if (_popup != NULL) {
         _popup = NULL;
         [_popupParent release];
@@ -798,7 +777,6 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _surfaceCommitted = YES;
     _toplevel = _xdgSurface = _layerSurface = NULL;
     [_surfaceOutputs removeAllObjects];
-    [self destroyBuffers];
 
     _mapped = NO;
     [self updateIdleInhibitor];
@@ -1612,241 +1590,6 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
                               owner: _context];
 }
 
-- (struct WaylandBuffer *) bufferWithWidth: (int32_t) width
-                                    height: (int32_t) height
-                                    format: (uint32_t) format
-{
-    struct WaylandBuffer *reusable = NULL;
-
-    WaylandRenderManager *render = [_display renderManager];
-    for (int i = 0; i < 2; i++) {
-        struct WaylandBuffer *buffer = &_buffers[i];
-        // A dma-buf the compositor rejected cannot be attached again; rebuild it as shm.
-        if (buffer->buffer != NULL && [render bufferCreationFailed: buffer->buffer])
-            [self discardBuffer: buffer];
-        if (buffer->busy) {
-            // With explicit synchronization there is no wl_buffer.release event.
-            if ([render releasePointSignalledForBuffer: buffer->buffer])
-                buffer->busy = NO;
-            else
-                continue;
-        }
-        if (buffer->buffer != NULL && buffer->width == width &&
-            buffer->height == height && buffer->format == format)
-            return buffer;
-        if (reusable == NULL)
-            reusable = buffer;
-    }
-    // Both buffers are still in use: present again when one is released.
-    if (reusable == NULL)
-        return NULL;
-
-    if (width < 1 || height < 1 || width > INT32_MAX / 4 ||
-        height > INT32_MAX / (width * 4))
-        return NULL;
-
-    [self discardBuffer: reusable];
-
-    int32_t stride = width * 4;
-    size_t size = (size_t) stride * (size_t) height;
-
-    // When the compositor advertised a format/modifier we can import, keep the pixels in an
-    // IOSurface and let the host export its memory as a dma-buf. The same IOSurface backs every
-    // frame in this slot, so GPU contents survive between commits and the CPU view below stays
-    // coherent. Fall back to wl_shm whenever any step is unavailable.
-    uint32_t drmFormat = 0;
-    uint64_t modifier = 0;
-    BOOL needsAlpha = format == WP_SHM_FORMAT_ARGB8888;
-    // Onyx2D produces premultiplied 8-bit ARGB pixels. Request a wide format only when the
-    // producer supplies half-float pixels; a plain window buffer must stay 8-bit.
-    if ([render preferredFormat: &drmFormat modifier: &modifier forSurface: _surface
-                      needsAlpha: needsAlpha
-                     pixelFormat: WaylandRenderPixelFormat8Bit]) {
-        // GPU drivers that import a linear dma-buf need its rows to start at a multiple of the
-        // hardware pitch alignment (up to 256 bytes); a compositor that samples the buffer with
-        // a GPU shows a window sheared when its row length is not so aligned. Pad the rows of
-        // the surface: the compositor is given the real stride of the surface, and the pixel
-        // copy below already honours it.
-        size_t pitch = ((size_t) stride + 255) & ~(size_t) 255;
-        size_t surfaceSize = pitch * (size_t) height;
-        size_t pageSize = (size_t) getpagesize();
-        size_t allocSize = (size_t) ((surfaceSize + pageSize - 1) / pageSize) * pageSize;
-        if (allocSize >= surfaceSize) {
-            NSMutableDictionary *properties = [NSMutableDictionary dictionary];
-            [properties setObject: [NSNumber numberWithInt: width] forKey: (id) kIOSurfaceWidth];
-            [properties setObject: [NSNumber numberWithInt: height] forKey: (id) kIOSurfaceHeight];
-            [properties setObject: [NSNumber numberWithUnsignedInt: 4]
-                           forKey: (id) kIOSurfaceBytesPerElement];
-            [properties setObject: [NSNumber numberWithUnsignedLong: pitch]
-                           forKey: (id) kIOSurfaceBytesPerRow];
-            [properties setObject: [NSNumber numberWithUnsignedLongLong: allocSize]
-                           forKey: (id) kIOSurfaceAllocSize];
-            [properties setObject: [NSNumber numberWithUnsignedInt: 'BGRA']
-                           forKey: (id) kIOSurfacePixelFormat];
-
-            IOSurfaceRef surface = IOSurfaceCreate((CFDictionaryRef) properties);
-            if (surface != NULL) {
-                struct wl_proxy *proxy =
-                        [render newBufferForIOSurface: surface
-                                               format: drmFormat
-                                             modifier: modifier
-                                            forSurface: _surface
-                                                width: width
-                                               height: height
-                                               offset: 0
-                                               stride: (uint32_t) pitch];
-                if (proxy != NULL) {
-                    // create_immed has no dispatcher of its own. Without explicit synchronization
-                    // the compositor still sends wl_buffer.release, which frees this slot.
-                    WL.wl_proxy_add_dispatcher(proxy, WaylandDispatch,
-                                               (void *) (uintptr_t) WaylandObjectBuffer, self);
-                    reusable->buffer = proxy;
-                    reusable->surface = surface;
-                    reusable->width = width;
-                    reusable->height = height;
-                    reusable->format = format;
-                    reusable->drmFormat = drmFormat;
-                    reusable->modifier = modifier;
-                    return reusable;
-                }
-                CFRelease(surface);
-            }
-        }
-    }
-
-    if (_display->_shm == NULL)
-        return NULL;
-    int fd = WaylandCreateAnonymousFile(size);
-    if (fd < 0) {
-        NSLog(@"Wayland backend: cannot allocate a %dx%d window buffer", width,
-              height);
-        return NULL;
-    }
-
-    void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (data == MAP_FAILED) {
-        NSLog(@"Wayland backend: cannot map a %dx%d window buffer: %s", width,
-              height, strerror(errno));
-        close(fd);
-        return NULL;
-    }
-
-    // libwayland duplicates the descriptor when it marshals the request.
-    union wl_argument poolArgs[3] = {{.o = NULL}, {.h = fd}, {.i = (int32_t) size}};
-    struct wl_proxy *pool = WaylandCreateObject(_display->_shm, WP_SHM_CREATE_POOL,
-                                                &wl_shm_pool_interface, poolArgs,
-                                                0, nil);
-    close(fd);
-
-    union wl_argument bufferArgs[6] = {{.o = NULL},    {.i = 0},
-                                       {.i = width},   {.i = height},
-                                       {.i = stride},  {.u = format}};
-    struct wl_proxy *proxy = WaylandCreateObject(pool, WP_SHM_POOL_CREATE_BUFFER,
-                                                 &wl_buffer_interface, bufferArgs,
-                                                 WaylandObjectBuffer, self);
-    sendRequest(pool, WP_SHM_POOL_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-
-    reusable->buffer = proxy;
-    reusable->data = data;
-    reusable->size = size;
-    reusable->width = width;
-    reusable->height = height;
-    reusable->format = format;
-    return reusable;
-}
-
-// Copies the current content into a shm buffer and commits it, at most once
-// per frame callback.
-- (void) presentIfPossible {
-    if (!_needsPresent || !_mapped || !_configured || _configureUpdatePending || _frameCallback != NULL ||
-        [_cgsWindow toplevelFullscreenSettling] || _context == nil)
-        return;
-
-    O2Surface *surface = [_context surface];
-    size_t width = O2SurfaceGetWidth(surface);
-    size_t height = O2SurfaceGetHeight(surface);
-    size_t sourceStride = O2SurfaceGetBytesPerRow(surface);
-    const uint8_t *pixels = O2SurfaceGetPixelBytes(surface);
-    if (pixels == NULL || width == 0 || height == 0 || sourceStride < width * 4)
-        return;
-
-    // Onyx2D's premultiplied, little-endian ARGB is wl_shm's ARGB8888.
-    uint32_t format = _isOpaque ? WP_SHM_FORMAT_XRGB8888 : WP_SHM_FORMAT_ARGB8888;
-    struct WaylandBuffer *buffer = [self bufferWithWidth: (int32_t) width
-                                                  height: (int32_t) height
-                                                  format: format];
-    if (buffer == NULL) {
-        // An explicitly synchronized buffer has no wl_buffer.release event. When its timeline has
-        // not been signalled yet, ask for another frame callback instead of waiting forever for an
-        // event the compositor will not send.
-        BOOL waitingForExplicitRelease = NO;
-        for (int i = 0; i < 2; i++)
-            if (_buffers[i].busy && _buffers[i].surface != NULL)
-                waitingForExplicitRelease = YES;
-        if (waitingForExplicitRelease && _frameCallback == NULL) {
-            union wl_argument args[1] = {{.o = NULL}};
-            _frameCallback = WaylandCreateObject(_surface, WP_SURFACE_FRAME,
-                                                 &wl_callback_interface, args,
-                                                 WaylandObjectFrameCallback, self);
-            [_display flush];
-        }
-        return;
-    }
-
-    // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
-    if (buffer->surface != NULL) {
-        if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
-            return;
-        uint8_t *destination = (uint8_t *) IOSurfaceGetBaseAddressOfPlane(buffer->surface, 0);
-        size_t destinationStride = IOSurfaceGetBytesPerRowOfPlane(buffer->surface, 0);
-        if (destination != NULL && destinationStride >= width * 4) {
-            for (size_t row = 0; row < height; row++)
-                memcpy(destination + row * destinationStride,
-                       pixels + row * sourceStride, width * 4);
-        }
-        IOSurfaceUnlock(buffer->surface, 0, NULL);
-    } else {
-        for (size_t row = 0; row < height; row++)
-            memcpy((uint8_t *) buffer->data + row * width * 4,
-                   pixels + row * sourceStride, width * 4);
-    }
-
-    union wl_argument args[4] = {{.o = (struct wl_object *) buffer->buffer},
-                                 {.i = 0},
-                                 {.i = 0}};
-    if (_display->_compositorVersion >= 3) {
-        union wl_argument scale[1] = {{.i = _fractionalScale ? 1 : _bufferScale}};
-        WaylandMarshal(_surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scale);
-    }
-    NSSize logical = [self logicalSurfaceSize];
-    if (_viewport) {
-        union wl_argument destination[] = {{.i = (int32_t)logical.width}, {.i = (int32_t)logical.height}};
-        WaylandMarshal(_viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
-    }
-    WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, args);
-
-    args[0].i = 0;
-    args[1].i = 0;
-    args[2].i = _display->_compositorVersion >= 4 ? (int32_t)width : (int32_t)logical.width;
-    args[3].i = _display->_compositorVersion >= 4 ? (int32_t)height : (int32_t)logical.height;
-    WaylandMarshal(_surface,
-                   _display->_compositorVersion >= 4 ? WP_SURFACE_DAMAGE_BUFFER
-                                                     : WP_SURFACE_DAMAGE,
-                   NULL, 0, args);
-
-    args[0].o = NULL;
-    _frameCallback = WaylandCreateObject(_surface, WP_SURFACE_FRAME,
-                                         &wl_callback_interface, args,
-                                         WaylandObjectFrameCallback, self);
-
-    // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
-    [[_display renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
-    [self commitSurface];
-    buffer->busy = YES;
-    _needsPresent = NO;
-    [_display flush];
-}
-
 #pragma mark - Events
 
 - (void) handleEvent: (uint32_t) opcode
@@ -1866,21 +1609,6 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     case WaylandObjectToplevelSession:
         // The event only says the compositor used the state saved under this name; the state itself
         // arrives with the following configure, which is handled as an ordinary toplevel configure.
-        break;
-
-    case WaylandObjectFrameCallback:
-        if (proxy == _frameCallback) {
-            WL.wl_proxy_destroy(_frameCallback);
-            _frameCallback = NULL;
-            [self presentIfPossible];
-        }
-        break;
-
-    case WaylandObjectBuffer:
-        for (int i = 0; i < 2; i++)
-            if (_buffers[i].buffer == proxy)
-                _buffers[i].busy = NO;
-        [self presentIfPossible];
         break;
 
     default:
