@@ -32,6 +32,7 @@
 #import <AppKit/AppKit.h>
 #import "../AppKit/NSMenu.subproj/NSMenuWindow.h"
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -183,10 +184,20 @@ static NSTimer *poll(void (^block)(NSTimer *)) {
     return timer;
 }
 
+// One window serves every test that shows the picker. On the Wayland backend a menu opened from a
+// window created after an earlier menu was shown and dismissed is not shown at all (the pop-up call
+// returns at once), which is not what these tests are about.
 static NSWindow *makeHost(void) {
-    NSWindow *host = [[NSWindow alloc] initWithContentRect: NSMakeRect(400, 400, 500, 400)
-                                                 styleMask: NSWindowStyleMaskTitled backing: NSBackingStoreBuffered defer: NO];
-    [host makeKeyAndOrderFront: nil];
+    static NSWindow *host;
+
+    if (host == nil) {
+        host = [[NSWindow alloc] initWithContentRect: NSMakeRect(400, 400, 500, 400)
+                                           styleMask: NSWindowStyleMaskTitled backing: NSBackingStoreBuffered defer: NO];
+        [host makeKeyAndOrderFront: nil];
+        // A menu is shown for the key window: on Wayland the compositor makes a new window key a moment
+        // after it is ordered in, and a menu opened before that is not shown.
+        spin(3.0, ^BOOL { return [host isKeyWindow]; });
+    }
     return host;
 }
 
@@ -223,7 +234,6 @@ static void test_main_queue_runs_while_picker_is_up(void) {
     CHECK(finished);
     CHECK(ranWhileUp);
     spin(0.3, nil);
-    [host close];
 }
 
 // The picker is asked for its services inside the call and shows up only after it has returned.
@@ -254,7 +264,6 @@ static void test_show_returns_before_presenting(void) {
     CHECK(returnedWhenSeen);                  // it appeared after show had returned
     spin(0.3, nil);
     CHECK(openMenuWindow() == nil);
-    [host close];
 }
 
 @interface FlippedView : NSView
@@ -330,7 +339,7 @@ static void test_placement(void) {
     checkPlacement(pickerFrame(flipped, rect, NSMaxYEdge), anchor, 3, "flipped maxY");
     checkPlacement(pickerFrame(flipped, rect, NSMinXEdge), anchor, 0, "flipped minX");
     checkPlacement(pickerFrame(flipped, rect, NSMaxXEdge), anchor, 1, "flipped maxX");
-    [host close];
+    [flipped removeFromSuperview];
 }
 
 // QUIRK: a second show before the first has presented replaces it: the delegate is asked in each call and
@@ -365,7 +374,6 @@ static void test_second_show_replaces_the_first(void) {
     spin(0.3, nil);
     CHECK(windows == 1);
     checkPlacement(frame, screenRect(view, second), 2, "second show");
-    [host close];
 }
 
 // QUIRK: a show made while the picker is up leaves it alone: the delegate is asked, then told
@@ -406,7 +414,6 @@ static void test_show_while_up_is_ignored(void) {
     CHECK(delegate->asked == 2);
     CHECK([log_ isEqual: [NSArray arrayWithObject: @"didChoose-nil"]]);
     CHECK(NSEqualRects(before, after));
-    [host close];
 }
 
 // -close before the picker is on screen cancels the pending presentation.
@@ -430,13 +437,24 @@ static void test_close_before_presenting(void) {
     spin(0.6, nil);
     [watch invalidate];
     CHECK(!appeared);
-    [host close];
 }
 
-#define RUN(t) do { @try { t; } @catch (id e) { fprintf(stderr, "FAIL: %s raised %s\n", #t, [[e description] UTF8String]); failures++; } } while (0)
+static int onlyCount;
+static char **onlyNames; // argv[1...]: run only the tests whose name contains one of them
+static BOOL selected(const char *name) {
+    int i;
 
-int main(void) {
+    for (i = 0; i < onlyCount; i++)
+        if (strstr(name, onlyNames[i]) != NULL)
+            return YES;
+    return onlyCount == 0;
+}
+#define RUN(t) do { if (!selected(#t)) break; @try { t; } @catch (id e) { fprintf(stderr, "FAIL: %s raised %s\n", #t, [[e description] UTF8String]); failures++; } } while (0)
+
+int main(int argc, char **argv) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    onlyCount = argc - 1;
+    onlyNames = argv + 1;
     [NSApplication sharedApplication];
     RUN(test_delegate_services_and_choice());
     RUN(test_perform_notifies_the_service_delegate());
