@@ -53,12 +53,11 @@ while read -r name x y w h kind; do
     grep -q 'Client accepts input or input focus: False' <<< "$props" && input=no
     grep -q 'Client accepts input or input focus: True' <<< "$props" && input=yes
     eval "$(xdotool getwindowgeometry --shell "$id")"
-    # The frame AppKit reports is the window system window: a titled window frame includes the strip of
-    # its in-window main menu, so its height is not the content height asked for. The window must sit at the
-    # origin it was asked for, with the height of its frame.
+    # The frame AppKit reports is the window system window. The program has no main menu, so no window has a
+    # strip of the in-window menu and the frame is the content rect that was asked for.
     read -r rx ry rw rh <<< "$(sed -n "s/^WIN $name \([^ ]*\) \([^ ]*\) \([^ ]*\) \([^ ]*\) .*/\1 \2 \3 \4/p" "$out")"
-    if [ "$rx,$ry,$rw" != "$x,$y,$w" ] || [ "${rh%.*}" -lt "$h" ]; then
-        fail "$name: AppKit reports frame '$rx $ry $rw $rh', expected origin $x,$y, width $w, height at least $h"
+    if [ "$rx,$ry,$rw" != "$x,$y,$w" ] || [ "$rh" != "$h" ]; then
+        fail "$name: AppKit reports frame '$rx $ry $rw $rh', expected origin $x,$y, width $w, height $h"
         continue
     fi
     wantX=$x wantY=$((screen_h - y - rh))
