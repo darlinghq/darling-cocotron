@@ -27,18 +27,6 @@
 
 @class NSWindow, NSColorSpace, O2Context, WaylandSubWindow, NSCGSInputMethod;
 
-struct WaylandBuffer {
-    struct wl_proxy *buffer;
-    void *data;         // wl_shm mapping; NULL for a dma-buf buffer
-    size_t size;
-    IOSurfaceRef surface; // retained while the buffer is attached
-    int32_t width, height;
-    uint32_t format;    // wl_shm format, used to reuse a matching buffer
-    uint32_t drmFormat; // DRM format of a dma-buf attachment
-    uint64_t modifier;
-    BOOL busy; // attached and not yet released by the compositor
-};
-
 // The role (xdg-shell or layer-shell) a window's wl_surface was given.
 typedef enum {
     WaylandSurfaceRoleNone,
@@ -48,7 +36,7 @@ typedef enum {
 } WaylandSurfaceRole;
 
 // A top-level window: an xdg_toplevel whose content is Onyx2D's CPU rendering,
-// copied into wl_shm buffers.
+// shown by the CoreGraphics window it is made on (see -presentBacking).
 @interface WaylandWindow : CGWindow {
     NSWindow *_delegate;
     // The window system's window: it owns the wl_surface and the xdg-shell and layer-shell objects of the window (the
@@ -88,7 +76,6 @@ typedef enum {
     uint32_t _popupGrabSerial;
     uint32_t _repositionToken;
     int32_t _pendingPopupX, _pendingPopupY;
-    struct wl_proxy *_frameCallback;
     // Per-surface color objects and the compositor session this toplevel belongs to.
     struct wl_proxy *_colorSurface, *_representationSurface, *_surfaceFeedback, *_toplevelSession;
     // The compositor's preferred content description, when the application has not chosen one.
@@ -108,10 +95,8 @@ typedef enum {
     BOOL _restoringSessionToplevel;
     // Once a surface has committed, a saved session state can no longer be restored on it.
     BOOL _surfaceCommitted;
-    struct WaylandBuffer _buffers[2];
     int32_t _pendingWidth, _pendingHeight;
     // The size of the surface the compositor last saw committed (0 before the first commit): what it knows of the size.
-    int32_t _committedWidth, _committedHeight;
     // The configure that is pending has the toplevel tiled or being resized, or answers a request for the decoration mode.
     BOOL _pendingTiled, _pendingResizing, _pendingAnswersDecoration;
     BOOL _pendingActivated;
@@ -136,12 +121,10 @@ typedef enum {
     BOOL _reportingActivation;
     BOOL _configured;
     BOOL _toplevelIconSet; // the compositor was given an icon for the toplevel
-    BOOL _needsPresent;
     BOOL _activated;
     NSMutableSet *_surfaceOutputs;
     int32_t _bufferScale; // Integer output fallback, not fractional wire scale.
-    uint32_t _preferredScale120, _renderScale120;
-    struct wl_proxy *_fractionalScale, *_viewport;
+    uint32_t _renderScale120;
     BOOL _scaleUpdatePending, _subwindowRedrawPending, _subwindowRedrawNeeded;
     BOOL _clientDecorated, _pendingClientDecorated, _decorationForcedClient;
     int _titlebarKind; // the CGSToplevelTitlebarKind NSWindow asked for
@@ -184,7 +167,6 @@ typedef enum {
 - (int32_t) bufferScale;
 - (uint32_t) renderScale120;
 - (uint32_t) refreshMillihertz;
-- (void) preferredScaleChanged: (uint32_t) scale120;
 - (void) outputRemoved: (struct wl_proxy *) output;
 - (void) scheduleScaleUpdate;
 // An output was added, removed or changed mode: re-decide fullscreen once the

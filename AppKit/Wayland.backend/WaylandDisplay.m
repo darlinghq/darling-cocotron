@@ -101,8 +101,6 @@ int WaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
             case WaylandObjectToplevel:
             case WaylandObjectPopup:
             case WaylandObjectDecoration:
-            case WaylandObjectFrameCallback:
-            case WaylandObjectBuffer:
             case WaylandObjectLayerSurface:
             case WaylandObjectToplevelSession:
                 [(WaylandWindow *) object handleEvent: opcode

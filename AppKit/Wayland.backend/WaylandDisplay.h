@@ -58,8 +58,6 @@ typedef enum {
     WaylandObjectToplevel,
     WaylandObjectPopup,
     WaylandObjectDecoration,
-    WaylandObjectFrameCallback,
-    WaylandObjectBuffer,
     WaylandObjectFractionalScale,
     WaylandObjectLockedPointer,
     WaylandObjectRelativePointer,

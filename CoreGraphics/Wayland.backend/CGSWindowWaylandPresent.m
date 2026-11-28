@@ -1,0 +1,449 @@
+/* Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+ of the Software, and to permit persons to whom the Software is furnished to do
+ so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE. */
+
+// What a UI layer's toplevel window shows of the backing it draws (see -presentBackingBytes:... in CGSWindow.h): the
+// window keeps the backing and the damage until the compositor can take a frame, copies the backing into the free one of
+// two reusable buffers (a dma-buf over an IOSurface when the compositor takes one, else wl_shm) when the frame callback of
+// the previous frame has come, scales it with the fractional-scale and viewport objects of its surface, and commits.
+
+#import "CGSWindowWayland.h"
+#import "WaylandLibrary.h"
+#import "WaylandProtocol.h"
+#import "WaylandRender.h"
+
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSNumber.h>
+#import <Foundation/NSString.h>
+#import <sys/mman.h>
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
+
+static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPresentBuffer *buffer) {
+    if (buffer->buffer != NULL) {
+        [[connection renderManager] bufferDestroyed: buffer->buffer];
+        WaylandMarshal(buffer->buffer, WP_BUFFER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
+                       (union wl_argument[1]) {{.o = NULL}});
+    }
+    if (buffer->data != NULL)
+        munmap(buffer->data, buffer->size);
+    if (buffer->surface != NULL)
+        CFRelease(buffer->surface);
+    memset(buffer, 0, sizeof(*buffer));
+}
+
+@implementation CGSWindowWayland (Present)
+
+#pragma mark - The scale objects of the surface
+
+// The fractional-scale object tells the scale the compositor prefers for the surface, and the viewport scales the buffer
+// to the window's size in points. Both belong to the wl_surface, so they follow it (see -recreateToplevelWithAttributes:).
+- (void) createPresentScaleObjects {
+    if (_uiFractionalScale != NULL || _surface == NULL)
+        return;
+    struct wl_proxy *manager = [_waylandConnection fractionalScaleManager];
+    struct wl_proxy *viewporter = [_waylandConnection viewporter];
+    if (manager == NULL || viewporter == NULL)
+        return;
+    union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
+    _uiFractionalScale = [_waylandConnection createObject: manager
+                                                   opcode: WP_FRACTIONAL_MANAGER_GET_SCALE
+                                                interface: &wp_fractional_scale_v1_interface
+                                                arguments: args
+                                                     kind: CGSWaylandObjectFractionalScale
+                                                   object: self];
+    if (_uiFractionalScale == NULL)
+        return;
+    args[0].o = NULL;
+    _uiViewport = [_waylandConnection createObject: viewporter
+                                            opcode: WP_VIEWPORTER_GET_VIEWPORT
+                                         interface: &wp_viewport_interface
+                                         arguments: args
+                                              kind: CGSWaylandObjectNone
+                                            object: nil];
+}
+
+- (void) destroyPresentScaleObjects {
+    if (_uiFractionalScale != NULL)
+        WaylandMarshal(_uiFractionalScale, WP_FRACTIONAL_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
+                       (union wl_argument[1]) {{.o = NULL}});
+    if (_uiViewport != NULL)
+        WaylandMarshal(_uiViewport, WP_VIEWPORT_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
+                       (union wl_argument[1]) {{.o = NULL}});
+    _uiFractionalScale = _uiViewport = NULL;
+    _uiPreferredScale120 = 0;
+}
+
+- (uint32_t) toplevelPreferredScale120 {
+    if (!_ui)
+        return 0;
+    [self createPresentScaleObjects];
+    return _uiPreferredScale120;
+}
+
+- (void) preferredScaleChanged: (uint32_t) scale120 {
+    if (_uiFractionalScale == NULL || scale120 == 0 || scale120 == _uiPreferredScale120)
+        return;
+    _uiPreferredScale120 = scale120;
+    CGSToplevelEvent event = {.kind = kCGSToplevelEventPreferredScaleChanged, .rect = CGRectNull};
+    [self postToplevelEvent: &event];
+}
+
+- (CGSize) presentedBackingLogicalSize {
+    return _uiCommittedSize;
+}
+
+- (void) setPresentedBackingScale: (uint32_t) scale120 integerScale: (int32_t) integerScale logicalSize: (CGSize) logicalSize {
+    _uiBufferScale = integerScale > 0 ? integerScale : 1;
+    _uiBackingScale120 = scale120;
+    _uiLogicalSize = logicalSize;
+}
+
+#pragma mark - The backing
+
+- (BOOL) presentBackingBytes: (const void *) bytes
+                       width: (size_t) width
+                      height: (size_t) height
+                 bytesPerRow: (size_t) rowBytes
+                      damage: (CGRect) damage
+                      opaque: (BOOL) opaque
+                       owner: (id) owner {
+    if (!_ui || _surface == NULL || bytes == NULL || owner == nil || width == 0 || height == 0 ||
+        width > INT32_MAX / 4 || height > INT32_MAX / (width * 4) || rowBytes < width * 4)
+        return NO;
+
+    [owner retain];
+    [_uiBacking release];
+    _uiBacking = owner;
+    _uiBackingBytes = bytes;
+    _uiBackingWidth = width;
+    _uiBackingHeight = height;
+    _uiBackingRowBytes = rowBytes;
+    _uiBackingOpaque = opaque;
+
+    CGRect part = CGRectIntersection(CGRectIntegral(damage), CGRectMake(0, 0, width, height));
+    if (!CGRectIsNull(part) && part.size.width >= 1 && part.size.height >= 1) {
+        _uiBackingDamage = _uiBackingPending ? CGRectUnion(_uiBackingDamage, part) : part;
+        _uiBackingPending = YES;
+    }
+    [self presentBackingIfPossible];
+    return YES;
+}
+
+- (void) discardPresentedBacking {
+    [_uiBacking release];
+    _uiBacking = nil;
+    _uiBackingBytes = NULL;
+    _uiBackingPending = NO;
+    _uiBackingDamage = CGRectNull;
+}
+
+- (void) toplevelConfigureApplied {
+    if (!_ui)
+        return;
+    _uiConfigureApplied = YES;
+    _uiConfigureUnapplied = NO;
+    [self presentBackingIfPossible];
+}
+
+// The window is not shown any more (the role is gone, or the surface is unmapped): what the compositor holds goes with it. The
+// backing stays, to be shown again with the next showing.
+- (void) presentSurfaceHidden {
+    _uiCommittedSize = CGSizeZero;
+    if (_uiFrameCallback != NULL) {
+        WL.wl_proxy_destroy(_uiFrameCallback);
+        _uiFrameCallback = NULL;
+    }
+    for (int i = 0; i < 2; i++)
+        discardBuffer(_waylandConnection, &_uiBuffers[i]);
+    _uiConfigureApplied = _uiConfigureUnapplied = NO;
+    if (_uiBacking != nil) {
+        _uiBackingPending = YES;
+        _uiBackingDamage = CGRectMake(0, 0, _uiBackingWidth, _uiBackingHeight);
+    }
+}
+
+- (void) presentSurfaceShown {
+    _uiConfigureApplied = _uiConfigureUnapplied = NO;
+}
+
+- (void) presentTeardown {
+    [self presentSurfaceHidden];
+    [self discardPresentedBacking];
+    [self destroyPresentScaleObjects];
+}
+
+- (void) commitToplevelStateChanges {
+    if (!_ui || _surface == NULL || !_shown || _role == CGSWaylandRoleNone || !_uiConfigureApplied)
+        return;
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [_waylandConnection flush];
+}
+
+#pragma mark - Buffers
+
+// The free buffer of the two for a frame of this size and format, made when it has none that fits. NULL while both are held by
+// the compositor (the release asks for the frame again).
+- (struct CGSWaylandPresentBuffer *) presentBufferWithWidth: (int32_t) width height: (int32_t) height format: (uint32_t) format {
+    struct CGSWaylandPresentBuffer *reusable = NULL;
+    WaylandRenderManager *render = [_waylandConnection renderManager];
+    for (int i = 0; i < 2; i++) {
+        struct CGSWaylandPresentBuffer *buffer = &_uiBuffers[i];
+        // A dma-buf the compositor rejected cannot be attached again; rebuild it as shm.
+        if (buffer->buffer != NULL && [render bufferCreationFailed: buffer->buffer])
+            discardBuffer(_waylandConnection, buffer);
+        if (buffer->busy) {
+            // With explicit synchronization there is no wl_buffer.release event.
+            if ([render releasePointSignalledForBuffer: buffer->buffer])
+                buffer->busy = NO;
+            else
+                continue;
+        }
+        if (buffer->buffer != NULL && buffer->width == width && buffer->height == height && buffer->format == format)
+            return buffer;
+        if (reusable == NULL)
+            reusable = buffer;
+    }
+    // Both buffers are still in use: present again when one is released.
+    if (reusable == NULL)
+        return NULL;
+
+    if (width < 1 || height < 1 || width > INT32_MAX / 4 || height > INT32_MAX / (width * 4))
+        return NULL;
+
+    discardBuffer(_waylandConnection, reusable);
+
+    int32_t stride = width * 4;
+    size_t size = (size_t) stride * (size_t) height;
+
+    // When the compositor advertised a format/modifier it can import, the pixels live in an IOSurface whose memory the host
+    // exports as a dma-buf. The same IOSurface backs every frame of the slot, so GPU contents survive between commits and
+    // the CPU view the copy writes to stays coherent. Any step that is not available falls back to wl_shm.
+    uint32_t drmFormat = 0;
+    uint64_t modifier = 0;
+    BOOL needsAlpha = format == WP_SHM_FORMAT_ARGB8888;
+    // The backing is premultiplied 8-bit ARGB, so a plain 8-bit format is asked for.
+    if ([render preferredFormat: &drmFormat modifier: &modifier forSurface: _surface
+                      needsAlpha: needsAlpha
+                     pixelFormat: WaylandRenderPixelFormat8Bit]) {
+        // GPU drivers that import a linear dma-buf need its rows to start at a multiple of the hardware pitch alignment (up
+        // to 256 bytes); a compositor that samples the buffer with a GPU shows a window sheared when its row length is
+        // not so aligned. The rows are padded, the compositor is given the real stride, and the copy honours it.
+        size_t pitch = ((size_t) stride + 255) & ~(size_t) 255;
+        size_t surfaceSize = pitch * (size_t) height;
+        size_t pageSize = (size_t) getpagesize();
+        size_t allocSize = (size_t) ((surfaceSize + pageSize - 1) / pageSize) * pageSize;
+        if (allocSize >= surfaceSize) {
+            NSMutableDictionary *properties = [NSMutableDictionary dictionary];
+            [properties setObject: [NSNumber numberWithInt: width] forKey: (id) kIOSurfaceWidth];
+            [properties setObject: [NSNumber numberWithInt: height] forKey: (id) kIOSurfaceHeight];
+            [properties setObject: [NSNumber numberWithUnsignedInt: 4] forKey: (id) kIOSurfaceBytesPerElement];
+            [properties setObject: [NSNumber numberWithUnsignedLong: pitch] forKey: (id) kIOSurfaceBytesPerRow];
+            [properties setObject: [NSNumber numberWithUnsignedLongLong: allocSize] forKey: (id) kIOSurfaceAllocSize];
+            [properties setObject: [NSNumber numberWithUnsignedInt: 'BGRA'] forKey: (id) kIOSurfacePixelFormat];
+
+            IOSurfaceRef surface = IOSurfaceCreate((CFDictionaryRef) properties);
+            if (surface != NULL) {
+                struct wl_proxy *proxy = [render newBufferForIOSurface: surface
+                                                                format: drmFormat
+                                                              modifier: modifier
+                                                            forSurface: _surface
+                                                                 width: width
+                                                                height: height
+                                                                offset: 0
+                                                                stride: (uint32_t) pitch];
+                if (proxy != NULL) {
+                    // create_immed has no dispatcher of its own. Without explicit synchronization the compositor still
+                    // sends wl_buffer.release, which frees this slot.
+                    [_waylandConnection attachDispatcherTo: proxy kind: CGSWaylandObjectPresentBuffer object: self];
+                    reusable->buffer = proxy;
+                    reusable->surface = surface;
+                    reusable->width = width;
+                    reusable->height = height;
+                    reusable->format = format;
+                    return reusable;
+                }
+                CFRelease(surface);
+            }
+        }
+    }
+
+    if (_waylandConnection->_shm == NULL)
+        return NULL;
+    int fd = WaylandCreateAnonymousFile(size);
+    if (fd < 0) {
+        NSLog(@"CoreGraphics Wayland backend: cannot allocate a %dx%d window buffer", width, height);
+        return NULL;
+    }
+    void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (data == MAP_FAILED) {
+        NSLog(@"CoreGraphics Wayland backend: cannot map a %dx%d window buffer: %s", width, height, strerror(errno));
+        close(fd);
+        return NULL;
+    }
+
+    // libwayland duplicates the descriptor when it marshals the request.
+    union wl_argument poolArgs[3] = {{.o = NULL}, {.h = fd}, {.i = (int32_t) size}};
+    struct wl_proxy *pool = [_waylandConnection createObject: _waylandConnection->_shm
+                                                      opcode: WP_SHM_CREATE_POOL
+                                                   interface: &wl_shm_pool_interface
+                                                   arguments: poolArgs
+                                                        kind: CGSWaylandObjectNone
+                                                      object: nil];
+    close(fd);
+    if (pool == NULL) {
+        munmap(data, size);
+        return NULL;
+    }
+    union wl_argument bufferArgs[6] = {{.o = NULL}, {.i = 0}, {.i = width}, {.i = height}, {.i = stride}, {.u = format}};
+    struct wl_proxy *proxy = [_waylandConnection createObject: pool
+                                                       opcode: WP_SHM_POOL_CREATE_BUFFER
+                                                    interface: &wl_buffer_interface
+                                                    arguments: bufferArgs
+                                                         kind: CGSWaylandObjectPresentBuffer
+                                                       object: self];
+    WaylandMarshal(pool, WP_SHM_POOL_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, (union wl_argument[1]) {{.o = NULL}});
+    if (proxy == NULL) {
+        munmap(data, size);
+        return NULL;
+    }
+    reusable->buffer = proxy;
+    reusable->data = data;
+    reusable->size = size;
+    reusable->width = width;
+    reusable->height = height;
+    reusable->format = format;
+    return reusable;
+}
+
+- (void) presentBufferEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy {
+    if (opcode != WP_BUFFER_EV_RELEASE)
+        return;
+    for (int i = 0; i < 2; i++)
+        if (_uiBuffers[i].buffer == proxy)
+            _uiBuffers[i].busy = NO;
+    [self presentBackingIfPossible];
+}
+
+- (void) frameCallbackDone: (struct wl_proxy *) callback {
+    if (callback != _uiFrameCallback)
+        return;
+    WL.wl_proxy_destroy(_uiFrameCallback);
+    _uiFrameCallback = NULL;
+    [self presentBackingIfPossible];
+}
+
+#pragma mark - Presenting
+
+- (struct wl_proxy *) newFrameCallback {
+    union wl_argument args[1] = {{.o = NULL}};
+    return [_waylandConnection createObject: _surface
+                                     opcode: WP_SURFACE_FRAME
+                                  interface: &wl_callback_interface
+                                  arguments: args
+                                       kind: CGSWaylandObjectFrameCallback
+                                     object: self];
+}
+
+// Copies the backing into a buffer and commits it, at most once per frame callback, and only while the window is ready: shown,
+// configured, the last configure applied by the UI layer, and no change of fullscreen waiting for the compositor's answer.
+- (void) presentBackingIfPossible {
+    if (!_uiBackingPending || !_ui || !_shown || _role == CGSWaylandRoleNone || _surface == NULL || !_uiConfigureApplied ||
+        _uiConfigureUnapplied || _uiFrameCallback != NULL || _uiFullscreenSettling || _uiBacking == nil)
+        return;
+
+    size_t width = _uiBackingWidth, height = _uiBackingHeight;
+    size_t sourceStride = _uiBackingRowBytes;
+    const uint8_t *pixels = _uiBackingBytes;
+    if (pixels == NULL)
+        return;
+
+    // The backing's premultiplied, little-endian ARGB is wl_shm's ARGB8888.
+    uint32_t format = _uiBackingOpaque ? WP_SHM_FORMAT_XRGB8888 : WP_SHM_FORMAT_ARGB8888;
+    struct CGSWaylandPresentBuffer *buffer = [self presentBufferWithWidth: (int32_t) width height: (int32_t) height format: format];
+    if (buffer == NULL) {
+        // An explicitly synchronized buffer has no wl_buffer.release event. When its timeline has not been signalled yet, ask
+        // for another frame callback instead of waiting forever for an event the compositor will not send.
+        BOOL waitingForExplicitRelease = NO;
+        for (int i = 0; i < 2; i++)
+            if (_uiBuffers[i].busy && _uiBuffers[i].surface != NULL)
+                waitingForExplicitRelease = YES;
+        if (waitingForExplicitRelease && _uiFrameCallback == NULL) {
+            _uiFrameCallback = [self newFrameCallback];
+            [_waylandConnection flush];
+        }
+        return;
+    }
+
+    // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
+    if (buffer->surface != NULL) {
+        if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
+            return;
+        uint8_t *destination = (uint8_t *) IOSurfaceGetBaseAddressOfPlane(buffer->surface, 0);
+        size_t destinationStride = IOSurfaceGetBytesPerRowOfPlane(buffer->surface, 0);
+        if (destination != NULL && destinationStride >= width * 4) {
+            for (size_t row = 0; row < height; row++)
+                memcpy(destination + row * destinationStride, pixels + row * sourceStride, width * 4);
+        }
+        IOSurfaceUnlock(buffer->surface, 0, NULL);
+    } else {
+        for (size_t row = 0; row < height; row++)
+            memcpy((uint8_t *) buffer->data + row * width * 4, pixels + row * sourceStride, width * 4);
+    }
+
+    uint32_t compositorVersion = WL.wl_proxy_get_version(_waylandConnection->_compositor);
+    if (compositorVersion >= 3) {
+        union wl_argument scale[1] = {{.i = _uiFractionalScale != NULL ? 1 : (_uiBufferScale > 0 ? _uiBufferScale : 1)}};
+        WaylandMarshal(_surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scale);
+    }
+    int32_t logicalWidth = _uiLogicalSize.width >= 1 ? (int32_t) _uiLogicalSize.width : (int32_t) width;
+    int32_t logicalHeight = _uiLogicalSize.height >= 1 ? (int32_t) _uiLogicalSize.height : (int32_t) height;
+    if (_uiViewport != NULL) {
+        union wl_argument destination[] = {{.i = logicalWidth}, {.i = logicalHeight}};
+        WaylandMarshal(_uiViewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
+    }
+    union wl_argument attach[3] = {{.o = (struct wl_object *) buffer->buffer}, {.i = 0}, {.i = 0}};
+    WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
+
+    union wl_argument damage[4] = {{.i = 0}, {.i = 0}, {.i = logicalWidth}, {.i = logicalHeight}};
+    if (compositorVersion >= 4) {
+        CGRect part = CGRectIntersection(_uiBackingDamage, CGRectMake(0, 0, width, height));
+        if (CGRectIsNull(part))
+            part = CGRectMake(0, 0, width, height);
+        damage[0].i = (int32_t) part.origin.x;
+        damage[1].i = (int32_t) part.origin.y;
+        damage[2].i = (int32_t) part.size.width;
+        damage[3].i = (int32_t) part.size.height;
+    }
+    WaylandMarshal(_surface, compositorVersion >= 4 ? WP_SURFACE_DAMAGE_BUFFER : WP_SURFACE_DAMAGE, NULL, 0, damage);
+
+    _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
+    _uiFrameCallback = [self newFrameCallback];
+
+    // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
+    [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    buffer->busy = YES;
+    _uiBackingPending = NO;
+    _uiBackingDamage = CGRectNull;
+    [_waylandConnection flush];
+}
+
+@end

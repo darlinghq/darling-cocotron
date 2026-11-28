@@ -137,6 +137,16 @@ static int CGSWaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
             case CGSWaylandObjectBuffer:
                 [(CGSWindowWayland *) object bufferReleased: (struct wl_proxy *) proxy opcode: opcode];
                 break;
+            case CGSWaylandObjectPresentBuffer:
+                [(CGSWindowWayland *) object presentBufferEvent: opcode proxy: (struct wl_proxy *) proxy];
+                break;
+            case CGSWaylandObjectFrameCallback:
+                [(CGSWindowWayland *) object frameCallbackDone: (struct wl_proxy *) proxy];
+                break;
+            case CGSWaylandObjectFractionalScale:
+                if (opcode == WP_FRACTIONAL_EV_PREFERRED)
+                    [(CGSWindowWayland *) object preferredScaleChanged: args[0].u];
+                break;
             case CGSWaylandObjectOutput:
             case CGSWaylandObjectLogicalOutput:
                 [((CGSWaylandOutput *) object)->_connection handleEvent: opcode
@@ -1019,6 +1029,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         _fractionalScaleManager = [self bindGlobal: name interface: &wp_fractional_scale_manager_v1_interface
                                            version: 1 kind: CGSWaylandObjectNone object: nil];
         [(CGSWaylandPointer *) _pointerDecoder cursorGlobalsChanged];
+    } else if (strcmp(interface, "wp_viewporter") == 0 && _viewporter == NULL) {
+        _viewporterName = name;
+        _viewporter = [self bindGlobal: name interface: &wp_viewporter_interface
+                               version: 1 kind: CGSWaylandObjectNone object: nil];
     } else if (strcmp(interface, "zwp_pointer_gestures_v1") == 0 && _pointerGestures == NULL) {
         // Version 2 adds release, version 3 the hold gesture.
         _pointerGesturesName = name;
@@ -1200,6 +1214,13 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         _fractionalScaleManagerName = 0;
         [(CGSWaylandPointer *) _pointerDecoder cursorGlobalsChanged];
         WaylandMarshal(manager, WP_FRACTIONAL_MANAGER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+        return;
+    }
+    if (_viewporter != NULL && name == _viewporterName) {
+        struct wl_proxy *viewporter = _viewporter;
+        _viewporter = NULL;
+        _viewporterName = 0;
+        WaylandMarshal(viewporter, WP_VIEWPORTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
         return;
     }
     if (_pointerGestures != NULL && name == _pointerGesturesName) {
@@ -1716,6 +1737,10 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 
 - (struct wl_proxy *) fractionalScaleManager {
     return _fractionalScaleManager;
+}
+
+- (struct wl_proxy *) viewporter {
+    return _viewporter;
 }
 
 - (uint32_t) maximumOutputScale120 {
