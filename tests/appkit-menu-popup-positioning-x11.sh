@@ -27,7 +27,8 @@ status=0
 for spec in "1 1 YES" "2 2 YES" "3 outside NO"; do
     set -- $spec
     n=$1 choose=$2 want=$3
-    click $((X + 20)) $((Y + 20))
+    # inside the content view: the window's top left is the menu strip of the window
+    click $((X + 60)) $((Y + 70))
     for _ in $(seq 100); do grep -q "^OPEN $n\$" "$out" && break; sleep 0.1; done
     grep -q "^OPEN $n\$" "$out" || { echo "FAIL: case $n: no menu"; status=1; break; }
     sleep 0.5
