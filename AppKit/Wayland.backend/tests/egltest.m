@@ -70,7 +70,7 @@ static void invalidatedParent(void) {
     NSWindow *ghost=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,40,40)
         styleMask:0 backing:NSBackingStoreBuffered defer:YES];
     [ghost setReleasedWhenClosed:NO];
-    CGSubWindow *sub=[[ghost _createSubWindowWithFrame:NSMakeRect(0,0,20,20)] retain];
+    CGSubWindow *sub=[[ghost _createSubWindowWithFrame:CGRectMake(0,0,20,20)] retain];
     CGLContextObj ctx=NULL; CGLCreateContext(NULL,NULL,&ctx);
     CGLWindowRef win=CGLGetWindow([sub nativeWindow]);
     assertResult(sub && ctx && win,"unmapped parent resources");
@@ -98,7 +98,7 @@ static void invalidatedParent(void) {
     static int step;
     ++step;
     if (step == 1) {
-        child = [[window _createSubWindowWithFrame:NSMakeRect(30,40,120,80)] retain];
+        child = [[window _createSubWindowWithFrame:CGRectMake(30,40,120,80)] retain];
         assertResult(child != nil,"native subwindow");
         assertResult(CGLCreateContext(NULL,NULL,&context) == kCGLNoError && context,"CGL context");
         drawable = CGLGetWindow([child nativeWindow]);
@@ -113,16 +113,16 @@ static void invalidatedParent(void) {
                      CGLGetCurrentContext()==previous,"reject missing drawable without rebinding");
         draw();
         if (deep) {
-            upper=[[window _createSubWindowWithFrame:NSMakeRect(50,60,60,40)] retain];
+            upper=[[window _createSubWindowWithFrame:CGRectMake(50,60,60,40)] retain];
             CGLCreateContext(NULL,NULL,&upperContext); upperDrawable=CGLGetWindow([upper nativeWindow]);
             assertResult(upper && upperContext && upperDrawable,"overlap upper resources"); drawUpper();
         }
     } else if (step == 2) {
-        [child setFrame:NSMakeRect(100,100,120,80)]; draw();
+        [child setFrame:CGRectMake(100,100,120,80)]; draw();
     } else if (step == 3) {
         [child hide]; [glView setHidden:YES]; draw(); // Swapping a hidden child must not remap it.
     } else if (step == 4) {
-        if (deep) [child setFrame:NSMakeRect(30,40,120,80)];
+        if (deep) [child setFrame:CGRectMake(30,40,120,80)];
         [child show]; [glView setHidden:NO]; [glView display]; draw();
     } else if (step == 5) {
         [window orderOut:nil]; draw(); // Must not wait forever for a frame callback.
@@ -138,7 +138,7 @@ static void invalidatedParent(void) {
             [glView setFrame:NSMakeRect(0,0,80,50)];
             [[anchor contentView] addSubview:glView]; [glView release]; [glView display];
         }
-        [child setFrame:NSMakeRect(-30,100,120,80)]; draw();
+        [child setFrame:CGRectMake(-30,100,120,80)]; draw();
     } else if (step == 9) {
         if (glView) {
             [[glView openGLContext] makeCurrentContext];
@@ -146,13 +146,13 @@ static void invalidatedParent(void) {
             [glView setFrame:NSMakeRect(250,150,80,50)];
             [[window contentView] addSubview:glView]; [glView release]; [glView display];
         }
-        [child setFrame:NSMakeRect(-200,100,120,80)]; draw();
+        [child setFrame:CGRectMake(-200,100,120,80)]; draw();
     } else if (step == 10) {
-        [child setFrame:NSMakeRect(100,100,120,80)];
-        [child setFrame:NSMakeRect(NAN,100,120,80)];
-        [child setFrame:NSMakeRect(100,100,-1e100,80)]; draw();
+        [child setFrame:CGRectMake(100,100,120,80)];
+        [child setFrame:CGRectMake(NAN,100,120,80)];
+        [child setFrame:CGRectMake(100,100,-1e100,80)]; draw();
     } else if (step == 11) {
-        [child setFrame:NSMakeRect(100,100,13.5,11.5)]; draw();
+        [child setFrame:CGRectMake(100,100,13.5,11.5)]; draw();
     } else if (step == 12) {
         [window setFrame:NSMakeRect(0,0,80,340) display:YES]; // No raw child redraw.
     } else if (step == 13) {
