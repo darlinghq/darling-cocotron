@@ -295,6 +295,9 @@ typedef enum {
 // window of the application.
 - (BOOL) isDisplayOverlaySurface: (struct wl_proxy *) surface;
 - (struct wl_proxy *) displayOverlaySurface;
+// The wl_output of the display whose bounds contain the center of the rectangle (global coordinates, as
+// CGDisplayBounds() reports them), NULL when no display does.
+- (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
 // Where a point of the surface is in global coordinates, when it is a surface of this connection's windows.
 - (BOOL) globalLocation: (CGPoint *) location ofSurface: (struct wl_proxy *) surface point: (CGPoint) point;
 // The uids of the active hot keys that a press of the virtual key keyCode, with the given modifier flags

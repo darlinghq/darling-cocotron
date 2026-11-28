@@ -1794,6 +1794,19 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return found;
 }
 
+- (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect {
+    // A display's ID is its place among the outputs with a mode (see -buildScreens).
+    NSArray *outputs = [self _outputsWithModes];
+    NSArray<CGSScreen *> *screens = [self buildScreens];
+    CGPoint center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
+
+    for (NSUInteger i = 0; i < [screens count] && i < [outputs count]; i++) {
+        if (CGRectContainsPoint([[screens objectAtIndex: i] bounds], center))
+            return ((CGSWaylandOutput *) [outputs objectAtIndex: i])->_proxy;
+    }
+    return NULL;
+}
+
 - (BOOL) isDisplayOverlayNativeWindow: (void *) nativeWindow {
     return [self isDisplayOverlaySurface: (struct wl_proxy *) nativeWindow];
 }
