@@ -301,31 +301,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) layout {
-#define BOTTOM_MARGIN 16
+// The geometry follows the layout macOS 10.14 gives an alert (measured through
+// the public API, see tests/appkit-alert-layout.m): a 64 point icon at the
+// left, a 290 point wide text column to its right, and the buttons right
+// aligned under it. The panel is 420 points wide unless the buttons need more.
+#define BOTTOM_MARGIN 17
 #define TOP_MARGIN 16
-#define LEFT_MARGIN 16
-#define RIGHT_MARGIN 16
+#define LEFT_MARGIN 24
+#define RIGHT_MARGIN 26
+#define BUTTON_RIGHT_MARGIN 20
 
 // A NSTextField adds a small margin around the text.
 #define TEXTFIELD_MARGIN 2.
 
 #define INTERTEXT_GAP 8.
-#define BUTTON_MARGIN 8
-#define INTERBUTTON_GAP 6
-#define OTHER_GAP 20
-#define ICON_MAIN_GAP 20
-#define MAIN_BUTTON_GAP 20
+#define BUTTON_MARGIN 22
+#define MIN_BUTTON_WIDTH 79.
+#define INTERBUTTON_GAP 14
+#define OTHER_GAP 28
+#define ICON_MAIN_GAP 16
+#define MAIN_BUTTON_GAP 12
+#define ICON_SIDE 64.
+#define TEXT_COLUMN_WIDTH 290.
 
-    NSSize screenSize = [[NSScreen mainScreen] visibleFrame].size;
     NSSize textSize = NSZeroSize;
     NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
-    NSSize iconSize = (_icon != nil) ? [_icon size] : NSZeroSize;
+    NSSize iconSize = (_icon != nil) ? NSMakeSize(ICON_SIDE, ICON_SIDE) : NSZeroSize;
     NSDictionary *messageAttributes = [NSDictionary
             dictionaryWithObjectsAndKeys: [NSFont boldSystemFontOfSize: 0],
                                           NSFontAttributeName, nil];
     NSSize messageSize = NSZeroSize;
     NSDictionary *informativeAttributes = [NSDictionary
-            dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 0],
+            dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: [NSFont smallSystemFontSize]],
                                           NSFontAttributeName, nil];
     NSSize informativeSize = NSZeroSize;
     CGFloat messageInformativeGap = 0.;
@@ -340,7 +347,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSSize mainSize = NSZeroSize;
     NSSize panelSize = NSZeroSize;
     NSUInteger i, count = [_buttons count];
-    NSSize okCancelButtonSize = NSMakeSize(40, 24);
+    NSSize okCancelButtonSize = NSMakeSize(MIN_BUTTON_WIDTH, 24);
     NSSize otherButtonSize = okCancelButtonSize;
     NSSize allButtonsSize = NSZeroSize;
 
@@ -378,19 +385,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         allButtonsSize.height =
                 MAX(allButtonsSize.height, [button frame].size.height);
 
-        allButtonsSize.width += INTERBUTTON_GAP;
-        if (i == 1)
+        if (i > 0)
+            allButtonsSize.width += INTERBUTTON_GAP;
+        if (i == 2)
             allButtonsSize.width += OTHER_GAP;
     }
 
-    // Size the main reasonable and at least wide enough to make all buttons
-    // fit.
-    mainSize.width = MAX(screenSize.width / 3.,
-                         allButtonsSize.width - iconSize.width - ICON_MAIN_GAP);
-    mainSize.width = MAX(mainSize.width, accessorySize.width);
-
-    // Size the texts.
-    textSize = NSMakeSize(mainSize.width - TEXTFIELD_MARGIN * 2,
+    // The text wraps at a fixed width that does not depend on the screen (a
+    // short message gives a narrow alert, as on macOS), unless an accessory
+    // view is wider.
+    CGFloat wrapWidth = MAX(TEXT_COLUMN_WIDTH, accessorySize.width);
+    textSize = NSMakeSize(wrapWidth - TEXTFIELD_MARGIN * 2,
                           NSStringDrawerLargeDimension);
 
     if (_messageText != nil) {
@@ -408,6 +413,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         informativeSize.width += TEXTFIELD_MARGIN * 2;
         informativeSize.height += TEXTFIELD_MARGIN * 2;
     }
+
+    if (_showsSuppressionButton)
+        supressionSize = [drawer sizeOfString: [_suppressionButton title]
+                               withAttributes: suppressionAttributes
+                                       inSize: textSize];
+
+    // The text fields span the whole text column.
+    mainSize.width = wrapWidth;
+    messageSize.width = informativeSize.width = mainSize.width;
 
     if (_messageText != nil && _informativeText != nil)
         messageInformativeGap = INTERTEXT_GAP;
@@ -429,8 +443,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                       informativeSuppressionGap + accessorySize.height +
                       suppressionAccessoryGap;
 
-    panelSize.width = LEFT_MARGIN + mainSize.width + iconSize.width +
-                      ICON_MAIN_GAP + RIGHT_MARGIN;
+    // The buttons never reach left of the text column, and the panel grows to
+    // make that so.
+    panelSize.width = MAX(LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP +
+                                  mainSize.width + RIGHT_MARGIN,
+                          LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP +
+                                  allButtonsSize.width + BUTTON_RIGHT_MARGIN);
     panelSize.height = TOP_MARGIN + MAX(mainSize.height, iconSize.height) +
                        MAIN_BUTTON_GAP + allButtonsSize.height + BOTTOM_MARGIN;
 
@@ -508,7 +526,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [_accessoryView setFrame: frame];
     }
 
-    NSPoint origin = {panelSize.width - RIGHT_MARGIN, BOTTOM_MARGIN};
+    NSPoint origin = {panelSize.width - BUTTON_RIGHT_MARGIN, BOTTOM_MARGIN};
 
     for (i = 0; i < count; i++) {
         NSButton *button = [_buttons objectAtIndex: i];

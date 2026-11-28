@@ -38,6 +38,9 @@
 //                                  first switches to the accessory activation
 //                                  policy; it exits after SECONDS, or when the
 //                                  file LOG.quit exists
+//   appkit-global-menu LOG fixed [SECONDS]
+//                                  like window, with a titled window of 400 x 100
+//                                  that cannot be resized
 //   appkit-global-menu LOG hiding  with a titled window as the key window, go
 //                                  through the states in which the menu bar is
 //                                  hidden or shown, logging "STEP <state>" after
@@ -337,7 +340,7 @@ static void showPanel(void) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc < 3) {
-            fprintf(stderr, "usage: %s LOG panel|strip|hiding|window|borderless|churn|late|standard|nowindow\n", argv[0]);
+            fprintf(stderr, "usage: %s LOG panel|strip|hiding|window|fixed|borderless|churn|late|standard|nowindow\n", argv[0]);
             return 2;
         }
         logFile = fopen(argv[1], "a");
@@ -448,6 +451,14 @@ int main(int argc, char **argv) {
             [window makeKeyAndOrderFront: nil];
             note("strip window=%d extraFrameHeight=%d", (int) hasMainMenu(window),
                  (int) (frame.size.height - 200));
+        } else if (!strcmp(argv[2], "fixed")) {
+            NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(200, 200, 400, 100)
+                                                           styleMask: NSWindowStyleMaskTitled
+                                                             backing: NSBackingStoreBuffered
+                                                               defer: NO];
+            [window setTitle: @"Fixed size"];
+            [window makeKeyAndOrderFront: nil];
+            note("strip window=%d", (int) hasMainMenu(window));
         } else if (!strcmp(argv[2], "borderless") || !strcmp(argv[2], "bundled")) {
             // A window that draws its own chrome: no title bar, so no in-window menu strip.
             NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(200, 200, 400, 240)
