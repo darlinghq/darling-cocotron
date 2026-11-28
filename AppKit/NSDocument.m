@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSKeyValueBinding/NSObject+BindingSupport.h"
 #import "NSDocumentTypeName.h"
+#import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSDocumentController.h>
@@ -1054,54 +1055,83 @@ static int untitled_document_number = 0;
     [[NSDocumentController sharedDocumentController] removeDocument: self];
 }
 
+// Tells the delegate of -canCloseDocumentWithDelegate:shouldCloseSelector:contextInfo: what was decided.
+static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL selector, BOOL shouldClose, void *info) {
+    if ([delegate respondsToSelector: selector]) {
+        void (*delegateMethod)(id, SEL, id, BOOL, void *);
+        delegateMethod = (void (*)(id, SEL, id, BOOL, void *)) [delegate methodForSelector: selector];
+        delegateMethod(delegate, selector, document, shouldClose, info);
+    }
+}
+
 - (void) canCloseDocumentWithDelegate: delegate
                   shouldCloseSelector: (SEL) selector
                           contextInfo: (void *) info
 {
-    BOOL OKToClose;
-    if ([self isDocumentEdited]) {
-        NSString *fileName = [self fileName];
-        if (fileName == nil)
-            fileName = [self displayName];
-        int result = NSRunAlertPanel(
-                [[[NSBundle mainBundle] infoDictionary]
-                        objectForKey: @"CFBundleName"],
-                NSLocalizedStringFromTableInBundle(
-                        @"Save changes to %@?", nil,
-                        [NSBundle bundleForClass: [NSDocument class]], @""),
-                NSLocalizedStringFromTableInBundle(
-                        @"Yes", nil,
-                        [NSBundle bundleForClass: [NSDocument class]], @""),
-                NSLocalizedStringFromTableInBundle(
-                        @"No", nil,
-                        [NSBundle bundleForClass: [NSDocument class]], @""),
-                NSLocalizedStringFromTableInBundle(
-                        @"Cancel", nil,
-                        [NSBundle bundleForClass: [NSDocument class]], @""),
-                fileName);
-        if (result == NSAlertDefaultReturn) {
-            [self saveDocumentWithDelegate: delegate
-                           didSaveSelector: selector
-                               contextInfo: info];
-            return;
-        } else if (result == NSAlertAlternateReturn) {
-            // Don't save
-            OKToClose = YES;
-        } else {
-            // Canceled
-            OKToClose = NO;
-        }
-    } else {
-        // No unsaved changes
-        OKToClose = YES;
+    if (![self isDocumentEdited]) {
+        NSDocumentCanCloseDecided(self, delegate, selector, YES, info);
+        return;
     }
 
-    if ([delegate respondsToSelector: selector]) {
-        void (*delegateMethod)(id, SEL, id, BOOL, void *);
-        delegateMethod =
-                (void (*)(id, SEL, id, BOOL,
-                          void *)) [delegate methodForSelector: selector];
-        delegateMethod(delegate, selector, self, OKToClose, info);
+    BOOL autosavesInPlace = [[self class] respondsToSelector: @selector(autosavesInPlace)] &&
+                            [[self class] autosavesInPlace];
+    NSString *name = [self displayName];
+    if (name == nil)
+        name = [self fileName];
+
+    // A document that autosaves in place and has its file is saved there when it closes, without asking.
+    if (autosavesInPlace && [self fileURL] != nil) {
+        [self autosaveWithImplicitCancellability: NO
+                               completionHandler: ^(NSError *error) {
+                                   NSDocumentCanCloseDecided(self, delegate, selector, error == nil, info);
+                               }];
+        return;
+    }
+
+    NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    // A new document of an application that autosaves in place is kept or deleted; any other is saved or not.
+    BOOL keepOrDelete = autosavesInPlace;
+    if (keepOrDelete) {
+        [alert setMessageText: [NSString stringWithFormat:
+                                                 NSLocalizedStringFromTableInBundle(
+                                                         @"Do you want to keep this new document “%@”?", nil,
+                                                         bundle, @""),
+                                                 name]];
+        [alert setInformativeText: NSLocalizedStringFromTableInBundle(
+                                           @"You can choose to save your changes, or delete this document "
+                                           @"immediately. You can’t undo this action.",
+                                           nil, bundle, @"")];
+    } else {
+        [alert setMessageText: [NSString stringWithFormat:
+                                                 NSLocalizedStringFromTableInBundle(
+                                                         @"Do you want to save the changes made to the document "
+                                                         @"“%@”?",
+                                                         nil, bundle, @""),
+                                                 name]];
+        [alert setInformativeText: NSLocalizedStringFromTableInBundle(
+                                           @"Your changes will be lost if you don’t save them.", nil, bundle, @"")];
+    }
+    // The buttons from the right: save (the default), cancel, and the one that drops the changes
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle([self fileURL] == nil ? @"Save…" : @"Save",
+                                                                  nil, bundle, @"")];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : @"Don’t Save",
+                                                                  nil, bundle, @"")];
+
+    void (^decided)(NSModalResponse) = ^(NSModalResponse response) {
+        if (response == NSAlertFirstButtonReturn)
+            [self saveDocumentWithDelegate: delegate didSaveSelector: selector contextInfo: info];
+        else
+            NSDocumentCanCloseDecided(self, delegate, selector, response == NSAlertThirdButtonReturn, info);
+    };
+
+    // The question is a sheet of the document window, or a panel when there is no window to show it on.
+    NSWindow *window = [self windowForSheet];
+    if (window != nil && [window isVisible]) {
+        [alert beginSheetModalForWindow: window completionHandler: decided];
+    } else {
+        decided([alert runModal]);
     }
 }
 
@@ -1473,9 +1503,17 @@ static int untitled_document_number = 0;
 }
 
 - (void) _undoManagerDidCloseGroup: (NSNotification *) note {
-    // FIXME: the following would mark just opened and otherwise pristine
-    // documents as changed
-    //  [self updateChangeCount:NSChangeDone];
+    // A group of undoable actions that closes is a change of the document, as
+    // the undo manager of a document is what counts the changes of an
+    // application that registers undo actions and never calls
+    // -updateChangeCount: itself. Undoing and redoing are counted by their own
+    // notifications. Applications keep what they register while reading a
+    // document out of the count by disabling undo registration then.
+    NSUndoManager *undoManager = [note object];
+    if ([undoManager isUndoing] || [undoManager isRedoing])
+        return;
+
+    [self updateChangeCount: NSChangeDone];
 }
 
 - (BOOL) windowShouldClose: sender {
