@@ -10,6 +10,9 @@
 # with DARLING_APPKIT_BACKEND=wayland and WAYLAND_DISPLAY in the command's environment. Needs swaymsg,
 # python3, SWAYSOCK and WAYLAND_DISPLAY for the compositor, and VIRTUAL_POINTER, the path of a built
 # tests/wayland-virtual-pointer.c. Windows must be floating (for_window [shell=".*"] floating enable).
+# The program keeps its windows for <seconds> and then exits on its own; killing the launcher when the checks are
+# done does not end it. Pass a short <seconds> (8 is enough), or run `darling shutdown` before the next GUI test, so
+# that its windows are gone when the next test starts.
 set -u
 pointer=${VIRTUAL_POINTER:?path of the built wayland-virtual-pointer helper}
 work=$(mktemp -d)

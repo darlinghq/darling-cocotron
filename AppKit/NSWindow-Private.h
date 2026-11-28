@@ -92,6 +92,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _layoutAndDisplayIfNeeded;
 - (void) _hideMenuViewIfNeeded;
 - (void) _showMenuViewIfNeeded;
+- (void) _updateMenuViewForInvisibleTitlebar;
 - (void) _updateTrackingAreas;
 - (void) _invalidateTrackingAreas;
 - (void) _setFrameAutosaveNameNoIO: (NSString *) name;
