@@ -110,13 +110,10 @@ typedef enum {
     BOOL _surfaceCommitted;
     struct WaylandBuffer _buffers[2];
     int32_t _pendingWidth, _pendingHeight;
-    // The content size the compositor's last configure asked for (0 before the first one).
-    int32_t _lastConfiguredWidth, _lastConfiguredHeight;
-    // When the window system was last asked for another title bar kind on a mapped window; its answer (a configure
-    // that makes room for the server-side title bar inside the old frame) does not resize the window.
-    CFAbsoluteTime _decorationRequestTime;
-    BOOL _titlebarKindChanged;
-    int _requestedTitlebarKind;
+    // The size of the surface the compositor last saw committed (0 before the first commit): what it knows of the size.
+    int32_t _committedWidth, _committedHeight;
+    // The configure that is pending has the toplevel tiled or being resized, or answers a request for the decoration mode.
+    BOOL _pendingTiled, _pendingResizing, _pendingAnswersDecoration;
     BOOL _pendingActivated;
     BOOL _mapped;
     // The window has been ordered in, whether or not it is mapped (a window with alpha 0 is not).

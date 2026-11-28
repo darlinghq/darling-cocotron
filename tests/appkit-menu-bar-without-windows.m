@@ -4,8 +4,8 @@
  Licensed under the MIT license, the same as the rest of this project.
 */
 // Contract: with no desktop global menu, the application's main menu is shown
-// in a menu bar window for as long as the application is active, whether or
-// not it has any window; the bar goes away when the application hides the menu
+// in a menu bar window for as long as the application is active and no window
+// carries it in its strip (it has no window at all, or its windows have no room for a strip); the bar goes away when the application hides the menu
 // bar (NSApplicationPresentationHideMenuBar).
 // Usage: appkit-menu-bar-without-windows x11|wayland. The backend actually in
 // use is checked against the argument; a mismatch prints SKIP.
@@ -13,6 +13,7 @@
 // compositor; a compositor with wlr-layer-shell gets the bar as a layer surface).
 #import <AppKit/AppKit.h>
 #import "test-argument-words.h"
+#include <objc/message.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -60,6 +61,9 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         [NSApplication sharedApplication];
+        // An unbundled executable is NSApplicationActivationPolicyProhibited until it says otherwise (observed on macOS
+        // 26.7.3); a prohibited application does not own the menu bar, so it would show none.
+        [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
         [NSApp setDelegate: [[ArgumentSink alloc] init]];
 
         NSString *backend = NSStringFromClass([[NSClassFromString(@"NSDisplay") currentDisplay] class]);
@@ -92,7 +96,10 @@ int main(int argc, char **argv) {
         [a orderFront: nil];
         [a platformWindowActivated: nil displayIfNeeded: NO];
         spin(0.5);
-        CHECK(barShown(), "no menu bar with a window open");
+        // With the menu in the windows (the default where the desktop has no global menu) the window carries
+        // it and the bar is not shown; where the menu is on the screen the bar stays.
+        BOOL strips = ((BOOL(*)(id, SEL)) objc_msgSend)([NSWindow class], NSSelectorFromString(@"_usesInWindowMenuBar"));
+        CHECK(barShown() == !strips, "menu bar %s with a window open (menu in the windows: %d)", barShown() ? "shown" : "not shown", (int) strips);
         [a close];
         [a platformWindowDeactivated: nil checkForAppDeactivation: NO];
         spin(1.0);
