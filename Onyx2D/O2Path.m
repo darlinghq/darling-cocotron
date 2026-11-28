@@ -188,6 +188,39 @@ BOOL O2PathIsRect(O2PathRef self, O2Rect *rect) {
     return YES;
 }
 
+NSUInteger O2PathGetRectangles(O2PathRef self, O2Rect *rects, NSUInteger capacity, BOOL *sameDirection) {
+    NSUInteger count = self->_numberOfElements / 5, i, j;
+    BOOL positive = NO, firstSeen = NO;
+
+    *sameDirection = YES;
+    if (count == 0 || count > capacity || self->_numberOfElements != count * 5)
+        return 0;
+    for (i = 0; i < count; i++) {
+        const unsigned char *e = self->_elements + i * 5;
+        const O2Point *p = self->_points + i * 4;
+
+        if (e[0] != kO2PathElementMoveToPoint)
+            return 0;
+        for (j = 1; j < 4; j++)
+            if (e[j] != kO2PathElementAddLineToPoint)
+                return 0;
+        if (e[4] != kO2PathElementCloseSubpath)
+            return 0;
+        if (p[0].y != p[1].y || p[1].x != p[2].x || p[2].y != p[3].y || p[3].x != p[0].x)
+            return 0;
+
+        O2Float width = p[2].x - p[0].x, height = p[2].y - p[0].y;
+        BOOL thisPositive = (p[1].x - p[0].x) * (p[2].y - p[1].y) > 0;
+
+        if (firstSeen && thisPositive != positive)
+            *sameDirection = NO;
+        positive = thisPositive;
+        firstSeen = YES;
+        rects[i] = O2RectMake(width < 0 ? p[2].x : p[0].x, height < 0 ? p[2].y : p[0].y, fabs(width), fabs(height));
+    }
+    return count;
+}
+
 // _positionOfPointToLine(): tests if a point is Left|On|Right of an infinite
 // line.
 //    Input:  three points lineStart, lineEnd, and the point to test

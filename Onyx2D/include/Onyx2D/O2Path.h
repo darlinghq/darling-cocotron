@@ -75,6 +75,10 @@ O2Rect O2PathGetBoundingBox(O2PathRef self);
 O2Point O2PathGetCurrentPoint(O2PathRef self);
 BOOL O2PathIsEmpty(O2PathRef self);
 BOOL O2PathIsRect(O2PathRef self, O2Rect *rect);
+// The rectangles of a path that holds nothing but axis aligned rectangles (as O2PathAddRect makes them), in the
+// order they were added, with a positive size; sameDirection says whether they all run the same way round.
+// Returns the number of rectangles, or 0 when the path is anything else or has more than capacity of them.
+NSUInteger O2PathGetRectangles(O2PathRef self, O2Rect *rects, NSUInteger capacity, BOOL *sameDirection);
 void O2PathApply(O2PathRef self, void *info, O2PathApplierFunction function);
 O2MutablePathRef O2PathCreateMutableCopy(O2PathRef self);
 O2PathRef O2PathCreateCopy(O2PathRef self);

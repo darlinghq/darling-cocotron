@@ -67,6 +67,7 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
     [super initWithSurface: surface flipped: flipped];
 
     _clipMask = nil;
+    _clipMaskSpare = nil;
 
     O2PaintRef paint =
             [[O2Paint_color alloc] initWithGray: 0
@@ -98,6 +99,7 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
 
 - (void) dealloc {
     [_clipMask release];
+    [_clipMaskSpare release];
     [_paint release];
 
     if (_edges != NULL) {
@@ -260,6 +262,83 @@ ONYX2D_STATIC void O2ContextClipViewportToPath(O2Context_builtin *self,
     self->_vpheight = viewport.size.height;
 }
 
+/* A clip to rectangles at whole pixels (the clips AppKit makes for a view that is
+   redrawn in several places: each view of the hierarchy clips to the list of its
+   dirty rectangles) needs no rasterizer: the mask keeps what is inside one of the
+   rectangles and loses the rest. Painting the rectangles with the rasterizer into a
+   surface, and multiplying the mask by it, took time in proportion to the area of the
+   rectangles' bounding box for each clip. Done when the path is nothing but a few
+   axis aligned rectangles whose edges are at whole pixels, which either all run the
+   same way round (their union is the fill with the non-zero rule), or do not overlap
+   (the union is the fill with either rule). Returns NO when the path is anything else. */
+ONYX2D_STATIC BOOL O2ContextClipMaskToPixelRectangles(O2Path *path, BOOL evenOdd, uint8_t *bytes,
+                                                      size_t bytesPerRow, long vx, long vy, long vw, long vh)
+{
+    enum { MaxRectangles = 16 };
+    O2Rect rects[MaxRectangles];
+    long x0[MaxRectangles], x1[MaxRectangles], y0[MaxRectangles], y1[MaxRectangles];
+    BOOL sameDirection;
+    NSUInteger count = O2PathGetRectangles(path, rects, MaxRectangles, &sameDirection), i, j;
+
+    if (count == 0)
+        return NO;
+    for (i = 0; i < count; i++) {
+        O2Rect r = rects[i];
+
+        if (r.origin.x != floor(r.origin.x) || r.origin.y != floor(r.origin.y) || r.size.width != floor(r.size.width) ||
+            r.size.height != floor(r.size.height))
+            return NO;
+        x0[i] = MAX(vx, (long) r.origin.x);
+        y0[i] = MAX(vy, (long) r.origin.y);
+        x1[i] = MIN(vx + vw, (long) (r.origin.x + r.size.width));
+        y1[i] = MIN(vy + vh, (long) (r.origin.y + r.size.height));
+    }
+    if (!sameDirection || evenOdd) {
+        for (i = 0; i < count; i++)
+            for (j = i + 1; j < count; j++)
+                if (rects[i].origin.x < rects[j].origin.x + rects[j].size.width &&
+                    rects[j].origin.x < rects[i].origin.x + rects[i].size.width &&
+                    rects[i].origin.y < rects[j].origin.y + rects[j].size.height &&
+                    rects[j].origin.y < rects[i].origin.y + rects[i].size.height)
+                    return NO;
+    }
+
+    // Only the viewport is read from the mask, so only the viewport is changed
+    for (long y = vy; y < vy + vh; y++) {
+        uint8_t *line = bytes + y * bytesPerRow;
+        long from[MaxRectangles], to[MaxRectangles];
+        NSUInteger spans = 0;
+
+        // The spans of the row inside a rectangle, in order of their start
+        for (i = 0; i < count; i++) {
+            if (y < y0[i] || y >= y1[i] || x1[i] <= x0[i])
+                continue;
+
+            NSUInteger at = spans++;
+
+            while (at > 0 && from[at - 1] > x0[i]) {
+                from[at] = from[at - 1];
+                to[at] = to[at - 1];
+                at--;
+            }
+            from[at] = x0[i];
+            to[at] = x1[i];
+        }
+
+        long done = vx;     // the pixels before this one are dealt with
+
+        for (i = 0; i < spans; i++) {
+            if (from[i] > done)
+                memset(line + done, 0, from[i] - done);
+            if (to[i] > done)
+                done = to[i];
+        }
+        if (vx + vw > done)
+            memset(line + done, 0, vx + vw - done);
+    }
+    return YES;
+}
+
 /* Clipping to a path keeps the area the path covers, with the coverage of its
    edge pixels, in the per pixel clip mask that masks and earlier paths also
    use. An axis aligned rectangle only narrows the viewport, as before, so
@@ -282,24 +361,45 @@ ONYX2D_STATIC void O2ContextClipToPathShape(O2Context_builtin *self,
         return;
 
     if (self->_clipMask == nil) {
-        O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
+        // The mask of an earlier clip is reused when it is the surface's size; only the viewport is read from it
+        // (everything outside is clipped away before the mask is looked at), so only the viewport is set.
+        if (self->_clipMaskSpare != nil && O2ImageGetWidth(self->_clipMaskSpare) == width &&
+            O2ImageGetHeight(self->_clipMaskSpare) == height)
+        {
+            self->_clipMask = self->_clipMaskSpare;
+            self->_clipMaskSpare = nil;
+        } else {
+            O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
 
-        self->_clipMask = [[O2Surface alloc] initWithBytes: NULL
-                                                     width: width
-                                                    height: height
-                                          bitsPerComponent: 8
-                                               bytesPerRow: 0
-                                                colorSpace: gray
-                                                bitmapInfo: kO2ImageAlphaNone];
-        O2ColorSpaceRelease(gray);
-        if (self->_clipMask == nil)
-            return;
-        memset(O2SurfaceGetPixelBytes(self->_clipMask), 0xFF,
-               O2SurfaceGetBytesPerRow(self->_clipMask) * height);
+            [self->_clipMaskSpare release];
+            self->_clipMaskSpare = nil;
+            self->_clipMask = [[O2Surface alloc] initWithBytes: NULL
+                                                         width: width
+                                                        height: height
+                                              bitsPerComponent: 8
+                                                   bytesPerRow: 0
+                                                    colorSpace: gray
+                                                    bitmapInfo: kO2ImageAlphaNone];
+            O2ColorSpaceRelease(gray);
+            if (self->_clipMask == nil)
+                return;
+        }
+        uint8_t *all = O2SurfaceGetPixelBytes(self->_clipMask);
+        size_t allBytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
+
+        for (long y = MAX(0, self->_vpy); y < MIN((long) height, self->_vpy + self->_vpheight); y++)
+            if (self->_vpwidth > 0 && self->_vpx >= 0)
+                memset(all + y * allBytesPerRow + self->_vpx, 0xFF, MIN((long) width - self->_vpx, self->_vpwidth));
     }
 
     uint8_t *bytes = O2SurfaceGetPixelBytes(self->_clipMask);
     size_t bytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
+
+    if (self->_vpx >= 0 && self->_vpy >= 0 && self->_vpx + self->_vpwidth <= (long) width &&
+        self->_vpy + self->_vpheight <= (long) height &&
+        O2ContextClipMaskToPixelRectangles(path, evenOdd, bytes, bytesPerRow, self->_vpx, self->_vpy, self->_vpwidth,
+                                           self->_vpheight))
+        return;
 
     // The area the path can cover, in whole pixels of the surface.
     O2Rect box = O2PathGetBoundingBox(path);
@@ -390,8 +490,11 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
     int i, count = [phases count];
 
     O2ContextDeviceClipReset_builtin(self);
-    [_clipMask release];
-    _clipMask = nil;
+    if (_clipMask != nil) {
+        [_clipMaskSpare release];
+        _clipMaskSpare = _clipMask;
+        _clipMask = nil;
+    }
 
     for (i = 0; i < count; i++) {
         O2ClipPhase *phase = [phases objectAtIndex: i];
