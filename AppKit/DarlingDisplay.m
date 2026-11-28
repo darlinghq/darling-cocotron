@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "private-include/AppKit/DarlingDisplay.h"
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSColor.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <AppKit/NSApplication.h>
@@ -38,6 +39,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName, NSColor *color);
+
+// A colour that is dark under DarkAqua (or an appearance derived from it) and light otherwise.
+static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark) {
+    return [NSColor colorWithName: name dynamicProvider: ^NSColor *(NSAppearance *appearance) {
+        if (appearance == nil)
+            appearance = [NSAppearance currentAppearance];
+        NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+
+        return [match isEqualToString: NSAppearanceNameDarkAqua] ? dark : light;
+    }];
+}
 
 @implementation DarlingDisplay
 
@@ -104,11 +116,18 @@ void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName, 
 - (NSColor *) colorWithName: (NSString *) colorName {
     // The disabled text colour and the menu highlight are the values macOS 10.14 returns in the light
     // appearance, converted to sRGB. There is no public menu background or menu text colour to read back; the
-    // menu text takes the label colour's value and the background is an estimate of the light menu material.
+    // menu text takes the label colour's value. The menu background and the menu bar colour are the sRGB values
+    // of the pixels of window images of a menu and of the menu bar on 10.14.4 (black-box, tier 2; the original
+    // is a translucent material, so these are what it shows over a light backdrop). Test: appkit-menu-look.m.
+    // QUIRK: under DarkAqua the menu background is the opaque sRGB grey 55 and the menu item text is white at 84.7%
+    // (the value of controlTextColor there). Evidence: window images of pop-up menus and colour values read on macOS
+    // 10.14.4 with the application's appearance set to DarkAqua (tier 2, black-box).
+    // Test: appkit-menu-dark.m
     if ([colorName isEqual: @"menuBackgroundColor"])
-        return [NSColor colorWithSRGBRed: 0.945f green: 0.945f blue: 0.945f alpha: 1.0f];
+        return dynamicMenuColor(colorName, [NSColor colorWithSRGBRed: 246.0f / 255 green: 246.0f / 255 blue: 246.0f / 255 alpha: 1.0f],
+                                [NSColor colorWithSRGBRed: 55.0f / 255 green: 55.0f / 255 blue: 55.0f / 255 alpha: 1.0f]);
     if ([colorName isEqual: @"mainMenuBarColor"])
-        return [NSColor colorWithCalibratedWhite: 0.9 alpha: 1.0];
+        return [NSColor colorWithSRGBRed: 251.0f / 255 green: 252.0f / 255 blue: 251.0f / 255 alpha: 1.0f];
     if ([colorName isEqual: @"controlShadowColor"])
         return [NSColor darkGrayColor];
     if ([colorName isEqual: @"controlLightHighlightColor"])
@@ -121,7 +140,8 @@ void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName, 
     if ([colorName isEqual: @"selectedTextColor"])
         return [NSColor whiteColor];
     if ([colorName isEqual: @"menuItemTextColor"])
-        return [NSColor colorWithSRGBRed: 0.0f green: 0.0f blue: 0.0f alpha: 0.847f];
+        return dynamicMenuColor(colorName, [NSColor colorWithSRGBRed: 0.0f green: 0.0f blue: 0.0f alpha: 0.847f],
+                                [NSColor colorWithSRGBRed: 1.0f green: 1.0f blue: 1.0f alpha: 0.847f]);
     if ([colorName isEqual: @"selectedMenuItemTextColor"])
         return [NSColor whiteColor];
     if ([colorName isEqual: @"selectedMenuItemColor"])
