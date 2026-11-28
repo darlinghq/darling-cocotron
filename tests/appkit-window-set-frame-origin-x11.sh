@@ -23,12 +23,18 @@ for spec in "titled 400 300 200" "borderless 900 300 200"; do
     id=$(xdotool search --name "^$name\$" | head -1)
     [ -n "$id" ] || { echo "FAIL: $name: no window"; status=1; continue; }
     eval "$(xdotool getwindowgeometry --shell "$id")"
-    want="$x,$((screen_height - y - h))"
+    # AppKit's frame is the window system window. A titled window's frame is taller than its content (it
+    # holds the strip of the in-window main menu), so the height comes from the reported frame.
+    line=$(grep "^win $name " "$out")
+    set -- $line
+    rx=$3 ry=$4 rw=$5 rh=$6
+    if [ "$rx,$ry,$rw" = "$x,$y,300" ] && [ "$rh" -ge "$h" ]; then echo "PASS: $name: AppKit reports $x,$y"
+    else echo "FAIL: $name: AppKit reports '$line', expected origin $x,$y, width 300, height at least $h"; status=1; continue; fi
+    want="$x,$((screen_height - y - rh))"
     if [ "$X,$Y" = "$want" ]; then echo "PASS: $name: client window at $X,$Y"
     else echo "FAIL: $name: client window at $X,$Y, expected $want"; status=1; fi
-    line=$(grep "^win $name " "$out")
-    if [ "$line" = "win $name $x $y 300 $h" ]; then echo "PASS: $name: AppKit reports $x,$y"
-    else echo "FAIL: $name: AppKit reports '$line', expected $x,$y"; status=1; fi
+    if [ "$WIDTH,$HEIGHT" = "$rw,$rh" ]; then echo "PASS: $name: client window is ${WIDTH}x${HEIGHT}"
+    else echo "FAIL: $name: client window is ${WIDTH}x${HEIGHT}, AppKit reports ${rw}x${rh}"; status=1; fi
 done
 wait $pid
 exit $status
