@@ -283,6 +283,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (BOOL) toplevelAwaitsDecorationAnswer {
+    return NO;
+}
+
 - (CGError) setToplevelClientDecorationLayout: (const CGSToplevelDecorationLayout *) layout {
     return kCGErrorNotImplemented;
 }
