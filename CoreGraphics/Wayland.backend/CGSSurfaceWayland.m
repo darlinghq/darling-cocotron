@@ -104,6 +104,22 @@ enum { kSurfaceSetOpaqueRegion = 4, kRegionAdd = 1 };
         [[connection renderManager] observeSurface: _ownSurface];
         drawn = _ownSurface;
         [self markOpaque];
+
+        // What GL draws takes no input of its own: the pointer and touch input over it belongs to the window's
+        // surface, which the connection knows as the window (an empty input region lets it through).
+        union wl_argument regionArgs[1] = {{.o = NULL}};
+        struct wl_proxy *none = [connection createObject: connection->_compositor
+                                                  opcode: WP_COMPOSITOR_CREATE_REGION
+                                               interface: &wl_region_interface
+                                               arguments: regionArgs
+                                                    kind: CGSWaylandObjectNone
+                                                  object: nil];
+        if (none != NULL) {
+            WaylandMarshal(_ownSurface, WP_SURFACE_SET_INPUT_REGION, NULL, 0,
+                           (union wl_argument[1]) {{.o = (struct wl_object *) none}});
+            WaylandMarshal(none, WP_REGION_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
+                           (union wl_argument[1]) {{.o = NULL}});
+        }
     }
 
     _eglWindow = WL.wl_egl_window_create(
@@ -150,6 +166,21 @@ enum { kSurfaceSetOpaqueRegion = 4, kRegionAdd = 1 };
         return;
     _size = size;
     WL.wl_egl_window_resize(_eglWindow, (int) size.width, (int) size.height, 0, 0);
+}
+
+// Hides the surface by taking its buffer away: a subsurface without one is not shown. Showing it is up to the next
+// swap of buffers, which attaches one again, so it stays hidden only while nothing is swapped. The surface that is
+// the window's own drawing is shown with the window.
+- (CGError) setVisible: (BOOL) visible {
+    if (_ownSurface == NULL || visible)
+        return kCGSErrorSuccess;
+    CGSConnectionWayland *connection = _waylandWindow->_waylandConnection;
+    union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_ownSurface, WP_SURFACE_ATTACH, NULL, 0, attach);
+    WaylandMarshal(_ownSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [connection flush];
+    return kCGSErrorSuccess;
 }
 
 - (CGError) setBounds: (CGRect) rect {

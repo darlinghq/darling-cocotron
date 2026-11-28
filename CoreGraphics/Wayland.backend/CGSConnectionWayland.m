@@ -1486,6 +1486,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     [(CGSWaylandInputMethod *) _inputMethodDecoder windowChanged: window];
 }
 
+- (void) surfaceUnmapped: (struct wl_proxy *) surface {
+    [(CGSWaylandKeyboard *) _keyboardDecoder surfaceUnmapped: surface];
+}
+
 - (void) inputMethodWindowUnmapped: (CGSWindow *) window {
     [(CGSWaylandInputMethod *) _inputMethodDecoder windowUnmapped: window];
     // The same two places tell a drag that started in the window that it is gone.
@@ -1792,6 +1796,19 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         }
     }
     return found;
+}
+
+- (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect {
+    // A display's ID is its place among the outputs with a mode (see -buildScreens).
+    NSArray *outputs = [self _outputsWithModes];
+    NSArray<CGSScreen *> *screens = [self buildScreens];
+    CGPoint center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
+
+    for (NSUInteger i = 0; i < [screens count] && i < [outputs count]; i++) {
+        if (CGRectContainsPoint([[screens objectAtIndex: i] bounds], center))
+            return ((CGSWaylandOutput *) [outputs objectAtIndex: i])->_proxy;
+    }
+    return NULL;
 }
 
 - (BOOL) isDisplayOverlayNativeWindow: (void *) nativeWindow {

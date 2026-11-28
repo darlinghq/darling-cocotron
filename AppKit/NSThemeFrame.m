@@ -222,6 +222,14 @@ static const CGFloat NSThemeFrameTitlebarHeight = 22;
            point.y >= NSMaxY([self bounds]) - NSThemeFrameTitlebarHeight;
 }
 
+// The frame view is the window's own chrome: the press that activates a window
+// and lands on it, in the title bar area or on the background of a window that is
+// movable by it, drags the window at once, as pressing the title bar of an inactive
+// window does on macOS, instead of only activating it.
+- (BOOL) acceptsFirstMouse: (NSEvent *) event {
+    return YES;
+}
+
 - (void) mouseDown: (NSEvent *) event {
     // A click that reaches the background either moves the window or goes
     // on up the responder chain.

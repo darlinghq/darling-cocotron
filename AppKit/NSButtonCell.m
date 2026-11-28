@@ -1367,13 +1367,32 @@ static const CGFloat kImageMargin = 2.;
     CGContextRestoreGState(context);
 }
 
+// QUIRK: with showsBorderOnlyWhileMouseInside on and the pointer outside, the help, rounded disclosure and inline
+// bezel styles still draw their border (exactly as with the property off); every other style draws what it does
+// without a border. The documentation of the property does not mention styles. Evidence: black-box renders
+// of an NSButton (empty title, 120x32 points, active key window, pointer outside the window) on macOS 26.7.3 (tier 2):
+// for those three styles the render with the property on is identical to the one with it off and differs from the
+// borderless one, for the others it is identical to the borderless one; the inline style alone was also observed on
+// macOS 26.1. Not checked on older systems.
+// Test: appkit-button-border-only-while-mouse-inside (the block over the bezel styles).
+- (BOOL) _bezelStyleKeepsBorderOutsidePointer {
+    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
+    case NSBezelStyleHelpButton:
+    case NSBezelStyleRoundedDisclosure:
+    case NSBezelStyleInline:
+        return YES;
+    default:
+        return NO;
+    }
+}
+
 - (void) drawBezelWithFrame: (NSRect) frame inView: (NSView *) controlView {
     // The border is not drawn until the pointer is reported over the cell (see -[NSButton updateTrackingAreas]).
     // Observed on macOS 26.7.3: a button of a bordered style draws exactly what a button without a border does
     // there, and a cell drawn by a view that is not its button, which never hears of the pointer, differs from
     // what it draws without the flag (taken to be the same hiding).
     if (NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside &&
-        !NS_EXTRA(NSButtonCell, self)->_mouseInside)
+        !NS_EXTRA(NSButtonCell, self)->_mouseInside && ![self _bezelStyleKeepsBorderOutsidePointer])
         return;
 
     BOOL defaulted = ([[controlView window] defaultButtonCell] == self);

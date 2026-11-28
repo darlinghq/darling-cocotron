@@ -6,7 +6,8 @@
 // watches the pointer with one tracking area owned by its cell, with the button's bounds as the rectangle and
 // the options mouse-entered-and-exited and active-always, and none for a button without a border; the cell
 // reacts to entered and exited, the button itself does not; with the flag set and the pointer outside, a button
-// without a title draws exactly what a button without a border draws; a cell drawn by a view that is not its
+// without a title draws exactly what a button without a border draws (except the help, rounded disclosure and
+// inline bezel styles, which keep their border); a cell drawn by a view that is not its
 // button draws differently from what it draws without the flag. Built without ARC.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -15,6 +16,10 @@
 static int g_failures;
 #define CHECK(cond) do { \
         if (!(cond)) { printf("FAIL %d: %s\n", __LINE__, #cond); g_failures++; } \
+    } while (0)
+
+#define CHECK_STYLE(cond, style) do { \
+        if (!(cond)) { printf("FAIL %d: %s (bezel style %d)\n", __LINE__, #cond, (int) (style)); g_failures++; } \
     } while (0)
 
 static NSData *render(NSView *view) {
@@ -148,6 +153,38 @@ int main(void)
             CHECK(![noBorder isEqual: withBorder]);
             CHECK([render(plain) isEqual: noBorder]);
             [plain removeFromSuperview];
+        }
+
+        // QUIRK: the help, rounded disclosure and inline bezel styles keep their border while the pointer is
+        // outside, with the property on, and every other style hides it (draws what it does without a border).
+        // Not documented. Evidence: black-box renders of an NSButton (empty title, 120x32 points, pointer
+        // outside the window) on macOS 26.7.3 (tier 2), and the inline style alone on macOS 26.1 (reported by
+        // the contributor of this test). The property still makes the cell watch the pointer in all styles.
+        // Test: appkit-button-border-only-while-mouse-inside (the block over the bezel styles).
+        {
+            static const struct { NSBezelStyle style; BOOL keepsBorder; } cases[] = {
+                { NSBezelStyleRounded, NO }, { NSBezelStyleRegularSquare, NO }, { NSThickSquareBezelStyle, NO },
+                { NSBezelStyleShadowlessSquare, NO }, { NSBezelStyleCircular, NO }, { NSBezelStyleTexturedSquare, NO },
+                { NSBezelStyleHelpButton, YES }, { NSBezelStyleSmallSquare, NO }, { NSBezelStyleTexturedRounded, NO },
+                { NSBezelStyleRoundRect, NO }, { NSBezelStyleRecessed, NO }, { NSBezelStyleRoundedDisclosure, YES },
+                { NSBezelStyleInline, YES },
+            };
+            for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+                NSButton *styled = [[[NSButton alloc] initWithFrame: NSMakeRect(20, 20, 120, 32)] autorelease];
+                [styled setTitle: @""];
+                [styled setBezelStyle: cases[i].style];
+                [[window contentView] addSubview: styled];
+                [styled setBordered: NO];
+                NSData *noBorder = render(styled);
+                [styled setBordered: YES];
+                NSData *withBorder = render(styled);
+                [styled setShowsBorderOnlyWhileMouseInside: YES];
+                NSData *flagged = render(styled);
+                CHECK_STYLE(![withBorder isEqual: noBorder], cases[i].style);
+                CHECK_STYLE(watchesPointer(styled), cases[i].style);
+                CHECK_STYLE([flagged isEqual: cases[i].keepsBorder ? withBorder : noBorder], cases[i].style);
+                [styled removeFromSuperview];
+            }
         }
 
         [button setShowsBorderOnlyWhileMouseInside: NO];

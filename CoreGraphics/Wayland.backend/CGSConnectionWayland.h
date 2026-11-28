@@ -270,6 +270,8 @@ typedef enum {
 // The windows' input method (see CGSInputMethod.h): the text input of the seat.
 - (void) inputMethodWindowChanged: (CGSWindow *) window;
 - (void) inputMethodWindowUnmapped: (CGSWindow *) window;
+// The window's surface is being unmapped by the process.
+- (void) surfaceUnmapped: (struct wl_proxy *) surface;
 - (void) inputMethodWindowDestroyed: (uint32_t) windowID;
 // Asks the compositor, through xdg-activation, to focus a window of this process. The compositor decides: it may only mark
 // the window as wanting attention. The token carries the serial of the last key or button press when there is one,
@@ -295,6 +297,9 @@ typedef enum {
 // window of the application.
 - (BOOL) isDisplayOverlaySurface: (struct wl_proxy *) surface;
 - (struct wl_proxy *) displayOverlaySurface;
+// The wl_output of the display whose bounds contain the center of the rectangle (global coordinates, as
+// CGDisplayBounds() reports them), NULL when no display does.
+- (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
 // Where a point of the surface is in global coordinates, when it is a surface of this connection's windows.
 - (BOOL) globalLocation: (CGPoint *) location ofSurface: (struct wl_proxy *) surface point: (CGPoint) point;
 // The uids of the active hot keys that a press of the virtual key keyCode, with the given modifier flags

@@ -127,6 +127,14 @@ static uint64_t sOrderCounter;
     [_waylandConnection inputMethodWindowChanged: self];
 }
 
+// A window that is destroyed while it is shown is taken off the screen first: the buffer it presented stays
+// with the compositor until the surface unmaps, and the window waits for that buffer's release.
+- (void) invalidate {
+    if (_shown && _role != CGSWaylandRoleNone)
+        [self orderWindow: kCGSOrderOut relativeTo: nil];
+    [super invalidate];
+}
+
 - (void) dealloc {
     [_waylandConnection inputMethodWindowDestroyed: [self windowId]];
     // The surface's wl_egl_window references our wl_surface, so it has to go
@@ -1146,6 +1154,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 // its place.
 - (CGError) hideToplevel {
     [_waylandConnection inputMethodWindowUnmapped: self];
+    [_waylandConnection surfaceUnmapped: _surface];
     _shown = NO;
     _uiConfigured = NO;
     if (_role == CGSWaylandRoleNone)
@@ -1583,6 +1592,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     switch (place) {
     case kCGSOrderOut: {
         [_waylandConnection inputMethodWindowUnmapped: self];
+        [_waylandConnection surfaceUnmapped: _surface];
         _shown = NO;
         // The pointer lock held for an overlay that goes away is made on a window again.
         if (_displayOverlay)
@@ -1703,8 +1713,14 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     // but they name no window of the application (a captured display's do not either).
     _displayOverlay = YES;
 
-    // Let the compositor pick the output; the window covers it.
-    union wl_argument fullscreenArgs[1] = {{.o = NULL}};
+    // A toplevel is mapped by the first buffer committed to its own surface, and the overlay's GL surfaces are
+    // subsurfaces: the overlay gets a transparent buffer when it is ordered in, as a window that is drawn into.
+    _usesContents = YES;
+    _styleFlags |= kCGSWindowStyleTransparent;
+
+    // The window covers the display its frame is the bounds of, so the toplevel goes fullscreen on that
+    // display's output; a frame that is no display's leaves the choice to the compositor.
+    union wl_argument fullscreenArgs[1] = {{.o = (struct wl_object *) [_waylandConnection outputProxyForDisplayRect: _frame]}};
     WaylandMarshal(_toplevel, WP_TOPLEVEL_SET_FULLSCREEN, NULL, 0, fullscreenArgs);
     [_waylandConnection flush];
 

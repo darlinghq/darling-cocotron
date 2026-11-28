@@ -24,6 +24,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMainMenuView.h>
 #import <AppKit/NSMenuWindow.h>
 #import <AppKit/NSSubmenuView.h>
+#import <AppKit/NSWindow.h>
+#import "NSWindow-Private.h"
 
 /*
    - implement raised border on mouse over
@@ -324,6 +326,23 @@ static void drawSunkenBorder(NSRect rect) {
     }
 
     return NSNotFound;
+}
+
+// A press on the strip where no menu title is drags a window that has no
+// title bar of its own, or that is movable by its background: the strip then
+// sits where the title bar would be (see -[NSWindow
+// _hasInvisibleTitlebarForStyleMask:]). Anything else tracks the menu as usual.
+- (void) mouseDown: (NSEvent *) event {
+    NSWindow *window = [self window];
+    NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
+
+    if (window != nil && [self itemIndexAtPoint: point] == NSNotFound &&
+        ([window isMovableByWindowBackground] ||
+         [window _hasInvisibleTitlebarForStyleMask: [window styleMask]])) {
+        [window performWindowDragWithEvent: event];
+        return;
+    }
+    [super mouseDown: event];
 }
 
 - (NSUInteger) itemIndexAtPoint: (NSPoint) point {

@@ -343,6 +343,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     case WP_KEYBOARD_EV_ENTER: {
         [self resetKeyboardModifiers];
         _focus = (struct wl_proxy *) args[1].o;
+        _unmappedFocus = NULL;
         struct wl_array *keys = args[2].a;
         for (size_t i = 0; i < keys->size / sizeof(uint32_t); i++) {
             uint32_t raw = ((uint32_t *) keys->data)[i];
@@ -368,6 +369,14 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         [self resetKeyboardModifiers];
         if ([observer respondsToSelector: @selector(nativeConnectionKeyboardFocusChanged:)])
             [observer nativeConnectionKeyboardFocusChanged: NULL];
+        // The focus leaving a surface that the process unmapped or destroyed (its last window was closed or
+        // hidden) did not go to another client: the process stays the front process, as when the focus is
+        // nowhere on X11. A surface destroyed in the meantime reaches the event as NULL.
+        if (_unmappedFocus != NULL && (args[1].o == NULL || _unmappedFocus == (struct wl_proxy *) args[1].o)) {
+            _unmappedFocus = NULL;
+            break;
+        }
+        _unmappedFocus = NULL;
         // The focus moving from one surface of the process to another arrives as a leave and an enter in
         // the same dispatch; a leave that no enter follows means another client has the focus.
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -479,9 +488,15 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     _hasPendingTimestamp = NO;
 }
 
+- (void) surfaceUnmapped: (struct wl_proxy *) surface {
+    if (surface != NULL && surface == _focus)
+        _unmappedFocus = surface;
+}
+
 - (void) surfaceDestroyed: (struct wl_proxy *) surface {
     if (_focus == NULL || surface != _focus)
         return;
+    _unmappedFocus = surface;
     [self releaseHeldHotKeys];
     _focus = NULL;
     [self stopKeyRepeat];
