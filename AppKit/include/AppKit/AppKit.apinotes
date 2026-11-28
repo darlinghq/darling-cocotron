@@ -6,6 +6,8 @@ Name: AppKit
 
 # Types that Swift nests in the class they belong to.
 Typedefs:
+- Name: NSControlStateValue
+  SwiftName: NSControl.StateValue
 - Name: NSFontWeight
   SwiftName: NSFont.Weight
 - Name: NSStackViewVisibilityPriority
@@ -522,8 +524,6 @@ Tags:
   SwiftName: NSWindow.UserTabbingPreference
 - Name: NSWorkspaceAuthorizationType
   SwiftName: NSWorkspace.AuthorizationType
-- Name: NSControlStateValue
-  SwiftName: NSControl.StateValue
 - Name: NSAccessibilityAnnotationPosition
   SwiftName: NSAccessibility.AnnotationPosition
 - Name: NSAccessibilityOrientation
