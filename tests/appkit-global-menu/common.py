@@ -78,6 +78,25 @@ class Bus:
         return r.stdout.strip() if r.returncode == 0 else None
 
 
+def start_virtual_input(work, env, width, height):
+    """Starts wl-input.c (a virtual pointer and keyboard) on the wlroots compositor that env names, and returns the
+    process once it is READY. A compositor with no input device has a seat without a keyboard, so no client is given
+    the keyboard focus and nothing is ever the front application; the devices also let a test drive the input."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    exe = os.path.join(work, "wl-input")
+    header = os.path.join(work, "wl-input-client.h")
+    protocol = os.path.join(work, "wl-input-protocol.c")
+    subprocess.run(["wayland-scanner", "client-header", os.path.join(here, "wl-input.xml"), header], check=True)
+    subprocess.run(["wayland-scanner", "private-code", os.path.join(here, "wl-input.xml"), protocol], check=True)
+    flags = subprocess.run(["pkg-config", "--cflags", "--libs", "wayland-client", "xkbcommon"],
+                           stdout=subprocess.PIPE, text=True, check=True).stdout.split()
+    subprocess.run(["cc", "-I" + work, "-o", exe, os.path.join(here, "wl-input.c"), protocol] + flags, check=True)
+    process = subprocess.Popen([exe, str(width), str(height)], env=env, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, text=True)
+    process.stdout.readline()
+    return process
+
+
 def build_registrar(work):
     exe = os.path.join(work, "fake-registrar")
     here = os.path.dirname(os.path.abspath(__file__))
