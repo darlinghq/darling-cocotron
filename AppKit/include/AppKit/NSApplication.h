@@ -214,6 +214,9 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 @property(readonly, strong) NSAppearance *effectiveAppearance;
 @property(getter=isAutomaticCustomizeTouchBarMenuItemEnabled)
         BOOL automaticCustomizeTouchBarMenuItemEnabled;
+// Shows or hides the Touch Bar customization palette. There is no Touch Bar, so there is
+// nothing to customize and the action does nothing.
+- (IBAction) toggleTouchBarCustomizationPalette: (nullable id) sender;
 // Private AppKit flag for the help-viewer's find bar.
 @property(getter=isDefaultHelpBookSearchEnabled) BOOL defaultHelpBookSearchEnabled;
 

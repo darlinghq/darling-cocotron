@@ -1267,6 +1267,10 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     NS_EXTRA(NSApplication, self)->_automaticCustomizeTouchBarMenuItemEnabled = enabled;
 }
 
+- (IBAction) toggleTouchBarCustomizationPalette: (id) sender {
+    // No Touch Bar: nothing to customize.
+}
+
 - (unsigned int) contextID {
     return CGSMainConnectionID();
 }
