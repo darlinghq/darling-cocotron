@@ -88,6 +88,8 @@ typedef enum {
 	// The window system answered a request for fullscreen or for leaving it (see -toplevelFullscreenSettling): the
 	// window can present its contents at the size the window system chose.
 	kCGSToplevelEventFullscreenSettled,
+	// The window system's preferred scale for the window changed (see -toplevelPreferredScale120).
+	kCGSToplevelEventPreferredScaleChanged,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.
@@ -422,13 +424,38 @@ typedef struct {
 // the backend itself when the window system asks for a repaint. The default shows nothing.
 -(void) presentRect:(CGRect) rect;
 // A UI layer that draws the window itself (a toplevel made with -[CGSConnection newToplevelWindowWithAttributes:])
-// shows what it drew: bytes are the window's device-pixel backing (32 bits per pixel, premultiplied, the alpha first,
-// little-endian: BGRA in memory), width and height its size in pixels, rowBytes the distance of the rows; damage is the part
-// that changed, in pixels from the top left corner. The window shows the pixels where they are, without taking a copy to
-// keep (the caller keeps them until it draws again), so the call may not outlive them. Returns NO, and shows nothing,
-// when the window system has no such path (the caller then presents its backing by other means).
+// has the window show what it drew: bytes are the window's device-pixel backing (32 bits per pixel, premultiplied, the alpha
+// first, little-endian: BGRA in memory), width and height its size in pixels, rowBytes the distance of the rows; damage is
+// the part that changed, in pixels from the top left corner; opaque says the alpha channel is to be ignored.
+//
+// owner is the object that keeps bytes valid (the UI layer's surface object). The window retains it, and the damage
+// accumulated since the window last showed the backing, until the next present or until the UI layer says the backing was
+// replaced (-discardPresentedBacking), whichever comes first; the bytes are read whenever the window shows the backing, not
+// necessarily during the call, and the UI layer may draw into them again meanwhile (the window shows what they hold then). A
+// window system that shows the pixels at once (X11) keeps nothing of them. A window system that paces its frames and
+// holds them back while the window is not ready (Wayland: not configured, a configure not applied yet, fullscreen not
+// settled) copies the bytes into its own buffer when it shows them, once per frame, and no more than that.
+// Returns NO, and shows nothing, when the window system has no such path (the UI layer then presents its backing by
+// other means), YES when the window shows the backing now or will.
 -(BOOL) presentBackingBytes:(const void*) bytes width:(size_t) width height:(size_t) height
-	bytesPerRow:(size_t) rowBytes damage:(CGRect) damage;
+	bytesPerRow:(size_t) rowBytes damage:(CGRect) damage opaque:(BOOL) opaque owner:(id) owner;
+// The backing given to -presentBackingBytes:... is replaced or gone (the window was resized, the scale changed): the window
+// releases its owner and forgets the damage, and shows nothing until it is given the next one.
+-(void) discardPresentedBacking;
+// What the window system needs to show the backing at the scale the UI layer chose: scale120 is the device pixels per point
+// times 120, integerScale the whole scale for a window system that has no fractional scale, logicalSize the size of the
+// window in points (the backing is shown scaled to it).
+-(void) setPresentedBackingScale:(uint32_t) scale120 integerScale:(int32_t) integerScale logicalSize:(CGSize) logicalSize;
+// The scale the window system prefers for the window (times 120), 0 until it said, or when it does not say; changes are
+// posted as kCGSToplevelEventPreferredScaleChanged.
+-(uint32_t) toplevelPreferredScale120;
+// The UI layer has applied what the window system said in the last kCGSToplevelEventConfigured (rebuilt the backing for the
+// size it chose): the window may show the backing again. Until then, and after each showing, it holds the backing back.
+-(void) toplevelConfigureApplied;
+// Sends the state the UI layer changed while the window shows content (its decorations, its icon) to the window system,
+// which applies it with the next frame (Wayland: a commit without a new buffer). Does nothing before the window is
+// configured.
+-(void) commitToplevelStateChanges;
 // Sets the style bits (kCGSWindowStyle...). The backends override it to apply them to their
 // windows (it may be called before the window is first ordered in, and again later).
 -(CGError) setStyle:(uint32_t) styleFlags;

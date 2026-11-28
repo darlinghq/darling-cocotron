@@ -491,10 +491,10 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 }
 
 // The pixels the UI layer drew are put on the window where they are: the XImage points at them, and nothing is
-// kept. The image has the depth of the window's visual (the window of an alpha visual is composited by the window manager,
+// kept (the owner is not retained: the pixels are shown before the call returns). The image has the depth of the window's visual (the window of an alpha visual is composited by the window manager,
 // which takes the premultiplied pixels as they are).
 -(BOOL) presentBackingBytes:(const void*) bytes width:(size_t) width height:(size_t) height
-	bytesPerRow:(size_t) rowBytes damage:(CGRect) damage
+	bytesPerRow:(size_t) rowBytes damage:(CGRect) damage opaque:(BOOL) opaque owner:(id) owner
 {
 	if (!_toplevel || _window == None || _visualInfo == NULL || bytes == NULL || width == 0 || height == 0 ||
 		width > 65535 || height > 65535 || rowBytes < width * 4)

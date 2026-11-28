@@ -153,6 +153,7 @@ static uint64_t sOrderCounter;
     _colorSurface = NULL;
     _representationSurface = NULL;
     [self destroyRole];
+    [self presentTeardown];
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [[_waylandConnection renderManager] destroySurface: _surface];
     if (_surface != NULL)
@@ -389,6 +390,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 }
 
 - (void) destroyRole {
+    [self presentSurfaceHidden];
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
     destroyProxy(&_decoration, WP_TOPLEVEL_DECORATION_DESTROY);
     destroyProxy(&_plasmaSurface, WP_PLASMA_SURFACE_DESTROY);
@@ -942,6 +944,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     if (_role != CGSWaylandRoleNone)
         return kCGErrorFailure;
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
+    [self presentTeardown];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -1140,6 +1143,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         return kCGErrorFailure;
     }
     _shown = YES;
+    [self presentSurfaceShown];
     CGSToplevelEvent event = {.kind = kCGSToplevelEventWillShow, .rect = CGRectNull};
     [self postToplevelEvent: &event];
     // The initial commit has no buffer: content follows the first configure.
@@ -1271,6 +1275,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     event.configure.clientDecorated = _uiClientDecorated;
     BOOL first = !_uiConfigured;
     _uiConfigured = YES;
+    // The UI layer applies what the configure says before the backing is shown again (see -toplevelConfigureApplied).
+    _uiConfigureUnapplied = YES;
     [self postToplevelEvent: &event];
     [self applyConfiguredState];
     // What the window drew while it waited for the configure is shown now.
@@ -1339,6 +1345,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         _uiFullscreenSettling = NO;
         ++_uiSettleToken;
         [self postStateEvent: kCGSToplevelEventFullscreenSettled state: fullscreen];
+        [self presentBackingIfPossible];
     }
 }
 
@@ -1463,6 +1470,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
             return;
         self->_uiFullscreenSettling = NO;
         [self postStateEvent: kCGSToplevelEventFullscreenSettled state: self->_uiFullscreen];
+        [self presentBackingIfPossible];
     });
 }
 

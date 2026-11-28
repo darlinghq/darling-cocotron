@@ -1215,7 +1215,9 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                                        width: width
                                       height: height
                                  bytesPerRow: O2SurfaceGetBytesPerRow(surface)
-                                      damage: CGRectMake(0, 0, width, height)])
+                                      damage: CGRectMake(0, 0, width, height)
+                                      opaque: NO
+                                       owner: _context])
             [self openGLFlushBuffer];
     }
     // Layer trees in child windows show the pixels drawn beneath them (see

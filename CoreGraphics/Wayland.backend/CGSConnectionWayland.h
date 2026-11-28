@@ -94,6 +94,9 @@ typedef enum {
     CGSWaylandObjectDragSource,
     CGSWaylandObjectForeignToplevelManager,
     CGSWaylandObjectForeignToplevelHandle,
+    CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
+    CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
+    CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
 } CGSWaylandObjectKind;
 
 // Displays: the connection describes them from wl_output, xdg-output (the compositor's logical
@@ -192,8 +195,8 @@ typedef enum {
     // The globals the pointer's cursor is made with (see CGSWaylandCursor): cursor-shape-v1 (the compositor draws
     // a named cursor) and fractional-scale-v1 (the scale of the cursor surface); NULL when the compositor offers
     // none.
-    struct wl_proxy *_cursorShapeManager, *_fractionalScaleManager;
-    uint32_t _cursorShapeManagerName, _fractionalScaleManagerName;
+    struct wl_proxy *_cursorShapeManager, *_fractionalScaleManager, *_viewporter;
+    uint32_t _cursorShapeManagerName, _fractionalScaleManagerName, _viewporterName;
     // IOPM assertions: the queue that asks IOKit about them, the notify(3) token of their change
     // notification, and whether this process holds one that keeps the display awake.
     dispatch_queue_t _assertionsQueue;
@@ -260,6 +263,7 @@ typedef enum {
 // The cursor shape and fractional scale globals, NULL when the compositor offers none.
 - (struct wl_proxy *) cursorShapeManager;
 - (struct wl_proxy *) fractionalScaleManager;
+- (struct wl_proxy *) viewporter;
 // The largest scale (in 1/120) of the outputs, 120 at least.
 - (uint32_t) maximumOutputScale120;
 // YES while this process holds a power assertion that keeps the display awake. It is learned from

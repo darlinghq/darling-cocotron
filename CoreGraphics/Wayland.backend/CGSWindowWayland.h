@@ -43,9 +43,21 @@
 #define CGSWINDOWWAYLAND_H
 
 #import <CoreGraphics/CGSWindow.h>
+#import <IOSurface/IOSurfaceRef.h>
 #import "CGSConnectionWayland.h"
 
 @class CGSSurfaceWayland, WaylandColorManager;
+
+// One of the two reusable buffers a UI layer window presents its backing with (see CGSWindowWaylandPresent.m).
+struct CGSWaylandPresentBuffer {
+    struct wl_proxy *buffer;
+    void *data;           // wl_shm mapping; NULL for a dma-buf buffer
+    size_t size;
+    IOSurfaceRef surface; // the dma-buf's memory, retained while the buffer lives; NULL for wl_shm
+    int32_t width, height;
+    uint32_t format;      // wl_shm format, used to reuse a matching buffer
+    BOOL busy;            // attached and not yet released by the compositor
+};
 
 typedef enum {
     CGSWaylandRoleNone = 0, // not made yet
@@ -129,6 +141,23 @@ typedef enum {
     struct wl_proxy *_alphaModifier;
     CGFloat _uiAlpha;
     BOOL _uiAlphaSet;
+
+    // What the UI layer asked the window to show (see -presentBackingBytes:... in CGSWindow.h): the backing kept until it is shown
+    // or replaced, with the damage accumulated meanwhile; the two buffers and the frame callback of the last frame; the
+    // fractional-scale and viewport objects of the surface and the scale the backing was drawn at.
+    id _uiBacking;
+    const uint8_t *_uiBackingBytes;
+    size_t _uiBackingWidth, _uiBackingHeight, _uiBackingRowBytes;
+    CGRect _uiBackingDamage; // in backing pixels; CGRectNull while there is none
+    BOOL _uiBackingPending, _uiBackingOpaque;
+    struct CGSWaylandPresentBuffer _uiBuffers[2];
+    struct wl_proxy *_uiFrameCallback;
+    // The UI layer applied a configure of this showing, and the last one it was told of is not applied yet.
+    BOOL _uiConfigureApplied, _uiConfigureUnapplied;
+    struct wl_proxy *_uiFractionalScale, *_uiViewport;
+    uint32_t _uiPreferredScale120, _uiBackingScale120;
+    int32_t _uiBufferScale;
+    CGSize _uiLogicalSize;
 
     // Relation, order, focus, minimizing and fullscreen of the window (see CGSWindow.h). What the compositor said of the
     // window is kept as of the configure that said it; what the UI layer asked for is kept as asked.
@@ -234,6 +263,21 @@ typedef enum {
 // The opacity the window lists in CGWindowListCopyWindowInfo().
 - (CGFloat) listedAlpha;
 
+@end
+
+// Presenting the UI layer's backing (CGSWindowWaylandPresent.m).
+@interface CGSWindowWayland (Present)
+- (void) createPresentScaleObjects;
+- (void) destroyPresentScaleObjects;
+- (void) preferredScaleChanged: (uint32_t) scale120;
+- (void) presentBufferEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy;
+- (void) frameCallbackDone: (struct wl_proxy *) callback;
+// Shows the backing if there is one waiting and the window is ready for a frame.
+- (void) presentBackingIfPossible;
+// The window is shown (a new role) or hidden (the role is gone, the surface unmapped), or going away.
+- (void) presentSurfaceShown;
+- (void) presentSurfaceHidden;
+- (void) presentTeardown;
 @end
 
 #endif
