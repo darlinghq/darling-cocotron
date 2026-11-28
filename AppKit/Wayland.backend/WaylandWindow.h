@@ -180,7 +180,6 @@ typedef enum {
 - (int32_t) bufferScale;
 - (uint32_t) renderScale120;
 - (uint32_t) refreshMillihertz;
-- (void) preferredScaleChanged: (uint32_t) scale120;
 - (void) outputRemoved: (struct wl_proxy *) output;
 - (void) scheduleScaleUpdate;
 // An output was added, removed or changed mode: re-decide fullscreen once the

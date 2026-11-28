@@ -162,6 +162,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [_cgsWindow setToplevelHeldBack: NO];
     [_context release];
     _context = nil;
+    [_cgsWindow discardPresentedBacking];
 
     [_delegate platformWindowDidInvalidateCGContext: self];
     _delegate = nil;
@@ -216,12 +217,9 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         _surface = (struct wl_proxy *) [_cgsWindow nativeWindow];
         if (_surface != NULL)
             WL.wl_proxy_add_dispatcher(_surface, WaylandDispatch, (void *) (uintptr_t) WaylandObjectSurface, self);
-        _fractionalScale = [_display newFractionalScaleForSurface: _surface owner: (id)self];
-        if (_fractionalScale) {
-            union wl_argument viewportArgs[] = {{.o = NULL}, {.o = (struct wl_object *)_surface}};
-            _viewport = WaylandCreateObject(_display->_viewporter, WP_VIEWPORTER_GET_VIEWPORT,
-                &wp_viewport_interface, viewportArgs, 0, nil);
-        }
+        // The window system window makes the fractional-scale and viewport objects of the surface, which it also shows the
+        // backing through; asking for the preferred scale makes them.
+        [_cgsWindow toplevelPreferredScale120];
         WaylandColorManager *color = [_display colorManager];
         if (color != nil && _surfaceFeedback == NULL)
             _surfaceFeedback = [color newSurfaceFeedbackForSurface: _surface];
@@ -361,10 +359,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     return _surfaceCommitted;
 }
 
+// Commits the state of a window that shows content (its decorations, its icon, its content type): the window system window
+// sends the commit, as it sends the frames.
 - (void) commitSurface {
     if (_surface == NULL)
         return;
-    sendRequest(_surface, WP_SURFACE_COMMIT, 0);
+    [_cgsWindow commitToplevelStateChanges];
     _surfaceCommitted = YES;
 }
 
@@ -409,11 +409,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         sendRequest(_dialog, XDG_DIALOG_DESTROY, WL_MARSHAL_FLAG_DESTROY);
     _dialog = NULL;
     _dialogModal = NO;
-    if (_fractionalScale) sendRequest(_fractionalScale, WP_FRACTIONAL_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    if (_viewport) sendRequest(_viewport, WP_VIEWPORT_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    // The surface is the window system window's: it is destroyed with that window, or when it makes another.
+    // The surface is the window system window's: it is destroyed with that window, or when it makes another (which also
+    // ends its fractional-scale and viewport objects).
     [[_display renderManager] destroySurface: _surface];
-    _fractionalScale = _viewport = _surface = NULL;
+    _surface = NULL;
     _surfaceCommitted = NO;
 }
 
@@ -678,7 +677,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self scheduleScaleUpdate];
     if (_subwindowRedrawNeeded) [self scheduleSubwindowRedraw];
     _configured = NO;
-    _needsPresent = _context != nil;
+    // What the window drew before it was mapped is shown with its first frame.
+    [self presentBacking];
     if (surfaceRenewed) {
         for (NSValue *value in _subwindows)
             [(WaylandSubWindow *) [value pointerValue] parentSurfaceReplaced];
@@ -1456,11 +1456,6 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         refresh = MAX(refresh, [_display refreshForOutput: [output pointerValue]]);
     return refresh;
 }
-- (void) preferredScaleChanged: (uint32_t) scale120 {
-    if (!_fractionalScale || scale120 == 0 || scale120 == _preferredScale120) return;
-    _preferredScale120 = scale120;
-    [self scheduleScaleUpdate];
-}
 - (NSSize) logicalSurfaceSize {
     return NSMakeSize(ceil(_frame.size.width) + (_clientDecorated ? 2 * WaylandBorder : 0),
         ceil(_frame.size.height) + (_clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0));
@@ -1483,8 +1478,9 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         if (self->_display->_compositorVersion >= 3)
             for (NSValue *output in self->_surfaceOutputs)
                 scale = MAX(scale, [self->_display scaleForOutput: [output pointerValue]]);
-        uint32_t render = self->_fractionalScale && self->_preferredScale120
-            ? WaylandIntegralScale120(self->_preferredScale120) : (uint32_t)MIN((uint64_t)scale * 120, UINT32_MAX);
+        uint32_t preferred = [self->_cgsWindow toplevelPreferredScale120];
+        uint32_t render = preferred != 0
+            ? WaylandIntegralScale120(preferred) : (uint32_t)MIN((uint64_t)scale * 120, UINT32_MAX);
         if (scale == self->_bufferScale && render == self->_renderScale120) return;
         CGFloat oldScale = self->_renderScale120 / 120.0;
         self->_bufferScale = scale;
@@ -1492,7 +1488,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self updateSubwindows];
         [self->_context release];
         self->_context = nil;
-        self->_needsPresent = NO;
+        [self->_cgsWindow discardPresentedBacking];
         [self->_delegate platformWindowDidInvalidateCGContext: self];
         // The window and its views learn of the new scale before they redraw.
         if ([self->_delegate respondsToSelector: @selector(platformWindow:didChangeBackingScaleFrom:)])
@@ -1545,6 +1541,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self updateClientDecorationLayout];
         [_context release];
         _context = nil;
+        [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
     }
 }
@@ -1587,8 +1584,32 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         return;
     [self drawDecorations];
     O2ContextFlush(_context);
-    _needsPresent = YES;
-    [self presentIfPossible];
+    [self presentBacking];
+}
+
+// Gives the window system window the backing and the scale it was drawn at. The window system window keeps them and shows
+// the backing, at most once per frame callback, when the window is ready for a frame (it is mapped, its configure is applied
+// and no change of fullscreen waits for the compositor); the backing is copied once, into the buffer of that frame.
+- (void) presentBacking {
+    if (_context == nil)
+        return;
+    O2Surface *surface = [_context surface];
+    size_t width = O2SurfaceGetWidth(surface);
+    size_t height = O2SurfaceGetHeight(surface);
+    const uint8_t *pixels = O2SurfaceGetPixelBytes(surface);
+    size_t stride = O2SurfaceGetBytesPerRow(surface);
+    if (pixels == NULL || width == 0 || height == 0 || stride < width * 4)
+        return;
+    [_cgsWindow setPresentedBackingScale: _renderScale120
+                            integerScale: _bufferScale
+                             logicalSize: NSSizeToCGSize([self logicalSurfaceSize])];
+    [_cgsWindow presentBackingBytes: pixels
+                              width: width
+                             height: height
+                        bytesPerRow: stride
+                             damage: CGRectMake(0, 0, width, height)
+                             opaque: _isOpaque
+                              owner: _context];
 }
 
 - (struct WaylandBuffer *) bufferWithWidth: (int32_t) width
@@ -1916,12 +1937,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         // The compositor dropped the relation with the parent: a dialog needs one.
         [self updateDialogForToplevel];
         break;
-    case kCGSToplevelEventFullscreenSettled:
-        // The compositor answered a request for fullscreen: the content can be drawn at the size it chose.
-        [_display performAfterDispatch: ^{
-          if (!self->_invalidated)
-              [self presentIfPossible];
-        }];
+    case kCGSToplevelEventPreferredScaleChanged:
+        [self scheduleScaleUpdate];
         break;
     default:
         break;
@@ -2036,7 +2053,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (decorationChanged) {
         [_context release];
         _context = nil;
-        _needsPresent = NO;
+        [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
         [self updateSizeLimits];
     }
@@ -2151,7 +2168,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         }];
     }
 
-    [self presentIfPossible];
+    // The window system window may show the backing again: the size the compositor chose is applied.
+    [_cgsWindow toplevelConfigureApplied];
 }
 
 // Whether the compositor currently holds the window fullscreen.
