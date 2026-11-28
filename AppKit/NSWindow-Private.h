@@ -47,6 +47,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSSize) _maxFrameSize;
 - (CGContextRef) cgContext;
 - (BOOL) _isActive;
+- (BOOL) _awaitsPlatformActivation;
 - (BOOL) _isHiddenForDeactivation;
 // Whether the window is being closed on behalf of the user (see
 // -_closeOnBehalfOfUser) at this moment.

@@ -354,6 +354,8 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 
 - (void) _windowWillBecomeActive: (null_unspecified NSWindow *) window;
 - (void) _windowDidBecomeActive: (null_unspecified NSWindow *) window;
+// When the focus last arrived in a window of the application (NSEventCurrentTime() time base).
+- (NSTimeInterval) _lastActivationTime;
 - (void) _windowWillBecomeDeactive: (null_unspecified NSWindow *) window;
 - (void) _windowDidBecomeDeactive: (null_unspecified NSWindow *) window;
 - (BOOL) _mayTakeInputFocus;

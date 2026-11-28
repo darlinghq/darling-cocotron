@@ -510,6 +510,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @optional
 - (BOOL) isFullScreen;
 - (BOOL) takeKeyRequest;
+- (BOOL) awaitsActivation;
 - (BOOL) isFullyTransparent;
 - (void) presentationChanged;
 @end
@@ -4718,6 +4719,14 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (NSMenu *) menu {
     return NS_EXTRA(NSWindow, self)->_menu;
+}
+
+// Whether the window system has been asked to give this window the input focus (it was made key and shown) and
+// has not answered yet.
+- (BOOL) _awaitsPlatformActivation {
+    id<NSWindowPlatformWindowQueries> platform = [self platformWindow];
+
+    return [platform respondsToSelector: @selector(awaitsActivation)] && [platform awaitsActivation];
 }
 
 - (BOOL) _isActive {

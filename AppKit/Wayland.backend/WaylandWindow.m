@@ -506,8 +506,15 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
 - (void) keyboardFocusLeft {
     NSWindow *delegate = _delegate;
+    // Another client has the focus: the activation this window asked for is not coming.
+    _keyRequested = NO;
     if (delegate != nil && !_activated && [delegate _isActive])
         [delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
+}
+
+// Whether the window was asked to become the key window, is shown, and the compositor has not activated it yet.
+- (BOOL) awaitsActivation {
+    return _keyRequested && _shouldBeMapped && !_activated && !_invalidated;
 }
 
 // The compositor activated the window, or it is the key window of a window that is never shown: it comes first in the
@@ -2106,6 +2113,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 
     BOOL activationChanged = _pendingActivated != _activated;
     BOOL activated = _pendingActivated;
+    // The compositor answered a request for the focus without activating the window (it may refuse, or give the
+    // focus elsewhere): the window no longer awaits the activation. The first configure only maps the window.
+    if (!firstConfigure && !activated)
+        _keyRequested = NO;
     _activated = activated;
 
     if (firstConfigure || sized || moved || activationChanged || decorationChanged) {
