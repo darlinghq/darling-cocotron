@@ -459,6 +459,10 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
 }
 
 // The size of the pop-up form of the menu: the one its view lays out for the visible items.
+- (NSFont *) _explicitFont {
+    return NS_EXTRA(NSMenu, self)->_font;
+}
+
 - (NSSize) size {
     NSSubmenuView *view = [[NSSubmenuView alloc] initWithMenu: self];
     NSSize result = [view frame].size;

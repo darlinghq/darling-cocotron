@@ -21,6 +21,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSMenuWindow.h>
 #import <AppKit/NSSubmenuView.h>
+#import <AppKit/NSMenu+Private.h>
+#import <AppKit/NSFont.h>
 
 @implementation NSSubmenuView
 
@@ -30,6 +32,52 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #define WINDOW_VERTICAL_PADDING 4
 // An item with an image is taller than the row by this much (measured: a 16 point image gives a 21 point row).
 #define IMAGE_ROW_EXTRA 5
+
+// The font the items are drawn in: the one set on the menu, else the 14 point menu font (the size of a new menu's
+// font on macOS 10.14.4). The rows are 5 points taller than the font's size, as in a pop-up button's menu.
+- (NSFont *) itemFont {
+    NSFont *font = [[self menu] _explicitFont];
+
+    return font != nil ? font : [NSFont menuFontOfSize: 14];
+}
+
+- (CGFloat) itemRowHeight {
+    return ceil([[self itemFont] pointSize]) + 5;
+}
+
+// Text in the menu's font. The style draws and measures plain strings in the default menu font, so a menu that has
+// a font of its own goes through the attributed forms.
+- (BOOL) hasCustomItemFont {
+    return [[self menu] _explicitFont] != nil;
+}
+
+- (NSAttributedString *) attributedItemString: (NSString *) string {
+    NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys: [self itemFont], NSFontAttributeName,
+                                                                           [NSColor selectedMenuItemTextColor],
+                                                                           NSForegroundColorAttributeName, nil];
+
+    return [[[NSAttributedString alloc] initWithString: string attributes: attributes] autorelease];
+}
+
+- (NSSize) sizeOfItemString: (NSString *) string {
+    NSGraphicsStyle *style = [self graphicsStyle];
+
+    if ([self hasCustomItemFont])
+        return [style menuItemAttributedTextSize: [self attributedItemString: string]];
+    return [style menuItemTextSize: string];
+}
+
+- (void) drawItemString: (NSString *) string inRect: (NSRect) rect enabled: (BOOL) enabled selected: (BOOL) selected {
+    NSGraphicsStyle *style = [self graphicsStyle];
+
+    if ([self hasCustomItemFont])
+        [style drawAttributedMenuItemText: [self attributedItemString: string]
+                                   inRect: rect
+                                  enabled: enabled
+                                 selected: selected];
+    else
+        [style drawMenuItemText: string inRect: rect enabled: enabled selected: selected];
+}
 
 - (NSSize) sizeForMenuItemImage: (NSMenuItem *) item {
     NSSize result = NSZeroSize;
@@ -52,7 +100,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (atitle != nil && [atitle length] > 0)
         width += [style menuItemAttributedTextSize: atitle].width;
     else
-        width += [style menuItemTextSize: [item title]].width;
+        width += [self sizeOfItemString: [item title]].width;
     return width;
 }
 
@@ -62,7 +110,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if ([item isSeparatorItem])
         return [style menuItemSeparatorSize];
 
-    CGFloat height = [style menuItemRowHeight];
+    CGFloat height = [self itemRowHeight];
     NSSize imageSize = [self sizeForMenuItemImage: item];
     NSAttributedString *atitle = [item attributedTitle];
 
@@ -94,7 +142,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             continue;
 
         if ([[item keyEquivalent] length] != 0)
-            maxKeyWidth = MAX(maxKeyWidth, [style menuItemTextSize: [item _keyEquivalentDescription]].width);
+            maxKeyWidth = MAX(maxKeyWidth, [self sizeOfItemString: [item _keyEquivalentDescription]].width);
     }
 
     // Each row needs its own width: the title and the space after it, which is the trailing margin, or the
@@ -156,7 +204,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 
 // The height of the zone at each end of a scrolling menu that holds the scroll arrow; the rows run under it.
 - (CGFloat) scrollZoneHeight {
-    return [[self graphicsStyle] menuItemRowHeight];
+    return [self itemRowHeight];
 }
 
 - (void) limitHeightTo: (CGFloat) height {
@@ -211,7 +259,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 // The scroll wheel scrolls the rows.
 - (void) scrollWheel: (NSEvent *) event {
     if ([self scrolls])
-        [self scrollToOffset: _scrollOffset - [event deltaY] * [[self graphicsStyle] menuItemRowHeight]];
+        [self scrollToOffset: _scrollOffset - [event deltaY] * [self itemRowHeight]];
 }
 
 - (CGFloat) heightOfMenuItem: (NSMenuItem *) item {
@@ -298,19 +346,19 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                 textRect.origin.y = origin.y + (itemHeight - textRect.size.height) / 2;
                 [style drawAttributedMenuItemText: atitle inRect: textRect enabled: showsEnabled selected: selected];
             } else {
-                textRect.size = [style menuItemTextSize: [item title]];
+                textRect.size = [self sizeOfItemString: [item title]];
                 textRect.origin.y = origin.y + (itemHeight - textRect.size.height) / 2;
-                [style drawMenuItemText: [item title] inRect: textRect enabled: showsEnabled selected: selected];
+                [self drawItemString: [item title] inRect: textRect enabled: showsEnabled selected: selected];
             }
 
             // The key equivalent, ending at a fixed distance from the right edge.
             if ([[item keyEquivalent] length] != 0) {
                 NSString *keyString = [item _keyEquivalentDescription];
-                NSSize keySize = [style menuItemTextSize: keyString];
+                NSSize keySize = [self sizeOfItemString: keyString];
                 NSRect keyRect = NSMakeRect(NSMaxX(itemArea) - [style menuItemKeyEquivalentRightMargin] - keySize.width,
                                             origin.y + (itemHeight - keySize.height) / 2, keySize.width, keySize.height);
 
-                [style drawMenuItemText: keyString inRect: keyRect enabled: showsEnabled selected: selected];
+                [self drawItemString: keyString inRect: keyRect enabled: showsEnabled selected: selected];
             }
 
             // The submenu arrow.
