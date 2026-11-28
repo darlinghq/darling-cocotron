@@ -1125,7 +1125,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     // What the frame adds around the content, and so the frame size limits, depend on the style.
     [self _sizeLimitsChanged];
 
-    [self _hideMenuViewIfNeeded];
+    // The strip stays while the new style has room for it (see -_updateMenuViewForInvisibleTitlebar).
     [self _updateMenuViewForFullScreen];
 
     [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
@@ -4702,16 +4702,18 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     }
 }
 
-// The menu strip is taken out of a window whose title bar becomes invisible (see -hasMainMenu), and put back when
-// it is visible again. The frame shrinks or grows by the strip's height, keeping its origin.
+// The strip is taken out of a window that has no room for it (see -hasMainMenu: no title bar of its own, or a
+// style without one, or a full-size content view) and put back when it has. The frame shrinks or grows by the strip's
+// height, keeping its origin, so that it stays the frame of the same content. A window in full screen is left to
+// -_updateMenuViewForFullScreen.
 - (void) _updateMenuViewForInvisibleTitlebar {
     NSView *menuView = NS_EXTRA(NSWindow, self)->_menuView;
-
-    if (menuView == nil)
-        return;
     NSUInteger styleMask = NS_EXTRA(NSWindow, self)->_styleMask;
 
-    if ([self _hasInvisibleTitlebarForStyleMask: styleMask]) {
+    if (menuView == nil || (styleMask & NSWindowStyleMaskFullScreen))
+        return;
+
+    if (![self hasMainMenu]) {
         if (![menuView isHidden]) {
             NSSize oldSize = [menuView frame].size;
 
