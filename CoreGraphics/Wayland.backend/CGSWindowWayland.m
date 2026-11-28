@@ -1884,6 +1884,10 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 // A buffer is made for each presentation, from a shared memory file the contents are copied to, and
 // destroyed once the compositor has released it.
 - (void) presentRect: (CGRect) rect {
+    // A window with a drawable surface (the GL layer draws to it, and its swaps attach the buffers) is presented by
+    // that surface: a buffer of the window's drawn contents would replace what it drew
+    if (_surfaceObject != nil)
+        return;
     if (_waylandConnection->_shm == NULL || _surface == NULL || ![self ensureRole])
         return;
     // A buffer follows the configure that answers the initial commit.
