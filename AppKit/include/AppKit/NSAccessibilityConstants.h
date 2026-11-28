@@ -55,12 +55,6 @@ typedef NS_ENUM(NSInteger, NSAccessibilityUnits) {
     NSAccessibilityUnitsPicas = 4,
 };
 
-typedef NS_ENUM(NSInteger, NSAccessibilityPriorityLevel) {
-    NSAccessibilityPriorityLow = 10,
-    NSAccessibilityPriorityMedium = 50,
-    NSAccessibilityPriorityHigh = 90,
-};
-
 
 APPKIT_EXPORT NSAccessibilityAttributeName const NSAccessibilityChildrenAttribute;
 APPKIT_EXPORT NSAccessibilityAttributeName const NSAccessibilityContentsAttribute;
