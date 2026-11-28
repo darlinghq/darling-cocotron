@@ -701,7 +701,10 @@ static NSString *menuBarStylePreference(void) {
 /* This method is Cococtron specific and can be override by subclasses, do not
  * change method name. */
 - (BOOL) hasMainMenu {
-    return [[self class] hasMainMenuForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    // A window that shows no title bar of its own (the application's content covers the title bar area) has
+    // no room for the strip either, as with a full-size content view: the frame is the content.
+    return [[self class] hasMainMenuForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask] &&
+           ![self _hasInvisibleTitlebarForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
 }
 
 + (NSRect) frameRectForContentRect: (NSRect) contentRect
@@ -1112,6 +1115,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) _updatePlatformTitlebarKindForStyleMask: (NSUInteger) styleMask {
     [_platformWindow setTitlebarKind: [self _titlebarKindForStyleMask: styleMask]];
+    [self _updateMenuViewForInvisibleTitlebar];
 }
 
 - (void) setStyleMask: (NSWindowStyleMask) mask {
@@ -4695,6 +4699,30 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     } else if (NS_EXTRA(NSWindow, self)->_menuViewHiddenForFullScreen) {
         NS_EXTRA(NSWindow, self)->_menuViewHiddenForFullScreen = NO;
         [menuView setHidden: NO];
+    }
+}
+
+// The menu strip is taken out of a window whose title bar becomes invisible (see -hasMainMenu), and put back when
+// it is visible again. The frame shrinks or grows by the strip's height, keeping its origin.
+- (void) _updateMenuViewForInvisibleTitlebar {
+    NSView *menuView = NS_EXTRA(NSWindow, self)->_menuView;
+
+    if (menuView == nil)
+        return;
+    NSUInteger styleMask = NS_EXTRA(NSWindow, self)->_styleMask;
+
+    if ([self _hasInvisibleTitlebarForStyleMask: styleMask]) {
+        if (![menuView isHidden]) {
+            NSSize oldSize = [menuView frame].size;
+
+            [menuView setHidden: YES];
+            NS_EXTRA(NSWindow, self)->_menuViewHiddenForInvisibleTitlebar = YES;
+            [self _resizeWithOldMenuViewSize: oldSize];
+        }
+    } else if (NS_EXTRA(NSWindow, self)->_menuViewHiddenForInvisibleTitlebar) {
+        NS_EXTRA(NSWindow, self)->_menuViewHiddenForInvisibleTitlebar = NO;
+        [menuView setHidden: NO];
+        [self _resizeWithOldMenuViewSize: NSZeroSize];
     }
 }
 

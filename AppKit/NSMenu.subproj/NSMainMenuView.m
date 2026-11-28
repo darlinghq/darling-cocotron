@@ -328,17 +328,13 @@ static void drawSunkenBorder(NSRect rect) {
     return NSNotFound;
 }
 
-// A press on the strip where no menu title is drags a window that has no
-// title bar of its own, or that is movable by its background: the strip then
-// sits where the title bar would be (see -[NSWindow
-// _hasInvisibleTitlebarForStyleMask:]). Anything else tracks the menu as usual.
+// A press on the strip where no menu title is drags a window that is movable by
+// its background. Anything else tracks the menu as usual.
 - (void) mouseDown: (NSEvent *) event {
     NSWindow *window = [self window];
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
 
-    if (window != nil && [self itemIndexAtPoint: point] == NSNotFound &&
-        ([window isMovableByWindowBackground] ||
-         [window _hasInvisibleTitlebarForStyleMask: [window styleMask]])) {
+    if (window != nil && [window isMovableByWindowBackground] && [self itemIndexAtPoint: point] == NSNotFound) {
         [window performWindowDragWithEvent: event];
         return;
     }
