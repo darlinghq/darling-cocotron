@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSWindow (private)
 - (BOOL) hasMainMenu;
 + (BOOL) hasMainMenuForStyleMask: (NSUInteger) styleMask;
++ (BOOL) _reservesMenuStripForStyleMask: (NSUInteger) styleMask;
 @end
 
 @implementation NSThemeFrame
@@ -122,7 +123,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // contentRectForFrameRect subtracts it
 
     if ([[[self window] class]
-                hasMainMenuForStyleMask: [[self window] styleMask]]) {
+                _reservesMenuStripForStyleMask: [[self window] styleMask]]) {
         if (![[self window] hasMainMenu])
             contentFrame.size.height += [NSMainMenuView menuHeight];
     }
