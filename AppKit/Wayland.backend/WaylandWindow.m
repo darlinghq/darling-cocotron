@@ -510,6 +510,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         [delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
 }
 
+// Whether the window was asked to become the key window, is shown, and the compositor has not activated it yet.
+- (BOOL) awaitsActivation {
+    return _keyRequested && _shouldBeMapped && !_activated && !_invalidated;
+}
+
 // The compositor activated the window, or it is the key window of a window that is never shown: it comes first in the
 // order of the windows.
 - (void) activatedInWindowSystem {

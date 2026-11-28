@@ -2933,6 +2933,14 @@ static BOOL resignForced;
         return;
     if (!forced && ![self _hasOnScreenWindow])
         return;
+    // A window of the application that was made key and shown a moment ago is about to receive the focus, which
+    // the window system reports after its own pass (as when a window is closed while its successor is ordered
+    // in). The focus that left the previous window did not go to another application.
+    if (!forced) {
+        for (NSWindow *window in _windows)
+            if ([window _awaitsPlatformActivation])
+                return;
+    }
 
     // The system's front process is no longer this application when the notifications go out, as on
     // macOS: the front process observers (HIToolbox's application events) run before them.
