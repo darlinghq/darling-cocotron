@@ -1367,22 +1367,32 @@ static const CGFloat kImageMargin = 2.;
     CGContextRestoreGState(context);
 }
 
+// QUIRK: with showsBorderOnlyWhileMouseInside on and the pointer outside, the help, rounded disclosure and inline
+// bezel styles still draw their border (exactly as with the property off); every other style draws what it does
+// without a border. The documentation of the property does not mention styles. Evidence: black-box renders
+// of an NSButton (empty title, 120x32 points, active key window, pointer outside the window) on macOS 26.7.3 (tier 2):
+// for those three styles the render with the property on is identical to the one with it off and differs from the
+// borderless one, for the others it is identical to the borderless one; the inline style alone was also observed on
+// macOS 26.1. Not checked on older systems.
+// Test: appkit-button-border-only-while-mouse-inside (the block over the bezel styles).
+- (BOOL) _bezelStyleKeepsBorderOutsidePointer {
+    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
+    case NSBezelStyleHelpButton:
+    case NSBezelStyleRoundedDisclosure:
+    case NSBezelStyleInline:
+        return YES;
+    default:
+        return NO;
+    }
+}
+
 - (void) drawBezelWithFrame: (NSRect) frame inView: (NSView *) controlView {
     // The border is not drawn until the pointer is reported over the cell (see -[NSButton updateTrackingAreas]).
     // Observed on macOS 26.7.3: a button of a bordered style draws exactly what a button without a border does
     // there, and a cell drawn by a view that is not its button, which never hears of the pointer, differs from
     // what it draws without the flag (taken to be the same hiding).
-    // QUIRK: a button of the inline bezel style draws exactly as it does with the property off while the pointer
-    // is outside; the documentation of showsBorderOnlyWhileMouseInside does not mention styles. Observed on
-    // macOS 26.1 (arm64): probe 671.pair "Inline ; F vs B -> identical (200x64 px)" (F = bordered with the property
-    // on and the pointer outside, B = bordered with it off), while Rounded gave "F vs B -> 9508 of 12800 px
-    // differ". For Inline, bordered and borderless differ only inside the title's box (893 px), so the probe cannot
-    // tell "keeps its border" from "has no visible border to hide"; drawing as with the property off is the least
-    // it supports. The probe's title was "Probe"; an empty title was never tried, and the pointer inside was not
-    // observed. Test: appkit-button-border-only-while-mouse-inside (the inline button).
     if (NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside &&
-        !NS_EXTRA(NSButtonCell, self)->_mouseInside &&
-        NS_EXTRA(NSButtonCell, self)->_bezelStyle != NSBezelStyleInline)
+        !NS_EXTRA(NSButtonCell, self)->_mouseInside && ![self _bezelStyleKeepsBorderOutsidePointer])
         return;
 
     BOOL defaulted = ([[controlView window] defaultButtonCell] == self);
