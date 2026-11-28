@@ -197,4 +197,10 @@ void NSColorInitializeDynamicSystemColors(void);
     return [[self _resolvedColor] alphaComponent];
 }
 
+// A catalog color has no alpha of its own: the color it stands for now with the given alpha, as macOS answers (the
+// base class has no color to give the alpha to, and answers nil).
+- (NSColor *) colorWithAlphaComponent: (CGFloat) alpha {
+    return [[self _resolvedColor] colorWithAlphaComponent: alpha];
+}
+
 @end
