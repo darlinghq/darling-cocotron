@@ -18,6 +18,10 @@ pid=$!
 trap 'touch "$dir/done"; kill $pid 2>/dev/null; rm -f "$out"' EXIT
 for _ in $(seq 300); do grep -q '^READY' "$out" && break; sleep 0.1; done
 grep -q '^READY' "$out" || { echo "FAIL: the test never became ready"; cat "$out"; exit 1; }
+# the strip's height as AppKit has it (it is a measure of the style of the menu, not a number of this test)
+for _ in $(seq 50); do grep -q '^STRIP ' "$out" && break; sleep 0.1; done
+strip=$(sed -n 's/^STRIP \([0-9.]*\).*/\1/p' "$out" | head -1)
+case $strip in ''|*[!0-9]*) echo "FAIL: the program did not say how high the strip is"; cat "$out"; exit 1;; esac
 
 size() { # width and height of the window in sway's view
     swaymsg -t get_tree | python3 -I -c '
@@ -45,12 +49,12 @@ check() { # what, expected "w h"
 }
 
 check "floating, no strip" "300 200"
-go; check "floating, the strip appears" "300 227"
+go; check "floating, the strip appears" "300 $((200 + strip))"
 swaymsg -q '[title="cfg-win"] resize set width 300 px height 200 px'; sleep 1
 check "floating, the compositor resizes back to the earlier size" "300 200"
 swaymsg -q '[title="cfg-win"] resize set width 420 px height 330 px'; sleep 1
 check "floating, the compositor resizes" "420 330"
-go; check "floating, the strip leaves" "420 303"
+go; check "floating, the strip leaves" "420 $((330 - strip))"
 swaymsg -q '[title="cfg-win"] floating disable'; sleep 1.5
 # A tiled window has the size the compositor gives it (xdg-shell: binding), which can change with the menu bar's
 # exclusive zone when the strip takes the menu in or out of the window: the frame must agree with the compositor,

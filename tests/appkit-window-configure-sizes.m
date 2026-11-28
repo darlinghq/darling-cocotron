@@ -6,14 +6,17 @@
 // A window that changes its own size as the menu strip comes and goes, for the compositor to constrain or
 // resize, for appkit-window-configure-sizes-wayland.sh. The titled window "cfg-win" has content 300x200 and
 // starts with an invisible title bar (no strip). The program polls the directory it is given for files go-1,
-// go-2, ...: an odd one makes the title bar visible (the window carries the strip, 27 points more frame), an even
-// one invisible again. It prints READY, then "frame <width> <height>" whenever the window's frame size changes,
+// go-2, ...: an odd one makes the title bar visible (the window carries the strip, which makes the frame as much taller as
+// the strip is high), an even
+// one invisible again. It prints READY, then "STRIP <height>" (the height of the strip AppKit gives a window, in points),
+// then "frame <width> <height>" whenever the window's frame size changes,
 // "STEP <n>" after it handled go-<n>, and exits when the file done appears or after <seconds> (default 120).
 //   appkit-window-configure-sizes <directory> [seconds]
 #import <AppKit/AppKit.h>
 #import "test-argument-words.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <objc/message.h>
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -42,6 +45,9 @@ int main(int argc, char **argv) {
         [w orderFront: nil];
         [NSApp activateIgnoringOtherApps: YES];
         printf("READY\n");
+        // The strip is NSMainMenuView's height: a window's frame is as much taller when the strip is in it.
+        Class stripClass = NSClassFromString(@"NSMainMenuView");
+        printf("STRIP %g\n", stripClass != Nil ? (double) ((CGFloat (*)(Class, SEL)) objc_msgSend)(stripClass, @selector(menuHeight)) : 0.0);
 
         NSSize last = NSZeroSize;
         int step = 0;
