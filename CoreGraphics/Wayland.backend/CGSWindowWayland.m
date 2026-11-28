@@ -1154,6 +1154,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 // its place.
 - (CGError) hideToplevel {
     [_waylandConnection inputMethodWindowUnmapped: self];
+    [_waylandConnection surfaceUnmapped: _surface];
     _shown = NO;
     _uiConfigured = NO;
     if (_role == CGSWaylandRoleNone)
@@ -1591,6 +1592,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     switch (place) {
     case kCGSOrderOut: {
         [_waylandConnection inputMethodWindowUnmapped: self];
+        [_waylandConnection surfaceUnmapped: _surface];
         _shown = NO;
         // The pointer lock held for an overlay that goes away is made on a window again.
         if (_displayOverlay)

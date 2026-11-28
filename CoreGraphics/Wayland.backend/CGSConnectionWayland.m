@@ -1486,6 +1486,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
     [(CGSWaylandInputMethod *) _inputMethodDecoder windowChanged: window];
 }
 
+- (void) surfaceUnmapped: (struct wl_proxy *) surface {
+    [(CGSWaylandKeyboard *) _keyboardDecoder surfaceUnmapped: surface];
+}
+
 - (void) inputMethodWindowUnmapped: (CGSWindow *) window {
     [(CGSWaylandInputMethod *) _inputMethodDecoder windowUnmapped: window];
     // The same two places tell a drag that started in the window that it is gone.
