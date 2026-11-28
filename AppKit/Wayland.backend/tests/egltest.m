@@ -7,6 +7,7 @@
 #import <CoreGraphics/CGSubWindow.h>
 #import <CoreGraphics/CGWindow.h>
 #import <OpenGL/CGLInternal.h>
+#import <OpenGL/OpenGL.h>
 #import <OpenGL/gl.h>
 #import <QuartzCore/CALayer.h>
 #include <stdio.h>
@@ -88,10 +89,22 @@ static void invalidatedParent(void) {
 @implementation Driver
 - (void) backgroundPresentation:(id)unused {
     NSAutoreleasePool *pool=[NSAutoreleasePool new];
+    // A context attached to a view is made current, drawn into and flushed on any thread, under
+    // CGLLockContext, as on macOS; the worker leaves no context current behind.
     NSOpenGLContext *ctx=[glView openGLContext];
-    [ctx makeCurrentContext]; [ctx flushBuffer];
-    assertResult([NSOpenGLContext currentContext]==nil && CGLGetCurrentContext()==NULL,
-                 "background presentation rejected before binding/swap");
+    CGLContextObj cgl=[ctx CGLContextObj];
+    CGLLockContext(cgl);
+    [ctx makeCurrentContext];
+    assertResult(CGLGetCurrentContext()==cgl && [NSOpenGLContext currentContext]==ctx,
+                 "background thread makes the view's context current");
+    glClearColor(0,0,1,1); glClear(GL_COLOR_BUFFER_BIT);
+    unsigned char pixel[4]={0};
+    glReadPixels(2,2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel);
+    assertResult(pixel[0]==0 && pixel[1]==0 && pixel[2]==255 && pixel[3]==255,"background thread draws into the view's drawable");
+    assertResult(CGLFlushDrawable(cgl)==kCGLNoError,"background thread swaps");
+    [NSOpenGLContext clearCurrentContext];
+    CGLUnlockContext(cgl);
+    assertResult(CGLGetCurrentContext()==NULL,"background thread leaves no context current");
     __atomic_store_n(&workerDone,1,__ATOMIC_RELEASE); [pool release];
 }
 - (void) step: (NSTimer *) timer {

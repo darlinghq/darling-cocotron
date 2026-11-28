@@ -3,6 +3,20 @@
 #import "X11Window.h"
 #import <AppKit/NSWindow.h>
 
+// The window system limit of a window's size and position is 16 bits; this is well inside it
+// for any realistic scale. A frame outside it, or not a number, is not a frame.
+#define X11SubWindowMaxDimension 16384.0
+
+static BOOL validSubWindowFrame(CGRect frame) {
+    return isfinite(frame.origin.x) && isfinite(frame.origin.y) &&
+           isfinite(frame.size.width) && isfinite(frame.size.height) &&
+           fabs(frame.origin.x) <= X11SubWindowMaxDimension &&
+           fabs(frame.origin.y) <= X11SubWindowMaxDimension &&
+           frame.size.width >= 0 && frame.size.height >= 0 &&
+           frame.size.width <= X11SubWindowMaxDimension &&
+           frame.size.height <= X11SubWindowMaxDimension;
+}
+
 @implementation X11SubWindow
 
 - (CGRect) convertFrame: (CGRect) frame {
@@ -65,7 +79,10 @@
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     if (_usingParentDrawable)
         [_parent releaseLayerDrawable: self];
-    XDestroyWindow(_display, _window);
+    // Invalidating the parent already destroyed its X window with all its children.
+    // Destroying this one again is a BadWindow error, and the id may be reused.
+    if ([_parent windowHandle] != None)
+        XDestroyWindow(_display, _window);
     [_parent release];
     [super dealloc];
 }
@@ -136,6 +153,11 @@
 }
 
 - (void) setFrame: (CGRect) frame {
+    // The previous frame stays when the new one cannot be a window geometry, as
+    // on the Wayland backend; handing it to the window system would resize the
+    // window to nothing or wrap its 16-bit coordinates.
+    if (!validSubWindowFrame(frame))
+        return;
     frame = [self convertFrame: frame];
     _drawableFrame = frame;
 
