@@ -8,10 +8,15 @@
 // on success. Needs a window system session (X11 or Wayland). Build without ARC.
 //
 //   appkit-event-timestamps                  events made through the API
-//   appkit-event-timestamps input X Y        ordered-in window that covers the global top-left point (X, Y); waits
-//                                            for a real mouse click there and a key press, and checks the timestamp
-//                                            and CGEvent of the events the window system delivered (see
-//                                            appkit-event-timestamps-x11.sh and appkit-event-timestamps-wayland.sh)
+//   appkit-event-timestamps input X Y [exact]  ordered-in window that covers the global top-left point (X, Y);
+//                                            waits for a real mouse click there and a key press, and checks the
+//                                            timestamp and CGEvent of the events the window system delivered (see
+//                                            appkit-event-timestamps-x11.sh and appkit-event-timestamps-wayland.sh).
+//                                            "exact" says the window system puts the window where it was asked to,
+//                                            as X11 does: the CGEvent location is then also compared with (X, Y).
+//                                            A Wayland compositor chooses the place of a toplevel and does not tell
+//                                            the client, so the location is then checked against the window frame
+//                                            AppKit knows and the point of the click in it.
 #import <AppKit/AppKit.h>
 #include <mach/mach_time.h>
 #include <math.h>
@@ -53,6 +58,17 @@ static void checkEventTime(NSEvent *event, const char *what) {
     expect([event timestamp] <= uptime + 0.01 && [event timestamp] > uptime - 5, message);
 }
 
+static void checkCGEventTime(NSEvent *event, const char *what) {
+    CGEventRef cg = [event CGEvent];
+    if (cg == NULL)
+        return;
+    char message[200];
+    uint64_t stamp = CGEventGetTimestamp(cg);
+    snprintf(message, sizeof message, "%s: CGEvent timestamp %llu is the event time in nanoseconds", what,
+             (unsigned long long) stamp);
+    expect(fabs((double) stamp - [event timestamp] * 1e9) < 2000, message);
+}
+
 static void checkCGEventLocation(NSEvent *event, NSPoint expected, const char *what) {
     CGEventRef cg = [event CGEvent];
     expect(cg != NULL, "the mouse event has a CGEvent");
@@ -63,11 +79,7 @@ static void checkCGEventLocation(NSEvent *event, NSPoint expected, const char *w
     snprintf(message, sizeof message, "%s: CGEvent location (%.1f, %.1f) is the global top-left point (%.1f, %.1f)",
              what, location.x, location.y, expected.x, expected.y);
     expect(fabs(location.x - expected.x) <= 2 && fabs(location.y - expected.y) <= 2, message);
-    double ns = [event timestamp] * 1e9;
-    uint64_t stamp = CGEventGetTimestamp(cg);
-    snprintf(message, sizeof message, "%s: CGEvent timestamp %llu is the event time in nanoseconds", what,
-             (unsigned long long) stamp);
-    expect(fabs((double) stamp - ns) < 2000, message);
+    checkCGEventTime(event, what);
 }
 
 static void apiChecks(void) {
@@ -171,7 +183,7 @@ static void apiChecks(void) {
     [window release];
 }
 
-static void inputChecks(double x, double y) {
+static void inputChecks(double x, double y, BOOL exact) {
     CGFloat mainHeight = NSHeight([[[NSScreen screens] objectAtIndex: 0] frame]);
     // A window whose content is around the point, in bottom-left screen coordinates. It is titled, so it can
     // become the key window and receive the key press.
@@ -187,6 +199,7 @@ static void inputChecks(double x, double y) {
     fflush(stdout);
 
     BOOL gotMouse = NO, gotKey = NO;
+    NSTimeInterval mouseTime = 0;
     NSDate *end = [NSDate dateWithTimeIntervalSinceNow: 25];
     while ((!gotMouse || !gotKey) && [end timeIntervalSinceNow] > 0) {
         NSEvent *event = [NSApp nextEventMatchingMask: NSEventMaskAny
@@ -198,10 +211,20 @@ static void inputChecks(double x, double y) {
         if ([event type] == NSEventTypeLeftMouseDown && !gotMouse) {
             gotMouse = YES;
             checkEventTime(event, "a delivered mouse click");
-            checkCGEventLocation(event, NSMakePoint(x, y), "a delivered mouse click");
+            mouseTime = [event timestamp];
+            NSPoint expected = NSMakePoint(x, y);
+            if (!exact) {
+                // The place the compositor gave the window is not known to the client: the point is the one
+                // the window frame AppKit holds and the location in the window give.
+                NSPoint inWindow = [event locationInWindow];
+                NSRect frame = [[event window] frame];
+                expected = NSMakePoint(NSMinX(frame) + inWindow.x, mainHeight - (NSMinY(frame) + inWindow.y));
+            }
+            checkCGEventLocation(event, expected, "a delivered mouse click");
         } else if ([event type] == NSEventTypeKeyDown && !gotKey) {
             gotKey = YES;
             checkEventTime(event, "a delivered key press");
+            expect([event timestamp] >= mouseTime, "the key press is not older than the click before it");
         }
         [NSApp sendEvent: event];
     }
@@ -214,7 +237,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         if (argc > 3 && strcmp(argv[1], "input") == 0)
-            inputChecks(atof(argv[2]), atof(argv[3]));
+            inputChecks(atof(argv[2]), atof(argv[3]), argc > 4 && strcmp(argv[4], "exact") == 0);
         else
             apiChecks();
     }
