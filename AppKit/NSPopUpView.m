@@ -561,7 +561,8 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
             _keyboardUIState = KEYBOARD_INACTIVE;
 
         if ([event type] == NSAppKitDefined) {
-            if ([event subtype] == NSApplicationDeactivated) {
+            if ([event subtype] == NSApplicationDeactivated &&
+                [event timestamp] >= [NSApp _lastActivationTime]) {
                 cancelled = YES;
             }
         }

@@ -771,7 +771,10 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         // the app deactivation - it *has* to be passed through the event
         // system, unfortunately
         if ([event type] == NSAppKitDefined) {
-            if ([event subtype] == NSApplicationDeactivated) {
+            // An event from before the focus last arrived in a window of the application is a leftover of
+            // an earlier resign, not the end of this tracking.
+            if ([event subtype] == NSApplicationDeactivated &&
+                [event timestamp] >= [NSApp _lastActivationTime]) {
                 MENUDEBUG(@"NSApplicationDeactivated");
                 cancelled = YES;
             }

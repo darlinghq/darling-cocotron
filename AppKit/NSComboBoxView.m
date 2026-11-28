@@ -278,7 +278,8 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
             _keyboardUIState = KEYBOARD_INACTIVE;
 
         if ([event type] == NSAppKitDefined) {
-            if ([event subtype] == NSApplicationDeactivated) {
+            if ([event subtype] == NSApplicationDeactivated &&
+                [event timestamp] >= [NSApp _lastActivationTime]) {
                 cancelled = YES;
             }
         }

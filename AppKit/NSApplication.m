@@ -2864,8 +2864,15 @@ static BOOL resignPending;
 // Set when the window system itself reported another client having the focus.
 static BOOL resignForced;
 
+static NSTimeInterval lastActivationTime;
+
+- (NSTimeInterval) _lastActivationTime {
+    return lastActivationTime;
+}
+
 - (void) _windowDidBecomeActive: (NSWindow *) window {
     resignPending = NO;
+    lastActivationTime = NSEventCurrentTime();
     // A window of this process has the input focus, which makes the process the front process:
     // CoreGraphics reports that itself from the window system's focus (and tells the other processes;
     // NSWorkspace's frontmostApplication follows it).
