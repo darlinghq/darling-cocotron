@@ -7,12 +7,14 @@
 //   not-movable      the same with movable set to NO (stays)
 //   titlebar         titled, transparent title bar with a hidden title and hidden buttons, its content
 //                    covering the title bar; the content view's hit test finds nothing in the top 30
-//                    points, so a press in the title bar area reaches the frame view (moves)
+//                    points, so a press in the title bar area reaches the frame view, or the window's menu
+//                    strip where it has one (the blank part of the strip drags the window too) (moves)
 //   below-titlebar   the same window with a band of 100 points, pressed 60 points from the top: the
 //                    press reaches the frame view below the title bar area, which does not move a
 //                    window from there (stays)
 //   frame-subclass   a window whose frame view class (+frameViewClassForStyleMask:) starts the drag
-//                    itself from -mouseDown:, for a press where the content view finds nothing (moves)
+//                    itself from -mouseDown:, for a press where the content view finds nothing; the press
+//                    may be the one that activates the window (moves)
 //   background       movableByWindowBackground, pressed on a transparent view (moves)
 // The program prints "READY" once the windows are shown, then "frame <name> <x> <y>" (Cocoa screen
 // coordinates) whenever a window's origin changes, and "final <name> <x> <y>" before it exits after
