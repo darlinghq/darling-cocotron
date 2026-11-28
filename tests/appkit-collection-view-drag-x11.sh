@@ -25,12 +25,24 @@ for _ in $(seq 300); do grep -q '^READY' "$out" && break; sleep 0.1; done
 grep -q '^READY' "$out" || { echo "FAIL: the test never became ready"; cat "$out"; exit 1; }
 sleep 1
 
-origin() { # print "x y" of the top left corner of the content of the window with this title
-    local id
+chrome() { # print "x y": what the X window of this title holds left of and above the content, which the test sizes
+    local id cw ch
     id=$(xdotool search --name "^$1\$" | head -1)
     [ -n "$id" ] || return 1
+    read -r cw ch < <(awk '$1 == "CONTENT" { print $2, $3; exit }' "$out")
+    [ -n "$cw" ] || return 1
     eval "$(xdotool getwindowgeometry --shell "$id")"
-    echo $X $Y
+    echo $((WIDTH - cw)) $((HEIGHT - ch))
+}
+origin() { # print "x y" of the top left corner of the content of the window with this title
+    # The X window also holds what AppKit shows above the content (its title bar), so the content is at the
+    # bottom right of it.
+    local id c
+    id=$(xdotool search --name "^$1\$" | head -1)
+    c=$(chrome "$1") || return 1
+    eval "$(xdotool getwindowgeometry --shell "$id")"
+    set -- $c
+    echo $((X + $1)) $((Y + $2))
 }
 offset() { # offset <AT|GAP> <window> <item>: "x y" in the window, as the test printed it
     awk -v k="$1" -v w="$2" -v i="$3" '$1 == k && $2 == w && $3 == i { print $4, $5; exit }' "$out"
@@ -76,6 +88,9 @@ done
 # A drop from another X client
 start=$(wc -l < "$out")
 at=$(offset AT cv-target 5)
+# XDND_AT is in the X window, which starts above the content
+set -- $(chrome cv-target) $at
+at="$(($1 + $3)) $(($2 + $4))"
 XDND_TARGET=cv-target XDND_AT="${at/ /,}" XDND_URIS="file://$host_file"$'\r\n' "$work/driver" > "$work/driver.out" 2>&1
 check "host: driver" "$(cat "$work/driver.out")" "OK"
 sleep 1
