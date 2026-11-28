@@ -104,6 +104,22 @@ enum { kSurfaceSetOpaqueRegion = 4, kRegionAdd = 1 };
         [[connection renderManager] observeSurface: _ownSurface];
         drawn = _ownSurface;
         [self markOpaque];
+
+        // What GL draws takes no input of its own: the pointer and touch input over it belongs to the window's
+        // surface, which the connection knows as the window (an empty input region lets it through).
+        union wl_argument regionArgs[1] = {{.o = NULL}};
+        struct wl_proxy *none = [connection createObject: connection->_compositor
+                                                  opcode: WP_COMPOSITOR_CREATE_REGION
+                                               interface: &wl_region_interface
+                                               arguments: regionArgs
+                                                    kind: CGSWaylandObjectNone
+                                                  object: nil];
+        if (none != NULL) {
+            WaylandMarshal(_ownSurface, WP_SURFACE_SET_INPUT_REGION, NULL, 0,
+                           (union wl_argument[1]) {{.o = (struct wl_object *) none}});
+            WaylandMarshal(none, WP_REGION_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
+                           (union wl_argument[1]) {{.o = NULL}});
+        }
     }
 
     _eglWindow = WL.wl_egl_window_create(
