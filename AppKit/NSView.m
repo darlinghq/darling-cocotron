@@ -305,7 +305,7 @@ typedef struct __VFlags {
         [coder encodeObject: _subviews forKey: @"NSSubviews"];
         [coder encodeObject: _window forKey: @"NSWindow"];
         [coder encodeObject: _superview forKey: @"NSSuperview"];
-        [coder encodeObject: NS_EXTRA(NSView, self)->_nextKeyView forKey: @"NSNextKeyView"];
+        [coder encodeObject: [self nextKeyView] forKey: @"NSNextKeyView"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_shadow forKey: @"NSViewShadow"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_compositingFilter
                      forKey: @"NSViewCompositeFilter"];
@@ -658,6 +658,10 @@ typedef struct __VFlags {
 
     // Do this first?
     [self _unbindAllBindings];
+
+    // Registers of the weak links must not outlive the storage
+    objc_storeWeak((id *) &NS_EXTRA(NSView, self)->_nextKeyView, nil);
+    objc_storeWeak((id *) &NS_EXTRA(NSView, self)->_previousKeyView, nil);
 
     _window = nil;
     [NS_EXTRA(NSView, self)->_menu release];
@@ -1371,7 +1375,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) nextKeyView {
-    return NS_EXTRA(NSView, self)->_nextKeyView;
+    return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_nextKeyView);
 }
 
 - (NSView *) nextValidKeyView {
@@ -1389,7 +1393,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) previousKeyView {
-    return NS_EXTRA(NSView, self)->_previousKeyView;
+    return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_previousKeyView);
 }
 
 - (NSView *) previousValidKeyView {
@@ -2112,17 +2116,20 @@ static int setWindowDepth;
     NS_EXTRA(NSView, self)->_tag = tag;
 }
 
+// The key view links are not retained, and a view can be released while other
+// views still link to it: they are zeroing weak references, so the link reads
+// nil once the view is gone.
 - (void) _setPreviousKeyView: (NSView *) previous {
-    NS_EXTRA(NSView, self)->_previousKeyView = previous;
+    objc_storeWeak((id *) &NS_EXTRA(NSView, self)->_previousKeyView, previous);
 }
 
 - (void) setNextKeyView: (NSView *) next {
     if (next)
         [next _setPreviousKeyView: self];
     else
-        [NS_EXTRA(NSView, self)->_nextKeyView _setPreviousKeyView: nil];
+        [[self nextKeyView] _setPreviousKeyView: nil];
 
-    NS_EXTRA(NSView, self)->_nextKeyView = next;
+    objc_storeWeak((id *) &NS_EXTRA(NSView, self)->_nextKeyView, next);
 }
 
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
