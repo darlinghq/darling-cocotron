@@ -1613,7 +1613,10 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 
     point = [self convertPoint: point fromView: [self superview]];
 
-    if (NSMouseInRect(point, [self visibleRect], [self isFlipped]) == NO) {
+    // only the view's own area counts, not what its ancestors leave visible, so a
+    // superview that passes points on reaches subviews beyond its bounds.
+    // Evidence: Oriel tests/appkit/HitTestOwnArea.m.
+    if (NSMouseInRect(point, [self bounds], [self isFlipped]) == NO) {
         return nil;
     } else {
         // Subviews are ordered back to front so we need to go
