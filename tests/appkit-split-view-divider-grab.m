@@ -63,17 +63,19 @@ static CGFloat firstLength(NSSplitView *split) {
 @interface Zone : NSObject {
     NSRect extra;
     BOOL useExtra;
+    BOOL disabled;
 }
 @property NSRect extra;
 @property BOOL useExtra;
+@property BOOL disabled;
 @end
 @implementation Zone
-@synthesize extra, useExtra;
+@synthesize extra, useExtra, disabled;
 - (NSRect) splitView: (NSSplitView *) split
            effectiveRect: (NSRect) proposed
             forDrawnRect: (NSRect) drawn
         ofDividerAtIndex: (NSInteger) index {
-    return drawn;       // only the divider as drawn
+    return disabled ? NSZeroRect : drawn;       // only the divider as drawn, or none
 }
 - (NSRect) splitView: (NSSplitView *) split additionalEffectiveRectOfDividerAtIndex: (NSInteger) index {
     return useExtra ? extra : NSZeroRect;
@@ -146,6 +148,11 @@ static void test_delegate_zone(void) {
     drag(split, NSMakePoint(185, 120), YES);
     if (firstLength(split) == before)
         fail("a press in the delegate's additional effective rect does not drag the divider");
+    // An empty effective rectangle makes the divider undraggable (the documented way to fix a divider)
+    zone.useExtra = NO;
+    zone.disabled = YES;
+    if (grabs(split, YES, 0))
+        fail("a divider whose effective rect the delegate made empty can still be dragged");
     [split setDelegate: nil];
 }
 

@@ -978,12 +978,15 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     for (i = 0; i < count - 1; i++) {
         NSRect rect = [self _effectiveRectOfDividerAtIndex: i];
 
-        // FIX
-        // The cursor is activated one pixel past NSMaxY(rect) if we don't do
-        // this, not sure where the problem is.
-        rect.origin.y -= 1.;
+        // A divider the delegate made undraggable (an empty rectangle) shows no resize cursor either
+        if (!NSIsEmptyRect(rect)) {
+            // FIX
+            // The cursor is activated one pixel past NSMaxY(rect) if we don't do
+            // this, not sure where the problem is.
+            rect.origin.y -= 1.;
 
-        [self addCursorRect: rect cursor: cursor];
+            [self addCursorRect: rect cursor: cursor];
+        }
         if ([delegate respondsToSelector: @selector(splitView:additionalEffectiveRectOfDividerAtIndex:)]) {
             rect = [delegate splitView: self additionalEffectiveRectOfDividerAtIndex: i];
             if (!NSIsEmptyRect(rect))
