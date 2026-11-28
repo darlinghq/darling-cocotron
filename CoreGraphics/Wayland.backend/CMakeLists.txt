@@ -19,6 +19,7 @@ if (WAYLAND_PROTOCOLS_USABLE AND WAYLAND_EGL_FOUND)
 		SOURCES
 			CGSConnectionWayland.m
 			CGSWaylandKeyboard.m
+			CGSWaylandForeignToplevels.m
 			CGSWaylandPointer.m
 			CGSWaylandCursor.m
 			CGSWaylandClipboard.m

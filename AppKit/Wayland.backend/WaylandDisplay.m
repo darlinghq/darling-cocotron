@@ -1263,6 +1263,12 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     return [self windowForSurface: (struct wl_proxy *) _CGSNativeConnectionKeyboardFocus()];
 }
 
+// The compositor lists a toplevel of another client as the activated one while none of this application's windows
+// is shown and none has the keyboard: no surface of ours could be told. The application is no longer active.
+- (void) nativeConnectionFocusMovedToAnotherClient {
+    [NSApp _systemFocusMovedToAnotherClient];
+}
+
 - (void) nativeConnectionKeyboardFocusChanged: (void *) surface {
     if (surface != NULL) {
         _keyboardWindowUnmapped = NO;

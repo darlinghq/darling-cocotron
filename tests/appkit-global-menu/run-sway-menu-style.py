@@ -28,7 +28,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import Bus, check, finish, owner_flavors, read, wait_for  # noqa: E402
+from common import Bus, check, finish, owner_flavors, read, start_virtual_input, wait_for  # noqa: E402
 
 DARLING = os.environ.get("DARLING", "darling")
 program = os.path.abspath(sys.argv[1])
@@ -64,9 +64,13 @@ def main():
     sway = subprocess.Popen(["sway", "-c", cfg], env=env, stdout=open(os.path.join(work, "sway.out"), "w"),
                             stderr=subprocess.STDOUT)
     foreign = None
+    keyboard = None
     try:
         wait_until(lambda: os.path.exists(os.path.join(runtime, "wayland-1")) and
                    any(n.startswith("sway-ipc") for n in os.listdir(runtime)), 30)
+        # A headless sway has no input device: without a keyboard on the seat nothing is given the keyboard
+        # focus, as on a machine without one. A real session has one.
+        keyboard = start_virtual_input(work, dict(env, WAYLAND_DISPLAY=os.path.join(runtime, "wayland-1")), 1280, 800)
         sock = os.path.join(runtime, [n for n in os.listdir(runtime) if n.startswith("sway-ipc")][0])
 
         def msg(*args):
@@ -168,6 +172,22 @@ def main():
                 check(waits_for_bar(log, 1), tag + ": the menu bar surface comes back with the focus")
             stop(process)
 
+        # An application with no window at all, in front with no keyboard focus, when another application
+        # takes the focus: there is no surface of it that could be told. The compositor's list of toplevels
+        # (wlr-foreign-toplevel-management) says that another client's toplevel is the activated one.
+        if only != "owner":
+            log, process = guest("nowindow", "focus-none")
+            # The other application has the focus already: it gives it up (an empty workspace) and takes it again.
+            msg("workspace number 2")
+            time.sleep(1)
+            msg("workspace number 1")
+            check(wait_for(log, "RESIGN", 15), "focus-none: the application resigns when another application has the focus")
+            check(waits_for_bar(log, 0), "focus-none: it has no menu bar surface then (after a moment)")
+            check(wait_until(lambda: "owner=0" in (lambda l: l[-1] if l else "")(
+                [x for x in read(log).splitlines() if x.startswith("OWNER")]), 10) is not None,
+                  "focus-none: and does not own the menu bar")
+            stop(process)
+
         def helper_cons():
             tree = json.loads(msg("-t", "get_tree", "-r"))
             found = []
@@ -221,7 +241,7 @@ def main():
             check(waits_for_bar(log, 1), tag + ": and shows its bar")
             stop(process)
     finally:
-        for p in (foreign, sway):
+        for p in (foreign, keyboard, sway):
             if p is not None:
                 p.kill()
                 p.wait()

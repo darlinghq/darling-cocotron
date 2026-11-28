@@ -92,6 +92,8 @@ typedef enum {
     CGSWaylandObjectTextInput,
     CGSWaylandObjectActivationToken,
     CGSWaylandObjectDragSource,
+    CGSWaylandObjectForeignToplevelManager,
+    CGSWaylandObjectForeignToplevelHandle,
 } CGSWaylandObjectKind;
 
 // Displays: the connection describes them from wl_output, xdg-output (the compositor's logical
@@ -151,6 +153,10 @@ typedef enum {
     id _pointerDecoder;
     // The seat's touch screen, which decodes the fingers into CGEvents (CGSWaylandTouch).
     id _touchDecoder;
+    // The compositor's list of toplevels with their activation, where it offers one (CGSWaylandForeignToplevels).
+    id _foreignToplevels;
+    struct wl_proxy *_foreignToplevelManager;
+    uint32_t _foreignToplevelManagerName;
     // The tablet manager's tablet seats, which decode stylus tools into tablet CGEvents (CGSWaylandTablet).
     id _tabletDecoder;
     // The seat's text input, the compositor's input method for the windows (CGSWaylandInputMethod).
@@ -224,6 +230,9 @@ typedef enum {
 // compositor's events, where a request that waits for the compositor would nest in the dispatch. Blocks queued by
 // those blocks wait for the next pass. Main thread.
 - (void) performAfterDispatch: (void (^)(void)) block;
+// A toplevel of another client (or of this process) became the activated one, as the compositor lists them. When
+// this process has no window and no keyboard focus, the focus has gone to another client.
+- (void) foreignToplevelActivated;
 // A key or a button of the seat was pressed with the serial the compositor gave it: the clipboard can be set
 // with it, and what the process has to publish is published.
 - (void) inputPressedWithSerial: (uint32_t) serial;

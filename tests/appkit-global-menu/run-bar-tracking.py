@@ -40,7 +40,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import Bus, check, finish, helper_bundle, plain_bundle, read, wait_for  # noqa: E402
+from common import Bus, check, finish, helper_bundle, plain_bundle, read, start_virtual_input, wait_for  # noqa: E402
 
 DARLING = os.environ.get("DARLING", "darling")
 KEY_CODES = {"Escape": 1, "Return": 28, "Down": 108}
@@ -150,18 +150,7 @@ class SwayBackend(Backend):
 
     def start_input(self, work):
         """The virtual pointer and keyboard (wl-input.c)."""
-        exe = os.path.join(work, "wl-input")
-        subprocess.run(["wayland-scanner", "client-header", os.path.join(HERE, "wl-input.xml"),
-                        os.path.join(work, "wl-input-client.h")], check=True)
-        subprocess.run(["wayland-scanner", "private-code", os.path.join(HERE, "wl-input.xml"),
-                        os.path.join(work, "wl-input-protocol.c")], check=True)
-        flags = subprocess.run(["pkg-config", "--cflags", "--libs", "wayland-client", "xkbcommon"],
-                               stdout=subprocess.PIPE, text=True, check=True).stdout.split()
-        subprocess.run(["cc", "-I" + work, "-o", exe, os.path.join(HERE, "wl-input.c"),
-                        os.path.join(work, "wl-input-protocol.c")] + flags, check=True)
-        self.input = subprocess.Popen([exe, str(self.width), str(self.height)], env=self.env, stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, text=True)
-        self.input.stdout.readline()
+        self.input = start_virtual_input(work, self.env, self.width, self.height)
 
     def command(self, text):
         self.input.stdin.write(text + "\n")

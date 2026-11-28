@@ -23,6 +23,7 @@
 #import "CGSWaylandPointer.h"
 #import "CGSWaylandCursor.h"
 #import "CGSWaylandTouch.h"
+#import "CGSWaylandForeignToplevels.h"
 #import "CGSWaylandInputMethod.h"
 #import "CGSWaylandTablet.h"
 #import "CGSWaylandKeymap.h"
@@ -207,6 +208,13 @@ static int CGSWaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
             case CGSWaylandObjectDragSource:
                 [(CGSWaylandDrag *) object sourceEvent: opcode proxy: (struct wl_proxy *) proxy arguments: args];
                 break;
+            case CGSWaylandObjectForeignToplevelManager:
+            case CGSWaylandObjectForeignToplevelHandle:
+                [(CGSWaylandForeignToplevels *) object handleEvent: opcode
+                                                              kind: objectKind
+                                                             proxy: (struct wl_proxy *) proxy
+                                                         arguments: args];
+                break;
             case CGSWaylandObjectDataDevice:
             case CGSWaylandObjectDataOffer:
             case CGSWaylandObjectDataSource:
@@ -309,6 +317,7 @@ static const CGEventFlags kHotKeyModifierMask =
         _keyboardDecoder = [[CGSWaylandKeyboard alloc] initWithConnection: self keymap: _keymap];
     _pointerDecoder = [[CGSWaylandPointer alloc] initWithConnection: self];
     _touchDecoder = [[CGSWaylandTouch alloc] initWithConnection: self];
+    _foreignToplevels = [[CGSWaylandForeignToplevels alloc] initWithConnection: self];
     _tabletDecoder = [[CGSWaylandTablet alloc] initWithConnection: self];
     _inputMethodDecoder = [[CGSWaylandInputMethod alloc] initWithConnection: self];
 
@@ -456,6 +465,8 @@ static const CGEventFlags kHotKeyModifierMask =
     [_pointerDecoder release];
     [(CGSWaylandTouch *) _touchDecoder stop];
     [_touchDecoder release];
+    [(CGSWaylandForeignToplevels *) _foreignToplevels stop];
+    [_foreignToplevels release];
     [(CGSWaylandTablet *) _tabletDecoder stop];
     [_tabletDecoder release];
     [(CGSWaylandInputMethod *) _inputMethodDecoder stop];
@@ -981,6 +992,12 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                        version: MIN(version, (uint32_t) wp_cursor_shape_manager_v1_interface.version)
                                           kind: CGSWaylandObjectNone object: nil];
         [(CGSWaylandPointer *) _pointerDecoder cursorGlobalsChanged];
+    } else if (strcmp(interface, "zwlr_foreign_toplevel_manager_v1") == 0 && _foreignToplevelManager == NULL) {
+        _foreignToplevelManagerName = name;
+        _foreignToplevelManager = [self bindGlobal: name interface: &zwlr_foreign_toplevel_manager_v1_interface
+                                           version: 1 kind: CGSWaylandObjectForeignToplevelManager
+                                            object: _foreignToplevels];
+        [(CGSWaylandForeignToplevels *) _foreignToplevels setManager: _foreignToplevelManager];
     } else if (strcmp(interface, "xdg_activation_v1") == 0 && _activation == NULL) {
         _activationName = name;
         _activation = [self bindGlobal: name interface: &xdg_activation_v1_interface
@@ -1139,6 +1156,14 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         else
             _relativePointerManagerName = 0;
         [(CGSWaylandPointer *) _pointerDecoder pointerLockGlobalsChanged];
+        return;
+    }
+    if (_foreignToplevelManager != NULL && name == _foreignToplevelManagerName) {
+        [(CGSWaylandForeignToplevels *) _foreignToplevels stop];
+        WaylandMarshal(_foreignToplevelManager, WP_FOREIGN_TOPLEVEL_MANAGER_STOP, NULL, 0, NULL);
+        [self flush];
+        _foreignToplevelManager = NULL;
+        _foreignToplevelManagerName = 0;
         return;
     }
     if (_activation != NULL && name == _activationName) {
@@ -1372,6 +1397,28 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         }
         break;
     }
+}
+
+- (void) foreignToplevelActivated {
+    [self performAfterDispatch: ^{
+        // The focus is on a toplevel that is not this process' own when the process has the keyboard focus nowhere and
+        // none of its toplevels is shown; one that is shown would have been given the focus with this event, and the
+        // keyboard leave that ends its focus tells the same otherwise.
+        if (_CGSNativeConnectionKeyboardFocus() != NULL)
+            return;
+        @synchronized (_windows) {
+            for (NSNumber *key in _windows) {
+                CGSWindow *window = [_windows objectForKey: key];
+                if ([window isKindOfClass: [CGSWindowWayland class]] && [(CGSWindowWayland *) window isShown] &&
+                    [(CGSWindowWayland *) window role] == CGSWaylandRoleToplevel)
+                    return;
+            }
+        }
+        _CGSNativeFocusReport(NO);
+        id observer = [CGSConnection nativeObserver];
+        if ([observer respondsToSelector: @selector(nativeConnectionFocusMovedToAnotherClient)])
+            [observer nativeConnectionFocusMovedToAnotherClient];
+    }];
 }
 
 - (void) handleEvent: (uint32_t) opcode
