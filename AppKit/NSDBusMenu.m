@@ -1005,16 +1005,15 @@ static NSArray *integerArray(DBusMessageIter *iter) {
     [self sendReply: reply];
 }
 
-// Brings the menu with the identifier up to date, as before it is shown, and
-// says whether what a client fetched earlier is out of date.
+// Brings the menu whose children are about to be shown up to date, as before it is shown on screen: the delegate's
+// -menuNeedsUpdate: and the validation of the menu's own items. Says whether what a client fetched earlier is out of
+// date. Submenus are not touched: a client asks again for each one when it opens it.
 - (BOOL) aboutToShow: (int) identifier {
     NSDictionary *before = _servedLayout;
 
     [self buildLayout];
 
-    NSMenu *menu = [self menuForIdentifier: identifier];
-    // Updating asks the delegate (-menuNeedsUpdate:) and validates the items.
-    [menu update];
+    [[self menuForIdentifier: identifier] _updateWithoutSubmenus];
 
     NSDictionary *after = [self buildLayout];
     return before == nil || ![after isEqual: before];
