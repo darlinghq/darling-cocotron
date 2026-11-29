@@ -108,6 +108,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     return _uiCommittedSize;
 }
 
+- (CGSize) shownBackingLogicalSize {
+    return _uiShownSize;
+}
+
 - (void) setPresentedBackingScale: (uint32_t) scale120 integerScale: (int32_t) integerScale logicalSize: (CGSize) logicalSize {
     _uiBufferScale = integerScale > 0 ? integerScale : 1;
     _uiBackingScale120 = scale120;
@@ -164,7 +168,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 // The window is not shown any more (the role is gone, or the surface is unmapped): what the compositor holds goes with it. The
 // backing stays, to be shown again with the next showing.
 - (void) presentSurfaceHidden {
-    _uiCommittedSize = CGSizeZero;
+    _uiCommittedSize = _uiFrameSize = _uiShownSize = CGSizeZero;
     if (_uiFrameCallback != NULL) {
         WL.wl_proxy_destroy(_uiFrameCallback);
         _uiFrameCallback = NULL;
@@ -346,6 +350,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         return;
     WL.wl_proxy_destroy(_uiFrameCallback);
     _uiFrameCallback = NULL;
+    _uiShownSize = _uiFrameSize;
     [self presentBackingIfPossible];
 }
 
@@ -433,7 +438,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     }
     WaylandMarshal(_surface, compositorVersion >= 4 ? WP_SURFACE_DAMAGE_BUFFER : WP_SURFACE_DAMAGE, NULL, 0, damage);
 
-    _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
+    _uiCommittedSize = _uiFrameSize = CGSizeMake(logicalWidth, logicalHeight);
     _uiFrameCallback = [self newFrameCallback];
 
     // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.

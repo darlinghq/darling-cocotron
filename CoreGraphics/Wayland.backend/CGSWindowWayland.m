@@ -1296,6 +1296,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                               (_uiAnswerSerial != 0 && _uiConfigureSerial == _uiAnswerSerial + 1 &&
                                _uiPending.width == _uiAnswerWidth && _uiPending.height == _uiAnswerHeight));
     event.configure.answersDecorationRequest = answers;
+    event.configure.shownBackingSize = _uiShownSize;
     if (answers) {
         _uiAnswerSerial = _uiConfigureSerial;
         _uiAnswerWidth = _uiPending.width;
