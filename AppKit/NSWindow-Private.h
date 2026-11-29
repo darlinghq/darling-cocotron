@@ -21,11 +21,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDisplay.h>
 
 @class CGWindow;
+#import <Onyx2D/O2Context.h>
 
 // style flag for private windows (that NSApp doesn't have to know about)
 #define NSAppKitPrivateWindow 0x8000000
 
 @interface NSWindow (NSWindow_private)
+// The window system's edge of a window with a shadow that the window system does not frame (a borderless window with
+// -hasShadow, such as a menu window): drawn by the platform window over the outermost pixels of its backing every time
+// it flushes. size is the window's size in points and scale its backing scale, which gives the line its width.
+- (void) _drawShadowEdgeIntoContext: (O2ContextRef) context size: (CGSize) size scale: (CGFloat) scale;
 - (CGWindow *) platformWindow;
 // Whether a window with this style mask shows nothing of a title bar of its
 // own; the window system then gives it no frame either.

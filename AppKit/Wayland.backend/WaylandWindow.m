@@ -1568,10 +1568,19 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     }
 }
 
+// The edge line of a borderless window with a shadow (see -[NSWindow _drawShadowEdgeIntoContext:size:scale:]): the
+// compositor draws no frame for it, and none is guaranteed to draw a shadow.
+- (void) drawShadowEdge {
+    if (![_delegate hasShadow] || _clientDecorated || [self hasTitlebar] || _context == nil)
+        return;
+    [_delegate _drawShadowEdgeIntoContext: _context size: NSSizeToCGSize(_frame.size) scale: [self backingScaleFactor]];
+}
+
 - (void) flushBuffer {
     if (_context == nil)
         return;
     [self drawDecorations];
+    [self drawShadowEdge];
     O2ContextFlush(_context);
     [self presentBacking];
 }

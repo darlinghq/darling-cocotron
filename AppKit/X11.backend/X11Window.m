@@ -614,6 +614,15 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     O2ContextRestoreGState(context);
 }
 
+// The edge line of a borderless window with a shadow (see -[NSWindow _drawShadowEdgeIntoContext:size:scale:]): the window
+// manager draws no frame for it, and a shadow only comes from a compositor.
+- (void) drawShadowEdge {
+    if (![_delegate hasShadow] || _chromeless || _titlebarKind != kCGSToplevelTitlebarNone || _context == nil ||
+        _invisibleWithoutCompositor)
+        return;
+    [_delegate _drawShadowEdgeIntoContext: _context size: NSSizeToCGSize(_frame.size) scale: [self backingScaleFactor]];
+}
+
 - (void) setStyleMaskInternal: (NSUInteger) mask force: (BOOL) force {
     if (force || (mask & NSWindowStyleMaskResizable) !=
                          (_styleMask & NSWindowStyleMaskResizable)) {
@@ -1223,6 +1232,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     if (_context == nil)
         return;
     [self drawChromelessOutline];
+    [self drawShadowEdge];
     O2ContextFlush(_context);
     // A layer tree covering the window presents into its own drawable, so the backing is not shown then. Otherwise the
     // window system's window shows the pixels from where they are.
