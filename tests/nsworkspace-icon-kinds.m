@@ -6,6 +6,7 @@
 // behaviour is described in darling's tests/volumes.md.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static int failures;
@@ -46,6 +47,26 @@ static void differ(NSImage *a, NSImage *b, NSString *what)
     expect(pa != nil && pb != nil && ![pa isEqual:pb], what);
 }
 
+// Unlike differ, also fails for two renderings of the same picture: at least an eighth of the pixels must differ by
+// more than 100 (of 255) in some channel.
+static void lookDifferent(NSImage *a, NSImage *b, NSString *what)
+{
+    NSData *pa = pixels(a), *pb = pixels(b);
+    int changed = 0;
+    if (pa != nil && pb != nil)
+    {
+        const unsigned char *x = [pa bytes], *y = [pb bytes];
+        for (int i = 0; i < 32 * 32; i++)
+            for (int c = 0; c < 4; c++)
+                if (abs(x[i * 4 + c] - y[i * 4 + c]) > 100)
+                {
+                    changed++;
+                    break;
+                }
+    }
+    expect(changed >= 32 * 32 / 8, what);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2)
@@ -79,13 +100,19 @@ int main(int argc, char **argv)
         same([ws iconForFile:[dir stringByAppendingPathComponent:@"folder"]], folderType, @"a folder gets the public.folder icon");
         same([ws iconForFile:[dir stringByAppendingPathComponent:@"a.txt"]], [ws iconForFileType:@"txt"], @"a.txt gets the txt icon");
         differ(diskImage, data, @"the public.disk-image icon is not the public.data icon");
+        // public.disk-image conforms to public.archive, but a disk image is not shown as an archive
+        lookDifferent(diskImage, [ws iconForFileType:@"public.archive"], @"the public.disk-image icon is not the public.archive icon");
+        lookDifferent(diskImage, [ws iconForFileType:@"public.zip-archive"], @"the public.disk-image icon is not the zip icon");
         // The .dmg type (com.apple.disk-image-udif) is declared by DiskImageMounter on macOS; where no app declares
         // it, a .dmg is a file of unknown type.
         BOOL dmgDeclared = [[UTType typeWithFilenameExtension:@"dmg"] isDeclared];
         NSImage *dmg = [ws iconForFile:[dir stringByAppendingPathComponent:@"c.dmg"]];
         same(dmg, [ws iconForFileType:@"dmg"], @"a .dmg gets the dmg type icon");
         if (dmgDeclared)
+        {
             differ(dmg, data, @"the disk image icon is not the public.data icon");
+            lookDifferent(dmg, [ws iconForFileType:@"zip"], @"the .dmg icon is not the .zip icon");
+        }
         else
             printf("SKIP: the .dmg type is not declared\n");
         // macOS gives an app without an icon, and /, icons of their own that no file type has
