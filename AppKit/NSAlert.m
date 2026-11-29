@@ -95,7 +95,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                            backing: NSBackingStoreBuffered
                                              defer: NO];
     _suppressionButton = [[NSButton alloc] init];
-    //  [_suppressionButton setButtonType:NSSwitchButton];
+    [_suppressionButton setButtonType: NSSwitchButton];
     [_suppressionButton
             setTitle: NSLocalizedStringFromTableInBundle(
                               @"Do not show this message again", nil,
@@ -315,6 +315,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #define TEXTFIELD_MARGIN 2.
 
 #define INTERTEXT_GAP 8.
+// The suppression checkbox is 18 points tall; it sits 10 points below the
+// informative text (which has its own 2 point margin) and 6 above an accessory
+// view, as on macOS 10.14.
+#define SUPPRESSION_HEIGHT 18.
+#define SUPPRESSION_TEXT_GAP 10.
+#define SUPPRESSION_ACCESSORY_GAP 6.
 #define BUTTON_MARGIN 22
 #define MIN_BUTTON_WIDTH 79.
 #define INTERBUTTON_GAP 14
@@ -414,28 +420,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         informativeSize.height += TEXTFIELD_MARGIN * 2;
     }
 
-    if (_showsSuppressionButton)
-        supressionSize = [drawer sizeOfString: [_suppressionButton title]
-                               withAttributes: suppressionAttributes
-                                       inSize: textSize];
-
-    // The text fields span the whole text column.
+    // The text fields and the suppression checkbox span the whole text column.
     mainSize.width = wrapWidth;
     messageSize.width = informativeSize.width = mainSize.width;
 
     if (_messageText != nil && _informativeText != nil)
         messageInformativeGap = INTERTEXT_GAP;
 
-    if (_showsSuppressionButton)
-        supressionSize = [drawer sizeOfString: [_suppressionButton title]
-                               withAttributes: suppressionAttributes
-                                       inSize: textSize];
+    if (_showsSuppressionButton) {
+        NSSize titleSize = [drawer sizeOfString: [_suppressionButton title]
+                                 withAttributes: suppressionAttributes
+                                         inSize: textSize];
 
-    if (_informativeText != nil && _showsSuppressionButton)
-        informativeSuppressionGap = INTERTEXT_GAP;
-
-    if (_showsSuppressionButton && _accessoryView != nil)
-        suppressionAccessoryGap = INTERTEXT_GAP;
+        supressionSize = NSMakeSize(mainSize.width,
+                                    MAX(SUPPRESSION_HEIGHT, titleSize.height));
+        informativeSuppressionGap = SUPPRESSION_TEXT_GAP;
+        if (_accessoryView != nil)
+            suppressionAccessoryGap = SUPPRESSION_ACCESSORY_GAP;
+    }
 
     // Now we can size the heights as well.
     mainSize.height = messageSize.height + informativeSize.height +
@@ -509,12 +511,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSRect frame;
 
         frame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
+        frame.size = supressionSize;
         frame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height -
                          messageInformativeGap - informativeSize.height -
                          informativeSuppressionGap - frame.size.height;
-        frame.size = supressionSize;
         [_suppressionButton setFrame: frame];
         [[_window contentView] addSubview: _suppressionButton];
+    } else {
+        [_suppressionButton removeFromSuperview];
     }
 
     if (_accessoryView != nil) {
