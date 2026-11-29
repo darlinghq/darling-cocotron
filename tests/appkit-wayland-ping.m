@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
         }
 
         NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 300, 300, 200)
-                                                       styleMask: NSWindowStyleMaskTitled
+                                                       styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
                                                          backing: NSBackingStoreBuffered
                                                            defer: NO];
         PingDelegate *delegate = [[PingDelegate alloc] init];

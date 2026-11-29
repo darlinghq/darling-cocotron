@@ -11,8 +11,9 @@ if deep:
 for stage,count in expected.items():
  image=p/f'{stage}.png';size=subprocess.check_output(['magick','identify','-format','%w %h',str(image)],text=True);width,height=map(int,size.split())
  data=subprocess.check_output(['magick',str(image),'-depth','8','RGB:-']);r={'stage':stage}
- checks=[('green',b'\x00\xff\x00',count),('blue',b'\x00\x00\xff',0 if stage in (5,12) else 6000)]
- if deep:checks += [('yellow',b'\xff\xff\x00',0 if stage in (5,12) else 2400),('magenta',b'\xff\x00\xff',0 if stage in (3,5,12) else (2500 if stage==8 else 4000))]
+ # the background thread of stage 16 fills the OpenGL view blue (egltest.m), so the view is blue there, not magenta
+ checks=[('green',b'\x00\xff\x00',count),('blue',b'\x00\x00\xff',0 if stage in (5,12) else (10000 if deep and stage==16 else 6000))]
+ if deep:checks += [('yellow',b'\xff\xff\x00',0 if stage in (5,12) else 2400),('magenta',b'\xff\x00\xff',0 if stage in (3,5,12,16) else (2500 if stage==8 else 4000))]
  for label,c,want in checks:
   points=[i//3 for i in range(0,len(data),3) if data[i:i+3]==c];xs=[i%width for i in points];ys=[i//width for i in points]
   r[label]={'pixels':len(points),'expected':want*scale*scale,'bbox':[min(xs),min(ys),max(xs),max(ys)] if points else None}
