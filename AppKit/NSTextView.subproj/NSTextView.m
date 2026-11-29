@@ -1337,6 +1337,14 @@ static NSTextView *s_targetTextView = nil;
     [[self nextResponder] doCommandBySelector: _cmd];
 }
 
+- (void) cancelOperation: sender {
+    if (NS_EXTRA(NSTextView, self)->_rangeForUserCompletion.location != NSNotFound) {
+        [self cancel: sender];
+        return;
+    }
+    [[self nextResponder] doCommandBySelector: _cmd];
+}
+
 - (void) _setAndScrollToRange: (NSRange) range upstream: (BOOL) upstream {
     [self setSelectedRange: range];
     if (upstream)
@@ -3591,7 +3599,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             selector != @selector(moveUp:) &&
             selector != @selector(insertTab:) &&
             selector != @selector(insertNewline:) &&
-            selector != @selector(cancel:))
+            selector != @selector(cancel:) &&
+            selector != @selector(cancelOperation:))
             [self insertCompletion:
                             [NS_EXTRA(NSTextView, self)->_userCompletions
                                     objectAtIndex: NS_EXTRA(NSTextView, self)->_userCompletionSelectedItem]
