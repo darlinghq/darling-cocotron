@@ -20,13 +20,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKit.h>
 #import <AppKit/AppKitIvarLayout.h>
 
+#import <AppKit/NSMenu+Private.h>
+
 // Legacy ObjC ABI (i386): instance size must stay 0x9c, Apple's; an
 // application's subclass is laid out right after it. New state goes to a
 // side structure, never to a larger ivar block.
-@interface NSMenu (NSMenuViewUpdate)
-- (void) _updateWithoutSubmenus;
-@end
-
 @interface NSMenuView : NSView {
     NSUInteger _selectedItemIndex;
     NSMutableArray *_visibleArray;

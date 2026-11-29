@@ -43,4 +43,8 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 // (the getter answers with the menu font of the default size then).
 - (NSFont *) _explicitFont;
 
+// The delegate's -menuNeedsUpdate: for this menu, then the validation of its own items (not of its submenus'
+// items, which are brought up to date when they are shown): what happens to a menu that is about to be shown.
+- (void) _updateWithoutSubmenus;
+
 @end

@@ -92,12 +92,15 @@ try:
     prop = call("GetProperty", new_doc, "label")
     check(prop is not None and "New__Doc" in prop, "GetProperty")
 
-    # AboutToShow: updates the menu (the delegate's menuNeedsUpdate: and
-    # validation) before the desktop reads it.
+    # AboutToShow: brings the menu whose children are about to be shown up to date (the delegate's
+    # menuNeedsUpdate: and the validation of its items) before the desktop reads it. A submenu is not
+    # updated before it is shown itself, so the desktop asks again for each menu it opens.
     dynamic = find_item(items, "Dynamic")
     check(call("AboutToShow", file_id) is not None, "AboutToShow is answered")
+    check("validate disabledAction" in read(guest_log), "AboutToShow validates the items of the menu")
+    check("needsUpdate Dynamic" not in read(guest_log), "AboutToShow of a menu does not update its submenus")
+    check(call("AboutToShow", dynamic) is not None, "AboutToShow of the submenu is answered")
     check("needsUpdate Dynamic" in read(guest_log), "AboutToShow runs menuNeedsUpdate: of the menu")
-    check("validate disabledAction" in read(guest_log), "AboutToShow validates the items")
     items = layout()
     check(find_item(items, "Dynamic 1") is not None, "the items the delegate added are exported")
     call("Event", dynamic, "opened", "<0>", 0)
