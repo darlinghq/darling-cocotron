@@ -3,13 +3,16 @@
 
  Licensed under the MIT license, the same as the rest of this project.
 */
-// The size an application asks for with -setFrame: is authoritative until the compositor has seen it: a configure that arrives
-// before that answers an older state and must not take the size back. The window of this program is made 80 points wide and,
-// 300 ms later, 440 wide, while the compositor of tests/wayland-stale-configure-server.c (which keeps a floor under the width
-// of a window, as sway does) answers the size limits that go out with the second size, before it has seen a buffer of it,
-// with a configure that makes the window 114 wide; 700 ms after it sees the 440 wide buffer it configures the window 320x250, which, as the answer to the size the
-// application chose, is obeyed. Usage: appkit-wayland-stale-configure; for appkit-wayland-stale-configure.sh. Needs
-// DARLING_APPKIT_BACKEND=wayland and WAYLAND_DISPLAY (SKIP otherwise). Prints FAIL lines, then PASS or FAILED.
+// The size an application asks for with -setFrame: is authoritative until it has been committed: a configure that was received
+// before that was made before the compositor saw the size and must not take it back. The compositor of
+// tests/wayland-stale-configure-server.c has limits on the width of a window, as sway does. The window of this program is made
+// 80 points wide and, 300 ms later, 440 wide (the compositor has not answered the frame of the narrow buffer yet, so the
+// window cannot commit the new size): the answer to the size limits that go out with the second size, made before the
+// compositor has seen a buffer of it, makes the window 114 wide, and is not obeyed. Then the window is made 450 wide, which the
+// compositor does not show: it answers the buffer at once with a configure for 320x250, before the frame callback, and that
+// is obeyed, as the window must end the size the compositor shows. Usage: appkit-wayland-stale-configure; for
+// appkit-wayland-stale-configure.sh. Needs DARLING_APPKIT_BACKEND=wayland and WAYLAND_DISPLAY (SKIP otherwise). Prints FAIL
+// lines, then PASS or FAILED.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,14 +64,19 @@ int main(int argc, char **argv) {
         // The window is made 440 wide. Its size limits go out with the request, and the compositor, which still has only the
         // narrow buffer, answers them with a configure that makes the window 114 wide before it has seen the new size.
         frame.size = NSMakeSize(440, 340);
-        [window setFrame: frame display: NO];
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.3, false);
+        [window setFrame: frame display: YES];
+        spin(0.05);
         expect((int) [window frame].size.width == 440, "a configure that answers the older, narrow state leaves the window 440 wide");
-        // The window is drawn now; the configure that answers the 440 wide buffer arrives.
-        [window display];
-        spin(1.2);
+        // The compositor answers the frame of the narrow buffer, and shows the 440 wide buffer without another configure.
+        spin(0.6);
+        expect((int) [window frame].size.width == 440, "the window stays 440 wide when its buffer is shown");
+        // The window is made 450 wide, a size the compositor does not show: it answers the buffer with a configure for 320x250
+        // before it sends the frame callback, and the window ends the size the compositor shows.
+        frame.size = NSMakeSize(450, 340);
+        [window setFrame: frame display: YES];
+        spin(1.0);
         expect((int) [window frame].size.width == 320 && (int) [window frame].size.height == 250,
-               "the configure that answers the size the application chose is obeyed");
+               "a configure that answers the size the application chose, before the frame callback, is obeyed");
         [window close];
         printf(failures == 0 ? "PASS\n" : "FAILED\n");
     }

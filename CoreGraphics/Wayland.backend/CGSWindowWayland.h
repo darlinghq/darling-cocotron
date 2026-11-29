@@ -166,7 +166,6 @@ typedef enum {
     int32_t _uiBufferScale;
     CGSize _uiLogicalSize;
     CGSize _uiCommittedSize; // the logical size of the last committed frame
-    CGSize _uiFrameSize, _uiShownSize; // the size of the frame the frame callback is for, and of the last one that was shown
 
     // Relation, order, focus, minimizing and fullscreen of the window (see CGSWindow.h). What the compositor said of the
     // window is kept as of the configure that said it; what the UI layer asked for is kept as asked.

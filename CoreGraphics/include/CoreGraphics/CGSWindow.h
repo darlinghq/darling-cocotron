@@ -105,9 +105,6 @@ typedef struct {
 	// answered, in the configure or in ones before the window system has seen anything that follows the request):
 	// its size may only make room for the title bar in the old frame, and is not a request for a size.
 	bool answersDecorationRequest;
-	// The size in points of the last frame of the backing the window system had shown when it made the configure (see
-	// -shownBackingLogicalSize): a configure made before it showed a frame of a size was made without having seen it.
-	CGSize shownBackingSize;
 	// Whether the window system minimizes windows when asked.
 	bool minimizeAdvertised;
 	// Whether the window system told who draws the window's frame (decorationReported), and that it is the client
@@ -462,10 +459,6 @@ typedef struct {
 // The size in points of the window's backing as the window system last committed it, zero before the first frame and after the
 // window was hidden: what the window system's manager has seen of the window's size.
 -(CGSize) presentedBackingLogicalSize;
-// The size in points of the last frame of the backing that the window system has shown (its answer to the frame came), zero
-// before the first one and after the window was hidden. What the window system sends before it has shown a frame is not an
-// answer to that frame: it was sent before it saw it.
--(CGSize) shownBackingLogicalSize;
 // The scale the window system prefers for the window (times 120), 0 until it said, or when it does not say; changes are
 // posted as kCGSToplevelEventPreferredScaleChanged.
 -(uint32_t) toplevelPreferredScale120;

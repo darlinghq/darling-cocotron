@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Darling Developers
 // A minimal Wayland compositor for tests/appkit-wayland-stale-configure.sh. It offers wl_compositor, wl_shm, one wl_output and
-// xdg_wm_base, shows nothing, and keeps a floor under the width of a toplevel the way a compositor with a minimum size does:
-// when the client sets the size limits of the toplevel (as it does whenever the window is resized) while the last buffer it
-// committed is 92 pixels wide (a window 80 points wide with the client-side frame, 12 points wider than the window) it
-// configures the toplevel 126 wide, a window 114 wide (the answer to that older state), before it has seen anything of the
-// new size, and 700 ms
-// after it committed a buffer 452 pixels wide (a window 440 wide) it configures it 332x290, a window 320x250 (a configure
-// that answers the size the client chose). It prints "BUFFER <width> <height>" for every buffer the client commits. Usage:
-// wayland-stale-configure-server <socket name>
+// xdg_wm_base, shows nothing, and acts as a compositor with limits on the width of a window does:
+//  - it holds back the frame callback of a buffer 92 pixels wide until 100 ms after the client has set the size limits next,
+//    so that the client cannot commit its next size before then;
+//  - when the client sets the size limits of the toplevel (as it does whenever the window is resized) while the last buffer it
+//    committed is 92 pixels wide (a window 80 points wide with the client-side frame, 12 points wider than the window) it
+//    configures the toplevel 126 wide, a window 114 wide: the answer to that older state, before it has seen anything of the
+//    new size;
+//  - when it receives a buffer 462 pixels wide (a window 450 wide) it answers it at once with a configure for a window 320x250,
+//    before it sends the frame callback of the buffer: the size is not one it shows.
+// It prints "BUFFER <width> <height>" for every buffer the client commits. Usage: wayland-stale-configure-server <socket name>
 // Build: cc wayland-stale-configure-server.c xdg-shell-server.c -lwayland-server (xdg-shell-server-protocol.h and
 // xdg-shell-server.c come from wayland-scanner server-header and private-code on xdg-shell.xml)
 #include <stdio.h>
@@ -20,8 +22,9 @@
 
 static struct wl_display *display;
 static struct wl_resource *toplevel_surface, *toplevel;
-static struct wl_event_source *wide_timer;
 static int last_width, last_height;
+static struct wl_event_source *release_timer;
+static int held_back;
 
 static void configure(int width, int height) {
     struct wl_array states;
@@ -32,12 +35,6 @@ static void configure(int width, int height) {
     wl_display_flush_clients(display);
 }
 
-static int send_wide(void *data) {
-    if (toplevel != NULL)
-        configure(332, 290);
-    return 0;
-}
-
 static void noop(struct wl_client *client, struct wl_resource *resource) {}
 static void destroy_request(struct wl_client *client, struct wl_resource *resource) { wl_resource_destroy(resource); }
 
@@ -46,28 +43,49 @@ static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl
     attached = b;
 }
 static void surface_damage(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
+// The frame callbacks are answered when the commit they came with has been handled.
+#define MAX_CALLBACKS 8
+static struct wl_resource *callbacks[MAX_CALLBACKS];
+static int callback_count;
 static void surface_frame(struct wl_client *c, struct wl_resource *r, uint32_t callback) {
     struct wl_resource *cb = wl_resource_create(c, &wl_callback_interface, 1, callback);
-    wl_callback_send_done(cb, 0);
-    wl_resource_destroy(cb);
+    if (callback_count < MAX_CALLBACKS)
+        callbacks[callback_count++] = cb;
 }
 static void surface_region(struct wl_client *c, struct wl_resource *r, struct wl_resource *region) {}
 static void surface_int(struct wl_client *c, struct wl_resource *r, int32_t value) {}
-static void surface_commit(struct wl_client *c, struct wl_resource *r) {
-    if (attached == NULL)
-        return;
-    struct wl_shm_buffer *buffer = wl_shm_buffer_get(attached);
-    if (buffer != NULL) {
-        int width = wl_shm_buffer_get_width(buffer), height = wl_shm_buffer_get_height(buffer);
-        last_width = width;
-        last_height = height;
-        printf("BUFFER %d %d\n", width, height);
-        fflush(stdout);
-        if (width == 452)
-            wl_event_source_timer_update(wide_timer, 700);
+static void send_callbacks(void) {
+    for (int i = 0; i < callback_count; i++) {
+        wl_callback_send_done(callbacks[i], 0);
+        wl_resource_destroy(callbacks[i]);
     }
-    wl_buffer_send_release(attached);
-    attached = NULL;
+    callback_count = 0;
+    held_back = 0;
+    wl_display_flush_clients(display);
+}
+static int release_callbacks(void *data) {
+    send_callbacks();
+    return 0;
+}
+static void surface_commit(struct wl_client *c, struct wl_resource *r) {
+    if (attached != NULL) {
+        struct wl_shm_buffer *buffer = wl_shm_buffer_get(attached);
+        if (buffer != NULL) {
+            int width = wl_shm_buffer_get_width(buffer), height = wl_shm_buffer_get_height(buffer);
+            last_width = width;
+            last_height = height;
+            printf("BUFFER %d %d\n", width, height);
+            fflush(stdout);
+            if (width == 462 && toplevel != NULL)
+                configure(332, 290);
+        }
+        wl_buffer_send_release(attached);
+        attached = NULL;
+    }
+    if (last_width == 92)
+        held_back = 1; // until the client sets its next size limits
+    else
+        send_callbacks();
 }
 static const struct wl_surface_interface surface_impl = {
     .destroy = destroy_request, .attach = surface_attach, .damage = surface_damage, .frame = surface_frame,
@@ -111,8 +129,10 @@ static void toplevel_move(struct wl_client *c, struct wl_resource *r, struct wl_
 static void toplevel_resize(struct wl_client *c, struct wl_resource *r, struct wl_resource *seat, uint32_t serial,
                             uint32_t edges) {}
 static void toplevel_size(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h) {
-    if (toplevel != NULL && last_width == 92)
+    if (toplevel != NULL && last_width == 92 && held_back) {
         configure(126, last_height);
+        wl_event_source_timer_update(release_timer, 100);
+    }
 }
 static void toplevel_fullscreen(struct wl_client *c, struct wl_resource *r, struct wl_resource *output) {}
 static const struct xdg_toplevel_interface toplevel_impl = {
@@ -178,7 +198,7 @@ int main(int argc, char **argv) {
     struct wl_listener created = {.notify = client_created};
     wl_display_add_client_created_listener(display, &created);
     struct wl_event_loop *loop = wl_display_get_event_loop(display);
-    wide_timer = wl_event_loop_add_timer(loop, send_wide, NULL);
+    release_timer = wl_event_loop_add_timer(loop, release_callbacks, NULL);
     wl_display_init_shm(display);
     wl_global_create(display, &wl_compositor_interface, 4, NULL, bind_compositor);
     wl_global_create(display, &wl_output_interface, 2, NULL, bind_output);

@@ -445,10 +445,6 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return CGSizeZero;
 }
 
-- (CGSize) shownBackingLogicalSize {
-    return CGSizeZero;
-}
-
 - (uint32_t) toplevelPreferredScale120 {
     return 0;
 }
