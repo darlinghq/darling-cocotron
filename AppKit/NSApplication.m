@@ -1243,11 +1243,29 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     [self registerDelegate];
 }
 
+// The windows show the in-window menu strip only while the main menu has items, so they follow the menu's first and
+// last item.
+- (void) _mainMenuItemsDidChange: (NSNotification *) note {
+    for (NSWindow *window in [NSArray arrayWithArray: _windows]) {
+        if (![window isKindOfClass: [NSPanel class]])
+            [window setMenu: _mainMenu];
+    }
+}
+
 - (void) setMainMenu: (NSMenu *) menu {
     int i, count = [_windows count];
 
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center removeObserver: self name: NSMenuDidAddItemNotification object: _mainMenu];
+    [center removeObserver: self name: NSMenuDidRemoveItemNotification object: _mainMenu];
     [_mainMenu autorelease];
     _mainMenu = [menu retain];
+    if (_mainMenu != nil) {
+        [center addObserver: self selector: @selector(_mainMenuItemsDidChange:)
+                       name: NSMenuDidAddItemNotification object: _mainMenu];
+        [center addObserver: self selector: @selector(_mainMenuItemsDidChange:)
+                       name: NSMenuDidRemoveItemNotification object: _mainMenu];
+    }
 
     for (i = 0; i < count; i++) {
         NSWindow *window = [_windows objectAtIndex: i];

@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSWindow (private)
 + (BOOL) hasMainMenuForStyleMask: (NSUInteger) styleMask;
++ (BOOL) _reservesMenuStripForStyleMask: (NSUInteger) styleMask;
 @end
 
 @implementation NSWindowTemplate
@@ -237,7 +238,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         windowRect.origin.y -= screenRect.size.height -
                                 [[NSScreen mainScreen] frame].size.height;
     if ([NSClassFromString(_windowClass)
-                hasMainMenuForStyleMask: _windowStyleMask])
+                _reservesMenuStripForStyleMask: _windowStyleMask])
         windowRect.origin.y -= [NSMainMenuView
                 menuHeight]; // compensation for the additional menu bar
 
