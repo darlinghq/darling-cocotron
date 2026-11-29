@@ -677,6 +677,9 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self scheduleScaleUpdate];
     if (_subwindowRedrawNeeded) [self scheduleSubwindowRedraw];
     _configured = NO;
+    // A window that is not mapped takes no configure; the size the application set before it is mapped is the one the first
+    // configure of the role answers, so no older state is left to guard against.
+    _appSizeUncommitted = NO;
     // What the window drew before it was mapped is shown with its first frame.
     [self presentBacking];
     if (surfaceRenewed) {
@@ -800,6 +803,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // The tracker survives hiding: _frame keeps the fullscreen size, so the size
     // from before fullscreen would be lost if the next map saved it again.
     _pendingFullscreen = _fullscreenRecheckPending = NO;
+    _appSizeUncommitted = NO;
     _fullscreenReported = NO;
     [self updateShortcutsInhibitor];
     [self updateContentType];
@@ -1350,6 +1354,10 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     BOOL sized = !NSEqualSizes(frame.size, _frame.size);
     [self invalidateContextWithNewSize: frame.size];
     _frame = frame;
+    // A configure received before a commit of this size answers an older state (see -configured:).
+    if (sized && _configured) {
+        _appSizeUncommitted = YES;
+    }
     // The application chose a new size: leaving fullscreen returns to it, even
     // when the compositor answers unset_fullscreen with the size it remembered.
     if (sized)
@@ -1723,6 +1731,21 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     _pendingMaximized = configure->maximized;
     _pendingFullscreen = configure->fullscreen;
     _pendingTiled = configure->tiled;
+    // The size the application asked for with -setFrame: is its own until it has been committed: a configure that is received
+    // before that was made before the compositor could see the size (the compositor learns of a size from the commit, and
+    // the events of a connection come in the order they were sent), so it answers an older state: a window that was made
+    // smaller and is configured again when its size limits are sent with the next commit, as a compositor that has a minimum
+    // size does, for instance. A configure received after the commit may answer it (a compositor that clamps the size it saw),
+    // and is obeyed. A window that is occluded gets no frame callbacks and may not commit what the application asked for, and
+    // the compositor may ask for any size meanwhile: it takes configures as it always did.
+    if (_appSizeUncommitted) {
+        CGSize committed = [_cgsWindow presentedBackingLogicalSize];
+        NSSize logical = [self logicalSurfaceSize];
+        if ((committed.width == (int32_t) logical.width && committed.height == (int32_t) logical.height) ||
+            [_cgsWindow toplevelIsOccluded])
+            _appSizeUncommitted = NO;
+    }
+    _pendingOlderThanAppSize = _appSizeUncommitted;
     _pendingResizing = configure->resizing;
     // Configures that are applied together answer the changes of all of them.
     _pendingAnswersDecoration = _pendingAnswersDecoration || configure->answersDecorationRequest;
@@ -1845,12 +1868,14 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // before its answer to the sync that follows the request): a compositor that draws the title bar takes it out
     // of the old frame. The client keeps the size it chose since, and the compositor sees it at the next commit. A compositor that
     // resizes the window to another size is obeyed, also back to a size of the past. Where xdg-shell makes the
-    // size binding (maximized, fullscreen, tiled, being resized) the size is always taken.
+    // size binding (maximized, fullscreen, tiled, being resized) the size is always taken. Neither is a configure that was
+    // received before the commit of the size the application set with -setFrame: (see -configured:).
     BOOL binding = _popupParent != nil || _pendingFullscreen || _pendingMaximized || _pendingTiled || _pendingResizing;
     CGSize committed = [_cgsWindow presentedBackingLogicalSize];
     BOOL known = committed.width > 0 && _pendingWidth == (int32_t) committed.width && _pendingHeight == (int32_t) committed.height;
-    BOOL notARequest = !binding && (_pendingAnswersDecoration || known);
-    _pendingAnswersDecoration = NO;
+    BOOL appSizeNewer = !binding && _pendingOlderThanAppSize;
+    BOOL notARequest = !binding && (_pendingAnswersDecoration || known || appSizeNewer);
+    _pendingAnswersDecoration = _pendingOlderThanAppSize = NO;
     if (width > 0 && height > 0 && !notARequest &&
         (width != WaylandFullscreenRound(_frame.size.width) ||
          height != WaylandFullscreenRound(_frame.size.height)))
@@ -1862,6 +1887,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         frame.size = NSMakeSize(width, height);
         [self invalidateContextWithNewSize: frame.size];
         _frame = frame;
+        _appSizeUncommitted = NO;
         [self syncCGFrame];
         sized = YES;
     }
