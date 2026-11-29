@@ -165,13 +165,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setBaseWritingDirection: (NSWritingDirection) direction
                            range: (NSRange) range
 {
-    NSUInteger end = NSMaxRange(range);
-    if (end > [self length])
+    // Compared without NSMaxRange, which wraps for a length near NSUIntegerMax.
+    if (range.location > [self length] || range.length > [self length] - range.location)
         [NSException raise: NSRangeException
                     format: @"%@: range %@ beyond length %lu",
                             NSStringFromSelector(_cmd),
                             NSStringFromRange(range),
                             (unsigned long) [self length]];
+
+    NSUInteger end = NSMaxRange(range);
 
     [self beginEditing];
     NSUInteger location = range.location;
