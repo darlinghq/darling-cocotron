@@ -10,9 +10,10 @@
 //
 //   appkit-menu-sticky-click LOG MODE
 //
-// MODE is bar (a panel only: the application's own menu bar window is used),
-// strip (a titled window; the host script sets DarlingInWindowMenuBar so that it
-// carries the in-window menu strip), popup (a pop-up
+// MODE is bar (a panel only; the host script sets DarlingMenuBarStyle to screen so
+// that the application's own menu bar window is used), strip (a titled window; the
+// host script sets DarlingMenuBarStyle to window so that it carries the in-window
+// menu strip), popup (a pop-up
 // button) or context (a view with a context menu). It logs lines the host
 // script reads:
 //   READY
@@ -143,8 +144,9 @@ static BOOL barReported;
                          : nil;
     NSWindow *bar = nil;
 
+    // The backend's menu object holds the NSMenuBarController, which holds the bar window.
     @try {
-        bar = [appMenu valueForKey: @"_bar"];
+        bar = [[appMenu valueForKey: @"_bar"] valueForKey: @"_bar"];
     } @catch (id e) {
     }
     NSView *view = [[[bar contentView] subviews] firstObject];
@@ -176,6 +178,9 @@ int main(int argc, char **argv) {
         mode = [NSString stringWithUTF8String: argv[2]];
 
         [NSApplication sharedApplication];
+        // A program outside an application bundle is prohibited until it sets a policy, as on macOS, and a
+        // prohibited application has no menu bar.
+        [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
         target = [Target new];
 
         NSMenu *main = [[NSMenu alloc] initWithTitle: @"Main"];
