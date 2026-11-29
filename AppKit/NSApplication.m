@@ -1796,7 +1796,8 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 // Test: tests/appkit-terminate-after-last-window.sh, the "panel left over",
 // "borderless window left over" and "miniaturized window" cases.
 static BOOL windowCountsAsApplicationWindow(NSWindow *window) {
-    if ([window isKindOfClass: [NSPanel class]] || [window isSheet] ||
+    // anything may post NSWindowWillCloseNotification; only windows count.
+    if (![window isKindOfClass: [NSWindow class]] || [window isKindOfClass: [NSPanel class]] || [window isSheet] ||
         [window isKindOfClass: [NSToolTipWindow class]] ||
         [window isKindOfClass: NSClassFromString(@"NSMenuBarWindow")] ||
         [window isKindOfClass: NSClassFromString(@"NSWindowDragImageWindow")])
