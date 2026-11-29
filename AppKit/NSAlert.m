@@ -480,6 +480,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [textField setEditable: NO];
         [textField setSelectable: YES];
         [textField setBordered: NO];
+        [textField setDrawsBackground: NO];
         [[_window contentView] addSubview: textField];
     }
 
@@ -500,6 +501,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [textField setEditable: NO];
         [textField setSelectable: YES];
         [textField setBordered: NO];
+        [textField setDrawsBackground: NO];
         [[_window contentView] addSubview: textField];
     }
 
