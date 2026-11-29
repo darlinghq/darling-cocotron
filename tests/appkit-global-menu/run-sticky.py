@@ -110,14 +110,19 @@ def guest_defaults(*args):
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+# The menu bar of the application's own is shown for a panel only when the style asks for it, a titled window carries
+# the strip by default.
+STYLES = {"bar": "screen", "strip": "window"}
+
+
 def run_mode(mode):
-    if mode == "strip":
-        guest_defaults("write", "org.darlinghq.AppKit", "DarlingInWindowMenuBar", "-bool", "YES")
+    if mode in STYLES:
+        guest_defaults("write", "org.darlinghq.AppKit", "DarlingMenuBarStyle", STYLES[mode])
     try:
         run_mode_body(mode)
     finally:
-        if mode == "strip":
-            guest_defaults("delete", "org.darlinghq.AppKit", "DarlingInWindowMenuBar")
+        if mode in STYLES:
+            guest_defaults("delete", "org.darlinghq.AppKit", "DarlingMenuBarStyle")
 
 
 def run_mode_body(mode):
