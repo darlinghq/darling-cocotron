@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpView.h>
 #import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSGraphicsStyle.h>
+#import <AppKit/NSMenu+Private.h>
 
 @implementation NSPopUpWindow
 
@@ -40,6 +41,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [[self contentView] addSubview: _view];
 
     return self;
+}
+
+// The window takes the appearance its menu is drawn in (see NSMenuWindow).
+- (NSAppearance *) effectiveAppearance {
+    return [_view menu] != nil ? _NSMenuDrawingAppearance([_view menu]) : [super effectiveAppearance];
 }
 
 - (void) dealloc {

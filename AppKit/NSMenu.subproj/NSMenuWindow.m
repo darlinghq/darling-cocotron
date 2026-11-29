@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSOverflowMenuView.h>
 #import <AppKit/NSSubmenuView.h>
+#import <AppKit/NSMenu+Private.h>
 
 @implementation NSMenuWindow
 
@@ -79,6 +80,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setAcceptsMouseMovedEvents: YES];
 
     return self;
+}
+
+// The menu window takes the appearance its menu is drawn in (the menu's own, else its supermenu's, else the application's).
+- (NSAppearance *) effectiveAppearance {
+    return [_view menu] != nil ? _NSMenuDrawingAppearance([_view menu]) : [super effectiveAppearance];
 }
 
 - (void) dealloc {
