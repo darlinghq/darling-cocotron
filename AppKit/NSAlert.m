@@ -553,6 +553,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _needsLayout = NO;
 }
 
+// The default button is the first one, unless the caller gave another button the Return key equivalent
+// (and took it from the first), as the NSAlert documentation describes for choosing a different default.
+- (NSButton *) _defaultButton {
+    for (NSButton *button in _buttons) {
+        if ([[button keyEquivalent] isEqualToString: @"\r"])
+            return button;
+    }
+    return [_buttons objectAtIndex: 0];
+}
+
 - (void) layoutIfNeeded {
     // This isn't an optimization per se, it is to prevent relayout after a
     // manual layout
@@ -593,7 +603,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 {
     [_window setStyleMask: NSDocModalWindowMask];
     [self layoutIfNeeded];
-    [_window setDefaultButtonCell: [[_buttons objectAtIndex: 0] cell]];
+    [_window setDefaultButtonCell: [[self _defaultButton] cell]];
     _sheetDelegate = delegate;
     _sheetDidEnd = selector;
 
@@ -620,7 +630,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_window setLevel: NSModalPanelWindowLevel];
     [_window setStyleMask: NSTitledWindowMask];
     [self layoutIfNeeded];
-    [_window setDefaultButtonCell: [[_buttons objectAtIndex: 0] cell]];
+    [_window setDefaultButtonCell: [[self _defaultButton] cell]];
     return [NSApp runModalForWindow: _window];
 }
 
