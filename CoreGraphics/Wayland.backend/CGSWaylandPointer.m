@@ -76,6 +76,10 @@ static unsigned maskForCode(uint32_t code) {
     }
 }
 
+// The last position of the pointer over a surface of any connection of the process, in global coordinates.
+static CGPoint sProcessLastGlobal;
+static BOOL sProcessLastGlobalValid;
+
 @implementation CGSWaylandPointer
 
 @synthesize pointerProxy = _pointer;
@@ -282,6 +286,10 @@ static unsigned maskForCode(uint32_t code) {
         _lastGlobal = global;
         _lastGlobalValid = YES;
     }
+    @synchronized([CGSWaylandPointer class]) {
+        sProcessLastGlobal = global;
+        sProcessLastGlobalValid = YES;
+    }
 }
 
 - (BOOL) getLastGlobalLocation: (CGPoint *) location {
@@ -289,9 +297,19 @@ static unsigned maskForCode(uint32_t code) {
     if ([NSThread isMainThread])
         [self noteGlobalLocation];
     @synchronized(self) {
-        if (!_lastGlobalValid)
+        if (_lastGlobalValid) {
+            *location = _lastGlobal;
+            return YES;
+        }
+    }
+    // The pointer position is asked of the default connection (a CGEvent made with no source), which can be
+    // another connection than the one whose seat gave the pointer to the windows: no pointer ever entered its
+    // surfaces, though the process' pointer is known. Where it was last over any surface of the process is
+    // the position to report.
+    @synchronized([CGSWaylandPointer class]) {
+        if (!sProcessLastGlobalValid)
             return NO;
-        *location = _lastGlobal;
+        *location = sProcessLastGlobal;
         return YES;
     }
 }
