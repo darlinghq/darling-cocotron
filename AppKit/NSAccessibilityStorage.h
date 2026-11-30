@@ -102,6 +102,9 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
     ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilityLinkedUIElements,                           \
                                 setAccessibilityLinkedUIElements:,                                  \
                                 NSAccessibilityLinkedUIElementsAttribute)                           \
+    ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilitySharedFocusElements,                        \
+                                setAccessibilitySharedFocusElements:,                               \
+                                NSAccessibilitySharedFocusElementsAttribute)                        \
     ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilityServesAsTitleForUIElements,                 \
                                 setAccessibilityServesAsTitleForUIElements:,                        \
                                 NSAccessibilityServesAsTitleForUIElementsAttribute)                 \
