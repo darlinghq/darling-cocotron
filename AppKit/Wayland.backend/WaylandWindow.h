@@ -102,6 +102,10 @@ typedef enum {
     // The application changed the size of the frame (-setFrame:) and no commit of that size has been made yet (see
     // -configured:), and whether the configure being applied was received before it was.
     BOOL _appSizeUncommitted, _pendingOlderThanAppSize;
+    // The size -setFrame: last refused to take from the application, and the size it kept instead: the same
+    // request is not refused twice, so that an application that sets its size on every resize does not keep
+    // the window resizing.
+    NSSize _refusedSize, _refusedAgainst;
     BOOL _pendingActivated;
     BOOL _mapped;
     // The window has been ordered in, whether or not it is mapped (a window with alpha 0 is not).

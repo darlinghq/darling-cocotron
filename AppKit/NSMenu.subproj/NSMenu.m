@@ -343,6 +343,11 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
 // order against -menuNeedsUpdate: could change.
 + (void) _setAlwaysCallDelegateBeforeSidebandUpdaters: (BOOL) flag {
 }
+// about it, so this cannot honour it: it accepts the call and does nothing.
+// Cocotron has no window tabbing (-[NSWindow tabbedWindows] returns nil), so a
+// menu has no window-tab items to install.
++ (void) _setAlwaysInstallWindowTabItems: (BOOL) flag {
+}
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [coder encodeObject: _title forKey: @"NSTitle"];

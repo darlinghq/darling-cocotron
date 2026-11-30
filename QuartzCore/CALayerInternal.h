@@ -26,6 +26,8 @@
 @interface CALayer (Internal)
 - (CALayerContext *) _context;
 - (void) _setContext: (CALayerContext *) context;
+// Asks the layer's context for a frame; safe to call from any thread.
+- (void) _startContextTimer;
 - (NSNumber *) _textureId;
 - (void) _setTextureId: (NSNumber *) value;
 // The contents object last uploaded to the layer's texture.

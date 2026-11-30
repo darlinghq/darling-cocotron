@@ -17,30 +17,48 @@ static inline void CAMetalDrawableGLClearErrors(void) {
 	}
 }
 
-// Whether the current context reports a device whose UUID is metalUUID.
-// True too when the context reports no devices at all, because there is
-// nothing to tell it from. A context that lists a device but refuses to give
-// out its UUID (Mesa's Asahi driver raises GL_INVALID_OPERATION) cannot be
-// matched, so the answer is false. Either way no GL error is left pending,
-// whichever call checks glGetError() next must not inherit it.
-static inline bool CAMetalDrawableGLHasDeviceUUID(const uint8_t* metalUUID) {
+typedef enum {
+	// The context reports a device with that UUID, or no devices at all (nothing to tell it from).
+	CAMetalDrawableGLSameDevice,
+	// The context reports devices, and none has that UUID.
+	CAMetalDrawableGLOtherDevice,
+	// The context lists a device but raises an error when asked for its UUID (Mesa's Asahi driver
+	// raises GL_INVALID_OPERATION), so it cannot be told from the Metal device.
+	CAMetalDrawableGLDeviceUUIDRefused,
+} CAMetalDrawableGLDeviceMatch;
+
+// Compares the devices the current context reports with the UUID metalUUID. No GL error is left
+// pending, whichever call checks glGetError() next must not inherit one.
+static inline CAMetalDrawableGLDeviceMatch CAMetalDrawableGLMatchDeviceUUID(const uint8_t* metalUUID) {
 	CAMetalDrawableGLClearErrors();
 
 	GLint count = 0;
 	glGetIntegerv(GL_NUM_DEVICE_UUIDS_EXT, &count);
 	if (glGetError() != GL_NO_ERROR || count <= 0) {
-		return true;
+		return CAMetalDrawableGLSameDevice;
 	}
 
-	bool found = false;
-	for (GLint i = 0; i < count && !found; ++i) {
+	// A device that refuses its UUID does not stop the search: a later one may match.
+	bool refused = false;
+	for (GLint i = 0; i < count; ++i) {
 		GLubyte glUUID[GL_UUID_SIZE_EXT] = {};
 		glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, i, glUUID);
-		found = memcmp(glUUID, metalUUID, GL_UUID_SIZE_EXT) == 0;
+		if (glGetError() != GL_NO_ERROR) {
+			refused = true;
+		} else if (memcmp(glUUID, metalUUID, GL_UUID_SIZE_EXT) == 0) {
+			CAMetalDrawableGLClearErrors();
+			return CAMetalDrawableGLSameDevice;
+		}
 	}
 
 	CAMetalDrawableGLClearErrors();
-	return found;
+	return refused ? CAMetalDrawableGLDeviceUUIDRefused : CAMetalDrawableGLOtherDevice;
+}
+
+// Whether the context may display the Metal device's images through a texture imported from them:
+// only when it is known to be on that device. A device it refuses to identify does not qualify.
+static inline bool CAMetalDrawableGLHasDeviceUUID(const uint8_t* metalUUID) {
+	return CAMetalDrawableGLMatchDeviceUUID(metalUUID) == CAMetalDrawableGLSameDevice;
 }
 
 // Makes the RGBA8 texture that a drawable's pixels are uploaded to. Returns

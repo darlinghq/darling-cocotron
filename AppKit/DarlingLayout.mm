@@ -131,7 +131,12 @@ private:
     int passesFromScratch = 0; // after a pass that needed it, the next ones start from scratch
     bool editing = false;     // the root's size edit variables are in the solver
     bool rebuilt = false;     // the solver holds a full rebuild, not the incremental state
-    bool conflicted = false;  // the last pass had to break a required constraint
+    // The required constraints the last full rebuild had to break, and all the required constraints
+    // it was given. While a pass is given the same ones the broken ones stay out of the solver and
+    // the pass is solved incrementally, as a required constraint that conflicts is broken once, not
+    // again each time the layout runs.
+    std::map<Key, kiwi::Constraint> broken, scratchRequired;
+    NSSize scratchRootSize = NSZeroSize; // the root's size then: a constraint that conflicted with it may not now
     size_t retired = 0;       // items dropped since the solver was made
 
     // Per pass.
@@ -406,13 +411,26 @@ private:
     void solve() {
         build();
         // A conflict is resolved by the full rebuild, which breaks the constraints that come
-        // last, as long as the conflict lasts.
-        if (conflicted || passesFromScratch > 0) {
+        // last, for as long as the required constraints are not the ones it was made with.
+        if (passesFromScratch > 0) {
             if (passesFromScratch > 0) --passesFromScratch;
+            solveFromScratch();
+        } else if (!broken.empty() && !sameRequired()) {
             solveFromScratch();
         } else if (!solveIncrementally()) {
             solveFromScratch();
         }
+    }
+
+    // Whether this pass's required constraints are those of the last full rebuild.
+    bool sameRequired() const {
+        if (required.size() != scratchRequired.size()) return false;
+        if (mode == LayoutMode && !NSEqualSizes([root bounds].size, scratchRootSize)) return false;
+        for (const Item &item : required) {
+            auto found = scratchRequired.find(item.key);
+            if (found == scratchRequired.end() || !sameConstraint(found->second, item.constraint)) return false;
+        }
+        return true;
     }
 
     // Brings the solver's required constraints and root size up to date with this pass's and
@@ -425,7 +443,8 @@ private:
             retired = 0;
         }
         std::map<Key, const kiwi::Constraint *> wanted;
-        for (const Item &item : required) wanted.emplace(item.key, &item.constraint);
+        for (const Item &item : required)
+            if (!broken.count(item.key)) wanted.emplace(item.key, &item.constraint);
         for (const Item &item : soft) wanted.emplace(item.key, &item.constraint);
         for (auto entry = installed.begin(); entry != installed.end();) {
             auto found = wanted.find(entry->first);
@@ -439,7 +458,7 @@ private:
         try {
             for (const std::vector<Item> *items : {&required, &soft}) {
                 for (const Item &item : *items) {
-                    if (installed.count(item.key)) continue;
+                    if (installed.count(item.key) || broken.count(item.key)) continue;
                     solver.addConstraint(item.constraint);
                     installed.emplace(item.key, item.constraint);
                 }
@@ -488,20 +507,27 @@ private:
         reset();
         retired = 0;
         rebuilt = true;
-        conflicted = false;
-        auto addRequired = [&](const kiwi::Constraint &constraint, NSLayoutConstraint *source) {
+        std::map<Key, kiwi::Constraint> previouslyBroken;
+        previouslyBroken.swap(broken);
+        scratchRequired.clear();
+        scratchRootSize = [root bounds].size;
+        for (const Item &item : required) scratchRequired.emplace(item.key, item.constraint);
+        auto addRequired = [&](const kiwi::Constraint &constraint, const Item *item) {
             try {
                 solver.addConstraint(constraint);
             } catch (const kiwi::UnsatisfiableConstraint &) {
-                conflicted = true;
+                // The root's size is added first, to an empty solver: only a constraint of the item can conflict.
+                broken.emplace(item->key, constraint);
+                auto known = previouslyBroken.find(item->key);
+                if (known != previouslyBroken.end() && sameConstraint(known->second, constraint)) return;
                 NSLog(@"Unable to simultaneously satisfy constraints. Will attempt to recover by breaking constraint %@",
-                      source ? [source description] : @"(a view frame)");
+                      item->source ? [item->source description] : @"(a view frame)");
             }
         };
         for (const kiwi::Constraint &constraint : rootSize)
-            addRequired(constraint, nil);
+            solver.addConstraint(constraint);
         for (const Item &item : required)
-            addRequired(item.constraint, item.source);
+            addRequired(item.constraint, &item);
         solvePriorities();
     }
 
