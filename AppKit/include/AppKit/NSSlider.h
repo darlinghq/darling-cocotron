@@ -24,6 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface NSSlider : NSControl
 
++ (instancetype) sliderWithValue: (double) value minValue: (double) minValue maxValue: (double) maxValue target: (nullable id) target action: (nullable SEL) action API_AVAILABLE(macos(10.12));
+
 @property(nonatomic) double minValue;
 @property(nonatomic) double maxValue;
 @property(nonatomic) double altIncrementValue;
