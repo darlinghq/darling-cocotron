@@ -999,6 +999,7 @@ void CAMetalDrawableActual::synchronizeRender() {
 	}
 
 	if (!_glImportsSemaphores) {
+		// a lost device is not reported on the shared path: the frame is composited as it always was
 		waitForRenderingOnCPU();
 		return;
 	}
@@ -1011,6 +1012,7 @@ void CAMetalDrawableActual::synchronizeRender() {
 	info.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
 
 	if (DynamicVK::vkGetSemaphoreFdKHR(_semaphore->device->device(), &info, &fd) != VK_SUCCESS) {
+		// a lost device is not reported on the shared path: the frame is composited as it always was
 		waitForRenderingOnCPU();
 		return;
 	}
