@@ -25,6 +25,9 @@
 //    menu drawn by a toolkit, a drop-down, a tool tip), and the window system's own menus and
 //    tool tips: it belongs to a window, is not listed, and does not take the focus unless the
 //    application makes it the key window;
+//  - a panel attached to a parent as a child window that cannot become the key window (a
+//    transient container of controls the key window keeps the keyboard for) is a pop-up even with a
+//    title bar, unless it is modal;
 //  - every other window (a panel, a modal panel or sheet, a window that cannot become main, a
 //    child window with a title bar) is auxiliary: not listed, and related to its parent window or
 //    to the application's main window.
@@ -59,6 +62,8 @@ typedef enum {
 
 static inline DarlingWindowPresentation DarlingWindowPresentationFor(const DarlingWindowTraits *window) {
     if (window->isMenu || window->isTooltip)
+        return DarlingWindowPresentationPopup;
+    if (window->isPanel && window->hasParent && !window->canBecomeKey && !window->isModal)
         return DarlingWindowPresentationPopup;
     if (!window->isPanel && !window->isModal) {
         if (!window->hasTitlebar && !window->canBecomeMain &&
