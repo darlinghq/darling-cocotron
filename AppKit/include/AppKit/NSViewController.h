@@ -83,6 +83,10 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 - (void) viewWillDisappear;
 - (void) viewDidDisappear;
 
+// Override point for the controller's constraints; does nothing by default. Nothing here sends it: a subclass or its
+// owner calls it.
+- (void) updateViewConstraints API_AVAILABLE(macos(10.10));
+
 - (void) discardEditing;
 
 - (BOOL) commitEditing;
