@@ -16,6 +16,7 @@ include_directories(
 
 set(CoreText_sources
 	CTAdaptiveImageGlyph.m
+	CTEmojiImageStrike.m
 	CTFont.m
 	CTGlyphInfo.m
 	CTParagraphStyle.m
@@ -35,6 +36,8 @@ set(CoreText_sources
 	KTFont_FT.m
 	constants.c
 	CTFontNameSPI.c
+	CTNotImplemented.c
+	CTUnimplemented.c
 )
 
 set_source_files_properties(${CoreText_sources} LANGUAGE C)

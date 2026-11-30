@@ -116,20 +116,30 @@ static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
     return (BOOL)((unsigned) NSMapGet(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item));
 }
 
+// The root item is nil, and a nil key in a map table is not portable: Apple's
+// Foundation crashes on it. Key the root's child count by a placeholder object.
+static id rootItemKey(void) {
+    static id key;
+    if (key == nil)
+        key = [[NSObject alloc] init];
+    return key;
+}
+
 static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self,
                                                         id item, BOOL reload)
 {
     NSInteger result;
+    id key = item != nil ? item : rootItemKey();
 
     if (!reload)
-        result = (NSInteger) NSMapGet(NS_EXTRA(NSOutlineView, self)->_itemToNumberOfChildren, item);
+        result = (NSInteger) NSMapGet(NS_EXTRA(NSOutlineView, self)->_itemToNumberOfChildren, key);
     else {
         result = usesDataSourceContent(self)
                          ? [self->_dataSource outlineView: self
                                    numberOfChildrenOfItem: item]
                          : [[boundNode(self, item) childNodes] count];
 
-        NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToNumberOfChildren, item, (void *) result);
+        NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToNumberOfChildren, key, (void *) result);
     }
 
     return result;

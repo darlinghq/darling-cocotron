@@ -24,6 +24,7 @@ include_directories(
 set(QuartzCore_sources
 	CAAnimationGroup.m
 	CAAnimation.m
+	CADisplay.m
 	CADisplayLink.m
 	CABase.m
 	CABasicAnimation.m
@@ -63,6 +64,8 @@ set(QuartzCore_sources
 	CABackdropLayer.m
 	CAConstraintLayoutManager.m
 	CAFilter.m
+	CAPrivateNames.m
+	CAPrivateFailLoud.m
 	CAGradientLayer.m
 	CAShapeLayer.m
 	CATiledLayer.m

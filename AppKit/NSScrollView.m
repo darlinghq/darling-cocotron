@@ -632,6 +632,14 @@ static Class _rulerViewClass = nil;
     return self;
 }
 
+- (void) setAllowedPocketEdges: (NSInteger) allowedPocketEdges {
+    NS_EXTRA(NSScrollView, self)->_allowedPocketEdges = allowedPocketEdges;
+}
+
+- (NSInteger) allowedPocketEdges {
+    return NS_EXTRA(NSScrollView, self)->_allowedPocketEdges;
+}
+
 - (void) dealloc {
     [_clipView release];
     [_verticalScroller release];
