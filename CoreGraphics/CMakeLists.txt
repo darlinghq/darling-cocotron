@@ -155,6 +155,8 @@ set(CoreGraphics_sources
 	CGSInputMethod.m
 	CGSCursor.m
 	DarlingFileURIList.m
+	CGSSpaceSPI.c
+	CGBitmapContextSPI.c
 	CGSUnimplemented.c
 	CGEvent.m
 	CGEventKeyboardCharacters.m
