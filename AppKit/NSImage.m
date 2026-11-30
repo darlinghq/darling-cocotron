@@ -2200,7 +2200,7 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                 drawingCacheKey = @[
                     uncached, @([(NSPDFImageRep *)uncached currentPage]),
                     [NSValue valueWithRect: source], [NSValue valueWithSize: cachedSize],
-                    @(NS_EXTRA(NSImage, self)->_isFlipped),
+                    [NSValue valueWithSize: uncachedSize], @(NS_EXTRA(NSImage, self)->_isFlipped),
                     NS_EXTRA(NSImage, self)->_backgroundColor ?: (id)[NSNull null]
                 ];
                 cachedRep = [[self _drawingHandlerCache] representationForKey: drawingCacheKey];
