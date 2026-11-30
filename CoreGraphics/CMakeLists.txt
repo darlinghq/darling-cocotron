@@ -143,6 +143,9 @@ set(CoreGraphics_sources
 	CGSSurface.m
 	CGSKeyboardLayout.m
 	CGSKeySymToUnicode.m
+	CGSDisplaySPI.c
+	CGSSessionSPI.c
+	CGUnimplemented.c
 	CGSRegion.m
 	CGSScreen.m
 	CGSServerSPI.m
