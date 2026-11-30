@@ -2,7 +2,8 @@
 //
 // NSSearchField: the cancel button and Escape both clear the field the same way.
 // - clicking the cancel button of a field with text empties it and posts
-//   NSControlTextDidChangeNotification once; a click elsewhere in the field does neither;
+//   NSControlTextDidChangeNotification once; a click elsewhere in the field does neither, and neither
+//   does a click on the place of the cancel button while the field is empty;
 // - Escape (cancelOperation:) in the field editor of a field with text does the same;
 // - Escape in an empty field gives up first responder;
 // - the field's own action and target are sent when it has an action, as when the user empties it;
@@ -68,6 +69,13 @@ int main(void) {
                       ofView: field
                 untilMouseUp: NO];
     CHECK([[field stringValue] length] == 0);
+    CHECK(changes == 1);
+
+    // a click where the cancel button would be does nothing while the field is empty (the button is not drawn)
+    [[field cell] trackMouse: mouseUp(win, field, NSMakePoint(NSMidX(cancel), NSMidY(cancel)), 4)
+                      inRect: [field bounds]
+                      ofView: field
+                untilMouseUp: NO];
     CHECK(changes == 1);
 
     // Escape in the field editor does the same
