@@ -12,6 +12,9 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} \
 	-mmacosx-version-min=10.10"
 )
 
+# CGPathClipper.c needs exact zeros from a * b - c * d, which a fused multiply-add does not give
+set_source_files_properties(CGPathClipper.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PC_CAIRO cairo)
 
@@ -114,6 +117,7 @@ set(CoreGraphics_sources
 	CGLayer.m
 	CGLPixelSurface.m
 	CGPath.m
+	CGPathClipper.c
 	CGPattern.m
 	CGPDFArray.m
 	CGPDFContentStream.m

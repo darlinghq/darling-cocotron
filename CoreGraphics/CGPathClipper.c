@@ -353,3 +353,146 @@ static bool borderEdges(const Vec *verts, const Vec *recs, CGClipOperation op, b
     return true;
 }
 
+static bool collinear(Pt a, Pt b, Pt c) {
+    double ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
+    return fabs(ux * vy - uy * vx) <= 1e-12 * hypot(ux, uy) * hypot(vx, vy);
+}
+
+static size_t dropCollinear(Pt *p, size_t n) {
+    for (bool changed = true; changed && n >= 3;) {
+        changed = false;
+        for (size_t i = 0; i < n && n >= 3; i++) {
+            if (collinear(p[(i + n - 1) % n], p[i], p[(i + 1) % n])) {
+                memmove(p + i, p + i + 1, (n - i - 1) * sizeof(Pt));
+                n--;
+                i--;
+                changed = true;
+            }
+        }
+    }
+    return n;
+}
+
+static bool addLine(Vec *lines, const Pt *points, size_t n, bool closed) {
+    CGClipPolyline line = { malloc(n * sizeof(Pt)), n, closed };
+    if (line.points == NULL)
+        return false;
+    memcpy(line.points, points, n * sizeof(Pt));
+    if (!vecPush(lines, &line)) {
+        free(line.points);
+        return false;
+    }
+    return true;
+}
+
+// The border edge that follows `cur`: the first one clockwise from the way back, or -1 at a dead end.
+static size_t nextEdge(const Vec *verts, const Vec *dirs, const size_t *start, size_t cur) {
+    Dir c = AT(dirs, Dir, cur);
+    Pt at = AT(verts, Pt, c.to), back = AT(verts, Pt, c.from);
+    double backAngle = atan2(back.y - at.y, back.x - at.x), best = 8;
+    size_t chosen = SIZE_MAX;
+    for (size_t i = start[c.to]; i < start[c.to + 1]; i++) {
+        Pt far = AT(verts, Pt, AT(dirs, Dir, i).to);
+        double turn = backAngle - atan2(far.y - at.y, far.x - at.x);
+        while (turn <= 0)
+            turn += 2 * M_PI;
+        if (turn < best) {
+            best = turn;
+            chosen = i;
+        }
+    }
+    return chosen;
+}
+
+// Step 4
+static bool traceRings(const Vec *verts, const Vec *dirs, CGClipShape *result) {
+    Vec lines = VEC(CGClipPolyline), ring = VEC(Pt);
+    size_t *start = calloc(verts->count + 2, sizeof(size_t));
+    bool *used = calloc(dirs->count + 1, sizeof(bool));
+    bool ok = false;
+    if (start == NULL || used == NULL)
+        goto done;
+    for (size_t i = 0; i < dirs->count; i++)
+        start[AT(dirs, Dir, i).from + 1]++;
+    for (size_t v = 0; v <= verts->count; v++)
+        start[v + 1] += start[v];
+    for (size_t first = 0; first < dirs->count; first++) {
+        if (used[first])
+            continue;
+        ring.count = 0;
+        size_t cur = first;
+        do {
+            if (used[cur])
+                goto done; // the border does not close up: the input was too degenerate
+            used[cur] = true;
+            if (!vecPush(&ring, &AT(verts, Pt, AT(dirs, Dir, cur).from)))
+                goto done;
+            cur = nextEdge(verts, dirs, start, cur);
+            if (cur == SIZE_MAX)
+                goto done;
+        } while (cur != first);
+        size_t n = dropCollinear((Pt *)ring.data, ring.count);
+        if (n >= 3 && !addLine(&lines, (Pt *)ring.data, n, true))
+            goto done;
+    }
+    result->lines = (CGClipPolyline *)lines.data;
+    result->count = lines.count;
+    lines = VEC(CGClipPolyline);
+    ok = true;
+done:
+    if (lines.data != NULL) {
+        CGClipShape partial = { (CGClipPolyline *)lines.data, lines.count };
+        CGClipShapeFree(&partial);
+    }
+    vecFree(&ring);
+    free(start);
+    free(used);
+    return ok;
+}
+
+static double largestCoordinate(const CGClipShape *shape) {
+    double m = 0;
+    for (size_t i = 0; shape != NULL && i < shape->count; i++)
+        for (size_t j = 0; j < shape->lines[i].count; j++)
+            m = fmax(m, fmax(fabs(shape->lines[i].points[j].x), fabs(shape->lines[i].points[j].y)));
+    return m;
+}
+
+static bool fillOnce(const CGClipShape *a, const CGClipShape *b, CGClipOperation op, bool evenOdd, double jitter,
+                     unsigned attempt, CGClipShape *result) {
+    Vec segs = VEC(Seg), edges = VEC(Seg), verts = VEC(Pt), recs = VEC(Rec), dirs = VEC(Dir);
+    bool ok = false;
+    *result = (CGClipShape){ NULL, 0 };
+    double eps = 1e-10 * fmax(largestCoordinate(a), largestCoordinate(b));
+    if (addSegments(&segs, a, 0, jitter, attempt) && addSegments(&segs, b, 1, jitter, attempt) &&
+        nodeSegments(&segs, &edges) &&
+        mergeEdges(&edges, eps, &verts, &recs) && borderEdges(&verts, &recs, op, evenOdd, &dirs))
+        ok = traceRings(&verts, &dirs, result);
+    vecFree(&segs);
+    vecFree(&edges);
+    vecFree(&verts);
+    vecFree(&recs);
+    vecFree(&dirs);
+    return ok;
+}
+
+// Edges that nearly coincide, without doing so exactly (the same square after a rotation), can make the border of
+// the result fail to close: whether a point is left or right of an edge is then decided by rounding error. The
+// retries displace every point of the inputs by a different amount of up to 1e-9 of the largest coordinate, which
+// makes the geometry general enough for the decisions to be right, at the price of that much accuracy.
+bool CGClipFill(const CGClipShape *a, const CGClipShape *b, CGClipOperation op, bool evenOdd, CGClipShape *result) {
+    double largest = fmax(largestCoordinate(a), largestCoordinate(b));
+    for (unsigned attempt = 0; attempt < 4; attempt++) {
+        if (fillOnce(a, b, op, evenOdd, attempt ? 1e-9 * largest : 0, attempt, result))
+            return true;
+    }
+    return false;
+}
+
+
+void CGClipShapeFree(CGClipShape *shape) {
+    for (size_t i = 0; i < shape->count; i++)
+        free(shape->lines[i].points);
+    free(shape->lines);
+    *shape = (CGClipShape){ NULL, 0 };
+}
