@@ -151,6 +151,7 @@ set(CoreGraphics_sources
 	CGSDrag.m
 	CGSInputMethod.m
 	CGSCursor.m
+	CGPrivateFailLoud.c
 	DarlingFileURIList.m
 	CGEvent.m
 	CGEventKeyboardCharacters.m
