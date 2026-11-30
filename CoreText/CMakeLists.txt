@@ -35,6 +35,7 @@ set(CoreText_sources
 	KTFont.m
 	KTFont_FT.m
 	constants.c
+	CTNotImplemented.c
 	CTUnimplemented.c
 )
 
