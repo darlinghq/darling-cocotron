@@ -40,6 +40,24 @@
 #import <GL/glx.h>
 #include <math.h>
 
+// Xlib is the host's, which passes the arguments after the eighth in 8-byte stack slots (AAPCS64), while this code
+// packs two 4-byte ones into one slot (Apple arm64). The host then read the last argument of XCreateImage()
+// (bytes_per_line) and of XPutImage() (height) from the wrong word. Arguments of 8 bytes lie the same in both,
+// so these two calls declare their last arguments as long.
+static XImage* createImage(Display* display, Visual* visual, unsigned depth, char* data, unsigned width,
+	unsigned height, size_t rowBytes)
+{
+	typedef XImage* (*Call)(Display*, Visual*, unsigned, int, int, char*, unsigned, unsigned, long, long);
+	return ((Call) XCreateImage)(display, visual, depth, ZPixmap, 0, data, width, height, 32, (long) rowBytes);
+}
+
+static void putImage(Display* display, Window window, GC gc, XImage* image, CGRect part)
+{
+	typedef int (*Call)(Display*, Drawable, GC, XImage*, int, int, int, int, unsigned long, unsigned long);
+	((Call) XPutImage)(display, window, gc, image, (int) part.origin.x, (int) part.origin.y, (int) part.origin.x,
+		(int) part.origin.y, (unsigned long) part.size.width, (unsigned long) part.size.height);
+}
+
 // X11's stacking requests need both windows mapped, which is the only precondition
 // XConfigureWindow() does not check for us.
 static BOOL isViewable(Display* display, Window window)
@@ -470,15 +488,14 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			_gc = XCreateGC(_display, _window, 0, NULL);
 
 		int screen = DefaultScreen(_display);
-		XImage* image = XCreateImage(_display, DefaultVisual(_display, screen), DefaultDepth(_display, screen),
-			ZPixmap, 0, (char*) bytes, (unsigned) size.width, (unsigned) size.height, 32, (int) rowBytes);
+		XImage* image = createImage(_display, DefaultVisual(_display, screen), DefaultDepth(_display, screen),
+			(char*) bytes, (unsigned) size.width, (unsigned) size.height, rowBytes);
 		if (image == NULL)
 			return;
 
 		CGRect part = CGRectIntersection(CGRectIntegral(rect), CGRectMake(0, 0, size.width, size.height));
 		if (!CGRectIsNull(part) && part.size.width >= 1 && part.size.height >= 1)
-			XPutImage(_display, _window, _gc, image, (int) part.origin.x, (int) part.origin.y,
-				(int) part.origin.x, (int) part.origin.y, (unsigned) part.size.width, (unsigned) part.size.height);
+			putImage(_display, _window, _gc, image, part);
 
 		if (_styleFlags & kCGSWindowStyleTransparent)
 			[self _shapeWindowToAlpha: (const uint8_t*) bytes rowBytes: rowBytes size: size];
@@ -505,15 +522,14 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		return YES;
 	if (_gc == None)
 		_gc = XCreateGC(_display, _window, 0, NULL);
-	XImage* image = XCreateImage(_display, _visualInfo->visual, (unsigned) _visualInfo->depth, ZPixmap, 0,
-		(char*) bytes, (unsigned) width, (unsigned) height, 32, (int) rowBytes);
+	XImage* image = createImage(_display, _visualInfo->visual, (unsigned) _visualInfo->depth, (char*) bytes,
+		(unsigned) width, (unsigned) height, rowBytes);
 	if (image == NULL)
 		return NO;
 	// The bytes are little-endian pixels whatever the server's own order is; Xlib converts when the two differ.
 	image->byte_order = LSBFirst;
 	image->bitmap_bit_order = LSBFirst;
-	XPutImage(_display, _window, _gc, image, (int) part.origin.x, (int) part.origin.y, (int) part.origin.x,
-		(int) part.origin.y, (unsigned) part.size.width, (unsigned) part.size.height);
+	putImage(_display, _window, _gc, image, part);
 	// The pixels are the caller's
 	image->data = NULL;
 	XDestroyImage(image);
