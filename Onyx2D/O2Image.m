@@ -492,9 +492,27 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     return [self retain];
 }
 
+/* The same pixels read in another colour space; nothing is converted. CGImageCreateCopyWithColorSpace documents that
+   the new space must have as many components as the image's own, and gives NULL otherwise (and for an image mask).
+   The mask of the image is not carried over. */
 - (O2Image *) copyWithColorSpace: (O2ColorSpaceRef) colorSpace {
-    O2UnimplementedMethod();
-    return nil;
+    if (colorSpace == nil || _isMask || _colorSpace == nil ||
+        O2ColorSpaceGetNumberOfComponents(colorSpace) != O2ColorSpaceGetNumberOfComponents(_colorSpace)) {
+        return nil;
+    }
+
+    return [[O2Image alloc] initWithWidth: _width
+                                   height: _height
+                         bitsPerComponent: _bitsPerComponent
+                             bitsPerPixel: _bitsPerPixel
+                              bytesPerRow: _bytesPerRow
+                               colorSpace: colorSpace
+                               bitmapInfo: _bitmapInfo
+                                  decoder: _decoder
+                                 provider: _provider
+                                   decode: _decode
+                              interpolate: _interpolate
+                          renderingIntent: _renderingIntent];
 }
 
 - (void) setMask: (O2Image *) image {
