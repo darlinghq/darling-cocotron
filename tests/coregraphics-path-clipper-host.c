@@ -151,6 +151,53 @@ static void randomCases(int cases) {
            traceFailures);
 }
 
+static double length(const CGClipShape *s) {
+    double total = 0;
+    for (size_t i = 0; i < s->count; i++) {
+        size_t n = s->lines[i].count, segments = s->lines[i].closed ? n : n - 1;
+        for (size_t j = 0; j < segments; j++) {
+            Pt a = s->lines[i].points[j], b = s->lines[i].points[(j + 1) % n];
+            total += hypot(b.x - a.x, b.y - a.y);
+        }
+    }
+    return total;
+}
+
+// Random open and closed lines against a random mask: the pieces inside and the pieces outside together are the
+// whole line, and every piece is on the side it was asked for.
+static void randomLines(int cases) {
+    for (int c = 0; c < cases; c++) {
+        bool fine = c % 2, evenOdd = rnd(2);
+        rotation = 0;
+        CGClipShape mask = randomShape(fine), lines = randomShape(fine), in, out;
+        for (size_t i = 0; i < lines.count; i++)
+            lines.lines[i].closed = rnd(2);
+        CHECK(CGClipLines(&lines, &mask, evenOdd, true, &in) && CGClipLines(&lines, &mask, evenOdd, false, &out));
+        double whole = length(&lines);
+        if (fabs(length(&in) + length(&out) - whole) > 1e-9 * (1 + whole)) {
+            failures++;
+            fprintf(stderr, "line case %d: %g inside + %g outside != %g\n", c, length(&in), length(&out), whole);
+        }
+        for (int side = 0; side < 2; side++) {
+            const CGClipShape *kept = side ? &out : &in;
+            for (size_t i = 0; i < kept->count; i++) {
+                size_t n = kept->lines[i].count, segments = kept->lines[i].closed ? n : n - 1;
+                for (size_t j = 0; j < segments; j++) {
+                    Pt a = kept->lines[i].points[j], b = kept->lines[i].points[(j + 1) % n];
+                    Pt mid = { (a.x + b.x) / 2, (a.y + b.y) / 2 };
+                    if (distanceToEdges(&mask, mid) < 1e-6)
+                        continue;
+                    if (inside(oracleWinding(&mask, mid), evenOdd) != (side == 0)) {
+                        failures++;
+                        fprintf(stderr, "line case %d: a piece is on the wrong side\n", c);
+                    }
+                }
+            }
+        }
+        CGClipShapeFree(&mask); CGClipShapeFree(&lines); CGClipShapeFree(&in); CGClipShapeFree(&out);
+    }
+}
+
 static void areaCase(const char *name, CGClipShape a, CGClipShape b, CGClipOperation op, bool evenOdd,
                      double area, size_t rings) {
     CGClipShape r;
@@ -253,12 +300,43 @@ static void rotatedTiles(void) {
     }
 }
 
+static void lineCases(void) {
+    CGClipShape mask = rect(0, 0, 10, 10), result;
+    double xy[] = { -5, 5, 15, 5 };
+    size_t n = 2;
+    CGClipShape line = shape(1, &n, xy);
+    line.lines[0].closed = false;
+    CHECK(CGClipLines(&line, &mask, false, true, &result));
+    CHECK(result.count == 1 && result.lines[0].count == 2 && result.lines[0].points[0].x == 0 &&
+          result.lines[0].points[1].x == 10 && !result.lines[0].closed);
+    CGClipShapeFree(&result);
+    CHECK(CGClipLines(&line, &mask, false, false, &result));
+    CHECK(result.count == 2 && result.lines[0].points[0].x == -5 && result.lines[0].points[1].x == 0 &&
+          result.lines[1].points[0].x == 10 && result.lines[1].points[1].x == 15);
+    CGClipShapeFree(&result);
+    // a closed line wholly inside is kept closed; one wholly outside gives nothing
+    CGClipShape ring = rect(2, 2, 4, 4), far = rect(20, 20, 24, 24);
+    CHECK(CGClipLines(&ring, &mask, false, true, &result) && result.count == 1 && result.lines[0].closed &&
+          result.lines[0].count == 4);
+    CGClipShapeFree(&result);
+    CHECK(CGClipLines(&far, &mask, false, true, &result) && result.count == 0);
+    CGClipShapeFree(&result);
+    // a closed line cut by the mask joins its two ends: the square 5..15 against the mask keeps one L shape
+    CGClipShape cut = rect(5, 5, 15, 15);
+    CHECK(CGClipLines(&cut, &mask, false, true, &result) && result.count == 1 && result.lines[0].count == 3);
+    CGClipShapeFree(&result);
+    CGClipShapeFree(&line); CGClipShapeFree(&mask); CGClipShapeFree(&ring); CGClipShapeFree(&far);
+    CGClipShapeFree(&cut);
+}
+
 int main(void) {
     if (getenv("CLIP_SEED"))
         rngState = strtoull(getenv("CLIP_SEED"), NULL, 10) * 2654435761ULL + 1;
     fixedCases();
+    lineCases();
     rotatedTiles();
     // CLIP_CASES and CLIP_SEED widen the search
+    randomLines(20000);
     randomCases(getenv("CLIP_CASES") ? atoi(getenv("CLIP_CASES")) : 30000);
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);

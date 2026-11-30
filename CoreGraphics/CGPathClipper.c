@@ -489,6 +489,124 @@ bool CGClipFill(const CGClipShape *a, const CGClipShape *b, CGClipOperation op, 
     return false;
 }
 
+static int windingNumber(const CGClipShape *shape, Pt p) {
+    int w = 0;
+    for (size_t i = 0; i < shape->count; i++) {
+        const CGClipPolyline *line = &shape->lines[i];
+        for (size_t j = 0; line->count >= 2 && j < line->count; j++) {
+            Pt a = line->points[j], b = line->points[(j + 1) % line->count];
+            if (a.y <= p.y) {
+                if (b.y > p.y && orient(a, b, p) > 0)
+                    w++;
+            } else if (b.y <= p.y && orient(a, b, p) < 0) {
+                w--;
+            }
+        }
+    }
+    return w;
+}
+
+typedef struct {
+    Pt a, b;
+    bool keep;
+} Piece;
+
+static bool flush(Vec *run, Vec *out) {
+    bool ok = run->count < 2 || addLine(out, (Pt *)run->data, run->count, false);
+    run->count = 0;
+    return ok;
+}
+
+// One polyline cut at the mask's edges, the kept pieces joined up again.
+static bool clipLine(const CGClipPolyline *line, const CGClipShape *mask, bool evenOdd, bool keepInside, Vec *out) {
+    Vec pieces = VEC(Piece), splits = VEC(Split), run = VEC(Pt);
+    bool ok = false;
+    size_t count = line->closed ? line->count : line->count - 1;
+    for (size_t i = 0; i < count; i++) {
+        Seg s = { line->points[i], line->points[(i + 1) % line->count], 0 };
+        if (lexCompare(s.a, s.b) == 0)
+            continue;
+        splits.count = 0;
+        for (size_t m = 0; m < mask->count; m++) {
+            for (size_t k = 0; mask->lines[m].count >= 2 && k < mask->lines[m].count; k++) {
+                Seg u = { mask->lines[m].points[k], mask->lines[m].points[(k + 1) % mask->lines[m].count], 1 };
+                Pt found[3];
+                size_t n = 0;
+                if (boxesOverlap(s, u)) {
+                    n = endpointsOn(s, u, found);
+                    n += crossing(s, u, &found[n]);
+                }
+                for (size_t f = 0; f < n; f++) {
+                    Split split = { 0, along(s, found[f]), found[f] };
+                    if (!vecPush(&splits, &split))
+                        goto done;
+                }
+            }
+        }
+        if (splits.count > 0)
+            qsort(splits.data, splits.count, sizeof(Split), splitCompare);
+        Pt previous = s.a;
+        for (size_t f = 0; f <= splits.count; f++) {
+            Pt next = f < splits.count ? AT(&splits, Split, f).p : s.b;
+            Pt mid = { (previous.x + next.x) / 2, (previous.y + next.y) / 2 };
+            Piece piece = { previous, next, inside(windingNumber(mask, mid), evenOdd) == keepInside };
+            if (lexCompare(previous, next) != 0 && !vecPush(&pieces, &piece))
+                goto done;
+            previous = next;
+        }
+    }
+    // A closed line starts after a dropped piece, so that a kept run is never split at the start point.
+    size_t first = 0;
+    bool wholeLoop = line->closed;
+    for (size_t i = 0; line->closed && i < pieces.count; i++) {
+        if (!AT(&pieces, Piece, i).keep) {
+            first = i + 1;
+            wholeLoop = false;
+            break;
+        }
+    }
+    if (wholeLoop && pieces.count > 0) {
+        for (size_t i = 0; i < pieces.count; i++)
+            if (!vecPush(&run, &AT(&pieces, Piece, i).a))
+                goto done;
+        if (!addLine(out, (Pt *)run.data, run.count, true))
+            goto done;
+        run.count = 0;
+    }
+    for (size_t n = 0; !wholeLoop && n < pieces.count; n++) {
+        Piece piece = AT(&pieces, Piece, (first + n) % pieces.count);
+        if (!piece.keep) {
+            if (!flush(&run, out))
+                goto done;
+            continue;
+        }
+        if ((run.count == 0 && !vecPush(&run, &piece.a)) || !vecPush(&run, &piece.b))
+            goto done;
+    }
+    ok = flush(&run, out);
+done:
+    vecFree(&pieces);
+    vecFree(&splits);
+    vecFree(&run);
+    return ok;
+}
+
+bool CGClipLines(const CGClipShape *lines, const CGClipShape *mask, bool evenOdd, bool keepInside,
+                 CGClipShape *result) {
+    Vec out = VEC(CGClipPolyline);
+    bool ok = true;
+    *result = (CGClipShape){ NULL, 0 };
+    for (size_t i = 0; ok && i < lines->count; i++)
+        ok = lines->lines[i].count < 2 || clipLine(&lines->lines[i], mask, evenOdd, keepInside, &out);
+    if (ok) {
+        result->lines = (CGClipPolyline *)out.data;
+        result->count = out.count;
+    } else if (out.data != NULL) {
+        CGClipShape partial = { (CGClipPolyline *)out.data, out.count };
+        CGClipShapeFree(&partial);
+    }
+    return ok;
+}
 
 void CGClipShapeFree(CGClipShape *shape) {
     for (size_t i = 0; i < shape->count; i++)
