@@ -40,6 +40,7 @@ enum { CGNullGlyph = 0x0 };
 - (CGFloat) fontSize;
 
 - (CGRect) boundingRect;
+- (CGSize) maximumAdvancement;
 - (CGFloat) ascender;
 - (CGFloat) descender;
 - (CGFloat) leading;

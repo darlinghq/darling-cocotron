@@ -31,12 +31,22 @@ NSString *const NSTableViewSelectionIsChangingNotification =
         @"NSTableViewSelectionIsChangingNotification";
 NSString *const NSTableViewSelectionDidChangeNotification =
         @"NSTableViewSelectionDidChangeNotification";
+// Placeholder value (Medium), NEEDS-REAL-MAC: the public header documents only the enumerator.
+NSTableViewRowSizeStyle NSTableViewCurrentRowSizeStyle(void) {
+    return NSTableViewRowSizeStyleMedium;
+}
+
 NSString *const NSTableViewColumnDidMoveNotification =
         @"NSTableViewColumnDidMoveNotification";
 NSString *const NSTableViewColumnDidResizeNotification =
         @"NSTableViewColumnDidResizeNotification";
 
 NSString *const NSTableViewRowViewKey = @"NSTableViewRowViewKey";
+
+// Private: AppKit exports this name but no public header declares it. GUESS: a notification name, with the
+// value following the public notifications above (the name itself).
+extern NSString *const NSTableViewCurrentRowSizeStyleDidChange;
+NSString *const NSTableViewCurrentRowSizeStyleDidChange = @"NSTableViewCurrentRowSizeStyleDidChange";
 
 // The row height of a new table view, as macOS 10.14.4 gives it (17 points;
 // the intercell spacing is {3, 2}).
@@ -454,10 +464,10 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     return NS_EXTRA(NSTableView, self)->_rowSizeStyle;
 }
 
-// Darling has no sidebar size setting; Medium is macOS's out-of-the-box choice.
+// Darling has no sidebar size setting; the system style is a placeholder, NEEDS-REAL-MAC.
 - (NSTableViewRowSizeStyle) effectiveRowSizeStyle {
     if (NS_EXTRA(NSTableView, self)->_rowSizeStyle == NSTableViewRowSizeStyleDefault)
-        return NSTableViewRowSizeStyleMedium;
+        return NSTableViewCurrentRowSizeStyle();
     return NS_EXTRA(NSTableView, self)->_rowSizeStyle;
 }
 

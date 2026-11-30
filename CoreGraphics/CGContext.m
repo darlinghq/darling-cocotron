@@ -697,6 +697,15 @@ uint32_t CGContextGetFontSmoothingStyle(CGContextRef context) {
     return O2ContextGetFontSmoothingStyle((O2ContextRef) context);
 }
 
+// Private. Calendar imports it. The prototype, void (CGContextRef, CGColorRef), is the one Mozilla's
+// gfx/2d/CGTextDrawing.h:21 (gecko-dev revision 137940f2af78) calls through dlsym; its use there: the color is the
+// background that font smoothing assumes the text is drawn on. A real Mac returns for a color and for a NULL color
+// (macOS 26.1, probe 11 section 5, darling_probe11.txt lines 68-70). The call is accepted and has no effect: Onyx2D
+// has no subpixel text antialiasing that would use the color, and no public getter can observe it. Not observed,
+// GUESS: a NULL context is tolerated (other CoreGraphics context functions crash on one).
+void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color) {
+}
+
 void CGContextSetAllowsFontSubpixelQuantization(
         CGContextRef context, bool allowsFontSubpixelQuantization)
 {
