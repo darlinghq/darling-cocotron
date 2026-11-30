@@ -2,6 +2,8 @@
 #import <QuartzCore/CAFrameRateRange.h>
 #include <Block.h>
 #include <math.h>
+#include <mach/mach_time.h>
+#include <pthread.h>
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <CoreGraphics/CGDirectDisplay.h>
@@ -42,9 +44,64 @@
 - (double)_queryRefreshRate;
 - (void)_refreshRateMayHaveChanged;
 - (void)_setRefreshRateProvider:(double (^)(void))provider;
++ (void)_willFireWithRefreshRate:(double)rate;
 @end
 
 @implementation CADisplayLink
+
+// Private class method that Mac Catalyst frameworks send, not documented: a block run before display links fire.
+// QUIRK: on macOS 26.7.3 the block is called on the main thread just before the targets of the display links of the
+// main thread's run loop, once per display frame however many links fire in it (two links: one call a frame), and not
+// for links on other threads' run loops; nil stops it. Its one argument points to a record of the frame whose first
+// 64-bit word is the frame's host time (mach_absolute_time units), the second the frame period in the same units and
+// the fifth a count that goes up by one each call; what the other words hold was not found and they are zero here.
+// Evidence: black-box observation of what a block set with this method receives and when, on macOS 26.7.3 (tier 2);
+// macOS 10.14.4 has no such method.
+// Test: tests/quartzcore-display-link-will-fire-handler.m (test_quirk_will_fire_handler)
+typedef struct {
+    uint64_t hostTime;
+    uint64_t period;
+    uint64_t unknown[2];
+    uint64_t count;
+    uint64_t unknown2[3];
+} _CADisplayLinkWillFireFrame;
+
+static id willFireHandler;
+static uint64_t willFireCount;
+static uint64_t willFireLastHostTime;
+
++ (void)setWillFireHandler:(id)handler {
+    @synchronized([CADisplayLink class]) {
+        id previous = willFireHandler;
+        willFireHandler = [handler copy];
+        [previous release];
+    }
+}
+
+// Runs the will-fire handler for the frame a link of the main thread fires in, unless it already ran for that frame:
+// the links fire on timers of their own rather than together on a display's refresh, so a call less than half a frame
+// after the previous one is the same frame.
++ (void)_willFireWithRefreshRate:(double)rate {
+    id handler;
+    mach_timebase_info_data_t timebase;
+    _CADisplayLinkWillFireFrame frame = { 0 };
+
+    if (!pthread_main_np() || mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.numer == 0)
+        return;
+    frame.hostTime = mach_absolute_time();
+    frame.period = (uint64_t) llround(1e9 / rate * timebase.denom / timebase.numer);
+    if (frame.period == 0 || (willFireLastHostTime != 0 && frame.hostTime - willFireLastHostTime < frame.period / 2))
+        return;
+    @synchronized([CADisplayLink class]) {
+        handler = [willFireHandler retain];
+    }
+    if (handler == nil)
+        return;
+    willFireLastHostTime = frame.hostTime;
+    frame.count = ++willFireCount;
+    ((void (^)(const _CADisplayLinkWillFireFrame *)) handler)(&frame);
+    [handler release];
+}
 
 + (instancetype)displayLinkWithTarget:(id)target selector:(SEL)selector {
     return [[[self alloc] _initWithDisplay:nil target:target selector:selector] autorelease];
@@ -222,6 +279,7 @@
         [self _refreshRateMayHaveChanged];
     NSInteger rate = [self _effectiveFramesPerSecond];
     NS_EXTRA(CADisplayLink, self)->_targetTimestamp = NS_EXTRA(CADisplayLink, self)->_timestamp + 1.0 / rate;
+    [CADisplayLink _willFireWithRefreshRate: NS_EXTRA(CADisplayLink, self)->_refreshRate];
     ((void (*)(id, SEL, id))objc_msgSend)(NS_EXTRA(CADisplayLink, self)->_target, NS_EXTRA(CADisplayLink, self)->_selector, self);
 }
 
