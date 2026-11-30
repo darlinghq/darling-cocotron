@@ -104,6 +104,40 @@ int main(void) {
     [host layoutSubtreeIfNeeded];
     CHECK([box frame].size.width == 120);
 
+    // A conflict that depends on the root's size is found again when the root is resized back: a
+    // required constraint broken at one size is satisfiable at a larger one and takes effect there.
+    NSView *resizable = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 60, 300)] autorelease];
+    NSView *child = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
+    [child setTranslatesAutoresizingMaskIntoConstraints: NO];
+    [resizable addSubview: child];
+    NSLayoutConstraint *atLeast = [[child widthAnchor] constraintGreaterThanOrEqualToConstant: 100];
+    NSLayoutConstraint *withinRoot = [[child widthAnchor] constraintLessThanOrEqualToAnchor: [resizable widthAnchor]];
+    NSLayoutConstraint *prefers = [[child widthAnchor] constraintEqualToConstant: 500];
+    [prefers setPriority: 500];
+    [NSLayoutConstraint activateConstraints: @[
+        atLeast, withinRoot, prefers,
+        [[child heightAnchor] constraintEqualToConstant: 40],
+        [[child leadingAnchor] constraintEqualToAnchor: [resizable leadingAnchor]],
+        [[child topAnchor] constraintEqualToAnchor: [resizable topAnchor]] ]];
+
+    // In a root 60 wide the child cannot be both 100 wide and within the root.
+    startCapture();
+    [resizable layoutSubtreeIfNeeded];
+    CHECK(stopCapture() > 0);
+
+    // In a root 400 wide there is no conflict, and the child is held within the root.
+    startCapture();
+    [resizable setFrameSize: NSMakeSize(400, 300)];
+    [resizable layoutSubtreeIfNeeded];
+    CHECK(stopCapture() == 0);
+    CHECK([child frame].size.width == 400);
+
+    // Back at 60 the conflict is found again, not left out because the constraints are the same.
+    startCapture();
+    [resizable setFrameSize: NSMakeSize(60, 300)];
+    [resizable layoutSubtreeIfNeeded];
+    CHECK(stopCapture() > 0);
+
     if (failures == 0)
         printf("PASS appkit-layout-persistent-conflict\n");
     [pool release];
