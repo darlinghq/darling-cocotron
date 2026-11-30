@@ -80,6 +80,7 @@ set(QuartzCore_sources
 	CAMetalLayer.mm
 	CAEAGLLayer.m
 	CAMetalDrawable.mm
+	CAMetalZeroCopy.mm
 	CASpringAnimation.m
 	CATransformLayer.m
 	CAChameleonLayer.m

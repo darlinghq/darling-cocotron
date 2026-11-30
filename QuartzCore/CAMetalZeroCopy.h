@@ -1,0 +1,133 @@
+/*
+ * Zero-copy display of CAMetalLayer drawables: the compositor's OpenGL context imports a drawable's image from Vulkan
+ * as a DMA-BUF instead of reading it back through the CPU.
+ *
+ * Opt-in with DARLING_METAL_ZERO_COPY=1 (off by default). It is used only when the GL implementation's EGL has
+ * EGL_EXT_image_dma_buf_import(_modifiers), EGL_ANDROID_native_fence_sync, EGL_KHR_fence_sync and EGL_KHR_wait_sync,
+ * the Metal device can export DMA-BUFs (Indium::PrivateDevice::supportsDMABufExport()), and a one-time pixel self-test of
+ * an imported image passes. On any failure after that (an allocation, an import, a GL error, a sync file) it is turned off
+ * for the rest of the process with one log line, and the CPU upload path (or the GL_EXT_memory_object path) takes over.
+ *
+ * Synchronisation is explicit: Vulkan -> GL through a sync file waited for on the GPU (eglWaitSyncKHR), GL -> Vulkan
+ * through a native fence that the next submission that renders into the image waits on. Implicit DMA-BUF fences are not
+ * relied on (Honeykrisp neither attaches nor waits for them).
+ *
+ * Variables for tests only (those that change the path are looked up only when DARLING_METAL_ZERO_COPY is set; none is documented for users): DARLING_METAL_ZERO_COPY_TEST_FAIL=alloc|import|selftest|sync forces that step to fail;
+ * DARLING_METAL_ZERO_COPY_TEST_VERIFY=1 makes the compositor sample each composited frame (see CAMetalLayerCopyCompositedSamples);
+ * DARLING_METAL_ZERO_COPY_TEST_SKIP_WAIT=1, _TEST_SKIP_SELFTEST=1 and _TEST_FOURCC_SWAP=1 break the path on purpose so
+ * that the tests can show they notice.
+ */
+
+#ifndef CA_METAL_ZERO_COPY_H
+#define CA_METAL_ZERO_COPY_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// What the path did so far, for tests and diagnostics. Exported by QuartzCore.
+typedef struct CAMetalZeroCopyStatus {
+	int requested;          // DARLING_METAL_ZERO_COPY=1
+	int active;             // requested, not failed, and a drawable image was imported
+	int failed;             // turned off after a failure; reason says why
+	int eglProbed;          // the EGL probe ran (the path was attempted at all)
+	int selfTestRan;
+	int selfTestPassed;
+	char reason[192];       // why it failed or is unavailable; empty otherwise
+	uint64_t images;        // drawable images imported as DMA-BUFs
+	uint64_t framesZeroCopy;// frames composited from them
+	uint64_t framesOther;   // frames composited through the CPU upload or memory object paths
+	uint64_t modifier;      // DRM format modifier of the last imported image
+	uint32_t fourcc;
+	uint64_t imagesDestroyed; // of those, the ones that were released again
+} CAMetalZeroCopyStatus;
+
+void CAMetalZeroCopyGetStatus(CAMetalZeroCopyStatus* status);
+
+#ifdef __cplusplus
+}
+#endif
+
+#if defined(__cplusplus) && DARLING_METAL_ENABLED
+
+#include <OpenGL/gl.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <indium/dmabuf-export.private.hpp>
+#include <indium/indium.private.hpp>
+
+// Thrown to skip a frame whose zero-copy step failed. The failure was reported by CAMetalZeroCopyFail, which turned
+// the path off; the layer then makes its drawables again for the CPU path.
+struct CAMetalZeroCopyFallback {};
+
+enum class CAMetalZeroCopyFailPoint { None, Alloc, Import, SelfTest, Sync };
+
+// DARLING_METAL_ZERO_COPY=1
+bool CAMetalZeroCopyRequested();
+// Requested and not turned off.
+bool CAMetalZeroCopyUsable();
+bool CAMetalZeroCopyFailed();
+// Turns the path off for the rest of the process and logs `reason` once (later calls only keep the first reason).
+void CAMetalZeroCopyFail(const std::string& reason);
+CAMetalZeroCopyFailPoint CAMetalZeroCopyInjectedFailure();
+bool CAMetalZeroCopyVerifyEnabled();
+// Whether the environment variable is set to something other than 0 (for the test knobs of the other files).
+bool CAMetalZeroCopyEnvFlag(const char* name);
+int CAMetalZeroCopySelfTestState(); // 0 not run, 1 passed, 2 failed
+void CAMetalZeroCopySetSelfTestState(int state);
+void CAMetalZeroCopyNoteProbe();
+bool CAMetalZeroCopyTestSkipWait();
+void CAMetalZeroCopyCountFrame(bool zeroCopy);
+
+// The pieces of EGL that the path needs, loaded from the host's libEGL (macOS has no EGL, so QuartzCore cannot link it).
+// Types are the EGL ones with their pointer types spelled out as void*.
+struct CAMetalZeroCopyEGL {
+	void* display = nullptr;
+	void* (*createImage)(void* display, void* context, unsigned target, void* buffer, const int32_t* attributes) = nullptr;
+	unsigned (*destroyImage)(void* display, void* image) = nullptr;
+	void* (*createSync)(void* display, unsigned type, const int32_t* attributes) = nullptr;
+	unsigned (*destroySync)(void* display, void* sync) = nullptr;
+	int32_t (*waitSync)(void* display, void* sync, int32_t flags) = nullptr;
+	int (*dupNativeFenceFD)(void* display, void* sync) = nullptr;
+	int32_t (*getError)(void) = nullptr;
+	void (*imageTargetTexture2D)(unsigned target, void* image) = nullptr;
+	// the importer's modifiers for DRM_FORMAT_ABGR8888 that GL_TEXTURE_2D can sample
+	std::vector<uint64_t> modifiers;
+};
+
+// Loads and checks EGL once (the GL context that displays the layers must be current). Null, with the path turned off and
+// the reason logged, when the implementation lacks what the path needs.
+const CAMetalZeroCopyEGL* CAMetalZeroCopyEGLProbe();
+
+struct CAMetalZeroCopyGLImage {
+	void* eglImage = nullptr;
+	GLuint texture = 0;
+};
+
+// Imports `image` into the current context as a GL_TEXTURE_2D. Leaves no GL error pending and restores the texture binding.
+bool CAMetalZeroCopyImport(const CAMetalZeroCopyEGL& egl, const Indium::DMABufImage::Export& image, CAMetalZeroCopyGLImage& result, std::string& why);
+void CAMetalZeroCopyDestroy(const CAMetalZeroCopyEGL& egl, CAMetalZeroCopyGLImage& image);
+
+// Makes the current context's later commands wait, on the GPU, for the sync file `fd` (-1: already signalled). Takes the fd.
+bool CAMetalZeroCopyWaitSyncFile(const CAMetalZeroCopyEGL& egl, int fd, std::string& why);
+// A sync file that signals when the current context's commands so far are done (-1: already signalled). The caller owns it.
+bool CAMetalZeroCopySyncFileAfterCommands(const CAMetalZeroCopyEGL& egl, int& fd, std::string& why);
+
+// Runs the one-time pixel self-test of the whole chain (modifier negotiation, import, channel order, sync files). The
+// device's logical device may be created by it. Returns false with the reason. Remembers the result.
+bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& device, const CAMetalZeroCopyEGL& egl, std::string& why);
+
+void CAMetalZeroCopyNoteImage(uint64_t modifier, uint32_t fourcc);
+void CAMetalZeroCopyNoteImageDestroyed();
+
+// The usage of a drawable's shared image: it is blit into, and sampled by GL.
+extern const VkImageUsageFlags CAMetalZeroCopyImageUsage;
+#endif
+
+#endif
