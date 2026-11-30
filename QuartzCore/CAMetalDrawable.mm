@@ -31,6 +31,8 @@
 #include <OpenGL/glext.h>
 #include <indium/indium.private.hpp>
 
+#include "CAMetalDrawableGLProbe.h"
+
 #include <atomic>
 #include <cstring>
 
@@ -185,25 +187,7 @@ bool CAMetalDrawableGLMatchesDevice(const std::shared_ptr<Indium::PrivateDevice>
 		return true;
 	}
 
-	for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
-	}
-
-	GLint count = 0;
-	glGetIntegerv(GL_NUM_DEVICE_UUIDS_EXT, &count);
-	if (glGetError() != GL_NO_ERROR || count <= 0) {
-		return true;
-	}
-
-	auto metalUUID = device->deviceUUID();
-	for (GLint i = 0; i < count; ++i) {
-		GLubyte glUUID[GL_UUID_SIZE_EXT] = {};
-		glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, i, glUUID);
-		if (memcmp(glUUID, metalUUID.data(), GL_UUID_SIZE_EXT) == 0) {
-			return true;
-		}
-	}
-
-	return false;
+	return CAMetalDrawableGLHasDeviceUUID(device->deviceUUID().data());
 };
 
 void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium::PrivateDevice>& device) {
@@ -514,22 +498,8 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		GLint prevTex = 0;
 		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
 
-		glCreateTextures(GL_TEXTURE_2D, 1, &_textureID);
-		reportGLErrors();
+		_textureID = CAMetalDrawableGLCreateUploadTexture(_size.width, _size.height);
 		if (_textureID == 0) {
-			destroyVulkanObjects();
-			throw std::runtime_error("Failed to create the GL texture of a drawable");
-		}
-		glTextureParameteri(_textureID, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTextureParameteri(_textureID, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_S, GL_REPEAT);
-		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_T, GL_REPEAT);
-		reportGLErrors();
-
-		glTextureStorage2D(_textureID, 1, GL_RGBA8, _size.width, _size.height);
-		if (glGetError() != GL_NO_ERROR) {
-			glDeleteTextures(1, &_textureID);
-			_textureID = 0;
 			destroyVulkanObjects();
 			throw std::runtime_error("Failed to allocate the GL texture of a drawable");
 		}
