@@ -1308,11 +1308,17 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 		// wait for the drawable to be fully rendered before copying it to the render texture
 		// (this is a GPU-side wait)
-		drawable->synchronizeRender();
+		// A drawable that cannot be synchronized (the device was lost) is not copied: the frame is skipped,
+		// and the drawable still goes through the presented bookkeeping below so the queue does not stall.
+		try {
+			drawable->synchronizeRender();
 
-		reportGLErrors();
-		glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
-		reportGLErrors();
+			reportGLErrors();
+			glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
+			reportGLErrors();
+		} catch (const std::exception& e) {
+			NSLog(@"CAMetalLayer: skipping a frame: %s", e.what());
+		}
 	}
 
 	@synchronized(self) {

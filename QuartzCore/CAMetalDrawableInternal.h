@@ -38,6 +38,9 @@
 // Without it, the compositor waits on the CPU for a drawable's rendering to finish.
 bool CAMetalDrawableGLImportsSemaphores();
 
+// Whether the current GL context runs on the same GPU as the Metal device.
+bool CAMetalDrawableGLMatchesDevice(const std::shared_ptr<Indium::PrivateDevice>& device);
+
 // Logs once if the current GL context runs on another GPU than the Metal device.
 void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium::PrivateDevice>& device);
 
@@ -55,6 +58,12 @@ class CAMetalDrawableTexture: public Indium::PrivateTexture {
 	bool _exportsSemaphore = true;
 	// the values are linear light (the colorspace of the layer says so), which the 8-bit internal image encodes
 	bool _linearLight = false;
+	// OpenGL runs on another GPU than the Metal device, so the image cannot be shared: the internal image is host
+	// visible, and its pixels are uploaded to the GL texture when the drawable is composited
+	bool _usesCPUUpload = false;
+	void* _mappedInternal = nullptr;
+	VkDeviceSize _internalOffset = 0;
+	VkDeviceSize _internalRowPitch = 0;
 
 	void destroyVulkanObjects();
 
@@ -63,6 +72,8 @@ public:
 	virtual ~CAMetalDrawableTexture();
 
 	GLuint glTexture() const;
+	bool usesCPUUpload() const;
+	void uploadToGL();
 
 	// Blocks until all GPU work submitted so far that uses this texture has completed.
 	// Returns false if the wait failed.
@@ -128,7 +139,7 @@ private:
 	CGLContextObj _glContext = nullptr;
 	bool _glImportsSemaphores = false;
 
-	void waitForRenderingOnCPU();
+	bool waitForRenderingOnCPU();
 
 public:
 	CAMetalDrawableActual(CAMetalLayerInternal* layer, CGSize size, NSUInteger drawableID, Indium::PixelFormat pixelFormat, bool linearLight, std::shared_ptr<Indium::Device> device, CGLContextObj _glContext, bool glImportsSemaphores);
