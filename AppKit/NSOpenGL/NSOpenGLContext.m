@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow-Private.h>
+#import <AppKit/AKThreadShared.h>
 #import <OpenGL/OpenGL.h>
 #import <OpenGL/gl.h>
 #import <OpenGL/CGLInternal.h>
@@ -103,13 +104,12 @@ static void _registerViewContext(NSOpenGLContext *context, BOOL attached) {
 }
 
 static inline NSOpenGLContext *_currentContext() {
-    return (NSOpenGLContext *) NSThreadSharedInstanceDoNotCreate(
+    return (NSOpenGLContext *) AKThreadSharedInstanceIfExists(
             @"NSOpenGLContext");
 }
 
 static void _setCurrentContext(NSOpenGLContext *context) {
-    [NSCurrentThread() setSharedObject: context
-                          forClassName: @"NSOpenGLContext"];
+    AKThreadSetSharedObject(context, @"NSOpenGLContext");
 }
 
 static inline void _clearCurrentContext() {

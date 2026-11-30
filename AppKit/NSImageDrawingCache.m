@@ -1,7 +1,7 @@
 #import "NSImageDrawingCache.h"
 
 static const NSUInteger drawingCacheByteLimit = 16 * 1024 * 1024;
-static const NSUInteger drawingCacheEntryLimit = 4;
+static const NSUInteger drawingCacheEntryLimit = 9; // the nine parts of a nine-part image
 
 @implementation NSImageDrawingCache
 - (instancetype) init {
