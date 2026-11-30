@@ -425,10 +425,15 @@ static Class _rulerViewClass = nil;
 }
 
 // The thickness of a scroller as tiled: the width its control size gives it in
-// the scroll view's scroller style.
+// the scroll view's scroller style, from the scroller's own class so that a subclass can
+// override +scrollerWidthForControlSize:scrollerStyle: (GoPro Player's timeline uses a
+// scroller that takes no space this way).
 - (CGFloat) _thicknessOfScroller: (NSScroller *) scroller {
-    return [NSScroller scrollerWidthForControlSize: [scroller controlSize]
-                                     scrollerStyle: [self scrollerStyle]];
+    // A scroll view with no scroller yet (a corner view next to one it has not made) keeps the standard width.
+    Class scrollerClass = scroller != nil ? [scroller class] : [NSScroller class];
+
+    return [scrollerClass scrollerWidthForControlSize: [scroller controlSize]
+                                        scrollerStyle: [self scrollerStyle]];
 }
 
 // The space a scroller takes from the content: its thickness for a visible
