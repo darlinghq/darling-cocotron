@@ -107,8 +107,7 @@ O2PDFArray *O2FontCreatePDFWidthsWithEncoding(O2FontRef self,
 - (O2PDFObject *) encodeReferenceWithContext: (O2PDFContext *) context
                                         size: (CGFloat) size
 {
-    O2PDFObject *reference = [context referenceForFontWithName: self->_name
-                                                          size: size];
+    O2PDFObject *reference = [context referenceForFont: self size: size];
 
     if (reference == nil) {
         O2PDFDictionary *result = [O2PDFDictionary pdfDictionary];
@@ -135,9 +134,7 @@ O2PDFArray *O2FontCreatePDFWidthsWithEncoding(O2FontRef self,
         [result setNameForKey: "Encoding" value: "MacRomanEncoding"];
 
         reference = [context encodeIndirectPDFObject: result];
-        [context setReference: reference
-                forFontWithName: self->_name
-                           size: size];
+        [context setReference: reference forFont: self size: size];
     }
 
     return reference;
