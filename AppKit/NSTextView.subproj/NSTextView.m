@@ -2626,12 +2626,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
                         autorelease];
         [style setAlignment: NS_EXTRA(NSTextView, self)->_textAlignment];
-        NSDictionary *attributes = [NSDictionary
-                dictionaryWithObjectsAndKeys: NS_EXTRA(NSTextView, self)->_font, NSFontAttributeName, style,
-                                              NSParagraphStyleAttributeName,
-                                              nil];
-        if (attributes &&
-            [attributes isEqualToDictionary: [self typingAttributes]] == NO) {
+        NSFont *font = NS_EXTRA(NSTextView, self)->_font ?: [NSFont userFontOfSize: 0];
+        NSMutableDictionary *attributes =
+                [NSMutableDictionary dictionaryWithObject: style
+                                                   forKey: NSParagraphStyleAttributeName];
+        if (font != nil)
+            [attributes setObject: font forKey: NSFontAttributeName];
+        if ([attributes isEqualToDictionary: [self typingAttributes]] == NO) {
             [self setTypingAttributes: attributes];
         }
         return;
@@ -2675,8 +2676,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 - (NSDictionary *) _stringAttributes {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
 
-    [result setObject: NS_EXTRA(NSTextView, self)->_font forKey: NSFontAttributeName];
-    [result setObject: NS_EXTRA(NSTextView, self)->_textColor forKey: NSForegroundColorAttributeName];
+    NSFont *font = NS_EXTRA(NSTextView, self)->_font ?: [NSFont userFontOfSize: 0];
+    if (font != nil)
+        [result setObject: font forKey: NSFontAttributeName];
+    if (NS_EXTRA(NSTextView, self)->_textColor != nil)
+        [result setObject: NS_EXTRA(NSTextView, self)->_textColor forKey: NSForegroundColorAttributeName];
     return result;
 }
 
@@ -2928,9 +2932,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [font retain];
     [NS_EXTRA(NSTextView, self)->_font release];
     NS_EXTRA(NSTextView, self)->_font = font;
-    [self _addAttribute: NSFontAttributeName
-                  value: NS_EXTRA(NSTextView, self)->_font
-                  range: NSMakeRange(0, [[self textStorage] length])];
+    NSRange allRange = NSMakeRange(0, [[self textStorage] length]);
+    if (NS_EXTRA(NSTextView, self)->_font != nil)
+        [self _addAttribute: NSFontAttributeName value: NS_EXTRA(NSTextView, self)->_font range: allRange];
+    else
+        [self _removeAttribute: NSFontAttributeName range: allRange];
     [self _updateTypingAttributes];
 }
 
@@ -2940,7 +2946,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         [NS_EXTRA(NSTextView, self)->_font release];
         NS_EXTRA(NSTextView, self)->_font = font;
     }
-    [self _addAttribute: NSFontAttributeName value: font range: range];
+    if (font != nil)
+        [self _addAttribute: NSFontAttributeName value: font range: range];
+    else
+        [self _removeAttribute: NSFontAttributeName range: range];
     [self _updateTypingAttributes];
 }
 
