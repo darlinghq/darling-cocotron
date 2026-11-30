@@ -73,7 +73,8 @@
 @property(copy) NSArray *accessibilityVisibleChildren;
 @property(copy) NSArray *accessibilityContents;
 @property(copy) NSArray *accessibilityLinkedUIElements;
-// GUESS: stored and answered back like the other properties that have no backend.
+// The elements that share keyboard focus with this one, such as the parts of a compound control;
+// stored only.
 @property(copy) NSArray *accessibilitySharedFocusElements;
 @property(copy) NSArray *accessibilityServesAsTitleForUIElements;
 @property(assign) id accessibilityTitleUIElement;
