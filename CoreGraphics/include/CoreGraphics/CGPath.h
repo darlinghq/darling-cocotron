@@ -168,6 +168,28 @@ COREGRAPHICS_EXPORT CGMutablePathRef _Nullable CGPathCreateMutableCopyByTransfor
         CGPathRef _Nullable path, const CGAffineTransform * _Nullable transform)
     CF_SWIFT_NAME(CGPath.mutableCopy(self:using:));
 
+// Boolean operations (macOS 10.15 and later). Each takes the fill rule that decides what is inside of both paths
+// (`evenOddFillRule`: even-odd, otherwise nonzero winding) and returns a new path, which the caller releases, or
+// NULL if an argument is NULL, has a coordinate that is not finite (or beyond 1e30), or cannot be processed (out of
+// memory, or geometry too degenerate for the clipper to resolve). DARLING: the result consists of line segments:
+// curves are flattened first (see CGPath.m for the tolerance), where macOS keeps them.
+COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByUnioningPath(
+        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByIntersectingPath(
+        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyBySubtractingPath(
+        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyBySymmetricDifferenceOfPath(
+        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
+// The same region without self-intersections or overlapping subpaths: boundaries that run counterclockwise (in a
+// y-up space), holes clockwise.
+COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByNormalizing(
+        CGPathRef _Nullable path, bool evenOddFillRule);
+// The path with every curve replaced by line segments that stay within `flatteningThreshold` of it (using at most
+// 4096 segments per curve; NULL if the threshold is not a positive number).
+COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByFlattening(
+        CGPathRef _Nullable path, CGFloat flatteningThreshold);
+
 // Private: not in the public documentation (GUESS, see CGPath.m).
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithContinuousRoundedRect(
         CGRect rect, CGFloat cornerWidth, CGFloat cornerHeight,

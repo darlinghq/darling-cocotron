@@ -18,12 +18,14 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "CGConversions.h"
+#import "CGPathClipper.h"
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <CoreGraphics/CGPath.h>
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2Path.h>
 
 #import <CoreGraphics/CGGeometry.h>
+#include <stdint.h>
 #include <stdio.h>
 
 void CGPathRelease(CGPathRef self) {
@@ -370,3 +372,196 @@ CGPathRef CGPathCreateCopyByStrokingPath(CGPathRef path,
     return (CGPathRef)O2PathCreateCopyByStrokingPath((O2PathRef)path,
         O2AffineTransformPtrFromCG(transform), width, cap, join, miterLimit);
 }
+
+// Boolean operations, flattening and the intersection test work on polylines: every curve is replaced by line
+// segments first, so unlike macOS the results contain no curves where the inputs had them. The segments stay
+// within kFlatness of the curve (0.01 user space units), or within a thousandth of the size of the larger input if
+// that is smaller, and a curve is cut into at most kMaxCurveSegments segments (a curve that needs more is
+// flattened more coarsely). The geometry is in CGPathClipper.c.
+static const double kFlatness = 0.01;
+static const double kRelativeFlatness = 1e-3;
+static const int kMaxCurveSegments = 4096;
+
+typedef struct {
+    CGClipShape shape;
+    size_t lineCapacity, pointCapacity; // of `shape.lines` and of the points of its last line
+    CGPoint start, current;
+    bool inLine, hasCurrentPoint, failed;
+    double tolerance;
+} Flattener;
+
+static void flattenerAddPoint(Flattener *f, CGPoint p) {
+    // coordinates beyond 1e30 would overflow the clipper's products
+    if (f->failed || !(fabs(p.x) < 1e30) || !(fabs(p.y) < 1e30)) {
+        f->failed = true;
+        return;
+    }
+    CGClipPolyline *line = &f->shape.lines[f->shape.count - 1];
+    if (line->count == f->pointCapacity) {
+        size_t capacity = f->pointCapacity ? f->pointCapacity * 2 : 16;
+        CGClipPoint *grown = realloc(line->points, capacity * sizeof(CGClipPoint));
+        if (grown == NULL) {
+            f->failed = true;
+            return;
+        }
+        line->points = grown;
+        f->pointCapacity = capacity;
+    }
+    line->points[line->count++] = (CGClipPoint){ p.x, p.y };
+    f->current = p;
+}
+
+static void flattenerBeginLine(Flattener *f, CGPoint p) {
+    if (f->shape.count == f->lineCapacity) {
+        size_t capacity = f->lineCapacity ? f->lineCapacity * 2 : 8;
+        CGClipPolyline *grown = realloc(f->shape.lines, capacity * sizeof(CGClipPolyline));
+        if (grown == NULL) {
+            f->failed = true;
+            return;
+        }
+        f->shape.lines = grown;
+        f->lineCapacity = capacity;
+    }
+    f->shape.lines[f->shape.count++] = (CGClipPolyline){ NULL, 0, false };
+    f->pointCapacity = 0;
+    f->start = p;
+    f->inLine = f->hasCurrentPoint = true;
+    flattenerAddPoint(f, p);
+}
+
+// Cubic Bezier curve in n equal steps of the parameter: the distance from the curve is at most 1/8 n^2 times the
+// largest second derivative, which is 6 times the larger second difference of the control points.
+static void flattenerAddCubic(Flattener *f, CGPoint p0, CGPoint p1, CGPoint p2, CGPoint p3) {
+    double d1 = hypot(p0.x - 2 * p1.x + p2.x, p0.y - 2 * p1.y + p2.y);
+    double d2 = hypot(p1.x - 2 * p2.x + p3.x, p1.y - 2 * p2.y + p3.y);
+    double wanted = ceil(sqrt(0.75 * fmax(d1, d2) / f->tolerance));
+    int n = isfinite(wanted) ? (int)fmin(fmax(wanted, 1), kMaxCurveSegments) : kMaxCurveSegments;
+    for (int i = 1; i < n; i++) {
+        double t = (double)i / n, u = 1 - t;
+        double a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+        flattenerAddPoint(f, CGPointMake(a * p0.x + b * p1.x + c * p2.x + d * p3.x,
+                                         a * p0.y + b * p1.y + c * p2.y + d * p3.y));
+    }
+    flattenerAddPoint(f, p3);
+}
+
+static void flattenerApply(void *info, const CGPathElement *element) {
+    Flattener *f = info;
+    const CGPoint *p = element->points;
+    if (element->type == kCGPathElementMoveToPoint) {
+        flattenerBeginLine(f, p[0]);
+        return;
+    }
+    if (element->type == kCGPathElementCloseSubpath) {
+        if (f->inLine)
+            f->shape.lines[f->shape.count - 1].closed = true;
+        f->inLine = false;
+        f->current = f->start;
+        return;
+    }
+    if (!f->inLine && !f->hasCurrentPoint) { // drawing with no current point starts at the end point
+        flattenerBeginLine(f, p[element->type == kCGPathElementAddCurveToPoint ? 2 :
+                                element->type == kCGPathElementAddQuadCurveToPoint ? 1 : 0]);
+        return;
+    }
+    if (!f->inLine) // drawing on after a close continues from the start of the closed subpath
+        flattenerBeginLine(f, f->current);
+    if (f->failed)
+        return;
+    CGPoint from = f->current;
+    switch (element->type) {
+    case kCGPathElementAddLineToPoint:
+        flattenerAddPoint(f, p[0]);
+        break;
+    case kCGPathElementAddQuadCurveToPoint:
+        flattenerAddCubic(f, from, CGPointMake(from.x + 2 * (p[0].x - from.x) / 3, from.y + 2 * (p[0].y - from.y) / 3),
+                          CGPointMake(p[1].x + 2 * (p[0].x - p[1].x) / 3, p[1].y + 2 * (p[0].y - p[1].y) / 3), p[1]);
+        break;
+    case kCGPathElementAddCurveToPoint:
+        flattenerAddCubic(f, from, p[0], p[1], p[2]);
+        break;
+    default:
+        break;
+    }
+}
+
+// false when a coordinate is not finite or memory runs out; `shape` is then empty
+static bool flattenPath(CGPathRef path, double tolerance, CGClipShape *shape) {
+    Flattener f = { .tolerance = tolerance };
+    CGPathApply(path, &f, flattenerApply);
+    if (f.failed) {
+        CGClipShapeFree(&f.shape);
+        return false;
+    }
+    *shape = f.shape;
+    return true;
+}
+
+static CGPathRef pathFromShape(const CGClipShape *shape) {
+    CGMutablePathRef path = CGPathCreateMutable();
+    for (size_t i = 0; i < shape->count; i++) {
+        const CGClipPolyline *line = &shape->lines[i];
+        for (size_t j = 0; j < line->count; j++) {
+            if (j == 0)
+                CGPathMoveToPoint(path, NULL, line->points[j].x, line->points[j].y);
+            else
+                CGPathAddLineToPoint(path, NULL, line->points[j].x, line->points[j].y);
+        }
+        if (line->closed)
+            CGPathCloseSubpath(path);
+    }
+    return path;
+}
+
+static double flatnessFor(CGPathRef path, CGPathRef other) {
+    CGRect box = CGPathGetBoundingBox(path), otherBox = other ? CGPathGetBoundingBox(other) : CGRectZero;
+    double extent = fmax(fmax(box.size.width, box.size.height), fmax(otherBox.size.width, otherBox.size.height));
+    return extent > 0 ? fmin(kFlatness, extent * kRelativeFlatness) : kFlatness;
+}
+
+// `other` may be NULL, an empty region. NULL for a NULL `path` or an input that cannot be flattened.
+static CGPathRef filledPathByOperation(CGPathRef path, CGPathRef other, CGClipOperation op, bool evenOdd) {
+    if (path == NULL)
+        return NULL;
+    double tolerance = flatnessFor(path, other);
+    CGClipShape a = { NULL, 0 }, b = { NULL, 0 }, result = { NULL, 0 };
+    CGPathRef out = NULL;
+    if (flattenPath(path, tolerance, &a) && (other == NULL || flattenPath(other, tolerance, &b)) &&
+        CGClipFill(&a, other ? &b : NULL, op, evenOdd, &result))
+        out = pathFromShape(&result);
+    CGClipShapeFree(&a);
+    CGClipShapeFree(&b);
+    CGClipShapeFree(&result);
+    return out;
+}
+
+CGPathRef CGPathCreateCopyByUnioningPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
+    return maskPath ? filledPathByOperation(path, maskPath, kCGClipUnion, evenOddFillRule) : NULL;
+}
+
+CGPathRef CGPathCreateCopyByIntersectingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
+    return maskPath ? filledPathByOperation(path, maskPath, kCGClipIntersection, evenOddFillRule) : NULL;
+}
+
+CGPathRef CGPathCreateCopyBySubtractingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
+    return maskPath ? filledPathByOperation(path, maskPath, kCGClipDifference, evenOddFillRule) : NULL;
+}
+
+CGPathRef CGPathCreateCopyBySymmetricDifferenceOfPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
+    return maskPath ? filledPathByOperation(path, maskPath, kCGClipSymmetricDifference, evenOddFillRule) : NULL;
+}
+
+CGPathRef CGPathCreateCopyByNormalizing(CGPathRef path, bool evenOddFillRule) {
+    return filledPathByOperation(path, NULL, kCGClipUnion, evenOddFillRule);
+}
+
+CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFloat flatteningThreshold) {
+    CGClipShape shape = { NULL, 0 };
+    CGPathRef out = NULL;
+    if (path != NULL && flatteningThreshold > 0 && isfinite(flatteningThreshold) &&
+        flattenPath(path, flatteningThreshold, &shape))
+        out = pathFromShape(&shape);
+    CGClipShapeFree(&shape);
+    return out;
+}
+
