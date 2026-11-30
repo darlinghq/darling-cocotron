@@ -96,6 +96,11 @@ int main(void) {
     if (![[fresh searchField] isKindOfClass:[NSSearchField class]] || [fresh view] != [fresh searchField] ||
         ![fresh resignsFirstResponderWithCancel] || [fresh preferredWidthForSearchField] != 180)
         return 8;
+    // A search field's cell answers the shared-focus-elements accessors that AppKit callers send it.
+    NSSearchFieldCell *searchCell = [[fresh searchField] cell];
+    if ([searchCell accessibilitySharedFocusElements] != nil) return 11;
+    [searchCell setAccessibilitySharedFocusElements:@[[fresh searchField]]];
+    if ([[searchCell accessibilitySharedFocusElements] count] != 1) return 12;
     [fresh release];
 
     @try {
