@@ -54,14 +54,16 @@ int main(void) {
     // Menus and tool tips are pop-ups whatever else they are (they are panels or have titles).
     CHECK(of((DarlingWindowTraits){.isMenu = true, .isPanel = true, .hasTitlebar = true}) == DarlingWindowPresentationPopup);
     CHECK(of((DarlingWindowTraits){.isTooltip = true}) == DarlingWindowPresentationPopup);
-    // A panel attached as a child that cannot become key is a pop-up even with a title bar ...
+    // A borderless panel attached as a child that cannot become key is a pop-up ...
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .hasParent = true}) == DarlingWindowPresentationPopup);
+    // ... a titled one keeps its title bar and stays auxiliary (the X11 backend maps it as a utility window) ...
     CHECK(of((DarlingWindowTraits){.hasTitlebar = true, .isPanel = true, .hasParent = true})
-          == DarlingWindowPresentationPopup);
-    // ... a child panel that can become key, a panel without a parent and a modal one are not.
-    CHECK(of((DarlingWindowTraits){.hasTitlebar = true, .isPanel = true, .hasParent = true, .canBecomeKey = true})
           == DarlingWindowPresentationAuxiliary);
-    CHECK(of((DarlingWindowTraits){.hasTitlebar = true, .isPanel = true}) == DarlingWindowPresentationAuxiliary);
-    CHECK(of((DarlingWindowTraits){.hasTitlebar = true, .isPanel = true, .hasParent = true, .isModal = true})
+    // ... as does a child panel that can become key, a panel without a parent and a modal one.
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .hasParent = true, .canBecomeKey = true})
+          == DarlingWindowPresentationAuxiliary);
+    CHECK(of((DarlingWindowTraits){.isPanel = true}) == DarlingWindowPresentationAuxiliary);
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .hasParent = true, .isModal = true})
           == DarlingWindowPresentationAuxiliary);
     // A panel at a high level is not a pop-up: it has a title bar of its own.
     CHECK(of((DarlingWindowTraits){.isPanel = true, .hasTitlebar = true, .level = 101}) == DarlingWindowPresentationAuxiliary);
