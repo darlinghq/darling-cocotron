@@ -124,6 +124,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [_cell isEditable];
 }
 
+// An image view that is not editable and sends no action takes no part in a click: it goes to the next
+// responder, so that an image inside a custom button or a cell is a click on the button or the cell. Not
+// documented. Evidence: GoPro Player's close button is a view whose only content is an image view, and
+// handles -mouseDown: and -mouseUp: itself; it works on macOS (inferred from the application, not measured
+// on a Mac). Test: tests/appkit-image-view-forwards-mouse.m
+- (void) mouseDown: (NSEvent *) event {
+    if ([self isEditable] || [self action] != NULL)
+        [super mouseDown: event];
+    else
+        [[self nextResponder] mouseDown: event];
+}
+
 - (void) setAllowsCutCopyPaste: (BOOL) allow {
     if (allow != NO)
         NSUnimplementedMethod();
