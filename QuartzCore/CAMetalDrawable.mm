@@ -857,10 +857,7 @@ void CAMetalDrawableActual::present() {
 			_wantsToPresentCallback();
 			_wantsToPresentCallback = nullptr;
 		}
-		if (_didPresentCallback) {
-			_didPresentCallback();
-			_didPresentCallback = nullptr;
-		}
+		runDidPresentCallback();
 		return;
 	}
 
@@ -925,18 +922,25 @@ void CAMetalDrawableActual::disown() {
 void CAMetalDrawableActual::didPresent() {
 	_presentedTime = CACurrentMediaTime();
 
-	if (_didPresentCallback) {
-		_didPresentCallback();
-		_didPresentCallback = nullptr;
-	}
+	runDidPresentCallback();
 };
 
 void CAMetalDrawableActual::didDrop() {
 	_presentedTime = 0;
 
-	if (_didPresentCallback) {
-		_didPresentCallback();
-		_didPresentCallback = nullptr;
+	runDidPresentCallback();
+};
+
+// The callback gives the drawable's slot back to the layer, and from then on another thread may take the slot
+// and install its own callback. It therefore runs from a local copy: running it in place would let that
+// callback overwrite the function object that is still executing (the code after the slot is given back would
+// then work on the other drawable), and clearing the member afterwards would drop the new callback.
+void CAMetalDrawableActual::runDidPresentCallback() {
+	std::function<void()> callback = std::move(_didPresentCallback);
+	_didPresentCallback = nullptr;
+
+	if (callback) {
+		callback();
 	}
 };
 
