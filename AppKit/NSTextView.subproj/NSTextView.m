@@ -555,6 +555,18 @@ static NSTextView *s_targetTextView = nil;
     return NSMakePoint(NS_EXTRA(NSTextView, self)->_textContainerInset.width, NS_EXTRA(NSTextView, self)->_textContainerInset.height);
 }
 
+// Private: the shared cache's text code sends it when the find bar or text finder client may have changed. There is no
+// text finder client here, so there is no state to update and nothing is returned: deliberately a no-op, like the other
+// private AppKit selectors Darling answers for guest apps. Signature and purpose are a GUESS from the name (rung 6).
+- (void) _updateTextFinder {
+}
+
+// Private: the shared cache's text code sends it before the string changes, so a find client could prepare. There is
+// no text finder client here, so there is no state the method could act on and nothing is returned: deliberately a
+// no-op, as _updateTextFinder. Signature and purpose are a GUESS from the name (rung 6).
+- (void) _informTextFinderStringWillChange {
+}
+
 - (NSLayoutManager *) layoutManager {
     return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager];
 }
