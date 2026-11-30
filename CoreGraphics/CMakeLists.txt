@@ -143,6 +143,9 @@ set(CoreGraphics_sources
 	CGSSurface.m
 	CGSKeyboardLayout.m
 	CGSKeySymToUnicode.m
+	CGSDisplaySPI.c
+	CGSSessionSPI.c
+	CGUnimplemented.c
 	CGSRegion.m
 	CGSScreen.m
 	CGSServerSPI.m
@@ -153,6 +156,9 @@ set(CoreGraphics_sources
 	CGSCursor.m
 	CGPrivateFailLoud.c
 	DarlingFileURIList.m
+	CGSSpaceSPI.c
+	CGBitmapContextSPI.c
+	CGSUnimplemented.c
 	CGEvent.m
 	CGEventKeyboardCharacters.m
 	CGEventSource.m

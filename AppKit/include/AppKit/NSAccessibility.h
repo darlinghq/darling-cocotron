@@ -6,6 +6,11 @@
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSAccessibilityProtocols.h>
 
+// Private: AppKit exports it but it is not in the public documentation. The declaration (element in, nullable
+// array of action names out) is from the open-source OpenSwiftUI shim for AppKit's private API. A call prints its
+// name and aborts.
+APPKIT_EXPORT NSArray *NSAccessibilityEntryPointActionNames(id element);
+
 // Namespace for the NSAccessibility.* names Swift nests (AppKit.apinotes); not instantiated. The protocol of
 // the same name lives in the separate protocol namespace.
 typedef struct NSAccessibility {

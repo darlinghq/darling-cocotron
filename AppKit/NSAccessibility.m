@@ -765,6 +765,16 @@ void NSAccessibilityRaiseBadArgumentException(id element, NSAccessibilityAttribu
                         attribute, element];
 }
 
+// Private. The open-source OpenSwiftUI shim declares it as `NSArray * _Nullable (id element)`
+// (AppKit_Private.h:38); that is the only source of the signature (GUESS). This tree has no accessibility server
+// and no public source fixes the result, so a call fails loudly instead of answering. A nil result would match the
+// signature (OpenSwiftUI's caller, AppKitAccessibility.swift:660, handles nil with `if let`): switch to nil only
+// once App Store is shown to cope with it.
+NSArray *NSAccessibilityEntryPointActionNames(id element) {
+    fprintf(stderr, "AppKit: NSAccessibilityEntryPointActionNames is not implemented\n");
+    abort();
+}
+
 // An object is ignored when it is not an accessibility element. Objects that only
 // have the legacy methods answer through -accessibilityIsIgnored.
 static BOOL isIgnored(id element) {
