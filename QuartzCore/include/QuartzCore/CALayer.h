@@ -125,6 +125,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _needsLayout;
         NSString *_preferredDynamicRange;
         NSString *_toneMapMode;
+        CGFloat _contentsHeadroom;
         BOOL _allowsEdgeAntialiasing;
         CAEdgeAntialiasingMask _edgeAntialiasingMask;
         CATransform3D _transform;
@@ -217,6 +218,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 // Stored for callers; CARenderer draws standard dynamic range only.
 @property(copy) CADynamicRange preferredDynamicRange;
 @property(copy) CAToneMapMode toneMapMode;
+// The headroom of the contents above standard white (macOS 15); 0, untagged, by default.
+@property CGFloat contentsHeadroom;
 
 @property CATransform3D transform;
 @property CATransform3D sublayerTransform;
