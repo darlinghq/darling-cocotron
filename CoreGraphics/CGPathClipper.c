@@ -1,0 +1,210 @@
+/*
+ Copyright (C) 2026 Darling Developers
+
+ Licensed under the MIT license, the same as the rest of this project.
+*/
+// Boolean operations on polygons, in four steps:
+//  1. Node: cut every edge of both inputs at every point where it meets another edge, so that edges only touch at
+//     their end points. Crossings, T junctions and overlapping collinear edges all come out the same way.
+//  2. Merge: snap end points that lie within rounding error of each other together (the cut points of two
+//     edges are computed twice and differ in the last bits) and fold edges that coincide into one. An edge keeps,
+//     per input, its net count of directed copies along it, which is how much the winding number of that input
+//     changes across it.
+//  3. Classify: the winding numbers on both sides of an edge come from a ray cast downward from its midpoint over
+//     the other edges; the fill rule and the operation turn them into "inside or outside the result" for each
+//     side, and an edge with different answers on its two sides is part of the result's border.
+//  4. Trace: link the border edges into rings, turning at each vertex into the first border edge clockwise
+//     from where we came, which keeps every ring simple and the interior on its left.
+// Nothing here relies on how the inputs are laid out, so touching, identical and self-intersecting inputs need no
+// special cases. The cost is quadratic in the number of edges (every step compares edges pairwise).
+// Rounding: points closer than 1e-10 of the largest coordinate count as one point. Geometry thinner than that
+// (slivers the size of rounding error) may come out wrong; geometry a few ulp wider than that is fine.
+#include "CGPathClipper.h"
+// A fused multiply-add rounds once where a multiply and a subtract round twice, so orient() would no longer be
+// exactly zero for edges that are collinear to the last bit, which the noding relies on (the build also passes
+// -ffp-contract=off for compilers that ignore the pragma).
+#pragma STDC FP_CONTRACT OFF
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef CGClipPoint Pt;
+
+typedef struct {
+    char *data;
+    size_t count, cap, size;
+} Vec;
+
+#define VEC(T) ((Vec){ .size = sizeof(T) })
+#define AT(vec, T, i) (((T *)(vec)->data)[i])
+
+static bool vecPush(Vec *v, const void *item) {
+    if (v->count == v->cap) {
+        size_t cap = v->cap ? v->cap * 2 : 16;
+        void *grown = realloc(v->data, cap * v->size);
+        if (grown == NULL)
+            return false;
+        v->data = grown;
+        v->cap = cap;
+    }
+    memcpy(v->data + v->count++ * v->size, item, v->size);
+    return true;
+}
+
+static void vecFree(Vec *v) {
+    free(v->data);
+    *v = (Vec){ .size = v->size };
+}
+
+typedef struct {
+    Pt a, b;
+    int src; // 0 for the first input, 1 for the second
+} Seg;
+
+typedef struct {
+    size_t seg;
+    double t;
+    Pt p;
+} Split;
+
+typedef struct {
+    size_t u, v; // vertex ids, u < v, so the edge points to larger (x, then y)
+    int na, nb;  // net count of directed copies of input a / b along u -> v
+} Rec;
+
+typedef struct {
+    size_t from, to;
+} Dir;
+
+static double orient(Pt o, Pt a, Pt b) {
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+static int lexCompare(Pt a, Pt b) {
+    if (a.x != b.x)
+        return a.x < b.x ? -1 : 1;
+    if (a.y != b.y)
+        return a.y < b.y ? -1 : 1;
+    return 0;
+}
+
+static double along(Seg s, Pt p) {
+    double dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
+    return ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / (dx * dx + dy * dy);
+}
+
+static bool boxesOverlap(Seg s, Seg u) {
+    return fmin(s.a.x, s.b.x) <= fmax(u.a.x, u.b.x) && fmin(u.a.x, u.b.x) <= fmax(s.a.x, s.b.x) &&
+           fmin(s.a.y, s.b.y) <= fmax(u.a.y, u.b.y) && fmin(u.a.y, u.b.y) <= fmax(s.a.y, s.b.y);
+}
+
+// The end points of u that lie inside s: a T junction, or an overlap of collinear edges.
+static size_t endpointsOn(Seg s, Seg u, Pt out[2]) {
+    size_t n = 0;
+    double t;
+    if (orient(s.a, s.b, u.a) == 0 && (t = along(s, u.a)) > 0 && t < 1)
+        out[n++] = u.a;
+    if (orient(s.a, s.b, u.b) == 0 && (t = along(s, u.b)) > 0 && t < 1)
+        out[n++] = u.b;
+    return n;
+}
+
+// Where u crosses s, when the insides of both edges cross. This is computed once for the pair and the point
+// is used for both edges: computing it from each side would give two points that differ, for edges that cross at
+// a shallow angle, by far more than rounding error.
+static bool crossing(Seg s, Seg u, Pt *out) {
+    double o1 = orient(s.a, s.b, u.a), o2 = orient(s.a, s.b, u.b);
+    double o3 = orient(u.a, u.b, s.a), o4 = orient(u.a, u.b, s.b);
+    if (!(((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))))
+        return false;
+    double t = o3 / (o3 - o4);
+    *out = (Pt){ s.a.x + t * (s.b.x - s.a.x), s.a.y + t * (s.b.y - s.a.y) };
+    // a point on a vertical or horizontal edge keeps that coordinate exactly, so such edges stay straight
+    if (s.a.x == s.b.x || u.a.x == u.b.x)
+        out->x = s.a.x == s.b.x ? s.a.x : u.a.x;
+    if (s.a.y == s.b.y || u.a.y == u.b.y)
+        out->y = s.a.y == s.b.y ? s.a.y : u.a.y;
+    return true;
+}
+
+static int splitCompare(const void *x, const void *y) {
+    const Split *a = x, *b = y;
+    if (a->seg != b->seg)
+        return a->seg < b->seg ? -1 : 1;
+    return a->t < b->t ? -1 : a->t > b->t;
+}
+
+// A reproducible displacement of at most `amount` in each coordinate, different for every point of every input.
+static Pt jittered(Pt p, double amount, int src, size_t ring, size_t index, unsigned attempt) {
+    uint64_t h = (src * 1000003ULL + ring) * 1000003ULL + index + attempt * 0x9E3779B97F4A7C15ULL;
+    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    h = (h ^ (h >> 27)) * 0x94D049BB133111EBULL;
+    h ^= h >> 31;
+    return (Pt){ p.x + amount * ((double)(h & 0xFFFFFFFF) / 2147483648.0 - 1),
+                 p.y + amount * ((double)(h >> 32) / 2147483648.0 - 1) };
+}
+
+static bool addSegments(Vec *segs, const CGClipShape *shape, int src, double amount, unsigned attempt) {
+    for (size_t i = 0; shape != NULL && i < shape->count; i++) {
+        const CGClipPolyline *line = &shape->lines[i];
+        for (size_t j = 0; line->count >= 2 && j < line->count; j++) {
+            size_t k = (j + 1) % line->count;
+            Seg s = { jittered(line->points[j], amount, src, i, j, attempt),
+                      jittered(line->points[k], amount, src, i, k, attempt), src };
+            if (lexCompare(s.a, s.b) != 0 && !vecPush(segs, &s))
+                return false;
+        }
+    }
+    return true;
+}
+
+// Step 1: the same segments, cut at every meeting point; edges come out as segments in the same direction.
+static bool nodeSegments(const Vec *segs, Vec *edges) {
+    Vec splits = VEC(Split);
+    bool ok = false;
+    for (size_t i = 0; i < segs->count; i++) {
+        for (size_t j = i + 1; j < segs->count; j++) {
+            Seg s = AT(segs, Seg, i), u = AT(segs, Seg, j);
+            Pt onS[2], onU[2], cross;
+            if (!boxesOverlap(s, u))
+                continue;
+            size_t nS = endpointsOn(s, u, onS), nU = endpointsOn(u, s, onU);
+            bool crosses = crossing(s, u, &cross);
+            for (size_t k = 0; k < nS + nU + 2 * crosses; k++) {
+                Split split;
+                if (k < nS)
+                    split = (Split){ i, along(s, onS[k]), onS[k] };
+                else if (k < nS + nU)
+                    split = (Split){ j, along(u, onU[k - nS]), onU[k - nS] };
+                else if (k == nS + nU)
+                    split = (Split){ i, along(s, cross), cross };
+                else
+                    split = (Split){ j, along(u, cross), cross };
+                if (!vecPush(&splits, &split))
+                    goto done;
+            }
+        }
+    }
+    if (splits.count > 0)
+        qsort(splits.data, splits.count, sizeof(Split), splitCompare);
+    size_t k = 0;
+    for (size_t i = 0; i < segs->count; i++) {
+        Seg s = AT(segs, Seg, i);
+        Pt previous = s.a;
+        for (; k < splits.count && AT(&splits, Split, k).seg == i; k++) {
+            Seg edge = { previous, AT(&splits, Split, k).p, s.src };
+            if (!vecPush(edges, &edge))
+                goto done;
+            previous = edge.b;
+        }
+        Seg last = { previous, s.b, s.src };
+        if (!vecPush(edges, &last))
+            goto done;
+    }
+    ok = true;
+done:
+    vecFree(&splits);
+    return ok;
+}
+
