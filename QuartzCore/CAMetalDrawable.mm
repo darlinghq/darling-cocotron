@@ -179,9 +179,9 @@ static size_t findImageMemory(const VkMemoryRequirements& reqs, std::shared_ptr<
 // The drawable's image is exported from Vulkan and imported into OpenGL, which
 // only works when both run on the same GPU. Say so once, when a frame is about
 // to be composited through OpenGL (a layer that presents through a swapchain
-// never is), if the context that displays the layer reports no device matching the Metal device. Checked in
-// the current context; a GL implementation that cannot report its devices is
-// not reported.
+// never is), if the context that displays the layer reports no device matching the Metal device, or reports
+// one but will not give out its UUID. Checked in the current context; a GL implementation that cannot report
+// its devices is not reported.
 bool CAMetalDrawableGLMatchesDevice(const std::shared_ptr<Indium::PrivateDevice>& device) {
 	if (!device) {
 		return true;
@@ -197,9 +197,21 @@ void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium:
 		return;
 	}
 
-	if (!CAMetalDrawableGLMatchesDevice(device)) {
-		NSLog(@"CAMetalLayer: OpenGL runs on a different GPU than the Metal device \"%s\"; "
-			"using CPU readback fallback.", device->name().c_str());
+	if (!device) {
+		return;
+	}
+
+	switch (CAMetalDrawableGLMatchDeviceUUID(device->deviceUUID().data())) {
+		case CAMetalDrawableGLSameDevice:
+			break;
+		case CAMetalDrawableGLOtherDevice:
+			NSLog(@"CAMetalLayer: OpenGL runs on a different GPU than the Metal device \"%s\"; "
+				"using CPU readback fallback.", device->name().c_str());
+			break;
+		case CAMetalDrawableGLDeviceUUIDRefused:
+			NSLog(@"CAMetalLayer: OpenGL does not give out its device's UUID, so it cannot be matched to the Metal "
+				"device \"%s\"; using CPU readback fallback.", device->name().c_str());
+			break;
 	}
 };
 
