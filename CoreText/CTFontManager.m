@@ -223,6 +223,25 @@ bool CTFontManagerIsSupportedFont(CFURLRef fontURL)
     return [attributes fileSize] >= 4;
 }
 
+// Documented functions (macOS 10.6) that Font Book imports. Not probed or not reproducible without a registry of
+// the installed font files, so each prints its name and aborts instead of answering with an invented value.
+static void notImplemented(const char *name)
+{
+    fprintf(stderr, "CoreText: %s is not implemented\n", name);
+    abort();
+}
+
+CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
+{
+    notImplemented(__func__);
+    return kCTFontManagerScopeNone;
+}
+
+void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable)
+{
+    notImplemented(__func__);
+}
+
 // GUESS (rung 6): no public header or documentation gives the signature of CTFontManagerEnableSystemVisibleFonts, and the name
 // is all that is known (Notes imports it and calls it while launching). Cocotron CoreText has no set of installed fonts that
 // are hidden from a process, so every font is already visible and the request has nothing to do. It returns 0 (false, or NULL
