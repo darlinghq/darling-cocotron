@@ -338,6 +338,11 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
 }
 
 // Private AppKit class method that Print Center calls. Apple documents nothing
+// about it, so this cannot honour it: it accepts the call and does nothing,
+// which keeps the app running. Cocotron has no sideband menu updaters whose
+// order against -menuNeedsUpdate: could change.
++ (void) _setAlwaysCallDelegateBeforeSidebandUpdaters: (BOOL) flag {
+}
 // about it, so this cannot honour it: it accepts the call and does nothing.
 // Cocotron has no window tabbing (-[NSWindow tabbedWindows] returns nil), so a
 // menu has no window-tab items to install.
