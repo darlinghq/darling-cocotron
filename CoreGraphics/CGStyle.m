@@ -87,6 +87,22 @@ void CGStyleRelease(CGStyleRef style) {
         CFRelease(style);
 }
 
+// Private (Calendar). The original work observed on a real Mac: true for the same object and for two NULLs, false for
+// an object and NULL, true for two different shadow objects made with equal parameters, false for different offsets.
+// The styles here keep their parameters, so two different objects are compared by type, colour, parameters and offset.
+// GUESS: that two styles of one type with equal stored parameters are equal for every type, not only shadows.
+bool CGStyleEqualToStyle(CGStyleRef a, CGStyleRef b) {
+    if (a == b)
+        return true;
+    if (a == NULL || b == NULL)
+        return false;
+    if (a->type != b->type || !CGSizeEqualToSize(a->offset, b->offset))
+        return false;
+    if ((a->color == NULL) != (b->color == NULL) || (a->color != NULL && !CGColorEqualToColor(a->color, b->color)))
+        return false;
+    return memcmp(&a->data, &b->data, sizeof(a->data)) == 0;
+}
+
 // QUIRK: a shadow style describes its offset as a direction and a length: the
 // offset is height long and points azimuth - 180 degrees from the positive x
 // axis (so azimuth = atan2(dy, dx) in degrees + 180; 180 for no offset). The

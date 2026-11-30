@@ -23,7 +23,6 @@
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSPathUtilities.h>
-#import <Foundation/NSPlatform.h>
 #import <Foundation/NSString.h>
 #import <dispatch/dispatch.h>
 
@@ -105,14 +104,8 @@ static NSMutableArray<NSString *> *_nibPaths(void) {
     // Like on macOS, the argument names a nib resource of the bundle, with or without its
     // extension; a full path is not looked up as a file and names no nib.
     NSString *name = [fileName stringByDeletingPathExtension];
-    NSString *platformName =
-            [name stringByAppendingFormat: @"-%@", NSPlatformResourceNameSuffix];
 
-    NSString *path = [self pathForResource: platformName ofType: @"nib"];
-    if (path == nil)
-        path = [[NSBundle mainBundle] pathForResource: platformName ofType: @"nib"];
-    if (path == nil)
-        path = [self pathForResource: name ofType: @"nib"];
+    NSString *path = [self pathForResource: name ofType: @"nib"];
     if (path == nil)
         path = [[NSBundle mainBundle] pathForResource: name ofType: @"nib"];
 
