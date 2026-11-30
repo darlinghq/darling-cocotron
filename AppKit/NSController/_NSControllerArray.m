@@ -26,11 +26,42 @@
 
 - (void) dealloc {
     // Observers that outlive the array are released with it rather than
-    // raising, which would crash ordinary controller-binding teardown.
+    // raising, which would crash ordinary controller-binding teardown. The
+    // proxies are registered with the elements they observe, which do not
+    // retain them: unregister them first or the elements keep notifying
+    // freed proxies. An operator path is left alone: its registration
+    // raises before it reaches the elements, so there is nothing to undo,
+    // and undoing it would raise here.
+    for (_NSObservationProxy *proxy in _observationProxies)
+        if (![[proxy keyPath] hasPrefix: @"@"])
+            [self _removeElementObservations: proxy];
     [_observationProxies release];
     [_array release];
     [_roi release];
     [super dealloc];
+}
+
+// Unregisters a proxy from the elements it observes: the key path, or what follows the operator of an operator path.
+- (void) _removeElementObservations: (_NSObservationProxy *) proxy {
+    NSString *keyPath = [proxy keyPath];
+    NSIndexSet *idxs = _roi;
+
+    if ([keyPath hasPrefix: @"@"]) {
+        NSString *firstPart, *rest;
+        NSStringKVCSplitOnDot(keyPath, &firstPart, &rest);
+        keyPath = rest;
+        idxs = nil;
+    }
+    if (idxs == nil)
+        idxs = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, [_array count])];
+    else {
+        // the ROI may be stale after elements were removed
+        NSMutableIndexSet *valid = [[idxs mutableCopy] autorelease];
+        [valid removeIndexesInRange: NSMakeRange([_array count], NSNotFound - [_array count])];
+        idxs = valid;
+    }
+    if ([_array count] && keyPath)
+        [_array removeObserver: proxy fromObjectsAtIndexes: idxs forKeyPath: keyPath];
 }
 
 - (void) addObserver: (id) observer
@@ -101,32 +132,9 @@
     proxy = [[[_observationProxies objectAtIndex: idx] retain] autorelease];
     [_observationProxies removeObjectAtIndex: idx];
 
-    // get the relevant indexes
-    id idxs;
-
-    if (_roi)
-        idxs = _roi;
-    else
-        idxs = [NSIndexSet
-                indexSetWithIndexesInRange: NSMakeRange(0, [_array count])];
-
-    // operator?
-    if ([keyPath hasPrefix: @"@"]) {
-        NSString *firstPart, *rest;
-        NSStringKVCSplitOnDot(keyPath, &firstPart, &rest);
-
-        [super removeObserver: observer forKeyPath: keyPath];
-
-        // remove dependent key path from all children
-        keyPath = rest;
-        idxs = [NSIndexSet
-                indexSetWithIndexesInRange: NSMakeRange(0, [_array count])];
-    }
-    if ([_array count] && keyPath) {
-        [_array removeObserver: proxy
-                fromObjectsAtIndexes: idxs
-                          forKeyPath: keyPath];
-    }
+    if ([[proxy keyPath] hasPrefix: @"@"])
+        [super removeObserver: observer forKeyPath: [proxy keyPath]];
+    [self _removeElementObservations: proxy];
 }
 
 - (void) insertObject: (id) obj atIndex: (NSUInteger) idx {
