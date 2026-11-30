@@ -180,11 +180,9 @@ static size_t findImageMemory(const VkMemoryRequirements& reqs, std::shared_ptr<
 // never is), if the context that displays the layer reports no device matching the Metal device. Checked in
 // the current context; a GL implementation that cannot report its devices is
 // not reported.
-void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium::PrivateDevice>& device) {
-	static std::atomic<bool> checked { false };
-
-	if (checked.exchange(true)) {
-		return;
+bool CAMetalDrawableGLMatchesDevice(const std::shared_ptr<Indium::PrivateDevice>& device) {
+	if (!device) {
+		return true;
 	}
 
 	for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
@@ -193,7 +191,7 @@ void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium:
 	GLint count = 0;
 	glGetIntegerv(GL_NUM_DEVICE_UUIDS_EXT, &count);
 	if (glGetError() != GL_NO_ERROR || count <= 0) {
-		return;
+		return true;
 	}
 
 	auto metalUUID = device->deviceUUID();
@@ -201,12 +199,24 @@ void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium:
 		GLubyte glUUID[GL_UUID_SIZE_EXT] = {};
 		glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, i, glUUID);
 		if (memcmp(glUUID, metalUUID.data(), GL_UUID_SIZE_EXT) == 0) {
-			return;
+			return true;
 		}
 	}
 
-	NSLog(@"CAMetalLayer: OpenGL, which displays Metal layers, runs on a different GPU than the Metal device \"%s\"; "
-		"Metal layers cannot be displayed. Run OpenGL and Vulkan on the same GPU.", device->name().c_str());
+	return false;
+};
+
+void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium::PrivateDevice>& device) {
+	static std::atomic<bool> checked { false };
+
+	if (checked.exchange(true)) {
+		return;
+	}
+
+	if (!CAMetalDrawableGLMatchesDevice(device)) {
+		NSLog(@"CAMetalLayer: OpenGL runs on a different GPU than the Metal device \"%s\"; "
+			"using CPU readback fallback.", device->name().c_str());
+	}
 };
 
 bool CAMetalDrawableGLImportsSemaphores() {
@@ -227,7 +237,8 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	_pixelFormat(pixelFormat),
 	_framebufferOnly(framebufferOnly),
 	_exportsSemaphore(exportsSemaphore),
-	_linearLight(linearLight)
+	_linearLight(linearLight),
+	_usesCPUUpload(!CAMetalDrawableGLMatchesDevice(privateDevice))
 {
 	//
 	// create the images
@@ -262,7 +273,7 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		abort();
 	}
 
-	// now create the internal image (with exportable memory)
+	// now create the internal image (with exportable memory, or linear host-visible for CPU readback)
 	imgInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
 	if ((Indium::pixelFormatIsExtendedRange(_pixelFormat) && Indium::ExtendedRange::isSRGB(_pixelFormat)) || _linearLight) {
 		// The values of the sRGB variants of the extended-range formats are linear, and so are those of a layer whose
@@ -272,16 +283,19 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		imgInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 	}
 
-	// see glAcceptsLinearTiling(); the GL texture below uses the same tiling
-	const bool linearTiling = glAcceptsLinearTiling();
+	const bool linearTiling = _usesCPUUpload || glAcceptsLinearTiling();
 	imgInfo.tiling = linearTiling ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
 
 	VkExternalMemoryImageCreateInfo extMemInfo {};
 
-	extMemInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
-	extMemInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-
-	imgInfo.pNext = &extMemInfo;
+	if (_usesCPUUpload) {
+		imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		imgInfo.pNext = nullptr;
+	} else {
+		extMemInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+		extMemInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+		imgInfo.pNext = &extMemInfo;
+	}
 
 	if (DynamicVK::vkCreateImage(_device->device(), &imgInfo, nullptr, &_internalImage) != VK_SUCCESS) {
 		// TODO
@@ -333,9 +347,9 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 
 	DynamicVK::vkGetImageMemoryRequirements(_device->device(), _internalImage, &reqs);
 
-	// Only the GPU touches the internal image: Vulkan copies into it, and
-	// OpenGL samples it.
-	targetIndex = findImageMemory(reqs, _device, Indium::StorageMode::Private);
+	// Only the GPU touches the internal image in the FD-sharing path;
+	// in the CPU-readback path it is host-visible so GL can upload from it.
+	targetIndex = findImageMemory(reqs, _device, _usesCPUUpload ? Indium::StorageMode::Shared : Indium::StorageMode::Private);
 
 	if (targetIndex == SIZE_MAX) {
 		destroyVulkanObjects();
@@ -348,15 +362,19 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	allocInfo.allocationSize = reqs.size;
 	allocInfo.memoryTypeIndex = targetIndex;
 
-	exportAllocInfo.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
-	exportAllocInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+	if (_usesCPUUpload) {
+		allocInfo.pNext = nullptr;
+	} else {
+		exportAllocInfo.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
+		exportAllocInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
 
-	allocInfo.pNext = &exportAllocInfo;
+		allocInfo.pNext = &exportAllocInfo;
 
-	dedicatedInfo.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
-	dedicatedInfo.image = _internalImage;
+		dedicatedInfo.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+		dedicatedInfo.image = _internalImage;
 
-	exportAllocInfo.pNext = &dedicatedInfo;
+		exportAllocInfo.pNext = &dedicatedInfo;
+	}
 
 	if (DynamicVK::vkAllocateMemory(_device->device(), &allocInfo, nullptr, &_internalMemory) != VK_SUCCESS) {
 		destroyVulkanObjects();
@@ -364,6 +382,22 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	}
 
 	DynamicVK::vkBindImageMemory(_device->device(), _internalImage, _internalMemory, 0);
+
+	if (_usesCPUUpload) {
+		VkImageSubresource subres {};
+		subres.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		subres.mipLevel = 0;
+		subres.arrayLayer = 0;
+		VkSubresourceLayout layout {};
+		DynamicVK::vkGetImageSubresourceLayout(_device->device(), _internalImage, &subres, &layout);
+		_internalOffset = layout.offset;
+		_internalRowPitch = layout.rowPitch;
+
+		if (DynamicVK::vkMapMemory(_device->device(), _internalMemory, 0, reqs.size, 0, &_mappedInternal) != VK_SUCCESS) {
+			destroyVulkanObjects();
+			throw std::runtime_error("Failed to map the memory of a drawable's internal image");
+		}
+	}
 
 	//
 	// transition the images into the general layout
@@ -456,66 +490,95 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		abort();
 	}
 
-	//
-	// import the internal image into an OpenGL texture
-	//
+	if (_usesCPUUpload) {
+		reportGLErrors();
 
-	// get an FD for the memory
-	VkMemoryGetFdInfoKHR getFDInfo {};
+		GLint prevTex = 0;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
 
-	getFDInfo.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
-	getFDInfo.memory = _internalMemory;
-	getFDInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+		glCreateTextures(GL_TEXTURE_2D, 1, &_textureID);
+		reportGLErrors();
+		glTextureParameteri(_textureID, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTextureParameteri(_textureID, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_T, GL_REPEAT);
+		reportGLErrors();
 
-	int fd = -1;
+		glTextureStorage2D(_textureID, 1, GL_RGBA8, _size.width, _size.height);
+		reportGLErrors();
 
-	if (DynamicVK::vkGetMemoryFdKHR(_device->device(), &getFDInfo, &fd) != VK_SUCCESS) {
-		// TODO
-		abort();
+		glBindTexture(GL_TEXTURE_2D, prevTex);
+
+		if (_textureID == 0) {
+			destroyVulkanObjects();
+			throw std::runtime_error("Failed to create the GL texture of a drawable");
+		}
+	} else {
+		//
+		// import the internal image into an OpenGL texture
+		//
+
+		// get an FD for the memory
+		VkMemoryGetFdInfoKHR getFDInfo {};
+
+		getFDInfo.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
+		getFDInfo.memory = _internalMemory;
+		getFDInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+
+		int fd = -1;
+
+		if (DynamicVK::vkGetMemoryFdKHR(_device->device(), &getFDInfo, &fd) != VK_SUCCESS) {
+			// TODO
+			abort();
+		}
+
+		reportGLErrors();
+
+		// import the memory into OpenGL
+		glCreateMemoryObjectsEXT(1, &_memoryObject);
+		reportGLErrors();
+
+		// The memory is a dedicated allocation (VkMemoryDedicatedAllocateInfo
+		// above), and EXT_external_objects requires the memory object to say so
+		// before the import. Some drivers ignore this, others reject the import.
+		GLint dedicated = GL_TRUE;
+		glMemoryObjectParameterivEXT(_memoryObject, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
+		reportGLErrors();
+
+		// this transfers ownership of the FD to OpenGL
+		glImportMemoryFdEXT(_memoryObject, reqs.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd);
+		fd = -1;
+		reportGLErrors();
+
+		GLint prevTex = 0;
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+
+		glCreateTextures(GL_TEXTURE_2D, 1, &_textureID);
+		reportGLErrors();
+		glTextureParameteri(_textureID, GL_TEXTURE_TILING_EXT, linearTiling ? GL_LINEAR_TILING_EXT : GL_OPTIMAL_TILING_EXT);
+		glTextureParameteri(_textureID, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTextureParameteri(_textureID, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_T, GL_REPEAT);
+		reportGLErrors();
+
+		glTextureStorageMem2DEXT(_textureID, 1, GL_RGBA8, _size.width, _size.height, _memoryObject, 0);
+		reportGLErrors();
+
+		glBindTexture(GL_TEXTURE_2D, prevTex);
 	}
-
-	reportGLErrors();
-
-	// import the memory into OpenGL
-	glCreateMemoryObjectsEXT(1, &_memoryObject);
-	reportGLErrors();
-
-	// The memory is a dedicated allocation (VkMemoryDedicatedAllocateInfo
-	// above), and EXT_external_objects requires the memory object to say so
-	// before the import. Some drivers ignore this, others reject the import.
-	GLint dedicated = GL_TRUE;
-	glMemoryObjectParameterivEXT(_memoryObject, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
-	reportGLErrors();
-
-	// this transfers ownership of the FD to OpenGL
-	glImportMemoryFdEXT(_memoryObject, reqs.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd);
-	fd = -1;
-	reportGLErrors();
-
-	GLint prevTex = 0;
-	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
-
-	glCreateTextures(GL_TEXTURE_2D, 1, &_textureID);
-	reportGLErrors();
-	glTextureParameteri(_textureID, GL_TEXTURE_TILING_EXT, linearTiling ? GL_LINEAR_TILING_EXT : GL_OPTIMAL_TILING_EXT);
-	glTextureParameteri(_textureID, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTextureParameteri(_textureID, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTextureParameteri(_textureID, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTextureParameteri(_textureID, GL_TEXTURE_WRAP_T, GL_REPEAT);
-	reportGLErrors();
-
-	glTextureStorageMem2DEXT(_textureID, 1, GL_RGBA8, _size.width, _size.height, _memoryObject, 0);
-	reportGLErrors();
-
-	glBindTexture(GL_TEXTURE_2D, prevTex);
 };
 
 CAMetalDrawableTexture::~CAMetalDrawableTexture() {
 	reportGLErrors();
-	glDeleteTextures(1, &_textureID);
-	reportGLErrors();
-	glDeleteMemoryObjectsEXT(1, &_memoryObject);
-	reportGLErrors();
+	if (_textureID != 0) {
+		glDeleteTextures(1, &_textureID);
+		reportGLErrors();
+	}
+	if (_memoryObject != 0) {
+		glDeleteMemoryObjectsEXT(1, &_memoryObject);
+		reportGLErrors();
+	}
 
 	destroyVulkanObjects();
 };
@@ -538,6 +601,30 @@ void CAMetalDrawableTexture::destroyVulkanObjects() {
 
 GLuint CAMetalDrawableTexture::glTexture() const {
 	return _textureID;
+};
+
+bool CAMetalDrawableTexture::usesCPUUpload() const {
+	return _usesCPUUpload;
+};
+
+void CAMetalDrawableTexture::uploadToGL() {
+	if (!_usesCPUUpload || !_mappedInternal || _textureID == 0) {
+		return;
+	}
+
+	GLint prevRowLen = 0;
+	GLint prevAlign = 4;
+	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prevRowLen);
+	glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevAlign);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(_internalRowPitch / 4));
+	glTextureSubImage2D(_textureID, 0, 0, 0,
+		static_cast<GLsizei>(_size.width), static_cast<GLsizei>(_size.height),
+		GL_RGBA, GL_UNSIGNED_BYTE,
+		static_cast<const uint8_t*>(_mappedInternal) + _internalOffset);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, prevRowLen);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, prevAlign);
+	reportGLErrors();
 };
 
 VkImageView CAMetalDrawableTexture::imageView() {
@@ -695,7 +782,7 @@ void CAMetalDrawableTexture::precommit(std::shared_ptr<Indium::PrivateCommandBuf
 
 bool CAMetalDrawableTexture::needsExportablePresentationSemaphore() const {
 	// only a semaphore that OpenGL imports has to be exportable
-	return _exportsSemaphore;
+	return _exportsSemaphore && !_usesCPUUpload;
 };
 
 bool CAMetalDrawableTexture::waitForRendering() {
@@ -852,16 +939,22 @@ void CAMetalDrawableActual::reset() {
 
 // Called by the compositor with the layer's GL context current.
 void CAMetalDrawableActual::synchronizeRender() {
-	if (!_semaphore) {
-		// nothing was rendered into the drawable, so there is nothing to wait for
-		return;
-	}
-
 	// The previous present's semaphore was imported in this context, and its
 	// wait was queued before this one, so it can go now.
 	if (_glSemaphore != 0) {
 		glDeleteSemaphoresEXT(1, &_glSemaphore);
 		_glSemaphore = 0;
+	}
+
+	if (_texture->usesCPUUpload()) {
+		waitForRenderingOnCPU();
+		_texture->uploadToGL();
+		return;
+	}
+
+	if (!_semaphore) {
+		// nothing was rendered into the drawable, so there is nothing to wait for
+		return;
 	}
 
 	if (!_glImportsSemaphores) {
