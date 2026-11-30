@@ -2,6 +2,7 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSThread.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CATransaction.h>
 #import <QuartzCore/CATransactionPrivate.h>
@@ -18,12 +19,13 @@ NSString *const kCATransactionCompletionBlock =
 @implementation CATransaction
 
 static NSMutableArray *transactionStack() {
-    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
-    id stack = [shared objectForKey: @"CATransactionStack"];
+    NSMutableDictionary *threadDictionary =
+            [[NSThread currentThread] threadDictionary];
+    id stack = [threadDictionary objectForKey: @"CATransactionStack"];
 
     if (stack == nil) {
         stack = [NSMutableArray array];
-        [shared setObject: stack forKey: @"CATransactionStack"];
+        [threadDictionary setObject: stack forKey: @"CATransactionStack"];
     }
 
     return stack;
@@ -73,7 +75,7 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded() {
 // The current thread's commit handlers, one array per phase. They belong to
 // the thread's outermost transaction, whichever group they were added in.
 static NSMutableArray *commitHandlers(CATransactionPhase phase) {
-    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
+    NSMutableDictionary *shared = [[NSThread currentThread] threadDictionary];
     NSMutableArray *phases =
             [shared objectForKey: @"CATransactionCommitHandlers"];
 
@@ -107,7 +109,7 @@ static void runCommitHandlers(CATransactionPhase phase) {
 // The completion blocks of the transactions committed so far in the current
 // outermost transaction, in commit order.
 static NSMutableArray *pendingCompletionBlocks(void) {
-    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
+    NSMutableDictionary *shared = [[NSThread currentThread] threadDictionary];
     NSMutableArray *blocks =
             [shared objectForKey: @"CATransactionCompletionBlocks"];
 
