@@ -246,6 +246,8 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
 @property(nonatomic, readonly) NSImageSymbolConfiguration *symbolConfiguration;
 // Private AppKit spelling of imageWithSystemSymbolName:accessibilityDescription:.
 + (null_unspecified instancetype) _imageWithSystemSymbolName: (null_unspecified NSString *) name;
+// Private: a new image of the receiver's size whose drawn pixels take the color, alpha kept.
+- (NSImage *) _imageByApplyingTintColor: (NSColor *) color;
 
 @end
 

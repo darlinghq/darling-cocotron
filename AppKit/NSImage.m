@@ -2191,6 +2191,22 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                 }
             }
 
+            // A PDF is drawn to a window-backed cache the same way every time, so keep it with the image
+            // instead of making a window (and a layout generation bump) on every draw. Other representations
+            // can draw something else on the next call, so they are not kept.
+            // The window's backing has the screen's scale, so the scale is part of what is cached and of its cost.
+            CGFloat windowScale = [[NSScreen mainScreen] backingScaleFactor];
+            if (!usesDrawingHandler && [uncached isKindOfClass: [NSPDFImageRep class]] &&
+                NS_EXTRA(NSImage, self)->_cacheMode != NSImageCacheNever &&
+                cachedSize.width * cachedSize.height * windowScale * windowScale <= 16 * 1024 * 1024 / 4) {
+                // What else changes the pixels (flipping, background, representations, size) clears the cache.
+                drawingCacheKey = @[
+                    uncached, @([(NSPDFImageRep *)uncached currentPage]), [NSValue valueWithRect: source],
+                    [NSValue valueWithSize: uncachedSize], @(windowScale)
+                ];
+                cachedRep = [[self _drawingHandlerCache] representationForKey: drawingCacheKey];
+            }
+
             if (cachedRep == nil) {
                 // Create a cached image rep to hold our image
                 NSImageRep *cached;
@@ -2269,8 +2285,10 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                         [[self _drawingHandlerCache] setRepresentation: cached
                                 forKey: drawingCacheKey
                                 byteCost: rowBytes * rows];
-                } else if (canCache) {
-                    [self addRepresentation: cached];
+                } else if (drawingCacheKey != nil) {
+                    [[self _drawingHandlerCache] setRepresentation: cached
+                            forKey: drawingCacheKey
+                            byteCost: (NSUInteger) (cachedSize.width * cachedSize.height * windowScale * windowScale * 4)];
                 }
 
                 cachedRep = cached;
@@ -2359,6 +2377,55 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
             operation: operation
              fraction: fraction];
     CGContextRestoreGState(context);
+}
+
+// Private AppKit method that Disk Utility calls. Apple documents no such
+// method, so this follows the documented way to tint a mask image: fill the
+// rectangle with the color, then draw the image over it with
+// NSCompositeDestinationIn, which keeps the color where the image has alpha and
+// scales the color's own alpha by the image's. (Source-atop would paint the
+// image's own alpha opaque for a translucent tint.) The drawing goes into a
+// bitmap, so it needs no window. With no color there is nothing to tint with:
+// the result is a copy.
+- (NSImage *) _imageByApplyingTintColor: (NSColor *) color {
+    if (color == nil)
+        return [[self copy] autorelease];
+
+    NSSize size = [self size];
+    NSRect rect = NSMakeRect(0, 0, size.width, size.height);
+    NSImage *tinted = [[[NSImage alloc] initWithSize: size] autorelease];
+    NSInteger pixelsWide = ceil(size.width), pixelsHigh = ceil(size.height);
+
+    if (pixelsWide < 1 || pixelsHigh < 1)
+        return tinted;
+
+    NSBitmapImageRep *bitmap = [[[NSBitmapImageRep alloc]
+            initWithBitmapDataPlanes: NULL
+                          pixelsWide: pixelsWide
+                          pixelsHigh: pixelsHigh
+                       bitsPerSample: 8
+                     samplesPerPixel: 4
+                            hasAlpha: YES
+                            isPlanar: NO
+                      colorSpaceName: NSDeviceRGBColorSpace
+                         bytesPerRow: 0
+                        bitsPerPixel: 32] autorelease];
+    if (bitmap == nil)
+        return nil;
+
+    [tinted addRepresentation: bitmap];
+    [tinted lockFocusOnRepresentation: bitmap];
+    @try {
+        [color set];
+        NSRectFillUsingOperation(rect, NSCompositeSourceOver);
+        [self drawInRect: rect
+                fromRect: NSZeroRect
+               operation: NSCompositeDestinationIn
+                fraction: 1.0];
+    } @finally {
+        [tinted unlockFocus];
+    }
+    return tinted;
 }
 
 - (NSString *) description {

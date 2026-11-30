@@ -28,6 +28,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSView.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSWindow.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSNotification.h>
 
 @interface NSTextFieldCell (AquaRoundedBezel)
 - (CGFloat) _aquaRoundedBezelHeight;
@@ -219,6 +221,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return NSMakeRect(NSMaxX(rect) - 4 - 14, NSMidY(rect) - 7, 14, 14);
 }
 
+// Shared by the cancel button and Escape: clear, report the change, send the field's action (as the search field does when the
+// user empties it), then resign or reselect.
+- (void) _cancelSearchInView: (NSControl *) view {
+    // setStringValue: ends editing, so the editor has to be read first
+    NSText *editor = [view currentEditor];
+    [view setStringValue: @""];
+    NSDictionary *userInfo = editor != nil
+            ? [NSDictionary dictionaryWithObject: editor forKey: @"NSFieldEditor"]
+            : nil;
+    [[NSNotificationCenter defaultCenter]
+            postNotificationName: NSControlTextDidChangeNotification
+                          object: view
+                        userInfo: userInfo];
+    // lets a search field tell its delegate that searching ended
+    if ([view respondsToSelector: NSSelectorFromString(@"_searchTextDidChange")])
+        [view performSelector: NSSelectorFromString(@"_searchTextDidChange")];
+    if ([view action] != NULL)
+        [view sendAction: [view action] to: [view target]];
+
+    if (_resignsFirstResponderWithCancel)
+        [[view window] makeFirstResponder: nil];
+    else if ([view respondsToSelector: @selector(selectText:)])
+        [(NSTextField *) view selectText: nil];
+}
+
 - (void) _setResignsFirstResponderWithCancel: (BOOL) value {
     _resignsFirstResponderWithCancel = value;
 }
@@ -266,15 +293,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                inRect: [self cancelButtonRectForBounds: frame]
                                ofView: view
                          untilMouseUp: YES]) {
-        [(NSControl *) view setStringValue: @""];
-        // lets a search field tell its delegate that searching ended
-        if ([view respondsToSelector: NSSelectorFromString(@"_searchTextDidChange")])
-            [view performSelector: NSSelectorFromString(@"_searchTextDidChange")];
-
-        if (_resignsFirstResponderWithCancel)
-            [[view window] makeFirstResponder: nil];
-        else if ([view respondsToSelector: @selector(selectText:)])
-            [(NSTextField *) view selectText: nil];
+        [self _cancelSearchInView: (NSControl *) view];
         return YES;
     }
 
