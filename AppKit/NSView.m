@@ -375,8 +375,31 @@ typedef struct __VFlags {
         [self setContentCompressionResistancePriority: priorities.height
                                        forOrientation: NSLayoutConstraintOrientationVertical];
     }
-    // The items of the constraints are this view and its subviews, which are decoded by now.
-    [self addConstraints: [coder decodeObjectForKey: @"NSViewConstraints"]];
+    // The items of the constraints are this view and its subviews, which are decoded by now, and the
+    // views a stack view detached while it was decoded. A detached view is not in the view hierarchy,
+    // and removing a view from its superview removes the constraints that refer to it
+    // (NSView -removeFromSuperview, developer.apple.com), so those constraints are not installed. Any
+    // item in a hierarchy of its own is treated so, not only a view a stack view detached.
+    // Test: appkit-view-decode-constraint-detached-item.m
+    for (NSLayoutConstraint *constraint in [coder decodeObjectForKey: @"NSViewConstraints"]) {
+        if (![self _isDetachedLayoutItem: [constraint firstItem]] &&
+            ![self _isDetachedLayoutItem: [constraint secondItem]])
+            [self addConstraint: constraint];
+    }
+}
+
+// Whether a constraint item is in a view hierarchy of its own, apart from this view's.
+- (BOOL) _isDetachedLayoutItem: (id) item {
+    NSView *view = [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
+
+    if (![view isKindOfClass: [NSView class]])
+        return NO;
+    NSView *top = view, *myTop = self;
+    while ([top superview] != nil)
+        top = [top superview];
+    while ([myTop superview] != nil)
+        myTop = [myTop superview];
+    return top != myTop;
 }
 
 - initWithCoder: (NSCoder *) coder {
