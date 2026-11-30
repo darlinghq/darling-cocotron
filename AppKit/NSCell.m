@@ -39,7 +39,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextView.h>
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSNumberFormatter.h>
-#import <objc/runtime.h>
 
 typedef NS_OPTIONS(unsigned int, NSCellAppleFlags) {
     NSCellAppleFlagOnState              = 1u << 31,
@@ -1106,22 +1105,9 @@ static BOOL bindingValueIsTrue(id value) {
     [(NSNumberFormatter *) NS_EXTRA(NSCell, self)->_formatter setFormat: format];
 }
 
-static const char NSCellEditorDirtyKey;
-
-- (BOOL) _isEditorDirty {
-    return [objc_getAssociatedObject(self, &NSCellEditorDirtyKey) boolValue];
-}
-
-- (void) _setEditorDirty: (BOOL) dirty {
-    objc_setAssociatedObject(self, &NSCellEditorDirtyKey,
-                             dirty ? [NSNumber numberWithBool: YES] : nil,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 - (void) setObjectValue: (id<NSCopying>) value {
     value = [value copyWithZone: NULL];
 
-    [self _setEditorDirty: NO];
     [[self controlView] willChangeValueForKey: @"objectValue"];
     [NS_EXTRA(NSCell, self)->_objectValue release];
     NS_EXTRA(NSCell, self)->_objectValue = value;

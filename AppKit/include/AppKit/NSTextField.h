@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
         CGFloat _preferredMaxLayoutWidth;
         BOOL _automaticTextCompletionEnabled;
         CGFloat _layoutWidth;
+        BOOL _suppressesEditorFlush; // -validateEditing does nothing: the cell is being set while the editor is kept
     NS_EXTRA_IVARS_END(NSTextField)
 }
 
