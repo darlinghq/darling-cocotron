@@ -6,6 +6,9 @@
 // positive width) and pins its clip view's bottom edge to the scroll view's bottom edge; with the
 // scroller sized as an NSScroller the clip view ends 15 points short of it and that constraint
 // conflicts with the clip view's frame.
+// The class methods that size a scroll view for its content (and the content for a frame) use the
+// classes they are given the same way, and a scroll view that has no scroller yet keeps the width
+// of a standard one for its corner view.
 // Not yet measured on macOS: the expected values follow from that application working there.
 // Build: clang -framework AppKit appkit-scroller-class-thickness.m (no ARC)
 #import <AppKit/AppKit.h>
@@ -51,6 +54,48 @@ int main(void) {
     NSScrollView *zero = makeScrollView([ZeroWidthScroller class]);
     CHECK([[zero contentView] frame].size.height == 100);
     CHECK([[zero horizontalScroller] frame].size.height == 0);
+
+    // The class methods take the thickness from the class of each scroller.
+    Class plainClass = [NSScroller class];
+    NSSize frame = NSMakeSize(200, 100);
+    CHECK(NSEqualSizes([NSScrollView contentSizeForFrameSize: frame horizontalScrollerClass: plainClass
+                                       verticalScrollerClass: plainClass borderType: NSNoBorder
+                                                 controlSize: NSControlSizeRegular scrollerStyle: NSScrollerStyleLegacy],
+                       NSMakeSize(200 - legacy, 100 - legacy)));
+    CHECK(NSEqualSizes([NSScrollView contentSizeForFrameSize: frame horizontalScrollerClass: [ZeroWidthScroller class]
+                                       verticalScrollerClass: plainClass borderType: NSNoBorder
+                                                 controlSize: NSControlSizeRegular scrollerStyle: NSScrollerStyleLegacy],
+                       NSMakeSize(200 - legacy, 100)));
+    CHECK(NSEqualSizes([NSScrollView contentSizeForFrameSize: frame horizontalScrollerClass: plainClass
+                                       verticalScrollerClass: [ZeroWidthScroller class] borderType: NSNoBorder
+                                                 controlSize: NSControlSizeRegular scrollerStyle: NSScrollerStyleLegacy],
+                       NSMakeSize(200, 100 - legacy)));
+    CHECK(NSEqualSizes([NSScrollView frameSizeForContentSize: frame horizontalScrollerClass: [ZeroWidthScroller class]
+                                       verticalScrollerClass: plainClass borderType: NSNoBorder
+                                                 controlSize: NSControlSizeRegular scrollerStyle: NSScrollerStyleLegacy],
+                       NSMakeSize(200 + legacy, 100)));
+    CHECK(NSEqualSizes([NSScrollView frameSizeForContentSize: frame horizontalScrollerClass: plainClass
+                                       verticalScrollerClass: [ZeroWidthScroller class] borderType: NSNoBorder
+                                                 controlSize: NSControlSizeRegular scrollerStyle: NSScrollerStyleLegacy],
+                       NSMakeSize(200, 100 + legacy)));
+    // No class, no scroller: nothing is taken.
+    CHECK(NSEqualSizes([NSScrollView contentSizeForFrameSize: frame horizontalScrollerClass: Nil
+                                       verticalScrollerClass: Nil borderType: NSNoBorder
+                                                 controlSize: NSControlSizeRegular scrollerStyle: NSScrollerStyleLegacy],
+                       frame));
+
+    // A table in a scroll view with no vertical scroller: its corner view is as wide as a standard
+    // scroller and one point more.
+    NSScrollView *bare = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 330, 200)] autorelease];
+    NSTableView *table = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)] autorelease];
+    NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier: @"c"] autorelease];
+    [table addTableColumn: column];
+    [bare setScrollerStyle: NSScrollerStyleLegacy];
+    [bare setDocumentView: table];
+    [bare tile];
+    CHECK([bare verticalScroller] == nil);
+    CHECK([[table cornerView] frame].size.width == legacy + 1);
+    CHECK([[table cornerView] frame].origin.x == 330 - legacy);
 
     if (failures == 0)
         printf("PASS appkit-scroller-class-thickness\n");
