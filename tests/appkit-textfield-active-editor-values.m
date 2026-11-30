@@ -1,11 +1,19 @@
 /*
- * Guest test: setting the value of an NSTextField that has an active field editor
- * (setStringValue:, setAttributedStringValue:, setObjectValue:) updates the cell, the field editor
- * and the field's objectValue observers without ending editing, and does not write the field
- * editor's previous text back over the new value (the KVO old value is the value before the call,
- * the new value the one that was set). The field's alignment reaches the field editor's text.
+ * Guest test: the value setters of an NSTextField that has an active field editor (setStringValue:,
+ * setAttributedStringValue:, setObjectValue:, setIntValue:) keep the editor and show the new value in it
+ * (with the field's alignment), and do not write the editor's previous text over the new value: the KVO
+ * old value is the value before the call, the new value the one that was set, even when the editor holds
+ * text the cell has not seen (a programmatic -[NSText setString:] posts no change notification).
+ *
+ * The read path keeps master's behaviour: reading the value of a field that is being edited flushes the
+ * editor into the cell, so [field stringValue] sees a programmatic edit of the editor, and a field whose
+ * editor is rich text reads back the text storage with its attributes.
+ *
  * Also: a text view without a font keeps its paragraph style in the typing attributes and accepts
  * -setFont:nil.
+ *
+ * The KVO observer is removed before the values are read: a read flushes the editor into the cell,
+ * which is itself a change the observer would record.
  */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -57,32 +65,65 @@ int main(void) {
            "makeFirstResponder: on editable NSTextField activates field editor");
 
     [tf setStringValue:@"hello"];
+    id new1 = [[kvoObs.lastNewValue retain] autorelease];
     NSTextView *editorView = (NSTextView *)[tf currentEditor];
     NSParagraphStyle *pStyle = [[editorView textStorage] attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
-    expect([tf currentEditor] != nil && [win firstResponder] == [tf currentEditor] &&
-           [[tf stringValue] isEqualToString:@"hello"] &&
-           [[[tf currentEditor] string] isEqualToString:@"hello"] &&
-           [kvoObs.lastNewValue isEqual:@"hello"] &&
+    expect(editorView != nil && [win firstResponder] == editorView &&
+           [[editorView string] isEqualToString:@"hello"] &&
+           [new1 isEqual:@"hello"] &&
            pStyle != nil && [pStyle alignment] == NSTextAlignmentRight,
            "setStringValue: on active NSTextField updates field editor, KVO, and paragraph alignment without abortEditing");
 
     NSAttributedString *attr = [[[NSAttributedString alloc] initWithString:@"world"] autorelease];
     [tf setAttributedStringValue:attr];
-    expect(editorView != nil && [win firstResponder] == editorView &&
-           [[tf objectValue] isKindOfClass:[NSAttributedString class]] &&
+    id old2 = [[kvoObs.lastOldValue retain] autorelease];
+    id new2 = [[kvoObs.lastNewValue retain] autorelease];
+    expect([tf currentEditor] == editorView && [win firstResponder] == editorView &&
+           [new2 isKindOfClass:[NSAttributedString class]] &&
            [[editorView string] isEqualToString:@"world"] &&
-           [kvoObs.lastOldValue isEqual:@"hello"] &&
+           [old2 isEqual:@"hello"] &&
            [[[editorView textStorage] attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] isEqual:[tf font]],
            "setAttributedStringValue: on active NSTextField updates field editor, KVO old value, and preserves font without abortEditing");
 
     [tf setObjectValue:@"obj"];
-    expect([tf currentEditor] != nil && [win firstResponder] == [tf currentEditor] &&
-           [[tf stringValue] isEqualToString:@"obj"] &&
-           [[[tf currentEditor] string] isEqualToString:@"obj"] &&
-           [kvoObs.lastOldValue isEqual:attr] &&
-           [kvoObs.lastNewValue isEqual:@"obj"],
+    id old3 = [[kvoObs.lastOldValue retain] autorelease];
+    id new3 = [[kvoObs.lastNewValue retain] autorelease];
+    expect([tf currentEditor] == editorView && [win firstResponder] == editorView &&
+           [[editorView string] isEqualToString:@"obj"] &&
+           [old3 isEqual:attr] &&
+           [new3 isEqual:@"obj"],
            "setObjectValue: on active NSTextField updates field editor and KVO without abortEditing");
+
+    // the editor holds text the cell has not seen: the setter's KVO old-value read must not flush it over the new value
+    [editorView setString:@"unseen"];
+    [tf setStringValue:@"fresh"];
+    id old4 = [[kvoObs.lastOldValue retain] autorelease];
+    id new4 = [[kvoObs.lastNewValue retain] autorelease];
+    expect([old4 isEqual:@"obj"] && [new4 isEqual:@"fresh"] && [[editorView string] isEqualToString:@"fresh"],
+           "setStringValue: with unseen editor text: KVO old value is the cell's, the new value wins");
     [tf removeObserver:kvoObs forKeyPath:@"objectValue"];
+    expect([[tf stringValue] isEqualToString:@"fresh"] && [tf currentEditor] == editorView,
+           "the value set over unseen editor text is what the field reads back, and editing continues");
+
+    [tf setIntValue:42];
+    expect([tf currentEditor] == editorView && [[editorView string] isEqualToString:@"42"] && [tf intValue] == 42,
+           "setIntValue: on active NSTextField updates the field editor without abortEditing");
+
+    // reads keep master's behaviour: a read mid-edit flushes the editor into the cell
+    [editorView setString:@"typed"];
+    expect([[tf stringValue] isEqualToString:@"typed"] && [tf currentEditor] == editorView,
+           "[field stringValue] sees a programmatic edit of the field editor that posted no change notification");
+
+    [editorView setRichText:YES];
+    NSFont *bold = [NSFont boldSystemFontOfSize:15];
+    NSAttributedString *richText = [[[NSAttributedString alloc] initWithString:@"rich"
+                                                                    attributes:[NSDictionary dictionaryWithObject:bold forKey:NSFontAttributeName]] autorelease];
+    [[editorView textStorage] setAttributedString:richText];
+    NSAttributedString *readBack = [tf attributedStringValue];
+    expect([[readBack string] isEqualToString:@"rich"] &&
+           [[readBack attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] isEqual:bold] &&
+           [[tf objectValue] isKindOfClass:[NSAttributedString class]],
+           "a field with a rich text editor reads back the text storage with its attributes mid-edit");
 
     NSTextView *bare = [[[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 20)] autorelease];
     [bare setRichText:NO];

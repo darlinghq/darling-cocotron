@@ -20,10 +20,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSControl.h>
 #import <Foundation/NSKeyedArchiver.h>
 
-@interface NSCell (EditorDirty)
-- (BOOL) _isEditorDirty;
-@end
-
 @implementation NSActionCell
 @class NSControl;
 
@@ -104,8 +100,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) _validateEditing {
-    if (![self _isEditorDirty])
-        return;
     if ([_controlView isKindOfClass: [NSControl class]]) {
         [(NSControl *) _controlView validateEditing];
     }
