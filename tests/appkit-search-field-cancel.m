@@ -71,12 +71,19 @@ int main(void) {
     CHECK([[field stringValue] length] == 0);
     CHECK(changes == 1);
 
-    // a click where the cancel button would be does nothing while the field is empty (the button is not drawn)
+    // a click where the cancel button would be does nothing while the field is empty (the button is not
+    // drawn): no notification and no action either
+    ActionCounter *counter = [[[ActionCounter alloc] init] autorelease];
+    [field setTarget: counter];
+    [field setAction: @selector(fired:)];
     [[field cell] trackMouse: mouseUp(win, field, NSMakePoint(NSMidX(cancel), NSMidY(cancel)), 4)
                       inRect: [field bounds]
                       ofView: field
                 untilMouseUp: NO];
     CHECK(changes == 1);
+    CHECK(counter.count == 0);
+    [field setTarget: nil];
+    [field setAction: NULL];
 
     // Escape in the field editor does the same
     [field setStringValue: @"esc"];
@@ -106,7 +113,6 @@ int main(void) {
     CHECK(changes == 2);
 
     // the field's action is sent
-    ActionCounter *counter = [[[ActionCounter alloc] init] autorelease];
     [field setTarget: counter];
     [field setAction: @selector(fired:)];
     [field setStringValue: @"again"];
