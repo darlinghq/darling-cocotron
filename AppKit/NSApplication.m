@@ -3336,6 +3336,31 @@ BOOL NSApplicationLoad(void) {
 
 @end
 
+// The application's speech (Edit > Speech, and WebKit's context menu, which asks -isSpeaking to choose
+// between "Start Speaking" and "Stop Speaking"). macOS answers all three (macOS 27.2.1: -isSpeaking is NO
+// while nothing speaks, -stopSpeaking: does nothing then; notes/macos-observations/nsapplication-speech.md).
+// Darling has no speech synthesizer (NSSpeechSynthesizer is a stub), so nothing is ever spoken: a request to
+// speak is logged once and dropped. Without these, WebKit's context menu in a WKWebView threw
+// "unrecognized selector" and Teams' sign-in window crashed on a right click.
+@implementation NSApplication (NSSpeech)
+
+- (BOOL) isSpeaking {
+    return NO;
+}
+
+- (void) speakString: (NSString *) string {
+    static BOOL logged = NO;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"-[NSApplication speakString:]: no speech synthesizer in Darling, the text is not spoken");
+    }
+}
+
+- (void) stopSpeaking: (id) sender {
+}
+
+@end
+
 @implementation NSApplication (NSApplicationPerformanceTesting)
 
 - (void) startedTest: (NSString *) name {
