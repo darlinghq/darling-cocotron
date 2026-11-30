@@ -2191,6 +2191,22 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                 }
             }
 
+            // A PDF is drawn to a window-backed cache the same way every time, so keep it with the image
+            // instead of making a window (and a layout generation bump) on every draw. Other representations
+            // can draw something else on the next call, so they are not kept.
+            if (!usesDrawingHandler && [uncached isKindOfClass: [NSPDFImageRep class]] &&
+                NS_EXTRA(NSImage, self)->_cacheMode != NSImageCacheNever &&
+                cachedSize.width * cachedSize.height <= 16 * 1024 * 1024 / 4) {
+                drawingCacheKey = @[
+                    uncached, @([(NSPDFImageRep *)uncached currentPage]),
+                    [NSValue valueWithRect: source], [NSValue valueWithSize: cachedSize],
+                    @(NS_EXTRA(NSImage, self)->_isFlipped),
+                    NS_EXTRA(NSImage, self)->_backgroundColor ?: (id)[NSNull null]
+                ];
+                cachedRep = [[self _drawingHandlerCache] representationForKey: drawingCacheKey];
+                drawingCacheGeneration = [[self _drawingHandlerCache] generation];
+            }
+
             if (cachedRep == nil) {
                 // Create a cached image rep to hold our image
                 NSImageRep *cached;
@@ -2269,8 +2285,11 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                         [[self _drawingHandlerCache] setRepresentation: cached
                                 forKey: drawingCacheKey
                                 byteCost: rowBytes * rows];
-                } else if (canCache) {
-                    [self addRepresentation: cached];
+                } else if (drawingCacheKey != nil &&
+                           drawingCacheGeneration == [[self _drawingHandlerCache] generation]) {
+                    [[self _drawingHandlerCache] setRepresentation: cached
+                            forKey: drawingCacheKey
+                            byteCost: (NSUInteger) cachedSize.width * (NSUInteger) cachedSize.height * 4];
                 }
 
                 cachedRep = cached;
