@@ -53,6 +53,10 @@ const NSNotificationName NSControlWillBeginContinuousTrackingNotification =
 const NSNotificationName NSControlDidEndContinuousTrackingNotification =
         @"NSControlDidEndContinuousTrackingNotification";
 
+@interface NSCell (EditorDirty)
+- (void) _setEditorDirty: (BOOL) dirty;
+@end
+
 @implementation NSControl
 
 // Controls resist growing taller than their content (observed on macOS 10.14.4 and 26.7.3).
@@ -791,6 +795,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 - (void) textDidBeginEditing: (NSNotification *) note {
     if ([note object] != NS_EXTRA(NSControl, self)->_currentEditor)
         return;
+    [[self selectedCell] _setEditorDirty: YES];
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSControlTextDidBeginEditingNotification
@@ -815,6 +820,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
     if ([note object] != NS_EXTRA(NSControl, self)->_currentEditor)
         return;
 
+    [[self selectedCell] _setEditorDirty: YES];
     // FIX, Add formatter logic here
     [[self selectedCell] setStringValue: [[note object] string]];
 
