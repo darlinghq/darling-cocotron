@@ -64,19 +64,34 @@ int main(void) {
 	expect(CAMetalDrawableGLHasDeviceUUID(otherDevice) == (match == CAMetalDrawableGLSameDevice),
 		"the boolean answer is true only for the same device");
 
-	// What the context does with the UUID query decides which of the other two answers it gets: a context that
-	// lists a device and raises an error when asked for its UUID (Mesa's Asahi driver) must be told apart from one
-	// that gives out a UUID that is not ours (llvmpipe).
+	// What the context does with the UUID queries decides which of the other two answers it gets: a context with
+	// a device that refuses to give out its UUID (Mesa's Asahi driver) must be told apart from one whose devices
+	// all give out a UUID that is not ours (llvmpipe). On a host with several GPUs it is the devices together that
+	// decide, as the probe looks at all of them: one that refuses makes the answer "refused", whichever the
+	// others report.
 	GLint deviceCount = 0;
 	glGetIntegerv(GL_NUM_DEVICE_UUIDS_EXT, &deviceCount);
 	CAMetalDrawableGLClearErrors();
-	GLubyte reported[GL_UUID_SIZE_EXT];
+	int refusing = 0;
+	const GLubyte* givenOut = NULL;
+	GLubyte reported[16][GL_UUID_SIZE_EXT];
+	for (GLint i = 0; i < deviceCount && i < 16; ++i) {
+		glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, i, reported[i]);
+		if (glGetError() != GL_NO_ERROR) {
+			++refusing;
+		} else if (givenOut == NULL) {
+			givenOut = reported[i];
+		}
+	}
 	if (deviceCount > 0) {
-		glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT, 0, reported);
-		bool refuses = glGetError() != GL_NO_ERROR;
-		printf("the context lists %d device(s) and %s its UUID\n", deviceCount, refuses ? "refuses" : "gives out");
-		expect(match == (refuses ? CAMetalDrawableGLDeviceUUIDRefused : CAMetalDrawableGLOtherDevice),
-			"a context that refuses the UUID is told apart from one that reports another device");
+		printf("the context lists %d device(s), %d refuse their UUID\n", deviceCount, refusing);
+		expect(match == (refusing > 0 ? CAMetalDrawableGLDeviceUUIDRefused : CAMetalDrawableGLOtherDevice),
+			"a context with a device that refuses its UUID is told apart from one that reports other devices");
+		if (givenOut != NULL) {
+			// A device that gives out its UUID is found even when another one refuses.
+			expect(CAMetalDrawableGLMatchDeviceUUID(givenOut) == CAMetalDrawableGLSameDevice,
+				"the UUID of a device that gives it out is the same device");
+		}
 	} else {
 		expect(match == CAMetalDrawableGLSameDevice, "a context that lists no device is not told apart from the Metal device");
 	}
