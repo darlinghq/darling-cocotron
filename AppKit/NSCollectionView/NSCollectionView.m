@@ -36,6 +36,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSNotification.h>
 #include <math.h>
 
+// Private, named by Notes. No public source gives the values (GUESS: the names)
+// or whether the real symbols are data (GUESS: string keys, from their "Key"
+// suffix), and nothing in this tree reads them. Notes binds all three; only the
+// first was the wall, the other two are its siblings, which the next run would
+// stop on. They live here because NSCollectionViewFlowLayout has no source file
+// of its own in this tree.
+NSString *const NSFlowLayoutCommonRowHorizontalAlignmentKey =
+        @"NSFlowLayoutCommonRowHorizontalAlignmentKey";
+NSString *const NSFlowLayoutLastRowHorizontalAlignmentKey =
+        @"NSFlowLayoutLastRowHorizontalAlignmentKey";
+NSString *const NSFlowLayoutRowVerticalAlignmentKey =
+        @"NSFlowLayoutRowVerticalAlignmentKey";
+
 // Exported by AppKit but not declared in the public headers.
 APPKIT_EXPORT NSString *const NSCollectionElementKindSelectionRectIndicator;
 NSString *const NSCollectionElementKindSelectionRectIndicator =
