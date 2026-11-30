@@ -73,6 +73,8 @@
 @property(copy) NSArray *accessibilityVisibleChildren;
 @property(copy) NSArray *accessibilityContents;
 @property(copy) NSArray *accessibilityLinkedUIElements;
+// GUESS: stored and answered back like the other properties that have no backend.
+@property(copy) NSArray *accessibilitySharedFocusElements;
 @property(copy) NSArray *accessibilityServesAsTitleForUIElements;
 @property(assign) id accessibilityTitleUIElement;
 @property(assign) id accessibilityWindow;
