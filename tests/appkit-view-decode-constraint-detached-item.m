@@ -11,9 +11,12 @@
 // The archive is written with the hidden view still attached; it is decoded with the stack view's
 // detaches-hidden-views setting on, as a nib of a stack view that detaches hidden views says (NSStackView does
 // not write that key itself).
+// The skipped constraint is logged, so a nib that loses one is noticed.
 // Build: clang -framework AppKit appkit-view-decode-constraint-detached-item.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -68,11 +71,24 @@ int main(void) {
     [archiver finishEncoding];
     [archiver release];
 
+    // The skipped constraint is reported on stderr.
+    fflush(stderr);
+    int savedStderr = dup(2);
+    FILE *capture = tmpfile();
+    dup2(fileno(capture), 2);
     DetachingUnarchiver *unarchiver = [[DetachingUnarchiver alloc] initForReadingWithData: data];
     [unarchiver setRequiresSecureCoding: NO];
     NSView *decoded = [[unarchiver decodeObjectForKey: @"root"] retain];
     [unarchiver finishDecoding];
     [unarchiver release];
+    fflush(stderr);
+    dup2(savedStderr, 2);
+    close(savedStderr);
+    rewind(capture);
+    char logged[4096] = {0};
+    fread(logged, 1, sizeof(logged) - 1, capture);
+    fclose(capture);
+    CHECK(strstr(logged, "Decoded constraint not installed") != NULL);
 
     NSStackView *decodedStack = (NSStackView *) [[decoded subviews] firstObject];
     CHECK([decodedStack isKindOfClass: [NSStackView class]]);

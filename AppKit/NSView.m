@@ -382,8 +382,11 @@ typedef struct __VFlags {
     // item in a hierarchy of its own is treated so, not only a view a stack view detached.
     // Test: appkit-view-decode-constraint-detached-item.m
     for (NSLayoutConstraint *constraint in [coder decodeObjectForKey: @"NSViewConstraints"]) {
-        if (![self _isDetachedLayoutItem: [constraint firstItem]] &&
-            ![self _isDetachedLayoutItem: [constraint secondItem]])
+        if ([self _isDetachedLayoutItem: [constraint firstItem]] ||
+            [self _isDetachedLayoutItem: [constraint secondItem]])
+            NSLog(@"Decoded constraint not installed, an item is outside the view hierarchy: %@ (items %@ and %@)",
+                  constraint, [[constraint firstItem] class], [[constraint secondItem] class]);
+        else
             [self addConstraint: constraint];
     }
 }
