@@ -42,7 +42,7 @@ static int check(const char *name) {
 }
 
 int main(void) {
-    static const char *names[] = { "CGBitmapContextCreateWithDictionary", "CGSCopySpaces" };
+    static const char *names[] = { "CGBitmapContextCreateWithDictionary", "CGSCopySpaces", "CGSDisableUpdateToken", "CGSReenableUpdateToken", "CGFontGetParserFont" };
     int failures = 0;
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) failures += check(names[i]);
     if (failures == 0) printf("PASS: the private CoreGraphics names fail loudly\n");
