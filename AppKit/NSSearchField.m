@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSearchField.h>
 #import <AppKit/NSSearchFieldCell.h>
 #import <AppKit/NSBezierPath.h>
+#import <AppKit/NSWindow.h>
 #import <objc/runtime.h>
 
 // centersPlaceholder lives outside the instance: the ivar layout is fixed
@@ -28,6 +29,7 @@ static char centersPlaceholderKey;
 @interface NSSearchFieldCell (NSSearchFieldLayout)
 - (NSRect) _searchTextRectForBounds: (NSRect) rect;
 - (NSRect) _searchButtonRectForBounds: (NSRect) rect;
+- (void) _cancelSearchInView: (NSControl *) view;
 @end
 
 @implementation NSSearchField
@@ -161,6 +163,13 @@ static char centersPlaceholderKey;
 - (void) textDidChange: (NSNotification *) note {
     [super textDidChange: note];
     [self _searchTextDidChange];
+}
+
+- (void) cancelOperation: (id) sender {
+    if ([[self stringValue] length] > 0)
+        [[self _searchCell] _cancelSearchInView: self];
+    else
+        [[self window] makeFirstResponder: nil];
 }
 
 @end

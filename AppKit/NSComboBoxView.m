@@ -388,6 +388,10 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
     _keyboardUIState = KEYBOARD_CANCEL;
 }
 
+- (void) cancelOperation: (id) sender {
+    [self cancel: sender];
+}
+
 - (void) insertNewline: (id) sender {
     _keyboardUIState = KEYBOARD_OK;
 }
