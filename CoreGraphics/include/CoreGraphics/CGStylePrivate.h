@@ -106,6 +106,7 @@ typedef struct CGColorMatrixStyle CGColorMatrixStyle;
 extern CFTypeID CGStyleGetTypeID(void);
 extern CGStyleRef CGStyleRetain(CGStyleRef style);
 extern void CGStyleRelease(CGStyleRef style);
+extern bool CGStyleEqualToStyle(CGStyleRef a, CGStyleRef b);
 // A shadow offset by offset (in base space) and blurred by radius; a NULL
 // colour gives the default shadow colour, black at a third opacity.
 extern CGStyleRef CGStyleCreateShadow2(CGSize offset, CGFloat radius, CGColorRef color);
