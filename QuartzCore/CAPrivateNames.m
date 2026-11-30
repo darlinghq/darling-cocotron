@@ -35,10 +35,7 @@ NSString *const kCASnapshotMode = @"mode";
 NSString *const kCASnapshotModeLayer = @"modeLayer";
 NSString *const kCASnapshotReuseBackdropContents = @"reuseBackdrops";
 NSString *const kCASnapshotTransform = @"transform";
-NSString *const kCAContextIgnoresHitTest = @"ignoresHitTest";
-NSString *const kCAContextDisplayName = @"displayName";
 NSString *const kCAPackageTypeArchive = @"com.apple.coreanimation-archive";
-NSString *const kCAContentsScalingRepeat = @"repeat";
 NSString *const kCAContentsFormatRGBA8ColorRGBA8LinearGlyphMask = @"RGBA8ColorRGBA8Mask";
 
 // Private layer class (Podcasts). It exists on the real Mac (probe 12, darling_probe12.txt line 21). GUESS, not in

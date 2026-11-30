@@ -9,15 +9,6 @@ const CFStringRef kCTFontManagerErrorDomain = CFSTR("com.apple.CoreText.CTFontMa
 const CFStringRef kCTFontManagerErrorFontURLsKey = CFSTR("CTFontManagerErrorFontURLs");
 const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = CFSTR("CTFontManagerFontChangedNotification");
 
-// Behaviour unknown (NEEDS-REAL-MAC); does nothing.
-void CTFontManagerEnableSystemVisibleFonts(void)
-{
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSLog(@"Stub called: CTFontManagerEnableSystemVisibleFonts (further calls are not logged)");
-    });
-}
-
 // The registration lasts for the process. A font that was not made from font data (CGFontCreateWithDataProvider)
 // has no data to register: kCTFontManagerErrorInvalidFontData. UNVERIFIED against macOS: the code for that case.
 bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef* error)
