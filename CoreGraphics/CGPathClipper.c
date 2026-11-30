@@ -208,3 +208,148 @@ done:
     return ok;
 }
 
+typedef struct {
+    Pt p;
+    size_t slot;
+} Entry;
+
+static int entryCompare(const void *x, const void *y) {
+    const Entry *a = x, *b = y;
+    int c = lexCompare(a->p, b->p);
+    return c != 0 ? c : (a->slot > b->slot) - (a->slot < b->slot);
+}
+
+static int recCompare(const void *x, const void *y) {
+    const Rec *a = x, *b = y;
+    if (a->u != b->u)
+        return a->u < b->u ? -1 : 1;
+    return (a->v > b->v) - (a->v < b->v);
+}
+
+// Step 2: `verts` gets the distinct points in ascending (x, y) order, `recs` the distinct edges that change the
+// winding number of either input.
+static bool mergeEdges(const Vec *edges, double eps, Vec *verts, Vec *recs) {
+    Vec entries = VEC(Entry);
+    size_t *ids = malloc((edges->count * 2 + 1) * sizeof(size_t));
+    bool ok = false;
+    if (ids == NULL)
+        goto done;
+    for (size_t i = 0; i < edges->count; i++) {
+        Seg e = AT(edges, Seg, i);
+        Entry first = { e.a, 2 * i }, second = { e.b, 2 * i + 1 };
+        if (!vecPush(&entries, &first) || !vecPush(&entries, &second))
+            goto done;
+    }
+    if (entries.count > 0)
+        qsort(entries.data, entries.count, sizeof(Entry), entryCompare);
+    for (size_t i = 0; i < entries.count; i++) {
+        Entry e = AT(&entries, Entry, i);
+        size_t id = verts->count;
+        for (size_t j = verts->count; j-- > 0 && AT(verts, Pt, j).x >= e.p.x - eps;) {
+            if (fabs(AT(verts, Pt, j).y - e.p.y) <= eps) {
+                id = j;
+                break;
+            }
+        }
+        if (id == verts->count && !vecPush(verts, &e.p))
+            goto done;
+        ids[e.slot] = id;
+    }
+    for (size_t i = 0; i < edges->count; i++) {
+        size_t u = ids[2 * i], v = ids[2 * i + 1];
+        int sign = 1;
+        if (u == v)
+            continue;
+        if (u > v) {
+            size_t t = u;
+            u = v;
+            v = t;
+            sign = -1;
+        }
+        int src = AT(edges, Seg, i).src;
+        Rec r = { u, v, src == 0 ? sign : 0, src == 1 ? sign : 0 };
+        if (!vecPush(recs, &r))
+            goto done;
+    }
+    if (recs->count > 0)
+        qsort(recs->data, recs->count, sizeof(Rec), recCompare);
+    size_t kept = 0;
+    for (size_t i = 0; i < recs->count; i++) {
+        Rec r = AT(recs, Rec, i);
+        if (kept > 0 && AT(recs, Rec, kept - 1).u == r.u && AT(recs, Rec, kept - 1).v == r.v) {
+            AT(recs, Rec, kept - 1).na += r.na;
+            AT(recs, Rec, kept - 1).nb += r.nb;
+        } else {
+            AT(recs, Rec, kept++) = r;
+        }
+    }
+    recs->count = kept;
+    kept = 0;
+    for (size_t i = 0; i < recs->count; i++) {
+        if (AT(recs, Rec, i).na != 0 || AT(recs, Rec, i).nb != 0)
+            AT(recs, Rec, kept++) = AT(recs, Rec, i);
+    }
+    recs->count = kept;
+    ok = true;
+done:
+    free(ids);
+    vecFree(&entries);
+    return ok;
+}
+
+static bool inside(int winding, bool evenOdd) {
+    return evenOdd ? (winding & 1) != 0 : winding != 0;
+}
+
+static bool combine(CGClipOperation op, bool a, bool b) {
+    switch (op) {
+    case kCGClipUnion:
+        return a || b;
+    case kCGClipIntersection:
+        return a && b;
+    case kCGClipDifference:
+        return a && !b;
+    case kCGClipSymmetricDifference:
+        return a != b;
+    }
+    return false;
+}
+
+static int dirCompare(const void *x, const void *y) {
+    const Dir *a = x, *b = y;
+    if (a->from != b->from)
+        return a->from < b->from ? -1 : 1;
+    return (a->to > b->to) - (a->to < b->to);
+}
+
+// Step 3: the border edges of the result, each pointing so that the result lies on its left.
+static bool borderEdges(const Vec *verts, const Vec *recs, CGClipOperation op, bool evenOdd, Vec *dirs) {
+    for (size_t i = 0; i < recs->count; i++) {
+        Rec e = AT(recs, Rec, i);
+        Pt p = AT(verts, Pt, e.u), q = AT(verts, Pt, e.v);
+        Pt m = { (p.x + q.x) / 2, (p.y + q.y) / 2 };
+        int wa = 0, wb = 0;
+        // Edges point toward larger (x, y), so that, as seen from the sheared plane x + epsilon * y that makes
+        // vertical edges slant, every edge runs left to right: the left side of e is "above" it.
+        for (size_t j = 0; j < recs->count; j++) {
+            Rec f = AT(recs, Rec, j);
+            Pt fp = AT(verts, Pt, f.u), fq = AT(verts, Pt, f.v);
+            // half open in (x, y): a ray through a vertex counts exactly one of its two edges
+            if (j != i && lexCompare(fp, m) <= 0 && lexCompare(m, fq) < 0 && orient(fp, fq, m) > 0) {
+                wa += f.na;
+                wb += f.nb;
+            }
+        }
+        bool belowIn = combine(op, inside(wa, evenOdd), inside(wb, evenOdd));
+        bool aboveIn = combine(op, inside(wa + e.na, evenOdd), inside(wb + e.nb, evenOdd));
+        if (belowIn == aboveIn)
+            continue;
+        Dir d = aboveIn ? (Dir){ e.u, e.v } : (Dir){ e.v, e.u };
+        if (!vecPush(dirs, &d))
+            return false;
+    }
+    if (dirs->count > 0)
+        qsort(dirs->data, dirs->count, sizeof(Dir), dirCompare);
+    return true;
+}
+
