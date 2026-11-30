@@ -1352,17 +1352,26 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 
     BOOL moved = !NSEqualPoints(frame.origin, _frame.origin);
     BOOL sized = !NSEqualSizes(frame.size, _frame.size);
-    // The size a compositor configures for a tiled or maximized window is binding (xdg-shell), and the compositor
-    // shows a window of another size cropped. An application that chooses its own size anyway (GoPro Player sizes
-    // its window to its video once that has loaded) is given the size it has back, as it is when a configure changes it.
+    // A window the compositor maximized or tiled is shown cropped when its surface has another size than the one
+    // configured (xdg-shell makes the configured size binding for maximized and fullscreen windows only, but sway
+    // lays a tiled window out at its configured size whatever the surface). An application that chooses its own
+    // size anyway (GoPro Player sizes its window to its video once that has loaded) is given the size the window
+    // has back, as it is when a configure changes it. A window that cannot be resized keeps the size its
+    // application chose, as in -applyConfigure, and the same request is not refused twice: an application that
+    // sets its size on every resize would keep the window resizing for ever.
+    BOOL resizable = (_styleMask & NSWindowStyleMaskResizable) != 0;
     if (sized && _configured && _popupParent == nil && !_pendingFullscreen && !_pendingResizing &&
-        (_pendingTiled || _pendingMaximized))
+        (_pendingMaximized || (_pendingTiled && resizable)) &&
+        !(NSEqualSizes(frame.size, _refusedSize) && NSEqualSizes(_frame.size, _refusedAgainst)))
     {
+        _refusedSize = frame.size;
+        _refusedAgainst = _frame.size;
         frame.size = _frame.size;
         sized = NO;
         [_display performAfterRunLoopPass: ^{
+          // Nothing to tell the window when it already has the size it was given back.
           NSWindow *delegate = self->_delegate;
-          if (delegate != nil)
+          if (delegate != nil && !NSEqualSizes([delegate frame].size, self->_frame.size))
               [delegate platformWindow: self frameChanged: self->_frame didSize: YES];
         }];
     }
@@ -1837,6 +1846,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _pendingHeight = (int32_t) ceil(_frame.size.height) + (clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0);
     }
     _maximized = _pendingMaximized;
+    // A window that is neither tiled nor maximized any more may be refused a size again later (see -setFrame:).
+    if (!_pendingTiled && !_pendingMaximized)
+        _refusedSize = _refusedAgainst = NSZeroSize;
     if (decorationChanged) {
         [_context release];
         _context = nil;
@@ -1890,8 +1902,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // a size the compositor chose while it handled our request for the decoration mode (the configures that come
     // before its answer to the sync that follows the request): a compositor that draws the title bar takes it out
     // of the old frame. The client keeps the size it chose since, and the compositor sees it at the next commit. A compositor that
-    // resizes the window to another size is obeyed, also back to a size of the past. Where xdg-shell makes the
-    // size binding (maximized, fullscreen, tiled, being resized) the size is always taken. Neither is a configure that was
+    // resizes the window to another size is obeyed, also back to a size of the past. Where the size is binding
+    // (xdg-shell says so for maximized and fullscreen windows; the compositors we know lay a tiled window or one that
+    // is being resized out at the configured size) the size is always taken. Neither is a configure that was
     // received before the commit of the size the application set with -setFrame: (see -configured:).
     BOOL binding = _popupParent != nil || _pendingFullscreen || _pendingMaximized || _pendingTiled || _pendingResizing;
     CGSize committed = [_cgsWindow presentedBackingLogicalSize];
