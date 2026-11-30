@@ -75,7 +75,7 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded() {
 // The current thread's commit handlers, one array per phase. They belong to
 // the thread's outermost transaction, whichever group they were added in.
 static NSMutableArray *commitHandlers(CATransactionPhase phase) {
-    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
+    NSMutableDictionary *shared = [[NSThread currentThread] threadDictionary];
     NSMutableArray *phases =
             [shared objectForKey: @"CATransactionCommitHandlers"];
 
@@ -109,7 +109,7 @@ static void runCommitHandlers(CATransactionPhase phase) {
 // The completion blocks of the transactions committed so far in the current
 // outermost transaction, in commit order.
 static NSMutableArray *pendingCompletionBlocks(void) {
-    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
+    NSMutableDictionary *shared = [[NSThread currentThread] threadDictionary];
     NSMutableArray *blocks =
             [shared objectForKey: @"CATransactionCompletionBlocks"];
 
