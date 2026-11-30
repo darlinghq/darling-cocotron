@@ -75,6 +75,27 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
     [coder encodeObject: [self target] forKey: @"NSTarget"];
 }
 
+// Sets the defaults of a new item. -initWithCoder: calls this instead of the overridable
+// -initWithTitle:action:keyEquivalent:, which a subclass need not have (a Swift subclass that only
+// inherits init(coder:) does not, and a call to it there is a fatal error).
+static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, NSString *keyEquivalent) {
+    self->_title = [title copy];
+    objc_storeWeak(&NS_EXTRA(NSMenuItem, self)->_target, nil);
+    NS_EXTRA(NSMenuItem, self)->_action = action;
+    NS_EXTRA(NSMenuItem, self)->_keyEquivalent = [keyEquivalent copy];
+    NS_EXTRA(NSMenuItem, self)->_keyEquivalentModifierMask = NSCommandKeyMask;
+    NS_EXTRA(NSMenuItem, self)->_mnemonic = @"";
+    NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = 0;
+    NS_EXTRA(NSMenuItem, self)->_submenu = nil;
+    NS_EXTRA(NSMenuItem, self)->_tag = -1;
+    NS_EXTRA(NSMenuItem, self)->_indentationLevel = 0;
+    NS_EXTRA(NSMenuItem, self)->_enabled = YES;
+    NS_EXTRA(NSMenuItem, self)->_hidden = NO;
+    // The documented defaults: a check mark for the on state, a dash for the mixed state and nothing for off.
+    NS_EXTRA(NSMenuItem, self)->_onStateImage = [[NSImage imageNamed: @"NSMenuCheckmark"] retain];
+    NS_EXTRA(NSMenuItem, self)->_mixedStateImage = [[NSImage imageNamed: @"NSMenuMixedState"] retain];
+}
+
 - initWithCoder: (NSCoder *) coder {
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
@@ -86,7 +107,7 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
         if (actionString) {
             action = NSSelectorFromString(actionString);
         }
-        [self initWithTitle: title action: action keyEquivalent: keyEquivalent];
+        setMenuItemDefaults(self, title, action, keyEquivalent);
         id target = [coder decodeObjectForKey: @"NSTarget"];
         [self setTarget: target];
 
@@ -155,22 +176,7 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
                action: (SEL) action
         keyEquivalent: (NSString *) keyEquivalent
 {
-    _title = [title copy];
-    objc_storeWeak(&NS_EXTRA(NSMenuItem, self)->_target, nil);
-    NS_EXTRA(NSMenuItem, self)->_action = action;
-    NS_EXTRA(NSMenuItem, self)->_keyEquivalent = [keyEquivalent copy];
-    NS_EXTRA(NSMenuItem, self)->_keyEquivalentModifierMask = NSCommandKeyMask;
-    NS_EXTRA(NSMenuItem, self)->_mnemonic = @"";
-    NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = 0;
-    NS_EXTRA(NSMenuItem, self)->_submenu = nil;
-    NS_EXTRA(NSMenuItem, self)->_tag = -1;
-    NS_EXTRA(NSMenuItem, self)->_indentationLevel = 0;
-    NS_EXTRA(NSMenuItem, self)->_enabled = YES;
-    NS_EXTRA(NSMenuItem, self)->_hidden = NO;
-    // The documented defaults: a check mark for the on state, a dash for the mixed state and nothing for off.
-    NS_EXTRA(NSMenuItem, self)->_onStateImage = [[NSImage imageNamed: @"NSMenuCheckmark"] retain];
-    NS_EXTRA(NSMenuItem, self)->_mixedStateImage = [[NSImage imageNamed: @"NSMenuMixedState"] retain];
-
+    setMenuItemDefaults(self, title, action, keyEquivalent);
     return self;
 }
 
