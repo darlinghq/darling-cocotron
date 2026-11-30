@@ -128,6 +128,11 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) viewDidDisappear {
 }
 
+// GUESS (not in the public documentation, not observed): the base implementation does nothing. A subclass that
+// overrides it calls super, and GoPro Player's export options view calls it on a child controller it embeds.
+- (void) updateViewConstraints {
+}
+
 - (BOOL) isViewLoaded {
     return _view != nil;
 }
