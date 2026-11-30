@@ -1013,6 +1013,18 @@ CGRect CTFontGetBoundingBox(CTFontRef self) {
     return [ktFont(self) boundingRect];
 }
 
+// The widest advance of any glyph of the face. Horizontal layout only, so no vertical advance. The signature (a
+// font in, a size out) is a GUESS from the name and from the AppKit counterpart -[NSFont maximumAdvancement]
+// (rung 6: nothing public declares it).
+CGSize CTFontGetMaximumAdvance(CTFontRef font) {
+    return [ktFont(font) maximumAdvancement];
+}
+
+// No font of this CoreText is vertical: its layout is horizontal only. Signature a GUESS from the name.
+bool CTFontIsVertical(CTFontRef font) {
+    return false;
+}
+
 CGFloat CTFontGetUnderlinePosition(CTFontRef self) {
     return [ktFont(self) underlinePosition];
 }
@@ -1120,6 +1132,18 @@ double CTFontGetAdvancesForGlyphs(CTFontRef font, CTFontOrientation orientation,
     }
 
     return sum;
+}
+
+// Signature: rung 1, the open WebKit SPI header (CoreTextSPI.h) and how WebKit calls it (FontCoreText.cpp, where it
+// replaces CTFontGetAdvancesForGlyphs for one glyph). Semantics: GUESS (rung 6), inferred from the name and that use:
+// every entry of advances gets the advance of its own glyph, not a running sum. Approximation: the rendering style
+// (antialiasing, subpixel positioning and quantization flags) is ignored, so advances are those of
+// CTFontGetAdvancesForGlyphs. NEEDS-REAL-MAC: whether a style changes the advances.
+void CTFontGetUnsummedAdvancesForGlyphsAndStyle(CTFontRef font, CTFontOrientation orientation,
+                                                CGFontRenderingStyle style, const CGGlyph *glyphs,
+                                                CGSize *advances, CFIndex count)
+{
+    CTFontGetAdvancesForGlyphs(font, orientation, glyphs, advances, count);
 }
 
 CGRect CTFontGetOpticalBoundsForGlyphs(CTFontRef font, const CGGlyph *glyphs,
