@@ -1409,7 +1409,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // a blank bitmap, which the contents path would then upload over _tex.
 - (void)display
 {
-	[NS_EXTRA(CALayer, self)->_context startTimerIfNeeded];
+	[self _startContextTimer];
 }
 
 //

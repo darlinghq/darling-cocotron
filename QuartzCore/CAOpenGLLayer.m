@@ -382,7 +382,7 @@ static IOSurfaceRef createFrameSurface(GLsizei width, GLsizei height) {
             CGLUnlockContext(layerContext);
         }
 
-        [NS_EXTRA(CALayer, self)->_context startTimerIfNeeded];
+        [self _startContextTimer];
     }
 }
 

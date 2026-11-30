@@ -340,7 +340,7 @@ static void handleHostMessages(void *context) {
 - (void) _frameDidChange {
     if ([self _isInvisible])
         return;
-    [[self _context] startTimerIfNeeded];
+    [self _startContextTimer];
 }
 
 // The renderer keeps one texture per layer and binds a new surface to it when
