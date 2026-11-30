@@ -959,6 +959,15 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
 - (void) _emitApplicationLaunchSignpost {
 }
 
+// Private AppKit query that apps send to their NSApplication subclass (seen
+// from Screen Sharing's SSApplication). Apple documents it nowhere. It is
+// taken to be the event mask of gesture events the application can receive,
+// so it answers the documented masks of the gesture event types Cocotron's
+// backends produce, magnify and rotate.
+- (NSEventMask) gestureEventMask {
+    return NSEventMaskMagnify | NSEventMaskRotate;
+}
+
 // Full keyboard access is on when the user lets the keyboard move the focus between all controls.
 // QUIRK: the AppleKeyboardUIMode global default holds it: 0 moves the focus between text boxes and
 // lists only, 2 and 3 between all controls (the Keyboard pane of System Preferences writes 3).
@@ -2423,6 +2432,10 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 - (void) cancel: sender {
     if ([self modalWindow] != nil)
         [self abortModal];
+}
+
+- (void) cancelOperation: sender {
+    [self cancel: sender];
 }
 
 - (void) beginSheet: (NSWindow *) sheet
