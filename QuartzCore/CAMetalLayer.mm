@@ -37,6 +37,9 @@
 #endif
 
 #include <algorithm>
+#include <mutex>
+#include <time.h>
+#include "CAMetalLogLimiter.h"
 
 #import "CALayerInternal.h"
 
@@ -1317,7 +1320,24 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
 			reportGLErrors();
 		} catch (const std::exception& e) {
-			NSLog(@"CAMetalLayer: skipping a frame: %s", e.what());
+			// A device that is lost fails every frame after this one: say so, then once in a while.
+			static std::mutex limiterLock;
+			static CAMetalLogLimiter limiter = {};
+			uint64_t heldBack = 0;
+			bool report;
+			{
+				std::lock_guard<std::mutex> guard(limiterLock);
+				struct timespec now;
+				clock_gettime(CLOCK_MONOTONIC, &now);
+				report = CAMetalLogLimiterAllow(&limiter, now.tv_sec + now.tv_nsec / 1e9, 10.0, &heldBack);
+			}
+			if (report) {
+				if (heldBack > 0) {
+					NSLog(@"CAMetalLayer: skipping a frame: %s (%llu frames skipped since the last report)", e.what(), (unsigned long long)heldBack);
+				} else {
+					NSLog(@"CAMetalLayer: skipping a frame: %s", e.what());
+				}
+			}
 		}
 	}
 
