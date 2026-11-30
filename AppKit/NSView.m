@@ -2639,10 +2639,11 @@ static char inputContextKey;
 }
 
 - (void) scrollPoint: (NSPoint) point {
-    NSClipView *clipView = [self _enclosingClipView];
+    // A clip view scrolls itself: its subclasses (a draggable timeline, for one) send this to self.
+    NSClipView *clipView = [self isKindOfClass: [NSClipView class]] ? (NSClipView *) self : [self _enclosingClipView];
 
     if (clipView != nil) {
-        NSPoint origin = [self convertPoint: point toView: clipView];
+        NSPoint origin = clipView == self ? point : [self convertPoint: point toView: clipView];
 
         [clipView scrollToPoint: origin];
     }
