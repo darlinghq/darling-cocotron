@@ -111,6 +111,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSContentSizeLayoutConstraint.h>
 #import <AppKit/NSIBPrototypingLayoutConstraint.h>
 #import <AppKit/NSLayoutAnchor.h>
+#import <AppKit/UIFont.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutManager.h>
 #import <AppKit/NSLevelIndicator.h>
