@@ -154,6 +154,7 @@ set(CoreGraphics_sources
 	CGSDrag.m
 	CGSInputMethod.m
 	CGSCursor.m
+	CGPrivateFailLoud.c
 	DarlingFileURIList.m
 	CGSSpaceSPI.c
 	CGBitmapContextSPI.c
