@@ -875,6 +875,12 @@ void NSColorInitializeDynamicSystemColors(void) {
         return [NSColor _accentColorForCode: code dark: isDarkAppearance(appearance)];
     }];
     NSColorSetCatalogColor(@"System", @"controlAccentColor", dynamicAccent);
+    NSColor *dynamicSelectionTint = [NSColor colorWithName: @"_selectionMaterialTintColor" dynamicProvider: ^NSColor *(NSAppearance *appearance) {
+        id val = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
+        NSInteger code = (val != nil) ? [val integerValue] : 4;
+        return [NSColor _accentColorForCode: code dark: isDarkAppearance(appearance)];
+    }];
+    NSColorSetCatalogColor(@"System", @"_selectionMaterialTintColor", dynamicSelectionTint);
 
     NSColor *dynamicHighlight = [NSColor colorWithName: @"selectedTextBackgroundColor" dynamicProvider: ^NSColor *(NSAppearance *appearance) {
         return highlightColorFromDefaults(appearance);
@@ -1043,6 +1049,16 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
 + (NSColor *) selectedContentBackgroundColor {
     return [NSColor colorWithCatalogName: @"System"
                                colorName: @"selectedContentBackgroundColor"];
+}
+
+// Private class method sent by Mac Catalyst clients (Stocks); not in any public header.
+// QUIRK: a System catalog color of its own name ("_selectionMaterialTintColor") whose value is the accent colour (+controlAccentColor) in the light and the dark appearance and follows
+// AppleAccentColor. It is not equal to +controlAccentColor, which is another catalog color.
+// Evidence: black-box reads on macOS 26.7.3 and 10.14.4 (tier 2), converted to sRGB, with the default accent and with
+// AppleAccentColor 0, 3 and 5 given as arguments.
+// Test: tests/appkit-color-selection-material-tint.m (test_quirk_selection_material_tint_is_accent)
++ (NSColor *) _selectionMaterialTintColor {
+    return [NSColor colorWithCatalogName: @"System" colorName: @"_selectionMaterialTintColor"];
 }
 
 + (NSColor *) unemphasizedSelectedContentBackgroundColor {
