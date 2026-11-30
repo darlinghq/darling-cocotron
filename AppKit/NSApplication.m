@@ -951,6 +951,14 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
     return _running;
 }
 
+// Private AppKit method that Apple frameworks look up on NSApplication and
+// require to exist (Mac Catalyst apps such as Stocks and Clock raise
+// NSInternalInconsistencyException without it). It posts the application
+// launch signpost, a diagnostics-only event, and Darling has no signpost
+// backend, so this deliberately does nothing.
+- (void) _emitApplicationLaunchSignpost {
+}
+
 // Private AppKit query that apps send to their NSApplication subclass (seen
 // from Screen Sharing's SSApplication). Apple documents it nowhere. It is
 // taken to be the event mask of gesture events the application can receive,
