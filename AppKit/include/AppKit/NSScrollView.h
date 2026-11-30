@@ -81,6 +81,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSScrollElasticity _verticalScrollElasticity;
         NSScrollerStyle _scrollerStyle;
         BOOL _usesPredominantAxisScrolling;
+        NSInteger _allowedPocketEdges;
     NS_EXTRA_IVARS_END(NSScrollView)
 }
 
@@ -163,6 +164,13 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 - (void) setScrollerKnobStyle: (NSScrollerKnobStyle) knobStyle;
 - (NSScrollerStyle) scrollerStyle;
 - (void) setScrollerStyle: (NSScrollerStyle) scrollerStyle;
+
+// Not in Apple's public documentation (GUESS, rung 6, NEEDS-REAL-MAC): the name comes
+// from the runtime log of Dictionary.app's nib, which sends -setAllowedPocketEdges: to
+// its scroll view subclass. The type is a guess and nothing draws the edges; the value
+// is only kept so that it reads back.
+- (void) setAllowedPocketEdges: (NSInteger) allowedPocketEdges;
+- (NSInteger) allowedPocketEdges;
 
 - (void) tile;
 - (void) reflectScrolledClipView: (NSClipView *) clipView;
