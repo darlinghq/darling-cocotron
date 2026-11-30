@@ -713,7 +713,10 @@ static Class _rulerViewClass = nil;
     NS_EXTRA(NSScrollView, self)->_minMagnification = 0.25;
     NS_EXTRA(NSScrollView, self)->_maxMagnification = 4.0;
 
-    [self setLineScroll: 1.0];
+    // GUESS: a scroll view made in code has the line scroll of an archived one, 10; the
+    // reference gives no default. With 1, a wheel notch scrolled 3 points and a scroller arrow click 1.
+    // Test: appkit-scrollview-scroll-wheel (test_default_line_scroll)
+    [self setLineScroll: 10.0];
     [self setPageScroll: 10.0]; // entirely arbitrary
     [self setAutoresizesSubviews: YES];
 

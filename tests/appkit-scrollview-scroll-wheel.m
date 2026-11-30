@@ -113,6 +113,16 @@ static void test_wheel_notches_scroll_lines(void) {
     CHECK_ORIGIN(sv, 100, 200 + kVerticalLine * kLinesPerNotch);
 }
 
+static void test_default_line_scroll(void) {
+    // A scroll view made in code scrolls 10 points a line, as an archived one does.
+    NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    CHECK([sv verticalLineScroll] == 10 && [sv horizontalLineScroll] == 10);
+    [sv setDocumentView:[[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, 1000, 800)]];
+    [window setContentView:sv];
+    [sv scrollWheel:wheel(0, -1)];
+    CHECK_ORIGIN(sv, 0, 10 * kLinesPerNotch);
+}
+
 static void test_wheel_clamps(void) {
     NSScrollView *sv = makeScrollView(YES);
     [sv scrollWheel:wheel(0, 1000)];
@@ -169,6 +179,7 @@ int main(void) {
         [window setReleasedWhenClosed:NO];
         test_wheel_notches_scroll_lines();
         test_wheel_clamps();
+        test_default_line_scroll();
         test_precise_scrolls_points();
     }
     if (failures) {
