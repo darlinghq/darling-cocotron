@@ -916,6 +916,12 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
     [self _checkForAppActivation];
 }
 
+// Private, required by Mac Catalyst frameworks and not documented. The name
+// asks the same question as the public -isActive.
+- (BOOL) _isActiveApp {
+    return [self isActive];
+}
+
 - (BOOL) isHidden {
     return NS_EXTRA(NSApplication, self)->_isHidden;
 }
@@ -949,6 +955,23 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
 
 - (BOOL) isRunning {
     return _running;
+}
+
+// Private AppKit method that Apple frameworks look up on NSApplication and
+// require to exist (Mac Catalyst apps such as Stocks and Clock raise
+// NSInternalInconsistencyException without it). It posts the application
+// launch signpost, a diagnostics-only event, and Darling has no signpost
+// backend, so this deliberately does nothing.
+- (void) _emitApplicationLaunchSignpost {
+}
+
+// Private AppKit query that apps send to their NSApplication subclass (seen
+// from Screen Sharing's SSApplication). Apple documents it nowhere. It is
+// taken to be the event mask of gesture events the application can receive,
+// so it answers the documented masks of the gesture event types Cocotron's
+// backends produce, magnify and rotate.
+- (NSEventMask) gestureEventMask {
+    return NSEventMaskMagnify | NSEventMaskRotate;
 }
 
 // Full keyboard access is on when the user lets the keyboard move the focus between all controls.
@@ -1195,6 +1218,51 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     }
 
     return result;
+}
+
+// Private, required by Mac Catalyst frameworks and not documented. The
+// window-cycling command (Cmd-` and Shift-Cmd-`). -orderedWindows is front to
+// back and activating a window moves it to the front, so cycling by position
+// next to the key window would only alternate between two windows. Forward
+// makes the backmost window key and frontmost, which visits every window in
+// turn; reversed sends the key window to the back and makes the window that is
+// then frontmost key. Only visible, not miniaturized windows that can become
+// key take part; panels are left out because -orderedWindows leaves them out.
+// With no candidate nothing happens. Limit: -orderBack: does nothing on Wayland
+// (WaylandWindow only ensures the window is mapped), so there reversed cycling
+// alternates between the top two windows; the X11 backend stacks as modelled.
+- (void) _cycleWindowsReversed: (BOOL) reversed {
+    NSMutableArray *candidates = [NSMutableArray array];
+
+    for (NSWindow *window in [self orderedWindows]) {
+        if ([window isVisible] && ![window isMiniaturized] &&
+            [window canBecomeKeyWindow])
+            [candidates addObject: window];
+    }
+
+    NSWindow *key = [self keyWindow];
+    NSWindow *target = nil;
+
+    if (!reversed) {
+        target = [candidates lastObject];
+    } else {
+        for (NSWindow *window in candidates) {
+            if (window != key) {
+                target = window;
+                break;
+            }
+        }
+        if (target != nil && [candidates indexOfObjectIdenticalTo: key] != NSNotFound)
+            [key orderBack: nil];
+    }
+
+    if (target != nil && target != key)
+        [target makeKeyAndOrderFront: nil];
+}
+
+// Private, required by Mac Catalyst frameworks and not documented. Cocotron has
+// no debug menu to add, so this does nothing; the main menu is never modified.
+- (void) _addDebugMenuIfNeeded {
 }
 
 - (void) preventWindowOrdering {
@@ -2415,6 +2483,10 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 - (void) cancel: sender {
     if ([self modalWindow] != nil)
         [self abortModal];
+}
+
+- (void) cancelOperation: sender {
+    [self cancel: sender];
 }
 
 - (void) beginSheet: (NSWindow *) sheet

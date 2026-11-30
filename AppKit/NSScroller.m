@@ -349,6 +349,13 @@ NSScrollerStyle _NSRecommendedScrollerStyle(void) {
 
 NS_EXTRA_DEALLOC(NSScroller)
 
+// Not in the public NSScroller documentation. GUESS: the meaning (the user's setting for a click in the scroller track,
+// "jump to the next page" or "jump to the spot that's clicked"), the NSInteger return type and the value 0 are all
+// unconfirmed; 0 is the default setting, since Darling has no bridge to host appearance preferences.
++ (NSInteger) clickBehavior {
+    return 0;
+}
+
 + (CGFloat) scrollerWidth {
     return [[NSDisplay currentDisplay] scrollerWidth];
 }

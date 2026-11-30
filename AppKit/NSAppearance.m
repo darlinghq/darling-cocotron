@@ -292,6 +292,13 @@ static const CGFloat NSAppearanceTrackCornerSize = 15;
     return self;
 }
 
+// Private: the shared cache's text code asks every appearance whether it is the Touch Bar function row's. Darling has no
+// Touch Bar and no function row, so no appearance is: the answer is NO. The name is demand from the guest apps; the
+// signature (no argument, a BOOL) is a GUESS from the name (rung 6: nothing public declares it).
+- (BOOL) _isFunctionRowAppearance {
+    return NO;
+}
+
 + (BOOL) supportsSecureCoding
 {
     return YES;

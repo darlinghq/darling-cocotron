@@ -9,6 +9,15 @@ const CFStringRef kCTFontManagerErrorDomain = CFSTR("com.apple.CoreText.CTFontMa
 const CFStringRef kCTFontManagerErrorFontURLsKey = CFSTR("CTFontManagerErrorFontURLs");
 const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = CFSTR("CTFontManagerFontChangedNotification");
 
+// Behaviour unknown (NEEDS-REAL-MAC); does nothing.
+void CTFontManagerEnableSystemVisibleFonts(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSLog(@"Stub called: CTFontManagerEnableSystemVisibleFonts (further calls are not logged)");
+    });
+}
+
 bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef* error)
 {
     printf("STUB %s\n", __PRETTY_FUNCTION__);
@@ -231,4 +240,14 @@ CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
 void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable)
 {
     notImplemented(__func__);
+}
+
+// GUESS (rung 6): no public header or documentation gives the signature of CTFontManagerEnableSystemVisibleFonts, and the name
+// is all that is known (Notes imports it and calls it while launching). Cocotron CoreText has no set of installed fonts that
+// are hidden from a process, so every font is already visible and the request has nothing to do. It returns 0 (false, or NULL
+// if the real result is a pointer or error object): a caller that releases or dereferences a result stops at NULL, not at 1,
+// and Notes launches past this call with either value (tried both), so nothing needs "true".
+bool CTFontManagerEnableSystemVisibleFonts(void)
+{
+    return false;
 }
