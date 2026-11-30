@@ -574,15 +574,12 @@ NS_EXTRA_DEALLOC(NSTextField)
     }
 
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
-    NSRect bounds = [self bounds];
-    NSRect editingFrame = [cell titleRectForBounds: bounds];
-    NSRect hitRect = NSMakeRect(editingFrame.origin.x, bounds.origin.y,
-                                editingFrame.size.width, bounds.size.height);
+    NSRect editingFrame = [cell titleRectForBounds: [self bounds]];
 
     // In case we get the mouse down because we hadn't an editor yet, propagate
     // the mouse event to the editor
     if (NS_EXTRA(NSControl, self)->_currentEditor &&
-        NSMouseInRect(point, hitRect, [self isFlipped])) {
+        NSMouseInRect(point, editingFrame, [self isFlipped])) {
         [NS_EXTRA(NSControl, self)->_currentEditor mouseDown: event];
     } else {
         [super mouseDown: event];
