@@ -95,7 +95,9 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     }
 
     _dataConsumer = [consumer retain];
-    _fontCache = [NSMutableDictionary new];
+    // keyed by the font itself, as fonts made from data have no name.
+    _fontCache = NSCreateMapTable(NSObjectMapKeyCallBacks,
+                                  NSObjectMapValueCallBacks, 0);
     _objectToRef = NSCreateMapTable(NSObjectMapKeyCallBacks,
                                     NSObjectMapValueCallBacks, 0);
     _indirectObjects = [NSMutableArray new];
@@ -164,7 +166,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     }
     [_dataConsumer release];
     [_outline release];
-    [_fontCache release];
+    if (_fontCache != NULL)
+        NSFreeMapTable(_fontCache);
     [_destinations release];
     if (_objectToRef != NULL)
         NSFreeMapTable(_objectToRef);
@@ -341,22 +344,20 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
                                             mutableData]];
 }
 
-- (O2PDFObject *) referenceForFontWithName: (NSString *) name
-                                      size: (O2Float) size
-{
-    return [(NSDictionary *) [_fontCache objectForKey: name]
+- (O2PDFObject *) referenceForFont: (O2Font *) font size: (O2Float) size {
+    return [(NSDictionary *) NSMapGet(_fontCache, font)
             objectForKey: [NSNumber numberWithFloat: size]];
 }
 
 - (void) setReference: (O2PDFObject *) reference
-        forFontWithName: (NSString *) name
-                   size: (O2Float) size
+              forFont: (O2Font *) font
+                 size: (O2Float) size
 {
-    NSMutableDictionary *sizes = [_fontCache objectForKey: name];
+    NSMutableDictionary *sizes = NSMapGet(_fontCache, font);
 
     if (sizes == nil) {
         sizes = [NSMutableDictionary dictionary];
-        [_fontCache setObject: sizes forKey: name];
+        NSMapInsert(_fontCache, font, sizes);
     }
 
     [sizes setObject: reference forKey: [NSNumber numberWithFloat: size]];

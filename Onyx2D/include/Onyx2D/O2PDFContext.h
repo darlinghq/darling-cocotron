@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Context.h>
 
 @class O2PDFContext, O2PDFxref, O2PDFObject, O2PDFDictionary, O2PDFArray,
-        NSMutableData, NSMutableDictionary, O2DataConsumer;
+        NSMutableData, NSMutableDictionary, O2DataConsumer, O2Font;
 
 extern const NSString *kO2PDFContextTitle;
 extern const NSString *kO2PDFContextAuthor;
@@ -29,7 +29,7 @@ extern const NSString *kO2PDFContextCreator;
 
 @interface O2PDFContext : O2Context {
     O2DataConsumer *_dataConsumer;
-    NSMutableDictionary *_fontCache;
+    NSMapTable *_fontCache;
     NSMapTable *_objectToRef;
     NSMutableArray *_indirectObjects;
     NSMutableArray *_indirectEntries;
@@ -72,11 +72,10 @@ extern const NSString *kO2PDFContextCreator;
 - (void) appendPDFStringWithBytes: (const void *) bytes
                            length: (NSUInteger) length;
 
-- (O2PDFObject *) referenceForFontWithName: (NSString *) name
-                                      size: (O2Float) size;
+- (O2PDFObject *) referenceForFont: (O2Font *) font size: (O2Float) size;
 - (void) setReference: (O2PDFObject *) reference
-        forFontWithName: (NSString *) name
-                   size: (O2Float) size;
+              forFont: (O2Font *) font
+                 size: (O2Float) size;
 - (O2PDFObject *) referenceForObject: (O2PDFObject *) object;
 
 - (void) encodePDFObject: (O2PDFObject *) object;
