@@ -24,6 +24,8 @@ CORETEXT_EXPORT CTFontDescriptorRef CTFontManagerCreateFontDescriptorFromData(CF
 CORETEXT_EXPORT CFArrayRef CTFontManagerCreateFontDescriptorsFromData(CFDataRef data);
 CORETEXT_EXPORT CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef fileURL);
 CORETEXT_EXPORT bool CTFontManagerIsSupportedFont(CFURLRef fontURL);
+CORETEXT_EXPORT CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL);
+CORETEXT_EXPORT void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable);
 
 CORETEXT_EXPORT bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error);
 // Registers the fonts of the files, then calls the handler with the errors of

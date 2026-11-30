@@ -25,6 +25,7 @@ set(CoreText_sources
 	CTFontDescriptor.m
 	CTFontManager.m
 	CTSPIConstants.c
+	CTFontSPIFailLoud.c
 	KTFontSuitcase.m
 	CTFrame.m
 	CTFrameSetter.m
