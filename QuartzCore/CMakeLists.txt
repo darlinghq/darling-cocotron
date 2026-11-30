@@ -63,6 +63,8 @@ set(QuartzCore_sources
 	CABackdropLayer.m
 	CAConstraintLayoutManager.m
 	CAFilter.m
+	CAPrivateNames.m
+	CAPrivateFailLoud.m
 	CAGradientLayer.m
 	CAShapeLayer.m
 	CATiledLayer.m
