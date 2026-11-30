@@ -678,6 +678,10 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     _keyboardUIState = KEYBOARD_CANCEL;
 }
 
+- (void) cancelOperation: (id) sender {
+    [self cancel: sender];
+}
+
 - (void) insertNewline: (id) sender {
     _keyboardUIState = KEYBOARD_OK;
 }

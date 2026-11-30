@@ -308,6 +308,8 @@ set(AppKit_sources
 	NSCIImageRep.m
 	NSPrintProgressPanelController.m
 	NSHelpManager.m
+	UIFont.m
+	NSLocalizedUserInterface.m
 	NSProgressIndicator.m
 	NSQuickDrawView.m
 	NSFontCollection.m
@@ -381,6 +383,8 @@ set(AppKit_sources
 	NSPredicateEditorRowTemplate.m
 	NSFilePromiseProvider.m
 	NSFileWrapperExtensions.m
+	NSStubForwarding.m
+	NSPrivateStubClasses.m
 
 	NSToolbar.subproj/NSToolbarItemGroup.m
 	NSToolbar.subproj/NSTrackingSeparatorToolbarItem.m
@@ -390,7 +394,9 @@ set(AppKit_sources
 	NSToolbar.subproj/NSToolbarItem.m
 	NSToolbar.subproj/NSMenuToolbarItem.m
 	NSToolbar.subproj/NSSearchToolbarItem.m
+	NSToolbar.subproj/NSSharingServicePickerToolbarItem.m
 	NSToolbar.subproj/NSToolbarCustomizationPalette.m
+	NSToolbar.subproj/NSSeparatorToolbarItem.m
 	NSToolbar.subproj/NSToolbarItemView.m
 
 	NSBitmapImageRep.m
