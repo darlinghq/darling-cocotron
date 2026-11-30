@@ -66,22 +66,18 @@ static Class _rulerViewClass = nil;
 {
 
     return [self _frameSizeForContentSize: contentSize
-                    hasHorizontalScroller: hasHorizontalScroller
-                      hasVerticalScroller: hasVerticalScroller
-                               borderType: borderType
-                           scrollerLength: [NSScroller scrollerWidth]];
+                 horizontalScrollerLength: hasHorizontalScroller ? [NSScroller scrollerWidth] : 0
+                   verticalScrollerLength: hasVerticalScroller ? [NSScroller scrollerWidth] : 0
+                               borderType: borderType];
 }
 
 + (NSSize) _frameSizeForContentSize: (NSSize) contentSize
-              hasHorizontalScroller: (BOOL) hasHorizontalScroller
-                hasVerticalScroller: (BOOL) hasVerticalScroller
+           horizontalScrollerLength: (CGFloat) horizontalScrollerLength
+             verticalScrollerLength: (CGFloat) verticalScrollerLength
                          borderType: (NSBorderType) borderType
-                     scrollerLength: (CGFloat) scrollerLength
 {
-    if (hasHorizontalScroller)
-        contentSize.height += scrollerLength;
-    if (hasVerticalScroller)
-        contentSize.width += scrollerLength;
+    contentSize.height += horizontalScrollerLength;
+    contentSize.width += verticalScrollerLength;
 
     switch (borderType) {
     case NSNoBorder:
@@ -113,14 +109,25 @@ static Class _rulerViewClass = nil;
                        controlSize: (NSControlSize) controlSize
                      scrollerStyle: (NSScrollerStyle) scrollerStyle
 {
-    // Only legacy scrollers take up space, as wide as the control size makes them.
-    BOOL legacy = scrollerStyle == NSScrollerStyleLegacy;
     return [self _frameSizeForContentSize: cSize
-                    hasHorizontalScroller: legacy && horizontalScrollerClass != Nil
-                      hasVerticalScroller: legacy && verticalScrollerClass != Nil
-                               borderType: type
-                           scrollerLength: [NSScroller scrollerWidthForControlSize: controlSize
-                                                                     scrollerStyle: NSScrollerStyleLegacy]];
+                 horizontalScrollerLength: [self _legacyThicknessOfScrollerClass: horizontalScrollerClass
+                                                                     controlSize: controlSize
+                                                                   scrollerStyle: scrollerStyle]
+                   verticalScrollerLength: [self _legacyThicknessOfScrollerClass: verticalScrollerClass
+                                                                     controlSize: controlSize
+                                                                   scrollerStyle: scrollerStyle]
+                               borderType: type];
+}
+
+// The room a scroller of this class takes from the content: as wide as its class makes it for the
+// control size when the scroller style is legacy, none for an overlay scroller or no scroller class.
++ (CGFloat) _legacyThicknessOfScrollerClass: (Class) scrollerClass
+                                controlSize: (NSControlSize) controlSize
+                              scrollerStyle: (NSScrollerStyle) scrollerStyle
+{
+    if (scrollerClass == Nil || scrollerStyle != NSScrollerStyleLegacy)
+        return 0;
+    return [scrollerClass scrollerWidthForControlSize: controlSize scrollerStyle: NSScrollerStyleLegacy];
 }
 
 + (NSSize) contentSizeForFrameSize: (NSSize) frameSize
@@ -130,22 +137,18 @@ static Class _rulerViewClass = nil;
 {
 
     return [self _contentSizeForFrameSize: frameSize
-                    hasHorizontalScroller: hasHorizontalScroller
-                      hasVerticalScroller: hasVerticalScroller
-                               borderType: borderType
-                           scrollerLength: [NSScroller scrollerWidth]];
+                 horizontalScrollerLength: hasHorizontalScroller ? [NSScroller scrollerWidth] : 0
+                   verticalScrollerLength: hasVerticalScroller ? [NSScroller scrollerWidth] : 0
+                               borderType: borderType];
 }
 
 + (NSSize) _contentSizeForFrameSize: (NSSize) frameSize
-              hasHorizontalScroller: (BOOL) hasHorizontalScroller
-                hasVerticalScroller: (BOOL) hasVerticalScroller
+           horizontalScrollerLength: (CGFloat) horizontalScrollerLength
+             verticalScrollerLength: (CGFloat) verticalScrollerLength
                          borderType: (NSBorderType) borderType
-                     scrollerLength: (CGFloat) scrollerLength
 {
-    if (hasHorizontalScroller)
-        frameSize.height -= scrollerLength;
-    if (hasVerticalScroller)
-        frameSize.width -= scrollerLength;
+    frameSize.height -= horizontalScrollerLength;
+    frameSize.width -= verticalScrollerLength;
 
     switch (borderType) {
     case NSNoBorder:
@@ -177,13 +180,14 @@ static Class _rulerViewClass = nil;
                        controlSize: (NSControlSize) controlSize
                      scrollerStyle: (NSScrollerStyle) scrollerStyle
 {
-    BOOL legacy = scrollerStyle == NSScrollerStyleLegacy;
     return [self _contentSizeForFrameSize: fSize
-                    hasHorizontalScroller: legacy && horizontalScrollerClass != Nil
-                      hasVerticalScroller: legacy && verticalScrollerClass != Nil
-                               borderType: type
-                           scrollerLength: [NSScroller scrollerWidthForControlSize: controlSize
-                                                                     scrollerStyle: NSScrollerStyleLegacy]];
+                 horizontalScrollerLength: [self _legacyThicknessOfScrollerClass: horizontalScrollerClass
+                                                                     controlSize: controlSize
+                                                                   scrollerStyle: scrollerStyle]
+                   verticalScrollerLength: [self _legacyThicknessOfScrollerClass: verticalScrollerClass
+                                                                     controlSize: controlSize
+                                                                   scrollerStyle: scrollerStyle]
+                               borderType: type];
 }
 
 + (void) setRulerViewClass: (Class) class {
