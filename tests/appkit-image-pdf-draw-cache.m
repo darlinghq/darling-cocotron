@@ -1,10 +1,13 @@
 // An image with a PDF representation is drawn through a window-backed cache. Drawing it again must
 // reuse that cache: making a window per draw bumps the process-wide layout generation (the window's
 // content view is built and resized), so every window lays out again, and the image keeps a new
-// unused cached representation for each draw. Prints PASS, or FAIL lines and exit status 1.
+// unused cached representation for each draw. What a draw shows must still follow the source rectangle,
+// the page and the representation's size. Prints PASS, or FAIL lines and exit status 1.
 #import <AppKit/AppKit.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 extern uint64_t DarlingLayoutGeneration(void);
 
@@ -20,45 +23,60 @@ static int failures;
         } \
     } while (0)
 
-// A one page 16 x 16 PDF filled with one colour.
-static NSData *pdfFilledWith(const char *color) {
+enum Color { Red, Green };
+
+// A 16 x 16 PDF with one page for each content stream, each page drawing in PDF operators.
+static NSData *pdfOfPages(NSArray *contents) {
     NSMutableData *pdf = [NSMutableData data];
-    NSUInteger offsets[5] = {0};
-    char content[64];
-    snprintf(content, sizeof content, "%s rg 0 0 16 16 re f", color);
+    NSUInteger count = [contents count];
+    NSUInteger *offsets = calloc(3 + 2 * count, sizeof *offsets);
+    char object[512];
+    int n;
     const char *header = "%PDF-1.4\n";
     [pdf appendBytes: header length: strlen(header)];
-    char object[256];
-    int n;
-    const char *bodies[3] = {
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 16 16] /Contents 4 0 R >>",
-    };
-    for (int i = 0; i < 3; i++) {
-        offsets[i + 1] = [pdf length];
-        n = snprintf(object, sizeof object, "%d 0 obj\n%s\nendobj\n", i + 1, bodies[i]);
+    NSMutableString *kids = [NSMutableString string];
+    for (NSUInteger i = 0; i < count; i++)
+        [kids appendFormat: @"%lu 0 R ", (unsigned long) (3 + 2 * i)];
+    offsets[1] = [pdf length];
+    n = snprintf(object, sizeof object, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    [pdf appendBytes: object length: n];
+    offsets[2] = [pdf length];
+    n = snprintf(object, sizeof object, "2 0 obj\n<< /Type /Pages /Kids [%s] /Count %lu >>\nendobj\n", [kids UTF8String],
+                 (unsigned long) count);
+    [pdf appendBytes: object length: n];
+    for (NSUInteger i = 0; i < count; i++) {
+        const char *content = [[contents objectAtIndex: i] UTF8String];
+        offsets[3 + 2 * i] = [pdf length];
+        n = snprintf(object, sizeof object,
+                     "%lu 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 16 16] /Contents %lu 0 R >>\nendobj\n",
+                     (unsigned long) (3 + 2 * i), (unsigned long) (4 + 2 * i));
+        [pdf appendBytes: object length: n];
+        offsets[4 + 2 * i] = [pdf length];
+        n = snprintf(object, sizeof object, "%lu 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n",
+                     (unsigned long) (4 + 2 * i), strlen(content), content);
         [pdf appendBytes: object length: n];
     }
-    offsets[4] = [pdf length];
-    n = snprintf(object, sizeof object, "4 0 obj\n<< /Length %zu >>\nstream\n%s\nendstream\nendobj\n", strlen(content),
-                 content);
-    [pdf appendBytes: object length: n];
     NSUInteger xref = [pdf length];
-    n = snprintf(object, sizeof object, "xref\n0 5\n0000000000 65535 f \n");
+    n = snprintf(object, sizeof object, "xref\n0 %lu\n0000000000 65535 f \n", (unsigned long) (3 + 2 * count));
     [pdf appendBytes: object length: n];
-    for (int i = 1; i <= 4; i++) {
+    for (NSUInteger i = 1; i < 3 + 2 * count; i++) {
         n = snprintf(object, sizeof object, "%010lu 00000 n \n", (unsigned long) offsets[i]);
         [pdf appendBytes: object length: n];
     }
-    n = snprintf(object, sizeof object, "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n%lu\n%%%%EOF\n",
-                 (unsigned long) xref);
+    n = snprintf(object, sizeof object, "trailer\n<< /Size %lu /Root 1 0 R >>\nstartxref\n%lu\n%%%%EOF\n",
+                 (unsigned long) (3 + 2 * count), (unsigned long) xref);
     [pdf appendBytes: object length: n];
+    free(offsets);
     return pdf;
 }
 
-static NSImage *imageOfPDF(const char *color) {
-    NSPDFImageRep *rep = [NSPDFImageRep imageRepWithData: pdfFilledWith(color)];
+#define LEFT_RED_RIGHT_GREEN @"1 0 0 rg 0 0 8 16 re f 0 1 0 rg 8 0 8 16 re f"
+
+static NSPDFImageRep *repOf(NSArray *contents) {
+    return [NSPDFImageRep imageRepWithData: pdfOfPages(contents)];
+}
+
+static NSImage *imageOfRep(NSImageRep *rep) {
     NSImage *image = [[[NSImage alloc] initWithSize: NSMakeSize(16, 16)] autorelease];
     [image addRepresentation: rep];
     return image;
@@ -82,44 +100,94 @@ static NSBitmapImageRep *draw(NSImage *image, NSRect from) {
     return bitmap;
 }
 
-static BOOL isColor(NSBitmapImageRep *bitmap, CGFloat red, CGFloat green) {
-    NSColor *c = [[bitmap colorAtX: 4 y: 4] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+// The colour at a pixel (colour management moves the channels a little).
+static BOOL isColor(NSBitmapImageRep *bitmap, int x, enum Color color) {
+    NSColor *c = [[bitmap colorAtX: x y: 8] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+    CGFloat red = color == Red ? 1 : 0, green = color == Green ? 1 : 0;
     return [c alphaComponent] > 0.9 && ABS([c redComponent] - red) < 0.2 && ABS([c greenComponent] - green) < 0.2 &&
            [c blueComponent] < 0.15;
 }
 
-// Draws the image again and again; after the first draw none of them may change the layout generation
-// or give the image another representation.
-static void checkRepeatedDraws(const char *label, NSImage *image, NSRect from, CGFloat red, CGFloat green) {
-    CHECK(isColor(draw(image, from), red, green), "%s: first draw has the wrong pixels", label);
-    uint64_t generation = DarlingLayoutGeneration();
-    NSUInteger reps = [[image representations] count];
-    for (int i = 0; i < 10; i++)
-        CHECK(isColor(draw(image, from), red, green), "%s: draw %d has the wrong pixels", label, i);
-    CHECK(DarlingLayoutGeneration() == generation, "%s: ten more draws bumped the layout generation %llu times", label,
-          (unsigned long long) (DarlingLayoutGeneration() - generation));
-    CHECK([[image representations] count] == reps, "%s: ten more draws added %lu representations", label,
-          (unsigned long) ([[image representations] count] - reps));
+// What a draw shows: the colours at x = 2 and x = 13.
+static BOOL shows(NSImage *image, NSRect from, enum Color left, enum Color right) {
+    NSBitmapImageRep *bitmap = draw(image, from);
+    return isColor(bitmap, 2, left) && isColor(bitmap, 13, right);
 }
+
+static uint64_t generation;
+static void markGeneration(void) {
+    generation = DarlingLayoutGeneration();
+}
+static void checkNoBump(const char *label) {
+    CHECK(DarlingLayoutGeneration() == generation, "%s: the draws bumped the layout generation %llu times", label,
+          (unsigned long long) (DarlingLayoutGeneration() - generation));
+}
+
+static NSRect leftHalf = {{0, 0}, {8, 16}};
+static NSRect rightHalf = {{8, 0}, {8, 16}};
 
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
 
-        NSImage *image = imageOfPDF("1 0 0");
-        checkRepeatedDraws("pdf", image, NSZeroRect, 1, 0);
+        // Whole image: two colours, so a flipped or wrongly scaled cache shows.
+        NSImage *image = imageOfRep(repOf(@[ LEFT_RED_RIGHT_GREEN ]));
+        CHECK(shows(image, NSZeroRect, Red, Green), "pdf: first draw");
+        markGeneration();
+        for (int i = 0; i < 10; i++)
+            CHECK(shows(image, NSZeroRect, Red, Green), "pdf: draw %d", i);
+        checkNoBump("pdf");
+        CHECK([[image representations] count] == 1, "pdf: draws left %lu representations on the image",
+              (unsigned long) [[image representations] count]);
 
-        // What the cache holds follows the image: another representation shows up in the next draw.
-        NSPDFImageRep *old = [[image representations] objectAtIndex: 0];
-        [image removeRepresentation: old];
-        [image addRepresentation: [NSPDFImageRep imageRepWithData: pdfFilledWith("0 1 0")]];
-        checkRepeatedDraws("replaced pdf", image, NSZeroRect, 0, 1);
+        // Two source rectangles of one size at different origins are two cache entries.
+        CHECK(shows(image, leftHalf, Red, Red), "parts: left");
+        CHECK(shows(image, rightHalf, Green, Green), "parts: right");
+        markGeneration();
+        for (int i = 0; i < 4; i++) {
+            CHECK(shows(image, leftHalf, Red, Red), "parts: left again %d", i);
+            CHECK(shows(image, rightHalf, Green, Green), "parts: right again %d", i);
+        }
+        checkNoBump("parts");
 
-        NSImage *flipped = imageOfPDF("1 0 0");
-        [flipped setFlipped: YES];
-        checkRepeatedDraws("flipped pdf", flipped, NSZeroRect, 1, 0);
+        // A page of the representation is a cache entry too, and changing it needs no call on the image.
+        NSPDFImageRep *pages = repOf(@[ @"1 0 0 rg 0 0 16 16 re f", @"0 1 0 rg 0 0 16 16 re f" ]);
+        NSImage *paged = imageOfRep(pages);
+        CHECK(shows(paged, NSZeroRect, Red, Red), "page 0");
+        [pages setCurrentPage: 1];
+        CHECK(shows(paged, NSZeroRect, Green, Green), "page 1 after page 0");
+        markGeneration();
+        for (int i = 0; i < 4; i++) {
+            [pages setCurrentPage: 0];
+            CHECK(shows(paged, NSZeroRect, Red, Red), "page 0 again %d", i);
+            [pages setCurrentPage: 1];
+            CHECK(shows(paged, NSZeroRect, Green, Green), "page 1 again %d", i);
+        }
+        checkNoBump("pages");
 
-        checkRepeatedDraws("pdf part", imageOfPDF("1 0 0"), NSMakeRect(0, 0, 8, 8), 1, 0);
+        // The representation's own size changes what the same source rectangle shows.
+        NSPDFImageRep *sized = repOf(@[ LEFT_RED_RIGHT_GREEN ]);
+        NSImage *resized = imageOfRep(sized);
+        NSRect whole = NSMakeRect(0, 0, 16, 16);
+        CHECK(shows(resized, whole, Red, Green), "rep size: before");
+        [sized setSize: NSMakeSize(32, 32)];
+        CHECK(shows(resized, whole, Red, Red), "rep size: after setSize: shows the lower left of the page");
+
+        // Another representation replaces the PDF.
+        NSImage *replaced = imageOfRep(repOf(@[ LEFT_RED_RIGHT_GREEN ]));
+        CHECK(shows(replaced, NSZeroRect, Red, Green), "replaced: before");
+        [replaced removeRepresentation: [[replaced representations] objectAtIndex: 0]];
+        [replaced addRepresentation: repOf(@[ @"0 1 0 rg 0 0 16 16 re f" ])];
+        CHECK(shows(replaced, NSZeroRect, Green, Green), "replaced: after");
+
+        // A nine-part image draws nine source rectangles for each draw: all of them stay cached.
+        NSImage *nine = imageOfRep(repOf(@[ LEFT_RED_RIGHT_GREEN ]));
+        [nine setCapInsets: NSEdgeInsetsMake(4, 4, 4, 4)];
+        CHECK(shows(nine, NSZeroRect, Red, Green), "nine part: first draw");
+        markGeneration();
+        for (int i = 0; i < 4; i++)
+            CHECK(shows(nine, NSZeroRect, Red, Green), "nine part: draw %d", i);
+        checkNoBump("nine part");
     }
     if (failures == 0)
         printf("PASS\n");
