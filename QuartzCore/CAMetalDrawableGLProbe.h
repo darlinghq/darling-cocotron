@@ -19,10 +19,10 @@ static inline void CAMetalDrawableGLClearErrors(void) {
 
 // Whether the current context reports a device whose UUID is metalUUID.
 // True too when the context reports no devices at all, because there is
-// nothing to tell it from. Leaves no GL error pending: a context that
-// lists a device but refuses to give out its UUID (Mesa's Asahi driver does)
-// raises GL_INVALID_OPERATION here, and that is the answer "no", not a fault
-// of whichever call checks glGetError() next.
+// nothing to tell it from. A context that lists a device but refuses to give
+// out its UUID (Mesa's Asahi driver raises GL_INVALID_OPERATION) cannot be
+// matched, so the answer is false. Either way no GL error is left pending,
+// whichever call checks glGetError() next must not inherit it.
 static inline bool CAMetalDrawableGLHasDeviceUUID(const uint8_t* metalUUID) {
 	CAMetalDrawableGLClearErrors();
 

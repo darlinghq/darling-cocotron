@@ -64,8 +64,9 @@ int main(void) {
 
 	// The drawable allocates its texture right after the probe, in the same context.
 	GLsizei width = 1280, height = 720;
+	glDisable(0xffff); // an error of someone else's call, pending when the allocation starts
 	GLuint texture = CAMetalDrawableGLCreateUploadTexture(width, height);
-	expect(texture != 0, "the 1280x720 upload texture is allocated");
+	expect(texture != 0, "the 1280x720 upload texture is allocated despite a pending error");
 	if (texture != 0) {
 		expect(glGetError() == GL_NO_ERROR, "allocating it raises no GL error");
 		GLsizei pitch = width + 16;
