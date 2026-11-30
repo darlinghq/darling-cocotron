@@ -242,6 +242,8 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 - (BOOL) accessibilityDisplayShouldReduceTransparency { return NO; }
 - (BOOL) accessibilityDisplayShouldInvertColors { return NO; }
 - (BOOL) accessibilityDisplayShouldReduceMotion { return NO; }
+// Not in the public NSWorkspace documentation (GUESS: NO, the unmodified display mode, like its siblings); Mac Catalyst clients ask for it.
+- (BOOL) accessibilityDisplayShouldUseGrayscale { return NO; }
 
 // No assistive-technology client exists on this platform, so VoiceOver and Switch Control are never running.
 - (BOOL) isVoiceOverEnabled { return NO; }
