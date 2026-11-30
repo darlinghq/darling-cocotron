@@ -33,6 +33,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSLinkedOnOrAfter.h>
 
+@interface NSTextView (TypingAttributesPrivate)
+- (void) _updateTypingAttributes;
+@end
+
 @interface NSTextFieldCell (Private)
 
 - (CGFloat) _fontSize;
@@ -521,9 +525,9 @@ NS_EXTRA_DEALLOC(NSTextField)
                 if ([NS_EXTRA(NSControl, self)->_currentEditor isKindOfClass: [NSTextView class]]) {
                     NSTextView *textview = (NSTextView *) NS_EXTRA(NSControl, self)->_currentEditor;
                     NSAttributedString *text = [textview textStorage];
-                    NSAttributedString *string = [[[NSAttributedString alloc]
+                    NSAttributedString *attrStr = [[[NSAttributedString alloc]
                             initWithAttributedString: text] autorelease];
-                    [[self selectedCell] setAttributedStringValue: string];
+                    [[self selectedCell] setAttributedStringValue: attrStr];
                 } else {
                     [[self selectedCell] setStringValue: string];
                 }
@@ -570,12 +574,15 @@ NS_EXTRA_DEALLOC(NSTextField)
     }
 
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
-    NSRect editingFrame = [cell titleRectForBounds: [self bounds]];
+    NSRect bounds = [self bounds];
+    NSRect editingFrame = [cell titleRectForBounds: bounds];
+    NSRect hitRect = NSMakeRect(editingFrame.origin.x, bounds.origin.y,
+                                editingFrame.size.width, bounds.size.height);
 
     // In case we get the mouse down because we hadn't an editor yet, propagate
     // the mouse event to the editor
     if (NS_EXTRA(NSControl, self)->_currentEditor &&
-        NSMouseInRect(point, editingFrame, [self isFlipped])) {
+        NSMouseInRect(point, hitRect, [self isFlipped])) {
         [NS_EXTRA(NSControl, self)->_currentEditor mouseDown: event];
     } else {
         [super mouseDown: event];
@@ -657,32 +664,168 @@ NS_EXTRA_DEALLOC(NSTextField)
     [NS_EXTRA(NSControl, self)->_currentEditor setSelectable: [self isSelectable]];
 }
 
-- (void) setStringValue: (NSString *) value {
-    if (!NS_EXTRA(NSControl, self)->_currentEditor)
-        [super setStringValue: value];
+- (NSString *) _stringForTargetValue: (id) targetValue {
+    NSString *str = nil;
+    if ([self formatter] != nil)
+        str = [[self formatter] editingStringForObjectValue: targetValue]
+                      ?: [[self formatter] stringForObjectValue: targetValue];
+    if (str == nil) {
+        if ([targetValue isKindOfClass: [NSString class]])
+            str = (NSString *) targetValue;
+        else if ([targetValue isKindOfClass: [NSAttributedString class]])
+            str = [(NSAttributedString *) targetValue string];
+        else if ([targetValue respondsToSelector: @selector(descriptionWithLocale:)])
+            str = [targetValue descriptionWithLocale: [NSLocale currentLocale]];
+        else if ([targetValue respondsToSelector: @selector(description)])
+            str = [targetValue description];
+    }
+    return str ?: @"";
+}
+
+- (void) _syncCurrentEditorSelectingEntireString: (BOOL) isEntireString
+                                   previousRange: (NSRange) selectedRange
+                                      attributed: (BOOL) useAttributed
+                                     targetValue: (id) targetValue
+{
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+    NSAttributedString *attrValue = [targetValue isKindOfClass: [NSAttributedString class]]
+                                            ? (NSAttributedString *) targetValue
+                                            : nil;
+    if ([editor isKindOfClass: [NSTextView class]]) {
+        NSTextView *editorView = (NSTextView *) editor;
+        NSTextStorage *storage = [editorView textStorage];
+        NSMutableParagraphStyle *paraStyle =
+                [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
+                        autorelease];
+        [paraStyle setAlignment: [self alignment]];
+        [paraStyle setLineBreakMode: [self lineBreakMode]];
+        if (useAttributed && [attrValue length] > 0) {
+            NSMutableAttributedString *mutableAttr =
+                    [[attrValue mutableCopy] autorelease];
+            NSFont *defaultFont = [self font] ?: [editor font];
+            if (defaultFont != nil) {
+                NSUInteger length = [mutableAttr length];
+                NSUInteger index = 0;
+                while (index < length) {
+                    NSRange effRange = NSMakeRange(0, 0);
+                    id fontAttr = [mutableAttr attribute: NSFontAttributeName
+                                                 atIndex: index
+                                          effectiveRange: &effRange];
+                    if (fontAttr == nil && effRange.length > 0) {
+                        [mutableAttr addAttribute: NSFontAttributeName
+                                            value: defaultFont
+                                            range: effRange];
+                    }
+                    if (effRange.length == 0)
+                        break;
+                    index = NSMaxRange(effRange);
+                }
+            }
+            NSUInteger length = [mutableAttr length];
+            NSUInteger index = 0;
+            while (index < length) {
+                NSRange effRange = NSMakeRange(0, 0);
+                id styleAttr = [mutableAttr attribute: NSParagraphStyleAttributeName
+                                              atIndex: index
+                                       effectiveRange: &effRange];
+                if (styleAttr == nil && effRange.length > 0) {
+                    [mutableAttr addAttribute: NSParagraphStyleAttributeName
+                                        value: paraStyle
+                                        range: effRange];
+                }
+                if (effRange.length == 0)
+                    break;
+                index = NSMaxRange(effRange);
+            }
+            [storage setAttributedString: mutableAttr];
+        } else {
+            NSString *str = [self _stringForTargetValue: targetValue];
+            NSMutableDictionary *attrs = [NSMutableDictionary
+                    dictionaryWithObject: paraStyle
+                                  forKey: NSParagraphStyleAttributeName];
+            NSFont *defaultFont = [self font] ?: [editor font];
+            if (defaultFont != nil)
+                [attrs setObject: defaultFont forKey: NSFontAttributeName];
+            NSColor *color = [self textColor] ?: [editor textColor];
+            if (color != nil)
+                [attrs setObject: color forKey: NSForegroundColorAttributeName];
+            NSAttributedString *plainAttr = [[[NSAttributedString alloc]
+                    initWithString: str
+                        attributes: attrs] autorelease];
+            [storage setAttributedString: plainAttr];
+        }
+    } else {
+        [editor setString: [self _stringForTargetValue: targetValue]];
+    }
+
+    NSRange entireString = NSMakeRange(0, [[editor string] length]);
+    if (isEntireString) {
+        // NSTextField will re-select entire string on a setString: if the
+        // previous value is completely selected
+        [editor setSelectedRange: entireString];
+    } else {
+        // otherwise it will re-select what it can
+        if (selectedRange.location > entireString.length)
+            selectedRange = NSMakeRange(entireString.length, 0);
+        else if (NSMaxRange(selectedRange) > entireString.length)
+            selectedRange.length = entireString.length - selectedRange.location;
+        [editor setSelectedRange: selectedRange];
+    }
+    if ([editor isKindOfClass: [NSTextView class]])
+        [(NSTextView *) editor _updateTypingAttributes];
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setObjectValue: (id<NSCopying>) object {
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+    if (!editor)
+        [super setObjectValue: object];
     else {
-        NSRange selectedRange = [NS_EXTRA(NSControl, self)->_currentEditor selectedRange];
+        NSRange selectedRange = [editor selectedRange];
         BOOL isEntireString =
                 NSEqualRanges(selectedRange,
-                              NSMakeRange(0, [[NS_EXTRA(NSControl, self)->_currentEditor string] length]));
+                              NSMakeRange(0, [[editor string] length]));
+        BOOL isAttr = [(id) object isKindOfClass: [NSAttributedString class]];
+        [[self selectedCell] setObjectValue: object];
+        [self _syncCurrentEditorSelectingEntireString: isEntireString
+                                        previousRange: selectedRange
+                                           attributed: isAttr
+                                          targetValue: [[self selectedCell] objectValue]];
+    }
+}
 
+- (void) setStringValue: (NSString *) value {
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+    if (!editor)
         [super setStringValue: value];
-        [NS_EXTRA(NSControl, self)->_currentEditor setString: [self stringValue]];
-        NSRange entireString = NSMakeRange(0, [[NS_EXTRA(NSControl, self)->_currentEditor string] length]);
+    else {
+        NSRange selectedRange = [editor selectedRange];
+        BOOL isEntireString =
+                NSEqualRanges(selectedRange,
+                              NSMakeRange(0, [[editor string] length]));
+        [[self selectedCell] setStringValue: value];
+        [self _syncCurrentEditorSelectingEntireString: isEntireString
+                                        previousRange: selectedRange
+                                           attributed: NO
+                                          targetValue: [[self selectedCell] objectValue]];
+    }
+}
 
-        if (isEntireString) {
-            // NSTextField will re-select entire string on a setString: if the
-            // previous value is completely selected
-            [NS_EXTRA(NSControl, self)->_currentEditor setSelectedRange: entireString];
-        } else {
-            // otherwise it will re-select what it can
-            selectedRange = NSIntersectionRange(selectedRange, entireString);
-
-            if (selectedRange.length == 0) // 0 on intersection is undefined
-                                           // location, so we have to set it
-                selectedRange.location = 0;
-            [NS_EXTRA(NSControl, self)->_currentEditor setSelectedRange: entireString];
-        }
+- (void) setAttributedStringValue: (NSAttributedString *) value {
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+    if (!editor)
+        [super setAttributedStringValue: value];
+    else {
+        NSRange selectedRange = [editor selectedRange];
+        BOOL isEntireString =
+                NSEqualRanges(selectedRange,
+                              NSMakeRange(0, [[editor string] length]));
+        [[self selectedCell] setAttributedStringValue: value];
+        [self _syncCurrentEditorSelectingEntireString: isEntireString
+                                        previousRange: selectedRange
+                                           attributed: YES
+                                          targetValue: [[self selectedCell] objectValue]];
     }
 }
 
