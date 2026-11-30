@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSThread.h>
+#import <AppKit/AKThreadShared.h>
 #import <objc/message.h>
 #import "NSPrintDialogSupport.h"
 
@@ -137,7 +138,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation NSPageLayout
 
 + (NSPageLayout *) pageLayout {
-    return NSThreadSharedInstance(@"NSPageLayout");
+    return AKThreadSharedInstance(@"NSPageLayout");
 }
 
 - (int) runModalWithPrintInfo: (NSPrintInfo *) printInfo {

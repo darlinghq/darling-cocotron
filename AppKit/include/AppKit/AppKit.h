@@ -111,6 +111,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSContentSizeLayoutConstraint.h>
 #import <AppKit/NSIBPrototypingLayoutConstraint.h>
 #import <AppKit/NSLayoutAnchor.h>
+#import <AppKit/UIFont.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutManager.h>
 #import <AppKit/NSLevelIndicator.h>
@@ -178,6 +179,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSShadow.h>
 #import <AppKit/NSSharingService.h>
 #import <AppKit/NSPreviewRepresentingActivityItem.h>
+#import <AppKit/NSSharingServicePickerToolbarItem.h>
 #import <AppKit/NSSlider.h>
 #import <AppKit/NSSliderCell.h>
 #import <AppKit/NSSound.h>
