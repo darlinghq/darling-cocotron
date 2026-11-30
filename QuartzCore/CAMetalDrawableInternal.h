@@ -139,7 +139,7 @@ private:
 	CGLContextObj _glContext = nullptr;
 	bool _glImportsSemaphores = false;
 
-	void waitForRenderingOnCPU();
+	bool waitForRenderingOnCPU();
 
 public:
 	CAMetalDrawableActual(CAMetalLayerInternal* layer, CGSize size, NSUInteger drawableID, Indium::PixelFormat pixelFormat, bool linearLight, std::shared_ptr<Indium::Device> device, CGLContextObj _glContext, bool glImportsSemaphores);

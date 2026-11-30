@@ -297,6 +297,24 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		imgInfo.pNext = &extMemInfo;
 	}
 
+	if (_usesCPUUpload) {
+		// The linear image is the destination of a blit (see precommit()), which a driver need not allow for a
+		// linearly tiled format, and linear images may be limited to smaller extents than optimal ones.
+		VkFormatProperties formatProperties {};
+		DynamicVK::vkGetPhysicalDeviceFormatProperties(_device->physicalDevice(), imgInfo.format, &formatProperties);
+		if (!(formatProperties.linearTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+			destroyVulkanObjects();
+			throw std::runtime_error("The device cannot blit into a linearly tiled image, which a drawable needs when OpenGL runs on another GPU");
+		}
+
+		VkImageFormatProperties imageProperties {};
+		if (DynamicVK::vkGetPhysicalDeviceImageFormatProperties(_device->physicalDevice(), imgInfo.format, imgInfo.imageType, imgInfo.tiling, imgInfo.usage, 0, &imageProperties) != VK_SUCCESS ||
+			imgInfo.extent.width > imageProperties.maxExtent.width || imgInfo.extent.height > imageProperties.maxExtent.height) {
+			destroyVulkanObjects();
+			throw std::runtime_error("The device cannot hold a linearly tiled image of the size of a drawable, which a drawable needs when OpenGL runs on another GPU");
+		}
+	}
+
 	if (DynamicVK::vkCreateImage(_device->device(), &imgInfo, nullptr, &_internalImage) != VK_SUCCESS) {
 		// TODO
 		abort();
@@ -498,6 +516,10 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 
 		glCreateTextures(GL_TEXTURE_2D, 1, &_textureID);
 		reportGLErrors();
+		if (_textureID == 0) {
+			destroyVulkanObjects();
+			throw std::runtime_error("Failed to create the GL texture of a drawable");
+		}
 		glTextureParameteri(_textureID, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 		glTextureParameteri(_textureID, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_S, GL_REPEAT);
@@ -505,14 +527,14 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		reportGLErrors();
 
 		glTextureStorage2D(_textureID, 1, GL_RGBA8, _size.width, _size.height);
-		reportGLErrors();
+		if (glGetError() != GL_NO_ERROR) {
+			glDeleteTextures(1, &_textureID);
+			_textureID = 0;
+			destroyVulkanObjects();
+			throw std::runtime_error("Failed to allocate the GL texture of a drawable");
+		}
 
 		glBindTexture(GL_TEXTURE_2D, prevTex);
-
-		if (_textureID == 0) {
-			destroyVulkanObjects();
-			throw std::runtime_error("Failed to create the GL texture of a drawable");
-		}
 	} else {
 		//
 		// import the internal image into an OpenGL texture
@@ -612,18 +634,26 @@ void CAMetalDrawableTexture::uploadToGL() {
 		return;
 	}
 
-	GLint prevRowLen = 0;
-	GLint prevAlign = 4;
-	glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prevRowLen);
-	glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevAlign);
-	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	glPixelStorei(GL_UNPACK_ROW_LENGTH, static_cast<GLint>(_internalRowPitch / 4));
+	// The upload reads client memory, so no pixel unpack buffer may be bound, and the rows start at the first pixel
+	// of the first row of the mapped image; the state of whoever uses the context is put back afterwards.
+	static const GLenum unpackState[] = { GL_UNPACK_ROW_LENGTH, GL_UNPACK_ALIGNMENT, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS };
+	const GLint unpackValues[] = { static_cast<GLint>(_internalRowPitch / 4), 1, 0, 0 };
+	GLint previousState[sizeof(unpackState) / sizeof(*unpackState)];
+	GLint previousBuffer = 0;
+	glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previousBuffer);
+	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+	for (size_t i = 0; i < sizeof(unpackState) / sizeof(*unpackState); ++i) {
+		glGetIntegerv(unpackState[i], &previousState[i]);
+		glPixelStorei(unpackState[i], unpackValues[i]);
+	}
 	glTextureSubImage2D(_textureID, 0, 0, 0,
 		static_cast<GLsizei>(_size.width), static_cast<GLsizei>(_size.height),
 		GL_RGBA, GL_UNSIGNED_BYTE,
 		static_cast<const uint8_t*>(_mappedInternal) + _internalOffset);
-	glPixelStorei(GL_UNPACK_ROW_LENGTH, prevRowLen);
-	glPixelStorei(GL_UNPACK_ALIGNMENT, prevAlign);
+	for (size_t i = 0; i < sizeof(unpackState) / sizeof(*unpackState); ++i) {
+		glPixelStorei(unpackState[i], previousState[i]);
+	}
+	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previousBuffer);
 	reportGLErrors();
 };
 
@@ -778,6 +808,15 @@ void CAMetalDrawableTexture::precommit(std::shared_ptr<Indium::PrivateCommandBuf
 	barriers[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
 
 	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, sizeof(barriers) / sizeof(*barriers), barriers);
+
+	if (_usesCPUUpload) {
+		// The CPU reads the mapped image once the rendering has completed: make the blit's writes available to the host.
+		VkMemoryBarrier hostBarrier {};
+		hostBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		hostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		hostBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+		DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &hostBarrier, 0, nullptr, 0, nullptr);
+	}
 };
 
 bool CAMetalDrawableTexture::needsExportablePresentationSemaphore() const {
@@ -947,7 +986,9 @@ void CAMetalDrawableActual::synchronizeRender() {
 	}
 
 	if (_texture->usesCPUUpload()) {
-		waitForRenderingOnCPU();
+		if (!waitForRenderingOnCPU()) {
+			throw std::runtime_error("The device was lost while a drawable was rendering");
+		}
 		_texture->uploadToGL();
 		return;
 	}
@@ -989,16 +1030,17 @@ void CAMetalDrawableActual::synchronizeRender() {
 
 // Used when OpenGL cannot wait on the semaphore: the compositor waits until the
 // GPU has finished the drawable's rendering, then composites it.
-void CAMetalDrawableActual::waitForRenderingOnCPU() {
+bool CAMetalDrawableActual::waitForRenderingOnCPU() {
 	if (!_texture->waitForRendering()) {
 		// The device is lost; the semaphore may still have a pending signal,
 		// so keep it alive until the drawable is reused.
-		return;
+		return false;
 	}
 
 	// The submission that signals the semaphore has completed, so nothing uses
 	// it any more and it can be destroyed unwaited.
 	_semaphore = nullptr;
+	return true;
 };
 
 //
