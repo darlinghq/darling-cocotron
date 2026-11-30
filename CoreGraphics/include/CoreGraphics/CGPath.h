@@ -181,10 +181,21 @@ COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyBySubtractingPath(
         CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
 COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyBySymmetricDifferenceOfPath(
         CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
+// The lines of `path` (its subpaths, filled or not) that lie outside / inside of the region of `maskPath`.
+COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyOfLineBySubtractingPath(
+        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyOfLineByIntersectingPath(
+        CGPathRef _Nullable path, CGPathRef _Nullable maskPath, bool evenOddFillRule);
 // The same region without self-intersections or overlapping subpaths: boundaries that run counterclockwise (in a
 // y-up space), holes clockwise.
 COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByNormalizing(
         CGPathRef _Nullable path, bool evenOddFillRule);
+// An array of paths, one for each outer boundary of the normalized path with the holes inside it.
+COREGRAPHICS_EXPORT CFArrayRef _Nullable CGPathCreateSeparateComponents(
+        CGPathRef _Nullable path, bool evenOddFillRule);
+// Whether the filled regions of the two paths overlap.
+COREGRAPHICS_EXPORT bool CGPathIntersectsPath(
+        CGPathRef _Nullable path1, CGPathRef _Nullable path2, bool evenOddFillRule);
 // The path with every curve replaced by line segments that stay within `flatteningThreshold` of it (using at most
 // 4096 segments per curve; NULL if the threshold is not a positive number).
 COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByFlattening(

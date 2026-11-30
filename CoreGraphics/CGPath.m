@@ -555,6 +555,29 @@ CGPathRef CGPathCreateCopyByNormalizing(CGPathRef path, bool evenOddFillRule) {
     return filledPathByOperation(path, NULL, kCGClipUnion, evenOddFillRule);
 }
 
+static CGPathRef lineByClipping(CGPathRef path, CGPathRef maskPath, bool evenOdd, bool keepInside) {
+    if (path == NULL || maskPath == NULL)
+        return NULL;
+    double tolerance = flatnessFor(path, maskPath);
+    CGClipShape lines = { NULL, 0 }, mask = { NULL, 0 }, result = { NULL, 0 };
+    CGPathRef out = NULL;
+    if (flattenPath(path, tolerance, &lines) && flattenPath(maskPath, tolerance, &mask) &&
+        CGClipLines(&lines, &mask, evenOdd, keepInside, &result))
+        out = pathFromShape(&result);
+    CGClipShapeFree(&lines);
+    CGClipShapeFree(&mask);
+    CGClipShapeFree(&result);
+    return out;
+}
+
+CGPathRef CGPathCreateCopyOfLineBySubtractingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
+    return lineByClipping(path, maskPath, evenOddFillRule, false);
+}
+
+CGPathRef CGPathCreateCopyOfLineByIntersectingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule) {
+    return lineByClipping(path, maskPath, evenOddFillRule, true);
+}
+
 CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFloat flatteningThreshold) {
     CGClipShape shape = { NULL, 0 };
     CGPathRef out = NULL;
@@ -565,3 +588,85 @@ CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFloat flatteningThresho
     return out;
 }
 
+// Touching is not intersecting: two filled regions that share only a point or an edge have an intersection
+// without area, which is empty. (macOS's answer for that case is not documented.)
+// A path the clipper cannot process (out of memory) does not intersect anything here.
+bool CGPathIntersectsPath(CGPathRef path1, CGPathRef path2, bool evenOddFillRule) {
+    if (path1 == NULL || path2 == NULL || CGPathIsEmpty(path1) || CGPathIsEmpty(path2))
+        return false;
+    CGRect box1 = CGPathGetBoundingBox(path1), box2 = CGPathGetBoundingBox(path2);
+    if (box1.origin.x > CGRectGetMaxX(box2) || box2.origin.x > CGRectGetMaxX(box1) ||
+        box1.origin.y > CGRectGetMaxY(box2) || box2.origin.y > CGRectGetMaxY(box1))
+        return false;
+    CGPathRef both = filledPathByOperation(path1, path2, kCGClipIntersection, evenOddFillRule);
+    bool intersects = both != NULL && !CGPathIsEmpty(both);
+    CGPathRelease(both);
+    return intersects;
+}
+
+static double ringArea(const CGClipPolyline *ring) {
+    double area = 0;
+    for (size_t i = 0; i < ring->count; i++) {
+        CGClipPoint a = ring->points[i], b = ring->points[(i + 1) % ring->count];
+        area += (a.x * b.y - b.x * a.y) / 2;
+    }
+    return area;
+}
+
+// The normalized path splits into counterclockwise outer rings and clockwise holes. A hole belongs to the smallest
+// outer ring that contains it. (What macOS counts as a component when regions touch at a point is not documented;
+// here every outer ring is one.)
+CFArrayRef CGPathCreateSeparateComponents(CGPathRef path, bool evenOddFillRule) {
+    CGPathRef normalized = CGPathCreateCopyByNormalizing(path, evenOddFillRule);
+    if (normalized == NULL)
+        return NULL;
+    CGClipShape rings = { NULL, 0 };
+    CGMutablePathRef *components = NULL;
+    CGPathRef *outlines = NULL;
+    double *areas = NULL;
+    CFMutableArrayRef result = NULL;
+    if (flattenPath(normalized, kFlatness, &rings)) {
+        components = calloc(rings.count + 1, sizeof(*components));
+        outlines = calloc(rings.count + 1, sizeof(*outlines));
+        areas = calloc(rings.count + 1, sizeof(*areas));
+    }
+    if (components != NULL && outlines != NULL && areas != NULL) {
+        for (size_t i = 0; i < rings.count; i++) {
+            areas[i] = ringArea(&rings.lines[i]);
+            if (areas[i] > 0) {
+                CGClipShape one = { &rings.lines[i], 1 };
+                components[i] = (CGMutablePathRef)pathFromShape(&one);
+                outlines[i] = components[i];
+            }
+        }
+        for (size_t h = 0; h < rings.count; h++) {
+            if (areas[h] > 0)
+                continue;
+            CGClipPoint a = rings.lines[h].points[0], b = rings.lines[h].points[1];
+            CGPoint inside = CGPointMake((a.x + b.x) / 2, (a.y + b.y) / 2);
+            size_t parent = SIZE_MAX;
+            for (size_t o = 0; o < rings.count; o++)
+                if (outlines[o] != NULL && (parent == SIZE_MAX || areas[o] < areas[parent]) &&
+                    CGPathContainsPoint(outlines[o], NULL, inside, false))
+                    parent = o;
+            if (parent != SIZE_MAX) {
+                CGClipShape hole = { &rings.lines[h], 1 };
+                CGPathRef holePath = pathFromShape(&hole);
+                CGPathAddPath(components[parent], NULL, holePath);
+                CGPathRelease(holePath);
+            }
+        }
+        result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (size_t i = 0; result != NULL && i < rings.count; i++)
+            if (components[i] != NULL)
+                CFArrayAppendValue(result, components[i]);
+    }
+    for (size_t i = 0; components != NULL && i < rings.count; i++)
+        CGPathRelease(components[i]);
+    free(components);
+    free(outlines);
+    free(areas);
+    CGClipShapeFree(&rings);
+    CGPathRelease(normalized);
+    return result;
+}
