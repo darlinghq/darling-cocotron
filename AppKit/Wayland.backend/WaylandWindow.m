@@ -1352,6 +1352,20 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 
     BOOL moved = !NSEqualPoints(frame.origin, _frame.origin);
     BOOL sized = !NSEqualSizes(frame.size, _frame.size);
+    // The size a compositor configures for a tiled or maximized window is binding (xdg-shell), and the compositor
+    // shows a window of another size cropped. An application that chooses its own size anyway (GoPro Player sizes
+    // its window to its video once that has loaded) is given the size it has back, as it is when a configure changes it.
+    if (sized && _configured && _popupParent == nil && !_pendingFullscreen && !_pendingResizing &&
+        (_pendingTiled || _pendingMaximized))
+    {
+        frame.size = _frame.size;
+        sized = NO;
+        [_display performAfterRunLoopPass: ^{
+          NSWindow *delegate = self->_delegate;
+          if (delegate != nil)
+              [delegate platformWindow: self frameChanged: self->_frame didSize: YES];
+        }];
+    }
     [self invalidateContextWithNewSize: frame.size];
     _frame = frame;
     // A configure received before a commit of this size answers an older state (see -configured:).
