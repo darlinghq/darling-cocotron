@@ -285,14 +285,232 @@ static void selfIntersectingStar(void) {
 
 // Circles: curves are flattened, so the borders are only within a tolerance (0.01) of the circles; the points
 // closer than 0.1 to a circle are left out and the areas are compared with the exact ones.
+static const double circleRadius = 10;
+static bool inC1(double x, double y) { return x * x + y * y < circleRadius * circleRadius; }
+static bool inC2(double x, double y) { return (x - 10) * (x - 10) + y * y < circleRadius * circleRadius; }
+static double circleBorder(double x, double y) {
+    return fmin(fabs(hypot(x, y) - circleRadius), fabs(hypot(x - 10, y) - circleRadius));
+}
+static bool circleUnion(double x, double y) { return inC1(x, y) || inC2(x, y); }
+static bool circleIntersection(double x, double y) { return inC1(x, y) && inC2(x, y); }
+static bool circleSubtraction(double x, double y) { return inC1(x, y) && !inC2(x, y); }
+static bool circleXor(double x, double y) { return inC1(x, y) != inC2(x, y); }
+
+static double area(CGPathRef path) {
+    double step = 0.1, count = 0;
+    CGRect box = CGPathGetBoundingBox(path);
+    for (double x = box.origin.x + step / 3; x < CGRectGetMaxX(box); x += step)
+        for (double y = box.origin.y + step / 3; y < CGRectGetMaxY(box); y += step)
+            if (inside(path, x, y, false))
+                count++;
+    return count * step * step;
+}
+
+static void circles(void) {
+    CGPathRef c1 = CGPathCreateWithEllipseInRect(CGRectMake(-10, -10, 20, 20), NULL);
+    CGPathRef c2 = CGPathCreateWithEllipseInRect(CGRectMake(0, -10, 20, 20), NULL);
+    CGPathRef r;
+    double lens = 2 * 100 * acos(0.5) - 5 * sqrt(300), disc = M_PI * 100;
+    r = CGPathCreateCopyByUnioningPath(c1, c2, false);
+    sameAsShape("circle union", r, circleUnion, -15, -15, 25, 15, 0.25, circleBorder, 0.1);
+    CHECK(fabs(area(r) - (2 * disc - lens)) < 0.01 * disc);
+    CGPathRelease(r);
+    r = CGPathCreateCopyByIntersectingPath(c1, c2, false);
+    sameAsShape("circle intersection", r, circleIntersection, -15, -15, 25, 15, 0.25, circleBorder, 0.1);
+    CHECK(fabs(area(r) - lens) < 0.01 * lens);
+    CGPathRelease(r);
+    r = CGPathCreateCopyBySubtractingPath(c1, c2, false);
+    sameAsShape("circle subtract", r, circleSubtraction, -15, -15, 25, 15, 0.25, circleBorder, 0.1);
+    CHECK(fabs(area(r) - (disc - lens)) < 0.01 * disc);
+    CGPathRelease(r);
+    r = CGPathCreateCopyBySymmetricDifferenceOfPath(c1, c2, true);
+    sameAsShape("circle xor", r, circleXor, -15, -15, 25, 15, 0.25, circleBorder, 0.1);
+    CGPathRelease(r);
+    // a rounded rectangle and a circle through its corner
+    CGPathRef rounded = CGPathCreateWithRoundedRect(CGRectMake(-8, -8, 16, 16), 4, 4, NULL);
+    r = CGPathCreateCopyByIntersectingPath(c1, rounded, false);
+    CHECK(inside(r, 0, 0, false) && !inside(r, 7.9, 7.9, false) && !inside(r, 9.5, 0, false));
+    CGPathRelease(r);
+    CGPathRelease(rounded); CGPathRelease(c1); CGPathRelease(c2);
+}
+
+// The same overlapping rectangles turned by 0.7 radians: edges that coincide in theory do not coincide to the last
+// bit, which the clipper has to survive.
+static void rotated(void) {
+    CGAffineTransform turn = CGAffineTransformMakeRotation(0.7);
+    CGPathRef left = CGPathCreateWithRect(CGRectMake(0, 0, 10, 10), &turn);
+    CGPathRef right = CGPathCreateWithRect(CGRectMake(5, 0, 10, 10), &turn);
+    CGPathRef r;
+    for (int op = 0; op < 4; op++) {
+        r = op == 0 ? CGPathCreateCopyByUnioningPath(left, right, false) :
+            op == 1 ? CGPathCreateCopyByIntersectingPath(left, right, false) :
+            op == 2 ? CGPathCreateCopyBySubtractingPath(left, right, false) :
+                      CGPathCreateCopyBySymmetricDifferenceOfPath(left, right, false);
+        CHECK(r != NULL);
+        int wrong = 0;
+        for (double x = -12 + 0.131; r != NULL && x < 20; x += 0.25)
+            for (double y = -5 + 0.173; y < 22; y += 0.25) {
+                bool l = inside(left, x, y, false), rr = inside(right, x, y, false);
+                bool expected = op == 0 ? (l || rr) : op == 1 ? (l && rr) : op == 2 ? (l && !rr) : (l != rr);
+                // points on a border are not checked: the borders may move by rounding error
+                CGAffineTransform back = CGAffineTransformInvert(turn);
+                CGPoint p = CGPointApplyAffineTransform(CGPointMake(x, y), back);
+                if (fabs(p.x - round(p.x / 5) * 5) < 1e-3 || fabs(p.y - round(p.y / 10) * 10) < 1e-3)
+                    continue;
+                if (inside(r, x, y, false) != expected)
+                    wrong++;
+            }
+        CHECK(wrong == 0);
+        CGPathRelease(r);
+    }
+    CGPathRelease(left); CGPathRelease(right);
+}
+
+static void lines(void) {
+    CGMutablePathRef line = CGPathCreateMutable();
+    CGPathMoveToPoint(line, NULL, -10, 5);
+    CGPathAddLineToPoint(line, NULL, 30, 5);
+    CGPathRef mask = rectPath(0, 0, 20, 10), r;
+    r = CGPathCreateCopyOfLineByIntersectingPath(line, mask, false);
+    Elements e = elementsOf(r);
+    CHECK(e.subpaths == 1 && e.lines == 1 && e.closes == 0 && e.curves == 0);
+    CHECK(e.points[0].x == 0 && e.points[0].y == 5 && e.points[1].x == 20 && e.points[1].y == 5);
+    CGPathRelease(r);
+    r = CGPathCreateCopyOfLineBySubtractingPath(line, mask, false);
+    e = elementsOf(r);
+    CHECK(e.subpaths == 2 && e.lines == 2 && e.closes == 0);
+    CHECK(e.points[0].x == -10 && e.points[1].x == 0 && e.points[2].x == 20 && e.points[3].x == 30);
+    CGPathRelease(r);
+    // a bent line: only the corner is inside, and the pieces are joined up
+    CGMutablePathRef bent = CGPathCreateMutable();
+    CGPathMoveToPoint(bent, NULL, 10, -5);
+    CGPathAddLineToPoint(bent, NULL, 10, 5);
+    CGPathAddLineToPoint(bent, NULL, 30, 5);
+    r = CGPathCreateCopyOfLineByIntersectingPath(bent, mask, false);
+    e = elementsOf(r);
+    CHECK(e.subpaths == 1 && e.lines == 2 && e.points[0].y == 0 && e.points[1].x == 10 && e.points[1].y == 5 &&
+          e.points[2].x == 20);
+    CGPathRelease(r);
+    // a closed square outside the mask is kept whole, with its close
+    CGPathRef outside = rectPath(40, 40, 5, 5);
+    r = CGPathCreateCopyOfLineBySubtractingPath(outside, mask, false);
+    e = elementsOf(r);
+    CHECK(e.subpaths == 1 && e.lines == 3 && e.closes == 1);
+    CGPathRelease(r);
+    r = CGPathCreateCopyOfLineByIntersectingPath(outside, mask, false);
+    CHECK(CGPathIsEmpty(r));
+    CGPathRelease(r);
+    CGPathRelease(outside); CGPathRelease(bent); CGPathRelease(mask); CGPathRelease(line);
+}
+
+static void intersects(void) {
+    CGPathRef a = rectPath(0, 0, 20, 20), b = rectPath(10, 10, 20, 20), far = rectPath(40, 40, 5, 5);
+    CGPathRef small = rectPath(5, 5, 2, 2);
+    CHECK(CGPathIntersectsPath(a, b, false) && CGPathIntersectsPath(a, b, true));
+    CHECK(!CGPathIntersectsPath(a, far, false) && !CGPathIntersectsPath(far, a, true));
+    CHECK(CGPathIntersectsPath(a, small, false) && CGPathIntersectsPath(small, a, true)); // one inside the other
+    // bounding boxes that overlap, shapes that do not: two triangles
+    CGMutablePathRef t1 = CGPathCreateMutable(), t2 = CGPathCreateMutable();
+    CGPathMoveToPoint(t1, NULL, 0, 0); CGPathAddLineToPoint(t1, NULL, 10, 0); CGPathAddLineToPoint(t1, NULL, 0, 10);
+    CGPathCloseSubpath(t1);
+    CGPathMoveToPoint(t2, NULL, 9, 9); CGPathAddLineToPoint(t2, NULL, 14, 9); CGPathAddLineToPoint(t2, NULL, 9, 14);
+    CGPathCloseSubpath(t2);
+    CHECK(CGRectIntersectsRect(CGPathGetBoundingBox(t1), CGPathGetBoundingBox(t2)));
+    CHECK(!CGPathIntersectsPath(t1, t2, false));
+    // a square in the hole of a ring: with even-odd it does not meet the ring, with nonzero (same winding) it does
+    CGPathRef ring = nestedSquares(false), inHole = rectPath(13, 13, 4, 4);
+    CHECK(!CGPathIntersectsPath(ring, inHole, true));
+    CHECK(CGPathIntersectsPath(ring, inHole, false));
+    CHECK(!CGPathIntersectsPath(NULL, a, false) && !CGPathIntersectsPath(a, NULL, false));
+    CGPathRelease(ring); CGPathRelease(inHole); CGPathRelease(t1); CGPathRelease(t2);
+    CGPathRelease(a); CGPathRelease(b); CGPathRelease(far); CGPathRelease(small);
+}
+
+static void components(void) {
+    CGMutablePathRef path = CGPathCreateMutable();
+    CGPathAddRect(path, NULL, CGRectMake(0, 0, 30, 30));
+    CGPathAddRect(path, NULL, CGRectMake(10, 10, 10, 10)); // a hole with even-odd
+    CGPathAddRect(path, NULL, CGRectMake(50, 0, 10, 10));
+    CFArrayRef parts = CGPathCreateSeparateComponents(path, true);
+    CHECK(parts != NULL && CFArrayGetCount(parts) == 2);
+    int withHole = 0, plain = 0;
+    for (CFIndex i = 0; parts != NULL && i < CFArrayGetCount(parts); i++) {
+        CGPathRef part = (CGPathRef)CFArrayGetValueAtIndex(parts, i);
+        Elements e = elementsOf(part);
+        if (e.subpaths == 2 && !inside(part, 15, 15, true) && inside(part, 5, 5, true))
+            withHole++;
+        if (e.subpaths == 1 && inside(part, 55, 5, true))
+            plain++;
+    }
+    CHECK(withHole == 1 && plain == 1);
+    if (parts) CFRelease(parts);
+    CGPathRef empty = CGPathCreateMutable();
+    parts = CGPathCreateSeparateComponents(empty, false);
+    CHECK(parts != NULL && CFArrayGetCount(parts) == 0);
+    if (parts) CFRelease(parts);
+    CHECK(CGPathCreateSeparateComponents(NULL, false) == NULL);
+    CGPathRelease(empty); CGPathRelease(path);
+}
+
+static void flattening(void) {
+    CGPathRef circle = CGPathCreateWithEllipseInRect(CGRectMake(-10, -10, 20, 20), NULL);
+    CGPathRef flat = CGPathCreateCopyByFlattening(circle, 0.05);
+    Elements e = elementsOf(flat);
+    CHECK(e.curves == 0 && e.lines > 8 && e.closes == 1);
+    // every vertex is on the circle, and the middle of a segment is inside it by at most the threshold
+    CHECK(e.pointCount == e.lines + 1);
+    for (int i = 0; i < e.pointCount; i++) {
+        CHECK(fabs(hypot(e.points[i].x, e.points[i].y) - 10) < 0.01);
+        CGPoint next = e.points[(i + 1) % e.pointCount];
+        double middle = hypot((e.points[i].x + next.x) / 2, (e.points[i].y + next.y) / 2);
+        CHECK(middle > 10 - 0.05 - 0.01 && middle < 10.01);
+    }
+    CHECK(fabs(area(flat) - M_PI * 100) < 0.01 * M_PI * 100);
+    CGPathRelease(flat);
+    // an open curve stays open
+    CGMutablePathRef open = CGPathCreateMutable();
+    CGPathMoveToPoint(open, NULL, 0, 0);
+    CGPathAddQuadCurveToPoint(open, NULL, 10, 20, 20, 0);
+    flat = CGPathCreateCopyByFlattening(open, 0.1);
+    e = elementsOf(flat);
+    CHECK(e.curves == 0 && e.closes == 0 && e.subpaths == 1 && e.lines > 3);
+    CHECK(e.points[e.pointCount - 1].x == 20 && e.points[e.pointCount - 1].y == 0);
+    CGPathRelease(flat);
+    // the region under a parabola: two thirds of base times height
+    CGPathCloseSubpath(open);
+    flat = CGPathCreateCopyByNormalizing(open, false);
+    CHECK(fabs(area(flat) - 2.0 / 3 * 20 * 10) < 0.01 * 2.0 / 3 * 20 * 10);
+    CGPathRelease(flat); CGPathRelease(open);
+    CHECK(CGPathCreateCopyByFlattening(circle, 0) == NULL && CGPathCreateCopyByFlattening(circle, -1) == NULL);
+    CHECK(CGPathCreateCopyByFlattening(NULL, 1) == NULL);
+    CGPathRelease(circle);
+}
+
+static void arguments(void) {
+    CGPathRef a = rectPath(0, 0, 1, 1);
+    CHECK(CGPathCreateCopyByUnioningPath(NULL, a, false) == NULL && CGPathCreateCopyByUnioningPath(a, NULL, false) == NULL);
+    CHECK(CGPathCreateCopyByIntersectingPath(NULL, NULL, false) == NULL);
+    CHECK(CGPathCreateCopyByNormalizing(NULL, false) == NULL);
+    CGMutablePathRef nan = CGPathCreateMutable();
+    CGPathMoveToPoint(nan, NULL, NAN, 0);
+    CGPathAddLineToPoint(nan, NULL, 1, 1);
+    CGPathAddLineToPoint(nan, NULL, 2, 0);
+    CHECK(CGPathCreateCopyBySubtractingPath(a, nan, false) == NULL);
+    CGPathRef empty = CGPathCreateMutable(), r = CGPathCreateCopyByUnioningPath(empty, empty, false);
+    CHECK(r != NULL && CGPathIsEmpty(r));
+    CGPathRelease(r);
+    r = CGPathCreateCopyByUnioningPath(a, empty, false);
+    sameAsShape("union with an empty path", r, inFirstSmall, -1, -1, 2, 2, 0.5, NULL, 0);
+    CGPathRelease(r); CGPathRelease(empty); CGPathRelease(nan); CGPathRelease(a);
+}
 
 // With arguments, only the named groups run: ./test rotated lines
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } groups[] = {
         { "rectangles", overlappingRectangles }, { "degenerate", disjointTouchingIdentical },
-        { "fillrules", fillRules }, { "star", selfIntersectingStar }, 
-        
-        
+        { "fillrules", fillRules }, { "star", selfIntersectingStar }, { "circles", circles },
+        { "rotated", rotated }, { "lines", lines }, { "intersects", intersects },
+        { "components", components }, { "flattening", flattening }, { "arguments", arguments },
     };
     for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
         bool selected = argc < 2;
