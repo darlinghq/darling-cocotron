@@ -49,6 +49,10 @@
 
 - (FT_Face) face;
 
+/* A new owned font that opens the same font data as this one (a font made from a data provider) for
+ * its own face, or NULL for a font that was opened from a file by name. */
+- (O2FontRef) copyOpenedFromData;
+
 /* Variable font support (an OpenType fvar table). The axes are described by
  * dictionaries with the keys @"tag" (NSNumber, the four characters as a 32-bit
  * integer), @"minimum", @"maximum", @"default" (NSNumber double), @"name"
@@ -90,6 +94,15 @@ typedef enum {
 // Adds a font file (or a directory of them) at a guest path to the fonts that
 // names resolve to in this process.
 O2FontRegistrationResult O2FontRegisterFontFile(NSString *path);
+
+/* Makes a font that was created from font data (O2FontCreateWithDataProvider) resolve by its PostScript
+ * name and its full name, compared without regard to case, in O2FontCreateWithFontName for the rest of the
+ * process, ahead of the installed fonts. Unrecognized: a font that is not made from data. AlreadyRegistered:
+ * this font, or one with the same PostScript name, is registered. NotFound: no font. */
+O2FontRegistrationResult O2FontRegisterGraphicsFont(O2FontRef font);
+
+/* Removes a font that O2FontRegisterGraphicsFont registered. NotFound when it was not registered. */
+O2FontRegistrationResult O2FontUnregisterGraphicsFont(O2FontRef font);
 
 /* Lists the installed faces whose properties equal all of the non-nil
  * arguments; no substitution takes place. Each element is a dictionary

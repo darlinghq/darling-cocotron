@@ -29,7 +29,93 @@
 
 #ifdef DARLING
 
+// The fonts registered with O2FontRegisterGraphicsFont, the newest last, guarded by the class lock. Each is a
+// dictionary of the font and its PostScript and full names, read once at registration: name lookup runs for
+// every font a program asks for by name. Only the names of CGFontCreateWithFontName are registered; the lists of
+// installed faces and families (O2FontCopyInstalledFaces, CTFontManagerCopyAvailableFontFamilyNames) do not show
+// them.
+static NSMutableArray *registeredGraphicsFonts = nil;
+
+static BOOL sameName(NSString *a, NSString *b) {
+    return a != nil && b != nil && [a caseInsensitiveCompare: b] == NSOrderedSame;
+}
+
+// A new font for the data of the newest registered font that has the name, or NULL.
+static O2FontRef copyRegisteredGraphicsFont(NSString *name) {
+    if (name == nil)
+        return NULL;
+    O2Font_freetype *registered = nil;
+    @synchronized([O2Font_freetype class]) {
+        for (NSDictionary *entry in [registeredGraphicsFonts reverseObjectEnumerator]) {
+            if (sameName([entry objectForKey: @"postScript"], name) ||
+                sameName([entry objectForKey: @"full"], name)) {
+                registered = [[entry objectForKey: @"font"] retain];
+                break;
+            }
+        }
+    }
+    O2FontRef result = [registered copyOpenedFromData];
+    [registered release];
+    return result;
+}
+
+O2FontRegistrationResult O2FontRegisterGraphicsFont(O2FontRef font) {
+    if (font == NULL)
+        return O2FontRegistrationNotFound;
+    if (![(id) font isKindOfClass: [O2Font_freetype class]])
+        return O2FontRegistrationUnrecognized;
+    O2Font_freetype *candidate = (O2Font_freetype *) font;
+    O2FontRef probe = [candidate copyOpenedFromData];
+    if (probe == NULL)
+        return O2FontRegistrationUnrecognized;
+    CFRelease(probe);
+
+    NSString *postScript = (NSString *) O2FontCopyPostScriptName(font);
+    NSString *full = (NSString *) O2FontCopyFullName(font);
+    O2FontRegistrationResult result = O2FontRegistrationSucceeded;
+    @synchronized([O2Font_freetype class]) {
+        if (registeredGraphicsFonts == nil)
+            registeredGraphicsFonts = [[NSMutableArray alloc] init];
+        for (NSDictionary *entry in registeredGraphicsFonts) {
+            if ([entry objectForKey: @"font"] == candidate ||
+                sameName([entry objectForKey: @"postScript"], postScript)) {
+                result = O2FontRegistrationAlreadyRegistered;
+                break;
+            }
+        }
+        if (result == O2FontRegistrationSucceeded) {
+            NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+            [entry setObject: candidate forKey: @"font"];
+            if (postScript != nil)
+                [entry setObject: postScript forKey: @"postScript"];
+            if (full != nil)
+                [entry setObject: full forKey: @"full"];
+            [registeredGraphicsFonts addObject: entry];
+        }
+    }
+    [postScript release];
+    [full release];
+    return result;
+}
+
+O2FontRegistrationResult O2FontUnregisterGraphicsFont(O2FontRef font) {
+    if (font == NULL)
+        return O2FontRegistrationNotFound;
+    @synchronized([O2Font_freetype class]) {
+        for (NSUInteger i = 0; i < [registeredGraphicsFonts count]; i++) {
+            if ([[registeredGraphicsFonts objectAtIndex: i] objectForKey: @"font"] == (id) font) {
+                [registeredGraphicsFonts removeObjectAtIndex: i];
+                return O2FontRegistrationSucceeded;
+            }
+        }
+    }
+    return O2FontRegistrationNotFound;
+}
+
 O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
+    O2FontRef registered = copyRegisteredGraphicsFont(name);
+    if (registered != NULL)
+        return registered;
     return [[O2Font_freetype alloc] initWithFontName: name];
 }
 
@@ -1141,6 +1227,24 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
     result->_sourcePath = [_sourcePath copy];
     result->_sourceFaceIndex = _sourceFaceIndex;
     result->_variation = settings;
+    return result;
+}
+
+- (O2FontRef) copyOpenedFromData {
+    if (_sourcePath != nil || _provider == NULL)
+        return NULL;
+    // A file provider's bytes are kept in _faceData, so the file may change or go away after the font was made.
+    O2DataProviderRef source = _provider;
+    O2DataProviderRef held = NULL;
+    if (_faceData != nil)
+        source = held = O2DataProviderCreateWithCFData((CFDataRef) _faceData);
+    O2Font_freetype *result = (O2Font_freetype *) O2FontCreateWithDataProviderAndFaceIndex(source, _sourceFaceIndex);
+    O2DataProviderRelease(held);
+    if (result != nil && _variation != nil) {
+        O2Font_freetype *varied = [result copyWithVariation: _variation];
+        [result release];
+        result = varied;
+    }
     return result;
 }
 

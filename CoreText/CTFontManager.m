@@ -18,16 +18,34 @@ void CTFontManagerEnableSystemVisibleFonts(void)
     });
 }
 
+// The registration lasts for the process. A font that was not made from font data (CGFontCreateWithDataProvider)
+// has no data to register: kCTFontManagerErrorInvalidFontData. UNVERIFIED against macOS: the code for that case.
 bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef* error)
 {
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
-    return nil;
+    O2FontRegistrationResult result = O2FontRegisterGraphicsFont((O2FontRef) font);
+    if (result == O2FontRegistrationSucceeded) {
+        if (error != NULL)
+            *error = NULL;
+        return true;
+    }
+    if (error != NULL) {
+        CFIndex code = result == O2FontRegistrationAlreadyRegistered ? kCTFontManagerErrorAlreadyRegistered
+                                                                     : kCTFontManagerErrorInvalidFontData;
+        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, code, NULL);
+    }
+    return false;
 }
 
 bool CTFontManagerUnregisterGraphicsFont(CGFontRef font, CFErrorRef *error)
 {
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
-    return nil;
+    if (O2FontUnregisterGraphicsFont((O2FontRef) font) == O2FontRegistrationSucceeded) {
+        if (error != NULL)
+            *error = NULL;
+        return true;
+    }
+    if (error != NULL)
+        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, kCTFontManagerErrorNotRegistered, NULL);
+    return false;
 }
 
 CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
@@ -88,6 +106,51 @@ void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope
         CFErrorRef error = NULL;
         if (!CTFontManagerRegisterFontsForURL((CFURLRef) CFArrayGetValueAtIndex(fontURLs, i), scope, &error)
                 && error != NULL) {
+            [errors addObject: (id) error];
+            CFRelease(error);
+        }
+    }
+    if (registrationHandler != NULL)
+        registrationHandler((CFArrayRef) errors, true);
+}
+
+// Registers the fonts that the descriptors name, as CTFontManagerRegisterFontURLs does for files: a descriptor
+// that carries font data (CTFontManagerCreateFontDescriptorsFromData) registers that face, one that has only a
+// file URL registers the file. The handler is called once, before the function returns, with the errors, one for
+// each descriptor that could not be registered, and done set.
+void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool enabled,
+                                          bool (^registrationHandler)(CFArrayRef errors, bool done))
+{
+    NSMutableArray *errors = [NSMutableArray array];
+    CFIndex count = fontDescriptors != NULL ? CFArrayGetCount(fontDescriptors) : 0;
+    for (CFIndex i = 0; i < count; i++) {
+        CTFontDescriptorRef descriptor = (CTFontDescriptorRef) CFArrayGetValueAtIndex(fontDescriptors, i);
+        CFErrorRef error = NULL;
+        bool registered = false;
+        CFDataRef data = KTFontDescriptorGetFontData(descriptor);
+        if (data != NULL) {
+            CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+            CGFontRef font = provider == NULL ? NULL
+                : (CGFontRef) O2FontCreateWithDataProviderAndFaceIndex((O2DataProviderRef) provider,
+                                                                      KTFontDescriptorGetFaceIndex(descriptor));
+            CGDataProviderRelease(provider);
+            if (font != NULL) {
+                registered = CTFontManagerRegisterGraphicsFont(font, &error);
+                // The registry keeps what it needs: it holds the font, which holds the data.
+                CGFontRelease(font);
+            }
+        } else {
+            CFTypeRef url = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute);
+            if (url != NULL) {
+                if ([(id) url isKindOfClass: [NSURL class]])
+                    registered = CTFontManagerRegisterFontsForURL((CFURLRef) url, scope, &error);
+                CFRelease(url);
+            }
+        }
+        if (!registered) {
+            if (error == NULL)
+                error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain,
+                                      kCTFontManagerErrorInvalidFontData, NULL);
             [errors addObject: (id) error];
             CFRelease(error);
         }
