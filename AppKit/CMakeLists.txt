@@ -468,6 +468,7 @@ set(AppKit_sources
 	NSTouchBar.m
 	NSTreeNode.m
 	NSVisualEffectView.m
+	NSPrivateUnimplemented.m
 	NSOpenGLLayer.m
 	NSCollectionViewGridLayout.m
 	NSCollectionViewCompositionalLayout.m
