@@ -289,8 +289,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
               ofView: (NSView *) view
         untilMouseUp: (BOOL) untilMouseUp
 {
-    if ([_cancelButtonCell trackMouse: event
-                               inRect: [self cancelButtonRectForBounds: frame]
+    NSPoint point = [view convertPoint: [event locationInWindow] fromView: nil];
+    NSRect cancelRect = [self cancelButtonRectForBounds: frame];
+
+    // The cancel button is only drawn when there is text, so only then, and only for a click on it, is it tracked.
+    if ([[self attributedStringValue] length] > 0 &&
+        NSMouseInRect(point, cancelRect, [view isFlipped]) &&
+        [_cancelButtonCell trackMouse: event
+                               inRect: cancelRect
                                ofView: view
                          untilMouseUp: YES]) {
         [self _cancelSearchInView: (NSControl *) view];
