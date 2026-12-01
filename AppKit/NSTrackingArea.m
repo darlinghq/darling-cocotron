@@ -155,9 +155,9 @@ static NSInteger lastTag;
 - (NSString *) description {
     return [NSString
             stringWithFormat:
-                    @"<%@[%p] rect:%@ options:%d owner:%@ userInfo:%p view:%@ "
+                    @"<%@[%p] rect:%@ options:%lu owner:%@ userInfo:%p view:%@ "
                     @"rectInWindow:%@ mouseInside:%@ isToolTip:%@>",
-                    [self class], self, NSStringFromRect(NS_EXTRA(NSTrackingArea, self)->_rect), NS_EXTRA(NSTrackingArea, self)->_options,
+                    [self class], self, NSStringFromRect(NS_EXTRA(NSTrackingArea, self)->_rect), (unsigned long)NS_EXTRA(NSTrackingArea, self)->_options,
                     [NS_EXTRA(NSTrackingArea, self)->_owner class], NS_EXTRA(NSTrackingArea, self)->_userData, [NS_EXTRA(NSTrackingArea, self)->_view class],
                     NSStringFromRect(NS_EXTRA(NSTrackingArea, self)->_rectInWindow),
                     NS_EXTRA(NSTrackingArea, self)->_mouseInside ? @"YES" : @"NO", NS_EXTRA(NSTrackingArea, self)->_isToolTip ? @"YES" : @"NO"];

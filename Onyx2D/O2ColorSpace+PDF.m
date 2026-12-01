@@ -82,7 +82,7 @@
             }
 
             if (hival > 255) {
-                NSLog(@"hival > 255, %d", hival);
+                NSLog(@"hival > 255, %ld", (long)hival);
                 return nil;
             }
             baseNumberOfComponents =
@@ -91,8 +91,8 @@
 
             if ([colorSpaceArray getStringAtIndex: 3 value: &tableString]) {
                 if ([tableString length] != tableSize) {
-                    NSLog(@"lookup invalid size,string length=%d,tableSize=%d",
-                          [tableString length], tableSize);
+                    NSLog(@"lookup invalid size,string length=%lu,tableSize=%ld",
+                          (unsigned long)[tableString length], (long)tableSize);
                     return nil;
                 }
                 return [[O2ColorSpace_indexed alloc]
@@ -105,8 +105,8 @@
                 NSData *data = [tableStream data];
 
                 if ([data length] != tableSize) {
-                    NSLog(@"lookup invalid size,data length=%d,tableSize=%d",
-                          [data length], tableSize);
+                    NSLog(@"lookup invalid size,data length=%lu,tableSize=%ld",
+                          (unsigned long)[data length], (long)tableSize);
                     return nil;
                 }
                 return [[O2ColorSpace_indexed alloc]

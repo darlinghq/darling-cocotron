@@ -176,8 +176,8 @@ static uint8_t nextUnsigned8(O2ImageSource_ICNS *self) {
         return self->_bytes[self->_position++];
 
     [NSException raise: NSInvalidArgumentException
-                format: @"Attempt to read past end of ICNS, length=%d",
-                        self->_length];
+                format: @"Attempt to read past end of ICNS, length=%lu",
+                        (unsigned long)self->_length];
     return 0;
 }
 

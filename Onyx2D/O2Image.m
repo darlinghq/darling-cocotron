@@ -2063,8 +2063,8 @@ void O2ImageReadPatternSpan_largb32f_PRE(O2Image *self, O2Float x, O2Float y,
     return [NSString
             stringWithFormat:
                     @"<%@:%p> "
-                    @"width=%d,height=%d,bpc=%d,bpp=%d,bpr=%d,bminfo=%x data "
-                    @"length=%d",
+                    @"width=%zu,height=%zu,bpc=%zu,bpp=%zu,bpr=%zu,bminfo=%x data "
+                    @"length=%zu",
                     [self class], self, _width, _height, _bitsPerComponent,
                     _bitsPerPixel, _bytesPerRow, _bitmapInfo,
                     [_provider length]];

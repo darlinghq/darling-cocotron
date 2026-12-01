@@ -149,8 +149,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                    context: (void *) context
 {
     NSLog(@"Proxy for %@ asked to observe by %@ for keypath %@ options "
-          @"0x%08x\n",
-          _object, observer, keyPath, options);
+          @"0x%08lx\n",
+          _object, observer, keyPath, (unsigned long)options);
     _NSManagedProxy_observerInfo *observerInfo =
             [[_NSManagedProxy_observerInfo alloc] init];
     [observerInfo setObserver: observer];
