@@ -41,6 +41,10 @@ bool CAMetalDrawableGLImportsSemaphores();
 // Whether the current GL context runs on the same GPU as the Metal device.
 bool CAMetalDrawableGLMatchesDevice(const std::shared_ptr<Indium::PrivateDevice>& device);
 
+// Deletes the GL objects that drawables released on a thread without their context current left behind, if they belong to
+// `current` (the layer's context, which the caller has made current).
+void CAMetalDrawableGLDeleteDeferred(CGLContextObj current);
+
 // Logs once if the current GL context runs on another GPU than the Metal device.
 void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium::PrivateDevice>& device);
 
@@ -50,6 +54,8 @@ class CAMetalDrawableTexture: public Indium::PrivateTexture {
 	VkDeviceMemory _memory = VK_NULL_HANDLE;
 	VkImageView _imageView = VK_NULL_HANDLE;
 	GLuint _textureID = 0;
+	// the context that was current when the images were made, which the GL objects belong to (retained)
+	CGLContextObj _glContext = nullptr;
 	GLuint _memoryObject = 0;
 	Indium::PixelFormat _pixelFormat;
 	VkImage _internalImage = VK_NULL_HANDLE;

@@ -1210,6 +1210,8 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	CGLContextObj prev = CGLGetCurrentContext();
 	CGLSetCurrentContext(NS_EXTRA(CALayer, self)->_context.glContext);
 
+	CAMetalDrawableGLDeleteDeferred(NS_EXTRA(CALayer, self)->_context.glContext);
+
 	// ask the context once whether it can wait on the drawables' semaphores
 	if (_semaphoreProbeContext != NS_EXTRA(CALayer, self)->_context.glContext) {
 		_glImportsSemaphores = CAMetalDrawableGLImportsSemaphores();
@@ -1449,6 +1451,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	CGLContextObj prev = CGLGetCurrentContext();
 	if (previous.glContext) {
 		CGLSetCurrentContext(previous.glContext);
+		CAMetalDrawableGLDeleteDeferred(previous.glContext);
 		if (_tex != 0) {
 			glDeleteTextures(1, &_tex);
 		}
