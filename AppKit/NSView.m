@@ -3809,7 +3809,10 @@ display_subviews:
                     [self updateLayer];
                     // A custom backing layer may implement -display (e.g. a Metal
                     // blit layer). View invalidation must also invalidate that layer.
-                    [_layer setNeedsDisplay];
+                    // The backing layer AppKit made has no drawing of its own, and
+                    // displaying it would replace what -updateLayer set as contents.
+                    if (![_layer isKindOfClass: [NSViewBackingLayer class]])
+                        [_layer setNeedsDisplay];
                 }
                 else
                     [self drawRect: rect];
