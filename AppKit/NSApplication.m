@@ -3095,6 +3095,27 @@ static NSTimeInterval lastActivationTime;
     return [self presentationOptions];
 }
 
+// GUESS: Darling has no push service, so a registration (either form) does nothing and never reports back to the
+// delegate, the application is never registered and no notification type is ever enabled. Applications ask at launch
+// (DEVONthink calls -enabledRemoteNotificationTypes from applicationDidFinishLaunching); an unrecognized selector
+// there aborts the launch.
+- (void) registerForRemoteNotifications {
+}
+
+- (void) unregisterForRemoteNotifications {
+}
+
+- (BOOL) isRegisteredForRemoteNotifications {
+    return NO;
+}
+
+- (void) registerForRemoteNotificationTypes: (NSRemoteNotificationType) types {
+}
+
+- (NSRemoteNotificationType) enabledRemoteNotificationTypes {
+    return NSRemoteNotificationTypeNone;
+}
+
 - (NSApplicationPresentationOptions) presentationOptions {
     return NS_EXTRA(NSApplication, self)->_presentationOptions;
 }

@@ -321,6 +321,13 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 - (void) orderFrontColorPanel: (nullable id) sender;
 - (void) orderFrontCharacterPalette: (nullable id) sender;
 
+// Darling has no push service: a registration is accepted and never completes.
+- (void) registerForRemoteNotifications;
+- (void) unregisterForRemoteNotifications;
+- (BOOL) isRegisteredForRemoteNotifications;
+- (void) registerForRemoteNotificationTypes: (NSRemoteNotificationType) types;
+- (NSRemoteNotificationType) enabledRemoteNotificationTypes;
+
 - (void) hide: (nullable id) sender;
 - (void) hideOtherApplications: (nullable id) sender;
 - (void) unhide: (nullable id) sender;
