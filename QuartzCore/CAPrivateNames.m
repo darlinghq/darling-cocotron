@@ -46,3 +46,11 @@ NSString *const kCAContentsFormatRGBA8ColorRGBA8LinearGlyphMask = @"RGBA8ColorRG
 
 @implementation CAPortalLayer
 @end
+
+// Private function (SwiftUI built from OpenSwiftUI imports it), not in the public documentation. The signature is the one
+// OpenSwiftUI's own source declares for it (a CALayer in, a CALayer or NULL out); observed on macOS 26.7.3 (black box,
+// tier 2): the result is the layer's superlayer, nil for a layer without one.
+// Test: tests/quartzcore-private-layer-superlayer-completion-item.m
+__attribute__((visibility("default"))) CALayer *CALayerGetSuperlayer(CALayer *layer) {
+    return [layer superlayer];
+}

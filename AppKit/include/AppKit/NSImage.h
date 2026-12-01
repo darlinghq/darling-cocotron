@@ -117,7 +117,8 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
 - (instancetype) initWithCGImage: (CGImageRef) cgImage size: (NSSize) size;
 - (nullable CGImageRef) CGImageForProposedRect: (nullable NSRect *) proposedDestRect
                               context: (nullable NSGraphicsContext *) context
-                                hints: (nullable NSDictionary<NSImageHintKey, id> *) hints;
+                                hints: (nullable NSDictionary<NSImageHintKey, id> *) hints
+                                CF_RETURNS_NOT_RETAINED;
 
 // As -initWithData:, but a TIFF or JPEG orientation tag is not applied to the pixels.
 - (nullable instancetype) initWithDataIgnoringOrientation: (NSData *) data;

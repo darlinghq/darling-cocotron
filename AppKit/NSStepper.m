@@ -111,6 +111,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// The size above is the same whatever the stepper's value, unless a subclass works out its own size (it may use the value).
+- (BOOL) _intrinsicContentSizeDependsOnValue {
+    return [self methodForSelector: @selector(intrinsicContentSize)] !=
+           [NSStepper instanceMethodForSelector: @selector(intrinsicContentSize)];
+}
+
 - (void) sizeToFit {
     // the stepper's own size (it used to ask for two images that do not exist, which raised an exception)
     [self setFrameSize: [self intrinsicContentSize]];

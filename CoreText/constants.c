@@ -122,6 +122,9 @@ const CGFloat kCTFontWeightBlack = 0.62f;
 
 const CGFloat kCTFontWidthUltraCompressed = -0.5;
 const CGFloat kCTFontWidthExtraCompressed = -0.4;
+// Observed on macOS 26.7.3 (black-box, tier 2): -0.3, the same value as kCTFontWidthExtraCondensed.
+// Test: tests/coretext-swiftui-text-style-width-constants.m
+const CGFloat kCTFontWidthCompressed = -0.3;
 const CGFloat kCTFontWidthExtraCondensed = -0.3;
 const CGFloat kCTFontWidthCondensed = -0.2;
 const CGFloat kCTFontWidthSemiCondensed = -0.1;
@@ -143,6 +146,13 @@ const CFStringRef kCTFontUIFontDesignCompactSoft = CFSTR("NSCTFontUIFontDesignCo
 
 const CFStringRef kCTUIFontTextStyleCallout = CFSTR("UICTFontTextStyleCallout");
 const CFStringRef kCTUIFontTextStyleFootnote2 = CFSTR("UICTFontTextStyleFootnote2");
+
+// The strings were read from the symbols on macOS 26.7.3 (black-box, tier 2); the metrics of the three styles are in
+// CTFontDescriptor.m.
+// Test: tests/coretext-swiftui-text-style-width-constants.m
+const CFStringRef kCTUIFontTextStyleExtraLargeTitle = CFSTR("UICTFontTextStyleExtraLargeTitle");
+const CFStringRef kCTUIFontTextStyleExtraLargeTitle2 = CFSTR("UICTFontTextStyleExtraLargeTitle2");
+const CFStringRef kCTUIFontTextStyleCaption3 = CFSTR("UICTFontTextStyleCaption3");
 
 const CFStringRef kCTFontContentSizeCategoryXS = CFSTR("UICTContentSizeCategoryXS");
 const CFStringRef kCTFontContentSizeCategoryS = CFSTR("UICTContentSizeCategoryS");

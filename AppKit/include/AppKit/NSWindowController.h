@@ -73,7 +73,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) BOOL shouldCloseDocument;
 
 - (id) owner;
-@property (readonly, copy) NSNibName windowNibName;
+@property (nullable, readonly, copy) NSNibName windowNibName;
 - (nullable NSString *) windowNibPath;
 
 @property(nonatomic) BOOL shouldCascadeWindows;
