@@ -1843,6 +1843,11 @@ static void postFrameChange(NSView *self) {
         _bounds = bounds;
         invalidateTransform(self);
         configureLayerGeometry(self);
+        // The native windows of the root layers below this view are placed in window coordinates, so
+        // they move with its contents when it scrolls.
+        // Test: tests/appkit-clipview-scroll-moves-layer-backed-document.m
+        for (NSView *child in _subviews)
+            updateLayerContextFrames(child);
 
         [_window invalidateCursorRectsForView: self]; // this also invalidates
                                                       // tracking areas
