@@ -243,6 +243,60 @@ CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size,
     return CTFontCreateWithName(name, size, matrix);
 }
 
+// The design of the system UI font a descriptor asks for (the kCTFontUIFontDesignTrait of its traits), or NULL.
+static CFStringRef copyUIFontDesign(CFDictionaryRef traits)
+{
+    CFTypeRef design = traits != NULL ? CFDictionaryGetValue(traits, kCTFontUIFontDesignTrait) : NULL;
+    if (design == NULL || CFGetTypeID(design) != CFStringGetTypeID())
+        return NULL;
+    return CFRetain(design);
+}
+
+// QUIRK: a descriptor that names no font and no family does not make the same font in every case. Observed on macOS
+// 26.7.3, with the descriptor made by CTFontDescriptorCreateWithAttributesAndOptions() (the options value used by
+// SwiftUI, and 0) and a size of 0 given to CTFontCreateWithFontDescriptor():
+//  - with a kCTFontUIFontDesignTrait in its traits it is the system UI font of that design (default, serif,
+//    monospaced or rounded: four different faces), in the size of the descriptor or, when it has none, 12; a
+//    kCTFontWeightTrait of 0.4 or more selects the bold face of that design;
+//  - without one it is Helvetica, in the size of the descriptor or 12, whatever size, weight or other traits it
+//    holds.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Darling has one UI family, so the
+// default and the rounded designs are its system UI font, the monospaced one its fixed pitch font and the serif one
+// the serif face of fontconfig; the faces differ from macOS but the choice of face by design does not.
+// Test: tests/coretext-system-font-descriptor.c (testNamelessDescriptorQuirk)
+static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
+                                          const CGAffineTransform *matrix)
+{
+    CFDictionaryRef traits = CTFontDescriptorCopyAttribute(descriptor, kCTFontTraitsAttribute);
+    if (traits != NULL && CFGetTypeID(traits) != CFDictionaryGetTypeID()) {
+        CFRelease(traits);
+        traits = NULL;
+    }
+    CFStringRef design = copyUIFontDesign(traits);
+    CGFloat weight = 0;
+    if (traits != NULL) {
+        CFNumberRef number = CFDictionaryGetValue(traits, kCTFontWeightTrait);
+        if (number != NULL && CFGetTypeID(number) == CFNumberGetTypeID())
+            CFNumberGetValue(number, kCFNumberCGFloatType, &weight);
+        CFRelease(traits);
+    }
+    bool bold = weight >= kCTFontWeightBold;
+    CTFontRef result;
+    if (design == NULL) {
+        result = CTFontCreateWithName(CFSTR("Helvetica"), size, matrix);
+    } else {
+        if (CFEqual(design, kCTFontUIFontDesignMonospaced))
+            result = CTFontCreateWithName(bold ? CFSTR("monospace:bold") : CFSTR("monospace"), size, matrix);
+        else if (CFEqual(design, kCTFontUIFontDesignSerif))
+            result = CTFontCreateWithName(bold ? CFSTR("serif:bold") : CFSTR("serif"), size, matrix);
+        else
+            result = fontWithMatrix(CTFontCreateUIFontForLanguage(
+                    bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size == 0 ? 12 : size, NULL), matrix);
+        CFRelease(design);
+    }
+    return result;
+}
+
 CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
                                          const CGAffineTransform *matrix)
 {
@@ -279,7 +333,7 @@ CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat
     if (name == NULL)
         name = CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute);
     if (name == NULL)
-        return NULL;
+        return fontOfNamelessDescriptor(descriptor, size, matrix);
     CTFontRef result = CTFontCreateWithName(name, size, matrix);
     CFRelease(name);
     result = fontWithVariationOfAttributes(result, descriptor);

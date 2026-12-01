@@ -85,6 +85,15 @@ APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextList;
 
 @class NSUndoTyping;
 
+// How Writing Tools may act on a text view (macOS 15). Only stored and returned: there are no Writing Tools in Darling.
+// The cases and their values are those of the macOS 26.7.3 SDK header (NSTextCheckingClient.h).
+typedef NS_ENUM(NSInteger, NSWritingToolsBehavior) {
+    NSWritingToolsBehaviorNone = -1,
+    NSWritingToolsBehaviorDefault = 0,
+    NSWritingToolsBehaviorComplete = 1,
+    NSWritingToolsBehaviorLimited = 2,
+} API_AVAILABLE(macos(15.0));
+
 typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
     NSFindPanelSubstringMatchTypeContains = 0,
     NSFindPanelSubstringMatchTypeStartsWith = 1,
@@ -194,6 +203,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         BOOL _pendingTypedRangeValid;
         NSRange _pendingTypedRange;
         BOOL _applyAllTextCheckingResults;
+        NSWritingToolsBehavior _writingToolsBehavior;
     NS_EXTRA_IVARS_END_IN_SUPER(NSTextView)
 }
 
@@ -204,6 +214,9 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 - (instancetype) initUsingTextLayoutManager: (BOOL) usingTextLayoutManager;
 
 @property(nonatomic) BOOL acceptsGlyphInfo;
+
+// Stored only: there are no Writing Tools. The default is NSWritingToolsBehaviorDefault (also on a field editor).
+@property(nonatomic) NSWritingToolsBehavior writingToolsBehavior API_AVAILABLE(macos(15.0));
 
 - (void) setNeedsDisplayInRect: (NSRect) rect avoidAdditionalLayout: (BOOL) avoidLayout;
 

@@ -124,7 +124,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // A view often gets its layer before its size. An empty frame is accepted, as on the
     // other backends, and shows nothing (updateGeometry clips it) until it gets a size.
     if (!validFrameOrEmpty(frame)) { [self release]; return nil; }
-    _parent = [parent retain]; _frame = frame; _visible = YES;
+    _parent = [parent retain]; _frame = frame; _clipRect = CGRectInfinite; _visible = YES;
     WaylandDisplay *display = [parent waylandDisplay];
     union wl_argument args[2] = {{.o = NULL}};
     _surface = WaylandCreateObject(display->_compositor, WP_COMPOSITOR_CREATE_SURFACE,
@@ -198,7 +198,17 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         ceil(_frame.size.width), ceil(_frame.size.height));
     // Surface extents and crop dimensions are integral logical pixels.
     bounds.size.width = floor(bounds.size.width); bounds.size.height = floor(bounds.size.height);
-    CGRect crop = CGRectIntersection(full, bounds);
+    // What the owner clips the frame to (a clip view above the view) is cropped like what lies beyond
+    // the window; without a viewport the whole frame shows, as it does when it exceeds the window.
+    // Test: tests/appkit-layer-window-clipped-to-clip-view.m
+    CGRect shown = bounds;
+    if (_viewport && !CGRectIsInfinite(_clipRect)) {
+        CGRect clip = CGRectMake(_clipRect.origin.x + offset.x,
+            [_parent frame].size.height - CGRectGetMaxY(_clipRect) + offset.y,
+            _clipRect.size.width, _clipRect.size.height);
+        shown = CGRectIsNull(_clipRect) ? CGRectNull : CGRectIntersection(shown, clip);
+    }
+    CGRect crop = CGRectIntersection(full, shown);
     int scale = [_parent bufferScale];
     int32_t width, height;
     BOOL allocatedSizeValid = WaylandScaleExtent((int32_t)full.size.width, [self renderScale120], WaylandMaxSubWindowDimension, &width) &&
@@ -207,7 +217,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // Without viewporter, suppress partial children instead of drawing beyond
     // the parent's content/decorations. Fully contained children still work.
     if (!_viewport && !CGRectContainsRect(bounds, full)) _clipped = YES;
-    if (_clipped || !CGRectContainsRect(bounds, _presentedRect)) [self removeRole];
+    if (_clipped || !CGRectContainsRect(shown, _presentedRect)) [self removeRole];
     if (_clipped) { _scaleRedrawRequested = NO; [[_parent waylandDisplay] flush]; return; }
     _fullRect = full;
     _pendingRect = crop;
@@ -238,6 +248,10 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // An empty frame hides the content until the next nonempty one.
     if (!validFrameOrEmpty(frame)) return;
     _frame = frame; [self updateGeometry];
+}
+- (void) setClipRect: (CGRect) clip {
+    if (CGRectEqualToRect(clip, _clipRect)) return;
+    _clipRect = clip; [self updateGeometry];
 }
 - (void) hide {
     _visible = NO;
