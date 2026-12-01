@@ -3652,6 +3652,30 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_mouseDownViews[key] = view;
 }
 
+// Makes the view the one that the rest of the press of the event's button (drags and the release) goes to. SwiftUI's
+// hosting view calls it once its gesture recognizer has taken a press, so that the following events find the view.
+// Only a press or a drag latches: the release of a press has already taken its view away, and a view latched by a release
+// would stay latched until the next press (the signature is the one macOS 26.7.3 has, v@:@@; its event routing could not be
+// observed with synthesized events there, so what a release does is Darling's choice).
+- (void) _latchView: (NSView *) view forEvent: (NSEvent *) event {
+    switch ([event type]) {
+    case NSEventTypeLeftMouseDown:
+    case NSEventTypeLeftMouseDragged:
+        [self _setMouseDownView: view forButton: 0];
+        break;
+    case NSEventTypeRightMouseDown:
+    case NSEventTypeRightMouseDragged:
+        [self _setMouseDownView: view forButton: 1];
+        break;
+    case NSEventTypeOtherMouseDown:
+    case NSEventTypeOtherMouseDragged:
+        [self _setMouseDownView: view forButton: [self _otherButtonOfEvent: event]];
+        break;
+    default:
+        break;
+    }
+}
+
 - (NSView *) _mouseDownViewForButton: (NSInteger) button {
     // Keep the view alive for the caller even if the entry is removed next.
     NSView *view = [[NS_EXTRA(NSWindow, self)->_mouseDownViews[@(button)] retain] autorelease];

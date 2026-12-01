@@ -1111,6 +1111,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 - (BOOL) isFlipped {
+    if (NS_EXTRA(NSView, self)->_hasFlippedOverride)
+        return NS_EXTRA(NSView, self)->_flippedOverride;
     return NO;
 }
 
@@ -1521,6 +1523,9 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
                 return hit;
             }
         }
+    }
+    if (NS_EXTRA(NSView, self)->_ignoresHitTest) {
+        return nil;
     }
     return self;
 }
@@ -4922,6 +4927,28 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     if (_window != nil)
         return [_window effectiveAppearance];
     return [NSAppearance currentAppearance];
+}
+
+@end
+
+// Private AppKit methods that SwiftUI calls on the views of its hosting view. They are not in the public header (the macOS
+// SDK has none of them, and a framework that declares them itself, as OpenSwiftUI does, would see two declarations).
+// -ignoreHitTest: a view that ignores hit testing is never the result of -hitTest:, but its subviews still are (SwiftUI
+// sets it on the views that draw its content, so that mouse events go to the hosting view). -setFlipped: makes -isFlipped
+// answer the flag, for a class that does not override it.
+@implementation NSView (NSViewSwiftUISPI)
+
+- (BOOL) ignoreHitTest {
+    return NS_EXTRA(NSView, self)->_ignoresHitTest;
+}
+
+- (void) setIgnoreHitTest: (BOOL) ignore {
+    NS_EXTRA(NSView, self)->_ignoresHitTest = ignore;
+}
+
+- (void) setFlipped: (BOOL) flipped {
+    NS_EXTRA(NSView, self)->_hasFlippedOverride = YES;
+    NS_EXTRA(NSView, self)->_flippedOverride = flipped;
 }
 
 @end
