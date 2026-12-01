@@ -3229,7 +3229,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 /* Resizes the window to the size its content view's constraints ask for. The window resists
    resizing at NSLayoutPriorityWindowSizeStayPut, so constraints of a higher priority (including
    required ones) win, even over the minimum and maximum content sizes. The top left corner stays
-   where it is. Nothing is done when no layout input changed since the last fit. */
+   where it is. Nothing is done when no layout input changed since the last fit, nor when all that changed
+   is an intrinsic size that was invalidated and is the same when read again. */
 - (void) _fitContentSizeToConstraints {
     if (_contentView == nil || [self isMiniaturized])
         return;
@@ -3237,6 +3238,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return;
 
     [self updateConstraintsIfNeeded];
+    if (!DarlingLayoutPassNeeded(_contentView, DarlingLayoutKindWindowFit))
+        return;
 
     uint64_t generation = DarlingLayoutGeneration();
     NSRect content = [self contentRectForFrameRect: _frame];

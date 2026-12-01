@@ -191,6 +191,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSEdgeInsets _additionalSafeAreaInsets;
         // Not retained: the controller whose -view this is, set by its -setView:
         NSViewController *_viewController;
+        // The layout generation at which -invalidateIntrinsicContentSize was last called.
+        uint64_t _intrinsicInvalidatedAt;
     NS_EXTRA_IVARS_END(NSView)
 }
 

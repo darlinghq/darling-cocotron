@@ -4413,8 +4413,15 @@ static CGFloat backingScaleFactor(NSView *view) {
     // Test: tests/appkit-view-invalidate-intrinsic-size.m (flags after invalidation)
     if (![self translatesAutoresizingMaskIntoConstraints])
         NS_EXTRA(NSView, self)->_needsUpdateConstraints = YES;
-    layoutInputsChanged(self);
+    // Not an input change of its own: the next pass over the tree reads the size again and is skipped when it
+    // is what the last pass used, as it is for a label that gets a text of the same width.
+    NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutIntrinsicSizeInvalidated();
+    [self->_window setViewsNeedDisplay: YES];
     [[self superview] _subviewIntrinsicContentSizeDidChange: self];
+}
+
+- (uint64_t) _intrinsicInvalidatedAt {
+    return NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt;
 }
 
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
@@ -4783,6 +4790,8 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     for (int pass = 0; pass < 10; ++pass) {
         // Finish the update phase for the whole subtree before laying out any view.
         [self updateConstraintsForSubtreeIfNeeded];
+        if (pass == 0 && !NS_EXTRA(NSView, self)->_needsLayout && !DarlingLayoutPassNeeded(self, DarlingLayoutKindLayout))
+            return;
         // Changes made while the pass runs (by -layout, by observers of the new frames) are
         // laid out by the next one.
         generation = DarlingLayoutGeneration();
