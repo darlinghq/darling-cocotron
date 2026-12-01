@@ -85,6 +85,16 @@ APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextList;
 
 @class NSUndoTyping;
 
+// GUESS: the documentation lists the cases none, default, complete and limited; it was not consulted for raw values, so
+// the numbers below are unverified and an application compiled against the real ones may see another case. Only stored
+// and returned: there are no Writing Tools in Darling.
+typedef NS_ENUM(NSInteger, NSWritingToolsBehavior) {
+    NSWritingToolsBehaviorNone = -1,
+    NSWritingToolsBehaviorDefault = 0,
+    NSWritingToolsBehaviorComplete = 1,
+    NSWritingToolsBehaviorLimited = 2,
+} API_AVAILABLE(macos(15.0));
+
 typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
     NSFindPanelSubstringMatchTypeContains = 0,
     NSFindPanelSubstringMatchTypeStartsWith = 1,
@@ -194,6 +204,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         BOOL _pendingTypedRangeValid;
         NSRange _pendingTypedRange;
         BOOL _applyAllTextCheckingResults;
+        NSWritingToolsBehavior _writingToolsBehavior;
     NS_EXTRA_IVARS_END_IN_SUPER(NSTextView)
 }
 
@@ -204,6 +215,9 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 - (instancetype) initUsingTextLayoutManager: (BOOL) usingTextLayoutManager;
 
 @property(nonatomic) BOOL acceptsGlyphInfo;
+
+// Stored only: there are no Writing Tools. The default is NSWritingToolsBehaviorDefault.
+@property(nonatomic) NSWritingToolsBehavior writingToolsBehavior API_AVAILABLE(macos(15.0));
 
 - (void) setNeedsDisplayInRect: (NSRect) rect avoidAdditionalLayout: (BOOL) avoidLayout;
 

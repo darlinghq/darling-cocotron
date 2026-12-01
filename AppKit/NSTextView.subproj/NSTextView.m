@@ -5130,6 +5130,16 @@ enum {
     NS_EXTRA(NSTextView, self)->_usesRolloverButtonDisabled = !value;
 }
 
+// GUESS: the default is NSWritingToolsBehaviorDefault (0, the zeroed storage), the setter stores any value, and nothing
+// acts on it. An application sets it on its field editors; with the selector missing the exception aborts the process.
+- (NSWritingToolsBehavior) writingToolsBehavior {
+    return NS_EXTRA(NSTextView, self)->_writingToolsBehavior;
+}
+
+- (void) setWritingToolsBehavior: (NSWritingToolsBehavior) behavior {
+    NS_EXTRA(NSTextView, self)->_writingToolsBehavior = behavior;
+}
+
 // Stored only: there is no Touch Bar.
 - (BOOL) isAutomaticTextCompletionEnabled {
     return !NS_EXTRA(NSTextView, self)->_automaticTextCompletionDisabled;
