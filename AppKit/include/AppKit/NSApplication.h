@@ -189,6 +189,8 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
         NSMutableArray *_orderedWindows; // get rid of
         NSTimer *_attentionTimer;
         NSApplicationPresentationOptions _presentationOptions;
+        NSRemoteNotificationType _remoteNotificationTypes;
+        BOOL _registeredForRemoteNotifications;
         BOOL _finishedLaunching;
         BOOL _windowClosedSinceTerminateCheck;
         // A window was closed on behalf of the user since the check.
@@ -321,7 +323,8 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 - (void) orderFrontColorPanel: (nullable id) sender;
 - (void) orderFrontCharacterPalette: (nullable id) sender;
 
-// Darling has no push service: a registration is accepted and never completes.
+// Darling has no push service and no application has the entitlement: a registration is accepted and the delegate
+// is told, on a later pass of the main run loop, that it failed.
 - (void) registerForRemoteNotifications;
 - (void) unregisterForRemoteNotifications;
 - (BOOL) isRegisteredForRemoteNotifications;
