@@ -20,6 +20,7 @@
 #import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewController.h>
 #import <AppKit/NSSplitViewItem.h>
+#import <objc/runtime.h>
 
 @implementation NSSplitViewController
 
@@ -36,6 +37,8 @@
 }
 
 - (void) dealloc {
+    if ([_splitView delegate] == self)
+        [_splitView setDelegate: nil];
     [_splitView release];
     [_splitViewItems release];
     [super dealloc];
@@ -48,14 +51,106 @@
         // Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe cr1201c/probe1.m "split"), whether the split view is asked
         // for before or after the view loads. Test: appkit-splitviewcontroller-default-orientation.
         [_splitView setVertical: YES];
+        [_splitView setDelegate: self];
     }
     return _splitView;
 }
 
+// The controller is the delegate of its split view (a delegate the application set stays), and applies the limits of the items:
+// the divider after an item cannot move so that the item or its neighbour is thinner than its minimum or thicker than its
+// maximum thickness. A limit that is NSSplitViewItemUnspecifiedDimension (-1) is no limit.
+- (NSSplitViewItem *) _itemOfSubview: (NSView *) view {
+    for (NSSplitViewItem *item in _splitViewItems)
+        if ([[[item viewController] view] isEqual: view])
+            return item;
+    return nil;
+}
+
+- (CGFloat) splitView: (NSSplitView *) splitView
+        constrainMinCoordinate: (CGFloat) proposed
+                   ofSubviewAt: (NSInteger) index {
+    NSArray *subviews = [splitView subviews];
+    BOOL vertical = [splitView isVertical];
+
+    if (index < 0 || index + 1 >= (NSInteger) [subviews count])
+        return proposed;
+
+    NSView *view = [subviews objectAtIndex: index], *next = [subviews objectAtIndex: index + 1];
+    NSSplitViewItem *item = [self _itemOfSubview: view], *nextItem = [self _itemOfSubview: next];
+    CGFloat start = vertical ? NSMinX([view frame]) : NSMinY([view frame]);
+    CGFloat nextEnd = vertical ? NSMaxX([next frame]) : NSMaxY([next frame]);
+    CGFloat result = proposed;
+
+    if (item != nil && ![item isCollapsed] && [item minimumThickness] >= 0)
+        result = MAX(result, start + [item minimumThickness]);
+    if (nextItem != nil && ![nextItem isCollapsed] && [nextItem maximumThickness] >= 0)
+        result = MAX(result, nextEnd - [splitView dividerThickness] - [nextItem maximumThickness]);
+    return result;
+}
+
+- (CGFloat) splitView: (NSSplitView *) splitView
+        constrainMaxCoordinate: (CGFloat) proposed
+                   ofSubviewAt: (NSInteger) index {
+    NSArray *subviews = [splitView subviews];
+    BOOL vertical = [splitView isVertical];
+
+    if (index < 0 || index + 1 >= (NSInteger) [subviews count])
+        return proposed;
+
+    NSView *view = [subviews objectAtIndex: index], *next = [subviews objectAtIndex: index + 1];
+    NSSplitViewItem *item = [self _itemOfSubview: view], *nextItem = [self _itemOfSubview: next];
+    CGFloat start = vertical ? NSMinX([view frame]) : NSMinY([view frame]);
+    CGFloat nextEnd = vertical ? NSMaxX([next frame]) : NSMaxY([next frame]);
+    CGFloat result = proposed;
+
+    if (item != nil && ![item isCollapsed] && [item maximumThickness] >= 0)
+        result = MIN(result, start + [item maximumThickness]);
+    if (nextItem != nil && ![nextItem isCollapsed] && [nextItem minimumThickness] >= 0)
+        result = MIN(result, nextEnd - [splitView dividerThickness] - [nextItem minimumThickness]);
+    return result;
+}
+
+// The split view asks its delegate for an additional grabbable rectangle of a divider; the controller has none. Defined so that the
+// catch-all stub forwarding at the end of this file does not answer (and log) it.
+- (NSRect) splitView: (NSSplitView *) splitView additionalEffectiveRectOfDividerAtIndex: (NSInteger) index {
+    return NSZeroRect;
+}
+
+static const char applyingLimitsKey;
+
+// A layout pass (a resize of the window, adding an item) splits the space between the items without looking at their limits, so
+// once it is done every divider is put back where it is: setPosition:ofDividerAtIndex: clamps it to the limits above. The divider
+// positions of items that are within their limits do not change. Twice, because moving a divider moves the space of its neighbour.
+// GUESS: not documented; real AppKit gets the same result from layout constraints.
+- (void) splitViewDidResizeSubviews: (NSNotification *) note {
+    NSSplitView *splitView = [note object];
+
+    if (splitView == nil || splitView != _splitView || [objc_getAssociatedObject(self, &applyingLimitsKey) boolValue])
+        return;
+
+    NSArray *subviews = [splitView subviews];
+    BOOL vertical = [splitView isVertical];
+    NSInteger pass, i;
+
+    objc_setAssociatedObject(self, &applyingLimitsKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (pass = 0; pass < 2; pass++)
+        for (i = 0; i + 1 < (NSInteger) [subviews count]; i++) {
+            NSRect frame = [[subviews objectAtIndex: i] frame];
+
+            [splitView setPosition: vertical ? NSMaxX(frame) : NSMaxY(frame) ofDividerAtIndex: (int) i];
+            subviews = [splitView subviews];
+        }
+    objc_setAssociatedObject(self, &applyingLimitsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 - (void) setSplitView: (NSSplitView *) splitView {
     splitView = [splitView retain];
+    if ([_splitView delegate] == self)
+        [_splitView setDelegate: nil];
     [_splitView release];
     _splitView = splitView;
+    if ([_splitView delegate] == nil)
+        [_splitView setDelegate: self];
 }
 
 - (NSArray *) splitViewItems {
