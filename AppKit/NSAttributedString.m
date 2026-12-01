@@ -272,8 +272,18 @@ NSAttributedStringKey NSUsesScreenFontsDocumentAttribute = @"UsesScreenFonts";
 #pragma mark Retrieving Font Attribute Information
 
 - (BOOL) containsAttachments {
-    NSUInteger length = [self length], location = 0;
-    while (location < length) {
+    return [self containsAttachmentsInRange: NSMakeRange(0, [self length])];
+}
+
+// A range outside the string raises, as the enumeration methods of NSAttributedString do (GUESS: not documented for this method).
+- (BOOL) containsAttachmentsInRange: (NSRange) range {
+    NSUInteger length = [self length];
+    if (range.location > length || range.length > length - range.location)
+        [NSException raise: NSRangeException
+                    format: @"-[NSAttributedString containsAttachmentsInRange:]: range {%lu, %lu} out of bounds; string length %lu",
+                            (unsigned long) range.location, (unsigned long) range.length, (unsigned long) length];
+    NSUInteger location = range.location, end = NSMaxRange(range);
+    while (location < end) {
         NSRange effectiveRange;
         if ([self attribute: NSAttachmentAttributeName
                     atIndex: location
