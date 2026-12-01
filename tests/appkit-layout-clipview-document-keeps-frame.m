@@ -1,12 +1,13 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // A layout pass leaves the document view of a clip view where it is, whatever the clip view's bounds
-// origin: that origin is the scroll position, no layout input. GoPro Player's timeline scrubber pins its
+// origin: that origin is the scroll position, no layout input. A timeline scrubber pins its
 // document view to the scroll view's edges with constraints and scrolls its clip view while a video
 // plays; the pass that follows every scroll moved the document by the scroll offset, so the timeline
 // jumped back and the play position could not move.
-// Not measured on macOS: the document view of a scroll view pinned to the clip view's edges scrolls
-// there, which this expects (frame unchanged by layout, bounds origin kept).
+// Measured on macOS 10.14.4 and 26.7.3: with the document view pinned to the clip view's leading and top
+// edges by constraints, scrolling the clip view and then laying out leaves the document frame and the bounds
+// origin as they were, which this expects.
 // Build: clang -framework AppKit appkit-layout-clipview-document-keeps-frame.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
