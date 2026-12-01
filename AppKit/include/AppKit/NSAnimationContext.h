@@ -37,13 +37,13 @@
 + (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes
          completionHandler: (void (^)(void)) completionHandler;
 
-+ (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes;
++ (void) runAnimationGroup: (void (NS_NOESCAPE ^)(NSAnimationContext *_Nonnull context)) changes;
 
 // Nested groups: -endGrouping runs the completion handler of the group it closes.
 + (void) beginGrouping;
 + (void) endGrouping;
 
-+ (NSAnimationContext *) currentContext;
+@property (class, readonly, strong) NSAnimationContext *currentContext NS_SWIFT_NAME(current);
 
 - (void) setDuration: (NSTimeInterval) duration;
 - (NSTimeInterval) duration;
