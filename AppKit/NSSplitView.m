@@ -995,14 +995,15 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     }
 }
 
-// PRIVATE API, needs maintainer approval (AGENTS.md sections 9 and 10).
-// GUESS: not in the public NSSplitView documentation or headers; DEVONthink's own split view subclass calls it on its layout
-// and window close paths, and with the selector missing the exception aborts the window close (quitting the application).
-// The value is the leading edge of the divider after the subview at index along the split axis (its x for a vertical
-// divider, its y otherwise) and 0 for an index with no divider after it.
+// Private: -positionOfDividerAtIndex: is in no public header or documentation, but exists on macOS (Mac OS X 10.14.4
+// and 26.7.3) and applications call it on their split views, so a missing selector aborts them.
+// QUIRK: the value is the leading edge of the divider after the subview at the index, along the split axis (its x
+// for a vertical divider, its y otherwise), and -1 for an index that has no divider after it (negative, or the
+// last subview or beyond). Evidence: black-box observation on Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe
+// cr1201c/probe1.m "split"). Test: appkit-splitview-position-of-divider.
 - (CGFloat) positionOfDividerAtIndex: (NSInteger) index {
     if (index < 0 || index >= (NSInteger) [[self _arrangedList] count] - 1)
-        return 0;
+        return -1;
 
     NSRect rect = [self dividerRectAtIndex: (unsigned) index];
 

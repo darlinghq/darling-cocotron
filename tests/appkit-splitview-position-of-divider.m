@@ -1,11 +1,12 @@
 // Copyright (C) 2026 fr4nck
 //
-// -[NSSplitView positionOfDividerAtIndex:], a selector that is not in the public NSSplitView documentation or headers.
-// DEVONthink calls it on its own split view subclass (and on a plain NSSplitView) on its layout and window close paths; with
-// the selector missing the exception aborts closing the windows, so quitting the application fails. GUESS: the value is the
-// leading edge of the divider after the subview at the index (x for a vertical split view) and 0 for an index with no
-// divider after it. The test checks that, and that the divider is where setPosition:ofDividerAtIndex: put it. It does not
-// check the value on macOS.
+// -[NSSplitView positionOfDividerAtIndex:], a selector that is not in the public NSSplitView documentation or headers
+// but exists on macOS. Applications call it on their split view subclasses (and on a plain NSSplitView) on their layout and
+// window close paths; with the selector missing the exception aborts them. QUIRK: the value is the leading edge of the
+// divider after the subview at the index (x for a vertical split view, y otherwise) and -1 for an index with no divider after
+// it (negative, the last subview or beyond). Observed black-box on Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe
+// vd-upstream/mac-probes/cr1201c/probe1.m). The test checks that, and that the divider is where
+// setPosition:ofDividerAtIndex: put it.
 // Build: clang -fobjc-arc -framework AppKit appkit-splitview-position-of-divider.m
 // Not covered: anything the application does with the value. On master the selector does not exist: the first call
 // raises an unrecognized selector.
@@ -42,9 +43,9 @@ static void checkSplit(NSSplitView *split) {
     CHECK(positionOfDivider(split, 0) == NSMaxX([first frame]));
     CHECK(positionOfDivider(split, 1) == NSMaxX([second frame]));
     CHECK(positionOfDivider(split, 0) < positionOfDivider(split, 1));
-    CHECK(positionOfDivider(split, -1) == 0);
-    CHECK(positionOfDivider(split, 2) == 0);   // no divider after the last subview
-    CHECK(positionOfDivider(split, 9) == 0);
+    CHECK(positionOfDivider(split, -1) == -1);
+    CHECK(positionOfDivider(split, 2) == -1);   // no divider after the last subview
+    CHECK(positionOfDivider(split, 9) == -1);
 
     // the divider is where setPosition:ofDividerAtIndex: put it (the first subview ends at the position)
     [split setPosition:150 ofDividerAtIndex:0];
@@ -64,7 +65,7 @@ static void checkHorizontal(void) {
     [split addSubview:second];
     [split adjustSubviews];
     CHECK(positionOfDivider(split, 0) == NSMaxY([first frame]));
-    CHECK(positionOfDivider(split, 1) == 0);
+    CHECK(positionOfDivider(split, 1) == -1);
 }
 
 int main(void) {
