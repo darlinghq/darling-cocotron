@@ -42,8 +42,12 @@
 }
 
 - (NSSplitView *) splitView {
-    if (_splitView == nil)
+    if (_splitView == nil) {
         _splitView = [[NSSplitView alloc] initWithFrame: NSZeroRect];
+        // GUESS: not stated in the documentation text I used; the split view a controller makes for itself lays its items
+        // out side by side (vertical dividers), as an application building its window in code expects.
+        [_splitView setVertical: YES];
+    }
     return _splitView;
 }
 
