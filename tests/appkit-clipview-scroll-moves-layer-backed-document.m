@@ -51,7 +51,7 @@ static NSRect contextFrame(NSView *view)
 	Ivar ivar = context != nil ? class_getInstanceVariable([context class], "_frame") : NULL;
 	if (ivar == NULL)
 		return NSZeroRect;
-	return *(CGRect *) ((char *) context + ivar_getOffset(ivar));
+	return NSRectFromCGRect(*(CGRect *) ((char *) context + ivar_getOffset(ivar)));
 }
 
 static void checkFrameX(NSView *view, CGFloat expected, const char *what)
