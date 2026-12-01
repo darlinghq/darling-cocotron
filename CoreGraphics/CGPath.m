@@ -74,8 +74,10 @@ void CGPathApplyWithBlock(CGPathRef self, CGPathApplyBlock block) {
     CGPathApply(self, (__bridge void *)block, CGPathApplyBlockTrampoline);
 }
 
-// GUESS (not in the public documentation): the private CGPathApplyWithBlock2 is taken to be CGPathApplyWithBlock with a
-// second block parameter, a bool the block sets to end the walk early. Once the block has set it, it is not called again.
+// Private, not in the public documentation. Observed on macOS 26.7.3 (black box, tier 2): CGPathApplyWithBlock2 is
+// CGPathApplyWithBlock with a second block parameter, a bool the block sets to end the walk early (it is false at each
+// call); once the block has set it, it is not called again. A NULL path calls nothing.
+// Test: tests/coregraphics-path-element-counts.c
 typedef struct {
     CGPathApplyStoppableBlock block;
     bool stop;
@@ -95,8 +97,10 @@ void CGPathApplyWithBlock2(CGPathRef self, CGPathApplyStoppableBlock block) {
 }
 #endif
 
-// GUESS (not in the public documentation, but WebKit declares CGPathGetNumberOfElements): the number of elements
-// CGPathApply visits, and the number of points they carry (move 1, line 1, quad curve 2, curve 3, close 0).
+// Private, not in the public documentation. Observed on macOS 26.7.3 (black box, tier 2): the number of elements
+// CGPathApply visits, and the number of points they carry (move 1, line 1, quad curve 2, curve 3, close 0); a NULL
+// path gives 0.
+// Test: tests/coregraphics-path-element-counts.c
 static void CGPathCountElementsFunction(void *info, const CGPathElement *element) {
     (void)element;
     (*(size_t *)info)++;

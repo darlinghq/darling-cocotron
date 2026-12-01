@@ -201,12 +201,12 @@ COREGRAPHICS_EXPORT bool CGPathIntersectsPath(
 COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByFlattening(
         CGPathRef _Nullable path, CGFloat flatteningThreshold);
 
-// Private: not in the public documentation (GUESS, see CGPath.m).
+// Private: not in the public documentation (see CGPath.m).
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithContinuousRoundedRect(
         CGRect rect, CGFloat cornerWidth, CGFloat cornerHeight,
         const CGAffineTransform * _Nullable transform);
 
-// Private: not in the public documentation (GUESS, see CGPath.m).
+// Private: not in the public documentation (see CGPath.m).
 COREGRAPHICS_EXPORT size_t CGPathGetNumberOfElements(CGPathRef _Nullable path);
 COREGRAPHICS_EXPORT size_t CGPathGetNumberOfPoints(CGPathRef _Nullable path);
 
@@ -218,7 +218,7 @@ COREGRAPHICS_EXPORT void CGPathApplyWithBlock(CGPathRef path,
                                               CF_NOESCAPE CGPathApplyBlock block)
     CF_SWIFT_NAME(CGPath.applyWithBlock(self:_:));
 
-// Private (GUESS, see CGPath.m): like CGPathApplyWithBlock, and the block can set *stop to end the walk early.
+// Private (see CGPath.m): like CGPathApplyWithBlock, and the block can set *stop to end the walk early.
 COREGRAPHICS_EXPORT void CGPathApplyWithBlock2(CGPathRef _Nullable path,
                                                CF_NOESCAPE CGPathApplyStoppableBlock block);
 #endif
