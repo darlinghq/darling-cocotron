@@ -432,6 +432,19 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
     return (CFArrayRef) [matches copy];
 }
 
+// Not in the SDK headers, but exported by CoreText on macOS. Reading it on macOS 10.14.4 and 26.7.3: the third argument is a
+// dictionary of options; with a NULL, an empty or a kCTFontCollection... options dictionary (and with an unknown key) the
+// result has the same descriptors as the plain match, and a NULL result for no match or a NULL descriptor. The faces come in
+// the plain match order on 10.14.4 (26.7.3 returns the same faces in a different, unspecified order when a dictionary is
+// passed). This CoreText has one installed set of faces, so the options have nothing to narrow.
+// Test: tests/coretext-font-descriptor-matching-with-options.c
+CFArrayRef CTFontDescriptorCreateMatchingFontDescriptorsWithOptions(CTFontDescriptorRef descriptor,
+                                                                   CFSetRef mandatoryAttributes,
+                                                                   CFDictionaryRef options)
+{
+    return CTFontDescriptorCreateMatchingFontDescriptors(descriptor, mandatoryAttributes);
+}
+
 CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef descriptor,
                                                                 CFSetRef mandatoryAttributes)
 {
