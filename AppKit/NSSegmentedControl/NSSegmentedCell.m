@@ -800,6 +800,13 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return hit;
 }
 
+// PRIVATE API, needs maintainer approval (AGENTS.md sections 9 and 10). GUESS: not in the public NSSegmentedCell documentation or
+// headers. DEVONthink's own segmented cell subclass (SecondarySwitcherCell) sends it; the log reports that the class does not respond.
+// The value is the index of the segment the current or last mouse tracking started on (0, the first segment, before any tracking).
+- (NSInteger) _trackingSegment {
+    return _firstTrackingSegmentIndex;
+}
+
 - (BOOL) startTrackingAt: (NSPoint) startPoint inView: (NSView *) controlView {
     // save the segment clicked on and its state
     _firstTrackingSegmentIndex =
