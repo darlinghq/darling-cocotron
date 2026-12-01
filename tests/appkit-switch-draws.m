@@ -103,7 +103,7 @@ int main(void)
 		expect("a second click turns it off", [control state] == NSControlStateValueOff && counter->actions == 2);
 		click(control, window, inside, outside);
 		expect("a release away from the switch does nothing", [control state] == NSControlStateValueOff && counter->actions == 2);
-		click(control, window, beside, beside);
+		[control mouseDown: mouseEvent(NSEventTypeLeftMouseDown, beside, window)];
 		expect("a press next to the track is ignored", [control state] == NSControlStateValueOff && counter->actions == 2);
 		click(control, window, inside, NSMakePoint(50, 41));
 		expect("a press dragged along the track and released on it toggles", [control state] == NSControlStateValueOn && counter->actions == 3);
@@ -127,7 +127,7 @@ int main(void)
 		[control setState: NSControlStateValueOff];
 
 		[control setEnabled: NO];
-		click(control, window, inside, inside);
+		[control mouseDown: mouseEvent(NSEventTypeLeftMouseDown, inside, window)];
 		[control performClick: nil];
 		expect("a disabled switch does not respond", [control state] == NSControlStateValueOff && counter->actions == 5 && ![control isEnabled]);
 		[control setEnabled: YES];
