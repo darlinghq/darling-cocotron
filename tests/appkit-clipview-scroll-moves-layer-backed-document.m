@@ -4,7 +4,7 @@
  * Scrolling a clip view moves a layer-backed document view on the screen. The root layer of a view has a
  * native window placed in window coordinates, which has to follow when the bounds origin of a view above it
  * changes (a scroll), not only when a frame changes; with the window left where it was, the view scrolled
- * but its picture did not. GoPro Player's timeline scrubber scrolls a layer-backed document view in a clip
+ * but its picture did not. A timeline scrubber scrolls a layer-backed document view in a clip
  * view while a video plays, and the timeline stood still.
  *
  * A borderless window holds a clip view of 100 x 100 points, without a layer, over a layer-backed document
