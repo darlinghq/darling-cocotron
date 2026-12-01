@@ -1712,7 +1712,9 @@ static BOOL geometryIsLayoutInput(NSView *self) {
 // Moves the native windows of the root layers in a view's subtree after the view moved or resized, since their
 // frames are in window coordinates.
 static void updateLayerContextFrames(NSView *self) {
-    [NS_EXTRA(NSView, self)->_layerContext setFrame: layerContextFrame(self)];
+    // The frame is worked out only for a view with a context: a scroll walks the whole subtree.
+    if (NS_EXTRA(NSView, self)->_layerContext != nil)
+        [NS_EXTRA(NSView, self)->_layerContext setFrame: layerContextFrame(self)];
 
     for (NSView *child in self->_subviews)
         updateLayerContextFrames(child);
@@ -1843,6 +1845,11 @@ static void postFrameChange(NSView *self) {
         _bounds = bounds;
         invalidateTransform(self);
         configureLayerGeometry(self);
+        // The native windows of the root layers below this view are placed in window coordinates, so
+        // they move with its contents when it scrolls.
+        // Test: tests/appkit-clipview-scroll-moves-layer-backed-document.m
+        for (NSView *child in _subviews)
+            updateLayerContextFrames(child);
 
         [_window invalidateCursorRectsForView: self]; // this also invalidates
                                                       // tracking areas
