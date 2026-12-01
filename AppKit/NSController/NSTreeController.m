@@ -243,6 +243,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [self content];
 }
 
+// Public-name KVC forwarders for the contentArray binding: the guest's Foundation (Darling's) does not search the _<key> accessors
+// above, so a binding writing this key raised NSUnknownKeyException. Not declared in a public header.
+- (id) contentArray {
+    return [self _contentArray];
+}
+
+- (void) setContentArray: (id) content {
+    [self _setContentArray: content];
+}
+
 - (id) arrangedObjects {
     return [[_arrangedRoot retain] autorelease];
 }

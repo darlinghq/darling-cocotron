@@ -1439,6 +1439,16 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     return paths;
 }
 
+// Public-name KVC forwarders for the selectionIndexPaths binding (mapped to this key above): the guest's Foundation (Darling's) does not
+// search the _<key> accessors, so the binding raised NSUnknownKeyException. Not declared in a public header.
+- (NSArray *) selectedIndexPaths {
+    return [self _selectedIndexPaths];
+}
+
+- (void) setSelectedIndexPaths: (NSArray *) paths {
+    [self _setSelectedIndexPaths: paths];
+}
+
 - (void) _setSelectedIndexPaths: (NSArray *) paths {
     NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
     NSTreeNode *root = boundNode(self, nil);

@@ -326,6 +326,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setContent: [set allObjects]];
 }
 
+// Public-name KVC forwarders for the contentArray and contentSet bindings: the guest's Foundation (Darling's) does not search the _<key>
+// accessors above, so a binding writing these keys raised NSUnknownKeyException. Not declared in a public header.
+- (id) contentArray {
+    return [self _contentArray];
+}
+
+- (void) setContentArray: (id) value {
+    [self _setContentArray: value];
+}
+
+- (NSSet *) contentSet {
+    return [self _contentSet];
+}
+
+- (void) setContentSet: (NSSet *) set {
+    [self _setContentSet: set];
+}
+
 - (void) setAutomaticallyPreparesContent: (BOOL) flag {
     _flags.automaticallyPreparesContent = flag;
 }
