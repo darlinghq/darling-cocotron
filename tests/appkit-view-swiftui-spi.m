@@ -21,16 +21,22 @@
 - (void) setFlipped: (BOOL) flipped;
 @end
 
+typedef struct { CGFloat firstTextBaseline, lastTextBaseline; } BaselineOffsets;
+
 @interface _NSConstraintBasedLayoutHostingView : NSView
 @property(retain) NSView *hostedView;
 - (instancetype) initWithHostedView: (NSView *) view;
 - (NSSize) sizeThatFits: (NSSize) size;
+- (BaselineOffsets) _baselineOffsetsAtSize: (NSSize) size;
 @end
 
+// Has an intrinsic size and baselines, as a control does.
 @interface FixedSizeView : NSView
 @end
 @implementation FixedSizeView
-- (NSSize) fittingSize { return NSMakeSize(50, 20); }
+- (NSSize) intrinsicContentSize { return NSMakeSize(50, 20); }
+- (CGFloat) firstBaselineOffsetFromTop { return 13; }
+- (CGFloat) lastBaselineOffsetFromBottom { return 3; }
 @end
 
 static int failures;
@@ -90,11 +96,30 @@ int main(void)
 		expect(hosting != Nil, "_NSConstraintBasedLayoutHostingView exists");
 		if (hosting != Nil) {
 			expect([hosting isSubclassOfClass: [NSView class]], "it is an NSView");
-			FixedSizeView *hosted = [[[FixedSizeView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
+			// The geometry and the metrics below are what macOS 26.7.3 gives (observed with the same program, using the
+			// class through the Objective-C runtime): the host starts as large as the hosted view, at the origin, and
+			// so does the hosted view; the size asked for is the intrinsic size of the hosted view, or its frame size
+			// when it has none, whatever size is offered; the baselines are the hosted view's; the host itself has no
+			// intrinsic size and does not require constraint based layout.
+			FixedSizeView *hosted = [[[FixedSizeView alloc] initWithFrame: NSMakeRect(3, 4, 10, 10)] autorelease];
 			_NSConstraintBasedLayoutHostingView *host = [[[hosting alloc] initWithHostedView: hosted] autorelease];
 			expect([host hostedView] == hosted, "hostedView is the view given");
 			expect([hosted superview] == host, "the hosted view is a subview of the host");
-			expect(NSEqualSizes([host sizeThatFits: NSZeroSize], NSMakeSize(50, 20)), "sizeThatFits: is the fitting size of the hosted view");
+			expect(NSEqualRects([host frame], NSMakeRect(0, 0, 10, 10)), "the host starts as large as the hosted view, at the origin");
+			expect(NSEqualRects([hosted frame], NSMakeRect(0, 0, 10, 10)), "the hosted view fills the host");
+			expect([hosted autoresizingMask] == (NSViewWidthSizable | NSViewHeightSizable), "the hosted view follows the host's size");
+			expect(NSEqualSizes([host sizeThatFits: NSZeroSize], NSMakeSize(50, 20)), "sizeThatFits: is the intrinsic size of the hosted view");
+			expect(NSEqualSizes([host sizeThatFits: NSMakeSize(1000, 1000)], NSMakeSize(50, 20)), "sizeThatFits: does not depend on the size offered");
+			expect([host intrinsicContentSize].width == NSViewNoIntrinsicMetric && [host intrinsicContentSize].height == NSViewNoIntrinsicMetric,
+			       "the host has no intrinsic size of its own");
+			expect(![[hosting class] requiresConstraintBasedLayout], "the class does not require constraint based layout");
+			BaselineOffsets baselines = [host _baselineOffsetsAtSize: NSMakeSize(100, 100)];
+			expect(baselines.firstTextBaseline == 13 && baselines.lastTextBaseline == 3, "the baseline offsets are those of the hosted view");
+			[host setFrameSize: NSMakeSize(100, 60)];
+			expect(NSEqualRects([hosted frame], NSMakeRect(0, 0, 100, 60)), "the hosted view follows the host's size");
+			NSView *plain = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
+			_NSConstraintBasedLayoutHostingView *plainHost = [[[hosting alloc] initWithHostedView: plain] autorelease];
+			expect(NSEqualSizes([plainHost sizeThatFits: NSMakeSize(100, 100)], NSMakeSize(10, 10)), "a hosted view with no intrinsic size has the size of its frame");
 			FixedSizeView *other = [[[FixedSizeView alloc] initWithFrame: NSZeroRect] autorelease];
 			[host setHostedView: other];
 			expect([hosted superview] == nil, "replacing the hosted view removes the old one");

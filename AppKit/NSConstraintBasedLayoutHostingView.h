@@ -24,9 +24,12 @@ typedef struct _NSBaselineOffset {
     CGFloat lastTextBaseline;
 } _NSBaselineOffset;
 
-// The class SwiftUI's PlatformViewHost derives from: a view that hosts one view, sizes itself to it and tells
-// its container when the hosted view's layout metrics change. The class exists on macOS; its methods here are
-// Darling's reading of what they are for (GUESS), not a copy of AppKit's.
+// The class SwiftUI's PlatformViewHost derives from: a view that hosts one view, sizes itself to it and tells its
+// container when the hosted view's layout metrics change. The class and its method names are those macOS has (its
+// methods were listed through the Objective-C runtime, and its behaviour observed, on macOS 26.7.3); the rest is
+// Darling's own: the host starts as large as the hosted view, at the origin; the hosted view fills it and follows its
+// size; -sizeThatFits: is the size the hosted view asks for (intrinsic, else by constraints, else its frame) whatever
+// the size offered; the baseline offsets are the hosted view's; the host has no intrinsic size of its own.
 @interface _NSConstraintBasedLayoutHostingView : NSView {
     NSView *_hostedView;
 }

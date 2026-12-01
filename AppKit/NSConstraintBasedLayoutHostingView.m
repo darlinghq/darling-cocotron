@@ -21,12 +21,9 @@
 
 @implementation _NSConstraintBasedLayoutHostingView
 
-+ (BOOL) requiresConstraintBasedLayout {
-    return YES;
-}
-
 - (instancetype) initWithHostedView: (NSView *) view {
-    self = [super initWithFrame: NSZeroRect];
+    // The host starts out as large as the view it hosts, at the origin.
+    self = [super initWithFrame: NSMakeRect(0, 0, [view frame].size.width, [view frame].size.height)];
     if (self != nil)
         [self setHostedView: view];
     return self;
@@ -63,8 +60,18 @@
     [super willRemoveSubview: subview];
 }
 
+// The size the hosted view asks for: its intrinsic size where it has one, else the size its constraints give it, else
+// the size it has.
 - (NSSize) sizeThatFits: (NSSize) size {
-    return _hostedView != nil ? [_hostedView fittingSize] : NSZeroSize;
+    if (_hostedView == nil)
+        return NSZeroSize;
+    NSSize intrinsic = [_hostedView intrinsicContentSize];
+    NSSize fitting = [_hostedView fittingSize];
+    NSSize frame = [_hostedView frame].size;
+    NSSize result;
+    result.width = intrinsic.width != NSViewNoIntrinsicMetric ? intrinsic.width : fitting.width > 0 ? fitting.width : frame.width;
+    result.height = intrinsic.height != NSViewNoIntrinsicMetric ? intrinsic.height : fitting.height > 0 ? fitting.height : frame.height;
+    return result;
 }
 
 - (NSSize) _layoutSizeThatFits: (NSSize) size fixedAxes: (unsigned long long) axes {
@@ -77,15 +84,15 @@
 
 - (_NSBaselineOffset) _baselineOffsetsAtSize: (NSSize) size {
     _NSBaselineOffset offsets = { 0, 0 };
+    if (_hostedView != nil) {
+        offsets.firstTextBaseline = [_hostedView firstBaselineOffsetFromTop];
+        offsets.lastTextBaseline = [_hostedView lastBaselineOffsetFromBottom];
+    }
     return offsets;
 }
 
 - (void) sizeToFit {
     [self setFrameSize: [self sizeThatFits: NSZeroSize]];
-}
-
-- (NSSize) intrinsicContentSize {
-    return [self sizeThatFits: NSZeroSize];
 }
 
 - (void) _layoutMetricsInvalidatedForHostedView {
