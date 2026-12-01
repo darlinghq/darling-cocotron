@@ -66,7 +66,7 @@ int main(void) {
     if (found[0] && found[1] && found[2] && found[3]) {
         CHECK(extraCompressed < compressed);
         CHECK(compressed < extraCondensed);
-        CHECK(compressed < condensed);
+        CHECK(extraCondensed < condensed);
     }
 
     // The metrics table has no entry for the new styles: size 0 and no descriptor, as for any unknown style.
@@ -80,6 +80,19 @@ int main(void) {
                 CHECK(styleSize(values[i], NULL, -1, NULL, NULL) == 0);
         }
         CHECK(styleSize(styleValue("kCTUIFontTextStyleBody"), NULL, -1, NULL, NULL) > 0);
+    }
+
+    CTFontDescriptorRef (*withStyle)(CFStringRef, CFStringRef, CFStringRef) = dlsym(RTLD_DEFAULT, "CTFontDescriptorCreateWithTextStyle");
+    CHECK(withStyle != NULL);
+    if (withStyle != NULL) {
+        for (size_t i = 0; i < 3; i++) {
+            if (values[i] != NULL)
+                CHECK(withStyle(values[i], NULL, NULL) == NULL);
+        }
+        CTFontDescriptorRef body = withStyle(styleValue("kCTUIFontTextStyleBody"), NULL, NULL);
+        CHECK(body != NULL);
+        if (body != NULL)
+            CFRelease(body);
     }
 
     [pool drain];

@@ -122,7 +122,7 @@ const CGFloat kCTFontWeightBlack = 0.62f;
 
 const CGFloat kCTFontWidthUltraCompressed = -0.5;
 const CGFloat kCTFontWidthExtraCompressed = -0.4;
-// GUESS (not in the public documentation, not observed): between kCTFontWidthExtraCompressed and
+// GUESS (rung 6: not in the public documentation, not observed): between kCTFontWidthExtraCompressed and
 // kCTFontWidthExtraCondensed, as the name places it. Only the order of the widths is relied on.
 // Test: tests/coretext-swiftui-text-style-width-constants.m
 const CGFloat kCTFontWidthCompressed = -0.35;
@@ -148,7 +148,7 @@ const CFStringRef kCTFontUIFontDesignCompactSoft = CFSTR("NSCTFontUIFontDesignCo
 const CFStringRef kCTUIFontTextStyleCallout = CFSTR("UICTFontTextStyleCallout");
 const CFStringRef kCTUIFontTextStyleFootnote2 = CFSTR("UICTFontTextStyleFootnote2");
 
-// GUESS: the string values of these three text styles are not known. They follow the pattern of the styles above
+// GUESS (rung 6): the string values of these three text styles are not known. They follow the pattern of the styles above
 // ("UICTFontTextStyle" and the name of the style); only their being distinct from every other style is relied on.
 // None of them has metrics in CTFontDescriptorGetTextStyleSize, which gives 0 for them like for any unknown style.
 // Test: tests/coretext-swiftui-text-style-width-constants.m

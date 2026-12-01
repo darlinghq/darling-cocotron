@@ -142,7 +142,8 @@ CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateForUIType(CTFontUIFont
 
 // The descriptor of the system UI font at the size and weight of a text
 // style, which it carries as kCTFontDescriptorTextStyleAttribute. NULL for a
-// style that is not one of the kCTUIFontTextStyle values.
+// style that has no metrics (kCTUIFontTextStyleExtraLargeTitle, ...ExtraLargeTitle2 and ...Caption3 are exported but
+// have none: their sizes are not known).
 CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateWithTextStyle(CFStringRef style,
                                                                         CFStringRef sizeCategory,
                                                                         CFStringRef language);
