@@ -123,6 +123,7 @@ CORETEXT_EXPORT const CGFloat kCTFontWeightBlack;
 // Widths (the scale of kCTFontWidthTrait).
 CORETEXT_EXPORT const CGFloat kCTFontWidthUltraCompressed;
 CORETEXT_EXPORT const CGFloat kCTFontWidthExtraCompressed;
+CORETEXT_EXPORT const CGFloat kCTFontWidthCompressed;
 CORETEXT_EXPORT const CGFloat kCTFontWidthExtraCondensed;
 CORETEXT_EXPORT const CGFloat kCTFontWidthCondensed;
 CORETEXT_EXPORT const CGFloat kCTFontWidthSemiCondensed;
@@ -252,6 +253,9 @@ CORETEXT_EXPORT const CFStringRef kCTFontUIFontDesignCompactSoft;
 
 CORETEXT_EXPORT const CFStringRef kCTUIFontTextStyleCallout;
 CORETEXT_EXPORT const CFStringRef kCTUIFontTextStyleFootnote2;
+CORETEXT_EXPORT const CFStringRef kCTUIFontTextStyleExtraLargeTitle;
+CORETEXT_EXPORT const CFStringRef kCTUIFontTextStyleExtraLargeTitle2;
+CORETEXT_EXPORT const CFStringRef kCTUIFontTextStyleCaption3;
 
 CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryXS;
 CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryS;
