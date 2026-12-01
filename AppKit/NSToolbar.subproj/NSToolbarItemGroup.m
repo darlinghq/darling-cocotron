@@ -60,6 +60,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [subitems addObject: subitem];
     }
     [group setSubitems: subitems];
+    NS_EXTRA(NSToolbarItemGroup, group)->_hasSegmentedControl = YES;
     [group setSelectionMode: selectionMode];
     [group setTarget: target];
     [group setAction: action];
@@ -85,6 +86,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSToolbarItemGroup, self)->_controlRepresentation = representation;
 }
 
+// QUIRK: the default is -1 (nothing selected), as the header says. The setter leaves the value alone for a negative
+// index and raises NSRangeException for an index past the subitems, but only for a group made by one of the
+// factories (the ones that make the control); on a group made with -initWithItemIdentifier: it does nothing, also
+// when subitems were set, and the value stays -1. Not documented beyond "-1 if nothing is selected". Evidence:
+// black-box observation on macOS 26.7.3 (tier 2; probes cr1201c/probe2.m and probe3.m). Mac OS X 10.14.4 has no
+// NSToolbarItemGroup selectedIndex. Test: appkit-toolbaritemgroup-selected-index.
+- (NSInteger) selectedIndex {
+    return NS_EXTRA(NSToolbarItemGroup, self)->_selectedIndexPlusOne - 1;
+}
+
+- (void) setSelectedIndex: (NSInteger) index {
+    if (!NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl || index < 0)
+        return;
+    if (index >= (NSInteger) [_subitems count])
+        [NSException raise: NSRangeException
+                    format: @"*** -[NSToolbarItemGroup setSelectedIndex:]: index %ld beyond bounds [0 .. %ld]",
+                            (long) index, (long) [_subitems count] - 1];
+    NS_EXTRA(NSToolbarItemGroup, self)->_selectedIndexPlusOne = index + 1;
+}
+
 // NSToolbarItem copies with NSCopyObject, which shares _subitems without retaining it and does not copy
 // side storage.
 // QUIRK: the copy has copies of the subitems, and neither the selection mode nor the control representation of
@@ -97,6 +118,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA_COPY(NSToolbarItemGroup, copy, self);
     NS_EXTRA(NSToolbarItemGroup, copy)->_selectionMode = NSToolbarItemGroupSelectionModeSelectOne;
     NS_EXTRA(NSToolbarItemGroup, copy)->_controlRepresentation = NSToolbarItemGroupControlRepresentationAutomatic;
+    NS_EXTRA(NSToolbarItemGroup, copy)->_selectedIndexPlusOne = 0;
     return copy;
 }
 
