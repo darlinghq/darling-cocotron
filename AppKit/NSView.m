@@ -4986,4 +4986,27 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     NS_EXTRA(NSView, self)->_flippedOverride = flipped;
 }
 
+// The sizes SwiftUI lays a hosted view out with: the fitting size is the ideal, and a view that resists compression
+// or hugs its content at the high priority (750) is not smaller or larger than it. Without this a hosted control
+// (a SwiftUI Toggle or Button around an AppKit control) measured 0 x 0 and was never shown.
+- (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal {
+    NSSize fitting = [self fittingSize];
+    NSSize compression = NSMakeSize([self contentCompressionResistancePriorityForOrientation: NSLayoutConstraintOrientationHorizontal],
+                                    [self contentCompressionResistancePriorityForOrientation: NSLayoutConstraintOrientationVertical]);
+    NSSize hugging = NSMakeSize([self contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationHorizontal],
+                                [self contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationVertical]);
+    if (ideal != NULL)
+        *ideal = fitting;
+    if (min != NULL)
+        *min = NSMakeSize(compression.width >= NSLayoutPriorityDefaultHigh ? fitting.width : 0,
+                          compression.height >= NSLayoutPriorityDefaultHigh ? fitting.height : 0);
+    if (max != NULL)
+        *max = NSMakeSize(hugging.width >= NSLayoutPriorityDefaultHigh ? fitting.width : CGFLOAT_MAX,
+                          hugging.height >= NSLayoutPriorityDefaultHigh ? fitting.height : CGFLOAT_MAX);
+}
+
+- (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal stretchingPriority: (NSLayoutPriority) priority {
+    [self measureMin: min max: max ideal: ideal];
+}
+
 @end

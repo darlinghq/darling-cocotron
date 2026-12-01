@@ -30,6 +30,11 @@ typedef struct { CGFloat firstTextBaseline, lastTextBaseline; } BaselineOffsets;
 - (BaselineOffsets) _baselineOffsetsAtSize: (NSSize) size;
 @end
 
+@interface NSView (SwiftUISPIMeasureTest)
+- (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal;
+- (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal stretchingPriority: (NSLayoutPriority) priority;
+@end
+
 @interface NSWindow (SwiftUISPITest)
 - (void) _latchView: (NSView *) view forEvent: (NSEvent *) event;
 @end
@@ -173,6 +178,23 @@ int main(void)
 		}
 		[window release];
 	}
+	{
+		// -measureMin:max:ideal:, what SwiftUI measures a hosted view with
+		FixedSizeView *measured = [[FixedSizeView alloc] initWithFrame: NSZeroRect];
+		NSSize min = NSMakeSize(-1, -1), max = NSMakeSize(-1, -1), ideal = NSMakeSize(-1, -1);
+		expect([measured respondsToSelector: @selector(measureMin:max:ideal:)], "measureMin:max:ideal: exists");
+		expect([measured respondsToSelector: @selector(measureMin:max:ideal:stretchingPriority:)], "measureMin:max:ideal:stretchingPriority: exists");
+		if ([measured respondsToSelector: @selector(measureMin:max:ideal:)]) {
+			[measured measureMin: &min max: &max ideal: &ideal];
+			expect(NSEqualSizes(ideal, NSMakeSize(50, 20)), "the ideal size is the fitting size");
+			expect(NSEqualSizes(min, NSMakeSize(50, 20)), "a view that resists compression is not smaller than its fitting size");
+			expect(max.width > 1e6 && max.height > 1e6, "a view that does not hug its content has no maximum");
+			[measured setContentHuggingPriority: NSLayoutPriorityDefaultHigh forOrientation: NSLayoutConstraintOrientationHorizontal];
+			[measured measureMin: &min max: &max ideal: &ideal];
+			expect(max.width == 50 && max.height > 1e6, "a view that hugs its content is not wider than its fitting size");
+		}
+	}
+
 	if (failures == 0)
 		printf("PASS\n");
 	return failures != 0;
