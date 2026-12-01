@@ -734,11 +734,12 @@ endforeach ()
 # overlay links against AppKit, so AppKit re-exports an empty placeholder dylib that carries the overlay's install
 # name, and the Swift dylib install-name map (cmake/swift_dylib_map.cmake) points that install name at the
 # placeholder inside the build. The overlay exists for the 64-bit slices only; without a Swift toolchain AppKit is
-# built without the re-export.
+# built without the re-export. The placeholder is an Objective-C file because this directory prefixes every C file with
+# Foundation/Foundation.h (CMAKE_C_FLAGS above), which a plain C file cannot parse.
 if (SWIFT_TOOLCHAIN_FOUND AND BUILD_TARGET_64BIT)
 	set(DYLIB_INSTALL_NAME "/usr/lib/swift/libswiftAppKit.dylib")
 	set(DARLING_LIB_64BIT_ONLY TRUE)
-	add_darling_library(swiftAppKit_placeholder SHARED swift_overlay_placeholder.c)
+	add_darling_library(swiftAppKit_placeholder SHARED swift_overlay_placeholder.m)
 	set(DARLING_LIB_64BIT_ONLY FALSE)
 	unset(DYLIB_INSTALL_NAME)
 	target_link_libraries(swiftAppKit_placeholder system)
