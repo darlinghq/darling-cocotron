@@ -150,7 +150,11 @@ static const CGFloat NSSwitchWidth = 38, NSSwitchTrackHeight = 21, NSSwitchIntri
 // an unknown selector reports itself instead of raising.
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+    // Only a selector the switch does not implement gets the stub signature: a message sent through -animator
+    // (NSAnimatorProxy) is built from this signature, and one without the argument turns -setState: into a call
+    // with a garbage state.
+    NSMethodSignature *signature = [super methodSignatureForSelector: aSelector];
+    return signature != nil ? signature : [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }
 
 - (void)forwardInvocation:(NSInvocation *)anInvocation

@@ -10,7 +10,8 @@
  * ignored, a disabled switch does not respond, setState: sends no action, performClick: and the space bar toggle, the accessibility
  * element is a button with the switch subrole and the value 0 or 1.
  *
- * The test draws the switch into a bitmap, then sends events to it in a window. A display is needed. No ARC.
+ * The test draws the switch into a bitmap, then sends events to it in a window, and sets its state through -animator (SwiftUI does
+ * that after a click; the proxy builds its invocation from the switch's method signatures). A display is needed. No ARC.
  */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -132,6 +133,13 @@ int main(void)
 		expect("a disabled switch does not respond", [control state] == NSControlStateValueOff && counter->actions == 5 && ![control isEnabled]);
 		[control setEnabled: YES];
 		expect("target and action are kept", [control target] == counter && [control action] == @selector(fired:) && [control isEnabled]);
+
+		// SwiftUI sets the state through -animator, a proxy that builds its invocation from the switch's signature
+		[[control animator] setState: NSControlStateValueOn];
+		expect("-animator sets the state on", [control state] == NSControlStateValueOn);
+		[[control animator] setState: NSControlStateValueOff];
+		expect("-animator sets the state off", [control state] == NSControlStateValueOff);
+		expect("and sends no action", counter->actions == 5);
 	}
 	printf(failures ? "FAIL\n" : "PASS\n");
 	return failures ? 1 : 0;
