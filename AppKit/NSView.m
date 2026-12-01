@@ -3077,9 +3077,6 @@ static char inputContextKey;
                 [self _createLayerContextIfNeeded];
         }
 
-        NS_EXTRA(NSView, self)->_layerIsHosted =
-                _layer != nil && ![_layer isKindOfClass: [NSViewBackingLayer class]];
-
         [_subviews
                 makeObjectsPerformSelector: @selector(_addLayerToSuperlayer)];
         [self _updateLayerVisibility];
@@ -3463,13 +3460,23 @@ static NSView *viewBeingPrinted = nil;
     return NO;
 }
 
+// Whether the bitmap the view drew becomes the contents of its layer. It does for the backing layer AppKit made itself
+// (the layer-backed view of the documentation). The contents of any other layer are the client's: the layer of a
+// layer-hosting view (-setLayer:), a layer made by an overridden -makeBackingLayer, and the layer of a view whose
+// -wantsUpdateLayer is YES, which sets them in -updateLayer. A view displayed again leaves them as they are, so a layer
+// that draws itself (-drawInContext:, -display) or that the client filled keeps what it has.
+// QUIRK: AppKit does not make the bitmap the contents of a layer from an overridden -makeBackingLayer either, which is
+// not documented. Evidence: black-box probe on macOS 10.14.4 and 26.7.3 (tier 2), the same on both.
+// Test: tests/appkit-layer-contents-ownership.m (the custom backing layer case)
+- (BOOL) _viewDrawingBecomesLayerContents {
+    return _layer != nil && [_layer isKindOfClass: [NSViewBackingLayer class]] && ![self wantsUpdateLayer];
+}
+
 - (void) unlockFocus {
     NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
     CGContextRef context = [graphicsContext graphicsPort];
 
-    // A layer the client set (-setLayer:) draws its own contents, as a layer-hosting view's layer does: the bitmap the
-    // view drew (nothing, for a view whose drawing goes through its layer) must not replace them.
-    if (viewBeingPrinted == nil && _layer != nil && !NS_EXTRA(NSView, self)->_layerIsHosted) {
+    if (viewBeingPrinted == nil && [self _viewDrawingBecomesLayerContents]) {
         CGImageRef image = CGBitmapContextCreateImage(context);
         [_layer setContents:(id)image];
         CGImageRelease(image);
