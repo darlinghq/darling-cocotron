@@ -44,7 +44,9 @@ for stack in $STACKS; do
 			else
 				case $sc in gl|gl-import) expect=any;; esac
 			fi
-			row "$stack" "$flag" "$sc" "$expect" "" "$sc"
+			extra=""
+			[ "$sc" = sync ] && extra="ZC_BUSY=${ZC_SYNC_BUSY:-400}"
+			row "$stack" "$flag" "$sc" "$expect" "$extra" "$sc"
 		done
 	done
 	# each fallback trigger: one log line, the CPU path takes over, frames keep presenting
@@ -54,7 +56,7 @@ for stack in $STACKS; do
 		if [ "$lines" != 1 ]; then echo "FAIL fallback-$kind logged $lines disable lines, not 1"; fails=$((fails + 1)); fi
 	done
 	# negative controls: a path that is broken on purpose must be noticed
-	row "$stack" on "negctl-skip-wait" active "DARLING_METAL_ZERO_COPY_TEST_SKIP_WAIT=1" sync 1
+	row "$stack" on "negctl-skip-wait" active "DARLING_METAL_ZERO_COPY_TEST_SKIP_WAIT=1 ZC_BUSY=${ZC_SYNC_BUSY:-400}" sync 1
 	row "$stack" on "negctl-fourcc-selftest" fallback "DARLING_METAL_ZERO_COPY_TEST_FOURCC_SWAP=1" basic
 	row "$stack" on "negctl-fourcc-noselftest" active "DARLING_METAL_ZERO_COPY_TEST_FOURCC_SWAP=1 DARLING_METAL_ZERO_COPY_TEST_SKIP_SELFTEST=1" basic 1
 	# informational throughput

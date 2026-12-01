@@ -121,16 +121,20 @@ static void scenarioPool(void) {
 }
 
 static void scenarioSync(void) {
+	// copies of a 2048x2048 texture before each present: ZC_BUSY of them (40 by default); a fast GPU needs several hundred
+	// for the compositor to get to the drawable first
+	const char* busyText = getenv("ZC_BUSY");
+	const int busy = busyText ? atoi(busyText) : 40;
 	makeLayer(CGSizeMake(256, 192), MTLPixelFormatBGRA8Unorm);
 	BOOL ok = YES;
 	int stale = 0;
 	for (int f = 1; f <= 40; f++) {
-		BOOL frameOk = showAndCheck(f, 40, @"sync");
+		BOOL frameOk = showAndCheck(f, busy, @"sync");
 		if (!frameOk)
 			stale++;
 		ok = frameOk && ok;
 	}
-	printf("INFO %d of 40 frames were not what the GPU rendered\n", stale);
+	printf("INFO %d of 40 frames were not what the GPU rendered (%d GPU copies per frame)\n", stale, busy);
 	expect(ok, "the compositor never reads a drawable before the GPU finished rendering it");
 }
 
@@ -311,19 +315,27 @@ static void scenarioPerf(void) {
 			size = CGSizeMake(w, h);
 	}
 	makeLayer(size, MTLPixelFormatBGRA8Unorm);
+	// presents are paced to the display by default, which would be what is measured
+	layer.displaySyncEnabled = NO;
 	for (int f = 1; f <= 10; f++)
 		showAndCheck(f, 0, @"perf warm-up");
 	const int frames = size.width > 2000 ? 40 : 100;
 	double wall0 = now(), cpu0 = cpuSeconds();
 	uint64_t before = sampleCount();
-	for (int f = 1; f <= frames; f++) {
-		@autoreleasepool {
-			id<CAMetalDrawable> drawable = [layer nextDrawable];
-			renderFrame(drawable, f, 0);
-			spin(0);
+	// an application renders on a thread of its own while the main thread runs the loop that composites
+	__block BOOL renderingDone = NO;
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		for (int f = 1; f <= frames; f++) {
+			@autoreleasepool {
+				id<CAMetalDrawable> drawable = [layer nextDrawable];
+				if (drawable != nil)
+					renderFrame(drawable, f, 0);
+			}
 		}
-	}
-	waitForSamples(before + frames, 120);
+		renderingDone = YES;
+	});
+	spinUntil(^BOOL{ return renderingDone; }, 240);
+	waitForSamples(before + frames, 60);
 	double wall = now() - wall0, cpu = cpuSeconds() - cpu0;
 	printf("PERF %gx%g frames=%d composited=%llu wall=%.3fs presents_per_second=%.1f cpu=%.3fs cpu_percent=%.1f\n", size.width, size.height, frames,
 		sampleCount() - before, wall, frames / wall, cpu, 100 * cpu / wall);
@@ -366,7 +378,11 @@ int main(int argc, char **argv) {
 		else if (!strcmp(scenario, "formats")) scenarioFormats();
 		else if (!strcmp(scenario, "sizes")) scenarioSizes();
 		else if (!strcmp(scenario, "leaks")) scenarioLeaks();
-		else if (!strcmp(scenario, "perf")) scenarioPerf();
+		else if (!strcmp(scenario, "perf")) {
+			const char* repeat = getenv("ZC_PERF_REPEAT");
+			for (int i = 0, n = repeat ? atoi(repeat) : 1; i < (n > 0 ? n : 1); i++)
+				scenarioPerf();
+		}
 		else if (!strcmp(scenario, "teardown")) scenarioTeardown();
 		else if (!strcmp(scenario, "mixed")) scenarioMixed();
 		else {
