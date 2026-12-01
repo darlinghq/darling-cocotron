@@ -671,6 +671,23 @@ CTFontDescriptorRef CTFontDescriptorCreateWithTextStyle(CFStringRef style, CFStr
     return descriptorAddingAttribute(descriptor, kCTFontDescriptorTextStyleAttribute, style);
 }
 
+// GUESS (rung 6): no public header or documentation gives the signature of
+// CTFontDescriptorCreateWithTextStyleAndAttributes. SwiftUI calls it with a text style, a content size category and
+// a dictionary of attributes (a traits dictionary with a weight or a UI font design, a legibility weight). It is taken
+// to be CTFontDescriptorCreateWithTextStyle() with those attributes merged in. They do not change the size of the
+// style, and a weight in them only reaches the font through CTFontCreateWithFontDescriptor() as far as that honors it.
+// Test: tests/coretext-system-font-descriptor.c
+CTFontDescriptorRef CTFontDescriptorCreateWithTextStyleAndAttributes(CFStringRef style, CFStringRef sizeCategory,
+                                                                     CFDictionaryRef attributes)
+{
+    CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithTextStyle(style, sizeCategory, NULL);
+    if (descriptor == NULL || attributes == NULL || CFGetTypeID(attributes) != CFDictionaryGetTypeID())
+        return descriptor;
+    CTFontDescriptorRef result = CTFontDescriptorCreateCopyWithAttributes(descriptor, attributes);
+    CFRelease(descriptor);
+    return result;
+}
+
 // The descriptor of the face fontconfig resolves a name to, by family and
 // PostScript name. NULL when nothing is installed.
 static CTFontDescriptorRef createDescriptorForResolvedName(CFStringRef name, CGFloat size)

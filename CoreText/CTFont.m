@@ -243,6 +243,32 @@ CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size,
     return CTFontCreateWithName(name, size, matrix);
 }
 
+// GUESS (rung 6): a descriptor that names no font and no family (SwiftUI makes its system fonts as
+// CTFontDescriptorCreateWithAttributesAndOptions() of a size and a UI font design trait) is taken to describe the
+// system UI font: no document says what such a descriptor matches. The emphasized face stands for a weight of bold or
+// more, as CTFontDescriptorCreateWithTextStyle() chooses it; the size is the one given, or 13 when there is none.
+// Test: tests/coretext-system-font-descriptor.c
+static CTFontRef systemFontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
+                                                const CGAffineTransform *matrix)
+{
+    CGFloat weight = 0;
+    CFDictionaryRef traits = CTFontDescriptorCopyAttribute(descriptor, kCTFontTraitsAttribute);
+    if (traits != NULL && CFGetTypeID(traits) == CFDictionaryGetTypeID()) {
+        CFNumberRef number = CFDictionaryGetValue(traits, kCTFontWeightTrait);
+        if (number != NULL && CFGetTypeID(number) == CFNumberGetTypeID())
+            CFNumberGetValue(number, kCFNumberCGFloatType, &weight);
+    }
+    if (traits != NULL)
+        CFRelease(traits);
+    if (size == 0)
+        size = 13;
+    CTFontUIFontType type = weight >= kCTFontWeightBold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem;
+    CTFontRef result = CTFontCreateUIFontForLanguage(type, size, NULL);
+    if (result == NULL)
+        return NULL;
+    return fontWithMatrix(result, matrix);
+}
+
 CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
                                          const CGAffineTransform *matrix)
 {
@@ -279,7 +305,7 @@ CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat
     if (name == NULL)
         name = CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute);
     if (name == NULL)
-        return NULL;
+        return systemFontOfNamelessDescriptor(descriptor, size, matrix);
     CTFontRef result = CTFontCreateWithName(name, size, matrix);
     CFRelease(name);
     result = fontWithVariationOfAttributes(result, descriptor);
