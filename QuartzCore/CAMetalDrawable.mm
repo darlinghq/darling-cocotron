@@ -246,9 +246,12 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	if (_glContext) {
 		CGLRetainContext(_glContext);
 	}
-	if (wantsDMABuf(privateDevice)) {
+	// The probe answers null once any layer turned the path off, which can happen between wantsDMABuf() and here (the
+	// compositor fails a frame on another thread): then this drawable is made for the CPU path like every later one.
+	const CAMetalZeroCopyEGL* egl = wantsDMABuf(privateDevice) ? CAMetalZeroCopyEGLProbe() : nullptr;
+	if (egl) {
 		_usesDMABuf = true;
-		_egl = CAMetalZeroCopyEGLProbe();
+		_egl = egl;
 		std::string why;
 		try {
 			build();
