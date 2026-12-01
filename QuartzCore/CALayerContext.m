@@ -40,7 +40,13 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
 
     CGLError error;
 
-    CGLPixelFormatAttribute attributes[1] = {
+    // The layers are blended with the window beneath the subwindow, so its buffers need an alpha channel: on
+    // Wayland a pixel format without one gets XRGB buffers, which the compositor shows opaque (black where
+    // the layers draw nothing).
+    // Test: tests/appkit-layer-backed-transparency.m
+    CGLPixelFormatAttribute attributes[3] = {
+            kCGLPFAAlphaSize,
+            (CGLPixelFormatAttribute) 8,
             0,
     };
     GLint numberOfVirtualScreens;
