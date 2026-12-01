@@ -1,4 +1,5 @@
 #import "DarlingLayout.h"
+#import <AppKit/NSClipView.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutGuide.h>
 #import "NSViewLayoutInternal.h"
@@ -578,8 +579,13 @@ private:
                                          g.width.value(), g.height.value());
             if (![parent isFlipped])
                 relative.origin.y = p.height.value() - relative.origin.y - relative.size.height;
-            relative.origin.x += [parent bounds].origin.x;
-            relative.origin.y += [parent bounds].origin.y;
+            // A clip view's bounds origin is its scroll position, which is no layout input: the view
+            // it scrolls keeps its frame, or every layout pass would scroll the document back.
+            // Test: tests/appkit-layout-clipview-document-keeps-frame.m
+            if (![parent isKindOfClass:[NSClipView class]]) {
+                relative.origin.x += [parent bounds].origin.x;
+                relative.origin.y += [parent bounds].origin.y;
+            }
             frames.push_back(std::make_pair(view, relative));
         }
         NSMutableArray *keep = [NSMutableArray arrayWithCapacity:frames.size()];
