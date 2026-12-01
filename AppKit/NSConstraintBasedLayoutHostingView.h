@@ -29,7 +29,7 @@ typedef struct _NSBaselineOffset {
 // methods were listed through the Objective-C runtime, and its behaviour observed, on macOS 26.7.3); the rest is
 // Darling's own: the host starts as large as the hosted view, at the origin; the hosted view fills it and follows its
 // size; -sizeThatFits: is the size the hosted view asks for (intrinsic, else by constraints, else its frame) whatever
-// the size offered; the baseline offsets are the hosted view's; the host has no intrinsic size of its own.
+// the size offered; the baseline offsets are the hosted view's (macOS answers a "none" value for a view without a baseline of its own, which this does not reproduce); the host has no intrinsic size of its own.
 @interface _NSConstraintBasedLayoutHostingView : NSView {
     NSView *_hostedView;
 }

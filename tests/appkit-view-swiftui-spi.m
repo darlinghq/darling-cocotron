@@ -30,13 +30,11 @@ typedef struct { CGFloat firstTextBaseline, lastTextBaseline; } BaselineOffsets;
 - (BaselineOffsets) _baselineOffsetsAtSize: (NSSize) size;
 @end
 
-// Has an intrinsic size and baselines, as a control does.
+// Has an intrinsic size, as a control does.
 @interface FixedSizeView : NSView
 @end
 @implementation FixedSizeView
 - (NSSize) intrinsicContentSize { return NSMakeSize(50, 20); }
-- (CGFloat) firstBaselineOffsetFromTop { return 13; }
-- (CGFloat) lastBaselineOffsetFromBottom { return 3; }
 @end
 
 static int failures;
@@ -113,8 +111,14 @@ int main(void)
 			expect([host intrinsicContentSize].width == NSViewNoIntrinsicMetric && [host intrinsicContentSize].height == NSViewNoIntrinsicMetric,
 			       "the host has no intrinsic size of its own");
 			expect(![[hosting class] requiresConstraintBasedLayout], "the class does not require constraint based layout");
-			BaselineOffsets baselines = [host _baselineOffsetsAtSize: NSMakeSize(100, 100)];
-			expect(baselines.firstTextBaseline == 13 && baselines.lastTextBaseline == 3, "the baseline offsets are those of the hosted view");
+			// The baseline offsets of a text control are the control's own (on macOS the offsets of a view that has no
+			// baseline of its own are a "none" value, not 0, which this does not reproduce).
+			NSTextField *label = [NSTextField labelWithString: @"Baseline"];
+			_NSConstraintBasedLayoutHostingView *labelHost = [[[hosting alloc] initWithHostedView: label] autorelease];
+			BaselineOffsets baselines = [labelHost _baselineOffsetsAtSize: NSMakeSize(100, 100)];
+			expect(baselines.firstTextBaseline == [label firstBaselineOffsetFromTop] &&
+			       baselines.lastTextBaseline == [label lastBaselineOffsetFromBottom],
+			       "the baseline offsets are those of the hosted view");
 			[host setFrameSize: NSMakeSize(100, 60)];
 			expect(NSEqualRects([hosted frame], NSMakeRect(0, 0, 100, 60)), "the hosted view follows the host's size");
 			NSView *plain = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
