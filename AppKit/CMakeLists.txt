@@ -99,6 +99,7 @@ set(AppKit_sources
 	NSPDFImageRep.m
 	NSImageSystemTemplates.m
 	NSPICTImageRep.m
+	NSPrivateClassPlaceholders.m
 	NSScroller.m
 	NSScrollingMomentum.m
 	NSCustomImageRep.m
