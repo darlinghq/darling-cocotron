@@ -432,6 +432,15 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
     return (CFArrayRef) [matches copy];
 }
 
+// The options (such as kCTFontCollectionRemoveDuplicatesOption) only narrow or order a match; this CoreText has one
+// installed set of faces and answers the plain match for them.
+CFArrayRef CTFontDescriptorCreateMatchingFontDescriptorsWithOptions(CTFontDescriptorRef descriptor,
+                                                                   CFSetRef mandatoryAttributes,
+                                                                   CFDictionaryRef options)
+{
+    return CTFontDescriptorCreateMatchingFontDescriptors(descriptor, mandatoryAttributes);
+}
+
 CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef descriptor,
                                                                 CFSetRef mandatoryAttributes)
 {
