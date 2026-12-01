@@ -48,14 +48,15 @@ NSString *const kCAContentsFormatRGBA8ColorRGBA8LinearGlyphMask = @"RGBA8ColorRG
 @end
 
 // Private function (SwiftUI built from OpenSwiftUI imports it). Not in the public documentation and not observed;
-// GUESS: the signature is the one OpenSwiftUI's own source declares for it (a CALayer in, a CALayer or NULL out), and
+// GUESS (rung 6): the signature is the one OpenSwiftUI's own source declares for it (a CALayer in, a CALayer or NULL out), and
 // the meaning is what the name says, the public -[CALayer superlayer]. NULL gives NULL.
 // Test: tests/quartzcore-private-layer-superlayer-completion-item.m
 __attribute__((visibility("default"))) CALayer *CALayerGetSuperlayer(CALayer *layer) {
     return [layer superlayer];
 }
 
-// Private class (SwiftUI built from OpenSwiftUI imports it). Not in the public documentation and not observed. GUESS:
+// Private class (SwiftUI built from OpenSwiftUI imports it). Not in the public documentation and not observed. GUESS
+// (rung 6):
 // OpenSwiftUI's own source calls +completionItem inside an animation block, keeps the item and sends -invalidate when
 // the animation ends, so the item is a handle on the current transaction's completion that is released by -invalidate.
 // Cocotron's CATransaction does not track animations (a completion block runs once the commit returns, see

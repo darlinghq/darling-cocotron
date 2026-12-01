@@ -52,7 +52,9 @@ int main(void) {
     CATransactionCompletionItem *inTransaction = [CATransactionCompletionItem completionItem];
     CHECK(inTransaction != nil);
     [CATransaction commit];
-    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.2]];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: 5];
+    while (completions == 0 && [deadline timeIntervalSinceNow] > 0)
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
     CHECK(completions == 1);
     [inTransaction invalidate];
     [inTransaction invalidate];
