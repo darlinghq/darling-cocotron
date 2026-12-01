@@ -44,8 +44,9 @@
 - (NSSplitView *) splitView {
     if (_splitView == nil) {
         _splitView = [[NSSplitView alloc] initWithFrame: NSZeroRect];
-        // GUESS: not stated in the documentation text I used; the split view a controller makes for itself lays its items
-        // out side by side (vertical dividers), as an application building its window in code expects.
+        // The split view a controller makes for itself has vertical dividers (items side by side): observed on
+        // Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe cr1201c/probe1.m "split"), whether the split view is asked
+        // for before or after the view loads. Test: appkit-splitviewcontroller-default-orientation.
         [_splitView setVertical: YES];
     }
     return _splitView;

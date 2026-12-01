@@ -3,7 +3,7 @@
 // The split view an NSSplitViewController makes for itself lays its items out side by side (its dividers are vertical).
 // An application that builds its window in code (DEVONthink 4 does) adds split view items to a controller it made with
 // -init and takes the result as sidebar | content | inspector; with a horizontal split view the three panes were stacked and
-// each was as wide as the window. GUESS: the default is vertical. The test checks that, and that two items added to a fresh
+// each was as wide as the window. The default is vertical (observed on Mac OS X 10.14.4 and macOS 26.7.3). The test checks that, and that two items added to a fresh
 // controller end up side by side (the second starts to the right of the first, both at the top) and each with the height of
 // the split view. It does not check a split view the application sets or one decoded from a nib.
 // Build: clang -fobjc-arc -framework AppKit appkit-splitviewcontroller-default-orientation.m
