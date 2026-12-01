@@ -30,6 +30,20 @@ typedef struct { CGFloat firstTextBaseline, lastTextBaseline; } BaselineOffsets;
 - (BaselineOffsets) _baselineOffsetsAtSize: (NSSize) size;
 @end
 
+@interface NSWindow (SwiftUISPITest)
+- (void) _latchView: (NSView *) view forEvent: (NSEvent *) event;
+@end
+
+@interface RecordingView : NSView {
+@public
+	int drags;
+}
+@end
+@implementation RecordingView
+- (void) mouseDown: (NSEvent *) event {}
+- (void) mouseDragged: (NSEvent *) event { drags++; }
+@end
+
 // Has an intrinsic size, as a control does.
 @interface FixedSizeView : NSView
 @end
@@ -89,6 +103,25 @@ int main(void)
 		expect([child isFlipped], "setFlipped:YES flips the view");
 		[child setFlipped: NO];
 		expect(![child isFlipped], "setFlipped:NO unflips it");
+
+		// -_latchView:forEvent: sends the drags of a press to the view given.
+		RecordingView *a = [[[RecordingView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+		RecordingView *b = [[[RecordingView alloc] initWithFrame: NSMakeRect(100, 100, 50, 50)] autorelease];
+		[parent addSubview: a];
+		[parent addSubview: b];
+		NSEvent *down = [NSEvent mouseEventWithType: NSEventTypeLeftMouseDown location: NSMakePoint(10, 10)
+		                              modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber]
+		                                    context: nil eventNumber: 1 clickCount: 1 pressure: 1];
+		NSEvent *drag = [NSEvent mouseEventWithType: NSEventTypeLeftMouseDragged location: NSMakePoint(20, 20)
+		                              modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber]
+		                                    context: nil eventNumber: 2 clickCount: 1 pressure: 1];
+		[window sendEvent: down];
+		[window _latchView: b forEvent: down];
+		[window sendEvent: drag];
+		expect(b->drags == 1 && a->drags == 0, "after _latchView:forEvent: the drag goes to the latched view");
+		[window sendEvent: [NSEvent mouseEventWithType: NSEventTypeLeftMouseUp location: NSMakePoint(20, 20)
+		                                 modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber]
+		                                       context: nil eventNumber: 3 clickCount: 1 pressure: 1]];
 
 		Class hosting = NSClassFromString(@"_NSConstraintBasedLayoutHostingView");
 		expect(hosting != Nil, "_NSConstraintBasedLayoutHostingView exists");
