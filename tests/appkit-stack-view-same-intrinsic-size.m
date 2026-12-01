@@ -1,5 +1,5 @@
 // An arranged view whose intrinsic size is invalidated and is the same when read again does not make the stack view
-// arrange its views again, nor the window solve again. GoPro Player's control bar moves a scrubber and sets a clock
+// arrange its views again, nor the window solve again. A playback control bar moves a scrubber and sets a clock
 // label (another text of the same width) many times a second; with the controls in a stack view each of those changes
 // asked the stack view for new constraints and a layout, and so had the constraints of the whole window solved
 // (twice) per tick. A size that does change, also one that changes after the invalidation, is still arranged.
