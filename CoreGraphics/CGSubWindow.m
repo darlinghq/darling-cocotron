@@ -44,4 +44,7 @@ NSString *const CGSubWindowBackdropDidChangeNotification = @"CGSubWindowBackdrop
     O2InvalidAbstractInvocation();
 }
 
+- (void) setClipRect: (CGRect) clip {
+}
+
 @end

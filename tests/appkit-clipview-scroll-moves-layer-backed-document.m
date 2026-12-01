@@ -12,12 +12,17 @@
  * red, and green after the clip view scrolled by 100 points.
  * Not measured on macOS: the expected pixels follow from the scroll offset.
  *
- * Needs a display (X11 or Wayland) and PIXEL_GRAB, a command taking the window title and
- * "label x y" triples (window points, top-left origin) and printing "pixel <label> RRGGBB", such as
+ * The same is checked without reading pixels, on the frame (in window points) of the native window of the
+ * root layer, which is what the scroll has to move: for a layer-backed document view, and for a layer-backed
+ * view below a document view without a layer. These checks need a display (X11 or Wayland) only.
+ *
+ * The pixel checks need PIXEL_GRAB too (they are skipped, with a SKIP line, without it): a command taking
+ * the window title and "label x y" triples (window points, top-left origin) and printing "pixel <label> RRGGBB", such as
  *   PIXEL_GRAB="/Volumes/SystemRoot/usr/bin/python3 -I <host path>/quartzcore-metal-layer-plane-grab.py"
  * (with SWAYSOCK set for Wayland). No ARC. Prints PASS/FAIL lines.
  */
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +43,67 @@ static int failures;
 	}
 }
 @end
+
+// The frame CALayerContext last gave the native window of a root layer; NSZeroRect without a context.
+static NSRect contextFrame(NSView *view)
+{
+	id context = [[view layer] performSelector:NSSelectorFromString(@"_context")];
+	Ivar ivar = context != nil ? class_getInstanceVariable([context class], "_frame") : NULL;
+	if (ivar == NULL)
+		return NSZeroRect;
+	return NSRectFromCGRect(*(CGRect *) ((char *) context + ivar_getOffset(ivar)));
+}
+
+static void checkFrameX(NSView *view, CGFloat expected, const char *what)
+{
+	NSRect frame = contextFrame(view);
+	BOOL match = frame.origin.x == expected && frame.size.width > 0;
+	printf("%s %s: x %g width %g (expected x %g)\n", match ? "PASS" : "FAIL", what, frame.origin.x, frame.size.width,
+	       expected);
+	if (!match)
+		failures++;
+}
+
+static NSWindow *clipWindow(const char *title, NSClipView *clip)
+{
+	NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 100, 100)
+	                                               styleMask:NSWindowStyleMaskBorderless
+	                                                 backing:NSBackingStoreBuffered
+	                                                   defer:NO];
+	[window setTitle:[NSString stringWithUTF8String:title]];
+	[[window contentView] addSubview:clip];
+	[window orderFront:nil];
+	[window display];
+	return window;
+}
+
+static void checkStructure(void)
+{
+	NSClipView *clip = [[[NSClipView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)] autorelease];
+	NSView *document = [[[ThirdsView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)] autorelease];
+	[document setWantsLayer:YES];
+	[clip setDocumentView:document];
+	NSWindow *window = clipWindow(TITLE "-frames", clip);
+	checkFrameX(document, 0, "the native window of a layer-backed document starts at the clip view's left edge");
+	[clip scrollToPoint:NSMakePoint(100, 0)];
+	checkFrameX(document, -100, "the native window of a layer-backed document moves with a scroll by 100 points");
+	[window orderOut:nil];
+	[window release];
+
+	// The root layer is not the child of the clip view but one level further down.
+	clip = [[[NSClipView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)] autorelease];
+	NSView *plain = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)] autorelease];
+	NSView *inner = [[[ThirdsView alloc] initWithFrame:NSMakeRect(50, 0, 100, 100)] autorelease];
+	[inner setWantsLayer:YES];
+	[plain addSubview:inner];
+	[clip setDocumentView:plain];
+	window = clipWindow(TITLE "-nested-frames", clip);
+	checkFrameX(inner, 50, "the native window of a layer-backed view below a plain document view is at its offset");
+	[clip scrollToPoint:NSMakePoint(100, 0)];
+	checkFrameX(inner, -50, "the native window of a layer-backed view below a plain document view moves with a scroll");
+	[window orderOut:nil];
+	[window release];
+}
 
 static unsigned pixelAt(const char *grab)
 {
@@ -73,10 +139,12 @@ int main(void)
 {
 	@autoreleasepool {
 		[NSApplication sharedApplication];
+		checkStructure();
 		const char *grab = getenv("PIXEL_GRAB");
 		if (grab == NULL) {
-			printf("SKIP PIXEL_GRAB is not set\n");
-			return 0;
+			printf("SKIP pixel checks: PIXEL_GRAB is not set\n");
+			printf("%s\n", failures ? "FAIL" : "PASS");
+			return failures ? 1 : 0;
 		}
 		NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 100, 100)
 		                                               styleMask:NSWindowStyleMaskBorderless
