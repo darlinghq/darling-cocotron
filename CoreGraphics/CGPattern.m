@@ -37,7 +37,7 @@ CGPatternRef CGPatternCreate(void *info, CGRect bounds,
                              const CGPatternCallbacks *callbacks)
 {
     return (CGPatternRef)O2PatternCreate(info, bounds, O2AffineTransformFromCG(matrix), xstep,
-                           ystep, tiling, isColored,
+                           ystep, (O2PatternTiling)tiling, isColored,
                            O2PatternCallbacksFromCG(callbacks));
 }
 
@@ -54,7 +54,7 @@ CGAffineTransform CGPatternGetMatrix(CGPatternRef self) {
 }
 
 CGPatternTiling CGPatternGetTiling(CGPatternRef self) {
-    return O2PatternGetTiling((O2PatternRef)self);
+    return (CGPatternTiling)O2PatternGetTiling((O2PatternRef)self);
 }
 
 bool CGPatternIsColored(CGPatternRef self) {

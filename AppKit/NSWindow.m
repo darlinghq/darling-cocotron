@@ -4958,7 +4958,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [[sheet platformWindow] sheetOrderOutToFrame: sheetFrame];
     [sheet _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: sheetAppearance];
-    [(NSThemeFrame *) [sheet _backgroundView] setWindowBorderType: NSNoBorder];
+    [(NSThemeFrame *) [sheet _backgroundView] setWindowBorderType: (NSWindowBorderType)NSNoBorder];
 
     [NS_EXTRA(NSWindow, self)->_sheetContext release];
     NS_EXTRA(NSWindow, self)->_sheetContext = nil;

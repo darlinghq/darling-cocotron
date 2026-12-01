@@ -4282,7 +4282,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
         NSArray *checking = [checker checkString: string
                                            range: invalidatedRange
-                                           types: NSTextCheckingTypeSpelling
+                                           types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
                                          options: nil
                           inSpellDocumentWithTag: [self spellCheckerDocumentTag]
                                      orthography: NULL
@@ -4331,7 +4331,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSSpellChecker *checker = [NSSpellChecker sharedSpellChecker];
     NSArray *checking = [checker checkString: string
                                        range: range
-                                       types: NSTextCheckingTypeSpelling
+                                       types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
                                      options: nil
                       inSpellDocumentWithTag: [self spellCheckerDocumentTag]
                                  orthography: NULL

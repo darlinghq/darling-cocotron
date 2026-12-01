@@ -216,13 +216,13 @@ static inline void _clearCurrentContext() {
 - (void) getValues: (GLint *) vals
         forParameter: (NSOpenGLContextParameter) parameter
 {
-    CGLGetParameter(_glContext, parameter, vals);
+    CGLGetParameter(_glContext, (CGLContextParameter)parameter, vals);
 }
 
 - (void) setValues: (const GLint *) vals
         forParameter: (NSOpenGLContextParameter) parameter
 {
-    CGLSetParameter(_glContext, parameter, vals);
+    CGLSetParameter(_glContext, (CGLContextParameter)parameter, vals);
 }
 
 // A client that swaps through CGLFlushDrawable() directly (not -flushBuffer)

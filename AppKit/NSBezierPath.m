@@ -350,8 +350,8 @@ static void CGPathConverter(void *info, const CGPathElement *element) {
     CGContextSetLineWidth(context, [self defaultLineWidth]);
     CGContextSetMiterLimit(context, [self defaultMiterLimit]);
     CGContextSetFlatness(context, [self defaultFlatness]);
-    CGContextSetLineCap(context, [self defaultLineCapStyle]);
-    CGContextSetLineJoin(context, [self defaultLineJoinStyle]);
+    CGContextSetLineCap(context, (CGLineCap)[self defaultLineCapStyle]);
+    CGContextSetLineJoin(context, (CGLineJoin)[self defaultLineJoinStyle]);
     CGContextSetLineDash(context, 0, NULL, 0);
     CGContextStrokeRect(context, rect);
     CGContextRestoreGState(context);
@@ -1412,8 +1412,8 @@ static CGPathRef focusRingPathForBezierPath(NSBezierPath *self) {
         CGContextSetLineWidth(context, [self lineWidth]);
         CGContextSetMiterLimit(context, [self miterLimit]);
         CGContextSetFlatness(context, [self flatness]);
-        CGContextSetLineCap(context, [self lineCapStyle]);
-        CGContextSetLineJoin(context, [self lineJoinStyle]);
+        CGContextSetLineCap(context, (CGLineCap)[self lineCapStyle]);
+        CGContextSetLineJoin(context, (CGLineJoin)[self lineJoinStyle]);
         CGContextSetLineDash(context, _dashPhase, _dashes, _dashCount);
         CGContextBeginPath(context);
         _addPathToContext(self, context);

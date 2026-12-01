@@ -72,7 +72,7 @@ static inline CGBlendMode blendModeForCompositeOp(NSCompositingOperation op) {
     };
 
     if (op < NSCompositeClear || op > NSCompositePlusLighter)
-        return NSCompositeCopy;
+        return (CGBlendMode)NSCompositeCopy;
 
     return table[op];
 }

@@ -243,11 +243,11 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 - (void) setImageInterpolation: (NSImageInterpolation) value {
-    CGContextSetInterpolationQuality(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, value);
+    CGContextSetInterpolationQuality(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, (CGInterpolationQuality)value);
 }
 
 - (void) setColorRenderingIntent: (NSColorRenderingIntent) value {
-    CGContextSetRenderingIntent(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, value);
+    CGContextSetRenderingIntent(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, (CGColorRenderingIntent)value);
     NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = value;
 }
 
@@ -327,7 +327,7 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 - (NSImageInterpolation) imageInterpolation {
-    return CGContextGetInterpolationQuality(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+    return (NSImageInterpolation)CGContextGetInterpolationQuality(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
 }
 
 - (NSColorRenderingIntent) colorRenderingIntent {
