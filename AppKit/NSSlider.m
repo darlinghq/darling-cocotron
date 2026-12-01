@@ -116,6 +116,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return vertical ? NSMakeSize(t2, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, t2);
 }
 
+// A slider is the same size whatever its value, unless a subclass works out its own size.
+- (BOOL) _intrinsicContentSizeDependsOnValue {
+    return [self methodForSelector: @selector(intrinsicContentSize)] !=
+           [NSSlider instanceMethodForSelector: @selector(intrinsicContentSize)];
+}
+
 - (double) minValue {
     return [[self selectedCell] minValue];
 }
