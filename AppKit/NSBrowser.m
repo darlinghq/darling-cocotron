@@ -405,6 +405,21 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     }
 }
 
+// PRIVATE API, needs maintainer approval (AGENTS.md sections 9 and 10). GUESS: neither selector is in the public NSBrowser
+// documentation or headers. DEVONthink's columns view (an NSBrowser subclass) calls both: the first records the column and row of a
+// click (what clickedColumn and clickedRow answer), the second asks for the view that shows a column (here the scroll view that
+// holds the column's matrix, nil for a column that does not exist).
+- (void) _setClickedColumn: (NSInteger) column clickedRow: (NSInteger) row {
+    NS_EXTRA(NSBrowser, self)->_clickedColumn = (int) column;
+    NS_EXTRA(NSBrowser, self)->_clickedRow = (int) row;
+}
+
+- (NSView *) _viewInColumn: (NSInteger) column {
+    NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
+
+    return matrix != nil ? ([matrix enclosingScrollView] ?: matrix) : nil;
+}
+
 - (NSInteger) selectedRowInColumn: (NSInteger) column {
     return [[self matrixInColumn: column] selectedRow];
 }
