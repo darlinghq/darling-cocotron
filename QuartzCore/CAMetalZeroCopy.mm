@@ -54,27 +54,41 @@ namespace {
 	std::atomic<uint64_t> lastModifier { 0 };
 	std::atomic<uint32_t> lastFourcc { 0 };
 
-	// 1, true, yes and on are on; unset, empty, 0, false, no and off are off; anything else is off, with one warning
-	bool envIsSet(const char* name) {
-		const char* value = getenv(name);
-		if (!value || !*value) {
-			return false;
+	// A boolean default: the application's own value wins, otherwise the org.darlinghq.QuartzCore domain decides; off when
+	// neither sets it.
+	bool defaultsFlag(const char* name) {
+		CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, name, kCFStringEncodingUTF8);
+		Boolean valid = false;
+		Boolean flag = CFPreferencesGetAppBooleanValue(key, kCFPreferencesCurrentApplication, &valid);
+		if (!valid) {
+			flag = CFPreferencesGetAppBooleanValue(key, CFSTR("org.darlinghq.QuartzCore"), &valid);
 		}
-		static const char* const on[] = { "1", "true", "yes", "on" };
-		static const char* const off[] = { "0", "false", "no", "off" };
-		for (const char* word: on) {
-			if (!strcasecmp(value, word)) return true;
+		CFRelease(key);
+		return valid && flag;
+	}
+
+	// A string default, looked up the same way; empty when unset or not a string.
+	std::string defaultsString(const char* name) {
+		CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, name, kCFStringEncodingUTF8);
+		CFPropertyListRef value = CFPreferencesCopyAppValue(key, kCFPreferencesCurrentApplication);
+		if (!value) {
+			value = CFPreferencesCopyAppValue(key, CFSTR("org.darlinghq.QuartzCore"));
 		}
-		for (const char* word: off) {
-			if (!strcasecmp(value, word)) return false;
+		CFRelease(key);
+		std::string result;
+		if (value) {
+			char buffer[64];
+			if (CFGetTypeID(value) == CFStringGetTypeID() && CFStringGetCString((CFStringRef)value, buffer, sizeof(buffer), kCFStringEncodingUTF8)) {
+				result = buffer;
+			}
+			CFRelease(value);
 		}
-		NSLog(@"CAMetalLayer: %s=%s is not 1, true, yes, on, 0, false, no or off; taken as off", name, value);
-		return false;
+		return result;
 	}
 }
 
-bool CAMetalZeroCopyEnvFlag(const char* name) {
-	return envIsSet(name);
+bool CAMetalZeroCopyTestFlag(const char* key) {
+	return defaultsFlag(key);
 }
 
 int CAMetalZeroCopySelfTestState() {
@@ -86,7 +100,7 @@ void CAMetalZeroCopySetSelfTestState(int state) {
 }
 
 bool CAMetalZeroCopyRequested() {
-	static const bool requested = envIsSet("DARLING_METAL_ZERO_COPY");
+	static const bool requested = defaultsFlag("CAMetalLayerZeroCopy");
 	return requested;
 }
 
@@ -115,27 +129,27 @@ void CAMetalZeroCopyFail(const std::string& reason) {
 CAMetalZeroCopyFailPoint CAMetalZeroCopyInjectedFailure() {
 	// looked up only when the path was asked for
 	static const CAMetalZeroCopyFailPoint point = !CAMetalZeroCopyRequested() ? CAMetalZeroCopyFailPoint::None : []() {
-		const char* value = getenv("DARLING_METAL_ZERO_COPY_TEST_FAIL");
-		if (!value || !*value) return CAMetalZeroCopyFailPoint::None;
-		if (!strcmp(value, "alloc")) return CAMetalZeroCopyFailPoint::Alloc;
-		if (!strcmp(value, "import")) return CAMetalZeroCopyFailPoint::Import;
-		if (!strcmp(value, "selftest")) return CAMetalZeroCopyFailPoint::SelfTest;
-		if (!strcmp(value, "sync")) return CAMetalZeroCopyFailPoint::Sync;
-		if (!strcmp(value, "copy")) return CAMetalZeroCopyFailPoint::Copy;
-		if (!strcmp(value, "framecopy")) return CAMetalZeroCopyFailPoint::FrameCopy;
-		NSLog(@"CAMetalLayer: DARLING_METAL_ZERO_COPY_TEST_FAIL=%s is not alloc, import, selftest, copy, framecopy or sync; ignored", value);
+		const std::string value = defaultsString("CAMetalLayerZeroCopyTestFail");
+		if (value.empty()) return CAMetalZeroCopyFailPoint::None;
+		if (value == "alloc") return CAMetalZeroCopyFailPoint::Alloc;
+		if (value == "import") return CAMetalZeroCopyFailPoint::Import;
+		if (value == "selftest") return CAMetalZeroCopyFailPoint::SelfTest;
+		if (value == "sync") return CAMetalZeroCopyFailPoint::Sync;
+		if (value == "copy") return CAMetalZeroCopyFailPoint::Copy;
+		if (value == "framecopy") return CAMetalZeroCopyFailPoint::FrameCopy;
+		NSLog(@"CAMetalLayer: CAMetalLayerZeroCopyTestFail=%s is not alloc, import, selftest, copy, framecopy or sync; ignored", value.c_str());
 		return CAMetalZeroCopyFailPoint::None;
 	}();
 	return point;
 }
 
 bool CAMetalZeroCopyVerifyEnabled() {
-	static const bool enabled = envIsSet("DARLING_METAL_ZERO_COPY_TEST_VERIFY");
+	static const bool enabled = defaultsFlag("CAMetalLayerZeroCopyTestVerify");
 	return enabled;
 }
 
 bool CAMetalZeroCopyTestSkipWait() {
-	static const bool skip = CAMetalZeroCopyRequested() && envIsSet("DARLING_METAL_ZERO_COPY_TEST_SKIP_WAIT");
+	static const bool skip = CAMetalZeroCopyRequested() && defaultsFlag("CAMetalLayerZeroCopyTestSkipWait");
 	return skip;
 }
 

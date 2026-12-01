@@ -194,7 +194,7 @@ bool CAMetalZeroCopyImport(const CAMetalZeroCopyEGL& egl, const Indium::DMABufIm
 		return false;
 	}
 
-	static const bool swapFourcc = CAMetalZeroCopyRequested() && CAMetalZeroCopyEnvFlag("DARLING_METAL_ZERO_COPY_TEST_FOURCC_SWAP");
+	static const bool swapFourcc = CAMetalZeroCopyRequested() && CAMetalZeroCopyTestFlag("CAMetalLayerZeroCopyTestFourccSwap");
 	// the test knob imports the image as ARGB8888 instead of ABGR8888, which swaps red and blue
 	const int32_t fourcc = swapFourcc ? static_cast<int32_t>(Indium::DMABufImage::fourccForFormat(VK_FORMAT_B8G8R8A8_UNORM)) : static_cast<int32_t>(image.fourcc);
 	const int32_t attributes[] = {

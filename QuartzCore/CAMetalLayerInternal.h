@@ -65,7 +65,7 @@ namespace IndiumKit {
 	// next render pass makes them again for the CPU path.
 	BOOL _drawablesUseDMABuf;
 	// The colours at the quadrant centres of the last composited frame, and how many frames were sampled; only filled
-	// with DARLING_METAL_ZERO_COPY_TEST_VERIFY=1 (a test variable: honoured with the zero-copy flag off too, as it only samples). Guarded by @synchronized(self).
+	// with the CAMetalLayerZeroCopyTestVerify default (a test default: honoured with the zero-copy flag off too, as it only samples). Guarded by @synchronized(self).
 	uint32_t _compositedSamples[4];
 	uint64_t _compositedSampleCount;
 
@@ -113,7 +113,7 @@ namespace IndiumKit {
 
 // For tests: the RGBA bytes (red in the low byte) of the layer's last composited frame at the centres of its four
 // quadrants (top left, top right, bottom left, bottom right) and the number of frames sampled, or NO when there is none
-// (DARLING_METAL_ZERO_COPY_TEST_VERIFY is not set or nothing was composited yet).
+// (CAMetalLayerZeroCopyTestVerify is not set or nothing was composited yet).
 - (BOOL)copyCompositedSamples: (uint32_t*)samples count: (uint64_t*)count;
 
 @end

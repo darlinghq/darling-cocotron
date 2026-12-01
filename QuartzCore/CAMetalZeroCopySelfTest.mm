@@ -172,7 +172,7 @@ bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& devic
 		why = "self-test failure injected";
 		return false;
 	}
-	static const bool skip = CAMetalZeroCopyRequested() && CAMetalZeroCopyEnvFlag("DARLING_METAL_ZERO_COPY_TEST_SKIP_SELFTEST");
+	static const bool skip = CAMetalZeroCopyRequested() && CAMetalZeroCopyTestFlag("CAMetalLayerZeroCopyTestSkipSelfTest");
 	if (skip) {
 		CAMetalZeroCopySetSelfTestState(1);
 		return true;

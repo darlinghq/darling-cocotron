@@ -2,7 +2,10 @@
  * Zero-copy display of CAMetalLayer drawables: the compositor's OpenGL context imports a drawable's image from Vulkan
  * as a DMA-BUF instead of reading it back through the CPU.
  *
- * Opt-in with DARLING_METAL_ZERO_COPY=1 (off by default). It is used only when the GL implementation's EGL has
+ * Opt-in with the defaults key CAMetalLayerZeroCopy, a boolean that is off by default. The application's own value wins;
+ * otherwise the user's org.darlinghq.QuartzCore domain decides, so it can be set for all applications, the way
+ * CAMetalLayerForceOpenGL is (`defaults write org.darlinghq.QuartzCore CAMetalLayerZeroCopy -bool YES`). Read once per
+ * process. It is used only when the GL implementation's EGL has
  * EGL_EXT_image_dma_buf_import(_modifiers), EGL_ANDROID_native_fence_sync, EGL_KHR_fence_sync and EGL_KHR_wait_sync,
  * the Metal device can export DMA-BUFs (Indium::PrivateDevice::supportsDMABufExport()), and a one-time pixel self-test of
  * an imported image passes. On any failure after that (an allocation, an import, a GL error, a sync file) it is turned off
@@ -12,10 +15,12 @@
  * through a native fence that the next submission that renders into the image waits on. Implicit DMA-BUF fences are not
  * relied on (Honeykrisp neither attaches nor waits for them).
  *
- * Variables for tests only (those that change the path are looked up only when DARLING_METAL_ZERO_COPY is set; none is documented for users): DARLING_METAL_ZERO_COPY_TEST_FAIL=alloc|import|selftest|sync forces that step to fail;
- * DARLING_METAL_ZERO_COPY_TEST_VERIFY=1 makes the compositor sample each composited frame (see CAMetalLayerCopyCompositedSamples);
- * DARLING_METAL_ZERO_COPY_TEST_SKIP_WAIT=1, _TEST_SKIP_SELFTEST=1 and _TEST_FOURCC_SWAP=1 break the path on purpose so
- * that the tests can show they notice.
+ * Defaults keys for tests only, read from the same two domains and only when CAMetalLayerZeroCopy is set (none is meant for
+ * users): CAMetalLayerZeroCopyTestFail, a string (alloc, import, selftest, copy, framecopy or sync), forces that step to
+ * fail; CAMetalLayerZeroCopyTestVerify makes the compositor sample each composited frame (see
+ * CAMetalLayerCopyCompositedSamples) and is honoured with the path off too, as it only samples;
+ * CAMetalLayerZeroCopyTestSkipWait, CAMetalLayerZeroCopyTestSkipSelfTest and CAMetalLayerZeroCopyTestFourccSwap break
+ * the path on purpose so that the tests can show they notice.
  */
 
 #ifndef CA_METAL_ZERO_COPY_H
@@ -30,7 +35,7 @@ extern "C" {
 
 // What the path did so far, for tests and diagnostics. Exported by QuartzCore.
 typedef struct CAMetalZeroCopyStatus {
-	int requested;          // DARLING_METAL_ZERO_COPY=1
+	int requested;          // CAMetalLayerZeroCopy is on
 	int active;             // requested, not failed, and a drawable image was imported
 	int failed;             // turned off after a failure; reason says why
 	int eglProbed;          // the EGL probe ran (the path was attempted at all)
@@ -71,7 +76,7 @@ struct CAMetalZeroCopyFallback {};
 // Copy: the copy of the self-test reports a GL error; FrameCopy: the copy of a frame does
 enum class CAMetalZeroCopyFailPoint { None, Alloc, Import, SelfTest, Copy, FrameCopy, Sync };
 
-// DARLING_METAL_ZERO_COPY=1
+// The CAMetalLayerZeroCopy default is on.
 bool CAMetalZeroCopyRequested();
 // Requested and not turned off.
 bool CAMetalZeroCopyUsable();
@@ -80,8 +85,8 @@ bool CAMetalZeroCopyFailed();
 void CAMetalZeroCopyFail(const std::string& reason);
 CAMetalZeroCopyFailPoint CAMetalZeroCopyInjectedFailure();
 bool CAMetalZeroCopyVerifyEnabled();
-// Whether the environment variable is set to something other than 0 (for the test knobs of the other files).
-bool CAMetalZeroCopyEnvFlag(const char* name);
+// Whether the boolean test default `key` is set (see above; for the test knobs of the other files).
+bool CAMetalZeroCopyTestFlag(const char* key);
 int CAMetalZeroCopySelfTestState(); // 0 not run, 1 passed, 2 failed
 void CAMetalZeroCopySetSelfTestState(int state);
 void CAMetalZeroCopyNoteProbe();

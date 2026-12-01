@@ -2,13 +2,13 @@
  * Copyright (C) 2026 Darling developers
  *
  * CAMetalLayer drawables shown through the compositor, with and without the zero-copy DMA-BUF path
- * (DARLING_METAL_ZERO_COPY=1, see QuartzCore/CAMetalZeroCopy.h). Run one scenario per process:
+ * (the CAMetalLayerZeroCopy default, see QuartzCore/CAMetalZeroCopy.h; set from DARLING_METAL_ZERO_COPY=1 below). Run one scenario per process:
  *
  *   quartzcore-metal-zero-copy SCENARIO
  *
  * Each frame is rendered with known colours (a clear colour that carries the frame number, and a 16x16 tile of a
  * different colour at the centre of each quadrant) and the compositor samples the quadrant centres of what it
- * composited (DARLING_METAL_ZERO_COPY_TEST_VERIFY=1 is set by the test itself). Scenarios:
+ * composited (the CAMetalLayerZeroCopyTestVerify default, which the test sets itself). Scenarios:
  *   basic     64x48 BGRA, 40 frames one at a time, every composited frame checked
  *   resize    the drawable size changes between frames, down to 1x1 and up to odd sizes
  *   pool      the whole pool is presented without letting the compositor run, drawables are presented out of order,
@@ -409,10 +409,54 @@ static void scenarioPerf(void) {
 
 #include "quartzcore-metal-zero-copy-gl.h"
 
+// QuartzCore reads the zero-copy settings from defaults (see QuartzCore/CAMetalZeroCopy.h). The runner hands them over as
+// environment variables, and this turns them into the application's own defaults before the first layer is made: the
+// variable DARLING_METAL_ZERO_COPY sets CAMetalLayerZeroCopy, DARLING_METAL_ZERO_COPY_TEST_FAIL sets
+// CAMetalLayerZeroCopyTestFail and so on. A variable that is not set removes the key, so that nothing a killed run left
+// behind changes this one. The keys are removed again when the process ends.
+static const struct { const char *variable; const char *key; BOOL isString; } defaultsMap[] = {
+	{ "DARLING_METAL_ZERO_COPY", "CAMetalLayerZeroCopy", NO },
+	{ "DARLING_METAL_ZERO_COPY_TEST_FAIL", "CAMetalLayerZeroCopyTestFail", YES },
+	{ "DARLING_METAL_ZERO_COPY_TEST_VERIFY", "CAMetalLayerZeroCopyTestVerify", NO },
+	{ "DARLING_METAL_ZERO_COPY_TEST_SKIP_WAIT", "CAMetalLayerZeroCopyTestSkipWait", NO },
+	{ "DARLING_METAL_ZERO_COPY_TEST_SKIP_SELFTEST", "CAMetalLayerZeroCopyTestSkipSelfTest", NO },
+	{ "DARLING_METAL_ZERO_COPY_TEST_FOURCC_SWAP", "CAMetalLayerZeroCopyTestFourccSwap", NO },
+};
+
+static void removeTestDefaults(void) {
+	for (size_t i = 0; i < sizeof(defaultsMap) / sizeof(defaultsMap[0]); i++) {
+		CFStringRef key = CFStringCreateWithCString(NULL, defaultsMap[i].key, kCFStringEncodingUTF8);
+		CFPreferencesSetAppValue(key, NULL, kCFPreferencesCurrentApplication);
+		CFRelease(key);
+	}
+	CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+}
+
+static void applyDefaultsFromEnvironment(void) {
+	removeTestDefaults();
+	for (size_t i = 0; i < sizeof(defaultsMap) / sizeof(defaultsMap[0]); i++) {
+		const char *value = getenv(defaultsMap[i].variable);
+		if (!value || !*value)
+			continue;
+		CFStringRef key = CFStringCreateWithCString(NULL, defaultsMap[i].key, kCFStringEncodingUTF8);
+		if (defaultsMap[i].isString) {
+			CFStringRef text = CFStringCreateWithCString(NULL, value, kCFStringEncodingUTF8);
+			CFPreferencesSetAppValue(key, text, kCFPreferencesCurrentApplication);
+			CFRelease(text);
+		} else {
+			BOOL on = strcmp(value, "0") != 0 && strcasecmp(value, "false") != 0 && strcasecmp(value, "no") != 0 && strcasecmp(value, "off") != 0;
+			CFPreferencesSetAppValue(key, on ? kCFBooleanTrue : kCFBooleanFalse, kCFPreferencesCurrentApplication);
+		}
+		CFRelease(key);
+	}
+	atexit(removeTestDefaults);
+}
+
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		const char *scenario = argc > 1 ? argv[1] : "basic";
 		setenv("DARLING_METAL_ZERO_COPY_TEST_VERIFY", "1", 0);
+		applyDefaultsFromEnvironment();
 		// the GL scenarios must not create a Metal device (and with it a Vulkan instance)
 		if (!strcmp(scenario, "gl-import")) {
 			scenarioGLImport();
