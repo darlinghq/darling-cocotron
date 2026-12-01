@@ -11,7 +11,7 @@ set -u
 BIN=${ZC_TEST_BIN:?set ZC_TEST_BIN}
 RUN=${ZC_GUEST_RUN:?set ZC_GUEST_RUN}
 STACKS=${*:-${ZC_STACKS:-"lvp asahi"}}
-SCENARIOS=${ZC_SCENARIOS:-"basic resize pool sync formats sizes mixed gl gl-import leaks"}
+SCENARIOS=${ZC_SCENARIOS:-"basic resize pool sync formats sizes mixed gl gl-import leaks resizeleak"}
 fails=0
 LOG=${ZC_LOG_DIR:-/tmp}/zc-matrix.$$
 mkdir -p "$LOG"
