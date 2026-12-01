@@ -374,7 +374,10 @@ static Class _fontPanelFactory;
                         from: self];
 }
 
-// YES unless set otherwise. An associated object, not an instance variable: a subclass from a dyld cache image keeps its compiled ivar layout.
+// YES unless set otherwise (observed on macOS 26.7.3 and Mac OS X 10.14.4: the font manager starts enabled, and there is one font manager,
+// so the flag of the shared one is the flag of every instance made with alloc/init). An associated object, not an instance variable: a
+// subclass compiled against the macOS class keeps its ivar layout. Nothing else in Darling reads the flag; -validateMenuItem: answers the
+// same whether it is set or not on both Macs (probed with and without a selected font).
 static const char NSFontManagerEnabledKey;
 
 - (BOOL) isEnabled {
@@ -708,12 +711,11 @@ static const char NSFontManagerEnabledKey;
 #pragma mark Font Menu Support
 
 - (BOOL) validateMenuItem: (NSMenuItem *) item {
-    // GUESS (the documentation says only that enabled controls the font panel and menu): a disabled font manager invalidates its menu items.
-    BOOL valid = [self isEnabled];
+    BOOL valid = YES;
     SEL action = [item action];
     if (action == @selector(addFontTrait:)) {
         NSInteger tag = [item tag];
-        valid = valid && [self _canConvertFont: [self selectedFont] toHaveTrait: tag];
+        valid = [self _canConvertFont: [self selectedFont] toHaveTrait: tag];
     }
     return valid;
 }
