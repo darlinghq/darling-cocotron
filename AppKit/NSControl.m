@@ -465,11 +465,17 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [_cell setUsesSingleLineMode: flag];
 }
 
+// Whether the value a control shows is part of its intrinsic size, as the text of a label is. A control that is the same
+// size whatever its value (a slider) says no, so that moving it does not have the layout of its window solved again.
+- (BOOL) _intrinsicContentSizeDependsOnValue {
+    return YES;
+}
+
 // The value a control shows is part of its intrinsic size; setting the value it already has changes nothing.
 - (void) _intrinsicContentSizeMayHaveChangedFromValue: (id) before {
     id after = [[self selectedCell] objectValue];
 
-    if (!(before == after || [before isEqual: after]))
+    if ([self _intrinsicContentSizeDependsOnValue] && !(before == after || [before isEqual: after]))
         [self invalidateIntrinsicContentSize];
     [before release];
 }
