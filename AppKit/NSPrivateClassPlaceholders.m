@@ -29,7 +29,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // of this kind, has behaviour and is in NSCGImageRep.m.
 
 #import <AppKit/NSImageRep.h>
+#import <AppKit/NSTableView.h>
+#import <AppKit/NSTextView.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSWindow.h>
 
 @interface NSToolbarItemViewer : NSView
 @end
@@ -41,4 +44,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 @implementation NSSymbolImageRep
+@end
+
+// Three more private AppKit classes, which an application does not look up by name but links against: DEVONthink subclasses them (its
+// binary imports _OBJC_CLASS_$_NSBrowserTableView, _OBJC_CLASS_$_NSTokenTextView and _OBJC_CLASS_$_NSTextViewCompletionWindow), so
+// without them the application does not load. On macOS they are the table view of a browser column, the field editor of a token field
+// and the window of a text view's completion list. GUESS (the superclasses are not confirmed on a Mac; they follow what the names and
+// their use in the public NSBrowser, NSTokenField and NSTextView suggest): NSTableView, NSTextView and NSWindow. Darling does not create
+// them and they have none of the macOS methods; a subclass behaves as its superclass does. NSBrowser lays out its columns in
+// NSMatrix here, and NSTokenField draws in its own text view.
+
+@interface NSBrowserTableView : NSTableView
+@end
+
+@implementation NSBrowserTableView
+@end
+
+@interface NSTokenTextView : NSTextView
+@end
+
+@implementation NSTokenTextView
+@end
+
+@interface NSTextViewCompletionWindow : NSWindow
+@end
+
+@implementation NSTextViewCompletionWindow
 @end
