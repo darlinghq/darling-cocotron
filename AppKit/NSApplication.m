@@ -3095,6 +3095,48 @@ static NSTimeInterval lastActivationTime;
     return [self presentationOptions];
 }
 
+// Darling has no push service, so a registration can only fail, as it does for an application without the push
+// entitlement on macOS.
+// QUIRK: either form of registration marks the application as registered, the older one also keeps the types it was
+// given, and each call is followed, on a later pass of the main run loop, by
+// -application:didFailToRegisterForRemoteNotificationsWithError: with an NSOSStatusErrorDomain error of code 13 when
+// the delegate implements it; -unregisterForRemoteNotifications clears the registration and the types. The
+// registration stays marked after the failure. Not documented. Evidence: black-box observation of an application
+// without the entitlement on macOS 26.7.3 and Mac OS X 10.14.4 (tier 2; probes cr1201c/probe1.m and probe4.m).
+// Test: appkit-application-remote-notifications.
+- (void) _failRemoteNotificationRegistration {
+    id delegate = [self delegate];
+
+    if ([delegate respondsToSelector: @selector(application:didFailToRegisterForRemoteNotificationsWithError:)]) {
+        NSError *error = [NSError errorWithDomain: NSOSStatusErrorDomain code: 13 userInfo: nil];
+
+        [delegate application: self didFailToRegisterForRemoteNotificationsWithError: error];
+    }
+}
+
+- (void) registerForRemoteNotifications {
+    NS_EXTRA(NSApplication, self)->_registeredForRemoteNotifications = YES;
+    [self performSelector: @selector(_failRemoteNotificationRegistration) withObject: nil afterDelay: 0];
+}
+
+- (void) unregisterForRemoteNotifications {
+    NS_EXTRA(NSApplication, self)->_registeredForRemoteNotifications = NO;
+    NS_EXTRA(NSApplication, self)->_remoteNotificationTypes = NSRemoteNotificationTypeNone;
+}
+
+- (BOOL) isRegisteredForRemoteNotifications {
+    return NS_EXTRA(NSApplication, self)->_registeredForRemoteNotifications;
+}
+
+- (void) registerForRemoteNotificationTypes: (NSRemoteNotificationType) types {
+    NS_EXTRA(NSApplication, self)->_remoteNotificationTypes = types;
+    [self registerForRemoteNotifications];
+}
+
+- (NSRemoteNotificationType) enabledRemoteNotificationTypes {
+    return NS_EXTRA(NSApplication, self)->_remoteNotificationTypes;
+}
+
 - (NSApplicationPresentationOptions) presentationOptions {
     return NS_EXTRA(NSApplication, self)->_presentationOptions;
 }
