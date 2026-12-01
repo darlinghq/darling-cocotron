@@ -31,7 +31,14 @@ static int failures;
 @implementation MyApplication
 @end
 
-@interface Delegate : NSObject
+// The instance variables are declared and synthesized by hand: the 32-bit Objective-C runtime has no automatic ones.
+@interface Delegate : NSObject {
+    int _failures;
+    int _successes;
+    NSString *_domain;
+    NSInteger _code;
+    BOOL _mainThread;
+}
 @property int failures;
 @property int successes;
 @property(copy) NSString *domain;
@@ -39,6 +46,7 @@ static int failures;
 @property BOOL mainThread;
 @end
 @implementation Delegate
+@synthesize failures = _failures, successes = _successes, domain = _domain, code = _code, mainThread = _mainThread;
 - (void)application:(NSApplication *)application didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
     self.failures++;
     self.domain = [error domain];
@@ -108,7 +116,7 @@ int main(void) {
             [app registerForRemoteNotifications];
             spin();
         } @catch (NSException *e) {
-            fprintf(stderr, "FAIL: raised %s\n", [[e name] UTF8String]);
+            fprintf(stderr, "FAIL: raised %s: %s\n", [[e name] UTF8String], [[e reason] UTF8String]);
             failures++;
         }
     }
