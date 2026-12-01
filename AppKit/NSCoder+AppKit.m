@@ -16,6 +16,15 @@ enum {
 
 @implementation NSCoder (AppKit)
 
+// Private: one value of type "c" as an unsigned byte. The method and its signature are observed on macOS 26.7.3 and Mac OS X 10.14.4
+// (AppKit adds it to NSCoder, the unarchivers of legacy typedstreams are its users); it decodes through the coder as any other value.
+// Test: appkit-coder-decode-byte
+- (unsigned char) _decodeByte {
+    char value = 0;
+    [self decodeValueOfObjCType: @encode(char) at: &value];
+    return (unsigned char) value;
+}
+
 - (NSColor *) decodeNXColor {
     uint8_t type;
 
