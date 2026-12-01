@@ -1,11 +1,10 @@
 // Copyright (C) 2026 fr4nck
 //
-// -[NSMatrix browser], a selector that is not in the public NSMatrix or NSBrowser documentation or headers. DEVONthink's columns
-// view sends it to the matrices of its browser columns; with it missing, an exception is raised again on every tick of the
-// application. GUESS: it answers the NSBrowser the matrix is a column of, and nil for a matrix that is in no browser. The test
-// checks that on a browser with one column, on a browser subclass, and on a free matrix. It does not check anything on macOS.
+// -[NSMatrix browser], a private selector that the column views of an NSBrowser answer on macOS with the browser they belong to (the
+// column view of an item based browser, NSBrowserTableView, on macOS 26.7.3 and Mac OS X 10.14.4). The columns of a Darling browser
+// are NSMatrix objects, so the matrix answers it. The test checks that on a browser with one column, on a browser subclass, on a free
+// matrix (nil) and on a matrix in a plain view (nil). On master the first call raises an unrecognized selector.
 // Build: clang -fobjc-arc -framework AppKit appkit-matrix-browser.m
-// Not covered: matrices of an application's own browser cell classes. On master the first call raises an unrecognized selector.
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #include <stdio.h>
