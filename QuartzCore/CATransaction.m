@@ -16,6 +16,155 @@ NSString *const kCATransactionAnimationTimingFunction =
 NSString *const kCATransactionCompletionBlock =
         @"kCATransactionCompletionBlock";
 
+// A completion block that completion items hold back: it runs once the transaction that set it has been committed and
+// every item that was made while it was set has been invalidated or released.
+@interface CATransactionCompletionHold : NSObject {
+    void (^_block)(void);
+    NSUInteger _outstanding;
+    BOOL _committed;
+    BOOL _performed;
+}
+- initWithBlock: (void (^)(void)) block;
+- (void (^)(void)) block;
+- (void) addItem;
+- (void) removeItem;
+- (BOOL) commit;
+@end
+
+static void performCompletionBlocks(NSArray *batch);
+
+@implementation CATransactionCompletionHold
+
+- initWithBlock: (void (^)(void)) block {
+    _block = [block copy];
+    return self;
+}
+
+- (void) dealloc {
+    [_block release];
+    [super dealloc];
+}
+
+- (void (^)(void)) block {
+    return _block;
+}
+
+- (void) addItem {
+    @synchronized(self) {
+        _outstanding++;
+    }
+}
+
+- (void) removeItem {
+    BOOL perform = NO;
+
+    @synchronized(self) {
+        if (_outstanding > 0)
+            _outstanding--;
+        if (_outstanding == 0 && _committed && !_performed)
+            perform = _performed = YES;
+    }
+    if (perform)
+        performCompletionBlocks([NSArray arrayWithObject: _block]);
+}
+
+// The transaction has been committed: YES when the block has to wait for items.
+- (BOOL) commit {
+    @synchronized(self) {
+        _committed = YES;
+        if (_outstanding == 0)
+            _performed = YES;
+        return _outstanding > 0;
+    }
+}
+
+@end
+
+@interface CATransaction (CompletionItems)
+// The holds an item made now belongs to: nil outside an explicit transaction.
++ (NSArray *) _holdsForNewCompletionItem;
+@end
+
+// QUIRK: a completion item holds back the completion blocks that are set in the open transactions when it is made. The
+// class has no public header and the behaviour is not documented. +completionItem answers nil outside an explicit
+// transaction (also while only an implicit one is open) and -init answers nil; inside one it answers a new item each
+// time. The blocks that were set then (also those of the transactions the current one is nested in) run, as for any
+// commit on the main run loop after +commit has returned, only once every item made while they were set has been sent
+// -invalidate or has been released; an item invalidated before the commit holds nothing, and a block set after the item
+// is not held. -invalidate may be sent any number of times. Evidence: macOS 26.7.3 black-box, tier 2.
+// Test: tests/quartzcore-private-layer-superlayer-completion-item.m
+__attribute__((visibility("default")))
+@interface CATransactionCompletionItem : NSObject {
+    NSArray *_holds;
+}
++ (CATransactionCompletionItem *) completionItem;
+- (void) invalidate;
+@end
+
+static NSString *const completionHoldsKey = @"CATransactionCompletionHolds";
+
+// The holds of the current thread's outermost transaction, one per held block.
+static NSMutableArray *completionHolds(void) {
+    NSMutableDictionary *shared = [[NSThread currentThread] threadDictionary];
+    NSMutableArray *holds = [shared objectForKey: completionHoldsKey];
+
+    if (holds == nil) {
+        holds = [NSMutableArray array];
+        [shared setObject: holds forKey: completionHoldsKey];
+    }
+    return holds;
+}
+
+static CATransactionCompletionHold *holdForBlock(NSArray *holds, void (^block)(void)) {
+    for (CATransactionCompletionHold *hold in holds) {
+        if ([hold block] == block)
+            return hold;
+    }
+    return nil;
+}
+
+@implementation CATransactionCompletionItem
+
++ (CATransactionCompletionItem *) completionItem {
+    NSArray *holds = [CATransaction _holdsForNewCompletionItem];
+
+    if (holds == nil)
+        return nil;
+
+    CATransactionCompletionItem *item = [[self alloc] _initWithHolds: holds];
+
+    return [item autorelease];
+}
+
+- _initWithHolds: (NSArray *) holds {
+    _holds = [holds copy];
+    return self;
+}
+
+// An item only exists inside a transaction (observed: -init gives nil).
+- init {
+    [self release];
+    return nil;
+}
+
+- (void) invalidate {
+    NSArray *holds = nil;
+
+    @synchronized(self) {
+        holds = _holds;
+        _holds = nil;
+    }
+    [holds makeObjectsPerformSelector: @selector(removeItem)];
+    [holds release];
+}
+
+- (void) dealloc {
+    [self invalidate];
+    [super dealloc];
+}
+
+@end
+
 @implementation CATransaction
 
 static NSMutableArray *transactionStack() {
@@ -130,22 +279,71 @@ static NSMutableArray *pendingCompletionBlocks(void) {
 // Nothing here tracks animations, so this is the whole delay.
 // Test: quartzcore_commit_handlers (impl/P114-tests), "completion block
 // runs after +commit returns".
-static void scheduleCompletionBlocks(void) {
-    NSMutableArray *blocks = pendingCompletionBlocks();
++ (NSArray *) _holdsForNewCompletionItem {
+    NSArray *stack = transactionStack();
+    CATransactionGroup *innermost = [stack lastObject];
 
-    if ([blocks count] == 0)
-        return;
+    if (innermost == nil || [innermost isImplicit])
+        return nil;
 
-    NSArray *batch = [blocks copy];
-    [blocks removeAllObjects];
+    NSMutableArray *held = [NSMutableArray array];
+    NSMutableArray *holds = completionHolds();
 
+    for (CATransactionGroup *group in stack) {
+        void (^block)(void) = [group valueForKey: kCATransactionCompletionBlock];
+
+        if (block == nil)
+            continue;
+
+        CATransactionCompletionHold *hold = holdForBlock(holds, block);
+
+        if (hold == nil) {
+            hold = [[[CATransactionCompletionHold alloc] initWithBlock: block] autorelease];
+            [holds addObject: hold];
+        }
+        [hold addItem];
+        [held addObject: hold];
+    }
+    return held;
+}
+
+static void performCompletionBlocks(NSArray *batch) {
     CFRunLoopRef mainLoop = CFRunLoopGetMain();
+    [batch retain];
     CFRunLoopPerformBlock(mainLoop, kCFRunLoopCommonModes, ^{
         for (void (^block)(void) in batch)
             block();
         [batch release];
     });
     CFRunLoopWakeUp(mainLoop);
+}
+
+static void scheduleCompletionBlocks(void) {
+    NSMutableDictionary *shared = [[NSThread currentThread] threadDictionary];
+    NSArray *holds = [[shared objectForKey: completionHoldsKey] retain];
+    NSMutableArray *blocks = pendingCompletionBlocks();
+
+    [shared removeObjectForKey: completionHoldsKey];
+    if ([blocks count] == 0) {
+        [holds release];
+        return;
+    }
+
+    NSArray *batch = [blocks copy];
+    [blocks removeAllObjects];
+
+    // The blocks that items hold wait for them; the others run now.
+    NSMutableArray *ready = [NSMutableArray arrayWithCapacity: [batch count]];
+    for (void (^block)(void) in batch) {
+        CATransactionCompletionHold *hold = holdForBlock(holds, block);
+
+        if (hold == nil || ![hold commit])
+            [ready addObject: block];
+    }
+    [batch release];
+    [holds release];
+    if ([ready count] > 0)
+        performCompletionBlocks(ready);
 }
 
 + (void) addCommitHandler: (void (^)(void)) handler
