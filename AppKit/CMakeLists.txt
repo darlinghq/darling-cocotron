@@ -100,6 +100,7 @@ set(AppKit_sources
 	NSImageSystemTemplates.m
 	NSPICTImageRep.m
 	NSPrivateClassPlaceholders.m
+	NSCGImageRep.m
 	NSScroller.m
 	NSScrollingMomentum.m
 	NSCustomImageRep.m

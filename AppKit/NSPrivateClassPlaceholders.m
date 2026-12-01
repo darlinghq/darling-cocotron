@@ -17,12 +17,16 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-// PRIVATE API PLACEHOLDERS, need maintainer approval (AGENTS.md sections 9 and 10). Three AppKit class names that are not in
-// the public documentation or headers and that DEVONthink 4 looks up by name (NSClassFromString) to test what a view or an
-// image representation is, logging "Class X not found." when the lookup fails (for NSToolbarItemViewer every 250 ms).
-// GUESS: the superclasses are the public classes the names suggest (the view a toolbar item draws in, the image representation of
-// a symbol image, the image representation of a Core Graphics image). The classes add no methods and nothing in Darling creates an
-// instance of them, so a test of membership answers NO, as it did with the lookup failing.
+// Two AppKit class names that are not in the public documentation or headers and that applications look up by name
+// (NSClassFromString) to test what a view or an image representation is. Without them the lookup answers nil, which applications log
+// ("Class X not found.") and which, for NSToolbarItemViewer, one application repeated every 250 ms.
+//
+// Both classes exist on macOS with the superclasses below (NSToolbarItemViewer on macOS 26.7.3 and Mac OS X 10.14.4, NSSymbolImageRep
+// on macOS 26.7.3 only; observed through the Objective-C runtime). On macOS they hold the layout of toolbar items and the rendering of
+// symbol images. Darling lays out toolbar items and renders symbol images in other classes, so nothing here creates an instance and a
+// test of membership answers NO for every object Darling hands out. The classes have none of the macOS methods: sending one of those
+// to an instance an application made itself raises "unrecognized selector" instead of pretending to work. NSCGImageRep, the third name
+// of this kind, has behaviour and is in NSCGImageRep.m.
 
 #import <AppKit/NSImageRep.h>
 #import <AppKit/NSView.h>
@@ -37,10 +41,4 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 @implementation NSSymbolImageRep
-@end
-
-@interface NSCGImageRep : NSImageRep
-@end
-
-@implementation NSCGImageRep
 @end
