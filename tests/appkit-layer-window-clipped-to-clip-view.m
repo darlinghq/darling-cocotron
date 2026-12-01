@@ -3,8 +3,8 @@
  *
  * A layer-backed view in a clip view shows only inside the clip view. The root layer of a view has a native
  * window of its own, which was cropped to the platform window but not to the clip views above the view, so a
- * layer-backed document wider than its clip view drew over what lies beside the clip view. GoPro Player's
- * timeline scrubber keeps a layer-backed document view in a clip view of a few hundred points.
+ * layer-backed document wider than its clip view drew over what lies beside the clip view, as for a
+ * timeline-style control that keeps a long layer-backed document view in a narrow clip view.
  *
  * A borderless window of 300 x 100 points is yellow. A clip view of 100 points sits in the middle of it,
  * over a layer-backed document view of 300 points (a layer with red, green and blue thirds) that starts at
