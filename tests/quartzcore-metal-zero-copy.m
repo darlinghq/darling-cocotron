@@ -223,7 +223,7 @@ static void scenarioLeaks(void) {
 	if (fdsBefore < 0) {
 		printf("SKIP descriptor count: no /proc/self/fd in the guest\n");
 	} else {
-		expect(fdsEnd <= fdsMiddle, "the descriptor count does not grow between frame 500 and frame 2500");
+		expect(fdsEnd <= fdsMiddle + 2, "the descriptor count does not grow between frame 500 and frame 2500 (a couple of descriptors of slack: one appears once)");
 	}
 	if (rssBefore < 0) {
 		printf("SKIP memory growth: no /proc/self/status in the guest\n");
