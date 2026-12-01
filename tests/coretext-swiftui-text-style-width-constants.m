@@ -4,12 +4,15 @@
 // Font.Width.compressed) and that were not exported. Their values are not known (not in the public documentation, not
 // observed), so this test does not pin them: it checks that each symbol is exported, that each text style is a non-empty
 // CFString that differs from every other text style (they are compared as keys), that the width sits where its name puts
-// it between the other widths, and that the new styles are unknown to the style metrics like any unknown style.
+// it between the other widths, and that the new styles are unknown to the style metrics like any unknown style:
+// CTFontDescriptorCreateWithTextStyle gives NULL for them, and says so on stderr, once for each style.
 // Build: clang -framework CoreText -framework Foundation coretext-swiftui-text-style-width-constants.m (no ARC)
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -85,9 +88,32 @@ int main(void) {
     CTFontDescriptorRef (*withStyle)(CFStringRef, CFStringRef, CFStringRef) = dlsym(RTLD_DEFAULT, "CTFontDescriptorCreateWithTextStyle");
     CHECK(withStyle != NULL);
     if (withStyle != NULL) {
+        // stderr goes to a file while the new styles are asked for, twice each.
+        char path[] = "/tmp/coretext-text-style-XXXXXX";
+        int file = mkstemp(path);
+        int saved = dup(STDERR_FILENO);
+        CHECK(file >= 0 && saved >= 0);
+        fflush(stderr);
+        dup2(file, STDERR_FILENO);
         for (size_t i = 0; i < 3; i++) {
-            if (values[i] != NULL)
+            if (values[i] != NULL) {
                 CHECK(withStyle(values[i], NULL, NULL) == NULL);
+                CHECK(withStyle(values[i], NULL, NULL) == NULL);
+            }
+        }
+        fflush(stderr);
+        dup2(saved, STDERR_FILENO);
+        close(saved);
+        char log[2048] = "";
+        ssize_t got = pread(file, log, sizeof log - 1, 0);
+        close(file);
+        unlink(path);
+        CHECK(got > 0);
+        for (size_t i = 0; i < 3; i++) {
+            char needle[96];
+            snprintf(needle, sizeof needle, "%s,", textStyles[i]); // not the name that continues with a 2
+            const char *first = strstr(log, needle);
+            CHECK(first != NULL && strstr(first + 1, needle) == NULL); // named once, not on the second request
         }
         CTFontDescriptorRef body = withStyle(styleValue("kCTUIFontTextStyleBody"), NULL, NULL);
         CHECK(body != NULL);

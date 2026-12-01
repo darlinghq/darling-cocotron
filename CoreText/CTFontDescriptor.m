@@ -4,6 +4,8 @@
 #import "CTFontSPI.h"
 #import <Foundation/Foundation.h>
 #import <Onyx2D/O2Font_freetype.h>
+#include <pthread.h>
+#include <stdio.h>
 
 const CFStringRef kCTFontURLAttribute = CFSTR("NSCTFontFileURLAttribute");
 const CFStringRef kCTFontNameAttribute = CFSTR("NSFontNameAttribute");
@@ -658,12 +660,44 @@ CGFloat CTFontDescriptorGetTextStyleSize(CFStringRef style, CFTypeRef sizeCatego
     return phone ? metrics->phoneSize : metrics->macSize;
 }
 
+// The styles that are exported but whose sizes are not known: a caller that gets NULL for one fails later and
+// further from the cause than for a name that is not exported, so the first request for each is reported.
+static void reportStyleWithoutMetrics(CFStringRef style)
+{
+    static const struct {
+        const CFStringRef *style;
+        const char *name;
+    } known[] = {
+        { &kCTUIFontTextStyleExtraLargeTitle, "kCTUIFontTextStyleExtraLargeTitle" },
+        { &kCTUIFontTextStyleExtraLargeTitle2, "kCTUIFontTextStyleExtraLargeTitle2" },
+        { &kCTUIFontTextStyleCaption3, "kCTUIFontTextStyleCaption3" },
+    };
+    static bool reported[sizeof(known) / sizeof(known[0])];
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    if (style == NULL || CFGetTypeID(style) != CFStringGetTypeID())
+        return;
+    for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+        if (!CFEqual(style, *known[i].style))
+            continue;
+        pthread_mutex_lock(&lock);
+        bool first = !reported[i];
+        reported[i] = true;
+        pthread_mutex_unlock(&lock);
+        if (first)
+            fprintf(stderr, "CoreText: CTFontDescriptorCreateWithTextStyle has no metrics for %s, returning NULL\n",
+                    known[i].name);
+        return;
+    }
+}
+
 CTFontDescriptorRef CTFontDescriptorCreateWithTextStyle(CFStringRef style, CFStringRef sizeCategory,
                                                         CFStringRef language)
 {
     const KTTextStyleMetrics *metrics = textStyleMetrics(style);
-    if (metrics == NULL)
+    if (metrics == NULL) {
+        reportStyleWithoutMetrics(style);
         return NULL;
+    }
     // Darling's system UI font has a regular and a bold face.
     CTFontUIFontType type = *metrics->macWeight >= kCTFontWeightBold ? kCTFontUIFontEmphasizedSystem
                                                                      : kCTFontUIFontSystem;
