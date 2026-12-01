@@ -138,7 +138,7 @@ APPKIT_EXPORT NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignRou
 
 - (NSDictionary *) fontAttributes;
 
-- objectForKey: (NSString *) attributeKey;
+- (nullable id) objectForKey: (NSFontDescriptorAttributeName) attributeKey;
 
 - (CGFloat) pointSize;
 - (NSAffineTransform *) matrix;

@@ -31,6 +31,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [self cell];
 }
 
+// The size of a level indicator comes from its style and its range (see -[NSLevelIndicatorCell cellSize]), not from its
+// value. A cell of another class or a subclass that works out its own size may use the value.
+- (BOOL) _intrinsicContentSizeDependsOnValue {
+    return ![[self selectedCell] isMemberOfClass: [NSLevelIndicatorCell class]] ||
+           [self methodForSelector: @selector(intrinsicContentSize)] !=
+                   [NSLevelIndicator instanceMethodForSelector: @selector(intrinsicContentSize)];
+}
+
 - (double) minValue {
     return [[self _indicatorCell] minValue];
 }

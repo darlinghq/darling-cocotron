@@ -18,10 +18,21 @@ NSSize DarlingLayoutPreferredSize(NSView *root, NSSize currentSize);
 // tree, layout flags) advances a generation count. A pass remembers the generation it was made
 // at, so a display cycle can skip layout when nothing changed since.
 void DarlingLayoutInputsChanged(void);
+// A view's intrinsic size was invalidated. The generation advances, but a pass over a subtree can skip it
+// when the views invalidated since its last pass still have the intrinsic size that pass read (a label
+// that gets another text of the same width, a slider that moves); returns the new generation, for the
+// view to remember (see DarlingLayoutPassNeeded).
+uint64_t DarlingLayoutIntrinsicSizeInvalidated(void);
 uint64_t DarlingLayoutGeneration(void);
 typedef enum { DarlingLayoutKindLayout = 0, DarlingLayoutKindWindowFit = 1 } DarlingLayoutKind;
 uint64_t DarlingLayoutLastGeneration(NSView *root, DarlingLayoutKind kind);
 void DarlingLayoutSetLastGeneration(NSView *root, DarlingLayoutKind kind, uint64_t generation);
+// Whether a pass of the given kind over root's subtree can give another result than its last one: NO when
+// nothing changed since, or when all that changed is the intrinsic size of views that was invalidated and is,
+// when read again, what the last pass used. The pass is then up to date with the current generation. The
+// caller has brought the constraints up to date first (-updateConstraintsForSubtreeIfNeeded), which may
+// itself change the inputs.
+BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind);
 // Whether the view is in a subtree whose frame a layout pass is setting: the frame changes that
 // result from it are not new input.
 BOOL DarlingLayoutIsPlacing(NSView *view);

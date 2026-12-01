@@ -195,6 +195,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         BOOL _ignoresHitTest;
         BOOL _hasFlippedOverride;
         BOOL _flippedOverride;
+        // The layout generation at which -invalidateIntrinsicContentSize was last called.
+        uint64_t _intrinsicInvalidatedAt;
     NS_EXTRA_IVARS_END(NSView)
 }
 
