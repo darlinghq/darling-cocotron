@@ -3,6 +3,7 @@
 // label (another text of the same width) many times a second; with the controls in a stack view each of those changes
 // asked the stack view for new constraints and a layout, and so had the constraints of the whole window solved
 // (twice) per tick. A size that does change, also one that changes after the invalidation, is still arranged.
+// So is one of a hidden view, which the stack view detaches.
 //
 // Solves are counted by the intrinsic size reads of a view nothing else touches.
 //
@@ -189,6 +190,27 @@ int main(void)
         spin(0.2);
         NSRect dAfter = [outer convertRect:[d frame] fromView:[d superview]];
         CHECK(NSMinX(dAfter) > NSMinX(dBefore));
+
+        // 7. A hidden (so detached) arranged view that is invalidated and answers the size it had does not make the
+        // stack view arrange again either; one that answers another size does, when it is shown.
+        NSTextField *hiddenClock = label(@"0:01");
+        [bar setDetachesHiddenViews:YES];
+        [bar addArrangedSubview:hiddenClock];
+        [hiddenClock setHidden:YES];
+        spin(0.3);
+        CHECK([[bar detachedViews] containsObject:hiddenClock]);
+        canaryReads = 0;
+        for (int i = 1; i <= 30; i++) {
+            [hiddenClock setStringValue:same[i % 2]];
+            spin(0.03);
+        }
+        fprintf(stderr, "30 same-size changes of a hidden arranged view: canary reads %ld\n", canaryReads);
+        CHECK(canaryReads == 0);
+        [hiddenClock setStringValue:wide];
+        [hiddenClock setHidden:NO];
+        spin(0.3);
+        CHECK(fabs(NSWidth([hiddenClock frame]) - [hiddenClock intrinsicContentSize].width) < 1);
+        CHECK(NSMinX([hiddenClock frame]) >= NSMaxX([last frame]) + 8 - 1);
 
         [plain orderOut:nil];
         [window orderOut:nil];

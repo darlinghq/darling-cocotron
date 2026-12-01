@@ -1111,6 +1111,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 - (BOOL) isFlipped {
+    if (NS_EXTRA(NSView, self)->_hasFlippedOverride)
+        return NS_EXTRA(NSView, self)->_flippedOverride;
     return NO;
 }
 
@@ -1522,6 +1524,9 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
             }
         }
     }
+    if (NS_EXTRA(NSView, self)->_ignoresHitTest) {
+        return nil;
+    }
     return self;
 }
 
@@ -1694,6 +1699,21 @@ static NSRect layerContextFrame(NSView *self) {
     return frame;
 }
 
+// The part of that native window that shows, in window coordinates: what the clip views above the view leave
+// of it. The window is cropped to the platform window by the backend, but knows nothing of the views.
+// Test: tests/appkit-layer-window-clipped-to-clip-view.m
+static NSRect layerContextClipRect(NSView *self) {
+    NSRect clip = NSRectFromCGRect(CGRectInfinite);
+
+    for (NSView *view = self->_superview; view != nil; view = view->_superview) {
+        if (![view isKindOfClass: [NSClipView class]])
+            continue;
+        NSRect shown = [view convertRect: [view bounds] toView: nil];
+        clip = CGRectIsInfinite(NSRectToCGRect(clip)) ? shown : NSIntersectionRect(clip, shown);
+    }
+    return clip;
+}
+
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
 static void layoutInputsChanged(NSView *self) {
@@ -1714,8 +1734,11 @@ static BOOL geometryIsLayoutInput(NSView *self) {
 // frames are in window coordinates.
 static void updateLayerContextFrames(NSView *self) {
     // The frame is worked out only for a view with a context: a scroll walks the whole subtree.
-    if (NS_EXTRA(NSView, self)->_layerContext != nil)
-        [NS_EXTRA(NSView, self)->_layerContext setFrame: layerContextFrame(self)];
+    CALayerContext *context = NS_EXTRA(NSView, self)->_layerContext;
+    if (context != nil) {
+        [context setFrame: layerContextFrame(self)];
+        [context setClipRect: layerContextClipRect(self)];
+    }
 
     for (NSView *child in self->_subviews)
         updateLayerContextFrames(child);
@@ -1922,6 +1945,7 @@ static int setWindowDepth;
         if (NS_EXTRA(NSView, self)->_layerContext && _window == nil) {
             [self _removeLayerFromSuperlayer];
         } else if (NS_EXTRA(NSView, self)->_layerContext) {
+            [NS_EXTRA(NSView, self)->_layerContext setClipRect: layerContextClipRect(self)];
             [NS_EXTRA(NSView, self)->_layerContext setSubwindow: [_window _createSubWindowWithFrame: layerContextFrame(self)]];
             [self _updateLayerVisibility];
         } else if (_layer != nil && _window != nil) {
@@ -2870,6 +2894,7 @@ static char inputContextKey;
         NS_EXTRA(NSView, self)->_layerContext = [[CALayerContext alloc] initWithFrame: layerContextFrame(self)];
         [NS_EXTRA(NSView, self)->_layerContext setLayer: _layer];
         if (_window) {
+            [NS_EXTRA(NSView, self)->_layerContext setClipRect: layerContextClipRect(self)];
             [NS_EXTRA(NSView, self)->_layerContext setSubwindow: [_window _createSubWindowWithFrame: layerContextFrame(self)]];
             [self _updateLayerVisibility];
         }
@@ -4927,6 +4952,28 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     if (_window != nil)
         return [_window effectiveAppearance];
     return [NSAppearance currentAppearance];
+}
+
+@end
+
+// Private AppKit methods that SwiftUI calls on the views of its hosting view. They are not in the public header (the macOS
+// SDK has none of them, and a framework that declares them itself, as OpenSwiftUI does, would see two declarations).
+// -ignoreHitTest: a view that ignores hit testing is never the result of -hitTest:, but its subviews still are (SwiftUI
+// sets it on the views that draw its content, so that mouse events go to the hosting view). -setFlipped: makes -isFlipped
+// answer the flag, for a class that does not override it.
+@implementation NSView (NSViewSwiftUISPI)
+
+- (BOOL) ignoreHitTest {
+    return NS_EXTRA(NSView, self)->_ignoresHitTest;
+}
+
+- (void) setIgnoreHitTest: (BOOL) ignore {
+    NS_EXTRA(NSView, self)->_ignoresHitTest = ignore;
+}
+
+- (void) setFlipped: (BOOL) flipped {
+    NS_EXTRA(NSView, self)->_hasFlippedOverride = YES;
+    NS_EXTRA(NSView, self)->_flippedOverride = flipped;
 }
 
 @end

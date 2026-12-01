@@ -43,6 +43,8 @@ NS_ASSUME_NONNULL_BEGIN
     NS_EXTRA_IVARS_BEGIN(NSToolbarItemGroup)
         NSToolbarItemGroupSelectionMode _selectionMode;
         NSToolbarItemGroupControlRepresentation _controlRepresentation;
+        NSInteger _selectedIndexPlusOne; // zeroed side storage reads as no selection (-1)
+        BOOL _hasSegmentedControl;       // made by a factory, as the groups that keep a selection are
     NS_SIDE_IVARS_END(NSToolbarItemGroup)
 }
 
@@ -59,6 +61,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSToolbarItemGroupSelectionMode selectionMode API_AVAILABLE(macos(10.15));
 // How the toolbar displays the group; stored only. The default is automatic.
 @property(nonatomic) NSToolbarItemGroupControlRepresentation controlRepresentation API_AVAILABLE(macos(10.15));
+
+// The index of the most recently selected subitem, -1 for none (the default, also for a copy). Only a group made
+// by a factory keeps a selection, and a negative index leaves it as it was; an index past the subitems of such a
+// group raises NSRangeException. A group made with -initWithItemIdentifier: ignores the setter. Stored only: the
+// group is not yet displayed as a control.
+@property(nonatomic) NSInteger selectedIndex API_AVAILABLE(macos(10.15));
 
 - (NSArray *) subitems;
 - (void) setSubitems: (NSArray *) subitems;

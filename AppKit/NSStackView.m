@@ -673,7 +673,8 @@ typedef struct {
 }
 
 // What an arrangement was made from, remembered for -_arrangedIntrinsicSizesChanged: the intrinsic size and the
-// content hugging priorities of the arranged views, which are what the arrangement reads from them.
+// content hugging priorities of the arranged views, which are what the arrangement reads from them. The detached
+// views are remembered too: one that is invalidated and answers the same size is no change either.
 - (void) _recordArrangedSizesOfEntries: (NSArray *) entries {
     for (NSStackViewEntry *entry in entries) {
         entry->intrinsicSize = [entry->view intrinsicContentSize];
@@ -1017,8 +1018,10 @@ typedef struct {
     NSArray *attached = [self _attachedEntries];
     NSUInteger i, count = [attached count];
 
-    if (count == 0)
+    if (count == 0) {
+        [self _recordArrangedSizesOfEntries: _entries];
         return;
+    }
     if ([self _constraintArrangementIsActive]) {
         [self setNeedsUpdateConstraints: YES];
         return;
@@ -1050,7 +1053,7 @@ typedef struct {
         lengths[i] = size.main;
         crosses[i] = size.cross;
     }
-    [self _recordArrangedSizesOfEntries: attached];
+    [self _recordArrangedSizesOfEntries: _entries];
     [self _computeOffsets: offsets lengths: lengths forEntries: attached length: mainLength];
 
     for (i = 0; i < count; i++) {
@@ -1494,10 +1497,11 @@ static const NSLayoutPriority SizingPriority = 249;
         NSArray *attached = [self _attachedEntries];
         NSArray *created = [self _arrangementConstraintsForEntries: attached];
 
-        [self _recordArrangedSizesOfEntries: attached];
         [self addConstraints: created];
         objc_setAssociatedObject(self, &arrangementConstraintsKey, created, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (active)
+        [self _recordArrangedSizesOfEntries: _entries];
     [super updateConstraints];
 }
 

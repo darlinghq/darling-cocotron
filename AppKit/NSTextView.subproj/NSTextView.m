@@ -5130,6 +5130,16 @@ enum {
     NS_EXTRA(NSTextView, self)->_usesRolloverButtonDisabled = !value;
 }
 
+// The default is NSWritingToolsBehaviorDefault, also for a field editor (observed black-box on macOS 26.7.3, tier 2; probe
+// cr1201c/probe1.m "tv"); the setter stores the value and nothing acts on it. Test: appkit-textview-writing-tools-behavior.
+- (NSWritingToolsBehavior) writingToolsBehavior {
+    return NS_EXTRA(NSTextView, self)->_writingToolsBehavior;
+}
+
+- (void) setWritingToolsBehavior: (NSWritingToolsBehavior) behavior {
+    NS_EXTRA(NSTextView, self)->_writingToolsBehavior = behavior;
+}
+
 // Stored only: there is no Touch Bar.
 - (BOOL) isAutomaticTextCompletionEnabled {
     return !NS_EXTRA(NSTextView, self)->_automaticTextCompletionDisabled;

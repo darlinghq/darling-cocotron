@@ -31,7 +31,7 @@ struct wl_egl_window;
     BOOL _scaleUpdatePending, _needsScaleRedraw, _scaleRedrawRequested;
     struct wl_egl_window *_eglWindow;
     CGSize _drawablePixelSize;
-    CGRect _frame, _fullRect, _pendingRect, _presentedRect;
+    CGRect _frame, _clipRect, _fullRect, _pendingRect, _presentedRect;
     BOOL _visible, _clipped;
     int _flushPending; // a flush hop to the main thread is queued (atomic)
     // Color-management objects for this subwindow's EGL surface.

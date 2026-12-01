@@ -292,6 +292,7 @@ set(AppKit_sources
 	NSColorSpace.m
 	DarlingLayout.mm
 	NSView.m
+	NSConstraintBasedLayoutHostingView.m
 
 	NSAnimation/NSAnimation.m
 	NSAnimation/NSViewAnimation.m
@@ -676,7 +677,7 @@ generate_sdk_framework(AppKit
     HEADER "include/AppKit"
 )
 
-add_framework(AppKit
+add_separated_framework(AppKit
 	FAT
 	CURRENT_VERSION
 	SOURCES
@@ -714,16 +715,48 @@ add_framework(AppKit
 		DiskArbitration
 )
 
-# Applications bind the NSCollectionLayout* names to AppKit, so AppKit re-exports the framework that defines them.
-reexport(AppKit CollectionViewCore ${CMAKE_BINARY_DIR}/src/external/cocotron/CollectionViewCore/CollectionViewCore)
-reexport(AppKit Foundation ${CMAKE_BINARY_DIR}/src/external/foundation/Foundation)
-reexport(AppKit ApplicationServices ${CMAKE_BINARY_DIR}/src/frameworks/ApplicationServices/ApplicationServices)
-# AppKit re-exports the layout classes too, so that programs built for SDKs that declare them in AppKit bind them
-# with AppKit as the library
-reexport(AppKit CoreAutoLayout ${CMAKE_BINARY_DIR}/src/external/cocotron/CoreAutoLayout/CoreAutoLayout)
-reexport(AppKit UIFoundation ${CMAKE_BINARY_DIR}/src/private-frameworks/UIFoundation/UIFoundation)
+# One AppKit_<arch> library per slice (add_separated_framework), so each slice carries its own re-exports.
+foreach (arch IN LISTS DARLING_ARCHS)
+	# Applications bind the NSCollectionLayout* names to AppKit, so AppKit re-exports the framework that defines them.
+	reexport(AppKit_${arch} CollectionViewCore ${CMAKE_BINARY_DIR}/src/external/cocotron/CollectionViewCore/CollectionViewCore)
+	reexport(AppKit_${arch} Foundation ${CMAKE_BINARY_DIR}/src/external/foundation/Foundation)
+	reexport(AppKit_${arch} ApplicationServices ${CMAKE_BINARY_DIR}/src/frameworks/ApplicationServices/ApplicationServices)
+	# AppKit re-exports the layout classes too, so that programs built for SDKs that declare them in AppKit bind them
+	# with AppKit as the library
+	reexport(AppKit_${arch} CoreAutoLayout ${CMAKE_BINARY_DIR}/src/external/cocotron/CoreAutoLayout/CoreAutoLayout)
+	reexport(AppKit_${arch} UIFoundation ${CMAKE_BINARY_DIR}/src/private-frameworks/UIFoundation/UIFoundation)
+endforeach ()
 
-target_include_directories(AppKit PRIVATE
+# Since macOS 14 the AppKit Swift overlay is part of AppKit.framework, so applications bind symbols such as
+# $s6AppKit17NSApplicationMainys5Int32VAD_SpySpys4Int8VGSgGtF (AppKit.NSApplicationMain) and
+# $sSo7NSSoundC6AppKitE4beepyyFZ to AppKit. AppKit therefore re-exports the overlay,
+# /usr/lib/swift/libswiftAppKit.dylib, which darling-swift builds from source (target swiftAppKit) when a Swift
+# toolchain is available (cmake/swift_toolchain.cmake). The same arrangement as CoreGraphics and CoreText: the
+# overlay links against AppKit, so AppKit re-exports an empty placeholder dylib that carries the overlay's install
+# name, and the Swift dylib install-name map (cmake/swift_dylib_map.cmake) points that install name at the
+# placeholder inside the build. The overlay exists for the 64-bit slices only; without a Swift toolchain AppKit is
+# built without the re-export. The placeholder is an Objective-C file because this directory prefixes every C file with
+# Foundation/Foundation.h (CMAKE_C_FLAGS above), which a plain C file cannot parse.
+if (SWIFT_TOOLCHAIN_FOUND AND BUILD_TARGET_64BIT)
+	set(DYLIB_INSTALL_NAME "/usr/lib/swift/libswiftAppKit.dylib")
+	set(DARLING_LIB_64BIT_ONLY TRUE)
+	add_darling_library(swiftAppKit_placeholder SHARED swift_overlay_placeholder.m)
+	set(DARLING_LIB_64BIT_ONLY FALSE)
+	unset(DYLIB_INSTALL_NAME)
+	target_link_libraries(swiftAppKit_placeholder system)
+	set_target_properties(swiftAppKit_placeholder PROPERTIES
+		LINKER_LANGUAGE C
+		OUTPUT_NAME "swiftAppKit_placeholder")
+	# The overlay has every 64-bit slice
+	foreach (arch IN LISTS DARLING_ARCHS_64BIT)
+		reexport(AppKit_${arch} swiftAppKit_placeholder
+			"${CMAKE_CURRENT_BINARY_DIR}/libswiftAppKit_placeholder.dylib")
+	endforeach ()
+elseif (NOT SWIFT_TOOLCHAIN_FOUND)
+	message(STATUS "AppKit: no Swift toolchain, so no Swift overlay to re-export")
+endif ()
+
+target_include_directories(AppKit_obj PRIVATE
 	private-include
 	# NSLayoutConstraintInternal.h, the view-facing SPI of CoreAutoLayout's constraint class
 	${CMAKE_CURRENT_SOURCE_DIR}/../CoreAutoLayout

@@ -7,6 +7,7 @@
 
 @interface CALayerContext : NSObject {
     CGRect _frame;
+    CGRect _clipRect;
     CGLPixelFormatObj _pixelFormat;
     CGLContextObj _glContext;
     CALayer *_layer;
@@ -32,6 +33,8 @@
 - initWithFrame: (CGRect) rect;
 
 - (void) setFrame: (CGRect) value;
+// The part of the frame that shows, in window coordinates; CGRectInfinite (the default) shows all of it.
+- (void) setClipRect: (CGRect) clip;
 - (void) setLayer: (CALayer *) layer;
 - (void) setHidden: (BOOL) hidden;
 - (void) setSubwindow: (CGSubWindow*) subwindow;

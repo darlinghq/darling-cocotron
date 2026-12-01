@@ -53,6 +53,11 @@ extern NSString *const CGSubWindowBackdropDidChangeNotification;
 
 - (void) setFrame: (CGRect) frame;
 
+// The part of the frame that shows, in the coordinates of the frame (those of the parent window, origin at
+// its bottom left). CGRectInfinite, the default, shows all of it; a rect that does not meet the frame hides
+// the subwindow. Backends that cannot crop a child window show all of it.
+- (void) setClipRect: (CGRect) clip;
+
 @end
 
 #endif
