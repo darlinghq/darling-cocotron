@@ -2,6 +2,7 @@
 #import "X11Display.h"
 #import "X11Window.h"
 #import <AppKit/NSWindow.h>
+#import <X11/extensions/shape.h>
 
 // The window system limit of a window's size and position is 16 bits; this is well inside it
 // for any realistic scale. A frame outside it, or not a number, is not a frame.
@@ -33,6 +34,8 @@ static BOOL validSubWindowFrame(CGRect frame) {
     // Owners such as NSOpenGLContext can keep a subwindow after its NSWindow
     // has gone, and the subwindow still asks its parent for its geometry.
     _parent = [parent retain];
+    _frame = frame;
+    _clipRect = CGRectInfinite;
     frame = [self convertFrame: frame];
     _drawableFrame = frame;
     _syncsToDisplay = YES;
@@ -158,6 +161,7 @@ static BOOL validSubWindowFrame(CGRect frame) {
     // window to nothing or wrap its 16-bit coordinates.
     if (!validSubWindowFrame(frame))
         return;
+    _frame = frame;
     frame = [self convertFrame: frame];
     _drawableFrame = frame;
 
@@ -167,6 +171,46 @@ static BOOL validSubWindowFrame(CGRect frame) {
 
     XMoveResizeWindow(_display, _window, device.origin.x, device.origin.y,
                       device.size.width, device.size.height);
+    [self updateClipShape];
+}
+
+// What the owner clips the frame to (a clip view above the view) is cut out of the child window with the shape
+// extension, which the window system applies to what the window draws and to input alike; a child window is
+// otherwise cropped only by its parent. The rect is in the coordinates of the frame, origin at the bottom left.
+// Test: tests/appkit-layer-window-clipped-to-clip-view.m
+- (void) setClipRect: (CGRect) clip {
+    if (CGRectEqualToRect(clip, _clipRect))
+        return;
+    _clipRect = clip;
+    [self updateClipShape];
+}
+
+- (void) updateClipShape {
+    int eventBase, errorBase;
+
+    if (!XShapeQueryExtension(_display, &eventBase, &errorBase))
+        return;
+    if (CGRectIsInfinite(_clipRect)) {
+        XShapeCombineMask(_display, _window, ShapeBounding, 0, 0, None, ShapeSet);
+        return;
+    }
+
+    // The part of the frame that shows, in the child window's own coordinates (points, origin at the top left),
+    // then in its pixels like the window itself.
+    CGRect shown = CGRectIntersection(_frame, _clipRect);
+    if (CGRectIsNull(shown) || CGRectIsEmpty(shown)) {
+        XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, NULL, 0, ShapeSet, Unsorted);
+        return;
+    }
+    CGFloat scale = [_parent backingScaleFactor];
+    CGFloat left = (shown.origin.x - _frame.origin.x) * scale;
+    CGFloat top = (CGRectGetMaxY(_frame) - CGRectGetMaxY(shown)) * scale;
+    XRectangle rect;
+    rect.x = (short) floor(left);
+    rect.y = (short) floor(top);
+    rect.width = (unsigned short) fmax(ceil(left + shown.size.width * scale) - rect.x, 1);
+    rect.height = (unsigned short) fmax(ceil(top + shown.size.height * scale) - rect.y, 1);
+    XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, &rect, 1, ShapeSet, Unsorted);
 }
 
 // A subwindow draws at the display's scale, like the window that holds it.

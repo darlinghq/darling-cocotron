@@ -9,6 +9,8 @@
     Display *_display;
     Window _window;
     CGRect _drawableFrame; // in the parent's coordinate space, points
+    CGRect _frame;         // as given by the owner: window coordinates, origin at the bottom left
+    CGRect _clipRect;      // what shows of _frame, in the same coordinates; CGRectInfinite shows all of it
     BOOL _visible;
     BOOL _mapped;
     BOOL _allowsParentDrawable;
