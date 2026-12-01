@@ -26,7 +26,9 @@
 #if DARLING_METAL_ENABLED
 
 #include <indium/indium.private.hpp>
+#include <indium/dmabuf-export.private.hpp>
 #include <indium-kit/layer.hpp>
+#include "CAMetalZeroCopy.h"
 
 #include <atomic>
 #include <functional>
@@ -40,10 +42,6 @@ bool CAMetalDrawableGLImportsSemaphores();
 
 // Whether the current GL context runs on the same GPU as the Metal device.
 bool CAMetalDrawableGLMatchesDevice(const std::shared_ptr<Indium::PrivateDevice>& device);
-
-// Deletes the GL objects that drawables released on a thread without their context current left behind, if they belong to
-// `current` (the layer's context, which the caller has made current).
-void CAMetalDrawableGLDeleteDeferred(CGLContextObj current);
 
 // Logs once if the current GL context runs on another GPU than the Metal device.
 void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium::PrivateDevice>& device);
@@ -67,11 +65,18 @@ class CAMetalDrawableTexture: public Indium::PrivateTexture {
 	// OpenGL runs on another GPU than the Metal device, so the image cannot be shared: the internal image is host
 	// visible, and its pixels are uploaded to the GL texture when the drawable is composited
 	bool _usesCPUUpload = false;
+	// The internal image is a DMA-BUF that GL imports as an EGLImage, with explicit sync files both ways (CAMetalZeroCopy.h)
+	bool _usesDMABuf = false;
+	const CAMetalZeroCopyEGL* _egl = nullptr;
+	std::unique_ptr<Indium::DMABufImage> _dmabuf;
+	CAMetalZeroCopyGLImage _glImage;
 	void* _mappedInternal = nullptr;
 	VkDeviceSize _internalOffset = 0;
 	VkDeviceSize _internalRowPitch = 0;
 
 	void destroyVulkanObjects();
+	void destroyGLObjects();
+	void build();
 
 public:
 	CAMetalDrawableTexture(CGSize size, Indium::PixelFormat pixelFormat, bool linearLight, bool framebufferOnly, bool exportsSemaphore, std::shared_ptr<Indium::PrivateDevice> privateDevice);
@@ -79,6 +84,8 @@ public:
 
 	GLuint glTexture() const;
 	bool usesCPUUpload() const;
+	bool usesDMABuf() const;
+	const CAMetalZeroCopyEGL* egl() const { return _egl; }
 	void uploadToGL();
 
 	// Blocks until all GPU work submitted so far that uses this texture has completed.
@@ -108,6 +115,7 @@ public:
 
 	virtual void precommit(std::shared_ptr<Indium::PrivateCommandBuffer> cmdbuf) override;
 	virtual bool needsExportablePresentationSemaphore() const override;
+	virtual Indium::SemaphoreExportKind presentationSemaphoreExport() const override;
 };
 
 // What -[CAMetalDrawableInternal] needs of the object behind a drawable, whichever way the
@@ -146,6 +154,7 @@ private:
 	bool _glImportsSemaphores = false;
 
 	bool waitForRenderingOnCPU();
+	void synchronizeDMABuf();
 	void runDidPresentCallback();
 
 public:
@@ -165,6 +174,8 @@ public:
 	void disown();
 
 	void synchronizeRender();
+	// After the compositor's GL commands that read the drawable were issued (see the definition).
+	void handBack();
 
 	void didPresent();
 	void didDrop();

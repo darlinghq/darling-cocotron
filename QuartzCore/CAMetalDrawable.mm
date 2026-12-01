@@ -32,10 +32,9 @@
 #include <indium/indium.private.hpp>
 
 #include "CAMetalDrawableGLProbe.h"
+#include "CAMetalZeroCopy.h"
 
 #include <atomic>
-#include <mutex>
-#include <vector>
 #include <cstring>
 
 namespace DynamicVK = Indium::DynamicVK;
@@ -48,15 +47,6 @@ static void reportGLErrors(void) {
 		printf("*** OPENGL ERROR: %d ***\n", err);
 	}
 #endif
-};
-
-//
-// dynamically imported
-//
-
-namespace Indium::DynamicVK {
-	static DynamicFunction<PFN_vkGetSemaphoreFdKHR> vkGetSemaphoreFdKHR("vkGetSemaphoreFdKHR");
-	static DynamicFunction<PFN_vkGetMemoryFdKHR> vkGetMemoryFdKHR("vkGetMemoryFdKHR");
 };
 
 //
@@ -229,51 +219,19 @@ bool CAMetalDrawableGLImportsSemaphores() {
 	return false;
 };
 
-// The GL objects of a drawable belong to the context that was current when its images were made, and are deleted when the last
-// reference to the drawable goes: on whichever thread lets go of it, mostly an application thread with no GL context current,
-// where glDeleteTextures deletes nothing and the texture (with its memory: a host copy of the frame on the CPU path, an imported
-// image on the shared one) stays for ever. A resize replaces all the drawables, so it leaked three per resize. Such objects are
-// kept here until the compositor, which has the context current, deletes them.
-namespace {
-	struct DeferredGLObjects {
-		CGLContextObj context;
-		GLuint texture;
-		GLuint memoryObject;
-	};
-	std::mutex deferredGLObjectsMutex;
-	std::vector<DeferredGLObjects> deferredGLObjects;
-}
-
-static void deleteGLObjects(GLuint texture, GLuint memoryObject) {
-	if (texture != 0) {
-		glDeleteTextures(1, &texture);
+// Whether the drawable's image is to be shared with GL as a DMA-BUF (see CAMetalZeroCopy.h). Says why not, once, when
+// the path was asked for and cannot be used. Called with the layer's GL context current.
+static bool wantsDMABuf(const std::shared_ptr<Indium::PrivateDevice>& device) {
+	if (!CAMetalZeroCopyUsable() || !device) {
+		return false;
 	}
-	if (memoryObject != 0) {
-		glDeleteMemoryObjectsEXT(1, &memoryObject);
+	if (!device->supportsDMABufExport()) {
+		CAMetalZeroCopyFail("the Metal device \"" + device->name() + "\" cannot export DMA-BUFs");
+		return false;
 	}
-	reportGLErrors();
-}
-
-void CAMetalDrawableGLDeleteDeferred(CGLContextObj current) {
-	if (current == nullptr) {
-		return;
-	}
-	std::vector<DeferredGLObjects> mine;
-	{
-		std::lock_guard<std::mutex> lock(deferredGLObjectsMutex);
-		for (auto it = deferredGLObjects.begin(); it != deferredGLObjects.end();) {
-			if (it->context == current) {
-				mine.push_back(*it);
-				it = deferredGLObjects.erase(it);
-				CGLReleaseContext(current);
-			} else {
-				++it;
-			}
-		}
-	}
-	for (const auto& objects: mine) {
-		deleteGLObjects(objects.texture, objects.memoryObject);
-	}
+	// The GL device's UUID is not compared with the Metal device's: software renderers report different ones for the same
+	// "device", and GL implementations such as Asahi's refuse to say. The self-test shows whether the image can be shared.
+	return CAMetalZeroCopyEGLProbe() != nullptr;
 };
 
 CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat pixelFormat, bool linearLight, bool framebufferOnly, bool exportsSemaphore, std::shared_ptr<Indium::PrivateDevice> privateDevice):
@@ -282,14 +240,39 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	_pixelFormat(pixelFormat),
 	_framebufferOnly(framebufferOnly),
 	_exportsSemaphore(exportsSemaphore),
-	_linearLight(linearLight),
-	_usesCPUUpload(!CAMetalDrawableGLMatchesDevice(privateDevice))
+	_linearLight(linearLight)
 {
 	_glContext = CGLGetCurrentContext();
 	if (_glContext) {
 		CGLRetainContext(_glContext);
 	}
+	if (wantsDMABuf(privateDevice)) {
+		_usesDMABuf = true;
+		_egl = CAMetalZeroCopyEGLProbe();
+		std::string why;
+		try {
+			build();
+			return;
+		} catch (const std::exception& e) {
+			why = e.what();
+			destroyGLObjects();
+			destroyVulkanObjects();
+			_usesDMABuf = false;
+			_egl = nullptr;
+		}
+		// Whatever the zero-copy path could not do, the drawable is made for the CPU path, and so is every later one.
+		// A failure that has nothing to do with zero-copy (the device cannot hold the pixel format) happens again
+		// below and is thrown from there, without blaming the zero-copy path.
+		_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice);
+		build();
+		CAMetalZeroCopyFail(why);
+		return;
+	}
+	_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice);
+	build();
+};
 
+void CAMetalDrawableTexture::build() {
 	//
 	// create the images
 	//
@@ -333,12 +316,15 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		imgInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 	}
 
-	const bool linearTiling = _usesCPUUpload || glAcceptsLinearTiling();
+	const bool linearTiling = _usesCPUUpload || (!_usesDMABuf && glAcceptsLinearTiling());
 	imgInfo.tiling = linearTiling ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
 
 	VkExternalMemoryImageCreateInfo extMemInfo {};
 
-	if (_usesCPUUpload) {
+	if (_usesDMABuf) {
+		// the image comes from Indium's exportable allocation instead (below); its usage is what the blit and GL need
+		imgInfo.usage = CAMetalZeroCopyImageUsage;
+	} else if (_usesCPUUpload) {
 		imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		imgInfo.pNext = nullptr;
 	} else {
@@ -365,7 +351,26 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		}
 	}
 
-	if (DynamicVK::vkCreateImage(_device->device(), &imgInfo, nullptr, &_internalImage) != VK_SUCCESS) {
+	if (_usesDMABuf) {
+		if (CAMetalZeroCopyInjectedFailure() == CAMetalZeroCopyFailPoint::Alloc) {
+			destroyVulkanObjects();
+			throw std::runtime_error("allocation failure injected");
+		}
+		Indium::DMABufImage::Descriptor descriptor;
+		descriptor.format = imgInfo.format;
+		descriptor.width = imgInfo.extent.width;
+		descriptor.height = imgInfo.extent.height;
+		descriptor.usage = imgInfo.usage;
+		descriptor.modifiers = _egl->modifiers;
+		std::string why;
+		_dmabuf = Indium::DMABufImage::create(_device, descriptor, &why);
+		if (!_dmabuf) {
+			destroyVulkanObjects();
+			throw std::runtime_error("cannot allocate an exportable " + std::to_string(imgInfo.extent.width) + "x" + std::to_string(imgInfo.extent.height) + " drawable image: " + why);
+		}
+		_internalImage = _dmabuf->image();
+		_internalMemory = _dmabuf->memory();
+	} else if (DynamicVK::vkCreateImage(_device->device(), &imgInfo, nullptr, &_internalImage) != VK_SUCCESS) {
 		// TODO
 		abort();
 	}
@@ -411,8 +416,9 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 
 	DynamicVK::vkBindImageMemory(_device->device(), _image, _memory, 0);
 
-	// now, the internal image
+	// now, the internal image (a DMA-BUF image already has its memory)
 
+	if (!_usesDMABuf) {
 	DynamicVK::vkGetImageMemoryRequirements(_device->device(), _internalImage, &reqs);
 
 	// Only the GPU touches the internal image in the FD-sharing path;
@@ -466,6 +472,7 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 			throw std::runtime_error("Failed to map the memory of a drawable's internal image");
 		}
 	}
+	}
 
 	//
 	// transition the images into the general layout
@@ -508,6 +515,11 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 
 	barriers[1] = barriers[0];
 	barriers[1].image = _internalImage;
+	if (_usesDMABuf) {
+		// The GL side owns the image between frames, which the first frame's acquire in precommit() matches.
+		barriers[1].srcQueueFamilyIndex = *_device->graphicsQueueFamilyIndex();
+		barriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+	}
 
 	DynamicVK::vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_NONE, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, sizeof(barriers) / sizeof(*barriers), barriers);
 
@@ -571,6 +583,24 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		}
 
 		glBindTexture(GL_TEXTURE_2D, prevTex);
+	} else if (_usesDMABuf) {
+		//
+		// import the DMA-BUF into an OpenGL texture, after checking (once per format and modifier) that the whole chain gives the right pixels
+		//
+
+		std::string why;
+		if (!CAMetalZeroCopySelfTest(_device, *_egl, imgInfo.format, _dmabuf->exported().modifier, why)) {
+			destroyVulkanObjects();
+			throw std::runtime_error(why);
+		}
+		CAMetalZeroCopyGLImage imported;
+		if (!CAMetalZeroCopyImport(*_egl, _dmabuf->exported(), imported, why)) {
+			destroyVulkanObjects();
+			throw std::runtime_error("cannot import a drawable image: " + why);
+		}
+		_glImage = imported;
+		_textureID = imported.texture;
+		CAMetalZeroCopyNoteImage(_dmabuf->exported().modifier, _dmabuf->exported().fourcc);
 	} else {
 		//
 		// import the internal image into an OpenGL texture
@@ -627,18 +657,28 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	}
 };
 
-CAMetalDrawableTexture::~CAMetalDrawableTexture() {
-	if (_textureID != 0 || _memoryObject != 0) {
-		if (_glContext == nullptr || CGLGetCurrentContext() == _glContext) {
-			deleteGLObjects(_textureID, _memoryObject);
-		} else {
-			CGLRetainContext(_glContext);
-			std::lock_guard<std::mutex> lock(deferredGLObjectsMutex);
-			deferredGLObjects.push_back({ _glContext, _textureID, _memoryObject });
-		}
+void CAMetalDrawableTexture::destroyGLObjects() {
+	if (_egl && (_glImage.texture != 0 || _glImage.eglImage)) {
+		CAMetalZeroCopyDestroy(*_egl, _glImage);
 		_textureID = 0;
-		_memoryObject = 0;
+		CAMetalZeroCopyNoteImageDestroyed();
 	}
+};
+
+CAMetalDrawableTexture::~CAMetalDrawableTexture() {
+	// The last reference goes on any thread, mostly one without the GL context the objects belong to.
+	CAMetalGLObjects objects;
+	objects.texture = _textureID;
+	objects.memoryObject = _memoryObject;
+	objects.eglImage = _glImage.eglImage;
+	objects.egl = _egl;
+	if (_glImage.eglImage) {
+		CAMetalZeroCopyNoteImageDestroyed();
+	}
+	_textureID = 0;
+	_memoryObject = 0;
+	_glImage = {};
+	CAMetalZeroCopyReleaseGLObjects(_glContext, objects);
 	if (_glContext) {
 		CGLReleaseContext(_glContext);
 	}
@@ -653,8 +693,13 @@ void CAMetalDrawableTexture::destroyVulkanObjects() {
 	DynamicVK::vkDestroyImageView(_device->device(), _imageView, nullptr);
 	DynamicVK::vkDestroyImage(_device->device(), _image, nullptr);
 	DynamicVK::vkFreeMemory(_device->device(), _memory, nullptr);
-	DynamicVK::vkDestroyImage(_device->device(), _internalImage, nullptr);
-	DynamicVK::vkFreeMemory(_device->device(), _internalMemory, nullptr);
+	if (_dmabuf) {
+		// owns the internal image and its memory
+		_dmabuf.reset();
+	} else {
+		DynamicVK::vkDestroyImage(_device->device(), _internalImage, nullptr);
+		DynamicVK::vkFreeMemory(_device->device(), _internalMemory, nullptr);
+	}
 	_imageView = VK_NULL_HANDLE;
 	_image = VK_NULL_HANDLE;
 	_memory = VK_NULL_HANDLE;
@@ -820,6 +865,11 @@ void CAMetalDrawableTexture::precommit(std::shared_ptr<Indium::PrivateCommandBuf
 	barriers[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 	barriers[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 	barriers[1].image = _internalImage;
+	if (_usesDMABuf) {
+		// take the DMA-BUF image back from GL (whose reads the submission waited for, see CAMetalDrawableActual::handBack())
+		barriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+		barriers[1].dstQueueFamilyIndex = *_device->graphicsQueueFamilyIndex();
+	}
 
 	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, sizeof(barriers) / sizeof(*barriers), barriers);
 
@@ -847,6 +897,11 @@ void CAMetalDrawableTexture::precommit(std::shared_ptr<Indium::PrivateCommandBuf
 	barriers[1].dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 	barriers[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 	barriers[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+	if (_usesDMABuf) {
+		// release it to GL, which waits for the sync file of this submission before it reads
+		barriers[1].srcQueueFamilyIndex = *_device->graphicsQueueFamilyIndex();
+		barriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+	}
 
 	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, sizeof(barriers) / sizeof(*barriers), barriers);
 
@@ -862,7 +917,19 @@ void CAMetalDrawableTexture::precommit(std::shared_ptr<Indium::PrivateCommandBuf
 
 bool CAMetalDrawableTexture::needsExportablePresentationSemaphore() const {
 	// only a semaphore that OpenGL imports has to be exportable
-	return _exportsSemaphore && !_usesCPUUpload;
+	return _exportsSemaphore && !_usesCPUUpload && !_usesDMABuf;
+};
+
+Indium::SemaphoreExportKind CAMetalDrawableTexture::presentationSemaphoreExport() const {
+	// EGL waits for a sync file, which any GL that imports DMA-BUFs does, so GL_EXT_semaphore_fd is not needed
+	if (_usesDMABuf) {
+		return Indium::SemaphoreExportKind::SyncFd;
+	}
+	return needsExportablePresentationSemaphore() ? Indium::SemaphoreExportKind::OpaqueFd : Indium::SemaphoreExportKind::None;
+};
+
+bool CAMetalDrawableTexture::usesDMABuf() const {
+	return _usesDMABuf;
 };
 
 bool CAMetalDrawableTexture::waitForRendering() {
@@ -1024,7 +1091,7 @@ void CAMetalDrawableActual::reset() {
 // Called by the compositor with the layer's GL context current.
 void CAMetalDrawableActual::synchronizeRender() {
 	// the compositor's context is current: delete what released drawables left in it
-	CAMetalDrawableGLDeleteDeferred(_glContext);
+	CAMetalZeroCopyFlushDeferredGLObjects(_glContext);
 
 	// The previous present's semaphore was imported in this context, and its
 	// wait was queued before this one, so it can go now.
@@ -1038,8 +1105,15 @@ void CAMetalDrawableActual::synchronizeRender() {
 			throw std::runtime_error("The device was lost while a drawable was rendering");
 		}
 		_texture->uploadToGL();
+		CAMetalZeroCopyCountFrame(false);
 		return;
 	}
+
+	if (_texture->usesDMABuf()) {
+		synchronizeDMABuf();
+		return;
+	}
+	CAMetalZeroCopyCountFrame(false);
 
 	if (!_semaphore) {
 		// nothing was rendered into the drawable, so there is nothing to wait for
@@ -1076,6 +1150,76 @@ void CAMetalDrawableActual::synchronizeRender() {
 	GLenum layout = GL_LAYOUT_GENERAL_EXT;
 	glWaitSemaphoreEXT(_glSemaphore, 0, NULL, 1, &tex, &layout);
 	reportGLErrors();
+};
+
+// The zero-copy path (see CAMetalZeroCopy.h): the sync file of the submission that rendered into the image is waited for
+// on the GPU, in the compositor's GL context, before the compositor reads the image. Any failure turns the path off for
+// the process (CAMetalZeroCopyFail logs it) and skips this frame; the layer then makes its drawables again for the CPU path.
+void CAMetalDrawableActual::synchronizeDMABuf() {
+	const auto fallback = [](const std::string& why) {
+		CAMetalZeroCopyFail(why);
+		throw CAMetalZeroCopyFallback();
+	};
+
+	// Once the path was turned off, this drawable's image only exists for the GL side that is gone: do not read it.
+	if (CAMetalZeroCopyFailed()) {
+		throw CAMetalZeroCopyFallback();
+	}
+
+	if (_semaphore && CAMetalZeroCopyTestSkipWait()) {
+		// for tests: the compositor reads without waiting for the rendering, which the tests must notice. The semaphore
+		// is not even exported (exporting waits for the submission on some drivers) and is kept until the process ends.
+		static std::vector<std::shared_ptr<Indium::BinarySemaphore>> abandoned;
+		abandoned.push_back(std::move(_semaphore));
+		_semaphore = nullptr;
+	}
+
+	if (_semaphore) {
+		// the signal is pending (finishSubmission() ran before the drawable was presented)
+		int fd = -1;
+		if (CAMetalZeroCopyInjectedFailure() == CAMetalZeroCopyFailPoint::Sync) {
+			fallback("sync file failure injected");
+		}
+		if (!_semaphore->device->exportSemaphoreSyncFd(_semaphore->semaphore, fd)) {
+			fallback("the rendering's semaphore cannot be exported as a sync file");
+		}
+		// exporting moved the signal into the sync file; the semaphore is unsignalled and unwaited again
+		_semaphore = nullptr;
+
+		std::string why;
+		if (!CAMetalZeroCopyWaitSyncFile(*_texture->egl(), fd, why)) {
+			fallback(why);
+		}
+	}
+	CAMetalZeroCopyCountFrame(true);
+};
+
+// Called by the compositor once the GL commands that read the drawable's image were issued: the next submission that
+// renders into the drawable waits for them, on the GPU, through a sync file of the commands' completion.
+void CAMetalDrawableActual::handBack() {
+	if (!_texture->usesDMABuf()) {
+		return;
+	}
+	const auto fallback = [](const std::string& why) {
+		CAMetalZeroCopyFail(why);
+		throw CAMetalZeroCopyFallback();
+	};
+	if (CAMetalZeroCopyFailed()) {
+		throw CAMetalZeroCopyFallback();
+	}
+
+	std::string why;
+	int fd = -1;
+	if (!CAMetalZeroCopySyncFileAfterCommands(*_texture->egl(), fd, why)) {
+		fallback(why);
+	}
+	auto privateDevice = std::dynamic_pointer_cast<Indium::PrivateDevice>(_texture->device());
+	auto semaphore = privateDevice->getWrappedBinarySemaphore();
+	if (!privateDevice->importSemaphoreSyncFd(semaphore->semaphore, fd)) {
+		if (fd >= 0) close(fd);
+		fallback("the compositor's sync file cannot be imported into a semaphore");
+	}
+	_texture->setExtraWaitSemaphore(semaphore);
 };
 
 // Used when OpenGL cannot wait on the semaphore: the compositor waits until the
