@@ -48,6 +48,7 @@ static const CGFloat DefaultSpacing = 8;
     // (see -_arrangedIntrinsicSizesChanged).
     BOOL hasIntrinsicSize;
     NSSize intrinsicSize;
+    NSLayoutPriority hugging[2];
     uint64_t checkedInvalidation;
 }
 @end
@@ -671,17 +672,21 @@ typedef struct {
     return _orientation == NSUserInterfaceLayoutOrientationVertical;
 }
 
-// The intrinsic size of an arranged view, remembered as the one the arrangement used.
-- (NSSize) _intrinsicSizeOfEntry: (NSStackViewEntry *) entry {
-    entry->intrinsicSize = [entry->view intrinsicContentSize];
-    entry->hasIntrinsicSize = YES;
-    return entry->intrinsicSize;
+// What an arrangement was made from, remembered for -_arrangedIntrinsicSizesChanged: the intrinsic size and the
+// content hugging priorities of the arranged views, which are what the arrangement reads from them.
+- (void) _recordArrangedSizesOfEntries: (NSArray *) entries {
+    for (NSStackViewEntry *entry in entries) {
+        entry->intrinsicSize = [entry->view intrinsicContentSize];
+        entry->hugging[0] = [entry->view contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationHorizontal];
+        entry->hugging[1] = [entry->view contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationVertical];
+        entry->hasIntrinsicSize = YES;
+    }
 }
 
 // Without an intrinsic size a view keeps the size it had when added, or the
 // size it was last given by someone other than the stack view.
 - (StackSize) _naturalSizeOfEntry: (NSStackViewEntry *) entry {
-    NSSize intrinsic = [self _intrinsicSizeOfEntry: entry];
+    NSSize intrinsic = [entry->view intrinsicContentSize];
     NSSize frame = [entry->view frame].size;
     CGFloat width, height;
 
@@ -917,7 +922,7 @@ typedef struct {
             NSView *chosen = ((NSStackViewEntry *) [entries objectAtIndex: flexible])->view;
             NSLayoutPriority hugging = [view contentHuggingPriorityForOrientation: axis];
             NSLayoutPriority chosenHugging = [chosen contentHuggingPriorityForOrientation: axis];
-            NSSize intrinsic = [self _intrinsicSizeOfEntry: [entries objectAtIndex: flexible]];
+            NSSize intrinsic = [chosen intrinsicContentSize];
 
             if (hugging < chosenHugging ||
                 (hugging == chosenHugging &&
@@ -1045,6 +1050,7 @@ typedef struct {
         lengths[i] = size.main;
         crosses[i] = size.cross;
     }
+    [self _recordArrangedSizesOfEntries: attached];
     [self _computeOffsets: offsets lengths: lengths forEntries: attached length: mainLength];
 
     for (i = 0; i < count; i++) {
@@ -1198,7 +1204,9 @@ typedef struct {
         if (invalidation == entry->checkedInvalidation)
             continue;
         entry->checkedInvalidation = invalidation;
-        if (!entry->hasIntrinsicSize || !NSEqualSizes([entry->view intrinsicContentSize], entry->intrinsicSize))
+        if (!entry->hasIntrinsicSize || !NSEqualSizes([entry->view intrinsicContentSize], entry->intrinsicSize) ||
+            [entry->view contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationHorizontal] != entry->hugging[0] ||
+            [entry->view contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationVertical] != entry->hugging[1])
             changed = YES;
     }
     return changed;
@@ -1282,13 +1290,15 @@ static const char constraintModeKey;
 
     if (active != was)
         [self setNeedsUpdateConstraints: YES];
+    [super updateConstraintsForSubtreeIfNeeded];
+    // After the arranged views, which may be stack views that changed their own size in the same walk.
     if (!_changingViews && [self _arrangedIntrinsicSizesChanged]) {
         if (active)
             [self setNeedsUpdateConstraints: YES];
         [self setNeedsLayout: YES];
         [self invalidateIntrinsicContentSize];
+        [super updateConstraintsForSubtreeIfNeeded];
     }
-    [super updateConstraintsForSubtreeIfNeeded];
 }
 
 static NSLayoutConstraint *arrangeConstraint(id item, NSLayoutAttribute attribute, NSLayoutRelation relation,
@@ -1318,7 +1328,7 @@ static const NSLayoutPriority CrossAlignmentPriority = 260;
 static const NSLayoutPriority SizingPriority = 249;
 
 - (CGFloat) _mainSizeForConstraints: (NSView *) view {
-    NSSize intrinsic = [self _intrinsicSizeOfEntry: [self _entryForView: view]];
+    NSSize intrinsic = [view intrinsicContentSize];
     CGFloat size = [self _isVertical] ? intrinsic.height : intrinsic.width;
 
     return size != NSViewNoIntrinsicMetric ? size : -1;
@@ -1481,8 +1491,10 @@ static const NSLayoutPriority SizingPriority = 249;
     [self _applyArrangementMode: active];
     // Without arranged views (all of them detached) there is nothing to constrain.
     if (active && [[self _attachedEntries] count] != 0) {
-        NSArray *created = [self _arrangementConstraintsForEntries: [self _attachedEntries]];
+        NSArray *attached = [self _attachedEntries];
+        NSArray *created = [self _arrangementConstraintsForEntries: attached];
 
+        [self _recordArrangedSizesOfEntries: attached];
         [self addConstraints: created];
         objc_setAssociatedObject(self, &arrangementConstraintsKey, created, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }

@@ -162,6 +162,34 @@ int main(void)
         CHECK(NSMinX([second frame]) >= NSMaxX([first frame]) + 8 - 1);
         CHECK(NSMinX([second frame]) != NSMinX(secondFrame));
 
+        // 5. Asking the stack view for its size between the change and the display cycle does not hide the change.
+        [first setStringValue:same[0]];
+        spin(0.2);
+        NSRect before = [second frame];
+        [first setStringValue:wide];
+        (void) [framed fittingSize];
+        (void) [framed intrinsicContentSize];
+        spin(0.2);
+        CHECK(NSMinX([second frame]) != NSMinX(before));
+        CHECK(NSMinX([second frame]) >= NSMaxX([first frame]) + 8 - 1);
+
+        // 6. Stack views in stack views, laid out directly: the outer one is arranged after the inner one changed its size.
+        NSTextField *a = label(@"0:01"), *b = label(@"b"), *c = label(@"c");
+        NSStackView *inner = [NSStackView stackViewWithViews:@[a, b]];
+        NSStackView *middle = [NSStackView stackViewWithViews:@[inner, c]];
+        NSStackView *outer = [NSStackView stackViewWithViews:@[middle, label(@"d")]];
+        [outer setFrame:NSMakeRect(10, 50, 480, 30)];
+        [[plain contentView] addSubview:outer];
+        [outer layoutSubtreeIfNeeded];
+        spin(0.2);
+        NSTextField *d = [[outer views] lastObject];
+        NSRect dBefore = [outer convertRect:[d frame] fromView:[d superview]];
+        [a setStringValue:wide];
+        [outer layoutSubtreeIfNeeded];
+        spin(0.2);
+        NSRect dAfter = [outer convertRect:[d frame] fromView:[d superview]];
+        CHECK(NSMinX(dAfter) > NSMinX(dBefore));
+
         [plain orderOut:nil];
         [window orderOut:nil];
     }
