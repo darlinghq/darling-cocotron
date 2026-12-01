@@ -813,8 +813,10 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [NS_EXTRA(NSBrowser, self)->_matrices addObject: matrix];
     }
 
+    // -lastVisibleColumn counts the columns that were asked for, -tile makes only as many scroll views as fit the width
     if (column >= [self firstVisibleColumn] &&
-        column <= [self lastVisibleColumn]) {
+        column <= [self lastVisibleColumn] &&
+        column - [self firstVisibleColumn] < [NS_EXTRA(NSBrowser, self)->_scrollViews count]) {
         NSScrollView *scrollView = [NS_EXTRA(NSBrowser, self)->_scrollViews
                 objectAtIndex: column - [self firstVisibleColumn]];
 
