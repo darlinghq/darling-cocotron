@@ -5,7 +5,7 @@
  * which sends its action. It used to draw nothing and have no size, so a SwiftUI Toggle (a switch inside a hosting
  * view that sizes itself from the switch) was a 0 x 0 view that showed nothing.
  *
- * The test draws the switch off and on into a bitmap and checks the track and knob, then clicks it.
+ * The test draws the switch off and on into a bitmap and checks the track and knob, then clicks it and sets its state through -animator.
  * No display is needed. No ARC.
  */
 #import <AppKit/AppKit.h>
@@ -69,6 +69,12 @@ int main(void)
 		expect("a click turns the switch off and sends the action", [control state] == NSControlStateValueOff && counter->actions == 1);
 		[control mouseDown: nil];
 		expect("a second click turns it on", [control state] == NSControlStateValueOn && counter->actions == 2);
+
+		// SwiftUI sets the state through -animator, a proxy that builds its invocation from the switch's signature
+		[[control animator] setState: NSControlStateValueOff];
+		expect("-animator sets the state off", [control state] == NSControlStateValueOff);
+		[[control animator] setState: NSControlStateValueOn];
+		expect("-animator sets the state on", [control state] == NSControlStateValueOn);
 	}
 	printf(failures ? "FAIL\n" : "PASS\n");
 	return failures ? 1 : 0;
