@@ -43,6 +43,7 @@ typedef struct CAMetalZeroCopyStatus {
 	uint64_t modifier;      // DRM format modifier of the last imported image
 	uint32_t fourcc;
 	uint64_t imagesDestroyed; // of those, the ones that were released again
+	uint64_t glDeletesDeferred; // GL objects of a drawable that were deleted later, in their own context (see CAMetalZeroCopyReleaseGLObjects)
 } CAMetalZeroCopyStatus;
 
 void CAMetalZeroCopyGetStatus(CAMetalZeroCopyStatus* status);
@@ -54,6 +55,7 @@ void CAMetalZeroCopyGetStatus(CAMetalZeroCopyStatus* status);
 #if defined(__cplusplus) && DARLING_METAL_ENABLED
 
 #include <OpenGL/gl.h>
+#include <OpenGL/OpenGL.h>
 
 #include <memory>
 #include <string>
@@ -66,7 +68,8 @@ void CAMetalZeroCopyGetStatus(CAMetalZeroCopyStatus* status);
 // the path off; the layer then makes its drawables again for the CPU path.
 struct CAMetalZeroCopyFallback {};
 
-enum class CAMetalZeroCopyFailPoint { None, Alloc, Import, SelfTest, Sync };
+// Copy: the copy of the self-test reports a GL error; FrameCopy: the copy of a frame does
+enum class CAMetalZeroCopyFailPoint { None, Alloc, Import, SelfTest, Copy, FrameCopy, Sync };
 
 // DARLING_METAL_ZERO_COPY=1
 bool CAMetalZeroCopyRequested();
@@ -110,6 +113,22 @@ struct CAMetalZeroCopyGLImage {
 	GLuint texture = 0;
 };
 
+// The GL objects of a drawable's image. They belong to the context that was current when it was made, and a GL object can only be
+// deleted with its context current, while the last reference to a drawable goes on whichever thread lets go of it.
+struct CAMetalGLObjects {
+	GLuint texture = 0;
+	GLuint memoryObject = 0;
+	void* eglImage = nullptr;
+	const CAMetalZeroCopyEGL* egl = nullptr;
+};
+
+// Deletes them now when `context` is current, and otherwise when CAMetalZeroCopyFlushDeferredGLObjects() is called with it
+// current (the compositor does, every frame and when it makes drawables). A texture left undeleted keeps the DMA-BUF's
+// descriptors of the drawable open: a resize leaked a few per drawable. The EGLImage needs no context and goes at once.
+void CAMetalZeroCopyReleaseGLObjects(CGLContextObj context, const CAMetalGLObjects& objects);
+void CAMetalZeroCopyFlushDeferredGLObjects(CGLContextObj current);
+uint64_t CAMetalZeroCopyDeferredCount();
+
 // Imports `image` into the current context as a GL_TEXTURE_2D. Leaves no GL error pending and restores the texture binding.
 bool CAMetalZeroCopyImport(const CAMetalZeroCopyEGL& egl, const Indium::DMABufImage::Export& image, CAMetalZeroCopyGLImage& result, std::string& why);
 void CAMetalZeroCopyDestroy(const CAMetalZeroCopyEGL& egl, CAMetalZeroCopyGLImage& image);
@@ -119,9 +138,15 @@ bool CAMetalZeroCopyWaitSyncFile(const CAMetalZeroCopyEGL& egl, int fd, std::str
 // A sync file that signals when the current context's commands so far are done (-1: already signalled). The caller owns it.
 bool CAMetalZeroCopySyncFileAfterCommands(const CAMetalZeroCopyEGL& egl, int& fd, std::string& why);
 
-// Runs the one-time pixel self-test of the whole chain (modifier negotiation, import, channel order, sync files). The
-// device's logical device may be created by it. Returns false with the reason. Remembers the result.
-bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& device, const CAMetalZeroCopyEGL& egl, std::string& why);
+// Runs the pixel self-test of the whole chain (import, channel order, sync files, the same GL copy that frames use) for an
+// image of this format and modifier, once per (format, modifier) a drawable gets. The device's logical device may be created
+// by it. Returns false with the reason. Remembers the results.
+bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& device, const CAMetalZeroCopyEGL& egl, VkFormat format, uint64_t modifier, std::string& why);
+
+// Around the copy of a frame's drawable into the layer texture: drain pending GL errors before it, and ask after it whether the
+// copy raised one (true: it did, `why` says so).
+void CAMetalZeroCopyClearGLErrors();
+bool CAMetalZeroCopyCopyFailed(std::string& why);
 
 void CAMetalZeroCopyNoteImage(uint64_t modifier, uint32_t fourcc);
 void CAMetalZeroCopyNoteImageDestroyed();

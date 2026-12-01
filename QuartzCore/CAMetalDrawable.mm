@@ -33,7 +33,6 @@
 
 #include "CAMetalDrawableGLProbe.h"
 #include "CAMetalZeroCopy.h"
-#include "CAMetalZeroCopy.h"
 
 #include <atomic>
 #include <cstring>
@@ -243,6 +242,10 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	_exportsSemaphore(exportsSemaphore),
 	_linearLight(linearLight)
 {
+	_glContext = CGLGetCurrentContext();
+	if (_glContext) {
+		CGLRetainContext(_glContext);
+	}
 	if (wantsDMABuf(privateDevice)) {
 		_usesDMABuf = true;
 		_egl = CAMetalZeroCopyEGLProbe();
@@ -582,11 +585,11 @@ void CAMetalDrawableTexture::build() {
 		glBindTexture(GL_TEXTURE_2D, prevTex);
 	} else if (_usesDMABuf) {
 		//
-		// import the DMA-BUF into an OpenGL texture, after checking once that the whole chain gives the right pixels
+		// import the DMA-BUF into an OpenGL texture, after checking (once per format and modifier) that the whole chain gives the right pixels
 		//
 
 		std::string why;
-		if (!CAMetalZeroCopySelfTest(_device, *_egl, why)) {
+		if (!CAMetalZeroCopySelfTest(_device, *_egl, imgInfo.format, _dmabuf->exported().modifier, why)) {
 			destroyVulkanObjects();
 			throw std::runtime_error(why);
 		}
@@ -663,15 +666,21 @@ void CAMetalDrawableTexture::destroyGLObjects() {
 };
 
 CAMetalDrawableTexture::~CAMetalDrawableTexture() {
-	reportGLErrors();
-	destroyGLObjects();
-	if (_textureID != 0) {
-		glDeleteTextures(1, &_textureID);
-		reportGLErrors();
+	// The last reference goes on any thread, mostly one without the GL context the objects belong to.
+	CAMetalGLObjects objects;
+	objects.texture = _textureID;
+	objects.memoryObject = _memoryObject;
+	objects.eglImage = _glImage.eglImage;
+	objects.egl = _egl;
+	if (_glImage.eglImage) {
+		CAMetalZeroCopyNoteImageDestroyed();
 	}
-	if (_memoryObject != 0) {
-		glDeleteMemoryObjectsEXT(1, &_memoryObject);
-		reportGLErrors();
+	_textureID = 0;
+	_memoryObject = 0;
+	_glImage = {};
+	CAMetalZeroCopyReleaseGLObjects(_glContext, objects);
+	if (_glContext) {
+		CGLReleaseContext(_glContext);
 	}
 
 	destroyVulkanObjects();
@@ -1081,6 +1090,9 @@ void CAMetalDrawableActual::reset() {
 
 // Called by the compositor with the layer's GL context current.
 void CAMetalDrawableActual::synchronizeRender() {
+	// the compositor's context is current: delete what released drawables left in it
+	CAMetalZeroCopyFlushDeferredGLObjects(_glContext);
+
 	// The previous present's semaphore was imported in this context, and its
 	// wait was queued before this one, so it can go now.
 	if (_glSemaphore != 0) {

@@ -30,6 +30,7 @@
 
 #include "CAMetalDrawableGLProbe.h"
 
+#include <atomic>
 #include <cstring>
 #include <dlfcn.h>
 #include <mutex>
@@ -152,6 +153,23 @@ static const CAMetalZeroCopyEGL* probeEGL(std::string& why) {
 	return egl;
 }
 
+void CAMetalZeroCopyClearGLErrors() {
+	CAMetalDrawableGLClearErrors();
+}
+
+bool CAMetalZeroCopyCopyFailed(std::string& why) {
+	const GLenum error = glGetError();
+	if (error != GL_NO_ERROR) {
+		why = "the copy of a drawable into the layer's texture raised GL error " + std::to_string(error);
+		return true;
+	}
+	if (CAMetalZeroCopyInjectedFailure() == CAMetalZeroCopyFailPoint::FrameCopy) {
+		why = "frame copy failure injected";
+		return true;
+	}
+	return false;
+}
+
 const CAMetalZeroCopyEGL* CAMetalZeroCopyEGLProbe() {
 	static std::mutex mutex;
 	static const CAMetalZeroCopyEGL* probed = nullptr;
@@ -224,6 +242,66 @@ bool CAMetalZeroCopyImport(const CAMetalZeroCopyEGL& egl, const Indium::DMABufIm
 	result.eglImage = eglImage;
 	result.texture = texture;
 	return true;
+}
+
+namespace {
+	std::mutex deferredMutex;
+	std::vector<std::pair<CGLContextObj, CAMetalGLObjects>> deferred;
+	std::atomic<uint64_t> deferredCount { 0 };
+
+	void deleteNow(const CAMetalGLObjects& objects) {
+		if (objects.texture != 0) {
+			glDeleteTextures(1, &objects.texture);
+		}
+		if (objects.memoryObject != 0) {
+			glDeleteMemoryObjectsEXT(1, &objects.memoryObject);
+		}
+	}
+}
+
+uint64_t CAMetalZeroCopyDeferredCount() {
+	return deferredCount.load();
+}
+
+void CAMetalZeroCopyReleaseGLObjects(CGLContextObj context, const CAMetalGLObjects& objects) {
+	if (objects.eglImage && objects.egl) {
+		objects.egl->destroyImage(objects.egl->display, objects.eglImage);
+	}
+	CAMetalGLObjects rest = objects;
+	rest.eglImage = nullptr;
+	if (rest.texture == 0 && rest.memoryObject == 0) {
+		return;
+	}
+	if (context == nullptr || CGLGetCurrentContext() == context) {
+		deleteNow(rest);
+		return;
+	}
+	CGLRetainContext(context);
+	std::lock_guard<std::mutex> lock(deferredMutex);
+	deferred.emplace_back(context, rest);
+	deferredCount.fetch_add(1);
+}
+
+void CAMetalZeroCopyFlushDeferredGLObjects(CGLContextObj current) {
+	if (current == nullptr) {
+		return;
+	}
+	std::vector<CAMetalGLObjects> mine;
+	{
+		std::lock_guard<std::mutex> lock(deferredMutex);
+		for (auto it = deferred.begin(); it != deferred.end();) {
+			if (it->first == current) {
+				mine.push_back(it->second);
+				it = deferred.erase(it);
+				CGLReleaseContext(current);
+			} else {
+				++it;
+			}
+		}
+	}
+	for (const auto& objects: mine) {
+		deleteNow(objects);
+	}
 }
 
 void CAMetalZeroCopyDestroy(const CAMetalZeroCopyEGL& egl, CAMetalZeroCopyGLImage& image) {

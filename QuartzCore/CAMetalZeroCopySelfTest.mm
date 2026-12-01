@@ -32,6 +32,7 @@
 
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <unistd.h>
 
 namespace DynamicVK = Indium::DynamicVK;
@@ -129,12 +130,12 @@ namespace {
 			std::lock_guard<std::mutex> queueLock(device->graphicsQueueMutex());
 			status = DynamicVK::vkQueueSubmit2(device->graphicsQueue(), 1, &submit, fence);
 		}
-		if (status != VK_SUCCESS) {
+		bool submitted = status == VK_SUCCESS;
+		if (!submitted) {
 			why = "vkQueueSubmit2 failed";
 		} else if (!device->exportSemaphoreSyncFd(semaphore->semaphore, syncFd)) {
 			why = "the upload's semaphore cannot be exported as a sync file";
 		} else {
-			ok = true;
 			// the staging buffer and the command buffer go once the GPU is done, which only a wait tells
 			ok = DynamicVK::vkWaitForFences(vkDevice, 1, &fence, VK_TRUE, 5ull * 1000 * 1000 * 1000) == VK_SUCCESS;
 			if (!ok) {
@@ -143,6 +144,12 @@ namespace {
 				syncFd = -1;
 			}
 		}
+		if (submitted && !ok) {
+			// The submission may still be running and uses the staging buffer, the command buffer and the semaphore: wait for
+			// the queue before they are freed.
+			std::lock_guard<std::mutex> queueLock(device->graphicsQueueMutex());
+			DynamicVK::vkQueueWaitIdle(device->graphicsQueue());
+		}
 		DynamicVK::vkDestroyFence(vkDevice, fence, nullptr);
 		std::lock_guard<std::mutex> poolLock(device->oneshotCommandPoolMutex());
 		DynamicVK::vkFreeCommandBuffers(vkDevice, device->oneshotCommandPool(), 1, &commands);
@@ -150,10 +157,12 @@ namespace {
 	}
 }
 
-bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& device, const CAMetalZeroCopyEGL& egl, std::string& why) {
-	if (CAMetalZeroCopySelfTestState() == 1) {
-		return true;
-	}
+namespace {
+	std::mutex testedMutex;
+	std::set<std::pair<VkFormat, uint64_t>> tested;
+}
+
+bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& device, const CAMetalZeroCopyEGL& egl, VkFormat format, uint64_t modifier, std::string& why) {
 	if (CAMetalZeroCopySelfTestState() == 2) {
 		why = "the self-test failed before";
 		return false;
@@ -168,6 +177,12 @@ bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& devic
 		CAMetalZeroCopySetSelfTestState(1);
 		return true;
 	}
+	// Drawables of every size and format get their modifier from the driver, which may pick differently (compressed or not,
+	// by size): each (format, modifier) is tested once.
+	std::lock_guard<std::mutex> lock(testedMutex);
+	if (tested.count({ format, modifier })) {
+		return true;
+	}
 
 	const auto fail = [&](std::string reason) {
 		CAMetalZeroCopySetSelfTestState(2);
@@ -176,15 +191,15 @@ bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& devic
 	};
 
 	Indium::DMABufImage::Descriptor descriptor;
-	descriptor.format = VK_FORMAT_R8G8B8A8_UNORM;
+	descriptor.format = format;
 	descriptor.width = selfTestWidth;
 	descriptor.height = selfTestHeight;
 	descriptor.usage = CAMetalZeroCopyImageUsage;
-	descriptor.modifiers = egl.modifiers;
+	descriptor.modifiers = { modifier };
 	std::string reason;
 	auto image = Indium::DMABufImage::create(device, descriptor, &reason);
 	if (!image) {
-		return fail("cannot allocate the image: " + reason);
+		return fail("cannot allocate an image with modifier " + std::to_string(modifier) + ": " + reason);
 	}
 
 	std::vector<uint32_t> pattern(selfTestWidth * selfTestHeight);
@@ -209,13 +224,30 @@ bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& devic
 		return fail(reason);
 	}
 
-	std::vector<uint32_t> read(pattern.size(), 0);
+	// and the same copy the frames use, into a texture like the layer's, which is what is read back
 	CAMetalDrawableGLClearErrors();
-	glGetTextureImage(imported.texture, 0, GL_RGBA, GL_UNSIGNED_BYTE, static_cast<GLsizei>(read.size() * 4), read.data());
-	const GLenum error = glGetError();
+	GLuint target = 0;
+	glCreateTextures(GL_TEXTURE_2D, 1, &target);
+	glTextureStorage2D(target, 1, GL_RGBA8, selfTestWidth, selfTestHeight);
+	glCopyImageSubData(imported.texture, GL_TEXTURE_2D, 0, 0, 0, 0, target, GL_TEXTURE_2D, 0, 0, 0, 0, selfTestWidth, selfTestHeight, 1);
+	const GLenum copyGLError = glGetError();
+	const bool copyFailed = copyGLError != GL_NO_ERROR || CAMetalZeroCopyInjectedFailure() == CAMetalZeroCopyFailPoint::Copy;
+	if (!copyFailed) {
+		CAMetalDrawableGLClearErrors();
+	}
+	std::vector<uint32_t> read(pattern.size(), 0);
+	if (!copyFailed) {
+		glGetTextureImage(target, 0, GL_RGBA, GL_UNSIGNED_BYTE, static_cast<GLsizei>(read.size() * 4), read.data());
+	}
+	const GLenum error = copyFailed ? GL_NO_ERROR : glGetError();
+	glDeleteTextures(1, &target);
 	CAMetalZeroCopyDestroy(egl, imported);
+	CAMetalDrawableGLClearErrors();
+	if (copyFailed) {
+		return fail(copyGLError != GL_NO_ERROR ? "the copy of the imported image raised GL error " + std::to_string(copyGLError) : std::string("copy failure injected"));
+	}
 	if (error != GL_NO_ERROR) {
-		return fail("reading the imported texture raised GL error " + std::to_string(error));
+		return fail("reading the copy raised GL error " + std::to_string(error));
 	}
 	for (uint32_t y = 0; y < selfTestHeight; ++y) {
 		for (uint32_t x = 0; x < selfTestWidth; ++x) {
@@ -226,6 +258,7 @@ bool CAMetalZeroCopySelfTest(const std::shared_ptr<Indium::PrivateDevice>& devic
 			}
 		}
 	}
+	tested.insert({ format, modifier });
 	CAMetalZeroCopySetSelfTestState(1);
 	return true;
 }

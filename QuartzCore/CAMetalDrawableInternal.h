@@ -52,6 +52,8 @@ class CAMetalDrawableTexture: public Indium::PrivateTexture {
 	VkDeviceMemory _memory = VK_NULL_HANDLE;
 	VkImageView _imageView = VK_NULL_HANDLE;
 	GLuint _textureID = 0;
+	// the context that was current when the images were made, which the GL objects belong to (retained)
+	CGLContextObj _glContext = nullptr;
 	GLuint _memoryObject = 0;
 	Indium::PixelFormat _pixelFormat;
 	VkImage _internalImage = VK_NULL_HANDLE;

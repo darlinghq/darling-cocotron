@@ -1211,6 +1211,8 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	CGLContextObj prev = CGLGetCurrentContext();
 	CGLSetCurrentContext(NS_EXTRA(CALayer, self)->_context.glContext);
 
+	CAMetalZeroCopyFlushDeferredGLObjects(NS_EXTRA(CALayer, self)->_context.glContext);
+
 	// ask the context once whether it can wait on the drawables' semaphores
 	if (_semaphoreProbeContext != NS_EXTRA(CALayer, self)->_context.glContext) {
 		_glImportsSemaphores = CAMetalDrawableGLImportsSemaphores();
@@ -1328,7 +1330,19 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			drawable->synchronizeRender();
 
 			reportGLErrors();
+			const BOOL shared = drawable->texture()->usesDMABuf();
+			if (shared) {
+				// an imported image can be refused by the copy while it imports and reads back fine: look at the copy itself
+				CAMetalZeroCopyClearGLErrors();
+			}
 			glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
+			if (shared) {
+				std::string why;
+				if (CAMetalZeroCopyCopyFailed(why)) {
+					CAMetalZeroCopyFail(why);
+					throw CAMetalZeroCopyFallback();
+				}
+			}
 			reportGLErrors();
 			// The copy is the only read of the drawable's image: give it back to Vulkan.
 			drawable->handBack();
@@ -1499,6 +1513,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	CGLContextObj prev = CGLGetCurrentContext();
 	if (previous.glContext) {
 		CGLSetCurrentContext(previous.glContext);
+		CAMetalZeroCopyFlushDeferredGLObjects(previous.glContext);
 		if (_tex != 0) {
 			glDeleteTextures(1, &_tex);
 		}

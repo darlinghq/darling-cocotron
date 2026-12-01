@@ -54,9 +54,22 @@ namespace {
 	std::atomic<uint64_t> lastModifier { 0 };
 	std::atomic<uint32_t> lastFourcc { 0 };
 
+	// 1, true, yes and on are on; unset, empty, 0, false, no and off are off; anything else is off, with one warning
 	bool envIsSet(const char* name) {
 		const char* value = getenv(name);
-		return value && *value && strcmp(value, "0") != 0;
+		if (!value || !*value) {
+			return false;
+		}
+		static const char* const on[] = { "1", "true", "yes", "on" };
+		static const char* const off[] = { "0", "false", "no", "off" };
+		for (const char* word: on) {
+			if (!strcasecmp(value, word)) return true;
+		}
+		for (const char* word: off) {
+			if (!strcasecmp(value, word)) return false;
+		}
+		NSLog(@"CAMetalLayer: %s=%s is not 1, true, yes, on, 0, false, no or off; taken as off", name, value);
+		return false;
 	}
 }
 
@@ -108,7 +121,9 @@ CAMetalZeroCopyFailPoint CAMetalZeroCopyInjectedFailure() {
 		if (!strcmp(value, "import")) return CAMetalZeroCopyFailPoint::Import;
 		if (!strcmp(value, "selftest")) return CAMetalZeroCopyFailPoint::SelfTest;
 		if (!strcmp(value, "sync")) return CAMetalZeroCopyFailPoint::Sync;
-		NSLog(@"CAMetalLayer: DARLING_METAL_ZERO_COPY_TEST_FAIL=%s is not alloc, import, selftest or sync; ignored", value);
+		if (!strcmp(value, "copy")) return CAMetalZeroCopyFailPoint::Copy;
+		if (!strcmp(value, "framecopy")) return CAMetalZeroCopyFailPoint::FrameCopy;
+		NSLog(@"CAMetalLayer: DARLING_METAL_ZERO_COPY_TEST_FAIL=%s is not alloc, import, selftest, copy, framecopy or sync; ignored", value);
 		return CAMetalZeroCopyFailPoint::None;
 	}();
 	return point;
@@ -137,6 +152,7 @@ void CAMetalZeroCopyGetStatus(CAMetalZeroCopyStatus* status) {
 	status->selfTestPassed = selfTestState.load() == 1;
 	status->images = imageCount.load();
 	status->imagesDestroyed = imagesDestroyed.load();
+	status->glDeletesDeferred = CAMetalZeroCopyDeferredCount();
 	status->active = status->requested && !status->failed && status->images > 0;
 	status->framesZeroCopy = frames[0].load();
 	status->framesOther = frames[1].load();
