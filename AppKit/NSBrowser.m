@@ -363,6 +363,48 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     return i - 1;
 }
 
+// The rows of the column's matrix whose cells are selected (highlighted); an empty set for a column that does not exist.
+- (NSIndexSet *) selectedRowIndexesInColumn: (NSInteger) column {
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
+
+    for (NSCell *cell in [matrix selectedCells]) {
+        NSInteger row, matrixColumn;
+
+        if ([matrix getRow: &row column: &matrixColumn ofCell: cell])
+            [indexes addIndex: row];
+    }
+    return indexes;
+}
+
+// GUESS (the documentation text used does not say): an empty set clears the selection, and a set of several rows selects only
+// its first when multiple selection is not allowed.
+- (void) selectRowIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column {
+    NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
+
+    if (matrix == nil)
+        return;
+    if ([indexes count] == 0) {
+        // deselectAllCells leaves the cells highlighted, which is what selectedCells reports
+        [matrix deselectAllCells];
+        for (NSCell *cell in [matrix cells])
+            [cell setHighlighted: NO];
+        [matrix setNeedsDisplay: YES];
+        [self _reloadSelectionInColumn: column];
+        return;
+    }
+
+    [self selectRow: [indexes firstIndex] inColumn: column];
+    if ([self allowsMultipleSelection]) {
+        NSUInteger row = [indexes indexGreaterThanIndex: [indexes firstIndex]];
+
+        for (; row != NSNotFound; row = [indexes indexGreaterThanIndex: row])
+            if (row < [matrix numberOfRows])
+                [[matrix cellAtRow: row column: 0] setHighlighted: YES];
+        [matrix setNeedsDisplay: YES];
+    }
+}
+
 - (NSInteger) selectedRowInColumn: (NSInteger) column {
     return [[self matrixInColumn: column] selectedRow];
 }
