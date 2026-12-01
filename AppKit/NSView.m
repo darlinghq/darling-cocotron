@@ -109,6 +109,7 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 - (void) _removeLayerFromSuperlayer;
 - (void) _createLayersInTreeIfNeeded;
 - (void) _removeLayerBackedViewsFromTree;
+- (void) _layerBackSubviewsOverLayerBackedSiblings;
 @end
 
 @interface CADisplayLink (AppKitRefreshRate)
@@ -2957,6 +2958,37 @@ static char inputContextKey;
     [_subviews makeObjectsPerformSelector: _cmd];
 }
 
+// The root layer of a view has a native window of its own, which covers what the views without a layer
+// draw in the window's backing store. A view that overlaps a layer-backed sibling ordered below it is
+// therefore layer-backed too, so that it shows above that sibling, as it does on macOS, where the views of
+// a window are composited in one layer tree: a label over a view that only sets its layer's background
+// color, for one. The view stays layer-backed without wanting a layer.
+// Test: tests/appkit-layer-backed-sibling-overlap.m
+- (void) _layerBackSubviewsOverLayerBackedSiblings {
+    if (_layer != nil || _window == nil || !NSViewLayersEnabled)
+        return;
+
+    NSMutableArray *layerFrames = nil;
+    for (NSView *view in _subviews) {
+        if ([view isHidden])
+            continue;
+        if (view->_layer == nil && layerFrames != nil) {
+            for (NSValue *below in layerFrames) {
+                if (NSIntersectsRect([below rectValue], view->_frame)) {
+                    [view _createLayersInTreeIfNeeded];
+                    [view setNeedsDisplay: YES];
+                    break;
+                }
+            }
+        }
+        if (view->_layer != nil) {
+            if (layerFrames == nil)
+                layerFrames = [NSMutableArray array];
+            [layerFrames addObject: [NSValue valueWithRect: view->_frame]];
+        }
+    }
+}
+
 - (void) setWantsLayer: (BOOL) value {
     if (!value) {
         if (NS_EXTRA(NSView, self)->_wantsLayer) {
@@ -3688,6 +3720,8 @@ display_subviews:
 
     if (NSIsEmptyRect(rect))
         return;
+
+    [self _layerBackSubviewsOverLayerBackedSiblings];
 
     BOOL shouldFlush = NO;
 
