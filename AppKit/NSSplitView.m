@@ -995,6 +995,20 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     }
 }
 
+// PRIVATE API, needs maintainer approval (AGENTS.md sections 9 and 10).
+// GUESS: not in the public NSSplitView documentation or headers; DEVONthink's own split view subclass calls it on its layout
+// and window close paths, and with the selector missing the exception aborts the window close (quitting the application).
+// The value is the leading edge of the divider after the subview at index along the split axis (its x for a vertical
+// divider, its y otherwise) and 0 for an index with no divider after it.
+- (CGFloat) positionOfDividerAtIndex: (NSInteger) index {
+    if (index < 0 || index >= (NSInteger) [[self _arrangedList] count] - 1)
+        return 0;
+
+    NSRect rect = [self dividerRectAtIndex: (unsigned) index];
+
+    return [self isVertical] ? NSMinX(rect) : NSMinY(rect);
+}
+
 // The divider can move until the subview before it is empty (minimum) or the
 // subview after it is, leaving only the divider (maximum); a delegate may
 // narrow that range.
