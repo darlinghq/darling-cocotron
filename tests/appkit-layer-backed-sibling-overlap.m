@@ -12,8 +12,13 @@
  * must show), and a black view with a layer-backed white view added after it (the white one covers it).
  * Not measured on macOS: the expected pixels follow from the subview order.
  *
- * Needs a display (X11 or Wayland) and PIXEL_GRAB, a command taking the window title and
- * "label x y" triples (window points, top-left origin) and printing "pixel <label> RRGGBB", such as
+ * The structure behind the pixels is checked without reading any: the black view added after a layer-backed
+ * sibling it overlaps (and its own subview) has a layer, the black view added before the layer-backed
+ * sibling it overlaps, and a view that overlaps no layer-backed sibling, have none. These checks need a
+ * display (X11 or Wayland) only.
+ *
+ * The pixel checks need PIXEL_GRAB too (they are skipped, with a SKIP line, without it): a command taking
+ * the window title and "label x y" triples (window points, top-left origin) and printing "pixel <label> RRGGBB", such as
  *   PIXEL_GRAB="/Volumes/SystemRoot/usr/bin/python3 -I <host path>/quartzcore-metal-layer-plane-grab.py"
  * (with SWAYSOCK set for Wayland). No ARC. Prints PASS/FAIL lines.
  */
@@ -42,6 +47,14 @@ static NSView *whiteLayerView(NSRect frame)
 	[view setWantsLayer:YES];
 	[[view layer] setBackgroundColor:[[NSColor whiteColor] CGColor]];
 	return view;
+}
+
+static void checkLayer(NSView *view, BOOL expected, const char *what)
+{
+	BOOL layered = [view layer] != nil;
+	printf("%s %s: %s\n", layered == expected ? "PASS" : "FAIL", what, layered ? "layer-backed" : "no layer");
+	if (layered != expected)
+		failures++;
 }
 
 static void checkPixels(const char *grab)
@@ -93,11 +106,6 @@ int main(void)
 {
 	@autoreleasepool {
 		[NSApplication sharedApplication];
-		const char *grab = getenv("PIXEL_GRAB");
-		if (grab == NULL) {
-			printf("SKIP PIXEL_GRAB is not set\n");
-			return 0;
-		}
 		NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 200, 100)
 		                                               styleMask:NSWindowStyleMaskBorderless
 		                                                 backing:NSBackingStoreBuffered
@@ -106,12 +114,32 @@ int main(void)
 		[window setBackgroundColor:[NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1]];
 		NSView *container = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)] autorelease];
 		[[window contentView] addSubview:container];
-		[container addSubview:whiteLayerView(NSMakeRect(0, 0, 100, 100))];
-		[container addSubview:[[[BlackView alloc] initWithFrame:NSMakeRect(20, 20, 60, 60)] autorelease]];
-		[container addSubview:[[[BlackView alloc] initWithFrame:NSMakeRect(120, 20, 60, 60)] autorelease]];
-		[container addSubview:whiteLayerView(NSMakeRect(100, 0, 100, 100))];
+		NSView *firstWhite = whiteLayerView(NSMakeRect(0, 0, 100, 100));
+		NSView *above = [[[BlackView alloc] initWithFrame:NSMakeRect(20, 20, 60, 60)] autorelease];
+		NSView *aboveChild = [[[BlackView alloc] initWithFrame:NSMakeRect(10, 10, 20, 20)] autorelease];
+		NSView *below = [[[BlackView alloc] initWithFrame:NSMakeRect(120, 20, 60, 60)] autorelease];
+		// Added after both layer-backed siblings and overlapping neither: stays as it is.
+		NSView *apart = [[[BlackView alloc] initWithFrame:NSMakeRect(120, 70, 60, 20)] autorelease];
+		[container addSubview:firstWhite];
+		[above addSubview:aboveChild];
+		[container addSubview:above];
+		[container addSubview:below];
+		[container addSubview:whiteLayerView(NSMakeRect(100, 0, 100, 60))];
+		[container addSubview:apart];
 		[window orderFront:nil];
 		[window display];
+		checkLayer(above, YES, "a view added after a layer-backed sibling it overlaps");
+		checkLayer(aboveChild, YES, "its subview");
+		checkLayer(below, NO, "a view added before the layer-backed sibling it overlaps");
+		checkLayer(apart, NO, "a view that overlaps no layer-backed sibling ordered below it");
+		const char *grab = getenv("PIXEL_GRAB");
+		if (grab == NULL) {
+			printf("SKIP pixel checks: PIXEL_GRAB is not set\n");
+			[window orderOut:nil];
+			[window release];
+			printf("%s\n", failures ? "FAIL" : "PASS");
+			return failures ? 1 : 0;
+		}
 		[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:2]];
 		checkPixels(grab);
 		[window orderOut:nil];
