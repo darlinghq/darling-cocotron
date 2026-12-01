@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSMatrix.h>
+#import <AppKit/NSBrowser.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -1497,6 +1498,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 - (void) _setSelectedTag: (NSInteger) selectedTag {
     [self selectCellWithTag: selectedTag];
+}
+
+// PRIVATE API, needs maintainer approval (AGENTS.md sections 9 and 10). GUESS: not in the public NSMatrix or NSBrowser
+// documentation or headers. DEVONthink's column view sends it to the matrices of its columns, expecting the browser that shows them.
+// The value is the NSBrowser this matrix is a column of (the nearest NSBrowser up its superview chain), or nil for a matrix that is
+// not in a browser. With the selector missing, the exception is raised again on every tick of the application and its columns
+// view never settles.
+- (NSBrowser *) browser {
+    NSView *view;
+
+    for (view = [self superview]; view != nil; view = [view superview])
+        if ([view isKindOfClass: [NSBrowser class]])
+            return (NSBrowser *) view;
+    return nil;
 }
 
 @end
