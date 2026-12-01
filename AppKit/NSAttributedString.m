@@ -272,8 +272,27 @@ NSAttributedStringKey NSUsesScreenFontsDocumentAttribute = @"UsesScreenFonts";
 #pragma mark Retrieving Font Attribute Information
 
 - (BOOL) containsAttachments {
-    NSUInteger length = [self length], location = 0;
-    while (location < length) {
+    return [self containsAttachmentsInRange: NSMakeRange(0, [self length])];
+}
+
+// QUIRK: the scan runs from the start of the range and stops at the first attachment run, and it raises NSRangeException only when it
+// reaches an index at or past the end of the string. A range that runs past the end therefore answers YES when an attachment comes
+// before the end, raises when it does not, and an empty range at or past the end answers NO (so does a range whose end wraps around).
+// A non-empty range that starts at or past the end always raises. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 and Mac OS X 10.14.4 (tier 2), identical on both; see the ranges in the test.
+// Test: appkit-attributed-string-attachments (the quirk checks named "range past the end ...")
+- (BOOL) containsAttachmentsInRange: (NSRange) range {
+    NSUInteger length = [self length];
+    NSUInteger location = range.location, end = NSMaxRange(range);
+    if (range.length > 0 && location >= length)
+        [NSException raise: NSRangeException
+                    format: @"-[NSAttributedString containsAttachmentsInRange:]: range {%lu, %lu} out of bounds; string length %lu",
+                            (unsigned long) range.location, (unsigned long) range.length, (unsigned long) length];
+    while (location < end) {
+        if (location >= length)
+            [NSException raise: NSRangeException
+                        format: @"-[NSAttributedString containsAttachmentsInRange:]: range {%lu, %lu} out of bounds; string length %lu",
+                                (unsigned long) range.location, (unsigned long) range.length, (unsigned long) length];
         NSRange effectiveRange;
         if ([self attribute: NSAttachmentAttributeName
                     atIndex: location
