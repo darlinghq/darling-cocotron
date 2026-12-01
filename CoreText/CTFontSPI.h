@@ -147,6 +147,12 @@ CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateWithTextStyle(CFString
                                                                         CFStringRef sizeCategory,
                                                                         CFStringRef language);
 
+// CTFontDescriptorCreateWithTextStyle() with attributes added to the descriptor. NULL for a style that is not one of
+// the kCTUIFontTextStyle values. GUESS: see the definition.
+CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateWithTextStyleAndAttributes(CFStringRef style,
+                                                                                    CFStringRef sizeCategory,
+                                                                                    CFDictionaryRef attributes);
+
 // The point size of a text style, and optionally its weight (the scale of
 // kCTFontWeightTrait) and line spacing (the line height in points). 0 for a
 // style that is not known; the outputs are then left alone.
