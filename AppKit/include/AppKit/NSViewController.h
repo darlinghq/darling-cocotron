@@ -45,7 +45,7 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 - (null_unspecified NSString *) nibName;
 - (nullable NSBundle *) nibBundle;
 
-@property (retain, nonnull) NSView *view;
+@property (retain, null_resettable) NSView *view;
 @property(copy) NSArray<__kindof NSViewController *> *childViewControllers;
 @property(nullable, readonly) NSViewController *parentViewController;
 

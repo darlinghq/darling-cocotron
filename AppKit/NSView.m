@@ -109,6 +109,7 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 - (void) _removeLayerFromSuperlayer;
 - (void) _createLayersInTreeIfNeeded;
 - (void) _removeLayerBackedViewsFromTree;
+- (void) _layerBackSubviewsOverLayerBackedSiblings;
 @end
 
 @interface CADisplayLink (AppKitRefreshRate)
@@ -1712,7 +1713,9 @@ static BOOL geometryIsLayoutInput(NSView *self) {
 // Moves the native windows of the root layers in a view's subtree after the view moved or resized, since their
 // frames are in window coordinates.
 static void updateLayerContextFrames(NSView *self) {
-    [NS_EXTRA(NSView, self)->_layerContext setFrame: layerContextFrame(self)];
+    // The frame is worked out only for a view with a context: a scroll walks the whole subtree.
+    if (NS_EXTRA(NSView, self)->_layerContext != nil)
+        [NS_EXTRA(NSView, self)->_layerContext setFrame: layerContextFrame(self)];
 
     for (NSView *child in self->_subviews)
         updateLayerContextFrames(child);
@@ -1843,6 +1846,11 @@ static void postFrameChange(NSView *self) {
         _bounds = bounds;
         invalidateTransform(self);
         configureLayerGeometry(self);
+        // The native windows of the root layers below this view are placed in window coordinates, so
+        // they move with its contents when it scrolls.
+        // Test: tests/appkit-clipview-scroll-moves-layer-backed-document.m
+        for (NSView *child in _subviews)
+            updateLayerContextFrames(child);
 
         [_window invalidateCursorRectsForView: self]; // this also invalidates
                                                       // tracking areas
@@ -2957,6 +2965,42 @@ static char inputContextKey;
     [_subviews makeObjectsPerformSelector: _cmd];
 }
 
+// The root layer of a view has a native window of its own, which covers what the views without a layer
+// draw in the window's backing store. A view that overlaps a layer-backed sibling ordered below it is
+// therefore layer-backed too, so that it shows above that sibling, as it does on macOS, where the views of
+// a window are composited in one layer tree: a label over a view that only sets its layer's background
+// color, for one. The view stays layer-backed without wanting a layer. Its subviews have to follow, as
+// the ones left without a layer would draw into the backing store again, under the sibling's window.
+// A view is changed once; later displays only look at the views still without a layer, and at nothing
+// when no subview has one.
+// Test: tests/appkit-layer-backed-sibling-overlap.m
+- (void) _layerBackSubviewsOverLayerBackedSiblings {
+    if (_layer != nil || _window == nil || !NSViewLayersEnabled)
+        return;
+
+    NSRect *layerFrames = NULL;
+    NSUInteger layerCount = 0;
+    for (NSView *view in _subviews) {
+        if ([view isHidden])
+            continue;
+        if (view->_layer == nil) {
+            for (NSUInteger below = 0; below < layerCount; ++below) {
+                if (NSIntersectsRect(layerFrames[below], view->_frame)) {
+                    [view _createLayersInTreeIfNeeded];
+                    [view setNeedsDisplay: YES];
+                    break;
+                }
+            }
+        }
+        if (view->_layer != nil) {
+            if (layerFrames == NULL)
+                layerFrames = malloc(sizeof(NSRect) * [_subviews count]);
+            layerFrames[layerCount++] = view->_frame;
+        }
+    }
+    free(layerFrames);
+}
+
 - (void) setWantsLayer: (BOOL) value {
     if (!value) {
         if (NS_EXTRA(NSView, self)->_wantsLayer) {
@@ -3689,6 +3733,8 @@ display_subviews:
     if (NSIsEmptyRect(rect))
         return;
 
+    [self _layerBackSubviewsOverLayerBackedSiblings];
+
     BOOL shouldFlush = NO;
 
     if ([self canDraw]) {
@@ -4413,8 +4459,15 @@ static CGFloat backingScaleFactor(NSView *view) {
     // Test: tests/appkit-view-invalidate-intrinsic-size.m (flags after invalidation)
     if (![self translatesAutoresizingMaskIntoConstraints])
         NS_EXTRA(NSView, self)->_needsUpdateConstraints = YES;
-    layoutInputsChanged(self);
+    // Not an input change of its own: the next pass over the tree reads the size again and is skipped when it
+    // is what the last pass used, as it is for a label that gets a text of the same width.
+    NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutIntrinsicSizeInvalidated();
+    [self->_window setViewsNeedDisplay: YES];
     [[self superview] _subviewIntrinsicContentSizeDidChange: self];
+}
+
+- (uint64_t) _intrinsicInvalidatedAt {
+    return NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt;
 }
 
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
@@ -4783,6 +4836,8 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     for (int pass = 0; pass < 10; ++pass) {
         // Finish the update phase for the whole subtree before laying out any view.
         [self updateConstraintsForSubtreeIfNeeded];
+        if (pass == 0 && !NS_EXTRA(NSView, self)->_needsLayout && !DarlingLayoutPassNeeded(self, DarlingLayoutKindLayout))
+            return;
         // Changes made while the pass runs (by -layout, by observers of the new frames) are
         // laid out by the next one.
         generation = DarlingLayoutGeneration();

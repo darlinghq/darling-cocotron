@@ -277,26 +277,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [self convertRect: [self bounds] toView: _docView];
 }
 
+// One axis of -constrainScrollPoint:. The content insets extend the document on both sides: the
+// clip view scrolls until the document's edge is the inset away from its own, so with a leading
+// inset the bounds origin goes below the document's.
+// Test: tests/appkit-clipview-content-insets-scroll-range.m
+static CGFloat constrainedScrollOrigin(CGFloat origin, CGFloat length, CGFloat documentMin, CGFloat documentMax,
+                                       CGFloat insetBefore, CGFloat insetAfter) {
+    CGFloat lowest = documentMin - insetBefore;
+    CGFloat highest = documentMax + insetAfter - length;
+
+    if (highest < lowest || origin < lowest)
+        return lowest;
+    return MIN(origin, highest);
+}
+
 - (NSPoint) constrainScrollPoint: (NSPoint) point {
     NSRect bounds = [self bounds];
     NSRect docFrame = [[self documentView] frame];
+    NSEdgeInsets insets = NS_EXTRA(NSClipView, self)->_contentInsets;
+    BOOL flipped = [self isFlipped];
 
-    if (point.y < docFrame.origin.y)
-        point.y = docFrame.origin.y;
-
-    if (point.x < docFrame.origin.x)
-        point.x = docFrame.origin.x;
-
-    if (docFrame.size.height < bounds.size.height)
-        point.y = docFrame.origin.y;
-    else if (point.y + bounds.size.height > NSMaxY(docFrame))
-        point.y = NSMaxY(docFrame) - bounds.size.height;
-
-    if (docFrame.size.width < bounds.size.width)
-        point.x = docFrame.origin.x;
-    else if (point.x + bounds.size.width > NSMaxX(docFrame))
-        point.x = NSMaxX(docFrame) - bounds.size.width;
-
+    point.x = constrainedScrollOrigin(point.x, bounds.size.width, NSMinX(docFrame), NSMaxX(docFrame), insets.left,
+                                      insets.right);
+    point.y = constrainedScrollOrigin(point.y, bounds.size.height, NSMinY(docFrame), NSMaxY(docFrame),
+                                      flipped ? insets.top : insets.bottom, flipped ? insets.bottom : insets.top);
     return point;
 }
 

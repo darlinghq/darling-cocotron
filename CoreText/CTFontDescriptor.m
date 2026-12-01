@@ -616,6 +616,10 @@ static const KTTextStyleMetrics *textStyleMetrics(CFStringRef style)
         { &kCTUIFontTextStyleCaption1, 10, &kCTFontWeightRegular, 13, 12, &kCTFontWeightRegular, 16 },
         { &kCTUIFontTextStyleShortCaption1, 10, &kCTFontWeightRegular, 11, 12, &kCTFontWeightRegular, 14 },
         { &kCTUIFontTextStyleCaption2, 10, &kCTFontWeightMedium, 13, 11, &kCTFontWeightRegular, 13 },
+        // The same values on every platform at every category up to the default one (observed on macOS 26.7.3).
+        { &kCTUIFontTextStyleExtraLargeTitle, 36, &kCTFontWeightBold, 42, 36, &kCTFontWeightBold, 42 },
+        { &kCTUIFontTextStyleExtraLargeTitle2, 28, &kCTFontWeightBold, 34, 28, &kCTFontWeightBold, 34 },
+        { &kCTUIFontTextStyleCaption3, 10.5, &kCTFontWeightMedium, 14, 10.5, &kCTFontWeightMedium, 14 },
     };
     if (style == NULL || CFGetTypeID(style) != CFStringGetTypeID())
         return NULL;
