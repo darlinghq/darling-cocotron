@@ -73,7 +73,56 @@ static void CGPathApplyBlockTrampoline(void *info, const CGPathElement *element)
 void CGPathApplyWithBlock(CGPathRef self, CGPathApplyBlock block) {
     CGPathApply(self, (__bridge void *)block, CGPathApplyBlockTrampoline);
 }
+
+// GUESS (not in the public documentation): the private CGPathApplyWithBlock2 is taken to be CGPathApplyWithBlock with a
+// second block parameter, a bool the block sets to end the walk early. Once the block has set it, it is not called again.
+typedef struct {
+    CGPathApplyStoppableBlock block;
+    bool stop;
+} CGPathApplyStoppableState;
+
+static void CGPathApplyStoppableTrampoline(void *info, const CGPathElement *element) {
+    CGPathApplyStoppableState *state = info;
+    if (!state->stop)
+        state->block(element, &state->stop);
+}
+
+void CGPathApplyWithBlock2(CGPathRef self, CGPathApplyStoppableBlock block) {
+    if (self == NULL || block == NULL)
+        return;
+    CGPathApplyStoppableState state = { block, false };
+    CGPathApply(self, &state, CGPathApplyStoppableTrampoline);
+}
 #endif
+
+// GUESS (not in the public documentation, but WebKit declares CGPathGetNumberOfElements): the number of elements
+// CGPathApply visits, and the number of points they carry (move 1, line 1, quad curve 2, curve 3, close 0).
+static void CGPathCountElementsFunction(void *info, const CGPathElement *element) {
+    (void)element;
+    (*(size_t *)info)++;
+}
+
+static void CGPathCountPointsFunction(void *info, const CGPathElement *element) {
+    switch (element->type) {
+    case kCGPathElementMoveToPoint:
+    case kCGPathElementAddLineToPoint: *(size_t *)info += 1; break;
+    case kCGPathElementAddQuadCurveToPoint: *(size_t *)info += 2; break;
+    case kCGPathElementAddCurveToPoint: *(size_t *)info += 3; break;
+    case kCGPathElementCloseSubpath: break;
+    }
+}
+
+size_t CGPathGetNumberOfElements(CGPathRef self) {
+    size_t count = 0;
+    CGPathApply(self, &count, CGPathCountElementsFunction);
+    return count;
+}
+
+size_t CGPathGetNumberOfPoints(CGPathRef self) {
+    size_t count = 0;
+    CGPathApply(self, &count, CGPathCountPointsFunction);
+    return count;
+}
 
 CGMutablePathRef CGPathCreateMutableCopy(CGPathRef self) {
     return (CGMutablePathRef)O2PathCreateMutableCopy((O2PathRef)self);
