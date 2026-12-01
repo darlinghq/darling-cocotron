@@ -67,9 +67,27 @@ int main(void) {
         ValueSizedSlider *sized = [[ValueSizedSlider alloc] initWithFrame:NSMakeRect(0, 0, 200, 20)];
         [sized setMinValue:0];
         [sized setMaxValue:100];
+#ifdef DARLING
+        // Darling's own choice, not something observed on macOS (where a slider's size has no reason to follow its value):
+        // a subclass that works out its own size may use the value, so its value changes still invalidate it.
         valueSizedInvalidations = 0;
         [sized setDoubleValue:10];
         CHECK(valueSizedInvalidations >= 1);
+#endif
+
+        // Tick marks change the thickness, so setting them invalidates once, and a value change after them does not.
+        CountingSlider *ticks = [[CountingSlider alloc] initWithFrame:NSMakeRect(0, 0, 200, 40)];
+        [ticks setMinValue:0];
+        [ticks setMaxValue:100];
+        NSSize plain = [ticks intrinsicContentSize];
+        sliderInvalidations = 0;
+        [ticks setNumberOfTickMarks:5];
+        CHECK(sliderInvalidations == 1);
+        CHECK([ticks intrinsicContentSize].height != plain.height);
+        [ticks setTickMarkPosition:NSTickMarkAbove];
+        CHECK(sliderInvalidations == 2);
+        [ticks setDoubleValue:3];
+        CHECK(sliderInvalidations == 2);
 
         CountingField *field = [[CountingField alloc] initWithFrame:NSMakeRect(0, 0, 200, 20)];
         [field setStringValue:@"0:01"];
