@@ -19,6 +19,9 @@
  *   formats   BGRA8Unorm, RGBA8Unorm (when the layer takes it) and RGBA16Float
  *   sizes     1x1, 2x2, 61x37, 1280x720, 1921x1081 and 3840x2160
  *   leaks     2500 frames, then the layer is torn down: no file descriptor and no memory is left over
+ *   gl        a GL view and no Metal: nothing of the zero-copy path is created, the view draws
+ *   mixed     a GL view next to a CAMetalLayer view in one window
+ *   gl-import a GL texture imported into Metal: SKIP that documents the gap
  *   teardown  layers made and destroyed in turn: the descriptor count settles
  *   perf      times presents per second and CPU time for 1280x720 (and ZC_PERF_SIZE=WxH), printed as PERF lines
  *
@@ -327,10 +330,24 @@ static void scenarioPerf(void) {
 	destroyLayer();
 }
 
+#include "quartzcore-metal-zero-copy-gl.h"
+
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		const char *scenario = argc > 1 ? argv[1] : "basic";
 		setenv("DARLING_METAL_ZERO_COPY_TEST_VERIFY", "1", 0);
+		// the GL scenarios must not create a Metal device (and with it a Vulkan instance)
+		if (!strcmp(scenario, "gl-import")) {
+			scenarioGLImport();
+			return 0;
+		}
+		if (!strcmp(scenario, "gl")) {
+			scenarioGL();
+			printState(scenario);
+			checkExpectedState();
+			printf("%s\n", failures == 0 ? "PASS" : "FAIL");
+			return failures ? 1 : 0;
+		}
 		device = MTLCreateSystemDefaultDevice();
 		if (device == nil) {
 			printf("SKIP: no Metal device\n");
@@ -351,6 +368,7 @@ int main(int argc, char **argv) {
 		else if (!strcmp(scenario, "leaks")) scenarioLeaks();
 		else if (!strcmp(scenario, "perf")) scenarioPerf();
 		else if (!strcmp(scenario, "teardown")) scenarioTeardown();
+		else if (!strcmp(scenario, "mixed")) scenarioMixed();
 		else {
 			fprintf(stderr, "FAIL: unknown scenario %s\n", scenario);
 			return 2;
