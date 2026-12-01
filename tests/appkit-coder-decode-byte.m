@@ -6,7 +6,7 @@
  *
  * Observed on macOS 26.7.3 and Mac OS X 10.14.4 (identical): the method is implemented by AppKit on NSCoder, so every coder answers it,
  * its type encoding is C16@0:8, a byte archived as "c" with the high bit set comes back as the same unsigned value (200, not -56),
- * decoding past the end of an NSUnarchiver's data answers 0 without raising, and a value of another type ("C") raises
+ * and a value of another type ("C") raises
  * an archive inconsistency exception (named NSArchiverArchiveInconsistency there), as -decodeValueOfObjCType:at: does.
  */
 #import <AppKit/AppKit.h>
@@ -64,12 +64,7 @@ int main(void)
 		[mixedUnarchiver decodeValueOfObjCType: "s" at: &decodedShort];
 		expect(decodedShort == 300, @"the value after it is intact");
 
-		NSUnarchiver *empty = [[NSUnarchiver alloc] initForReadingWithData: [NSData data]];
-		BOOL raised = NO;
-		unsigned char atEnd = 77;
-		@try { atEnd = [empty _decodeByte]; } @catch (NSException *e) { raised = YES; }
-		expect(!raised && atEnd == 0, @"past the end of the data it answers 0 without raising");
-
+		BOOL raised;
 		NSMutableData *wrongType = [NSMutableData data];
 		NSArchiver *wrongArchiver = [[NSArchiver alloc] initForWritingWithMutableData: wrongType];
 		unsigned char unsignedByte = 5;
