@@ -85,9 +85,8 @@ APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextList;
 
 @class NSUndoTyping;
 
-// GUESS: the documentation lists the cases none, default, complete and limited; it was not consulted for raw values, so
-// the numbers below are unverified and an application compiled against the real ones may see another case. Only stored
-// and returned: there are no Writing Tools in Darling.
+// How Writing Tools may act on a text view (macOS 15). Only stored and returned: there are no Writing Tools in Darling.
+// The cases and their values are those of the macOS 26.7.3 SDK header (NSTextCheckingClient.h).
 typedef NS_ENUM(NSInteger, NSWritingToolsBehavior) {
     NSWritingToolsBehaviorNone = -1,
     NSWritingToolsBehaviorDefault = 0,
@@ -216,7 +215,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
 @property(nonatomic) BOOL acceptsGlyphInfo;
 
-// Stored only: there are no Writing Tools. The default is NSWritingToolsBehaviorDefault.
+// Stored only: there are no Writing Tools. The default is NSWritingToolsBehaviorDefault (also on a field editor).
 @property(nonatomic) NSWritingToolsBehavior writingToolsBehavior API_AVAILABLE(macos(15.0));
 
 - (void) setNeedsDisplayInRect: (NSRect) rect avoidAdditionalLayout: (BOOL) avoidLayout;

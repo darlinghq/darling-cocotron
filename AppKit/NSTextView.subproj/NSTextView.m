@@ -5130,8 +5130,8 @@ enum {
     NS_EXTRA(NSTextView, self)->_usesRolloverButtonDisabled = !value;
 }
 
-// GUESS: the default is NSWritingToolsBehaviorDefault (0, the zeroed storage), the setter stores any value, and nothing
-// acts on it. An application sets it on its field editors; with the selector missing the exception aborts the process.
+// The default is NSWritingToolsBehaviorDefault, also for a field editor (observed black-box on macOS 26.7.3, tier 2; probe
+// cr1201c/probe1.m "tv"); the setter stores the value and nothing acts on it. Test: appkit-textview-writing-tools-behavior.
 - (NSWritingToolsBehavior) writingToolsBehavior {
     return NS_EXTRA(NSTextView, self)->_writingToolsBehavior;
 }
