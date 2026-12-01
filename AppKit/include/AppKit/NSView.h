@@ -142,6 +142,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSFocusRingType _focusRingType;
 
         BOOL _wantsLayer;
+        BOOL _layerIsHosted;
         NSArray *_contentFilters;
         CIFilter *_compositingFilter;
         NSViewLayerContentsPlacement _layerContentsPlacement;

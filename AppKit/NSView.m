@@ -3052,6 +3052,9 @@ static char inputContextKey;
                 [self _createLayerContextIfNeeded];
         }
 
+        NS_EXTRA(NSView, self)->_layerIsHosted =
+                _layer != nil && ![_layer isKindOfClass: [NSViewBackingLayer class]];
+
         [_subviews
                 makeObjectsPerformSelector: @selector(_addLayerToSuperlayer)];
         [self _updateLayerVisibility];
@@ -3439,7 +3442,9 @@ static NSView *viewBeingPrinted = nil;
     NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
     CGContextRef context = [graphicsContext graphicsPort];
 
-    if (viewBeingPrinted == nil && _layer != nil) {
+    // A layer the client set (-setLayer:) draws its own contents, as a layer-hosting view's layer does: the bitmap the
+    // view drew (nothing, for a view whose drawing goes through its layer) must not replace them.
+    if (viewBeingPrinted == nil && _layer != nil && !NS_EXTRA(NSView, self)->_layerIsHosted) {
         CGImageRef image = CGBitmapContextCreateImage(context);
         [_layer setContents:(id)image];
         CGImageRelease(image);
