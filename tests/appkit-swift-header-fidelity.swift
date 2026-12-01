@@ -23,9 +23,10 @@ final class Animator {
 }
 let context: NSAnimationContext = NSAnimationContext.current
 
-// NSFontDescriptor.object(forKey:) takes an attribute name, so the typed constants work.
+// NSFontDescriptor.object(forKey:) takes an attribute name, so the typed constants work, and answers Any?.
 func featureSettings(of font: NSFont) -> Any? {
-    font.fontDescriptor.object(forKey: .featureSettings)
+    let settings: Any? = font.fontDescriptor.object(forKey: .featureSettings)
+    return settings
 }
 
 // -[NSImage CGImageForProposedRect:context:hints:] does not retain its result, so Swift sees CGImage?, not Unmanaged<CGImage>?.
@@ -34,8 +35,11 @@ func cgImage(of image: NSImage) -> CGImage? {
     return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
 }
 
-// NSViewController.view is null_resettable: it is an implicitly unwrapped NSView and can be tested.
+// NSViewController.view is null_resettable: Swift imports it as an implicitly unwrapped NSView, which code written for a
+// non-optional view and code that tests it for nil both accept. Going through an Optional constant typechecks against
+// an SDK where the view is non-optional too (macOS 26's).
 func hostedView(of controller: NSViewController) -> NSView? {
-    guard let view = controller.view else { return nil }
+    let hosted: NSView? = controller.view
+    guard let view = hosted else { return nil }
     return view
 }
