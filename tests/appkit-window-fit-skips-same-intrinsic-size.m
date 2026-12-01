@@ -1,5 +1,5 @@
 // An intrinsic size that was invalidated and is the same when read again does not have the constraints of the
-// window solved again. GoPro Player moves a scrubber and sets a clock label (another text of the same width)
+// window solved again. A playback control bar moves a scrubber and sets a clock label (another text of the same width)
 // many times a second; every one of those called -invalidateIntrinsicContentSize, and each display cycle then
 // solved the whole window twice (the fit of the window and the layout), 1.4 to 2.3 s each in a Debug build,
 // so the main thread did nothing else.
