@@ -27,6 +27,13 @@ row() { # stack flag label expect envextra scenario [wantfail]
 	state=$(grep -E '^STATE ' "$out" | tail -1 | sed 's/^STATE [a-z-]* //; s/ modifier=.*selftest=/ selftest=/; s/ reason=.*/ reason=.../')
 	status=${last:-"FAIL (no verdict)"}
 	lines=$(grep -c 'zero-copy DMA-BUF path disabled' "$out")
+	# a stack whose EGL cannot import dma-bufs (or whose GL cannot do what the path needs) turns the path off at the first drawable
+	# with a reason that says so: a row that expects the path active is skipped there, not failed
+	if [ "$expect" = active ] && echo "$state" | grep -q 'zero-copy=fallback' && grep -qE 'disabled for this process: (EGL lacks|the host.s libEGL|no EGL display|EGL imports no|every modifier EGL|EGL advertises|the Metal device)' "$out"; then
+		reason=$(grep -o 'disabled for this process: [^;]*' "$out" | head -1)
+		printf '%-7s %-3s %-26s SKIP: %s\n' "$stack" "$flag" "$label" "$reason"
+		return
+	fi
 	if [ "$wantfail" = 1 ]; then
 		case $status in FAIL*) status="PASS (negative control: the test failed as it must)";; *) status="FAIL (negative control: the test did not notice)";; esac
 	fi
@@ -50,7 +57,7 @@ for stack in $STACKS; do
 		done
 	done
 	# each fallback trigger: one log line, the CPU path takes over, frames keep presenting
-	for kind in alloc import selftest sync; do
+	for kind in alloc import selftest copy framecopy sync; do
 		row "$stack" on "fallback-$kind" fallback "DARLING_METAL_ZERO_COPY_TEST_FAIL=$kind" basic
 		lines=$(grep -c 'zero-copy DMA-BUF path disabled' "$LOG/$stack-on-fallback-$kind.log")
 		if [ "$lines" != 1 ]; then echo "FAIL fallback-$kind logged $lines disable lines, not 1"; fails=$((fails + 1)); fi

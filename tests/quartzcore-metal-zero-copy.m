@@ -13,7 +13,8 @@
  *   resize    the drawable size changes between frames, down to 1x1 and up to odd sizes
  *   pool      the whole pool is presented without letting the compositor run, drawables are presented out of order,
  *             held for different times, and dropped without being presented
- *   sync      each frame is preceded by tens of milliseconds of GPU work so that the compositor reads the drawable
+ *   sync      (ZC_BUSY GPU copies per frame, 40 by default: enough for lavapipe, too few for an Asahi GPU, which the runner gives
+ *             400) each frame is preceded by tens of milliseconds of GPU work so that the compositor reads the drawable
  *             while the GPU is still rendering it: a compositor that does not wait for the rendering shows the
  *             previous frame
  *   formats   BGRA8Unorm, RGBA8Unorm (when the layer takes it) and RGBA16Float
@@ -22,6 +23,7 @@
  *   gl        a GL view and no Metal: nothing of the zero-copy path is created, the view draws
  *   mixed     a GL view next to a CAMetalLayer view in one window
  *   gl-import a GL texture imported into Metal: SKIP that documents the gap
+ *   resizeleak  300 resizes between four sizes, a pool per frame: the replaced drawables' images and descriptors are released
  *   teardown  layers made and destroyed in turn: the descriptor count settles
  *   perf      times presents per second and CPU time for 1280x720 (and ZC_PERF_SIZE=WxH), printed as PERF lines
  *
@@ -271,6 +273,69 @@ static void printDescriptorKinds(void) {
 	printf("\n");
 }
 
+// How many of the host process's descriptors are DMA-BUFs.
+static int dmabufDescriptors(void) {
+	DIR *dir = opendir("/Volumes/SystemRoot/proc/self/fd");
+	if (dir == NULL)
+		return -1;
+	int count = 0;
+	struct dirent *entry;
+	while ((entry = readdir(dir)) != NULL) {
+		if (entry->d_name[0] == '.')
+			continue;
+		char path[300], target[200];
+		snprintf(path, sizeof path, "/Volumes/SystemRoot/proc/self/fd/%s", entry->d_name);
+		ssize_t n = readlink(path, target, sizeof target - 1);
+		if (n > 0 && strncmp(target, "/dmabuf", 7) == 0)
+			count++;
+	}
+	closedir(dir);
+	return count;
+}
+
+// A window whose layer is resized over and over, as when a view is dragged: a few sizes, back and forth, an application that
+// drains an autorelease pool every frame. The images and descriptors of the drawables that a resize replaces must go with
+// them: what stays is the drawables of the current size (and the one that is shown), not one set per resize.
+static void scenarioResizeLeak(void) {
+	const CGSize sizes[] = { {64, 48}, {100, 60}, {61, 37}, {128, 96} };
+	makeLayer(sizes[0], MTLPixelFormatBGRA8Unorm);
+	int middleDescriptors = 0;
+	uint64_t middleLive = 0;
+	BOOL ok = YES;
+	for (int round = 0; round < 300; round++) {
+		layer.drawableSize = sizes[round % 4];
+		for (int k = 0; k < 2; k++) {
+			@autoreleasepool {
+				ok = showAndCheck(round * 2 + k + 1, 0, @"resize leak") && ok;
+			}
+		}
+		if (round == 100) {
+			CAMetalZeroCopyStatus status;
+			CAMetalZeroCopyGetStatus(&status);
+			middleDescriptors = dmabufDescriptors();
+			middleLive = status.images - status.imagesDestroyed;
+		}
+	}
+	spin(0.5);
+	CAMetalZeroCopyStatus status;
+	CAMetalZeroCopyGetStatus(&status);
+	const uint64_t live = status.images - status.imagesDestroyed;
+	const int descriptors = dmabufDescriptors();
+	printf("INFO after 100 resizes: %llu DMA-BUF images alive, %d DMA-BUF descriptors; after 300: %llu alive, %d descriptors (%llu made, %llu released, %llu GL deletes deferred to the compositor)\n",
+		(unsigned long long)middleLive, middleDescriptors, (unsigned long long)live, descriptors, (unsigned long long)status.images, (unsigned long long)status.imagesDestroyed, (unsigned long long)status.glDeletesDeferred);
+	expect(ok, "frames are right through every resize");
+	if (status.images == 0) {
+		printf("SKIP no DMA-BUF image was made (zero-copy is not active): nothing to count\n");
+	} else {
+		expect(live <= 12, "the DMA-BUF images of replaced drawables are released (at most a pool and a half stay)");
+		if (descriptors >= 0)
+			expect(descriptors <= middleDescriptors + 8, "the DMA-BUF descriptors do not grow with the number of resizes");
+	}
+	destroyLayer();
+	for (int i = 0; i < 20; i++)
+		spin(0.05);
+}
+
 static void scenarioTeardown(void) {
 	int counts[8] = {};
 	int layersReleased = 0;
@@ -384,6 +449,7 @@ int main(int argc, char **argv) {
 				scenarioPerf();
 		}
 		else if (!strcmp(scenario, "teardown")) scenarioTeardown();
+		else if (!strcmp(scenario, "resizeleak")) scenarioResizeLeak();
 		else if (!strcmp(scenario, "mixed")) scenarioMixed();
 		else {
 			fprintf(stderr, "FAIL: unknown scenario %s\n", scenario);
