@@ -675,12 +675,15 @@ CTFontDescriptorRef CTFontDescriptorCreateWithTextStyle(CFStringRef style, CFStr
     return descriptorAddingAttribute(descriptor, kCTFontDescriptorTextStyleAttribute, style);
 }
 
-// GUESS (rung 6): no public header or documentation gives the signature of
-// CTFontDescriptorCreateWithTextStyleAndAttributes. SwiftUI calls it with a text style, a content size category and
-// a dictionary of attributes (a traits dictionary with a weight or a UI font design, a legibility weight). It is taken
-// to be CTFontDescriptorCreateWithTextStyle() with those attributes merged in. They do not change the size of the
-// style, and a weight in them only reaches the font through CTFontCreateWithFontDescriptor() as far as that honors it.
-// Test: tests/coretext-system-font-descriptor.c
+// CTFontDescriptorCreateWithTextStyleAndAttributes() is not declared by a public header. Called as (style,
+// sizeCategory, attributes) on macOS 26.7.3 it answers the descriptor of the text style with the attributes merged
+// in: the size of the style is kept, a size attribute replaces it, and a kCTFontWeightTrait of 0.4 gives the bold
+// face of the system UI font in the size of the style. That is what this does, as the composition of
+// CTFontDescriptorCreateWithTextStyle() and CTFontDescriptorCreateCopyWithAttributes().
+// QUIRK: macOS answers a descriptor for a style it does not know (named Helvetica) and for a NULL style, where
+// CTFontDescriptorCreateWithTextStyle() of this implementation, and so this, answers NULL. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Not changed here: tests/coretext-spi-descriptors.c pins the NULL of the base.
+// Test: tests/coretext-system-font-descriptor.c (testTextStyleWithAttributes)
 CTFontDescriptorRef CTFontDescriptorCreateWithTextStyleAndAttributes(CFStringRef style, CFStringRef sizeCategory,
                                                                      CFDictionaryRef attributes)
 {
