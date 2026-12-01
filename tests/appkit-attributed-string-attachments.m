@@ -1,7 +1,7 @@
 /*
 Guest test: -[NSAttributedString containsAttachmentsInRange:] (public AppKit API) is YES when an NSAttachmentAttributeName run lies in
-the range. A text storage subclass of a note app asks it while text is edited; it was an unrecognized selector. A range outside the
-string raises NSRangeException (GUESS: not documented). The scan stops at the first attachment, which matters for a text storage whose
+the range. A text storage subclass asks it while text is edited; it was an unrecognized selector. The range semantics at the end of the
+string are an observed quirk of macOS 26.7.3 and Mac OS X 10.14.4 (see the QUIRK comment at the method). The scan stops at the first attachment, which matters for a text storage whose
 attribute lookups are expensive.
 
 Deletion probe: remove the method and the run stops with an unrecognized selector; remove the early return and the lookup count check fails.
@@ -37,16 +37,29 @@ int main(void) {
     expect(![text containsAttachmentsInRange:NSMakeRange(0, 2)], "a range before it does not");
     expect(![text containsAttachmentsInRange:NSMakeRange(3, 3)], "a range after it does not");
     expect(![text containsAttachmentsInRange:NSMakeRange(0, 0)], "an empty range does not");
+    // QUIRK checks (see the comment at -containsAttachmentsInRange:): a range that runs past the end answers YES when an attachment comes
+    // before the end and raises NSRangeException when it does not; observed on macOS 26.7.3 and Mac OS X 10.14.4.
+    expect([text containsAttachmentsInRange:NSMakeRange(1, 100)], "quirk: range past the end answers YES when an attachment comes first");
+    expect([text containsAttachmentsInRange:NSMakeRange(2, 100)], "quirk: the same when the range starts at the attachment");
+    expect([text containsAttachmentsInRange:NSMakeRange(0, NSUIntegerMax)], "quirk: the same for the longest range from 0");
     BOOL raised = NO;
-    @try { [text containsAttachmentsInRange:NSMakeRange(1, 100)]; } @catch (NSException *e) { raised = [[e name] isEqual:NSRangeException]; }
-    expect(raised, "a range past the end raises NSRangeException");
+    @try { [text containsAttachmentsInRange:NSMakeRange(3, 100)]; } @catch (NSException *e) { raised = [[e name] isEqual:NSRangeException]; }
+    expect(raised, "quirk: range past the end raises NSRangeException when no attachment comes first");
     raised = NO;
-    @try { [text containsAttachmentsInRange:NSMakeRange(1, NSUIntegerMax)]; } @catch (NSException *e) { raised = [[e name] isEqual:NSRangeException]; }
-    expect(raised, "and so does a length that would overflow");
-    expect(![text containsAttachmentsInRange:NSMakeRange(6, 0)], "an empty range at the end of the string is valid and has none");
+    @try { [text containsAttachmentsInRange:NSMakeRange(6, 1)]; } @catch (NSException *e) { raised = [[e name] isEqual:NSRangeException]; }
+    expect(raised, "quirk: a non-empty range starting at the end raises");
     raised = NO;
-    @try { [text containsAttachmentsInRange:NSMakeRange(7, 0)]; } @catch (NSException *e) { raised = [[e name] isEqual:NSRangeException]; }
-    expect(raised, "an empty range past the end raises");
+    @try { [text containsAttachmentsInRange:NSMakeRange(NSUIntegerMax, 1)]; } @catch (NSException *e) { raised = [[e name] isEqual:NSRangeException]; }
+    expect(raised, "quirk: a non-empty range starting at the largest index raises");
+    expect(![text containsAttachmentsInRange:NSMakeRange(1, NSUIntegerMax)], "quirk: a range whose end wraps around scans nothing");
+    expect(![text containsAttachmentsInRange:NSMakeRange(6, 0)], "an empty range at the end of the string has none");
+    expect(![text containsAttachmentsInRange:NSMakeRange(7, 0)], "quirk: an empty range past the end has none and does not raise");
+    expect(![text containsAttachmentsInRange:NSMakeRange(20, 0)], "quirk: nor does an empty range far past the end");
+    NSAttributedString *empty = [[[NSAttributedString alloc] initWithString:@""] autorelease];
+    expect(![empty containsAttachmentsInRange:NSMakeRange(0, 0)], "an empty string has none");
+    raised = NO;
+    @try { [empty containsAttachmentsInRange:NSMakeRange(0, 1)]; } @catch (NSException *e) { raised = [[e name] isEqual:NSRangeException]; }
+    expect(raised, "and a range of one character in it raises");
     expect([text containsAttachments], "-containsAttachments is the same question for the whole string");
 
     CountingText *counting = [[[CountingText alloc] initWithString:@"abcdefghij"] autorelease];
