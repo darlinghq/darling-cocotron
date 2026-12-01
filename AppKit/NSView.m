@@ -1712,7 +1712,9 @@ static BOOL geometryIsLayoutInput(NSView *self) {
 // Moves the native windows of the root layers in a view's subtree after the view moved or resized, since their
 // frames are in window coordinates.
 static void updateLayerContextFrames(NSView *self) {
-    [NS_EXTRA(NSView, self)->_layerContext setFrame: layerContextFrame(self)];
+    // The frame is worked out only for a view with a context: a scroll walks the whole subtree.
+    if (NS_EXTRA(NSView, self)->_layerContext != nil)
+        [NS_EXTRA(NSView, self)->_layerContext setFrame: layerContextFrame(self)];
 
     for (NSView *child in self->_subviews)
         updateLayerContextFrames(child);
