@@ -1,98 +1,88 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // CoreText constants that SwiftUI imports (Font.TextStyle.extraLargeTitle, .extraLargeTitle2 and .caption3, and
-// Font.Width.compressed) and that were not exported. Their values are not known (not in the public documentation, not
-// observed), so this test does not pin them: it checks that each symbol is exported, that each text style is a non-empty
-// CFString that differs from every other text style (they are compared as keys), that the width sits where its name puts
-// it between the other widths, and that the new styles are unknown to the style metrics like any unknown style.
+// Font.Width.compressed) and that were not exported. The expected values were observed on macOS 26.7.3 (black box): the
+// strings of the three text styles, the width -0.3, and the point size, weight and line height of each style (the same
+// on every platform at the default content size category).
 // Build: clang -framework CoreText -framework Foundation coretext-swiftui-text-style-width-constants.m (no ARC)
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <stdio.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
-
-static const char *textStyles[] = {
-    "kCTUIFontTextStyleExtraLargeTitle", "kCTUIFontTextStyleExtraLargeTitle2", "kCTUIFontTextStyleCaption3",
-    "kCTUIFontTextStyleTitle0", "kCTUIFontTextStyleTitle1", "kCTUIFontTextStyleTitle2", "kCTUIFontTextStyleTitle3",
-    "kCTUIFontTextStyleTitle4", "kCTUIFontTextStyleHeadline", "kCTUIFontTextStyleSubhead", "kCTUIFontTextStyleBody",
-    "kCTUIFontTextStyleFootnote", "kCTUIFontTextStyleCaption1", "kCTUIFontTextStyleCaption2",
-    "kCTUIFontTextStyleShortHeadline", "kCTUIFontTextStyleShortBody", "kCTUIFontTextStyleShortSubhead",
-    "kCTUIFontTextStyleShortFootnote", "kCTUIFontTextStyleShortCaption1", "kCTUIFontTextStyleTallBody",
-    "kCTUIFontTextStyleCallout", "kCTUIFontTextStyleFootnote2",
-};
-#define STYLE_COUNT (sizeof(textStyles) / sizeof(textStyles[0]))
 
 static CFStringRef styleValue(const char *symbol) {
     CFStringRef *p = dlsym(RTLD_DEFAULT, symbol);
     return p ? *p : NULL;
 }
 
-static CGFloat widthValue(const char *symbol, int *found) {
-    CGFloat *p = dlsym(RTLD_DEFAULT, symbol);
-    *found = p != NULL;
-    return p ? *p : 0;
-}
+static BOOL near(CGFloat a, CGFloat b) { return fabs((double)a - (double)b) < 1e-6; }
 
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
 
-    CFStringRef values[STYLE_COUNT];
-    for (size_t i = 0; i < STYLE_COUNT; i++) {
-        values[i] = styleValue(textStyles[i]);
-        if (values[i] == NULL || CFGetTypeID(values[i]) != CFStringGetTypeID() || CFStringGetLength(values[i]) == 0) {
-            fprintf(stderr, "FAIL %s is missing or not a non-empty CFString\n", textStyles[i]);
+    static const struct { const char *symbol; const char *value; CGFloat size, weight, line; } styles[] = {
+        { "kCTUIFontTextStyleExtraLargeTitle", "UICTFontTextStyleExtraLargeTitle", 36, 0.4, 42 },
+        { "kCTUIFontTextStyleExtraLargeTitle2", "UICTFontTextStyleExtraLargeTitle2", 28, 0.4, 34 },
+        { "kCTUIFontTextStyleCaption3", "UICTFontTextStyleCaption3", 10.5, 0.23, 14 },
+    };
+    CGFloat (*styleSize)(CFStringRef, CFTypeRef, int, CGFloat *, CGFloat *) =
+        dlsym(RTLD_DEFAULT, "CTFontDescriptorGetTextStyleSize");
+    CTFontDescriptorRef (*withStyle)(CFStringRef, CFStringRef, CFStringRef) =
+        dlsym(RTLD_DEFAULT, "CTFontDescriptorCreateWithTextStyle");
+    CHECK(styleSize != NULL);
+    CHECK(withStyle != NULL);
+    for (size_t i = 0; i < sizeof(styles) / sizeof(styles[0]); i++) {
+        CFStringRef value = styleValue(styles[i].symbol);
+        if (value == NULL || CFGetTypeID(value) != CFStringGetTypeID()) {
+            fprintf(stderr, "FAIL %s is missing or not a CFString\n", styles[i].symbol);
             failures++;
-            values[i] = NULL;
+            continue;
         }
-    }
-    for (size_t i = 0; i < STYLE_COUNT; i++) {
-        for (size_t j = i + 1; j < STYLE_COUNT; j++) {
-            if (values[i] != NULL && values[j] != NULL && CFEqual(values[i], values[j])) {
-                fprintf(stderr, "FAIL %s equals %s\n", textStyles[i], textStyles[j]);
+        NSString *expected = [NSString stringWithUTF8String:styles[i].value];
+        if (![(NSString *)value isEqualToString:expected]) {
+            fprintf(stderr, "FAIL %s is %s\n", styles[i].symbol, [(NSString *)value UTF8String]);
+            failures++;
+        }
+        if (styleSize == NULL || withStyle == NULL)
+            continue;
+        // Platform -1 is the default platform, 0 the phone platform, 3 the Mac platform.
+        static const int platforms[] = { -1, 0, 3 };
+        for (size_t p = 0; p < 3; p++) {
+            CGFloat weight = -99, line = -99;
+            CGFloat size = styleSize(value, NULL, platforms[p], &weight, &line);
+            if (!near(size, styles[i].size) || !near(weight, styles[i].weight) || !near(line, styles[i].line)) {
+                fprintf(stderr, "FAIL %s platform %d: size %g weight %g line %g\n", styles[i].symbol, platforms[p],
+                        (double)size, (double)weight, (double)line);
                 failures++;
             }
         }
-    }
-
-    int found[4];
-    CGFloat extraCompressed = widthValue("kCTFontWidthExtraCompressed", &found[0]);
-    CGFloat compressed = widthValue("kCTFontWidthCompressed", &found[1]);
-    CGFloat extraCondensed = widthValue("kCTFontWidthExtraCondensed", &found[2]);
-    CGFloat condensed = widthValue("kCTFontWidthCondensed", &found[3]);
-    CHECK(found[0] && found[1] && found[2] && found[3]);
-    if (found[0] && found[1] && found[2] && found[3]) {
-        CHECK(extraCompressed < compressed);
-        CHECK(compressed < extraCondensed);
-        CHECK(extraCondensed < condensed);
-    }
-
-    // The metrics table has no entry for the new styles: size 0 and no descriptor, as for any unknown style.
-    // The platform argument is a CTFontTextStylePlatform (an int enum; -1 is -1).
-    CGFloat (*styleSize)(CFStringRef, CFTypeRef, int, CGFloat *, CGFloat *) =
-        dlsym(RTLD_DEFAULT, "CTFontDescriptorGetTextStyleSize");
-    CHECK(styleSize != NULL);
-    if (styleSize != NULL) {
-        for (size_t i = 0; i < 3; i++) {
-            if (values[i] != NULL)
-                CHECK(styleSize(values[i], NULL, -1, NULL, NULL) == 0);
+        CTFontDescriptorRef descriptor = withStyle(value, NULL, NULL);
+        CHECK(descriptor != NULL);
+        if (descriptor != NULL) {
+            CFNumberRef size = CTFontDescriptorCopyAttribute(descriptor, kCTFontSizeAttribute);
+            double points = 0;
+            CHECK(size != NULL);
+            if (size != NULL) {
+                CFNumberGetValue(size, kCFNumberDoubleType, &points);
+                CHECK(near(points, styles[i].size));
+                CFRelease(size);
+            }
+            CFRelease(descriptor);
         }
-        CHECK(styleSize(styleValue("kCTUIFontTextStyleBody"), NULL, -1, NULL, NULL) > 0);
     }
 
-    CTFontDescriptorRef (*withStyle)(CFStringRef, CFStringRef, CFStringRef) = dlsym(RTLD_DEFAULT, "CTFontDescriptorCreateWithTextStyle");
-    CHECK(withStyle != NULL);
-    if (withStyle != NULL) {
-        for (size_t i = 0; i < 3; i++) {
-            if (values[i] != NULL)
-                CHECK(withStyle(values[i], NULL, NULL) == NULL);
-        }
-        CTFontDescriptorRef body = withStyle(styleValue("kCTUIFontTextStyleBody"), NULL, NULL);
-        CHECK(body != NULL);
-        if (body != NULL)
-            CFRelease(body);
+    CGFloat *extraCompressed = dlsym(RTLD_DEFAULT, "kCTFontWidthExtraCompressed");
+    CGFloat *compressed = dlsym(RTLD_DEFAULT, "kCTFontWidthCompressed");
+    CGFloat *extraCondensed = dlsym(RTLD_DEFAULT, "kCTFontWidthExtraCondensed");
+    CHECK(extraCompressed != NULL && compressed != NULL && extraCondensed != NULL);
+    if (extraCompressed != NULL && compressed != NULL && extraCondensed != NULL) {
+        CHECK(near(*compressed, -0.3));
+        CHECK(*extraCompressed < *compressed);
+        CHECK(near(*compressed, *extraCondensed));
     }
 
     [pool drain];
