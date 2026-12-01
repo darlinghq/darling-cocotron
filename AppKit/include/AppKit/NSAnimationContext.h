@@ -34,16 +34,20 @@
     NS_EXTRA_IVARS_END(NSAnimationContext)
 }
 
-+ (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes
-         completionHandler: (void (^)(void)) completionHandler;
+// The declarations are nonnull unless marked, as in the macOS header: Swift sees NSAnimationContext, not
+// NSAnimationContext!, for the context a group's block gets and for -currentContext.
+NS_ASSUME_NONNULL_BEGIN
 
-+ (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes;
++ (void) runAnimationGroup: (void (NS_NOESCAPE ^)(NSAnimationContext *context)) changes
+         completionHandler: (nullable void (^)(void)) completionHandler;
+
++ (void) runAnimationGroup: (void (NS_NOESCAPE ^)(NSAnimationContext *context)) changes;
 
 // Nested groups: -endGrouping runs the completion handler of the group it closes.
 + (void) beginGrouping;
 + (void) endGrouping;
 
-+ (NSAnimationContext *) currentContext;
+@property (class, readonly, strong, nonnull) NSAnimationContext *currentContext NS_SWIFT_NAME(current);
 
 - (void) setDuration: (NSTimeInterval) duration;
 - (NSTimeInterval) duration;
@@ -52,5 +56,7 @@
 @property(copy, nullable) void (^completionHandler)(void);
 @property BOOL allowsImplicitAnimation;
 @property(retain, nullable) CAMediaTimingFunction *timingFunction;
+
+NS_ASSUME_NONNULL_END
 
 @end
