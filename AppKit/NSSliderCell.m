@@ -205,8 +205,17 @@ static void initSliderCellState(NSSliderCell *self) {
     return (CGFloat[]){19, 13, 11}[z];
 }
 
+// What the slider's size follows (see -[NSSlider intrinsicContentSize]): its control lays out again when it changes.
+- (void) _sizeInputChanged {
+    NSView *view = [self controlView];
+
+    if ([view respondsToSelector: @selector(invalidateIntrinsicContentSize)])
+        [view invalidateIntrinsicContentSize];
+}
+
 - (void) setSliderType: (NSSliderType) value {
     _type = value;
+    [self _sizeInputChanged];
 }
 
 - (void) setMinValue: (double) minValue {
@@ -223,10 +232,12 @@ static void initSliderCellState(NSSliderCell *self) {
 
 - (void) setNumberOfTickMarks: (NSInteger) number {
     _numberOfTickMarks = number;
+    [self _sizeInputChanged];
 }
 
 - (void) setTickMarkPosition: (NSTickMarkPosition) position {
     _tickMarkPosition = position;
+    [self _sizeInputChanged];
 }
 
 - (void) setAllowsTickMarkValuesOnly: (BOOL) valuesOnly {
