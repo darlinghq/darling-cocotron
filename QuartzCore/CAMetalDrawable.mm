@@ -34,6 +34,8 @@
 #include "CAMetalDrawableGLProbe.h"
 
 #include <atomic>
+#include <mutex>
+#include <vector>
 #include <cstring>
 
 namespace DynamicVK = Indium::DynamicVK;
@@ -227,6 +229,53 @@ bool CAMetalDrawableGLImportsSemaphores() {
 	return false;
 };
 
+// The GL objects of a drawable belong to the context that was current when its images were made, and are deleted when the last
+// reference to the drawable goes: on whichever thread lets go of it, mostly an application thread with no GL context current,
+// where glDeleteTextures deletes nothing and the texture (with its memory: a host copy of the frame on the CPU path, an imported
+// image on the shared one) stays for ever. A resize replaces all the drawables, so it leaked three per resize. Such objects are
+// kept here until the compositor, which has the context current, deletes them.
+namespace {
+	struct DeferredGLObjects {
+		CGLContextObj context;
+		GLuint texture;
+		GLuint memoryObject;
+	};
+	std::mutex deferredGLObjectsMutex;
+	std::vector<DeferredGLObjects> deferredGLObjects;
+}
+
+static void deleteGLObjects(GLuint texture, GLuint memoryObject) {
+	if (texture != 0) {
+		glDeleteTextures(1, &texture);
+	}
+	if (memoryObject != 0) {
+		glDeleteMemoryObjectsEXT(1, &memoryObject);
+	}
+	reportGLErrors();
+}
+
+void CAMetalDrawableGLDeleteDeferred(CGLContextObj current) {
+	if (current == nullptr) {
+		return;
+	}
+	std::vector<DeferredGLObjects> mine;
+	{
+		std::lock_guard<std::mutex> lock(deferredGLObjectsMutex);
+		for (auto it = deferredGLObjects.begin(); it != deferredGLObjects.end();) {
+			if (it->context == current) {
+				mine.push_back(*it);
+				it = deferredGLObjects.erase(it);
+				CGLReleaseContext(current);
+			} else {
+				++it;
+			}
+		}
+	}
+	for (const auto& objects: mine) {
+		deleteGLObjects(objects.texture, objects.memoryObject);
+	}
+};
+
 CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat pixelFormat, bool linearLight, bool framebufferOnly, bool exportsSemaphore, std::shared_ptr<Indium::PrivateDevice> privateDevice):
 	Indium::PrivateTexture(privateDevice),
 	_size(size),
@@ -236,6 +285,11 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	_linearLight(linearLight),
 	_usesCPUUpload(!CAMetalDrawableGLMatchesDevice(privateDevice))
 {
+	_glContext = CGLGetCurrentContext();
+	if (_glContext) {
+		CGLRetainContext(_glContext);
+	}
+
 	//
 	// create the images
 	//
@@ -574,14 +628,19 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 };
 
 CAMetalDrawableTexture::~CAMetalDrawableTexture() {
-	reportGLErrors();
-	if (_textureID != 0) {
-		glDeleteTextures(1, &_textureID);
-		reportGLErrors();
+	if (_textureID != 0 || _memoryObject != 0) {
+		if (_glContext == nullptr || CGLGetCurrentContext() == _glContext) {
+			deleteGLObjects(_textureID, _memoryObject);
+		} else {
+			CGLRetainContext(_glContext);
+			std::lock_guard<std::mutex> lock(deferredGLObjectsMutex);
+			deferredGLObjects.push_back({ _glContext, _textureID, _memoryObject });
+		}
+		_textureID = 0;
+		_memoryObject = 0;
 	}
-	if (_memoryObject != 0) {
-		glDeleteMemoryObjectsEXT(1, &_memoryObject);
-		reportGLErrors();
+	if (_glContext) {
+		CGLReleaseContext(_glContext);
 	}
 
 	destroyVulkanObjects();
@@ -964,6 +1023,9 @@ void CAMetalDrawableActual::reset() {
 
 // Called by the compositor with the layer's GL context current.
 void CAMetalDrawableActual::synchronizeRender() {
+	// the compositor's context is current: delete what released drawables left in it
+	CAMetalDrawableGLDeleteDeferred(_glContext);
+
 	// The previous present's semaphore was imported in this context, and its
 	// wait was queued before this one, so it can go now.
 	if (_glSemaphore != 0) {
