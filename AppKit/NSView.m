@@ -1110,6 +1110,8 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 - (BOOL) isFlipped {
+    if (NS_EXTRA(NSView, self)->_hasFlippedOverride)
+        return NS_EXTRA(NSView, self)->_flippedOverride;
     return NO;
 }
 
@@ -1520,6 +1522,9 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
                 return hit;
             }
         }
+    }
+    if (NS_EXTRA(NSView, self)->_ignoresHitTest) {
+        return nil;
     }
     return self;
 }
@@ -4867,6 +4872,23 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     if (_window != nil)
         return [_window effectiveAppearance];
     return [NSAppearance currentAppearance];
+}
+
+@end
+
+@implementation NSView (NSViewSwiftUISPI)
+
+- (BOOL) ignoreHitTest {
+    return NS_EXTRA(NSView, self)->_ignoresHitTest;
+}
+
+- (void) setIgnoreHitTest: (BOOL) ignore {
+    NS_EXTRA(NSView, self)->_ignoresHitTest = ignore;
+}
+
+- (void) setFlipped: (BOOL) flipped {
+    NS_EXTRA(NSView, self)->_hasFlippedOverride = YES;
+    NS_EXTRA(NSView, self)->_flippedOverride = flipped;
 }
 
 @end

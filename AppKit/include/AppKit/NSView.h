@@ -191,6 +191,10 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSEdgeInsets _additionalSafeAreaInsets;
         // Not retained: the controller whose -view this is, set by its -setView:
         NSViewController *_viewController;
+        // Set by -setIgnoreHitTest:, -setFlipped:.
+        BOOL _ignoresHitTest;
+        BOOL _hasFlippedOverride;
+        BOOL _flippedOverride;
     NS_EXTRA_IVARS_END(NSView)
 }
 
@@ -692,3 +696,15 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
 @end
 
 NS_ASSUME_NONNULL_END
+
+// Private AppKit methods that SwiftUI calls on the views of its hosting view.
+@interface NSView (NSViewSwiftUISPI)
+
+// A view that ignores hit testing is never the result of -hitTest:, but its subviews still are. SwiftUI sets it on the
+// views that draw its content so that mouse events go to the hosting view, which hands them to its gestures.
+@property BOOL ignoreHitTest;
+
+// Makes -isFlipped answer the flag, for a class that does not override it.
+- (void) setFlipped: (BOOL) flipped;
+
+@end

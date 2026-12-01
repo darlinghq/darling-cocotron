@@ -1,0 +1,110 @@
+/*
+ * Copyright (C) 2026 Lubos Dolezel
+ *
+ * The private AppKit methods SwiftUI relies on for the views of its hosting view:
+ *  - -setIgnoreHitTest: (a view that ignores hit testing is never the result of -hitTest:, its subviews are),
+ *  - -setFlipped: (-isFlipped answers the flag for a class that does not override it),
+ *  - the class _NSConstraintBasedLayoutHostingView, base of SwiftUI's PlatformViewHost.
+ * Without them SwiftUI's hosting view sends -setFlipped: to its drawing views (an unrecognized selector, an exception
+ * through Swift frames), mouse events land on those views instead of the hosting view, and the first button, slider
+ * or toggle fails to load its base class.
+ *
+ * Needs a display (Xvfb).
+ */
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+// The API under test, declared here so that the test also builds against an SDK that predates it.
+@interface NSView (SwiftUISPITest)
+- (BOOL) ignoreHitTest;
+- (void) setIgnoreHitTest: (BOOL) ignore;
+- (void) setFlipped: (BOOL) flipped;
+@end
+
+@interface _NSConstraintBasedLayoutHostingView : NSView
+@property(retain) NSView *hostedView;
+- (instancetype) initWithHostedView: (NSView *) view;
+- (NSSize) sizeThatFits: (NSSize) size;
+@end
+
+@interface FixedSizeView : NSView
+@end
+@implementation FixedSizeView
+- (NSSize) fittingSize { return NSMakeSize(50, 20); }
+@end
+
+static int failures;
+
+static void expect(BOOL ok, const char *what)
+{
+	if (!ok) {
+		fprintf(stderr, "FAIL: %s\n", what);
+		failures++;
+	}
+}
+
+int main(void)
+{
+	@autoreleasepool {
+		[NSApplication sharedApplication];
+		NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 200, 200)
+		                                               styleMask: NSWindowStyleMaskTitled
+		                                                 backing: NSBackingStoreBuffered
+		                                                   defer: YES];
+		NSView *parent = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 200, 200)] autorelease];
+		NSView *child = [[[NSView alloc] initWithFrame: NSMakeRect(20, 20, 100, 100)] autorelease];
+		NSView *grandchild = [[[NSView alloc] initWithFrame: NSMakeRect(10, 10, 30, 30)] autorelease];
+		[window setContentView: parent];
+		[parent addSubview: child];
+		[child addSubview: grandchild];
+		NSView *top = [parent superview];
+		NSPoint inChild = NSMakePoint(25, 25);
+		NSPoint inGrandchild = NSMakePoint(35, 35);   // 20 + 10 + 5 in both axes
+		NSPoint inParent = NSMakePoint(150, 150);
+		// Points are in the coordinates of the window's content, which the contentView's superview shares (the
+		// window is not flipped and the content fills it, so a point of the parent is the point of the window).
+		NSPoint offset = [parent frame].origin;
+		inChild.x += offset.x; inChild.y += offset.y;
+		inGrandchild.x += offset.x; inGrandchild.y += offset.y;
+		inParent.x += offset.x; inParent.y += offset.y;
+
+		expect([top hitTest: inChild] == child, "without ignoreHitTest the child is hit");
+		expect([top hitTest: inGrandchild] == grandchild, "without ignoreHitTest the grandchild is hit");
+
+		expect(![child ignoreHitTest], "ignoreHitTest is NO by default");
+		[child setIgnoreHitTest: YES];
+		expect([child ignoreHitTest], "setIgnoreHitTest: is read back");
+		expect([top hitTest: inChild] == parent, "an ignoring child lets the point fall to its parent");
+		expect([top hitTest: inGrandchild] == grandchild, "an ignoring child still has its subviews hit");
+		expect([top hitTest: inParent] == parent, "a point outside the child hits the parent");
+		[child setIgnoreHitTest: NO];
+		expect([top hitTest: inChild] == child, "clearing ignoreHitTest restores the hit");
+
+		expect(![child isFlipped], "a view is not flipped by default");
+		[child setFlipped: YES];
+		expect([child isFlipped], "setFlipped:YES flips the view");
+		[child setFlipped: NO];
+		expect(![child isFlipped], "setFlipped:NO unflips it");
+
+		Class hosting = NSClassFromString(@"_NSConstraintBasedLayoutHostingView");
+		expect(hosting != Nil, "_NSConstraintBasedLayoutHostingView exists");
+		if (hosting != Nil) {
+			expect([hosting isSubclassOfClass: [NSView class]], "it is an NSView");
+			FixedSizeView *hosted = [[[FixedSizeView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
+			_NSConstraintBasedLayoutHostingView *host = [[[hosting alloc] initWithHostedView: hosted] autorelease];
+			expect([host hostedView] == hosted, "hostedView is the view given");
+			expect([hosted superview] == host, "the hosted view is a subview of the host");
+			expect(NSEqualSizes([host sizeThatFits: NSZeroSize], NSMakeSize(50, 20)), "sizeThatFits: is the fitting size of the hosted view");
+			FixedSizeView *other = [[[FixedSizeView alloc] initWithFrame: NSZeroRect] autorelease];
+			[host setHostedView: other];
+			expect([hosted superview] == nil, "replacing the hosted view removes the old one");
+			expect([other superview] == host, "the new hosted view is a subview");
+			[host setHostedView: nil];
+			expect([host hostedView] == nil && [[host subviews] count] == 0, "clearing the hosted view");
+		}
+		[window release];
+	}
+	if (failures == 0)
+		printf("PASS\n");
+	return failures != 0;
+}
