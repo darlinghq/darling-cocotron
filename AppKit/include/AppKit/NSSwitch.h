@@ -21,7 +21,7 @@
 #import <AppKit/NSControl.h>
 
 // The switch holds and reports its state, draws a track and a knob (38 x 22 points, the intrinsic size) and
-// toggles on a click, which sends its action.
+// toggles when a click on it is released on it, which sends its action.
 @interface NSSwitch : NSControl {
     NSControlStateValue _state;
     id _target;
