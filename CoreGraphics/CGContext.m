@@ -192,7 +192,7 @@ CGAffineTransform CGContextGetTextMatrix(CGContextRef context) {
 }
 
 CGInterpolationQuality CGContextGetInterpolationQuality(CGContextRef context) {
-    return O2ContextGetInterpolationQuality((O2ContextRef)context);
+    return (CGInterpolationQuality)O2ContextGetInterpolationQuality((O2ContextRef)context);
 }
 
 CGPoint CGContextGetTextPosition(CGContextRef context) {
@@ -377,7 +377,7 @@ void CGContextSetCharacterSpacing(CGContextRef context, CGFloat spacing) {
 void CGContextSetTextDrawingMode(CGContextRef context,
                                  CGTextDrawingMode textMode)
 {
-    O2ContextSetTextDrawingMode((O2ContextRef)context, textMode);
+    O2ContextSetTextDrawingMode((O2ContextRef)context, (O2TextDrawingMode)textMode);
 }
 
 void CGContextSetFont(CGContextRef context, CGFontRef font) {
@@ -391,7 +391,7 @@ void CGContextSetFontSize(CGContextRef context, CGFloat size) {
 void CGContextSelectFont(CGContextRef context, const char *name, CGFloat size,
                          CGTextEncoding encoding)
 {
-    O2ContextSelectFont((O2ContextRef)context, name, size, encoding);
+    O2ContextSelectFont((O2ContextRef)context, name, size, (O2TextEncoding)encoding);
 }
 
 void CGContextSetShouldSmoothFonts(CGContextRef context, bool yesOrNo) {
@@ -407,11 +407,11 @@ void CGContextSetLineWidth(CGContextRef context, CGFloat width) {
 }
 
 void CGContextSetLineCap(CGContextRef context, CGLineCap lineCap) {
-    O2ContextSetLineCap((O2ContextRef)context, lineCap);
+    O2ContextSetLineCap((O2ContextRef)context, (O2LineCap)lineCap);
 }
 
 void CGContextSetLineJoin(CGContextRef context, CGLineJoin lineJoin) {
-    O2ContextSetLineJoin((O2ContextRef)context, lineJoin);
+    O2ContextSetLineJoin((O2ContextRef)context, (O2LineJoin)lineJoin);
 }
 
 void CGContextSetMiterLimit(CGContextRef context, CGFloat miterLimit) {
@@ -501,11 +501,11 @@ void CGContextSetOwnerIdentity(CGContextRef context, task_id_token_t owner) {
 void CGContextSetRenderingIntent(CGContextRef context,
                                  CGColorRenderingIntent renderingIntent)
 {
-    O2ContextSetRenderingIntent((O2ContextRef)context, renderingIntent);
+    O2ContextSetRenderingIntent((O2ContextRef)context, (O2ColorRenderingIntent)renderingIntent);
 }
 
 void CGContextSetBlendMode(CGContextRef context, CGBlendMode blendMode) {
-    O2ContextSetBlendMode((O2ContextRef)context, blendMode);
+    O2ContextSetBlendMode((O2ContextRef)context, (O2BlendMode)blendMode);
 }
 
 void CGContextSetFlatness(CGContextRef context, CGFloat flatness) {
@@ -515,7 +515,7 @@ void CGContextSetFlatness(CGContextRef context, CGFloat flatness) {
 void CGContextSetInterpolationQuality(CGContextRef context,
                                       CGInterpolationQuality quality)
 {
-    O2ContextSetInterpolationQuality((O2ContextRef)context, quality);
+    O2ContextSetInterpolationQuality((O2ContextRef)context, (O2InterpolationQuality)quality);
 }
 
 void CGContextSetShadowWithColor(CGContextRef context, CGSize offset,
@@ -567,7 +567,7 @@ void CGContextFillEllipseInRect(CGContextRef context, CGRect rect) {
 }
 
 void CGContextDrawPath(CGContextRef context, CGPathDrawingMode pathMode) {
-    O2ContextDrawPath((O2ContextRef)context, pathMode);
+    O2ContextDrawPath((O2ContextRef)context, (O2PathDrawingMode)pathMode);
 }
 
 void CGContextStrokePath(CGContextRef context) {

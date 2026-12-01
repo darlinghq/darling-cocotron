@@ -301,7 +301,7 @@ static NSSpellChecker *shared = nil;
     NSArray *checking = [self checkString: string
                                     range: NSMakeRange(offset,
                                                        [string length] - offset)
-                                    types: NSTextCheckingTypeSpelling
+                                    types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
                                   options: options
                    inSpellDocumentWithTag: tag
                               orthography: NULL

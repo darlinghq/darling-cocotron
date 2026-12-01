@@ -39,7 +39,7 @@ CGImageRef CGImageCreate(size_t width, size_t height, size_t bitsPerComponent,
 {
     return (CGImageRef)O2ImageCreate(width, height, bitsPerComponent, bitsPerPixel,
                          bytesPerRow, (O2ColorSpaceRef)colorSpace, bitmapInfo, (O2DataProviderRef)dataProvider,
-                         decode, interpolate, renderingIntent);
+                         decode, interpolate, (O2ColorRenderingIntent)renderingIntent);
 }
 
 CGImageRef CGImageMaskCreate(size_t width, size_t height,
@@ -158,7 +158,7 @@ CGImageCreateWithJPEGDataProvider(CGDataProviderRef jpegProvider,
                                   CGColorRenderingIntent renderingIntent)
 {
     return (CGImageRef)O2ImageCreateWithJPEGDataProvider((O2DataProviderRef)jpegProvider, decode, interpolate,
-                                             renderingIntent);
+                                             (O2ColorRenderingIntent)renderingIntent);
 }
 
 CGImageRef
@@ -167,7 +167,7 @@ CGImageCreateWithPNGDataProvider(CGDataProviderRef pngProvider,
                                  CGColorRenderingIntent renderingIntent)
 {
     return (CGImageRef)O2ImageCreateWithPNGDataProvider((O2DataProviderRef)pngProvider, decode, interpolate,
-                                            renderingIntent);
+                                            (O2ColorRenderingIntent)renderingIntent);
 }
 
 CGImageRef CGImageCreateWithMask(CGImageRef self, CGImageRef mask) {
@@ -234,7 +234,7 @@ bool CGImageGetShouldInterpolate(CGImageRef self) {
 }
 
 CGColorRenderingIntent CGImageGetRenderingIntent(CGImageRef self) {
-    return O2ImageGetRenderingIntent((O2ImageRef)self);
+    return (CGColorRenderingIntent)O2ImageGetRenderingIntent((O2ImageRef)self);
 }
 
 bool CGImageIsMask(CGImageRef self) {
@@ -242,7 +242,7 @@ bool CGImageIsMask(CGImageRef self) {
 }
 
 CGImageAlphaInfo CGImageGetAlphaInfo(CGImageRef self) {
-    return O2ImageGetAlphaInfo((O2ImageRef)self);
+    return (CGImageAlphaInfo)O2ImageGetAlphaInfo((O2ImageRef)self);
 }
 
 void CGImageSetCachingFlags(CGImageRef image, CGImageCachingFlags flags) {
