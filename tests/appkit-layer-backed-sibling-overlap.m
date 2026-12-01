@@ -4,7 +4,7 @@
  * A view that overlaps a layer-backed sibling ordered below it is drawn above that sibling. On macOS the
  * views of a window are composited in one layer tree and the last subview is the top one; here the root
  * layer of a view has a native window of its own, which covers what the views without a layer draw in the
- * window's backing store, so such a view has to be layer-backed too. GoPro Player's timeline scrubber puts a
+ * window's backing store, so such a view has to be layer-backed too. A timeline scrubber puts a
  * time label over a view that only sets its layer's background color to white: the label never showed.
  *
  * A borderless window with a red background holds, in a view without a layer, two pairs of overlapping
