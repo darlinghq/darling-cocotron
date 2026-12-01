@@ -122,6 +122,13 @@ int main(void)
 		[window sendEvent: [NSEvent mouseEventWithType: NSEventTypeLeftMouseUp location: NSMakePoint(20, 20)
 		                                 modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber]
 		                                       context: nil eventNumber: 3 clickCount: 1 pressure: 1]];
+		// a latch made with a release does not stay: the next drag, with no press, goes nowhere
+		NSEvent *up = [NSEvent mouseEventWithType: NSEventTypeLeftMouseUp location: NSMakePoint(20, 20)
+		                            modifierFlags: 0 timestamp: 0 windowNumber: [window windowNumber]
+		                                  context: nil eventNumber: 4 clickCount: 1 pressure: 1];
+		[window _latchView: b forEvent: up];
+		[window sendEvent: drag];
+		expect(b->drags == 1, "a release does not latch a view");
 
 		Class hosting = NSClassFromString(@"_NSConstraintBasedLayoutHostingView");
 		expect(hosting != Nil, "_NSConstraintBasedLayoutHostingView exists");
