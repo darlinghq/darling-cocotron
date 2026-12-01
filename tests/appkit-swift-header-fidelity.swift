@@ -20,8 +20,16 @@ final class Animator {
             iterations += 1
         }
     }
+    func runWithHandler() {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.allowsImplicitAnimation = false
+            iterations += 1
+        }, completionHandler: nil)
+    }
 }
-let context: NSAnimationContext = NSAnimationContext.current
+// current is non-optional (a type inferred from it is NSAnimationContext, not NSAnimationContext?).
+let context = NSAnimationContext.current
+context.allowsImplicitAnimation = false
 
 // NSFontDescriptor.object(forKey:) takes an attribute name, so the typed constants work, and answers Any?.
 func featureSettings(of font: NSFont) -> Any? {
