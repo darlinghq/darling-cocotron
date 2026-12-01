@@ -25,6 +25,12 @@
  *   gl-import a GL texture imported into Metal: SKIP that documents the gap
  *   resizeleak  300 resizes between four sizes, a pool per frame: the replaced drawables' images and descriptors are released
  *   teardown  layers made and destroyed in turn: the descriptor count settles
+ *   layers16  16 layers in one window, frames one at a time and all at once: each layer shows its own frames
+ *   hidden    presenting while the window is ordered out, a resize while hidden, shown again
+ *   inflight  80 resizes to random sizes with drawables of the old size still out (presented late, or dropped)
+ *   failresize  one layer resizes in a loop while the other one's frames fail (use the TEST_FAIL knob): both keep presenting
+ *   alpha     pixels with alpha 0, 64, 128 and 255 reach the compositor unchanged
+ *   probegap  the path is turned off while a drawable is being made (TEST_FAIL_BETWEEN_PROBES=1): the CPU path takes over
  *   perf      times presents per second and CPU time for 1280x720 (and ZC_PERF_SIZE=WxH), printed as PERF lines
  *
  * ZC_EXPECT says what the zero-copy state must be at the end: active (the DMA-BUF path composited frames), fallback
@@ -407,6 +413,285 @@ static void scenarioPerf(void) {
 	destroyLayer();
 }
 
+//
+// stress scenarios
+//
+
+// RGBA bytes with an alpha of its own (the frames above are opaque).
+static uint32_t rgbaWithAlpha(unsigned r, unsigned g, unsigned b, unsigned a) {
+	return r | (g << 8) | (b << 16) | (a << 24);
+}
+
+// A window with `count` Metal layers, each in a view of its own.
+static const int stressMaxLayers = 16;
+static CAMetalLayer *stressLayers[stressMaxLayers];
+
+static CAMetalLayer *makeStressLayer(CGSize size) {
+	CAMetalLayer *l = [CAMetalLayer layer];
+	l.device = device;
+	l.pixelFormat = MTLPixelFormatBGRA8Unorm;
+	l.framebufferOnly = NO;
+	l.opaque = NO;
+	l.drawableSize = size;
+	l.allowsNextDrawableTimeout = YES;
+	return l;
+}
+
+static void makeStressWindow(int count, CGSize size) {
+	[NSApplication sharedApplication];
+	window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 320, 240) styleMask: NSWindowStyleMaskBorderless backing: NSBackingStoreBuffered defer: NO];
+	[window setReleasedWhenClosed: NO];
+	NSView *content = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 320, 240)];
+	for (int i = 0; i < count; i++) {
+		NSView *view = [[NSView alloc] initWithFrame: NSMakeRect((i % 4) * 80, (i / 4) * 60, 80, 60)];
+		stressLayers[i] = makeStressLayer(size);
+		view.layer = stressLayers[i];
+		view.wantsLayer = YES;
+		[content addSubview: view];
+	}
+	[window setContentView: content];
+	[window orderFront: nil];
+	spin(0.3);
+	layer = stressLayers[0];
+}
+
+// The zero-copy images alive now (0 when the path made none).
+static uint64_t liveZeroCopyImages(void) {
+	CAMetalZeroCopyStatus status;
+	CAMetalZeroCopyGetStatus(&status);
+	return status.images - status.imagesDestroyed;
+}
+
+// 16 layers in one window, each frame carrying its layer's number: no layer shows another's frame, one frame at a time and
+// all layers presenting at once.
+static void scenarioLayers16(void) {
+	const int count = stressMaxLayers;
+	makeStressWindow(count, CGSizeMake(64, 48));
+	const char *wanted = getenv("ZC_EXPECT");
+	if (wanted && !strcmp(wanted, "fallback"))
+		tolerableDrops = count; // when the path fails, every other layer drops the frame queued with its old drawables too
+	BOOL ok = YES;
+	for (int round = 1; round <= 6; round++)
+		for (int i = 0; i < count; i++) {
+			layer = stressLayers[i];
+			ok = showAndCheck(round * 16 + i, 0, [NSString stringWithFormat: @"layer %d", i]) && ok;
+		}
+	expect(ok, "16 layers, one frame at a time: each shows its own frames");
+
+	ok = YES;
+	for (int round = 0; round < 6; round++) {
+		uint64_t before[stressMaxLayers];
+		for (int i = 0; i < count; i++) {
+			layer = stressLayers[i];
+			before[i] = sampleCount();
+			id<CAMetalDrawable> drawable = [layer nextDrawable];
+			if (drawable == nil) { ok = NO; continue; }
+			renderFrame(drawable, 100 + round * 16 + i, 0);
+		}
+		for (int i = 0; i < count; i++) {
+			layer = stressLayers[i];
+			if (!waitForSamples(before[i] + 1, 20)) {
+				if (tolerableDrops > 0) { tolerableDrops--; continue; }
+				printf("  layer %d: frame %d was not composited\n", i, 100 + round * 16 + i);
+				ok = NO;
+				continue;
+			}
+			uint32_t samples[4];
+			uint64_t n;
+			CAMetalLayerCopyCompositedSamples(layer, samples, &n);
+			for (int q = 0; q < 4; q++) {
+				uint32_t want = expectedSample(q, 100 + round * 16 + i, 64, 48);
+				if (samples[q] != want) {
+					printf("  layer %d quadrant %d reads %08x, expected %08x\n", i, q, samples[q], want);
+					ok = NO;
+				}
+			}
+		}
+	}
+	expect(ok, "16 layers presenting at once: each shows its own frame");
+	CAMetalZeroCopyStatus status;
+	CAMetalZeroCopyGetStatus(&status);
+	if (status.requested && !status.failed)
+		expect(status.images >= (uint64_t)count, "every layer's drawables went through the zero-copy path");
+	[window close];
+	[window release];
+	window = nil;
+	layer = nil;
+	spin(0.3);
+}
+
+// Presenting while the window is ordered out, resizing the layer while it is hidden, and showing it again.
+static void scenarioHidden(void) {
+	makeLayer(CGSizeMake(64, 48), MTLPixelFormatBGRA8Unorm);
+	BOOL ok = YES;
+	for (int f = 1; f <= 10; f++) {
+		@autoreleasepool {
+			ok = showAndCheck(f, 0, @"before hiding") && ok;
+		}
+	}
+	[window orderOut: nil];
+	spin(0.5);
+	int presented = 0;
+	for (int k = 0; k < 8; k++) {
+		@autoreleasepool {
+			id<CAMetalDrawable> drawable = [layer nextDrawable]; // nil once the pool is used up and nothing composites
+			if (drawable != nil) {
+				renderFrame(drawable, 50 + k, 0);
+				presented++;
+			}
+			spin(0.05);
+		}
+	}
+	layer.drawableSize = CGSizeMake(80, 60);
+	layer.drawableSize = CGSizeMake(64, 48);
+	printf("INFO %d frames presented while hidden\n", presented);
+	[window orderFront: nil];
+	// the frames presented while hidden are composited first: wait until the compositor is through them
+	for (uint64_t last = ~0ull; last != sampleCount();) {
+		last = sampleCount();
+		spin(0.5);
+	}
+	for (int f = 1; f <= 10; f++) {
+		@autoreleasepool {
+			ok = showAndCheck(100 + f, 0, @"after showing") && ok;
+		}
+	}
+	expect(ok, "frames are right before hiding and after showing the window again");
+	const uint64_t live = liveZeroCopyImages();
+	CAMetalZeroCopyStatus status;
+	CAMetalZeroCopyGetStatus(&status);
+	printf("INFO DMA-BUF images alive %llu, GL deletes deferred %llu\n", (unsigned long long)live, (unsigned long long)status.glDeletesDeferred);
+	if (status.images > 0)
+		expect(live <= 4, "the images of the drawables replaced while hidden were released (a pool of 3 and the one being shown)");
+	destroyLayer();
+}
+
+// Sizes change while frames made for the old size are still out: they are presented late, dropped, or never touched.
+static void scenarioResizeInFlight(void) {
+	makeLayer(CGSizeMake(64, 48), MTLPixelFormatBGRA8Unorm);
+	BOOL ok = YES;
+	unsigned seed = 12345;
+	int final = 0;
+	for (int round = 0; round < 80; round++) {
+		@autoreleasepool {
+			id<CAMetalDrawable> held = [layer nextDrawable];
+			id<CAMetalDrawable> dropped = [layer nextDrawable];
+			seed = seed * 1103515245u + 12345u;
+			layer.drawableSize = CGSizeMake(8 + (seed >> 16) % 150, 8 + (seed >> 8) % 120);
+			if (held != nil)
+				renderFrame(held, 7, round % 2 ? 20 : 0); // made for the old size, presented after the resize
+			(void)dropped; // goes back to the pool, never presented
+			final = round;
+			ok = showAndCheck(round + 1, 0, @"in flight") && ok;
+		}
+	}
+	expect(ok, "a frame of the new size is right after every resize with frames in flight");
+	spin(0.5);
+	const uint64_t live = liveZeroCopyImages();
+	CAMetalZeroCopyStatus status;
+	CAMetalZeroCopyGetStatus(&status);
+	printf("INFO %d resizes; DMA-BUF images made %llu, alive %llu\n", final + 1, status.images, (unsigned long long)live);
+	if (status.images > 0)
+		expect(live <= 12, "the images of replaced drawables are released");
+	destroyLayer();
+}
+
+// One layer of two keeps making drawables (resizes) while the other one's frames fail (ZC_EXPECT=fallback with
+// DARLING_METAL_ZERO_COPY_TEST_FAIL=framecopy|sync): the failing layer must fall back, the resizing one must not crash or stall.
+// The race that QuartzCore #1156 describes (the path turned off between the two questions a drawable asks) is a few
+// instructions wide: this exercises it, it does not make it certain.
+static void scenarioFailDuringResize(void) {
+	makeStressWindow(2, CGSizeMake(64, 48));
+	CAMetalLayer *resized = stressLayers[0], *failing = stressLayers[1];
+	const char *wanted = getenv("ZC_EXPECT");
+	if (wanted && !strcmp(wanted, "fallback"))
+		tolerableDrops = 100; // frames queued with the failed path's drawables go with them
+	BOOL ok = YES;
+	for (int round = 0; round < 60; round++) {
+		@autoreleasepool {
+			resized.drawableSize = CGSizeMake(32 + 2 * (round % 9), 24 + round % 5);
+			layer = failing;
+			ok = showAndCheck(round + 1, 0, @"failing layer") && ok;
+			layer = resized;
+			ok = showAndCheck(round + 1, 0, @"resized layer") && ok;
+		}
+	}
+	expect(ok, "both layers keep showing correct frames while one resizes and the other's frames fail");
+	[window close];
+	[window release];
+	window = nil;
+	layer = nil;
+	spin(0.3);
+}
+
+// The path is turned off between the two questions a new drawable asks about it (set DARLING_METAL_ZERO_COPY_TEST_FAIL_BETWEEN_PROBES=1
+// and ZC_EXPECT=fallback): the drawable is made for the CPU path. Without the fix that asks once, the process crashes.
+static void scenarioProbeGap(void) {
+	makeLayer(CGSizeMake(64, 48), MTLPixelFormatBGRA8Unorm);
+	BOOL ok = YES;
+	for (int f = 1; f <= 12; f++)
+		ok = showAndCheck(f, 0, @"probe gap") && ok;
+	expect(ok, "frames are right after the path was turned off while a drawable was being made");
+	CAMetalZeroCopyStatus status;
+	CAMetalZeroCopyGetStatus(&status);
+	if (strstr(status.reason, "between the two probes"))
+		expect(YES, "the path was turned off between the two probes, as injected");
+	else
+		printf("SKIP the path was unavailable before a drawable asked about it (%s): nothing was injected\n", status.reason);
+	destroyLayer();
+}
+
+// Transparent drawable pixels survive the path: colours with alpha 0, 64, 128 and 255 come out of the compositor as they
+// went in (also pixels with alpha 0 whose colour is not black).
+static void scenarioAlpha(void) {
+	makeLayer(CGSizeMake(64, 48), MTLPixelFormatBGRA8Unorm); // not opaque
+	const uint32_t tiles[4] = { rgbaWithAlpha(10, 20, 30, 0), rgbaWithAlpha(200, 100, 50, 64), rgbaWithAlpha(90, 180, 45, 128), rgbaWithAlpha(250, 10, 130, 255) };
+	BOOL ok = YES;
+	for (int round = 0; round < 3; round++) {
+		uint64_t before = sampleCount();
+		id<CAMetalDrawable> drawable = [layer nextDrawable];
+		if (drawable == nil) { ok = NO; break; }
+		id<MTLTexture> texture = drawable.texture;
+		MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+		pass.colorAttachments[0].texture = texture;
+		pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+		pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+		pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+		id<MTLCommandBuffer> commands = [queue commandBuffer];
+		[[commands renderCommandEncoderWithDescriptor: pass] endEncoding];
+		const NSUInteger tile = 16, tileBytes = tile * tile * 4;
+		id<MTLBuffer> buffer = [device newBufferWithLength: 4 * tileBytes options: MTLResourceStorageModeShared];
+		uint8_t *bytes = [buffer contents];
+		for (int q = 0; q < 4; q++)
+			for (NSUInteger i = 0; i < tile * tile; i++) {
+				uint8_t *p = bytes + q * tileBytes + i * 4;
+				p[0] = (tiles[q] >> 16) & 0xff; p[1] = (tiles[q] >> 8) & 0xff; p[2] = tiles[q] & 0xff; p[3] = tiles[q] >> 24; // BGRA
+			}
+		id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+		for (int q = 0; q < 4; q++) {
+			NSUInteger x, y;
+			quadrantCentre(q, texture.width, texture.height, &x, &y);
+			[blit copyFromBuffer: buffer sourceOffset: q * tileBytes sourceBytesPerRow: tile * 4 sourceBytesPerImage: tileBytes sourceSize: MTLSizeMake(tile, tile, 1)
+				toTexture: texture destinationSlice: 0 destinationLevel: 0 destinationOrigin: MTLOriginMake(x - tile / 2, y - tile / 2, 0)];
+		}
+		[blit endEncoding];
+		[commands addCompletedHandler: ^(id<MTLCommandBuffer> done) { [buffer release]; }];
+		[commands presentDrawable: drawable];
+		[commands commit];
+		if (!waitForSamples(before + 1, 20)) { ok = NO; break; }
+		uint32_t samples[4];
+		uint64_t n;
+		CAMetalLayerCopyCompositedSamples(layer, samples, &n);
+		for (int q = 0; q < 4; q++)
+			if (samples[q] != tiles[q]) {
+				printf("  round %d quadrant %d reads %08x, expected %08x (alpha %02x)\n", round, q, samples[q], tiles[q], tiles[q] >> 24);
+				ok = NO;
+			}
+	}
+	expect(ok, "pixels with alpha 0, 64, 128 and 255 reach the compositor unchanged");
+	destroyLayer();
+}
+
 #include "quartzcore-metal-zero-copy-gl.h"
 
 // QuartzCore reads the zero-copy settings from defaults (see QuartzCore/CAMetalZeroCopy.h). The runner hands them over as
@@ -421,6 +706,7 @@ static const struct { const char *variable; const char *key; BOOL isString; } de
 	{ "DARLING_METAL_ZERO_COPY_TEST_SKIP_WAIT", "CAMetalLayerZeroCopyTestSkipWait", NO },
 	{ "DARLING_METAL_ZERO_COPY_TEST_SKIP_SELFTEST", "CAMetalLayerZeroCopyTestSkipSelfTest", NO },
 	{ "DARLING_METAL_ZERO_COPY_TEST_FOURCC_SWAP", "CAMetalLayerZeroCopyTestFourccSwap", NO },
+	{ "DARLING_METAL_ZERO_COPY_TEST_FAIL_BETWEEN_PROBES", "CAMetalLayerZeroCopyTestFailBetweenProbes", NO },
 };
 
 static void removeTestDefaults(void) {
@@ -495,6 +781,12 @@ int main(int argc, char **argv) {
 		else if (!strcmp(scenario, "teardown")) scenarioTeardown();
 		else if (!strcmp(scenario, "resizeleak")) scenarioResizeLeak();
 		else if (!strcmp(scenario, "mixed")) scenarioMixed();
+		else if (!strcmp(scenario, "layers16")) scenarioLayers16();
+		else if (!strcmp(scenario, "hidden")) scenarioHidden();
+		else if (!strcmp(scenario, "inflight")) scenarioResizeInFlight();
+		else if (!strcmp(scenario, "failresize")) scenarioFailDuringResize();
+		else if (!strcmp(scenario, "alpha")) scenarioAlpha();
+		else if (!strcmp(scenario, "probegap")) scenarioProbeGap();
 		else {
 			fprintf(stderr, "FAIL: unknown scenario %s\n", scenario);
 			return 2;

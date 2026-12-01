@@ -11,7 +11,7 @@ set -u
 BIN=${ZC_TEST_BIN:?set ZC_TEST_BIN}
 RUN=${ZC_GUEST_RUN:?set ZC_GUEST_RUN}
 STACKS=${*:-${ZC_STACKS:-"lvp asahi"}}
-SCENARIOS=${ZC_SCENARIOS:-"basic resize pool sync formats sizes mixed gl gl-import leaks resizeleak"}
+SCENARIOS=${ZC_SCENARIOS:-"basic resize pool sync formats sizes mixed gl gl-import leaks resizeleak layers16 hidden inflight failresize alpha"}
 fails=0
 LOG=${ZC_LOG_DIR:-/tmp}/zc-matrix.$$
 mkdir -p "$LOG"
@@ -62,10 +62,25 @@ for stack in $STACKS; do
 		lines=$(grep -c 'zero-copy DMA-BUF path disabled' "$LOG/$stack-on-fallback-$kind.log")
 		if [ "$lines" != 1 ]; then echo "FAIL fallback-$kind logged $lines disable lines, not 1"; fails=$((fails + 1)); fi
 	done
+	# the stress scenarios with a failing step: every layer falls back, once, and keeps presenting
+	for kind in framecopy sync; do
+		for sc in layers16 failresize; do
+			row "$stack" on "fallback-$sc-$kind" fallback "DARLING_METAL_ZERO_COPY_TEST_FAIL=$kind" "$sc"
+			lines=$(grep -c 'zero-copy DMA-BUF path disabled' "$LOG/$stack-on-fallback-$sc-$kind.log")
+			if [ "$lines" != 1 ]; then echo "FAIL fallback-$sc-$kind logged $lines disable lines, not 1"; fails=$((fails + 1)); fi
+		done
+	done
+	# the path turned off between the two questions of a new drawable (QuartzCore #1156): one log line, the CPU path takes over
+	row "$stack" on "fallback-probegap" fallback "DARLING_METAL_ZERO_COPY_TEST_FAIL_BETWEEN_PROBES=1" probegap
+	lines=$(grep -c 'zero-copy DMA-BUF path disabled' "$LOG/$stack-on-fallback-probegap.log")
+	if ! grep -q 'between the two probes' "$LOG/$stack-on-fallback-probegap.log"; then
+		echo "SKIP $stack fallback-probegap: the path was unavailable before a drawable asked about it, nothing was injected (the row above proves nothing)"
+	elif [ "$lines" != 1 ]; then echo "FAIL fallback-probegap logged $lines disable lines, not 1"; fails=$((fails + 1)); fi
 	# negative controls: a path that is broken on purpose must be noticed
 	row "$stack" on "negctl-skip-wait" active "DARLING_METAL_ZERO_COPY_TEST_SKIP_WAIT=1 ZC_BUSY=${ZC_SYNC_BUSY:-400}" sync 1
 	row "$stack" on "negctl-fourcc-selftest" fallback "DARLING_METAL_ZERO_COPY_TEST_FOURCC_SWAP=1" basic
 	row "$stack" on "negctl-fourcc-noselftest" active "DARLING_METAL_ZERO_COPY_TEST_FOURCC_SWAP=1 DARLING_METAL_ZERO_COPY_TEST_SKIP_SELFTEST=1" basic 1
+	row "$stack" on "negctl-alpha-fourcc" active "DARLING_METAL_ZERO_COPY_TEST_FOURCC_SWAP=1 DARLING_METAL_ZERO_COPY_TEST_SKIP_SELFTEST=1" alpha 1
 	# informational throughput
 	for flag in off on; do
 		for size in 1280x720 1920x1080 3840x2160; do
