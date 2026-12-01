@@ -248,6 +248,8 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	}
 	// The probe answers null once any layer turned the path off, which can happen between wantsDMABuf() and here (the
 	// compositor fails a frame on another thread): then this drawable is made for the CPU path like every later one.
+	// A non-null table stays valid for the process (it is never freed), so a drawable that gets one just before another
+	// thread turns the path off is still built; the layer replaces it, or its frame is skipped, once the path is off.
 	const CAMetalZeroCopyEGL* egl = wantsDMABuf(privateDevice) ? CAMetalZeroCopyEGLProbe() : nullptr;
 	if (egl) {
 		_usesDMABuf = true;
