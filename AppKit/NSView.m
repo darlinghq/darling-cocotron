@@ -2962,19 +2962,23 @@ static char inputContextKey;
 // draw in the window's backing store. A view that overlaps a layer-backed sibling ordered below it is
 // therefore layer-backed too, so that it shows above that sibling, as it does on macOS, where the views of
 // a window are composited in one layer tree: a label over a view that only sets its layer's background
-// color, for one. The view stays layer-backed without wanting a layer.
+// color, for one. The view stays layer-backed without wanting a layer. Its subviews have to follow, as
+// the ones left without a layer would draw into the backing store again, under the sibling's window.
+// A view is changed once; later displays only look at the views still without a layer, and at nothing
+// when no subview has one.
 // Test: tests/appkit-layer-backed-sibling-overlap.m
 - (void) _layerBackSubviewsOverLayerBackedSiblings {
     if (_layer != nil || _window == nil || !NSViewLayersEnabled)
         return;
 
-    NSMutableArray *layerFrames = nil;
+    NSRect *layerFrames = NULL;
+    NSUInteger layerCount = 0;
     for (NSView *view in _subviews) {
         if ([view isHidden])
             continue;
-        if (view->_layer == nil && layerFrames != nil) {
-            for (NSValue *below in layerFrames) {
-                if (NSIntersectsRect([below rectValue], view->_frame)) {
+        if (view->_layer == nil) {
+            for (NSUInteger below = 0; below < layerCount; ++below) {
+                if (NSIntersectsRect(layerFrames[below], view->_frame)) {
                     [view _createLayersInTreeIfNeeded];
                     [view setNeedsDisplay: YES];
                     break;
@@ -2982,11 +2986,12 @@ static char inputContextKey;
             }
         }
         if (view->_layer != nil) {
-            if (layerFrames == nil)
-                layerFrames = [NSMutableArray array];
-            [layerFrames addObject: [NSValue valueWithRect: view->_frame]];
+            if (layerFrames == NULL)
+                layerFrames = malloc(sizeof(NSRect) * [_subviews count]);
+            layerFrames[layerCount++] = view->_frame;
         }
     }
+    free(layerFrames);
 }
 
 - (void) setWantsLayer: (BOOL) value {
