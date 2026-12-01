@@ -59,7 +59,7 @@ static void evaluate(void *info, const O2Float *input, O2Float *output) {
     [C0 getNumbers: &_C0 count: &_C0Count];
     [C1 getNumbers: &_C1 count: &_C1Count];
     if (_C0Count != _C1Count) {
-        NSLog(@"_C0Count(%d)!=_C1Count(%d)", _C0Count, _C1Count);
+        NSLog(@"_C0Count(%lu)!=_C1Count(%lu)", (unsigned long)_C0Count, (unsigned long)_C1Count);
         [self dealloc];
         return nil;
     }

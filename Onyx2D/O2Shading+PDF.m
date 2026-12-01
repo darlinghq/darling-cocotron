@@ -247,7 +247,7 @@ O2Shading *radialShading(O2PDFDictionary *dictionary,
 
     switch (shadingType) {
     case 1: // Function-base shading
-        NSLog(@"Unsupported shading type %d", shadingType);
+        NSLog(@"Unsupported shading type %ld", (long)shadingType);
         break;
     case 2: // Axial shading
         result = axialShading(dictionary, colorSpace);
@@ -256,19 +256,19 @@ O2Shading *radialShading(O2PDFDictionary *dictionary,
         result = radialShading(dictionary, colorSpace);
         break;
     case 4: // Free-form Gouraud-shaded triangle mesh
-        NSLog(@"Unsupported shading type %d", shadingType);
+        NSLog(@"Unsupported shading type %ld", (long)shadingType);
         break;
     case 5: // Lattice-form Gouraud-shaded triangle mesh
-        NSLog(@"Unsupported shading type %d", shadingType);
+        NSLog(@"Unsupported shading type %ld", (long)shadingType);
         break;
     case 6: // Coons patch mesh
-        NSLog(@"Unsupported shading type %d", shadingType);
+        NSLog(@"Unsupported shading type %ld", (long)shadingType);
         break;
     case 7: // Tensor-product patch mesh
-        NSLog(@"Unsupported shading type %d", shadingType);
+        NSLog(@"Unsupported shading type %ld", (long)shadingType);
         break;
     default: // unknown
-        NSLog(@"Unknown shading type %d", shadingType);
+        NSLog(@"Unknown shading type %ld", (long)shadingType);
         break;
     }
 

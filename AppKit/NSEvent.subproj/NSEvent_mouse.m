@@ -206,8 +206,8 @@ static NSInteger defaultButtonNumber(NSEventType type) {
 - (void *) userData {
     if (_type != NSMouseEntered && _type != NSMouseExited) {
         [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ userData] not valid for type %d",
-                            [self class], _type];
+                    format: @"-[%@ userData] not valid for type %lu",
+                            [self class], (unsigned long)_type];
         return NULL;
     }
 

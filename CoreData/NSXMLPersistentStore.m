@@ -335,8 +335,8 @@
 
             if ([objectValue count] > 1) {
                 NSLog(@"relationship description is not to many, but "
-                      @"destination is %d",
-                      [objectValue count]);
+                      @"destination is %lu",
+                      (unsigned long)[objectValue count]);
             }
 
             objectValue = [objectValue anyObject];
@@ -485,8 +485,8 @@
         NSXMLElement *relationshipElement =
                 [NSXMLNode elementWithName: @"relationship"];
         NSString *relationshipType = [NSString
-                stringWithFormat: @"%d/%d", [relationshipDescription minCount],
-                                  [relationshipDescription maxCount]];
+                stringWithFormat: @"%lu/%lu", (unsigned long)[relationshipDescription minCount],
+                                  (unsigned long)[relationshipDescription maxCount]];
         NSEntityDescription *destinationEntity =
                 [relationshipDescription destinationEntity];
         id value = [managedObject primitiveValueForKey: relationshipName];
@@ -545,8 +545,8 @@
         } else {
             if ([cacheNodeSet count] > 1) {
                 NSLog(@"relationship is one to one, yet cacheNodeSet count is "
-                      @"%d",
-                      [cacheNodeSet count]);
+                      @"%lu",
+                      (unsigned long)[cacheNodeSet count]);
                 continue;
             }
 
@@ -612,9 +612,9 @@
 
     [nextObjectIDElement
             setStringValue: [NSString
-                                    stringWithFormat: @"%d", nextInteger + 1]];
+                                    stringWithFormat: @"%ld", (long)(nextInteger + 1)]];
 
-    return [[NSString alloc] initWithFormat: @"r%d", nextInteger];
+    return [[NSString alloc] initWithFormat: @"r%ld", (long)nextInteger];
 }
 
 // References of this store are the strings r<N>; they show as p<N> in URIs.

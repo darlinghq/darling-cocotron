@@ -150,7 +150,7 @@ static void debugTracev(const char *bytes, unsigned length,
                  encoding: NSISOLatin1StringEncoding] autorelease];
 
     NSLogv(format, arguments);
-    NSLog(@"position=%d,dump=[%@]", position, dump);
+    NSLog(@"position=%ld,dump=[%@]", (long)position, dump);
 }
 
 static void debugTrace(const char *bytes, unsigned length,
@@ -1432,7 +1432,7 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self, size_t length) {
     _position = 0;
 
     if (O2PDFScannerDumpStream)
-        NSLog(@"data[%d]=%@", [data length],
+        NSLog(@"data[%lu]=%@", (unsigned long)[data length],
               [[[NSString alloc] initWithData: data
                                      encoding: NSISOLatin1StringEncoding]
                       autorelease]);
