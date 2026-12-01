@@ -192,6 +192,16 @@ int main(void)
 			[measured setContentHuggingPriority: NSLayoutPriorityDefaultHigh forOrientation: NSLayoutConstraintOrientationHorizontal];
 			[measured measureMin: &min max: &max ideal: &ideal];
 			expect(max.width == 50 && max.height > 1e6, "a view that hugs its content is not wider than its fitting size");
+			[measured setContentCompressionResistancePriority: NSLayoutPriorityDefaultLow forOrientation: NSLayoutConstraintOrientationHorizontal];
+			[measured measureMin: &min max: &max ideal: &ideal];
+			expect(min.width == 0 && min.height == 20, "a view that can be compressed has no minimum on that axis");
+			NSSize stretchedMin = NSMakeSize(-1, -1), stretchedMax = NSMakeSize(-1, -1), stretchedIdeal = NSMakeSize(-1, -1);
+			[measured measureMin: &stretchedMin max: &stretchedMax ideal: &stretchedIdeal stretchingPriority: 0];
+			expect(NSEqualSizes(stretchedMin, min) && NSEqualSizes(stretchedMax, max) && NSEqualSizes(stretchedIdeal, ideal),
+			       "the variant with a stretching priority measures the same");
+			ideal = NSMakeSize(-1, -1);
+			[measured measureMin: NULL max: NULL ideal: &ideal];
+			expect(NSEqualSizes(ideal, NSMakeSize(50, 20)), "the out parameters are optional");
 		}
 	}
 
