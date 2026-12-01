@@ -231,7 +231,11 @@ static bool wantsDMABuf(const std::shared_ptr<Indium::PrivateDevice>& device) {
 	}
 	// The GL device's UUID is not compared with the Metal device's: software renderers report different ones for the same
 	// "device", and GL implementations such as Asahi's refuse to say. The self-test shows whether the image can be shared.
-	return CAMetalZeroCopyEGLProbe() != nullptr;
+	const bool usable = CAMetalZeroCopyEGLProbe() != nullptr;
+	if (usable) {
+		CAMetalZeroCopyTestFailBetweenProbes();
+	}
+	return usable;
 };
 
 CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat pixelFormat, bool linearLight, bool framebufferOnly, bool exportsSemaphore, std::shared_ptr<Indium::PrivateDevice> privateDevice):

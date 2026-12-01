@@ -20,7 +20,8 @@
  * fail; CAMetalLayerZeroCopyTestVerify makes the compositor sample each composited frame (see
  * CAMetalLayerCopyCompositedSamples) and is honoured with the path off too, as it only samples;
  * CAMetalLayerZeroCopyTestSkipWait, CAMetalLayerZeroCopyTestSkipSelfTest and CAMetalLayerZeroCopyTestFourccSwap break
- * the path on purpose so that the tests can show they notice.
+ * the path on purpose so that the tests can show they notice. CAMetalLayerZeroCopyTestFailBetweenProbes turns the path off
+ * once, between the two questions a new drawable asks about it, which is what another thread's failed frame can do.
  */
 
 #ifndef CA_METAL_ZERO_COPY_H
@@ -91,6 +92,9 @@ int CAMetalZeroCopySelfTestState(); // 0 not run, 1 passed, 2 failed
 void CAMetalZeroCopySetSelfTestState(int state);
 void CAMetalZeroCopyNoteProbe();
 bool CAMetalZeroCopyTestSkipWait();
+// Called by a new drawable after the path was found usable: with the test default CAMetalLayerZeroCopyTestFailBetweenProbes
+// set, the first call fails the path (what a failed frame of another layer does on its own thread), and later calls do nothing.
+void CAMetalZeroCopyTestFailBetweenProbes();
 void CAMetalZeroCopyCountFrame(bool zeroCopy);
 
 // The pieces of EGL that the path needs, loaded from the host's libEGL (macOS has no EGL, so QuartzCore cannot link it).
