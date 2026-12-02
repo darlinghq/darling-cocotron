@@ -48,20 +48,51 @@ static const CGFloat NSScrollViewMinimumMagnificationFloor = 0.0001;
 
 // Smooth scrolling. A wheel step eases to its place instead of jumping there, and a touchpad scrolls with the fingers
 // and coasts on when they leave. DARLING_APPKIT_SMOOTH_SCROLL=0 keeps the immediate scrolling of a step.
-// GUESS: all the numbers below are what feels like macOS on a touchpad and a wheel; the documentation gives none.
-// A touchpad point of movement scrolls NSScrollViewTouchpadGain points, up to 1 + NSScrollViewTouchpadAccel times as
-// many as the fingers move faster (at NSScrollViewTouchpadFullSpeed units a second). A wheel step scrolls
-// NSScrollViewWheelGain times the lines of a notch, up to 1 + 5 * 0.4 * NSScrollViewWheelAccel times as many for steps
-// that follow each other within NSScrollViewWheelStreakSeconds. The distance left of a wheel step shrinks by e every
-// NSScrollViewWheelTauSeconds, and the speed of a flick every NSScrollViewMomentumTauSeconds.
-static const CGFloat NSScrollViewTouchpadGain = 5.25;
-static const CGFloat NSScrollViewTouchpadAccel = 1.0;
+// GUESS: all the numbers below are what feels like macOS on a touchpad and a wheel; the documentation gives none. They can
+// be changed with environment variables, so that they can be tuned by hand without a build:
+//   DARLING_APPKIT_SCROLL_TOUCHPAD_GAIN (5.25)  points scrolled by a point of finger movement
+//   DARLING_APPKIT_SCROLL_TOUCHPAD_ACCEL (1)    up to 1 + this times as many when the fingers move fast
+//   DARLING_APPKIT_SCROLL_WHEEL_GAIN (2.1)      times the lines of a wheel notch
+//   DARLING_APPKIT_SCROLL_WHEEL_ACCEL (1)       steps in quick succession scroll up to 1 + 2 * this times as far
+//   DARLING_APPKIT_SCROLL_WHEEL_TAU_MS (55)     the distance left of a wheel step shrinks by e in this time
+//   DARLING_APPKIT_SCROLL_MOMENTUM_TAU_MS (450) the speed of a flick shrinks by e in this time
+// A value that is not a number of at least zero is reported and ignored.
+typedef struct {
+    CGFloat touchpadGain, touchpadAccel, wheelGain, wheelAccel;
+    NSTimeInterval wheelTau, momentumTau;
+} NSScrollViewTuning;
+
+static double NSScrollViewTune(const char *name, double fallback) {
+    const char *value = getenv(name);
+    if (value == NULL)
+        return fallback;
+    char *end = NULL;
+    double number = strtod(value, &end);
+    if (end == value || *end != '\0' || !isfinite(number) || number < 0) {
+        NSLog(@"NSScrollView: ignoring %s=%s, which is not a number of at least zero", name, value);
+        return fallback;
+    }
+    return number;
+}
+
+static const NSScrollViewTuning *NSScrollViewTuningInUse(void) {
+    static NSScrollViewTuning tuning;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        tuning.touchpadGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_GAIN", 5.25);
+        tuning.touchpadAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_ACCEL", 1.0);
+        tuning.wheelGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_GAIN", 2.1);
+        tuning.wheelAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_ACCEL", 1.0);
+        tuning.wheelTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_TAU_MS", 55) / 1000.0;
+        tuning.momentumTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_MOMENTUM_TAU_MS", 450) / 1000.0;
+    });
+    return &tuning;
+}
+
+// A touchpad scrolls the most per point of movement at this many points of movement a second.
 static const CGFloat NSScrollViewTouchpadFullSpeed = 1500;
-static const CGFloat NSScrollViewWheelGain = 2.1;
-static const CGFloat NSScrollViewWheelAccel = 1.0;
+// Wheel steps that follow each other within this time count as one streak.
 static const NSTimeInterval NSScrollViewWheelStreakSeconds = 0.15;
-static const NSTimeInterval NSScrollViewWheelTauSeconds = 0.055;
-static const NSTimeInterval NSScrollViewMomentumTauSeconds = 0.45;
 
 static const char NSScrollViewMotionKey;
 
@@ -1495,7 +1526,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
 
     if (motion->mode == 1) {
         // A wheel step eases to where it was asked to go.
-        CGFloat fraction = 1 - exp(-dt / MAX(NSScrollViewWheelTauSeconds, 0.005));
+        CGFloat fraction = 1 - exp(-dt / MAX(NSScrollViewTuningInUse()->wheelTau, 0.005));
         motion->position.x += (motion->target.x - motion->position.x) * fraction;
         motion->position.y += (motion->target.y - motion->position.y) * fraction;
         if (fabs(motion->target.x - motion->position.x) < 0.35 && fabs(motion->target.y - motion->position.y) < 0.35) {
@@ -1504,7 +1535,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         }
     } else {
         // A flick coasts: the speed shrinks until it is too low to see.
-        CGFloat keep = exp(-dt / MAX(NSScrollViewMomentumTauSeconds, 0.01));
+        CGFloat keep = exp(-dt / MAX(NSScrollViewTuningInUse()->momentumTau, 0.01));
         motion->velocity.x *= keep;
         motion->velocity.y *= keep;
         motion->position.x += motion->velocity.x * dt;
@@ -1583,7 +1614,8 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         CGFloat units = hypot(deltaX, deltaY);
         CGFloat speed = units / MAX(now - motion->lastPreciseTime, 0.008);
         motion->lastPreciseTime = now;
-        CGFloat factor = NSScrollViewTouchpadGain * (1 + NSScrollViewTouchpadAccel * MIN(speed / NSScrollViewTouchpadFullSpeed, 1.0));
+        const NSScrollViewTuning *tuning = NSScrollViewTuningInUse();
+        CGFloat factor = tuning->touchpadGain * (1 + tuning->touchpadAccel * MIN(speed / NSScrollViewTouchpadFullSpeed, 1.0));
         NSPoint step = NSMakePoint(deltaX * factor, deltaY * direction * factor);
         motion->position = NSScrollViewClampedOrigin(NSMakePoint(origin.x + step.x, origin.y + step.y), [documentView visibleRect],
                                                      [documentView bounds]);
@@ -1610,7 +1642,8 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     // Steps that follow each other quickly scroll further and further.
     motion->wheelStreak = (now - motion->lastWheelTime < NSScrollViewWheelStreakSeconds) ? MIN(motion->wheelStreak + 1, 5) : 0;
     motion->lastWheelTime = now;
-    CGFloat wheelFactor = NSScrollViewWheelGain * (1 + NSScrollViewWheelAccel * 0.4 * motion->wheelStreak);
+    const NSScrollViewTuning *tuning = NSScrollViewTuningInUse();
+    CGFloat wheelFactor = tuning->wheelGain * (1 + tuning->wheelAccel * 0.4 * motion->wheelStreak);
     motion->target.x += [event scrollingDeltaX] * [self horizontalLineScroll] * NSScrollViewLinesPerWheelNotch * wheelFactor;
     motion->target.y += [event scrollingDeltaY] * direction * [self verticalLineScroll] * NSScrollViewLinesPerWheelNotch * wheelFactor;
     motion->target = NSScrollViewClampedOrigin(motion->target, [documentView visibleRect], [documentView bounds]);
