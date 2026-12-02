@@ -269,6 +269,8 @@ static void socketCallback(CFSocketRef socket, CFSocketCallBackType type,
                            CFDataRef address, const void *data, void *info)
 {
     [(CGSConnectionWayland *) info processPendingEvents];
+    // A read callback fires once per readable period unless it is re-enabled; make sure the next arrival wakes the loop.
+    CFSocketEnableCallBacks(socket, kCFSocketReadCallBack);
 }
 
 // One registered global hot key
@@ -377,8 +379,9 @@ static const CGEventFlags kHotKeyModifierMask =
                                          &context);
     if (_cfSocket != NULL) {
         // The descriptor belongs to libwayland.
-        CFSocketSetSocketFlags(_cfSocket, CFSocketGetSocketFlags(_cfSocket) &
-                                                  ~kCFSocketCloseOnInvalidate);
+        CFSocketSetSocketFlags(_cfSocket, (CFSocketGetSocketFlags(_cfSocket) &
+                                                  ~kCFSocketCloseOnInvalidate) |
+                                                  kCFSocketAutomaticallyReenableReadCallBack);
         _source = CFSocketCreateRunLoopSource(kCFAllocatorDefault, _cfSocket, 0);
     }
     if (_source == NULL) {
