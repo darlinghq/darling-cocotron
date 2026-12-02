@@ -44,7 +44,10 @@ static void checkCell(Class cellClass) {
     [window display];
 
     Method method = class_getInstanceMethod(cellClass, sel_registerName("_trackingSegment"));
-    CHECK(method != NULL && strcmp(method_getTypeEncoding(method), "q16@0:8") == 0);
+    CHECK(method != NULL);
+#if __LP64__
+    CHECK(strcmp(method_getTypeEncoding(method), "q16@0:8") == 0);
+#endif
     CHECK(trackingSegment(cell) == -1);
 
     [cell startTrackingAt:NSMakePoint(50, 12) inView:control];
