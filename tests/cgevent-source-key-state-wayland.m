@@ -6,9 +6,9 @@
 // reported down for as long as it is held and up after, including a key that was already down when the window got the
 // keyboard focus (the seat lists such keys in the focus event and sends no press for them), and keys nobody touches
 // are up.
-// Driven by cgevent-source-key-state-wayland.sh: the program prints READY and then watches the keys A (held while the
-// window had no focus) and B (pressed while it has the focus), polling like an application does, until both were seen
-// down and up again or 25 seconds have passed.
+// Driven by cgevent-source-key-state-wayland.sh: the program prints READY and then watches the keyboard, polling like an
+// application does, while the harness holds the key A (during which the window has no focus) and types the key B (with
+// the focus), until both were seen down and up again or 25 seconds have passed.
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
@@ -28,25 +28,30 @@ static BOOL getKeysDown(CGKeyCode key) {
     return (((unsigned char *) map)[key >> 3] >> (key & 7)) & 1;
 }
 
+// One look at the keyboard with the three ways of asking: which of the key codes are down
 typedef struct {
-    BOOL seenDown, upAfter;
-    BOOL combinedWhenDown, hidWhenDown, getKeysWhenDown;
-} Watch;
+    BOOL combined[128], hid[128], getKeys[128];
+} Look;
 
-// Looks at the key once, with all three ways of asking
-static void watch(Watch *w, CGKeyCode key) {
-    BOOL combined = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, key);
-    BOOL hid = CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, key);
-    BOOL getKeys = getKeysDown(key);
-    if (!w->seenDown) {
-        if (combined || hid || getKeys) {
-            w->seenDown = YES;
-            w->combinedWhenDown = combined;
-            w->hidWhenDown = hid;
-            w->getKeysWhenDown = getKeys;
+static int downCount(const BOOL *keys, int *first) {
+    int n = 0;
+    for (int key = 0; key < 128; key++) {
+        if (keys[key]) {
+            if (n == 0)
+                *first = key;
+            n++;
         }
-    } else if (!combined && !hid && !getKeys) {
-        w->upAfter = YES;
+    }
+    return n;
+}
+
+static void look(Look *l) {
+    KeyMap map;
+    GetKeys(map);
+    for (CGKeyCode key = 0; key < 128; key++) {
+        l->combined[key] = CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, key);
+        l->hid[key] = CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, key);
+        l->getKeys[key] = (((unsigned char *) map)[key >> 3] >> (key & 7)) & 1;
     }
 }
 
@@ -62,43 +67,55 @@ int main(void) {
         [window makeKeyAndOrderFront: nil];
         [app finishLaunching];
 
-        // Nothing is down before the harness types
-        BOOL idleClean = YES;
-        for (CGKeyCode key = 0; key < 128; key++)
-            if (CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, key) || getKeysDown(key))
-                idleClean = NO;
+        Look l;
+        look(&l);
+        int first = -1;
+        BOOL idleClean = downCount(l.combined, &first) == 0 && downCount(l.hid, &first) == 0 &&
+                         downCount(l.getKeys, &first) == 0;
         printf("READY\n");
         fflush(stdout);
 
-        Watch a = {0}, b = {0};
-        BOOL strayKey = NO;
+        // The harness holds A and then types B: each stretch in which some key is down is one episode.
+        int episodes = 0, agreed = 0, single = 0, up = 0, expected = 0;
+        static const int order[2] = {kVK_ANSI_A, kVK_ANSI_B};
+        BOOL inEpisode = NO;
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: 25];
-        while (!(a.upAfter && b.upAfter) && [deadline timeIntervalSinceNow] > 0) {
+        while (episodes < 2 || inEpisode) {
+            if ([deadline timeIntervalSinceNow] <= 0)
+                break;
             NSEvent *event = [app nextEventMatchingMask: NSEventMaskAny
                                               untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.01]
                                                  inMode: NSDefaultRunLoopMode
                                                 dequeue: YES];
             if (event != nil)
                 [app sendEvent: event];
-            watch(&a, kVK_ANSI_A);
-            watch(&b, kVK_ANSI_B);
-            // keys the harness never touches
-            for (CGKeyCode key = 0; key < 128; key++) {
-                if (key == kVK_ANSI_A || key == kVK_ANSI_B)
-                    continue;
-                if (CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, key) || getKeysDown(key))
-                    strayKey = YES;
+            look(&l);
+            int k1 = -1, k2 = -1, k3 = -1;
+            int n1 = downCount(l.combined, &k1), n2 = downCount(l.hid, &k2), n3 = downCount(l.getKeys, &k3);
+            BOOL anyDown = n1 || n2 || n3;
+            if (anyDown && !inEpisode) {
+                inEpisode = YES;
+                episodes++;
+                // the three agree: the same single key is down in all of them
+                if (n1 == 1 && n2 == 1 && n3 == 1 && k1 == k2 && k2 == k3)
+                    agreed++;
+                if (episodes <= 2 && k1 == order[episodes - 1] && k2 == k1 && k3 == k1)
+                    expected++;
+                if (n1 <= 1 && n2 <= 1 && n3 <= 1)
+                    single++;
+            } else if (!anyDown && inEpisode) {
+                inEpisode = NO;
+                up++;
             }
         }
         expect(idleClean, "no key is down before the keyboard is used");
-        expect(a.seenDown, "a key held down when the window got the focus is reported down");
-        expect(a.combinedWhenDown && a.hidWhenDown && a.getKeysWhenDown,
-               "CGEventSourceKeyState (combined and HID state) and GetKeys agree that it is down");
-        expect(a.upAfter, "it is reported up after it was released");
-        expect(b.seenDown, "a key pressed while the window has the focus is reported down");
-        expect(b.combinedWhenDown && b.hidWhenDown && b.getKeysWhenDown, "all three agree for it as well");
-        expect(b.upAfter, "it is reported up after it was released");
-        expect(!strayKey, "no other key is reported down");
+        expect(episodes >= 1, "a key held down when the window got the focus is reported down");
+        expect(episodes >= 2, "a key pressed while the window has the focus is reported down");
+        expect(agreed == episodes && episodes > 0,
+               "CGEventSourceKeyState (combined and HID state) and GetKeys report the same key");
+        expect(expected == 2, "the keys are A and then B");
+        expect(single == episodes && episodes > 0, "only the key the harness holds is reported down");
+        expect(up == episodes && episodes > 0 && !inEpisode, "each key is reported up after it was released");
         printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);
     }
     return failures != 0;
