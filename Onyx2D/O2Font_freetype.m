@@ -690,7 +690,8 @@ static BOOL O2FontFaceHasOutlines(FT_Face face, const uint32_t *codePoints,
                                   size_t count) {
     for (size_t index = 0; index < count; ++index) {
         FT_UInt glyph = FT_Get_Char_Index(face, codePoints[index]);
-        if (FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) != 0 ||
+        if (glyph > UINT16_MAX ||
+            FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) != 0 ||
             face->glyph->format != FT_GLYPH_FORMAT_OUTLINE ||
             face->glyph->outline.n_contours == 0)
             return NO;
@@ -1614,7 +1615,9 @@ NSUInteger O2FreeTypeSubpixelSteps(BOOL quantized) {
         FT_Vector delta = { (FT_Pos)(subpixelIndex * 64 / subpixelSteps), 0 };
         FT_Set_Transform(_face, &ftMatrix, &delta);
 
-        FT_Error error = FT_Load_Glyph(_face, glyph, O2FONT_GLYPH_LOAD_FLAGS);
+        FT_Int32 loadFlags = O2FONT_GLYPH_LOAD_FLAGS |
+                             (FT_IS_SCALABLE(_face) ? FT_LOAD_NO_BITMAP : 0);
+        FT_Error error = FT_Load_Glyph(_face, glyph, loadFlags);
         if (error == 0 && smoothing > 0 &&
             _face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
             // Widen the outline, keeping it centred on the original.
@@ -1639,6 +1642,9 @@ NSUInteger O2FreeTypeSubpixelSteps(BOOL quantized) {
                           left: slot->bitmap_left
                            top: slot->bitmap_top
                        advance: slot->advance.x];
+        if (cached == nil) {
+            return nil;
+        }
         [cached autorelease];
 
         if (!cacheable) {
@@ -1676,9 +1682,14 @@ NSUInteger O2FreeTypeSubpixelSteps(BOOL quantized) {
                              top: (NSInteger) top
                          advance: (FT_Pos) advance
 {
+    if (srcBitmap == NULL || srcBitmap->width > (unsigned int)INT_MAX) {
+        [self release];
+        return nil;
+    }
+
     bitmap.rows = srcBitmap->rows;
     bitmap.width = srcBitmap->width;
-    bitmap.pitch = srcBitmap->width;
+    bitmap.pitch = (int)srcBitmap->width;
     bitmap.num_grays = 256;
     bitmap.pixel_mode = FT_PIXEL_MODE_GRAY;
     bitmap.palette_mode = 0;
@@ -1690,17 +1701,40 @@ NSUInteger O2FreeTypeSubpixelSteps(BOOL quantized) {
     self->advance = advance;
 
     if (bitmap.rows > 0 && bitmap.width > 0) {
-        size_t bytes = bitmap.rows * bitmap.width;
+        if (srcBitmap->buffer == NULL ||
+            (srcBitmap->pixel_mode != FT_PIXEL_MODE_MONO &&
+             srcBitmap->pixel_mode != FT_PIXEL_MODE_GRAY)) {
+            [self release];
+            return nil;
+        }
+        size_t stride = srcBitmap->pitch < 0
+                ? (size_t)(0u - (unsigned int)srcBitmap->pitch)
+                : (size_t)srcBitmap->pitch;
+        size_t minRowBytes = srcBitmap->pixel_mode == FT_PIXEL_MODE_MONO
+                ? ((size_t)bitmap.width + 7) / 8
+                : (size_t)bitmap.width;
+        if (stride < minRowBytes ||
+            (size_t)bitmap.rows > SIZE_MAX / (size_t)bitmap.width ||
+            (size_t)(bitmap.rows - 1) > SIZE_MAX / stride) {
+            [self release];
+            return nil;
+        }
+        size_t bytes = (size_t)bitmap.rows * (size_t)bitmap.width;
         unsigned char *data = NSZoneMalloc(NULL, bytes);
+        if (data == NULL) {
+            [self release];
+            return nil;
+        }
 
-        for (FT_Int row = 0; row < bitmap.rows; row++) {
-            const unsigned char *srcRow = srcBitmap->buffer + row * srcBitmap->pitch;
-            unsigned char *dstRow = data + row * bitmap.width;
+        for (unsigned int row = 0; row < bitmap.rows; row++) {
+            // The pitch is the offset to the next row for either sign, buffer being the first row.
+            const unsigned char *srcRow = srcBitmap->buffer + (ptrdiff_t)row * srcBitmap->pitch;
+            unsigned char *dstRow = data + (size_t)row * bitmap.width;
 
             if (srcBitmap->pixel_mode == FT_PIXEL_MODE_MONO) {
                 // One bit per pixel, most significant bit first: aliased
                 // coverage is either 0 or 255.
-                for (FT_Int x = 0; x < bitmap.width; x++) {
+                for (unsigned int x = 0; x < bitmap.width; x++) {
                     dstRow[x] = (srcRow[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
                 }
             } else {
