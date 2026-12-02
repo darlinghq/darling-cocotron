@@ -56,6 +56,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSAttributedString *attributedTitle;
 @property(nonatomic, copy) NSAttributedString *attributedAlternateTitle;
 @property(nonatomic) BOOL showsBorderOnlyWhileMouseInside;
+@property(nonatomic) BOOL imageHugsTitle;
 - (void) getPeriodicDelay: (float *) delay interval: (float *) interval;
 
 @property(nonatomic) NSImageScaling imageScaling;

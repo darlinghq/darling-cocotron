@@ -700,6 +700,16 @@ static const CGFloat kImageMargin = 2.;
     return NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside;
 }
 
+- (BOOL) imageHugsTitle {
+    return NS_EXTRA(NSButtonCell, self)->_imageHugsTitle;
+}
+
+// Only the layout of an image to the left or right of the title changes; see -drawInteriorWithFrame:inView:.
+- (void) setImageHugsTitle: (BOOL) hugs {
+    NS_EXTRA(NSButtonCell, self)->_imageHugsTitle = hugs;
+    [(NSControl *) [self controlView] updateCell: self];
+}
+
 - (NSSound *) sound {
     return _sound;
 }
@@ -1779,6 +1789,11 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     titleRect.origin.y += floor((titleRect.size.height - titleSize.height) / 2);
     titleRect.size.height = titleSize.height;
 
+    // With imageHugsTitle, an image to the left or right of the title and the title are one group centered in the
+    // cell (when it is wider than the group), instead of the image being at the cell's edge.
+    CGFloat hugLeft = frame.origin.x + floor((frame.size.width - (imageSize.width + 4 + titleSize.width)) / 2);
+    BOOL hugsTitle = NS_EXTRA(NSButtonCell, self)->_imageHugsTitle && hugLeft >= frame.origin.x;
+
     switch (imagePosition) {
 
     case NSNoImage:
@@ -1795,6 +1810,12 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         // -[NSPopUpButtonCell titleRectForBounds:])
         if (image == nil && [self isKindOfClass: [NSPopUpButtonCell class]])
             break;
+        if (hugsTitle) {
+            imageOrigin.x = hugLeft;
+            titleRect.origin.x = hugLeft + imageSize.width + 4;
+            titleRect.size.width = ceil(titleSize.width);
+            break;
+        }
         titleRect.origin.x += imageSize.width + 4;
         titleRect.size.width -= imageSize.width + 4;
         if ([self _isStockToggleImage: image])
@@ -1806,6 +1827,12 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     case NSImageRight:
         imageOrigin.x = frame.origin.x + (frame.size.width - imageSize.width) -
                         kImageMargin;
+        if (hugsTitle) {
+            titleRect.origin.x = hugLeft;
+            titleRect.size.width = ceil(titleSize.width);
+            imageOrigin.x = hugLeft + titleRect.size.width + 4;
+            break;
+        }
         titleRect.size.width -= (imageSize.width + 4);
         break;
 
