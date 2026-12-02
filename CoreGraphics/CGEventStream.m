@@ -42,6 +42,70 @@ static CFRunLoopRef g_readyRunLoop;
 // The reader has been told that there is something to read and has not seen the stream empty since.
 static bool g_signalled;
 
+// Scroll wheel events that wait in the stream together are one larger scroll: a compositor sends
+// about 55 wheel events a second and the reader applies a queued event at a time, so when drawing
+// takes longer than the interval between two events they pile up and a list keeps scrolling after
+// the user has stopped. An event is merged only with the one that arrived just before it and is
+// still unread, so no other event moves.
+
+// What a scroll wheel event moves: the fields that add up.
+static const CGEventField kScrollDeltaFields[] = {
+	kCGScrollWheelEventDeltaAxis1, kCGScrollWheelEventDeltaAxis2, kCGScrollWheelEventDeltaAxis3,
+	kCGScrollWheelEventFixedPtDeltaAxis1, kCGScrollWheelEventFixedPtDeltaAxis2, kCGScrollWheelEventFixedPtDeltaAxis3,
+	kCGScrollWheelEventPointDeltaAxis1, kCGScrollWheelEventPointDeltaAxis2, kCGScrollWheelEventPointDeltaAxis3,
+	kCGScrollWheelEventAcceleratedDeltaAxis1, kCGScrollWheelEventAcceleratedDeltaAxis2,
+	kCGScrollWheelEventRawDeltaAxis1, kCGScrollWheelEventRawDeltaAxis2,
+};
+
+// What two scroll wheel events must have in common to be one scroll: the same unit, phase and native
+// window (the window under the pointer is not a field of a scroll wheel event).
+static const CGEventField kScrollSameFields[] = {
+	kCGScrollWheelEventIsContinuous, kCGScrollWheelEventScrollPhase, kCGScrollWheelEventMomentumPhase,
+	kCGScrollWheelEventMomentumOptionPhase, kCGSEventNativeWindow,
+};
+
+// Only the events inside a phase merge: the phase that starts or ends a gesture (began, ended,
+// cancelled, may begin, and the same of the momentum) is the information the reader acts on, so
+// an event with one stays as it is. Events without a phase, as a wheel makes them, and the changes
+// of a gesture merge.
+static BOOL scrollPhasesMerge(const CGEvent* event)
+{
+	int64_t phase = event->_fields[kCGScrollWheelEventScrollPhase];
+	int64_t momentum = event->_fields[kCGScrollWheelEventMomentumPhase];
+
+	return (phase == 0 || phase == kCGScrollPhaseChanged) &&
+		   (momentum == kCGMomentumScrollPhaseNone || momentum == kCGMomentumScrollPhaseContinue);
+}
+
+// The scroll the two events make together, as a new event, or NULL if they are not one scroll.
+// The later event keeps everything but the amounts: its time, place and the rest.
+static CGEventRef copyMergedScroll(CGEventRef olderRef, CGEventRef newerRef)
+{
+	const CGEvent* older = (const CGEvent*) olderRef;
+	const CGEvent* newer = (const CGEvent*) newerRef;
+
+	if (older->_type != kCGEventScrollWheel || newer->_type != kCGEventScrollWheel)
+		return NULL;
+	// An event made of a record or carrying the object it stands for has more than the fields.
+	if (older->_eventRecord != NULL || newer->_eventRecord != NULL || older->_clientData != nil || newer->_clientData != nil)
+		return NULL;
+	if (older->_flags != newer->_flags || !scrollPhasesMerge(older))
+		return NULL;
+	for (size_t i = 0; i < sizeof(kScrollSameFields) / sizeof(kScrollSameFields[0]); i++)
+	{
+		if (older->_fields[kScrollSameFields[i]] != newer->_fields[kScrollSameFields[i]])
+			return NULL;
+	}
+
+	CGEvent* merged = (CGEvent*) CGEventCreateCopy(newerRef);
+
+	if (merged == nil)
+		return NULL;
+	for (size_t i = 0; i < sizeof(kScrollDeltaFields) / sizeof(kScrollDeltaFields[0]); i++)
+		merged->_fields[kScrollDeltaFields[i]] += older->_fields[kScrollDeltaFields[i]];
+	return (CGEventRef) merged;
+}
+
 void _CGEventStreamEnqueue(CGEventRef event)
 {
 	CFRunLoopSourceRef source = NULL;
@@ -57,6 +121,23 @@ void _CGEventStreamEnqueue(CGEventRef event)
 	{
 		pthread_mutex_unlock(&g_streamLock);
 		return;
+	}
+
+	if (g_ringCount > 0 && CGEventGetType(event) == kCGEventScrollWheel)
+	{
+		size_t last = (g_ringHead + g_ringCount - 1) % g_ringCapacity;
+		CGEventRef merged = copyMergedScroll(g_ring[last], event);
+
+		if (merged != NULL)
+		{
+			// The reader has been told about the older event already; this one takes its place.
+			CGEventRef older = g_ring[last];
+
+			g_ring[last] = merged;
+			pthread_mutex_unlock(&g_streamLock);
+			CFRelease(older);
+			return;
+		}
 	}
 
 	if (g_ringCount == g_ringCapacity)
