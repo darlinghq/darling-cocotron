@@ -116,11 +116,9 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 @implementation _NSDisplayLinkTarget
 - (instancetype)initWithOwner:(id)owner target:(id)target selector:(SEL)selector {
     if (!(self = [super init])) return nil;
-    if (!target || !selector || ![target respondsToSelector:selector]) {
-        [self release];
-        [NSException raise:NSInvalidArgumentException format:@"A display link requires a target and selector"];
-        return nil;
-    }
+    // A link made without a target, or with a selector the target does not implement, is a link that never calls back:
+    // macOS returns such a link instead of raising (observed on 26.7.3 for the view, window and screen factories;
+    // test: appkit-window-display-link).
     _owner = [[NSHashTable weakObjectsHashTable] retain];
     [_owner addObject:owner];
     _target = [target retain];
@@ -131,7 +129,8 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
     id owner = [_owner anyObject];
     BOOL isView = [owner isKindOfClass:[NSView class]];
     NSWindow *window = isView ? [owner window] : owner;
-    if (owner && !(isView && [owner isHiddenOrHasHiddenAncestor]) && [window isVisible] &&
+    if (owner && _target != nil && _selector != NULL && [_target respondsToSelector:_selector] &&
+        !(isView && [owner isHiddenOrHasHiddenAncestor]) && [window isVisible] &&
         ![window isMiniaturized] && [window screen])
         ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, link);
 }

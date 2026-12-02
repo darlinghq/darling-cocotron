@@ -98,10 +98,22 @@ int main(void) { @autoreleasepool {
     [closing close]; runFor(.05); NSUInteger closed = closingTarget->frames; runFor(.2);
     expectResult(closingTarget->frames == closed, "closing the window stops the callbacks");
     [closingLink invalidate]; [closingTarget release]; [closing release];
+    // macOS (26.7.3) returns a link for a window, a view and a screen without a target, or with a selector the target does
+    // not implement, and never calls back through it.
     BOOL raised = NO;
-    @try { [window displayLinkWithTarget:nil selector:@selector(frame:)]; }
-    @catch (NSException *exception) { raised = YES; }
-    expectResult(raised, "a link without a target is refused");
+    CADisplayLink *noTarget = nil, *noSelector = nil;
+    LinkTarget *plain = [LinkTarget new];
+    @try {
+        noTarget = [window displayLinkWithTarget:nil selector:@selector(frame:)];
+        noSelector = [window displayLinkWithTarget:plain selector:@selector(notImplemented:)];
+    } @catch (NSException *exception) { raised = YES; }
+    expectResult(!raised && noTarget != nil && noSelector != nil, "a link without a target or selector is returned, not refused");
+    [window orderFront:nil];
+    [noTarget addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
+    [noSelector addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
+    runFor(.2);
+    expectResult(YES, "such links never call back and do not crash");
+    [noTarget invalidate]; [noSelector invalidate]; [plain release];
     printf("RESULT failures=%u\n", failures);
     return failures ? 1 : 0;
 } }
