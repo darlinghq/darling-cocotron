@@ -57,6 +57,7 @@ struct CGSWaylandPresentBuffer {
     int32_t width, height;
     uint32_t format;      // wl_shm format, used to reuse a matching buffer
     BOOL busy;            // attached and not yet released by the compositor
+    BOOL explicitSync;    // committed with a release point: the compositor sends no wl_buffer.release for it
 };
 
 typedef enum {
@@ -159,6 +160,7 @@ typedef enum {
     BOOL _uiBackingPending, _uiBackingOpaque;
     struct CGSWaylandPresentBuffer _uiBuffers[2];
     struct wl_proxy *_uiFrameCallback;
+    BOOL _uiReleasePollPending; // a look at the release points of the buffers is scheduled
     // The UI layer applied a configure of this showing, and the last one it was told of is not applied yet.
     BOOL _uiConfigureApplied, _uiConfigureUnapplied;
     struct wl_proxy *_uiFractionalScale, *_uiViewport;

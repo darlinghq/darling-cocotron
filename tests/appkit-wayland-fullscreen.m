@@ -9,7 +9,9 @@
 // SKIP otherwise. A titled window that is made fullscreen has the fullscreen style bit and
 // the frame of its screen (with a content view that fills it) once the compositor has answered,
 // and returns to its previous size when it leaves fullscreen. A borderless window the size of the screen is promoted
-// without asking.
+// without asking, and gets the origin of its screen even when the application grew it from a window that was not at
+// the screen's origin (the pointer position of a window is its origin plus the point in it), again when it is grown a
+// second time after it was shrunk back.
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
@@ -17,6 +19,14 @@
 #include <string.h>
 
 static int failures;
+
+// Games make their borderless window the key window, which is what lets the backend take it for a fullscreen one.
+@interface KeyBorderlessWindow : NSWindow
+@end
+
+@implementation KeyBorderlessWindow
+- (BOOL) canBecomeKeyWindow { return YES; }
+@end
 
 static void expect(BOOL condition, const char *what) {
     if (!condition) {
@@ -99,6 +109,44 @@ int main(void) {
         expect(covers, "a screen-sized borderless window keeps the screen's size");
         [borderless orderOut: nil];
         [borderless release];
+
+        // A window that is grown to the screen's size from a window below and beside the screen's origin, keeping its top
+        // edge, is fullscreen with a frame that still has the old origin: the frame has to become the screen's.
+        KeyBorderlessWindow *grown = [[KeyBorderlessWindow alloc]
+                initWithContentRect: NSMakeRect(screen.origin.x + 60, screen.origin.y + 60, 400, 300)
+                          styleMask: NSBorderlessWindowMask
+                            backing: NSBackingStoreBuffered
+                              defer: NO];
+        [grown makeKeyAndOrderFront: nil];
+        waitFor(^BOOL { return [grown isVisible]; });
+        NSRect windowed = [grown frame];
+        NSRect target = NSMakeRect(windowed.origin.x, NSMaxY(windowed) - screen.size.height, screen.size.width,
+                                   screen.size.height);
+        expect(fabs(target.origin.x - screen.origin.x) >= 2 && fabs(target.origin.y - screen.origin.y) >= 2,
+               "the window is grown from an origin other than the screen's");
+        [grown setFrame: target display: YES];
+        BOOL placed = waitFor(^BOOL {
+            NSRect frame = [grown frame];
+            return fabs(frame.origin.x - screen.origin.x) < 2 && fabs(frame.origin.y - screen.origin.y) < 2;
+        });
+        expect(placed, "a borderless window grown to the screen's size takes the screen's origin");
+
+        // Leaving fullscreen and entering it again: the window is back to the application's frame, which has the old origin
+        // again, and the second fullscreen takes the origin of the screen just as the first did.
+        [grown setFrame: windowed display: YES];
+        waitFor(^BOOL { return NO; });  // two seconds for the compositor to answer unset_fullscreen
+        NSRect shrunk = [grown frame];
+        expect(fabs(shrunk.size.width - windowed.size.width) < 2 && fabs(shrunk.size.height - windowed.size.height) < 2,
+               "a window shrunk back from the screen's size has its old size again");
+        [grown setFrame: target display: YES];
+        BOOL placedAgain = waitFor(^BOOL {
+            NSRect frame = [grown frame];
+            return fabs(frame.size.width - screen.size.width) < 2 && fabs(frame.origin.x - screen.origin.x) < 2 &&
+                   fabs(frame.origin.y - screen.origin.y) < 2;
+        });
+        expect(placedAgain, "a window grown to the screen's size again takes the screen's origin again");
+        [grown orderOut: nil];
+        [grown release];
     }
     printf(failures ? "FAIL\n" : "PASS\n");
     return failures ? 1 : 0;
