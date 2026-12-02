@@ -30,6 +30,7 @@
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSString.h>
 #import <sys/mman.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
@@ -335,8 +336,11 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 - (void) presentBufferEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy {
     if (opcode != WP_BUFFER_EV_RELEASE)
         return;
+    // The release point is what releases an explicitly synchronized buffer. sway also sends wl_buffer.release for it, for the
+    // use before the one the point belongs to: taking that as the release of the buffer lets the window attach it again while
+    // the compositor still shows it, and the compositor then waits for the release it must give itself.
     for (int i = 0; i < 2; i++)
-        if (_uiBuffers[i].buffer == proxy)
+        if (_uiBuffers[i].buffer == proxy && !_uiBuffers[i].explicitSync)
             _uiBuffers[i].busy = NO;
     [self presentBackingIfPossible];
 }
@@ -361,6 +365,22 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                                      object: self];
 }
 
+// An explicitly synchronized buffer has no wl_buffer.release event: its release point is looked at again shortly, until a
+// buffer is free.
+- (void) pollExplicitReleases {
+    BOOL waiting = NO;
+    for (int i = 0; i < 2; i++)
+        if (_uiBuffers[i].busy && _uiBuffers[i].explicitSync)
+            waiting = YES;
+    if (!waiting || _uiReleasePollPending)
+        return;
+    _uiReleasePollPending = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        self->_uiReleasePollPending = NO;
+        [self presentBackingIfPossible];
+    });
+}
+
 // Copies the backing into a buffer and commits it, at most once per frame callback, and only while the window is ready: shown,
 // configured, the last configure applied by the UI layer, and no change of fullscreen waiting for the compositor's answer.
 - (void) presentBackingIfPossible {
@@ -378,16 +398,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     uint32_t format = _uiBackingOpaque ? WP_SHM_FORMAT_XRGB8888 : WP_SHM_FORMAT_ARGB8888;
     struct CGSWaylandPresentBuffer *buffer = [self presentBufferWithWidth: (int32_t) width height: (int32_t) height format: format];
     if (buffer == NULL) {
-        // An explicitly synchronized buffer has no wl_buffer.release event. When its timeline has not been signalled yet, ask
-        // for another frame callback instead of waiting forever for an event the compositor will not send.
-        BOOL waitingForExplicitRelease = NO;
-        for (int i = 0; i < 2; i++)
-            if (_uiBuffers[i].busy && _uiBuffers[i].surface != NULL)
-                waitingForExplicitRelease = YES;
-        if (waitingForExplicitRelease && _uiFrameCallback == NULL) {
-            _uiFrameCallback = [self newFrameCallback];
-            [_waylandConnection flush];
-        }
+        // Both buffers are held by the compositor. A release event presents again (-presentBufferEvent:proxy:). A frame
+        // callback is no wake-up here: the compositor registers it with the next commit, and there is nothing to commit, so
+        // it would never fire and the window would show no frame again.
+        [self pollExplicitReleases];
         return;
     }
 
@@ -437,7 +451,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     _uiFrameCallback = [self newFrameCallback];
 
     // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
-    [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
+    buffer->explicitSync = [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
     union wl_argument none[1] = {{.o = NULL}};
     WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
     buffer->busy = YES;

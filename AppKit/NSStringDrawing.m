@@ -27,10 +27,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawing.h>
 #import <CoreText/CoreText.h>
 
-// NSStringDrawingContext lives in UIFoundation, as on macOS; the setter is
-// only used here to report the layout results.
+// NSStringDrawingContext lives in UIFoundation, as on macOS. Drawing and measuring read the line limit
+// and the wrapping of truncating line break modes from it and report their results through it.
 @interface NSStringDrawingContext ()
 @property NSRect totalBounds;
+@property NSInteger maximumNumberOfLines;
+@property BOOL wrapsForTruncationMode;
+@property NSInteger numberOfLineFragments;
+@property BOOL hasTruncatedRanges;
 @end
 
 // The drawing and measuring entry points all funnel into the helpers below.
@@ -38,19 +42,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // unwrapped line whose baseline sits at the rect origin; with it the rect
 // origin is the top-left of the first line fragment and the text wraps to the
 // rect width.
+//
+// The line break mode of the paragraph style of the first character decides how a
+// line that is too wide ends: the word and character wrapping modes wrap it,
+// clipping leaves it as one line cut off at the rect, and the truncating modes
+// make it one line per paragraph with an ellipsis at the end, start or middle.
+// A context that wraps for the truncating modes (wrapsForTruncationMode) wraps
+// those too, and only the last line that is kept, which is the last one to fit
+// the height or the context's maximumNumberOfLines, gets the ellipsis when text
+// is left out. The wrapping modes show the same ellipsis at the end of that last
+// line when NSStringDrawingTruncatesLastVisibleLine is set.
 
 static NSString *const ellipsisString = @"…";
 
 static NSSize sizeOf(NSAttributedString *text, NSSize maxSize) {
     return [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: text
                                                                 inSize: maxSize];
-}
-
-static NSSize fittedSizeOf(NSAttributedString *text, NSSize limit) {
-    return [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: text
-                                                         fittingInSize: limit
-                                                         lastLineRange: NULL
-                                                         hasHiddenText: NULL];
 }
 
 static NSSize limitedSize(NSSize size) {
@@ -73,59 +80,108 @@ static CGFloat lineDescent(NSAttributedString *text) {
     return ceil(-[firstFont(text) descender]);
 }
 
-// Replaces the end of the last line that fits with an ellipsis when more text
-// follows it, as NSStringDrawingTruncatesLastVisibleLine describes.
-static NSAttributedString *truncateLastVisibleLine(NSAttributedString *text, NSSize size) {
-    BOOL hidden = NO;
-    NSRange line;
-    [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: text
-                                                  fittingInSize: size
-                                                  lastLineRange: &line
-                                                  hasHiddenText: &hidden];
-    if (!hidden || line.length == 0)
-        return text;
+static BOOL isTruncatingMode(NSLineBreakMode mode) {
+    return mode == NSLineBreakByTruncatingHead || mode == NSLineBreakByTruncatingTail ||
+           mode == NSLineBreakByTruncatingMiddle;
+}
 
-    NSString *plain = [text string];
-    NSUInteger end = NSMaxRange(line);
-    while (end > line.location) {
-        unichar c = [plain characterAtIndex: end - 1];
-        if (c != '\n' && c != '\r' && c != 0x2028 && c != 0x2029)
-            break;
-        end--;
+// The line break mode of the first character's paragraph style; word wrapping without one.
+static NSLineBreakMode lineBreakModeOf(NSAttributedString *text) {
+    if ([text length] == 0)
+        return NSLineBreakByWordWrapping;
+    NSParagraphStyle *style = [text attribute: NSParagraphStyleAttributeName atIndex: 0 effectiveRange: NULL];
+    return style != nil ? [style lineBreakMode] : NSLineBreakByWordWrapping;
+}
+
+// The text with the given line break mode in every paragraph style.
+static NSAttributedString *settingLineBreakMode(NSAttributedString *text, NSLineBreakMode mode) {
+    NSMutableAttributedString *copy = [[[NSMutableAttributedString alloc] initWithAttributedString: text] autorelease];
+    NSUInteger index = 0, length = [text length];
+    while (index < length) {
+        NSRange range;
+        NSParagraphStyle *style = [text attribute: NSParagraphStyleAttributeName
+                                          atIndex: index
+                            longestEffectiveRange: &range
+                                          inRange: NSMakeRange(0, length)];
+        NSMutableParagraphStyle *changed = style != nil
+                ? [[style mutableCopy] autorelease]
+                : [[[NSMutableParagraphStyle alloc] init] autorelease];
+        [changed setLineBreakMode: mode];
+        [copy addAttribute: NSParagraphStyleAttributeName value: changed range: range];
+        index = NSMaxRange(range);
     }
+    return copy;
+}
 
-    NSDictionary *attributes = [text attributesAtIndex: end > line.location ? end - 1 : line.location
-                                        effectiveRange: NULL];
-    NSAttributedString *ellipsis =
-            [[[NSAttributedString alloc] initWithString: ellipsisString
-                                             attributes: attributes] autorelease];
-
-    // Longest prefix of the line that still fits next to the ellipsis.
-    NSUInteger low = 0, high = end - line.location;
-    while (low < high) {
-        NSUInteger mid = (low + high + 1) / 2;
-        NSUInteger cut = line.location + mid;
-        if (cut < [plain length]) {
-            NSRange cluster = [plain rangeOfComposedCharacterSequenceAtIndex: cut];
-            cut = cluster.location;
+// The end of the paragraph that starts at index: where its separator starts (*contentsEnd) and where the next
+// paragraph starts (the return value). The separators are the line feed, carriage return, both, next line and
+// the paragraph separator. Scanning here keeps this to characterAtIndex:, which every kind of string has.
+static NSUInteger paragraphEnd(NSString *string, NSUInteger index, NSUInteger *contentsEnd) {
+    NSUInteger length = [string length];
+    while (index < length) {
+        unichar c = [string characterAtIndex: index];
+        if (c == '\n' || c == 0x85 || c == 0x2029) {
+            *contentsEnd = index;
+            return index + 1;
         }
-        NSMutableAttributedString *candidate = [[[NSMutableAttributedString alloc]
-                initWithAttributedString: [text attributedSubstringFromRange:
-                        NSMakeRange(line.location, cut - line.location)]] autorelease];
-        [candidate appendAttributedString: ellipsis];
-        if (sizeOf(candidate, NSZeroSize).width <= size.width)
-            low = mid;
-        else
-            high = mid - 1;
+        if (c == '\r') {
+            *contentsEnd = index;
+            return index + 1 < length && [string characterAtIndex: index + 1] == '\n' ? index + 2 : index + 1;
+        }
+        index++;
     }
-    NSUInteger cut = line.location + low;
-    if (cut < [plain length])
-        cut = [plain rangeOfComposedCharacterSequenceAtIndex: cut].location;
+    *contentsEnd = length;
+    return length;
+}
 
+// Each paragraph that is wider than the width becomes one line ending in an ellipsis.
+static NSAttributedString *ellipsizedParagraphs(NSAttributedString *text, CGFloat width,
+                                                NSLineBreakMode mode, BOOL *truncated) {
+    if (width <= 0)
+        return text;
+    NSString *plain = [text string];
+    NSMutableAttributedString *result = [[[NSMutableAttributedString alloc] init] autorelease];
+    NSUInteger index = 0, length = [plain length];
+    while (index < length) {
+        NSUInteger contentsEnd;
+        NSUInteger end = paragraphEnd(plain, index, &contentsEnd);
+        NSAttributedString *line = [text attributedSubstringFromRange: NSMakeRange(index, contentsEnd - index)];
+        if (contentsEnd > index && sizeOf(line, NSZeroSize).width > width) {
+            line = NSStringDrawerEllipsizedString(line, width, mode);
+            *truncated = YES;
+        }
+        [result appendAttributedString: line];
+        [result appendAttributedString: [text attributedSubstringFromRange: NSMakeRange(contentsEnd, end - contentsEnd)]];
+        index = end;
+    }
+    return result;
+}
+
+// The text ended at the last line that is kept: from the start of that line to the end of its
+// paragraph it is one line that fits the width and ends, starts or has its middle replaced
+// with an ellipsis, as the mode says. Whatever follows is left out.
+static NSAttributedString *endedAtLine(NSAttributedString *text, NSRange line, CGFloat width,
+                                       NSLineBreakMode mode) {
+    NSString *plain = [text string];
+    NSUInteger contentsEnd;
+    paragraphEnd(plain, line.location, &contentsEnd);
+    NSAttributedString *rest = [text attributedSubstringFromRange: NSMakeRange(line.location, contentsEnd - line.location)];
     NSMutableAttributedString *result = [[[NSMutableAttributedString alloc]
-            initWithAttributedString: [text attributedSubstringFromRange:
-                    NSMakeRange(0, cut)]] autorelease];
-    [result appendAttributedString: ellipsis];
+            initWithAttributedString: [text attributedSubstringFromRange: NSMakeRange(0, line.location)]] autorelease];
+    if ([rest length] > 0) {
+        // The line must stay a line of its own: with the spaces made non-breaking it cannot give a
+        // word to the line before it (the ellipsis can make its first word short enough to fit there).
+        NSMutableAttributedString *line = [[[NSMutableAttributedString alloc]
+                initWithAttributedString: NSStringDrawerEllipsizedString(rest, width, mode)] autorelease];
+        for (NSUInteger i = 0; i < [line length]; i++)
+            if ([[line string] characterAtIndex: i] == ' ')
+                [line replaceCharactersInRange: NSMakeRange(i, 1) withString: @"\u00A0"];
+        [result appendAttributedString: line];
+    } else {
+        NSDictionary *attributes = [text attributesAtIndex: MIN(line.location, [text length] - 1) effectiveRange: NULL];
+        [result appendAttributedString: [[[NSAttributedString alloc] initWithString: ellipsisString
+                                                                          attributes: attributes] autorelease]];
+    }
     return result;
 }
 
@@ -163,22 +219,101 @@ static NSRect inkBounds(NSAttributedString *text) {
     return bounds;
 }
 
+typedef struct {
+    NSSize size;
+    NSUInteger lines;
+    BOOL truncated;
+} TextLayout;
+
+// Lays the text out in the size with the line limit and truncation described at the top. *drawn
+// receives the string that is laid out, which differs from text where it is wrapped or ended with
+// an ellipsis.
+static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDrawingOptions options,
+                             NSStringDrawingContext *context, NSAttributedString **drawn) {
+    NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
+    NSLineBreakMode mode = lineBreakModeOf(text);
+    BOOL truncatingMode = isTruncatingMode(mode);
+    NSSize limit = limitedSize(size);
+    TextLayout layout = {NSZeroSize, 0, NO};
+
+    if ((options & NSStringDrawingUsesLineFragmentOrigin) == 0) {
+        // One line that is cut off at the width, or ends in an ellipsis there.
+        if (truncatingMode)
+            text = ellipsizedParagraphs(text, size.width, mode, &layout.truncated);
+        *drawn = text;
+        NSUInteger lines = 0;
+        layout.size = [drawer sizeOfAttributedString: text
+                                       fittingInSize: NSMakeSize(NSStringDrawerLargeDimension, NSStringDrawerLargeDimension)
+                                maximumNumberOfLines: 0
+                                       lastLineRange: NULL
+                                       hasHiddenText: NULL
+                                       numberOfLines: &lines];
+        layout.lines = lines;
+        return layout;
+    }
+
+    NSInteger contextLines = context != nil ? [context maximumNumberOfLines] : 0;
+    NSUInteger maximumLines = contextLines > 0 ? (NSUInteger) contextLines : 0;
+    BOOL wraps = context != nil && [context wrapsForTruncationMode];
+    NSUInteger lines = 0;
+
+    if (truncatingMode && !wraps) {
+        // A line per paragraph; the line limit does not apply.
+        NSAttributedString *string = ellipsizedParagraphs(text, size.width, mode, &layout.truncated);
+        *drawn = string;
+        layout.size = [drawer sizeOfAttributedString: string
+                                       fittingInSize: limit
+                                maximumNumberOfLines: 0
+                                       lastLineRange: NULL
+                                       hasHiddenText: NULL
+                                       numberOfLines: &lines];
+    } else {
+        // The truncating modes wrap here, and only the last line is truncated below. A context that
+        // wraps for truncation makes the lines of the clipping mode wrap as well.
+        BOOL wrapsLines = truncatingMode || (mode == NSLineBreakByClipping && wraps);
+        NSAttributedString *string = wrapsLines ? settingLineBreakMode(text, NSLineBreakByWordWrapping) : text;
+        NSRange last;
+        BOOL hidden;
+        layout.size = [drawer sizeOfAttributedString: string
+                                       fittingInSize: limit
+                                maximumNumberOfLines: maximumLines
+                                       lastLineRange: &last
+                                       hasHiddenText: &hidden
+                                       numberOfLines: &lines];
+        if (hidden && (truncatingMode || (options & NSStringDrawingTruncatesLastVisibleLine) != 0)) {
+            string = endedAtLine(string, last, limit.width, truncatingMode ? mode : NSLineBreakByTruncatingTail);
+            layout.size = [drawer sizeOfAttributedString: string
+                                           fittingInSize: limit
+                                    maximumNumberOfLines: maximumLines
+                                           lastLineRange: NULL
+                                           hasHiddenText: NULL
+                                           numberOfLines: &lines];
+            layout.truncated = YES;
+        }
+        *drawn = string;
+    }
+    layout.lines = lines;
+    return layout;
+}
+
 // Bounding rect relative to the rect origin the string would be drawn at.
 // *drawn receives the string that is actually laid out (it differs from text
-// when the last visible line is truncated).
+// when lines are wrapped for a truncating mode or the last visible line is
+// truncated).
 static NSRect boundsOf(NSAttributedString *text, NSSize size, NSStringDrawingOptions options,
-                       NSAttributedString **drawn) {
+                       NSStringDrawingContext *context, NSAttributedString **drawn, TextLayout *result) {
     BOOL lineFragmentOrigin = (options & NSStringDrawingUsesLineFragmentOrigin) != 0;
-    NSSize limit = limitedSize(size);
-
-    if (lineFragmentOrigin &&
-        (options & NSStringDrawingTruncatesLastVisibleLine) != 0 &&
-        limit.height < NSStringDrawerLargeDimension)
-        text = truncateLastVisibleLine(text, limit);
+    NSAttributedString *laidOut = text;
+    TextLayout layout = layoutText(text, size, options, context, &laidOut);
+    text = laidOut;
     if (drawn != NULL)
         *drawn = text;
+    if (result != NULL)
+        *result = layout;
 
-    NSSize used = lineFragmentOrigin ? fittedSizeOf(text, limit) : sizeOf(text, NSZeroSize);
+    NSSize used = layout.size;
+    if (!lineFragmentOrigin)
+        used = sizeOf(text, NSZeroSize);
     NSRect bounds;
     if (lineFragmentOrigin) {
         bounds = NSMakeRect(0, 0, used.width, used.height);
@@ -200,18 +335,28 @@ static NSRect boundsOf(NSAttributedString *text, NSSize size, NSStringDrawingOpt
     return bounds;
 }
 
+static void report(NSStringDrawingContext *context, NSRect bounds, TextLayout layout) {
+    if (context == nil)
+        return;
+    [context setTotalBounds: bounds];
+    [context setNumberOfLineFragments: (NSInteger) layout.lines];
+    [context setHasTruncatedRanges: layout.truncated];
+}
+
 static NSRect boundingRect(NSAttributedString *text, NSSize size, NSStringDrawingOptions options,
                            NSStringDrawingContext *context) {
-    NSRect bounds = boundsOf(text, size, options, NULL);
-    [context setTotalBounds: bounds];
+    TextLayout layout;
+    NSRect bounds = boundsOf(text, size, options, context, NULL, &layout);
+    report(context, bounds, layout);
     return bounds;
 }
 
 static void drawInRect(NSAttributedString *text, NSRect rect, NSStringDrawingOptions options,
                        NSStringDrawingContext *context) {
     NSAttributedString *drawn = text;
-    NSRect bounds = boundsOf(text, rect.size, options, &drawn);
-    [context setTotalBounds: bounds];
+    TextLayout layout;
+    NSRect bounds = boundsOf(text, rect.size, options, context, &drawn, &layout);
+    report(context, bounds, layout);
     if ([drawn length] == 0)
         return;
 
@@ -220,10 +365,17 @@ static void drawInRect(NSAttributedString *text, NSRect rect, NSStringDrawingOpt
 
     if ((options & NSStringDrawingUsesLineFragmentOrigin) != 0) {
         NSSize limit = limitedSize(rect.size);
-        NSSize used = fittedSizeOf(drawn, limit);
+        NSSize used = layout.size;
         NSPoint point = flipped ? rect.origin : NSMakePoint(rect.origin.x, NSMaxY(rect) - used.height);
-        // A container as tall as the fitting lines, so no clipped extra line is drawn.
+        // A container as tall as the kept lines, so no clipped extra line is drawn.
+        CGContextRef port = NSCurrentGraphicsPort();
+        CGContextSaveGState(port);
+        // Clipped lines are cut off at the sides of the rect; the height is the kept lines'.
+        if (lineBreakModeOf(drawn) == NSLineBreakByClipping && rect.size.width > 0)
+            CGContextClipToRect(port, CGRectMake(rect.origin.x, rect.origin.y - NSStringDrawerLargeDimension,
+                                                 rect.size.width, 3 * NSStringDrawerLargeDimension));
         [drawer drawAttributedString: drawn atPoint: point inSize: NSMakeSize(limit.width, used.height)];
+        CGContextRestoreGState(port);
         return;
     }
 
