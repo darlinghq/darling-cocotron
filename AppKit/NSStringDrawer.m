@@ -78,11 +78,13 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
         _textContainer = [[NSTextContainer alloc] init];
         [_textContainer setLineFragmentPadding: 0];
 
+        // A list of notes needs a measured size and a layout for each of its few hundred strings; with fewer entries than that, a scroll
+        // through the list measured and laid out the same strings again at every frame (profile of Notes scrolling its note list).
         _cache = [NSCache new];
-        _cache.countLimit = 250;
+        _cache.countLimit = 2000;
 
         _drawCache = [NSCache new];
-        _drawCache.countLimit = 250;
+        _drawCache.countLimit = 800;
 
         [_textStorage addLayoutManager: _layoutManager];
         [_layoutManager addTextContainer: _textContainer];
