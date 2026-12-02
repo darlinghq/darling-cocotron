@@ -363,6 +363,80 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     return i - 1;
 }
 
+// The rows whose cells are selected in a column: an empty set when none is, nil for a column that is not loaded (observed on
+// macOS 26.7.3 and Mac OS X 10.14.4; test: appkit-browser-selected-row-indexes).
+- (NSIndexSet *) selectedRowIndexesInColumn: (NSInteger) column {
+    NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
+
+    if (matrix == nil)
+        return nil;
+
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+
+    for (NSCell *cell in [matrix selectedCells]) {
+        NSInteger row, matrixColumn;
+
+        if ([matrix getRow: &row column: &matrixColumn ofCell: cell])
+            [indexes addIndex: row];
+    }
+    return indexes;
+}
+
+// Observed on macOS 26.7.3 and Mac OS X 10.14.4: an empty set clears the selection; a column that is not loaded is ignored; a
+// browser that does not allow multiple selection selects the first row of the set only; one that does raises NSRangeException
+// when a row is beyond the column's rows.
+- (void) selectRowIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column {
+    NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
+
+    if (matrix == nil)
+        return;
+    if ([indexes count] == 0) {
+        // a radio-mode matrix that does not allow an empty selection ignores deselectAllCells, which is not what the caller asked for;
+        // the cells stay highlighted otherwise, which is what selectedCells reports
+        BOOL allowedEmpty = [matrix allowsEmptySelection];
+
+        [matrix setAllowsEmptySelection: YES];
+        [matrix deselectAllCells];
+        [matrix setAllowsEmptySelection: allowedEmpty];
+        for (NSCell *cell in [matrix cells])
+            [cell setHighlighted: NO];
+        [matrix setNeedsDisplay: YES];
+        [self _reloadSelectionInColumn: column];
+        return;
+    }
+
+    if (![self allowsMultipleSelection]) {
+        [self selectRow: [indexes firstIndex] inColumn: column];
+        return;
+    }
+
+    if ([indexes lastIndex] >= (NSUInteger) [matrix numberOfRows])
+        [NSException raise: NSRangeException
+                    format: @"*** -[NSBrowser selectRowIndexes:inColumn:]: index %lu beyond bounds [0 .. %ld]",
+                            (unsigned long) [indexes lastIndex], (long) [matrix numberOfRows] - 1];
+
+    [self selectRow: [indexes firstIndex] inColumn: column];
+
+    NSUInteger row = [indexes indexGreaterThanIndex: [indexes firstIndex]];
+
+    for (; row != NSNotFound; row = [indexes indexGreaterThanIndex: row])
+        [[matrix cellAtRow: row column: 0] setHighlighted: YES];
+    [matrix setNeedsDisplay: YES];
+}
+
+// Two NSBrowser methods that are not in the public headers, with the behaviour observed on macOS 26.7.3 and Mac OS X 10.14.4 (the
+// same on both): the first records the column and row that clickedColumn and clickedRow then answer (-1 and -1 when there is no
+// click), the second answers the view of a loaded column (the column's matrix) and nil for a column that is not loaded, also
+// a negative one. Test: appkit-browser-private-column-selectors.
+- (void) _setClickedColumn: (NSInteger) column clickedRow: (NSInteger) row {
+    NS_EXTRA(NSBrowser, self)->_clickedColumn = (int) column;
+    NS_EXTRA(NSBrowser, self)->_clickedRow = (int) row;
+}
+
+- (NSView *) _viewInColumn: (NSInteger) column {
+    return column >= 0 ? [self matrixInColumn: column] : nil;
+}
+
 - (NSInteger) selectedRowInColumn: (NSInteger) column {
     return [[self matrixInColumn: column] selectedRow];
 }
@@ -813,8 +887,10 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [NS_EXTRA(NSBrowser, self)->_matrices addObject: matrix];
     }
 
+    // -lastVisibleColumn counts the columns that were asked for, -tile makes only as many scroll views as fit the width
     if (column >= [self firstVisibleColumn] &&
-        column <= [self lastVisibleColumn]) {
+        column <= [self lastVisibleColumn] &&
+        column - [self firstVisibleColumn] < [NS_EXTRA(NSBrowser, self)->_scrollViews count]) {
         NSScrollView *scrollView = [NS_EXTRA(NSBrowser, self)->_scrollViews
                 objectAtIndex: column - [self firstVisibleColumn]];
 

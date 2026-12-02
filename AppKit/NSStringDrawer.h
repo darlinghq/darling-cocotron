@@ -75,8 +75,22 @@ APPKIT_EXPORT const CGFloat NSStringDrawerLargeDimension;
              maximumNumberOfLines: (NSUInteger) maximumNumberOfLines
                      lastLineRange: (NSRange *) lastLine
                     hasHiddenText: (BOOL *) hasHiddenText;
+// The same, also returning the number of lines kept (NULL if not wanted).
+- (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
+                    fittingInSize: (NSSize) maxSize
+             maximumNumberOfLines: (NSUInteger) maximumNumberOfLines
+                    lastLineRange: (NSRange *) lastLine
+                    hasHiddenText: (BOOL *) hasHiddenText
+                    numberOfLines: (NSUInteger *) numberOfLines;
 
 @end
+
+// The string reduced to one line that fits width, with an ellipsis where characters were removed:
+// at the end (NSLineBreakByTruncatingTail), the start (NSLineBreakByTruncatingHead) or the middle
+// (NSLineBreakByTruncatingMiddle). The result always has an ellipsis, so the caller decides whether
+// the string needs one. Any other mode returns the string unchanged.
+__attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsizedString(
+        NSAttributedString *string, CGFloat width, NSLineBreakMode lineBreakMode);
 
 // strange we need this frequently yet nothing like it is public
 @interface NSString (NSStringDrawer_private)

@@ -29,7 +29,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // of this kind, has behaviour and is in NSCGImageRep.m.
 
 #import <AppKit/NSImageRep.h>
+#import <AppKit/NSTableView.h>
+#import <AppKit/NSTextView.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSWindow.h>
 
 @interface NSToolbarItemViewer : NSView
 @end
@@ -41,4 +44,105 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 @implementation NSSymbolImageRep
+@end
+
+// Three more private AppKit classes, which an application links against as the superclasses of its own classes (they are in the
+// symbol table of its binary), so without them it does not load. On macOS 26.7.3 and Mac OS X 10.14.4 (observed through the
+// Objective-C runtime and on instances; identical on both except where noted):
+//  - NSBrowserTableView is an NSTableView, the table of one column of a view-based NSBrowser. It has four instance variables (five on
+//    10.14.4) and about 48 methods, of which -browser answers the browser through the column controller (NSBrowserColumnViewController,
+//    not in Darling) and nil when there is none, also for a table put into a browser as an ordinary subview.
+//  - NSTokenTextView is an NSTextView, the field editor of a token field, with no instance variables of its own; it is a field
+//    editor from the start and has 23 methods (tokenizing, pasteboard types, mouse handling) and two class methods.
+//  - NSTextViewCompletionWindow is an NSWindow, the window of the completion list of a text view, with four accessibility and login
+//    window methods.
+// Darling's NSBrowser lays out its columns in NSMatrix and NSTokenField has no such field editor, so nothing in Darling creates these
+// classes. What they hold is the part that stands on its own: the real superclasses, the instance variables, the browser, the
+// drop-highlight and selection-colour state of the table, the field-editor state of the token text view and the answers of the
+// completion window. The other macOS methods are absent: sending one raises "unrecognized selector" instead of pretending to work.
+// Test: appkit-private-class-placeholders-subclassable.
+
+@interface NSBrowserTableView : NSTableView {
+    id _columnController;   // not retained: the controller owns its tables
+    BOOL _shouldSuppressDropHighlight:1;
+    BOOL _usePrimaryColorForSelection:1;
+}
+@end
+
+@implementation NSBrowserTableView
+
+- (id) columnController {
+    return _columnController;
+}
+
+- (void) setColumnController: (id) controller {
+    _columnController = controller;
+}
+
+- (id) browser {
+    return [_columnController respondsToSelector: @selector(browser)] ? [_columnController browser] : nil;
+}
+
+- (BOOL) shouldSuppressDropHighlight {
+    return _shouldSuppressDropHighlight;
+}
+
+- (void) setShouldSuppressDropHighlight: (BOOL) flag {
+    _shouldSuppressDropHighlight = flag;
+}
+
+- (BOOL) selectionShouldUsePrimaryColor {
+    return _usePrimaryColorForSelection;
+}
+
+- (void) _setUsePrimaryColorForSelection: (BOOL) flag {
+    _usePrimaryColorForSelection = flag;
+}
+
+@end
+
+@interface NSTokenTextView : NSTextView
+@end
+
+@implementation NSTokenTextView
+
+- (instancetype) initWithFrame: (NSRect) frame {
+    if ((self = [super initWithFrame: frame]) != nil)
+        [self setFieldEditor: YES];
+    return self;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil)
+        [self setFieldEditor: YES];
+    return self;
+}
+
+- (BOOL) acceptsFirstMouse: (NSEvent *) event {
+    return NO;
+}
+
+@end
+
+@interface NSTextViewCompletionWindow : NSWindow
+@end
+
+@implementation NSTextViewCompletionWindow
+
+- (BOOL) accessibilityIsIgnored {
+    return YES;
+}
+
+- (BOOL) accessibilityIsChildOfApp {
+    return NO;
+}
+
+- (id) accessibilityParentAttribute {
+    return nil;
+}
+
+- (BOOL) canBecomeVisibleWithoutLogin {
+    return YES;
+}
+
 @end

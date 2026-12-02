@@ -153,6 +153,14 @@ bool CAMetalZeroCopyTestSkipWait() {
 	return skip;
 }
 
+void CAMetalZeroCopyTestFailBetweenProbes() {
+	static const bool inject = CAMetalZeroCopyRequested() && defaultsFlag("CAMetalLayerZeroCopyTestFailBetweenProbes");
+	static std::atomic<bool> done { false };
+	if (inject && !done.exchange(true)) {
+		CAMetalZeroCopyFail("failure injected between the two probes of a drawable");
+	}
+}
+
 void CAMetalZeroCopyCountFrame(bool zeroCopy) {
 	frames[zeroCopy ? 0 : 1].fetch_add(1);
 }
