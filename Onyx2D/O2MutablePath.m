@@ -393,6 +393,22 @@ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
     O2Point mid = O2PointMake(tx1, ty1);
     O2Point end = O2PointMake(tx2, ty2);
 
+    // QUIRK: when no arc can be drawn (a radius of zero, the first tangent point equal to the current point or to
+    // the second one, or all three points on one line) the result is a straight line to the first tangent point. Not
+    // documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): the bounding box of the path after such
+    // a call is that of the line from the current point to (tx1, ty1).
+    // Test: tests/coregraphics-arc-to-point-degenerate.m
+    {
+        double cx = start.x - mid.x, cy = start.y - mid.y;
+        double dx = end.x - mid.x, dy = end.y - mid.y;
+        double cross = cx * dy - cy * dx;
+        double lengths = sqrt(cx * cx + cy * cy) * sqrt(dx * dx + dy * dy);
+        if (!(fabs(radius) > 0) || lengths == 0 || fabs(cross) <= lengths * 1e-12) {
+            O2PathAddLineToPoint(self, matrix, tx1, ty1);
+            return;
+        }
+    }
+
     if (matrix != NULL) {
         // If a matrix is specified, either the start point needs to be
         // transformed, or the arc needs to be transformed. Since we really want
