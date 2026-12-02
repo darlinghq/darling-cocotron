@@ -169,9 +169,24 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 }
 @end
 
-// What -[NSView _observerForChangesInGeometryInWindow:] returns: while it is alive, the block runs (with the view) after the frame or
-// bounds of the view or of one of its ancestors changed, after the view moved to another superview or window, and after its window
-// moved or was resized. The observer does not keep the view alive.
+// What -[NSView _observerForChangesInGeometryInWindow:] returns: while it is alive, the block runs (with the view) once at the start
+// and then after the frame or bounds of the view or of one of its ancestors changed, after the view or one of its ancestors was
+// added to or removed from a superview, and after the window was resized. Moving the window alone does not run it.
+// The observer does not keep the view alive.
+// QUIRK: the block also runs once, at once, inside the call that makes the observer, and a move of the window that does not resize it
+// does not run it. Not documented (a private method). Evidence: black-box observation on macOS 26.7.3 (tier 2): the call count of
+// the block after creating the observer, after a frame, bounds, ancestor frame, sibling frame, window move and window resize
+// change, after removing the view from its superview and after moving it to another one. macOS 10.14.4 has no such method.
+// Test: appkit-view-geometry-observer.
+static NSString *const NSViewMovedInWindowNotification = @"_NSViewMovedInWindowNotification";
+static int gGeometryObserverCount;
+
+// Told to every observer, by the view that was added to or removed from a superview; cheap while there are none.
+static void postViewMovedInWindow(NSView *view) {
+    if (__atomic_load_n(&gGeometryObserverCount, __ATOMIC_RELAXED) > 0)
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSViewMovedInWindowNotification object: view];
+}
+
 @interface _NSViewGeometryObserver : NSObject {
     NSHashTable *_view;
     void (^_block)(NSView *);
@@ -187,9 +202,12 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
     [_view addObject: view];
     _block = [block copy];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    for (NSString *name in @[NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSWindowDidMoveNotification,
+    for (NSString *name in @[NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSViewMovedInWindowNotification,
                              NSWindowDidResizeNotification])
         [center addObserver: self selector: @selector(_changed:) name: name object: nil];
+    __atomic_fetch_add(&gGeometryObserverCount, 1, __ATOMIC_RELAXED);
+    // The call at the start (QUIRK above).
+    _block(view);
     return self;
 }
 - (void) _changed: (NSNotification *) note {
@@ -204,6 +222,7 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 }
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    __atomic_fetch_sub(&gGeometryObserverCount, 1, __ATOMIC_RELAXED);
     [_view release];
     [_block release];
     [super dealloc];
@@ -2089,6 +2108,7 @@ static int setWindowDepth;
     [self didAddSubview: view];
 
     [view viewDidMoveToSuperview];
+    postViewMovedInWindow(view);
 
     // A view added to a layer-backed view is layer-backed as well: it gets a
     // backing layer, as do its subviews, but does not itself want one, so it
@@ -2561,8 +2581,10 @@ static char inputContextKey;
     [self _setWindow: nil];
 
     [removeFrom _removeViewWithoutDisplay: self];
-    if (moveHooks)
+    if (moveHooks) {
         [self viewDidMoveToSuperview];
+        postViewMovedInWindow(self);
+    }
     [window _invalidateTrackingAreas];
     [window release];
     [removeFrom release];
@@ -5057,8 +5079,8 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 }
 
 // A method that is not in the public headers (SwiftUI's hosting view registers one to learn when its geometry in the window changed).
-// The token is retained by the caller; releasing it stops the callbacks. Not observed on a Mac: the set of changes that call the block is
-// the documented-by-use one above. Test: appkit-view-geometry-observer.
+// The token is retained by the caller; releasing it stops the callbacks. The set of changes that call the block, and the call at the
+// start, are what macOS 26.7.3 does (see _NSViewGeometryObserver). Test: appkit-view-geometry-observer.
 - (id) _observerForChangesInGeometryInWindow: (void (^)(NSView *)) block {
     return [[[_NSViewGeometryObserver alloc] initWithView: self block: block] autorelease];
 }

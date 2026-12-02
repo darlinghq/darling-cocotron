@@ -3,8 +3,9 @@
  *
  * -[NSView _observerForChangesInGeometryInWindow:], a private method that SwiftUI's hosting view calls the first time it
  * works out its transform: the block runs when the geometry of the view in its window changes (the frame or bounds of
- * the view or of an ancestor, its window moving or resizing) and stops when the returned token is released. Without
+ * the view or of an ancestor, the view or an ancestor joining or leaving a superview, its window resizing) and stops when the returned token is released. Without
  * the method the call is an unrecognized selector inside SwiftUI's layout and the hosting view never lays out.
+ * The calls counted below are what the same program prints on macOS 26.7.3.
  *
  * Needs a display. No ARC. Prints PASS/FAIL lines.
  */
@@ -44,7 +45,9 @@ int main(void) { @autoreleasepool {
         printf("FAIL the method exists: %s\n", [[exception reason] UTF8String]); return 1;
     }
     expectResult(token != nil, "the method returns a token");
-    expectResult(calls == 0, "no call before a change");
+    // QUIRK test (see _NSViewGeometryObserver in AppKit/NSView.m): macOS 26.7.3 runs the block once, inside the call.
+    expectResult(calls == 1 && seen == view, "the block runs once, at once, with the view");
+    calls = 0; seen = nil;
 
     [view setFrame:NSMakeRect(20, 20, 50, 50)];
     expectResult(calls == 1 && seen == view, "the view's own frame change calls the block with the view");
@@ -58,7 +61,27 @@ int main(void) { @autoreleasepool {
     expectResult(calls == 0, "a view that is not an ancestor does not call the block");
     calls = 0;
     [window setFrame:NSMakeRect(80, 80, 300, 300) display:NO];
-    expectResult(calls >= 1, "the window moving and resizing calls the block");
+    expectResult(calls >= 1, "the window resizing calls the block");
+    calls = 0;
+    [window setFrameOrigin:NSMakePoint(120, 120)];
+    expectResult(calls == 0, "moving the window without resizing it does not call the block");
+
+    // A view that leaves its superview, or goes to another one, is told once.
+    NSView *second = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+    [parent addSubview:second];
+    calls = 0;
+    [second addSubview:view];
+    expectResult(calls == 1, "moving the view to another superview calls the block once");
+    calls = 0;
+    [second setFrameOrigin:NSMakePoint(10, 10)];
+    expectResult(calls == 1, "the move of an ancestor calls the block");
+    calls = 0;
+    [view removeFromSuperview];
+    expectResult(calls == 1, "removing the view from its superview calls the block once");
+    calls = 0;
+    [parent addSubview:view];
+    expectResult(calls == 1, "adding the view to a superview calls the block once");
+    [second release];
 
     [token release];
     calls = 0;
