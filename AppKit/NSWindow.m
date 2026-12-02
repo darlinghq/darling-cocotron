@@ -3056,8 +3056,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) recalculateKeyViewLoop {
-    [self _flushKeyViewLoop];
-    [self recalculateKeyViewLoopIfNeeded];
+    // A scheduled recalculation is this one: it is done once.
+    if (NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        [self _flushKeyViewLoop];
+    else
+        [self recalculateKeyViewLoopIfNeeded];
 }
 
 // A view that joins the window asks for a new loop; every view of a subtree that joins asks, and a table adds the cell views of
