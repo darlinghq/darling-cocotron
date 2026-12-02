@@ -363,10 +363,15 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     return i - 1;
 }
 
-// The rows of the column's matrix whose cells are selected (highlighted); an empty set for a column that does not exist.
+// The rows whose cells are selected in a column: an empty set when none is, nil for a column that is not loaded (observed on
+// macOS 26.7.3 and Mac OS X 10.14.4; test: appkit-browser-selected-row-indexes).
 - (NSIndexSet *) selectedRowIndexesInColumn: (NSInteger) column {
-    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
     NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
+
+    if (matrix == nil)
+        return nil;
+
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
 
     for (NSCell *cell in [matrix selectedCells]) {
         NSInteger row, matrixColumn;
@@ -377,8 +382,9 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     return indexes;
 }
 
-// GUESS (the documentation text used does not say): an empty set clears the selection, and a set of several rows selects only
-// its first when multiple selection is not allowed.
+// Observed on macOS 26.7.3 and Mac OS X 10.14.4: an empty set clears the selection; a column that is not loaded is ignored; a
+// browser that does not allow multiple selection selects the first row of the set only; one that does raises NSRangeException
+// when a row is beyond the column's rows.
 - (void) selectRowIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column {
     NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
 
@@ -394,15 +400,23 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         return;
     }
 
-    [self selectRow: [indexes firstIndex] inColumn: column];
-    if ([self allowsMultipleSelection]) {
-        NSUInteger row = [indexes indexGreaterThanIndex: [indexes firstIndex]];
-
-        for (; row != NSNotFound; row = [indexes indexGreaterThanIndex: row])
-            if (row < [matrix numberOfRows])
-                [[matrix cellAtRow: row column: 0] setHighlighted: YES];
-        [matrix setNeedsDisplay: YES];
+    if (![self allowsMultipleSelection]) {
+        [self selectRow: [indexes firstIndex] inColumn: column];
+        return;
     }
+
+    if ([indexes lastIndex] >= (NSUInteger) [matrix numberOfRows])
+        [NSException raise: NSRangeException
+                    format: @"*** -[NSBrowser selectRowIndexes:inColumn:]: index %lu beyond bounds [0 .. %ld]",
+                            (unsigned long) [indexes lastIndex], (long) [matrix numberOfRows] - 1];
+
+    [self selectRow: [indexes firstIndex] inColumn: column];
+
+    NSUInteger row = [indexes indexGreaterThanIndex: [indexes firstIndex]];
+
+    for (; row != NSNotFound; row = [indexes indexGreaterThanIndex: row])
+        [[matrix cellAtRow: row column: 0] setHighlighted: YES];
+    [matrix setNeedsDisplay: YES];
 }
 
 - (NSInteger) selectedRowInColumn: (NSInteger) column {
