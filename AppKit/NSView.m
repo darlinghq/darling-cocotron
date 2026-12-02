@@ -701,6 +701,7 @@ typedef struct __VFlags {
     [NS_EXTRA(NSView, self)->_draggedTypes release];
     [NS_EXTRA(NSView, self)->_trackingAreas release];
     [NS_EXTRA(NSView, self)->_contentFilters release];
+    [NS_EXTRA(NSView, self)->_maskView release];
     [NS_EXTRA(NSView, self)->_constraints makeObjectsPerformSelector: @selector(_detachFromOwner:) withObject: self];
     [NS_EXTRA(NSView, self)->_constraints release];
 
@@ -853,6 +854,36 @@ static void configureLayerPosition(NSView *self) {
     }
 }
 
+// -setFrameTransform: turns the view about its center. The layer turns about its anchor point, which is the
+// layer's position (see configureLayerPosition), so the transform is moved from the center to the anchor.
+static void configureLayerFrameTransform(NSView *self) {
+    CALayer *layer = self->_layer;
+
+    if (layer == nil || !NS_EXTRA(NSView, self)->_hasFrameTransform)
+        return;
+
+    CGSize size = self->_bounds.size;
+    CGPoint anchor = [layer anchorPoint];
+    CGFloat dx = size.width * (0.5 - anchor.x);
+    CGFloat dy = size.height * (0.5 - anchor.y);
+    CGAffineTransform t = CGAffineTransformMakeTranslation(-dx, -dy);
+
+    t = CGAffineTransformConcat(t, NS_EXTRA(NSView, self)->_frameTransform);
+    t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(dx, dy));
+    [layer setAffineTransform: t];
+}
+
+// The mask view of a view with a layer is the mask of that layer. The mask view needs a layer for that.
+static void configureLayerMask(NSView *self) {
+    NSView *mask = NS_EXTRA(NSView, self)->_maskView;
+
+    if (self->_layer == nil || mask == nil)
+        return;
+    if ([mask layer] == nil)
+        [mask setWantsLayer: YES];
+    [self->_layer setMask: [mask layer]];
+}
+
 static inline void configureLayerGeometry(NSView *self) {
     CALayer *layer = self->_layer;
 
@@ -864,6 +895,7 @@ static inline void configureLayerGeometry(NSView *self) {
 
     configureLayerPosition(self);
     [layer setBounds: self->_bounds];
+    configureLayerFrameTransform(self);
 
     // The sublayers of a flipped view are placed from its bounds, so they
     // move when the bounds change even if the subviews' frames stay.
@@ -2982,6 +3014,7 @@ static char inputContextKey;
         _layer = [[self makeBackingLayer] retain];
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         configureLayerGeometry(self);
+        configureLayerMask(self);
     }
 
     [self _addLayerToSuperlayer];
@@ -3076,6 +3109,8 @@ static char inputContextKey;
             else
                 [self _createLayerContextIfNeeded];
         }
+        configureLayerFrameTransform(self);
+        configureLayerMask(self);
 
         [_subviews
                 makeObjectsPerformSelector: @selector(_addLayerToSuperlayer)];
@@ -5013,6 +5048,46 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 
 - (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal stretchingPriority: (NSLayoutPriority) priority {
     [self measureMin: min max: max ideal: ideal];
+}
+
+// Methods that are not in the public headers (SwiftUI sets them on the views that render its display list).
+// The frame transform is the transform of the view about its center, as -[UIView transform] is. Only the layer of a
+// layer-backed view shows it: a view without a layer is drawn, hit-tested and converted as if it had none.
+// Test: appkit-view-frame-transform.
+- (CGAffineTransform) frameTransform {
+    return NS_EXTRA(NSView, self)->_hasFrameTransform ? NS_EXTRA(NSView, self)->_frameTransform : CGAffineTransformIdentity;
+}
+
+- (void) setFrameTransform: (CGAffineTransform) transform {
+    BOOL had = NS_EXTRA(NSView, self)->_hasFrameTransform;
+
+    NS_EXTRA(NSView, self)->_hasFrameTransform = !CGAffineTransformIsIdentity(transform);
+    NS_EXTRA(NSView, self)->_frameTransform = transform;
+    if (NS_EXTRA(NSView, self)->_hasFrameTransform)
+        configureLayerFrameTransform(self);
+    else if (had)
+        [_layer setAffineTransform: CGAffineTransformIdentity];
+}
+
+// The view whose layer masks this view's layer: the layer shows only where the mask view's layer has content. The mask
+// view is not a subview. The compositor does not apply layer masks yet (see CALayer.h), so the mask is only handed to the layer.
+// Test: appkit-view-frame-transform.
+- (NSView *) maskView {
+    return NS_EXTRA(NSView, self)->_maskView;
+}
+
+- (void) setMaskView: (NSView *) view {
+    NSView *old = NS_EXTRA(NSView, self)->_maskView;
+
+    if (view == old)
+        return;
+    if (view == self)
+        [NSException raise: NSInvalidArgumentException format: @"A view cannot be its own mask view"];
+    NS_EXTRA(NSView, self)->_maskView = [view retain];
+    if (old != nil && [_layer mask] == [old layer])
+        [_layer setMask: nil];
+    [old release];
+    configureLayerMask(self);
 }
 
 @end
