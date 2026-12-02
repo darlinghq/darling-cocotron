@@ -301,10 +301,27 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
                     lastLineRange: (NSRange *) lastLine
                     hasHiddenText: (BOOL *) hasHiddenText
 {
+    return [self sizeOfAttributedString: astring
+                          fittingInSize: maxSize
+                   maximumNumberOfLines: maximumNumberOfLines
+                          lastLineRange: lastLine
+                          hasHiddenText: hasHiddenText
+                          numberOfLines: NULL];
+}
+
+- (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
+                    fittingInSize: (NSSize) maxSize
+             maximumNumberOfLines: (NSUInteger) maximumNumberOfLines
+                    lastLineRange: (NSRange *) lastLine
+                    hasHiddenText: (BOOL *) hasHiddenText
+                    numberOfLines: (NSUInteger *) numberOfLines
+{
     if (lastLine != NULL)
         *lastLine = NSMakeRange(0, 0);
     if (hasHiddenText != NULL)
         *hasHiddenText = NO;
+    if (numberOfLines != NULL)
+        *numberOfLines = 0;
     if ([astring length] == 0)
         return NSZeroSize;
 
@@ -362,6 +379,8 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
         *lastLine = last;
     if (hasHiddenText != NULL)
         *hasHiddenText = NSMaxRange(last) < [astring length];
+    if (numberOfLines != NULL)
+        *numberOfLines = [lines count] / 2;
     return NSMakeSize(width, height);
 }
 
@@ -411,6 +430,112 @@ static NSAttributedString *titleSubstring(NSAttributedString *string,
             NSMakeRange(start, end > start ? end - start : 0)];
 }
 
+// The string reduced to a single line that fits the width, with an ellipsis in place of the
+// removed characters: at the end (tail), at the start (head) or around the middle. The result
+// always has an ellipsis, so the caller decides whether the string needs one at all. Other line
+// break modes leave the string as it is.
+__attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsizedString(
+        NSAttributedString *string, CGFloat width, NSLineBreakMode lineBreakMode) {
+    if ([string length] == 0)
+        return string;
+
+    // Get the attributes of the last character
+    NSDictionary *attributes = [string attributesAtIndex:[string length] - 1 effectiveRange: NULL];
+    NSAttributedString *ellipsis = [[[NSAttributedString alloc] initWithString:@"…" attributes: attributes] autorelease];
+
+    NSInteger left = 0;
+    NSInteger right = [string length] + 1;
+    NSInteger mid;
+
+    NSMutableAttributedString *tmpString = nil;
+
+    // Handle each truncation case separately
+    // Search for the truncation point using binary search (fast approach)
+    switch (lineBreakMode) {
+        case NSLineBreakByTruncatingHead: {
+            while (left + 1 < right) {
+                mid = (left + right) / 2;
+                NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange([string length] - mid, mid));
+                tmpString = [[[NSMutableAttributedString alloc]
+                    initWithAttributedString:ellipsis] autorelease];
+                [tmpString appendAttributedString:clippedTitle];
+
+                CGSize tmpSize = [tmpString size];
+
+                if (tmpSize.width > width) {
+                    right = mid;
+                } else {
+                    left = mid;
+                }
+            }
+            tmpString = [[[NSMutableAttributedString alloc]
+                initWithAttributedString:ellipsis] autorelease];
+            [tmpString appendAttributedString:titleSubstring(string, NSMakeRange([string length] - left, left))];
+            break;
+        }
+
+        case NSLineBreakByTruncatingMiddle: {
+            while (left + 1 < right) {
+                mid = (left + right) / 2;
+                NSInteger prefixLength = (mid + 1) / 2;
+                NSInteger suffixLength = mid / 2;
+                NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange(0, prefixLength));
+                NSAttributedString *clippedTail = titleSubstring(string, NSMakeRange([string length] - suffixLength, suffixLength));
+
+                tmpString = [[[NSMutableAttributedString alloc]
+                    initWithAttributedString:clippedTitle] autorelease];
+                [tmpString appendAttributedString:ellipsis];
+                [tmpString appendAttributedString:clippedTail];
+
+                CGSize tmpSize = [tmpString size];
+
+                if (tmpSize.width > width) {
+                    right = mid;
+                } else {
+                    left = mid;
+                }
+            }
+            NSInteger prefixLength = (left + 1) / 2;
+            NSInteger suffixLength = left / 2;
+            NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange(0, prefixLength));
+            NSAttributedString *clippedTail = titleSubstring(string, NSMakeRange([string length] - suffixLength, suffixLength));
+
+            tmpString = [[[NSMutableAttributedString alloc]
+                initWithAttributedString:clippedTitle] autorelease];
+            [tmpString appendAttributedString:ellipsis];
+            [tmpString appendAttributedString:clippedTail];
+            break;
+        }
+
+        case NSLineBreakByTruncatingTail: {
+            while (left + 1 < right) {
+                mid = (left + right) / 2;
+                NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange(0, mid));
+                tmpString = [[[NSMutableAttributedString alloc]
+                    initWithAttributedString:clippedTitle] autorelease];
+                [tmpString appendAttributedString:ellipsis];
+
+                CGSize tmpSize = [tmpString size];
+
+                if (tmpSize.width > width) {
+                    right = mid;
+                } else {
+                    left = mid;
+                }
+            }
+            NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange(0, left));
+            tmpString = [[[NSMutableAttributedString alloc]
+                initWithAttributedString:clippedTitle] autorelease];
+            [tmpString appendAttributedString:ellipsis];
+            break;
+        }
+        default:
+            break;
+    }
+
+    return tmpString != nil ? tmpString : string;
+}
+
 @implementation NSAttributedString (NSStringDrawer)
 
 // Draw self in the rect, clipped - add ellipsis if needed
@@ -451,102 +576,7 @@ static NSAttributedString *titleSubstring(NSAttributedString *string,
          lineBreakMode == NSLineBreakByTruncatingMiddle ||
          lineBreakMode == NSLineBreakByTruncatingTail)) {
 
-        // Get the attributes of the last character
-        NSDictionary *attributes = [string attributesAtIndex:[string length] - 1 effectiveRange: NULL];
-        NSAttributedString *ellipsis = [[NSAttributedString alloc] initWithString:@"…" attributes: attributes];
-
-        NSInteger left = 0;
-        NSInteger right = [string length] + 1;
-        NSInteger mid;
-
-        NSMutableAttributedString *tmpString = nil;
-
-        // Handle each truncation case separately
-        // Search for the truncation point using binary search (fast approach)
-        switch (lineBreakMode) {
-            case NSLineBreakByTruncatingHead: {
-                while (left + 1 < right) {
-                    mid = (left + right) / 2;
-                    NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange([string length] - mid, mid));
-                    tmpString = [[[NSMutableAttributedString alloc]
-                        initWithAttributedString:ellipsis] autorelease];
-                    [tmpString appendAttributedString:clippedTitle];
-
-                    CGSize tmpSize = [tmpString size];
-
-                    if (tmpSize.width > rect.size.width) {
-                        right = mid;
-                    } else {
-                        left = mid;
-                    }
-                }
-                tmpString = [[[NSMutableAttributedString alloc]
-                    initWithAttributedString:ellipsis] autorelease];
-                [tmpString appendAttributedString:titleSubstring(string, NSMakeRange([string length] - left, left))];
-                break;
-            }
-
-            case NSLineBreakByTruncatingMiddle: {
-                while (left + 1 < right) {
-                    mid = (left + right) / 2;
-                    NSInteger prefixLength = (mid + 1) / 2;
-                    NSInteger suffixLength = mid / 2;
-                    NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange(0, prefixLength));
-                    NSAttributedString *clippedTail = titleSubstring(string, NSMakeRange([string length] - suffixLength, suffixLength));
-
-                    tmpString = [[[NSMutableAttributedString alloc]
-                        initWithAttributedString:clippedTitle] autorelease];
-                    [tmpString appendAttributedString:ellipsis];
-                    [tmpString appendAttributedString:clippedTail];
-
-                    CGSize tmpSize = [tmpString size];
-
-                    if (tmpSize.width > rect.size.width) {
-                        right = mid;
-                    } else {
-                        left = mid;
-                    }
-                }
-                NSInteger prefixLength = (left + 1) / 2;
-                NSInteger suffixLength = left / 2;
-                NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange(0, prefixLength));
-                NSAttributedString *clippedTail = titleSubstring(string, NSMakeRange([string length] - suffixLength, suffixLength));
-
-                tmpString = [[[NSMutableAttributedString alloc]
-                    initWithAttributedString:clippedTitle] autorelease];
-                [tmpString appendAttributedString:ellipsis];
-                [tmpString appendAttributedString:clippedTail];
-                break;
-            }
-
-            case NSLineBreakByTruncatingTail: {
-                while (left + 1 < right) {
-                    mid = (left + right) / 2;
-                    NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange(0, mid));
-                    tmpString = [[[NSMutableAttributedString alloc]
-                        initWithAttributedString:clippedTitle] autorelease];
-                    [tmpString appendAttributedString:ellipsis];
-
-                    CGSize tmpSize = [tmpString size];
-
-                    if (tmpSize.width > rect.size.width) {
-                        right = mid;
-                    } else {
-                        left = mid;
-                    }
-                }
-                NSAttributedString *clippedTitle = titleSubstring(string, NSMakeRange(0, left));
-                tmpString = [[[NSMutableAttributedString alloc]
-                    initWithAttributedString:clippedTitle] autorelease];
-                [tmpString appendAttributedString:ellipsis];
-                break;
-            }
-            default:
-                break;
-        }
-
-        string = tmpString;
-        [ellipsis release];
+        string = NSStringDrawerEllipsizedString(string, rect.size.width, lineBreakMode);
     }
 
     [[NSStringDrawer sharedStringDrawer] drawAttributedString:string inRect:rect];
