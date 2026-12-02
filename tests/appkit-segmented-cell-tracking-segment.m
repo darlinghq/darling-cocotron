@@ -67,7 +67,7 @@ static void checkCell(Class cellClass) {
     [NSApp postEvent:up atStart:NO];
     [cell trackMouse:down inRect:NSMakeRect(0, 0, 300, 24) ofView:control untilMouseUp:YES];
     CHECK(trackingSegment(cell) == -1);
-    [window close];
+    [window orderOut:nil];   // not -close: under ARC the window would be released a second time (releasedWhenClosed)
 }
 
 int main(void) {
