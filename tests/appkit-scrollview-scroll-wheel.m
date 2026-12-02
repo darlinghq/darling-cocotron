@@ -24,6 +24,7 @@
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static const CGFloat kLinesPerNotch = 3; // GUESS, see above.
 static const CGFloat kVerticalLine = 7;
@@ -160,6 +161,9 @@ static void test_precise_scrolls_points(void) {
 }
 
 int main(void) {
+    // The scroll view eases a wheel step and coasts after a touchpad flick on a timer; these checks read the origin right
+    // after each event, so they run with the immediate scrolling.
+    setenv("DARLING_APPKIT_SMOOTH_SCROLL", "0", 1);
     @autoreleasepool {
         [NSApplication sharedApplication];
         window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskBorderless
