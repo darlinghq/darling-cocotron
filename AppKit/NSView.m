@@ -1461,6 +1461,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) nextKeyView {
+    [_window _flushKeyViewLoop];
     return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_nextKeyView);
 }
 
@@ -1479,6 +1480,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) previousKeyView {
+    [_window _flushKeyViewLoop];
     return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_previousKeyView);
 }
 
@@ -2015,7 +2017,7 @@ static int setWindowDepth;
                                                       // tracking areas
 
         if (windowRecalulatesKeyViewLoop)
-            [_window recalculateKeyViewLoop];
+            [_window _scheduleKeyViewLoopRecalculation];
 
         [self viewDidMoveToWindow];
 
