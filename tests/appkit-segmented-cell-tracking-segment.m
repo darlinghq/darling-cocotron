@@ -1,14 +1,17 @@
 // Copyright (C) 2026 fr4nck
 //
-// -[NSSegmentedCell _trackingSegment], a selector that is not in the public NSSegmentedCell documentation or headers. DEVONthink's
-// segmented cell subclass sends it; the log reports that the class does not respond. GUESS: it answers the index of the segment the
-// mouse tracking started on. The test checks that the call works on a cell of three segments after a tracking started, and on a subclass, and that the answer is a
-// segment index. It does not check WHICH segment (the hit test needs a drawn control), anything on macOS, or the value before tracking.
+// -[NSSegmentedCell _trackingSegment], a method that is not in the public headers. Observed on macOS 26.7.3 and Mac OS X 10.14.4
+// (type q16@0:8): it answers -1 while no tracking is going on, the segment under the pointer once tracking starts (the segment of the
+// press), follows the pointer when it moves to another segment, answers -1 while the pointer is outside every segment, and -1 again
+// once the mouse tracking has ended. The test draws a control of three 100-point segments in a window and drives the cell's
+// tracking methods, also on a subclass.
 // Build: clang -fobjc-arc -framework AppKit appkit-segmented-cell-tracking-segment.m
-// Not covered: dragging to other segments. On master the call raises an unrecognized selector.
+// Not covered: the display of the pressed segment. On master the call raises an unrecognized selector.
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { \
@@ -24,6 +27,10 @@ static NSInteger trackingSegment(NSSegmentedCell *cell) {
 }
 
 static void checkCell(Class cellClass) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 24)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
     NSSegmentedControl *control = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(0, 0, 300, 24)];
     [control setCell:[[cellClass alloc] init]];
     NSSegmentedCell *cell = [control cell];
@@ -33,19 +40,39 @@ static void checkCell(Class cellClass) {
         [cell setWidth:100 forSegment:i];
         [cell setLabel:[NSString stringWithFormat:@"s%d", i] forSegment:i];
     }
-    CHECK([cell respondsToSelector:sel_registerName("_trackingSegment")]);
+    [[window contentView] addSubview:control];
+    [window display];
 
-    [cell startTrackingAt:NSMakePoint(150, 12) inView:control];
-    CHECK(trackingSegment(cell) >= 0 && trackingSegment(cell) < 3);   // which segment needs a drawn control (hit testing uses its layout)
+    Method method = class_getInstanceMethod(cellClass, sel_registerName("_trackingSegment"));
+    CHECK(method != NULL && strcmp(method_getTypeEncoding(method), "q16@0:8") == 0);
+    CHECK(trackingSegment(cell) == -1);
+
+    [cell startTrackingAt:NSMakePoint(50, 12) inView:control];
+    CHECK(trackingSegment(cell) == 0);
+    [cell continueTracking:NSMakePoint(50, 12) at:NSMakePoint(250, 12) inView:control];
+    CHECK(trackingSegment(cell) == 2);
+    [cell continueTracking:NSMakePoint(250, 12) at:NSMakePoint(350, 12) inView:control];
+    CHECK(trackingSegment(cell) == -1);   // outside every segment
+    [cell continueTracking:NSMakePoint(350, 12) at:NSMakePoint(150, 12) inView:control];
+    CHECK(trackingSegment(cell) == 1);
     [cell stopTracking:NSMakePoint(150, 12) at:NSMakePoint(150, 12) inView:control mouseIsUp:YES];
 
-    [cell startTrackingAt:NSMakePoint(250, 12) inView:control];
-    CHECK(trackingSegment(cell) >= 0 && trackingSegment(cell) < 3);
-    [cell stopTracking:NSMakePoint(250, 12) at:NSMakePoint(250, 12) inView:control mouseIsUp:YES];
+    // a complete tracking through the cell's mouse tracking ends with -1
+    NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(250, 12)
+                                  modifierFlags:0 timestamp:0 windowNumber:[window windowNumber]
+                                        context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:NSMakePoint(250, 12)
+                                modifierFlags:0 timestamp:0 windowNumber:[window windowNumber]
+                                      context:nil eventNumber:0 clickCount:1 pressure:1];
+    [NSApp postEvent:up atStart:NO];
+    [cell trackMouse:down inRect:NSMakeRect(0, 0, 300, 24) ofView:control untilMouseUp:YES];
+    CHECK(trackingSegment(cell) == -1);
+    [window close];
 }
 
 int main(void) {
     @autoreleasepool {
+        [NSApplication sharedApplication];
         checkCell([NSSegmentedCell class]);
         checkCell([MySegmentedCell class]);
     }
