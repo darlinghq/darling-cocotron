@@ -3,8 +3,8 @@
  *
  * A pressed button without a border and without a background colour does not paint a background of its own:
  * where its image is transparent, what is behind the button shows through, in the highlighted state as when idle.
- * (GoPro Player's play button, a borderless image button of the default type over the video, showed a white square
- * while the pointer was down.)
+ * (A borderless image button of the default type drawn over other content showed a white square while the pointer
+ * was down.)
  *
  * A borderless window with a dark grey background holds two borderless image buttons of the default type
  * (highlighted by pushing in, changing gray and changing background), whose image is a blue disc with
