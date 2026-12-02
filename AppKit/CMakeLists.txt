@@ -467,6 +467,7 @@ set(AppKit_sources
 	NSFilePromiseReceiver.m
 	NSGroupTouchBarItem.m
 	NSKeyBindingManager.m
+	NSMediaLibraryBrowserController.m
 	NSPasteboardItem.m
 	NSPasteboardSupport.m
 	NSPopoverTouchBarItem.m
