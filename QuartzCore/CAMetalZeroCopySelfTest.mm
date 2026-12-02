@@ -46,10 +46,12 @@ namespace {
 	constexpr uint32_t selfTestHeight = 24;
 
 	// RGBA bytes of pixel (x, y): different in every channel and every pixel, so a wrong channel order, a transposed
-	// image, a wrong pitch or a wrongly detiled image shows
+	// image, a wrong pitch or a wrongly detiled image shows. The alpha is never opaque, so that an importer that reads
+	// the image as having no alpha channel (XBGR8888 for ABGR8888) shows too: it would give 0xff everywhere.
 	uint32_t selfTestPixel(uint32_t x, uint32_t y) {
 		const uint32_t r = (x * 5 + 1) & 0xff, g = (y * 9 + 2) & 0xff, b = ((x ^ y) * 7 + 3) & 0xff;
-		return r | (g << 8) | (b << 16) | 0xff000000u;
+		const uint32_t a = 0x80 + (x * 3 + y * 11) % 0x7f;
+		return r | (g << 8) | (b << 16) | (a << 24);
 	}
 
 	// Submits the upload of `pattern` into `image` and returns the sync file of its completion (-1: already done).
