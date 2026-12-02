@@ -854,13 +854,22 @@ static void configureLayerPosition(NSView *self) {
     }
 }
 
-// -setFrameTransform: turns the view about its center. The layer turns about its anchor point, which is the
-// layer's position (see configureLayerPosition), so the transform is moved from the center to the anchor.
+// -setFrameTransform: turns the view about its center, in the coordinates of its superview. The layer turns about its
+// anchor point, which is the layer's position (see configureLayerPosition), so the transform is moved from the center to
+// the anchor. Layer coordinates have their y axis pointing up, so for the layer of a view in a flipped superview the
+// transform is mirrored (F * M * F, F = scale(1, -1)): a quarter turn then still goes the same way on the screen, and a
+// translation along y still goes down.
 static void configureLayerFrameTransform(NSView *self) {
     CALayer *layer = self->_layer;
 
     if (layer == nil || !NS_EXTRA(NSView, self)->_hasFrameTransform)
         return;
+
+    CGAffineTransform m = NS_EXTRA(NSView, self)->_frameTransform;
+    if ([layer superlayer] != nil && [self->_superview isFlipped]) {
+        CGAffineTransform flip = CGAffineTransformMakeScale(1, -1);
+        m = CGAffineTransformConcat(CGAffineTransformConcat(flip, m), flip);
+    }
 
     CGSize size = self->_bounds.size;
     CGPoint anchor = [layer anchorPoint];
@@ -868,7 +877,7 @@ static void configureLayerFrameTransform(NSView *self) {
     CGFloat dy = size.height * (0.5 - anchor.y);
     CGAffineTransform t = CGAffineTransformMakeTranslation(-dx, -dy);
 
-    t = CGAffineTransformConcat(t, NS_EXTRA(NSView, self)->_frameTransform);
+    t = CGAffineTransformConcat(t, m);
     t = CGAffineTransformConcat(t, CGAffineTransformMakeTranslation(dx, dy));
     [layer setAffineTransform: t];
 }
@@ -5070,7 +5079,8 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 }
 
 // The view whose layer masks this view's layer: the layer shows only where the mask view's layer has content. The mask
-// view is not a subview. The compositor does not apply layer masks yet (see CALayer.h), so the mask is only handed to the layer.
+// view is not a subview, and it cannot be in a view hierarchy or a window (its layer is the mask, so it would lose its own
+// place in the layer tree). The compositor does not apply layer masks yet (see CALayer.h), so the mask is only handed to the layer.
 // Test: appkit-view-frame-transform.
 - (NSView *) maskView {
     return NS_EXTRA(NSView, self)->_maskView;
@@ -5083,6 +5093,8 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
         return;
     if (view == self)
         [NSException raise: NSInvalidArgumentException format: @"A view cannot be its own mask view"];
+    if ([view superview] != nil || [view window] != nil)
+        [NSException raise: NSInvalidArgumentException format: @"A mask view cannot be in a view hierarchy or a window"];
     NS_EXTRA(NSView, self)->_maskView = [view retain];
     if (old != nil && [_layer mask] == [old layer])
         [_layer setMask: nil];

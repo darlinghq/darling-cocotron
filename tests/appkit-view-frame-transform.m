@@ -129,8 +129,17 @@ int main(void) { @autoreleasepool {
     CGPoint flippedCenter = CGPointMake(40 * (0.5 - flippedAnchor.x), 20 * (0.5 - flippedAnchor.y));
     CGAffineTransform ft = [flippedLayer affineTransform];
     expectResult(nearPoint(CGPointApplyAffineTransform(flippedCenter, ft), flippedCenter), "the center stays in place in a flipped view");
+    // The transform is in the coordinates of the flipped superview (y down), the layer's are y up: a quarter turn that takes
+    // right to below on the screen takes right to the negative y of the layer.
     expectResult(nearPoint(CGPointApplyAffineTransform(CGPointMake(flippedCenter.x + 10, flippedCenter.y), ft),
-                           CGPointMake(flippedCenter.x, flippedCenter.y + 10)), "a point right of the center turns above it in a flipped view");
+                           CGPointMake(flippedCenter.x, flippedCenter.y - 10)), "a point right of the center turns below it in a flipped view");
+    [inFlipped setFrameTransform:CGAffineTransformMakeTranslation(0, 7)];
+    expectResult(near([[inFlipped layer] affineTransform].ty, -7) && near([[inFlipped layer] affineTransform].tx, 0),
+                 "a translation down in a flipped view moves the layer down");
+    [inFlipped setFrameTransform:CGAffineTransformIdentity];
+    [view setFrameTransform:CGAffineTransformMakeTranslation(0, 7)];
+    expectResult(near([layer affineTransform].ty, 7), "a translation in an unflipped view moves the layer up");
+    [view setFrameTransform:CGAffineTransformIdentity];
 
     // Another mask view replaces the first one, and a view cannot mask itself.
     NSView *first = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
@@ -141,6 +150,28 @@ int main(void) { @autoreleasepool {
     BOOL raised = NO;
     @try { [view setMaskView:view]; } @catch (NSException *exception) { raised = YES; }
     expectResult(raised && [view maskView] == second, "a view cannot be its own mask view");
+
+    // A mask view in a view hierarchy or in a window would lose its place in the layer tree.
+    raised = NO;
+    @try { [view setMaskView:inFlipped]; } @catch (NSException *exception) { raised = YES; }
+    expectResult(raised && [view maskView] == second, "a view in a view hierarchy cannot be a mask view");
+    raised = NO;
+    NSView *content = [window contentView];
+    @try { [view setMaskView:content]; } @catch (NSException *exception) { raised = YES; }
+    expectResult(raised && [view maskView] == second, "the content view of a window cannot be a mask view");
+
+    // A layer set with -setLayer: gets the transform and the mask again.
+    [view setFrameTransform:quarterTurn];
+    CALayer *hosted = [CALayer layer];
+    [view setLayer:hosted];
+    expectResult([view layer] == hosted, "the view has the layer that was set");
+    expectResult([hosted mask] == [second layer] && [second layer] != nil, "the layer that was set has the mask");
+    CGPoint hostedAnchor = [hosted anchorPoint];
+    CGPoint hostedCenter = CGPointMake([view bounds].size.width * (0.5 - hostedAnchor.x), [view bounds].size.height * (0.5 - hostedAnchor.y));
+    expectResult(nearPoint(CGPointApplyAffineTransform(hostedCenter, [hosted affineTransform]), hostedCenter)
+                 && nearPoint(CGPointApplyAffineTransform(CGPointMake(hostedCenter.x + 10, hostedCenter.y), [hosted affineTransform]),
+                              CGPointMake(hostedCenter.x, hostedCenter.y + 10)),
+                 "the layer that was set has the transform about the center");
 
     printf("%s\n", failures == 0 ? "ALL PASS" : "SOME FAILED");
     return failures == 0 ? 0 : 1;
