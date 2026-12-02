@@ -213,6 +213,42 @@ static NSRange NSTextViewKeepProposedIfNotFound(NSRange answer, NSRange proposed
     return answer.location == NSNotFound ? proposed : answer;
 }
 
+// The ranges of a selection cut to a text of the given length. A range whose location is NSNotFound has no place in the text and is
+// left out; when none is left, or none was given, the selection becomes a caret where the fallback selection began, cut to the text.
+// Logs the first cut with the call stack, so that whatever stored such a range is found.
+static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLength, NSArray *fallback, NSTextView *view) {
+    NSMutableArray *fitted = [NSMutableArray arrayWithCapacity: [ranges count]];
+    BOOL changed = NO;
+    for (NSValue *value in ranges) {
+        NSRange range = [value rangeValue];
+        if (range.location == NSNotFound) {
+            changed = YES;
+            continue;
+        }
+        NSRange fit = NSMakeRange(MIN(range.location, textLength), 0);
+        fit.length = MIN(range.length, textLength - fit.location);
+        if (!NSEqualRanges(range, fit))
+            changed = YES;
+        [fitted addObject: [NSValue valueWithRange: fit]];
+    }
+    if (!changed && [ranges count] > 0)
+        return ranges;
+
+    static BOOL logged = NO;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"%@: a selection %@ does not fit the text of %lu characters and was cut to it, from %@", [view class], ranges,
+              (unsigned long) textLength, [NSThread callStackSymbols]);
+    }
+    if ([fitted count] > 0)
+        return fitted;
+
+    NSUInteger caret = 0;
+    if ([fallback count] > 0 && [[fallback objectAtIndex: 0] rangeValue].location != NSNotFound)
+        caret = MIN([[fallback objectAtIndex: 0] rangeValue].location, textLength);
+    return [NSArray arrayWithObject: [NSValue valueWithRange: NSMakeRange(caret, 0)]];
+}
+
 @implementation NSTextView
 
 - (void) configureMenu {
@@ -773,6 +809,13 @@ static NSRange NSTextViewKeepProposedIfNotFound(NSRange answer, NSRange proposed
                     format: @"-[%@ %s] ranges should not be empty",
                             [self class], _cmd];
 
+    // A range beyond the text is cut to the text, so that what later reads the selection (writing it to the pasteboard, drawing the
+    // insertion point) cannot throw an NSRangeException: an application restoring a selection after its text changed (Notes, in a
+    // table cell) did that. Whether the system's text view cuts or raises is not established here. A range at NSNotFound is dropped,
+    // and when none is left the selection is a caret.
+    NSUInteger textLength = [[self string] length];
+    ranges = NSTextViewFitRangesToLength(ranges, textLength, NS_EXTRA(NSTextView, self)->_selectedRanges, self);
+
     // Moving the selection ends marked text (the text stays).
     if (!NS_EXTRA(NSTextView, self)->_updatingMarkedText)
         [self _clearMarkedText];
@@ -796,6 +839,8 @@ static NSRange NSTextViewKeepProposedIfNotFound(NSRange answer, NSRange proposed
                                                  toRanges: ranges];
         [NS_EXTRA(NSTextView, self)->_initialRanges release];
         NS_EXTRA(NSTextView, self)->_initialRanges = nil;
+        // The delegate may answer ranges of its own.
+        ranges = NSTextViewFitRangesToLength(ranges, textLength, oldRanges, self);
     }
     [NS_EXTRA(NSTextView, self)->_selectedRanges setArray: ranges];
 
