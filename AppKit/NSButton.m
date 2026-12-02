@@ -286,6 +286,14 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
     return [_cell showsBorderOnlyWhileMouseInside];
 }
 
+- (BOOL) imageHugsTitle {
+    return [_cell imageHugsTitle];
+}
+
+- (void) setImageHugsTitle: (BOOL) value {
+    [_cell setImageHugsTitle: value];
+}
+
 - (void) getPeriodicDelay: (float *) delay interval: (float *) interval {
     NSUnimplementedMethod();
 }
