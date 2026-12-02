@@ -1,15 +1,17 @@
 // Copyright (C) 2026 fr4nck
 //
-// -[NSBrowser _setClickedColumn:clickedRow:] and -[NSBrowser _viewInColumn:], two selectors that are not in the public NSBrowser
-// documentation or headers. DEVONthink's columns view (an NSBrowser subclass) calls both when the user clicks. GUESS: the first records
-// the column and row that clickedColumn and clickedRow then answer, and the second answers the view that shows a column (the scroll
-// view holding its matrix) or nil for a column that does not exist. The test checks that on a browser and on a subclass. It does not
-// check anything on macOS.
+// -[NSBrowser _setClickedColumn:clickedRow:] and -[NSBrowser _viewInColumn:], two methods that are not in the public headers. Observed
+// on macOS 26.7.3 and Mac OS X 10.14.4 (identical): the first records the column and row that clickedColumn and clickedRow answer
+// (initially -1 and -1), the second answers the view of a loaded column, which for a matrix-based browser is the column's matrix (it
+// sits inside the browser), and nil for a column that is not loaded (also -1). Both exist with the type encodings
+// v32@0:8q16q24 and @24@0:8q16 (also checked here).
 // Build: clang -fobjc-arc -framework AppKit appkit-browser-private-column-selectors.m
 // Not covered: the display of the view. On master the first call raises an unrecognized selector.
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { \
@@ -18,10 +20,10 @@ static int failures;
 @interface Rows : NSObject
 @end
 @implementation Rows
-- (NSInteger)browser:(NSBrowser *)browser numberOfRowsInColumn:(NSInteger)column { return column == 0 ? 3 : 0; }
+- (NSInteger)browser:(NSBrowser *)browser numberOfRowsInColumn:(NSInteger)column { return 3; }
 - (void)browser:(NSBrowser *)browser willDisplayCell:(id)cell atRow:(NSInteger)row column:(NSInteger)column {
     [cell setStringValue:[NSString stringWithFormat:@"row %ld", (long)row]];
-    [cell setLeaf:YES];
+    [cell setLeaf:NO];
 }
 @end
 
@@ -40,11 +42,16 @@ static id viewInColumn(NSBrowser *browser, NSInteger column) {
     return ((id (*)(id, SEL, NSInteger))objc_msgSend)(browser, sel_registerName("_viewInColumn:"), column);
 }
 
-static void checkBrowser(NSBrowser *browser) {
+static void checkBrowser(Class cls) {
+    NSBrowser *browser = [[cls alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
     rows = [Rows new];
-    [browser setFrame:NSMakeRect(0, 0, 300, 200)];
     [browser setDelegate:(id)rows];
     [browser loadColumnZero];
+
+    Method set = class_getInstanceMethod(cls, sel_registerName("_setClickedColumn:clickedRow:"));
+    Method view = class_getInstanceMethod(cls, sel_registerName("_viewInColumn:"));
+    CHECK(set != NULL && strcmp(method_getTypeEncoding(set), "v32@0:8q16q24") == 0);
+    CHECK(view != NULL && strcmp(method_getTypeEncoding(view), "@24@0:8q16") == 0);
 
     CHECK([browser clickedColumn] == -1);
     send2(browser, "_setClickedColumn:clickedRow:", 0, 2);
@@ -52,21 +59,25 @@ static void checkBrowser(NSBrowser *browser) {
     CHECK([browser clickedRow] == 2);
     send2(browser, "_setClickedColumn:clickedRow:", -1, -1);
     CHECK([browser clickedColumn] == -1);
+    CHECK([browser clickedRow] == -1);
 
-    id view = viewInColumn(browser, 0);
-
-    CHECK(view != nil);
-    CHECK([view isKindOfClass:[NSView class]]);
-    CHECK([[browser matrixInColumn:0] isDescendantOf:view]);
-    CHECK([view isDescendantOf:browser]);
+    id column0 = viewInColumn(browser, 0);
+    CHECK(column0 != nil);
+    CHECK(column0 == [browser matrixInColumn:0]);
+    CHECK([column0 isDescendantOf:browser]);
+    CHECK(viewInColumn(browser, 1) == nil);   // a column that is not loaded yet
     CHECK(viewInColumn(browser, 5) == nil);
     CHECK(viewInColumn(browser, -1) == nil);
+
+    [browser selectRow:1 inColumn:0];   // a branch row loads the next column
+    CHECK(viewInColumn(browser, 1) != nil);
+    CHECK(viewInColumn(browser, 1) == [browser matrixInColumn:1]);
 }
 
 int main(void) {
     @autoreleasepool {
-        checkBrowser([[NSBrowser alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)]);
-        checkBrowser([[MyBrowser alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)]);
+        checkBrowser([NSBrowser class]);
+        checkBrowser([MyBrowser class]);
     }
     if (failures) return 1;
     printf("PASS\n");
