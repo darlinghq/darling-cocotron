@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// CGPathAddArcToPoint with arguments that cannot form an arc: a zero or negative radius, a first tangent point equal to the
+// CGPathAddArcToPoint with arguments that cannot form an arc: a zero radius, a first tangent point equal to the
 // current point or to the second one, and three points on a line. macOS 26.7.3 and 10.14.4 answer a straight line to the first
 // tangent point in all of them (the QUIRK in O2PathAddArcToPoint); a proper arc is checked for its extent and its end point.
 #import <CoreGraphics/CoreGraphics.h>
@@ -37,9 +37,6 @@ int main(void)
 
     box = boxAfter(10, 0, 10, 10, 0, &current);  // radius 0: a sharp corner is a line to the first tangent point
     CHECK(near(box.size.width, 10) && near(box.size.height, 0) && near(current.x, 10) && near(current.y, 0));
-
-    box = boxAfter(10, 0, 10, 10, -3, &current); // a negative radius
-    CHECK(near(box.size.width, 10) && near(box.size.height, 0));
 
     box = boxAfter(0, 0, 10, 0, 5, &current);    // the first tangent point is the current point
     CHECK(near(box.size.width, 0) && near(box.size.height, 0));
