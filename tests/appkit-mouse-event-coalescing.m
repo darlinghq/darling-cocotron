@@ -53,6 +53,8 @@ static NSEvent *take(NSDisplay *display) {
 }
 
 int main(void) {
+    // The scroll view eases a wheel step on a timer; the wheel checks below read the origin right after the event.
+    setenv("DARLING_APPKIT_SMOOTH_SCROLL", "0", 1);
     @autoreleasepool {
         // The caller-supplied event number is kept by mouse and tracking events.
         NSEvent *down = [NSEvent mouseEventWithType:NSLeftMouseDown
