@@ -22,10 +22,15 @@ static int failures;
 #define SEND0(T, o, s) ((T (*)(id, SEL))objc_msgSend)((o), sel_registerName(s))
 #define SEND1(T, A, o, s, a) ((T (*)(id, SEL, A))objc_msgSend)((o), sel_registerName(s), (a))
 
-@interface FakeController : NSObject
-@property(nonatomic, strong) NSBrowser *browser;
+@interface FakeController : NSObject {
+    NSBrowser *_browser;   // declared, not synthesized: the 32-bit runtime has no synthesized instance variables
+}
+- (NSBrowser *)browser;
+- (void)setBrowser:(NSBrowser *)browser;
 @end
 @implementation FakeController
+- (NSBrowser *)browser { return _browser; }
+- (void)setBrowser:(NSBrowser *)browser { _browser = browser; }
 @end
 
 int main(void) {
