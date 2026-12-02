@@ -306,7 +306,8 @@ static BOOL showAndCheck(int frame, int busy, NSString *what) {
 		CAMetalZeroCopyGetStatus(&now);
 		if (!composited && now.failed && !statusBefore.failed) {
 			printf("INFO %s: frame %d was skipped, as the zero-copy path failed in it\n", [what UTF8String], frame);
-			tolerableDrops = 3;
+			if (tolerableDrops < 3)
+				tolerableDrops = 3;
 			return YES;
 		}
 		if (!composited && tolerableDrops > 0 && second >= 2) {
