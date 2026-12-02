@@ -57,6 +57,9 @@ struct wl_proxy;
     // The high-resolution time of the next input event, in CGEvent's clock (nanoseconds since boot).
     uint64_t _pendingTimestamp;
     BOOL _hasPendingTimestamp;
+    // The keys the compositor reports down (one bit per xkb key code), for the hardware key state queries.
+    // Read from any thread, written on the one that dispatches the keyboard events.
+    uint32_t _downKeys[8];
 }
 
 - (instancetype) initWithConnection: (CGSConnectionWayland *) connection keymap: (CGSWaylandKeymap *) keymap;
@@ -77,6 +80,11 @@ struct wl_proxy;
 - (void) surfaceUnmapped: (struct wl_proxy *) surface;
 // The window system object is gone: the focus on it ends without a leave event.
 - (void) surfaceDestroyed: (struct wl_proxy *) surface;
+
+// Whether the key with the Carbon virtual key code is down, as far as the seat has told this process: the keys of
+// the keyboard while one of its surfaces has the focus (Wayland tells a client nothing about the keys while another
+// client has the focus). Thread safe.
+- (BOOL) isKeyDown: (unsigned short) carbonKeyCode;
 
 @property (readonly) struct wl_proxy *focusSurface;
 // The modifier flags in effect, with the device-dependent bits of the keys held down.
