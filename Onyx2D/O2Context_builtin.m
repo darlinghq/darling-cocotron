@@ -1480,6 +1480,15 @@ ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpan8888_Copy(
     if (direct != NULL)
         dst = direct;
 
+    O2argb8u solid;
+
+    if (O2PaintGetSolidColor_argb8u_PRE(paint, &solid)) {
+        O2argb8u_copy_solid_by_coverage(solid, dst, coverage, length);
+        if (direct == NULL)
+            O2SurfaceWriteSpan_argb8u_PRE(surface, x, y, dst, length);
+        return;
+    }
+
     O2argb8u *src = __builtin_alloca(length * sizeof(O2argb8u));
 
     while (YES) {

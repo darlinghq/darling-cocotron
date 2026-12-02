@@ -56,6 +56,14 @@ ONYX2D_STATIC int color_largb32f_PRE(O2Paint *selfX, int x, int y,
     return length;
 }
 
+// A paint of one colour fills a span with that colour; the rasterizer can then skip building the span.
+bool O2PaintGetSolidColor_argb8u_PRE(O2Paint *paint, O2argb8u *color) {
+    if (paint->_paint_largb8u_PRE != color_largb8u_PRE)
+        return false;
+    *color = ((O2Paint_color *) paint)->_argb8u_PRE;
+    return true;
+}
+
 - initWithGray: (O2Float) gray
                           alpha: (O2Float) alpha
         surfaceToPaintTransform: (O2AffineTransform) transform
