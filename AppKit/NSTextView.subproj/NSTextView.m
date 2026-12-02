@@ -208,6 +208,11 @@ static NSTextView *s_targetTextView = nil;
 
 @end
 
+// An override of -selectionRangeForProposedRange:granularity: may answer NSNotFound, which must not become the anchor of a selection.
+static NSRange NSTextViewKeepProposedIfNotFound(NSRange answer, NSRange proposed) {
+    return answer.location == NSNotFound ? proposed : answer;
+}
+
 @implementation NSTextView
 
 - (void) configureMenu {
@@ -735,7 +740,8 @@ static NSTextView *s_targetTextView = nil;
         return [[NS_EXTRA(NSTextView, self)->_textStorage string] lineRangeForRange: range];
     }
 
-    return NSMakeRange(NSNotFound, 0);
+    // A granularity this class does not know keeps what was proposed: {NSNotFound, 0} made a caller store an invalid selection.
+    return range;
 }
 
 - (void) setSelectedRange: (NSRange) range
@@ -3717,8 +3723,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         firstRange.location++;
 
     if (firstRange.location < [NS_EXTRA(NSTextView, self)->_textStorage length])
-        firstRange = [self selectionRangeForProposedRange: firstRange
-                                              granularity: granularity];
+        firstRange = NSTextViewKeepProposedIfNotFound(
+                [self selectionRangeForProposedRange: firstRange granularity: granularity], firstRange);
 
     // Shift-click extends the existing selection instead of collapsing it to a caret under
     // the pointer. The anchor is the far edge of the current selection, so growing it past
@@ -3792,8 +3798,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             lastRange.location++;
 
         if (lastRange.location < [NS_EXTRA(NSTextView, self)->_textStorage length])
-            lastRange = [self selectionRangeForProposedRange: lastRange
-                                                 granularity: granularity];
+            lastRange = NSTextViewKeepProposedIfNotFound(
+                    [self selectionRangeForProposedRange: lastRange granularity: granularity], lastRange);
 
         if (shiftExtend) {
             // Keep growing the range between the anchor and the current pointer position, so a
