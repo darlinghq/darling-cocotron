@@ -234,10 +234,14 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     // Older runtimes keep their CPU backend and report the missing capability.
     CGLError (*registerPlatform)(void *, unsigned int) =
         dlsym(RTLD_DEFAULT, "CGLRegisterNativeDisplayForPlatform");
+    CGLError registerError = kCGLNoError;
     _eglAvailable = WL.hasEGL && _subcompositor && registerPlatform &&
-        registerPlatform(_wlDisplay, 0x31D8 /* EGL_PLATFORM_WAYLAND_KHR */) == kCGLNoError;
+        (registerError = registerPlatform(_wlDisplay, 0x31D8 /* EGL_PLATFORM_WAYLAND_KHR */)) == kCGLNoError;
     if (!_eglAvailable)
-        NSLog(@"Wayland backend: EGL subwindows unavailable; CPU drawing remains enabled");
+        NSLog(@"Wayland backend: EGL subwindows unavailable (%s%s%s%s); CPU drawing remains enabled",
+              WL.hasEGL ? "" : "libwayland-egl missing; ", _subcompositor ? "" : "no wl_subcompositor; ",
+              registerPlatform ? "" : "no CGLRegisterNativeDisplayForPlatform; ",
+              registerError == kCGLNoError ? "" : "CGLRegisterNativeDisplayForPlatform failed");
 
     // Windows ordered in while the application was not active are mapped once it is.
     [[NSNotificationCenter defaultCenter] addObserver: self
