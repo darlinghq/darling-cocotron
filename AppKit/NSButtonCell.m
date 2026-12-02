@@ -1831,13 +1831,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         break;
     }
 
-    if (![self isBordered]) {
-        if ([self isVisuallyHighlighted]) {
-            [[NSColor whiteColor] setFill];
-            NSRectFill(frame);
-        }
-    }
-
     // the textured, recessed and round-rect bezels do not move their content while pressed
     if ([self isBordered] && ![self _hasAquaToolbarBezel]) {
         if (([self highlightsBy] & NSPushInCellMask) && [self isHighlighted]) {
