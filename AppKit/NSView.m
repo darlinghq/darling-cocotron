@@ -169,6 +169,47 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 }
 @end
 
+// What -[NSView _observerForChangesInGeometryInWindow:] returns: while it is alive, the block runs (with the view) after the frame or
+// bounds of the view or of one of its ancestors changed, after the view moved to another superview or window, and after its window
+// moved or was resized. The observer does not keep the view alive.
+@interface _NSViewGeometryObserver : NSObject {
+    NSHashTable *_view;
+    void (^_block)(NSView *);
+}
+- (instancetype) initWithView: (NSView *) view block: (void (^)(NSView *)) block;
+@end
+
+@implementation _NSViewGeometryObserver
+- (instancetype) initWithView: (NSView *) view block: (void (^)(NSView *)) block {
+    if ((self = [super init]) == nil)
+        return nil;
+    _view = [[NSHashTable weakObjectsHashTable] retain];
+    [_view addObject: view];
+    _block = [block copy];
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    for (NSString *name in @[NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSWindowDidMoveNotification,
+                             NSWindowDidResizeNotification])
+        [center addObserver: self selector: @selector(_changed:) name: name object: nil];
+    return self;
+}
+- (void) _changed: (NSNotification *) note {
+    NSView *view = [_view anyObject];
+    id source = [note object];
+
+    if (view == nil)
+        return;
+    if ([source isKindOfClass: [NSView class]] ? ![view isDescendantOf: source] : [view window] != source)
+        return;
+    _block(view);
+}
+- (void) dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
+    [_view release];
+    [_block release];
+    [super dealloc];
+}
+@end
+
 @implementation NSView
 
 // A view that has an identifier and invalidated its restorable state is asked to encode it
@@ -5013,6 +5054,13 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 
 - (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal stretchingPriority: (NSLayoutPriority) priority {
     [self measureMin: min max: max ideal: ideal];
+}
+
+// A method that is not in the public headers (SwiftUI's hosting view registers one to learn when its geometry in the window changed).
+// The token is retained by the caller; releasing it stops the callbacks. Not observed on a Mac: the set of changes that call the block is
+// the documented-by-use one above. Test: appkit-view-geometry-observer.
+- (id) _observerForChangesInGeometryInWindow: (void (^)(NSView *)) block {
+    return [[[_NSViewGeometryObserver alloc] initWithView: self block: block] autorelease];
 }
 
 @end
