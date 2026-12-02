@@ -71,6 +71,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSRect) _printableArea;
 @end
 #import "NSViewLayoutInternal.h"
+#import "NSDisplayLinkInternal.h"
 #import <AppKit/NSTextInput.h>
 #import <AppKit/NSTextInputClient.h>
 #import <objc/runtime.h>
@@ -112,58 +113,55 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 - (void) _layerBackSubviewsOverLayerBackedSiblings;
 @end
 
-@interface CADisplayLink (AppKitRefreshRate)
-- (void)_setRefreshRateProvider:(double (^)(void))provider;
-@end
-
-@interface _NSViewDisplayLinkTarget : NSObject {
-    NSHashTable *_view;
-    id _target;
-    SEL _selector;
-}
-- (instancetype)initWithView:(NSView *)view target:(id)target selector:(SEL)selector;
-- (void)frame:(CADisplayLink *)link;
-- (double)refreshRate;
-@end
-
-@implementation _NSViewDisplayLinkTarget
-- (instancetype)initWithView:(NSView *)view target:(id)target selector:(SEL)selector {
+@implementation _NSDisplayLinkTarget
+- (instancetype)initWithOwner:(id)owner target:(id)target selector:(SEL)selector {
     if (!(self = [super init])) return nil;
     if (!target || !selector || ![target respondsToSelector:selector]) {
         [self release];
         [NSException raise:NSInvalidArgumentException format:@"A display link requires a target and selector"];
         return nil;
     }
-    _view = [[NSHashTable weakObjectsHashTable] retain];
-    [_view addObject:view];
+    _owner = [[NSHashTable weakObjectsHashTable] retain];
+    [_owner addObject:owner];
     _target = [target retain];
     _selector = selector;
     return self;
 }
 - (void)frame:(CADisplayLink *)link {
-    NSView *view = [_view anyObject];
-    NSWindow *window = [view window];
-    if (view && ![view isHiddenOrHasHiddenAncestor] && [window isVisible] &&
+    id owner = [_owner anyObject];
+    BOOL isView = [owner isKindOfClass:[NSView class]];
+    NSWindow *window = isView ? [owner window] : owner;
+    if (owner && !(isView && [owner isHiddenOrHasHiddenAncestor]) && [window isVisible] &&
         ![window isMiniaturized] && [window screen])
         ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, link);
 }
-// The refresh rate of the screen the view's window is on (the main screen
+// The refresh rate of the screen the owner's window is on (the main screen
 // while it has none), in Hz.
 - (double)refreshRate {
     // The provider runs while the link is scheduled, possibly right before the
-    // caller drops its last reference to the view. Keep the autoreleased view
+    // caller drops its last reference to the owner. Keep the autoreleased owner
     // from outliving that release.
     @autoreleasepool {
-        NSView *view = [_view anyObject];
-        NSScreen *screen = [[view window] screen];
+        id owner = [_owner anyObject];
+        NSWindow *window = [owner isKindOfClass:[NSView class]] ? [owner window] : owner;
+        NSScreen *screen = [window screen];
         if (screen == nil)
             screen = [NSScreen mainScreen];
         NSTimeInterval interval = [screen minimumRefreshInterval];
         return interval > 0 ? 1.0 / interval : 0;
     }
 }
+- (CADisplayLink *)displayLink {
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
+    // The link follows the refresh rate of the screen the window is on; the
+    // proxy only holds its owner weakly and is owned by the link.
+    [link _setRefreshRateProvider:^double {
+        return [self refreshRate];
+    }];
+    return link;
+}
 - (void)dealloc {
-    [_view release];
+    [_owner release];
     [_target release];
     [super dealloc];
 }
@@ -3249,14 +3247,9 @@ static void clearNeedsDisplay(NSView *self) {
 }
 
 - (CADisplayLink *)displayLinkWithTarget:(id)target selector:(SEL)selector {
-    _NSViewDisplayLinkTarget *proxy = [[_NSViewDisplayLinkTarget alloc]
-        initWithView:self target:target selector:selector];
-    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:proxy selector:@selector(frame:)];
-    // The link follows the refresh rate of the screen the window is on; the
-    // proxy only holds the view weakly and is owned by the link.
-    [link _setRefreshRateProvider:^double {
-        return [proxy refreshRate];
-    }];
+    _NSDisplayLinkTarget *proxy = [[_NSDisplayLinkTarget alloc]
+        initWithOwner:self target:target selector:selector];
+    CADisplayLink *link = [proxy displayLink];
     [proxy release];
     return link;
 }

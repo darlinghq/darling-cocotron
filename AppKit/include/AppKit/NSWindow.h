@@ -34,7 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 NS_ASSUME_NONNULL_BEGIN
 
 @class NSWindowTabGroup;
-@class NSView, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen,
+@class CADisplayLink, NSView, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen,
         NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext,
         NSTitlebarAccessoryViewController,
         NSUndoManager, NSButton, NSButtonCell, NSDrawer, NSDockTile, NSToolbar,
@@ -576,6 +576,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 
 - (nullable NSScreen *) screen;
 - (nullable NSScreen *) deepestScreen;
+
+// The link calls back only while the window is visible on a screen, at that screen's refresh rate (macOS 14).
+- (CADisplayLink *) displayLinkWithTarget: (id) target selector: (SEL) selector;
 @property(nullable, nonatomic, retain) NSColorSpace *colorSpace;
 @property(nonatomic, getter=isOnActiveSpace, readonly) BOOL onActiveSpace;
 @property(nonatomic) NSWindowSharingType sharingType;
