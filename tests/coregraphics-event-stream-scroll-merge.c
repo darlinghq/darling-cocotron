@@ -7,6 +7,7 @@
 // moves past another. The stream functions are Darling's own and private.
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -22,7 +23,7 @@ static void readerPerform(void* info) {}
 // What a posted scroll looks like
 typedef struct {
     int lines;           // vertical lines (a line unit), or pixels with continuous
-    BOOL continuous;
+    bool continuous;
     int64_t phase;
     int64_t momentum;
     CGEventFlags flags;
@@ -155,7 +156,7 @@ static void test_different_scrolls_do_not_merge(void)
     EXPECT_STREAM("S1@10 S1@20 ", "another window");
 
     b = wheel(1, 20);
-    b.continuous = YES;
+    b.continuous = true;
     postScroll(a);
     postScroll(b);
     EXPECT_STREAM("S1@10 S1@20 ", "another unit");
@@ -166,7 +167,7 @@ static void test_phases(void)
     // 10 pixels are one line
     Scroll began = wheel(10, 1), changed = wheel(10, 2), ended = wheel(10, 3);
 
-    began.continuous = changed.continuous = ended.continuous = YES;
+    began.continuous = changed.continuous = ended.continuous = true;
     began.phase = kCGScrollPhaseBegan;
     changed.phase = kCGScrollPhaseChanged;
     ended.phase = kCGScrollPhaseEnded;
