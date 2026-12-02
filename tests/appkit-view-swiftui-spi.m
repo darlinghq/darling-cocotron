@@ -186,7 +186,7 @@ int main(void)
 		expect([measured respondsToSelector: @selector(measureMin:max:ideal:stretchingPriority:)], "measureMin:max:ideal:stretchingPriority: exists");
 		if ([measured respondsToSelector: @selector(measureMin:max:ideal:)]) {
 			[measured measureMin: &min max: &max ideal: &ideal];
-			expect(NSEqualSizes(ideal, NSMakeSize(50, 20)), "the ideal size is the fitting size");
+			expect(NSEqualSizes(ideal, NSMakeSize(50, 20)), "the ideal size is the intrinsic content size");
 			expect(NSEqualSizes(min, NSMakeSize(50, 20)), "a view that resists compression is not smaller than its fitting size");
 			expect(max.width > 1e6 && max.height > 1e6, "a view that does not hug its content has no maximum");
 			[measured setContentHuggingPriority: NSLayoutPriorityDefaultHigh forOrientation: NSLayoutConstraintOrientationHorizontal];
@@ -199,6 +199,14 @@ int main(void)
 			[measured measureMin: &stretchedMin max: &stretchedMax ideal: &stretchedIdeal stretchingPriority: 0];
 			expect(NSEqualSizes(stretchedMin, min) && NSEqualSizes(stretchedMax, max) && NSEqualSizes(stretchedIdeal, ideal),
 			       "the variant with a stretching priority measures the same");
+			[measured setContentHuggingPriority: NSLayoutPriorityRequired forOrientation: NSLayoutConstraintOrientationVertical];
+			[measured measureMin: &min max: &max ideal: &ideal];
+			expect(max.width == 50 && max.height == 20, "a view that hugs on both axes has the fitting size as its maximum (macOS 26.7.3)");
+			NSView *plain = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 80, 30)];
+			[plain measureMin: &min max: &max ideal: &ideal];
+			expect(NSEqualSizes(ideal, NSZeroSize) && NSEqualSizes(min, NSZeroSize) && max.width > 1e6 && max.height > 1e6,
+			       "a view without content measures 0 x 0 whatever its frame (macOS 26.7.3)");
+			[plain release];
 			ideal = NSMakeSize(-1, -1);
 			[measured measureMin: NULL max: NULL ideal: &ideal];
 			expect(NSEqualSizes(ideal, NSMakeSize(50, 20)), "the out parameters are optional");

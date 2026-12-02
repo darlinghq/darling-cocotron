@@ -4986,23 +4986,29 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     NS_EXTRA(NSView, self)->_flippedOverride = flipped;
 }
 
-// The sizes SwiftUI lays a hosted view out with: the fitting size is the ideal, and a view that resists compression
-// or hugs its content at the high priority (750) is not smaller or larger than it. Without this a hosted control
-// (a SwiftUI Toggle or Button around an AppKit control) measured 0 x 0 and was never shown.
+// The sizes a hosted view is measured with (a method that is not in the public headers; type v40@0:8^{CGSize=dd}16^{CGSize=dd}24
+// ^{CGSize=dd}32, observed on macOS 26.7.3, Mac OS X 10.14.4 has no such method). The ideal size is the intrinsic content size of
+// each axis that has one and the fitting size of the others; a view that resists compression at priority 750 or more is not smaller
+// than that, one that hugs its content at 750 or more is not larger, otherwise the minimum is 0 and the maximum unbounded
+// (CGFLOAT_MAX). Observed on macOS 26.7.3 for views with fixed intrinsic sizes, a button, a label and a view without content
+// (0 x 0). macOS crashes for a NULL out parameter; here each one is optional. Test: appkit-view-swiftui-spi.
 - (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal {
     NSSize fitting = [self fittingSize];
+    NSSize intrinsic = [self intrinsicContentSize];
+    NSSize base = NSMakeSize(intrinsic.width != NSViewNoIntrinsicMetric ? intrinsic.width : fitting.width,
+                             intrinsic.height != NSViewNoIntrinsicMetric ? intrinsic.height : fitting.height);
     NSSize compression = NSMakeSize([self contentCompressionResistancePriorityForOrientation: NSLayoutConstraintOrientationHorizontal],
                                     [self contentCompressionResistancePriorityForOrientation: NSLayoutConstraintOrientationVertical]);
     NSSize hugging = NSMakeSize([self contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationHorizontal],
                                 [self contentHuggingPriorityForOrientation: NSLayoutConstraintOrientationVertical]);
     if (ideal != NULL)
-        *ideal = fitting;
+        *ideal = base;
     if (min != NULL)
-        *min = NSMakeSize(compression.width >= NSLayoutPriorityDefaultHigh ? fitting.width : 0,
-                          compression.height >= NSLayoutPriorityDefaultHigh ? fitting.height : 0);
+        *min = NSMakeSize(compression.width >= NSLayoutPriorityDefaultHigh ? base.width : 0,
+                          compression.height >= NSLayoutPriorityDefaultHigh ? base.height : 0);
     if (max != NULL)
-        *max = NSMakeSize(hugging.width >= NSLayoutPriorityDefaultHigh ? fitting.width : CGFLOAT_MAX,
-                          hugging.height >= NSLayoutPriorityDefaultHigh ? fitting.height : CGFLOAT_MAX);
+        *max = NSMakeSize(hugging.width >= NSLayoutPriorityDefaultHigh ? base.width : CGFLOAT_MAX,
+                          hugging.height >= NSLayoutPriorityDefaultHigh ? base.height : CGFLOAT_MAX);
 }
 
 - (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal stretchingPriority: (NSLayoutPriority) priority {
