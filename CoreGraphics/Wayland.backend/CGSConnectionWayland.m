@@ -51,6 +51,7 @@
 #import <Foundation/NSString.h>
 
 #include <dispatch/dispatch.h>
+#include <elfcalls.h>
 #include <math.h>
 #include <notify.h>
 #include <poll.h>
@@ -532,7 +533,7 @@ static const CGEventFlags kHotKeyModifierMask =
         return NULL;
     }
     if (kind != 0)
-        WL.wl_proxy_add_dispatcher(created, CGSWaylandDispatch,
+        WL.wl_proxy_add_dispatcher(created, ELFCALLS_STRIP(CGSWaylandDispatch),
                                    (void *) (uintptr_t) kind, object);
     return created;
 }
@@ -552,7 +553,7 @@ static const CGEventFlags kHotKeyModifierMask =
         return NULL;
     }
     if (kind != 0)
-        WL.wl_proxy_add_dispatcher(proxy, CGSWaylandDispatch,
+        WL.wl_proxy_add_dispatcher(proxy, ELFCALLS_STRIP(CGSWaylandDispatch),
                                    (void *) (uintptr_t) kind, object);
     return proxy;
 }
@@ -561,7 +562,7 @@ static const CGEventFlags kHotKeyModifierMask =
                        kind: (CGSWaylandObjectKind) kind
                      object: (id) object
 {
-    WL.wl_proxy_add_dispatcher(proxy, CGSWaylandDispatch, (void *) (uintptr_t) kind, object);
+    WL.wl_proxy_add_dispatcher(proxy, ELFCALLS_STRIP(CGSWaylandDispatch), (void *) (uintptr_t) kind, object);
 }
 
 - (void) flush {

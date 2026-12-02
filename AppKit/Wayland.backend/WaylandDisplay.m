@@ -27,6 +27,7 @@
 #import "../private-include/AppKit/NSGlobalMenu+Private.h"
 #import <OpenGL/CGLInternal.h>
 #include <dlfcn.h>
+#include <elfcalls.h>
 #import "WaylandColor.h"
 #import "WaylandLibrary.h"
 #import "WaylandPointerLock.h"
@@ -159,7 +160,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
         exit(1);
     }
     if (kind != 0)
-        WL.wl_proxy_add_dispatcher(created, WaylandDispatch,
+        WL.wl_proxy_add_dispatcher(created, ELFCALLS_STRIP(WaylandDispatch),
                                    (void *) (uintptr_t) kind, object);
     return created;
 }
@@ -598,7 +599,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
         exit(1);
     }
     if (kind != 0)
-        WL.wl_proxy_add_dispatcher(proxy, WaylandDispatch,
+        WL.wl_proxy_add_dispatcher(proxy, ELFCALLS_STRIP(WaylandDispatch),
                                    (void *) (uintptr_t) kind, object);
     return proxy;
 }

@@ -46,6 +46,7 @@
 #import <Onyx2D/O2Context_builtin_FT.h>
 #import <Onyx2D/O2Surface.h>
 #include <errno.h>
+#include <elfcalls.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -216,7 +217,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         // The wl_surface is the window system window's; this window listens to what it says of the outputs.
         _surface = (struct wl_proxy *) [_cgsWindow nativeWindow];
         if (_surface != NULL)
-            WL.wl_proxy_add_dispatcher(_surface, WaylandDispatch, (void *) (uintptr_t) WaylandObjectSurface, self);
+            WL.wl_proxy_add_dispatcher(_surface, ELFCALLS_STRIP(WaylandDispatch), (void *) (uintptr_t) WaylandObjectSurface, self);
         // The window system window makes the fractional-scale and viewport objects of the surface, which it also shows the
         // backing through; asking for the preferred scale makes them.
         [_cgsWindow toplevelPreferredScale120];
