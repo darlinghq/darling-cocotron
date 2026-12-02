@@ -1,11 +1,12 @@
 /*
  * Copyright (C) 2026 Lubos Dolezel
  *
- * -[NSButton imageHugsTitle] (macOS 11) is stored, copied with the cell, and decides where the image of a
+ * -[NSButton imageHugsTitle] (macOS 10.12) is stored, copied with the cell, and decides where the image of a
  * button with an image to the left or to the right of its title goes when the button is wider than both:
- * NO (the default) puts the image at the button's edge, YES puts the image next to the title and centers the
- * two as a group. The layout is from the documented behaviour of the property; it was not measured on a Mac.
- * Other image positions are not changed.
+ * NO (the default) puts the image at the button's edge, YES puts the image next to the title and places the
+ * two as a group the way the title is aligned (left, centered or right). The layout was measured on macOS 26.7.3
+ * (the same program, run there, passes every check below); macOS 10.14.4 draws image and title the same with
+ * and without the flag. Other image positions are not changed.
  *
  * No display needed. No ARC. Prints PASS/FAIL lines.
  */
@@ -34,7 +35,7 @@ static NSImage *redImage(void)
 // Horizontal extent in points of the red image and of the black title ink of a 200 x 30 unbordered button.
 typedef struct { double imageMin, imageMax, inkMin, inkMax; } Extents;
 
-static Extents draw(BOOL hugs, NSCellImagePosition position)
+static Extents draw(BOOL hugs, NSCellImagePosition position, NSTextAlignment align)
 {
 	NSButton *button = [[[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 200, 30)] autorelease];
 	[button setBordered:NO];
@@ -42,6 +43,7 @@ static Extents draw(BOOL hugs, NSCellImagePosition position)
 	[button setImagePosition:position];
 	[button setAttributedTitle:[[[NSAttributedString alloc] initWithString:@"Hello"
 		attributes:@{NSForegroundColorAttributeName: [NSColor blackColor], NSFontAttributeName: [NSFont systemFontOfSize:13]}] autorelease]];
+	[button setAlignment:align];
 	[button setImageHugsTitle:hugs];
 
 	NSBitmapImageRep *rep = [button bitmapImageRepForCachingDisplayInRect:[button bounds]];
@@ -80,9 +82,9 @@ int main(void)
 		[button setImageHugsTitle:NO];
 		expect(![button imageHugsTitle], "setImageHugsTitle:NO is read back", [button imageHugsTitle]);
 
-		Extents edge = draw(NO, NSImageLeft);
+		Extents edge = draw(NO, NSImageLeft, NSTextAlignmentCenter);
 		expect(edge.imageMin < 6, "left: the image is at the button's left edge by default", edge.imageMin);
-		Extents hug = draw(YES, NSImageLeft);
+		Extents hug = draw(YES, NSImageLeft, NSTextAlignmentCenter);
 		double gap = hug.inkMin - hug.imageMax;
 		expect(gap > 0 && gap < 10, "left: the title starts right after the hugging image", gap);
 		double leftMargin = hug.imageMin, rightMargin = 200 - hug.inkMax;
@@ -90,18 +92,33 @@ int main(void)
 		       leftMargin - rightMargin);
 		expect(hug.imageMin > 40, "left: the hugging image moved away from the edge", hug.imageMin);
 
-		edge = draw(NO, NSImageRight);
+		edge = draw(NO, NSImageRight, NSTextAlignmentCenter);
 		expect(edge.imageMax > 193, "right: the image is at the button's right edge by default", edge.imageMax);
-		hug = draw(YES, NSImageRight);
+		hug = draw(YES, NSImageRight, NSTextAlignmentCenter);
 		gap = hug.imageMin - hug.inkMax;
 		expect(gap > 0 && gap < 10, "right: the image starts right after the hugging title", gap);
 		leftMargin = hug.inkMin; rightMargin = 200 - hug.imageMax;
 		expect(fabs(leftMargin - rightMargin) < 6, "right: the title and the image are centered as a group",
 		       leftMargin - rightMargin);
 
-		Extents above = draw(NO, NSImageAbove), aboveHug = draw(YES, NSImageAbove);
+		Extents above = draw(NO, NSImageAbove, NSTextAlignmentCenter), aboveHug = draw(YES, NSImageAbove, NSTextAlignmentCenter);
 		expect(fabs(above.imageMin - aboveHug.imageMin) < 0.5, "above: the flag changes nothing",
 		       above.imageMin - aboveHug.imageMin);
+
+		// The group follows the alignment of the title (macOS 26.7.3: image 0..15 and title 19..48 for a left aligned
+		// button with the image on the left, image 151..166 and title 170..199 for a right aligned one).
+		hug = draw(YES, NSImageLeft, NSTextAlignmentLeft);
+		gap = hug.inkMin - hug.imageMax;
+		expect(hug.imageMin < 6 && gap > 0 && gap < 10, "left, left aligned: the group is at the left edge", hug.imageMin);
+		hug = draw(YES, NSImageLeft, NSTextAlignmentRight);
+		gap = hug.inkMin - hug.imageMax;
+		expect(hug.inkMax > 193 && gap > 0 && gap < 10, "left, right aligned: the group is at the right edge", hug.inkMax);
+		hug = draw(YES, NSImageRight, NSTextAlignmentLeft);
+		gap = hug.imageMin - hug.inkMax;
+		expect(hug.inkMin < 6 && gap > 0 && gap < 10, "right, left aligned: the group is at the left edge", hug.inkMin);
+		hug = draw(YES, NSImageRight, NSTextAlignmentRight);
+		gap = hug.imageMin - hug.inkMax;
+		expect(hug.imageMax > 193 && gap > 0 && gap < 10, "right, right aligned: the group is at the right edge", hug.imageMax);
 	}
 	printf("%s\n", failures ? "FAILED" : "ALL PASS");
 	return failures ? 1 : 0;
