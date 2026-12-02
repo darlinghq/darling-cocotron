@@ -197,6 +197,11 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         BOOL _flippedOverride;
         // The layout generation at which -invalidateIntrinsicContentSize was last called.
         uint64_t _intrinsicInvalidatedAt;
+        // Set by -setFrameTransform:, which is applied to the layer, if the view has one, about the center of the view.
+        CGAffineTransform _frameTransform;
+        BOOL _hasFrameTransform;
+        // Set by -setMaskView:.
+        NSView *_maskView;
     NS_EXTRA_IVARS_END(NSView)
 }
 

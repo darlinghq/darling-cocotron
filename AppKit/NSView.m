@@ -758,6 +758,7 @@ typedef struct __VFlags {
     [NS_EXTRA(NSView, self)->_draggedTypes release];
     [NS_EXTRA(NSView, self)->_trackingAreas release];
     [NS_EXTRA(NSView, self)->_contentFilters release];
+    [NS_EXTRA(NSView, self)->_maskView release];
     [NS_EXTRA(NSView, self)->_constraints makeObjectsPerformSelector: @selector(_detachFromOwner:) withObject: self];
     [NS_EXTRA(NSView, self)->_constraints release];
 
@@ -910,6 +911,43 @@ static void configureLayerPosition(NSView *self) {
     }
 }
 
+// -setFrameTransform: turns the view about its frame origin, in the coordinates of its superview. The layer turns about its
+// anchor point, which is the layer's position (see configureLayerPosition), so the transform is the layer's own. Layer
+// coordinates have their y axis pointing up, so for the layer of a view in a flipped superview the transform is mirrored
+// (F * M * F, F = scale(1, -1)): a quarter turn then still goes the same way on the screen, and a translation along y still
+// goes down.
+// QUIRK: the origin of the view stays where it is and the rest turns about it, not the center of the view. Not documented (a
+// private method). Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): a 40 x 20 view with its frame origin at (100, 100)
+// in an unflipped and in a flipped superview, turned by a quarter turn, covers x 80..100 and 40 points of y starting at the
+// origin (up in the unflipped superview, down in the flipped one), which is the box a turn about the frame origin gives; a
+// translation of 10 in y moves it 10 up, or 10 down in the flipped superview. The layer there has anchor point (0, 0),
+// position (100, 100) and the transform as its affine transform (10.14.4 draws the same boxes with a view that has
+// no layer; there is no maskView there). Test: appkit-view-frame-transform.
+static void configureLayerFrameTransform(NSView *self) {
+    CALayer *layer = self->_layer;
+
+    if (layer == nil || !NS_EXTRA(NSView, self)->_hasFrameTransform)
+        return;
+
+    CGAffineTransform m = NS_EXTRA(NSView, self)->_frameTransform;
+    if ([layer superlayer] != nil && [self->_superview isFlipped]) {
+        CGAffineTransform flip = CGAffineTransformMakeScale(1, -1);
+        m = CGAffineTransformConcat(CGAffineTransformConcat(flip, m), flip);
+    }
+    [layer setAffineTransform: m];
+}
+
+// The mask view of a view with a layer is the mask of that layer. The mask view needs a layer for that.
+static void configureLayerMask(NSView *self) {
+    NSView *mask = NS_EXTRA(NSView, self)->_maskView;
+
+    if (self->_layer == nil || mask == nil)
+        return;
+    if ([mask layer] == nil)
+        [mask setWantsLayer: YES];
+    [self->_layer setMask: [mask layer]];
+}
+
 static inline void configureLayerGeometry(NSView *self) {
     CALayer *layer = self->_layer;
 
@@ -921,6 +959,7 @@ static inline void configureLayerGeometry(NSView *self) {
 
     configureLayerPosition(self);
     [layer setBounds: self->_bounds];
+    configureLayerFrameTransform(self);
 
     // The sublayers of a flipped view are placed from its bounds, so they
     // move when the bounds change even if the subviews' frames stay.
@@ -3044,6 +3083,7 @@ static char inputContextKey;
         _layer = [[self makeBackingLayer] retain];
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         configureLayerGeometry(self);
+        configureLayerMask(self);
     }
 
     [self _addLayerToSuperlayer];
@@ -3138,6 +3178,8 @@ static char inputContextKey;
             else
                 [self _createLayerContextIfNeeded];
         }
+        configureLayerFrameTransform(self);
+        configureLayerMask(self);
 
         [_subviews
                 makeObjectsPerformSelector: @selector(_addLayerToSuperlayer)];
@@ -5077,6 +5119,53 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 // start, are what macOS 26.7.3 does (see _NSViewGeometryObserver). Test: appkit-view-geometry-observer.
 - (id) _observerForChangesInGeometryInWindow: (void (^)(NSView *)) block {
     return [[[_NSViewGeometryObserver alloc] initWithView: self block: block] autorelease];
+}
+
+// Methods that are not in the public headers (SwiftUI sets them on the views that render its display list).
+// The frame transform is the transform of the view about its frame origin (see configureLayerFrameTransform). Only the layer of a
+// layer-backed view shows it: a view without a layer is drawn, hit-tested and converted as if it had none.
+// Test: appkit-view-frame-transform.
+- (CGAffineTransform) frameTransform {
+    return NS_EXTRA(NSView, self)->_hasFrameTransform ? NS_EXTRA(NSView, self)->_frameTransform : CGAffineTransformIdentity;
+}
+
+- (void) setFrameTransform: (CGAffineTransform) transform {
+    BOOL had = NS_EXTRA(NSView, self)->_hasFrameTransform;
+
+    NS_EXTRA(NSView, self)->_hasFrameTransform = !CGAffineTransformIsIdentity(transform);
+    NS_EXTRA(NSView, self)->_frameTransform = transform;
+    if (NS_EXTRA(NSView, self)->_hasFrameTransform)
+        configureLayerFrameTransform(self);
+    else if (had)
+        [_layer setAffineTransform: CGAffineTransformIdentity];
+}
+
+// The view whose layer masks this view's layer: the layer shows only where the mask view's layer has content. The mask
+// view is not a subview. A mask view that is in a view hierarchy is taken out of it first (its layer is the mask, so it
+// would lose its own place in the layer tree): macOS 26.7.3 accepts such a view the same way (the old superview no longer has
+// it among its subviews), and does not raise. The compositor does not apply layer masks yet (see CALayer.h), so the mask is
+// only handed to the layer. macOS also makes the view the mask view's superview and gives it the window; this does not.
+// Test: appkit-view-frame-transform.
+- (NSView *) maskView {
+    return NS_EXTRA(NSView, self)->_maskView;
+}
+
+- (void) setMaskView: (NSView *) view {
+    NSView *old = NS_EXTRA(NSView, self)->_maskView;
+
+    if (view == old)
+        return;
+    if (view == self)
+        [NSException raise: NSInvalidArgumentException format: @"A view cannot be its own mask view"];
+    if (view != nil && [[view window] contentView] == view)
+        [NSException raise: NSInvalidArgumentException format: @"A mask view cannot be the content view of a window"];
+    if ([view superview] != nil)
+        [view removeFromSuperview];
+    NS_EXTRA(NSView, self)->_maskView = [view retain];
+    if (old != nil && [_layer mask] == [old layer])
+        [_layer setMask: nil];
+    [old release];
+    configureLayerMask(self);
 }
 
 @end
