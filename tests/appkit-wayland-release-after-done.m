@@ -28,10 +28,13 @@ static void expect(BOOL condition, const char *what) {
         failures++;
 }
 
-@interface DrawnView : NSView
+@interface DrawnView : NSView {
+    int _frame_number;   // declared: the 32-bit Objective-C runtime has no ivars synthesized from a property
+}
 @property int frame_number;
 @end
 @implementation DrawnView
+@synthesize frame_number = _frame_number;
 - (void) drawRect: (NSRect) rect {
     [[NSColor colorWithCalibratedRed: (self.frame_number % 10) / 10.0 green: 0.4 blue: 0.7 alpha: 1] set];
     NSRectFill([self bounds]);
