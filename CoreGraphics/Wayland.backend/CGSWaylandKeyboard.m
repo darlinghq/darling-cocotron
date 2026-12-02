@@ -91,6 +91,34 @@ static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
     return [CGSConnection nativeObserver];
 }
 
+#pragma mark - Key state
+
+// The bits are changed with atomic operations, so a query on another thread sees a whole word.
+- (void) setKeyDown: (uint32_t) keycode pressed: (BOOL) pressed {
+    if (keycode >= 256)
+        return;
+    uint32_t bit = (uint32_t) 1 << (keycode % 32);
+    if (pressed)
+        __atomic_or_fetch(&_downKeys[keycode / 32], bit, __ATOMIC_RELAXED);
+    else
+        __atomic_and_fetch(&_downKeys[keycode / 32], ~bit, __ATOMIC_RELAXED);
+}
+
+- (void) clearKeysDown {
+    for (int i = 0; i < 8; i++)
+        __atomic_store_n(&_downKeys[i], 0, __ATOMIC_RELAXED);
+}
+
+- (BOOL) isKeyDown: (unsigned short) carbonKeyCode {
+    if (carbonKeyCode >= sizeof(carbonToX11) / sizeof(carbonToX11[0]))
+        return NO;
+    // Unmapped virtual key codes have no key code (they start at 8).
+    const uint32_t keycode = carbonToX11[carbonKeyCode];
+    if (keycode == 0)
+        return NO;
+    return (__atomic_load_n(&_downKeys[keycode / 32], __ATOMIC_RELAXED) & ((uint32_t) 1 << (keycode % 32))) != 0;
+}
+
 #pragma mark - Modifiers
 
 - (uint64_t) modifierFlags {
@@ -125,6 +153,7 @@ static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
 - (void) resetKeyboardModifiers {
     [self cancelPendingModifier];
     [_heldKeyIdentities removeAllObjects];
+    [self clearKeysDown];
     _syncModifierFlags = NO;
     _classifyHeldKeys = NO;
     [self resetComposition];
@@ -348,6 +377,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         for (size_t i = 0; i < keys->size / sizeof(uint32_t); i++) {
             uint32_t raw = ((uint32_t *) keys->data)[i];
             [_heldKeyIdentities setObject: @(-1) forKey: @(raw + 8)];
+            [self setKeyDown: raw + 8 pressed: YES];
         }
         // Enter is followed by modifiers: classify under that current group, without inventing key
         // presses for keys held before focus arrived.
@@ -392,6 +422,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         uint32_t keycode = args[2].u + 8;
         BOOL pressed = args[3].u == WP_KEYBOARD_KEY_STATE_PRESSED;
         uint32_t serial = args[0].u;
+        [self setKeyDown: keycode pressed: pressed];
         if (pressed)
             [_connection inputPressedWithSerial: serial];
         if (pressed && [observer respondsToSelector: @selector(nativeConnectionKeyPressedWithSerial:)])

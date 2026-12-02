@@ -1942,6 +1942,10 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return CGPointMake(CGFLOAT_MAX, CGFLOAT_MAX);
 }
 
+- (BOOL) isKeyDown: (CGKeyCode) keyCode {
+    return [(CGSWaylandKeyboard *) _keyboardDecoder isKeyDown: keyCode];
+}
+
 - (BOOL) isMouseButtonDown: (CGMouseButton) button {
     return [(CGSWaylandPointer *) _pointerDecoder isButtonDown: button];
 }
