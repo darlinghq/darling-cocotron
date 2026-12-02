@@ -3056,8 +3056,25 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) recalculateKeyViewLoop {
-    // _needsKeyViewLoop = YES;
-    // This should be deferred.
+    [self _flushKeyViewLoop];
+    [self recalculateKeyViewLoopIfNeeded];
+}
+
+// A view that joins the window asks for a new loop; every view of a subtree that joins asks, and a table adds the cell views of
+// every scroll step this way, so the loop is built once, when the run loop is next idle or a view of the loop is asked for its
+// neighbour (-[NSView nextKeyView]).
+- (void) _scheduleKeyViewLoopRecalculation {
+    if (NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        return;
+    NS_EXTRA(NSWindow, self)->_keyViewLoopPending = YES;
+    [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: @[ NSRunLoopCommonModes ]];
+}
+
+- (void) _flushKeyViewLoop {
+    if (!NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        return;
+    NS_EXTRA(NSWindow, self)->_keyViewLoopPending = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushKeyViewLoop) object: nil];
     [self recalculateKeyViewLoopIfNeeded];
 }
 

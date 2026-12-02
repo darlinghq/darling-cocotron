@@ -353,6 +353,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _allowsToolTipsWhenApplicationIsInactive;
         BOOL _defaultButtonCellKeyEquivalentDisabled;
         BOOL _autorecalculatesKeyViewLoop;
+        BOOL _keyViewLoopPending;
         BOOL _hasBeenOnScreen;
 
         BOOL _isInLiveResize;
