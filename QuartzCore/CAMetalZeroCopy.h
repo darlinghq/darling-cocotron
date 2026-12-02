@@ -76,7 +76,7 @@ struct CAMetalZeroCopyFallback {};
 // Copy: the copy of the self-test reports a GL error; FrameCopy: the copy of a frame does
 enum class CAMetalZeroCopyFailPoint { None, Alloc, Import, SelfTest, Copy, FrameCopy, Sync };
 
-// The CAMetalLayerZeroCopy default is on.
+// Whether the CAMetalLayerZeroCopy default asks for the path (read once per process; see the top of this file).
 bool CAMetalZeroCopyRequested();
 // Requested and not turned off.
 bool CAMetalZeroCopyUsable();

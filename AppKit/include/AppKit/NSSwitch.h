@@ -20,10 +20,13 @@
 #import <AppKit/NSCell.h>
 #import <AppKit/NSControl.h>
 
-// The switch holds and reports its state. It does not draw itself and does not
-// track the mouse, so the state only ever changes from code.
+// The switch holds and reports its state, draws a track and a knob (38 x 22 points, the intrinsic size) and
+// toggles when a click on it is released on it, which sends its action.
 @interface NSSwitch : NSControl {
     NSControlStateValue _state;
+    id _target;
+    SEL _action;
+    BOOL _disabled;
 }
 
 @property NSControlStateValue state;
