@@ -4,7 +4,7 @@
 // on macOS 26.7.3 and Mac OS X 10.14.4 (identical): the first records the column and row that clickedColumn and clickedRow answer
 // (initially -1 and -1), the second answers the view of a loaded column, which for a matrix-based browser is the column's matrix (it
 // sits inside the browser), and nil for a column that is not loaded (also -1). Both exist with the type encodings
-// v32@0:8q16q24 and @24@0:8q16 (also checked here).
+// v32@0:8q16q24 and @24@0:8q16 (64-bit; also checked here).
 // Build: clang -fobjc-arc -framework AppKit appkit-browser-private-column-selectors.m
 // Not covered: the display of the view. On master the first call raises an unrecognized selector.
 #import <AppKit/AppKit.h>
@@ -50,8 +50,12 @@ static void checkBrowser(Class cls) {
 
     Method set = class_getInstanceMethod(cls, sel_registerName("_setClickedColumn:clickedRow:"));
     Method view = class_getInstanceMethod(cls, sel_registerName("_viewInColumn:"));
-    CHECK(set != NULL && strcmp(method_getTypeEncoding(set), "v32@0:8q16q24") == 0);
-    CHECK(view != NULL && strcmp(method_getTypeEncoding(view), "@24@0:8q16") == 0);
+    CHECK(set != NULL);
+    CHECK(view != NULL);
+#if __LP64__
+    CHECK(strcmp(method_getTypeEncoding(set), "v32@0:8q16q24") == 0);
+    CHECK(strcmp(method_getTypeEncoding(view), "@24@0:8q16") == 0);
+#endif
 
     CHECK([browser clickedColumn] == -1);
     send2(browser, "_setClickedColumn:clickedRow:", 0, 2);
