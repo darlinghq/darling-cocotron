@@ -141,6 +141,8 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
 - (void) setTitle: (NSString *) title ofColumn: (NSInteger) column;
 
 - (void) selectRow: (NSInteger) row inColumn: (NSInteger) column;
+- (NSIndexSet *) selectedRowIndexesInColumn: (NSInteger) column API_AVAILABLE(macos(10.6));
+- (void) selectRowIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column API_AVAILABLE(macos(10.6));
 - (void) setPath: (NSString *) path;
 
 - (BOOL) sendAction;
