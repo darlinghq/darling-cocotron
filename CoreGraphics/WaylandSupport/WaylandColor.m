@@ -25,6 +25,7 @@
 #import <Foundation/NSData.h>
 
 #include <errno.h>
+#include <elfcalls.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -379,7 +380,7 @@ static WaylandColorHDRMetadata HDRMetadataFromColorInfo(NSDictionary *info, CGCo
 
 - (void) attachDispatcher: (struct wl_proxy *) proxy kind: (WaylandColorObjectKind) kind {
     if (proxy != NULL)
-        WL.wl_proxy_add_dispatcher(proxy, _dispatcher, (void *) (uintptr_t) kind, self);
+        WL.wl_proxy_add_dispatcher(proxy, ELFCALLS_STRIP(_dispatcher), (void *) (uintptr_t) kind, self);
 }
 
 #pragma mark - Globals and outputs

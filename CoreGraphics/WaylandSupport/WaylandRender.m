@@ -9,6 +9,7 @@
 #import "WaylandProtocol.h"
 
 #include <errno.h>
+#include <elfcalls.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -386,7 +387,7 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     _dmabuf = proxy;
     _dmabufVersion = version;
     _dmabufName = name;
-    WL.wl_proxy_add_dispatcher(_dmabuf, _dispatcher,
+    WL.wl_proxy_add_dispatcher(_dmabuf, ELFCALLS_STRIP(_dispatcher),
                                (void *) (uintptr_t) WaylandRenderObjectManager, self);
     if (version >= 4) {
         union wl_argument args[1] = {{.o = NULL}};
@@ -396,7 +397,7 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
         if (_defaultFeedback != NULL) {
             id owner = [NSNull null];
             [_feedbackOwners setObject: owner forKey: Key(_defaultFeedback)];
-            WL.wl_proxy_add_dispatcher(_defaultFeedback, _dispatcher,
+            WL.wl_proxy_add_dispatcher(_defaultFeedback, ELFCALLS_STRIP(_dispatcher),
                                        (void *) (uintptr_t) WaylandRenderObjectFeedback, self);
         }
     }
@@ -498,7 +499,7 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
         return;
     NSValue *owner = SurfaceKey(surface);
     [_feedbackOwners setObject: owner forKey: Key(feedback)];
-    WL.wl_proxy_add_dispatcher(feedback, _dispatcher,
+    WL.wl_proxy_add_dispatcher(feedback, ELFCALLS_STRIP(_dispatcher),
                                (void *) (uintptr_t) WaylandRenderObjectFeedback, self);
     state->_feedback = feedback;
 }
@@ -642,7 +643,7 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
         close(fd);
         return NULL;
     }
-    WL.wl_proxy_add_dispatcher(params, _dispatcher,
+    WL.wl_proxy_add_dispatcher(params, ELFCALLS_STRIP(_dispatcher),
                                (void *) (uintptr_t) WaylandRenderObjectParams, self);
     // IOSurface can round the row stride up; the compositor must get the stride of the exported
     // memory, not the tight stride of the CPU copy.

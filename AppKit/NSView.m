@@ -71,6 +71,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSRect) _printableArea;
 @end
 #import "NSViewLayoutInternal.h"
+#import "NSDisplayLinkInternal.h"
 #import <AppKit/NSTextInput.h>
 #import <AppKit/NSTextInputClient.h>
 #import <objc/runtime.h>
@@ -112,59 +113,115 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
 - (void) _layerBackSubviewsOverLayerBackedSiblings;
 @end
 
-@interface CADisplayLink (AppKitRefreshRate)
-- (void)_setRefreshRateProvider:(double (^)(void))provider;
-@end
-
-@interface _NSViewDisplayLinkTarget : NSObject {
-    NSHashTable *_view;
-    id _target;
-    SEL _selector;
-}
-- (instancetype)initWithView:(NSView *)view target:(id)target selector:(SEL)selector;
-- (void)frame:(CADisplayLink *)link;
-- (double)refreshRate;
-@end
-
-@implementation _NSViewDisplayLinkTarget
-- (instancetype)initWithView:(NSView *)view target:(id)target selector:(SEL)selector {
+@implementation _NSDisplayLinkTarget
+- (instancetype)initWithOwner:(id)owner target:(id)target selector:(SEL)selector {
     if (!(self = [super init])) return nil;
-    if (!target || !selector || ![target respondsToSelector:selector]) {
-        [self release];
-        [NSException raise:NSInvalidArgumentException format:@"A display link requires a target and selector"];
-        return nil;
-    }
-    _view = [[NSHashTable weakObjectsHashTable] retain];
-    [_view addObject:view];
+    // A link made without a target, or with a selector the target does not implement, is a link that never calls back:
+    // macOS returns such a link instead of raising (observed on 26.7.3 for the view, window and screen factories;
+    // test: appkit-window-display-link).
+    _owner = [[NSHashTable weakObjectsHashTable] retain];
+    [_owner addObject:owner];
     _target = [target retain];
     _selector = selector;
     return self;
 }
 - (void)frame:(CADisplayLink *)link {
-    NSView *view = [_view anyObject];
-    NSWindow *window = [view window];
-    if (view && ![view isHiddenOrHasHiddenAncestor] && [window isVisible] &&
+    id owner = [_owner anyObject];
+    BOOL isView = [owner isKindOfClass:[NSView class]];
+    NSWindow *window = isView ? [owner window] : owner;
+    if (owner && _target != nil && _selector != NULL && [_target respondsToSelector:_selector] &&
+        !(isView && [owner isHiddenOrHasHiddenAncestor]) && [window isVisible] &&
         ![window isMiniaturized] && [window screen])
         ((void (*)(id, SEL, id))objc_msgSend)(_target, _selector, link);
 }
-// The refresh rate of the screen the view's window is on (the main screen
+// The refresh rate of the screen the owner's window is on (the main screen
 // while it has none), in Hz.
 - (double)refreshRate {
     // The provider runs while the link is scheduled, possibly right before the
-    // caller drops its last reference to the view. Keep the autoreleased view
+    // caller drops its last reference to the owner. Keep the autoreleased owner
     // from outliving that release.
     @autoreleasepool {
-        NSView *view = [_view anyObject];
-        NSScreen *screen = [[view window] screen];
+        id owner = [_owner anyObject];
+        NSWindow *window = [owner isKindOfClass:[NSView class]] ? [owner window] : owner;
+        NSScreen *screen = [window screen];
         if (screen == nil)
             screen = [NSScreen mainScreen];
         NSTimeInterval interval = [screen minimumRefreshInterval];
         return interval > 0 ? 1.0 / interval : 0;
     }
 }
+- (CADisplayLink *)displayLink {
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
+    // The link follows the refresh rate of the screen the window is on; the
+    // proxy only holds its owner weakly and is owned by the link.
+    [link _setRefreshRateProvider:^double {
+        return [self refreshRate];
+    }];
+    return link;
+}
 - (void)dealloc {
-    [_view release];
+    [_owner release];
     [_target release];
+    [super dealloc];
+}
+@end
+
+// What -[NSView _observerForChangesInGeometryInWindow:] returns: while it is alive, the block runs (with the view) once at the start
+// and then after the frame or bounds of the view or of one of its ancestors changed, after the view or one of its ancestors was
+// added to or removed from a superview, and after the window was resized. Moving the window alone does not run it.
+// The observer does not keep the view alive.
+// QUIRK: the block also runs once, at once, inside the call that makes the observer, and a move of the window that does not resize it
+// does not run it. Not documented (a private method). Evidence: black-box observation on macOS 26.7.3 (tier 2): the call count of
+// the block after creating the observer, after a frame, bounds, ancestor frame, sibling frame, window move and window resize
+// change, after removing the view from its superview and after moving it to another one. macOS 10.14.4 has no such method.
+// Test: appkit-view-geometry-observer.
+static NSString *const NSViewMovedInWindowNotification = @"_NSViewMovedInWindowNotification";
+static int gGeometryObserverCount;
+
+// Told to every observer, by the view that was added to or removed from a superview; cheap while there are none.
+static void postViewMovedInWindow(NSView *view) {
+    if (__atomic_load_n(&gGeometryObserverCount, __ATOMIC_RELAXED) > 0)
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSViewMovedInWindowNotification object: view];
+}
+
+@interface _NSViewGeometryObserver : NSObject {
+    NSHashTable *_view;
+    void (^_block)(NSView *);
+}
+- (instancetype) initWithView: (NSView *) view block: (void (^)(NSView *)) block;
+@end
+
+@implementation _NSViewGeometryObserver
+- (instancetype) initWithView: (NSView *) view block: (void (^)(NSView *)) block {
+    if ((self = [super init]) == nil)
+        return nil;
+    _view = [[NSHashTable weakObjectsHashTable] retain];
+    [_view addObject: view];
+    _block = [block copy];
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    for (NSString *name in @[NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSViewMovedInWindowNotification,
+                             NSWindowDidResizeNotification])
+        [center addObserver: self selector: @selector(_changed:) name: name object: nil];
+    __atomic_fetch_add(&gGeometryObserverCount, 1, __ATOMIC_RELAXED);
+    // The call at the start (QUIRK above).
+    _block(view);
+    return self;
+}
+- (void) _changed: (NSNotification *) note {
+    NSView *view = [_view anyObject];
+    id source = [note object];
+
+    if (view == nil)
+        return;
+    if ([source isKindOfClass: [NSView class]] ? ![view isDescendantOf: source] : [view window] != source)
+        return;
+    _block(view);
+}
+- (void) dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
+    __atomic_fetch_sub(&gGeometryObserverCount, 1, __ATOMIC_RELAXED);
+    [_view release];
+    [_block release];
     [super dealloc];
 }
 @end
@@ -1443,6 +1500,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) nextKeyView {
+    [_window _flushKeyViewLoop];
     return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_nextKeyView);
 }
 
@@ -1461,6 +1519,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) previousKeyView {
+    [_window _flushKeyViewLoop];
     return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_previousKeyView);
 }
 
@@ -1997,7 +2056,7 @@ static int setWindowDepth;
                                                       // tracking areas
 
         if (windowRecalulatesKeyViewLoop)
-            [_window recalculateKeyViewLoop];
+            [_window _scheduleKeyViewLoopRecalculation];
 
         [self viewDidMoveToWindow];
 
@@ -2087,6 +2146,7 @@ static int setWindowDepth;
     [self didAddSubview: view];
 
     [view viewDidMoveToSuperview];
+    postViewMovedInWindow(view);
 
     // A view added to a layer-backed view is layer-backed as well: it gets a
     // backing layer, as do its subviews, but does not itself want one, so it
@@ -2559,8 +2619,10 @@ static char inputContextKey;
     [self _setWindow: nil];
 
     [removeFrom _removeViewWithoutDisplay: self];
-    if (moveHooks)
+    if (moveHooks) {
         [self viewDidMoveToSuperview];
+        postViewMovedInWindow(self);
+    }
     [window _invalidateTrackingAreas];
     [window release];
     [removeFrom release];
@@ -3291,14 +3353,9 @@ static void clearNeedsDisplay(NSView *self) {
 }
 
 - (CADisplayLink *)displayLinkWithTarget:(id)target selector:(SEL)selector {
-    _NSViewDisplayLinkTarget *proxy = [[_NSViewDisplayLinkTarget alloc]
-        initWithView:self target:target selector:selector];
-    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:proxy selector:@selector(frame:)];
-    // The link follows the refresh rate of the screen the window is on; the
-    // proxy only holds the view weakly and is owned by the link.
-    [link _setRefreshRateProvider:^double {
-        return [proxy refreshRate];
-    }];
+    _NSDisplayLinkTarget *proxy = [[_NSDisplayLinkTarget alloc]
+        initWithOwner:self target:target selector:selector];
+    CADisplayLink *link = [proxy displayLink];
     [proxy release];
     return link;
 }
@@ -5055,6 +5112,13 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 
 - (void) measureMin: (NSSize *) min max: (NSSize *) max ideal: (NSSize *) ideal stretchingPriority: (NSLayoutPriority) priority {
     [self measureMin: min max: max ideal: ideal];
+}
+
+// A method that is not in the public headers (SwiftUI's hosting view registers one to learn when its geometry in the window changed).
+// The token is retained by the caller; releasing it stops the callbacks. The set of changes that call the block, and the call at the
+// start, are what macOS 26.7.3 does (see _NSViewGeometryObserver). Test: appkit-view-geometry-observer.
+- (id) _observerForChangesInGeometryInWindow: (void (^)(NSView *)) block {
+    return [[[_NSViewGeometryObserver alloc] initWithView: self block: block] autorelease];
 }
 
 // Methods that are not in the public headers (SwiftUI sets them on the views that render its display list).

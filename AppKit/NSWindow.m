@@ -57,6 +57,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSDisplayLinkInternal.h"
 #import "DarlingWindowPresentation.h"
 #import <AppKit/NSWindowAnimationContext.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -2394,6 +2395,15 @@ static NSArray *onScreenWindowDescriptions(void) {
     return mostScreen;
 }
 
+// A display link that calls back only while the window is visible on a screen, at that screen's refresh rate.
+- (CADisplayLink *) displayLinkWithTarget: (id) target selector: (SEL) selector {
+    _NSDisplayLinkTarget *proxy = [[_NSDisplayLinkTarget alloc] initWithOwner: self target: target selector: selector];
+    CADisplayLink *link = [proxy displayLink];
+
+    [proxy release];
+    return link;
+}
+
 - (NSScreen *) deepestScreen {
     NSUnimplementedMethod();
     return 0;
@@ -3056,8 +3066,28 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) recalculateKeyViewLoop {
-    // _needsKeyViewLoop = YES;
-    // This should be deferred.
+    // A scheduled recalculation is this one: it is done once.
+    if (NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        [self _flushKeyViewLoop];
+    else
+        [self recalculateKeyViewLoopIfNeeded];
+}
+
+// A view that joins the window asks for a new loop; every view of a subtree that joins asks, and a table adds the cell views of
+// every scroll step this way, so the loop is built once, when the run loop is next idle or a view of the loop is asked for its
+// neighbour (-[NSView nextKeyView]).
+- (void) _scheduleKeyViewLoopRecalculation {
+    if (NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        return;
+    NS_EXTRA(NSWindow, self)->_keyViewLoopPending = YES;
+    [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: @[ NSRunLoopCommonModes ]];
+}
+
+- (void) _flushKeyViewLoop {
+    if (!NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        return;
+    NS_EXTRA(NSWindow, self)->_keyViewLoopPending = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushKeyViewLoop) object: nil];
     [self recalculateKeyViewLoopIfNeeded];
 }
 

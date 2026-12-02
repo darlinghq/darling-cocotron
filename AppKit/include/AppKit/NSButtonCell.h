@@ -124,6 +124,7 @@ typedef NS_ENUM(NSUInteger, NSGradientType) {
         BOOL _imageDimsWhenDisabled;
         unsigned _keyEquivalentModifierMask;
         BOOL _showsBorderOnlyWhileMouseInside;
+        BOOL _imageHugsTitle;
         NSGradientType _gradientType;
         NSImageScaling _imageScaling;
         NSFont *_keyEquivalentFont;
@@ -149,6 +150,7 @@ typedef NS_ENUM(NSUInteger, NSGradientType) {
 - (unsigned) keyEquivalentModifierMask;
 - (NSBezelStyle) bezelStyle;
 - (BOOL) showsBorderOnlyWhileMouseInside;
+- (BOOL) imageHugsTitle;
 - (nullable NSSound *) sound;
 - (NSGradientType) gradientType;
 - (NSImageScaling) imageScaling;
@@ -172,6 +174,7 @@ typedef NS_ENUM(NSUInteger, NSGradientType) {
 - (void) setBezelStyle: (NSBezelStyle) bezelStyle;
 - (void) setButtonType: (NSButtonType) buttonType;
 - (void) setShowsBorderOnlyWhileMouseInside: (BOOL) show;
+- (void) setImageHugsTitle: (BOOL) hugs;
 - (void) setSound: (nullable NSSound *) sound;
 - (void) setGradientType: (NSGradientType) value;
 - (void) setBackgroundColor: (nullable NSColor *) value;

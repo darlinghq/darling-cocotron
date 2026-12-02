@@ -78,11 +78,13 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
         _textContainer = [[NSTextContainer alloc] init];
         [_textContainer setLineFragmentPadding: 0];
 
+        // A table of a few hundred rows needs a measured size and a layout for each of its distinct strings; with fewer entries than
+        // that, scrolling through it measured and laid out the same strings again at every frame.
         _cache = [NSCache new];
-        _cache.countLimit = 250;
+        _cache.countLimit = 2000;
 
         _drawCache = [NSCache new];
-        _drawCache.countLimit = 250;
+        _drawCache.countLimit = 800;
 
         [_textStorage addLayoutManager: _layoutManager];
         [_layoutManager addTextContainer: _textContainer];
