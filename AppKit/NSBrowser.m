@@ -424,6 +424,19 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     [matrix setNeedsDisplay: YES];
 }
 
+// Two NSBrowser methods that are not in the public headers, with the behaviour observed on macOS 26.7.3 and Mac OS X 10.14.4 (the
+// same on both): the first records the column and row that clickedColumn and clickedRow then answer (-1 and -1 when there is no
+// click), the second answers the view of a loaded column (the column's matrix) and nil for a column that is not loaded, also
+// a negative one. Test: appkit-browser-private-column-selectors.
+- (void) _setClickedColumn: (NSInteger) column clickedRow: (NSInteger) row {
+    NS_EXTRA(NSBrowser, self)->_clickedColumn = (int) column;
+    NS_EXTRA(NSBrowser, self)->_clickedRow = (int) row;
+}
+
+- (NSView *) _viewInColumn: (NSInteger) column {
+    return column >= 0 ? [self matrixInColumn: column] : nil;
+}
+
 - (NSInteger) selectedRowInColumn: (NSInteger) column {
     return [[self matrixInColumn: column] selectedRow];
 }
