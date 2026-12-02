@@ -56,7 +56,8 @@
     return _splitView;
 }
 
-// The controller is the delegate of its split view (a delegate the application set stays), and applies the limits of the items:
+// The controller is the delegate of its split view (also of one that was set with -setSplitView:, whose delegate it replaces; observed
+// on macOS 26.7.3 and Mac OS X 10.14.4), and applies the limits of the items:
 // the divider after an item cannot move so that the item or its neighbour is thinner than its minimum or thicker than its
 // maximum thickness. A limit that is NSSplitViewItemUnspecifiedDimension (-1) is no limit.
 - (NSSplitViewItem *) _itemOfSubview: (NSView *) view {
@@ -121,7 +122,8 @@ static const char applyingLimitsKey;
 // A layout pass (a resize of the window, adding an item) splits the space between the items without looking at their limits, so
 // once it is done every divider is put back where it is: setPosition:ofDividerAtIndex: clamps it to the limits above. The divider
 // positions of items that are within their limits do not change. Twice, because moving a divider moves the space of its neighbour.
-// GUESS: not documented; real AppKit gets the same result from layout constraints.
+// On macOS the limits hold through resizes and divider moves (observed on macOS 26.7.3 and Mac OS X 10.14.4); layout there is
+// constraint based, here it is done by the split view, so the controller reapplies the limits after each layout pass.
 - (void) splitViewDidResizeSubviews: (NSNotification *) note {
     NSSplitView *splitView = [note object];
 
@@ -149,8 +151,7 @@ static const char applyingLimitsKey;
         [_splitView setDelegate: nil];
     [_splitView release];
     _splitView = splitView;
-    if ([_splitView delegate] == nil)
-        [_splitView setDelegate: self];
+    [_splitView setDelegate: self];
 }
 
 - (NSArray *) splitViewItems {

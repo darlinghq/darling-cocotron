@@ -1,10 +1,9 @@
 // Copyright (C) 2026 fr4nck
 //
 // NSSplitViewItem minimumThickness and maximumThickness (macOS 10.11): the thinnest and thickest an item may be when the user
-// drags a divider. DEVONthink builds its main window from items with such limits (sidebar 210 to 800, inspector 280 to 295);
-// the controller stored them and applied none, so panes came out as equal thirds. GUESS (marked in the source): the controller is
-// the delegate of its own split view and the limits clamp the position of the divider next to the item, also through
-// -setPosition:ofDividerAtIndex: (which is how a saved layout is restored). The test checks that on a controller with two items:
+// drags a divider. A saved layout is restored with -setPosition:ofDividerAtIndex:; the controller stored the limits and applied none, so panes came
+// out as equal parts. Observed on macOS 26.7.3 and Mac OS X 10.14.4 (identical): the controller is the delegate of its split view
+// and the limits clamp the position of the divider next to the item, also through -setPosition:ofDividerAtIndex:. The test checks that on a controller with two items:
 // the first from 100 to 200 thick, the second at least 50, and on a controller with three items whose last is at most 100 thick, also
 // after the layout pass of a resize. It does not check a split view the application set or collapsed items.
 // Build: clang -fobjc-arc -framework AppKit appkit-splitviewcontroller-thickness-limits.m
@@ -76,13 +75,13 @@ int main(void) {
         // the controller as the split view's delegate has no additional grabbable rectangle for a divider (and is not a stub)
         CHECK(NSIsEmptyRect([(id)controller splitView:split additionalEffectiveRectOfDividerAtIndex:0]));
 
-        // a delegate the application set stays
+        // -setSplitView: makes the controller the delegate of the split view, replacing the application's delegate (as on macOS)
         NSSplitViewController *other = [[NSSplitViewController alloc] init];
         NSSplitView *mine = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
         id delegate = [NSObject new];
         [mine setDelegate:delegate];
         [other setSplitView:mine];
-        CHECK([mine delegate] == delegate);
+        CHECK([mine delegate] == (id)other);
     }
     if (failures) return 1;
     printf("PASS\n");
