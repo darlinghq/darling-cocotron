@@ -6,30 +6,60 @@
 //    that, so the client holds both of its buffers when it is told the frame is done;
 //  - like every compositor it registers a wl_surface.frame request with the next commit: a request that no commit follows is
 //    never answered.
-// It prints "BUFFER <width> <height> <dmabuf|shm>" for every buffer a client commits and "END <dmabuf buffers>" when the client
-// is gone. Usage: wayland-release-after-done-server <socket name>
-// Build: cc wayland-release-after-done-server.c xdg-shell-server.c linux-dmabuf-v1-server.c -lwayland-server (the headers and
-// sources come from wayland-scanner server-header and private-code on xdg-shell.xml and linux-dmabuf-v1.xml)
+// With the argument "syncobj" it also offers wp_linux_drm_syncobj_manager_v1 on a real DRM render node: the release point of
+// a buffer committed with one is signalled on the timeline at the moment the release event would have been sent, and no
+// wl_buffer.release is sent for it (the protocol leaves the event undefined). "syncobj-sway" sends the event too, 3 ms after
+// the signal, as wlroots does. "syncobj-never" accepts the points and signals none (a compositor that never releases).
+// The commits of a syncobj surface are checked against the protocol (points set if and only if a buffer is attached, acquire
+// before release on one timeline, a dma-buf buffer) and an acquire point that is not signalled when its commit arrives is
+// counted.
+// It prints "BUFFER <width> <height> <dmabuf|shm> <time in ms>" for every buffer a client commits and, when the client is gone,
+// "END <dmabuf buffers>" and, with syncobj, "SYNCOBJ <commits with points> <release points signalled> <acquire points
+// unsignalled>". Usage: wayland-release-after-done-server <socket name> [syncobj|syncobj-sway|syncobj-never]
+// Build: cc wayland-release-after-done-server.c xdg-shell-server.c linux-dmabuf-v1-server.c linux-drm-syncobj-v1-server.c
+// -lwayland-server (the headers and sources come from wayland-scanner server-header and private-code on xdg-shell.xml,
+// linux-dmabuf-v1.xml and linux-drm-syncobj-v1.xml)
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-server.h>
 
+#if __has_include(<drm/drm.h>)
+#include <drm/drm.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <sys/ioctl.h>
+#define HAVE_DRM 1
+#endif
+
 #include "linux-dmabuf-v1-server-protocol.h"
+#include "linux-drm-syncobj-v1-server-protocol.h"
 #include "xdg-shell-server-protocol.h"
 
 static struct wl_display *display;
 static struct wl_resource *toplevel_surface, *toplevel;
-static struct wl_event_source *done_timer, *release_timer;
+static struct wl_event_source *done_timer, *release_timer, *late_timer;
 static int dmabuf_buffers;
 
 struct buffer {
     int width, height;
     int dmabuf;
+    // The release point of the commit that attached the buffer, when the commit had one.
+    int has_release;
+    uint32_t release_handle;
+    uint64_t release_point;
 };
+
+// 0: no explicit sync, 1: syncobj offered and release points signalled, 2: offered and never signalled, 3: like 1, and the
+// release event follows the signal.
+static int sync_mode;
+static int drm_fd = -1;
+static int sync_commits, sync_signals, sync_acquire_unsignalled;
 
 static void configure(int width, int height) {
     struct wl_array states;
@@ -48,12 +78,43 @@ static void destroy_request(struct wl_client *client, struct wl_resource *resour
 static struct wl_resource *requested[MAX_CALLBACKS], *committed[MAX_CALLBACKS];
 static int requested_count, committed_count;
 static struct wl_resource *attached, *held, *replaced, *to_release;
+// The surface the state above belongs to: the one that last attached, requested a frame or committed.
+static struct wl_resource *current_surface;
+
+// The state of a wp_linux_drm_syncobj_surface_v1: the points set since the last commit.
+struct timeline {
+    uint32_t handle;
+};
+static struct wl_resource *sync_surface, *sync_surface_owner;
+static struct timeline *acquire_timeline, *release_timeline;
+static uint64_t acquire_point, release_point;
+
+#ifdef HAVE_DRM
+static int timeline_signal(uint32_t handle, uint64_t point) {
+    uint32_t handles[1] = {handle};
+    uint64_t points[1] = {point};
+    struct drm_syncobj_timeline_array array = {
+        .handles = (uintptr_t) handles, .points = (uintptr_t) points, .count_handles = 1,
+    };
+    return ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL, &array);
+}
+static int timeline_signalled(uint32_t handle, uint64_t point) {
+    uint32_t handles[1] = {handle};
+    uint64_t points[1] = {point};
+    struct drm_syncobj_timeline_wait wait = {
+        .handles = (uintptr_t) handles, .points = (uintptr_t) points, .count_handles = 1,
+    };
+    return ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_TIMELINE_WAIT, &wait) == 0;
+}
+#endif
 
 static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y) {
+    current_surface = r;
     attached = b;
 }
 static void surface_damage(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
 static void surface_frame(struct wl_client *c, struct wl_resource *r, uint32_t callback) {
+    current_surface = r;
     struct wl_resource *cb = wl_resource_create(c, &wl_callback_interface, 1, callback);
     if (requested_count < MAX_CALLBACKS)
         requested[requested_count++] = cb;
@@ -74,16 +135,99 @@ static int send_done(void *data) {
     wl_event_source_timer_update(release_timer, 8);
     return 0;
 }
+// wlroots sends wl_buffer.release for a buffer that also has a release point, a moment after it signals the point. A window
+// may attach the buffer again as soon as it sees the point, so the event arrives for a use of the buffer that is over.
+static struct wl_resource *late_release;
+static int send_late_release(void *data) {
+    if (late_release != NULL) {
+        wl_buffer_send_release(late_release);
+        late_release = NULL;
+        wl_display_flush_clients(display);
+    }
+    return 0;
+}
 static int send_release(void *data) {
     if (to_release != NULL) {
-        wl_buffer_send_release(to_release);
+        struct buffer *buffer = wl_shm_buffer_get(to_release) == NULL ? wl_resource_get_user_data(to_release) : NULL;
+        if (buffer != NULL && buffer->has_release) {
+            // Explicit sync: no wl_buffer.release, the release point is signalled instead.
+            buffer->has_release = 0;
+#ifdef HAVE_DRM
+            if ((sync_mode == 1 || sync_mode == 3) &&
+                timeline_signal(buffer->release_handle, buffer->release_point) == 0) {
+                sync_signals++;
+                if (sync_mode == 3) {
+                    send_late_release(NULL);
+                    late_release = to_release;
+                    wl_event_source_timer_update(late_timer, 3);
+                }
+            }
+#endif
+        } else {
+            wl_buffer_send_release(to_release);
+        }
         to_release = NULL;
         wl_display_flush_clients(display);
     }
     return 0;
 }
 
+// The checks of the syncobj protocol for a commit of the surface that has a syncobj surface, and the record of the release
+// point on the buffer.
+static int check_sync_commit(struct buffer *buffer) {
+    if (sync_surface == NULL)
+        return 1;
+    int have_acquire = acquire_timeline != NULL, have_release = release_timeline != NULL;
+    struct wl_resource *r = sync_surface;
+    if (attached == NULL) {
+        if (have_acquire || have_release) {
+            wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_BUFFER, "points without a buffer");
+            return 0;
+        }
+        return 1;
+    }
+    if (buffer == NULL) {
+        wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_UNSUPPORTED_BUFFER, "not a dma-buf buffer");
+        return 0;
+    }
+    if (!have_acquire) {
+        wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_ACQUIRE_POINT, "no acquire point");
+        return 0;
+    }
+    if (!have_release) {
+        wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_RELEASE_POINT, "no release point");
+        return 0;
+    }
+    if (acquire_timeline == release_timeline && acquire_point >= release_point) {
+        wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_CONFLICTING_POINTS, "acquire >= release");
+        return 0;
+    }
+#ifdef HAVE_DRM
+    // A compositor waits for the acquire point (wlroots does, and shows nothing until it is signalled; point 0 is never
+    // signalled on a timeline that was not used).
+    if (!timeline_signalled(acquire_timeline->handle, acquire_point)) {
+        sync_acquire_unsignalled++;
+        printf("ACQUIRE_UNSIGNALLED %llu\n", (unsigned long long) acquire_point);
+        fflush(stdout);
+    }
+#endif
+    buffer->has_release = 1;
+    buffer->release_handle = release_timeline->handle;
+    buffer->release_point = release_point;
+    sync_commits++;
+    acquire_timeline = release_timeline = NULL;
+    return 1;
+}
+
 static void surface_commit(struct wl_client *c, struct wl_resource *r) {
+    current_surface = r;
+    if (r == sync_surface_owner) {
+        struct buffer *dmabuf_buffer = NULL;
+        if (attached != NULL && wl_shm_buffer_get(attached) == NULL)
+            dmabuf_buffer = wl_resource_get_user_data(attached);
+        if (!check_sync_commit(dmabuf_buffer))
+            return;
+    }
     if (attached != NULL) {
         int width, height, dmabuf = 0;
         struct wl_shm_buffer *shm = wl_shm_buffer_get(attached);
@@ -96,7 +240,10 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
             height = buffer->height;
             dmabuf = 1;
         }
-        printf("BUFFER %d %d %s\n", width, height, dmabuf ? "dmabuf" : "shm");
+        struct timespec now;
+        clock_gettime(CLOCK_REALTIME, &now);
+        printf("BUFFER %d %d %s %lld\n", width, height, dmabuf ? "dmabuf" : "shm",
+               (long long) now.tv_sec * 1000 + now.tv_nsec / 1000000);
         fflush(stdout);
         if (held != NULL && held != attached)
             replaced = held;
@@ -108,8 +255,20 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     requested_count = 0;
     wl_event_source_timer_update(done_timer, 20);
 }
+static void surface_destroy(struct wl_client *c, struct wl_resource *r) {
+    if (sync_surface_owner == r)
+        sync_surface = sync_surface_owner = NULL;
+    // A window's surface is destroyed after the next window has started: only the state of this surface goes with it.
+    if (current_surface == r) {
+        current_surface = NULL;
+        attached = held = replaced = to_release = NULL;
+        requested_count = committed_count = 0;
+        acquire_timeline = release_timeline = NULL;
+    }
+    wl_resource_destroy(r);
+}
 static const struct wl_surface_interface surface_impl = {
-    .destroy = destroy_request, .attach = surface_attach, .damage = surface_damage, .frame = surface_frame,
+    .destroy = surface_destroy, .attach = surface_attach, .damage = surface_damage, .frame = surface_frame,
     .set_opaque_region = surface_region, .set_input_region = surface_region, .commit = surface_commit,
     .set_buffer_transform = surface_int, .set_buffer_scale = surface_int, .damage_buffer = surface_damage,
 };
@@ -198,6 +357,7 @@ static void buffer_gone(struct wl_resource *r) {
     if (held == r) held = NULL;
     if (replaced == r) replaced = NULL;
     if (to_release == r) to_release = NULL;
+    if (late_release == r) late_release = NULL;
     if (attached == r) attached = NULL;
     free(buffer);
 }
@@ -264,9 +424,78 @@ static void bind_dmabuf(struct wl_client *c, void *data, uint32_t version, uint3
     wl_resource_set_implementation(r, &dmabuf_impl, NULL, NULL);
 }
 
+// ---- wp_linux_drm_syncobj_manager_v1: the timelines are real DRM syncobjs of a render node.
+
+static void timeline_gone(struct wl_resource *r) {
+    struct timeline *timeline = wl_resource_get_user_data(r);
+#ifdef HAVE_DRM
+    struct drm_syncobj_destroy destroy = {.handle = timeline->handle};
+    ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_DESTROY, &destroy);
+#endif
+    if (acquire_timeline == timeline) acquire_timeline = NULL;
+    if (release_timeline == timeline) release_timeline = NULL;
+    free(timeline);
+}
+static const struct wp_linux_drm_syncobj_timeline_v1_interface timeline_impl = {.destroy = destroy_request};
+
+static void sync_surface_gone(struct wl_resource *r) {
+    if (sync_surface == r)
+        sync_surface = sync_surface_owner = NULL;
+    acquire_timeline = release_timeline = NULL;
+}
+static void sync_set_acquire(struct wl_client *c, struct wl_resource *r, struct wl_resource *timeline, uint32_t hi,
+                             uint32_t lo) {
+    acquire_timeline = wl_resource_get_user_data(timeline);
+    acquire_point = ((uint64_t) hi << 32) | lo;
+}
+static void sync_set_release(struct wl_client *c, struct wl_resource *r, struct wl_resource *timeline, uint32_t hi,
+                             uint32_t lo) {
+    release_timeline = wl_resource_get_user_data(timeline);
+    release_point = ((uint64_t) hi << 32) | lo;
+}
+static const struct wp_linux_drm_syncobj_surface_v1_interface sync_surface_impl = {
+    .destroy = destroy_request, .set_acquire_point = sync_set_acquire, .set_release_point = sync_set_release,
+};
+
+static void manager_get_surface(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
+    if (sync_surface != NULL && sync_surface_owner == surface) {
+        wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_MANAGER_V1_ERROR_SURFACE_EXISTS, "the surface has a syncobj surface");
+        return;
+    }
+    sync_surface_owner = surface;
+    sync_surface = wl_resource_create(c, &wp_linux_drm_syncobj_surface_v1_interface, wl_resource_get_version(r), id);
+    wl_resource_set_implementation(sync_surface, &sync_surface_impl, NULL, sync_surface_gone);
+}
+static void manager_import_timeline(struct wl_client *c, struct wl_resource *r, uint32_t id, int32_t fd) {
+#ifdef HAVE_DRM
+    struct drm_syncobj_handle import = {.fd = fd};
+    int failed = ioctl(drm_fd, DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE, &import) != 0;
+    close(fd);
+    if (failed) {
+        wl_resource_post_error(r, WP_LINUX_DRM_SYNCOBJ_MANAGER_V1_ERROR_INVALID_TIMELINE, "not a syncobj: %s", strerror(errno));
+        return;
+    }
+    struct timeline *timeline = calloc(1, sizeof(*timeline));
+    timeline->handle = import.handle;
+    struct wl_resource *t = wl_resource_create(c, &wp_linux_drm_syncobj_timeline_v1_interface, 1, id);
+    wl_resource_set_implementation(t, &timeline_impl, timeline, timeline_gone);
+#else
+    close(fd);
+#endif
+}
+static const struct wp_linux_drm_syncobj_manager_v1_interface manager_impl = {
+    .destroy = destroy_request, .get_surface = manager_get_surface, .import_timeline = manager_import_timeline,
+};
+static void bind_syncobj(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
+    struct wl_resource *r = wl_resource_create(c, &wp_linux_drm_syncobj_manager_v1_interface, version, id);
+    wl_resource_set_implementation(r, &manager_impl, NULL, NULL);
+}
+
 static struct wl_listener client_destroyed;
 static void client_gone(struct wl_listener *listener, void *data) {
     printf("END %d\n", dmabuf_buffers);
+    if (sync_mode)
+        printf("SYNCOBJ %d %d %d\n", sync_commits, sync_signals, sync_acquire_unsignalled);
     fflush(stdout);
     wl_display_terminate(display);
 }
@@ -277,8 +506,32 @@ static void client_created(struct wl_listener *listener, void *data) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s <socket name>\n", argv[0]);
+        fprintf(stderr, "usage: %s <socket name> [syncobj|syncobj-sway|syncobj-never]\n", argv[0]);
         return 2;
+    }
+    if (argc > 2) {
+        if (strcmp(argv[2], "syncobj") == 0)
+            sync_mode = 1;
+        else if (strcmp(argv[2], "syncobj-never") == 0)
+            sync_mode = 2;
+        else if (strcmp(argv[2], "syncobj-sway") == 0)
+            sync_mode = 3;
+        else {
+            fprintf(stderr, "unknown mode %s\n", argv[2]);
+            return 2;
+        }
+#ifdef HAVE_DRM
+        for (int n = 128; n < 192 && drm_fd < 0; n++) {
+            char path[64];
+            snprintf(path, sizeof(path), "/dev/dri/renderD%d", n);
+            drm_fd = open(path, O_RDWR | O_CLOEXEC);
+        }
+#endif
+        if (drm_fd < 0) {
+            printf("NOSYNCOBJ no DRM render node (or no <drm/drm.h>)\n");
+            fflush(stdout);
+            sync_mode = 0;
+        }
     }
     display = wl_display_create();
     if (!display || wl_display_add_socket(display, argv[1]) != 0) {
@@ -290,11 +543,14 @@ int main(int argc, char **argv) {
     struct wl_event_loop *loop = wl_display_get_event_loop(display);
     done_timer = wl_event_loop_add_timer(loop, send_done, NULL);
     release_timer = wl_event_loop_add_timer(loop, send_release, NULL);
+    late_timer = wl_event_loop_add_timer(loop, send_late_release, NULL);
     wl_display_init_shm(display);
     wl_global_create(display, &wl_compositor_interface, 4, NULL, bind_compositor);
     wl_global_create(display, &wl_output_interface, 2, NULL, bind_output);
     wl_global_create(display, &xdg_wm_base_interface, 6, NULL, bind_wm);
     wl_global_create(display, &zwp_linux_dmabuf_v1_interface, 4, NULL, bind_dmabuf);
+    if (sync_mode)
+        wl_global_create(display, &wp_linux_drm_syncobj_manager_v1_interface, 1, NULL, bind_syncobj);
     printf("LISTENING\n");
     fflush(stdout);
     wl_display_run(display);
