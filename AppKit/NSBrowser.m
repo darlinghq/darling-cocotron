@@ -391,8 +391,13 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     if (matrix == nil)
         return;
     if ([indexes count] == 0) {
-        // deselectAllCells leaves the cells highlighted, which is what selectedCells reports
+        // a radio-mode matrix that does not allow an empty selection ignores deselectAllCells, which is not what the caller asked for;
+        // the cells stay highlighted otherwise, which is what selectedCells reports
+        BOOL allowedEmpty = [matrix allowsEmptySelection];
+
+        [matrix setAllowsEmptySelection: YES];
         [matrix deselectAllCells];
+        [matrix setAllowsEmptySelection: allowedEmpty];
         for (NSCell *cell in [matrix cells])
             [cell setHighlighted: NO];
         [matrix setNeedsDisplay: YES];
