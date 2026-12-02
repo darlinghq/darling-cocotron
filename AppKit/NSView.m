@@ -5093,10 +5093,10 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
         return;
     if (view == self)
         [NSException raise: NSInvalidArgumentException format: @"A view cannot be its own mask view"];
+    if (view != nil && [[view window] contentView] == view)
+        [NSException raise: NSInvalidArgumentException format: @"A mask view cannot be the content view of a window"];
     if ([view superview] != nil)
         [view removeFromSuperview];
-    if ([view window] != nil)
-        [NSException raise: NSInvalidArgumentException format: @"A mask view cannot be the content view of a window"];
     NS_EXTRA(NSView, self)->_maskView = [view retain];
     if (old != nil && [_layer mask] == [old layer])
         [_layer setMask: nil];
