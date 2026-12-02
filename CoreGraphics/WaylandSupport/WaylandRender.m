@@ -74,11 +74,18 @@ typedef struct {
     uint32_t pad;
 } WaylandRenderSyncobjDestroy;
 
-#define WP_DRM_SYNCOBJ_HANDLE_TO_FD_FLAGS_EXPORT_SYNC_FILE (1u << 0)
+typedef struct {
+    uint64_t handles;
+    uint64_t points;
+    uint32_t count_handles;
+    uint32_t flags;
+} WaylandRenderSyncobjTimelineArray;
+
 #define WP_DRM_SYNCOBJ_CREATE_IOCTL WP_DRM_IOWR(0x64, 0xBF, WaylandRenderSyncobjCreate)
 #define WP_DRM_SYNCOBJ_DESTROY_IOCTL WP_DRM_IOWR(0x64, 0xC0, WaylandRenderSyncobjDestroy)
 #define WP_DRM_SYNCOBJ_HANDLE_TO_FD_IOCTL WP_DRM_IOWR(0x64, 0xC1, WaylandRenderSyncobjHandle)
 #define WP_DRM_SYNCOBJ_TIMELINE_WAIT_IOCTL WP_DRM_IOWR(0x64, 0xCA, WaylandRenderSyncobjWait)
+#define WP_DRM_SYNCOBJ_TIMELINE_SIGNAL_IOCTL WP_DRM_IOWR(0x64, 0xCD, WaylandRenderSyncobjTimelineArray)
 
 static NSValue *Key(void *pointer) {
     return [NSValue valueWithPointer: pointer];
@@ -256,9 +263,9 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
         close(fd);
         return NO;
     }
-    WaylandRenderSyncobjHandle export = {create.handle,
-                                         WP_DRM_SYNCOBJ_HANDLE_TO_FD_FLAGS_EXPORT_SYNC_FILE,
-                                         -1, 0};
+    // The compositor imports a file descriptor of the syncobj itself. DRM_SYNCOBJ_HANDLE_TO_FD_FLAGS_EXPORT_SYNC_FILE asks for
+    // a sync_file of its fence instead: the kernel refuses that for an empty syncobj (EINVAL), and a sync_file is no timeline.
+    WaylandRenderSyncobjHandle export = {create.handle, 0, -1, 0};
     if (ioctl(fd, WP_DRM_SYNCOBJ_HANDLE_TO_FD_IOCTL, &export) != 0 || export.fd < 0) {
         WaylandRenderSyncobjDestroy destroy = {create.handle, 0};
         ioctl(fd, WP_DRM_SYNCOBJ_DESTROY_IOCTL, &destroy);
@@ -709,7 +716,24 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     uint32_t handle = 0;
     if (!CreateTimeline(&deviceFD, &timelineFD, &handle))
         return NO;
-    union wl_argument args[1] = {{.h = timelineFD}};
+    // The first commit of the buffer acquires point 1, signalled now: the contents are ready. Nothing signals point 0 on a new
+    // timeline, and a compositor waits for the acquire point, so it would never show the first frame.
+    uint32_t signalHandles[1] = {handle};
+    uint64_t signalPoints[1] = {1};
+    WaylandRenderSyncobjTimelineArray signalPoint = {
+        .handles = (uint64_t) (uintptr_t) signalHandles,
+        .points = (uint64_t) (uintptr_t) signalPoints,
+        .count_handles = 1,
+    };
+    if (ioctl(deviceFD, WP_DRM_SYNCOBJ_TIMELINE_SIGNAL_IOCTL, &signalPoint) != 0) {
+        WaylandRenderSyncobjDestroy destroy = {handle, 0};
+        ioctl(deviceFD, WP_DRM_SYNCOBJ_DESTROY_IOCTL, &destroy);
+        close(timelineFD);
+        close(deviceFD);
+        return NO;
+    }
+    // The first slot is the new timeline object.
+    union wl_argument args[2] = {{.o = NULL}, {.h = timelineFD}};
     struct wl_proxy *timeline =
             WaylandMarshal(_syncobjManager, WP_SYNCOBJ_MANAGER_IMPORT_TIMELINE,
                            &wp_linux_drm_syncobj_timeline_v1_interface, 0, args);
@@ -724,6 +748,7 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     buffer->_deviceFD = deviceFD;
     buffer->_timelineFD = timelineFD;
     buffer->_handle = handle;
+    buffer->_acquirePoint = 1;
     return YES;
 }
 
@@ -789,9 +814,13 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     if (state == nil || state->_failed || state->_timelineFD < 0 ||
         state->_deviceFD < 0 || state->_handle == 0)
         return NO;
+    // The ioctl takes pointers to an array of handles and an array of points, and returns at once (timeout 0) with an error
+    // while the point is not signalled.
+    uint32_t handle = state->_handle;
+    uint64_t point = state->_releasePoint;
     WaylandRenderSyncobjWait wait = {
-        .handles = state->_handle,
-        .points = state->_releasePoint,
+        .handles = (uint64_t) (uintptr_t) &handle,
+        .points = (uint64_t) (uintptr_t) &point,
         .count_handles = 1,
     };
     return ioctl(state->_deviceFD, WP_DRM_SYNCOBJ_TIMELINE_WAIT_IOCTL, &wait) == 0;

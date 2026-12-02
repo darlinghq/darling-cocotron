@@ -336,8 +336,11 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 - (void) presentBufferEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy {
     if (opcode != WP_BUFFER_EV_RELEASE)
         return;
+    // The release point is what releases an explicitly synchronized buffer. sway also sends wl_buffer.release for it, for the
+    // use before the one the point belongs to: taking that as the release of the buffer lets the window attach it again while
+    // the compositor still shows it, and the compositor then waits for the release it must give itself.
     for (int i = 0; i < 2; i++)
-        if (_uiBuffers[i].buffer == proxy)
+        if (_uiBuffers[i].buffer == proxy && !_uiBuffers[i].explicitSync)
             _uiBuffers[i].busy = NO;
     [self presentBackingIfPossible];
 }
