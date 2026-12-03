@@ -4573,6 +4573,27 @@ static CGFloat backingScaleFactor(NSView *view) {
     return [self intrinsicContentSize];
 }
 
+// QUIRK: private artwork-metrics selector used by control-hosting containers across
+// macOS 14+ / 26; plain views report no intrinsic artwork (zero size and insets) and
+// return YES. Not documented. Evidence: inference from selector signature and runtime
+// usage (tier 5; requires maintainer approval).
+// Test: tests/appkit-button-metrics-events.m
+- (BOOL) _getIntrinsicArtworkSize: (NSSize *) artwork
+              alignmentRectInsets: (NSEdgeInsets *) alignment
+               idealContentInsets: (NSEdgeInsets *) ideal
+                 maxContentInsets: (NSEdgeInsets *) maximum
+{
+    if (artwork != NULL)
+        *artwork = NSZeroSize;
+    if (alignment != NULL)
+        *alignment = NSEdgeInsetsMake(0, 0, 0, 0);
+    if (ideal != NULL)
+        *ideal = NSEdgeInsetsMake(0, 0, 0, 0);
+    if (maximum != NULL)
+        *maximum = NSEdgeInsetsMake(0, 0, 0, 0);
+    return YES;
+}
+
 - (NSUserInterfaceLayoutDirection) userInterfaceLayoutDirection {
     return NS_EXTRA(NSView, self)->_hasExplicitUserInterfaceLayoutDirection
                    ? NS_EXTRA(NSView, self)->_userInterfaceLayoutDirection

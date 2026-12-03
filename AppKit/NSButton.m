@@ -25,10 +25,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSController.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
+#import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSKeyEquivalentMatching.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSWindow.h>
+#import <objc/runtime.h>
 
 @interface NSButtonCell (NSButtonBorderTracking)
 - (void) _setMouseInside: (BOOL) inside;
@@ -45,9 +47,202 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) _isStockToggleImage: (NSImage *) image;
 @end
 
+@interface NSView (NSViewIntrinsicArtworkPrivate)
+- (BOOL) _getIntrinsicArtworkSize: (NSSize *) artwork
+              alignmentRectInsets: (NSEdgeInsets *) alignment
+               idealContentInsets: (NSEdgeInsets *) ideal
+                 maxContentInsets: (NSEdgeInsets *) maximum;
+@end
+
+typedef struct {
+    CGFloat alignmentPad;
+    CGFloat minHeight;
+    CGFloat artworkWidth;
+    CGFloat idealPadH;
+    CGFloat idealPadV;
+} RoundedPushMetrics;
+
+static RoundedPushMetrics roundedPushMetricsForSize(NSControlSize controlSize) {
+    switch (controlSize) {
+    case NSSmallControlSize:
+        return (RoundedPushMetrics){16, 18, 22, 8, 2};
+    case NSMiniControlSize:
+        return (RoundedPushMetrics){22, 15, 18, 6, 1};
+    case NSControlSizeLarge:
+        return (RoundedPushMetrics){28, 28, 32, 12, 6};
+    case NSControlSizeExtraLarge:
+        return (RoundedPushMetrics){32, 36, 36, 14, 8};
+    default:
+        return (RoundedPushMetrics){28, 21, 28, 10, 3};
+    }
+}
+
+static BOOL isBorderedRoundedPushButtonCell(NSCell *cell) {
+    return [cell isKindOfClass: [NSButtonCell class]] &&
+           [cell isBordered] &&
+           [(NSButtonCell *) cell bezelStyle] == NSRoundedBezelStyle &&
+           ![cell isKindOfClass: [NSPopUpButtonCell class]];
+}
+
 static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
+static char bezelColorKey, contentViewKey, controlEventTargetsKey;
 
 @implementation NSButton
+
+- (NSColor *) bezelColor {
+    return objc_getAssociatedObject(self, &bezelColorKey);
+}
+
+- (void) setBezelColor: (NSColor *) color {
+    objc_setAssociatedObject(self, &bezelColorKey, color, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [self setNeedsDisplay: YES];
+}
+
+// QUIRK: private contentView hosting API for buttons on macOS 14+ / 26; stored via
+// associated object so the button's fragile-ABI ivar layout stays unchanged, attaching
+// the view as a subview and triggering layout and display invalidation. Not documented.
+// Evidence: inference from selector signature and layout behavior (tier 5; requires
+// maintainer approval). Test: tests/appkit-button-metrics-events.m
+- (NSView *) contentView {
+    return objc_getAssociatedObject(self, &contentViewKey);
+}
+
+- (void) setContentView: (NSView *) view {
+    NSView *old = objc_getAssociatedObject(self, &contentViewKey);
+
+    if (old == view) {
+        if (view != nil && [view superview] != self)
+            [self addSubview: view];
+        return;
+    }
+    [view retain];
+    objc_setAssociatedObject(self, &contentViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (old != nil && [old superview] == self)
+        [old removeFromSuperview];
+    objc_setAssociatedObject(self, &contentViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (view != nil && [view superview] != self)
+        [self addSubview: view];
+    [view release];
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsLayout: YES];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) willRemoveSubview: (NSView *) subview {
+    if (subview != nil && subview == objc_getAssociatedObject(self, &contentViewKey)) {
+        objc_setAssociatedObject(self, &contentViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self invalidateIntrinsicContentSize];
+        [self setNeedsLayout: YES];
+        [self setNeedsDisplay: YES];
+    }
+    [super willRemoveSubview: subview];
+}
+
+// QUIRK: private artwork-metrics selector returning push-button bezel dimensions and
+// content insets per control size for bordered rounded push buttons on macOS 14+ / 26,
+// delegating to super otherwise. Not documented. Evidence: inference from selector
+// signature and control-size metrics (tier 5; requires maintainer approval).
+// Test: tests/appkit-button-metrics-events.m
+- (BOOL) _getIntrinsicArtworkSize: (NSSize *) artwork
+              alignmentRectInsets: (NSEdgeInsets *) alignment
+               idealContentInsets: (NSEdgeInsets *) ideal
+                 maxContentInsets: (NSEdgeInsets *) maximum
+{
+    NSCell *cell = [self cell];
+    if (isBorderedRoundedPushButtonCell(cell)) {
+        RoundedPushMetrics m = roundedPushMetricsForSize([(NSButtonCell *) cell controlSize]);
+        if (artwork != NULL)
+            *artwork = NSMakeSize(m.artworkWidth, m.minHeight);
+        if (alignment != NULL)
+            *alignment = [self alignmentRectInsets];
+        if (ideal != NULL)
+            *ideal = NSEdgeInsetsMake(m.idealPadV, m.idealPadH, m.idealPadV, m.idealPadH);
+        if (maximum != NULL)
+            *maximum = NSEdgeInsetsMake(m.idealPadV, m.idealPadH, m.idealPadV, m.idealPadH);
+        return YES;
+    }
+    return [super _getIntrinsicArtworkSize: artwork
+                       alignmentRectInsets: alignment
+                        idealContentInsets: ideal
+                          maxContentInsets: maximum];
+}
+
+// QUIRK: control-event target/action table stored via associated object on macOS 14+ / 26;
+// entries match by exact target/action/event mask (nil target or NULL action matches any on
+// removal, clearing only matched event bits) and fire for matching event masks when not
+// duplicating the primary target/action. Not documented. Evidence: inference from selector
+// signatures and runtime dispatch (tier 5; requires maintainer approval).
+// Test: tests/appkit-button-metrics-events.m
+- (void) addTarget: (id) target action: (SEL) action forControlEvents: (NSUInteger) events {
+    if (events == 0 || action == NULL)
+        return;
+
+    NSMutableArray *list = objc_getAssociatedObject(self, &controlEventTargetsKey);
+
+    if (list == nil) {
+        list = [NSMutableArray array];
+        objc_setAssociatedObject(self, &controlEventTargetsKey, list, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [list addObject: @[[NSValue valueWithNonretainedObject: target],
+                       [NSValue valueWithPointer: action],
+                       [NSNumber numberWithUnsignedInteger: events]]];
+}
+
+- (void) removeTarget: (id) target action: (SEL) action forControlEvents: (NSUInteger) events {
+    if (events == 0)
+        return;
+
+    NSMutableArray *list = objc_getAssociatedObject(self, &controlEventTargetsKey);
+
+    for (NSInteger i = (NSInteger) [list count] - 1; i >= 0; i--) {
+        NSArray *entry = [list objectAtIndex: i];
+        id entryTarget = [[entry objectAtIndex: 0] nonretainedObjectValue];
+        SEL entrySelector = [[entry objectAtIndex: 1] pointerValue];
+        NSUInteger entryEvents = [[entry objectAtIndex: 2] unsignedIntegerValue];
+
+        if ((target == nil || entryTarget == target) &&
+            (action == NULL || entrySelector == action) &&
+            (entryEvents & events) != 0) {
+            NSUInteger remaining = entryEvents & ~events;
+            if (remaining == 0) {
+                [list removeObjectAtIndex: i];
+            } else {
+                [list replaceObjectAtIndex: i
+                               withObject: @[[entry objectAtIndex: 0],
+                                             [entry objectAtIndex: 1],
+                                             [NSNumber numberWithUnsignedInteger: remaining]]];
+            }
+        }
+    }
+}
+
+- (void) _sendActionsForControlEvents: (NSUInteger) events {
+    [[self retain] autorelease];
+    NSArray *list = [[objc_getAssociatedObject(self, &controlEventTargetsKey) copy] autorelease];
+    id primaryTarget = [self target];
+    SEL primaryAction = [self action];
+
+    for (NSArray *entry in list) {
+        id entryTarget = [[entry objectAtIndex: 0] nonretainedObjectValue];
+        SEL entrySelector = [[entry objectAtIndex: 1] pointerValue];
+        NSUInteger entryEvents = [[entry objectAtIndex: 2] unsignedIntegerValue];
+
+        if ((entryEvents & events) == 0 || entrySelector == NULL)
+            continue;
+        if (primaryAction != NULL && entrySelector == primaryAction && entryTarget == primaryTarget)
+            continue;
+        [self sendAction: entrySelector to: entryTarget];
+    }
+}
+
+- (NSUInteger) _darlingTargetActionCountForControlEvents: (NSUInteger) events {
+    NSUInteger count = 0;
+
+    for (NSArray *entry in objc_getAssociatedObject(self, &controlEventTargetsKey))
+        if (([[entry objectAtIndex: 2] unsignedIntegerValue] & events) != 0)
+            count++;
+    return count;
+}
 
 - (NSControlBorderShape) borderShape
 {
@@ -75,6 +270,7 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
     @synchronized(self) {
         NS_EXTRA(NSControl, self)->_tintProminence = value;
     }
+    [self setNeedsDisplay: YES];
 }
 
 // Operated at once: the click that activates the window is delivered to it
@@ -187,6 +383,9 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
 - (void) dealloc {
     // The window may still hold a collected tracking area for a moment.
     [self _removeBorderTrackingAreas];
+    objc_setAssociatedObject(self, &contentViewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &bezelColorKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    objc_setAssociatedObject(self, &controlEventTargetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (NS_EXTRA_ALLOCATED(NSButton, self)) {
         [NS_EXTRA(NSButton, self)->_contentTintColor release];
     }
@@ -214,6 +413,122 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
         return [cell _toggleAlignmentInsets];
     return [super alignmentRectInsets];
 }
+
+- (NSSize) _measuredContentViewSize: (NSView *) contentView {
+    NSSize fitting = [contentView fittingSize];
+    NSSize intrinsic = [contentView intrinsicContentSize];
+    CGFloat w = intrinsic.width != NSViewNoIntrinsicMetric && intrinsic.width > 0
+            ? MAX(fitting.width, intrinsic.width)
+            : fitting.width;
+    CGFloat h = intrinsic.height != NSViewNoIntrinsicMetric && intrinsic.height > 0
+            ? MAX(fitting.height, intrinsic.height)
+            : fitting.height;
+
+    if (w <= 0 || h <= 0) {
+        NSRect unionRect = NSZeroRect;
+        for (NSView *subview in [contentView subviews]) {
+            if ([subview isHidden])
+                continue;
+            NSRect f = [subview frame];
+            unionRect = NSIsEmptyRect(unionRect) ? f : NSUnionRect(unionRect, f);
+        }
+        if (NSIsEmptyRect(unionRect)) {
+            for (NSView *subview in [contentView subviews]) {
+                if ([subview isHidden])
+                    continue;
+                NSSize subFitting = [subview fittingSize];
+                NSSize subIntrinsic = [subview intrinsicContentSize];
+                CGFloat sw = subIntrinsic.width != NSViewNoIntrinsicMetric && subIntrinsic.width > 0
+                        ? MAX(subFitting.width, subIntrinsic.width)
+                        : subFitting.width;
+                CGFloat sh = subIntrinsic.height != NSViewNoIntrinsicMetric && subIntrinsic.height > 0
+                        ? MAX(subFitting.height, subIntrinsic.height)
+                        : subFitting.height;
+                if (sw > 0 || sh > 0) {
+                    NSRect f = NSMakeRect(0, 0, sw, sh);
+                    unionRect = NSIsEmptyRect(unionRect) ? f : NSUnionRect(unionRect, f);
+                }
+            }
+        }
+        NSSize frameSize = [contentView frame].size;
+        NSSize fallback = !NSIsEmptyRect(unionRect) ? unionRect.size : frameSize;
+        if (w <= 0)
+            w = fallback.width > 0 ? fallback.width : frameSize.width;
+        if (h <= 0)
+            h = fallback.height > 0 ? fallback.height : frameSize.height;
+    }
+
+    return NSMakeSize(MAX(w, 0), MAX(h, 0));
+}
+
+- (NSSize) _contentButtonAlignmentSize {
+    NSView *contentView = [self contentView];
+    NSSize contentSize = [self _measuredContentViewSize: contentView];
+    NSCell *cell = [self cell];
+    BOOL isBordered = [cell isKindOfClass: [NSButtonCell class]] ? [cell isBordered] : YES;
+
+    if (isBorderedRoundedPushButtonCell(cell)) {
+        RoundedPushMetrics m = roundedPushMetricsForSize([(NSButtonCell *) cell controlSize]);
+        return NSMakeSize(ceil(contentSize.width + m.alignmentPad),
+                          MAX(m.minHeight, ceil(contentSize.height + 4)));
+    }
+    if (isBordered)
+        return NSMakeSize(ceil(contentSize.width + 8), ceil(contentSize.height + 4));
+    return NSMakeSize(ceil(contentSize.width), ceil(contentSize.height));
+}
+
+- (NSSize) intrinsicContentSize {
+    if ([self contentView] != nil)
+        return [self _contentButtonAlignmentSize];
+    return [super intrinsicContentSize];
+}
+
+- (NSSize) sizeThatFits: (NSSize) size {
+    if ([self contentView] == nil)
+        return [super sizeThatFits: size];
+
+    NSSize alignSize = [self _contentButtonAlignmentSize];
+    NSEdgeInsets insets = [self alignmentRectInsets];
+    NSSize desired = NSMakeSize(alignSize.width + insets.left + insets.right,
+                                alignSize.height + insets.top + insets.bottom);
+    CGFloat minHeight = 0;
+    NSCell *cell = [self cell];
+    if (isBorderedRoundedPushButtonCell(cell)) {
+        RoundedPushMetrics m = roundedPushMetricsForSize([(NSButtonCell *) cell controlSize]);
+        minHeight = m.minHeight + insets.top + insets.bottom;
+    }
+
+    CGFloat w = size.width > 0 ? MIN(size.width, desired.width) : desired.width;
+    CGFloat h = size.height > 0 ? MAX(MIN(size.height, desired.height), minHeight) : desired.height;
+    return NSMakeSize(w, h);
+}
+
+- (void) sizeToFit {
+    if ([self contentView] != nil) {
+        [self setFrameSize: [self sizeThatFits: NSZeroSize]];
+        return;
+    }
+    [super sizeToFit];
+}
+
+- (void) layout {
+    [super layout];
+
+    NSView *contentView = [self contentView];
+    if (contentView == nil)
+        return;
+
+    NSRect alignRect = [self alignmentRectForFrame: [self bounds]];
+    CGFloat alignW = MAX(NSWidth(alignRect), 0);
+    CGFloat alignH = MAX(NSHeight(alignRect), 0);
+    NSSize contentSize = [self _measuredContentViewSize: contentView];
+    CGFloat h = (contentSize.height > 0 && contentSize.height < alignH)
+            ? contentSize.height
+            : alignH;
+    CGFloat y = NSMinY(alignRect) + floor((alignH - h) * 0.5);
+    [contentView setFrame: NSMakeRect(NSMinX(alignRect), y, alignW, h)];
+}
+
 - (BOOL) isOpaque {
     return [_cell isOpaque];
 }
@@ -497,11 +812,14 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
 }
 
 - (void) performClick: sender {
+    [[self retain] autorelease];
     [self highlight: YES];
 
     [[self cell] setState: [[self cell] nextState]];
 
     [self sendAction: [self action] to: [self target]];
+    // Dispatch touch-up-inside (1 << 6) and primary-action-triggered (1 << 13) control events.
+    [self _sendActionsForControlEvents: (1UL << 6) | (1UL << 13)];
 
     [self highlight: NO];
 }
