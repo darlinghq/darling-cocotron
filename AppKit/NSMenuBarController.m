@@ -25,6 +25,7 @@
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSGlobalMenu+Private.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
+#import <CoreGraphics/CGSNativeConnection.h>
 #include <notify.h>
 #include <dispatch/dispatch.h>
 #include <unistd.h>
@@ -220,16 +221,24 @@ static BOOL menuBarHiddenByApplication(void) {
 // Whether a visible window of the application carries the menu strip, so the
 // menu has a place inside the application's windows.
 static BOOL visibleWindowCarriesMenuStrip(void) {
+    static char stripOwner;
+    BOOL carried = NO;
+
     if (![NSWindow _usesInWindowMenuBar])
         return NO;
 
     for (NSWindow *window in [NSApp windows]) {
         if ([window isKindOfClass: [NSMenuBarWindow class]])
             continue;
-        if ([window isVisible] && [window hasMainMenu])
-            return YES;
+        if ([window isVisible] && [window hasMainMenu]) {
+            carried = YES;
+            break;
+        }
     }
-    return NO;
+    // The Menu Manager of a Carbon application, which can be in the same process, draws its menu in the same
+    // strips: while its windows carry them the bar is not shown for this menu either.
+    _CGSMenuStripSetCarried(&stripOwner, carried);
+    return carried || _CGSMenuStripCarriedByOthers(&stripOwner);
 }
 
 - (void) refreshOwnership {
@@ -252,9 +261,11 @@ static const NSTimeInterval barHideDelay = 0.5;
 
 // Whether the bar would be wanted if the application were active.
 - (BOOL) barWantedWhileActive {
+    // A menu bar window of the Menu Manager of a Carbon application in the same process is the process's bar already
     return _menu != nil && NSApp != nil &&
            ![_delegate menuBarControllerDesktopShowsMenu: self] &&
-           !visibleWindowCarriesMenuStrip() && !menuBarHiddenByApplication();
+           !visibleWindowCarriesMenuStrip() && !menuBarHiddenByApplication() &&
+           !_CGSMenuBarWindowShownByOthers(self);
 }
 
 - (void) cancelHide {
@@ -301,6 +312,7 @@ static const NSTimeInterval barHideDelay = 0.5;
         [self cancelHide];
         [_bar orderOut: nil];
         _barShown = NO;
+        _CGSMenuBarWindowSetShown(self, NO);
         // This can run from the run loop observer with no event to flush it.
         [_delegate menuBarControllerDidUpdateBar: self];
         return;
@@ -316,6 +328,7 @@ static const NSTimeInterval barHideDelay = 0.5;
     if (![_bar isVisible])
         [_bar orderFront: nil];
     _barShown = YES;
+    _CGSMenuBarWindowSetShown(self, YES);
     [_delegate menuBarControllerDidUpdateBar: self];
 }
 

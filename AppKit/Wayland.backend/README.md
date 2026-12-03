@@ -87,6 +87,10 @@ choice: `window` always uses the strips (the global menu is not used), `screen` 
 can be shown outside the windows (global menu, or the menu bar surface), and `auto`, the default, is as
 described above. The older boolean `DarlingInWindowMenuBar` means `window` when `DarlingMenuBarStyle` is not set.
 The choice is made once, before the first window frame is computed.
+The setting is read by CoreGraphics (`_CGSMenuBarStyle()`, `_CGSMenuBarUsesWindows()`), which the Menu Manager of
+HIToolbox asks as well: the menu bar of a Carbon application follows the same rule (strips in its document windows, the
+menu bar window while none carries one). An application that has windows of both frameworks shows one menu bar window at
+most, and none while a window of either carries a strip.
 
 ## Clipboard and drag-and-drop
 
