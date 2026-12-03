@@ -19,6 +19,7 @@
 #include <pthread.h>
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSWindow.h>
+#include "CGSVirtualHID.h"
 #import <Foundation/NSRaise.h>
 #import <CoreGraphics/CGWindow.h>
 #import <Foundation/NSArray.h>
@@ -1002,6 +1003,10 @@ void _CGSSetWindowEventProc(CGSWindowEventProc proc, void *info)
 // For the backends
 void _CGSPostWindowEvent(CGSWindowEventKind kind, CGSWindowID window, CGRect rect)
 {
+    // The window lost the keyboard focus: the keys and buttons this process holds down on the built-in keyboard
+    // and pointer are released, as the release will go to another window
+    if (kind == kCGSWindowEventDeactivated)
+        _CGSVirtualHIDReleaseAll();
     pthread_mutex_lock(&g_windowEventLock);
     CGSWindowEventProc proc = g_windowEventProc;
     void *info = g_windowEventInfo;
