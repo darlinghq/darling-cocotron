@@ -32,7 +32,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger _clickCount;
     // The application icon rendered at the sizes asked for so far, by edge length.
     NSMutableDictionary *_applicationIconPixels;
+    // ControlKeyActsAsCommand (org.darlinghq.AppKit): Control+C, V and X
+    // arrive as their Command shortcuts.
+    BOOL _controlActsAsCommand;
 }
+// Reads a boolean preference of the user's org.darlinghq.AppKit domain, NO when unset.
++ (BOOL) appKitPreference: (CFStringRef) key;
+- (BOOL) controlStandsInForCommand: (NSEventModifierFlags) flags
+                       keyEquivalent: (unichar) key;
+// Rewrites Control+C/V/X (without Command or Option) to Command+C/V/X when ControlKeyActsAsCommand is enabled.
+- (NSEvent *) applyControlActsAsCommandToKeyEvent: (NSEvent *) event;
 // The application icon (-[NSApplication applicationIconImage]) drawn into a square of side x side pixels:
 // premultiplied alpha, 32 bits per pixel, blue in the lowest byte (the wl_shm ARGB8888 layout). nil when the
 // application has no icon. The result is cached until -applicationIconImageChanged.

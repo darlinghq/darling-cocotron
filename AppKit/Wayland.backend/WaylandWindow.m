@@ -1592,6 +1592,30 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     }
 }
 
+// Subtle 1-device-pixel outline for opaque chromeless windows (kCGSToplevelTitlebarHidden)
+// so titlebar-less windows have a visible edge over light backgrounds.
+- (void) drawChromelessOutline {
+    if (![self wantsChromeless] || !_isOpaque || _clientDecorated || _fullscreenReported || _context == nil)
+        return;
+    NSSize logical = [self logicalSurfaceSize];
+    CGFloat width = logical.width, height = logical.height;
+    CGFloat scale = [self backingScaleFactor];
+    CGFloat line = 1.0 / (scale > 0 ? scale : 1);
+    if (width < 2 * line || height < 2 * line)
+        return;
+    O2ContextRef context = _context;
+    O2ContextSaveGState(context);
+    O2ContextResetClip(context);
+    O2ContextSetCTM(context, O2AffineTransformIdentity);
+    O2ContextSetRGBFillColor(context, 0.45, 0.45, 0.45, 1.0);
+    O2ContextSetShouldAntialias(context, NO);
+    O2ContextFillRect(context, O2RectMake(0, 0, width, line));
+    O2ContextFillRect(context, O2RectMake(0, height - line, width, line));
+    O2ContextFillRect(context, O2RectMake(0, line, line, height - 2 * line));
+    O2ContextFillRect(context, O2RectMake(width - line, line, line, height - 2 * line));
+    O2ContextRestoreGState(context);
+}
+
 // The edge line of a borderless window with a shadow (see -[NSWindow _drawShadowEdgeIntoContext:size:scale:]): the
 // compositor draws no frame for it, and none is guaranteed to draw a shadow.
 - (void) drawShadowEdge {
@@ -1604,6 +1628,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (_context == nil)
         return;
     [self drawDecorations];
+    [self drawChromelessOutline];
     [self drawShadowEdge];
     O2ContextFlush(_context);
     [self presentBacking];
