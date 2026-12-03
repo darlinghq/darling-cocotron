@@ -525,18 +525,32 @@ static NSView *copyToolbarItemView(NSView *view) {
     [self _didChange];
 }
 
+// The item hands its target and action to a view that is a control, but not over an action the control already has of its own: an application
+// gives a custom control its own action and then sets the item's action for validation (DEVONthink does so with its search field, whose
+// action starts the search and whose item action is an empty method), and on a Mac the two stay apart. GUESS (not confirmed on a Mac, which
+// has no documentation text for this): the item only hands on to a view whose action is not set or is the one the item handed it before.
+static BOOL viewTakesItemAction(NSToolbarItem *item, NSView *view, SEL itemAction) {
+    if (![view respondsToSelector: @selector(setAction:)])
+        return NO;
+    SEL own = [view respondsToSelector: @selector(action)] ? [(id) view action] : NULL;
+    return own == NULL || own == itemAction;
+}
+
 - (void) setTarget: target {
     NS_EXTRA(NSToolbarItem, self)->_target = target;
 
-    if ([NS_EXTRA(NSToolbarItem, self)->_view respondsToSelector: @selector(setTarget:)])
-        [(id) NS_EXTRA(NSToolbarItem, self)->_view setTarget: target];
+    NSView *view = NS_EXTRA(NSToolbarItem, self)->_view;
+    if ([view respondsToSelector: @selector(setTarget:)] && viewTakesItemAction(self, view, NS_EXTRA(NSToolbarItem, self)->_action))
+        [(id) view setTarget: target];
 }
 
 - (void) setAction: (SEL) action {
+    SEL previous = NS_EXTRA(NSToolbarItem, self)->_action;
     NS_EXTRA(NSToolbarItem, self)->_action = action;
 
-    if ([NS_EXTRA(NSToolbarItem, self)->_view respondsToSelector: @selector(setAction:)])
-        [(id) NS_EXTRA(NSToolbarItem, self)->_view setAction: action];
+    NSView *view = NS_EXTRA(NSToolbarItem, self)->_view;
+    if (viewTakesItemAction(self, view, previous))
+        [(id) view setAction: action];
 }
 
 - (void) setTag: (NSInteger) tag {
