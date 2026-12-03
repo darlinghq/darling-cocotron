@@ -652,6 +652,15 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     _window = window;
 }
 
+// Private (not in the public documentation or headers). An application subclass of NSToolbar reads the window that the toolbar is in through
+// the key-value coding key _logicalWindow, and DEVONthink does so while its toolbar creates its items: it gives the search field in the
+// toolbar that window as its delegate. Without the key the lookup raised NSUnknownKeyException, the application got no window, and the search
+// field had no delegate, so no text typed into it ever started a search. GUESS (the name is what the application asks for; not confirmed on a
+// Mac): the logical window is the window the toolbar was set on, and nil for a toolbar that is in no window.
+- (NSWindow *) _logicalWindow {
+    return _window;
+}
+
 - (NSArray *) _allowedToolbarItems {
     NSArray *result = nil;
 
