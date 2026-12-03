@@ -45,6 +45,17 @@ NS_EXTRA_SYNTHESIZE_COPY(NSMenuItem, identifier, _identifier, NSUserInterfaceIte
 NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, view, _view, NSView *, view, setView:)
 NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, setBadge:)
 
+// QUIRK: the private class method +_systemImageNameForAction:tag: exists and answers nil instead of
+// raising for an unrecognized selector. Not documented. Evidence: black-box observation (tier 2) on
+// macOS 26.7.3: the class method exists (type encoding @32@0:8:16q24); it answers the name of a
+// system image for standard actions (copy:, paste:, cut:, undo:, terminate: and others) and nil for
+// a NULL action and for an action it does not know. Darling draws no menu images, so it answers nil
+// for every action, which is also what macOS answers for unknown ones. The method does not exist on
+// macOS 10.14.4. Test: appkit-view-menuitem-private-class-methods.m
++ (NSString *) _systemImageNameForAction: (SEL) action tag: (NSInteger) tag {
+    return nil;
+}
+
 + (NSMenuItem *) separatorItem {
     NSMenuItem *item = [[self alloc] initWithTitle: @""
                                             action: NULL

@@ -291,6 +291,14 @@ static BOOL NSShowAllViews = NO;
     return nil;
 }
 
+// QUIRK: a class method +clipsToBounds exists besides the instance property and answers NO.
+// Not documented. Evidence: black-box observation (tier 2) on macOS 26.7.3: class_getClassMethod()
+// finds it (type encoding c16@0:8, the encoding of the instance method) and it answers NO. The class
+// method does not exist on macOS 10.14.4. Test: appkit-view-menuitem-private-class-methods.m
++ (BOOL) clipsToBounds {
+    return NO;
+}
+
 + (NSFocusRingType) defaultFocusRingType {
     return NSFocusRingTypeExterior;
 }
