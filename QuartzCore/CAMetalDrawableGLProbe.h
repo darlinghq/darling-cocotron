@@ -7,7 +7,9 @@
 #define CA_METAL_DRAWABLE_GL_PROBE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 // An error that an earlier call left pending says nothing about the next call,
@@ -59,6 +61,57 @@ static inline CAMetalDrawableGLDeviceMatch CAMetalDrawableGLMatchDeviceUUID(cons
 // only when it is known to be on that device. A device it refuses to identify does not qualify.
 static inline bool CAMetalDrawableGLHasDeviceUUID(const uint8_t* metalUUID) {
 	return CAMetalDrawableGLMatchDeviceUUID(metalUUID) == CAMetalDrawableGLSameDevice;
+}
+
+// What importing the memory of a Vulkan image as a texture needs of the context (glCreateMemoryObjectsEXT,
+// glMemoryObjectParameterivEXT, glImportMemoryFdEXT, glTextureStorageMem2DEXT): EXT_memory_object, and
+// EXT_memory_object_fd for the file descriptor handle type.
+static const char* const CAMetalDrawableGLMemoryObjectExtensions[] = { "GL_EXT_memory_object", "GL_EXT_memory_object_fd" };
+#define CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT 2
+
+// The first of the `requiredCount` extensions in `required` that the `haveCount` names in `have` lack, or NULL when
+// it has them all.
+static inline const char* CAMetalDrawableGLFirstMissingExtension(const char* const* have, size_t haveCount, const char* const* required, size_t requiredCount) {
+	for (size_t r = 0; r < requiredCount; ++r) {
+		bool found = false;
+		for (size_t h = 0; h < haveCount && !found; ++h) {
+			found = have[h] && strcmp(have[h], required[r]) == 0;
+		}
+		if (!found) {
+			return required[r];
+		}
+	}
+	return NULL;
+}
+
+// The first extension of `required` that the current context lacks, or NULL when it has them all. A context that
+// lists no extensions at all (none is current) has nothing to say, sets `*queried` to false and returns NULL.
+static inline const char* CAMetalDrawableGLMissingExtension(const char* const* required, size_t requiredCount, bool* queried) {
+	if (queried) {
+		*queried = false;
+	}
+	CAMetalDrawableGLClearErrors();
+
+	GLint count = 0;
+	glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+	if (glGetError() != GL_NO_ERROR || count <= 0) {
+		CAMetalDrawableGLClearErrors();
+		return NULL;
+	}
+	const char** have = (const char**)malloc((size_t)count * sizeof(*have));
+	if (!have) {
+		return NULL;
+	}
+	for (GLint i = 0; i < count; ++i) {
+		have[i] = (const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+	}
+	if (queried) {
+		*queried = true;
+	}
+	const char* missing = CAMetalDrawableGLFirstMissingExtension(have, (size_t)count, required, requiredCount);
+	free(have);
+	CAMetalDrawableGLClearErrors();
+	return missing;
 }
 
 // Makes the RGBA8 texture that a drawable's pixels are uploaded to. Returns

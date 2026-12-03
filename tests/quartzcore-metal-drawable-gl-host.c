@@ -123,8 +123,112 @@ int main(void) {
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
 	expect(CAMetalDrawableGLCreateUploadTexture(maxSize + 1, 1) == 0, "a texture beyond GL_MAX_TEXTURE_SIZE is refused");
 
-	printf("RESULT: %s\n", failures ? "FAIL" : "PASS");
+	// Pure table-driven tests of CAMetalDrawableGLFirstMissingExtension across fake driver extension lists. The
+	// lists are short stubs chosen to match each driver family's memory-object support (llvmpipe and the Mesa
+	// Gallium drivers expose EXT_memory_object and EXT_memory_object_fd, Asahi GL and freedreno do not); none is a
+	// capture of a real driver. The live context check below runs against the real extension list.
+	{
+		const char* const asahi[] = { "GL_ARB_direct_state_access", "GL_EXT_texture_sRGB" };
+		const char* const llvmpipe[] = { "GL_EXT_memory_object", "GL_EXT_memory_object_fd", "GL_EXT_semaphore_fd" };
+		const char* const freedreno[] = { "GL_ARB_direct_state_access", "GL_EXT_texture_sRGB" };
+		const char* const freedrenoPartial[] = { "GL_EXT_memory_object", "GL_ARB_direct_state_access" };
+		const char* const radeonsi[] = { "GL_EXT_memory_object", "GL_EXT_memory_object_fd" };
+		const char* const iris[] = { "GL_EXT_memory_object", "GL_EXT_memory_object_fd" };
+		const char* const nouveau[] = { "GL_ARB_direct_state_access" };
+		const char* const withNull[] = { NULL, "GL_EXT_memory_object", NULL, "GL_EXT_memory_object_fd" };
+
+		const struct {
+			const char* label;
+			const char* const* have;
+			size_t haveCount;
+			const char* expectedMissing;
+		} cases[] = {
+			{ "asahi (stub): lacks GL_EXT_memory_object", asahi, 2, "GL_EXT_memory_object" },
+			{ "llvmpipe (stub): has both memory-object extensions", llvmpipe, 3, NULL },
+			{ "freedreno (stub): lacks GL_EXT_memory_object", freedreno, 2, "GL_EXT_memory_object" },
+			{ "freedreno partial (synthetic): lacks GL_EXT_memory_object_fd", freedrenoPartial, 2, "GL_EXT_memory_object_fd" },
+			{ "radeonsi (stub): has both memory-object extensions", radeonsi, 2, NULL },
+			{ "iris (stub): has both memory-object extensions", iris, 2, NULL },
+			{ "nouveau (stub): lacks GL_EXT_memory_object", nouveau, 1, "GL_EXT_memory_object" },
+			{ "empty extension list: lacks GL_EXT_memory_object", NULL, 0, "GL_EXT_memory_object" },
+			{ "NULL entries skipped safely", withNull, 4, NULL },
+		};
+		for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+			const char* got = CAMetalDrawableGLFirstMissingExtension(
+				cases[i].have, cases[i].haveCount,
+				CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT);
+			bool ok = (cases[i].expectedMissing == NULL)
+				? (got == NULL)
+				: (got != NULL && strcmp(got, cases[i].expectedMissing) == 0);
+			expect(ok, cases[i].label);
+		}
+		expect(CAMetalDrawableGLFirstMissingExtension(NULL, 0, NULL, 0) == NULL,
+			"zero required extensions never reports a missing extension");
+	}
+
+	// Real host context extension check (Asahi GL or llvmpipe): agrees with direct glGetStringi scan and leaves no error.
+	{
+		bool queried = false;
+		glDisable(0xffff); // pending error must be cleared before probing
+		const char* missing = CAMetalDrawableGLMissingExtension(
+			CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT, &queried);
+		expect(glGetError() == GL_NO_ERROR, "CAMetalDrawableGLMissingExtension leaves no GL error pending");
+		expect(queried, "current GL context reports non-zero extension count");
+
+		GLint extCount = 0;
+		glGetIntegerv(GL_NUM_EXTENSIONS, &extCount);
+		bool hasMemObj = false, hasMemObjFd = false;
+		for (GLint i = 0; i < extCount; ++i) {
+			const char* name = (const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+			if (name && strcmp(name, "GL_EXT_memory_object") == 0) hasMemObj = true;
+			if (name && strcmp(name, "GL_EXT_memory_object_fd") == 0) hasMemObjFd = true;
+		}
+		const char* expected = !hasMemObj ? "GL_EXT_memory_object" : (!hasMemObjFd ? "GL_EXT_memory_object_fd" : NULL);
+		bool matches = (expected == NULL) ? (missing == NULL) : (missing != NULL && strcmp(missing, expected) == 0);
+		printf("memory-object extensions: GL_EXT_memory_object=%d GL_EXT_memory_object_fd=%d missing=%s\n",
+			(int)hasMemObj, (int)hasMemObjFd, missing ? missing : "(none)");
+		expect(matches, "CAMetalDrawableGLMissingExtension matches direct GL_EXTENSIONS scan");
+	}
+
+	// CPU-upload pixel-store sequence matching CAMetalDrawableTexture::uploadToGL raises no GL error on the current context.
+	{
+		GLuint tex = CAMetalDrawableGLCreateUploadTexture(16, 16);
+		expect(tex != 0, "small upload texture created for error-free upload check");
+		if (tex != 0) {
+			static const GLenum unpackState[] = {
+				GL_UNPACK_ROW_LENGTH, GL_UNPACK_ALIGNMENT, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS,
+			};
+			const GLint unpackValues[] = { 16, 1, 0, 0 };
+			GLint previousState[4] = {};
+			GLint previousBuffer = 0;
+			uint8_t pixels[16 * 16 * 4] = {};
+
+			CAMetalDrawableGLClearErrors();
+			glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previousBuffer);
+			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+			for (size_t i = 0; i < 4; ++i) {
+				glGetIntegerv(unpackState[i], &previousState[i]);
+				glPixelStorei(unpackState[i], unpackValues[i]);
+			}
+			glTextureSubImage2D(tex, 0, 0, 0, 16, 16, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+			for (size_t i = 0; i < 4; ++i) {
+				glPixelStorei(unpackState[i], previousState[i]);
+			}
+			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previousBuffer);
+			expect(glGetError() == GL_NO_ERROR, "CPU-upload sequence raises no GL error");
+			glDeleteTextures(1, &tex);
+		}
+	}
+
 	eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+	// No current context: must not report a missing extension or set queried=true.
+	{
+		bool queried = true;
+		const char* missing = CAMetalDrawableGLMissingExtension(
+			CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT, &queried);
+		expect(missing == NULL && !queried, "no current context reports queried=false and missing=NULL");
+	}
+	printf("RESULT: %s\n", failures ? "FAIL" : "PASS");
 	eglDestroyContext(display, context);
 	eglTerminate(display);
 	return failures ? 1 : 0;
