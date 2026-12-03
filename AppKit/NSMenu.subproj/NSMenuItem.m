@@ -45,6 +45,14 @@ NS_EXTRA_SYNTHESIZE_COPY(NSMenuItem, identifier, _identifier, NSUserInterfaceIte
 NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, view, _view, NSView *, view, setView:)
 NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, setBadge:)
 
+// QUIRK: the private class method +_systemImageNameForAction:tag: exists and answers nil instead of
+// raising for an unrecognized selector. Not documented. Evidence: inference (weakest tier), the selector was
+// seen in the unrecognized-selector exception raised while an application was launched under Darling; that nil
+// is what real AppKit answers is not observed. Test: appkit-view-menuitem-private-class-methods.m
++ (NSString *) _systemImageNameForAction: (SEL) action tag: (NSInteger) tag {
+    return nil;
+}
+
 + (NSMenuItem *) separatorItem {
     NSMenuItem *item = [[self alloc] initWithTitle: @""
                                             action: NULL
