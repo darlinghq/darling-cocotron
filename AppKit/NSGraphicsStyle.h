@@ -266,6 +266,13 @@ typedef struct _Margins {
                       pressed: (BOOL) pressed
                       enabled: (BOOL) enabled
                        active: (BOOL) active;
+- (void) drawPushButtonInRect: (NSRect) rect
+                    defaulted: (BOOL) defaulted
+                      pressed: (BOOL) pressed
+                      enabled: (BOOL) enabled
+                       active: (BOOL) active
+                   bezelColor: (NSColor *) bezelColor
+                     accented: (BOOL) accented;
 @end
 
 @interface NSGraphicsStyle (NSPopUpButtonAqua)

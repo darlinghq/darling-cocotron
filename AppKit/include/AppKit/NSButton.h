@@ -51,6 +51,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSTintProminence tintProminence API_AVAILABLE(macos(26.0));
 
 @property(nonatomic) NSBezelStyle bezelStyle;
+@property(nullable, nonatomic, copy) NSColor *bezelColor API_AVAILABLE(macos(10.12.2));
 @property(nonatomic, copy) NSString *alternateTitle;
 @property(nullable, nonatomic, retain) NSImage *alternateImage;
 @property(nonatomic, copy) NSAttributedString *attributedTitle;

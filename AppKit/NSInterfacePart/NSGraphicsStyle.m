@@ -1768,10 +1768,28 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
                       enabled: (BOOL) enabled
                        active: (BOOL) active
 {
+    [self drawPushButtonInRect: rect
+                     defaulted: defaulted
+                       pressed: pressed
+                       enabled: enabled
+                        active: active
+                    bezelColor: nil
+                      accented: NO];
+}
+
+- (void) drawPushButtonInRect: (NSRect) rect
+                    defaulted: (BOOL) defaulted
+                      pressed: (BOOL) pressed
+                      enabled: (BOOL) enabled
+                       active: (BOOL) active
+                   bezelColor: (NSColor *) bezelColor
+                     accented: (BOOL) accented
+{
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
     CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
     CGFloat alpha = enabled ? 1 : 0.5;
+    BOOL tinted = (bezelColor != nil) || (accented && enabled);
     BOOL blue = pressed || (defaulted && enabled && active);
     BOOL dark = NSAquaDrawsDark();
     NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 0.5, 0.5)
@@ -1795,6 +1813,47 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
     } else {
         [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07 * alpha] setFill];
         [[NSBezierPath bezierPathWithRoundedRect: NSOffsetRect(body, 0, -1) xRadius: radius yRadius: radius] fill];
+    }
+
+    if (tinted) {
+        NSColor *effectiveTint = bezelColor != nil ? bezelColor : [NSColor controlAccentColor];
+        NSColor *rgb = [effectiveTint colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+        if (rgb != nil) {
+            CGFloat r = [rgb redComponent], g = [rgb greenComponent], b = [rgb blueComponent];
+            CGFloat a = [rgb alphaComponent] * alpha;
+            if (a > 0.01) {
+                CGFloat topR = pressed ? r * 0.82 : MIN(1.0, r + (1.0 - r) * 0.18);
+                CGFloat topG = pressed ? g * 0.82 : MIN(1.0, g + (1.0 - g) * 0.18);
+                CGFloat topB = pressed ? b * 0.88 : MIN(1.0, b + (1.0 - b) * 0.10);
+                CGFloat botR = pressed ? r * 0.68 : r * 0.90;
+                CGFloat botG = pressed ? g * 0.68 : g * 0.90;
+                CGFloat botB = pressed ? b * 0.80 : b * 0.95;
+                CGFloat comps[8] = {topR, topG, topB, a, botR, botG, botB, a};
+                CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+                CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
+
+                CGContextSaveGState(ctx);
+                [shape addClip];
+                CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(body)), CGPointMake(0, NSMinY(body)), 0);
+                CGContextRestoreGState(ctx);
+                CGGradientRelease(gradient);
+                CGColorSpaceRelease(space);
+
+                if (dark) {
+                    [[NSColor colorWithCalibratedWhite: 1 alpha: 0.18 * alpha] setFill];
+                    CGContextSaveGState(ctx);
+                    [shape addClip];
+                    NSRectFillUsingOperation(NSMakeRect(NSMinX(body), NSMaxY(body) - 1, NSWidth(body), 1), NSCompositeSourceOver);
+                    CGContextRestoreGState(ctx);
+                    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.2 * alpha] setStroke];
+                } else {
+                    [[NSColor colorWithCalibratedRed: r * 0.7 green: g * 0.7 blue: b * 0.8 alpha: 0.7 * a] setStroke];
+                }
+                [outline setLineWidth: 1];
+                [outline stroke];
+                return;
+            }
+        }
     }
 
     if (blue) {
