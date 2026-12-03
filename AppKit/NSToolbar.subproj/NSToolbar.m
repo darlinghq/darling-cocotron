@@ -652,6 +652,14 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     _window = window;
 }
 
+// Private (not in the public documentation or headers). An application subclass of NSToolbar reads the window that the toolbar is in through
+// the key-value coding key _logicalWindow while its toolbar creates its items, for instance to give a search field in the toolbar that window
+// as its delegate. Without the key the lookup raised NSUnknownKeyException. GUESS (the name is what applications ask for; not confirmed on a
+// Mac): the logical window is the window the toolbar was set on, and nil for a toolbar that is in no window.
+- (NSWindow *) _logicalWindow {
+    return _window;
+}
+
 - (NSArray *) _allowedToolbarItems {
     NSArray *result = nil;
 
