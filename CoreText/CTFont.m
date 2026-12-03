@@ -251,6 +251,79 @@ CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size,
     return CTFontCreateWithName(name, size, matrix);
 }
 
+static const CTFontSymbolicTraits sameFamilyStyleTraits =
+        kCTFontTraitItalic | kCTFontTraitBold | kCTFontTraitExpanded | kCTFontTraitCondensed |
+        kCTFontTraitColorGlyphs;
+static const CTFontSymbolicTraits crossFamilyStyleTraits = kCTFontTraitItalic | kCTFontTraitBold;
+static const CGFloat weightClassWeights[] = { -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62 };
+static const unsigned int semiboldWeightClassIndex = 5;
+static const unsigned int boldWeightClassIndex = 6;
+
+extern BOOL KTFontDescriptorIsMatchedFace(CTFontDescriptorRef descriptor);
+static CGFloat weightOfFont(CTFontRef font);
+static CFStringRef copyStyleName(CTFontRef font);
+static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTransform *matrix, BOOL keepMatrix,
+                                  CFStringRef family, CTFontSymbolicTraits wanted,
+                                  CTFontSymbolicTraits compared, CGFloat targetWeight, BOOL originalWinsTies);
+
+
+static CFArrayRef copyInstalledFaceDescriptorsForFamily(CFStringRef family)
+{
+    if (family == NULL)
+        return NULL;
+    const void *keys[] = { kCTFontFamilyNameAttribute };
+    const void *values[] = { family };
+    CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 1,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CTFontDescriptorRef query = CTFontDescriptorCreateWithAttributes(attributes);
+    CFRelease(attributes);
+    CFArrayRef faces = CTFontDescriptorCreateMatchingFontDescriptors(query, NULL);
+    CFRelease(query);
+    return faces;
+}
+
+static BOOL descriptorRequestsBold(CTFontDescriptorRef descriptor)
+{
+    CFDictionaryRef traits = CTFontDescriptorCopyAttribute(descriptor, kCTFontTraitsAttribute);
+    if (traits != NULL && CFGetTypeID(traits) != CFDictionaryGetTypeID()) {
+        CFRelease(traits);
+        traits = NULL;
+    }
+    BOOL bold = NO;
+    BOOL hasWeight = NO;
+    if (traits != NULL) {
+        CFNumberRef symbolicNum = CFDictionaryGetValue(traits, kCTFontSymbolicTrait);
+        if (symbolicNum != NULL && CFGetTypeID(symbolicNum) == CFNumberGetTypeID()) {
+            long long value = 0;
+            if (CFNumberGetValue(symbolicNum, kCFNumberLongLongType, &value) &&
+                ((CTFontSymbolicTraits) value & kCTFontTraitBold))
+                bold = YES;
+        }
+        CFNumberRef weightNum = CFDictionaryGetValue(traits, kCTFontWeightTrait);
+        if (weightNum != NULL && CFGetTypeID(weightNum) == CFNumberGetTypeID()) {
+            CGFloat weight = 0;
+            if (CFNumberGetValue(weightNum, kCFNumberCGFloatType, &weight) && weight == weight) {
+                hasWeight = YES;
+                bold = weight >= weightClassWeights[semiboldWeightClassIndex];
+            }
+        }
+        CFRelease(traits);
+    }
+    if (!hasWeight) {
+        CFNumberRef cssWeightNum = (CFNumberRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontCSSWeightAttribute);
+        if (cssWeightNum != NULL) {
+            if (CFGetTypeID(cssWeightNum) == CFNumberGetTypeID()) {
+                CGFloat cssWeight = 0;
+                if (CFNumberGetValue(cssWeightNum, kCFNumberCGFloatType, &cssWeight) && cssWeight == cssWeight)
+                    bold = cssWeight >= 600.0;
+            }
+            CFRelease(cssWeightNum);
+        }
+    }
+    return bold;
+}
+
+
 // The design of the system UI font a descriptor asks for (the kCTFontUIFontDesignTrait of its traits), or NULL.
 static CFStringRef copyUIFontDesign(CFDictionaryRef traits)
 {
@@ -281,27 +354,22 @@ static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloa
         traits = NULL;
     }
     CFStringRef design = copyUIFontDesign(traits);
-    CGFloat weight = 0;
-    if (traits != NULL) {
-        CFNumberRef number = CFDictionaryGetValue(traits, kCTFontWeightTrait);
-        if (number != NULL && CFGetTypeID(number) == CFNumberGetTypeID())
-            CFNumberGetValue(number, kCFNumberCGFloatType, &weight);
+    if (traits != NULL)
         CFRelease(traits);
-    }
-    bool bold = weight >= kCTFontWeightBold;
+    if (design == NULL)
+        return CTFontCreateWithName(CFSTR("Helvetica"), size, matrix);
+
+    CGFloat resolvedSize = (size <= 0 || size != size) ? 12 : size;
+    BOOL bold = descriptorRequestsBold(descriptor);
     CTFontRef result;
-    if (design == NULL) {
-        result = CTFontCreateWithName(CFSTR("Helvetica"), size, matrix);
-    } else {
-        if (CFEqual(design, kCTFontUIFontDesignMonospaced))
-            result = CTFontCreateWithName(bold ? CFSTR("monospace:bold") : CFSTR("monospace"), size, matrix);
-        else if (CFEqual(design, kCTFontUIFontDesignSerif))
-            result = CTFontCreateWithName(bold ? CFSTR("serif:bold") : CFSTR("serif"), size, matrix);
-        else
-            result = fontWithMatrix(CTFontCreateUIFontForLanguage(
-                    bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size == 0 ? 12 : size, NULL), matrix);
-        CFRelease(design);
-    }
+    if (CFEqual(design, kCTFontUIFontDesignMonospaced))
+        result = CTFontCreateWithName(bold ? CFSTR("monospace:bold") : CFSTR("monospace"), resolvedSize, matrix);
+    else if (CFEqual(design, kCTFontUIFontDesignSerif))
+        result = CTFontCreateWithName(bold ? CFSTR("serif:bold") : CFSTR("serif"), resolvedSize, matrix);
+    else
+        result = fontWithMatrix(CTFontCreateUIFontForLanguage(
+                bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, resolvedSize, NULL), matrix);
+    CFRelease(design);
     return result;
 }
 
@@ -311,13 +379,19 @@ CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat
     if (descriptor == NULL)
         return NULL;
 
-    if (size == 0) {
+    if (size <= 0 || size != size) {
         CFTypeRef value = CTFontDescriptorCopyAttribute(descriptor, kCTFontSizeAttribute);
         if (value != NULL) {
-            if (CFGetTypeID(value) == CFNumberGetTypeID())
-                CFNumberGetValue((CFNumberRef) value, kCFNumberCGFloatType, &size);
+            if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+                CGFloat descSize = 0;
+                if (CFNumberGetValue((CFNumberRef) value, kCFNumberCGFloatType, &descSize) &&
+                    descSize > 0 && descSize == descSize)
+                    size = descSize;
+            }
             CFRelease(value);
         }
+        if (size < 0 || size != size)
+            size = 0;
     }
 
     // A descriptor from CTFontManagerCreateFontDescriptorFromData names a
@@ -421,18 +495,8 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size,
 // condensed or color-glyph face); setting the monospace, UI-optimized, composite or class-mask bits leaves the
 // font as it is, so they are not compared. The vertical trait is not compared either, but is carried
 // into the copy (see CTFontCreateCopyWithSymbolicTraits). Test: coretext-font-copy-with-traits-and-family.
-static const CTFontSymbolicTraits sameFamilyStyleTraits =
-        kCTFontTraitItalic | kCTFontTraitBold | kCTFontTraitExpanded | kCTFontTraitCondensed |
-        kCTFontTraitColorGlyphs;
-// GUESS: moving to another family keeps only what a face of any family can differ in, the slant
-// and the boldness (observed: Helvetica to Courier keeps the slant and bold bits, and the target family's
-// monospace trait is its own). Monospace, condensed and expanded describe a whole family, so requiring them to
-// equal the original's would find nothing across families.
-static const CTFontSymbolicTraits crossFamilyStyleTraits = kCTFontTraitItalic | kCTFontTraitBold;
-
-// The NSFontWeight values of the nine OS/2 weight classes, 100 to 900.
-static const CGFloat weightClassWeights[] = { -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62 };
-static const unsigned int boldWeightClassIndex = 6;
+// The static definitions of sameFamilyStyleTraits, crossFamilyStyleTraits, and weightClassWeights
+// live earlier in this file for copyFontMatchingDescriptorTraits.
 
 static CGFloat weightOfFont(CTFontRef font) {
     CGFloat weight = 0;
@@ -481,14 +545,7 @@ static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTr
     if (matrix == NULL && keepMatrix)
         matrix = &originalMatrix;
 
-    const void *keys[] = { kCTFontFamilyNameAttribute };
-    const void *values[] = { family };
-    CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 1,
-            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CTFontDescriptorRef query = CTFontDescriptorCreateWithAttributes(attributes);
-    CFRelease(attributes);
-    CFArrayRef faces = CTFontDescriptorCreateMatchingFontDescriptors(query, NULL);
-    CFRelease(query);
+    CFArrayRef faces = copyInstalledFaceDescriptorsForFamily(family);
     if (faces == NULL)
         return NULL;
 
@@ -496,8 +553,12 @@ static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTr
     CGFloat bestDistance = 0;
     CFStringRef originalName = CTFontCopyPostScriptName(font);
     for (CFIndex i = 0; i < CFArrayGetCount(faces); i++) {
-        CTFontRef candidate = CTFontCreateWithFontDescriptor(
-                (CTFontDescriptorRef) CFArrayGetValueAtIndex(faces, i), size, matrix);
+        CTFontDescriptorRef faceDescriptor = (CTFontDescriptorRef) CFArrayGetValueAtIndex(faces, i);
+        CFStringRef faceName = CTFontDescriptorCopyAttribute(faceDescriptor, kCTFontNameAttribute);
+        if (faceName == NULL)
+            continue;
+        CTFontRef candidate = CTFontCreateWithName(faceName, size, matrix);
+        CFRelease(faceName);
         if (candidate == NULL)
             continue;
         if ((CTFontGetSymbolicTraits(candidate) & compared) != (wanted & compared)) {
@@ -820,18 +881,15 @@ static uint16_t readUInt16(const UInt8 *bytes) {
     return (uint16_t) ((bytes[0] << 8) | bytes[1]);
 }
 
-// The NSFontWeight values of the nine OS/2 weight classes.
-static const CGFloat weights[] = { -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4,
-                                   0.56, 0.62 };
-
 CGFloat KTFontCSSWeightForWeightTrait(CGFloat weight)
 {
     // The inverse of the mapping fontTraits() makes from usWeightClass.
-    if (!(weight > weights[0]))
+    if (!(weight > weightClassWeights[0]))
         return 100;
     for (unsigned i = 0; i < 8; i++) {
-        if (weight <= weights[i + 1])
-            return 100 * (i + 1) + 100 * (weight - weights[i]) / (weights[i + 1] - weights[i]);
+        if (weight <= weightClassWeights[i + 1])
+            return 100 * (i + 1) + 100 * (weight - weightClassWeights[i]) /
+                   (weightClassWeights[i + 1] - weightClassWeights[i]);
     }
     return 900;
 }
