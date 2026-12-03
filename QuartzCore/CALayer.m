@@ -473,6 +473,10 @@ static BOOL valuesEqual(id a, id b) {
     return NS_EXTRA(CALayer, self)->_contents;
 }
 
+static BOOL isIOSurface(id value) {
+    return value != nil && CFGetTypeID((CFTypeRef) value) == IOSurfaceGetTypeID();
+}
+
 // Whether setting the contents to value, which the layer already has, leaves
 // what is drawn as it is. The renderer draws the same image object without
 // uploading it again, and a surface whose pixels were not written to since
@@ -480,20 +484,40 @@ static BOOL valuesEqual(id a, id b) {
 static BOOL contentsUnchanged(CALayer *layer, id value) {
     if (value != [layer contents])
         return NO;
-    if (value == nil)
-        return YES;
-    if (CFGetTypeID((CFTypeRef) value) != IOSurfaceGetTypeID())
+    if (!isIOSurface(value))
         return YES;
     return [layer _textureContents] == value &&
            IOSurfaceGetSeed((IOSurfaceRef) value) == [layer _textureSeed];
 }
 
+// A layer that shows an IOSurface uses it, as the window server does on macOS, where
+// IOSurfaceIsInUse is true for a surface that is on screen. A process that draws into a
+// pool of surfaces and hands them to a layer (a software compositor) asks
+// IOSurfaceIsInUse before it draws into one again; without the count it rewrites the
+// surface the layer is still showing, and the layer displays the half-drawn frame.
+static void useSurfaceContents(id contents) {
+    if (isIOSurface(contents))
+        IOSurfaceIncrementUseCount((IOSurfaceRef) contents);
+}
+
+static void unuseSurfaceContents(id contents) {
+    if (isIOSurface(contents))
+        IOSurfaceDecrementUseCount((IOSurfaceRef) contents);
+}
+
 - (void) setContents: (id) value {
     if (contentsUnchanged(self, value))
         return;
+    id old = NS_EXTRA(CALayer, self)->_contents;
     value = [value retain];
-    [NS_EXTRA(CALayer, self)->_contents release];
+    // The same object again (a surface written to since it was uploaded) keeps its count.
+    // Publish _contents before releasing old so any re-entrant dealloc sees the new value.
+    if (value != old)
+        useSurfaceContents(value);
     NS_EXTRA(CALayer, self)->_contents = value;
+    if (value != old)
+        unuseSurfaceContents(old);
+    [old release];
     [self _startContextTimer];
 }
 
@@ -1019,7 +1043,10 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         CGColorRelease(NS_EXTRA(CALayer, self)->_backgroundColor);
     if (NS_EXTRA(CALayer, self)->_borderColor)
         CGColorRelease(NS_EXTRA(CALayer, self)->_borderColor);
-    [NS_EXTRA(CALayer, self)->_contents release];
+    id contents = NS_EXTRA(CALayer, self)->_contents;
+    NS_EXTRA(CALayer, self)->_contents = nil;
+    unuseSurfaceContents(contents);
+    [contents release];
     [NS_EXTRA(CALayer, self)->_textureContents release];
     [NS_EXTRA(CALayer, self)->_contentsSwizzle release];
     [NS_EXTRA(CALayer, self)->_contentsScaling release];
