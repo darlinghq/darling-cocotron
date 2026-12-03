@@ -57,6 +57,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSDelegateNotifications.h"
 #import "NSDisplayLinkInternal.h"
 #import "DarlingWindowPresentation.h"
 #import <AppKit/NSWindowAnimationContext.h>
@@ -68,6 +69,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGDirectDisplay.h>
 #include <unistd.h>
 #include <math.h>
+#import <objc/runtime.h>
 #import "NSGestureRecognizer-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
 
@@ -536,6 +538,71 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 
 static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen);
 
+static id loadWeakRetained(id *location) {
+    @autoreleasepool {
+        return [objc_loadWeak(location) retain];
+    }
+}
+
+static void updateWindowDelegateNotifications(NSWindow *window, id oldDelegate, id newDelegate) {
+    if (oldDelegate == nil && newDelegate == nil)
+        return;
+    const NSDelegateNotification notes[] = {
+            {NSWindowDidBecomeKeyNotification, @selector(windowDidBecomeKey:)},
+            {NSWindowDidBecomeMainNotification,
+             @selector(windowDidBecomeMain:)},
+            {NSWindowDidDeminiaturizeNotification,
+             @selector(windowDidDeminiaturize:)},
+            {NSWindowDidMiniaturizeNotification,
+             @selector(windowDidMiniaturize:)},
+            {NSWindowDidMoveNotification, @selector(windowDidMove:)},
+            {NSWindowDidChangeOcclusionStateNotification,
+             @selector(windowDidChangeOcclusionState:)},
+            {NSWindowDidResignKeyNotification, @selector(windowDidResignKey:)},
+            {NSWindowDidResignMainNotification,
+             @selector(windowDidResignMain:)},
+            {NSWindowDidResizeNotification, @selector(windowDidResize:)},
+            {NSWindowWillStartLiveResizeNotification,
+             @selector(windowWillStartLiveResize:)},
+            {NSWindowDidEndLiveResizeNotification,
+             @selector(windowDidEndLiveResize:)},
+            {NSWindowDidUpdateNotification, @selector(windowDidUpdate:)},
+            {NSWindowDidChangeScreenNotification,
+             @selector(windowDidChangeScreen:)},
+            {NSWindowDidChangeScreenProfileNotification,
+             @selector(windowDidChangeScreenProfile:)},
+            {NSWindowDidExposeNotification, @selector(windowDidExpose:)},
+            {NSWindowDidChangeBackingPropertiesNotification,
+             @selector(windowDidChangeBackingProperties:)},
+            {NSWindowWillBeginSheetNotification,
+             @selector(windowWillBeginSheet:)},
+            {NSWindowDidEndSheetNotification, @selector(windowDidEndSheet:)},
+            {NSWindowWillEnterFullScreenNotification,
+             @selector(windowWillEnterFullScreen:)},
+            {NSWindowDidEnterFullScreenNotification,
+             @selector(windowDidEnterFullScreen:)},
+            {NSWindowWillExitFullScreenNotification,
+             @selector(windowWillExitFullScreen:)},
+            {NSWindowDidExitFullScreenNotification,
+             @selector(windowDidExitFullScreen:)},
+            {NSWindowWillEnterVersionBrowserNotification,
+             @selector(windowWillEnterVersionBrowser:)},
+            {NSWindowDidEnterVersionBrowserNotification,
+             @selector(windowDidEnterVersionBrowser:)},
+            {NSWindowWillExitVersionBrowserNotification,
+             @selector(windowWillExitVersionBrowser:)},
+            {NSWindowDidExitVersionBrowserNotification,
+             @selector(windowDidExitVersionBrowser:)},
+            {NSWindowWillCloseNotification, @selector(windowWillClose:)},
+            {NSWindowWillMiniaturizeNotification,
+             @selector(windowWillMiniaturize:)},
+            {NSWindowWillMoveNotification, @selector(windowWillMove:)},
+            {nil, NULL}};
+
+    NSDelegateNotificationsRemove(oldDelegate, window, notes);
+    NSDelegateNotificationsAdd(newDelegate, window, notes);
+}
+
 // -contentRectForFrameRect:, without sending it to a subclass.
 static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
     NSRect result = [[NSDisplay currentDisplay] insetRect: frameRect
@@ -568,8 +635,9 @@ static NSString *const NSWindowRestorationClassKey = @"NSWindowRestorationClass"
     Class restorationClass = NS_EXTRA(NSWindow, self)->_restorationClass;
     if (restorationClass != Nil)
         [coder encodeObject: NSStringFromClass(restorationClass) forKey: NSWindowRestorationClassKey];
-    if ([_delegate respondsToSelector: @selector(window:willEncodeRestorableState:)])
-        [_delegate window: self willEncodeRestorableState: coder];
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(window:willEncodeRestorableState:)])
+        [delegate window: self willEncodeRestorableState: coder];
 }
 
 - (void) restoreStateWithCoder: (NSCoder *) coder {
@@ -578,8 +646,9 @@ static NSString *const NSWindowRestorationClassKey = @"NSWindowRestorationClass"
         NSRect saved = [coder decodeRectForKey: NSWindowRestorationFrameKey];
         [self setFrame: [self _restoredFrameFromSavedFrame: saved] display: YES];
     }
-    if ([_delegate respondsToSelector: @selector(window:didDecodeRestorableState:)])
-        [_delegate window: self didDecodeRestorableState: coder];
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(window:didDecodeRestorableState:)])
+        [delegate window: self didDecodeRestorableState: coder];
 }
 
 // QUIRK: a window that is not resizable keeps its size when its state is
@@ -1040,7 +1109,13 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_miniwindowTitle release];
     [_miniwindowImage release];
     [NS_EXTRA(NSWindow, self)->_appearance release];
+    id<NSWindowDelegate> delegate = loadWeakRetained((id *) &_delegate);
+    objc_storeWeak((id *) &_delegate, nil);
+    updateWindowDelegateNotifications(self, delegate, nil);
+    [delegate release];
+    objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, nil);
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, nil);
+    [_backgroundView setNextResponder: nil];
     [_backgroundView _setWindow: nil];
     [_backgroundView release];
     [NS_EXTRA(NSWindow, self)->_menu release];
@@ -1183,7 +1258,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (id) delegate {
-    return _delegate;
+    return objc_loadWeak((id *) &_delegate);
 }
 
 - (NSString *) title {
@@ -1424,92 +1499,11 @@ static NSArray *onScreenWindowDescriptions(void) {
     return _initialFirstResponder;
 }
 
-- (void) removeObserver: (NSNotificationName) name selector: (SEL) selector {
-    if ([_delegate respondsToSelector: selector]) {
-        [[NSNotificationCenter defaultCenter] removeObserver: _delegate
-                                                        name: name
-                                                      object: self];
-    }
-}
-
-- (void) addObserver: (NSNotificationName) name selector: (SEL) selector {
-    if ([_delegate respondsToSelector: selector]) {
-        [[NSNotificationCenter defaultCenter] addObserver: _delegate
-                                                 selector: selector
-                                                     name: name
-                                                   object: self];
-    }
-}
-
 - (void) setDelegate: (id<NSWindowDelegate>) delegate {
-    struct note {
-        NSNotificationName name;
-        SEL selector;
-    } notes[] = {
-            {NSWindowDidBecomeKeyNotification, @selector(windowDidBecomeKey:)},
-            {NSWindowDidBecomeMainNotification,
-             @selector(windowDidBecomeMain:)},
-            {NSWindowDidDeminiaturizeNotification,
-             @selector(windowDidDeminiaturize:)},
-            {NSWindowDidMiniaturizeNotification,
-             @selector(windowDidMiniaturize:)},
-            {NSWindowDidMoveNotification, @selector(windowDidMove:)},
-            {NSWindowDidChangeOcclusionStateNotification,
-             @selector(windowDidChangeOcclusionState:)},
-            {NSWindowDidResignKeyNotification, @selector(windowDidResignKey:)},
-            {NSWindowDidResignMainNotification,
-             @selector(windowDidResignMain:)},
-            {NSWindowDidResizeNotification, @selector(windowDidResize:)},
-            {NSWindowWillStartLiveResizeNotification,
-             @selector(windowWillStartLiveResize:)},
-            {NSWindowDidEndLiveResizeNotification,
-             @selector(windowDidEndLiveResize:)},
-            {NSWindowDidUpdateNotification, @selector(windowDidUpdate:)},
-            {NSWindowDidChangeScreenNotification,
-             @selector(windowDidChangeScreen:)},
-            {NSWindowDidChangeScreenProfileNotification,
-             @selector(windowDidChangeScreenProfile:)},
-            {NSWindowDidExposeNotification, @selector(windowDidExpose:)},
-            {NSWindowDidChangeBackingPropertiesNotification,
-             @selector(windowDidChangeBackingProperties:)},
-            {NSWindowWillBeginSheetNotification,
-             @selector(windowWillBeginSheet:)},
-            {NSWindowDidEndSheetNotification, @selector(windowDidEndSheet:)},
-            {NSWindowWillEnterFullScreenNotification,
-             @selector(windowWillEnterFullScreen:)},
-            {NSWindowDidEnterFullScreenNotification,
-             @selector(windowDidEnterFullScreen:)},
-            {NSWindowWillExitFullScreenNotification,
-             @selector(windowWillExitFullScreen:)},
-            {NSWindowDidExitFullScreenNotification,
-             @selector(windowDidExitFullScreen:)},
-            {NSWindowWillEnterVersionBrowserNotification,
-             @selector(windowWillEnterVersionBrowser:)},
-            {NSWindowDidEnterVersionBrowserNotification,
-             @selector(windowDidEnterVersionBrowser:)},
-            {NSWindowWillExitVersionBrowserNotification,
-             @selector(windowWillExitVersionBrowser:)},
-            {NSWindowDidExitVersionBrowserNotification,
-             @selector(windowDidExitVersionBrowser:)},
-            {NSWindowWillCloseNotification, @selector(windowWillClose:)},
-            {NSWindowWillMiniaturizeNotification,
-             @selector(windowWillMiniaturize:)},
-            {NSWindowWillMoveNotification, @selector(windowWillMove:)},
-            {nil, NULL}};
-
-    if (_delegate != nil) {
-        for (struct note *note = &notes[0]; note->name != nil; note++) {
-            [self removeObserver: note->name selector: note->selector];
-        }
-    }
-
-    _delegate = delegate;
-
-    if (_delegate != nil) {
-        for (struct note *note = &notes[0]; note->name != nil; note++) {
-            [self addObserver: note->name selector: note->selector];
-        }
-    }
+    id<NSWindowDelegate> oldDelegate = loadWeakRetained((id *) &_delegate);
+    objc_storeWeak((id *) &_delegate, delegate);
+    updateWindowDelegateNotifications(self, oldDelegate, delegate);
+    [oldDelegate release];
 }
 
 - (void) _makeSureIsOnAScreen {
@@ -2030,7 +2024,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setWindowController: (NSWindowController *) value {
-    NS_EXTRA(NSWindow, self)->_windowController = value;
+    objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, value);
     /*
       Cocoa does not setReleasedWhenClosed: NO when setWindowController: is
       called. The NSWindowController class does setReleasedWhenClosed: NO in
@@ -2329,7 +2323,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (id) windowController {
-    return NS_EXTRA(NSWindow, self)->_windowController;
+    return objc_loadWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController);
 }
 
 - (NSArray *) drawers {
@@ -3082,9 +3076,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (NSText *) fieldEditor: (BOOL) create forObject: (id) object {
     NSTextView *newFieldEditor = nil;
-    if ([_delegate respondsToSelector: @selector(windowWillReturnFieldEditor:
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(windowWillReturnFieldEditor:
                                                                     toObject:)])
-        newFieldEditor = [_delegate windowWillReturnFieldEditor: self
+        newFieldEditor = [delegate windowWillReturnFieldEditor: self
                                                        toObject: object];
 
     if (create && newFieldEditor == nil && _sharedFieldEditor == nil) {
@@ -4009,8 +4004,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return YES;
     }
 
-    if ([_delegate respondsToSelector: selector]) {
-        [_delegate performSelector: selector withObject: object];
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: selector]) {
+        [delegate performSelector: selector withObject: object];
         return YES;
     }
     return NO;
@@ -4338,8 +4334,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) performClose: (id) sender {
-    if ([_delegate respondsToSelector: @selector(windowShouldClose:)]) {
-        if (![_delegate windowShouldClose: self]) {
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(windowShouldClose:)]) {
+        if (![delegate windowShouldClose: self]) {
             return;
         }
     } else if ([self respondsToSelector: @selector(windowShouldClose:)]) {
@@ -4348,9 +4345,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         }
     }
 
-    NSDocument *document = [NS_EXTRA(NSWindow, self)->_windowController document];
+    NSWindowController *wc = [self windowController];
+    NSDocument *document = [wc document];
     if (document) {
-        [document shouldCloseWindowController: NS_EXTRA(NSWindow, self)->_windowController
+        [document shouldCloseWindowController: wc
                                      delegate: self
                           shouldCloseSelector: @selector(_document:
                                                        shouldClose:contextInfo:)
@@ -4404,9 +4402,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NSScreen *screen = [self screen];
     NSRect zoomedFrame = [screen visibleFrame];
 
-    if ([_delegate respondsToSelector: @selector
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector
                    (windowWillUseStandardFrame:defaultFrame:)]) {
-        zoomedFrame = [_delegate windowWillUseStandardFrame: self
+        zoomedFrame = [delegate windowWillUseStandardFrame: self
                                                defaultFrame: zoomedFrame];
     } else if ([self respondsToSelector: @selector
                        (windowWillUseStandardFrame:defaultFrame:)]) {
@@ -4435,8 +4434,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
 
     BOOL shouldZoom = YES;
-    if ([_delegate respondsToSelector: @selector(windowShouldZoom:toFrame:)]) {
-        shouldZoom = [_delegate windowShouldZoom: self toFrame: zoomedFrame];
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(windowShouldZoom:toFrame:)]) {
+        shouldZoom = [delegate windowShouldZoom: self toFrame: zoomedFrame];
     } else if ([self respondsToSelector: @selector(windowShouldZoom:
                                                             toFrame:)]) {
         shouldZoom =
@@ -4600,8 +4600,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     SEL failure = transition == FullScreenEntering ? @selector(windowDidFailToEnterFullScreen:)
                                                    : @selector(windowDidFailToExitFullScreen:);
-    if ([_delegate respondsToSelector: failure])
-        [_delegate performSelector: failure withObject: self];
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: failure])
+        [delegate performSelector: failure withObject: self];
 }
 
 // The window system reports whether the window is shown fullscreen now.
@@ -4648,8 +4649,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) doCommandBySelector: (SEL) selector {
-    if ([_delegate respondsToSelector: selector]) {
-        [_delegate performSelector: selector withObject: nil];
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: selector]) {
+        [delegate performSelector: selector withObject: nil];
     } else {
         [super doCommandBySelector: selector];
     }
@@ -5207,8 +5209,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         }
     }
 
-    if ([_delegate respondsToSelector: @selector(windowWillResize:toSize:)])
-        size = [_delegate windowWillResize: self toSize: size];
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(windowWillResize:toSize:)])
+        size = [delegate windowWillResize: self toSize: size];
 
     return size;
 }
@@ -5545,8 +5548,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (NSUndoManager *) undoManager {
-    if ([_delegate respondsToSelector: @selector(windowWillReturnUndoManager:)])
-        return [_delegate windowWillReturnUndoManager: self];
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(windowWillReturnUndoManager:)])
+        return [delegate windowWillReturnUndoManager: self];
 
     // If this window is associated with a document, return the document's undo
     // manager. Apple's documentation says this is the delegate's
