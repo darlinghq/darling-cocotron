@@ -98,6 +98,7 @@
 
 // Hardware state of a key (a virtual key code) and of a mouse button. The
 // default implementation reports them as up.
+-(void) refreshHardwareState;
 -(BOOL) isKeyDown:(CGKeyCode)keyCode;
 -(BOOL) isMouseButtonDown:(CGMouseButton)button;
 

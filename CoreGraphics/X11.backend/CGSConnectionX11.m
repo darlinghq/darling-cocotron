@@ -1779,6 +1779,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	SEL eventSelector = @selector(nativeConnectionEvent:);
 	BOOL observesEvents = [observer respondsToSelector: eventSelector];
 
+	BOOL wasProcessing = _processingEvents;
+	_processingEvents = YES;
 	while (XPending(_display) > 0)
 	{
 		XEvent event;
@@ -1814,6 +1816,19 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		[self _updateOcclusion];
 	if ([observer respondsToSelector: @selector(nativeConnectionDidProcessEvents)])
 		[observer nativeConnectionDidProcessEvents];
+	_processingEvents = wasProcessing;
+}
+
+// The state of the keys and buttons the process has heard of is what its events have told it (the posted events decide
+// first, see CGEventSourceKeyState), and the events are taken by the run loop. A program that polls the state in a loop of
+// its own and never turns the run loop (a wait for a key to be released) would see a press and never the release; the
+// events the server has sent so far are taken when the state is asked for, on the main thread and not from inside the
+// handling of events.
+-(void) refreshHardwareState
+{
+	if (_processingEvents || !pthread_main_np())
+		return;
+	[self processPendingEvents];
 }
 
 +(int) nativeConnectionKind

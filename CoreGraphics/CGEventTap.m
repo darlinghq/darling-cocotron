@@ -46,6 +46,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
 #include <dispatch/dispatch.h>
@@ -561,13 +562,39 @@ static void recordLatency(CGEventTap* tap, uint64_t sentAt)
 	pthread_mutex_unlock(&g_lock);
 }
 
+// How many tap callbacks run on the main thread now (the main thread is the one that refreshes the window system's state of
+// the keys and buttons, which a callback must not: see _CGEventInTapCallback).
+static _Atomic int g_mainThreadCallbacks;
+
+static void enterCallback(void)
+{
+	if (pthread_main_np())
+		atomic_fetch_add(&g_mainThreadCallbacks, 1);
+}
+
+static void leaveCallback(void)
+{
+	if (pthread_main_np())
+		atomic_fetch_sub(&g_mainThreadCallbacks, 1);
+}
+
+// A tap sees the hardware state of the keys and buttons as it was for the event it is given, as it would if the tap were
+// run as the event was made: a state asked for from the callback is not brought up to date with what the window system
+// has sent since (the release of the key whose press the callback has been given).
+bool _CGEventInTapCallback(void)
+{
+	return pthread_main_np() && atomic_load(&g_mainThreadCallbacks) > 0;
+}
+
 static void notifyTimeout(CGEventTap* tap)
 {
 	// The callback is told with a null event of the notification's type.
 	CGEventRef notice = CGEventCreate(NULL);
 
 	CGEventSetType(notice, kCGEventTapDisabledByTimeout);
+	enterCallback();
 	tap->_callback((CGEventTapProxy) tap, kCGEventTapDisabledByTimeout, notice, tap->_userInfo);
+	leaveCallback();
 	CFRelease(notice);
 }
 
@@ -590,7 +617,9 @@ static void cgEventTapCallout(CFMachPortRef mp, void* msg, CFIndex size, void* i
 
 		if (tap->_enabled)
 		{
+			enterCallback();
 			CGEventRef returned = tap->_callback((CGEventTapProxy) tap, CGEventGetType(event), event, tap->_userInfo);
+			leaveCallback();
 
 			if (returned != NULL && returned != event)
 				CFRelease(returned);
@@ -616,7 +645,9 @@ static void cgEventTapCallout(CFMachPortRef mp, void* msg, CFIndex size, void* i
 		CGEvent* before = _CGSEventGetClientData(event) ? (CGEvent*) CGEventCreateCopy(event) : nil;
 
 		called = YES;
+		enterCallback();
 		returned = tap->_callback((CGEventTapProxy) tap, CGEventGetType(event), event, tap->_userInfo);
+		leaveCallback();
 		if (before != nil && (returned != event || ![(CGEvent*) event hasSameContentAs: before]))
 			_CGSEventSetClientData(event, NULL);
 		[before release];
