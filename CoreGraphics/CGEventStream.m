@@ -29,6 +29,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include "CGEventTapInternal.h"
+#include "CGSVirtualHID.h"
 #import "CGEventObjC.h"
 
 // More than this many events wait for the reader: the new ones are dropped.
@@ -176,8 +177,11 @@ void _CGEventStreamEnqueue(CGEventRef event)
 
 void _CGSEventStreamPost(CGEventRef event)
 {
-	if (event)
+	if (event) {
+		// What the keyboard and pointer of the machine would have delivered
+		_CGSVirtualHIDPost(event);
 		_CGEventPostToPipeline(event, kCGHIDEventTap, 0, false);
+	}
 }
 
 void _CGSEventSetClientData(CGEventRef event, CFTypeRef data)
