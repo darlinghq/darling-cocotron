@@ -49,6 +49,8 @@
 
 	// RandR reported a layout change that -processPendingEvents has not looked at yet.
 	BOOL _layoutChanged;
+	// Set while the pending events are handled: a query of the key state then does not handle events itself
+	BOOL _processingEvents;
 
 	CGSKeyboardLayout* _keyboardLayout;
 	int _keyboardLayoutGroup;

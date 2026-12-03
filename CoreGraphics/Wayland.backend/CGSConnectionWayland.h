@@ -187,7 +187,7 @@ typedef enum {
     CFAbsoluteTime _inputSerialTime;
     // Blocks to run once the events read are dispatched (see -performAfterDispatch:).
     NSMutableArray *_afterDispatch;
-    BOOL _afterDispatchRunQueued, _dispatching;
+    BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
     // pointer-warp-v1, when the compositor offers it: CGWarpMouseCursorPosition() sends a warp request
     // instead of asking for a short pointer lock.
     struct wl_proxy *_pointerWarp;

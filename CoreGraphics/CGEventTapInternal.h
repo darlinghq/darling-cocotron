@@ -26,6 +26,9 @@
 extern "C" {
 #endif
 
+// Whether the calling thread is in the callback of an event tap (CGEventTap.m).
+extern bool _CGEventInTapCallback(void);
+
 // The keyboard type that a source reports until it is given one, and the one that the events
 // made with CGEventCreateKeyboardEvent() carry when their source has not been given one.
 #define kCGEventDefaultKeyboardTypeOfSource 40
