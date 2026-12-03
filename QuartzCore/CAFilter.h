@@ -89,8 +89,24 @@ CA_EXPORT NSString *const kCAFilterInputRedValues;
 CA_EXPORT NSString *const kCAFilterInputValues;
 
 // Private SPI, kept out of the public headers as on macOS: clients declare
-// CAFilter themselves. Inputs are stored with key-value coding under their
-// input keys; CARenderer does not apply filters yet.
+// these types themselves.
+
+// Named struct tag so @encode(CAColorMatrix) is "{CAColorMatrix=ffffffffffffffffffff}".
+struct CAColorMatrix {
+    float m11, m12, m13, m14, m15;
+    float m21, m22, m23, m24, m25;
+    float m31, m32, m33, m34, m35;
+    float m41, m42, m43, m44, m45;
+};
+typedef struct CAColorMatrix CAColorMatrix;
+
+@interface NSValue (CAColorMatrixAdditions)
++ (NSValue *) valueWithCAColorMatrix: (CAColorMatrix) m;
+- (CAColorMatrix) CAColorMatrixValue;
+@end
+
+// Inputs are stored with key-value coding under their input keys; CARenderer
+// does not apply filters yet.
 @interface CAFilter : NSObject <NSCopying, NSSecureCoding> {
     NS_LEGACY_IVAR_PAD(_legacyPadCAFilter, 16)
     NS_EXTRA_IVARS_BEGIN(CAFilter)

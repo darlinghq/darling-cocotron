@@ -18,6 +18,12 @@
 */
 
 #import <QuartzCore/CAGradientLayer.h>
+#import <objc/runtime.h>
+
+// Stored as associated objects rather than ivars to keep CAGradientLayer's
+// instance layout unchanged across ABIs (including i386 fragile ABI).
+static char gradientColorSpaceKey;
+static char gradientInterpolationsKey;
 
 NSString *const kCAGradientLayerAxial = @"axial";
 NSString *const kCAGradientLayerRadial = @"radial";
@@ -51,6 +57,14 @@ NSString *const kCAGradientLayerConic = @"conic";
             NS_EXTRA(CAGradientLayer, self)->_endPoint = NS_EXTRA(CAGradientLayer, other)->_endPoint;
             [NS_EXTRA(CAGradientLayer, self)->_type release];
             NS_EXTRA(CAGradientLayer, self)->_type = [NS_EXTRA(CAGradientLayer, other)->_type copy];
+            @autoreleasepool {
+                CGColorSpaceRef otherSpace = [other colorSpace];
+                if (otherSpace != NULL)
+                    objc_setAssociatedObject(self, &gradientColorSpaceKey, (id) otherSpace, OBJC_ASSOCIATION_RETAIN);
+                NSArray *otherInterpolations = [other interpolations];
+                if (otherInterpolations != nil)
+                    objc_setAssociatedObject(self, &gradientInterpolationsKey, otherInterpolations, OBJC_ASSOCIATION_COPY);
+            }
         }
     }
     return self;
@@ -157,6 +171,42 @@ NSString *const kCAGradientLayerConic = @"conic";
                                 kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
     CGContextRestoreGState(context);
     CGGradientRelease(gradient);
+}
+
+// Stored-only SPI properties; drawInContext: does not yet apply colorSpace
+// or interpolations when rendering.
+- (CGColorSpaceRef) colorSpace {
+    return (CGColorSpaceRef) objc_getAssociatedObject(self, &gradientColorSpaceKey);
+}
+
+- (void) setColorSpace: (CGColorSpaceRef) space {
+    objc_setAssociatedObject(self, &gradientColorSpaceKey, (id) space, OBJC_ASSOCIATION_RETAIN);
+    [self setNeedsDisplay];
+}
+
+- (NSArray *) interpolations {
+    return objc_getAssociatedObject(self, &gradientInterpolationsKey);
+}
+
+- (void) setInterpolations: (NSArray *) interpolations {
+    objc_setAssociatedObject(self, &gradientInterpolationsKey, interpolations, OBJC_ASSOCIATION_COPY);
+    [self setNeedsDisplay];
+}
+
+// Forward colorSpace KVC directly because CGColorSpaceRef is a pointer type
+// that Foundation KVC method accessors do not box automatically.
+- (id) valueForKey: (NSString *) key {
+    if ([key isEqualToString: @"colorSpace"])
+        return (id) [self colorSpace];
+    return [super valueForKey: key];
+}
+
+- (void) setValue: (id) value forKey: (NSString *) key {
+    if ([key isEqualToString: @"colorSpace"]) {
+        [self setColorSpace: (CGColorSpaceRef) value];
+        return;
+    }
+    [super setValue: value forKey: key];
 }
 
 @end
