@@ -39,14 +39,22 @@
 
 namespace DynamicVK = Indium::DynamicVK;
 
-static void reportGLErrors(void) {
-#if 0
+// Logs the errors that the OpenGL call `after` left pending. A call that fails on every frame would fill the log, so
+// only the first few are reported.
+static void reportGLErrors(const char* after) {
+	static std::atomic<unsigned> reported { 0 };
 	GLenum err;
 
-	while ((err = glGetError()) != GL_NO_ERROR) {
-		printf("*** OPENGL ERROR: %d ***\n", err);
+	// Once the budget is spent the calls stop: each glGetError can synchronise with the driver thread, and this runs every frame.
+	if (reported.load(std::memory_order_relaxed) >= 8) {
+		return;
 	}
-#endif
+	for (int i = 0; i < 16 && (err = glGetError()) != GL_NO_ERROR; ++i) {
+		unsigned count = reported.fetch_add(1, std::memory_order_relaxed);
+		if (count < 8) {
+			NSLog(@"CAMetalLayer: OpenGL error 0x%04x after %s%s", err, after, count == 7 ? " (further OpenGL errors are not logged)" : "");
+		}
+	}
 };
 
 //
@@ -207,6 +215,33 @@ void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium:
 	}
 };
 
+// Whether the context can import the memory of a Vulkan image, which the drawable's default path (not the DMA-BUF one,
+// not the CPU upload) does without checking. A context that cannot makes the drawable use the CPU upload instead, and
+// the first time that is the reason, say so. Answered once per process, as the extensions of a context do not change;
+// a context that is not current has nothing to say and counts as able.
+static bool glImportsMemoryObjects(const std::shared_ptr<Indium::PrivateDevice>& device) {
+	static std::atomic<int> known { -1 };
+
+	int cached = known.load(std::memory_order_relaxed);
+	if (cached >= 0) {
+		return cached != 0;
+	}
+
+	bool queried = false;
+	const char* missing = CAMetalDrawableGLMissingExtension(CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT, &queried);
+	if (missing) {
+		if (known.exchange(0) < 0) {
+			NSLog(@"CAMetalLayer: OpenGL lacks %s, which importing the memory of the Metal device \"%s\" needs; "
+				"using CPU readback fallback.", missing, device ? device->name().c_str() : "");
+		}
+		return false;
+	}
+	if (queried) {
+		known.store(1, std::memory_order_relaxed);
+	}
+	return true;
+};
+
 bool CAMetalDrawableGLImportsSemaphores() {
 	GLint count = 0;
 	glGetIntegerv(GL_NUM_EXTENSIONS, &count);
@@ -272,12 +307,12 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		// Whatever the zero-copy path could not do, the drawable is made for the CPU path, and so is every later one.
 		// A failure that has nothing to do with zero-copy (the device cannot hold the pixel format) happens again
 		// below and is thrown from there, without blaming the zero-copy path.
-		_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice);
+		_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice) || !glImportsMemoryObjects(privateDevice);
 		build();
 		CAMetalZeroCopyFail(why);
 		return;
 	}
-	_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice);
+	_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice) || !glImportsMemoryObjects(privateDevice);
 	build();
 };
 
@@ -580,7 +615,7 @@ void CAMetalDrawableTexture::build() {
 	}
 
 	if (_usesCPUUpload) {
-		reportGLErrors();
+		CAMetalDrawableGLClearErrors();
 
 		GLint prevTex = 0;
 		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
@@ -629,38 +664,39 @@ void CAMetalDrawableTexture::build() {
 			abort();
 		}
 
-		reportGLErrors();
+		// an error that an earlier call left pending is not this import's
+		CAMetalDrawableGLClearErrors();
 
 		// import the memory into OpenGL
 		glCreateMemoryObjectsEXT(1, &_memoryObject);
-		reportGLErrors();
+		reportGLErrors("glCreateMemoryObjectsEXT");
 
 		// The memory is a dedicated allocation (VkMemoryDedicatedAllocateInfo
 		// above), and EXT_external_objects requires the memory object to say so
 		// before the import. Some drivers ignore this, others reject the import.
 		GLint dedicated = GL_TRUE;
 		glMemoryObjectParameterivEXT(_memoryObject, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
-		reportGLErrors();
+		reportGLErrors("glMemoryObjectParameterivEXT");
 
 		// this transfers ownership of the FD to OpenGL
 		glImportMemoryFdEXT(_memoryObject, reqs.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd);
 		fd = -1;
-		reportGLErrors();
+		reportGLErrors("glImportMemoryFdEXT");
 
 		GLint prevTex = 0;
 		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
 
 		glCreateTextures(GL_TEXTURE_2D, 1, &_textureID);
-		reportGLErrors();
+		reportGLErrors("glCreateTextures");
 		glTextureParameteri(_textureID, GL_TEXTURE_TILING_EXT, linearTiling ? GL_LINEAR_TILING_EXT : GL_OPTIMAL_TILING_EXT);
 		glTextureParameteri(_textureID, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 		glTextureParameteri(_textureID, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_S, GL_REPEAT);
 		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_T, GL_REPEAT);
-		reportGLErrors();
+		reportGLErrors("glTextureParameteri (tiling, filter, wrap)");
 
 		glTextureStorageMem2DEXT(_textureID, 1, GL_RGBA8, _size.width, _size.height, _memoryObject, 0);
-		reportGLErrors();
+		reportGLErrors("glTextureStorageMem2DEXT");
 
 		glBindTexture(GL_TEXTURE_2D, prevTex);
 	}
@@ -735,6 +771,7 @@ void CAMetalDrawableTexture::uploadToGL() {
 	const GLint unpackValues[] = { static_cast<GLint>(_internalRowPitch / 4), 1, 0, 0 };
 	GLint previousState[sizeof(unpackState) / sizeof(*unpackState)];
 	GLint previousBuffer = 0;
+	CAMetalDrawableGLClearErrors();
 	glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previousBuffer);
 	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 	for (size_t i = 0; i < sizeof(unpackState) / sizeof(*unpackState); ++i) {
@@ -749,7 +786,7 @@ void CAMetalDrawableTexture::uploadToGL() {
 		glPixelStorei(unpackState[i], previousState[i]);
 	}
 	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previousBuffer);
-	reportGLErrors();
+	reportGLErrors("glTextureSubImage2D (CPU upload)");
 };
 
 VkImageView CAMetalDrawableTexture::imageView() {
@@ -1148,17 +1185,17 @@ void CAMetalDrawableActual::synchronizeRender() {
 		return;
 	}
 
-	reportGLErrors();
+	CAMetalDrawableGLClearErrors();
 	glGenSemaphoresEXT(1, &_glSemaphore);
-	reportGLErrors();
+	reportGLErrors("glGenSemaphoresEXT");
 	glImportSemaphoreFdEXT(_glSemaphore, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd); // this consumes the FD
 	fd = -1;
-	reportGLErrors();
+	reportGLErrors("glImportSemaphoreFdEXT");
 
 	GLuint tex = _texture->glTexture();
 	GLenum layout = GL_LAYOUT_GENERAL_EXT;
 	glWaitSemaphoreEXT(_glSemaphore, 0, NULL, 1, &tex, &layout);
-	reportGLErrors();
+	reportGLErrors("glWaitSemaphoreEXT");
 };
 
 // The zero-copy path (see CAMetalZeroCopy.h): the sync file of the submission that rendered into the image is waited for
