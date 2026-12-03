@@ -38,12 +38,6 @@ NS_STUB_FORWARDING
 NS_STUB_FORWARDING
 @end
 
-@interface NSTextEncapsulation : NSObject
-@end
-@implementation NSTextEncapsulation
-NS_STUB_FORWARDING
-@end
-
 @interface NSEmojiImageAsset : NSObject
 @end
 @implementation NSEmojiImageAsset
