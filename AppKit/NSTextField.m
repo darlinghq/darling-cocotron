@@ -278,6 +278,23 @@ NS_EXTRA_DEALLOC(NSTextField)
     return YES;
 }
 
+// Stored only: there are no Writing Tools here.
+- (BOOL) allowsWritingTools {
+    return !NS_EXTRA(NSTextField, self)->_writingToolsDisallowed;
+}
+
+- (void) setAllowsWritingTools: (BOOL) value {
+    NS_EXTRA(NSTextField, self)->_writingToolsDisallowed = !value;
+}
+
+- (BOOL) allowsWritingToolsAffordance {
+    return NS_EXTRA(NSTextField, self)->_writingToolsAffordance;
+}
+
+- (void) setAllowsWritingToolsAffordance: (BOOL) value {
+    NS_EXTRA(NSTextField, self)->_writingToolsAffordance = value;
+}
+
 // Stored only: field editing offers no completions yet.
 - (BOOL) isAutomaticTextCompletionEnabled {
     return NS_EXTRA(NSTextField, self)->_automaticTextCompletionEnabled;
