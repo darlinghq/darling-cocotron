@@ -2843,6 +2843,13 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [display textInputCandidateRectChangedInWindow: self];
 }
 
+// Private (not in the public documentation or headers). An application window class sends it to itself right after it has shown an editor,
+// to hand over the key presses that were held back while the editor was being made; without the method the message raised unrecognized
+// selector in the middle of the application's action. cocotron holds no key events back, so there is nothing to hand over. GUESS (not
+// confirmed on a Mac): it only delivers events that were buffered, and returns when there are none.
+- (void) flushBufferedKeyEvents {
+}
+
 - (void) makeKeyWindow {
     // An application that is not active does not take the input focus by making a window key.
     if ([NSApp _mayTakeInputFocus])
