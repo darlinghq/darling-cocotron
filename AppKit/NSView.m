@@ -3383,10 +3383,14 @@ static void clearNeedsDisplay(NSView *self) {
         if (opaqueAncestor != nil && opaqueAncestor != self)
             [opaqueAncestor setNeedsDisplayInRect: [self convertRect: [self visibleRect] toView: opaqueAncestor]];
         [[self window] setViewsNeedDisplay: YES];
+        if (_layer != nil && ![_layer isKindOfClass: [NSViewBackingLayer class]])
+            [_layer setNeedsDisplay];
     }
 }
 
 - (void) setNeedsDisplayInRect: (NSRect) rect {
+    NSRect layerDirty = NSIntersectionRect([self visibleRect], rect);
+
     // We only add rects if its not the entire view
     if (!NS_EXTRA(NSView, self)->_needsDisplay || NS_EXTRA(NSView, self)->_invalidRects != NULL) {
         NSRect visibleRect = [self visibleRect];
@@ -3397,9 +3401,13 @@ static void clearNeedsDisplay(NSView *self) {
             // All of our clipping done by the context is rounded - so we need
             // to do the same here else we might get some artifact on clipping
             // borders
-            rect = [self convertRect: rect toView: nil];
-            rect = NSIntegralRect(rect);
-            rect = [self convertRect: rect fromView: nil];
+            if (_window != nil) {
+                rect = [self convertRect: rect toView: nil];
+                rect = NSIntegralRect(rect);
+                rect = [self convertRect: rect fromView: nil];
+            } else {
+                rect = NSIntegralRect(rect);
+            }
             NS_EXTRA(NSView, self)->_invalidRectCount++;
             NS_EXTRA(NSView, self)->_invalidRects = NSZoneRealloc(NULL, NS_EXTRA(NSView, self)->_invalidRects,
                                           sizeof(NSRect) * NS_EXTRA(NSView, self)->_invalidRectCount);
@@ -3419,6 +3427,9 @@ static void clearNeedsDisplay(NSView *self) {
 
     NS_EXTRA(NSView, self)->_needsDisplay = YES;
     [[self window] setViewsNeedDisplay: YES];
+    if (_layer != nil && ![_layer isKindOfClass: [NSViewBackingLayer class]] &&
+        !NSIsEmptyRect(layerDirty))
+        [_layer setNeedsDisplayInRect: layerDirty];
 }
 
 // The ring is drawn by the superview, around the mask, so the area to redraw is the rectangle in the superview
@@ -3912,17 +3923,16 @@ display_subviews:
             NSRectFill(rect);
         } else {
             [[self effectiveAppearance] performAsCurrentDrawingAppearance: ^{
-                if (_layer != nil && [self wantsUpdateLayer]) {
+                if (_layer != nil && [self wantsUpdateLayer])
                     [self updateLayer];
-                    // A custom backing layer may implement -display (e.g. a Metal
-                    // blit layer). View invalidation must also invalidate that layer.
-                    // The backing layer AppKit made has no drawing of its own, and
-                    // displaying it would replace what -updateLayer set as contents.
-                    if (![_layer isKindOfClass: [NSViewBackingLayer class]])
-                        [_layer setNeedsDisplay];
-                }
                 else
                     [self drawRect: rect];
+                // A custom layer may implement -display / -drawInContext:. View
+                // redraw must also mark that layer for display, whereas the
+                // backing layer AppKit made has no drawing of its own and
+                // displaying it would replace what -updateLayer set as contents.
+                if (_layer != nil && ![_layer isKindOfClass: [NSViewBackingLayer class]])
+                    [_layer setNeedsDisplay];
             }];
             if (NSShowAllViews) {
                 [[self _borderColorForNSShowAllViews] set];
@@ -4486,12 +4496,6 @@ static CGFloat backingScaleFactor(NSView *view) {
 - (NSString *) description {
     return [NSString stringWithFormat: @"<%@[%p] frame: %@>", [self class],
                                        self, NSStringFromRect(_frame)];
-}
-
-// XXX: this probably shouldn't be here, but it's a convenient way for CALayers to request a re-render
-- (void)displayLayer: (CALayer*)layer
-{
-    [self display];
 }
 
 + (IBMetricsTable *) ibLayoutMetrics {

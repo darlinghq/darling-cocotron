@@ -181,6 +181,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _layerWantsExtendedDynamicRangeContent;
         CGFloat _contentsMaximumDesiredEDR;
         NSMutableArray *_presentationModifiers;
+        BOOL _allowsGroupBlending;
+        BOOL _needsLayoutOnGeometryChange;
     NS_EXTRA_IVARS_END(CALayer)
 }
 
@@ -252,6 +254,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 @property CGPathRef shadowPath;
 @property(getter=isHidden) BOOL hidden;
 @property BOOL allowsGroupOpacity;
+@property BOOL allowsGroupBlending;
 
 // Stored only; CARenderer does not yet antialias layer edges.
 @property BOOL allowsEdgeAntialiasing;
@@ -259,6 +262,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 
 // When YES, a change of the bounds size marks the layer as needing display.
 @property BOOL needsDisplayOnBoundsChange;
+// When YES, geometry changes mark the layer as needing layout.
+@property BOOL needsLayoutOnGeometryChange;
 
 // Rendering hints. They are stored, but CARenderer draws every layer flat,
 // front-facing and unrasterized, on the calling thread.
