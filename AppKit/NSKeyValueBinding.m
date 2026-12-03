@@ -26,6 +26,9 @@ NSBindingInfoKey NSOptionsKey = @"NSOptions";
 NSBindingName NSAnimateBinding = @"animate";
 NSBindingName NSArgumentBinding = @"argument";
 NSBindingName NSContentArrayBinding = @"contentArray";
+// QUIRK: the value follows the naming of the sibling binding names (the name without NS and Binding, first letter
+// lowercase); nothing documents it. Evidence tier: inference. Test: tests/appkit-text-content-type-constants.m
+NSBindingName NSContentArrayForMultipleSelectionBinding = @"contentArrayForMultipleSelection";
 NSBindingName NSContentBinding = @"content";
 NSBindingName NSContentObjectBinding = @"contentObject";
 NSBindingName NSContentObjectsBinding = @"contentObjects";
