@@ -27,6 +27,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGFont.h>
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Font_freetype.h>
+#ifdef DARLING
+#define __linux__
+#endif
+#import FT_MULTIPLE_MASTERS_H
+#ifdef DARLING
+#undef __linux__
+#endif
 #import <objc/runtime.h>
 #include <strings.h>
 #import "KTFontDescriptor.h"
@@ -135,6 +142,7 @@ static CTFontRef fontWithVariationOfAttributes(CTFontRef font, CTFontDescriptorR
     fontWithCascade(result, fontCascade(font));
     CGAffineTransform matrix = fontMatrix(font);
     fontWithMatrix(result, &matrix);
+    fontWithVertical(result, objc_getAssociatedObject(ktFont(font), &fontVerticalKey) != nil);
     CFRelease(font);
     return result;
 }
@@ -878,6 +886,47 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
     }
     if (table != NULL)
         CFRelease(table);
+
+    O2Font_freetype *freeType = copyFreeTypeFont(font);
+    if (freeType != nil) {
+        @synchronized(freeType) {
+            FT_Face face = [freeType face];
+            if (face != NULL && FT_HAS_MULTIPLE_MASTERS(face)) {
+                BOOL hasWghtAxis = NO;
+                FT_MM_Var *master = NULL;
+                if (FT_Get_MM_Var(face, &master) == 0 && master != NULL) {
+                    FT_Fixed *coords = master->num_axis > 0
+                            ? calloc(master->num_axis, sizeof(FT_Fixed)) : NULL;
+                    if (coords != NULL &&
+                        FT_Get_Var_Design_Coordinates(face, master->num_axis, coords) == 0) {
+                        for (FT_UInt i = 0; i < master->num_axis; i++) {
+                            double value = coords[i] / 65536.0;
+                            if (master->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't')) {
+                                hasWghtAxis = YES;
+                                double clamped = value < 100.0 ? 100.0 : (value > 900.0 ? 900.0 : value);
+                                weightClass = (unsigned int) lround(clamped);
+                                if (weightClass < 600)
+                                    traits &= ~kCTFontTraitBold;
+                            } else if (master->axis[i].tag == FT_MAKE_TAG('s', 'l', 'n', 't')) {
+                                if (value != 0)
+                                    italicAngle = value;
+                            } else if (master->axis[i].tag == FT_MAKE_TAG('i', 't', 'a', 'l')) {
+                                if (value >= 0.5)
+                                    traits |= kCTFontTraitItalic;
+                            }
+                        }
+                    }
+                    free(coords);
+                    FT_Done_MM_Var(O2FontSharedFreeTypeLibrary(), master);
+                }
+                if (face->style_flags & FT_STYLE_FLAG_ITALIC)
+                    traits |= kCTFontTraitItalic;
+                if (!hasWghtAxis && (face->style_flags & FT_STYLE_FLAG_BOLD))
+                    traits |= kCTFontTraitBold;
+            }
+        }
+        [freeType release];
+    }
 
     if (weightClass < 100)
         weightClass = 100;

@@ -510,9 +510,11 @@ static const struct { const char *family; const char *generic; } standardFamilie
     { "Georgia", "serif" },        { "Helvetica", "sans-serif" },
     { "Helvetica Neue", "sans-serif" }, { "Arial", "sans-serif" },
     { "Lucida Grande", "sans-serif" }, { "Geneva", "sans-serif" },
-    { "Verdana", "sans-serif" },   { "Courier", "monospace" },
-    { "Courier New", "monospace" }, { "Menlo", "monospace" },
-    { "Monaco", "monospace" },
+    { "Verdana", "sans-serif" },   { "San Francisco", "sans-serif" },
+    { ".AppleSystemUIFont", "sans-serif" }, { ".AppleSystemUIFontSerif", "serif" },
+    { ".AppleSystemUIFontMonospaced", "monospace" },
+    { "Courier", "monospace" },    { "Courier New", "monospace" },
+    { "Menlo", "monospace" },      { "Monaco", "monospace" },
 };
 
 // The fontconfig pattern for a font name that is one of the families macOS ships: the name
@@ -600,6 +602,8 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
 NSArray *O2FontCopyStandardFamilyNamesWithStandIn(void) {
     NSMutableArray *names = [[NSMutableArray alloc] init];
     for (size_t i = 0; i < sizeof(standardFamilies) / sizeof(standardFamilies[0]); i++) {
+        if (standardFamilies[i].family[0] == '.')
+            continue;
         NSString *candidate = [NSString stringWithUTF8String: standardFamilies[i].family];
         NSString *installed = O2FontCopyInstalledFamilyForStandardFamily(candidate);
         if (installed != nil)
@@ -930,13 +934,20 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
 // The installed face for a font name: by its PostScript name, else by its full name, else
 // fontconfig's closest match.
 static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
+    if (name == nil)
+        return [cls filenameForPattern: @"" faceIndex: faceIndex];
     NSString *filename = [cls filenameForPostScriptName: name faceIndex: faceIndex];
     if (filename == nil)
         filename = [cls filenameForFullName: name faceIndex: faceIndex];
     if (filename == nil) {
-        // The families macOS ships resolve as O2FontCopyInstalledFamilyForStandardFamily does.
-        NSString *standard = standardFamilyPattern(name, NULL);
-        filename = [cls filenameForPattern: standard != nil ? standard : name faceIndex: faceIndex];
+        // The families macOS ships resolve as O2FontCopyInstalledFamilyForStandardFamily does,
+        // keeping any fontconfig property suffix (such as ":bold").
+        NSRange colon = [name rangeOfString: @":"];
+        NSString *baseName = colon.location != NSNotFound ? [name substringToIndex: colon.location] : name;
+        NSString *suffix = colon.location != NSNotFound ? [name substringFromIndex: colon.location] : @"";
+        NSString *standard = standardFamilyPattern(baseName, NULL);
+        NSString *pattern = standard != nil ? [standard stringByAppendingString: suffix] : name;
+        filename = [cls filenameForPattern: pattern faceIndex: faceIndex];
     }
     if (filename == nil)
         filename = [cls filenameForPattern: @"" faceIndex: faceIndex];
