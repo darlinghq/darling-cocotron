@@ -453,28 +453,49 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
     return image;
 }
 
-// The Add and Remove template images have no artwork installed with AppKit, so they are drawn: a plus in an
-// 18 x 16 image and a minus in an 18 x 4 image (the sizes of the named images on macOS 26.7.3), both template images.
-// Test: tests/appkit-add-remove-template-images.m
+// Procedural fallback template images drawn when no artwork is installed in bundle resources:
+// Add (18 x 16) and Remove (18 x 4) match macOS 26.7.3 sizes; NSMenuCheckmark / NSMenuOnStateTemplate
+// and NSMenuMixedState / NSMenuMixedStateTemplate (11 x 11) match NSGraphicsStyle's menu state glyph size.
+// Tests: tests/appkit-add-remove-template-images.m, tests/appkit-menu-state-template-images.m
 + (NSImage *) _drawnTemplateNamed: (NSString *) name {
     BOOL add = [name isEqualToString: NSImageNameAddTemplate];
+    BOOL rem = [name isEqualToString: NSImageNameRemoveTemplate];
+    BOOL check = [name isEqualToString: @"NSMenuCheckmark"] ||
+                 [name isEqualToString: NSImageNameMenuOnStateTemplate];
+    BOOL mixed = [name isEqualToString: @"NSMenuMixedState"] ||
+                 [name isEqualToString: NSImageNameMenuMixedStateTemplate];
 
-    if (!add && ![name isEqualToString: NSImageNameRemoveTemplate])
+    if (!add && !rem && !check && !mixed)
         return nil;
 
-    NSSize size = add ? NSMakeSize(18, 16) : NSMakeSize(18, 4);
+    NSSize size = add ? NSMakeSize(18, 16)
+                : rem ? NSMakeSize(18, 4)
+                : NSMakeSize(11, 11);
     NSImage *image = [self imageWithSize: size
                                  flipped: NO
                           drawingHandler: ^BOOL(NSRect rect) {
         NSBezierPath *path = [NSBezierPath bezierPath];
-        CGFloat middleY = size.height / 2;
-
-        [path setLineWidth: 2.0];
-        [path moveToPoint: NSMakePoint(2.0, middleY)];
-        [path lineToPoint: NSMakePoint(size.width - 2.0, middleY)];
-        if (add) {
-            [path moveToPoint: NSMakePoint(size.width / 2, 1.0)];
-            [path lineToPoint: NSMakePoint(size.width / 2, size.height - 1.0)];
+        if (check) {
+            [path setLineWidth: 1.6];
+            [path setLineCapStyle: NSRoundLineCapStyle];
+            [path setLineJoinStyle: NSRoundLineJoinStyle];
+            [path moveToPoint: NSMakePoint(2.0, 5.5)];
+            [path lineToPoint: NSMakePoint(4.5, 2.5)];
+            [path lineToPoint: NSMakePoint(9.2, 8.8)];
+        } else if (mixed) {
+            [path setLineWidth: 1.8];
+            [path setLineCapStyle: NSRoundLineCapStyle];
+            [path moveToPoint: NSMakePoint(2.0, 5.5)];
+            [path lineToPoint: NSMakePoint(9.0, 5.5)];
+        } else {
+            CGFloat middleY = size.height / 2;
+            [path setLineWidth: 2.0];
+            [path moveToPoint: NSMakePoint(2.0, middleY)];
+            [path lineToPoint: NSMakePoint(size.width - 2.0, middleY)];
+            if (add) {
+                [path moveToPoint: NSMakePoint(size.width / 2, 1.0)];
+                [path lineToPoint: NSMakePoint(size.width / 2, size.height - 1.0)];
+            }
         }
         [[NSColor blackColor] setStroke];
         [path stroke];
