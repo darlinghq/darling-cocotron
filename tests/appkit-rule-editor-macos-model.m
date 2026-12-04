@@ -114,6 +114,9 @@ int main(void) {
         EXPECT_STR(at(t1, 1), @"contains");
         EXPECT_STR(at(t1, 2), @"begins with");
         EXPECT([v count] == 3 && [[v objectAtIndex: 2] isKindOfClass: [NSTextField class]] && [(NSTextField *) [v objectAtIndex: 2] isEditable]);
+        EXPECT([v count] == 3 && [[v objectAtIndex: 2] isKindOfClass: [NSTextField class]] &&
+               [[(NSTextField *) [v objectAtIndex: 2] font] pointSize] == 11.0 &&
+               [[(NSTextField *) [v objectAtIndex: 2] cell] controlSize] == NSSmallControlSize);
 
         struct { NSPredicateOperatorType type; const char *title; } ops[] = {
             {NSLessThanPredicateOperatorType, "is less than"}, {NSLessThanOrEqualToPredicateOperatorType, "is less than or equal to"},

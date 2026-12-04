@@ -1,5 +1,6 @@
 #import <AppKit/NSPredicateEditorRowTemplate.h>
 #import <AppKit/NSDatePicker.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPopUpButton.h>
@@ -367,6 +368,7 @@ static NSPopUpButton *_popUpForRepresentedObjects(NSArray *objects, TemplatePopU
             rightView = _popUpForRepresentedObjects([self rightExpressions], TemplatePopUpKindExpression);
         } else if ([self rightExpressionAttributeType] == 900) {
             rightView = [[[NSDatePicker alloc] initWithFrame: NSMakeRect(0, 0, 120, 22)] autorelease];
+            [[(NSDatePicker *) rightView cell] setControlSize: NSSmallControlSize];
         } else {
             // the free text field is wide for text and narrow for numbers and booleans (the attribute types 100 to 600 and 800)
             NSUInteger type = [self rightExpressionAttributeType];
@@ -374,6 +376,8 @@ static NSPopUpButton *_popUpForRepresentedObjects(NSArray *objects, TemplatePopU
             NSTextField *field = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, narrow ? 25 : 160, 18)] autorelease];
             [field setEditable: YES];
             [field setBezeled: YES];
+            [[field cell] setControlSize: NSSmallControlSize];
+            [field setFont: [NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: NSSmallControlSize]]];
             rightView = field;
         }
         views = [[NSArray alloc] initWithObjects: leftPopUp, opPopUp, rightView, nil];
