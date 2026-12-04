@@ -28,12 +28,18 @@ static int failures;
 
 // An object that archives as an NSFontCollection (-setClassName:forClass:) with whatever it is given under
 // a key, to forge archives that -[NSFontCollection encodeWithCoder:] would never write.
-@interface ForgedCollection : NSObject <NSSecureCoding>
+@interface ForgedCollection : NSObject <NSSecureCoding> {
+    // declared here: the i386 (fragile ABI) runtime cannot synthesize them
+    NSString *_key;
+    id _value;
+}
 @property(copy) NSString *key;
 @property(strong) id value;
 @end
 
 @implementation ForgedCollection
+@synthesize key = _key;
+@synthesize value = _value;
 + (BOOL) supportsSecureCoding {
     return YES;
 }
