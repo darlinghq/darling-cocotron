@@ -19,9 +19,10 @@
 
 #import <AppKit/NSTextContent.h>
 
-// QUIRK: the public header declares the two content types and does not give their values. They are the "username"
-// and "password" strings (the tokens of the HTML autocomplete attribute). Not documented. Evidence: black-box
-// observation on macOS 26.7.3 (tier 2); the constants do not exist on 10.14.4 (introduced in macOS 11).
-// Test: tests/appkit-text-content-type-constants.m
+// QUIRK: the public header declares the content types and does not give their values. They are the "username",
+// "password" and "one-time-code" strings (the tokens of the HTML autocomplete attribute). Not documented. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2); the constants do not exist on 10.14.4 (introduced in macOS 11).
+// Tests: tests/appkit-text-content-type-constants.m, tests/appkit-wc-progress-textcontent-segue.m
 NSTextContentType const NSTextContentTypeUsername = @"username";
 NSTextContentType const NSTextContentTypePassword = @"password";
+NSTextContentType const NSTextContentTypeOneTimeCode = @"one-time-code";

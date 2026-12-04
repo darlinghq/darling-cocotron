@@ -338,6 +338,18 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     return YES;
 }
 
+- (void) prepareForSegue: (NSStoryboardSegue *) segue sender: (id) sender {
+}
+
+- (void) performSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
+    [NSException raise: NSInvalidArgumentException
+                format: @"Receiver (%@) has no segue with identifier '%@'", self, identifier];
+}
+
+- (BOOL) shouldPerformSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
+    return YES;
+}
+
 @end
 
 static BOOL hiddenInHierarchy(NSView *view, NSView *root, NSView *rootSuperview,

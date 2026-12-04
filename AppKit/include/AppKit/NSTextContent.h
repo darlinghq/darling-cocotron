@@ -25,3 +25,4 @@ typedef NSString *NSTextContentType NS_TYPED_EXTENSIBLE_ENUM;
 
 APPKIT_EXPORT NSTextContentType const NSTextContentTypeUsername;
 APPKIT_EXPORT NSTextContentType const NSTextContentTypePassword;
+APPKIT_EXPORT API_AVAILABLE(macos(11.0)) NSTextContentType const NSTextContentTypeOneTimeCode;

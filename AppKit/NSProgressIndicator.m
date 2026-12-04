@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSObject+BindingSupport.h>
@@ -27,6 +28,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
+
+static char progressIndicatorFontKey;
 
 @implementation NSProgressIndicator
 
@@ -144,6 +148,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) dealloc {
     [self _invalidateTimer];
+    objc_setAssociatedObject(self, &progressIndicatorFontKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     [super dealloc];
 }
@@ -249,6 +255,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _isBezeled;
 }
 
+// Compatibility getter/setter; stored via OBJC_ASSOCIATION_RETAIN_NONATOMIC so the 0x90 i386 layout is unchanged.
+- (NSFont *) font {
+    return objc_getAssociatedObject(self, &progressIndicatorFontKey);
+}
+
 - (void) setStyle: (NSProgressIndicatorStyle) value {
     _style = value;
     [self sizeToFit];
@@ -311,6 +322,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setBezeled: (BOOL) flag {
     _isBezeled = flag;
     [self setNeedsDisplay: YES];
+}
+
+- (void) setFont: (NSFont *) font {
+    objc_setAssociatedObject(self, &progressIndicatorFontKey, font,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (void) incrementBy: (double) value {
