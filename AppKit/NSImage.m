@@ -2450,22 +2450,18 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 
 // Darling does not ship SF Symbols artwork (it is Apple's proprietary asset
 // catalog). A few symbols that apps commonly use have simple drawings of our
-// own (NSImageSymbolGlyphs.m); every other system symbol is drawn as the same
-// generic template glyph: a rounded square outline. Both are sized like a
-// symbol at the configured point size. Apple returns nil for names it doesn't
-// know; here only nil or empty names do, because there is no symbol list to
-// check against and apps usually expect an image for the names they ship with.
+// own (NSImageSymbolGlyphs.m), sized like a symbol at the configured point
+// size. As on macOS, a name that is empty or that has no symbol gives nil
+// (here: no drawing of ours); the system symbol methods never answer a
+// stand-in image. Observed on macOS 26.7.3 (nil for an unknown name), and
+// documented for init(systemSymbolName:accessibilityDescription:).
+// Test: tests/appkit-system-symbol-placeholder.m
 + (NSImage *) _systemSymbolImageNamed: (NSString *) name
                           description: (NSString *) description
                         configuration: (NSImageSymbolConfiguration *) configuration
 {
-    BOOL hasGlyph = NSImageSymbolHasGlyph(name);
-    static BOOL logged = NO;
-    if (!hasGlyph && !logged) {
-        logged = YES;
-        NSLog(@"NSImage: SF Symbols are not available, system symbol images "
-              @"are drawn as placeholders");
-    }
+    if ([name length] == 0 || !NSImageSymbolHasGlyph(name))
+        return nil;
 
     if (configuration == nil)
         configuration = [NSImageSymbolConfiguration
@@ -2511,7 +2507,7 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 }
 
 // A symbol of the application's own is an image set of the main bundle's asset catalog, which is
-// looked up first; a name that is not there is a system symbol (our own drawing, else the placeholder).
+// looked up first.
 // Darling has no symbol artwork, so the catalog's renditions are used as they are (all weights and
 // scales kept; the image picks among them when drawn). The image is a plain NSImage, whatever the
 // receiving class.
@@ -2520,10 +2516,7 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 // image file or asset catalog"): the method returns the catalog's symbol for its name as a template image, the
 // same image +imageNamed: gives, and nil for a system symbol name and for any name the catalog does not have;
 // the system symbol method does not consult the catalog. The catalog lookup below is that behaviour.
-// QUIRK: a name that is not in the catalog is still answered with the system symbol (our drawing, else the
-// placeholder) instead of nil, as this method did before; that differs from macOS and is kept so as not to
-// change what existing callers get. A name the application defines wins over a system name of the same
-// spelling, as nothing else is looked up on macOS.
+// A name that is not in the catalog gives nil, also when it names a system symbol, as on macOS.
 // Test: tests/appkit-nsimage-symbol-name-catalog.m
 + (instancetype) imageWithSymbolName: (NSString *) name
                        variableValue: (double) value
@@ -2533,9 +2526,7 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
         [image setTemplate: YES];
         return image;
     }
-    return [self imageWithSystemSymbolName: name
-                             variableValue: value
-                  accessibilityDescription: nil];
+    return nil;
 }
 
 + (instancetype) _imageWithSystemSymbolName: (NSString *) name {
