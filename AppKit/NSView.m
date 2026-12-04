@@ -4496,12 +4496,6 @@ static CGFloat backingScaleFactor(NSView *view) {
                                        self, NSStringFromRect(_frame)];
 }
 
-// XXX: this probably shouldn't be here, but it's a convenient way for CALayers to request a re-render
-- (void)displayLayer: (CALayer*)layer
-{
-    [self display];
-}
-
 + (IBMetricsTable *) ibLayoutMetrics {
     NSUnimplementedMethod();
     return nil;
