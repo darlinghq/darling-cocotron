@@ -489,11 +489,13 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
     NSRect bezel = [self _bezelFrameForFrame: frame];
 
     if (!NSIsEmptyRect(bezel)) {
-        if (_drawsBackground) {
-            NSColor *bg = _backgroundColor != nil ? _backgroundColor : [NSColor textBackgroundColor];
-            [bg setFill];
-            NSRectFill(bezel);
-        }
+        // QUIRK: the bezel is filled although drawsBackground is NO (the default): white on macOS 10.14.4, half transparent white on
+        // macOS 26.7.3; the background colour replaces the fill when drawsBackground is YES (macOS 26.7.3; 10.14.4 ignores it).
+        // Not documented. Evidence: black-box observation of the rendered picker on both versions (tier 2).
+        // Test: tests/appkit-recessed-pulldown-aqua-controls.m (date picker bezel fill, section 3)
+        NSColor *bg = (_drawsBackground && _backgroundColor != nil) ? _backgroundColor : [NSColor textBackgroundColor];
+        [bg setFill];
+        NSRectFill(bezel);
         [[view graphicsStyle] drawTextFieldOutlineInRect: bezel
                                                  enabled: [self isEnabled]];
 
