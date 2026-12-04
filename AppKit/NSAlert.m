@@ -121,6 +121,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                         returnCode: (NSModalResponse) returnCode
 {
     NSButton *result = [[NSButton alloc] init];
+    [result setBezelStyle: NSRoundedBezelStyle];
     [result setTitle: title];
     [result setTarget: self];
     [result setAction: @selector(_alertButton:)];
@@ -357,32 +358,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSSize otherButtonSize = okCancelButtonSize;
     NSSize allButtonsSize = NSZeroSize;
 
-    // Size the buttons.
-    for (i = 0; i < count && i < 2; i++) {
-        NSButton *check = [_buttons objectAtIndex: i];
-        NSAttributedString *title = [check attributedTitle];
-        NSSize size = [drawer sizeOfAttributedString: title inSize: NSZeroSize];
+    // Size the buttons, reserving room for rounded bezel alignment insets.
+    NSSize (^sizeButtonRange)(NSRange) = ^(NSRange range) {
+        NSSize result = okCancelButtonSize;
+        NSUInteger end = NSMaxRange(range);
+        for (NSUInteger idx = range.location; idx < end; idx++) {
+            NSButton *check = [_buttons objectAtIndex: idx];
+            NSAttributedString *title = [check attributedTitle];
+            NSSize size = [drawer sizeOfAttributedString: title inSize: NSZeroSize];
+            NSEdgeInsets insets = [check alignmentRectInsets];
+            CGFloat minHeight = MAX(size.height + insets.top + insets.bottom,
+                                    [[check cell] cellSize].height);
 
-        okCancelButtonSize.width =
-                MAX(size.width + BUTTON_MARGIN * 2, okCancelButtonSize.width);
-        okCancelButtonSize.height = MAX(size.height, okCancelButtonSize.height);
-    }
+            result.width = MAX(size.width + BUTTON_MARGIN * 2, result.width);
+            result.height = MAX(minHeight, result.height);
+        }
+        for (NSUInteger idx = range.location; idx < end; idx++)
+            [[_buttons objectAtIndex: idx] setFrameSize: result];
+        return result;
+    };
 
-    for (i = 0; i < count && i < 2; i++)
-        [[_buttons objectAtIndex: i] setFrameSize: okCancelButtonSize];
-
-    for (i = 2; i < count; i++) {
-        NSButton *check = [_buttons objectAtIndex: i];
-        NSAttributedString *title = [check attributedTitle];
-        NSSize size = [drawer sizeOfAttributedString: title inSize: NSZeroSize];
-
-        otherButtonSize.width =
-                MAX(size.width + BUTTON_MARGIN * 2, otherButtonSize.width);
-        otherButtonSize.height = MAX(size.height, otherButtonSize.height);
-    }
-
-    for (i = 2; i < count; i++)
-        [[_buttons objectAtIndex: i] setFrameSize: otherButtonSize];
+    if (count > 0)
+        okCancelButtonSize = sizeButtonRange(NSMakeRange(0, MIN(count, (NSUInteger) 2)));
+    if (count > 2)
+        otherButtonSize = sizeButtonRange(NSMakeRange(2, count - 2));
 
     for (i = 0; i < count; i++) {
         NSButton *button = [_buttons objectAtIndex: i];
