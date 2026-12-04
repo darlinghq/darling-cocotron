@@ -996,6 +996,13 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
         NSString *baseName = colon.location != NSNotFound ? [name substringToIndex: colon.location] : name;
         NSString *suffix = colon.location != NSNotFound ? [name substringFromIndex: colon.location] : @"";
         NSString *standard = standardFamilyPattern(baseName, NULL);
+        // QUIRK: the name ".AppleSystemUIFontBold" (exactly, case-sensitive) resolves to the bold face of the family of the
+        // ".AppleSystemUIFont" table entry, and the font keeps that name. Not documented. Evidence: black-box observation
+        // on macOS 26.7.3 and 10.14.4 (x86_64 and i386): the name gives a bold font named ".AppleSystemUIFontBold" that
+        // measures like +boldSystemFontOfSize:, while other spellings of the case give no font (tier 2).
+        // Test: tests/appkit-font-bold-system-ui-name.m
+        if (standard == nil && [baseName isEqualToString: @".AppleSystemUIFontBold"])
+            standard = [standardFamilyPattern(@".AppleSystemUIFont", NULL) stringByAppendingString: @":bold"];
         NSString *pattern = standard != nil ? [standard stringByAppendingString: suffix] : name;
         filename = [cls filenameForPattern: pattern faceIndex: faceIndex];
     }
