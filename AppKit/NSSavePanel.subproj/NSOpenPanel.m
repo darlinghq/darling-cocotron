@@ -121,15 +121,21 @@ static NSOpenPanel *_newPanel = nil;
     [super _setFilename: [paths firstObject]];
 }
 
+- (BOOL) _canChooseURL: (NSURL *) url isDirectory: (BOOL) isDirectory {
+    BOOL package = isDirectory && [self _packageAtURL: url];
+    if (isDirectory && !package)
+        return _canChooseDirectories;
+    BOOL fileAllowed = _canChooseFiles && [self _fileURLMatchesAllowedTypes: url];
+    return package ? (fileAllowed || _canChooseDirectories) : fileAllowed;
+}
+
 // What the file list lets the user select: folders can always be entered;
 // files need canChooseFiles and a matching allowed type; a package counts as
 // a file, or as a folder when folders may be chosen.
 - (BOOL) _canSelectURL: (NSURL *) url isDirectory: (BOOL) isDirectory {
-    BOOL package = isDirectory && [self _packageAtURL: url];
-    if (isDirectory && !package)
+    if (isDirectory && ![self _packageAtURL: url])
         return YES;
-    BOOL fileAllowed = _canChooseFiles && [self _fileURLMatchesAllowedTypes: url];
-    return package ? fileAllowed || _canChooseDirectories : fileAllowed;
+    return [self _canChooseURL: url isDirectory: isDirectory];
 }
 
 // Open accepts only what the panel may choose. With nothing selected, a
@@ -138,16 +144,27 @@ static NSOpenPanel *_newPanel = nil;
     NSFileManager *manager = [NSFileManager defaultManager];
     NSArray *selected = [self _selectedPaths];
     NSMutableArray *result = [NSMutableArray array];
+    id delegate = [self delegate];
+    BOOL checksEnable = [delegate respondsToSelector: @selector(panel:shouldEnableURL:)];
     for (NSString *path in selected) {
         BOOL isDirectory = NO;
         if (![manager fileExistsAtPath: path isDirectory: &isDirectory])
             continue;
-        if (isDirectory ? _canChooseDirectories : _canChooseFiles)
-            [result addObject: path];
+        NSURL *url = [NSURL fileURLWithPath: path isDirectory: isDirectory];
+        if (![self _canChooseURL: url isDirectory: isDirectory])
+            continue;
+        if (checksEnable && ![delegate panel: self shouldEnableURL: url])
+            continue;
+        [result addObject: path];
     }
     if ([selected count] == 0 && _canChooseDirectories &&
-        [[self directory] length] > 0)
-        [result addObject: [self directory]];
+        [[self directory] length] > 0) {
+        NSString *dir = [self directory];
+        NSURL *dirURL = [NSURL fileURLWithPath: dir isDirectory: YES];
+        if ([self _canChooseURL: dirURL isDirectory: YES] &&
+            (!checksEnable || [delegate panel: self shouldEnableURL: dirURL]))
+            [result addObject: dir];
+    }
     return result;
 }
 

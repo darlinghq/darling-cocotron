@@ -1097,14 +1097,25 @@ static BOOL eject_request_wait(struct eject_request *request) {
 }
 
 // A package is a folder that is presented as one file. This is the same answer
-// as NSURLIsPackageKey, which LaunchServices gives from the type registry; an
-// item that cannot be read, and a symbolic link, are not packages.
+// as NSURLIsPackageKey, which LaunchServices gives from the type registry and the
+// running program's own type declarations; an item that cannot be read, and a symbolic
+// link, are not packages. Trailing slashes in the path do not matter.
 - (BOOL) isFilePackageAtPath: (NSString *) path {
-    if (path == nil)
+    if ([path length] == 0)
+        return NO;
+
+    NSString *trimmed = path;
+    while ([trimmed length] > 1 && [trimmed hasSuffix: @"/"])
+        trimmed = [trimmed substringToIndex: [trimmed length] - 1];
+
+    char fsPath[PATH_MAX];
+    struct stat st;
+    if (![trimmed getFileSystemRepresentation: fsPath maxLength: sizeof(fsPath)] ||
+        lstat(fsPath, &st) != 0 || !S_ISDIR(st.st_mode))
         return NO;
 
     NSNumber *isPackage = nil;
-    NSURL *url = [NSURL fileURLWithPath: path];
+    NSURL *url = [NSURL fileURLWithPath: trimmed isDirectory: YES];
     if (![url getResourceValue: &isPackage
                         forKey: NSURLIsPackageKey
                          error: NULL])
