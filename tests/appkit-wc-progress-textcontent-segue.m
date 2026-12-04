@@ -33,7 +33,11 @@ static int raisedInconsistency(void (^block)(void)) {
 }
 @end
 
-@interface DummySeguePerformer : NSObject <NSSeguePerforming>
+@interface DummySeguePerformer : NSObject <NSSeguePerforming> {
+    BOOL _allowSegue;
+    NSString *_lastPreparedIdentifier;
+    NSString *_lastPerformedIdentifier;
+}
 @property(nonatomic) BOOL allowSegue;
 @property(nonatomic, copy) NSString *lastPreparedIdentifier;
 @property(nonatomic, copy) NSString *lastPerformedIdentifier;
