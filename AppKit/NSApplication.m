@@ -2870,6 +2870,7 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSApplicationWillTerminateNotification
                               object: self];
+        [[NSUserDefaults standardUserDefaults] synchronize];
 
         exit(0);
     }
