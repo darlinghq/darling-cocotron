@@ -166,6 +166,10 @@ CGImageGetRenderingIntent(CGImageRef self);
 
 COREGRAPHICS_EXPORT bool CGImageIsMask(CGImageRef self);
 COREGRAPHICS_EXPORT CGImageAlphaInfo CGImageGetAlphaInfo(CGImageRef self);
+COREGRAPHICS_EXPORT CGImageByteOrderInfo CGImageGetByteOrderInfo(CGImageRef self);
+COREGRAPHICS_EXPORT CGImagePixelFormatInfo CGImageGetPixelFormatInfo(CGImageRef self);
+COREGRAPHICS_EXPORT CFStringRef CGImageGetUTType(CGImageRef self);
+COREGRAPHICS_EXPORT float CGImageGetContentAverageLightLevel(CGImageRef self);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 

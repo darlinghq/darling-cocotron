@@ -245,6 +245,36 @@ CGImageAlphaInfo CGImageGetAlphaInfo(CGImageRef self) {
     return (CGImageAlphaInfo)O2ImageGetAlphaInfo((O2ImageRef)self);
 }
 
+CGImageByteOrderInfo CGImageGetByteOrderInfo(CGImageRef self) {
+    if (self == NULL)
+        return kCGImageByteOrderDefault;
+
+    return (CGImageByteOrderInfo)(O2ImageGetBitmapInfo((O2ImageRef)self) &
+                                  kCGImageByteOrderMask);
+}
+
+CGImagePixelFormatInfo CGImageGetPixelFormatInfo(CGImageRef self) {
+    if (self == NULL)
+        return kCGImagePixelFormatPacked;
+
+    return (CGImagePixelFormatInfo)(O2ImageGetBitmapInfo((O2ImageRef)self) &
+                                    kCGImagePixelFormatMask);
+}
+
+// O2Image does not track a source UTI (neither its decoders nor ImageIO attach
+// one, and in-memory bitmap images have none), so this returns NULL.
+CFStringRef CGImageGetUTType(CGImageRef self) {
+    (void)self;
+    return NULL;
+}
+
+// O2Image does not store HDR content average light level metadata; 0.0f means
+// unknown (including standard SDR images).
+float CGImageGetContentAverageLightLevel(CGImageRef self) {
+    (void)self;
+    return 0.0f;
+}
+
 void CGImageSetCachingFlags(CGImageRef image, CGImageCachingFlags flags) {
     O2ImageSetCachingFlags((O2ImageRef)image, flags);
 }
