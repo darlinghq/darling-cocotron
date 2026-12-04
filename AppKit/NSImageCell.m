@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSImage+TemplateDrawing.h"
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
@@ -25,6 +26,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImageCell.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSKeyedArchiver.h>
+
+static BOOL _isDarkDrawingAppearance(void) {
+    NSAppearanceName name = [[NSAppearance currentDrawingAppearance]
+        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+    return [name isEqualToString: NSAppearanceNameDarkAqua];
+}
 
 @implementation NSImageCell
 
@@ -244,9 +251,15 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         // QUIRK: an image view draws a template image in black at 50 % opacity (light appearance).
         // Evidence: black-box renders on macOS 10.14.4 (tier 2).
         // Test: tests/appkit-template-image-tint.m (test_quirk_template_image_colours)
+        // QUIRK: with the dark appearance the template image is drawn in white at 50 % opacity (light appearance as
+        // above). Not documented beyond "tinted for the effective appearance" (NSImage isTemplate). Evidence:
+        // black-box renders of an image view over a dark backdrop on macOS 10.14.4 and 26.7.3 (tier 2): light neutral
+        // ink, about 0.66 luminance over a 0.20 backdrop.
+        // Test: tests/appkit-template-image-dark-appearance.m (test_template_image_view_suits_appearance)
         if ([image isKindOfClass: [NSImage class]] && [image isTemplate])
             [image _drawTemplateInRect: drawInRect
-                                 color: [NSColor colorWithCalibratedWhite: 0.0 alpha: 0.5]
+                                 color: [NSColor colorWithCalibratedWhite: _isDarkDrawingAppearance() ? 1.0 : 0.0
+                                                                    alpha: 0.5]
                               fraction: 1.0];
         else
             [image drawInRect: drawInRect
