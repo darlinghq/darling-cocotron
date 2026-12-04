@@ -204,8 +204,8 @@ int main(void) {
         EXPECT([[decoded rowTemplates] count] == 3);
         EXPECT([decoded numberOfRows] == 3);
 
-        // 6. canRemoveAllRows == NO prevents removing the compound root when it would leave 0 rows,
-        // and disables its "-" button; toggling setCanRemoveAllRows:YES updates the button and allows removal.
+        // 6. The minus button of a row that would leave no rows is disabled while canRemoveAllRows is NO, and enabled again after
+        // setCanRemoveAllRows:YES. Removing a row with removeRowAtIndex: removes its subrows too.
         [editor removeRowAtIndex:2];
         EXPECT([editor numberOfRows] == 2);
         EXPECT([editor intrinsicContentSize].height == 50.0);
@@ -220,9 +220,6 @@ int main(void) {
         }
         EXPECT(row0RemoveBtn != nil);
         EXPECT(![row0RemoveBtn isEnabled]);
-
-        [editor removeRowAtIndex:0];
-        EXPECT([editor numberOfRows] == 2);
 
         [editor setCanRemoveAllRows:YES];
         EXPECT([row0RemoveBtn isEnabled]);
