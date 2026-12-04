@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <string.h>
 
+extern uint32_t dyld_get_program_sdk_version(void);
+
 // Declared here so that the test also builds against headers that predate
 // them; the signatures are the public ones.
 @interface NSView (ViewGeometryTest)
@@ -74,14 +76,12 @@ static BOOL rectIs(NSRect r, CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
            r.size.height == h;
 }
 
-// QUIRK pin: macOS 10.14 mirrors the y axis of a flipped layer-backed view
-// within its bounds when converting to layer coordinates; macOS 11 and later
-// return the value unchanged. Darling follows 10.14.
+// QUIRK pin: a program linked against SDK 10.7 or earlier gets layers laid out as the old AppKit did, where the y axis of a
+// flipped layer-backed view is mirrored within its bounds when converting to layer coordinates (macOS 10.14.4); a program
+// linked against SDK 10.8 or later gets the value unchanged (macOS 10.14.4 and 26.7.3). See layersUseGeometryFlipped in
+// NSView.m; appkit-layer-flipped-geometry-sdk checks the two layouts of the layers themselves.
 static BOOL mirrorsFlippedViews(void) {
-    if ([[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"])
-        return YES;
-    NSOperatingSystemVersion v = [[NSProcessInfo processInfo] operatingSystemVersion];
-    return v.majorVersion == 10;
+    return dyld_get_program_sdk_version() < 0x000a0800;
 }
 
 int main(void) {

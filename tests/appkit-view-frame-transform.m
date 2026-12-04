@@ -8,7 +8,8 @@
  *
  * The frame transform turns the view about its frame origin (macOS 26.7.3 and 10.14.4 draw a 40 x 20 view at (100, 100) turned
  * by a quarter turn in x 80..100 and 40 points of y from the origin): the layer of a layer-backed view gets the transform,
- * mirrored in y for a view in a flipped superview. The mask view becomes the mask of the layer of a layer-backed view.
+ * mirrored in y for a view in a flipped superview of a program linked against SDK 10.7 or earlier (the layers of a program
+ * linked against a later SDK have flipped coordinates of their own instead). The mask view becomes the mask of the layer of a layer-backed view.
  *
  * Needs a display. No ARC. Prints PASS/FAIL lines.
  */
@@ -16,6 +17,8 @@
 #import <QuartzCore/QuartzCore.h>
 #include <stdio.h>
 #include <math.h>
+
+extern uint32_t dyld_get_program_sdk_version(void);
 
 @interface NSView (FrameTransformTestDeclaration)
 - (CGAffineTransform) frameTransform;
@@ -115,7 +118,10 @@ int main(void) { @autoreleasepool {
                  "a mask view set before the layer is its mask");
     expectResult(!CGAffineTransformIsIdentity([[plain layer] affineTransform]), "a frame transform set before the layer is in it");
 
-    // In a flipped superview the layer's anchor point is (0,1), and the view still turns about its center.
+    // In a flipped superview a program linked against SDK 10.7 or earlier gets a layer anchored at its top (0,1), whose
+    // transform is mirrored in y; one linked against a later SDK gets the layer and the transform of an unflipped superview
+    // (the layer's own coordinates are flipped, see layersUseGeometryFlipped in NSView.m).
+    BOOL oldLayout = dyld_get_program_sdk_version() < 0x000a0800;
     FlippedView *flipped = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
     NSView *inFlipped = [[NSView alloc] initWithFrame:NSMakeRect(10, 10, 40, 20)];
     [flipped addSubview:inFlipped];
@@ -123,15 +129,17 @@ int main(void) { @autoreleasepool {
     [flipped setWantsLayer:YES];
     [inFlipped setFrameTransform:quarterTurn];
     CALayer *flippedLayer = [inFlipped layer];
-    expectResult(flippedLayer != nil && [flippedLayer anchorPoint].y == 1, "the layer in a flipped view is anchored at its top");
+    expectResult(flippedLayer != nil && [flippedLayer anchorPoint].y == (oldLayout ? 1 : 0),
+                 oldLayout ? "the layer in a flipped view is anchored at its top" : "the layer in a flipped view is anchored at its origin");
     CGAffineTransform ft = [flippedLayer affineTransform];
-    expectResult(nearTransform(ft, CGAffineTransformMake(0, -1, 1, 0, 0, 0)), "the transform is mirrored in y in a flipped view");
-    // The transform is in the coordinates of the flipped superview (y down), the layer's are y up: a quarter turn that takes
-    // right to below on the screen takes right to the negative y of the layer.
-    expectResult(nearPoint(CGPointApplyAffineTransform(CGPointMake(10, 0), ft), CGPointMake(0, -10)),
+    expectResult(nearTransform(ft, oldLayout ? CGAffineTransformMake(0, -1, 1, 0, 0, 0) : quarterTurn),
+                 oldLayout ? "the transform is mirrored in y in a flipped view" : "the transform is the view's in a flipped view");
+    // The transform is in the coordinates of the flipped superview (y down). With the old layout the layer's are y up: a
+    // quarter turn that takes right to below on the screen takes right to the negative y of the layer.
+    expectResult(nearPoint(CGPointApplyAffineTransform(CGPointMake(10, 0), ft), oldLayout ? CGPointMake(0, -10) : CGPointMake(0, 10)),
                  "a point right of the origin turns below it in a flipped view");
     [inFlipped setFrameTransform:CGAffineTransformMakeTranslation(0, 7)];
-    expectResult(near([[inFlipped layer] affineTransform].ty, -7) && near([[inFlipped layer] affineTransform].tx, 0),
+    expectResult(near([[inFlipped layer] affineTransform].ty, oldLayout ? -7 : 7) && near([[inFlipped layer] affineTransform].tx, 0),
                  "a translation down in a flipped view moves the layer down");
     [inFlipped setFrameTransform:CGAffineTransformIdentity];
     [view setFrameTransform:CGAffineTransformMakeTranslation(0, 7)];

@@ -11,8 +11,11 @@
  * frame is the view frame mirrored within the superview's bounds (y up).
  * Under a plain superview the layer frame equals the view frame. After the
  * flipped superview's size changes, its sublayers are placed again.
- * (macOS 26 reaches the same screen result with geometryFlipped layers; the
- * older layout is the one checked, see the QUIRK in NSView.m.)
+ * (Programs linked against SDK 10.8 or later get layers with the frames of
+ * their views and geometryFlipped instead, as on macOS 26; the older layout is
+ * the one checked here, so the test is linked against SDK 10.7 or earlier, as
+ * the default recipe's SDK 10.6 is; see the QUIRK at layersUseGeometryFlipped
+ * in NSView.m and appkit-layer-flipped-geometry-sdk.)
  *
  * The test also builds a layer-backed scroll view with a table and its header
  * and checks that the header's layer is at the top of the scroll view's
@@ -33,6 +36,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+extern uint32_t dyld_get_program_sdk_version(void);
 
 #define TITLE "layer-flipped-superview"
 
@@ -159,6 +164,12 @@ static void checkPixels(const char *name, const char *grab, const struct point *
 
 int main(void)
 {
+	// The layout checked here is the one of a program linked against SDK 10.7 or earlier; later SDKs get the layout
+	// appkit-layer-flipped-geometry-sdk checks.
+	if (dyld_get_program_sdk_version() >= 0x000a0800) {
+		printf("SKIP: linked against SDK 10.8 or later\n");
+		return 0;
+	}
 	@autoreleasepool {
 		[NSApplication sharedApplication];
 		NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 400, 300)

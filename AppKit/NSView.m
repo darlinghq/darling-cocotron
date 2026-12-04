@@ -45,6 +45,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSViewBackingLayer.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSWindowController.h>
@@ -898,18 +899,36 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
     }
 }
 
-// Places the layer in its superlayer. Layer coordinates have their y axis
-// pointing up, so in the layer of a flipped superview the layer is mirrored
-// within the superview's bounds: it hangs from its top-left corner (anchor
-// point 0, 1), which goes to where the view's frame origin is on screen.
-// QUIRK: macOS 10.14 places sublayers in a flipped superview like this, and
-// the sublayers keep their positions when their own view is flipped. macOS 26
+// Which layer geometry the layers of the views have: the layout of the old AppKit, where it never sets geometryFlipped and
+// mirrors the position of a layer by hand in a flipped superview, or the layout of today's one, where every layer has the frame
+// of its view and geometryFlipped marks a view whose flipping differs from its superview's. The program's linked SDK decides.
+// QUIRK: macOS chooses the layout by the SDK the program was linked against, which the public API does not document. Evidence:
+// black-box observation of the layer of a flipped and of a plain view in layer-backed trees of several shapes (tier 2): on
+// macOS 10.14.4 (x86_64 and i386) a program linked against SDK 10.7 or earlier gets the old layout, one linked against SDK 10.8
+// to 26.0 the new layout; on macOS 26.7.3 programs linked against SDK 10.6 to 26.0 all get the new one. The old layout is
+// followed for the SDKs where Mojave has it, as the older system is the wider one. A program that records no SDK version counts
+// as old.
+// Tests: appkit-layer-flipped-geometry-sdk (both layouts, selected by the SDK it is linked against),
+// appkit-layer-flipped-superview and appkit-layer-flipped-view-own-layer (the old layout).
+static BOOL layersUseGeometryFlipped(void) {
+    static BOOL decided, value;
+
+    if (!decided) {
+        value = NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_8);
+        decided = YES;
+    }
+    return value;
+}
+
+// Places the layer in its superlayer. In the old layout the layer has its y axis pointing up, so in the layer of a
+// flipped superview the layer is mirrored within the superview's bounds: it hangs from its top-left corner (anchor point 0, 1),
+// which goes to where the view's frame origin is on screen.
+// QUIRK: the old layout places sublayers in a flipped superview like this, and
+// the sublayers keep their positions when their own view is flipped. The new one
 // instead keeps every layer frame equal to the view frame and sets
 // geometryFlipped on the layer of a view whose flipping differs from its
-// superview's. Both put the subviews in the same places on screen; the older
-// behaviour is followed, as convertPointToLayer: does. Evidence: black-box
-// observation on macOS 10.14.4 and 26.7.3 (tier 2), a flipped layer-backed
-// view with plain and flipped subviews. Where the flipped superview's bounds
+// superview's (see layersUseGeometryFlipped, which picks one of the two and
+// has the evidence). Both put the subviews in the same places on screen. Where the flipped superview's bounds
 // origin is not zero, the mirroring here also takes that origin in, as the
 // superview's layer has the same bounds as the view.
 // Test: tests/appkit-layer-flipped-superview.m
@@ -920,7 +939,17 @@ static void configureLayerPosition(NSView *self) {
     if (layer == nil)
         return;
 
-    if ([layer superlayer] == nil) {
+    if (layersUseGeometryFlipped()) {
+        // The layer is where the view's frame is, in the coordinates of the superview's layer, which have the flipping of
+        // the superview, and the layer is flipped back when the view's own coordinates differ from those. The root of a layer
+        // tree that has a native window of its own is placed by that window, which is at the view's place.
+        BOOL root = NS_EXTRA(NSView, self)->_layerContext != nil;
+        BOOL superFlipped = !root && [layer superlayer] != nil && superview != nil && [superview isFlipped];
+
+        [layer setAnchorPoint: CGPointMake(0, 0)];
+        [layer setPosition: root ? CGPointMake(0, 0) : self->_frame.origin];
+        [layer setGeometryFlipped: [self isFlipped] != superFlipped];
+    } else if ([layer superlayer] == nil) {
         [layer setAnchorPoint: CGPointMake(0, 0)];
         [layer setPosition: CGPointMake(0, 0)];
     } else if (superview != nil && [superview isFlipped]) {
@@ -936,17 +965,21 @@ static void configureLayerPosition(NSView *self) {
 }
 
 // -setFrameTransform: turns the view about its frame origin, in the coordinates of its superview. The layer turns about its
-// anchor point, which is the layer's position (see configureLayerPosition), so the transform is the layer's own. Layer
-// coordinates have their y axis pointing up, so for the layer of a view in a flipped superview the transform is mirrored
-// (F * M * F, F = scale(1, -1)): a quarter turn then still goes the same way on the screen, and a translation along y still
-// goes down.
+// anchor point, which is the layer's position (see configureLayerPosition), so the transform is the layer's own. In the new
+// layout the layer is placed in the coordinates of the superview's layer, which have the superview's flipping, so the
+// transform is the view's. In the old layout layer coordinates have their y axis pointing up, so for the layer of a
+// view in a flipped superview the transform is mirrored (F * M * F, F = scale(1, -1)): a quarter turn then still goes the same
+// way on the screen, and a translation along y still goes down.
 // QUIRK: the origin of the view stays where it is and the rest turns about it, not the center of the view. Not documented (a
 // private method). Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): a 40 x 20 view with its frame origin at (100, 100)
 // in an unflipped and in a flipped superview, turned by a quarter turn, covers x 80..100 and 40 points of y starting at the
 // origin (up in the unflipped superview, down in the flipped one), which is the box a turn about the frame origin gives; a
 // translation of 10 in y moves it 10 up, or 10 down in the flipped superview. The layer there has anchor point (0, 0),
-// position (100, 100) and the transform as its affine transform (10.14.4 draws the same boxes with a view that has
-// no layer; there is no maskView there). Test: appkit-view-frame-transform.
+// position (100, 100) and, in the new layout (26.7.3, and 10.14.4 for a program linked against SDK 10.8 or later), the view's
+// transform as its affine transform in the flipped superview too (the layer's own coordinates are flipped there, see
+// layersUseGeometryFlipped), and the mirrored one in the old layout (10.14.4, SDK 10.7 or earlier; 10.14.4 draws the same
+// boxes with a view that has no layer; there is no maskView there).
+// Test: appkit-view-frame-transform, appkit-layer-flipped-geometry-sdk.
 static void configureLayerFrameTransform(NSView *self) {
     CALayer *layer = self->_layer;
 
@@ -954,7 +987,7 @@ static void configureLayerFrameTransform(NSView *self) {
         return;
 
     CGAffineTransform m = NS_EXTRA(NSView, self)->_frameTransform;
-    if ([layer superlayer] != nil && [self->_superview isFlipped]) {
+    if (!layersUseGeometryFlipped() && [layer superlayer] != nil && [self->_superview isFlipped]) {
         CGAffineTransform flip = CGAffineTransformMakeScale(1, -1);
         m = CGAffineTransformConcat(CGAffineTransformConcat(flip, m), flip);
     }
@@ -985,9 +1018,9 @@ static inline void configureLayerGeometry(NSView *self) {
     [layer setBounds: self->_bounds];
     configureLayerFrameTransform(self);
 
-    // The sublayers of a flipped view are placed from its bounds, so they
+    // In the old layout the sublayers of a flipped view are placed from its bounds, so they
     // move when the bounds change even if the subviews' frames stay.
-    if ([self isFlipped])
+    if (!layersUseGeometryFlipped() && [self isFlipped])
         for (NSView *child in self->_subviews)
             configureLayerPosition(child);
 
@@ -3200,6 +3233,11 @@ static char inputContextKey;
             [_layer release];
             _layer = value;
 
+            // The new layout puts a layer set in place of another one where the view is at once; the old one leaves it
+            // unplaced until the view is next placed (observed on 10.14.4 with SDK 10.7 and SDK 10.14).
+            if (layersUseGeometryFlipped())
+                configureLayerGeometry(self);
+
             // The CALayerContext is created on the wantsLayer path
             // (-_addLayerToSuperlayer), so replacing the layer here left the new
             // layer without one. A CAMetalLayer with no context cannot vend
@@ -4816,15 +4854,15 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     NS_EXTRA(NSView, self)->_layerUsesCoreImageFilters = flag;
 }
 
-// The layer's y axis points up, so a flipped view's y axis is mirrored within
-// its bounds to get to layer coordinates (and back, which is the same
-// mirroring).
-// QUIRK: macOS 10.14 mirrors like this; macOS 26 returns the value unchanged
-// for a layer-backed flipped view. We follow the older behaviour, as the
-// older platform is the wider one. Evidence: black-box observation on macOS
-// 10.14.4 and 26.7.3 (tier 2). Test: appkit-view-geometry-api.
+// In the old layout the layer's y axis points up, so a flipped view's y axis is mirrored within its bounds to get to
+// layer coordinates (and back, which is the same mirroring). In the new layout the layer's own coordinates are
+// flipped like the view's (geometryFlipped), so the value is unchanged.
+// QUIRK: the old layout mirrors like this; the new one returns the value unchanged for a layer-backed flipped view. Which one
+// applies follows the layer layout, see layersUseGeometryFlipped. Evidence: black-box observation on macOS 10.14.4 (x86_64
+// and i386, SDK 10.7: mirrored, SDK 10.14: unchanged) and 26.7.3 (unchanged), tier 2.
+// Test: appkit-view-geometry-api (old layout), appkit-layer-flipped-geometry-sdk (both).
 - (NSPoint) _layerPoint: (NSPoint) point {
-    if ([self layer] == nil || ![self isFlipped])
+    if ([self layer] == nil || ![self isFlipped] || layersUseGeometryFlipped())
         return point;
     NSRect bounds = [self bounds];
     point.y = NSMinY(bounds) + NSMaxY(bounds) - point.y;
@@ -4848,7 +4886,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 }
 
 - (NSRect) convertRectToLayer: (NSRect) rect {
-    if ([self layer] == nil || ![self isFlipped])
+    if ([self layer] == nil || ![self isFlipped] || layersUseGeometryFlipped())
         return rect;
     NSRect bounds = [self bounds];
     rect.origin.y = NSMinY(bounds) + NSMaxY(bounds) - NSMaxY(rect);
