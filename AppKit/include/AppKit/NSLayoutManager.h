@@ -238,7 +238,6 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 
 - (NSUInteger) glyphIndexForCharacterAtIndex: (NSUInteger) charIndex;
 - (NSUInteger) characterIndexForGlyphAtIndex: (NSUInteger) glyphIndex;
-- (NSUInteger) glyphIndexForCharacterAtIndex: (NSUInteger) charIndex;
 - (NSRange) characterRangeForGlyphRange: (NSRange) glyphRange
                        actualGlyphRange: (null_unspecified NSRange *) actualGlyphRange;
 - (null_unspecified NSRect *) rectArrayForCharacterRange: (NSRange) characterRange

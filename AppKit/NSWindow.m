@@ -2173,8 +2173,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_showsResizeIndicator = value;
 }
 
+// QUIRK: setting the property has no effect, showsToolbarButton keeps answering NO (with or without a toolbar, before and after the
+// window is shown). The property is deprecated and its behaviour is not documented. Evidence: black-box observation on macOS 10.14.4 and
+// 26.7.3 (tier 2). Test: tests/appkit-recessed-pulldown-aqua-controls.m (section 5)
 - (void) setShowsToolbarButton: (BOOL) value {
-    NS_EXTRA(NSWindow, self)->_showsToolbarButton = value;
 }
 
 - (void) setContentResizeIncrements: (NSSize) value {
