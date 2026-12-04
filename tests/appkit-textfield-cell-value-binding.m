@@ -115,13 +115,15 @@ int main(void) {
             NSCell *c1 = [table preparedCellAtColumn: 0 row: 1];
             CHECK([[c1 objectValue] isEqual: [NSNumber numberWithInt: 99]]);
 
-            // Reverse write from cell back through _NSMultipleValueBinder
-            [c1 setObjectValue: [NSNumber numberWithInt: 777]];
-            id colBinder = [col performSelector: @selector(_binderForBinding:create:)
-                                     withObject: @"value"
-                                     withObject: nil];
-            [colBinder applyFromCell: c1 inRow: 1];
-            CHECK([[row1 val] isEqual: [NSNumber numberWithInt: 777]]);
+            // Reverse write from cell back through Darling's multiple value binder (not on macOS)
+            if ([col respondsToSelector: @selector(_binderForBinding:create:)]) {
+                [c1 setObjectValue: [NSNumber numberWithInt: 777]];
+                id colBinder = [col performSelector: @selector(_binderForBinding:create:)
+                                         withObject: @"value"
+                                         withObject: nil];
+                [colBinder applyFromCell: c1 inRow: 1];
+                CHECK([[row1 val] isEqual: [NSNumber numberWithInt: 777]]);
+            }
         } @catch (NSException *e) {
             raised = YES;
             fprintf(stderr, "Table exception: %s: %s\n", [[e name] UTF8String], [[e reason] UTF8String]);

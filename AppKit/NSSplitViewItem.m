@@ -196,12 +196,13 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         NS_EXTRA(NSSplitViewItem, self)->_holdingPriority = [coder decodeFloatForKey: @"NSHoldingPriority"];
     NS_EXTRA(NSSplitViewItem, self)->_collapsed = [coder decodeBoolForKey: @"NSCollapsed"];
     NS_EXTRA(NSSplitViewItem, self)->_behavior = [coder decodeIntegerForKey: @"NSBehavior"];
-    if ([coder containsValueForKey: @"NSTitlebarSeparatorStyle"])
+    // The keys of the two newer properties are those of macOS 26.7.3's keyed archive of an item.
+    if ([coder containsValueForKey: @"NSSplitViewItemTitlebarSeparatorStyle"])
         NS_EXTRA(NSSplitViewItem, self)->_titlebarSeparatorStyle =
-                (NSTitlebarSeparatorStyle)[coder decodeIntegerForKey: @"NSTitlebarSeparatorStyle"];
-    if ([coder containsValueForKey: @"NSAutomaticallyAdjustsSafeAreaInsets"])
+                (NSTitlebarSeparatorStyle)[coder decodeIntegerForKey: @"NSSplitViewItemTitlebarSeparatorStyle"];
+    if ([coder containsValueForKey: @"NSSplitViewItemAutomaticallyAdjustsSafeAreaInsets"])
         NS_EXTRA(NSSplitViewItem, self)->_automaticallyAdjustsSafeAreaInsets =
-                [coder decodeBoolForKey: @"NSAutomaticallyAdjustsSafeAreaInsets"];
+                [coder decodeBoolForKey: @"NSSplitViewItemAutomaticallyAdjustsSafeAreaInsets"];
     // The limits of a decoded item start from those of its behavior; they are not decoded (their keys are
     // not documented).
     NSSplitViewItemBehavior behavior = NS_EXTRA(NSSplitViewItem, self)->_behavior;
@@ -225,9 +226,9 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     [coder encodeInteger: NS_EXTRA(NSSplitViewItem, self)->_behavior
                   forKey: @"NSBehavior"];
     [coder encodeInteger: NS_EXTRA(NSSplitViewItem, self)->_titlebarSeparatorStyle
-                  forKey: @"NSTitlebarSeparatorStyle"];
+                  forKey: @"NSSplitViewItemTitlebarSeparatorStyle"];
     [coder encodeBool: NS_EXTRA(NSSplitViewItem, self)->_automaticallyAdjustsSafeAreaInsets
-               forKey: @"NSAutomaticallyAdjustsSafeAreaInsets"];
+               forKey: @"NSSplitViewItemAutomaticallyAdjustsSafeAreaInsets"];
 }
 
 - (void) dealloc {

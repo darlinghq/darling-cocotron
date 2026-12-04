@@ -630,7 +630,6 @@ static CGFloat accessoryAreaBottom(void) {
     else
         [_sidebar deselectAll: nil];
     _updatingSidebar = NO;
-    [_sidebar setNeedsDisplay: YES];
 }
 
 // A double-click is two clicks on one listing. The window system counts clicks at one place in quick succession
