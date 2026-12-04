@@ -22,6 +22,7 @@ set_property(SOURCE
 	CGAffineTransform.m
 	CGBitmapContext.m
 	CGColor.m
+	CGColorConversionInfo.m
 	CGColorSpace.m
 	CGColorTransform.m
 	CGContext.m
@@ -95,6 +96,7 @@ set(CoreGraphics_sources
 	CGAffineTransform.m
 	CGBitmapContext.m
 	CGColor.m
+	CGColorConversionInfo.m
 	CGColorSpace.m
 	CGColorTransform.m
 	CGContext.m
