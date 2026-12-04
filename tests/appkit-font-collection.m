@@ -5,9 +5,9 @@
 // archives that do not hold what a collection writes), the locale collection and the in-process
 // named collections (https://developer.apple.com/documentation/appkit/nsfontcollection).
 //
-// The expectations follow the documented contract. Where the documentation is silent and the
-// implementation made a GUESS (see NSFontCollection.m), the lines below say "guess" and pin only
-// what the implementation does. Which fonts support which language depends on the fonts installed,
+// The expectations follow the documented contract. Where the documentation is silent, the lines marked "quirk"
+// pin what the public API does on macOS 26.7.3 and 10.14.4 (see NSFontCollection.m); the lines marked "guess"
+// pin only what the implementation does. Which fonts support which language depends on the fonts installed,
 // so the locale lines compare the answers with each other and with the unfiltered list.
 // Build: clang -fobjc-arc -framework AppKit -framework CoreText appkit-font-collection.m
 #import <AppKit/AppKit.h>
@@ -169,8 +169,9 @@ int main(void) {
         [mutableCollection setQueryDescriptors: @[familyQuery(family)]];
         EXPECT([[mutableCollection matchingDescriptors] count] == [familyMatches count], "mutable: set query descriptors");
         [mutableCollection setQueryDescriptors: nil];
-        EXPECT([mutableCollection queryDescriptors] == nil && [[mutableCollection matchingDescriptors] count] == [allMatches count],
-               "mutable: nil query descriptors list every font (guess, as CTFontCollection does)");
+        // quirk: nil query descriptors (macOS 26.7.3 and 10.14.4)
+        EXPECT([[mutableCollection queryDescriptors] count] == 0 && [[mutableCollection matchingDescriptors] count] == 0,
+               "mutable: quirk, nil query descriptors leave a collection that matches nothing");
 
         // ---- exclusion descriptors
         NSMutableFontCollection *excluding = [NSMutableFontCollection fontCollectionWithAllAvailableDescriptors];
@@ -304,8 +305,8 @@ int main(void) {
         EXPECT(unsupported != nil && [unsupported matchingDescriptors] == nil, "locale: a language no installed face supports gives an empty collection");
         NSLocale *noLanguage = [NSLocale localeWithLocaleIdentifier: @""];
         if ([[noLanguage objectForKey: NSLocaleLanguageCode] length] == 0)
-            EXPECT([[[NSFontCollection fontCollectionWithLocale: noLanguage] matchingDescriptors] count] == [allMatches count],
-                   "locale: no language code gives all available descriptors (guess)");
+            EXPECT([[NSFontCollection fontCollectionWithLocale: noLanguage] matchingDescriptors] == nil,
+                   "locale: quirk, no language code gives a collection that matches nothing (macOS 26.7.3, 10.14.4)");
 
         // ---- named collections (in-process only, GUESS for everything the documentation leaves open)
         __block NSDictionary *notified = nil;
@@ -316,14 +317,20 @@ int main(void) {
                                                                         notified = [notification userInfo];
                                                                     }];
         EXPECT([NSFontCollection fontCollectionWithName: @"Test Collection"] == nil, "names: unknown name has no collection");
-        EXPECT([NSFontCollection fontCollectionWithName: NSFontCollectionUser] == nil, "names: nothing shown as the user collection yet");
+        // quirk: standard names (macOS 26.7.3 and 10.14.4 give collections for these, the last three empty or nearly so)
+        EXPECT([NSFontCollection fontCollectionWithName: NSFontCollectionFavorites] != nil &&
+                       [[NSFontCollection fontCollectionWithName: NSFontCollectionFavorites] matchingDescriptors] == nil &&
+                       [NSFontCollection fontCollectionWithName: NSFontCollectionRecentlyUsed] != nil &&
+                       [NSFontCollection fontCollectionWithName: NSFontCollectionUser] != nil,
+               "names: quirk, the favorites, recents and user names resolve before anything is shown");
         EXPECT([[NSFontCollection fontCollectionWithName: NSFontCollectionAllFonts] matchingDescriptors].count == allMatches.count, "names: the all-fonts name");
 
         NSFontCollectionActionTypeKey shownAction = NSFontCollectionWasShown;
         NSFontCollectionUserInfoKey nameKey = NSFontCollectionNameKey;
         NSFontCollectionMatchingOptionKey optionKey = NSFontCollectionRemoveDuplicatesOption;
         EXPECT([shownAction length] > 0 && [nameKey length] > 0 && [optionKey length] > 0, "names: the typed keys are strings");
-        EXPECT([[NSFontCollection allFontCollectionNames] isEqualToArray: @[NSFontCollectionAllFonts]], "names: only the all-fonts name before anything is shown (guess)");
+        NSArray *standardNames = @[NSFontCollectionAllFonts, NSFontCollectionUser, NSFontCollectionFavorites, NSFontCollectionRecentlyUsed];
+        EXPECT([[NSFontCollection allFontCollectionNames] isEqualToArray: standardNames], "names: quirk, the four standard names before anything is shown");
 
         NSError *error = nil;
         EXPECT([NSFontCollection showFontCollection: byFamily withName: @"Test Collection" visibility: NSFontCollectionVisibilityProcess error: &error],
@@ -332,11 +339,12 @@ int main(void) {
                        [[notified objectForKey: NSFontCollectionNameKey] isEqual: @"Test Collection"] &&
                        [[notified objectForKey: NSFontCollectionVisibilityKey] unsignedIntegerValue] == NSFontCollectionVisibilityProcess,
                "names: show notification");
-        EXPECT([[NSFontCollection allFontCollectionNames] isEqualToArray: ([@[NSFontCollectionAllFonts, @"Test Collection"] sortedArrayUsingSelector: @selector(compare:)])],
-               "names: a shown collection is listed with the all-fonts name");
+        EXPECT([[NSFontCollection allFontCollectionNames] isEqualToArray: [standardNames arrayByAddingObject: @"Test Collection"]],
+               "names: quirk, a shown collection is listed after the standard names");
         NSFontCollection *shown = [NSFontCollection fontCollectionWithName: @"Test Collection"];
         EXPECT([[shown matchingDescriptors] count] == [familyMatches count], "names: the shown collection is found");
-        EXPECT([NSFontCollection fontCollectionWithName: @"Test Collection" visibility: NSFontCollectionVisibilityUser] == nil, "names: visibility is respected");
+        EXPECT([NSFontCollection fontCollectionWithName: @"Test Collection" visibility: NSFontCollectionVisibilityUser] != nil,
+               "names: quirk, lookup finds a collection shown with the process visibility whichever visibility it names");
         NSMutableFontCollection *shownMutable = [NSMutableFontCollection fontCollectionWithName: @"Test Collection"];
         EXPECT([shownMutable isKindOfClass: [NSMutableFontCollection class]], "names: mutable lookup answers a mutable collection");
         [shownMutable setQueryDescriptors: @[]];
@@ -352,26 +360,32 @@ int main(void) {
         EXPECT([NSFontCollection fontCollectionWithName: @"Test Collection"] == nil && [NSFontCollection fontCollectionWithName: @"Renamed"] != nil,
                "names: renamed");
         error = nil;
-        EXPECT(![NSFontCollection renameFontCollectionWithName: @"Test Collection" visibility: NSFontCollectionVisibilityProcess toName: @"Other" error: &error] &&
-                       error != nil,
-               "names: renaming an absent collection fails with an error");
+        EXPECT([NSFontCollection renameFontCollectionWithName: @"Test Collection" visibility: NSFontCollectionVisibilityProcess toName: @"Other" error: &error] &&
+                       error == nil && [NSFontCollection fontCollectionWithName: @"Other"] == nil,
+               "names: quirk, renaming an absent collection succeeds and creates nothing");
         EXPECT([NSFontCollection showFontCollection: all withName: @"Taken" visibility: NSFontCollectionVisibilityProcess error: NULL], "names: show another");
         error = nil;
-        EXPECT(![NSFontCollection renameFontCollectionWithName: @"Renamed" visibility: NSFontCollectionVisibilityProcess toName: @"Taken" error: &error] && error != nil &&
-                       [NSFontCollection fontCollectionWithName: @"Renamed"] != nil,
-               "names: renaming onto a shown name fails and changes nothing (guess)");
+        EXPECT([NSFontCollection renameFontCollectionWithName: @"Renamed" visibility: NSFontCollectionVisibilityProcess toName: @"Taken" error: &error] && error == nil &&
+                       [NSFontCollection fontCollectionWithName: @"Renamed"] == nil &&
+                       [[[NSFontCollection fontCollectionWithName: @"Taken"] matchingDescriptors] count] == [familyMatches count],
+               "names: quirk, renaming onto a shown name replaces it");
 
-        EXPECT([NSFontCollection hideFontCollectionWithName: @"Renamed" visibility: NSFontCollectionVisibilityProcess error: &error], "names: hide");
+        EXPECT([NSFontCollection hideFontCollectionWithName: @"Taken" visibility: NSFontCollectionVisibilityProcess error: &error], "names: hide");
         EXPECT([[notified objectForKey: NSFontCollectionActionKey] isEqual: NSFontCollectionWasHidden], "names: hide notification");
-        EXPECT([NSFontCollection fontCollectionWithName: @"Renamed"] == nil, "names: hidden");
+        EXPECT([NSFontCollection fontCollectionWithName: @"Taken"] == nil, "names: hidden");
         error = nil;
-        EXPECT(![NSFontCollection hideFontCollectionWithName: @"Renamed" visibility: NSFontCollectionVisibilityProcess error: &error] && error != nil,
-               "names: hiding an absent collection fails with an error");
+        EXPECT([NSFontCollection hideFontCollectionWithName: @"Taken" visibility: NSFontCollectionVisibilityProcess error: &error] && error == nil,
+               "names: quirk, hiding an absent collection succeeds");
+        EXPECT([NSFontCollection showFontCollection: all withName: @"Taken" visibility: NSFontCollectionVisibilityProcess error: NULL], "names: show another again");
         EXPECT([NSFontCollection showFontCollection: all withName: @"Twice" visibility: NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser error: NULL], "names: show in two scopes");
-        EXPECT(([[NSFontCollection allFontCollectionNames] indexOfObject: @"Twice"] != NSNotFound && [[NSFontCollection allFontCollectionNames] count] == 3),
+        EXPECT(([[NSFontCollection allFontCollectionNames] indexOfObject: @"Twice"] != NSNotFound && [[NSFontCollection allFontCollectionNames] count] == 6),
                "names: a name shown in two scopes is listed once");
         EXPECT([NSFontCollection hideFontCollectionWithName: @"Twice" visibility: NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser error: NULL], "names: hide the two scopes");
         EXPECT([NSFontCollection hideFontCollectionWithName: @"Taken" visibility: NSFontCollectionVisibilityProcess error: NULL], "names: hide the other");
+        EXPECT([NSFontCollectionRemoveDuplicatesOption isEqual: @"NSCTFontCollectionRemoveDuplicatesOption"] &&
+                       [NSFontCollectionActionKey isEqual: @"NSFontCollectionAction"] &&
+                       [NSFontCollectionOldNameKey isEqual: @"NSFontCollectionOldName"],
+               "constants: quirk, the string values observed on macOS 26.7.3 and 10.14.4");
         [[NSNotificationCenter defaultCenter] removeObserver: observer];
     }
 

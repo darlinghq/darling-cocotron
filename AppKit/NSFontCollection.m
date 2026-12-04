@@ -27,14 +27,15 @@
 // and runs the matching against the installed fonts. This class adds the Foundation-typed API,
 // the locale collection and the named-collection registry.
 //
-// GUESS: macOS behavior beyond what the public documentation says has not been probed; every such
-// choice below carries its own GUESS comment.
+// The string values of the option keys, the notification and its user info keys and actions, and the registry
+// behaviour below are what the public constants and calls give on macOS 26.7.3 and 10.14.4 (identical on both,
+// tier 2 black-box observation); the documentation names the constants but not their values. Where a choice
+// beyond that remains it carries a GUESS comment.
+// Test: tests/appkit-font-collection.m
 
-// GUESS: the values of the option keys are their own names (the option names are public, their
-// string values are not documented).
-NSFontCollectionMatchingOptionKey const NSFontCollectionIncludeDisabledFontsOption = @"NSFontCollectionIncludeDisabledFontsOption";
-NSFontCollectionMatchingOptionKey const NSFontCollectionRemoveDuplicatesOption = @"NSFontCollectionRemoveDuplicatesOption";
-NSFontCollectionMatchingOptionKey const NSFontCollectionDisallowAutoActivationOption = @"NSFontCollectionDisallowAutoActivationOption";
+NSFontCollectionMatchingOptionKey const NSFontCollectionIncludeDisabledFontsOption = @"NSCTFontCollectionIncludeDisabledFontsOption";
+NSFontCollectionMatchingOptionKey const NSFontCollectionRemoveDuplicatesOption = @"NSCTFontCollectionRemoveDuplicatesOption";
+NSFontCollectionMatchingOptionKey const NSFontCollectionDisallowAutoActivationOption = @"NSCTFontCollectionDisallowAutoActivationOption";
 
 // The values of the four standard names are the strings a real Mac printed for them
 // (tests/coretext-font-collection-names.c, tier 2 evidence).
@@ -44,11 +45,10 @@ NSFontCollectionName const NSFontCollectionFavorites = @"com.apple.Favorites";
 NSFontCollectionName const NSFontCollectionRecentlyUsed = @"com.apple.Recents";
 
 NSNotificationName const NSFontCollectionDidChangeNotification = @"NSFontCollectionDidChange";
-// GUESS: the values of the user info keys and of the actions are their own names.
-NSFontCollectionUserInfoKey const NSFontCollectionActionKey = @"NSFontCollectionActionKey";
-NSFontCollectionUserInfoKey const NSFontCollectionNameKey = @"NSFontCollectionNameKey";
-NSFontCollectionUserInfoKey const NSFontCollectionOldNameKey = @"NSFontCollectionOldNameKey";
-NSFontCollectionUserInfoKey const NSFontCollectionVisibilityKey = @"NSFontCollectionVisibilityKey";
+NSFontCollectionUserInfoKey const NSFontCollectionActionKey = @"NSFontCollectionAction";
+NSFontCollectionUserInfoKey const NSFontCollectionNameKey = @"NSFontCollectionName";
+NSFontCollectionUserInfoKey const NSFontCollectionOldNameKey = @"NSFontCollectionOldName";
+NSFontCollectionUserInfoKey const NSFontCollectionVisibilityKey = @"NSFontCollectionVisibility";
 NSFontCollectionActionTypeKey const NSFontCollectionWasShown = @"NSFontCollectionWasShown";
 NSFontCollectionActionTypeKey const NSFontCollectionWasHidden = @"NSFontCollectionWasHidden";
 NSFontCollectionActionTypeKey const NSFontCollectionWasRenamed = @"NSFontCollectionWasRenamed";
@@ -284,13 +284,13 @@ static NSFontCollection *collectionForReceiver(Class receiver, NSFontCollection 
 
 // The fonts that support the locale's language: one query for the language (with the script and
 // region the locale has), which CoreText matches against the languages each installed face supports
-// (kCTFontLanguagesAttribute). A locale with no language code gets the collection of all available
-// descriptors (GUESS); a language no installed face supports gets an empty collection.
+// (kCTFontLanguagesAttribute). A locale with no language code, or with a language no installed face supports, gets
+// a collection that matches nothing (observed for the empty locale on macOS 26.7.3 and 10.14.4, tier 2).
 // Test: tests/appkit-font-collection.m (the locale lines), tests/coretext-font-descriptor-languages.c.
 + (NSFontCollection *) fontCollectionWithLocale: (NSLocale *) locale {
     NSString *language = [locale objectForKey: NSLocaleLanguageCode];
-    if ([language length] == 0)
-        return [self fontCollectionWithAllAvailableDescriptors];
+    if (language == nil)
+        language = @"";
     NSMutableString *tag = [NSMutableString stringWithString: language];
     // One at a time: a locale without a script code (en_US, zh_TW) must keep its region.
     NSString *script = [locale objectForKey: NSLocaleScriptCode];
@@ -334,20 +334,17 @@ static NSFontCollection *collectionForReceiver(Class receiver, NSFontCollection 
                          visibility: (NSFontCollectionVisibility) visibility
                               error: (NSError **) error
 {
-    BOOL hidden = NO;
+    // QUIRK: hiding a name that is not shown succeeds with no error and still posts the notification.
+    // Evidence: black-box observation of the public call on macOS 26.7.3 and 10.14.4 (tier 2).
+    // Test: tests/appkit-font-collection.m (quirk: hide of an unknown name)
+    if (name == nil)
+        return failWithError(error, NSFileNoSuchFileError, @"A name is needed.");
     @synchronized(namedCollections()) {
         for (size_t i = 0; i < VISIBILITY_COUNT; i++) {
-            if (!(visibility & visibilityBits[i]))
-                continue;
-            NSMutableDictionary *collections = collectionsOfVisibility(visibilityBits[i], NO);
-            if (name != nil && [collections objectForKey: name] != nil) {
-                [collections removeObjectForKey: name];
-                hidden = YES;
-            }
+            if (visibility & visibilityBits[i])
+                [collectionsOfVisibility(visibilityBits[i], NO) removeObjectForKey: name];
         }
     }
-    if (!hidden)
-        return failWithError(error, NSFileNoSuchFileError, @"No font collection of that name is shown.");
     postChange(NSFontCollectionWasHidden, name, nil, visibility);
     return YES;
 }
@@ -359,43 +356,23 @@ static NSFontCollection *collectionForReceiver(Class receiver, NSFontCollection 
 {
     if (oldName == nil || newName == nil)
         return failWithError(error, NSFileNoSuchFileError, @"Two names are needed.");
-    NSInteger failure = 0;
-    NSString *reason = nil;
+    // QUIRK: renaming a name that is not shown succeeds with no error and still posts the notification, and renaming
+    // onto a name that is already shown replaces that collection. Evidence: black-box observation of the public call
+    // on macOS 26.7.3 and 10.14.4 (tier 2).
+    // Test: tests/appkit-font-collection.m (quirk: rename of an unknown name, rename onto an existing name)
     @synchronized(namedCollections()) {
-        BOOL found = NO;
-        // GUESS: a rename onto a name that is already shown fails and changes nothing.
-        for (size_t i = 0; i < VISIBILITY_COUNT && failure == 0; i++) {
+        for (size_t i = 0; i < VISIBILITY_COUNT; i++) {
             if (!(visibility & visibilityBits[i]))
                 continue;
             NSMutableDictionary *collections = collectionsOfVisibility(visibilityBits[i], NO);
-            if ([collections objectForKey: oldName] == nil)
+            NSFontCollection *collection = [[collections objectForKey: oldName] retain];
+            if (collection == nil)
                 continue;
-            found = YES;
-            if ([collections objectForKey: newName] != nil) {
-                failure = NSFileWriteFileExistsError;
-                reason = @"A font collection of the new name is already shown.";
-            }
-        }
-        if (failure == 0 && !found) {
-            failure = NSFileNoSuchFileError;
-            reason = @"No font collection of that name is shown.";
-        }
-        if (failure == 0) {
-            for (size_t i = 0; i < VISIBILITY_COUNT; i++) {
-                if (!(visibility & visibilityBits[i]))
-                    continue;
-                NSMutableDictionary *collections = collectionsOfVisibility(visibilityBits[i], NO);
-                NSFontCollection *collection = [[collections objectForKey: oldName] retain];
-                if (collection == nil)
-                    continue;
-                [collections removeObjectForKey: oldName];
-                [collections setObject: collection forKey: newName];
-                [collection release];
-            }
+            [collections removeObjectForKey: oldName];
+            [collections setObject: collection forKey: newName];
+            [collection release];
         }
     }
-    if (failure != 0)
-        return failWithError(error, failure, reason);
     postChange(NSFontCollectionWasRenamed, newName, oldName, visibility);
     return YES;
 }
@@ -413,30 +390,42 @@ static NSFontCollection *collectionForReceiver(Class receiver, NSFontCollection 
         return nil;
     NSFontCollection *stored = nil;
     @synchronized(namedCollections()) {
-        // GUESS: with several visibilities, the narrowest scope wins (process, then user, then computer).
+        // QUIRK: a collection shown under a name is found whichever visibility the lookup names (a collection shown
+        // with the process visibility is found with the user visibility). Evidence: black-box observation of the
+        // public call on macOS 26.7.3 and 10.14.4 (tier 2). Test: tests/appkit-font-collection.m (quirk: lookup).
+        // GUESS: when several scopes hold the name, the narrowest wins (process, then user, then computer).
         for (size_t i = 0; i < VISIBILITY_COUNT && stored == nil; i++)
-            if (visibility & visibilityBits[i])
-                stored = [[collectionsOfVisibility(visibilityBits[i], NO) objectForKey: name] retain];
+            stored = [[collectionsOfVisibility(visibilityBits[i], NO) objectForKey: name] retain];
     }
     [stored autorelease];
     if (stored != nil)
         return collectionForReceiver(self, stored);
-    // GUESS: the all-fonts collection exists under its standard name without being shown; the
-    // user, favorites and recents collections are empty until something shows them, so they are absent.
+    // The standard names always resolve: all fonts matches every font, the other three start empty (user fonts,
+    // favorites, recents) because this tree has nothing to put into them. A name never shown gives nil.
+    // Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; macOS lists installed user fonts in the
+    // user collection, which Darling does not distinguish). Test: tests/appkit-font-collection.m (quirk: standard names).
     if ([name isEqualToString: NSFontCollectionAllFonts])
         return [self fontCollectionWithAllAvailableDescriptors];
+    if ([name isEqualToString: NSFontCollectionUser] || [name isEqualToString: NSFontCollectionFavorites] ||
+        [name isEqualToString: NSFontCollectionRecentlyUsed])
+        return [self fontCollectionWithDescriptors: [NSArray array]];
     return nil;
 }
 
-// GUESS: the names of the collections shown in any visibility, and the all-fonts name, sorted (the
-// order macOS answers in is not documented).
+// The four standard names first, then the names shown in any visibility sorted without regard to case.
+// Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; macOS also lists its built-in collections,
+// which this tree does not have). Test: tests/appkit-font-collection.m (quirk: allFontCollectionNames).
 + (NSArray *) allFontCollectionNames {
-    NSMutableSet *names = [NSMutableSet setWithObject: NSFontCollectionAllFonts];
+    NSMutableArray *names = [NSMutableArray arrayWithObjects: NSFontCollectionAllFonts, NSFontCollectionUser,
+                                                              NSFontCollectionFavorites, NSFontCollectionRecentlyUsed, nil];
+    NSMutableSet *shown = [NSMutableSet set];
     @synchronized(namedCollections()) {
         for (size_t i = 0; i < VISIBILITY_COUNT; i++)
-            [names addObjectsFromArray: [collectionsOfVisibility(visibilityBits[i], NO) allKeys]];
+            [shown addObjectsFromArray: [collectionsOfVisibility(visibilityBits[i], NO) allKeys]];
     }
-    return [[names allObjects] sortedArrayUsingSelector: @selector(compare:)];
+    [shown minusSet: [NSSet setWithArray: names]];
+    [names addObjectsFromArray: [[shown allObjects] sortedArrayUsingSelector: @selector(caseInsensitiveCompare:)]];
+    return names;
 }
 
 - (NSArray *) queryDescriptors {
@@ -561,9 +550,12 @@ static NSFontCollection *collectionForReceiver(Class receiver, NSFontCollection 
     return [super queryDescriptors];
 }
 
-// With no descriptors the collection lists every installed font, as a CTFontCollection does.
+// QUIRK: nil query descriptors leave a collection that matches nothing (a CTFontCollection with none lists every
+// installed font). Evidence: black-box observation of the public setter on macOS 26.7.3 and 10.14.4 (tier 2).
+// Test: tests/appkit-font-collection.m (quirk: nil query descriptors)
 - (void) setQueryDescriptors: (NSArray *) descriptors {
-    CTFontCollectionSetQueryDescriptors((CTMutableFontCollectionRef) [self _coreTextCollection], (CFArrayRef) descriptors);
+    CTFontCollectionSetQueryDescriptors((CTMutableFontCollectionRef) [self _coreTextCollection],
+                                        (CFArrayRef) (descriptors != nil ? descriptors : [NSArray array]));
 }
 
 - (NSArray *) exclusionDescriptors {
