@@ -338,6 +338,18 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     return YES;
 }
 
+- (void) prepareForSegue: (NSStoryboardSegue *) segue sender: (id) sender {
+}
+
+// The segue templates of a storyboard are not loaded, so there is never a segue to perform. A controller without a
+// matching segue returns without raising on macOS 10.14.4 and 26.7.3, whether or not it came from a storyboard.
+- (void) performSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
+}
+
+- (BOOL) shouldPerformSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
+    return YES;
+}
+
 @end
 
 static BOOL hiddenInHierarchy(NSView *view, NSView *root, NSView *rootSuperview,

@@ -503,6 +503,7 @@ set(AppKit_sources
 	NSPressureConfiguration.m
 	NSPulseGestureRecognizer.m
 	NSStoryboard.m
+	NSStoryboardSegue.m
 	NSTokenAttachment.m
 	NSTouchDevice.m
 	NSTouchDevice.m

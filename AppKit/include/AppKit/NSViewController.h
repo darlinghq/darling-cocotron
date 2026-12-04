@@ -1,5 +1,6 @@
 #import <AppKit/NSResponder.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSStoryboardSegue.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 
 @class NSView, NSStoryboard;
@@ -21,7 +22,7 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 // Legacy ObjC ABI (i386): instance size must stay 0x34, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
 // struct, never as an ivar.
-@interface NSViewController : NSResponder <NSUserInterfaceItemIdentification> {
+@interface NSViewController : NSResponder <NSSeguePerforming, NSUserInterfaceItemIdentification> {
     NSString *_nibName;
     NSBundle *_nibBundle;
     id _representedObject;
