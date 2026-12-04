@@ -1253,7 +1253,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger row, column;
     BOOL sendAction = NO;
 
-    if ([self getRow: &row column: &column forPoint: point]) {
+    // In list mode a click selects cells and does not start editing one, even if it is editable.
+    if ([self mode] != NSListModeMatrix && [self getRow: &row column: &column forPoint: point]) {
         NSCell *cell = [self cellAtRow: row column: column];
 
         if ([cell isEditable]) {
