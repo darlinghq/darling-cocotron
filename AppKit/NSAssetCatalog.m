@@ -4,9 +4,12 @@
 #import "NSAssetCatalog.h"
 #import "NSSVGRenderer.h"
 #import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSCustomImageRep.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSPDFImageRep.h>
 #include <compression.h>
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -48,6 +51,8 @@ enum {
     AttributeScale = 12,
     AttributeIdentifier = 17,
     AttributeDisplayGamut = 24,
+    AttributeGlyphWeight = 26,
+    AttributeGlyphSize = 27,
     RenditionLayoutPDF = 9,
     RenditionLayoutInternalLink = 1003,
     RenditionLayoutPackedImage = 1004,
@@ -310,6 +315,23 @@ static NSDictionary *parseCatalogColors(NSData *data) {
         }
     });
     return colors;
+}
+
+// The SVG document of a vector rendition's payload: plain text, or LZFSE compressed ("bvx").
+static NSData *svgDocument(Span payload) {
+    if (payload.length >= 4 && memcmp(payload.bytes, "bvx", 3) == 0) {
+        size_t expected = payload.length >= 8 ? le32(payload.bytes + 4) : 0;
+        if (expected == 0 || expected > 16 * 1024 * 1024)
+            expected = 65536;
+        NSMutableData *decoded = [NSMutableData dataWithLength: expected];
+        size_t produced = compression_decode_buffer([decoded mutableBytes], expected,
+                                                    payload.bytes, payload.length, NULL, COMPRESSION_LZFSE);
+        if (produced == 0)
+            return nil;
+        [decoded setLength: produced];
+        return decoded;
+    }
+    return [NSData dataWithBytes: payload.bytes length: payload.length];
 }
 
 // One rendition of an image: its key (attribute values in KEYFORMAT order) and value.
@@ -684,21 +706,7 @@ static NSBitmapImageRep *bitmapFromPixels(NSData *pixels, size_t stride, uint32_
             return jpeg;
         }
 
-        NSData *svgData = nil;
-        if (payload.length >= 4 && memcmp(payload.bytes, "bvx", 3) == 0) {
-            size_t expected = payload.length >= 8 ? le32(payload.bytes + 4) : 0;
-            if (expected == 0 || expected > 16 * 1024 * 1024)
-                expected = 65536;
-            NSMutableData *decoded = [NSMutableData dataWithLength: expected];
-            size_t produced = compression_decode_buffer([decoded mutableBytes], expected,
-                                                        payload.bytes, payload.length, NULL, COMPRESSION_LZFSE);
-            if (produced > 0) {
-                [decoded setLength: produced];
-                svgData = decoded;
-            }
-        } else {
-            svgData = [NSData dataWithBytes: payload.bytes length: payload.length];
-        }
+        NSData *svgData = svgDocument(payload);
         NSSize pointSize = NSMakeSize(le32(value.bytes + 12) / scale, le32(value.bytes + 16) / scale);
         return NSRenderSVGData(svgData, pointSize, scale);
     }
@@ -711,10 +719,136 @@ static NSBitmapImageRep *bitmapFromPixels(NSData *pixels, size_t stride, uint32_
     return bitmapFromPixels(pixels, stride, pixelFormat, 0, 0, le32(value.bytes + 12), le32(value.bytes + 16), scale);
 }
 
+// A custom symbol is an image set of vector glyph renditions: one SVG per glyph weight (1 ultralight to 9
+// black) and glyph size (1 small, 2 medium, 3 large). Each SVG is normalized to a nominal point size of 13: its
+// viewBox is the size in points of the symbol's content at 13 points, which is how a symbol's own metrics are
+// stored in the catalog.
+// Observed on macOS 26.7.3 with catalogs that actool compiled from custom symbol sets (black-box, through
+// +imageNamed: and -imageWithSymbolConfiguration:): the image of such a set is a template whose size depends on
+// the configuration, 13 points, the regular weight and the medium scale when there is none.
+//  - The content is the viewBox of the weight and scale's rendition, scaled by the point size over 13.
+//  - Each side of the image adds one point of padding for every 14.6 points of point size, rounded to the
+//    nearest whole number, so the padding is 2 at 13 points and 4 at 22; the content is centred. The content
+//    size is rounded up to whole points before the padding is added. (Fit to 612 measurements of integral
+//    point sizes from 4 to 96; three of them are one point larger on macOS than this gives.)
+//  - The weight is the glyph weight nearest to the requested one (compared as doubles, an exact tie going to the
+//    heavier); the scale picks
+//    the glyph size, small, medium or large, and a symbol without that size uses the nearest one it has.
+//  - A custom symbol is a template whatever the set's rendering intent.
+// Not modelled: a symbol that has margin guides gets no horizontal padding on macOS, which is not visible in
+// the catalog's renditions, and the alignment rect.
+// Test: tests/appkit-nsimage-symbol-name-catalog-actool.m
+static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
+    const char *at = memmem([svg bytes], [svg length], "viewBox=\"", 9);
+    if (at == NULL)
+        return NO;
+    at += 9;
+    size_t room = [svg length] - (size_t) (at - (const char *) [svg bytes]);
+    char text[96];
+    size_t length = room < sizeof(text) - 1 ? room : sizeof(text) - 1;
+    memcpy(text, at, length);
+    text[length] = 0;
+    double x, y, w, h;
+    if (sscanf(text, "%lf %lf %lf %lf", &x, &y, &w, &h) != 4 || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0)
+        return NO;
+    *size = NSMakeSize(w, h);
+    return YES;
+}
+
+- (NSImage *) symbolImageNamed: (NSString *) name pointSize: (CGFloat) pointSize weight: (CGFloat) weight
+                         scale: (NSInteger) symbolScale {
+    static const double weights[9] = { -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62 };
+    KeyFormat format;
+    if (name == nil || ![self _keyFormat: &format] || format.slots[AttributeGlyphWeight] < 0 ||
+        format.slots[AttributeGlyphSize] < 0)
+        return nil;
+
+    NSAssetCatalogRendition *glyphs[10][4] = { { nil } };
+    unsigned ranks[10][4];
+    @synchronized(self) {
+        [self _indexImages];
+        NSNumber *identifier = [_identifiers objectForKey: name];
+        for (NSAssetCatalogRendition *rendition in identifier ? [_renditions objectForKey: identifier] : nil) {
+            unsigned glyphWeight = keyAttribute(&format, rendition->key, AttributeGlyphWeight);
+            unsigned glyphSize = keyAttribute(&format, rendition->key, AttributeGlyphSize);
+            if (le32(rendition->value.bytes + 24) != PixelFormatSVG || glyphWeight < 1 || glyphWeight > 9 ||
+                glyphSize < 1 || glyphSize > 3)
+                continue;
+            unsigned rank = keyAttribute(&format, rendition->key, AttributeAppearance) * 2 +
+                            (keyAttribute(&format, rendition->key, AttributeDisplayGamut) != 0);
+            if (glyphs[glyphWeight][glyphSize] == nil || rank < ranks[glyphWeight][glyphSize]) {
+                glyphs[glyphWeight][glyphSize] = rendition;
+                ranks[glyphWeight][glyphSize] = rank;
+            }
+        }
+    }
+
+    int chosenWeight = 0;
+    volatile double nearest = 0;
+    for (int w = 1; w <= 9; w++) {
+        if (glyphs[w][1] == nil && glyphs[w][2] == nil && glyphs[w][3] == nil)
+            continue;
+        // Stored to a double so that the comparison does not depend on the extended precision of the i386 FPU.
+        volatile double distance = fabs(weights[w - 1] - (isfinite(weight) ? (double) weight : 0));
+        if (chosenWeight == 0 || distance <= nearest) {
+            chosenWeight = w;
+            nearest = distance;
+        }
+    }
+    if (chosenWeight == 0)
+        return nil;
+    int wanted = symbolScale >= 1 && symbolScale <= 3 ? (int) symbolScale : 2;
+    int chosenSize = 0;
+    for (int distance = 0; distance <= 2 && chosenSize == 0; distance++) {
+        if (wanted - distance >= 1 && glyphs[chosenWeight][wanted - distance] != nil)
+            chosenSize = wanted - distance;
+        else if (wanted + distance <= 3 && glyphs[chosenWeight][wanted + distance] != nil)
+            chosenSize = wanted + distance;
+    }
+
+    Span data, payload;
+    Span value = glyphs[chosenWeight][chosenSize]->value;
+    NSSize nominal;
+    if (!renditionData(value, &data) || data.length < 12 || memcmp(data.bytes, "DWAR", 4) != 0 ||
+        !spanWithin(data, 12, le32(data.bytes + 8), &payload))
+        return nil;
+    NSData *svg = svgDocument(payload);
+    if (svg == nil || !svgViewBoxSize(svg, &nominal))
+        return nil;
+
+    CGFloat points = isfinite(pointSize) && pointSize > 0 ? pointSize : 13;
+    CGFloat contentWidth = nominal.width * points / 13, contentHeight = nominal.height * points / 13;
+    CGFloat padding = 2 * floor(points / 14.61 + 0.5);
+    NSSize size = NSMakeSize(ceil(contentWidth - 1e-6) + padding, ceil(contentHeight - 1e-6) + padding);
+    if (size.width > MaxImageSide || size.height > MaxImageSide)
+        return nil;
+    NSBitmapImageRep *content = NSRenderSVGData(svg, NSMakeSize(contentWidth, contentHeight), 2.0);
+    if (content == nil)
+        return nil;
+
+    NSRect inside = NSMakeRect((size.width - contentWidth) / 2, (size.height - contentHeight) / 2, contentWidth, contentHeight);
+    NSCustomImageRep *rep = [[[NSCustomImageRep alloc] initWithSize: size flipped: NO
+                                                     drawingHandler: ^BOOL(NSRect rect) {
+        [content drawInRect: NSMakeRect(rect.origin.x + inside.origin.x * rect.size.width / size.width,
+                                        rect.origin.y + inside.origin.y * rect.size.height / size.height,
+                                        inside.size.width * rect.size.width / size.width,
+                                        inside.size.height * rect.size.height / size.height)];
+        return YES;
+    }] autorelease];
+    NSImage *image = [[[NSImage alloc] initWithSize: size] autorelease];
+    [image addRepresentation: rep];
+    [image setTemplate: YES];
+    [image _setCatalogSymbolSource: self name: name];
+    return image;
+}
+
 - (NSImage *) imageNamed: (NSString *) name {
     KeyFormat format;
     if (name == nil || ![self _keyFormat: &format])
         return nil;
+    NSImage *symbol = [self symbolImageNamed: name pointSize: 0 weight: 0 scale: 0];
+    if (symbol != nil)
+        return symbol;
     @synchronized(self) {
         [self _indexImages];
         NSNumber *identifier = [_identifiers objectForKey: name];

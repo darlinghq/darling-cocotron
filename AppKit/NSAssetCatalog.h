@@ -5,6 +5,7 @@
  * classes that load named assets from a bundle.
  */
 #import <Foundation/Foundation.h>
+#import <AppKit/NSImage.h>
 
 // The color space a catalog color is stored in.
 typedef NS_ENUM(NSUInteger, NSAssetCatalogColorSpace) {
@@ -49,4 +50,16 @@ typedef NS_ENUM(NSUInteger, NSAssetCatalogColorSpace) {
 // image of that name or none of its renditions can be read.
 - (NSImage *) imageNamed: (NSString *) name;
 
+// The named custom symbol (an image set of vector glyphs) sized as macOS sizes it for the point size (0 for the
+// default, 13), glyph weight (an NSFontWeight) and symbol scale (an NSImageSymbolScale, 0 for medium). The
+// image is a template. nil if the catalog has no symbol of that name.
+- (NSImage *) symbolImageNamed: (NSString *) name pointSize: (CGFloat) pointSize weight: (CGFloat) weight
+                         scale: (NSInteger) symbolScale;
+
+@end
+
+// Set on the image of a custom symbol, so that a symbol configuration is applied by sizing the symbol again from
+// the catalog (implemented in NSImage.m).
+@interface NSImage (NSAssetCatalogSymbol)
+- (void) _setCatalogSymbolSource: (NSAssetCatalog *) catalog name: (NSString *) name;
 @end
