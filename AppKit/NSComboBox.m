@@ -49,7 +49,8 @@ NSString *const NSComboBoxWillPopUpNotification =
         {NSComboBoxWillDismissNotification, @selector(comboBoxWillDismiss:)},
         {nil, NULL}};
 
-    NSDelegateNotificationsRemove([self delegate], self, notes);
+    // The raw slot, as in -[NSTextField setDelegate:]: an identity only, still set while the old delegate deallocates.
+    NSDelegateNotificationsRemove(_delegate, self, notes);
     [super setDelegate: delegate];
     NSDelegateNotificationsAdd(delegate, self, notes);
 }
