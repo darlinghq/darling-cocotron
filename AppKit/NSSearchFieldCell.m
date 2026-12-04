@@ -40,14 +40,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
-    _searchButtonCell = [[NSButtonCell alloc]
-            initImageCell: [NSImage imageNamed: @"NSSearchGlass"]];
-    [_searchButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
-    _cancelButtonCell = [[NSButtonCell alloc]
-            initImageCell:
-                    [NSImage
-                            imageNamed: @"NSStopProgressFreestandingTemplate"]];
-    [_cancelButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
+    [self resetSearchButtonCell];
+    [self resetCancelButtonCell];
 
     if (![coder allowsKeyedCoding]) {
         // The search and cancel button cells, the search menu template, the recents autosave
@@ -83,21 +77,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initTextCell: (NSString *) string {
     [super initTextCell: string];
     [self setWraps: NO];
-    _searchButtonCell = [[NSButtonCell alloc]
-            initImageCell: [NSImage imageNamed: @"NSSearchGlass"]];
-    [_searchButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
-    _cancelButtonCell = [[NSButtonCell alloc]
-            initImageCell:
-                    [NSImage
-                            imageNamed: @"NSStopProgressFreestandingTemplate"]];
-    [_cancelButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
+    [self resetSearchButtonCell];
+    [self resetCancelButtonCell];
     return self;
 }
 
 - (void) dealloc {
+    [_recentSearches release];
+    [_autosaveName release];
     [_searchButtonCell release];
     [_cancelButtonCell release];
+    [_searchMenuTemplate release];
     [super dealloc];
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    NSSearchFieldCell *copy = [super copyWithZone: zone];
+    if (copy != nil) {
+        copy->_recentSearches = [_recentSearches copyWithZone: zone];
+        copy->_autosaveName = [_autosaveName copyWithZone: zone];
+        copy->_searchButtonCell = [_searchButtonCell copyWithZone: zone];
+        copy->_cancelButtonCell = [_cancelButtonCell copyWithZone: zone];
+        copy->_searchMenuTemplate = [_searchMenuTemplate retain];
+    }
+    return copy;
 }
 
 - (NSArray *) recentSearches {
@@ -251,11 +254,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) resetCancelButtonCell {
-    NSUnimplementedMethod();
+    NSButtonCell *cell = [[[NSButtonCell alloc]
+            initImageCell: [NSImage imageNamed: @"NSStopProgressFreestandingTemplate"]] autorelease];
+    [cell setImageScaling: NSImageScaleProportionallyUpOrDown];
+    [self setCancelButtonCell: cell];
 }
 
 - (void) resetSearchButtonCell {
-    NSUnimplementedMethod();
+    NSButtonCell *cell = [[[NSButtonCell alloc]
+            initImageCell: [NSImage imageNamed: @"NSSearchGlass"]] autorelease];
+    [cell setImageScaling: NSImageScaleProportionallyUpOrDown];
+    [self setSearchButtonCell: cell];
 }
 
 // QUIRK: the size of a search field's content is the text plus 42, 41 or 40 points across at the
