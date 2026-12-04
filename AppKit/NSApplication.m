@@ -2105,48 +2105,143 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
     _NSEventQueuePost(event, atStart);
 }
 
-- _searchForAction: (SEL) action responder: target {
-    // Search a responder chain
+static id targetOrSupplemental(id obj, SEL action, id sender) {
+    if (obj == nil || action == NULL)
+        return nil;
+    if ([obj respondsToSelector: action])
+        return obj;
+    if ([obj respondsToSelector: @selector(supplementalTargetForAction:sender:)]) {
+        id supp = [obj supplementalTargetForAction: action sender: sender];
+        if (supp != nil && [supp respondsToSelector: action])
+            return supp;
+    }
+    return nil;
+}
+
+- _searchForAction: (SEL) action
+         responder: target
+            sender: sender
+      sawResponder: (id) needle
+               saw: (BOOL *) sawOut {
+    // Search a responder chain, consulting supplementalTargetForAction:sender:
+    // on each responder before advancing to nextResponder.
+    id stackSeen[32];
+    int stackCount = 0;
+    CFMutableSetRef heapSeen = NULL;
+    id result = nil;
 
     while (target != nil) {
-
-        if ([target respondsToSelector: action])
-            return target;
-
-        if ([target respondsToSelector: @selector(nextResponder)])
-            target = [target nextResponder];
-        else
+        BOOL seen = NO;
+        for (int i = 0; i < stackCount; i++) {
+            if (stackSeen[i] == target) {
+                seen = YES;
+                break;
+            }
+        }
+        if (!seen && heapSeen != NULL)
+            seen = CFSetContainsValue(heapSeen, (const void *)target);
+        if (seen)
             break;
+
+        if (stackCount < 32)
+            stackSeen[stackCount++] = target;
+        else {
+            if (heapSeen == NULL)
+                heapSeen = CFSetCreateMutable(NULL, 0, NULL);
+            if (heapSeen != NULL)
+                CFSetAddValue(heapSeen, (const void *)target);
+        }
+
+        if (needle != nil && target == needle && sawOut != NULL)
+            *sawOut = YES;
+
+        id match = targetOrSupplemental(target, action, sender);
+        if (match != nil) {
+            result = match;
+            break;
+        }
+
+        if (![target respondsToSelector: @selector(nextResponder)])
+            break;
+
+        target = [target nextResponder];
+    }
+
+    if (heapSeen != NULL)
+        CFRelease(heapSeen);
+    return result;
+}
+
+- _searchForAction: (SEL) action responder: target sender: sender {
+    return [self _searchForAction: action
+                        responder: target
+                           sender: sender
+                     sawResponder: nil
+                              saw: NULL];
+}
+
+- _searchForAction: (SEL) action responder: target {
+    return [self _searchForAction: action responder: target sender: nil];
+}
+
+- _searchForAction: (SEL) action window: (NSWindow *) window sender: sender {
+    if (window == nil)
+        return nil;
+
+    BOOL sawWindow = NO;
+    id check = [self _searchForAction: action
+                            responder: [window firstResponder]
+                               sender: sender
+                         sawResponder: window
+                                  saw: &sawWindow];
+    if (check != nil)
+        return check;
+
+    if (!sawWindow) {
+        check = [self _searchForAction: action responder: window sender: sender];
+        if (check != nil)
+            return check;
+    }
+
+    id delegate = [window delegate];
+    if (delegate != nil) {
+        check = targetOrSupplemental(delegate, action, sender);
+        if (check != nil)
+            return check;
+    }
+
+    NSWindowController *wc = [window windowController];
+    if (wc != nil) {
+        if (wc == delegate) {
+            id wcNext = [wc respondsToSelector: @selector(nextResponder)]
+                                ? [wc nextResponder]
+                                : nil;
+            if (wcNext != nil && wcNext != wc) {
+                check = [self _searchForAction: action
+                                     responder: wcNext
+                                        sender: sender];
+                if (check != nil)
+                    return check;
+            }
+        } else {
+            check = [self _searchForAction: action responder: wc sender: sender];
+            if (check != nil)
+                return check;
+        }
+
+        id doc = [wc document];
+        if (doc != nil && doc != delegate) {
+            check = targetOrSupplemental(doc, action, sender);
+            if (check != nil)
+                return check;
+        }
     }
 
     return nil;
 }
 
 - _searchForAction: (SEL) action window: (NSWindow *) window {
-    // Search a windows responder chain and window
-    // The window check is done seperately from the responder chain
-    // in case the responder chain is broken
-
-    // FIXME: should a windows delegate and windowController be checked if a
-    // window is found in a responder chain too ? Document based facts:
-    //  An NSWindow's next responder should be the window controller
-    //  An NSWindow's delegate should be the document
-    // - This probably means the windowController check is duplicative, but need
-    // to make the next responder is window controller
-
-    id check = [self _searchForAction: action
-                            responder: [window firstResponder]];
-
-    if (check != nil)
-        return check;
-
-    if ([[window delegate] respondsToSelector: action])
-        return [window delegate];
-
-    if ([[window windowController] respondsToSelector: action])
-        return [window windowController];
-
-    return nil;
+    return [self _searchForAction: action window: window sender: nil];
 }
 
 - targetForAction: (SEL) action {
@@ -2154,35 +2249,47 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
 }
 
 - targetForAction: (SEL) action to: target from: sender {
-    if (target == nil) {
-        target = [self _searchForAction: action window: [self keyWindow]];
-        if (target)
-            return target;
+    if (action == NULL)
+        return nil;
 
-        if ([self mainWindow] != [self keyWindow]) {
-            target = [self _searchForAction: action window: [self mainWindow]];
-            if (target)
-                return target;
-        }
-    } else {
-        target = [self _searchForAction: action responder: target];
-        if (target)
-            return target;
+    if (target != nil)
+        return [target respondsToSelector: action] ? target : nil;
+
+    NSWindow *keyWindow = [self keyWindow];
+    NSWindow *mainWindow = [self mainWindow];
+
+    id match = [self _searchForAction: action window: keyWindow sender: sender];
+    if (match != nil)
+        return match;
+
+    if (mainWindow != keyWindow) {
+        match = [self _searchForAction: action window: mainWindow sender: sender];
+        if (match != nil)
+            return match;
     }
+
+    match = [self _searchForAction: action responder: self sender: sender];
+    if (match != nil)
+        return match;
+
+    match = targetOrSupplemental([self delegate], action, sender);
+    if (match != nil)
+        return match;
 
     NSDocumentController *documentController =
             [NSDocumentController sharedDocumentController];
-    if ([[documentController currentDocument] respondsToSelector: action])
-        return [documentController currentDocument];
+    id currentDoc = [documentController currentDocument];
+    if (currentDoc != nil &&
+        currentDoc != [[keyWindow windowController] document] &&
+        currentDoc != [[mainWindow windowController] document]) {
+        match = targetOrSupplemental(currentDoc, action, sender);
+        if (match != nil)
+            return match;
+    }
 
-    if ([self respondsToSelector: action])
-        return self;
-
-    if ([[self delegate] respondsToSelector: action])
-        return [self delegate];
-
-    if ([documentController respondsToSelector: action])
-        return documentController;
+    match = targetOrSupplemental(documentController, action, sender);
+    if (match != nil)
+        return match;
 
     return nil;
 }
@@ -2193,11 +2300,6 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
     if (action == NULL && [sender isKindOfClass: [NSMenuItem class]] &&
         [sender _binderForBinding: NSValueBinding] != nil) {
         [sender setState: [sender state] == NSOnState ? NSOffState : NSOnState];
-        return YES;
-    }
-
-    if ([target respondsToSelector: action]) {
-        [target performSelector: action withObject: sender];
         return YES;
     }
 
