@@ -109,6 +109,10 @@ FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,
 static const CGFloat identityFontMatrix[6] = { 1, 0, 0, 1, 0, 0 };
 const CGFloat *NSFontIdentityMatrix = identityFontMatrix;
 
+@interface NSFont (CoreTextFonts)
++ (NSFont *) _fontWithCoreTextFont: (CTFontRef) ctFont;
+@end
+
 @implementation NSFont
 
 #ifndef DARLING
@@ -310,9 +314,43 @@ static CGFloat sizeOrDefault(CGFloat size, CGFloat defaultSize) {
     return [self messageFontOfSize: size];
 }
 
+static NSFont *nsFontFromCoreTextFont(CTFontRef ctFont) {
+    if (ctFont == NULL)
+        return nil;
+    NSDictionary *variation = [(NSDictionary *) CTFontCopyVariation(ctFont) autorelease];
+    if ([variation count] > 0)
+        return [NSFont _fontWithCoreTextFont: (CTFontRef) [(id) ctFont autorelease]];
+    NSString *psName = [(NSString *) CTFontCopyPostScriptName(ctFont) autorelease];
+    CGFloat resolvedSize = CTFontGetSize(ctFont);
+    CFRelease(ctFont);
+    return psName != nil ? [NSFont fontWithName: psName size: resolvedSize] : nil;
+}
+
+static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeight weight) {
+    if (family == nil)
+        return nil;
+    NSDictionary *traits = [NSDictionary dictionaryWithObject: [NSNumber numberWithDouble: weight]
+                                                       forKey: (NSString *) kCTFontWeightTrait];
+    NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
+            family, (NSString *) kCTFontFamilyNameAttribute,
+            traits, (NSString *) kCTFontTraitsAttribute,
+            [NSNumber numberWithDouble: size], (NSString *) kCTFontSizeAttribute,
+            nil];
+    CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes((CFDictionaryRef) attributes);
+    if (descriptor == NULL)
+        return nil;
+    CTFontRef ctFont = CTFontCreateWithFontDescriptor(descriptor, size, NULL);
+    CFRelease(descriptor);
+    return nsFontFromCoreTextFont(ctFont);
+}
+
 + (NSFont *) systemFontOfSize: (CGFloat) size weight: (NSFontWeight) weight {
-    // Only the regular and bold system faces are available; semibold and
-    // heavier weights get the bold one.
+    size = sizeOrDefault(size, [self systemFontSize]);
+    if (fabs(weight - NSFontWeightRegular) < 1e-6)
+        return [self systemFontOfSize: size];
+    NSFont *weighted = fontInFamilyWithWeight(@"San Francisco", size, weight);
+    if (weighted != nil)
+        return weighted;
     if (weight >= NSFontWeightSemibold)
         return [self boldSystemFontOfSize: size];
     return [self systemFontOfSize: size];
@@ -321,9 +359,14 @@ static CGFloat sizeOrDefault(CGFloat size, CGFloat defaultSize) {
 + (NSFont *) monospacedSystemFontOfSize: (CGFloat) size
                                  weight: (NSFontWeight) weight {
     NSFont *font = [self userFixedPitchFontOfSize: size];
-
-    // As with the proportional system font, only regular and bold faces are
-    // looked for; semibold and heavier weights get the bold one.
+    if (font == nil || fabs(weight - NSFontWeightRegular) < 1e-6)
+        return font;
+    NSString *family = [(NSString *) CTFontCopyFamilyName((CTFontRef) font) autorelease];
+    if (family == nil)
+        family = [font familyName];
+    NSFont *weighted = fontInFamilyWithWeight(family, [font pointSize], weight);
+    if (weighted != nil)
+        return weighted;
     if (weight >= NSFontWeightSemibold)
         font = [[NSFontManager sharedFontManager] convertFont: font
                                                   toHaveTrait: NSBoldFontMask];
@@ -588,47 +631,17 @@ static CGFloat sizeOrDefault(CGFloat size, CGFloat defaultSize) {
 + (NSFont *) fontWithDescriptor: (NSFontDescriptor *) descriptor
                            size: (CGFloat) size
 {
+    if (descriptor == nil)
+        return nil;
+
     size = sizeOrDefault(size, [descriptor pointSize]);
+    size = sizeOrDefault(size, 12.0);
 
-    NSDictionary *attributes = [descriptor fontAttributes];
-    NSString *fontName = [attributes objectForKey: NSFontNameAttribute];
-    if (fontName) {
-        return [NSFont fontWithName: fontName size: size];
-    }
+    CTFontRef ctFont = CTFontCreateWithFontDescriptor((CTFontDescriptorRef) descriptor, size, NULL);
+    NSFont *font = nsFontFromCoreTextFont(ctFont);
+    if (font != nil)
+        return font;
 
-    NSString *fontFamily = [attributes objectForKey: NSFontFamilyAttribute];
-
-    if (fontFamily) {
-        NSFontManager *fontMgr = [NSFontManager sharedFontManager];
-
-        NSArray *matchingFonts =
-                [fontMgr availableMembersOfFontFamily: fontFamily];
-
-        if ([matchingFonts count] == 1) {
-            // won't find anything better than this
-            NSArray *members = [matchingFonts objectAtIndex: 0];
-            return [NSFont fontWithName: [members objectAtIndex: 0] size: size];
-        } else {
-            // Let's hope that we've got more to go on.
-            NSString *fontFace = [attributes objectForKey: NSFontFaceAttribute];
-            if (fontFace != nil) {
-                NSInteger i = 0;
-                for (i = 0; i < [matchingFonts count]; i++) {
-                    NSArray *members = [matchingFonts objectAtIndex: i];
-                    NSString *candidateFace = [members objectAtIndex: 1];
-                    if ([candidateFace isEqualToString: fontFace]) {
-                        return [NSFont fontWithName: [members objectAtIndex: 0]
-                                               size: size];
-                    }
-                }
-            } else {
-                // just take the first one
-                NSArray *members = [matchingFonts objectAtIndex: 0];
-                return [NSFont fontWithName: [members objectAtIndex: 0]
-                                       size: size];
-            }
-        }
-    }
     NSLog(@"unable to match font descriptor: %@", descriptor);
     return nil;
 }

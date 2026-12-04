@@ -146,6 +146,11 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
     return [[self class] fontDescriptorWithFontAttributes: copy];
 }
 
+// A descriptor with another family no longer names the font it came from: observed on macOS 10.14.4 and 26.7.3,
+// the result of -fontDescriptorWithFamily: has neither a font name nor a face; everything else is kept. (macOS also
+// drops the name in -fontDescriptorWithFace:; here it stays, because CoreText resolves the face of a descriptor that
+// has a name, while the descriptors of NSFont carry a regular weight trait that would win over the face.)
+// Test: tests/appkit-font-descriptor-family-face.m
 - (NSFontDescriptor *) fontDescriptorWithFace: (NSString *) face {
     NSMutableDictionary *copy =
             [NSMutableDictionary dictionaryWithDictionary: _attributes];
@@ -159,6 +164,8 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
     NSMutableDictionary *copy =
             [NSMutableDictionary dictionaryWithDictionary: _attributes];
 
+    [copy removeObjectForKey: NSFontNameAttribute];
+    [copy removeObjectForKey: NSFontFaceAttribute];
     [copy setObject: family forKey: NSFontFamilyAttribute];
 
     return [[self class] fontDescriptorWithFontAttributes: copy];
