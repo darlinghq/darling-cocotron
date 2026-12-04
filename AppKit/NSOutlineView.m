@@ -959,11 +959,13 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
 
     if (tableColumn == _outlineTableColumn) {
         NSCell *dataCell = [tableColumn dataCellForRow: row];
+        CGFloat colMaxX = NSMaxX(cellRect);
         CGFloat indentPixels = [self levelForRow: row] * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel;
+        CGFloat inset = (indentPixels + _standardRowHeight) + _intercellSpacing.width;
+        CGFloat availableWidth = MAX(0.0, cellRect.size.width - inset);
         CGFloat cellWidth;
 
-        cellRect.origin.x +=
-                (indentPixels + _standardRowHeight) + _intercellSpacing.width;
+        cellRect.origin.x = MIN(cellRect.origin.x + inset, colMaxX);
 
         // instead, give the delegate an opportunity to provide the cell width.
         // (i was keying on attributed string value width, but this broke when i
@@ -979,8 +981,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
         } else {
 #if 1
             // this is more NSTableView-ish behavior.
-            cellWidth =
-                    cellRect.size.width - (indentPixels + _standardRowHeight);
+            cellWidth = availableWidth;
 #else
             [dataCell setObjectValue: objectValue];
 
@@ -994,9 +995,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
         if (column == _editedColumn && row == _editedRow)
             cellWidth += NS_EXTRA(NSOutlineView, self)->_editingCellPadding;
 
-        cellRect.size.width =
-                MIN(cellWidth,
-                    cellRect.size.width - (indentPixels + _standardRowHeight));
+        cellRect.size.width = MAX(0.0, MIN(cellWidth, availableWidth));
     }
 
     return cellRect;
@@ -1031,10 +1030,11 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     if (tableColumn != nil && tableColumn == _outlineTableColumn && !NSIsEmptyRect(frame) &&
         ([self _delegateMakesCellViews] ||
          [self _objectValueForTableColumn: tableColumn byItem: [self itemAtRow: row]] != nil)) {
+        CGFloat colMaxX = NSMaxX(frame);
         CGFloat inset = 16 + [self levelForRow: row] * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel;
 
-        frame.origin.x += inset;
-        frame.size.width -= inset;
+        frame.origin.x = MIN(frame.origin.x + inset, colMaxX);
+        frame.size.width = MAX(0.0, frame.size.width - inset);
     }
     return frame;
 }
@@ -1181,9 +1181,14 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     NSRect outlineCellFrame = [self _drawingFrameOfOutlineCellAtRow: row];
     if (NSIsEmptyRect(outlineCellFrame))
         return;
+    NSInteger outlineCol = [_tableColumns indexOfObjectIdenticalTo: _outlineTableColumn];
+    NSRect colClip = outlineCol != NSNotFound ? [self rectOfColumn: outlineCol] : NSZeroRect;
     [_markerCell setState: isItemExpanded(self, item) ? NSOnState : NSOffState];
     [_markerCell setControlView: self];
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(colClip);
     [_markerCell drawWithFrame: outlineCellFrame inView: self];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 - (void) drawRow: (NSInteger) row clipRect: (NSRect) rect {
@@ -1225,9 +1230,12 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
         } else {
             NSCell *dataCell = [self preparedCellAtColumn: drawThisColumn
                                                       row: row];
-            [dataCell drawWithFrame: [self _drawingFrameOfCellAtColumn: drawThisColumn
-                                                                   row: row]
-                             inView: self];
+            NSRect cellRect = [self _drawingFrameOfCellAtColumn: drawThisColumn
+                                                            row: row];
+            [NSGraphicsContext saveGraphicsState];
+            NSRectClip(cellRect);
+            [dataCell drawWithFrame: cellRect inView: self];
+            [NSGraphicsContext restoreGraphicsState];
         }
 
         // Marker cell is drawn after data cell so it is on top
@@ -1259,7 +1267,10 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
                                                   item: item];
 
                     [_markerCell setControlView: self];
+                    [NSGraphicsContext saveGraphicsState];
+                    NSRectClip([self rectOfColumn: drawThisColumn]);
                     [_markerCell drawWithFrame: outlineCellFrame inView: self];
+                    [NSGraphicsContext restoreGraphicsState];
                 }
             }
         }
