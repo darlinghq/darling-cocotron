@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSButtonCell.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSControl.h>
@@ -874,7 +875,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) mouseDown: (NSEvent *) event {
+    [[self retain] autorelease];
     BOOL sendAction = NO;
+    BOOL untilMouseUp = [[_cell class] prefersTrackingUntilMouseUp];
 
     if (![self isEnabled])
         return;
@@ -892,9 +895,11 @@ static NSMutableDictionary *cellClassDictionary = nil;
             if ([_cell trackMouse: event
                               inRect: [self bounds]
                               ofView: self
-                        untilMouseUp:
-                                [[_cell class] prefersTrackingUntilMouseUp]]) {
-                [_cell setState: ![_cell state]];
+                        untilMouseUp: untilMouseUp]) {
+                if ([_cell isKindOfClass: [NSButtonCell class]])
+                    [_cell setNextState];
+                else
+                    [_cell setState: ![_cell state]];
                 [self setNeedsDisplay: YES];
                 sendAction = YES;
                 break;
@@ -902,12 +907,14 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
             [_cell highlight: NO withFrame: [self bounds] inView: self];
             [self setNeedsDisplay: YES];
+            if (untilMouseUp)
+                break;
         }
 
         [[self window] flushWindow];
         event = [[self window] nextEventMatchingMask: NSLeftMouseUpMask |
                                                       NSLeftMouseDraggedMask];
-    } while ([event type] != NSLeftMouseUp);
+    } while (event != nil && [event type] != NSLeftMouseUp);
 
     [self unlockFocus];
 
