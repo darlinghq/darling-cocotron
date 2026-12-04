@@ -4,15 +4,17 @@
  *
  * The layer of a flipped view: what AppKit leaves to the application.
  *
- * On macOS 10.14.4 the layer a flipped view owns (made by wantsLayer, or set with -setLayer:)
- * has geometryFlipped and contentsAreFlipped NO, and AppKit never changes the geometryFlipped an
- * application gives a layer it set: set to YES it stays YES across a resize of the view, of its
- * superview and a move of the view, and cleared it stays NO. Its frame is the view's frame with
- * the anchor point (0, 0) under a plain superview. (macOS 26.7.3 differs: the view keeps
+ * For a program linked against SDK 10.7 or earlier, macOS 10.14.4 gives the layer a flipped view
+ * owns (made by wantsLayer, or set with -setLayer:) geometryFlipped and contentsAreFlipped NO, and
+ * AppKit never changes the geometryFlipped an application gives a layer it set: set to YES it
+ * stays YES across a resize of the view, of its superview and a move of the view, and cleared it
+ * stays NO. Its frame is the view's frame with the anchor point (0, 0) under a plain superview.
+ * (A program linked against SDK 10.8 or later, on macOS 10.14.4 and 26.7.3, has the view keep
  * geometryFlipped of such a layer equal to its own flipping, so the application's value is
- * replaced; Darling follows the older system, whose layout of the subviews' layers
- * appkit-layer-flipped-superview.m checks. The position of a layer-backed subview in a flipped
- * view is mirrored there as on 10.14.4.) Sublayers added by the application are left alone.
+ * replaced: appkit-layer-flipped-geometry-sdk checks that layout, appkit-layer-flipped-superview.m
+ * the old layout of the subviews' layers, and this test is linked against SDK 10.7 or earlier, as
+ * the default recipe's SDK 10.6 is; see the QUIRK at layersUseGeometryFlipped in NSView.m.)
+ * Sublayers added by the application are left alone.
  *
  * Needs a display (X11 or Wayland). No ARC. Prints PASS/FAIL lines.
  */
@@ -20,6 +22,8 @@
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdio.h>
+
+extern uint32_t dyld_get_program_sdk_version(void);
 
 static int failures;
 
@@ -60,6 +64,12 @@ static void expectFrame(const char *what, CALayer *layer, CGRect frame)
 
 int main(void)
 {
+	// The layout checked here is the one of a program linked against SDK 10.7 or earlier; later SDKs get the layout
+	// appkit-layer-flipped-geometry-sdk checks.
+	if (dyld_get_program_sdk_version() >= 0x000a0800) {
+		printf("SKIP: linked against SDK 10.8 or later\n");
+		return 0;
+	}
 	@autoreleasepool {
 		[NSApplication sharedApplication];
 		NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 200, 200)
