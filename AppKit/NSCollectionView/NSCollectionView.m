@@ -588,7 +588,7 @@ static NSInteger compareZIndex(id first, id second, void *context)
         NSClipView *clip = [self _clipView];
         // outside a clip view, constraints own the frame of a view laid out with them; sizing
         // it to the content would fight every layout pass and never settle.
-        // Test: tests/appkit/CollectionViewConstrainedFrame.m
+        // Test: tests/appkit-collection-view-constrained-frame.m
         if (clip == nil && ![self translatesAutoresizingMaskIntoConstraints])
             break;
         NSSize content = [_collectionViewLayout collectionViewContentSize];

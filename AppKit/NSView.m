@@ -1629,9 +1629,10 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 
     point = [self convertPoint: point fromView: [self superview]];
 
-    // only the view's own area counts, not what its ancestors leave visible, so a
+    // Only the view's own area counts, not what its ancestors leave visible, so a
     // superview that passes points on reaches subviews beyond its bounds.
-    // Evidence: Oriel tests/appkit/HitTestOwnArea.m.
+    // Evidence: black-box observation of -hitTest: on macOS 10.14.4 and 26.7.3 (tier 2).
+    // Test: tests/appkit-view-hittest-own-bounds.m
     if (NSMouseInRect(point, [self bounds], [self isFlipped]) == NO) {
         return nil;
     } else {

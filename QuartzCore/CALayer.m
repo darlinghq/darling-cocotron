@@ -593,7 +593,7 @@ static void unuseSurfaceContents(id contents) {
     NS_EXTRA(CALayer, self)->_toneMapMode = value;
 }
 
-// Stored like the dynamic range: Chromium (Skia Graphite) sets it on the layers it presents into.
+// Stored like the dynamic range: the renderer draws standard dynamic range only.
 - (CGFloat) contentsHeadroom {
     return NS_EXTRA(CALayer, self)->_contentsHeadroom;
 }
