@@ -2515,14 +2515,15 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 // Darling has no symbol artwork, so the catalog's renditions are used as they are (all weights and
 // scales kept; the image picks among them when drawn). The image is a plain NSImage, whatever the
 // receiving class.
-// QUIRK: the documentation of the symbolName initializer describes its bundle parameter as "The bundle
-// containing the image file or asset catalog", which is the source for looking in a bundle's asset
-// catalog (ladder rung 3). A third-party application calls this method for names that only its own
-// catalog defines, and system names through the system symbol method; under Darling the former showed
-// blank squares while the catalog images drew correctly (runtime observation, rung 4). That the main
-// bundle is the one searched, that its names win over system names, and that only the asset catalog
-// is searched are inferred, not verified on macOS.
-// GUESS: the image is a template, as a symbol image is; a multicolor custom symbol loses its colors.
+// Observed on macOS 26.7.3 with a catalog compiled from a custom symbol set into an application bundle (the
+// documentation describes the bundle parameter of the symbolName initializer as "The bundle containing the
+// image file or asset catalog"): the method returns the catalog's symbol for its name as a template image, the
+// same image +imageNamed: gives, and nil for a system symbol name and for any name the catalog does not have;
+// the system symbol method does not consult the catalog. The catalog lookup below is that behaviour.
+// QUIRK: a name that is not in the catalog is still answered with the system symbol (our drawing, else the
+// placeholder) instead of nil, as this method did before; that differs from macOS and is kept so as not to
+// change what existing callers get. A name the application defines wins over a system name of the same
+// spelling, as nothing else is looked up on macOS.
 // Test: tests/appkit-nsimage-symbol-name-catalog.m
 + (instancetype) imageWithSymbolName: (NSString *) name
                        variableValue: (double) value

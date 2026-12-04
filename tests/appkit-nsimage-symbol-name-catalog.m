@@ -3,21 +3,21 @@
 // +[NSImage imageWithSymbolName:variableValue:] for a symbol of the application's own: an image set of the main
 // bundle's asset catalog. The fixture tests/fixtures/assetcatalog/Assets-symbolnames.car is written by
 // make-symbol-names-car.py (by hand, not by actool): two uncompressed bitmap image sets, "dt.custom" (6 x 4, blue)
-// and "globe" (4 x 4, red), the name of a symbol Darling draws itself. They are not symbols, but a catalog stores
-// an application's symbol as an image set too. The test runs a copy of itself as the executable of an application
+// and "globe" (4 x 4, red), the name of a symbol Darling draws itself. They are not symbols; a catalog compiled from a
+// custom symbol set holds symbol renditions, which this reader finds as well (checked by hand with a catalog
+// from actool). The test runs a copy of itself as the executable of an application
 // bundle that holds the catalog.
-// QUIRK: that the method finds a name defined by the application's own catalog, and that such a name wins over a
-// system name, are inferred (source: the documentation of the bundle parameter of the symbolName initializer, "The
-// bundle containing the image file or asset catalog", and a third-party application that calls the method for names
-// only its own catalog defines and, under Darling, showed blank squares where they were not found). They are not
-// verified on macOS. Pinned here:
+// Observed on macOS 26.7.3 with a catalog compiled by actool from a custom symbol set into an application
+// bundle: +imageWithSymbolName:variableValue: gives the catalog's symbol for its name as a template image (the
+// image +imageNamed: gives for the name too), and nil for a system symbol name and for a name the catalog does
+// not have; the system symbol method never consults the catalog. Pinned here:
 //  - a name that is an image set of the catalog gives that image (its size, its bitmap representations), as a
 //    template image, and -imageWithSymbolConfiguration: keeps its representations;
 //  - such a name wins over a drawn symbol of the same name ("globe"), while the system symbol method, given the
 //    same name, still gives the drawing;
-//  - a name that is not in the catalog ('star') gives the system symbol image;
-//  - a name that is neither gives the generic placeholder: a drawn representation, a template (placeholder pins,
-//    not documented behaviour);
+//  - QUIRK: a name that is not in the catalog ('star') gives the system symbol image, and a name that is neither
+//    gives the generic placeholder: a drawn representation, a template. macOS answers nil for both; Darling keeps
+//    the answer this method always gave (placeholder pins, not documented behaviour);
 //  - an empty name gives nil.
 // Usage: appkit-nsimage-symbol-name-catalog <path of Assets-symbolnames.car>
 // Build: clang -framework AppKit appkit-nsimage-symbol-name-catalog.m (no ARC)
