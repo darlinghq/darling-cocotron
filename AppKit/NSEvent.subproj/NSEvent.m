@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSException.h>
 #import "../private-include/AppKit/NSEventTime.h"
 #import "../NSEventQueue.h"
+#import "../NSKeyEquivalentMatching.h"
 #import <HIToolbox/CarbonEvents.h>
 #import <HIToolbox/CarbonEventsCore.h>
 #import <Foundation/NSRaise.h>
@@ -547,6 +548,17 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
 
 - (unsigned short) keyCode {
     return 0xFFFF;
+}
+
+- (BOOL) _matchesKeyEquivalent: (NSString *) keyEquivalent
+                  modifierMask: (NSEventModifierFlags) modifierMask
+{
+    NSEventType type = [self type];
+
+    if (type != NSEventTypeKeyDown && type != NSEventTypeKeyUp)
+        return NO;
+
+    return NSKeyEquivalentMatchesEvent(keyEquivalent, modifierMask, self);
 }
 
 - (NSString *) description {
