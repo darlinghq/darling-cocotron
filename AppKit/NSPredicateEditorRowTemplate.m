@@ -106,23 +106,71 @@ static NSView *_copyTemplateView(NSView *view) {
     return view;
 }
 
-static NSPopUpButton *_popUpForRepresentedObjects(NSArray *objects, BOOL isCompound) {
+typedef NS_ENUM(NSInteger, TemplatePopUpKind) {
+    TemplatePopUpKindExpression,
+    TemplatePopUpKindOperator,
+    TemplatePopUpKindCompound,
+};
+
+// The menu titles of the template popups: a key path expression shows its key path, a constant its value; operators and compound types
+// have fixed names (the same on macOS 10.14 and 26).
+static NSString *_titleForRepresentedObject(id obj, TemplatePopUpKind kind) {
+    if (kind == TemplatePopUpKindCompound && [obj isKindOfClass: [NSNumber class]]) {
+        switch ((NSCompoundPredicateType) [obj unsignedIntegerValue]) {
+        case NSAndPredicateType:
+            return @"All";
+        case NSOrPredicateType:
+            return @"Any";
+        case NSNotPredicateType:
+            return @"None";
+        }
+    }
+    if (kind == TemplatePopUpKindOperator && [obj isKindOfClass: [NSNumber class]]) {
+        switch ((NSPredicateOperatorType) [obj unsignedIntegerValue]) {
+        case NSLessThanPredicateOperatorType:
+            return @"is less than";
+        case NSLessThanOrEqualToPredicateOperatorType:
+            return @"is less than or equal to";
+        case NSGreaterThanPredicateOperatorType:
+            return @"is greater than";
+        case NSGreaterThanOrEqualToPredicateOperatorType:
+            return @"is greater than or equal to";
+        case NSEqualToPredicateOperatorType:
+            return @"is";
+        case NSNotEqualToPredicateOperatorType:
+            return @"is not";
+        case NSMatchesPredicateOperatorType:
+            return @"matches";
+        case NSLikePredicateOperatorType:
+            return @"is like";
+        case NSBeginsWithPredicateOperatorType:
+            return @"begins with";
+        case NSEndsWithPredicateOperatorType:
+            return @"ends with";
+        case NSInPredicateOperatorType:
+            return @"in";
+        case NSContainsPredicateOperatorType:
+            return @"contains";
+        case NSBetweenPredicateOperatorType:
+            return @"between";
+        default:
+            break;
+        }
+    }
+    if ([obj isKindOfClass: [NSExpression class]]) {
+        if ([obj expressionType] == NSKeyPathExpressionType)
+            return [obj keyPath];
+        if ([obj expressionType] == NSConstantValueExpressionType)
+            return [[obj constantValue] description] ?: @"";
+    }
+    return [obj description] ?: @"";
+}
+
+static NSPopUpButton *_popUpForRepresentedObjects(NSArray *objects, TemplatePopUpKind kind) {
     NSPopUpButton *popUp = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 22) pullsDown: NO] autorelease];
     NSMenu *menu = [[[NSMenu alloc] initWithTitle: @""] autorelease];
     for (id obj in objects) {
-        NSString *title = nil;
-        if (isCompound && [obj isKindOfClass: [NSNumber class]]) {
-            NSCompoundPredicateType t = (NSCompoundPredicateType) [obj unsignedIntegerValue];
-            if (t == NSAndPredicateType)
-                title = @"All";
-            else if (t == NSOrPredicateType)
-                title = @"Any";
-            else if (t == NSNotPredicateType)
-                title = @"None";
-        }
-        if (title == nil)
-            title = [obj description] ?: @"";
-        NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle: title action: NULL keyEquivalent: @""] autorelease];
+        NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle: _titleForRepresentedObject(obj, kind) action: NULL keyEquivalent: @""] autorelease];
         [item setRepresentedObject: obj];
         [menu addItem: item];
     }
@@ -306,19 +354,24 @@ static NSPopUpButton *_popUpForRepresentedObjects(NSArray *objects, BOOL isCompo
         return views;
 
     if ([self compoundTypes] != nil) {
-        NSPopUpButton *popUp = _popUpForRepresentedObjects([self compoundTypes], YES);
-        NSTextField *label = [NSTextField labelWithString: @"of the following are true"];
-        views = [[NSArray alloc] initWithObjects: popUp, label, nil];
+        // macOS shows the connecting words as a second, one item popup
+        NSPopUpButton *popUp = _popUpForRepresentedObjects([self compoundTypes], TemplatePopUpKindCompound);
+        NSPopUpButton *words = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 22) pullsDown: NO] autorelease];
+        [words addItemWithTitle: @"of the following are true"];
+        views = [[NSArray alloc] initWithObjects: popUp, words, nil];
     } else if ([self leftExpressions] != nil || [self operators] != nil) {
-        NSPopUpButton *leftPopUp = _popUpForRepresentedObjects([self leftExpressions] ?: [NSArray array], NO);
-        NSPopUpButton *opPopUp = _popUpForRepresentedObjects([self operators] ?: [NSArray array], NO);
+        NSPopUpButton *leftPopUp = _popUpForRepresentedObjects([self leftExpressions] ?: [NSArray array], TemplatePopUpKindExpression);
+        NSPopUpButton *opPopUp = _popUpForRepresentedObjects([self operators] ?: [NSArray array], TemplatePopUpKindOperator);
         NSView *rightView = nil;
         if ([self rightExpressions] != nil) {
-            rightView = _popUpForRepresentedObjects([self rightExpressions], NO);
+            rightView = _popUpForRepresentedObjects([self rightExpressions], TemplatePopUpKindExpression);
         } else if ([self rightExpressionAttributeType] == 900) {
             rightView = [[[NSDatePicker alloc] initWithFrame: NSMakeRect(0, 0, 120, 22)] autorelease];
         } else {
-            NSTextField *field = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 120, 22)] autorelease];
+            // the free text field is wide for text and narrow for numbers and booleans (the attribute types 100 to 600 and 800)
+            NSUInteger type = [self rightExpressionAttributeType];
+            BOOL narrow = (type >= 100 && type <= 600) || type == 800;
+            NSTextField *field = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, narrow ? 25 : 160, 18)] autorelease];
             [field setEditable: YES];
             [field setBezeled: YES];
             rightView = field;
