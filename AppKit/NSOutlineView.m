@@ -105,10 +105,13 @@ static inline BOOL usesDataSourceContent(NSOutlineView *self) {
            [dataSource respondsToSelector: @selector(outlineView:numberOfChildrenOfItem:)];
 }
 
+// The tree node for an item, nil when "content" is not bound (an item then is no tree node).
 static inline NSTreeNode *boundNode(NSOutlineView *self, id item) {
+    id binder = [self _binderForBinding: @"content"];
+    if (binder == nil)
+        return nil;
     if (item != nil)
         return item;
-    id binder = [self _binderForBinding: @"content"];
     return [[binder destination] valueForKeyPath: [binder keyPath]];
 }
 
@@ -330,8 +333,18 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 - (BOOL) isExpandable: (id) item {
-    if (!usesDataSourceContent(self))
+    if (!usesDataSourceContent(self)) {
+        // QUIRK: with neither a data source that provides content nor "content" bound
+        // the outline view has no items: nothing is expandable and no item has
+        // children, so an item left from an earlier data source (the data source was
+        // set to nil) raises no exception. Evidence: inference only (tier 5): a
+        // message to a nil data source answers NO / 0, which is how the outline view
+        // reads. Not probed on macOS; needs maintainer approval.
+        // Test: tests/appkit-outline-view-nil-data-source.m
+        if ([self _binderForBinding: @"content"] == nil)
+            return NO;
         return ![boundNode(self, item) isLeaf];
+    }
     return [_dataSource outlineView: self isItemExpandable: item];
 }
 
