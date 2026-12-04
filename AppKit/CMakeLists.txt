@@ -452,6 +452,7 @@ set(AppKit_sources
 	NSAccessibilityProtocols.m
 	NSAppearance.m
 	NSAccessibilityCustomAction.m
+	NSAccessibilityCustomRotor.m
 	NSAccessibilityElement.m
 	NSAccessibilityRemoteUIElement.m
 	NSKeyValueBinding.m
