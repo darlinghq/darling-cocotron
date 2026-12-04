@@ -95,7 +95,9 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     }
 
     _dataConsumer = [consumer retain];
-    _fontCache = [NSMutableDictionary new];
+    // keyed by the font itself, as fonts made from data have no name.
+    _fontCache = NSCreateMapTable(NSObjectMapKeyCallBacks,
+                                  NSObjectMapValueCallBacks, 0);
     _objectToRef = NSCreateMapTable(NSObjectMapKeyCallBacks,
                                     NSObjectMapValueCallBacks, 0);
     _indirectObjects = [NSMutableArray new];
@@ -164,7 +166,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     }
     [_dataConsumer release];
     [_outline release];
-    [_fontCache release];
+    if (_fontCache != NULL)
+        NSFreeMapTable(_fontCache);
     [_destinations release];
     if (_objectToRef != NULL)
         NSFreeMapTable(_objectToRef);
@@ -341,22 +344,20 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
                                             mutableData]];
 }
 
-- (O2PDFObject *) referenceForFontWithName: (NSString *) name
-                                      size: (O2Float) size
-{
-    return [(NSDictionary *) [_fontCache objectForKey: name]
+- (O2PDFObject *) referenceForFont: (O2Font *) font size: (O2Float) size {
+    return [(NSDictionary *) NSMapGet(_fontCache, font)
             objectForKey: [NSNumber numberWithFloat: size]];
 }
 
 - (void) setReference: (O2PDFObject *) reference
-        forFontWithName: (NSString *) name
-                   size: (O2Float) size
+              forFont: (O2Font *) font
+                 size: (O2Float) size
 {
-    NSMutableDictionary *sizes = [_fontCache objectForKey: name];
+    NSMutableDictionary *sizes = NSMapGet(_fontCache, font);
 
     if (sizes == nil) {
         sizes = [NSMutableDictionary dictionary];
-        [_fontCache setObject: sizes forKey: name];
+        NSMapInsert(_fontCache, font, sizes);
     }
 
     [sizes setObject: reference forKey: [NSNumber numberWithFloat: size]];
@@ -408,14 +409,14 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
             O2Point point = O2PointApplyAffineTransform(
                     points[pi++], invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%g %g m ", point.x, point.y];
+            [self contentWithFormat: @"%f %f m ", point.x, point.y];
         } break;
 
         case kO2PathElementAddLineToPoint: {
             O2Point point = O2PointApplyAffineTransform(
                     points[pi++], invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%g %g l ", point.x, point.y];
+            [self contentWithFormat: @"%f %f l ", point.x, point.y];
         } break;
 
         case kO2PathElementAddQuadCurveToPoint: {
@@ -424,7 +425,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
             O2Point end = O2PointApplyAffineTransform(points[pi++],
                                                       invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%g %g %g %g v ", c1.x, c1.y, end.x,
+            [self contentWithFormat: @"%f %f %f %f v ", c1.x, c1.y, end.x,
                                      end.y];
         } break;
 
@@ -436,7 +437,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
             O2Point end = O2PointApplyAffineTransform(points[pi++],
                                                       invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%g %g %g %g %g %g c ", c1.x, c1.y, c2.x,
+            [self contentWithFormat: @"%f %f %f %f %f %f c ", c1.x, c1.y, c2.x,
                                      c2.y, end.x, end.y];
         } break;
 
@@ -534,18 +535,18 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
         }
     }
 
-    [self contentWithFormat: @"%g Tc ", gState->_characterSpacing];
-    [self contentWithFormat: @"%g w ", gState->_lineWidth];
+    [self contentWithFormat: @"%f Tc ", gState->_characterSpacing];
+    [self contentWithFormat: @"%f w ", gState->_lineWidth];
     [self contentWithFormat: @"%d J ", gState->_lineCap];
     [self contentWithFormat: @"%d j ", gState->_lineJoin];
-    [self contentWithFormat: @"%g M ", gState->_miterLimit];
+    [self contentWithFormat: @"%f M ", gState->_miterLimit];
     O2PDFArray *array = [O2PDFArray pdfArray];
     int i, count = gState->_dashLengthsCount;
 
     for (i = 0; i < count; i++)
         [array addNumber: gState->_dashLengths[i]];
 
-    [self contentWithFormat: @"%@ %g d ", array, gState->_dashPhase];
+    [self contentWithFormat: @"%@ %f d ", array, gState->_dashPhase];
 
     const char *name;
 
@@ -570,10 +571,10 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     }
     [self contentWithFormat: @"/%s ri ", name];
 
-    [self contentWithFormat: @"%g i ", gState->_flatness];
+    [self contentWithFormat: @"%f i ", gState->_flatness];
 
     O2AffineTransform matrix = gState->_userSpaceTransform;
-    [self contentWithFormat: @"%g %g %g %g %g %g cm ", matrix.a, matrix.b,
+    [self contentWithFormat: @"%f %f %f %f %f %f cm ", matrix.a, matrix.b,
                              matrix.c, matrix.d, matrix.tx, matrix.ty];
 
     NSArray *clipPhases = [O2GStateClipState(gState) clipPhases];
@@ -660,11 +661,11 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
                                   size: O2GStatePointSize(state)];
     O2PDFObject *name = [self nameForResource: pdfObject inCategory: "Font"];
 
-    [self contentWithFormat: @"%@ %g Tf ", name,
+    [self contentWithFormat: @"%@ %f Tf ", name,
                              O2GStatePointSize(O2ContextCurrentGState(self))];
 
     O2AffineTransform matrix = O2ContextGetTextMatrix(self);
-    [self contentWithFormat: @"%g %g %g %g %g %g Tm ", matrix.a, matrix.b,
+    [self contentWithFormat: @"%f %f %f %f %f %f Tm ", matrix.a, matrix.b,
                              matrix.c, matrix.d, matrix.tx, matrix.ty];
 
     unsigned char text[count];

@@ -664,7 +664,7 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                                       code);
 
                 *objectp = [O2PDFObject_Name
-                        pdfObjectWithBytes: bytes + inlineLocation
+                        pdfObjectWithEncodedBytes: bytes + inlineLocation
                                     length: (position - inlineLocation)];
                 *lastPosition = position;
                 return YES;
@@ -714,7 +714,7 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
     case STATE_NAME:
         if (position == inlineLocation)
             break;
-        *objectp = [O2PDFObject_Name pdfObjectWithBytes: bytes + inlineLocation
+        *objectp = [O2PDFObject_Name pdfObjectWithEncodedBytes: bytes + inlineLocation
                                                  length: position - inlineLocation];
         return YES;
     default:

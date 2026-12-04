@@ -873,17 +873,12 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     } else {
         int maxValue = (1 << [self bitsPerSample]) - 1;
 
+        // -setPixel: takes samples in their order in the bitmap, on any host;
+        // reversing them on little endian hosts stored ABGR where -colorAtX:y: reads RGBA.
         for (i = 0; i < numberOfComponents; i++) {
-#ifdef __LITTLE_ENDIAN__
-            pixels[i] =
-                    MAX(0, MIN(maxValue,
-                               (int) (components[(numberOfComponents - 1) - i] *
-                                      maxValue))); // clamp just in case
-#else
             pixels[i] = MAX(
                     0, MIN(maxValue, (int) (components[i] *
                                             maxValue))); // clamp just in case
-#endif
         }
     }
 

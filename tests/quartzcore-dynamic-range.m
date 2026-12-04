@@ -34,6 +34,10 @@ int main(void)
         layer.toneMapMode = CAToneMapModeNever;
         expect([layer.toneMapMode isEqualToString: CAToneMapModeNever], "tone map mode is stored");
 
+        expect(layer.contentsHeadroom == 0, "contents headroom is 0 (untagged) by default");
+        layer.contentsHeadroom = 2.5;
+        expect(layer.contentsHeadroom == 2.5, "contents headroom is stored");
+
         // Key-value setters are what apps reach through layer-backed views.
         [layer setValue: CADynamicRangeConstrainedHigh forKey: @"preferredDynamicRange"];
         expect([layer.preferredDynamicRange isEqualToString: CADynamicRangeConstrainedHigh], "KVC dynamic range");

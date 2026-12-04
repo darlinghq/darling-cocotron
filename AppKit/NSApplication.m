@@ -1796,7 +1796,8 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 // Test: tests/appkit-terminate-after-last-window.sh, the "panel left over",
 // "borderless window left over" and "miniaturized window" cases.
 static BOOL windowCountsAsApplicationWindow(NSWindow *window) {
-    if ([window isKindOfClass: [NSPanel class]] || [window isSheet] ||
+    // anything may post NSWindowWillCloseNotification; only windows count.
+    if (![window isKindOfClass: [NSWindow class]] || [window isKindOfClass: [NSPanel class]] || [window isSheet] ||
         [window isKindOfClass: [NSToolTipWindow class]] ||
         [window isKindOfClass: NSClassFromString(@"NSMenuBarWindow")] ||
         [window isKindOfClass: NSClassFromString(@"NSWindowDragImageWindow")])
@@ -3470,6 +3471,31 @@ BOOL NSApplicationLoad(void) {
 
 - (void) completeStateRestoration {
     [self _completeStateRestoration];
+}
+
+@end
+
+// The application's speech (Edit > Speech: a context menu asks -isSpeaking to choose between "Start
+// Speaking" and "Stop Speaking"). macOS answers all three: -isSpeaking is NO while nothing speaks and
+// -stopSpeaking: does nothing then (black-box observation on macOS 10.14.4 and 26.7.3, tier 2).
+// Darling has no speech synthesizer (NSSpeechSynthesizer is a stub), so nothing is ever spoken: a request to
+// speak is logged once and dropped.
+// Test: tests/appkit-application-speech.m
+@implementation NSApplication (NSSpeech)
+
+- (BOOL) isSpeaking {
+    return NO;
+}
+
+- (void) speakString: (NSString *) string {
+    static BOOL logged = NO;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"-[NSApplication speakString:]: no speech synthesizer in Darling, the text is not spoken");
+    }
+}
+
+- (void) stopSpeaking: (id) sender {
 }
 
 @end

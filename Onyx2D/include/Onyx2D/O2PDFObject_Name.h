@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 + pdfObjectWithBytes: (const char *) bytes length: (unsigned) length;
 + pdfObjectWithCString: (const char *) cString;
+// a name as written in a PDF file, with its #xx escapes decoded.
++ pdfObjectWithEncodedBytes: (const char *) bytes length: (unsigned) length;
 
 - (const char *) name;
 

@@ -1645,6 +1645,15 @@ ONYX2D_STATIC_INLINE void sortEdgesByMinY(Edge **edges, int count, Edge **B) {
     }
 }
 
+// The column of an edge's leftmost point on a scanline, at least the viewport's left edge. Coordinates beyond int's
+// range stop at a column right of every surface, so the edge is skipped there instead of overflowing to a column
+// left of the winding buffer.
+ONYX2D_STATIC_INLINE int edgeMinX(O2Float minx, int vpx) {
+    if (!(minx > vpx))
+        return vpx;
+    return minx < INT_MAX / 2 ? (int) minx : INT_MAX / 2;
+}
+
 ONYX2D_STATIC_INLINE void initEdgeForAET(O2Context_builtin *self, Edge *edge,
                                          int scany)
 {
@@ -1673,7 +1682,7 @@ ONYX2D_STATIC_INLINE void initEdgeForAET(O2Context_builtin *self, Edge *edge,
     O2Float autoex = RI_CLAMP(edge->exPre, edge->bminx, edge->bmaxx);
     O2Float minx = RI_MIN(autosx, autoex);
 
-    edge->minx = MAX(self->_vpx, minx);
+    edge->minx = edgeMinX(minx, self->_vpx);
     edge->samples = NSZoneMalloc(NULL, sizeof(O2Float) * self->numSamples);
 
     O2Float *pre = edge->samples;
@@ -1710,7 +1719,7 @@ ONYX2D_STATIC_INLINE void incrementEdgeForAET(Edge *edge, int vpx) {
     O2Float autoex = RI_CLAMP(edge->exPre, edge->bminx, edge->bmaxx);
     O2Float minx = RI_MIN(autosx, autoex);
 
-    edge->minx = MAX(vpx, minx);
+    edge->minx = edgeMinX(minx, vpx);
 }
 
 ONYX2D_STATIC_INLINE void removeEdgeFromAET(Edge *edge) {

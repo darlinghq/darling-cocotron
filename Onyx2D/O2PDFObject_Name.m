@@ -20,6 +20,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
 #import <Onyx2D/O2PDFContext.h>
 #import <Onyx2D/O2PDFObject_Name.h>
+#import <ctype.h>
+#import <stdio.h>
 #import <string.h>
 
 @implementation O2PDFObject_Name
@@ -47,6 +49,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [self pdfObjectWithBytes: cString length: strlen(cString)];
 }
 
++ pdfObjectWithEncodedBytes: (const char *) bytes length: (unsigned) length {
+    char *decoded = NSZoneMalloc(NULL, length + 1);
+    unsigned count = 0;
+
+    for (unsigned i = 0; i < length; i++) {
+        unsigned value;
+        if (bytes[i] == '#' && i + 2 < length && isxdigit((unsigned char) bytes[i + 1]) &&
+            isxdigit((unsigned char) bytes[i + 2]) && sscanf(bytes + i + 1, "%2x", &value) == 1 &&
+            value != 0) {
+            decoded[count++] = value;
+            i += 2;
+        } else {
+            decoded[count++] = bytes[i];
+        }
+    }
+
+    O2PDFObject_Name *result = [self pdfObjectWithBytes: decoded length: count];
+    NSZoneFree(NULL, decoded);
+    return result;
+}
+
 - (const char *) name {
     return _bytes;
 }
@@ -63,8 +86,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return YES;
 }
 
+// bytes that are not regular characters are written as #xx (PDF 1.7, 7.3.5).
+// Font names with spaces or non-ASCII characters were written as broken names.
 - (void) encodeWithPDFContext: (O2PDFContext *) encoder {
-    [encoder appendFormat: @"/%s ", _bytes];
+    char *encoded = NSZoneMalloc(NULL, (NSUInteger) _length * 3 + 3);
+    unsigned count = 0;
+
+    encoded[count++] = '/';
+    for (unsigned i = 0; i < _length; i++) {
+        unsigned char c = _bytes[i];
+        if (c < 0x21 || c > 0x7E || strchr("#()<>[]{}/%", c) != NULL)
+            count += snprintf(encoded + count, 4, "#%02X", c);
+        else
+            encoded[count++] = c;
+    }
+    encoded[count++] = ' ';
+    [encoder appendBytes: encoded length: count];
+    NSZoneFree(NULL, encoded);
 }
 
 - (NSString *) description {
