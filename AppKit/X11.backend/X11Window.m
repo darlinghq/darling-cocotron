@@ -981,11 +981,13 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // window keeps its old size. -updateSizeHints: hints a non-resizable window to -frame, so the
     // new frame is recorded first. Only on a real change, so a drag does not re-issue them per
     // pixel.
+    BOOL sizeChanged = !NSEqualSizes(previousSize, frame.size);
     _frame = frame;
-    if (!NSEqualSizes(previousSize, frame.size))
+    if (sizeChanged)
         [self updateSizeHints: _styleMask];
     [_cgsWindow setToplevelFrame: NSRectToCGRect(cocoaFrame)];
-    [self invalidateContextWithNewSize: frame.size];
+    // The context compares the size with the one in _frame, which is the new one by now: a size change has to rebuild it.
+    [self invalidateContextWithNewSize: frame.size forceRebuild: sizeChanged];
     if (fullscreen && ![_cgsWindow toplevelFullscreenRequested])
         [self requestFullscreen: YES force: NO];
 }
