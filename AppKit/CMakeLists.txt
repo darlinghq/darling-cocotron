@@ -270,6 +270,7 @@ set(AppKit_sources
 	NSTextView.subproj/NSLayoutManager+AppKit.m
 	NSTextView.subproj/NSTextViewSharedData.m
 	NSTextView.subproj/NSTextKit2.m
+	NSTextSelection.m
 	NSTextView.subproj/NSSubTextStorage.m
 	NSTextView.subproj/NSArray+NSRangeSearch.m
 	NSTextView.subproj/NSRulerMarker+NSTextExtensions.m
