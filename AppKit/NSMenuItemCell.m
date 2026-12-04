@@ -27,6 +27,15 @@
  @implementation NSMenuItemCell
 
  @synthesize menuItem = _menuItem;
+ // GUESS: both flags start NO (not documented; asked of the maintainers).
+ NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsSizing, _needsSizing, BOOL, needsSizing, setNeedsSizing:)
+ NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsDisplay, _needsDisplay, BOOL, needsDisplay, setNeedsDisplay:)
+
+ // GUESS: the cell keeps no size to recompute, so this only clears the flag; the
+ // documented method says just that it calculates the size.
+ - (void) calcSize {
+    [self setNeedsSizing: NO];
+ }
 
  - initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
@@ -57,6 +66,7 @@
  - copyWithZone: (NSZone *) zone {
     NSMenuItemCell *copy = [super copyWithZone: zone];
 
+    NS_EXTRA_COPY(NSMenuItemCell, copy, self);
     [copy->_menuItem retain];
 
     return copy;
@@ -64,6 +74,7 @@
 
  - (void) dealloc {
     [_menuItem release];
+    NS_EXTRA_FREE(NSMenuItemCell, self);
     [super dealloc];
 }
 

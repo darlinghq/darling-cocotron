@@ -28,10 +28,19 @@
 @interface NSMenuItemCell : NSButtonCell  {
     // In Apple's AppKit this is stored in _extraData (NSExtraMICData)
     NSMenuItem *_menuItem;
-    NS_LEGACY_IVAR_PAD(_NSMenuItemCellReserved1, 44)
+    NS_LEGACY_IVAR_PAD(_NSMenuItemCellReserved1, 44 - sizeof(void *))
+    NS_EXTRA_IVARS_BEGIN(NSMenuItemCell)
+        BOOL _needsSizing;
+        BOOL _needsDisplay;
+    NS_EXTRA_IVARS_END(NSMenuItemCell)
  }
 
 @property(retain) NSMenuItem *menuItem;
+// Whether the cell's size has to be calculated again, and whether it has to be redisplayed.
+@property BOOL needsSizing;
+@property BOOL needsDisplay;
+
+- (void) calcSize;
 
 - (CGFloat) stateImageWidth;
 - (CGFloat) imageWidth;
