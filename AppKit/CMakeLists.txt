@@ -565,6 +565,9 @@ set(AppKit_resources
 	NSTrashEmpty.png SystemImages/NSTrashEmpty.png
 	NSTrashFull.png SystemImages/NSTrashFull.png
 	NSUser.png SystemImages/NSUser.png
+	NSInfo.pdf NSInfo.pdf
+	NSAdvanced.pdf NSAdvanced.pdf
+	NSPreferencesGeneral.pdf NSPreferencesGeneral.pdf
 	application-x-executable.png SystemImages/application-x-executable.png
 	application-x-generic.png SystemImages/application-x-generic.png
 	audio-x-generic.png SystemImages/audio-x-generic.png
