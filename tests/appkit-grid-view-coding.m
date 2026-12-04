@@ -23,8 +23,11 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
-// A grid view (as a nib has it) unarchives as an NSGridView with its frame and subviews, instead of the "v@:"
-// stub forwarder returning nil. Only what a plain view carries is checked: Darling's grid view has no rows or columns.
+// A grid view (as a nib has it) unarchives as an NSGridView with its frame and subviews, and its rows, columns and
+// cells (which Darling only has as stand-in objects) archive and unarchive as objects of their own classes, instead of
+// being handled by the "v@:" stub forwarder, which gives nothing back. Only what a plain view carries is checked for
+// the grid view: Darling's grid view has no rows or columns. The stand-ins part runs where an object can be made
+// with -init (macOS refuses it for these classes).
 int main(void) {
     @autoreleasepool {
         NSGridView *grid = [[[NSGridView alloc] initWithFrame: NSMakeRect(10, 20, 300, 120)] autorelease];
@@ -52,6 +55,22 @@ int main(void) {
         CHECK([[decoded subviews] count] == 1);
         if ([[decoded subviews] count] == 1)
             CHECK(NSEqualRects([[[decoded subviews] objectAtIndex: 0] frame], NSMakeRect(5, 6, 70, 30)));
+
+        Class classes[] = { [NSGridRow class], [NSGridColumn class], [NSGridCell class] };
+        for (int i = 0; i < 3; i++) {
+            id object = nil;
+            @try {
+                object = [[[classes[i] alloc] init] autorelease];
+            } @catch (NSException *e) {
+                continue;
+            }
+            if (object == nil)
+                continue;
+            NSData *archived = [NSKeyedArchiver archivedDataWithRootObject: object];
+            CHECK(archived != nil);
+            id copy = archived ? [NSKeyedUnarchiver unarchiveObjectWithData: archived] : nil;
+            CHECK(copy != nil && [copy isKindOfClass: classes[i]]);
+        }
     }
     if (failures == 0)
         printf("PASS: appkit-grid-view-coding\n");
