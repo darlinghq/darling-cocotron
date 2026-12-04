@@ -64,15 +64,6 @@
 
 void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName, NSColor *color);
 
-// A boolean preference of the user's org.darlinghq.AppKit domain, NO when unset.
-// These are Darling's own settings for behaviour macOS does not have.
-static BOOL appKitPreference(CFStringRef key) {
-    Boolean valid = false;
-    Boolean value = CFPreferencesGetAppBooleanValue(
-            key, CFSTR("org.darlinghq.AppKit"), &valid);
-    return valid && value;
-}
-
 @implementation X11Display
 
 static int errorHandler(Display *display, XErrorEvent *errorEvent) {
@@ -109,8 +100,7 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
                                       &xwaylandEvent, &xwaylandError);
 
         lastFocusedWindow = nil;
-        _confinesPointer = appKitPreference(CFSTR("ConfinePointerToFullscreenWindows"));
-        _controlActsAsCommand = appKitPreference(CFSTR("ControlKeyActsAsCommand"));
+        _confinesPointer = [[self class] appKitPreference: CFSTR("ConfinePointerToFullscreenWindows")];
 
         // From here on CoreGraphics hands this display the events of the connection.
         _CGSSetNativeConnectionObserver(self);
@@ -470,17 +460,6 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     [self processPendingEvents];
 }
 
-// With ControlKeyActsAsCommand set, Control+C, V and X (without Command or
-// Option; Shift is kept) are the copy, paste and cut shortcuts of macOS; every
-// other Control chord is left alone.
-- (BOOL) controlStandsInForCommand: (NSEventModifierFlags) flags
-                       keyEquivalent: (unichar) key
-{
-    return _controlActsAsCommand && (flags & NSControlKeyMask) &&
-           !(flags & (NSCommandKeyMask | NSAlternateKeyMask)) &&
-           (key == 'c' || key == 'v' || key == 'x');
-}
-
 - (NSEventModifierFlags) modifierFlagsForState: (unsigned int) state {
     NSEventModifierFlags ret = 0;
     if (state & ShiftMask)
@@ -813,30 +792,8 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     return YES;
 }
 
-// ControlKeyActsAsCommand: the copy, paste and cut shortcuts of other systems work as macOS's. Control+C, V and
-// X, without Command or Option, arrive as Command+C, V and X, whose characters are the letters rather than
-// control codes. Other Control combinations are left alone.
 - (NSEvent *) keyEventCreated: (NSEvent *) event fromCGEvent: (CGEventRef) cgEvent {
-    if (!_controlActsAsCommand || ([event type] != NSKeyDown && [event type] != NSKeyUp))
-        return event;
-    NSString *letters = [event charactersIgnoringModifiers];
-    if ([letters length] != 1)
-        return event;
-    unichar key = [letters characterAtIndex: 0];
-    unichar lower = (key >= 'A' && key <= 'Z') ? key + ('a' - 'A') : key;
-    NSEventModifierFlags flags = [event modifierFlags];
-    if (lower >= 0x100 || ![self controlStandsInForCommand: flags keyEquivalent: lower])
-        return event;
-    return [NSEvent keyEventWithType: [event type]
-                            location: [event locationInWindow]
-                       modifierFlags: (flags & ~NSControlKeyMask) | NSCommandKeyMask
-                           timestamp: [event timestamp]
-                        windowNumber: [event windowNumber]
-                             context: nil
-                          characters: letters
-         charactersIgnoringModifiers: letters
-                           isARepeat: [event isARepeat]
-                             keyCode: [event keyCode]];
+    return [self applyControlActsAsCommandToKeyEvent: event];
 }
 
 // Reads what the server has sent, now (CoreGraphics' pump; the events come back through the methods above).

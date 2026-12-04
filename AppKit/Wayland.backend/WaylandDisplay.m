@@ -1010,6 +1010,15 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _pointerSurfacePoint = CGPointMake(x, y);
     [_pointerWindow setLastKnownCursorPosition: [_pointerWindow transformPoint: _pointerSurfacePoint]];
     [self syncDecorationCursor];
+    WaylandWindow *window = _pointerWindow;
+    if (window != nil && !_CGSNativeConnectionPointerLocked() &&
+        !(_pressedButtons == 0 && [window isDecorationPoint: _pointerSurfacePoint])) {
+        [self performAfterDispatch: ^{
+            if ([self windowIsKnown: window] && [window isMapped] &&
+                !_CGSNativeConnectionPointerLocked() && [window delegate] != nil)
+                [[window delegate] platformWindowSetCursorEvent: window];
+        }];
+    }
 }
 
 - (void) nativeConnectionPointerLeft {
@@ -1345,6 +1354,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 
 // The press of a key starts the input event popup grabs are tied to (see -popupGrabSerialForParent:).
 - (NSEvent *) keyEventCreated: (NSEvent *) event fromCGEvent: (CGEventRef) cgEvent {
+    event = [self applyControlActsAsCommandToKeyEvent: event];
     if ([event type] != NSKeyDown || [event isARepeat] ||
         CGEventGetIntegerValueField(cgEvent, kCGSEventNativeWindow) == 0)
         return event;

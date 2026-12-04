@@ -569,7 +569,7 @@ static BOOL sProcessLastGlobalValid;
 - (void) button: (uint32_t) code pressed: (BOOL) pressed time: (uint32_t) time serial: (uint32_t) serial {
     id<CGSNativeConnectionObserver> observer = [self observer];
 
-    if (pressed)
+    if (_focus != NULL && serial != 0)
         [_connection inputPressedWithSerial: serial];
 
     // A window's own frame (title bar buttons, resize edges) takes the button for itself, as long as no other button of

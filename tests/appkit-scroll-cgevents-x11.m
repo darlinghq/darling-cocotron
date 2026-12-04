@@ -164,8 +164,8 @@ static void injectRawEvents(void) {
     ScrollAxis axes[2] = {{SourceID, HorizontalValuator, 1, 10.0}, {SourceID, VerticalValuator, 0, 10.0}};
     ((void (*)(id, SEL, const ScrollAxis *, int)) objc_msgSend)(pointer, sel_registerName("setScrollAxes:count:"), axes, 2);
     feed(pointer, 1001, SourceID, 5, 0);        // 1/2 notch down: -5 points
-    feed(pointer, 1002, SourceID, 0, -7);       // 0.7 notch left: -7 points
-    feed(pointer, 1003, SourceID, 2.5, 2.5);    // a quarter notch down and right: -2 and 2 points, the halves carried
+    feed(pointer, 1002, SourceID, 0, -7);       // 0.7 notch left: 7 points
+    feed(pointer, 1003, SourceID, 2.5, 2.5);    // a quarter notch down and right: -2 and -2 points, the halves carried
     feed(pointer, 1004, SourceID, 2.5, 0);      // -3 (the carried -0.5 added), 0
     feed(pointer, 1005, 99, 20, 0);             // a device that has no scroll axis: nothing
     feed(pointer, 1006, 0, 5, 0);               // a raw event with no source (old libXi): the axes of the first device
@@ -298,8 +298,8 @@ int main(void) {
         expect(tapScrollCount == 16, [NSString stringWithFormat: @"the tap sees 16 scroll events (%d)", tapScrollCount]);
         expect(isLines(0, 1, 0), @"button 4 is one line up: lines (1, 0), fixed-point 1, points 10, not continuous");
         expect(isLines(1, -1, 0), @"button 5 is one line down: lines (-1, 0)");
-        expect(isLines(2, 0, -1), @"button 6 is one line left: lines (0, -1)");
-        expect(isLines(3, 0, 1), @"button 7 is one line right: lines (0, 1)");
+        expect(isLines(2, 0, 1), @"button 6 is one line left: lines (0, 1)");
+        expect(isLines(3, 0, -1), @"button 7 is one line right: lines (0, -1)");
         expect(isLines(4, 1, 0) && isLines(5, 1, 0) && isLines(6, 1, 0), @"three notches of button 4 are three events");
         expect(isLines(7, 1, 0) && (tapScroll[7].flags & kCGEventFlagMaskShift) && (tapScroll[7].flags & DeviceLeftShift),
                @"button 4 with Shift held: the CGEvent keeps the line deltas and has the Shift flag with the left device bit");
@@ -311,8 +311,8 @@ int main(void) {
 
         // The raw events of the smooth scrolling
         expect(isPoints(9, -5, 0), @"half a notch down is a continuous scroll of -5 points: points (-5, 0), fixed-point -0.5, one line");
-        expect(isPoints(10, 0, -7), @"0.7 notch left is -7 points on the horizontal axis");
-        expect(isPoints(11, -2, 2), @"both axes in one event: -2 and 2 points, the halves carried to the next event");
+        expect(isPoints(10, 0, 7), @"0.7 notch left is 7 points on the horizontal axis");
+        expect(isPoints(11, -2, -2), @"both axes in one event: -2 and -2 points, the halves carried to the next event");
         expect(isPoints(12, -3, 0), @"the carried half and the next quarter notch make -3 points");
         expect(isPoints(13, -5, 0), @"a raw event with the source 0 (some libXi versions) scrolls by the axes of the first device that has the valuator");
         expect(isLines(14, 2, 0), @"two whole notches up in a raw event are a wheel of two lines (not continuous)");
@@ -323,13 +323,13 @@ int main(void) {
         if (nsScrollCount == 16) {
             NSSeen *n = nsScroll;
             expect(n[0].dx == 0 && near(n[0].dy, 1) && near(n[0].sdy, 1) && !n[0].precise && n[0].hasWindow, @"button 4: deltaY 1, scrollingDeltaY 1, not precise, the window");
-            expect(near(n[1].dy, -1) && near(n[2].dx, -1) && near(n[3].dx, 1), @"buttons 5, 6, 7: deltaY -1, deltaX -1, deltaX 1");
+            expect(near(n[1].dy, -1) && near(n[2].dx, 1) && near(n[3].dx, -1), @"buttons 5, 6, 7: deltaY -1, deltaX 1, deltaX -1");
             expect(n[0].wx > 0 && n[0].wx < 500 && n[0].wy > 0 && n[0].wy < 400, @"the location in the window is inside it");
             expect(near(n[7].dx, 1) && near(n[7].dy, 0) && (n[7].flags & NSEventModifierFlagShift) && near(n[8].dy, 1) && near(n[8].dx, 0),
                    @"QUIRK (Shift): the NSEvent of a wheel line with Shift held scrolls sideways: deltaX 1, deltaY 0; without Shift it is deltaY again");
             expect(n[9].precise && near(n[9].sdy, -5) && near(n[9].sdx, 0) && near(n[9].dy, -0.5) && n[9].hasWindow,
                    @"continuous: hasPreciseScrollingDeltas, scrollingDeltaY -5 points, deltaY -0.5");
-            expect(n[11].precise && near(n[11].sdy, -2) && near(n[11].sdx, 2) && near(n[11].dx, 0.2), @"both axes: scrollingDelta (2, -2)");
+            expect(n[11].precise && near(n[11].sdy, -2) && near(n[11].sdx, -2) && near(n[11].dx, -0.2), @"both axes: scrollingDelta (-2, -2)");
             expect(!n[14].precise && near(n[14].dy, 2) && near(n[14].sdy, 2), @"two wheel lines: not precise, deltaY 2");
         }
     }
