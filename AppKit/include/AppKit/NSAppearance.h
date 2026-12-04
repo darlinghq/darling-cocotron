@@ -57,6 +57,8 @@ APPKIT_EXPORT BOOL NSSolariumEnabled(void);
 + (nullable NSAppearance *) appearanceNamed: (NSAppearanceName) name;
 
 @property(readonly, copy) NSAppearanceName name;
+// YES for the vibrant appearances, NO for the others.
+@property(readonly) BOOL allowsVibrancy;
 - (nullable NSAppearanceName) bestMatchFromAppearancesWithNames:
         (NSArray<NSAppearanceName> *) appearances;
 

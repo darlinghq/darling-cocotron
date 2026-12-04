@@ -149,6 +149,15 @@ static NSString *const NSAppearanceThreadKey = @"NSAppearanceCurrentDrawingAppea
     return YES;
 }
 
+// GUESS: the YES for the two high contrast vibrant names rests on the constants' descriptions (a high-contrast
+// version of the light / dark vibrant appearance); the property's own page names no appearance.
+- (BOOL) allowsVibrancy {
+    return [_name isEqualToString: NSAppearanceNameVibrantLight] ||
+           [_name isEqualToString: NSAppearanceNameVibrantDark] ||
+           [_name isEqualToString: NSAppearanceNameAccessibilityHighContrastVibrantLight] ||
+           [_name isEqualToString: NSAppearanceNameAccessibilityHighContrastVibrantDark];
+}
+
 BOOL NSAccessibilityDisplayShouldIncreaseContrast(void);
 
 static BOOL isDarkAppearanceName(NSAppearanceName name) {
