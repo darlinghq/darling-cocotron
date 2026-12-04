@@ -131,14 +131,60 @@ static void *NSBinderChangeContext;
     return [transformer reverseTransformedValue: object];
 }
 
-// displayPatternValue1..N fill one display pattern; the bindings are
-// read-only (Cocoa Bindings Reference, NSTextField).
+// displayPatternValue1..N / displayPatternTitle1..N fill one display pattern;
+// the bindings are read-only (Cocoa Bindings Reference).
 - (BOOL) isDisplayPatternBinding {
-    return [_binding hasPrefix: @"displayPatternValue"];
+    return [_binding hasPrefix: @"displayPatternValue"] ||
+           [_binding hasPrefix: @"displayPatternTitle"];
+}
+
+static BOOL isIndexedBinding(NSString *binding, NSString *base) {
+    if (![binding hasPrefix: base])
+        return NO;
+    NSUInteger len = [binding length];
+    for (NSUInteger i = [base length]; i < len; i++) {
+        unichar c = [binding characterAtIndex: i];
+        if (c < '0' || c > '9')
+            return NO;
+    }
+    return YES;
+}
+
+// One-way (model -> view) bindings per Cocoa Bindings Reference: mutating the
+// view property programmatically must never push back into a read-only model
+// key path (e.g. a button's enabled binding to a read-only model property).
+static BOOL isReadOnlyBinding(NSString *binding, id source) {
+    if (binding == nil)
+        return NO;
+    if (isIndexedBinding(binding, @"enabled") || isIndexedBinding(binding, @"hidden") ||
+        isIndexedBinding(binding, @"editable") ||
+        isIndexedBinding(binding, @"displayPatternValue") ||
+        isIndexedBinding(binding, @"displayPatternTitle"))
+        return YES;
+    static NSSet *readOnly = nil;
+    static NSSet *viewOnlyContent = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        readOnly = [[NSSet alloc] initWithObjects:
+            @"title", @"alternateTitle", @"attributedTitle", @"toolTip", @"label",
+            @"font", @"fontBold", @"fontItalic", @"fontName", @"fontSize", @"fontFamilyName",
+            @"textColor", @"backgroundColor", @"image", @"alternateImage",
+            @"minValue", @"maxValue", @"warningValue", @"criticalValue", @"animate",
+            nil];
+        viewOnlyContent = [[NSSet alloc] initWithObjects:
+            @"content", @"contentObjects", @"contentValues", @"contentArray", @"contentSet",
+            nil];
+    });
+    if ([readOnly containsObject: binding])
+        return YES;
+    // content* bindings are two-way on NSController subclasses and one-way on views.
+    if ([viewOnlyContent containsObject: binding] && ![source isKindOfClass: [NSController class]])
+        return YES;
+    return NO;
 }
 
 - (BOOL) allowsReverseTransformation {
-    if ([self isDisplayPatternBinding])
+    if (isReadOnlyBinding(_binding, _source))
         return NO;
 
     NSValueTransformer *transformer = [self valueTransformer];
@@ -321,9 +367,11 @@ static void *NSBinderChangeContext;
     // fake-path test below cannot tell them apart, since each one's path is
     // the real objectValue.
     if ([self isDisplayPatternBinding]) {
+        NSString *family = [_binding hasPrefix: @"displayPatternTitle"] ? @"displayPatternTitle"
+                                                                       : @"displayPatternValue";
         NSMutableArray *patternBinders = [NSMutableArray array];
         for (_NSBinder *check in allUsedBinders) {
-            if ([check isDisplayPatternBinding])
+            if ([[check binding] hasPrefix: family])
                 [patternBinders addObject: check];
         }
         return patternBinders;
