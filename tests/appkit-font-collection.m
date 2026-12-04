@@ -323,6 +323,7 @@ int main(void) {
         NSFontCollectionUserInfoKey nameKey = NSFontCollectionNameKey;
         NSFontCollectionMatchingOptionKey optionKey = NSFontCollectionRemoveDuplicatesOption;
         EXPECT([shownAction length] > 0 && [nameKey length] > 0 && [optionKey length] > 0, "names: the typed keys are strings");
+        EXPECT([[NSFontCollection allFontCollectionNames] isEqualToArray: @[NSFontCollectionAllFonts]], "names: only the all-fonts name before anything is shown (guess)");
 
         NSError *error = nil;
         EXPECT([NSFontCollection showFontCollection: byFamily withName: @"Test Collection" visibility: NSFontCollectionVisibilityProcess error: &error],
@@ -331,6 +332,8 @@ int main(void) {
                        [[notified objectForKey: NSFontCollectionNameKey] isEqual: @"Test Collection"] &&
                        [[notified objectForKey: NSFontCollectionVisibilityKey] unsignedIntegerValue] == NSFontCollectionVisibilityProcess,
                "names: show notification");
+        EXPECT([[NSFontCollection allFontCollectionNames] isEqualToArray: ([@[NSFontCollectionAllFonts, @"Test Collection"] sortedArrayUsingSelector: @selector(compare:)])],
+               "names: a shown collection is listed with the all-fonts name");
         NSFontCollection *shown = [NSFontCollection fontCollectionWithName: @"Test Collection"];
         EXPECT([[shown matchingDescriptors] count] == [familyMatches count], "names: the shown collection is found");
         EXPECT([NSFontCollection fontCollectionWithName: @"Test Collection" visibility: NSFontCollectionVisibilityUser] == nil, "names: visibility is respected");
@@ -365,6 +368,8 @@ int main(void) {
         EXPECT(![NSFontCollection hideFontCollectionWithName: @"Renamed" visibility: NSFontCollectionVisibilityProcess error: &error] && error != nil,
                "names: hiding an absent collection fails with an error");
         EXPECT([NSFontCollection showFontCollection: all withName: @"Twice" visibility: NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser error: NULL], "names: show in two scopes");
+        EXPECT(([[NSFontCollection allFontCollectionNames] indexOfObject: @"Twice"] != NSNotFound && [[NSFontCollection allFontCollectionNames] count] == 3),
+               "names: a name shown in two scopes is listed once");
         EXPECT([NSFontCollection hideFontCollectionWithName: @"Twice" visibility: NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser error: NULL], "names: hide the two scopes");
         EXPECT([NSFontCollection hideFontCollectionWithName: @"Taken" visibility: NSFontCollectionVisibilityProcess error: NULL], "names: hide the other");
         [[NSNotificationCenter defaultCenter] removeObserver: observer];
