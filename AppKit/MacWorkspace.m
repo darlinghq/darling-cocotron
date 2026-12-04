@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include <dlfcn.h>
 
 @interface NSRunningApplication (LaunchLookup)
 + (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL;
@@ -449,7 +450,16 @@ static NSImage *DeclaredIconForType(UTType *uti) {
     if ([uti identifier] == nil)
         return nil;
 
-    NSURL *url = (NSURL *) _LSCopyIconURLForContentType((CFStringRef) [uti identifier]);
+    typedef CFURLRef (*CopyIconURLFn)(CFStringRef);
+    static CopyIconURLFn copyIconURLFn = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        copyIconURLFn = (CopyIconURLFn) dlsym(RTLD_DEFAULT, "_LSCopyIconURLForContentType");
+    });
+    if (copyIconURLFn == NULL)
+        return nil;
+
+    NSURL *url = (NSURL *) copyIconURLFn((CFStringRef) [uti identifier]);
     if (url == nil)
         return nil;
 
