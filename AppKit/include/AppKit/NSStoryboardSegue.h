@@ -25,11 +25,14 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NSString *NSStoryboardSegueIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
 
 API_AVAILABLE(macos(10.10))
+// The instance layout (five pointers after isa) is the one macOS has, since segue subclasses compiled for the legacy
+// 32-bit runtime fix their own instance variables behind it.
 @interface NSStoryboardSegue : NSObject {
+    void (^_performHandler)(void);
     NSStoryboardSegueIdentifier _identifier;
     id _sourceController;
     id _destinationController;
-    void (^_performHandler)(void);
+    void (^_prepareHandler)(void); // unused: reserves the macOS layout
 }
 
 + (instancetype) segueWithIdentifier: (NSStoryboardSegueIdentifier) identifier

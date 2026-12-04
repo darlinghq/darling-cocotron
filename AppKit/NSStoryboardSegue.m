@@ -58,6 +58,7 @@
     [_sourceController release];
     [_destinationController release];
     [_performHandler release];
+    [_prepareHandler release];
     [super dealloc];
 }
 

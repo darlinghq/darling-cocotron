@@ -141,6 +141,9 @@ int main(void) {
         CHECK(NSClassFromString(@"NSStoryboardSegue") == [NSStoryboardSegue class]);
         CHECK(objc_getProtocol("NSSeguePerforming") != NULL);
 
+        // The instance size is the one macOS has (matters to subclasses built for the legacy 32-bit runtime)
+        CHECK(class_getInstanceSize([NSStoryboardSegue class]) == 6 * sizeof(void *));
+
         // Plain -init (the designated initializer is not called) leaves every property nil, and a segue without a
         // handler cannot be performed
         NSStoryboardSegue *defaultSegue = [[NSStoryboardSegue alloc] init];
