@@ -32,7 +32,7 @@ struct wl_egl_window;
     struct wl_egl_window *_eglWindow;
     CGSize _drawablePixelSize;
     CGRect _frame, _clipRect, _fullRect, _pendingRect, _presentedRect;
-    BOOL _visible, _clipped;
+    BOOL _visible, _clipped, _opaque;
     int _flushPending; // a flush hop to the main thread is queued (atomic)
     // Color-management objects for this subwindow's EGL surface.
     struct wl_proxy *_colorSurface, *_representationSurface, *_surfaceFeedback;
@@ -43,6 +43,7 @@ struct wl_egl_window;
 }
 - (id) initWithParentWindow: (WaylandWindow *) parent frame: (CGRect) frame;
 - (void) updateGeometry;
+- (void) setOpaque: (BOOL) opaque;
 - (void) preferredScaleChanged: (uint32_t) scale120;
 - (struct wl_proxy *) presentedSurface;
 - (void) placeAboveSurface: (struct wl_proxy *) surface;

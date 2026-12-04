@@ -221,6 +221,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     if (_clipped) { _scaleRedrawRequested = NO; [[_parent waylandDisplay] flush]; return; }
     _fullRect = full;
     _pendingRect = crop;
+    [self applyOpaqueRegion];
     if (_viewport) {
         // EGL can swap a backbuffer allocated before this resize. Clear the old
         // crop before its implicit commit, then crop the actual buffer in flush.
@@ -243,6 +244,32 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
     // No child commit here: crop/scale must apply with the matching EGL buffer.
     // No parent commit either: position changes belong to the post-swap flush.
+}
+// What the compositor may show without blending: the whole surface for an opaque subwindow, nothing otherwise.
+// The region is part of the surface's pending state, so it takes effect with the commit of the next swap.
+- (void) applyOpaqueRegion {
+    if (_surface == NULL)
+        return;
+    struct wl_proxy *region = NULL;
+    if (_opaque && _pendingRect.size.width >= 1 && _pendingRect.size.height >= 1) {
+        union wl_argument args[1] = {{.o = NULL}};
+        region = WaylandCreateObject([_parent waylandDisplay]->_compositor, WP_COMPOSITOR_CREATE_REGION,
+                                     &wl_region_interface, args, 0, nil);
+        union wl_argument add[4] = {{.i = 0}, {.i = 0}, {.i = (int32_t) _pendingRect.size.width},
+                                    {.i = (int32_t) _pendingRect.size.height}};
+        WaylandMarshal(region, WP_REGION_ADD, NULL, 0, add);
+    }
+    union wl_argument set[1] = {{.o = (struct wl_object *) region}};
+    WaylandMarshal(_surface, WP_SURFACE_SET_OPAQUE_REGION, NULL, 0, set);
+    if (region != NULL)
+        request(region, WP_REGION_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+}
+- (void) setOpaque: (BOOL) opaque {
+    if (_opaque == opaque)
+        return;
+    _opaque = opaque;
+    [self applyOpaqueRegion];
+    [[_parent waylandDisplay] flush];
 }
 - (void) setFrame: (CGRect) frame {
     // An empty frame hides the content until the next nonempty one.
