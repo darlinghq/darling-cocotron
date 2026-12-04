@@ -11,6 +11,7 @@
 // Packed macOS release numbers, as dyld_get_program_sdk_version() returns them.
 #define NS_SDK_VERSION_MACOSX_10_6 0x000a0600
 #define NS_SDK_VERSION_MACOSX_10_7 0x000a0700
+#define NS_SDK_VERSION_MACOSX_10_8 0x000a0800
 #define NS_SDK_VERSION_MACOSX_10_11 0x000a0b00
 #define NS_SDK_VERSION_MACOSX_15_0 0x000f0000
 
