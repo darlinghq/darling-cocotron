@@ -18,8 +18,14 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSBinder.h"
 
+@class NSArray, NSIndexSet, NSString;
+
 @interface _NSKVOBinder : _NSBinder {
     BOOL _isObserving;
     NSUInteger _sourceSuspendDepth;
+    NSString *_observedArrayPrefix;
+    NSString *_observedElementKeyPath;
+    NSArray *_observedArray;
+    NSIndexSet *_observedIndexes;
 }
 @end

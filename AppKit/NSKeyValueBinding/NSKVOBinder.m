@@ -18,10 +18,13 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSKVOBinder.h"
 #import "NSObject+BindingSupport.h"
+#import "../NSController/_NSControllerArray.h"
 #import <AppKit/NSControl.h>
 #import <AppKit/NSController.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
+#import <Foundation/NSIndexSet.h>
 #import <Foundation/NSKeyValueCoding.h>
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSString.h>
@@ -29,6 +32,61 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <string.h>
 
 static void *NSKVOBinderChangeContext;
+static void *NSKVOBinderArrayChangeContext;
+
+static NSString *elementPropertyKeyPath(NSString *elementKeyPath) {
+    if (elementKeyPath == nil)
+        return nil;
+    if (![elementKeyPath hasPrefix: @"@"])
+        return elementKeyPath;
+    NSRange dot = [elementKeyPath rangeOfString: @"."];
+    if (dot.location == NSNotFound || dot.location + 1 >= [elementKeyPath length])
+        return nil;
+    return [elementKeyPath substringFromIndex: dot.location + 1];
+}
+
+// Finds the first dot-separated prefix of keyPath whose value is nil (deferred
+// until assigned) or a plain NSArray (not _NSControllerArray) with a non-empty suffix.
+static BOOL findDeferredOrPlainArrayPrefix(id destination, NSString *keyPath,
+                                           NSString **outPrefix,
+                                           NSString **outElementKeyPath,
+                                           id *outValue)
+{
+    if ([keyPath hasPrefix: @"@"])
+        return NO;
+    NSUInteger len = [keyPath length];
+    NSRange search = NSMakeRange(0, len);
+    while (search.length > 0) {
+        NSRange dot = [keyPath rangeOfString: @"." options: 0 range: search];
+        if (dot.location == NSNotFound)
+            break;
+        if (dot.location > 0 && dot.location + 1 < len) {
+            NSString *prefix = [keyPath substringToIndex: dot.location];
+            NSString *suffix = [keyPath substringFromIndex: dot.location + 1];
+            if (![suffix hasPrefix: @"."]) {
+                id value = nil;
+                @try {
+                    value = [destination valueForKeyPath: prefix];
+                } @catch (id ex) {
+                    value = nil;
+                }
+                if (value == nil ||
+                    ([value isKindOfClass: [NSArray class]] &&
+                     ![value isKindOfClass: [_NSControllerArray class]])) {
+                    *outPrefix = prefix;
+                    *outElementKeyPath = suffix;
+                    *outValue = value;
+                    return YES;
+                }
+            }
+            if ([suffix hasPrefix: @"@"])
+                break;
+        }
+        NSUInteger next = dot.location + 1;
+        search = NSMakeRange(next, len - next);
+    }
+    return NO;
+}
 
 // Whether the object's setter for a single key takes a number, like hidden or
 // enabled (a BOOL), rather than an object.
@@ -49,8 +107,130 @@ static BOOL NSKVOBinderKeyIsScalar(id object, NSString *key) {
 }
 
 @implementation _NSKVOBinder
+- (void) _detachElementObservers {
+    NSString *prop = elementPropertyKeyPath(_observedElementKeyPath);
+    if (_observedArray != nil && _observedIndexes != nil && prop != nil) {
+        [_observedArray removeObserver: self
+                  fromObjectsAtIndexes: _observedIndexes
+                            forKeyPath: prop
+                               context: &NSKVOBinderChangeContext];
+    }
+    [_observedArray release];
+    _observedArray = nil;
+    [_observedIndexes release];
+    _observedIndexes = nil;
+}
+
+- (void) _attachElementObserversForArray: (id) array {
+    if (![array isKindOfClass: [NSArray class]] ||
+        [array isKindOfClass: [_NSControllerArray class]])
+        return;
+    NSString *prop = elementPropertyKeyPath(_observedElementKeyPath);
+    if (prop == nil)
+        return;
+    NSUInteger count = [array count];
+    if (count == 0)
+        return;
+    NSArray *snapshot = [array copy];
+    NSIndexSet *indexes = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, count)];
+    @try {
+        [snapshot addObserver: self
+           toObjectsAtIndexes: indexes
+                   forKeyPath: prop
+                      options: 0
+                      context: &NSKVOBinderChangeContext];
+    } @catch (id ex) {
+        for (NSUInteger idx = 0; idx < count; idx++) {
+            @try {
+                [snapshot removeObserver: self
+                    fromObjectsAtIndexes: [NSIndexSet indexSetWithIndex: idx]
+                              forKeyPath: prop
+                                 context: &NSKVOBinderChangeContext];
+            } @catch (id ignored) {
+            }
+        }
+        [snapshot release];
+        @throw;
+    }
+    // Keep the snapshot copy so in-place NSMutableArray mutations never desync indexes on detach.
+    _observedArray = snapshot;
+    _observedIndexes = [indexes retain];
+}
+
+- (void) _detachDestinationObservation {
+    [self _detachElementObservers];
+    if (_observedArrayPrefix != nil) {
+        @try {
+            [_destination removeObserver: self
+                              forKeyPath: _observedArrayPrefix
+                                 context: &NSKVOBinderArrayChangeContext];
+        } @finally {
+            [_observedArrayPrefix release];
+            _observedArrayPrefix = nil;
+            [_observedElementKeyPath release];
+            _observedElementKeyPath = nil;
+        }
+    } else {
+        [_destination removeObserver: self
+                          forKeyPath: _keyPath
+                             context: &NSKVOBinderChangeContext];
+    }
+}
+
+- (void) _attachDestinationObservation {
+    NSString *prefix = nil;
+    NSString *elementKeyPath = nil;
+    id value = nil;
+    if (findDeferredOrPlainArrayPrefix(_destination, _keyPath, &prefix, &elementKeyPath, &value)) {
+        NSString *copiedPrefix = [prefix copy];
+        NSString *copiedElement = [elementKeyPath copy];
+        BOOL addedDest = NO;
+        @try {
+            [_destination addObserver: self
+                           forKeyPath: copiedPrefix
+                              options: 0
+                              context: &NSKVOBinderArrayChangeContext];
+            addedDest = YES;
+            _observedArrayPrefix = copiedPrefix;
+            _observedElementKeyPath = copiedElement;
+            [self _attachElementObserversForArray: value];
+        } @catch (id ex) {
+            [self _detachElementObservers];
+            if (addedDest) {
+                @try {
+                    [_destination removeObserver: self
+                                      forKeyPath: copiedPrefix
+                                         context: &NSKVOBinderArrayChangeContext];
+                } @catch (id ignored) {
+                }
+            }
+            _observedArrayPrefix = nil;
+            _observedElementKeyPath = nil;
+            [copiedPrefix release];
+            [copiedElement release];
+            @throw;
+        }
+    } else {
+        [_destination addObserver: self
+                       forKeyPath: _keyPath
+                          options: 0
+                          context: &NSKVOBinderChangeContext];
+    }
+}
+
+- (void) dealloc {
+    [self stopObservingChanges];
+    [self _detachElementObservers];
+    [_observedArrayPrefix release];
+    _observedArrayPrefix = nil;
+    [_observedElementKeyPath release];
+    _observedElementKeyPath = nil;
+    [super dealloc];
+}
+
 - (void) startObservingChanges {
     if (!_isObserving) {
+        BOOL startedSuper = NO;
         @try {
             NSBindingDebugLog(kNSBindingDebugLogLevel2,
                               @"start observing binding between %@.%@ alias %@ "
@@ -58,13 +238,18 @@ static BOOL NSKVOBinderKeyIsScalar(id object, NSString *key) {
                               [_source className], _binding, _bindingPath,
                               [_destination className], _keyPath, self);
             [super startObservingChanges];
-            [_destination addObserver: self
-                           forKeyPath: _keyPath
-                              options: 0
-                              context: &NSKVOBinderChangeContext];
+            startedSuper = YES;
+            [self _attachDestinationObservation];
             _isObserving = YES;
         } @catch (id ex) {
             NSLog(@"startObservingChanges %@", ex);
+            if (startedSuper) {
+                @try {
+                    [super stopObservingChanges];
+                } @catch (id innerEx) {
+                    NSLog(@"startObservingChanges source cleanup %@", innerEx);
+                }
+            }
         }
     }
 }
@@ -80,11 +265,12 @@ static BOOL NSKVOBinderKeyIsScalar(id object, NSString *key) {
             if (_sourceSuspendDepth == 0)
                 [super stopObservingChanges];
             _sourceSuspendDepth = 0;
-            [_destination removeObserver: self forKeyPath: _keyPath];
+            [self _detachDestinationObservation];
             _isObserving = NO;
         }
     } @catch (id ex) {
         NSLog(@"stopObservingChanges %@", ex);
+        _isObserving = NO;
     }
 }
 
@@ -373,7 +559,47 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
     // supposed to be, there must be some other logic which prevents writing
     // back values which are read only
 
-    if (context == &NSKVOBinderChangeContext) {
+    if (context == &NSKVOBinderArrayChangeContext) {
+        [self _detachElementObservers];
+        @try {
+            [self writeDestinationToSource];
+        } @finally {
+            if (_isObserving && _observedArrayPrefix != nil) {
+                @try {
+                    [self _detachElementObservers];
+                    id current = nil;
+                    @try {
+                        current = [_destination valueForKeyPath: _observedArrayPrefix];
+                    } @catch (id ex) {
+                        current = nil;
+                    }
+                    if ([current isKindOfClass: [NSArray class]] &&
+                        ![current isKindOfClass: [_NSControllerArray class]]) {
+                        [self _attachElementObserversForArray: current];
+                    } else if (current != nil) {
+                        [self _detachDestinationObservation];
+                        [self _attachDestinationObservation];
+                    }
+                } @catch (id ex) {
+                    NSLog(@"observeValueForKeyPath refresh %@", ex);
+                    if (_observedArrayPrefix != nil) {
+                        @try {
+                            [self _detachDestinationObservation];
+                        } @catch (id innerEx) {
+                        }
+                    }
+                    if (_sourceSuspendDepth == 0) {
+                        @try {
+                            [super stopObservingChanges];
+                        } @catch (id innerEx) {
+                        }
+                    }
+                    _sourceSuspendDepth = 0;
+                    _isObserving = NO;
+                }
+            }
+        }
+    } else if (context == &NSKVOBinderChangeContext) {
         [self writeDestinationToSource];
     } else {
         NSBindingDebugLog(kNSBindingDebugLogLevel3, @"punting to super");
