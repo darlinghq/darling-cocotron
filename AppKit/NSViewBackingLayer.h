@@ -2,4 +2,6 @@
 
 @interface NSViewBackingLayer : CALayer
 
+- (id) context;
+
 @end

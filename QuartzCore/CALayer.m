@@ -242,7 +242,14 @@ NSString *const CAToneMapModeIfSupported = @"ifSupported";
     CGRect oldBounds = NS_EXTRA(CALayer, self)->_bounds;
     BOOL sizeChanged = !CGSizeEqualToSize(oldBounds.size, value.size);
     NS_EXTRA(CALayer, self)->_bounds = value;
-    if (sizeChanged)
+    // QUIRK: a change of the bounds (an origin-only one included) marks the layer as
+    // needing layout when needsLayoutOnGeometryChange is YES (the default), and
+    // not when it is NO, a size change included. Position, anchorPoint,
+    // transform, sublayerTransform and zPosition never do. Not documented.
+    // Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2),
+    // counting -layoutSublayers calls after each change.
+    // Test: tests/quartzcore-custom-layer-display.m (needsLayoutOnGeometryChange).
+    if (NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange)
         [self setNeedsLayout];
     if (sizeChanged && NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange)
         [self setNeedsDisplay];
@@ -678,6 +685,8 @@ static void unuseSurfaceContents(id contents) {
     NS_EXTRA(CALayer, self)->_maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner |
                                               kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     NS_EXTRA(CALayer, self)->_allowsGroupOpacity = YES;
+    NS_EXTRA(CALayer, self)->_allowsGroupBlending = YES;
+    NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange = YES;
     NS_EXTRA(CALayer, self)->_shadowColor = CGColorCreateGenericRGB(0, 0, 0, 1);
     NS_EXTRA(CALayer, self)->_shadowOpacity = 0;
     NS_EXTRA(CALayer, self)->_shadowRadius = 3;
@@ -834,8 +843,12 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         [w encodeDouble: NS_EXTRA(CALayer, self)->_rasterizationScale forKey: @"rasterizationScale"];
     if (NS_EXTRA(CALayer, self)->_drawsAsynchronously)
         [w encodeBool: YES forKey: @"drawsAsynchronously"];
+    if (!NS_EXTRA(CALayer, self)->_allowsGroupBlending)
+        [w encodeBool: NO forKey: @"allowsGroupBlending"];
     if (NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange)
         [w encodeBool: YES forKey: @"needsDisplayOnBoundsChange"];
+    if (!NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange)
+        [w encodeBool: NO forKey: @"needsLayoutOnGeometryChange"];
     if (NS_EXTRA(CALayer, self)->_constraints != nil)
         [w encodeArray: NS_EXTRA(CALayer, self)->_constraints forKey: @"constraints"];
     if (NS_EXTRA(CALayer, self)->_layoutManager != nil)
@@ -949,8 +962,12 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         NS_EXTRA(CALayer, self)->_rasterizationScale = real;
     if ([r decodeBool: &flag forKey: @"drawsAsynchronously"])
         NS_EXTRA(CALayer, self)->_drawsAsynchronously = flag;
+    if ([r decodeBool: &flag forKey: @"allowsGroupBlending"])
+        NS_EXTRA(CALayer, self)->_allowsGroupBlending = flag;
     if ([r decodeBool: &flag forKey: @"needsDisplayOnBoundsChange"])
         NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange = flag;
+    if ([r decodeBool: &flag forKey: @"needsLayoutOnGeometryChange"])
+        NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange = flag;
 
     // The copies below have no context yet, so the setters only retain or copy.
     CGColorRef color = [r copyColorForKey: @"backgroundColor"];
@@ -1259,6 +1276,17 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_allowsGroupOpacity == value)
         return;
     NS_EXTRA(CALayer, self)->_allowsGroupOpacity = value;
+    [self _startContextTimer];
+}
+
+- (BOOL) allowsGroupBlending {
+    return NS_EXTRA(CALayer, self)->_allowsGroupBlending;
+}
+
+- (void) setAllowsGroupBlending: (BOOL) value {
+    if (NS_EXTRA(CALayer, self)->_allowsGroupBlending == value)
+        return;
+    NS_EXTRA(CALayer, self)->_allowsGroupBlending = value;
     [self _startContextTimer];
 }
 
@@ -1814,6 +1842,14 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
     NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange = value;
 }
 
+- (BOOL) needsLayoutOnGeometryChange {
+    return NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange;
+}
+
+- (void) setNeedsLayoutOnGeometryChange: (BOOL) value {
+    NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange = value;
+}
+
 - (void) drawInContext: (CGContextRef) context {
     if ([NS_EXTRA(CALayer, self)->_delegate respondsToSelector: @selector(drawLayer:inContext:)])
         [NS_EXTRA(CALayer, self)->_delegate drawLayer: self inContext: context];
@@ -2143,9 +2179,11 @@ static id<CAAction> actionInStyle(NSDictionary *style, NSString *key) {
             @"opaque" : @NO,
             @"contentsOpaque" : @NO,
             @"needsDisplayOnBoundsChange" : @NO,
+            @"needsLayoutOnGeometryChange" : @YES,
             @"drawsAsynchronously" : @NO,
             @"allowsEdgeAntialiasing" : @YES,
             @"allowsGroupOpacity" : @YES,
+            @"allowsGroupBlending" : @YES,
             @"shouldRasterize" : @NO,
             @"wantsExtendedDynamicRangeContent" : @NO,
         } retain];
