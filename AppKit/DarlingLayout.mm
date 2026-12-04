@@ -440,8 +440,9 @@ private:
 
     // The Auto Layout documentation says an ambiguous layout has several valid solutions and the system picks one.
     // A variable no constraint mentions is never solved, so its view landed at the root's origin on that axis
-    // (0 in the root's coordinates). GUESS (evidence tier: none, macOS behaviour not observed): that axis keeps
-    // the view's position in its superview, the conservative valid solution. Scope: only an axis no constraint
+    // (0 in the root's coordinates). That axis keeps the view's
+    // position in its superview, which is what macOS 26.7.3 and 10.14.4 give (black-box observation with the test
+    // below, tier 2). Scope: only an axis no constraint
     // mentions; one that is mentioned but undetermined (a container pinned only to its own subviews) is not kept.
     // Test: tests/appkit-layout-underconstrained-origin.m
     void keepUndeterminedOrigins() {

@@ -5,8 +5,8 @@
 // system picks one of the valid solutions, so any position is allowed; the one chosen here moves nothing the
 // constraints do not decide, where the position used to be the root's origin, which is a negative or far
 // away position inside a superview that is not at the root's origin.
-// GUESS (evidence tier: none, macOS behaviour not observed): the kept position is the choice made here, the
-// documented contract only requires one valid solution.
+// The documented contract only requires one valid solution; the kept position is what macOS 26.7.3 and 10.14.4
+// (x86_64 and i386) give, this test passes there unchanged.
 // Build: clang -framework AppKit appkit-layout-underconstrained-origin.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
