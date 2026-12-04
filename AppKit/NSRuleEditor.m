@@ -320,7 +320,9 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
     for (NSUInteger i = 0; i < [rows count]; i++) {
         _NSRuleEditorModelRow *row = [rows objectAtIndex: i];
         if (row->removeButton == sender) {
-            [self removeRowAtIndex: (NSInteger) i];
+            // the minus button takes the row's subrows with it
+            if ([self _canRemoveRowAtIndex: (NSInteger) i])
+                [self removeRowsAtIndexes: [NSIndexSet indexSetWithIndex: i] includeSubrows: YES];
             return;
         }
     }
@@ -403,12 +405,57 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
             [NSException raise: NSRangeException format: @"parent row %ld out of bounds; %lu rows", (long) parentRow, (unsigned long) [rows count]];
         parent = [rows objectAtIndex: parentRow];
     }
+    // A subrow stays within the rows of its parent; a top-level row goes between the subtrees of the other top-level rows, so the
+    // index moves to the end of the subtree it falls into (macOS 10.14 and 26).
+    NSInteger count = (NSInteger) [rows count];
+    if (parent != nil) {
+        NSInteger first = [self _indexOfRow: parent] + 1;
+        NSInteger end = first;
+        while (end < count && [self _row: [rows objectAtIndex: end] isUnder: parent])
+            end++;
+        rowIndex = MAX(first, MIN(rowIndex, end));
+    } else {
+        rowIndex = MAX(0, MIN(rowIndex, count));
+        while (rowIndex < count && ((_NSRuleEditorModelRow *) [rows objectAtIndex: rowIndex])->parent != nil)
+            rowIndex++;
+    }
     [self _addRowOfType: rowType template: [self _defaultTemplateForRowType: rowType] parent: parent atIndex: rowIndex];
     [self _postRowsDidChange];
 }
 
+// In the compound and simple nesting modes a new row goes at the end of the first top-level compound row, which is made first when there is
+// none; the single mode holds one row only. (macOS 10.14 and 26.)
 - (void) addRow: (id) sender {
-    [self insertRowAtIndex: [self numberOfRows] withType: NSRuleEditorRowTypeSimple asSubrowOfRow: -1 animate: NO];
+    NSRuleEditorNestingMode mode = [self nestingMode];
+    NSMutableArray *rows = [self _rows];
+
+    if (mode == NSRuleEditorNestingModeSingle && [rows count] > 0)
+        return;
+    NSInteger parentRow = -1;
+    NSInteger index = (NSInteger) [rows count];
+    if (mode == NSRuleEditorNestingModeCompound || mode == NSRuleEditorNestingModeSimple) {
+        for (NSUInteger i = 0; i < [rows count]; i++) {
+            _NSRuleEditorModelRow *row = [rows objectAtIndex: i];
+            if (row->parent == nil && row->type == NSRuleEditorRowTypeCompound) {
+                parentRow = (NSInteger) i;
+                break;
+            }
+        }
+        if (parentRow < 0) {
+            parentRow = (NSInteger) [rows count];
+            [self _addRowOfType: NSRuleEditorRowTypeCompound
+                       template: [self _defaultTemplateForRowType: NSRuleEditorRowTypeCompound]
+                         parent: nil
+                        atIndex: parentRow];
+            index = parentRow + 1;
+        } else {
+            _NSRuleEditorModelRow *parent = [rows objectAtIndex: parentRow];
+            index = parentRow + 1;
+            while (index < (NSInteger) [rows count] && [self _row: [rows objectAtIndex: index] isUnder: parent])
+                index++;
+        }
+    }
+    [self insertRowAtIndex: index withType: NSRuleEditorRowTypeSimple asSubrowOfRow: parentRow animate: NO];
 }
 
 - (BOOL) _row: (_NSRuleEditorModelRow *) row isUnder: (_NSRuleEditorModelRow *) ancestor {
@@ -454,8 +501,6 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
     }
     if ([doomed count] == 0)
         return;
-    if (![self canRemoveAllRows] && [doomed count] >= [rows count])
-        return;
     if (!includeSubrows) {
         for (_NSRuleEditorModelRow *row in doomed) {
             for (_NSRuleEditorModelRow *other in rows) {
@@ -466,9 +511,19 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
     }
     for (_NSRuleEditorModelRow *row in doomed)
         [row removeViewsFromSuperview];
+    NSMutableIndexSet *removedIndexes = [NSMutableIndexSet indexSet];
+    for (_NSRuleEditorModelRow *row in doomed)
+        [removedIndexes addIndex: [rows indexOfObjectIdenticalTo: row]];
     [rows removeObjectsInArray: doomed];
+
+    // the selected rows that stay move up with the rows below the removed ones
+    NSMutableIndexSet *selection = [NSMutableIndexSet indexSet];
+    [[self selectedRowIndexes] enumerateIndexesUsingBlock: ^(NSUInteger i, BOOL *stop) {
+        if (![removedIndexes containsIndex: i])
+            [selection addIndex: i - [removedIndexes countOfIndexesInRange: NSMakeRange(0, i)]];
+    }];
     [NS_EXTRA(NSRuleEditor, self)->_selectedRowIndexes release];
-    NS_EXTRA(NSRuleEditor, self)->_selectedRowIndexes = nil;
+    NS_EXTRA(NSRuleEditor, self)->_selectedRowIndexes = [selection count] > 0 ? [selection copy] : nil;
     [self _postRowsDidChange];
 }
 
