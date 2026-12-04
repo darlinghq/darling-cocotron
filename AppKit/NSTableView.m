@@ -1811,15 +1811,22 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if ([self selectionHighlightStyle] == NSTableViewSelectionHighlightStyleNone)
         return;
 
-    for (column = 0; column < [_tableColumns count]; ++column)
-        for (row = 0; row < numberOfRows; ++row)
-            if ([self isColumnSelected: column] || [self isRowSelected: row])
-                if (!(row == _editedRow && column == _editedColumn))
-                    [self drawHighlightedSelectionForColumn: column
-                                                        row: row
-                                                     inRect: [self _drawingFrameOfCellAtColumn:
-                                                                             column
-                                                                                           row: row]];
+    for (column = 0; column < [_tableColumns count]; ++column) {
+        if ([[_tableColumns objectAtIndex: column] isHidden])
+            continue;
+        NSRect colRect = [self rectOfColumn: column];
+        for (row = 0; row < numberOfRows; ++row) {
+            if ([self isColumnSelected: column] || [self isRowSelected: row]) {
+                if (!(row == _editedRow && column == _editedColumn)) {
+                    NSRect cellHighlight = NSIntersectionRect(colRect, [self rectOfRow: row]);
+                    if (!NSIsEmptyRect(cellHighlight) && NSIntersectsRect(cellHighlight, rect))
+                        [self drawHighlightedSelectionForColumn: column
+                                                            row: row
+                                                         inRect: cellHighlight];
+                }
+            }
+        }
+    }
 }
 
 - (NSCell *) preparedCellAtColumn: (NSInteger) columnNumber
@@ -1936,7 +1943,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                                                                   row: row]
                            forCell: dataCell];
 
+            [NSGraphicsContext saveGraphicsState];
+            NSRectClip(cellRect);
             [dataCell drawWithFrame: cellRect inView: self];
+            [NSGraphicsContext restoreGraphicsState];
         }
     }
 }
