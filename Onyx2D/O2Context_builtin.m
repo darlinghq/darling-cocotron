@@ -564,22 +564,24 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
         O2ContextRelease(context);
         [surface release];
     } else {
+        O2GState *gState = O2ContextCurrentGState(self);
+        O2Float globalAlpha = gState->_alpha;
         size_t count = O2ColorGetNumberOfComponents(color);
         const O2Float *components = O2ColorGetComponents(color);
 
         if (count == 2)
             result = [[O2Paint_color alloc] initWithGray: components[0]
-                                                   alpha: components[1]
+                                                   alpha: components[1] * globalAlpha
                                  surfaceToPaintTransform: surfaceToPaintMatrix];
         else if (count == 4)
             result = [[O2Paint_color alloc] initWithRed: components[0]
                                                   green: components[1]
                                                    blue: components[2]
-                                                  alpha: components[3]
+                                                  alpha: components[3] * globalAlpha
                                 surfaceToPaintTransform: surfaceToPaintMatrix];
         else
             result = [[O2Paint_color alloc] initWithGray: 0
-                                                   alpha: 1
+                                                   alpha: globalAlpha
                                  surfaceToPaintTransform: surfaceToPaintMatrix];
     }
 
@@ -1238,16 +1240,18 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
     else
         iq = gState->_interpolationQuality;
 
+    O2SurfaceMode imageMode =
+            O2ImageIsMask(image) ? VG_DRAW_IMAGE_STENCIL : VG_DRAW_IMAGE_NORMAL;
     O2Paint *imagePaint = [[O2Paint_image allocWithZone: NULL]
                    initWithImage: image
                             mask: softMask
-                            mode: VG_DRAW_IMAGE_NORMAL
+                            mode: imageMode
                            paint: paint
             interpolationQuality: iq
                   surfaceToImage: O2AffineTransformInvert(imageToSurface)
                    surfaceToMask: O2AffineTransformInvert(maskToSurface)];
 
-    if ([imagePaint isKindOfClass: [O2Paint_image class]]) {
+    if (imageMode == VG_DRAW_IMAGE_NORMAL && [imagePaint isKindOfClass: [O2Paint_image class]]) {
         [(O2Paint_image *)imagePaint setAlpha: gState->_alpha];
     }
 

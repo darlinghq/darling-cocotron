@@ -53,23 +53,23 @@
     }
 }
 
-static O2Paint *paintFromColor(O2ColorRef color) {
+static O2Paint *paintFromColor(O2ColorRef color, O2Float globalAlpha) {
     size_t count = O2ColorGetNumberOfComponents(color);
     const O2Float *components = O2ColorGetComponents(color);
 
     if (count == 2)
         return [[O2Paint_color alloc] initWithGray: components[0]
-                                             alpha: components[1]
+                                             alpha: components[1] * globalAlpha
                            surfaceToPaintTransform: O2AffineTransformIdentity];
     if (count == 4)
         return [[O2Paint_color alloc] initWithRed: components[0]
                                             green: components[1]
                                              blue: components[2]
-                                            alpha: components[3]
+                                            alpha: components[3] * globalAlpha
                           surfaceToPaintTransform: O2AffineTransformIdentity];
 
     return [[O2Paint_color alloc] initWithGray: 0
-                                         alpha: 1
+                                         alpha: globalAlpha
                        surfaceToPaintTransform: O2AffineTransformIdentity];
 }
 
@@ -223,7 +223,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     O2SurfaceLock(_surface);
 
     O2GState *gState = O2ContextCurrentGState(self);
-    O2Paint *paint = paintFromColor(gState->_fillColor);
+    O2Paint *paint = paintFromColor(gState->_fillColor, gState->_alpha);
     O2AffineTransform Trm = O2ContextGetTextRenderingMatrix(self);
 
     NSPoint point = O2PointApplyAffineTransform(NSMakePoint(0, 0), Trm);

@@ -611,22 +611,26 @@ void O2BlendSpanXOR_ffff(O2argb32f *src, O2argb32f *dst, int length) {
     }
 }
 
+// PlusDarker on premultiplied values. Every channel, alpha included, is
+// D + S - max(0, Da + Sa - 1), clamped to 0..1. For opaque colours that is the
+// documented MAX(0, D + S - 1); with transparency the result is brighter than
+// a source-over based formula gives. Evidence: black-box observation on macOS
+// 10.14.4 and 26.7.3 (tier 2) of 14 backdrop/source pairs in an 8-bit
+// premultiplied bitmap, within one byte of this formula.
+// Test: tests/coregraphics-alpha-stencil-plusdarker.m (testPlusDarkerBlendMode)
 void O2BlendSpanPlusDarker_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
     int i;
 
     for (i = 0; i < length; i++) {
         O2argb32f s = src[i];
         O2argb32f d = dst[i];
         O2argb32f r;
+        O2Float overlap = RI_MAX(0.0f, s.a + d.a - 1.0f);
 
-#if 1
-        // Doc.s say:  R = MAX(0, (1 - D) + (1 - S)). No workie.
-        r.r = RI_MAX(0, (1 - d.r) + (1 - s.r));
-        r.g = RI_MAX(0, (1 - d.g) + (1 - s.g));
-        r.b = RI_MAX(0, (1 - d.b) + (1 - s.b));
-        r.a = RI_MAX(0, (1 - d.a) + (1 - s.a));
-#endif
+        r.r = RI_CLAMP(s.r + d.r - overlap, 0.0f, 1.0f);
+        r.g = RI_CLAMP(s.g + d.g - overlap, 0.0f, 1.0f);
+        r.b = RI_CLAMP(s.b + d.b - overlap, 0.0f, 1.0f);
+        r.a = RI_CLAMP(s.a + d.a - overlap, 0.0f, 1.0f);
         src[i] = r;
     }
 }

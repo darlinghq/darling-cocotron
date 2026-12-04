@@ -1062,9 +1062,10 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     if (value)
         CGColorRetain(value);
-    if (*slot)
-        CGColorRelease(*slot);
+    CGColorRef old = *slot;
     *slot = value;
+    if (old)
+        CGColorRelease(old);
 }
 
 - (CGColorRef) backgroundColor {
@@ -2258,7 +2259,10 @@ static id<CAAction> actionInStyle(NSDictionary *style, NSString *key) {
 }
 
 - (void) setContentsMultiplyColor: (CGColorRef) value {
+    if (colorsEqual(NS_EXTRA(CALayer, self)->_contentsMultiplyColor, value))
+        return;
     replaceColor(&NS_EXTRA(CALayer, self)->_contentsMultiplyColor, value);
+    [self _startContextTimer];
 }
 
 - (BOOL) wantsExtendedDynamicRangeContent {

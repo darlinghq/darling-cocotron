@@ -16,7 +16,12 @@
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+
+@interface CALayer (PrivateMultiplyColor)
+- (CGColorRef) contentsMultiplyColor;
+@end
 
 @interface CASpringAnimation (Private)
 - (CGFloat) _springProgressAtTime: (CFTimeInterval) t;
@@ -566,11 +571,14 @@ void CATexImage2DCGImage(CGImageRef image) {
     size_t imageWidth = image ? CGImageGetWidth(image) : 0;
     size_t imageHeight = image ? CGImageGetHeight(image) : 0;
     CGColorSpaceRef colorSpace = image ? CGImageGetColorSpace(image) : NULL;
+    BOOL isAlphaOnly = image != NULL &&
+            (CGImageGetBitmapInfo(image) & kCGBitmapAlphaInfoMask) == kCGImageAlphaOnly;
 
     if (pixelBytes == NULL || rawLen <= 0 || imageWidth == 0 ||
         imageHeight == 0 || imageWidth > INT_MAX || imageHeight > INT_MAX ||
-        colorSpace == NULL ||
-        CGColorSpaceGetModel(colorSpace) != kCGColorSpaceModelRGB) {
+        (!isAlphaOnly &&
+         (colorSpace == NULL ||
+          CGColorSpaceGetModel(colorSpace) != kCGColorSpaceModelRGB))) {
         if (data != NULL)
             CFRelease(data);
         texImage2DTransparent();
@@ -603,6 +611,7 @@ void CATexImage2DCGImage(CGImageRef image) {
     size_t pixelSize = 0;
     BOOL needsPremultiply = NO;
     BOOL alphaAtByte0 = NO;
+    BOOL expandAlphaOnly = NO;
 
     if ((bitmapInfo & kCGBitmapFloatComponents) == 0 && isPackedFormat &&
         validByteOrder && bpc == 8 && bpp == 32) {
@@ -641,6 +650,15 @@ void CATexImage2DCGImage(CGImageRef image) {
             break;
         }
     } else if ((bitmapInfo & kCGBitmapFloatComponents) == 0 && isPackedFormat &&
+               bpc == 8 && bpp == 8 && alphaInfo == kCGImageAlphaOnly) {
+        // One coverage byte per pixel. GL has no premultiplied alpha-only
+        // format that the blend function (GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+        // could use, so it is uploaded as premultiplied RGBA (a, a, a, a).
+        pixelSize = 1;
+        expandAlphaOnly = YES;
+        glFormat = GL_RGBA;
+        glType = GL_UNSIGNED_BYTE;
+    } else if ((bitmapInfo & kCGBitmapFloatComponents) == 0 && isPackedFormat &&
                validByteOrder && bpc == 8 && bpp == 24 &&
                alphaInfo == kCGImageAlphaNone) {
         pixelSize = 3;
@@ -664,18 +682,40 @@ void CATexImage2DCGImage(CGImageRef image) {
         return;
     }
 
-    BOOL canUseRowLength = (bpr > rowBytes) &&
+    BOOL canUseRowLength = !expandAlphaOnly && (bpr > rowBytes) &&
                            (bpr % pixelSize) == 0 &&
                            (bpr / pixelSize) <= INT_MAX &&
                            imageHeight <= SIZE_MAX / bpr &&
                            bpr * imageHeight <= dataLen;
-    BOOL needsPack = needsPremultiply || (bpr > rowBytes && !canUseRowLength);
+    BOOL needsPack = expandAlphaOnly || needsPremultiply ||
+                     (bpr > rowBytes && !canUseRowLength);
 
     uint8_t *packed = NULL;
     const uint8_t *uploadPtr = pixelBytes;
     GLint rowLength = 0;
 
-    if (needsPack) {
+    if (expandAlphaOnly) {
+        if (imageWidth > SIZE_MAX / 4 / imageHeight) {
+            CFRelease(data);
+            texImage2DTransparent();
+            return;
+        }
+        packed = malloc(imageWidth * 4 * imageHeight);
+        if (packed == NULL) {
+            CFRelease(data);
+            texImage2DTransparent();
+            return;
+        }
+        for (size_t row = 0; row < imageHeight; row++) {
+            const uint8_t *src = pixelBytes + row * bpr;
+            uint8_t *dst = packed + row * imageWidth * 4;
+            for (size_t col = 0; col < imageWidth; col++) {
+                dst[col * 4 + 0] = dst[col * 4 + 1] = dst[col * 4 + 2] =
+                        dst[col * 4 + 3] = src[col];
+            }
+        }
+        uploadPtr = packed;
+    } else if (needsPack) {
         if (imageHeight > SIZE_MAX / rowBytes) {
             CFRelease(data);
             texImage2DTransparent();
@@ -1105,8 +1145,17 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 
     glTexCoordPointer(2, GL_FLOAT, 0, textureVertices);
     glVertexPointer(2, GL_FLOAT, 0, vertices);
-    glColor4f(opacity, opacity, opacity, opacity);
-    glDrawArrays(GL_TRIANGLES, 0, count);
+    // contentsMultiplyColor tints the contents (GL_MODULATE with the
+    // premultiplied multiply colour); without one only the opacity applies.
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    CGColorRef multiplyColor = [layer contentsMultiplyColor];
+    BOOL drawContents = YES;
+    if (multiplyColor != NULL)
+        drawContents = setPremultipliedColor(multiplyColor, opacity);
+    else
+        glColor4f(opacity, opacity, opacity, opacity);
+    if (drawContents)
+        glDrawArrays(GL_TRIANGLES, 0, count);
 
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glDisable(GL_TEXTURE_2D);
