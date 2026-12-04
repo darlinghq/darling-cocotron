@@ -155,3 +155,15 @@
 @required
 - (NSString *) accessibilityLabel;
 @end
+
+// The token of an element that is loaded on demand (declared in the SDK in NSAccessibilityConstants.h, which this
+// header cannot import)
+typedef id<NSSecureCoding, NSObject> NSAccessibilityLoadingToken;
+
+// Elements that are loaded when an assistive technology asks for them (custom rotor results)
+@protocol NSAccessibilityElementLoading <NSObject>
+@required
+- (id<NSAccessibilityElement>) accessibilityElementWithToken: (NSAccessibilityLoadingToken) token;
+@optional
+- (NSRange) accessibilityRangeInTargetElementWithToken: (NSAccessibilityLoadingToken) token;
+@end
