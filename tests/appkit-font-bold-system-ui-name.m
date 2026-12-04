@@ -1,6 +1,6 @@
 // A font asked for by the name ".AppleSystemUIFontBold" is the bold face of the family that ".AppleSystemUIFont" names, not the
 // regular default face it fell back to, so text set in it is bold. A name that only ends in "Bold" (no leading dot) is not affected.
-// QUIRK test (inference tier, see the QUIRK comment in Onyx2D/O2Font_freetype.m).
+// QUIRK test (see the QUIRK comment in Onyx2D/O2Font_freetype.m); passes unchanged on macOS 26.7.3 and 10.14.4, which is the evidence.
 // Needs a bold sans face in the prefix: prints SKIP and exits 0 when +boldSystemFontOfSize: is itself not bold.
 #import <AppKit/AppKit.h>
 #include <stdlib.h>
