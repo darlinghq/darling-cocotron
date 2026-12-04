@@ -996,6 +996,11 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
         NSString *baseName = colon.location != NSNotFound ? [name substringToIndex: colon.location] : name;
         NSString *suffix = colon.location != NSNotFound ? [name substringFromIndex: colon.location] : @"";
         NSString *standard = standardFamilyPattern(baseName, NULL);
+        // QUIRK: the name ".AppleSystemUIFontBold" resolves to the bold face of the family of the ".AppleSystemUIFont" table entry.
+        // A font archived in a nib under this name was seen at run time in one application's view dump; evidence tier
+        // inference, needs maintainer approval. Test: tests/appkit-font-bold-system-ui-name.m
+        if (standard == nil && [baseName caseInsensitiveCompare: @".AppleSystemUIFontBold"] == NSOrderedSame)
+            standard = [standardFamilyPattern(@".AppleSystemUIFont", NULL) stringByAppendingString: @":bold"];
         NSString *pattern = standard != nil ? [standard stringByAppendingString: suffix] : name;
         filename = [cls filenameForPattern: pattern faceIndex: faceIndex];
     }
