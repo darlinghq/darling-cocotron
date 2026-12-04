@@ -444,41 +444,24 @@ void VGPathInterpolateStroke(O2AffineTransform pathToSurface,
         O2DContextAddEdge(context, nnccw, nncw);
         O2DContextAddEdge(context, nncw, npcw);
         O2DContextAddEdge(context, npcw, npccw);
-#if 0
-		if(Vector2Dot(n,v0.t) <= 0.0f){
-			O2DContextAddEdge(context,pnccw, npcw);
-			O2DContextAddEdge(context,npcw, pncw);	
-			O2DContextAddEdge(context,pncw, npccw);
-			O2DContextAddEdge(context,npccw, pnccw);
-		}
-		else {
-			O2DContextAddEdge(context,pnccw, npccw);
-			O2DContextAddEdge(context,npccw, pncw);
-			O2DContextAddEdge(context,pncw, npcw);	
-			O2DContextAddEdge(context,npcw, pnccw);
-		}
 
-		ppccw = npccw;
-		ppcw = npcw;
-		pnccw = nnccw;
-		pncw = nncw;
+        // The box starts across v0 along v1's normal, while the piece before
+        // ends along v0's: connect the two as the interpolated pieces below are
+        // connected, or a wedge between them stays uncovered on the outer side
+        // of a curve, wider the fewer lines the curve is made of.
+        O2Point pathNormal = Vector2PerpendicularCCW(v1.t);
 
-	//connect the last segment to the end coordinates
-	 n = Vector2PerpendicularCCW(v1.t);
-    
-     if(Vector2Dot(n,tangent) <= 0.0f){
-      O2DContextAddEdge(context,pnccw, endcw);
-      O2DContextAddEdge(context,endcw, pncw);
-      O2DContextAddEdge(context,pncw, endccw);
-      O2DContextAddEdge(context,endccw, pnccw);
-     }
-     else {
-      O2DContextAddEdge(context,pnccw, endccw);
-      O2DContextAddEdge(context,endccw, pncw);
-      O2DContextAddEdge(context,pncw, endcw);
-      O2DContextAddEdge(context,endcw, pnccw);
-     }
-#endif
+        if (Vector2Dot(pathNormal, v0.t) <= 0.0f) {
+            O2DContextAddEdge(context, pnccw, npcw);
+            O2DContextAddEdge(context, npcw, pncw);
+            O2DContextAddEdge(context, pncw, npccw);
+            O2DContextAddEdge(context, npccw, pnccw);
+        } else {
+            O2DContextAddEdge(context, pnccw, npccw);
+            O2DContextAddEdge(context, npccw, pncw);
+            O2DContextAddEdge(context, pncw, npcw);
+            O2DContextAddEdge(context, npcw, pnccw);
+        }
     } else {
         O2Point prev = v0.p;
         O2Point prevt = v0.t;
