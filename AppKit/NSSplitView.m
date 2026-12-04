@@ -1093,10 +1093,11 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 
     // Determine the maximum position
     if (subview1Expanded) {
+        // the divider can reach the end of the next subview less its own thickness
         if ([self isVertical]) {
-            maxPosition = NSMaxX(frame1);
+            maxPosition = NSMaxX(frame1) - [self dividerThickness];
         } else {
-            maxPosition = NSMaxY(frame1);
+            maxPosition = NSMaxY(frame1) - [self dividerThickness];
         }
     } else {
         NSAssert(subview0Expanded, @"both are collapsed??");
@@ -1160,7 +1161,8 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 
         CGFloat lastPosition = NSMaxX(resize0);
 
-        CGFloat delta = floor(position - lastPosition);
+        // The divider goes to the requested position, but not outside what it may reach (the delegate may narrow that).
+        CGFloat delta = floor(constrainTo(position, minPosition, maxPosition) - lastPosition);
 
         resize0.size.width += delta;
 
@@ -1189,17 +1191,12 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
             subviewsWereCollapsedOrExpanded = YES;
         }
 
-        // Figure out the adjusted widths
-        resize0.size.width =
-                constrainTo(NSWidth(resize0), minPosition, maxPosition);
-        resize1.size.width =
-                constrainTo(NSWidth(resize1), minPosition, maxPosition);
-        resize1.origin.x =
-                (NSMinX(frame1) + NSWidth(frame1)) - NSWidth(resize1);
+        // The next subview starts where the divider moved to and ends where it did.
+        resize1.origin.x = NSMinX(frame1) + delta;
     } else {
 
         CGFloat lastPosition = NSMaxY(resize0);
-        CGFloat delta = floor(position - lastPosition);
+        CGFloat delta = floor(constrainTo(position, minPosition, maxPosition) - lastPosition);
 
         resize0.size.height += delta;
 
@@ -1228,13 +1225,7 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
             subviewsWereCollapsedOrExpanded = YES;
         }
 
-        // Figure out the adjusted heights
-        resize0.size.height =
-                constrainTo(NSHeight(resize0), minPosition, maxPosition);
-        resize1.size.height =
-                constrainTo(NSHeight(resize1), minPosition, maxPosition);
-        resize1.origin.y =
-                (NSMinY(frame1) + NSHeight(frame1)) - NSHeight(resize1);
+        resize1.origin.y = NSMinY(frame1) + delta;
     }
 
     if (subviewsWereCollapsedOrExpanded) {

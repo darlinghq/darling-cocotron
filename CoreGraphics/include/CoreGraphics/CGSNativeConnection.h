@@ -172,6 +172,35 @@ extern BOOL _CGSNativeConnectionPlacesMenuBar(void);
 // application menus on the session bus: CoreGraphics has no bus connection of its own). NO until it says.
 extern BOOL _CGSNativeConnectionGlobalMenuAvailable(void);
 extern void _CGSNativeConnectionSetGlobalMenuAvailable(BOOL available);
+
+// Where the application's menu bar is shown, a setting shared by every framework that has a menu bar (AppKit, and
+// the Menu Manager of HIToolbox). The DarlingMenuBarStyle preference (a string: window, screen or auto, looked up in
+// the application's preferences, NSGlobalDomain and the org.darlinghq.AppKit domain) with the older boolean
+// DarlingInWindowMenuBar, which means window when the style is not set.
+typedef enum {
+	kCGSMenuBarStyleAuto = 0,
+	kCGSMenuBarStyleWindow,
+	kCGSMenuBarStyleScreen,
+} CGSMenuBarStyle;
+extern CGSMenuBarStyle _CGSMenuBarStyle(void);
+// Whether the menu is drawn as a strip inside the windows that can carry one, rather than outside the windows (in the
+// desktop's global menu or in a menu bar along the top of the screen): always for the window style; for screen,
+// when the window system places no menu bar and the desktop has no global menu; for auto, when the desktop has no
+// global menu. A process that exports its menu to the desktop (AppKit) has to look for the desktop first and say so
+// with _CGSNativeConnectionSetGlobalMenuAvailable(), because the answer depends on it. Not cached: the callers that
+// need a stable answer for the frames of their windows keep it.
+extern BOOL _CGSMenuBarUsesWindows(void);
+// The frameworks of one process that draw the menu as a strip inside windows say here whether any of their visible
+// windows carries one (owner: any address that is theirs alone), so that none of them shows a menu bar of its own
+// along the top of the screen as well. _CGSMenuStripCarriedByOthers() is whether an owner other than the given one
+// carries a strip.
+extern void _CGSMenuStripSetCarried(const void *owner, BOOL carried);
+extern BOOL _CGSMenuStripCarriedByOthers(const void *owner);
+// The same for the menu bar window along the top of the screen: a framework that shows one says so (and that it does not
+// any more), and one that wants to show its own checks first, because the menus of two frameworks are not shown at
+// once. _CGSMenuBarWindowShownByOthers() is whether an owner other than the given one shows a menu bar window.
+extern void _CGSMenuBarWindowSetShown(const void *owner, BOOL shown);
+extern BOOL _CGSMenuBarWindowShownByOthers(const void *owner);
 // X11: the windows the pointer can be grabbed for changed (a display overlay appeared or went): a wanted
 // grab that is not held is retried.
 extern void _CGSNativeConnectionPointerWindowsChanged(void);

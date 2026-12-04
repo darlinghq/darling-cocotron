@@ -51,9 +51,11 @@
 #import <Foundation/NSString.h>
 
 #include <dispatch/dispatch.h>
+#include <elfcalls.h>
 #include <math.h>
 #include <notify.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -256,6 +258,7 @@ static int CGSWaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
 
 @interface CGSConnectionWayland ()
 - (void) processPendingEvents;
+- (void) refreshHardwareState;
 - (void) scheduleAfterDispatchRun;
 - (void) runAfterDispatchBlocks;
 - (void) seatCapabilities: (uint32_t) capabilities;
@@ -532,7 +535,7 @@ static const CGEventFlags kHotKeyModifierMask =
         return NULL;
     }
     if (kind != 0)
-        WL.wl_proxy_add_dispatcher(created, CGSWaylandDispatch,
+        WL.wl_proxy_add_dispatcher(created, ELFCALLS_STRIP(CGSWaylandDispatch),
                                    (void *) (uintptr_t) kind, object);
     return created;
 }
@@ -552,7 +555,7 @@ static const CGEventFlags kHotKeyModifierMask =
         return NULL;
     }
     if (kind != 0)
-        WL.wl_proxy_add_dispatcher(proxy, CGSWaylandDispatch,
+        WL.wl_proxy_add_dispatcher(proxy, ELFCALLS_STRIP(CGSWaylandDispatch),
                                    (void *) (uintptr_t) kind, object);
     return proxy;
 }
@@ -561,7 +564,7 @@ static const CGEventFlags kHotKeyModifierMask =
                        kind: (CGSWaylandObjectKind) kind
                      object: (id) object
 {
-    WL.wl_proxy_add_dispatcher(proxy, CGSWaylandDispatch, (void *) (uintptr_t) kind, object);
+    WL.wl_proxy_add_dispatcher(proxy, ELFCALLS_STRIP(CGSWaylandDispatch), (void *) (uintptr_t) kind, object);
 }
 
 - (void) flush {
@@ -653,6 +656,9 @@ static const CGEventFlags kHotKeyModifierMask =
     if (_wlDisplay == NULL)
         return;
 
+    // The handlers that run below query the state of the keys and buttons; they see what the dispatch has delivered so far
+    // and do not take events themselves (see -refreshHardwareState).
+    _refreshingInput = YES;
     _dispatching = YES;
     while (WL.wl_display_prepare_read(_wlDisplay) != 0) {
         if (WL.wl_display_dispatch_pending(_wlDisplay) < 0)
@@ -687,6 +693,49 @@ static const CGEventFlags kHotKeyModifierMask =
         [observer nativeConnectionDidProcessEvents];
 
     WL.wl_display_flush(_wlDisplay);
+    _refreshingInput = NO;
+}
+
+// The state of the keys, the buttons and the pointer is what the compositor has told the process, which the process only
+// hears while it takes the compositor's events. A program that polls the state in a loop of its own, never turning the run
+// loop (a wait for a key to be released, say), would never see a change, where on macOS the window server keeps the state
+// up to date. A query on the main thread therefore takes what the compositor has sent so far, as a turn of the run loop
+// would. The part of the pass that tells the framework above, which a program in the middle of an event must not run into,
+// is left to the run loop; the next turn of it does that, since nothing is left on the connection to wake it.
+- (void) refreshHardwareState {
+    if (_wlDisplay == NULL || _dispatching || _refreshingInput || !pthread_main_np())
+        return;
+
+    _refreshingInput = YES;
+    _dispatching = YES;
+    while (WL.wl_display_prepare_read(_wlDisplay) != 0) {
+        if (WL.wl_display_dispatch_pending(_wlDisplay) < 0)
+            [self connectionFailed];
+    }
+    WL.wl_display_flush(_wlDisplay);
+
+    BOOL received = NO;
+    struct pollfd pfd = {.fd = WL.wl_display_get_fd(_wlDisplay), .events = POLLIN};
+    if (poll(&pfd, 1, 0) > 0) {
+        received = YES;
+        if (WL.wl_display_read_events(_wlDisplay) < 0)
+            [self connectionFailed];
+    } else {
+        WL.wl_display_cancel_read(_wlDisplay);
+    }
+
+    if (WL.wl_display_dispatch_pending(_wlDisplay) < 0)
+        [self connectionFailed];
+    _dispatching = NO;
+    _refreshingInput = NO;
+
+    if (received && !_refreshFinishQueued) {
+        _refreshFinishQueued = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_refreshFinishQueued = NO;
+            [self processPendingEvents];
+        });
+    }
 }
 
 + (int) nativeConnectionKind {
@@ -1923,6 +1972,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (CGPoint) mouseLocation {
+    [self refreshHardwareState];
     // Wayland reports the pointer only through wl_pointer events over a client's
     // own surfaces: where it was last over one is all there is to report (its
     // position outside them is not known).
@@ -1939,6 +1989,10 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
               @"to report");
     }
     return CGPointMake(CGFLOAT_MAX, CGFLOAT_MAX);
+}
+
+- (BOOL) isKeyDown: (CGKeyCode) keyCode {
+    return [(CGSWaylandKeyboard *) _keyboardDecoder isKeyDown: keyCode];
 }
 
 - (BOOL) isMouseButtonDown: (CGMouseButton) button {

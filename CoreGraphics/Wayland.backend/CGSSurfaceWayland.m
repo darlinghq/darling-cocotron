@@ -53,6 +53,15 @@ enum { kSurfaceSetOpaqueRegion = 4, kRegionAdd = 1 };
     WaylandMarshal(region, WP_REGION_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, (union wl_argument[1]) {{.o = NULL}});
 }
 
+// A subsurface is part of the parent's double-buffered state: it is added to the parent's surface tree, and it is moved,
+// when the parent surface is committed, so a window that draws nothing of its own after its subsurface was made would
+// never show it. The commit applies nothing else: no buffer is attached to the parent here.
+- (void) commitParentSurface {
+    if (_subsurface == NULL || _waylandWindow->_surface == NULL)
+        return;
+    WaylandMarshal(_waylandWindow->_surface, WP_SURFACE_COMMIT, NULL, 0, (union wl_argument[1]) {{.o = NULL}});
+}
+
 - (instancetype) initWithWindow: (CGSWindow *) window
                       surfaceID: (CGSSurfaceID) surfaceID
 {
@@ -131,6 +140,9 @@ enum { kSurfaceSetOpaqueRegion = 4, kRegionAdd = 1 };
         [self release];
         return nil;
     }
+    // Shows the subsurface: the parent's next commit adds it to the tree of the window.
+    [self commitParentSurface];
+    [connection flush];
     return self;
 }
 
@@ -191,6 +203,8 @@ enum { kSurfaceSetOpaqueRegion = 4, kRegionAdd = 1 };
         WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0,
                        (union wl_argument[2]) {{.i = (int32_t) rect.origin.x}, {.i = (int32_t) rect.origin.y}});
         _size = rect.size;
+        // The new position takes effect with the parent's commit.
+        [self commitParentSurface];
         WL.wl_egl_window_resize(_eglWindow, (int) rect.size.width, (int) rect.size.height, 0, 0);
         [self markOpaque];
         [self _boundsDidChange: rect];

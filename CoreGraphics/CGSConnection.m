@@ -151,6 +151,12 @@ _Atomic uint32_t* _CGSSharedState(void)
 	NSInvalidAbstractInvocation();
 }
 
+// The window system's state of the keys and buttons, up to the moment of the call, for a backend that only hears of it
+// through events the process has to take (Wayland): the process's own loop of events may not be running.
+-(void) refreshHardwareState
+{
+}
+
 -(BOOL) isKeyDown:(CGKeyCode)keyCode
 {
 	return NO;

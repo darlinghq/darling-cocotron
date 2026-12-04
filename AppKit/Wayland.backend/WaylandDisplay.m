@@ -27,6 +27,7 @@
 #import "../private-include/AppKit/NSGlobalMenu+Private.h"
 #import <OpenGL/CGLInternal.h>
 #include <dlfcn.h>
+#include <elfcalls.h>
 #import "WaylandColor.h"
 #import "WaylandLibrary.h"
 #import "WaylandPointerLock.h"
@@ -159,7 +160,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
         exit(1);
     }
     if (kind != 0)
-        WL.wl_proxy_add_dispatcher(created, WaylandDispatch,
+        WL.wl_proxy_add_dispatcher(created, ELFCALLS_STRIP(WaylandDispatch),
                                    (void *) (uintptr_t) kind, object);
     return created;
 }
@@ -233,10 +234,14 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     // Older runtimes keep their CPU backend and report the missing capability.
     CGLError (*registerPlatform)(void *, unsigned int) =
         dlsym(RTLD_DEFAULT, "CGLRegisterNativeDisplayForPlatform");
+    CGLError registerError = kCGLNoError;
     _eglAvailable = WL.hasEGL && _subcompositor && registerPlatform &&
-        registerPlatform(_wlDisplay, 0x31D8 /* EGL_PLATFORM_WAYLAND_KHR */) == kCGLNoError;
+        (registerError = registerPlatform(_wlDisplay, 0x31D8 /* EGL_PLATFORM_WAYLAND_KHR */)) == kCGLNoError;
     if (!_eglAvailable)
-        NSLog(@"Wayland backend: EGL subwindows unavailable; CPU drawing remains enabled");
+        NSLog(@"Wayland backend: EGL subwindows unavailable (%s%s%s%s); CPU drawing remains enabled",
+              WL.hasEGL ? "" : "libwayland-egl missing; ", _subcompositor ? "" : "no wl_subcompositor; ",
+              registerPlatform ? "" : "no CGLRegisterNativeDisplayForPlatform; ",
+              registerError == kCGLNoError ? "" : "CGLRegisterNativeDisplayForPlatform failed");
 
     // Windows ordered in while the application was not active are mapped once it is.
     [[NSNotificationCenter defaultCenter] addObserver: self
@@ -598,7 +603,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
         exit(1);
     }
     if (kind != 0)
-        WL.wl_proxy_add_dispatcher(proxy, WaylandDispatch,
+        WL.wl_proxy_add_dispatcher(proxy, ELFCALLS_STRIP(WaylandDispatch),
                                    (void *) (uintptr_t) kind, object);
     return proxy;
 }

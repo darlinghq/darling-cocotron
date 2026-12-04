@@ -22,6 +22,10 @@ add_compile_definitions(
 
 set(OpenGL_GL_PREFERENCE "GLVND")
 
+# The X11 headers declare Cursor as the ID of a pointer shape, and the QuickDraw headers (ApplicationServices) as the
+# structure of a cursor: AppKit sources use the first.
+add_definitions(-DQD_NO_CURSOR_TYPEDEF)
+
 find_package(X11 REQUIRED)
 if (NOT X11_Xrandr_FOUND)
 	message(FATAL_ERROR "XRandR not found")
@@ -99,6 +103,8 @@ set(AppKit_sources
 	NSPDFImageRep.m
 	NSImageSystemTemplates.m
 	NSPICTImageRep.m
+	NSPrivateClassPlaceholders.m
+	NSCGImageRep.m
 	NSScroller.m
 	NSScrollingMomentum.m
 	NSCustomImageRep.m

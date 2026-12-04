@@ -700,6 +700,16 @@ static const CGFloat kImageMargin = 2.;
     return NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside;
 }
 
+- (BOOL) imageHugsTitle {
+    return NS_EXTRA(NSButtonCell, self)->_imageHugsTitle;
+}
+
+// Only the layout of an image to the left or right of the title changes; see -drawInteriorWithFrame:inView:.
+- (void) setImageHugsTitle: (BOOL) hugs {
+    NS_EXTRA(NSButtonCell, self)->_imageHugsTitle = hugs;
+    [(NSControl *) [self controlView] updateCell: self];
+}
+
 - (NSSound *) sound {
     return _sound;
 }
@@ -1779,6 +1789,27 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     titleRect.origin.y += floor((titleRect.size.height - titleSize.height) / 2);
     titleRect.size.height = titleSize.height;
 
+    // With imageHugsTitle, an image to the left or right of the title and the title are one group (when the cell is
+    // wider than the group), instead of the image being at the cell's edge. The group is placed as the title is: at the
+    // left edge, centered or at the right edge for a left, centered or right aligned cell. On macOS 26.7.3 an
+    // unbordered and a bordered button give exactly that for all three alignments (black-box renders of a 16 point image
+    // next to a one word title, test: appkit-button-image-hugs-title); macOS 10.14.4 draws the same with and without
+    // the flag, so the flag only changes what is drawn where the contract says it does.
+    CGFloat hugSlack = frame.size.width - (imageSize.width + 4 + titleSize.width);
+    CGFloat hugLeft;
+    switch ([self alignment]) {
+    case NSRightTextAlignment:
+        hugLeft = frame.origin.x + hugSlack - kImageMargin;
+        break;
+    case NSCenterTextAlignment:
+        hugLeft = frame.origin.x + floor(hugSlack / 2);
+        break;
+    default:
+        hugLeft = frame.origin.x + kImageMargin;
+        break;
+    }
+    BOOL hugsTitle = NS_EXTRA(NSButtonCell, self)->_imageHugsTitle && hugSlack >= 0;
+
     switch (imagePosition) {
 
     case NSNoImage:
@@ -1795,6 +1826,12 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         // -[NSPopUpButtonCell titleRectForBounds:])
         if (image == nil && [self isKindOfClass: [NSPopUpButtonCell class]])
             break;
+        if (hugsTitle) {
+            imageOrigin.x = hugLeft;
+            titleRect.origin.x = hugLeft + imageSize.width + 4;
+            titleRect.size.width = ceil(titleSize.width);
+            break;
+        }
         titleRect.origin.x += imageSize.width + 4;
         titleRect.size.width -= imageSize.width + 4;
         if ([self _isStockToggleImage: image])
@@ -1806,6 +1843,12 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     case NSImageRight:
         imageOrigin.x = frame.origin.x + (frame.size.width - imageSize.width) -
                         kImageMargin;
+        if (hugsTitle) {
+            titleRect.origin.x = hugLeft;
+            titleRect.size.width = ceil(titleSize.width);
+            imageOrigin.x = hugLeft + titleRect.size.width + 4;
+            break;
+        }
         titleRect.size.width -= (imageSize.width + 4);
         break;
 
@@ -1829,13 +1872,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
 
     case NSImageOverlaps:
         break;
-    }
-
-    if (![self isBordered]) {
-        if ([self isVisuallyHighlighted]) {
-            [[NSColor whiteColor] setFill];
-            NSRectFill(frame);
-        }
     }
 
     // the textured, recessed and round-rect bezels do not move their content while pressed

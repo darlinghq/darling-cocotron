@@ -4,6 +4,7 @@
 #import "CTFontSPI.h"
 #import <Foundation/Foundation.h>
 #import <Onyx2D/O2Font_freetype.h>
+#include <pthread.h>
 
 const CFStringRef kCTFontURLAttribute = CFSTR("NSCTFontFileURLAttribute");
 const CFStringRef kCTFontNameAttribute = CFSTR("NSFontNameAttribute");
@@ -122,12 +123,41 @@ static NSString *stringAttribute(NSDictionary *attributes, CFStringRef key);
 // NSFontDescriptor and CTFontDescriptorRef are toll-free bridged, so the
 // functions may be given an NSFontDescriptor: AppKit gives the CoreText
 // descriptor with its attributes (as an NSFont gives its CTFont, see ktFont()).
+//
+// A descriptor of any other class was made by another CoreText, such as the dyld shared
+// cache's NSCTFontDescriptor, whose methods are written on top of the CTFontDescriptor
+// functions with self as the descriptor. Sending it this class's messages could recurse
+// without end, and there is no message that reads its attributes without calling back
+// into these functions. It is read as a descriptor without attributes, its class reported
+// once, so the loss is visible.
+static KTFontDescriptor *foreignDescriptor(id object) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static NSMutableSet *reported;
+    static KTFontDescriptor *empty;
+
+    NSString *name = NSStringFromClass([object class]);
+    pthread_mutex_lock(&lock);
+    if (reported == nil) {
+        reported = [[NSMutableSet alloc] init];
+        empty = [[KTFontDescriptor alloc] initWithAttributes: nil fontData: nil];
+    }
+    BOOL first = ![reported containsObject: name];
+    if (first)
+        [reported addObject: name];
+    pthread_mutex_unlock(&lock);
+    if (first)
+        NSLog(@"CoreText: a font descriptor of class %@ was not created by this CoreText, so its "
+              @"attributes cannot be read; it is treated as having none", name);
+    return empty;
+}
+
 static KTFontDescriptor *descriptorObject(CTFontDescriptorRef descriptor) {
     id object = (id) descriptor;
-    if (object != nil && ![object isKindOfClass: [KTFontDescriptor class]] &&
-        [object respondsToSelector: @selector(_coreTextFontDescriptor)])
+    if (object == nil || [object isKindOfClass: [KTFontDescriptor class]])
+        return (KTFontDescriptor *) object;
+    if ([object respondsToSelector: @selector(_coreTextFontDescriptor)])
         return (KTFontDescriptor *) [object performSelector: @selector(_coreTextFontDescriptor)];
-    return (KTFontDescriptor *) object;
+    return foreignDescriptor(object);
 }
 
 CTFontDescriptorRef KTFontDescriptorCreateWithFontData(CFDictionaryRef attributes,
@@ -430,6 +460,19 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
     if ([matches count] == 0)
         return NULL;
     return (CFArrayRef) [matches copy];
+}
+
+// Not in the SDK headers, but exported by CoreText on macOS. Reading it on macOS 10.14.4 and 26.7.3: the third argument is a
+// dictionary of options; with a NULL, an empty or a kCTFontCollection... options dictionary (and with an unknown key) the
+// result has the same descriptors as the plain match, and a NULL result for no match or a NULL descriptor. The faces come in
+// the plain match order on 10.14.4 (26.7.3 returns the same faces in a different, unspecified order when a dictionary is
+// passed). This CoreText has one installed set of faces, so the options have nothing to narrow.
+// Test: tests/coretext-font-descriptor-matching-with-options.c
+CFArrayRef CTFontDescriptorCreateMatchingFontDescriptorsWithOptions(CTFontDescriptorRef descriptor,
+                                                                   CFSetRef mandatoryAttributes,
+                                                                   CFDictionaryRef options)
+{
+    return CTFontDescriptorCreateMatchingFontDescriptors(descriptor, mandatoryAttributes);
 }
 
 CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef descriptor,

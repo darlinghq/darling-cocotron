@@ -54,12 +54,16 @@ static bool loadLibrary(void) {
     loaded = -1;
     if (_elfcalls == NULL)
         return false;
-    void *handle = _elfcalls->dlopen("libxkbcommon.so.0");
+    void *handle = ELFCALL(_elfcalls, dlopen)("libxkbcommon.so.0");
     if (handle == NULL)
         return false;
 #define RESOLVE(name)                                                                                                  \
-    if ((XKB.name = _elfcalls->dlsym(handle, #name)) == NULL)                                                          \
-        return false;
+    {                                                                                                                  \
+        void *raw = ELFCALL(_elfcalls, dlsym)(handle, #name);                                                          \
+        if (raw == NULL)                                                                                               \
+            return false;                                                                                              \
+        XKB.name = ELFCALLS_SIGN(raw);                                                                                 \
+    }
     XKB_COMPOSE_FUNCTIONS(RESOLVE)
 #undef RESOLVE
     loaded = 1;

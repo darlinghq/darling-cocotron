@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <objc/runtime.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSFont.h>
@@ -373,9 +374,20 @@ static Class _fontPanelFactory;
                         from: self];
 }
 
+// YES unless set otherwise (observed on macOS 26.7.3 and Mac OS X 10.14.4: the font manager starts enabled, and there is one font manager,
+// so the flag of the shared one is the flag of every instance made with alloc/init). An associated object, not an instance variable: a
+// subclass compiled against the macOS class keeps its ivar layout. Nothing else in Darling reads the flag; -validateMenuItem: answers the
+// same whether it is set or not on both Macs (probed with and without a selected font).
+static const char NSFontManagerEnabledKey;
+
 - (BOOL) isEnabled {
-    NSUnimplementedMethod();
-    return 0;
+    NSNumber *flag = objc_getAssociatedObject(self, &NSFontManagerEnabledKey);
+    return flag == nil ? YES : [flag boolValue];
+}
+
+- (void) setEnabled: (BOOL) flag {
+    objc_setAssociatedObject(self, &NSFontManagerEnabledKey, [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (BOOL) isMultiple {

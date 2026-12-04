@@ -231,7 +231,11 @@ static bool wantsDMABuf(const std::shared_ptr<Indium::PrivateDevice>& device) {
 	}
 	// The GL device's UUID is not compared with the Metal device's: software renderers report different ones for the same
 	// "device", and GL implementations such as Asahi's refuse to say. The self-test shows whether the image can be shared.
-	return CAMetalZeroCopyEGLProbe() != nullptr;
+	const bool usable = CAMetalZeroCopyEGLProbe() != nullptr;
+	if (usable) {
+		CAMetalZeroCopyTestFailBetweenProbes();
+	}
+	return usable;
 };
 
 CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat pixelFormat, bool linearLight, bool framebufferOnly, bool exportsSemaphore, std::shared_ptr<Indium::PrivateDevice> privateDevice):
@@ -246,9 +250,14 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	if (_glContext) {
 		CGLRetainContext(_glContext);
 	}
-	if (wantsDMABuf(privateDevice)) {
+	// The probe answers null once any layer turned the path off, which can happen between wantsDMABuf() and here (the
+	// compositor fails a frame on another thread): then this drawable is made for the CPU path like every later one.
+	// A non-null table stays valid for the process (it is never freed), so a drawable that gets one just before another
+	// thread turns the path off is still built; the layer replaces it, or its frame is skipped, once the path is off.
+	const CAMetalZeroCopyEGL* egl = wantsDMABuf(privateDevice) ? CAMetalZeroCopyEGLProbe() : nullptr;
+	if (egl) {
 		_usesDMABuf = true;
-		_egl = CAMetalZeroCopyEGLProbe();
+		_egl = egl;
 		std::string why;
 		try {
 			build();

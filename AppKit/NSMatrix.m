@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSMatrix.h>
+#import <AppKit/NSBrowser.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -1497,6 +1498,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 - (void) _setSelectedTag: (NSInteger) selectedTag {
     [self selectCellWithTag: selectedTag];
+}
+
+// QUIRK: private selector, not in the public NSMatrix or NSBrowser headers. On macOS the view that shows a browser column answers -browser
+// with the NSBrowser it belongs to (observed: NSBrowserTableView, the column view of an item based browser, on macOS 26.7.3 and Mac OS X
+// 10.14.4; the matrix of a matrix based browser does not answer it there). Here the column of a browser is an NSMatrix, so the matrix
+// answers it: the nearest NSBrowser up the superview chain, or nil for a matrix that is not in a browser. Applications that drive the
+// columns of a browser send it to every column view. Evidence tier 2 (black-box runtime lookup of the selector on both Macs).
+// Test: appkit-matrix-browser
+- (NSBrowser *) browser {
+    NSView *view;
+
+    for (view = [self superview]; view != nil; view = [view superview])
+        if ([view isKindOfClass: [NSBrowser class]])
+            return (NSBrowser *) view;
+    return nil;
 }
 
 @end

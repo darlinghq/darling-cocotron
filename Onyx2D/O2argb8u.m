@@ -219,6 +219,45 @@ void O2argb8u_copy_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
     }
 }
 
+// O2argb8u_copy_by_coverage for a span whose source is one colour: what depends on the source alone is worked out once.
+void O2argb8u_copy_solid_by_coverage(O2argb8u source, O2argb8u *dst, unsigned coverage, int length) {
+    int i;
+
+    if (coverage == 256) {
+        for (i = 0; i < length; i++)
+            dst[i] = source;
+        return;
+    }
+
+    uint32_t oneMinusCoverage = inverseCoverage(coverage);
+    uint32_t srb = *(uint32_t *) &source;
+    uint32_t sag = srb >> 8;
+
+    srb &= 0x00FF00FF;
+    sag &= 0x00FF00FF;
+    sag = ((sag * coverage) >> 8) & 0x00FF00FF;
+    srb = ((srb * coverage) >> 8) & 0x00FF00FF;
+
+    for (i = 0; i < length; i++, dst++) {
+        uint32_t drb = *(uint32_t *) dst;
+        uint32_t dag = drb >> 8;
+        O2argb8u r;
+
+        drb &= 0x00FF00FF;
+        dag &= 0x00FF00FF;
+
+        dag = ((dag * oneMinusCoverage) >> 8) & 0x00FF00FF;
+        drb = ((drb * oneMinusCoverage) >> 8) & 0x00FF00FF;
+
+        r.a = RI_UINT32_MIN(sag + dag, 0x00FF0000) >> 16;
+        r.g = RI_UINT32_MIN((sag + dag) & 0xFFFF, 255);
+        r.r = RI_UINT32_MIN(srb + drb, 0x00FF0000) >> 16;
+        r.b = RI_UINT32_MIN((srb + drb) & 0xFFFF, 255);
+
+        *dst = r;
+    }
+}
+
 void O2BlendSpanNormal_8888(O2argb8u *src, O2argb8u *dst, int length) {
 #if 1
     // Passes Visual Test

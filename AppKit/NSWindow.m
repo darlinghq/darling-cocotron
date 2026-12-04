@@ -57,11 +57,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSDisplayLinkInternal.h"
 #import "DarlingWindowPresentation.h"
 #import <AppKit/NSWindowAnimationContext.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreGraphics/CGWindowPrivate.h>
 #import <CoreGraphics/CGSWindow.h>
+#import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGWindow.h>
 #import <CoreGraphics/CGDirectDisplay.h>
 #include <unistd.h>
@@ -621,9 +623,8 @@ static BOOL _allowsAutomaticWindowTabbing;
     return 0;
 }
 
-// Where the main menu is shown is a Darling setting, DarlingMenuBarStyle, a
-// string read from the application's preferences, falling back to
-// NSGlobalDomain, and from the org.darlinghq.AppKit domain:
+// Where the main menu is shown is a Darling setting, DarlingMenuBarStyle (read by CoreGraphics, which
+// the Menu Manager of HIToolbox asks as well, see _CGSMenuBarStyle() and _CGSMenuBarUsesWindows()):
 //   "window": a strip inside each window that can carry one, always;
 //   "screen": outside the windows, in the desktop's global menu or in a menu
 //             bar along the top of the screen, whenever the display backend
@@ -636,52 +637,22 @@ static BOOL _allowsAutomaticWindowTabbing;
 // while the application has a main menu and no visible window carries a strip
 // (see NSMenuBarController), when the backend can show one.
 // The answer is fixed at first use, because the frame of every window depends on it.
-static NSString *menuBarStylePreference(void) {
-    CFStringRef key = CFSTR("DarlingMenuBarStyle");
-    CFPropertyListRef value =
-            CFPreferencesCopyAppValue(key, kCFPreferencesCurrentApplication);
-
-    if (value == NULL || CFGetTypeID(value) != CFStringGetTypeID()) {
-        if (value != NULL)
-            CFRelease(value);
-        value = CFPreferencesCopyAppValue(key, CFSTR("org.darlinghq.AppKit"));
-    }
-    if (value != NULL && CFGetTypeID(value) != CFStringGetTypeID()) {
-        CFRelease(value);
-        value = NULL;
-    }
-    return [(NSString *) value autorelease];
-}
-
 + (BOOL) _usesInWindowMenuBar {
     static BOOL value;
     static dispatch_once_t once;
 
     dispatch_once(&once, ^{
-      NSString *style = [menuBarStylePreference() lowercaseString];
-      BOOL forceWindow = [style isEqualToString: @"window"];
-      BOOL forceScreen = [style isEqualToString: @"screen"];
+      // Whether the desktop has a global menu is looked for first (a display answers once and tells CoreGraphics),
+      // unless the strips are asked for whatever the desktop has
+      if (_CGSMenuBarStyle() != kCGSMenuBarStyleWindow) {
+          NSDisplay *display = [NSDisplay currentDisplay];
 
-      if (style == nil) {
-          CFStringRef key = CFSTR("DarlingInWindowMenuBar");
-          Boolean valid = false;
-          Boolean flag = CFPreferencesGetAppBooleanValue(
-                  key, kCFPreferencesCurrentApplication, &valid);
-
-          if (!valid)
-              flag = CFPreferencesGetAppBooleanValue(
-                      key, CFSTR("org.darlinghq.AppKit"), &valid);
-          forceWindow = valid && flag;
+          if (_CGSMenuBarStyle() == kCGSMenuBarStyleScreen)
+              [display _showsMainMenuOutsideWindows];
+          else
+              [display _desktopShowsMainMenu];
       }
-
-      NSDisplay *display = [NSDisplay currentDisplay];
-
-      if (forceWindow)
-          value = YES;
-      else if (forceScreen)
-          value = ![display _showsMainMenuOutsideWindows];
-      else
-          value = ![display _desktopShowsMainMenu];
+      value = _CGSMenuBarUsesWindows();
     });
     return value;
 }
@@ -2394,6 +2365,15 @@ static NSArray *onScreenWindowDescriptions(void) {
     return mostScreen;
 }
 
+// A display link that calls back only while the window is visible on a screen, at that screen's refresh rate.
+- (CADisplayLink *) displayLinkWithTarget: (id) target selector: (SEL) selector {
+    _NSDisplayLinkTarget *proxy = [[_NSDisplayLinkTarget alloc] initWithOwner: self target: target selector: selector];
+    CADisplayLink *link = [proxy displayLink];
+
+    [proxy release];
+    return link;
+}
+
 - (NSScreen *) deepestScreen {
     NSUnimplementedMethod();
     return 0;
@@ -3056,8 +3036,28 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) recalculateKeyViewLoop {
-    // _needsKeyViewLoop = YES;
-    // This should be deferred.
+    // A scheduled recalculation is this one: it is done once.
+    if (NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        [self _flushKeyViewLoop];
+    else
+        [self recalculateKeyViewLoopIfNeeded];
+}
+
+// A view that joins the window asks for a new loop; every view of a subtree that joins asks, and a table adds the cell views of
+// every scroll step this way, so the loop is built once, when the run loop is next idle or a view of the loop is asked for its
+// neighbour (-[NSView nextKeyView]).
+- (void) _scheduleKeyViewLoopRecalculation {
+    if (NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        return;
+    NS_EXTRA(NSWindow, self)->_keyViewLoopPending = YES;
+    [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: @[ NSRunLoopCommonModes ]];
+}
+
+- (void) _flushKeyViewLoop {
+    if (!NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
+        return;
+    NS_EXTRA(NSWindow, self)->_keyViewLoopPending = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushKeyViewLoop) object: nil];
     [self recalculateKeyViewLoopIfNeeded];
 }
 

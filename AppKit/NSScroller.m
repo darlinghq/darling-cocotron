@@ -496,6 +496,10 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
 }
 
 - (void) setEnabled: (BOOL) flag {
+    flag = flag ? YES : NO;
+    // The scroll view sets the state at every scroll step; drawing the whole scroller again, arrows included, for nothing cost 6 ms.
+    if (NS_EXTRA(NSScroller, self)->_isEnabled == flag)
+        return;
     NS_EXTRA(NSScroller, self)->_isEnabled = flag;
     [self setNeedsDisplay: YES];
 }

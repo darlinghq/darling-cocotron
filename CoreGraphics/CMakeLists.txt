@@ -164,6 +164,7 @@ set(CoreGraphics_sources
 	CGEventSource.m
 	CGEventTap.m
 	CGEventStream.m
+	CGSVirtualHID.m
 	CGSTabletEvent.m
 	CGEventObjC.m
 	# KTFont+PDF.m 'KGPDFArray.h' file not found

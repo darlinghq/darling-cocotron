@@ -949,6 +949,26 @@ static double windowOpacity(Display* display, Window window)
 	return (decoded & modifiers) == flags ? decoded : flags;
 }
 
+// The keys and the pointer buttons are read in a loop by applications that poll them (a Carbon GetKeys() asks for 128
+// keys one after the other, and a game asks for the pointer button in every frame), where every question would
+// be a round trip to the X server. The server is asked at most once in this many nanoseconds, and the answers in
+// between are given from that snapshot, which is as old as a hardware state query on the system can be anyway.
+static const uint64_t kInputStateMaxAgeNanoseconds = 1000000;
+
+static uint64_t inputStateClock(void)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (uint64_t) now.tv_sec * 1000000000ull + (uint64_t) now.tv_nsec;
+}
+
+static pthread_mutex_t g_inputStateLock = PTHREAD_MUTEX_INITIALIZER;
+static char g_keymap[32];
+static uint64_t g_keymapTime;
+static unsigned int g_pointerMask;
+static uint64_t g_pointerTime;
+static BOOL g_pointerValid;
+
 -(BOOL) isKeyDown:(CGKeyCode)keyCode
 {
 	if (keyCode >= sizeof(carbonToX11) / sizeof(carbonToX11[0]))
@@ -958,9 +978,16 @@ static double windowOpacity(Display* display, Window window)
 	if (x11KeyCode == 0)
 		return NO;
 
-	char keys[32];
-	XQueryKeymap(_display, keys);
-	return (keys[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0;
+	pthread_mutex_lock(&g_inputStateLock);
+	const uint64_t now = inputStateClock();
+	if (g_keymapTime == 0 || now - g_keymapTime >= kInputStateMaxAgeNanoseconds)
+	{
+		XQueryKeymap(_display, g_keymap);
+		g_keymapTime = inputStateClock();
+	}
+	BOOL down = (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0;
+	pthread_mutex_unlock(&g_inputStateLock);
+	return down;
 }
 
 -(BOOL) isMouseButtonDown:(CGMouseButton)button
@@ -983,14 +1010,22 @@ static double windowOpacity(Display* display, Window window)
 			return NO;
 	}
 
-	// Asked of the server every time: the buttons can change while another client has the pointer, which the
-	// event stream does not report.
-	Window child, root = DefaultRootWindow(_display);
-	int root_x, root_y, win_x, win_y;
-	unsigned int mask = 0;
-	if (!XQueryPointer(_display, root, &root, &child, &root_x, &root_y, &win_x, &win_y, &mask))
-		return NO;
-	return (mask & buttonMask) != 0;
+	// Asked of the server, not taken from the event stream: the buttons can change while another client has the
+	// pointer, which the event stream does not report. The answer is a snapshot as old as the one of the keys.
+	pthread_mutex_lock(&g_inputStateLock);
+	const uint64_t now = inputStateClock();
+	if (g_pointerTime == 0 || now - g_pointerTime >= kInputStateMaxAgeNanoseconds)
+	{
+		Window child, root = DefaultRootWindow(_display);
+		int root_x, root_y, win_x, win_y;
+		unsigned int mask = 0;
+		g_pointerValid = XQueryPointer(_display, root, &root, &child, &root_x, &root_y, &win_x, &win_y, &mask);
+		g_pointerMask = g_pointerValid ? mask : 0;
+		g_pointerTime = inputStateClock();
+	}
+	BOOL down = g_pointerValid && (g_pointerMask & buttonMask) != 0;
+	pthread_mutex_unlock(&g_inputStateLock);
+	return down;
 }
 
 static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
@@ -1744,6 +1779,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	SEL eventSelector = @selector(nativeConnectionEvent:);
 	BOOL observesEvents = [observer respondsToSelector: eventSelector];
 
+	BOOL wasProcessing = _processingEvents;
+	_processingEvents = YES;
 	while (XPending(_display) > 0)
 	{
 		XEvent event;
@@ -1779,6 +1816,19 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		[self _updateOcclusion];
 	if ([observer respondsToSelector: @selector(nativeConnectionDidProcessEvents)])
 		[observer nativeConnectionDidProcessEvents];
+	_processingEvents = wasProcessing;
+}
+
+// The state of the keys and buttons the process has heard of is what its events have told it (the posted events decide
+// first, see CGEventSourceKeyState), and the events are taken by the run loop. A program that polls the state in a loop of
+// its own and never turns the run loop (a wait for a key to be released) would see a press and never the release; the
+// events the server has sent so far are taken when the state is asked for, on the main thread and not from inside the
+// handling of events.
+-(void) refreshHardwareState
+{
+	if (_processingEvents || !pthread_main_np())
+		return;
+	[self processPendingEvents];
 }
 
 +(int) nativeConnectionKind

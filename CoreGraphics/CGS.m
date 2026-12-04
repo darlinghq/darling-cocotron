@@ -851,6 +851,119 @@ void _CGSNativeConnectionSetGlobalMenuAvailable(BOOL available)
 	[nativeConnection() setGlobalMenuAvailable: available];
 }
 
+// The DarlingMenuBarStyle preference: the application's domain, then the domain of the framework.
+static NSString* menuBarStylePreference(void)
+{
+	CFStringRef key = CFSTR("DarlingMenuBarStyle");
+	CFPropertyListRef value = CFPreferencesCopyAppValue(key, kCFPreferencesCurrentApplication);
+
+	if (value == NULL || CFGetTypeID(value) != CFStringGetTypeID())
+	{
+		if (value != NULL)
+			CFRelease(value);
+		value = CFPreferencesCopyAppValue(key, CFSTR("org.darlinghq.AppKit"));
+	}
+	if (value != NULL && CFGetTypeID(value) != CFStringGetTypeID())
+	{
+		CFRelease(value);
+		value = NULL;
+	}
+	return [(NSString*) value autorelease];
+}
+
+CGSMenuBarStyle _CGSMenuBarStyle(void)
+{
+	NSString* style = [menuBarStylePreference() lowercaseString];
+
+	if (style == nil)
+	{
+		CFStringRef key = CFSTR("DarlingInWindowMenuBar");
+		Boolean valid = false;
+		Boolean flag = CFPreferencesGetAppBooleanValue(key, kCFPreferencesCurrentApplication, &valid);
+
+		if (!valid)
+			flag = CFPreferencesGetAppBooleanValue(key, CFSTR("org.darlinghq.AppKit"), &valid);
+		return valid && flag ? kCGSMenuBarStyleWindow : kCGSMenuBarStyleAuto;
+	}
+	if ([style isEqualToString: @"window"])
+		return kCGSMenuBarStyleWindow;
+	if ([style isEqualToString: @"screen"])
+		return kCGSMenuBarStyleScreen;
+	return kCGSMenuBarStyleAuto;
+}
+
+BOOL _CGSMenuBarUsesWindows(void)
+{
+	switch (_CGSMenuBarStyle())
+	{
+		case kCGSMenuBarStyleWindow:
+			return YES;
+		case kCGSMenuBarStyleScreen:
+			// With no window system the menu counts as outside the windows
+			if (_CGSNativeConnectionKind() == CGSNativeConnectionKindNone)
+				return NO;
+			return !(_CGSNativeConnectionPlacesMenuBar() || _CGSNativeConnectionGlobalMenuAvailable());
+		default:
+			return !_CGSNativeConnectionGlobalMenuAvailable();
+	}
+}
+
+static NSMutableSet* g_menuBarWindowOwners;
+
+void _CGSMenuBarWindowSetShown(const void* owner, BOOL shown)
+{
+	@synchronized([CGSConnection class])
+	{
+		if (!g_menuBarWindowOwners)
+			g_menuBarWindowOwners = [[NSMutableSet alloc] init];
+
+		NSValue* key = [NSValue valueWithPointer: owner];
+
+		if (shown)
+			[g_menuBarWindowOwners addObject: key];
+		else
+			[g_menuBarWindowOwners removeObject: key];
+	}
+}
+
+BOOL _CGSMenuBarWindowShownByOthers(const void* owner)
+{
+	@synchronized([CGSConnection class])
+	{
+		NSUInteger count = [g_menuBarWindowOwners count];
+
+		return count > 1 || (count == 1 && ![g_menuBarWindowOwners containsObject: [NSValue valueWithPointer: owner]]);
+	}
+}
+
+static NSMutableSet* g_menuStripOwners;
+
+void _CGSMenuStripSetCarried(const void* owner, BOOL carried)
+{
+	@synchronized([CGSConnection class])
+	{
+		if (!g_menuStripOwners)
+			g_menuStripOwners = [[NSMutableSet alloc] init];
+
+		NSValue* key = [NSValue valueWithPointer: owner];
+
+		if (carried)
+			[g_menuStripOwners addObject: key];
+		else
+			[g_menuStripOwners removeObject: key];
+	}
+}
+
+BOOL _CGSMenuStripCarriedByOthers(const void* owner)
+{
+	@synchronized([CGSConnection class])
+	{
+		NSUInteger count = [g_menuStripOwners count];
+
+		return count > 1 || (count == 1 && ![g_menuStripOwners containsObject: [NSValue valueWithPointer: owner]]);
+	}
+}
+
 void _CGSNativeConnectionPointerWindowsChanged(void)
 {
 	[nativeConnection() pointerWindowsChanged];

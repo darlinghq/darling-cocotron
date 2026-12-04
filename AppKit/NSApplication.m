@@ -2564,6 +2564,14 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
                 return;
             }
         }
+
+        // QUIRK: endSheet:returnCode: for the window of the running modal session (a panel shown with
+        // runModalForWindow:, never attached as a sheet) ends that session, and runModalForWindow: returns the
+        // return code. Not documented. Evidence: black-box observation on macOS 10.14.4 i386 (tier 2); older
+        // third-party update panels end their modal panel this way.
+        // Test: test_quirk_endsheet_ends_modal_session in appkit_modal_end_sheet.m (guest test)
+        if (sheet != nil && sheet == [self modalWindow])
+            [self stopModalWithCode: returnCode];
     }
 }
 

@@ -32,6 +32,7 @@
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2Image.h>
+#import <Onyx2D/O2ImageSource_JPEG.h>
 #import <Onyx2D/O2Surface.h>
 
 @implementation O2Image
@@ -427,13 +428,23 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     return self;
 }
 
+// The image of the JPEG data, decoded as the image source for JPEG decodes it. A decode array is not applied
+// (no initializer here does), the other parameters are kept. Not a JPEG, or a damaged one: nil.
 - initWithJPEGDataProvider: (O2DataProvider *) jpegProvider
                     decode: (const O2Float *) decode
                interpolate: (BOOL) interpolate
            renderingIntent: (O2ColorRenderingIntent) renderingIntent
 {
-    O2UnimplementedMethod();
-    return nil;
+    [self release];
+    O2ImageSource_JPEG *source = [[O2ImageSource_JPEG alloc] initWithDataProvider: jpegProvider
+                                                                          options: nil];
+    O2Image *image = (O2Image *) [source createImageAtIndex: 0 options: NULL];
+    [source release];
+    if (image != nil) {
+        image->_interpolate = interpolate;
+        image->_renderingIntent = renderingIntent;
+    }
+    return image;
 }
 
 - initWithPNGDataProvider: (O2DataProvider *) jpegProvider

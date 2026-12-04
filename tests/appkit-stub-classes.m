@@ -73,7 +73,6 @@ int main(void)
         checkStub(@"NSSeparatorToolbarItem", [NSToolbarItem class]);
         checkStub(@"NSGlassView", [NSView class]);
         checkStub(@"NSPreferences", [NSObject class]);
-        checkStub(@"NSTextEncapsulation", [NSObject class]);
         checkStub(@"NSEmojiImageAsset", [NSObject class]);
         checkStub(@"NSEmojiImageStrike", [NSObject class]);
         checkStub(@"_NSCloudSharingParticipantDetails", [NSObject class]);

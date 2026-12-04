@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <objc/runtime.h>
 #import "../NSImage+TemplateDrawing.h"
 #import "NSSegmentItem.h"
 #import <AppKit/NSButtonCell.h>
@@ -800,11 +801,31 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return hit;
 }
 
+// The segment under the pointer while the mouse is being tracked, -1 when no tracking is going on or the pointer is outside every
+// segment. A method that is not in the public headers; observed on macOS 26.7.3 and Mac OS X 10.14.4 (type q16@0:8): it answers -1
+// at rest, the segment of the press while tracking starts, follows the pointer while it is dragged (-1 outside the control) and is
+// -1 again once tracking has ended. Test: appkit-segmented-cell-tracking-segment.
+// The value is kept as an associated object because the layout of the cell's instance variables is fixed for 32-bit macOS.
+static const char trackingSegmentKey;
+
+- (NSInteger) _trackingSegment {
+    NSNumber *segment = objc_getAssociatedObject(self, &trackingSegmentKey);
+
+    return segment != nil ? [segment integerValue] : -1;
+}
+
+static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
+    objc_setAssociatedObject(self, &trackingSegmentKey,
+                             segment >= 0 ? [NSNumber numberWithInteger: segment] : nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 - (BOOL) startTrackingAt: (NSPoint) startPoint inView: (NSView *) controlView {
     // save the segment clicked on and its state
     _firstTrackingSegmentIndex =
             [self _segmentForPoint: [controlView convertPoint: startPoint
                                                      fromView: nil]];
+    setTrackingSegment(self, _firstTrackingSegmentIndex == NSNotFound ? -1 : _firstTrackingSegmentIndex);
     NSSegmentItem *trackingItem =
             [_segments objectAtIndex: _firstTrackingSegmentIndex];
     if (![trackingItem isEnabled])
@@ -823,6 +844,10 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 {
     currentPoint = [controlView convertPoint: currentPoint fromView: nil];
     lastPoint = [controlView convertPoint: lastPoint fromView: nil];
+
+    NSInteger segmentUnderPointer = [self _segmentForPoint: currentPoint];
+
+    setTrackingSegment(self, segmentUnderPointer == NSNotFound ? -1 : segmentUnderPointer);
 
     NSSegmentItem *trackingItem =
             [_segments objectAtIndex: _firstTrackingSegmentIndex];
@@ -913,11 +938,15 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 
     NSMenu *menu = [trackingItem menu];
 
-    if (menu == nil)
-        return [super trackMouse: event
-                          inRect: cellFrame
-                          ofView: controlView
-                    untilMouseUp: flag];
+    if (menu == nil) {
+        BOOL result = [super trackMouse: event
+                                 inRect: cellFrame
+                                 ofView: controlView
+                           untilMouseUp: flag];
+
+        setTrackingSegment(self, -1);
+        return result;
+    }
 
     [self setSelectedSegment: segmentUnderMouse];
 
