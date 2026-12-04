@@ -236,6 +236,7 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
                     inTextContainer: (NSTextContainer *) container
                           rectCount: (NSUInteger *) rectCount;
 
+- (NSUInteger) glyphIndexForCharacterAtIndex: (NSUInteger) charIndex;
 - (NSUInteger) characterIndexForGlyphAtIndex: (NSUInteger) glyphIndex;
 - (NSRange) characterRangeForGlyphRange: (NSRange) glyphRange
                        actualGlyphRange: (null_unspecified NSRange *) actualGlyphRange;
