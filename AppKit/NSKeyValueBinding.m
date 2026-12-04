@@ -26,6 +26,10 @@ NSBindingInfoKey NSOptionsKey = @"NSOptions";
 NSBindingName NSAnimateBinding = @"animate";
 NSBindingName NSArgumentBinding = @"argument";
 NSBindingName NSContentArrayBinding = @"contentArray";
+// QUIRK: the value follows the naming of the sibling binding names (the name without NS and Binding, first letter
+// lowercase); the header does not give it. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2).
+// Test: tests/appkit-text-content-type-constants.m
+NSBindingName NSContentArrayForMultipleSelectionBinding = @"contentArrayForMultipleSelection";
 NSBindingName NSContentBinding = @"content";
 NSBindingName NSContentObjectBinding = @"contentObject";
 NSBindingName NSContentObjectsBinding = @"contentObjects";
