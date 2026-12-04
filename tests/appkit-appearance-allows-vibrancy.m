@@ -2,9 +2,9 @@
 //
 // NSAppearance's public readonly allowsVibrancy: YES for the vibrant appearances, NO for Aqua, Dark Aqua and the
 // high contrast variants of those; unknown names have no appearance to ask.
-// Not run on macOS (Darling guest only). The property and its meaning come from the public documentation of
-// NSAppearance. Not pinned to macOS behaviour: the high contrast variants of the vibrant appearances answer YES,
-// which rests on the descriptions of their constants, not on the property's page.
+// The property and its meaning come from the public documentation of NSAppearance. The high-contrast variants of
+// the vibrant appearances answer NO on macOS 10.14.4 (a QUIRK, test_quirk_high_contrast_vibrant_is_not_vibrant; macOS
+// 26.7.3 answers YES, the older answer is followed). This test runs unchanged on macOS 10.14.4.
 // Build: clang -fno-objc-arc -framework Foundation -framework AppKit appkit-appearance-allows-vibrancy.m
 // No display needed. Prints PASS/FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
@@ -37,8 +37,8 @@ int main(void)
     @autoreleasepool {
         checkVibrancy(NSAppearanceNameVibrantLight, YES);
         checkVibrancy(NSAppearanceNameVibrantDark, YES);
-        checkVibrancy(NSAppearanceNameAccessibilityHighContrastVibrantLight, YES);
-        checkVibrancy(NSAppearanceNameAccessibilityHighContrastVibrantDark, YES);
+        checkVibrancy(NSAppearanceNameAccessibilityHighContrastVibrantLight, NO);  // test_quirk_high_contrast_vibrant_is_not_vibrant
+        checkVibrancy(NSAppearanceNameAccessibilityHighContrastVibrantDark, NO);  // test_quirk_high_contrast_vibrant_is_not_vibrant
         checkVibrancy(NSAppearanceNameAqua, NO);
         checkVibrancy(NSAppearanceNameDarkAqua, NO);
         checkVibrancy(NSAppearanceNameAccessibilityHighContrastAqua, NO);
