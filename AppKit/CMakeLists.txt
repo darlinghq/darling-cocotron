@@ -458,6 +458,7 @@ set(AppKit_sources
 	NSKeyValueBinding.m
 	NSCandidateListTouchBarItem.m
 	NSTouchBarItem.m
+	NSTextContent.m
 	NSInspectorBarItemIdentifiers.m
 	NSSpeechSynthesizer.m
 	NSButtonTouchBarItem.m

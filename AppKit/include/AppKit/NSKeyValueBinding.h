@@ -32,6 +32,7 @@ APPKIT_EXPORT NSBindingInfoKey NSOptionsKey;
 APPKIT_EXPORT NSBindingName NSAnimateBinding;
 APPKIT_EXPORT NSBindingName NSArgumentBinding;
 APPKIT_EXPORT NSBindingName NSContentArrayBinding;
+APPKIT_EXPORT NSBindingName NSContentArrayForMultipleSelectionBinding;
 APPKIT_EXPORT NSBindingName NSContentBinding;
 APPKIT_EXPORT NSBindingName NSContentObjectBinding;
 APPKIT_EXPORT NSBindingName NSContentObjectsBinding;
