@@ -846,6 +846,10 @@ NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalChild) {
     return NO;
 }
 
+- (BOOL) _accessibilitySetOverrideValue: (id) value forAttribute: (NSString *) attribute {
+    return [self accessibilitySetOverrideValue: value forAttribute: attribute];
+}
+
 @end
 
 void NSAccessibilityPostNotificationWithUserInfo(id element,

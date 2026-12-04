@@ -37,6 +37,11 @@ NSString *const NSAppleMenuName = @"NSAppleMenu";
 @interface NSMenuItemCell : NSButtonCell
 @end
 
+static char kMenuItemSubtitleKey;
+static char kMenuItemAutoLocKey;
+static char kMenuItemAutoMirrorKey;
+static char kMenuItemMatchImageKey;
+
 @implementation NSMenuItem
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItem, alternate, _alternate, BOOL, isAlternate, setAlternate:)
@@ -235,6 +240,22 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, copy)->_badge = [NS_EXTRA(NSMenuItem, self)->_badge retain];
     NS_EXTRA(NSMenuItem, copy)->_actionImage = [NS_EXTRA(NSMenuItem, self)->_actionImage retain];
     NS_EXTRA(NSMenuItem, copy)->_keyEquivalentDisplayOverride = [NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride copyWithZone: zone];
+    NSString *subtitle = objc_getAssociatedObject(self, &kMenuItemSubtitleKey);
+    if (subtitle != nil)
+        objc_setAssociatedObject(copy, &kMenuItemSubtitleKey, subtitle,
+                                 OBJC_ASSOCIATION_COPY_NONATOMIC);
+    NSNumber *autoLoc = objc_getAssociatedObject(self, &kMenuItemAutoLocKey);
+    if (autoLoc != nil)
+        objc_setAssociatedObject(copy, &kMenuItemAutoLocKey, autoLoc,
+                                 OBJC_ASSOCIATION_RETAIN);
+    NSNumber *autoMirror = objc_getAssociatedObject(self, &kMenuItemAutoMirrorKey);
+    if (autoMirror != nil)
+        objc_setAssociatedObject(copy, &kMenuItemAutoMirrorKey, autoMirror,
+                                 OBJC_ASSOCIATION_RETAIN);
+    NSNumber *matchImage = objc_getAssociatedObject(self, &kMenuItemMatchImageKey);
+    if (matchImage != nil)
+        objc_setAssociatedObject(copy, &kMenuItemMatchImageKey, matchImage,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // QUIRK: a copy keeps the accessibility label that was set on the original and none of the
     // other accessibility values. Not documented. Evidence: black-box observation on macOS 26.7.3
     // (tier 2): after setting every accessibility property of an item, its copy had the label only.
@@ -369,6 +390,11 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
 
 - (BOOL) isSectionHeader {
     return NS_EXTRA(NSMenuItem, self)->_isSectionHeader;
+}
+
+- (void) setSectionHeader: (BOOL) flag {
+    NS_EXTRA(NSMenuItem, self)->_isSectionHeader = flag;
+    [_menu itemChanged: self];
 }
 
 - (BOOL) isSeparatorItem {
@@ -631,6 +657,10 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
     return NS_EXTRA(NSMenuItem, self)->_actionImage;
 }
 
+- (BOOL) _hasActionImage {
+    return NS_EXTRA(NSMenuItem, self)->_actionImage != nil;
+}
+
 - (void) _setActionImage: (NSImage *) image {
     image = [image retain];
     [NS_EXTRA(NSMenuItem, self)->_actionImage release];
@@ -649,6 +679,49 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
     [NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride release];
     NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride = copied;
     [_menu itemChanged: self];
+}
+
+- (NSString *) subtitle {
+    return objc_getAssociatedObject(self, &kMenuItemSubtitleKey);
+}
+
+- (void) setSubtitle: (NSString *) subtitle {
+    objc_setAssociatedObject(self, &kMenuItemSubtitleKey, subtitle,
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [_menu itemChanged: self];
+}
+
+- (BOOL) allowsAutomaticKeyEquivalentLocalization {
+    NSNumber *v = objc_getAssociatedObject(self, &kMenuItemAutoLocKey);
+    return v != nil ? [v boolValue] : YES;
+}
+
+- (void) setAllowsAutomaticKeyEquivalentLocalization: (BOOL) flag {
+    objc_setAssociatedObject(self, &kMenuItemAutoLocKey,
+                             [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN);
+}
+
+- (BOOL) allowsAutomaticKeyEquivalentMirroring {
+    NSNumber *v = objc_getAssociatedObject(self, &kMenuItemAutoMirrorKey);
+    return v != nil ? [v boolValue] : YES;
+}
+
+- (void) setAllowsAutomaticKeyEquivalentMirroring: (BOOL) flag {
+    objc_setAssociatedObject(self, &kMenuItemAutoMirrorKey,
+                             [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN);
+}
+
+- (BOOL) _matchImageToControlSize {
+    NSNumber *v = objc_getAssociatedObject(self, &kMenuItemMatchImageKey);
+    return v != nil ? [v boolValue] : NO;
+}
+
+- (void) _setMatchImageToControlSize: (BOOL) flag {
+    objc_setAssociatedObject(self, &kMenuItemMatchImageKey,
+                             [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 @end

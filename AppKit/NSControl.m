@@ -471,6 +471,11 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return YES;
 }
 
+- (void) invalidateIntrinsicContentSizeForCell: (NSCell *) cell {
+    if (cell != nil && (cell == _cell || cell == [self selectedCell]))
+        [self invalidateIntrinsicContentSize];
+}
+
 // The value a control shows is part of its intrinsic size; setting the value it already has changes nothing.
 - (void) _intrinsicContentSizeMayHaveChangedFromValue: (id) before {
     id after = [[self selectedCell] objectValue];

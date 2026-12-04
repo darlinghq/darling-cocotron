@@ -54,6 +54,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Context.h>
 #import <AppKit/NSViewController-Private.h>
 #import <AppKit/NSLinkedOnOrAfter.h>
+#import <AppKit/NSLayoutAnchor.h>
+#import <AppKit/NSLayoutGuide.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
@@ -68,6 +70,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGDirectDisplay.h>
 #include <unistd.h>
 #include <math.h>
+#import <objc/runtime.h>
 #import "NSGestureRecognizer-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
 
@@ -6080,6 +6083,75 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
         // until the handler asks to stop.
         trackingHandler(event, &stop);
     }
+}
+
+@end
+
+static char windowContentLayoutGuideKey;
+
+@interface _NSWindowContentLayoutGuideState : NSObject {
+@public
+    NSLayoutGuide *_guide;
+    NSArray *_constraints;
+    id _weakHost;
+}
+@end
+
+@implementation _NSWindowContentLayoutGuideState
+
+- (void) dealloc {
+    objc_storeWeak(&_weakHost, nil);
+    [_constraints release];
+    [_guide release];
+    [super dealloc];
+}
+
+@end
+
+@implementation NSWindow (NSWindowContentLayoutGuide)
+
+- (id) contentLayoutGuide {
+    _NSWindowContentLayoutGuideState *state = objc_getAssociatedObject(
+            self, &windowContentLayoutGuideKey);
+    if (state == nil) {
+        state = [[[_NSWindowContentLayoutGuideState alloc] init] autorelease];
+        state->_guide = [[NSLayoutGuide alloc] init];
+        [state->_guide setIdentifier: @"NSWindowContentLayoutGuide"];
+        objc_setAssociatedObject(self, &windowContentLayoutGuideKey, state,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSView *host = _contentView != nil ? _contentView : _backgroundView;
+    NSView *prevHost = objc_loadWeak(&state->_weakHost);
+    if (host != nil && prevHost != host) {
+        if (state->_constraints != nil) {
+            [NSLayoutConstraint deactivateConstraints: state->_constraints];
+            [state->_constraints release];
+            state->_constraints = nil;
+        }
+        if (prevHost != nil)
+            [prevHost removeLayoutGuide: state->_guide];
+        else
+            [state->_guide setOwningView: nil];
+        [host addLayoutGuide: state->_guide];
+        objc_storeWeak(&state->_weakHost, host);
+        [state->_guide setFrame: [host bounds]];
+        // Apple's CoreAutoLayout in split-cache mode (NSISEngine) calls nsli_layoutEngine on layout items;
+        // only activate constraints when Cocotron's CoreAutoLayout (or nsli_layoutEngine) is present.
+        if (NSClassFromString(@"NSISEngine") == Nil ||
+            ([state->_guide respondsToSelector: @selector(nsli_layoutEngine)] &&
+             [host respondsToSelector: @selector(nsli_layoutEngine)])) {
+            state->_constraints = [@[
+                [[state->_guide leadingAnchor] constraintEqualToAnchor: [host leadingAnchor]],
+                [[state->_guide trailingAnchor] constraintEqualToAnchor: [host trailingAnchor]],
+                [[state->_guide topAnchor] constraintEqualToAnchor: [host topAnchor]],
+                [[state->_guide bottomAnchor] constraintEqualToAnchor: [host bottomAnchor]],
+            ] retain];
+            [NSLayoutConstraint activateConstraints: state->_constraints];
+        }
+    }
+    if (host != nil && state->_constraints == nil)
+        [state->_guide setFrame: [host bounds]];
+    return state->_guide;
 }
 
 @end

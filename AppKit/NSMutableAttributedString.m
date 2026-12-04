@@ -162,6 +162,40 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self endEditing];
 }
 
+- (void) setAlignment: (NSTextAlignment) alignment range: (NSRange) range {
+    NSUInteger length = [self length];
+    if (range.location > length || range.length > length - range.location)
+        [NSException raise: NSRangeException
+                    format: @"%@: range %@ beyond length %lu",
+                            NSStringFromSelector(_cmd),
+                            NSStringFromRange(range),
+                            (unsigned long) length];
+
+    NSUInteger end = range.location + range.length;
+    [self beginEditing];
+    NSUInteger location = range.location;
+    while (location < end) {
+        NSRange effectiveRange;
+        NSParagraphStyle *style = [self attribute: NSParagraphStyleAttributeName
+                                          atIndex: location
+                                   effectiveRange: &effectiveRange];
+        effectiveRange = NSIntersectionRange(
+                effectiveRange, NSMakeRange(location, end - location));
+        if (effectiveRange.length == 0)
+            break;
+        NSMutableParagraphStyle *changed =
+                [(style ? style : [NSParagraphStyle defaultParagraphStyle])
+                        mutableCopy];
+        [changed setAlignment: alignment];
+        [self addAttribute: NSParagraphStyleAttributeName
+                     value: changed
+                     range: effectiveRange];
+        [changed release];
+        location = NSMaxRange(effectiveRange);
+    }
+    [self endEditing];
+}
+
 - (void) setBaseWritingDirection: (NSWritingDirection) direction
                            range: (NSRange) range
 {

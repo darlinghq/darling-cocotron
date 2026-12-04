@@ -36,6 +36,7 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
         NSDictionary *_externalObjectsTableForViewLoading;
         NSSize _preferredContentSize;
         NSMutableArray *_editors; // registered via objectDidBeginEditing:
+        id _autounbinder;
         BOOL _appeared; // between -viewWillAppear and -viewWillDisappear
     NS_EXTRA_IVARS_END(NSViewController)
 }

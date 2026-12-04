@@ -118,6 +118,7 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
 - (void) drawCellInside: (NSCell *) cell;
 - (void) updateCell: (NSCell *) cell;
 - (void) updateCellInside: (NSCell *) cell;
+- (void) invalidateIntrinsicContentSizeForCell: (NSCell *) cell API_AVAILABLE(macos(10.10));
 
 - (void) performClick: (nullable id) sender;
 - (BOOL) sendAction: (nullable SEL) action to: (nullable id) target;

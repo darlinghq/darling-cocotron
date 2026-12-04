@@ -28,6 +28,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Attributes aren't fixed lazily: this fixes them at once.
 - (void) invalidateAttributesInRange: (NSRange) range;
 - (void) applyFontTraits: (NSFontTraitMask) traits range: (NSRange) range;
+// Sets the alignment of the paragraph styles in the range.
+- (void) setAlignment: (NSTextAlignment) alignment range: (NSRange) range;
 // Sets the base writing direction of the paragraph styles in the range.
 - (void) setBaseWritingDirection: (NSWritingDirection) direction
                            range: (NSRange) range;
