@@ -26,10 +26,32 @@
 
  @implementation NSMenuItemCell
 
- @synthesize menuItem = _menuItem;
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsSizing, _needsSizing, BOOL, needsSizing, setNeedsSizing:)
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsDisplay, _needsDisplay, BOOL, needsDisplay, setNeedsDisplay:)
+
+static void initMenuItemCellState(NSMenuItemCell *self) {
+    NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
+    NS_EXTRA(NSMenuItemCell, self)->_needsDisplay = YES;
+}
+
+- (instancetype) initTextCell: (NSString *) string {
+    self = [super initTextCell: string];
+    if (self != nil)
+        initMenuItemCellState(self);
+    return self;
+}
+
+- (instancetype) initImageCell: (NSImage *) image {
+    self = [super initImageCell: image];
+    if (self != nil)
+        initMenuItemCellState(self);
+    return self;
+}
 
  - initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
+    if (self == nil)
+        return nil;
 
     if ([coder allowsKeyedCoding]) {
         _menuItem = [[coder decodeObjectForKey:@"NSMenuItem"] retain];
@@ -51,12 +73,51 @@
         }
     }
 
+    initMenuItemCellState(self);
     return self;
  }
 
+- (id) copyWithZone: (NSZone *) zone {
+    NSMenuItemCell *copy = [super copyWithZone: zone];
+    NS_EXTRA_COPY(NSMenuItemCell, copy, self);
+    copy->_menuItem = [_menuItem retain];
+    return copy;
+}
+
  - (void) dealloc {
     [_menuItem release];
+    NS_EXTRA_FREE(NSMenuItemCell, self);
     [super dealloc];
+}
+
+- (NSMenuItem *) menuItem {
+    NSMenuItem *item;
+    @synchronized(self) {
+        item = [_menuItem retain];
+    }
+    return [item autorelease];
+}
+
+- (void) setMenuItem: (NSMenuItem *) menuItem {
+    NSMenuItem *owned = [menuItem retain];
+    NSMenuItem *old;
+    @synchronized(self) {
+        old = _menuItem;
+        _menuItem = owned;
+        NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
+        NS_EXTRA(NSMenuItemCell, self)->_needsDisplay = YES;
+    }
+    [old release];
+}
+
+- (void) setFont: (NSFont *) font {
+    [super setFont: font];
+    NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
+    NS_EXTRA(NSMenuItemCell, self)->_needsDisplay = YES;
+}
+
+- (void) calcSize {
+    NS_EXTRA(NSMenuItemCell, self)->_needsSizing = NO;
 }
 
 // The widths of the parts of a menu item as the cell lays them out: state
