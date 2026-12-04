@@ -813,4 +813,28 @@ __END_DECLS
 #include <CoreGraphics/CGContextDelegatePrivate.h>
 #include <CoreGraphics/CGStylePrivate.h>
 
+__BEGIN_DECLS
+
+extern CGBlendMode CGContextGetBlendMode(CGContextRef context);
+extern CGTextDrawingMode CGContextGetTextDrawingMode(CGContextRef context);
+extern CGFloat CGContextGetLineWidth(CGContextRef context);
+extern CGLineCap CGContextGetLineCap(CGContextRef context);
+extern CGLineJoin CGContextGetLineJoin(CGContextRef context);
+extern CGFloat CGContextGetMiterLimit(CGContextRef context);
+extern CGFloat CGContextGetFlatness(CGContextRef context);
+extern CGFloat CGContextGetFontSize(CGContextRef context);
+extern CGStyleRef CGContextGetStyle(CGContextRef context);
+extern CGColorRenderingIntent CGContextGetRenderingIntent(CGContextRef context);
+extern CGFloat CGContextGetCharacterSpacing(CGContextRef context);
+extern CGSize CGContextGetPatternPhase(CGContextRef context);
+extern bool CGContextGetAlphaIsShape(CGContextRef context);
+extern void *CGContextGetSoftMask(CGContextRef context);
+extern void CGContextSetSoftMask(CGContextRef context, void *softMask);
+extern float CGContextGetEDRTargetHeadroom(CGContextRef context);
+extern void *CGContextGetContentToneMappingInfo(CGContextRef context);
+extern CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context);
+extern CGColorSpaceRef CGContextGetStrokeColorSpace(CGContextRef context);
+
+__END_DECLS
+
 #endif
