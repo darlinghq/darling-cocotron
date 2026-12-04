@@ -11,6 +11,14 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+// The public header declares the reference as a pointer to const.
+_Static_assert(_Generic((CGColorConversionInfoRef) 0, const struct CGColorConversionInfo *: 1, default: 0),
+               "CGColorConversionInfoRef is a pointer to const");
+
+// The public header declares the reference as a pointer to const.
+_Static_assert(_Generic((CGColorConversionInfoRef) 0, const struct CGColorConversionInfo *: 1, default: 0),
+               "CGColorConversionInfoRef is a pointer to const");
+
 static int failures;
 
 #define CHECK(cond, msg) \

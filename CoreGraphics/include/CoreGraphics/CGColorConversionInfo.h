@@ -30,9 +30,7 @@ CF_IMPLICIT_BRIDGING_ENABLED
 // release it with CFRetain and CFRelease. Darling only records what it is
 // created with: conversion is not provided, and nothing converts colours with it.
 // Only the colour spaces are recorded, not the transform types or rendering intents.
-// (macOS declares the pointer to const; Accelerate's vImage.h still has its own non-const typedef of this type, which
-// the two have to agree on until that one is removed.)
-typedef struct CF_BRIDGED_TYPE(id) CGColorConversionInfo *CGColorConversionInfoRef;
+typedef const struct CF_BRIDGED_TYPE(id) CGColorConversionInfo *CGColorConversionInfoRef;
 
 // What a colour space in a list passed to CGColorConversionInfoCreateFromList
 // does: convert from it, convert to it, or apply its transform.
