@@ -25,7 +25,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSBrowser.h>
-#import <AppKit/NSBrowserCell.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -1007,9 +1006,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger row, column;
     NSRect cellFrame;
 
-    if (![cell isEditable] ||
-        [self mode] == NSListModeMatrix ||
-        [cell isKindOfClass: [NSBrowserCell class]])
+    if (![cell isEditable])
         return;
 
     [self getRow: &row column: &column ofCell: cell];
@@ -1256,11 +1253,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger row, column;
     BOOL sendAction = NO;
 
-    // In list mode (and for browser cells), clicks select cells rather than editing them directly.
+    // In list mode a click selects cells and does not start editing one, even if it is editable.
     if ([self mode] != NSListModeMatrix && [self getRow: &row column: &column forPoint: point]) {
         NSCell *cell = [self cellAtRow: row column: column];
 
-        if ([cell isEditable] && ![cell isKindOfClass: [NSBrowserCell class]]) {
+        if ([cell isEditable]) {
             if ([cell isEnabled])
                 [self _editTextCell: cell row: row column: column event: event];
             return;

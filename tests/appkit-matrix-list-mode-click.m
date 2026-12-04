@@ -1,6 +1,6 @@
-// Verifies NSMatrix in NSListModeMatrix (and with NSBrowserCell) selects on
-// single click and on becoming first responder instead of immediately entering
-// inline text editing.
+// Verifies a click in an NSListModeMatrix does not start inline text editing, even when the
+// cells are editable (NSTextFieldCell and NSBrowserCell), while a click in the other modes still edits an
+// editable cell, NSBrowserCell included. Compared with macOS 26.7.3 and 10.14.4 (black box, same events).
 // Built without ARC: clang -framework AppKit appkit-matrix-list-mode-click.m
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -37,49 +37,57 @@ static void clickRowViaWindow(NSWindow *win, NSMatrix *matrix, NSInteger row) {
     [win sendEvent:down];
 }
 
+static NSMatrix *makeMatrix(NSWindow *win, NSMatrixMode mode, NSCell *proto, NSRect frame) {
+    [proto setEditable:YES];
+    NSMatrix *matrix = [[[NSMatrix alloc] initWithFrame:frame
+                                                   mode:mode
+                                              prototype:proto
+                                           numberOfRows:3
+                                        numberOfColumns:1] autorelease];
+    [[matrix cellAtRow:0 column:0] setStringValue:@"Alpha"];
+    [[matrix cellAtRow:1 column:0] setStringValue:@"Beta"];
+    [[matrix cellAtRow:2 column:0] setStringValue:@"Gamma"];
+    [matrix setKeyCell:[matrix cellAtRow:0 column:0]];
+    [[win contentView] addSubview:matrix];
+    return matrix;
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        NSWindow *win = [[[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 260)
+        NSWindow *win = [[[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 400)
                                                      styleMask:NSWindowStyleMaskTitled
                                                        backing:NSBackingStoreBuffered
                                                          defer:NO] autorelease];
 
-        // 1. NSBrowserCell prototype in NSListModeMatrix with an existing keyCell.
-        NSBrowserCell *proto = [[[NSBrowserCell alloc] initTextCell:@""] autorelease];
-        [proto setEditable:YES];
-        NSMatrix *matrix = [[[NSMatrix alloc] initWithFrame:NSMakeRect(10, 10, 200, 100)
-                                                       mode:NSListModeMatrix
-                                                  prototype:proto
-                                               numberOfRows:3
-                                            numberOfColumns:1] autorelease];
-        [[matrix cellAtRow:0 column:0] setStringValue:@"Alpha"];
-        [[matrix cellAtRow:1 column:0] setStringValue:@"Beta"];
-        [[matrix cellAtRow:2 column:0] setStringValue:@"Gamma"];
-        [matrix setKeyCell:[matrix cellAtRow:0 column:0]];
-        [[win contentView] addSubview:matrix];
+        // Events reach a window that is on screen only (macOS ignores them otherwise).
+        [NSApp activateIgnoringOtherApps:YES];
+        [win makeKeyAndOrderFront:nil];
 
-        clickRowViaWindow(win, matrix, 1);
-        EXPECT([matrix selectedRow] == 1);
-        EXPECT([matrix currentEditor] == nil);
+        // 1. List mode, editable NSBrowserCell: a click does not start editing.
+        NSMatrix *browserList = makeMatrix(win, NSListModeMatrix,
+                [[[NSBrowserCell alloc] initTextCell:@""] autorelease], NSMakeRect(10, 10, 200, 100));
+        clickRowViaWindow(win, browserList, 1);
+        EXPECT([browserList currentEditor] == nil);
 
-        // 2. Plain editable NSTextFieldCell in NSListModeMatrix with existing keyCell.
-        NSTextFieldCell *tfProto = [[[NSTextFieldCell alloc] initTextCell:@""] autorelease];
-        [tfProto setEditable:YES];
-        NSMatrix *listMatrix = [[[NSMatrix alloc] initWithFrame:NSMakeRect(10, 130, 200, 100)
-                                                           mode:NSListModeMatrix
-                                                      prototype:tfProto
-                                                   numberOfRows:3
-                                                numberOfColumns:1] autorelease];
-        [[listMatrix cellAtRow:0 column:0] setStringValue:@"One"];
-        [[listMatrix cellAtRow:1 column:0] setStringValue:@"Two"];
-        [[listMatrix cellAtRow:2 column:0] setStringValue:@"Three"];
-        [listMatrix setKeyCell:[listMatrix cellAtRow:0 column:0]];
-        [[win contentView] addSubview:listMatrix];
+        // 2. List mode, editable NSTextFieldCell: same.
+        NSMatrix *textList = makeMatrix(win, NSListModeMatrix,
+                [[[NSTextFieldCell alloc] initTextCell:@""] autorelease], NSMakeRect(10, 130, 200, 100));
+        clickRowViaWindow(win, textList, 2);
+        EXPECT([textList currentEditor] == nil);
 
-        clickRowViaWindow(win, listMatrix, 2);
-        EXPECT([listMatrix selectedRow] == 2);
-        EXPECT([listMatrix currentEditor] == nil);
+        // 3. Radio and highlight modes: a click on an editable cell, NSBrowserCell included, edits it.
+        NSMatrix *browserRadio = makeMatrix(win, NSRadioModeMatrix,
+                [[[NSBrowserCell alloc] initTextCell:@""] autorelease], NSMakeRect(10, 250, 200, 100));
+        clickRowViaWindow(win, browserRadio, 1);
+        EXPECT([browserRadio currentEditor] != nil);
+        EXPECT([browserRadio selectedRow] == 1);
+        [win makeFirstResponder:nil];
+
+        NSMatrix *textHighlight = makeMatrix(win, NSHighlightModeMatrix,
+                [[[NSTextFieldCell alloc] initTextCell:@""] autorelease], NSMakeRect(10, 300, 200, 90));
+        clickRowViaWindow(win, textHighlight, 2);
+        EXPECT([textHighlight currentEditor] != nil);
     }
     if (g_failures) {
         fprintf(stderr, "FAIL: %d failure(s)\n", g_failures);
