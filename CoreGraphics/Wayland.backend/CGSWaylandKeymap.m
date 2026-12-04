@@ -271,6 +271,12 @@ static int modifierKeyCodeOfKeysym(xkb_keysym_t sym) {
     }
 }
 
+- (uint32_t) keysymForKeycode: (uint32_t) keycode {
+    @synchronized (self) {
+        return _state != NULL ? WL.xkb_state_key_get_one_sym(_state, keycode) : XKB_KEY_NoSymbol;
+    }
+}
+
 - (uint64_t) activeModifierFlags {
     @synchronized (self) {
         uint64_t flags = 0;
