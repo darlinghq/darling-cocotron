@@ -36,6 +36,18 @@ NSString *const NSTextInsertionUndoableAttributeName = @"NSTextInsertionUndoable
     return nil;
 }
 
+// QUIRK: private NSTextInputContext class methods. The keyboard type is 0, like LMGetKbdType in the HIToolbox of
+// this project (there is no physical keyboard model here), and the layout name is @"U.S.", the only input source
+// layout. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): 0 and @"U.S."; the methods do not
+// exist on 10.14.4. Test: tests/appkit-keybinding-alert-doc.m
++ (uint32_t) _currentKeyboardType {
+    return 0;
+}
+
++ (NSString *) _currentKeyboardLayoutName {
+    return @"U.S.";
+}
+
 // The client is not retained: it owns its context.
 - (instancetype) initWithClient: (id<NSTextInputClient>) client {
     if ((self = [super init]) != nil)

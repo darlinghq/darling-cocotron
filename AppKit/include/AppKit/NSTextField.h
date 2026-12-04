@@ -36,11 +36,13 @@ NS_ASSUME_NONNULL_BEGIN
         BOOL _writingToolsDisallowed;   // allowsWritingTools is YES by default
         BOOL _writingToolsAffordance;   // allowsWritingToolsAffordance is NO by default
         BOOL _suppressesEditorFlush; // -validateEditing does nothing: the cell is being set while the editor is kept
+        BOOL _allowsDefaultTighteningForTruncation;
     NS_EXTRA_IVARS_END(NSTextField)
 }
 
 @property CGFloat preferredMaxLayoutWidth;
 @property NSTextFieldBezelStyle bezelStyle;
+@property BOOL allowsDefaultTighteningForTruncation;
 @property(getter=isAutomaticTextCompletionEnabled) BOOL automaticTextCompletionEnabled;
 // macOS 15.2 and 15.4: stored only, no Writing Tools exist here. Defaults YES and NO, as the header documents.
 @property BOOL allowsWritingTools;

@@ -18,6 +18,51 @@
 */
 
 #import <AppKit/NSKeyBindingManager.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSArray.h>
+#import <dispatch/dispatch.h>
+#import <objc/runtime.h>
 
+@interface NSKeyBindingManager (Private)
+- (void) interpretKeyEvents: (NSArray *) eventArray forClient: (id) client;
+@end
+
+static char keyBindingDictionaryKey;
+
+// Private AppKit key-binding manager stub. State is kept in an associated
+// object so the legacy Objective-C ABI instance size stays unchanged.
 @implementation NSKeyBindingManager
+
++ (NSKeyBindingManager *) sharedKeyBindingManager {
+    static NSKeyBindingManager *shared = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[self alloc] init];
+    });
+    return shared;
+}
+
++ (void) interpretKeyEvents: (NSArray *) eventArray sender: (id) sender {
+    [[self sharedKeyBindingManager] interpretKeyEvents: eventArray forClient: sender];
+}
+
+- (NSDictionary *) dictionary {
+    NSDictionary *dict = objc_getAssociatedObject(self, &keyBindingDictionaryKey);
+    return dict ?: [NSDictionary dictionary];
+}
+
+- (void) setDictionary: (NSDictionary *) dictionary {
+    NSDictionary *copied = [dictionary copy];
+    objc_setAssociatedObject(self, &keyBindingDictionaryKey,
+                             copied, OBJC_ASSOCIATION_RETAIN);
+    [copied release];
+}
+
+- (void) interpretKeyEvents: (NSArray *) eventArray forClient: (id) client {
+}
+
+- (BOOL) interpretEventAsCommand: (id) event forClient: (id) client {
+    return NO;
+}
+
 @end

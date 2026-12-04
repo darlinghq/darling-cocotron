@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSOpenPanel.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindowController.h>
+#import <dispatch/dispatch.h>
 #import <objc/runtime.h>
 
 // UTType, when the application has loaded UniformTypeIdentifiers.
@@ -1018,6 +1019,23 @@ static NSError *UntitledDocumentError(void) {
             [result addObject: [NSURL fileURLWithPath: item]];
     }
     return result;
+}
+
+// QUIRK: private AppKit SPI that resolves the recent document URLs of a defaults key and hands them to the updater
+// block. The updater is not called before the method returns: it runs later, on the main queue, with an array of
+// URLs. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): the block had not run
+// when the call returned and ran once the main run loop ran. Test: tests/appkit-keybinding-alert-doc.m
+- (void) _resolveRecentDocumentsForKey: (NSString *) key
+                   asynchronousUpdater: (void (^)(NSArray *)) updater
+{
+    if (updater == nil)
+        return;
+    NSArray *urls = [self _recentDocumentURLsForKey: key];
+    void (^block)(NSArray *) = [updater copy];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        block(urls);
+        [block release];
+    });
 }
 
 - (unsigned) maximumRecentDocumentCount {

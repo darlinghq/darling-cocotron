@@ -61,6 +61,7 @@ NS_ASSUME_NONNULL_BEGIN
         NSMenuItemBadge *_badge;
         BOOL _isSectionHeader;
         NSImage *_actionImage;
+        NSString *_keyEquivalentDisplayOverride;
     NS_EXTRA_IVARS_END(NSMenuItem)
 }
 
