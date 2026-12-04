@@ -27,6 +27,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 + (NSMutableArray *) fontFamilies;
 + (void) buildFontFamilies;
 + (NSArray *) _familyAndStyleForFontName: (NSString *) name;
++ (NSFontFamily *) _familyListingTypefaceName: (NSString *) name;
++ (void) _typefacesChanged;
 - (NSFontTypeface *) _typefaceWithExactName: (NSString *) name;
 @end
 
@@ -123,6 +125,9 @@ static NSArray *typefacesForFamilyName(NSString *name) {
 
 static NSMutableArray *sharedList = nil;
 static NSMutableDictionary *sharedByName = nil;
+// Each typeface name and the first family of sharedList that lists it. Built
+// when first needed, and dropped when a family or a typeface is added.
+static NSMutableDictionary *familyByTypefaceName = nil;
 
 + (NSMutableArray *) fontFamilies {
     @synchronized([NSFontFamily class]) {
@@ -157,6 +162,38 @@ static NSMutableDictionary *sharedByName = nil;
         NSString *name = [family name];
         if (name != nil)
             [sharedByName setObject: family forKey: name];
+        [self _typefacesChanged];
+    }
+}
+
++ (void) _typefacesChanged {
+    @synchronized([NSFontFamily class]) {
+        [familyByTypefaceName release];
+        familyByTypefaceName = nil;
+    }
+}
+
+// The first family of +fontFamilies that lists a typeface of this name, or nil.
+// Looking through every family for each name made drawing with a font no family
+// lists, such as the system font, slower the more fonts are installed: every
+// change of its traits looked up its name.
++ (NSFontFamily *) _familyListingTypefaceName: (NSString *) name {
+    @synchronized([NSFontFamily class]) {
+        if (familyByTypefaceName == nil) {
+            NSArray *families = [[[self fontFamilies] copy] autorelease];
+            NSMutableDictionary *index = [NSMutableDictionary new];
+
+            for (NSFontFamily *family in families) {
+                for (NSFontTypeface *typeface in [[[family typefaces] copy] autorelease]) {
+                    NSString *typefaceName = [typeface name];
+
+                    if (typefaceName != nil && [index objectForKey: typefaceName] == nil)
+                        [index setObject: family forKey: typefaceName];
+                }
+            }
+            familyByTypefaceName = index;
+        }
+        return [[[familyByTypefaceName objectForKey: name] retain] autorelease];
     }
 }
 
@@ -266,15 +303,10 @@ static NSMutableDictionary *sharedByName = nil;
             return resolvedFamily;
     }
 
-    NSArray *families = [self fontFamilies];
-    int i, count = [families count];
+    NSFontFamily *listing = [self _familyListingTypefaceName: name];
 
-    for (i = 0; i < count; i++) {
-        NSFontFamily *check = [families objectAtIndex: i];
-
-        if ([check _typefaceWithExactName: name] != nil)
-            return check;
-    }
+    if (listing != nil)
+        return listing;
 
     if (familyAndStyle == nil)
         return nil;
@@ -391,6 +423,7 @@ static NSMutableDictionary *sharedByName = nil;
         // lists, as when those were looked up when the family was created.
         [self _ensureTypefacesLoaded];
         [_typefaces addObject: typeface];
+        [NSFontFamily _typefacesChanged];
     }
 }
 
@@ -398,6 +431,7 @@ static NSMutableDictionary *sharedByName = nil;
     if (typefaces != nil) {
         [self _ensureTypefacesLoaded];
         [_typefaces addObjectsFromArray: typefaces];
+        [NSFontFamily _typefacesChanged];
     }
 }
 
