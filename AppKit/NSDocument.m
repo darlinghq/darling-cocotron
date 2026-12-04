@@ -488,6 +488,38 @@ static int untitled_document_number = 0;
     }
 }
 
+- (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation {
+    (void) saveOperation;
+    return [NSNumber numberWithInt: NS_EXTRA(NSDocument, self)->_changeCount];
+}
+
+- (void) updateChangeCountWithToken: (id) changeCountToken
+                   forSaveOperation: (NSSaveOperationType) saveOperation
+{
+    if (saveOperation == NSSaveToOperation)
+        return;
+
+    if (saveOperation == NSAutosaveInPlaceOperation ||
+        saveOperation == NSAutosaveElsewhereOperation ||
+        saveOperation == NSAutosaveAsOperation ||
+        saveOperation == NSAutosaveOperation) {
+        [self _updateFileModificationDate];
+        return;
+    }
+
+    if ([changeCountToken isKindOfClass: [NSNumber class]]) {
+        NS_EXTRA(NSDocument, self)->_changeCount -= [changeCountToken intValue];
+    } else {
+        NS_EXTRA(NSDocument, self)->_changeCount = 0;
+    }
+    [self _updateFileModificationDate];
+
+    BOOL edited = [self isDocumentEdited];
+    NSInteger count = (NSInteger) [NS_EXTRA(NSDocument, self)->_windowControllers count];
+    while (--count >= 0)
+        [[NS_EXTRA(NSDocument, self)->_windowControllers objectAtIndex: count] setDocumentEdited: edited];
+}
+
 - (void) _autosaveAfterDelay {
     NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
     // Autosave is implicit: a failure leaves the document edited, so the user is told

@@ -60,6 +60,9 @@ struct wl_proxy;
     // The keys the compositor reports down (one bit per xkb key code), for the hardware key state queries.
     // Read from any thread, written on the one that dispatches the keyboard events.
     uint32_t _downKeys[8];
+    uint32_t _downCarbonKeys[8];
+    uint16_t _pressedCarbonKeyCode[256];
+    uint8_t _carbonDownCount[256];
 }
 
 - (instancetype) initWithConnection: (CGSConnectionWayland *) connection keymap: (CGSWaylandKeymap *) keymap;

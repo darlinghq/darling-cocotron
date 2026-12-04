@@ -38,16 +38,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSSearchFieldCell
 
+// The default button cell of the search or cancel button: an image cell with the named image.
+static NSButtonCell *defaultButtonCell(NSString *imageName) {
+    NSButtonCell *cell = [[[NSButtonCell alloc] initImageCell: [NSImage imageNamed: imageName]] autorelease];
+    [cell setImageScaling: NSImageScaleProportionallyUpOrDown];
+    return cell;
+}
+
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
-    _searchButtonCell = [[NSButtonCell alloc]
-            initImageCell: [NSImage imageNamed: @"NSSearchGlass"]];
-    [_searchButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
-    _cancelButtonCell = [[NSButtonCell alloc]
-            initImageCell:
-                    [NSImage
-                            imageNamed: @"NSStopProgressFreestandingTemplate"]];
-    [_cancelButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
+    // The button cells of an archive are not decoded (see below): the default ones are made directly,
+    // as macOS does not send the reset messages to a decoded cell either.
+    [self setSearchButtonCell: defaultButtonCell(@"NSSearchGlass")];
+    [self setCancelButtonCell: defaultButtonCell(@"NSStopProgressFreestandingTemplate")];
 
     if (![coder allowsKeyedCoding]) {
         // The search and cancel button cells, the search menu template, the recents autosave
@@ -83,21 +86,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initTextCell: (NSString *) string {
     [super initTextCell: string];
     [self setWraps: NO];
-    _searchButtonCell = [[NSButtonCell alloc]
-            initImageCell: [NSImage imageNamed: @"NSSearchGlass"]];
-    [_searchButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
-    _cancelButtonCell = [[NSButtonCell alloc]
-            initImageCell:
-                    [NSImage
-                            imageNamed: @"NSStopProgressFreestandingTemplate"]];
-    [_cancelButtonCell setImageScaling: NSImageScaleProportionallyUpOrDown];
+    [self resetSearchButtonCell];
+    [self resetCancelButtonCell];
     return self;
 }
 
 - (void) dealloc {
+    [_recentSearches release];
+    [_autosaveName release];
     [_searchButtonCell release];
     [_cancelButtonCell release];
+    [_searchMenuTemplate release];
     [super dealloc];
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    NSSearchFieldCell *copy = [super copyWithZone: zone];
+    if (copy != nil) {
+        copy->_recentSearches = [_recentSearches copyWithZone: zone];
+        copy->_autosaveName = [_autosaveName copyWithZone: zone];
+        copy->_searchButtonCell = [_searchButtonCell copyWithZone: zone];
+        copy->_cancelButtonCell = [_cancelButtonCell copyWithZone: zone];
+        copy->_searchMenuTemplate = [_searchMenuTemplate retain];
+    }
+    return copy;
 }
 
 - (NSArray *) recentSearches {
@@ -250,12 +262,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _resignsFirstResponderWithCancel = value;
 }
 
+// The reset methods give the button cells their default image; a cell that is already set stays the
+// cell (a subclass that customizes the cell after sending the message to super finds the one it set).
+// Evidence: black-box observation of the cell of a search field cell after setSearchButtonCell: with a custom
+// cell and -resetSearchButtonCell on macOS 10.14.4 and 26.7.3 (tier 2): same object, new image; -initTextCell:
+// sends both messages once, -initWithCoder: none.
+// Test: tests/appkit-searchfield-reset-cells.m
 - (void) resetCancelButtonCell {
-    NSUnimplementedMethod();
+    if (_cancelButtonCell == nil)
+        [self setCancelButtonCell: defaultButtonCell(@"NSStopProgressFreestandingTemplate")];
+    else
+        [_cancelButtonCell setImage: [NSImage imageNamed: @"NSStopProgressFreestandingTemplate"]];
 }
 
 - (void) resetSearchButtonCell {
-    NSUnimplementedMethod();
+    if (_searchButtonCell == nil)
+        [self setSearchButtonCell: defaultButtonCell(@"NSSearchGlass")];
+    else
+        [_searchButtonCell setImage: [NSImage imageNamed: @"NSSearchGlass"]];
 }
 
 // QUIRK: the size of a search field's content is the text plus 42, 41 or 40 points across at the

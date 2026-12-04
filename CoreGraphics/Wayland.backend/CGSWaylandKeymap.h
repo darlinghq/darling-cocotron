@@ -72,6 +72,8 @@ struct xkb_state;
 - (BOOL) installKeymapAndReport: (uint32_t) format fd: (int) fd size: (uint32_t) size;
 // The modifier key the key code (an xkb key code: the evdev code plus 8) is, as a virtual key code, or -1.
 - (int) modifierKeyCodeForKeycode: (uint32_t) keycode;
+// The XKB keysym for the key code in the current state, or XKB_KEY_NoSymbol.
+- (uint32_t) keysymForKeycode: (uint32_t) keycode;
 // The modifier flags (CGEventFlags bits) the xkb state has in effect, without the device-dependent bits.
 - (uint64_t) activeModifierFlags;
 // The text the key produces in the current state, with the private-use code of the function keys
