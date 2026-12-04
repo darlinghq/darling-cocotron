@@ -44,6 +44,9 @@ static int raisedInconsistency(void (^block)(void)) {
 @end
 
 @implementation DummySeguePerformer
+@synthesize allowSegue = _allowSegue;
+@synthesize lastPreparedIdentifier = _lastPreparedIdentifier;
+@synthesize lastPerformedIdentifier = _lastPerformedIdentifier;
 - (void) dealloc {
     [_lastPreparedIdentifier release];
     [_lastPerformedIdentifier release];
