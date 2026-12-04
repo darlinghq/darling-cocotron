@@ -10,9 +10,11 @@
 // the MobileMe / DotMac images a blue cloud; the other three are installed artwork (PDF), found as resources of
 // the AppKit bundle. An unknown name still gives nil.
 //
-// QUIRK/GUESS: the sizes (16 points for the dots, 32 for the cloud and the PDFs) and the colours are Darling's
-// own choices, not measured against macOS; the third-party app's Settings window, run under Darling, was the
-// only evidence that these names are requested and must not answer nil. This test has not been run on macOS.
+// The status dots are pinned to what +imageNamed: gives on macOS 26.7.3 and 10.14.4 (both the same): 16 x 16
+// points, not a template, a dot 10 points across in the middle whose centre has the colours below.
+// QUIRK/GUESS: the size and colour of the cloud (32 points, a blue) and the size of the PDFs are Darling's own
+// choices, not measured against the system's artwork; a third-party app's Settings window, run under Darling,
+// was the only evidence that these names are requested and must not answer nil.
 //
 // Prints PASS, or FAIL lines and exit status 1.
 // Build: clang -framework AppKit appkit-standard-named-images.m
@@ -32,16 +34,17 @@ static const struct {
     BOOL installedArtwork;
     BOOL mustHaveTransparentPixels;
     ExpectedColor color;
+    int centre[3]; // the colour of the middle pixel as measured on macOS, or -1
 } expected[] = {
-        {@"NSInfo", 32, 32, YES, NO, ColorAny},
-        {@"NSAdvanced", 32, 32, YES, NO, ColorAny},
-        {@"NSPreferencesGeneral", 32, 32, YES, NO, ColorAny},
-        {@"NSStatusAvailable", 16, 16, NO, YES, ColorGreen},
-        {@"NSStatusPartiallyAvailable", 16, 16, NO, YES, ColorYellow},
-        {@"NSStatusUnavailable", 16, 16, NO, YES, ColorRed},
-        {@"NSStatusNone", 16, 16, NO, YES, ColorGrey},
-        {@"NSMobileMe", 32, 32, NO, YES, ColorBlue},
-        {@"NSDotMac", 32, 32, NO, YES, ColorBlue},
+        {@"NSInfo", 32, 32, YES, NO, ColorAny, {-1}},
+        {@"NSAdvanced", 32, 32, YES, NO, ColorAny, {-1}},
+        {@"NSPreferencesGeneral", 32, 32, YES, NO, ColorAny, {-1}},
+        {@"NSStatusAvailable", 16, 16, NO, YES, ColorGreen, {41, 196, 48}},
+        {@"NSStatusPartiallyAvailable", 16, 16, NO, YES, ColorYellow, {252, 178, 38}},
+        {@"NSStatusUnavailable", 16, 16, NO, YES, ColorRed, {250, 48, 51}},
+        {@"NSStatusNone", 16, 16, NO, YES, ColorGrey, {217, 217, 217}},
+        {@"NSMobileMe", 32, 32, NO, YES, ColorBlue, {-1}},
+        {@"NSDotMac", 32, 32, NO, YES, ColorBlue, {-1}},
 };
 
 static BOOL colorMatches(ExpectedColor color, int r, int g, int b) {
@@ -108,6 +111,18 @@ int main(void) {
                 CHECK(clear > 0, name);
             // Most of the opaque pixels have the colour (the dot's outline is a darker shade of it).
             CHECK(matching * 2 >= opaque, name);
+            if (expected[i].centre[0] >= 0) {
+                unsigned char *mid = p + ((h / 2) * w + w / 2) * 4;
+
+                CHECK(abs(mid[0] - expected[i].centre[0]) <= 10 && abs(mid[1] - expected[i].centre[1]) <= 10
+                              && abs(mid[2] - expected[i].centre[2]) <= 10 && mid[3] == 255, name);
+                // A dot 10 points across: the row through the middle is opaque for 9 to 11 pixels
+                int run = 0;
+                for (NSInteger x = 0; x < w; x++)
+                    if (p[((h / 2) * w + x) * 4 + 3] > 200)
+                        run++;
+                CHECK(run >= 9 && run <= 11, name);
+            }
             fprintf(stderr, "%s: %gx%g opaque=%d clear=%d matching=%d\n", [name UTF8String], expected[i].width,
                     expected[i].height, opaque, clear, matching);
         }

@@ -572,24 +572,26 @@ static void sortChevron(NSRect box, BOOL up) {
 static void ascendingSortIndicator(NSRect box) { sortChevron(box, YES); }
 static void descendingSortIndicator(NSRect box) { sortChevron(box, NO); }
 
-// The coloured (non-template) standard images. QUIRK/GUESS: the artwork is Darling's own, not a copy of any
-// system artwork, and the colours and sizes (16 points for the dots, 32 for the cloud) are conventional
-// choices, not measured against macOS. Evidence: runtime observation of a third-party app under Darling that
-// requests these names in its Settings window and draws blank without them. Test: tests/appkit-standard-named-images.m
+// The coloured (non-template) standard images. The artwork is Darling's own drawing, not a copy of any system
+// artwork. The status dots take their size (16 points, a dot 10 points across), fill colours and the darker
+// outline from black-box observation of +imageNamed: on macOS 26.7.3 and 10.14.4 (both agree; rendered into a
+// bitmap and sampled). QUIRK/GUESS: the cloud (32 points, a single blue) is a conventional choice, not measured
+// against the system's artwork. Evidence for the names: a third-party app that requests them in its Settings
+// window under Darling draws blank without them. Test: tests/appkit-standard-named-images.m
 static void statusDot(NSRect box, CGFloat red, CGFloat green, CGFloat blue) {
-    NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect: NSInsetRect(box, 2, 2)];
+    NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect: NSInsetRect(box, 3, 3)];
 
     [[NSColor colorWithCalibratedRed: red green: green blue: blue alpha: 1] setFill];
     [path fill];
-    [[NSColor colorWithCalibratedRed: red * 0.7 green: green * 0.7 blue: blue * 0.7 alpha: 1] setStroke];
+    [[NSColor colorWithCalibratedRed: red * 0.8 green: green * 0.85 blue: blue * 0.7 alpha: 1] setStroke];
     [path setLineWidth: 1];
     [path stroke];
 }
 
-static void statusAvailable(NSRect box) { statusDot(box, 0.20, 0.75, 0.25); }
-static void statusPartiallyAvailable(NSRect box) { statusDot(box, 0.98, 0.80, 0.15); }
-static void statusUnavailable(NSRect box) { statusDot(box, 0.88, 0.22, 0.20); }
-static void statusNone(NSRect box) { statusDot(box, 0.62, 0.62, 0.62); }
+static void statusAvailable(NSRect box) { statusDot(box, 0.16, 0.77, 0.19); }
+static void statusPartiallyAvailable(NSRect box) { statusDot(box, 0.99, 0.70, 0.15); }
+static void statusUnavailable(NSRect box) { statusDot(box, 0.98, 0.19, 0.20); }
+static void statusNone(NSRect box) { statusDot(box, 0.85, 0.85, 0.85); }
 
 // A cloud: three round bumps on a rounded base, in a single blue.
 static void cloud(NSRect box) {
