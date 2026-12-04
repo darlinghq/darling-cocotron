@@ -103,6 +103,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return (id) bitmap;
 }
 
+- copyWithZone: (NSZone *) zone {
+    NSCachedImageRep *result = [super copyWithZone: zone];
+
+    // -dealloc releases the window; NSCopyObject did not retain it for the copy.
+    [result->_window retain];
+    return result;
+}
+
 - (void) dealloc {
     [_window release];
     [super dealloc];

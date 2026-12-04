@@ -41,6 +41,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+- copyWithZone: (NSZone *) zone {
+    NSEPSImageRep *result = [super copyWithZone: zone];
+
+    // -dealloc releases the data; NSCopyObject did not retain it for the copy.
+    result->_data = [_data copy];
+    return result;
+}
+
 - (void) dealloc {
     [_data release];
     [super dealloc];
