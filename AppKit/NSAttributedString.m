@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRichTextWriter.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSTextAttachment.h>
+#include <dispatch/dispatch.h>
 
 // Exported by AppKit; UIFoundation defines the other attribute and document
 // keys.
@@ -303,14 +304,57 @@ NSAttributedStringKey NSUsesScreenFontsDocumentAttribute = @"UsesScreenFonts";
     return NO;
 }
 
+// The attributes are those at the location of the range, read through -attributesAtIndex:effectiveRange:, so a
+// location that string rejects raises NSRangeException there (the length of the range is not checked). Evidence:
+// black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): a range that starts inside the string and extends past
+// its end is accepted, a location at or beyond the end raises, and the methods raise exactly when the attribute
+// lookup does. Test: tests/appkit-attributed-string-font-ruler.m
+// The character attributes that fontAttributesInRange: reports. Other attributes (the paragraph style, links,
+// attachments, tool tips, cursors, spelling state, text alternatives and so on) are not part of it.
+static NSSet *fontAttributeKeys(void) {
+    static NSSet *keys = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        keys = [[NSSet alloc] initWithObjects:
+                NSFontAttributeName,
+                NSForegroundColorAttributeName,
+                NSBackgroundColorAttributeName,
+                NSUnderlineStyleAttributeName,
+                NSUnderlineColorAttributeName,
+                NSKernAttributeName,
+                NSLigatureAttributeName,
+                NSStrikethroughStyleAttributeName,
+                NSStrikethroughColorAttributeName,
+                NSObliquenessAttributeName,
+                NSStrokeWidthAttributeName,
+                NSStrokeColorAttributeName,
+                NSBaselineOffsetAttributeName,
+                NSSuperscriptAttributeName,
+                NSShadowAttributeName,
+                NSExpansionAttributeName,
+                nil];
+    });
+    return keys;
+}
+
 - (NSDictionary *) fontAttributesInRange: (NSRange) range {
-    NSUnimplementedMethod();
-    return nil;
+    NSDictionary *attributes = [self attributesAtIndex: range.location effectiveRange: NULL];
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    NSSet *allowed = fontAttributeKeys();
+    for (NSString *key in attributes) {
+        if ([allowed containsObject: key])
+            [result setObject: [attributes objectForKey: key] forKey: key];
+    }
+    return [NSDictionary dictionaryWithDictionary: result];
 }
 
 - (NSDictionary *) rulerAttributesInRange: (NSRange) range {
-    NSUnimplementedMethod();
-    return nil;
+    NSDictionary *attributes = [self attributesAtIndex: range.location effectiveRange: NULL];
+    id paragraphStyle = [attributes objectForKey: NSParagraphStyleAttributeName];
+    if (paragraphStyle != nil)
+        return [NSDictionary dictionaryWithObject: paragraphStyle
+                                           forKey: NSParagraphStyleAttributeName];
+    return [NSDictionary dictionary];
 }
 
 #pragma mark -
