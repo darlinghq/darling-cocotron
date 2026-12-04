@@ -2137,6 +2137,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) setOpaque: (BOOL) value {
     NS_EXTRA(NSWindow, self)->_isOpaque = value;
     [_platformWindow setOpaque: NS_EXTRA(NSWindow, self)->_isOpaque];
+    [_backgroundView setNeedsDisplay: YES];
 }
 
 - (void) setParentWindow: (NSWindow *) value {

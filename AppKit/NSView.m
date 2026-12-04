@@ -3368,6 +3368,16 @@ static void clearNeedsDisplay(NSView *self) {
     return link;
 }
 
+static NSView *displayRootView(NSView *view) {
+    NSView *opaque = [view opaqueAncestor];
+    if (opaque != nil)
+        return opaque;
+    NSView *root = view;
+    while ([root superview] != nil)
+        root = [root superview];
+    return root;
+}
+
 - (void) setNeedsDisplay: (BOOL) flag {
     NS_EXTRA(NSView, self)->_needsDisplay = flag;
 
@@ -3379,9 +3389,9 @@ static void clearNeedsDisplay(NSView *self) {
         // What is behind a view that does not fill its bounds is part of what has to be redrawn, as for
         // -setNeedsDisplayInRect:. Without it an opaque ancestor that already has a smaller area
         // invalid clips the redraw to that area, and the new content is drawn over the old.
-        NSView *opaqueAncestor = [self opaqueAncestor];
-        if (opaqueAncestor != nil && opaqueAncestor != self)
-            [opaqueAncestor setNeedsDisplayInRect: [self convertRect: [self visibleRect] toView: opaqueAncestor]];
+        NSView *target = displayRootView(self);
+        if (target != self)
+            [target setNeedsDisplayInRect: [self convertRect: [self visibleRect] toView: target]];
         [[self window] setViewsNeedDisplay: YES];
     }
 }
@@ -3410,10 +3420,10 @@ static void clearNeedsDisplay(NSView *self) {
         // We also needs to be sure all of our superviews will properly redraw
         // this area, even if they are smart about what to redraw (using
         // needsDisplayInRect:)
-        NSView *opaqueAncestor = [self opaqueAncestor];
-        if (opaqueAncestor != self) {
-            NSRect dirtyRect = [self convertRect: rect toView: opaqueAncestor];
-            [opaqueAncestor setNeedsDisplayInRect: dirtyRect];
+        NSView *target = displayRootView(self);
+        if (target != self) {
+            NSRect dirtyRect = [self convertRect: rect toView: target];
+            [target setNeedsDisplayInRect: dirtyRect];
         }
     }
 
@@ -3617,16 +3627,15 @@ static NSView *viewBeingPrinted = nil;
     // This method returns all the rects being drawn concerning the view
     // That's all of the dirty rects from the view, but also all the ones
     // from the superview that might have caused the redraw.
-    // Since invalidating a rect also invalidates the first opaque superview,
-    // only the opaque views need to be checked
+    // Since invalidating a rect also invalidates the display root view,
+    // check it rather than only opaque ancestors.
     *rects = NS_EXTRA(NSView, self)->_rectsBeingRedrawn;
     *count = NS_EXTRA(NSView, self)->_rectsBeingRedrawnCount;
 
     if (NS_EXTRA(NSView, self)->_rectsBeingRedrawn == NULL) {
-        NSView *opaqueAncestor = [self opaqueAncestor];
+        NSView *opaqueAncestor = displayRootView(self);
         if (opaqueAncestor != self) {
-            // Ask our opaque ancestor what to draw. opaqueAncestor is nil when
-            // nothing up the chain is opaque; a message to nil fills in nothing.
+            // Ask our display root what to draw.
             const NSRect *ancestorRects = NULL;
             NSInteger ancestorRectsCount = 0;
             [opaqueAncestor getRectsBeingDrawn: &ancestorRects
@@ -3648,12 +3657,11 @@ static NSView *viewBeingPrinted = nil;
                 *count = rectsCount;
             }
         } else {
-            // We're opaque - concatenate our invalid rect with the one from the
-            // previous opaque view
+            // We're opaque or the root - concatenate our invalid rect with the one from the
+            // ancestor display root view.
             NSView *view = [self superview];
             if (view) {
-                NSView *opaqueAncestor = [view opaqueAncestor];
-                // Stay empty when no ancestor is opaque (opaqueAncestor is nil).
+                NSView *opaqueAncestor = displayRootView(view);
                 const NSRect *ancestorRects = NULL;
                 NSInteger ancestorRectsCount = 0;
                 [opaqueAncestor getRectsBeingDrawn: &ancestorRects
@@ -3862,11 +3870,11 @@ display_subviews:
 }
 
 - (void) displayRect: (NSRect) rect {
-    NSView *opaque = [self opaqueAncestor];
+    NSView *target = displayRootView(self);
 
-    if (opaque != self)
-        rect = [self convertRect: rect toView: opaque];
-    [opaque displayRectIgnoringOpacity: rect];
+    if (target != self)
+        rect = [self convertRect: rect toView: target];
+    [target displayRectIgnoringOpacity: rect];
 }
 
 - (void) displayRectIgnoringOpacity: (NSRect) rect {
