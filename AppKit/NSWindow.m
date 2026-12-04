@@ -2175,7 +2175,6 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) setShowsToolbarButton: (BOOL) value {
     NS_EXTRA(NSWindow, self)->_showsToolbarButton = value;
-    NSUnimplementedMethod();
 }
 
 - (void) setContentResizeIncrements: (NSSize) value {
