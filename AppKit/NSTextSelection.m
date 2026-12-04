@@ -25,19 +25,18 @@
 #import <AppKit/NSTextSelection.h>
 #import <objc/runtime.h>
 
+// Sorts the ranges and merges the ones that overlap, as the header of the public API describes. Ranges that only
+// touch stay separate. Objects that are not text ranges are stored unchanged.
 static NSArray<NSTextRange *> *normalizedTextRanges(NSArray<NSTextRange *> *textRanges) {
     if (textRanges == nil || [textRanges count] == 0)
         return [NSArray array];
 
-    NSMutableArray<NSTextRange *> *valid = [NSMutableArray arrayWithCapacity: [textRanges count]];
     for (id item in textRanges) {
-        if ([item isKindOfClass: [NSTextRange class]])
-            [valid addObject: item];
+        if (![item isKindOfClass: [NSTextRange class]])
+            return [[textRanges copy] autorelease];
     }
-    if ([valid count] == 0)
-        return [NSArray array];
 
-    NSArray<NSTextRange *> *sorted = [valid sortedArrayUsingComparator:
+    NSArray<NSTextRange *> *sorted = [textRanges sortedArrayUsingComparator:
             ^NSComparisonResult(NSTextRange *a, NSTextRange *b) {
         NSComparisonResult startCmp = [a.location compare: b.location];
         if (startCmp != NSOrderedSame)
@@ -48,7 +47,7 @@ static NSArray<NSTextRange *> *normalizedTextRanges(NSArray<NSTextRange *> *text
     NSMutableArray<NSTextRange *> *merged = [NSMutableArray arrayWithCapacity: [sorted count]];
     for (NSTextRange *range in sorted) {
         NSTextRange *last = [merged lastObject];
-        if (last != nil && [range.location compare: last.endLocation] != NSOrderedDescending) {
+        if (last != nil && [range.location compare: last.endLocation] == NSOrderedAscending) {
             NSTextRange *combined = [last textRangeByFormingUnionWithTextRange: range];
             if (combined != nil) {
                 [merged replaceObjectAtIndex: [merged count] - 1 withObject: combined];
@@ -59,14 +58,6 @@ static NSArray<NSTextRange *> *normalizedTextRanges(NSArray<NSTextRange *> *text
     }
 
     return [[merged copy] autorelease];
-}
-
-static BOOL canEncodeForCoder(id object, NSCoder *coder) {
-    if (object == nil)
-        return NO;
-    if ([coder requiresSecureCoding])
-        return [object conformsToProtocol: @protocol(NSSecureCoding)];
-    return [object conformsToProtocol: @protocol(NSCoding)];
 }
 
 static NSSet<Class> *typingAttributeAllowedClasses(NSSet<Class> *callerClasses) {
@@ -89,9 +80,8 @@ static NSSet<Class> *typingAttributeAllowedClasses(NSSet<Class> *callerClasses) 
     return classes;
 }
 
-// Public API (macOS 12). QUIRK, inference tier: NSTextRange in UIFoundation does not conform to
-// NSCoding, so encodeWithCoder: encodes range endpoints when both locations conform to NSSecureCoding
-// (or NSCoding when secure coding is off), while also accepting encoded NSTextRange objects.
+// Public API (macOS 12). The text ranges are archived as they are: NSTextRange does not adopt NSCoding, so
+// archiving a selection that has ranges fails in the coder, as it does on macOS.
 @implementation NSTextSelection
 
 @synthesize textRanges = _textRanges;
@@ -103,17 +93,11 @@ static NSSet<Class> *typingAttributeAllowedClasses(NSSet<Class> *callerClasses) 
     return YES;
 }
 
-+ (instancetype) new {
-    [NSException raise: NSInvalidArgumentException
-                format: @"+[NSTextSelection new] is unavailable"];
-    return nil;
-}
-
+// -init is only marked unavailable in the header; the call works and yields an empty upstream selection.
 - (instancetype) init {
-    [self release];
-    [NSException raise: NSInvalidArgumentException
-                format: @"-[NSTextSelection init] is unavailable"];
-    return nil;
+    return [self initWithRanges: [NSArray array]
+                       affinity: NSTextSelectionAffinityUpstream
+                    granularity: NSTextSelectionGranularityCharacter];
 }
 
 - (instancetype) initWithRanges: (NSArray<NSTextRange *> *) textRanges
@@ -129,7 +113,7 @@ static NSSet<Class> *typingAttributeAllowedClasses(NSSet<Class> *callerClasses) 
     _granularity = granularity;
     _transient = NO;
     _anchorPositionOffset = 0.0;
-    _logical = YES;
+    _logical = NO;
     _secondarySelectionLocation = nil;
     _typingAttributes = [[NSDictionary alloc] init];
     return self;
@@ -177,30 +161,13 @@ static NSSet<Class> *typingAttributeAllowedClasses(NSSet<Class> *callerClasses) 
             return nil;
         }
 
-        NSMutableArray<NSTextRange *> *ranges = [NSMutableArray arrayWithCapacity: [decodedRanges count]];
         for (id item in decodedRanges) {
-            if ([item isKindOfClass: [NSTextRange class]]) {
-                [ranges addObject: item];
-            } else if ([item isKindOfClass: [NSArray class]] && [(NSArray *) item count] == 2) {
-                id loc = [(NSArray *) item objectAtIndex: 0];
-                id endLoc = [(NSArray *) item objectAtIndex: 1];
-                if (![loc conformsToProtocol: @protocol(NSTextLocation)] ||
-                    ![endLoc conformsToProtocol: @protocol(NSTextLocation)]) {
-                    [self release];
-                    return nil;
-                }
-                NSTextRange *range = [[[NSTextRange alloc] initWithLocation: loc endLocation: endLoc] autorelease];
-                if (range == nil) {
-                    [self release];
-                    return nil;
-                }
-                [ranges addObject: range];
-            } else {
+            if (![item isKindOfClass: [NSTextRange class]]) {
                 [self release];
                 return nil;
             }
         }
-        _textRanges = [normalizedTextRanges(ranges) retain];
+        _textRanges = [normalizedTextRanges(decodedRanges) retain];
     } else {
         _textRanges = [[NSArray alloc] init];
     }
@@ -215,7 +182,7 @@ static NSSet<Class> *typingAttributeAllowedClasses(NSSet<Class> *callerClasses) 
     _anchorPositionOffset = (CGFloat) [coder decodeDoubleForKey: @"NSAnchorPositionOffset"];
     _logical = [coder containsValueForKey: @"NSLogical"]
         ? [coder decodeBoolForKey: @"NSLogical"]
-        : YES;
+        : NO;
 
     if ([coder containsValueForKey: @"NSSecondarySelectionLocation"]) {
         id secLoc = [coder decodeObjectOfClasses: callerClasses forKey: @"NSSecondarySelectionLocation"];
@@ -245,16 +212,6 @@ static NSSet<Class> *typingAttributeAllowedClasses(NSSet<Class> *callerClasses) 
     if (![coder allowsKeyedCoding])
         return;
 
-    NSMutableArray *encodedRanges = [NSMutableArray arrayWithCapacity: [_textRanges count]];
-    for (NSTextRange *range in _textRanges) {
-        if (canEncodeForCoder(range, coder)) {
-            [encodedRanges addObject: range];
-        } else if (canEncodeForCoder(range.location, coder) &&
-                   canEncodeForCoder(range.endLocation, coder)) {
-            [encodedRanges addObject: [NSArray arrayWithObjects: range.location, range.endLocation, nil]];
-        }
-    }
-
     CGFloat anchorPositionOffset;
     BOOL logical;
     id<NSTextLocation> secondarySelectionLocation;
@@ -266,13 +223,13 @@ static NSSet<Class> *typingAttributeAllowedClasses(NSSet<Class> *callerClasses) 
         typingAttributes = [[_typingAttributes retain] autorelease];
     }
 
-    [coder encodeObject: encodedRanges forKey: @"NSTextRanges"];
+    [coder encodeObject: _textRanges forKey: @"NSTextRanges"];
     [coder encodeInteger: _affinity forKey: @"NSAffinity"];
     [coder encodeInteger: _granularity forKey: @"NSGranularity"];
     [coder encodeBool: _transient forKey: @"NSTransient"];
     [coder encodeDouble: (double) anchorPositionOffset forKey: @"NSAnchorPositionOffset"];
     [coder encodeBool: logical forKey: @"NSLogical"];
-    if (canEncodeForCoder(secondarySelectionLocation, coder))
+    if (secondarySelectionLocation != nil)
         [coder encodeObject: secondarySelectionLocation forKey: @"NSSecondarySelectionLocation"];
     if ([typingAttributes count] > 0)
         [coder encodeObject: typingAttributes forKey: @"NSTypingAttributes"];

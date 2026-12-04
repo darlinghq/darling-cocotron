@@ -146,22 +146,14 @@ int main(void) {
         expect([NSTextSelection supportsSecureCoding], "supportsSecureCoding is YES");
         expect([NSTextSelection conformsToProtocol: @protocol(NSSecureCoding)], "conforms to NSSecureCoding");
 
-        // Unavailable +new and -init must raise NSInvalidArgumentException
-        BOOL newRaised = NO;
-        @try {
-            [NSTextSelection performSelector: @selector(new)];
-        } @catch (NSException *ex) {
-            newRaised = [[ex name] isEqualToString: NSInvalidArgumentException];
-        }
-        expect(newRaised, "+new raises NSInvalidArgumentException");
-
-        BOOL initRaised = NO;
-        @try {
-            [[NSTextSelection alloc] performSelector: @selector(init)];
-        } @catch (NSException *ex) {
-            initRaised = [[ex name] isEqualToString: NSInvalidArgumentException];
-        }
-        expect(initRaised, "-init raises NSInvalidArgumentException");
+        // -init and +new are only unavailable at compile time: both work and give an empty selection
+        NSTextSelection *plainInit = [[[NSTextSelection alloc] performSelector: @selector(init)] autorelease];
+        expect(plainInit != nil && [[plainInit textRanges] count] == 0, "-init gives an empty selection");
+        expect([plainInit affinity] == NSTextSelectionAffinityUpstream, "-init affinity is upstream");
+        expect([plainInit granularity] == NSTextSelectionGranularityCharacter, "-init granularity is character");
+        id plainNew = [NSTextSelection performSelector: @selector(new)];
+        expect(plainNew != nil && [[plainNew textRanges] count] == 0, "+new gives an empty selection");
+        [plainNew release];
 
         // Nil / empty edge cases
         NSTextSelection *emptySel = [[[NSTextSelection alloc] initWithRanges: (id) nil
@@ -169,11 +161,7 @@ int main(void) {
                                                                  granularity: NSTextSelectionGranularityCharacter] autorelease];
         expect(emptySel != nil && [[emptySel textRanges] count] == 0, "nil textRanges yields empty array");
 
-        NSTextSelection *filteredSel = [[[NSTextSelection alloc] initWithRanges: [NSArray arrayWithObject: [NSNull null]]
-                                                                       affinity: NSTextSelectionAffinityDownstream
-                                                                    granularity: NSTextSelectionGranularityCharacter] autorelease];
-        expect(filteredSel != nil && [[filteredSel textRanges] count] == 0, "non-range entries filtered");
-
+        // A nil range or location gives an empty selection (macOS raises there; not pinned further)
         NSTextSelection *nilRangeSel = [[[NSTextSelection alloc] initWithRange: (id) nil
                                                                        affinity: NSTextSelectionAffinityDownstream
                                                                     granularity: NSTextSelectionGranularityWord] autorelease];
@@ -196,7 +184,7 @@ int main(void) {
         expect([selLoc granularity] == NSTextSelectionGranularityCharacter, "initWithLocation defaults granularity to character");
         expect(![selLoc isTransient], "isTransient defaults to NO");
         expect([selLoc anchorPositionOffset] == 0.0, "anchorPositionOffset defaults to 0.0");
-        expect([selLoc isLogical], "isLogical defaults to YES");
+        expect(![selLoc isLogical], "isLogical defaults to NO");
         expect([selLoc secondarySelectionLocation] == nil, "secondarySelectionLocation defaults to nil");
         expect([selLoc typingAttributes] != nil && [[selLoc typingAttributes] count] == 0,
                "typingAttributes defaults to empty dictionary");
@@ -218,15 +206,20 @@ int main(void) {
             makeRange(5, 8),
             makeRange(4, 9),
             makeRange(20, 20),
-            makeRange(20, 20),
             nil];
         NSTextSelection *normalized = [[[NSTextSelection alloc] initWithRanges: messy
                                                                       affinity: NSTextSelectionAffinityDownstream
                                                                    granularity: NSTextSelectionGranularityLine] autorelease];
         expect([[normalized textRanges] count] == 3, "normalized ranges count is 3");
+        // ranges that only touch stay separate
+        NSTextSelection *touching = [[[NSTextSelection alloc] initWithRanges: [NSArray arrayWithObjects: makeRange(3, 5), makeRange(1, 3), nil]
+                                                                    affinity: NSTextSelectionAffinityDownstream
+                                                                 granularity: NSTextSelectionGranularityCharacter] autorelease];
+        expect([[touching textRanges] count] == 2 && [[[touching textRanges] objectAtIndex: 0] isEqualToTextRange: makeRange(1, 3)],
+               "touching ranges are sorted but not merged");
         expect([[[normalized textRanges] objectAtIndex: 0] isEqualToTextRange: makeRange(2, 9)], "merged 2..9");
         expect([[[normalized textRanges] objectAtIndex: 1] isEqualToTextRange: makeRange(12, 15)], "kept disjoint 12..15");
-        expect([[[normalized textRanges] objectAtIndex: 2] isEqualToTextRange: makeRange(20, 20)], "deduped empty 20..20");
+        expect([[[normalized textRanges] objectAtIndex: 2] isEqualToTextRange: makeRange(20, 20)], "kept empty 20..20");
 
         // Properties & secondarySelectionLocation side effect + MRR getter retention
         normalized.anchorPositionOffset = 37.5;
@@ -284,9 +277,11 @@ int main(void) {
         expect([[[derived typingAttributes] objectForKey: NSForegroundColorAttributeName] isEqual: [NSColor redColor]],
                "derived keeps NSColor typing attribute");
 
-        // NSSecureCoding round-trip
+        // NSSecureCoding round-trip. NSTextRange does not adopt NSCoding, so only a selection without ranges can be
+        // archived (a selection with ranges fails in the coder, as on macOS; checked below).
+        NSTextSelection *rangeless = [derived textSelectionWithTextRanges: [NSArray array]];
         NSError *err = nil;
-        NSData *archived = [NSKeyedArchiver archivedDataWithRootObject: derived
+        NSData *archived = [NSKeyedArchiver archivedDataWithRootObject: rangeless
                                                  requiringSecureCoding: YES
                                                                  error: &err];
         expect(archived != nil && err == nil, "archived NSTextSelection with secure coding");
@@ -296,9 +291,7 @@ int main(void) {
                                                                           fromData: archived
                                                                              error: &err];
         expect(unarchived != nil && err == nil, "unarchived NSTextSelection with secure coding");
-        expect([[unarchived textRanges] count] == 2, "unarchived textRanges count is 2");
-        expect([[[unarchived textRanges] objectAtIndex: 0] isEqualToTextRange: makeRange(1, 3)], "unarchived range 0");
-        expect([[[unarchived textRanges] objectAtIndex: 1] isEqualToTextRange: makeRange(30, 35)], "unarchived range 1");
+        expect([[unarchived textRanges] count] == 0, "unarchived textRanges is empty");
         expect(unarchived.affinity == derived.affinity, "unarchived keeps affinity");
         expect(unarchived.granularity == derived.granularity, "unarchived keeps granularity");
         expect(unarchived.isTransient == derived.isTransient, "unarchived keeps transient");
@@ -343,22 +336,24 @@ int main(void) {
                                                     error: &rejectErr] == nil,
                "rejects non-NSDictionary NSTypingAttributes");
 
-        // Non-coding NSTextRange locations (UIFoundation _NSTextOffsetLocation) must archive safely
+        // Ranges cannot be archived (NSTextRange does not adopt NSCoding): the archiver reports an error
         NSTextContentStorage *content = [[[NSTextContentStorage alloc] init] autorelease];
         [content setAttributedString: [[[NSAttributedString alloc] initWithString: @"hello"] autorelease]];
-        NSTextSelection *nonCodingSel = [[[NSTextSelection alloc] initWithRange: [content documentRange]
-                                                                       affinity: NSTextSelectionAffinityDownstream
-                                                                    granularity: NSTextSelectionGranularityWord] autorelease];
-        NSError *ncErr = nil;
-        NSData *ncData = [NSKeyedArchiver archivedDataWithRootObject: nonCodingSel
+        NSTextSelection *withRanges = [[[NSTextSelection alloc] initWithRange: [content documentRange]
+                                                                     affinity: NSTextSelectionAffinityDownstream
+                                                                  granularity: NSTextSelectionGranularityWord] autorelease];
+        NSError *rangesErr = nil;
+        NSData *rangesData = nil;
+        BOOL rangesThrew = NO;
+        @try {
+            rangesData = [NSKeyedArchiver archivedDataWithRootObject: withRanges
                                                requiringSecureCoding: YES
-                                                               error: &ncErr];
-        expect(ncData != nil && ncErr == nil, "non-coding UIFoundation NSTextRange archives without throwing");
-        NSTextSelection *ncUnarchived = [NSKeyedUnarchiver unarchivedObjectOfClass: [NSTextSelection class]
-                                                                          fromData: ncData
-                                                                             error: &ncErr];
-        expect(ncUnarchived != nil && ncUnarchived.granularity == NSTextSelectionGranularityWord,
-               "non-coding archive still round-trips selection metadata");
+                                                               error: &rangesErr];
+        } @catch (NSException *ex) {
+            rangesThrew = YES;
+        }
+        expect(!rangesThrew && rangesData == nil && rangesErr != nil,
+               "archiving a selection with ranges reports an error");
     }
 
     if (failures > 0)
