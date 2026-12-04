@@ -300,4 +300,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return displayName;
 }
 
+- (void) prepareForSegue: (NSStoryboardSegue *) segue sender: (id) sender {
+}
+
+- (void) performSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
+    [NSException raise: NSInvalidArgumentException
+                format: @"Receiver (%@) has no segue with identifier '%@'", self, identifier];
+}
+
+- (BOOL) shouldPerformSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
+    return YES;
+}
+
 @end

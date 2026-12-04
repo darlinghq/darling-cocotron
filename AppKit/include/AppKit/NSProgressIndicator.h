@@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/NSView.h>
 
-@class NSTimer;
+@class NSTimer, NSFont;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -71,6 +71,8 @@ typedef NS_ENUM(NSUInteger, NSProgressIndicatorThickness) {
 @property(nonatomic) NSTimeInterval animationDelay;
 @property (getter=isIndeterminate) BOOL indeterminate;
 @property(nonatomic, getter=isBezeled) BOOL bezeled;
+// Compatibility property (not in Apple's public SDK header); stored via associated objects to keep the 0x90 i386 layout.
+@property(nullable, nonatomic, retain) NSFont *font;
 
 
 

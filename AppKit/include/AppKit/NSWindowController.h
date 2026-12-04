@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSStoryboardSegue.h>
 
 @class NSWindow, NSDocument, NSStoryboard, NSViewController;
 
@@ -28,7 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // struct, never as an ivar.
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NSWindowController : NSResponder {
+@interface NSWindowController : NSResponder <NSSeguePerforming> {
     NSWindow *_window;
     NSString *_nibName;
     NSDocument *_document;
@@ -37,6 +38,7 @@ NS_ASSUME_NONNULL_BEGIN
     NS_LEGACY_IVAR_PAD(_NSWindowControllerReserved1, 4)
     NSString *_windowFrameAutosaveName;
     NS_EXTRA_IVARS_BEGIN(NSWindowController)
+        id _moreVars; // opaque runtime slot; not owned or released by -dealloc
         NSString *_nibPath;
         BOOL _shouldCloseDocument;
         BOOL _shouldCascadeWindows;
