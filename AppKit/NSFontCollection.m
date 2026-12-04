@@ -21,9 +21,11 @@
 #import <AppKit/NSFontDescriptor.h>
 #import <CoreText/CTFontCollection.h>
 #import <CoreText/CTFontDescriptor.h>
+#include <dispatch/dispatch.h>
 
 // The collections are built on CTFontCollection, which holds the query and exclusion descriptors
-// and runs the matching against the installed fonts. This class adds the Foundation-typed API.
+// and runs the matching against the installed fonts. This class adds the Foundation-typed API,
+// the locale collection and the named-collection registry.
 //
 // GUESS: macOS behavior beyond what the public documentation says has not been probed; every such
 // choice below carries its own GUESS comment.
@@ -34,8 +36,23 @@ NSFontCollectionMatchingOptionKey const NSFontCollectionIncludeDisabledFontsOpti
 NSFontCollectionMatchingOptionKey const NSFontCollectionRemoveDuplicatesOption = @"NSFontCollectionRemoveDuplicatesOption";
 NSFontCollectionMatchingOptionKey const NSFontCollectionDisallowAutoActivationOption = @"NSFontCollectionDisallowAutoActivationOption";
 
-NSString *const NSFontCollectionUser = @"com.apple.UserFonts";
+// The values of the four standard names are the strings a real Mac printed for them
+// (tests/coretext-font-collection-names.c, tier 2 evidence).
+NSFontCollectionName const NSFontCollectionAllFonts = @"com.apple.AllFonts";
+NSFontCollectionName const NSFontCollectionUser = @"com.apple.UserFonts";
+NSFontCollectionName const NSFontCollectionFavorites = @"com.apple.Favorites";
+NSFontCollectionName const NSFontCollectionRecentlyUsed = @"com.apple.Recents";
+
 NSNotificationName const NSFontCollectionDidChangeNotification = @"NSFontCollectionDidChange";
+// GUESS: the values of the user info keys and of the actions are their own names.
+NSFontCollectionUserInfoKey const NSFontCollectionActionKey = @"NSFontCollectionActionKey";
+NSFontCollectionUserInfoKey const NSFontCollectionNameKey = @"NSFontCollectionNameKey";
+NSFontCollectionUserInfoKey const NSFontCollectionOldNameKey = @"NSFontCollectionOldNameKey";
+NSFontCollectionUserInfoKey const NSFontCollectionVisibilityKey = @"NSFontCollectionVisibilityKey";
+NSFontCollectionActionTypeKey const NSFontCollectionWasShown = @"NSFontCollectionWasShown";
+NSFontCollectionActionTypeKey const NSFontCollectionWasHidden = @"NSFontCollectionWasHidden";
+NSFontCollectionActionTypeKey const NSFontCollectionWasRenamed = @"NSFontCollectionWasRenamed";
+
 static NSString *const QueriesCodingKey = @"NSFontCollectionQueryDescriptors";
 static NSString *const ExclusionsCodingKey = @"NSFontCollectionExclusionDescriptors";
 
@@ -148,6 +165,67 @@ static BOOL decodeDescriptors(NSCoder *coder, NSString *key, NSArray **descripto
     return YES;
 }
 
+// ---- the named collections ------------------------------------------------------------------
+
+// In-process only: the collections shown by name, keyed by one visibility bit and then by name. A
+// real Mac persists the User and Computer ones for the user and the machine; this registry does not
+// outlive the process whatever the visibility.
+static NSMutableDictionary *namedCollections(void) {
+    static NSMutableDictionary *registry;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        registry = [[NSMutableDictionary alloc] init];
+    });
+    return registry;
+}
+
+static const NSFontCollectionVisibility visibilityBits[] = {
+    NSFontCollectionVisibilityProcess,
+    NSFontCollectionVisibilityUser,
+    NSFontCollectionVisibilityComputer,
+};
+#define VISIBILITY_COUNT (sizeof visibilityBits / sizeof visibilityBits[0])
+
+static NSMutableDictionary *collectionsOfVisibility(NSFontCollectionVisibility bit, BOOL create) {
+    NSMutableDictionary *registry = namedCollections();
+    NSNumber *key = [NSNumber numberWithUnsignedInteger: bit];
+    NSMutableDictionary *collections = [registry objectForKey: key];
+    if (collections == nil && create) {
+        collections = [NSMutableDictionary dictionary];
+        [registry setObject: collections forKey: key];
+    }
+    return collections;
+}
+
+// GUESS: the error domain and codes of the registry failures are not documented beyond "NSError".
+static BOOL failWithError(NSError **error, NSInteger code, NSString *reason) {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain
+                                     code: code
+                                 userInfo: [NSDictionary dictionaryWithObject: reason forKey: NSLocalizedDescriptionKey]];
+    return NO;
+}
+
+// GUESS: the notification has no object.
+static void postChange(NSString *action, NSString *name, NSString *oldName, NSFontCollectionVisibility visibility) {
+    NSMutableDictionary *info = [NSMutableDictionary dictionary];
+    [info setObject: action forKey: NSFontCollectionActionKey];
+    [info setObject: name forKey: NSFontCollectionNameKey];
+    if (oldName != nil)
+        [info setObject: oldName forKey: NSFontCollectionOldNameKey];
+    [info setObject: [NSNumber numberWithUnsignedInteger: visibility] forKey: NSFontCollectionVisibilityKey];
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSFontCollectionDidChangeNotification
+                                                        object: nil
+                                                      userInfo: info];
+}
+
+// The registry holds immutable collections; the mutable class hands out a mutable copy.
+static NSFontCollection *collectionForReceiver(Class receiver, NSFontCollection *stored) {
+    if ([receiver isSubclassOfClass: [NSMutableFontCollection class]])
+        return [[stored mutableCopy] autorelease];
+    return stored;
+}
+
 @interface NSFontCollection ()
 - (id) _initWithCoreTextCollection: (id) collection;
 - (id) _coreTextCollection;
@@ -202,6 +280,152 @@ static BOOL decodeDescriptors(NSCoder *coder, NSString *key, NSArray **descripto
     NSFontCollection *result = [[[self alloc] _initWithCoreTextCollection: collection] autorelease];
     [collection release];
     return result;
+}
+
+// The fonts that support the locale's language: one query for the language (with the script and
+// region the locale has), which CoreText matches against the languages each installed face supports
+// (kCTFontLanguagesAttribute). A locale with no language code gets the collection of all available
+// descriptors (GUESS); a language no installed face supports gets an empty collection.
+// Test: tests/appkit-font-collection.m (the locale lines), tests/coretext-font-descriptor-languages.c.
++ (NSFontCollection *) fontCollectionWithLocale: (NSLocale *) locale {
+    NSString *language = [locale objectForKey: NSLocaleLanguageCode];
+    if ([language length] == 0)
+        return [self fontCollectionWithAllAvailableDescriptors];
+    NSMutableString *tag = [NSMutableString stringWithString: language];
+    // One at a time: a locale without a script code (en_US, zh_TW) must keep its region.
+    NSString *script = [locale objectForKey: NSLocaleScriptCode];
+    NSString *region = [locale objectForKey: NSLocaleCountryCode];
+    if ([script length] > 0)
+        [tag appendFormat: @"-%@", script];
+    if ([region length] > 0)
+        [tag appendFormat: @"-%@", region];
+    NSFontDescriptor *query = [NSFontDescriptor
+            fontDescriptorWithFontAttributes: [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: tag]
+                                                                           forKey: (NSString *) kCTFontLanguagesAttribute]];
+    return [self fontCollectionWithDescriptors: [NSArray arrayWithObject: query]];
+}
+
++ (BOOL) showFontCollection: (NSFontCollection *) collection
+                   withName: (NSFontCollectionName) name
+                 visibility: (NSFontCollectionVisibility) visibility
+                      error: (NSError **) error
+{
+    if (collection == nil || name == nil)
+        return failWithError(error, NSFileWriteUnknownError, @"A font collection and a name are needed.");
+    // GUESS: showing a collection under a name already shown replaces it.
+    // The registry keeps an immutable snapshot, so later changes to a mutable collection do not leak in.
+    NSFontCollection *snapshot = [[collection copy] autorelease];
+    BOOL shown = NO;
+    @synchronized(namedCollections()) {
+        for (size_t i = 0; i < VISIBILITY_COUNT; i++) {
+            if (!(visibility & visibilityBits[i]))
+                continue;
+            [collectionsOfVisibility(visibilityBits[i], YES) setObject: snapshot forKey: name];
+            shown = YES;
+        }
+    }
+    if (!shown)
+        return failWithError(error, NSFileWriteUnknownError, @"The visibility names no scope.");
+    postChange(NSFontCollectionWasShown, name, nil, visibility);
+    return YES;
+}
+
++ (BOOL) hideFontCollectionWithName: (NSFontCollectionName) name
+                         visibility: (NSFontCollectionVisibility) visibility
+                              error: (NSError **) error
+{
+    BOOL hidden = NO;
+    @synchronized(namedCollections()) {
+        for (size_t i = 0; i < VISIBILITY_COUNT; i++) {
+            if (!(visibility & visibilityBits[i]))
+                continue;
+            NSMutableDictionary *collections = collectionsOfVisibility(visibilityBits[i], NO);
+            if (name != nil && [collections objectForKey: name] != nil) {
+                [collections removeObjectForKey: name];
+                hidden = YES;
+            }
+        }
+    }
+    if (!hidden)
+        return failWithError(error, NSFileNoSuchFileError, @"No font collection of that name is shown.");
+    postChange(NSFontCollectionWasHidden, name, nil, visibility);
+    return YES;
+}
+
++ (BOOL) renameFontCollectionWithName: (NSFontCollectionName) oldName
+                           visibility: (NSFontCollectionVisibility) visibility
+                               toName: (NSFontCollectionName) newName
+                                error: (NSError **) error
+{
+    if (oldName == nil || newName == nil)
+        return failWithError(error, NSFileNoSuchFileError, @"Two names are needed.");
+    NSInteger failure = 0;
+    NSString *reason = nil;
+    @synchronized(namedCollections()) {
+        BOOL found = NO;
+        // GUESS: a rename onto a name that is already shown fails and changes nothing.
+        for (size_t i = 0; i < VISIBILITY_COUNT && failure == 0; i++) {
+            if (!(visibility & visibilityBits[i]))
+                continue;
+            NSMutableDictionary *collections = collectionsOfVisibility(visibilityBits[i], NO);
+            if ([collections objectForKey: oldName] == nil)
+                continue;
+            found = YES;
+            if ([collections objectForKey: newName] != nil) {
+                failure = NSFileWriteFileExistsError;
+                reason = @"A font collection of the new name is already shown.";
+            }
+        }
+        if (failure == 0 && !found) {
+            failure = NSFileNoSuchFileError;
+            reason = @"No font collection of that name is shown.";
+        }
+        if (failure == 0) {
+            for (size_t i = 0; i < VISIBILITY_COUNT; i++) {
+                if (!(visibility & visibilityBits[i]))
+                    continue;
+                NSMutableDictionary *collections = collectionsOfVisibility(visibilityBits[i], NO);
+                NSFontCollection *collection = [[collections objectForKey: oldName] retain];
+                if (collection == nil)
+                    continue;
+                [collections removeObjectForKey: oldName];
+                [collections setObject: collection forKey: newName];
+                [collection release];
+            }
+        }
+    }
+    if (failure != 0)
+        return failWithError(error, failure, reason);
+    postChange(NSFontCollectionWasRenamed, newName, oldName, visibility);
+    return YES;
+}
+
++ (NSFontCollection *) fontCollectionWithName: (NSFontCollectionName) name {
+    return [self fontCollectionWithName: name
+                             visibility: NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser |
+                                         NSFontCollectionVisibilityComputer];
+}
+
++ (NSFontCollection *) fontCollectionWithName: (NSFontCollectionName) name
+                                   visibility: (NSFontCollectionVisibility) visibility
+{
+    if (name == nil)
+        return nil;
+    NSFontCollection *stored = nil;
+    @synchronized(namedCollections()) {
+        // GUESS: with several visibilities, the narrowest scope wins (process, then user, then computer).
+        for (size_t i = 0; i < VISIBILITY_COUNT && stored == nil; i++)
+            if (visibility & visibilityBits[i])
+                stored = [[collectionsOfVisibility(visibilityBits[i], NO) objectForKey: name] retain];
+    }
+    [stored autorelease];
+    if (stored != nil)
+        return collectionForReceiver(self, stored);
+    // GUESS: the all-fonts collection exists under its standard name without being shown; the
+    // user, favorites and recents collections are empty until something shows them, so they are absent.
+    if ([name isEqualToString: NSFontCollectionAllFonts])
+        return [self fontCollectionWithAllAvailableDescriptors];
+    return nil;
 }
 
 - (NSArray *) queryDescriptors {
@@ -297,6 +521,20 @@ static BOOL decodeDescriptors(NSCoder *coder, NSString *key, NSArray **descripto
 
 + (NSMutableFontCollection *) fontCollectionWithAllAvailableDescriptors {
     return (NSMutableFontCollection *) [super fontCollectionWithAllAvailableDescriptors];
+}
+
++ (NSMutableFontCollection *) fontCollectionWithLocale: (NSLocale *) locale {
+    return (NSMutableFontCollection *) [super fontCollectionWithLocale: locale];
+}
+
++ (NSMutableFontCollection *) fontCollectionWithName: (NSFontCollectionName) name {
+    return (NSMutableFontCollection *) [super fontCollectionWithName: name];
+}
+
++ (NSMutableFontCollection *) fontCollectionWithName: (NSFontCollectionName) name
+                                          visibility: (NSFontCollectionVisibility) visibility
+{
+    return (NSMutableFontCollection *) [super fontCollectionWithName: name visibility: visibility];
 }
 
 // A copy of a mutable collection is an immutable snapshot.

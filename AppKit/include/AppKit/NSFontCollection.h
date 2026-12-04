@@ -31,7 +31,10 @@ typedef NS_OPTIONS(NSUInteger, NSFontCollectionVisibility) {
     NSFontCollectionVisibilityComputer = (1UL << 2),
 };
 
+typedef NSString *NSFontCollectionName NS_TYPED_EXTENSIBLE_ENUM;
 typedef NSString *NSFontCollectionMatchingOptionKey NS_TYPED_ENUM;
+typedef NSString *NSFontCollectionUserInfoKey NS_TYPED_ENUM;
+typedef NSString *NSFontCollectionActionTypeKey NS_TYPED_ENUM;
 
 // A set of fonts described by query descriptors, minus the fonts that exclusion descriptors match.
 // Without query descriptors (+fontCollectionWithAllAvailableDescriptors) every installed font is
@@ -47,6 +50,23 @@ typedef NSString *NSFontCollectionMatchingOptionKey NS_TYPED_ENUM;
 
 + (NSFontCollection *) fontCollectionWithDescriptors: (NSArray<NSFontDescriptor *> *) queryDescriptors;
 + (NSFontCollection *) fontCollectionWithAllAvailableDescriptors;
++ (nullable NSFontCollection *) fontCollectionWithLocale: (NSLocale *) locale;
+
++ (BOOL) showFontCollection: (NSFontCollection *) collection
+                   withName: (NSFontCollectionName) name
+                 visibility: (NSFontCollectionVisibility) visibility
+                      error: (NSError **) error;
++ (BOOL) hideFontCollectionWithName: (NSFontCollectionName) name
+                         visibility: (NSFontCollectionVisibility) visibility
+                              error: (NSError **) error;
++ (BOOL) renameFontCollectionWithName: (NSFontCollectionName) oldName
+                           visibility: (NSFontCollectionVisibility) visibility
+                               toName: (NSFontCollectionName) name
+                                error: (NSError **) error;
+
++ (nullable NSFontCollection *) fontCollectionWithName: (NSFontCollectionName) name;
++ (nullable NSFontCollection *) fontCollectionWithName: (NSFontCollectionName) name
+                                            visibility: (NSFontCollectionVisibility) visibility;
 
 @property(nullable, readonly, copy) NSArray<NSFontDescriptor *> *queryDescriptors;
 @property(nullable, readonly, copy) NSArray<NSFontDescriptor *> *exclusionDescriptors;
@@ -64,6 +84,10 @@ typedef NSString *NSFontCollectionMatchingOptionKey NS_TYPED_ENUM;
 
 + (NSMutableFontCollection *) fontCollectionWithDescriptors: (NSArray<NSFontDescriptor *> *) queryDescriptors;
 + (NSMutableFontCollection *) fontCollectionWithAllAvailableDescriptors;
++ (nullable NSMutableFontCollection *) fontCollectionWithLocale: (NSLocale *) locale;
++ (nullable NSMutableFontCollection *) fontCollectionWithName: (NSFontCollectionName) name;
++ (nullable NSMutableFontCollection *) fontCollectionWithName: (NSFontCollectionName) name
+                                                   visibility: (NSFontCollectionVisibility) visibility;
 
 @property(nullable, copy) NSArray<NSFontDescriptor *> *queryDescriptors;
 @property(nullable, copy) NSArray<NSFontDescriptor *> *exclusionDescriptors;
@@ -78,7 +102,20 @@ APPKIT_EXPORT NSFontCollectionMatchingOptionKey const NSFontCollectionIncludeDis
 APPKIT_EXPORT NSFontCollectionMatchingOptionKey const NSFontCollectionRemoveDuplicatesOption;
 APPKIT_EXPORT NSFontCollectionMatchingOptionKey const NSFontCollectionDisallowAutoActivationOption;
 
+// The names of the standard collections.
+APPKIT_EXPORT NSFontCollectionName const NSFontCollectionAllFonts;
+APPKIT_EXPORT NSFontCollectionName const NSFontCollectionUser;
+APPKIT_EXPORT NSFontCollectionName const NSFontCollectionFavorites;
+APPKIT_EXPORT NSFontCollectionName const NSFontCollectionRecentlyUsed;
+
+// Posted when a collection is shown, hidden or renamed; the user info has these keys.
 APPKIT_EXPORT NSNotificationName const NSFontCollectionDidChangeNotification;
-APPKIT_EXPORT NSString *const NSFontCollectionUser;
+APPKIT_EXPORT NSFontCollectionUserInfoKey const NSFontCollectionActionKey;
+APPKIT_EXPORT NSFontCollectionUserInfoKey const NSFontCollectionNameKey;
+APPKIT_EXPORT NSFontCollectionUserInfoKey const NSFontCollectionOldNameKey;
+APPKIT_EXPORT NSFontCollectionUserInfoKey const NSFontCollectionVisibilityKey;
+APPKIT_EXPORT NSFontCollectionActionTypeKey const NSFontCollectionWasShown;
+APPKIT_EXPORT NSFontCollectionActionTypeKey const NSFontCollectionWasHidden;
+APPKIT_EXPORT NSFontCollectionActionTypeKey const NSFontCollectionWasRenamed;
 
 NS_ASSUME_NONNULL_END

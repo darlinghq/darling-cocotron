@@ -9,8 +9,9 @@
 // implementation made a GUESS (see NSFontCollection.m), the lines below say "guess" and pin only
 // what the implementation does. Which fonts support which language depends on the fonts installed,
 // so the locale lines compare the answers with each other and with the unfiltered list.
-// Build: clang -framework AppKit appkit-font-collection.m
+// Build: clang -fobjc-arc -framework AppKit -framework CoreText appkit-font-collection.m
 #import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
 #include <stdio.h>
 
 static int failures;
@@ -257,7 +258,116 @@ int main(void) {
         EXPECT(absent != nil && [absent queryDescriptors] == nil && [absent exclusionDescriptors] == nil, "forged: absent keys are a collection of all fonts (%s)",
                [[absentError description] UTF8String]);
 
-        // (the locale and named collections: see the next commit)
+        // ---- locale: the fonts that support the language (kCTFontLanguagesAttribute, see NSFontCollection.m)
+        NSArray *tags = @[@"en_US", @"de_DE", @"ja_JP", @"ar_SA", @"zh_Hans_CN"];
+        NSMutableDictionary *localeNames = [NSMutableDictionary dictionary];
+        for (NSString *identifier in tags) {
+            NSLocale *locale = [NSLocale localeWithLocaleIdentifier: identifier];
+            NSFontCollection *collection = nil;
+            @try {
+                collection = [NSFontCollection fontCollectionWithLocale: locale];
+            } @catch (NSException *exception) {
+                EXPECT(NO, "locale %s raised %s", [identifier UTF8String], [[exception description] UTF8String]);
+            }
+            NSArray *matches = [collection matchingDescriptors];
+            NSSet *names = postScriptNames(matches);
+            localeNames[identifier] = names;
+            EXPECT(collection != nil && [matches count] > 0, "locale %s: a collection with fonts", [identifier UTF8String]);
+            EXPECT([names isSubsetOfSet: allNames], "locale %s: the descriptors are among the available ones", [identifier UTF8String]);
+            EXPECT([[collection queryDescriptors] count] == 1, "locale %s: one query (the language)", [identifier UTF8String]);
+            NSMutableFontCollection *mutableLocale = [NSMutableFontCollection fontCollectionWithLocale: locale];
+            EXPECT([mutableLocale isKindOfClass: [NSMutableFontCollection class]] && [postScriptNames([mutableLocale matchingDescriptors]) isEqualToSet: names],
+                   "locale %s: the mutable class answers a mutable collection of the same fonts", [identifier UTF8String]);
+        }
+        // not allAvailable in disguise: scripts that most fonts do not cover give strict subsets, and the languages differ
+        EXPECT([localeNames[@"ja_JP"] count] < [allNames count], "locale ja_JP is a strict subset of the available fonts (%lu of %lu)",
+               (unsigned long) [localeNames[@"ja_JP"] count], (unsigned long) [allNames count]);
+        EXPECT([localeNames[@"ar_SA"] count] < [allNames count], "locale ar_SA is a strict subset of the available fonts");
+        EXPECT(![localeNames[@"ja_JP"] isEqualToSet: localeNames[@"en_US"]], "locale ja_JP differs from en_US");
+        EXPECT(![localeNames[@"ar_SA"] isEqualToSet: localeNames[@"ja_JP"]], "locale ar_SA differs from ja_JP");
+        EXPECT(![localeNames[@"zh_Hans_CN"] isEqualToSet: localeNames[@"ar_SA"]], "locale zh_Hans_CN differs from ar_SA");
+        // the query's language tag keeps the script and the region, also when the locale has no script code
+        NSDictionary *expectedTags = @{@"en_US": @"en-US", @"zh_TW": @"zh-TW", @"zh_CN": @"zh-CN", @"pt_BR": @"pt-BR", @"ja": @"ja"};
+        for (NSString *identifier in expectedTags) {
+            NSFontCollection *tagged = [NSFontCollection fontCollectionWithLocale: [NSLocale localeWithLocaleIdentifier: identifier]];
+            NSArray *queryLanguages = [[[tagged queryDescriptors] firstObject] objectForKey: (NSString *) kCTFontLanguagesAttribute];
+            EXPECT([queryLanguages isEqualToArray: @[expectedTags[identifier]]], "locale %s: the query language is %s, not %s", [identifier UTF8String],
+                   [expectedTags[identifier] UTF8String], [[queryLanguages description] UTF8String]);
+        }
+        NSSet *traditional = postScriptNames([[NSFontCollection fontCollectionWithLocale: [NSLocale localeWithLocaleIdentifier: @"zh_TW"]] matchingDescriptors]);
+        NSSet *simplified = postScriptNames([[NSFontCollection fontCollectionWithLocale: [NSLocale localeWithLocaleIdentifier: @"zh_CN"]] matchingDescriptors]);
+        if ([traditional isEqualToSet: simplified])
+            printf("SKIP: zh_TW and zh_CN give the same faces here (no face covers only one of them), so their difference is not checked\n");
+        else
+            EXPECT([traditional count] > 0 && [simplified count] > 0, "locale zh_TW and zh_CN differ and each has faces");
+        NSFontCollection *unsupported = [NSFontCollection fontCollectionWithLocale: [NSLocale localeWithLocaleIdentifier: @"zz_ZZ"]];
+        EXPECT(unsupported != nil && [unsupported matchingDescriptors] == nil, "locale: a language no installed face supports gives an empty collection");
+        NSLocale *noLanguage = [NSLocale localeWithLocaleIdentifier: @""];
+        if ([[noLanguage objectForKey: NSLocaleLanguageCode] length] == 0)
+            EXPECT([[[NSFontCollection fontCollectionWithLocale: noLanguage] matchingDescriptors] count] == [allMatches count],
+                   "locale: no language code gives all available descriptors (guess)");
+
+        // ---- named collections (in-process only, GUESS for everything the documentation leaves open)
+        __block NSDictionary *notified = nil;
+        id observer = [[NSNotificationCenter defaultCenter] addObserverForName: NSFontCollectionDidChangeNotification
+                                                                        object: nil
+                                                                         queue: nil
+                                                                    usingBlock: ^(NSNotification *notification) {
+                                                                        notified = [notification userInfo];
+                                                                    }];
+        EXPECT([NSFontCollection fontCollectionWithName: @"Test Collection"] == nil, "names: unknown name has no collection");
+        EXPECT([NSFontCollection fontCollectionWithName: NSFontCollectionUser] == nil, "names: nothing shown as the user collection yet");
+        EXPECT([[NSFontCollection fontCollectionWithName: NSFontCollectionAllFonts] matchingDescriptors].count == allMatches.count, "names: the all-fonts name");
+
+        NSFontCollectionActionTypeKey shownAction = NSFontCollectionWasShown;
+        NSFontCollectionUserInfoKey nameKey = NSFontCollectionNameKey;
+        NSFontCollectionMatchingOptionKey optionKey = NSFontCollectionRemoveDuplicatesOption;
+        EXPECT([shownAction length] > 0 && [nameKey length] > 0 && [optionKey length] > 0, "names: the typed keys are strings");
+
+        NSError *error = nil;
+        EXPECT([NSFontCollection showFontCollection: byFamily withName: @"Test Collection" visibility: NSFontCollectionVisibilityProcess error: &error],
+               "names: show");
+        EXPECT([[notified objectForKey: NSFontCollectionActionKey] isEqual: NSFontCollectionWasShown] &&
+                       [[notified objectForKey: NSFontCollectionNameKey] isEqual: @"Test Collection"] &&
+                       [[notified objectForKey: NSFontCollectionVisibilityKey] unsignedIntegerValue] == NSFontCollectionVisibilityProcess,
+               "names: show notification");
+        NSFontCollection *shown = [NSFontCollection fontCollectionWithName: @"Test Collection"];
+        EXPECT([[shown matchingDescriptors] count] == [familyMatches count], "names: the shown collection is found");
+        EXPECT([NSFontCollection fontCollectionWithName: @"Test Collection" visibility: NSFontCollectionVisibilityUser] == nil, "names: visibility is respected");
+        NSMutableFontCollection *shownMutable = [NSMutableFontCollection fontCollectionWithName: @"Test Collection"];
+        EXPECT([shownMutable isKindOfClass: [NSMutableFontCollection class]], "names: mutable lookup answers a mutable collection");
+        [shownMutable setQueryDescriptors: @[]];
+        EXPECT([[[NSFontCollection fontCollectionWithName: @"Test Collection"] matchingDescriptors] count] == [familyMatches count],
+               "names: changing a mutable lookup does not change the shown collection");
+
+        EXPECT([NSFontCollection renameFontCollectionWithName: @"Test Collection" visibility: NSFontCollectionVisibilityProcess toName: @"Renamed" error: &error],
+               "names: rename");
+        EXPECT([[notified objectForKey: NSFontCollectionActionKey] isEqual: NSFontCollectionWasRenamed] &&
+                       [[notified objectForKey: NSFontCollectionOldNameKey] isEqual: @"Test Collection"] &&
+                       [[notified objectForKey: NSFontCollectionNameKey] isEqual: @"Renamed"],
+               "names: rename notification");
+        EXPECT([NSFontCollection fontCollectionWithName: @"Test Collection"] == nil && [NSFontCollection fontCollectionWithName: @"Renamed"] != nil,
+               "names: renamed");
+        error = nil;
+        EXPECT(![NSFontCollection renameFontCollectionWithName: @"Test Collection" visibility: NSFontCollectionVisibilityProcess toName: @"Other" error: &error] &&
+                       error != nil,
+               "names: renaming an absent collection fails with an error");
+        EXPECT([NSFontCollection showFontCollection: all withName: @"Taken" visibility: NSFontCollectionVisibilityProcess error: NULL], "names: show another");
+        error = nil;
+        EXPECT(![NSFontCollection renameFontCollectionWithName: @"Renamed" visibility: NSFontCollectionVisibilityProcess toName: @"Taken" error: &error] && error != nil &&
+                       [NSFontCollection fontCollectionWithName: @"Renamed"] != nil,
+               "names: renaming onto a shown name fails and changes nothing (guess)");
+
+        EXPECT([NSFontCollection hideFontCollectionWithName: @"Renamed" visibility: NSFontCollectionVisibilityProcess error: &error], "names: hide");
+        EXPECT([[notified objectForKey: NSFontCollectionActionKey] isEqual: NSFontCollectionWasHidden], "names: hide notification");
+        EXPECT([NSFontCollection fontCollectionWithName: @"Renamed"] == nil, "names: hidden");
+        error = nil;
+        EXPECT(![NSFontCollection hideFontCollectionWithName: @"Renamed" visibility: NSFontCollectionVisibilityProcess error: &error] && error != nil,
+               "names: hiding an absent collection fails with an error");
+        EXPECT([NSFontCollection showFontCollection: all withName: @"Twice" visibility: NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser error: NULL], "names: show in two scopes");
+        EXPECT([NSFontCollection hideFontCollectionWithName: @"Twice" visibility: NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser error: NULL], "names: hide the two scopes");
+        EXPECT([NSFontCollection hideFontCollectionWithName: @"Taken" visibility: NSFontCollectionVisibilityProcess error: NULL], "names: hide the other");
+        [[NSNotificationCenter defaultCenter] removeObserver: observer];
     }
 
     if (failures == 0)
