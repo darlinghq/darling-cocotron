@@ -46,6 +46,54 @@
 @synthesize delegate = _delegate;
 @synthesize defaultItemIdentifiers = _defaultItemIdentifiers;
 
++ (void) presentSystemModalTouchBar: (NSTouchBar *) touchBar
+           systemTrayItemIdentifier: (NSTouchBarItemIdentifier) identifier
+{
+    (void) touchBar;
+    (void) identifier;
+}
+
++ (void) presentSystemModalTouchBar: (NSTouchBar *) touchBar
+                          placement: (long long) placement
+           systemTrayItemIdentifier: (NSTouchBarItemIdentifier) identifier
+{
+    (void) touchBar;
+    (void) placement;
+    (void) identifier;
+}
+
++ (void) minimizeSystemModalTouchBar: (NSTouchBar *) touchBar {
+    (void) touchBar;
+}
+
++ (void) dismissSystemModalTouchBar: (NSTouchBar *) touchBar {
+    (void) touchBar;
+}
+
++ (void) presentSystemModalFunctionBar: (NSTouchBar *) touchBar
+              systemTrayItemIdentifier: (NSTouchBarItemIdentifier) identifier
+{
+    (void) touchBar;
+    (void) identifier;
+}
+
++ (void) presentSystemModalFunctionBar: (NSTouchBar *) touchBar
+                             placement: (long long) placement
+              systemTrayItemIdentifier: (NSTouchBarItemIdentifier) identifier
+{
+    (void) touchBar;
+    (void) placement;
+    (void) identifier;
+}
+
++ (void) minimizeSystemModalFunctionBar: (NSTouchBar *) touchBar {
+    (void) touchBar;
+}
+
++ (void) dismissSystemModalFunctionBar: (NSTouchBar *) touchBar {
+    (void) touchBar;
+}
+
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];

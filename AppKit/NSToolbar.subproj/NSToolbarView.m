@@ -52,6 +52,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
 - (void) _setItemViewFrame: (NSRect) rect;
 - (CGFloat) _expandWidth: (CGFloat) try;
 - (NSView *) _enclosingView;
+- (BOOL) _isHidden;
 - (void) drawInRect: (NSRect) rect;
 @end
 
@@ -133,15 +134,19 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
 
     for (NSUInteger i = 0; i < count; i++) {
         NSToolbarItem *item = items[i];
+        visible[i] = NO;
+        isFlexible[i] = NO;
+        notSpace[i] = NO;
+        if ([item _isHidden]) {
+            frames[i] = NSZeroRect;
+            continue;
+        }
         NSToolbarItemIdentifier identifier = [item itemIdentifier];
         NSSize size = [item constrainedSize];
 
         frames[i].origin = NSZeroPoint;
         frames[i].size = size;
         resultHeight = MAX(resultHeight, size.height);
-        visible[i] = NO;
-        isFlexible[i] = NO;
-        notSpace[i] = NO;
 
         if ([identifier
                     isEqualToString: NSToolbarFlexibleSpaceItemIdentifier]) {
@@ -173,6 +178,8 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     for (NSUInteger k = 0; k < count; k++) {
         NSUInteger i = order[k];
         NSToolbarItem *item = items[i];
+        if ([item _isHidden])
+            continue;
         CGFloat availableWidth = desiredWidth - consumedWidth;
 
         // If there are still items which can go in the overflow menu we

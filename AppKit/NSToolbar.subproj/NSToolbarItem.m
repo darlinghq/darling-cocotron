@@ -31,6 +31,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarItemView.h>
+#import <AppKit/NSToolbarView.h>
+#import <Foundation/NSSet.h>
 
 const NSToolbarItemIdentifier NSToolbarCustomizeToolbarItemIdentifier =
         @"NSToolbarCustomizeToolbarItem";
@@ -243,17 +245,22 @@ extern NSSize _NSToolbarIconSizeSmall;
 }
 
 - (void) dealloc {
-    [NS_EXTRA(NSToolbarItem, self)->_itemIdentifier release];
-    NS_EXTRA(NSToolbarItem, self)->_toolbar = nil;
-    [NS_EXTRA(NSToolbarItem, self)->_enclosingView setToolbarItem: nil];
-    [NS_EXTRA(NSToolbarItem, self)->_enclosingView release];
-    [NS_EXTRA(NSToolbarItem, self)->_toolTip release];
-    [NS_EXTRA(NSToolbarItem, self)->_image release];
-    [NS_EXTRA(NSToolbarItem, self)->_label release];
-    [NS_EXTRA(NSToolbarItem, self)->_paletteLabel release];
-    [NS_EXTRA(NSToolbarItem, self)->_menuFormRepresentation release];
-    [NS_EXTRA(NSToolbarItem, self)->_view release];
-    [NS_EXTRA(NSToolbarItem, self)->_badge release];
+    if (NS_EXTRA_ALLOCATED(NSToolbarItem, self)) {
+        [NS_EXTRA(NSToolbarItem, self)->_itemIdentifier release];
+        NS_EXTRA(NSToolbarItem, self)->_toolbar = nil;
+        [NS_EXTRA(NSToolbarItem, self)->_enclosingView setToolbarItem: nil];
+        [NS_EXTRA(NSToolbarItem, self)->_enclosingView release];
+        [NS_EXTRA(NSToolbarItem, self)->_toolTip release];
+        [NS_EXTRA(NSToolbarItem, self)->_image release];
+        [NS_EXTRA(NSToolbarItem, self)->_label release];
+        [NS_EXTRA(NSToolbarItem, self)->_paletteLabel release];
+        [NS_EXTRA(NSToolbarItem, self)->_menuFormRepresentation release];
+        [NS_EXTRA(NSToolbarItem, self)->_view release];
+        [NS_EXTRA(NSToolbarItem, self)->_badge release];
+        [NS_EXTRA(NSToolbarItem, self)->_title release];
+        [NS_EXTRA(NSToolbarItem, self)->_possibleLabels release];
+        [NS_EXTRA(NSToolbarItem, self)->_backgroundTintColor release];
+    }
     NS_EXTRA_FREE(NSToolbarItem, self);
     [super dealloc];
 }
@@ -285,7 +292,11 @@ static NSView *copyToolbarItemView(NSView *view) {
             initWithFrame: [NS_EXTRA(NSToolbarItem, self)->_enclosingView frame]];
     [NS_EXTRA(NSToolbarItem, copy)->_enclosingView setToolbarItem: copy];
     [NS_EXTRA(NSToolbarItem, copy)->_enclosingView setSubview: NS_EXTRA(NSToolbarItem, copy)->_view];
+    [NS_EXTRA(NSToolbarItem, copy)->_enclosingView setHidden: NS_EXTRA(NSToolbarItem, copy)->_hidden];
     NS_EXTRA(NSToolbarItem, copy)->_badge = [NS_EXTRA(NSToolbarItem, self)->_badge retain];
+    NS_EXTRA(NSToolbarItem, copy)->_title = [NS_EXTRA(NSToolbarItem, self)->_title copy];
+    NS_EXTRA(NSToolbarItem, copy)->_possibleLabels = [NS_EXTRA(NSToolbarItem, self)->_possibleLabels copy];
+    NS_EXTRA(NSToolbarItem, copy)->_backgroundTintColor = [NS_EXTRA(NSToolbarItem, self)->_backgroundTintColor copy];
 
     return copy;
 }
@@ -813,6 +824,73 @@ static NSView *copyToolbarItemView(NSView *view) {
     }
 
     return self;
+}
+
+- (BOOL) isHidden {
+    return NS_EXTRA(NSToolbarItem, self)->_hidden;
+}
+
+- (BOOL) _isHidden {
+    return NS_EXTRA(NSToolbarItem, self)->_hidden;
+}
+
+- (void) setHidden: (BOOL) hidden {
+    BOOL changed = !NS_EXTRA(NSToolbarItem, self)->_hidden != !hidden;
+    NS_EXTRA(NSToolbarItem, self)->_hidden = hidden;
+    [[self _enclosingView] setHidden: hidden];
+    if (changed && NS_EXTRA(NSToolbarItem, self)->_toolbar != nil)
+        [(NSToolbarView *) [NS_EXTRA(NSToolbarItem, self)->_toolbar _view] layoutViews];
+}
+
+- (BOOL) isNavigational {
+    return NS_EXTRA(NSToolbarItem, self)->_navigational;
+}
+
+- (void) setNavigational: (BOOL) navigational {
+    NS_EXTRA(NSToolbarItem, self)->_navigational = navigational;
+}
+
+- (NSString *) title {
+    NSString *title = NS_EXTRA(NSToolbarItem, self)->_title;
+    return title != nil ? title : @"";
+}
+
+- (void) setTitle: (NSString *) title {
+    title = [title copy];
+    [NS_EXTRA(NSToolbarItem, self)->_title release];
+    NS_EXTRA(NSToolbarItem, self)->_title = title;
+    NSView *view = NS_EXTRA(NSToolbarItem, self)->_view;
+    if ([view respondsToSelector: @selector(setTitle:)])
+        [(id) view setTitle: title != nil ? title : @""];
+}
+
+- (NSSet<NSString *> *) possibleLabels {
+    NSSet *labels = NS_EXTRA(NSToolbarItem, self)->_possibleLabels;
+    return labels != nil ? labels : [NSSet set];
+}
+
+- (void) setPossibleLabels: (NSSet<NSString *> *) labels {
+    labels = [labels copy];
+    [NS_EXTRA(NSToolbarItem, self)->_possibleLabels release];
+    NS_EXTRA(NSToolbarItem, self)->_possibleLabels = labels;
+}
+
+- (NSColor *) backgroundTintColor {
+    return NS_EXTRA(NSToolbarItem, self)->_backgroundTintColor;
+}
+
+- (void) setBackgroundTintColor: (NSColor *) color {
+    color = [color copy];
+    [NS_EXTRA(NSToolbarItem, self)->_backgroundTintColor release];
+    NS_EXTRA(NSToolbarItem, self)->_backgroundTintColor = color;
+}
+
+- (NSToolbarItemStyle) style {
+    return NS_EXTRA(NSToolbarItem, self)->_style;
+}
+
+- (void) setStyle: (NSToolbarItemStyle) style {
+    NS_EXTRA(NSToolbarItem, self)->_style = style;
 }
 @end
 
