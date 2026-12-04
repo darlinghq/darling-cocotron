@@ -99,13 +99,17 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     _edgesAllocated = 0;
     _edgeCapacity = 256;
     _edges = NSZoneMalloc(NULL, self->_edgeCapacity * sizeof(Edge *));
-    _sortCache =
-            NSZoneMalloc(NULL, (self->_edgeCapacity / 2 + 1) * sizeof(Edge *));
+    _sortCache = NSZoneMalloc(NULL, self->_edgeCapacity * sizeof(Edge *));
+    _rowEdgeEnd = NULL;
+    _rowEdgeEndCount = 0;
 
     sampleSizeShift = 0;
     numSamples = 0;
     samplesWeight = 0;
     samplesX = NSZoneMalloc(NULL, MAX_SAMPLES * sizeof(O2Float));
+    samplesY = NSZoneMalloc(NULL, MAX_SAMPLES * sizeof(O2Float));
+    samplesHull = NSZoneMalloc(NULL, MAX_SAMPLES * sizeof(int));
+    samplesHullCount = 0;
 
     O2RasterizerSetViewport(self, 0, 0, O2ImageGetWidth(_surface),
                             O2ImageGetHeight(_surface));
@@ -124,6 +128,7 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     }
     if (_sortCache != NULL)
         NSZoneFree(NULL, _sortCache);
+    free(_rowEdgeEnd);
 
     if (_winding != NULL)
         free(_winding);
@@ -133,6 +138,10 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
         free(_increase);
     if (samplesX != NULL)
         NSZoneFree(NULL, samplesX);
+    if (samplesY != NULL)
+        NSZoneFree(NULL, samplesY);
+    if (samplesHull != NULL)
+        NSZoneFree(NULL, samplesHull);
 
     [super dealloc];
 }
@@ -1329,7 +1338,7 @@ void O2DContextAddEdge(O2Context_builtin *self, const O2Point v0,
                                      self->_edgeCapacity * sizeof(Edge *));
         self->_sortCache =
                 NSZoneRealloc(NULL, self->_sortCache,
-                              (self->_edgeCapacity / 2 + 1) * sizeof(Edge *));
+                              self->_edgeCapacity * sizeof(Edge *));
     }
 
     Edge *edge;
@@ -1374,6 +1383,54 @@ ONYX2D_STATIC double radicalInverseBase2(unsigned int i) {
     return p;
 }
 
+static O2Float samplesCross(O2Context_builtin *self, int o, int a, int b) {
+    return (self->samplesX[a] - self->samplesX[o]) *
+                   (self->samplesY[b] - self->samplesY[o]) -
+           (self->samplesY[a] - self->samplesY[o]) *
+                   (self->samplesX[b] - self->samplesX[o]);
+}
+
+// Finds the samples at the vertices of the convex hull of the sample positions
+// (Andrew's monotone chain). The value an edge gives a sample is linear in the
+// sample's position, so the smallest is at one of them.
+static void O2RasterizerFindSamplesHull(O2Context_builtin *self) {
+    int n = self->numSamples, order[MAX_SAMPLES], hull[2 * MAX_SAMPLES];
+    int i, j, k = 0;
+
+    if (n < 3) {
+        for (i = 0; i < n; i++)
+            self->samplesHull[i] = i;
+        self->samplesHullCount = n;
+        return;
+    }
+    // by x, then y
+    for (i = 0; i < n; i++) {
+        for (j = i; j > 0; j--) {
+            int a = order[j - 1];
+            if (self->samplesX[a] < self->samplesX[i] ||
+                (self->samplesX[a] == self->samplesX[i] &&
+                 self->samplesY[a] <= self->samplesY[i]))
+                break;
+            order[j] = a;
+        }
+        order[j] = i;
+    }
+    for (i = 0; i < n; i++) {
+        while (k >= 2 && samplesCross(self, hull[k - 2], hull[k - 1], order[i]) <= 0)
+            k--;
+        hull[k++] = order[i];
+    }
+    for (i = n - 2, j = k + 1; i >= 0; i--) {
+        while (k >= j && samplesCross(self, hull[k - 2], hull[k - 1], order[i]) <= 0)
+            k--;
+        hull[k++] = order[i];
+    }
+    // the last is the first again
+    for (i = 0; i < k - 1; i++)
+        self->samplesHull[i] = hull[i];
+    self->samplesHullCount = k - 1;
+}
+
 void O2RasterizerSetShouldAntialias(O2Context_builtin *self, BOOL antialias,
                                     int quality)
 {
@@ -1413,10 +1470,14 @@ void O2RasterizerSetShouldAntialias(O2Context_builtin *self, BOOL antialias,
     self->samplesDeltaY = ((O2Float)(1.0f)) / (O2Float) numberOfSamples;
 
     int i;
-    for (i = 0; i < numberOfSamples; i++) {
+    O2Float sampleY = self->samplesInitialY;
+
+    for (i = 0; i < numberOfSamples; i++, sampleY += self->samplesDeltaY) {
         self->samplesX[i] = (O2Float) radicalInverseBase2(i);
+        self->samplesY[i] = sampleY;
         self->samplesWeight = MAX_SAMPLES / numberOfSamples;
     }
+    O2RasterizerFindSamplesHull(self);
 }
 
 ONYX2D_STATIC void O2ApplyCoverageAndMaskToSpan_largb32f_PRE(O2argb32f *dst,
@@ -1638,33 +1699,14 @@ O2RasterizeWriteCoverageSpanffff(O2Surface *surface, O2Surface *mask,
     }
 }
 
-ONYX2D_STATIC_INLINE void sortEdgesByMinY(Edge **edges, int count, Edge **B) {
-    int h, i, j, k, l, m, n = count;
-    Edge *A;
-
-    for (h = 1; h < n; h += h) {
-        for (m = n - 1 - h; m >= 0; m -= h + h) {
-            l = m - h + 1;
-            if (l < 0)
-                l = 0;
-
-            for (i = 0, j = l; j <= m; i++, j++)
-                B[i] = edges[j];
-
-            for (i = 0, k = l; k < j && j <= m + h; k++) {
-                A = edges[j];
-                if (A->v0.y > B[i]->v0.y)
-                    edges[k] = B[i++];
-                else {
-                    edges[k] = A;
-                    j++;
-                }
-            }
-
-            while (k < j)
-                edges[k++] = B[i++];
-        }
-    }
+// The row, counted from firstY, whose scan loads an edge whose lowest point is
+// at y: the first whose top is above y. Rows from ylimit on are never scanned.
+ONYX2D_STATIC_INLINE int edgeLoadRow(O2Float y, int firstY, int ylimit) {
+    if (!(y >= firstY + 1))
+        return 0;
+    if (y >= ylimit)
+        return ylimit - firstY;
+    return (int) floor(y) - firstY;
 }
 
 // The column of an edge's leftmost point on a scanline, at least the viewport's left edge. Coordinates beyond int's
@@ -1705,36 +1747,47 @@ ONYX2D_STATIC_INLINE void initEdgeForAET(O2Context_builtin *self, Edge *edge,
     O2Float minx = RI_MIN(autosx, autoex);
 
     edge->minx = edgeMinX(minx, self->_vpx);
-    if (edge->samplesCapacity < self->numSamples) {
-        NSZoneFree(NULL, edge->samples);
-        edge->samples = NSZoneMalloc(NULL, sizeof(O2Float) * self->numSamples);
-        edge->samplesCapacity = self->numSamples;
-    }
-
-    O2Float *pre = edge->samples;
-    int i, numberOfSamples = self->numSamples;
-    O2Float sampleY = self->samplesInitialY;
-    O2Float deltaY = self->samplesDeltaY;
-    O2Float *samplesX = self->samplesX;
 
     O2Float normalX = edge->v0.y - edge->v1.y;
     O2Float normalY = edge->v0.x - edge->v1.x;
-    O2Float min = 0, max = 0;
+    O2Float min = INFINITY;
+    int i;
 
-    for (i = 0; i < numberOfSamples; sampleY += deltaY, samplesX++, i++) {
-        O2Float value = sampleY * normalY - *samplesX * normalX;
+    for (i = 0; i < self->samplesHullCount; i++) {
+        int sample = self->samplesHull[i];
+        O2Float value = self->samplesY[sample] * normalY -
+                        self->samplesX[sample] * normalX;
 
-        *pre++ = value;
-
-        if (i == 0)
-            min = max = value;
-        else {
-            min = MIN(min, value);
-            max = MAX(max, value);
-        }
+        min = MIN(min, value);
     }
-    edge->minSample = min;
-    edge->maxSample = max;
+    // less a margin far larger than the rounding of the values: a smaller
+    // bound only makes the fill look at a pixel's samples one by one more often
+    edge->minSample = min - (fabs(normalX) + fabs(normalY)) * 1e-5;
+    edge->samplesReady = NO;
+}
+
+// The value the edge gives each sample: a sample is right of the edge in a
+// pixel if this is at least the pixel's value (pcxnormal in the fill).
+ONYX2D_STATIC_INLINE BOOL edgeSetupSamples(O2Context_builtin *self, Edge *edge) {
+    int i, numberOfSamples = self->numSamples;
+
+    if (edge->samplesCapacity < numberOfSamples) {
+        NSZoneFree(NULL, edge->samples);
+        edge->samples = NSZoneMalloc(NULL, sizeof(O2Float) * numberOfSamples);
+        edge->samplesCapacity = edge->samples != NULL ? numberOfSamples : 0;
+        if (edge->samples == NULL)
+            return NO;
+    }
+
+    O2Float *pre = edge->samples;
+    const O2Float *samplesX = self->samplesX, *samplesY = self->samplesY;
+    O2Float normalX = edge->v0.y - edge->v1.y;
+    O2Float normalY = edge->v0.x - edge->v1.x;
+
+    for (i = 0; i < numberOfSamples; i++)
+        pre[i] = samplesY[i] * normalY - samplesX[i] * normalX;
+    edge->samplesReady = YES;
+    return YES;
 }
 
 ONYX2D_STATIC_INLINE void incrementEdgeForAET(Edge *edge, int vpx) {
@@ -1746,6 +1799,35 @@ ONYX2D_STATIC_INLINE void incrementEdgeForAET(Edge *edge, int vpx) {
     O2Float minx = RI_MIN(autosx, autoex);
 
     edge->minx = edgeMinX(minx, vpx);
+}
+
+// The number of samples of row scany whose position is below y. The samples
+// of a row are at scany + samplesY[k], in order: the positions that stepping by
+// samplesDeltaY from the first gives, as all are multiples of
+// 1 / (2 * numSamples), a power of two, which O2Float holds exactly while
+// scany * 2 * numSamples is below 2^53 (2^24 where O2Float is a float).
+// Finding the first at or above y from its estimate saves going through the
+// samples one by one for every edge in every row.
+ONYX2D_STATIC_INLINE int samplesBelow(O2Context_builtin *self, int scany,
+                                      O2Float y)
+{
+    const O2Float *samplesY = self->samplesY;
+    int n = self->numSamples;
+
+    if (!(scany + samplesY[0] < y))
+        return 0;
+    if (scany + samplesY[n - 1] < y)
+        return n;
+
+    O2Float estimate = (y - (scany + samplesY[0])) / self->samplesDeltaY;
+    int k = estimate < n ? (int) estimate + 1 : n - 1;
+
+    k = MIN(MAX(k, 1), n - 1);
+    while (k > 1 && !(scany + samplesY[k - 1] < y))
+        k--;
+    while (scany + samplesY[k] < y)
+        k++;
+    return k;
 }
 
 typedef struct CoverageNode {
@@ -1777,8 +1859,6 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         blendFunction = self->_blend_argb8u_PRE;
     }
 
-    sortEdgesByMinY(edges, edgeCount, self->_sortCache);
-
     int ylimit = self->_vpy + self->_vpheight;
     int xlimit = self->_vpx + self->_vpwidth;
     int firstY = self->_vpy;
@@ -1805,6 +1885,38 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
             xlimit = MAX(self->_vpx, (int) ceil(maxX) + 2);
     }
 
+    // The edges in the order of the rows that load them, in any order within a
+    // row (the windings they add do not depend on it): sorting them by their
+    // lowest point took a good part of the time of filling the many small paths
+    // of strokes.
+    ylimit = MAX(ylimit, firstY);
+    int rows = ylimit - firstY;
+    if (rows + 2 > self->_rowEdgeEndCount) {
+        free(self->_rowEdgeEnd);
+        self->_rowEdgeEnd = malloc((rows + 2) * sizeof(int));
+        self->_rowEdgeEndCount = rows + 2;
+        if (self->_rowEdgeEnd == NULL) {
+            self->_rowEdgeEndCount = 0;
+            return;
+        }
+    }
+    int *rowEdgeEnd = self->_rowEdgeEnd;
+    {
+        Edge **sorted = self->_sortCache;
+        int i, row;
+
+        memset(rowEdgeEnd, 0, (rows + 2) * sizeof(int));
+        for (i = 0; i < edgeCount; i++)
+            rowEdgeEnd[edgeLoadRow(edges[i]->v0.y, firstY, ylimit) + 1]++;
+        for (row = 1; row < rows + 2; row++)
+            rowEdgeEnd[row] += rowEdgeEnd[row - 1];
+        // each row's start becomes its end
+        for (i = 0; i < edgeCount; i++)
+            sorted[rowEdgeEnd[edgeLoadRow(edges[i]->v0.y, firstY, ylimit)]++] =
+                    edges[i];
+        memcpy(edges, sorted, edgeCount * sizeof(Edge *));
+    }
+
     Edge *activeRoot = NULL;
     int nextAvailableEdge = 0;
 
@@ -1825,8 +1937,8 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 
     int *winding = self->_winding;
     int *windingCarry = self->_windingCarry;
-    // the winding carried to the pixel the accumulation of a row is at, as
-    // differences from one sample to the next, like a pixel's winding
+    // the winding carried to each sample of the pixel the accumulation of a row
+    // is at
     int carried[MAX_SAMPLES];
     int numberOfSamples = self->numSamples;
     int shiftNumberOfSamples = self->sampleSizeShift;
@@ -1873,12 +1985,9 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         }
 
         // load more available edges
-        for (; nextAvailableEdge < edgeCount; nextAvailableEdge++) {
+        for (; nextAvailableEdge < rowEdgeEnd[scany - firstY];
+             nextAvailableEdge++) {
             edge = edges[nextAvailableEdge];
-
-            if (edge->v0.y >= (scany + 1))
-                break;
-
             unchangedActiveEdges = 0;
             edge->next = activeRoot;
             activeRoot = edge;
@@ -1928,30 +2037,15 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                 continue;
             }
 
-            O2Float deltaY = self->samplesDeltaY;
-            O2Float scanFloatY = scany + self->samplesInitialY;
-            O2Float v0y = edge->v0.y;
-            O2Float v1y = edge->v1.y;
-
-            int belowY = 0;
-            int aboveY;
-
-            for (; scanFloatY < v0y && belowY < numberOfSamples;
-                 scanFloatY += deltaY)
-                belowY++;
-
-            if (scany + 1 < v1y)
-                aboveY = numberOfSamples;
-            else {
-                aboveY = belowY;
-                for (; scanFloatY < v1y && aboveY < numberOfSamples;
-                     scanFloatY += deltaY)
-                    aboveY++;
-            }
+            // the samples of the row the edge spans
+            int belowY = samplesBelow(self, scany, edge->v0.y);
+            int aboveY = (scany + 1 < edge->v1.y)
+                                 ? numberOfSamples
+                                 : samplesBelow(self, scany, edge->v1.y);
 
             // it is possible for the edge to be inside the scanline a tiny bit
             // and below/above first/last sample, skip it
-            if (aboveY - belowY == 0)
+            if (aboveY <= belowY)
                 continue;
 
             int direction = edge->direction;
@@ -1966,16 +2060,7 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 
             int *windptr = winding + (scanx << shiftNumberOfSamples);
 
-            O2Float *pre = edge->samples;
-
             for (;; pcxnormal += normalX, windptr += numberOfSamples) {
-                /*
-                  Some edges do have pcxnormal>edge->maxSample when the normalX
-                  is less than zero we should be able to eliminate that
-                  condition prior to the loop to avoid an iteration.
-
-                  For now they just end up in the general loop
-                 */
 
                 if (increase[scanx] == INT_MAX)
                     increase[scanx] = 0;
@@ -1988,37 +2073,30 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                     // them made filling take time in proportion to the number
                     // of edges times the width of the path, as the short edges
                     // a curve is cut into mostly end within a row.
-                    if (belowY == 0 && aboveY == numberOfSamples) {
-                        windptr[0] += direction;
+                    if (belowY == 0 && aboveY == numberOfSamples)
                         increase[scanx] += direction;
-                    } else {
+                    else {
                         int *carry =
                                 windingCarry + (scanx << shiftNumberOfSamples);
+                        int idx;
 
-                        carry[belowY] += direction;
-                        if (aboveY != numberOfSamples)
-                            carry[aboveY] -= direction;
+                        for (idx = belowY; idx < aboveY; idx++)
+                            carry[idx] += direction;
                         rowHasCarry = 1;
                     }
                     break;
                 } else {
-                    int idx = belowY;
+                    if (!edge->samplesReady && !edgeSetupSamples(self, edge))
+                        break;
 
-                    while (idx < aboveY) {
-                        if (pcxnormal <= pre[idx]) {
-                            windptr[idx] += direction;
-                            windptr[idx + 1] -= direction;
-                        }
+                    // The samples right of the edge add its winding. Without a
+                    // branch, as the order of the samples alternates them left
+                    // and right of an edge.
+                    const O2Float *pre = edge->samples;
+                    int idx;
 
-                        idx++;
-                    }
-
-                    if (aboveY == numberOfSamples) {
-                        // if we overwrote past the last value, undo it, this is
-                        // cheaper than not writing it
-                        if (pcxnormal <= pre[idx - 1])
-                            windptr[idx] += direction;
-                    }
+                    for (idx = belowY; idx < aboveY; idx++)
+                        windptr[idx] += (pcxnormal <= pre[idx]) ? direction : 0;
                 }
 
                 scanx++;
@@ -2039,11 +2117,9 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                 break;
             }
 
+        // the winding of every sample from the pixels left of the one the
+        // accumulation is at
         int accum = 0;
-
-        int *windptr = winding +
-                       ((increase - self->_increase) << shiftNumberOfSamples);
-        int *windend = windptr + numberOfSamples;
 
         CoverageNode *node;
         for (node = currentCoverage; node != NULL;) {
@@ -2057,42 +2133,35 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         if (rowHasCarry)
             memset(carried, 0, numberOfSamples * sizeof(int));
 
+        // Each sample's winding is the sum of what the edges added to it, to
+        // its pixel and to the pixels left of it: no step depends on the
+        // sample before, so the loops can work on several samples at once.
         for (; increase < maxAdvance;) {
-            int total = accum;
             int coverage = 0;
+            int *windptr = winding +
+                           ((increase - self->_increase) << shiftNumberOfSamples);
+            int idx;
 
+            accum += *increase;
             if (rowHasCarry) {
                 int *carry = windingCarry + (windptr - winding);
-                int *carriedSample = carried;
 
-                do {
-                    *carriedSample += *carry;
-                    *carry++ = 0;
-                    total += *windptr + *carriedSample++;
-
-                    if (fillRuleMask == 1)
-                        coverage += (total & 0x01);
-                    else
-                        coverage += total ? 1 : 0;
-
-                    *windptr++ = 0;
-                } while (windptr < windend);
-            } else if (fillRuleMask == 1) {
-                do {
-                    total += *windptr;
-
-                    coverage += (total & 0x01);
-
-                    *windptr++ = 0;
-                } while (windptr < windend);
+                for (idx = 0; idx < numberOfSamples; idx++) {
+                    carried[idx] += carry[idx];
+                    carry[idx] = 0;
+                    windptr[idx] += carried[idx];
+                }
+            }
+            if (fillRuleMask == 1) {
+                for (idx = 0; idx < numberOfSamples; idx++) {
+                    coverage += (accum + windptr[idx]) & 0x01;
+                    windptr[idx] = 0;
+                }
             } else {
-                do {
-                    total += *windptr;
-
-                    coverage += total ? 1 : 0;
-
-                    *windptr++ = 0;
-                } while (windptr < windend);
+                for (idx = 0; idx < numberOfSamples; idx++) {
+                    coverage += (accum + windptr[idx]) != 0;
+                    windptr[idx] = 0;
+                }
             }
 
             int *advance = increase + 1;
@@ -2125,10 +2194,6 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                 node->length = (advance - increase);
             }
 
-            windend += (advance - increase) << shiftNumberOfSamples;
-            windptr = windend - numberOfSamples;
-
-            accum += *increase;
             *increase = INT_MAX;
             increase = advance;
         }
