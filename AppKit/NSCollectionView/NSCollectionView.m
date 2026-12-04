@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <Foundation/NSNotification.h>
+#import <objc/runtime.h>
 #include <math.h>
 
 // Private, named by Notes. No public source gives the values (GUESS: the names)
@@ -122,6 +123,86 @@ static NSSize sizeInClipView(NSCollectionViewLayout *layout, NSSize content, NSS
 // How far the mouse moves from where it was pressed on an item before a drag starts
 static const CGFloat dragThreshold = 3;
 
+static char kCVSuppStateKey;
+static char kCVSuppViewTokenKey;
+
+@interface _NSCollectionViewSupplementaryToken : NSObject {
+@public
+    NSString *regKey;
+}
+@end
+
+@implementation _NSCollectionViewSupplementaryToken
+- (instancetype) initWithRegKey: (NSString *) key {
+    if ((self = [super init]) != nil)
+        regKey = [key copy];
+    return self;
+}
+- (void) dealloc {
+    [regKey release];
+    [super dealloc];
+}
+@end
+
+// Associated-object holder avoids changing i386 fragile-ABI ivar layout.
+@interface _NSCollectionViewSupplementaryState : NSObject {
+@public
+    NSMutableDictionary *classes;
+    NSMutableDictionary *nibs;
+    NSMutableDictionary *shown;
+    NSMutableDictionary *reuseQueues;
+    NSMutableDictionary *tokens;
+}
+@end
+
+@implementation _NSCollectionViewSupplementaryState
+- (instancetype) init {
+    if ((self = [super init]) != nil) {
+        classes = [[NSMutableDictionary alloc] init];
+        nibs = [[NSMutableDictionary alloc] init];
+        shown = [[NSMutableDictionary alloc] init];
+        reuseQueues = [[NSMutableDictionary alloc] init];
+        tokens = [[NSMutableDictionary alloc] init];
+    }
+    return self;
+}
+
+- (void) dealloc {
+    [classes release];
+    [nibs release];
+    [shown release];
+    [reuseQueues release];
+    [tokens release];
+    [super dealloc];
+}
+@end
+
+static _NSCollectionViewSupplementaryState *cvSuppState(id obj, BOOL create) {
+    _NSCollectionViewSupplementaryState *state = objc_getAssociatedObject(obj, &kCVSuppStateKey);
+    if (state == nil && create) {
+        state = [[[_NSCollectionViewSupplementaryState alloc] init] autorelease];
+        objc_setAssociatedObject(obj, &kCVSuppStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return state;
+}
+
+static NSString *cvSuppRegKey(NSCollectionViewSupplementaryElementKind kind, NSUserInterfaceItemIdentifier identifier) {
+    return [NSString stringWithFormat: @"%@\x1f%@", kind ?: @"", identifier ?: @""];
+}
+
+static NSString *cvSuppIndexKey(NSCollectionViewSupplementaryElementKind kind, NSIndexPath *path) {
+    NSUInteger len = [path length];
+    if (len == 2)
+        return [NSString stringWithFormat: @"%@\x1f%ld:%ld", kind ?: @"", (long) path.section, (long) path.item];
+    NSMutableString *s = [NSMutableString stringWithFormat: @"%@\x1f", kind ?: @""];
+    for (NSUInteger i = 0; i < len; i++) {
+        if (i > 0)
+            [s appendString: @":"];
+        [s appendFormat: @"%lu", (unsigned long) [path indexAtPosition: i]];
+    }
+    return s;
+}
+
 // Orders item views by their layout attributes' zIndex; views that aren't items (the background view) stay below
 static NSInteger compareZIndex(id first, id second, void *context)
 {
@@ -142,15 +223,66 @@ static NSInteger compareZIndex(id first, id second, void *context)
 @synthesize dataSource = _dataSource;
 @synthesize delegate = _delegate;
 
-- initWithCoder: (NSCoder *) coder {
-    [super initWithCoder: coder];
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) == nil)
+        return nil;
 
     if ([coder allowsKeyedCoding]) {
-        NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
-    } else
+        id layout = nil;
+        NSArray *layoutKeys = @[ @"NSCollectionViewLayout", @"NSLayout", @"NSCollectionLayout", @"collectionViewLayout", @"UICollectionViewLayout" ];
+        for (NSString *k in layoutKeys) {
+            if ([coder containsValueForKey: k]) {
+                id candidate = [coder decodeObjectForKey: k];
+                if ([candidate isKindOfClass: [NSCollectionViewLayout class]]) {
+                    layout = candidate;
+                    break;
+                }
+            }
+        }
+        if (layout == nil)
+            layout = [[[NSCollectionViewFlowLayout alloc] init] autorelease];
+        [self setCollectionViewLayout: layout];
+
+        if ([coder containsValueForKey: @"NSBackgroundColors"]) {
+            id colors = [coder decodeObjectForKey: @"NSBackgroundColors"];
+            if ([colors isKindOfClass: [NSArray class]]) {
+                NSMutableArray *validColors = [NSMutableArray arrayWithCapacity: [colors count]];
+                for (id c in colors)
+                    if ([c isKindOfClass: [NSColor class]])
+                        [validColors addObject: c];
+                [self setBackgroundColors: validColors];
+            }
+        }
+        if ([coder containsValueForKey: @"NSSelectable"])
+            _isSelectable = [coder decodeBoolForKey: @"NSSelectable"];
+        if ([coder containsValueForKey: @"NSAllowsMultipleSelection"])
+            _allowsMultipleSelection = [coder decodeBoolForKey: @"NSAllowsMultipleSelection"];
+        if ([coder containsValueForKey: @"NSAllowsEmptySelection"])
+            _disallowsEmptySelection = ![coder decodeBoolForKey: @"NSAllowsEmptySelection"];
+        if ([coder containsValueForKey: @"NSMinItemSize"])
+            _minItemSize = [coder decodeSizeForKey: @"NSMinItemSize"];
+        if ([coder containsValueForKey: @"NSMaxItemSize"])
+            _maxItemSize = [coder decodeSizeForKey: @"NSMaxItemSize"];
+        if ([coder containsValueForKey: @"NSMaxNumberOfRows"]) {
+            NSInteger rows = [coder decodeIntegerForKey: @"NSMaxNumberOfRows"];
+            _maxNumberOfRows = rows > 0 ? (NSUInteger) rows : 0;
+        }
+        if ([coder containsValueForKey: @"NSMaxNumberOfColumns"]) {
+            NSInteger cols = [coder decodeIntegerForKey: @"NSMaxNumberOfColumns"];
+            _maxNumberOfColumns = cols > 0 ? (NSUInteger) cols : 0;
+        }
+        if ([coder containsValueForKey: @"NSItemPrototype"]) {
+            id proto = [coder decodeObjectForKey: @"NSItemPrototype"];
+            if ([proto isKindOfClass: [NSCollectionViewItem class]])
+                [self setItemPrototype: proto];
+        }
+    } else {
+        Class cls = [self class];
+        [self release];
         [NSException raise: NSInvalidArgumentException
                     format: @"-[%@ %s] is not implemented for coder %@",
-                            [self class], sel_getName(_cmd), coder];
+                            cls, sel_getName(_cmd), coder];
+    }
 
     return self;
 }
@@ -276,6 +408,24 @@ static NSInteger compareZIndex(id first, id second, void *context)
     return nil;
 }
 
+- (void) _enqueueSupplementaryViews: (NSDictionary *) views {
+    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
+    for (NSString *skey in [[views allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
+        NSView *view = [views objectForKey: skey];
+        [view removeFromSuperview];
+        _NSCollectionViewSupplementaryToken *token = objc_getAssociatedObject(view, &kCVSuppViewTokenKey);
+        if (token == nil || suppState == nil || [suppState->tokens objectForKey: token->regKey] != token)
+            continue;
+        NSMutableArray *queue = [suppState->reuseQueues objectForKey: token->regKey];
+        if (queue == nil) {
+            queue = [NSMutableArray array];
+            [suppState->reuseQueues setObject: queue forKey: token->regKey];
+        }
+        if (![queue containsObject: view])
+            [queue addObject: view];
+    }
+}
+
 - (void) dealloc {
     [_content release];
     [_itemPrototype release];
@@ -303,6 +453,13 @@ static NSInteger compareZIndex(id first, id second, void *context)
     [_dropIndexPath release];
     [_dropTargetItem release];
     [_dropGapIndicator release];
+    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
+    if (suppState != nil) {
+        [suppState->shown removeAllObjects];
+        [suppState->reuseQueues removeAllObjects];
+        [suppState->tokens removeAllObjects];
+        objc_setAssociatedObject(self, &kCVSuppStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     [super dealloc];
 }
 
@@ -321,6 +478,11 @@ static NSInteger compareZIndex(id first, id second, void *context)
     [_collectionViewLayout _setCollectionView: self];
     [self _enqueueItems: [[_loadedItems copy] autorelease]];
     [_loadedItems removeAllObjects];
+    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
+    if (suppState != nil && [suppState->shown count] > 0) {
+        [self _enqueueSupplementaryViews: [[suppState->shown copy] autorelease]];
+        [suppState->shown removeAllObjects];
+    }
     _needsPrepareLayout = YES;
     [self setNeedsLayout: YES];
 }
@@ -479,6 +641,69 @@ static NSInteger compareZIndex(id first, id second, void *context)
     if (_loadedItems == nil)
         _loadedItems = [[NSMutableDictionary alloc] init];
     [_loadedItems setDictionary: shown];
+
+    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
+    BOOL handlesSupp = [_dataSource respondsToSelector: @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:)];
+    if (suppState != nil && [suppState->shown count] > 0) {
+        NSMutableDictionary *leavingSupp = [[suppState->shown mutableCopy] autorelease];
+        if (handlesSupp) {
+            for (NSCollectionViewLayoutAttributes *attributes in elements) {
+                if (attributes.representedElementCategory != NSCollectionElementCategorySupplementaryView)
+                    continue;
+                if (attributes.indexPath != nil && attributes.representedElementKind != nil)
+                    [leavingSupp removeObjectForKey: cvSuppIndexKey(attributes.representedElementKind, attributes.indexPath)];
+            }
+        }
+        if ([leavingSupp count] > 0) {
+            [suppState->shown removeObjectsForKeys: [leavingSupp allKeys]];
+            [self _enqueueSupplementaryViews: leavingSupp];
+        }
+    }
+    if (handlesSupp) {
+        NSMutableDictionary *prevSupp = suppState != nil ? [[suppState->shown mutableCopy] autorelease] : nil;
+        NSMutableDictionary *nextSupp = [NSMutableDictionary dictionary];
+        for (NSCollectionViewLayoutAttributes *attributes in elements) {
+            if (attributes.representedElementCategory != NSCollectionElementCategorySupplementaryView)
+                continue;
+            NSIndexPath *path = attributes.indexPath;
+            NSString *kind = attributes.representedElementKind;
+            if (path == nil || kind == nil)
+                continue;
+            NSString *skey = cvSuppIndexKey(kind, path);
+            if ([nextSupp objectForKey: skey] != nil)
+                continue;
+            NSView *sview = prevSupp != nil ? [prevSupp objectForKey: skey] : nil;
+            if (sview != nil) {
+                [prevSupp removeObjectForKey: skey];
+            } else {
+                sview = [_dataSource collectionView: self
+                    viewForSupplementaryElementOfKind: kind
+                                          atIndexPath: path];
+            }
+            if (sview == nil)
+                continue;
+            [nextSupp setObject: sview forKey: skey];
+            if ([sview superview] != self)
+                [self addSubview: sview];
+            [sview setFrame: attributes.frame];
+            [sview setAlphaValue: attributes.alpha];
+            [sview setHidden: attributes.hidden];
+            if ([sview respondsToSelector: @selector(applyLayoutAttributes:)])
+                [(id) sview applyLayoutAttributes: attributes];
+            [zIndexes setObject: [NSNumber numberWithInteger: attributes.zIndex]
+                         forKey: [NSValue valueWithNonretainedObject: sview]];
+            if (attributes.zIndex != 0)
+                ordered = YES;
+        }
+        if ([nextSupp count] > 0) {
+            if (suppState == nil)
+                suppState = cvSuppState(self, YES);
+            [suppState->shown setDictionary: nextSupp];
+        } else if (suppState != nil) {
+            [suppState->shown removeAllObjects];
+        }
+    }
+
     if (ordered)
         [self sortSubviewsUsingFunction: compareZIndex context: zIndexes];
     [self _placeBackgroundView];
@@ -524,6 +749,11 @@ static NSInteger compareZIndex(id first, id second, void *context)
         [NSException raise:NSInvalidArgumentException format:@"collection data source lacks required methods"];
     [self _enqueueItems: [[_loadedItems copy] autorelease]];
     [_loadedItems removeAllObjects];
+    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
+    if (suppState != nil && [suppState->shown count] > 0) {
+        [self _enqueueSupplementaryViews: [[suppState->shown copy] autorelease]];
+        [suppState->shown removeAllObjects];
+    }
     // QUIRK: any reload empties the selection. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's tests/collection-view.md).
     // Test: appkit-collection-view-selection.m test_reload_drops_selection
     [self _setSelection: [NSSet set]];
@@ -1463,6 +1693,92 @@ static NSInteger compareIndexPaths(id first, id second, void *context)
         _itemIdentifiers = [[NSMutableDictionary alloc] init];
     [_itemIdentifiers setObject: identifier forKey: [NSValue valueWithNonretainedObject: item]];
     return item;
+}
+
+- (void) _registerSupplementarySource: (id) source
+                                isClass: (BOOL) isClass
+                                forKind: (NSCollectionViewSupplementaryElementKind) kind
+                         withIdentifier: (NSUserInterfaceItemIdentifier) identifier
+{
+    if (kind == nil || identifier == nil)
+        return;
+    NSString *key = cvSuppRegKey(kind, identifier);
+    _NSCollectionViewSupplementaryState *state = cvSuppState(self, source != nil);
+    if (state == nil)
+        return;
+    NSMutableDictionary *primary = isClass ? state->classes : state->nibs;
+    NSMutableDictionary *secondary = isClass ? state->nibs : state->classes;
+    if (source != nil) {
+        [state->reuseQueues removeObjectForKey: key];
+        [primary setObject: source forKey: key];
+        [secondary removeObjectForKey: key];
+        _NSCollectionViewSupplementaryToken *token = [[[_NSCollectionViewSupplementaryToken alloc] initWithRegKey: key] autorelease];
+        [state->tokens setObject: token forKey: key];
+    } else if ([primary objectForKey: key] != nil) {
+        [state->reuseQueues removeObjectForKey: key];
+        [primary removeObjectForKey: key];
+        [state->tokens removeObjectForKey: key];
+    }
+}
+
+- (void) registerClass: (Class) viewClass
+    forSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                withIdentifier: (NSUserInterfaceItemIdentifier) identifier
+{
+    [self _registerSupplementarySource: viewClass isClass: YES forKind: kind withIdentifier: identifier];
+}
+
+- (void) registerNib: (NSNib *) nib
+    forSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                withIdentifier: (NSUserInterfaceItemIdentifier) identifier
+{
+    [self _registerSupplementarySource: nib isClass: NO forKind: kind withIdentifier: identifier];
+}
+
+- (NSView *) makeSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) elementKind
+                          withIdentifier: (NSUserInterfaceItemIdentifier) identifier
+                            forIndexPath: (NSIndexPath *) indexPath
+{
+    if (elementKind == nil || identifier == nil)
+        return nil;
+    NSString *key = cvSuppRegKey(elementKind, identifier);
+    _NSCollectionViewSupplementaryState *state = cvSuppState(self, NO);
+    if (state == nil)
+        return nil;
+
+    NSMutableArray *queue = [state->reuseQueues objectForKey: key];
+    if ([queue count] > 0) {
+        NSView *view = [[[queue objectAtIndex: 0] retain] autorelease];
+        [queue removeObjectAtIndex: 0];
+        [view prepareForReuse];
+        [view setHidden: NO];
+        return view;
+    }
+
+    Class viewClass = [state->classes objectForKey: key];
+    NSNib *nib = [state->nibs objectForKey: key];
+    NSView *view = nil;
+    if (viewClass != Nil) {
+        view = [[[viewClass alloc] initWithFrame: NSZeroRect] autorelease];
+    } else if (nib != nil) {
+        NSArray *objects = nil;
+        if ([nib instantiateWithOwner: nil topLevelObjects: &objects]) {
+            for (id object in objects) {
+                if ([object isKindOfClass: [NSView class]]) {
+                    view = object;
+                    break;
+                }
+            }
+        }
+    }
+    if (view != nil) {
+        if ([view identifier] == nil)
+            [view setIdentifier: identifier];
+        _NSCollectionViewSupplementaryToken *token = [state->tokens objectForKey: key];
+        if (token != nil)
+            objc_setAssociatedObject(view, &kCVSuppViewTokenKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return view;
 }
 
 @end

@@ -83,6 +83,8 @@ typedef NS_ENUM(NSInteger, NSCollectionViewScrollDirection) {
 @property NSCollectionViewScrollDirection scrollDirection;
 @property NSSize headerReferenceSize;
 @property NSSize footerReferenceSize;
+@property BOOL sectionHeadersPinToVisibleBounds;
+@property BOOL sectionFootersPinToVisibleBounds;
 
 @end
 

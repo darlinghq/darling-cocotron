@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSCollectionViewLayout, NSCollectionView, NSCollectionViewLayoutAttributes, NSNib, NSDraggingSession;
 @protocol NSCollectionViewDelegate;
+typedef NSString *NSCollectionViewSupplementaryElementKind NS_SWIFT_BRIDGED_TYPEDEF;
 typedef NS_ENUM(NSInteger, NSCollectionViewDropOperation) {
     NSCollectionViewDropOn = 0,
     NSCollectionViewDropBefore = 1,
@@ -48,9 +49,10 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
 - (NSCollectionViewItem *)collectionView:(NSCollectionView *)view itemForRepresentedObjectAtIndexPath:(NSIndexPath *)path;
 @optional
 - (NSInteger)numberOfSectionsInCollectionView:(NSCollectionView *)view;
+- (NSView *)collectionView:(NSCollectionView *)collectionView
+    viewForSupplementaryElementOfKind:(NSCollectionViewSupplementaryElementKind)kind
+                          atIndexPath:(NSIndexPath *)indexPath;
 @end
-
-typedef NSString *NSCollectionViewSupplementaryElementKind NS_SWIFT_BRIDGED_TYPEDEF;
 
 @interface NSCollectionView : NSView <NSDraggingSource> {
     NSArray *_content;
@@ -145,6 +147,15 @@ typedef NSString *NSCollectionViewSupplementaryElementKind NS_SWIFT_BRIDGED_TYPE
 - (void) registerNib: (NSNib *) nib forItemWithIdentifier: (NSString *) identifier;
 - (NSCollectionViewItem *) makeItemWithIdentifier: (NSString *) identifier
                                      forIndexPath: (NSIndexPath *) indexPath;
+- (void) registerClass: (Class) viewClass
+    forSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                withIdentifier: (NSUserInterfaceItemIdentifier) identifier;
+- (void) registerNib: (NSNib *) nib
+    forSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                withIdentifier: (NSUserInterfaceItemIdentifier) identifier;
+- (NSView *) makeSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) elementKind
+                          withIdentifier: (NSUserInterfaceItemIdentifier) identifier
+                            forIndexPath: (NSIndexPath *) indexPath;
 
 - (NSArray<NSCollectionViewItem *> *) visibleItems;
 - (NSSet<NSIndexPath *> *) indexPathsForVisibleItems;
