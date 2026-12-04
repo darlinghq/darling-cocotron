@@ -114,6 +114,7 @@ NSString *const NSTouchBarItemIdentifierTextList =
 
 - (void) _continuousSpellCheckWithInvalidatedRange: (NSRange) range;
 - (void) _continuousSpellCheck;
+- (void) _registerAttributesUndoForRange: (NSRange) range;
 @end
 
 @interface _NSFindPanelController : NSObject
@@ -2735,9 +2736,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     return result;
 }
 
-// Add attributes with undo support
-- (void) _addAttributes: (NSDictionary *) attributes range: (NSRange) range {
-    // An empty range changes nothing, so there is nothing to record for undo.
+// Records the attributes of the range for undo, as one step; call it before changing them. An empty range changes nothing,
+// so there is nothing to record (recording asks the storage for attributes at the start of the range, which an empty storage
+// does not have).
+- (void) _registerAttributesUndoForRange: (NSRange) range {
     if (NS_EXTRA(NSTextView, self)->_allowsUndo && self.undoManager && range.length > 0) {
         [self breakUndoCoalescing];
 
@@ -2748,6 +2750,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         [[self.undoManager prepareWithInvocationTarget: undoSetAttributes]
                 undoRedo: self.textStorage];
     }
+}
+
+// Add attributes with undo support
+- (void) _addAttributes: (NSDictionary *) attributes range: (NSRange) range {
+    [self _registerAttributesUndoForRange: range];
     [[self textStorage] addAttributes: attributes range: range];
 }
 
@@ -2762,17 +2769,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
 // Remove attributes with undo support
 - (void) _removeAttribute: (NSString *) key range: (NSRange) range {
-    // An empty range changes nothing, so there is nothing to record for undo.
-    if (NS_EXTRA(NSTextView, self)->_allowsUndo && self.undoManager && range.length > 0) {
-        [self breakUndoCoalescing];
-
-        NSUndoSetAttributes *undoSetAttributes = [[[NSUndoSetAttributes alloc]
-                initWithAffectedRange: range
-                        layoutManager: self.layoutManager
-                          undoManager: self.undoManager] autorelease];
-        [[self.undoManager prepareWithInvocationTarget: undoSetAttributes]
-                undoRedo: self.textStorage];
-    }
+    [self _registerAttributesUndoForRange: range];
     [[self textStorage] removeAttribute: key range: range];
 }
 
@@ -5284,15 +5281,7 @@ enum {
     if (range.length > 0) {
         if (![self shouldChangeTextInRange: range replacementString: nil])
             return;
-        if (NS_EXTRA(NSTextView, self)->_allowsUndo && self.undoManager) {
-            [self breakUndoCoalescing];
-            NSUndoSetAttributes *undoSetAttributes = [[[NSUndoSetAttributes alloc]
-                    initWithAffectedRange: range
-                            layoutManager: self.layoutManager
-                              undoManager: self.undoManager] autorelease];
-            [[self.undoManager prepareWithInvocationTarget: undoSetAttributes]
-                    undoRedo: storage];
-        }
+        [self _registerAttributesUndoForRange: range];
         [storage setBaseWritingDirection: direction range: range];
         [self didChangeText];
     }
