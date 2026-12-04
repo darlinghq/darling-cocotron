@@ -5,7 +5,8 @@
 // + (instancetype) imageWithSymbolName:(NSString *) name variableValue:(double) value;
 // as a symbol image from a symbol name and a variable value between 0 and 1; the value
 // matters only for symbols that support variable rendering. Darling has no symbol
-// artwork and loads no symbols of an application's own, so the image is the one
+// artwork, so for a name that is not an image set of the main bundle's asset catalog
+// (tests/appkit-nsimage-symbol-name-catalog.m) the image is the one
 // +imageWithSystemSymbolName:variableValue:accessibilityDescription: returns. What is
 // checked: a non-empty name gives an image of non-zero size; the value is accepted
 // inside and outside 0..1 without an exception.

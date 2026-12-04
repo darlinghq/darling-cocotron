@@ -2510,9 +2510,28 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                   accessibilityDescription: description];
 }
 
+// A symbol of the application's own is an image set of the main bundle's asset catalog, which is
+// looked up first; a name that is not there is a system symbol (our own drawing, else the placeholder).
+// Darling has no symbol artwork, so the catalog's renditions are used as they are (all weights and
+// scales kept; the image picks among them when drawn). The image is a plain NSImage, whatever the
+// receiving class.
+// QUIRK: the documentation of the symbolName initializer describes its bundle parameter as "The bundle
+// containing the image file or asset catalog", which is the source for looking in a bundle's asset
+// catalog (ladder rung 3). A third-party application calls this method for names that only its own
+// catalog defines, and system names through the system symbol method; under Darling the former showed
+// blank squares while the catalog images drew correctly (runtime observation, rung 4). That the main
+// bundle is the one searched, that its names win over system names, and that only the asset catalog
+// is searched are inferred, not verified on macOS.
+// GUESS: the image is a template, as a symbol image is; a multicolor custom symbol loses its colors.
+// Test: tests/appkit-nsimage-symbol-name-catalog.m
 + (instancetype) imageWithSymbolName: (NSString *) name
                        variableValue: (double) value
 {
+    NSImage *image = [[NSAssetCatalog catalogForBundle: [NSBundle mainBundle]] imageNamed: name];
+    if (image != nil) {
+        [image setTemplate: YES];
+        return image;
+    }
     return [self imageWithSystemSymbolName: name
                              variableValue: value
                   accessibilityDescription: nil];

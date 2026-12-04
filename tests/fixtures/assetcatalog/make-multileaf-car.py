@@ -171,7 +171,11 @@ def build():
     ))
     key_format_block = blocks.add(key_format)
     variables = [(b'FACETKEYS', facets), (b'KEYFORMAT', key_format_block), (b'RENDITIONS', renditions)]
+    return package(blocks, variables)
 
+
+def package(blocks, variables):
+    """The BOM file of the blocks and the named variables (name, block)."""
     body = bytearray()
     entries = [(0, 0)]
     for data in blocks.data[1:]:
