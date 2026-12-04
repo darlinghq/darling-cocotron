@@ -16,6 +16,7 @@
 */
 
 #import <Foundation/NSObject.h>
+#import <Foundation/NSString.h>
 
 // QuartzCore's private package class (FindMy binds it at launch). Nothing public describes its interface, so
 // the class exists for clients that link it and answers no selector of its own: a message to it fails as an
@@ -26,6 +27,9 @@
 // The private package type constant FindMy imports. Observed on a real Mac (macOS 26.1, probe 11 section 1,
 // darling_probe11.txt line 39): an NSString constant whose value is the string below.
 NSString *const kCAPackageTypeCAMLBundle = @"com.apple.coreanimation-bundle";
+
+// Private package type constant for XML-based Core Animation packages, sibling to kCAPackageTypeCAMLBundle.
+NSString *const kCAPackageTypeCAMLFile = @"com.apple.coreanimation-xml";
 
 @implementation CAPackage
 @end
