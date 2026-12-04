@@ -22,10 +22,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSUserInterfaceValidation.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSObject.h>
+#import <Foundation/NSSet.h>
 
-@class NSString, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView, NSItemBadge;
+@class NSString, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView, NSItemBadge, NSColor;
 
 NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, NSToolbarItemStyle) {
+    NSToolbarItemStylePlain = 0,
+    NSToolbarItemStyleProminent = 1
+};
 
 typedef NSInteger NSToolbarItemVisibilityPriority NS_TYPED_EXTENSIBLE_ENUM;
 
@@ -76,6 +82,12 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier;
     BOOL _isEnabled;
     BOOL _bordered;
     NSItemBadge *_badge;
+    BOOL _hidden;
+    BOOL _navigational;
+    NSString *_title;
+    NSSet<NSString *> *_possibleLabels;
+    NSColor *_backgroundTintColor;
+    NSToolbarItemStyle _style;
     NS_EXTRA_IVARS_END(NSToolbarItem)
 }
 
@@ -105,6 +117,12 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier;
 @property(nonatomic, getter=isEnabled) BOOL enabled;
 @property(nullable, nonatomic, copy) NSString *toolTip;
 @property(nullable, nonatomic, copy) NSItemBadge *badge API_AVAILABLE(macos(26.0));
+@property(nonatomic, getter=isHidden) BOOL hidden API_AVAILABLE(macos(15.0));
+@property(nonatomic, getter=isNavigational) BOOL navigational API_AVAILABLE(macos(11.0));
+@property(null_resettable, nonatomic, copy) NSString *title API_AVAILABLE(macos(10.15));
+@property(nonatomic, copy) NSSet<NSString *> *possibleLabels API_AVAILABLE(macos(13.0));
+@property(nullable, nonatomic, copy) NSColor *backgroundTintColor API_AVAILABLE(macos(26.0));
+@property(nonatomic) NSToolbarItemStyle style API_AVAILABLE(macos(15.0));
 
 - (void) setTarget: (nullable id) target;
 

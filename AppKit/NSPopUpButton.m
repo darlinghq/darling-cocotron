@@ -76,18 +76,20 @@ static NSString *const NSPopUpButtonBindingObservationContext =
 }
 
 - (void) dealloc {
-    NS_DURING [self removeObserver: self forKeyPath: @"cell.selectedItem"];
-    [self removeObserver: self forKeyPath: @"cell.menu.itemArray"];
-    NS_HANDLER
-    NS_ENDHANDLER
-
     if (NS_EXTRA_ALLOCATED(NSPopUpButton, self)) {
+        if (NS_EXTRA(NSPopUpButton, self)->_observerAdded) {
+            NS_DURING
+            [self removeObserver: self forKeyPath: @"cell.selectedItem"];
+            [self removeObserver: self forKeyPath: @"cell.menu.itemArray"];
+            NS_HANDLER
+            NS_ENDHANDLER
+        }
         [NS_EXTRA(NSPopUpButton, self)->_unmatchedItem release];
         [NS_EXTRA(NSPopUpButton, self)->_unmatchedObject release];
         [NS_EXTRA(NSPopUpButton, self)->_selectionBindings release];
     }
-            NS_EXTRA_FREE(NSPopUpButton, self);
-            [super dealloc];
+    NS_EXTRA_FREE(NSPopUpButton, self);
+    [super dealloc];
 }
 
 - (BOOL) pullsDown {

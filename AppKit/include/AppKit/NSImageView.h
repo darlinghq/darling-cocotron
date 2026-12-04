@@ -22,6 +22,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSControl.h>
 #import <AppKit/NSImageCell.h>
 
+@class NSColor;
+
 // Legacy ObjC ABI (i386): instance size must stay 0x68, Apple's; these ivars
 // sit at Apple's offsets. New state needs an extra ivars struct
 // (AppKitIvarLayout.h), never a new ivar.
@@ -42,6 +44,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSImageFrameStyle imageFrameStyle;
 @property(nonatomic) NSImageScaling imageScaling;
 @property(nonatomic, getter=isEditable) BOOL editable;
+@property(nullable, copy) NSColor *contentTintColor API_AVAILABLE(macos(10.14));
 
 @end
 

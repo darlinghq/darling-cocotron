@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 
 NSNotificationName NSPopUpButtonCellWillPopUpNotification =
         @"NSPopUpButtonCellWillPopUpNotification";
@@ -96,6 +97,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     NSPopUpButtonCell *copy = [super copyWithZone: zone];
 
     NS_EXTRA_COPY(NSPopUpButtonCell, copy, self);
+    NS_EXTRA(NSPopUpButtonCell, copy)->_delegate = nil;
+    objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, copy)->_delegate, [self delegate]);
     copy->_menu = [_menu copy];
 
     return copy;
@@ -128,6 +131,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(NSPopUpButtonCell, self))
+        objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate, nil);
     [_menu release];
     NS_EXTRA_FREE(NSPopUpButtonCell, self);
     [super dealloc];
@@ -877,6 +882,14 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         NS_EXTRA(NSPopUpButtonCell, self)->_syncTitleNeeded = NO;
 
     }
+}
+
+- (id) delegate {
+    return objc_loadWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate);
+}
+
+- (void) setDelegate: (id) delegate {
+    objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate, delegate);
 }
 
 @end

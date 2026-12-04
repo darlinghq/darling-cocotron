@@ -69,6 +69,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(getter=isAlternate) BOOL alternate;
 @property BOOL allowsKeyEquivalentWhenHidden;
+@property BOOL allowsAutomaticKeyEquivalentLocalization API_AVAILABLE(macos(12.0));
+@property BOOL allowsAutomaticKeyEquivalentMirroring API_AVAILABLE(macos(12.0));
 @property(nullable, retain) NSView *view;
 @property(nullable, retain) NSMenuItemBadge *badge;
 
@@ -84,6 +86,7 @@ NS_ASSUME_NONNULL_BEGIN
 // The item whose submenu holds this item, nil for an item of a top-level menu.
 @property(nullable, readonly, nonatomic) NSMenuItem *parentItem;
 @property(nonatomic, copy) NSString *title;
+@property(nullable, nonatomic, copy) NSString *subtitle API_AVAILABLE(macos(14.4));
 @property(nullable, nonatomic, copy) NSAttributedString *attributedTitle;
 - (null_unspecified NSString *) mnemonic;
 @property(nonatomic) unsigned mnemonicLocation;

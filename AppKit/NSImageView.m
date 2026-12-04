@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
 
 @implementation NSImageView
 
@@ -184,6 +185,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setImageScaling: (NSImageScaling) scaling {
     [_cell setImageScaling: scaling];
+    [self setNeedsDisplay: YES];
+}
+
+static char imageViewContentTintColorKey;
+
+- (NSColor *) contentTintColor {
+    return objc_getAssociatedObject(self, &imageViewContentTintColorKey);
+}
+
+- (void) setContentTintColor: (NSColor *) color {
+    objc_setAssociatedObject(self, &imageViewContentTintColorKey, color,
+                             OBJC_ASSOCIATION_COPY);
     [self setNeedsDisplay: YES];
 }
 
