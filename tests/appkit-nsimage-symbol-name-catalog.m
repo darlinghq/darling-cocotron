@@ -15,9 +15,8 @@
 //    template image, and -imageWithSymbolConfiguration: keeps its representations;
 //  - such a name wins over a drawn symbol of the same name ("globe"), while the system symbol method, given the
 //    same name, still gives the drawing;
-//  - QUIRK: a name that is not in the catalog ('star') gives the system symbol image, and a name that is neither
-//    gives the generic placeholder: a drawn representation, a template. macOS answers nil for both; Darling keeps
-//    the answer this method always gave (placeholder pins, not documented behaviour);
+//  - a name that is not in the catalog gives nil, whether it names a system symbol Darling draws ('star') or
+//    nothing at all, as on macOS;
 //  - an empty name gives nil.
 // Usage: appkit-nsimage-symbol-name-catalog <path of Assets-symbolnames.car>
 // Build: clang -framework AppKit appkit-nsimage-symbol-name-catalog.m (no ARC)
@@ -43,7 +42,7 @@ static BOOL hasBitmap(NSImage *image, NSInteger width, NSInteger height) {
     return NO;
 }
 
-// Whether every representation is a drawn one (the generic placeholder or a symbol drawing).
+// Whether every representation is a drawn one (a symbol drawing).
 static BOOL onlyDrawn(NSImage *image) {
     if ([[image representations] count] == 0)
         return NO;
@@ -83,21 +82,11 @@ static void test_catalog_names(void) {
 }
 
 static void test_system_names(void) {
-    NSImage *star = [NSImage imageWithSymbolName: @"star" variableValue: 0.5];
+    // Not in the catalog: nil, also for a system symbol that the system symbol method answers.
     NSImage *system = [NSImage imageWithSystemSymbolName: @"star" variableValue: 0.5 accessibilityDescription: nil];
-    CHECK(star != nil && system != nil);
-    CHECK(onlyDrawn(star));
-    CHECK([star isTemplate]);
-    CHECK(sameSize(star, system));
-
-    NSImage *missing = [NSImage imageWithSymbolName: @"no.such.symbol" variableValue: 0.5];
-    NSImage *placeholder = [NSImage imageWithSystemSymbolName: @"no.such.symbol" variableValue: 0.5
-                                     accessibilityDescription: nil];
-    CHECK(missing != nil && placeholder != nil);
-    CHECK(onlyDrawn(missing));
-    CHECK([missing isTemplate]);
-    CHECK(sameSize(missing, placeholder));
-
+    CHECK(system != nil);
+    CHECK([NSImage imageWithSymbolName: @"star" variableValue: 0.5] == nil);
+    CHECK([NSImage imageWithSymbolName: @"no.such.symbol" variableValue: 0.5] == nil);
     CHECK([NSImage imageWithSymbolName: @"" variableValue: 0.5] == nil);
 }
 
