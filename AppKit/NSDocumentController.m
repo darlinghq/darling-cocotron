@@ -1260,6 +1260,7 @@ static NSError *UntitledDocumentError(void) {
         [array removeLastObject];
 
     [[NSUserDefaults standardUserDefaults] setObject: array forKey: key];
+    [[NSUserDefaults standardUserDefaults] synchronize];
     [self _updateRecentDocumentsMenu];
 }
 
@@ -1279,6 +1280,7 @@ static NSError *UntitledDocumentError(void) {
 
     [[NSUserDefaults standardUserDefaults] setObject: array
                                               forKey: @"NSRecentDocumentPaths"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
     [self _updateRecentDocumentsMenu];
 }
 

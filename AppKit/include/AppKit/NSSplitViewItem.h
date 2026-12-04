@@ -21,6 +21,7 @@
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSLayoutConstraint.h>
+#import <AppKit/NSWindow.h>
 
 @class NSViewController;
 
@@ -54,6 +55,8 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
     NSSplitViewItemCollapseBehavior _collapseBehavior;
     BOOL _springLoaded;
     BOOL _allowsFullHeightLayout;
+    NSTitlebarSeparatorStyle _titlebarSeparatorStyle;
+    BOOL _automaticallyAdjustsSafeAreaInsets;
     NS_EXTRA_IVARS_END(NSSplitViewItem)
 }
 
@@ -84,8 +87,13 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
 @property(getter=isSpringLoaded) BOOL springLoaded;
 // Default YES.
 @property BOOL allowsFullHeightLayout;
+// Default NSTitlebarSeparatorStyleAutomatic.
+@property NSTitlebarSeparatorStyle titlebarSeparatorStyle;
+// Default NO.
+@property BOOL automaticallyAdjustsSafeAreaInsets;
 
 // Changes apply immediately; there are no animations.
 - (instancetype) animator;
+- (BOOL) isAnimating;
 
 @end

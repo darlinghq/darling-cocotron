@@ -1,34 +1,22 @@
-#import <AppKit/NSView.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSGridView.h>
 
 const CGFloat NSGridViewSizeForContent = 0;
 
-@interface NSGridView : NSView {
-    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 48)
-}
-@end
-@interface NSGridCell : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 44)
-}
-@end
-@interface NSGridColumn : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSGridColumnReserved, 44)
-}
-@end
-@interface NSGridRow : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSGridRowReserved, 52)
-}
-@end
-
 @implementation NSGridView
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    return [super initWithCoder: coder];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+}
+
+- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
+- (void) forwardInvocation: (NSInvocation *) anInvocation {
     NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
 }
 
@@ -36,13 +24,20 @@ const CGFloat NSGridViewSizeForContent = 0;
 
 @implementation NSGridCell
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    (void) coder;
+    return [super init];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    (void) coder;
+}
+
+- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
+- (void) forwardInvocation: (NSInvocation *) anInvocation {
     NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
 }
 
@@ -50,13 +45,20 @@ const CGFloat NSGridViewSizeForContent = 0;
 
 @implementation NSGridColumn
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    (void) coder;
+    return [super init];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    (void) coder;
+}
+
+- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
+- (void) forwardInvocation: (NSInvocation *) anInvocation {
     NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
 }
 
@@ -64,13 +66,20 @@ const CGFloat NSGridViewSizeForContent = 0;
 
 @implementation NSGridRow
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    (void) coder;
+    return [super init];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    (void) coder;
+}
+
+- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
     return [NSMethodSignature signatureWithObjCTypes: "v@:"];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
+- (void) forwardInvocation: (NSInvocation *) anInvocation {
     NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
 }
 
