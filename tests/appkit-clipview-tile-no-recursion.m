@@ -28,6 +28,8 @@ int main(void) {
         [NSApplication sharedApplication];
         CountingScrollView *sv = [[[CountingScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 120)] autorelease];
         [sv setHasVerticalScroller:YES];
+        // Legacy scrollers take room from the content view (overlay scrollers, the default on a recent macOS, do not).
+        [sv setScrollerStyle:NSScrollerStyleLegacy];
         [sv setAutohidesScrollers:YES];
 
         NSView *doc = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 60)] autorelease];
