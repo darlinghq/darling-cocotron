@@ -57,6 +57,18 @@ int main(void) {
         [doc setFrameSize:NSMakeSize(200, 40)];
         EXPECT(sv->tileCount >= 1);
         EXPECT(NSWidth([[sv contentView] frame]) >= widthWithoutScroller - 0.5);
+
+        // 4. Setting the document view lays out the scroll view: the header of a table is placed on top
+        // of the content, with nothing but the scroll view's own size changing (macOS 10.14.4 and 26.7.3).
+        NSScrollView *tableScroll = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)] autorelease];
+        NSTableView *table = [[[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)] autorelease];
+        NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier:@"c"] autorelease];
+        [table addTableColumn:column];
+        [tableScroll setDocumentView:table];
+        NSRect header = [[table headerView] convertRect:[[table headerView] bounds] toView:tableScroll];
+        EXPECT(NSHeight(header) > 0);
+        EXPECT(NSWidth(header) == 300);
+        EXPECT(NSMinY(header) == 0 || NSMaxY(header) == 200); // on top: flipped or not
     }
     if (g_failures) {
         fprintf(stderr, "FAIL: %d failure(s)\n", g_failures);
