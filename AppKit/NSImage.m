@@ -2452,9 +2452,14 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 // catalog). A few symbols that apps commonly use have simple drawings of our
 // own (NSImageSymbolGlyphs.m); every other system symbol is drawn as the same
 // generic template glyph: a rounded square outline. Both are sized like a
-// symbol at the configured point size. Apple returns nil for names it doesn't
-// know; here only nil or empty names do, because there is no symbol list to
-// check against and apps usually expect an image for the names they ship with.
+// symbol at the configured point size.
+// DELIBERATE DEPARTURE from the documented contract, for a maintainer decision (AGENTS.md section 10): a nil or
+// empty name gives nil, any other name without a drawing of ours gets the placeholder. The documentation
+// (https://developer.apple.com/documentation/appkit/nsimage/init(systemsymbolname:accessibilitydescription:))
+// says the result is nil when no suitable image is found, and the Swift initializer is failable. We deviate because
+// the tree has no symbol catalog and cannot tell a valid name it lacks from a name that does not exist. Assumed, not
+// observed on macOS: callers may not expect nil for a valid name. Maintainers: keep the placeholder, or return nil
+// for names with no glyph? Test: tests/appkit-system-symbol-placeholder.m (unknown symbol names get the placeholder)
 + (NSImage *) _systemSymbolImageNamed: (NSString *) name
                           description: (NSString *) description
                         configuration: (NSImageSymbolConfiguration *) configuration
