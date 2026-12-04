@@ -334,12 +334,10 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 
 - (BOOL) isExpandable: (id) item {
     if (!usesDataSourceContent(self)) {
-        // QUIRK: with neither a data source that provides content nor "content" bound
-        // the outline view has no items: nothing is expandable and no item has
-        // children, so an item left from an earlier data source (the data source was
-        // set to nil) raises no exception. Evidence: inference only (tier 5): a
-        // message to a nil data source answers NO / 0, which is how the outline view
-        // reads. Not probed on macOS; needs maintainer approval.
+        // QUIRK: with neither a data source that provides content nor "content" bound the outline view has no
+        // items: nothing is expandable and no item has children, so an item left from an earlier data source (the
+        // data source was set to nil) raises no exception. Not documented. Evidence: black-box observation on macOS
+        // 26.7.3 and 10.14.4 (x86_64 and i386) with the test below (tier 2).
         // Test: tests/appkit-outline-view-nil-data-source.m
         if ([self _binderForBinding: @"content"] == nil)
             return NO;
