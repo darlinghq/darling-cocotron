@@ -106,7 +106,7 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
     NS_EXTRA(NSRuleEditor, self)->_ruleEditorDelegate = delegate;
 }
 
-// Defaults: compound nesting mode, 25pt row height, editable, canRemoveAllRows YES.
+// Defaults (macOS 10.14 and 26): compound nesting mode, 32pt row height, editable, canRemoveAllRows YES.
 - (NSRuleEditorNestingMode) nestingMode {
     NSUInteger stored = NS_EXTRA(NSRuleEditor, self)->_nestingModePlusOne;
     return stored == 0 ? NSRuleEditorNestingModeCompound : (NSRuleEditorNestingMode) (stored - 1);
@@ -118,7 +118,7 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
 
 - (CGFloat) rowHeight {
     CGFloat height = NS_EXTRA(NSRuleEditor, self)->_rowHeight;
-    return height > 0 ? height : 25;
+    return height > 0 ? height : 32;
 }
 
 - (void) setRowHeight: (CGFloat) height {
