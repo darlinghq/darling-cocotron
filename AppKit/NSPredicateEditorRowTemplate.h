@@ -1,11 +1,12 @@
 #import <Foundation/NSObject.h>
+#import <Foundation/NSZone.h>
 #import <Foundation/NSPredicate.h>
 #import <Foundation/NSComparisonPredicate.h>
 #import <AppKit/AppKitIvarLayout.h>
 
 @class NSArray, NSView;
 
-@interface NSPredicateEditorRowTemplate : NSObject {
+@interface NSPredicateEditorRowTemplate : NSObject <NSCoding, NSCopying> {
     NS_LEGACY_IVAR_PAD(_NSPredicateEditorRowTemplateReserved, 32)
     NS_EXTRA_IVARS_BEGIN(NSPredicateEditorRowTemplate)
     NSArray *_leftExpressions;
@@ -16,6 +17,7 @@
     NSUInteger _options;
     NSArray *_compoundTypes;
     NSPredicate *_predicate;
+    NSArray *_templateViews;
     NS_EXTRA_IVARS_END(NSPredicateEditorRowTemplate)
 }
 
