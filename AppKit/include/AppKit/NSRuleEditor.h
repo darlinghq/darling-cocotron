@@ -17,9 +17,49 @@ typedef NS_ENUM(NSUInteger, NSRuleEditorRowType) {
     NSRuleEditorRowTypeCompound,
 };
 
+@protocol NSRuleEditorDelegate;
+@class NSArray, NSIndexSet, NSMutableArray, NSPredicate;
+
 @interface NSRuleEditor : NSControl <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSRuleEditorReserved, 112)
+    NS_LEGACY_IVAR_PAD(_NSRuleEditorReserved, 108)
+    NS_EXTRA_IVARS_BEGIN(NSRuleEditor)
+    NSMutableArray *_rows;
+    NSUInteger _nestingModePlusOne;
+    CGFloat _rowHeight;
+    BOOL _notEditable;
+    BOOL _cannotRemoveAllRows;
+    id _ruleEditorDelegate;
+    NSIndexSet *_selectedRowIndexes;
+    NS_EXTRA_IVARS_END(NSRuleEditor)
 }
+
+- (id) delegate;
+- (void) setDelegate: (id) delegate;
+- (NSRuleEditorNestingMode) nestingMode;
+- (void) setNestingMode: (NSRuleEditorNestingMode) mode;
+- (CGFloat) rowHeight;
+- (void) setRowHeight: (CGFloat) height;
+- (BOOL) isEditable;
+- (void) setEditable: (BOOL) editable;
+- (BOOL) canRemoveAllRows;
+- (void) setCanRemoveAllRows: (BOOL) flag;
+
+- (NSInteger) numberOfRows;
+- (void) addRow: (id) sender;
+- (void) insertRowAtIndex: (NSInteger) rowIndex
+                 withType: (NSRuleEditorRowType) rowType
+            asSubrowOfRow: (NSInteger) parentRow
+                  animate: (BOOL) shouldAnimate;
+- (void) removeRowAtIndex: (NSInteger) rowIndex;
+- (void) removeRowsAtIndexes: (NSIndexSet *) rowIndexes includeSubrows: (BOOL) includeSubrows;
+- (NSRuleEditorRowType) rowTypeForRow: (NSInteger) rowIndex;
+- (NSInteger) parentRowForRow: (NSInteger) rowIndex;
+- (NSIndexSet *) subrowIndexesForRow: (NSInteger) rowIndex;
+- (NSIndexSet *) selectedRowIndexes;
+- (void) selectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
+- (void) reloadPredicate;
+- (void) reloadCriteria;
+- (NSPredicate *) predicate;
 
 @end
 
