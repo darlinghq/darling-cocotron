@@ -246,6 +246,10 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 @end
 
 @interface NSWorkspace (NSApplicationLaunching)
+- (nullable NSRunningApplication *) openURL: (NSURL *) url
+                                    options: (NSWorkspaceLaunchOptions) options
+                              configuration: (NSDictionary<NSString *, id> *) configuration
+                                      error: (NSError **) error;
 // The completion handlers run on a concurrent queue. The running application is nil when the opened
 // application does not connect to the window system.
 - (void) openApplicationAtURL: (NSURL *) applicationURL
