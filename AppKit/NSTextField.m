@@ -198,14 +198,20 @@ NS_EXTRA_DEALLOC(NSTextField)
 }
 
 // With a preferred maximum width, the cell's text wraps at that width: the intrinsic height is
-// that of the wrapped lines and the width that of the widest of them.
+// that of the wrapped lines and the width that of the widest of them. An editable field has no
+// intrinsic width, and its height is that of a single line whatever width it wraps at (black-box
+// observation on macOS 10.14.4 and 26.7.3, tests/appkit-toolbar-item-view-no-compound-resize.m).
 - (NSSize) intrinsicContentSize {
     CGFloat maxWidth = NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth;
     NSCell *cell = [self cell];
 
+    if ([self isEditable]) {
+        NSSize size = [super intrinsicContentSize];
+        size.width = NSViewNoIntrinsicMetric;
+        return size;
+    }
     if (maxWidth > 0 && [cell wraps]) {
         NSSize size = [cell cellSizeForBounds: NSMakeRect(0, 0, maxWidth, NSStringDrawerLargeDimension)];
-
         NSSize inset = [(NSTextFieldCell *) cell _textInsetSize];
 
         return NSMakeSize(ceil(size.width - inset.width), size.height);
@@ -671,8 +677,11 @@ NS_EXTRA_DEALLOC(NSTextField)
 }
 
 - (void) setEditable: (BOOL) flag {
+    BOOL wasEditable = [self isEditable];
     [super setEditable: flag];
     [NS_EXTRA(NSControl, self)->_currentEditor setEditable: [self isEditable]];
+    if (wasEditable != [self isEditable])
+        [self invalidateIntrinsicContentSize];
 }
 
 - (void) setSelectable: (BOOL) flag {
