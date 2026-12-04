@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/NSScroller.h>
 #import <Foundation/NSKeyedArchiver.h>
 
 @interface NSView (NSClipViewInvalidRects)
@@ -313,26 +314,31 @@ static CGFloat constrainedScrollOrigin(CGFloat origin, CGFloat length, CGFloat d
     return [self bounds].origin;
 }
 
-- (void) viewBoundsChanged: (NSNotification *) note {
+static void _syncScrollView(NSClipView *self) {
+    NSScrollView *sv = [[self superview] isKindOfClass: [NSScrollView class]]
+            ? (NSScrollView *) [self superview]
+            : nil;
+    BOOL vHiddenBefore = sv != nil ? [[sv verticalScroller] isHidden] : NO;
+    BOOL hHiddenBefore = sv != nil ? [[sv horizontalScroller] isHidden] : NO;
+
     [self scrollToPoint: [self _scrollPoint]];
 
-    // Be sure our scrollbars are in sync with the new docview bounds
-    if ([[self superview] isKindOfClass: [NSScrollView class]]) {
-        NSScrollView *sv = (NSScrollView *) [self superview];
-        [sv tile]; // tiling might be needed if autohide scrollers is enabled
-        [sv reflectScrolledClipView: self];
-    }
+    if (sv == nil)
+        return;
+
+    [sv reflectScrolledClipView: self];
+    if ([sv autohidesScrollers] &&
+        ([[sv verticalScroller] isHidden] != vHiddenBefore ||
+         [[sv horizontalScroller] isHidden] != hHiddenBefore))
+        [sv tile];
+}
+
+- (void) viewBoundsChanged: (NSNotification *) note {
+    _syncScrollView(self);
 }
 
 - (void) viewFrameChanged: (NSNotification *) note {
-    [self scrollToPoint: [self _scrollPoint]];
-
-    // Be sure our scrollbars are in sync with the new docview frame
-    if ([[self superview] isKindOfClass: [NSScrollView class]]) {
-        NSScrollView *sv = (NSScrollView *) [self superview];
-        [sv tile]; // tiling might be needed if autohide scrollers is enabled
-        [sv reflectScrolledClipView: self];
-    }
+    _syncScrollView(self);
 
     // if the docview doesn't completely fill the clip view, we need a redraw
     // because some of our content has been revealed
