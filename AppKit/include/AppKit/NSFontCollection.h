@@ -68,6 +68,9 @@ typedef NSString *NSFontCollectionActionTypeKey NS_TYPED_ENUM;
 + (nullable NSFontCollection *) fontCollectionWithName: (NSFontCollectionName) name
                                             visibility: (NSFontCollectionVisibility) visibility;
 
+// The names of the collections shown, in any visibility, and the all-fonts collection.
+@property(class, readonly, copy) NSArray<NSFontCollectionName> *allFontCollectionNames;
+
 @property(nullable, readonly, copy) NSArray<NSFontDescriptor *> *queryDescriptors;
 @property(nullable, readonly, copy) NSArray<NSFontDescriptor *> *exclusionDescriptors;
 @property(nullable, readonly, copy) NSArray<NSFontDescriptor *> *matchingDescriptors;

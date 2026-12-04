@@ -428,6 +428,17 @@ static NSFontCollection *collectionForReceiver(Class receiver, NSFontCollection 
     return nil;
 }
 
+// GUESS: the names of the collections shown in any visibility, and the all-fonts name, sorted (the
+// order macOS answers in is not documented).
++ (NSArray *) allFontCollectionNames {
+    NSMutableSet *names = [NSMutableSet setWithObject: NSFontCollectionAllFonts];
+    @synchronized(namedCollections()) {
+        for (size_t i = 0; i < VISIBILITY_COUNT; i++)
+            [names addObjectsFromArray: [collectionsOfVisibility(visibilityBits[i], NO) allKeys]];
+    }
+    return [[names allObjects] sortedArrayUsingSelector: @selector(compare:)];
+}
+
 - (NSArray *) queryDescriptors {
     NSArray *queries = (NSArray *) CTFontCollectionCopyQueryDescriptors((CTFontCollectionRef) [self _coreTextCollection]);
     return [queries autorelease];
