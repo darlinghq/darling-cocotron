@@ -549,6 +549,40 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
     return 0xFFFF;
 }
 
+// QUIRK: whether a key event matches a key equivalent and the modifier mask of an item. The key equivalent is
+// compared as a whole string with the event's characters ignoring modifiers; Command, Option and Control must
+// match the mask exactly and no other flag, Shift included, matters. Caps Lock without Shift turns the characters
+// to lower case first; with Shift they are compared as they are (this differs from how a menu matches
+// Caps Lock plus Shift, see NSKeyEquivalentMatchesEvent). An empty key equivalent matches empty characters, a nil
+// one matches nothing. macOS raises an assertion for an event that is not a key event or has no characters; this
+// answers NO then. Not documented. Evidence: black-box observation of the method on macOS 26.7.3 and 10.14.4
+// (x86_64 and i386), events built by hand (tier 2).
+// Test: appkit-event-matches-key-equivalent (test_quirk_matches_key_equivalent_rules)
+- (BOOL) _matchesKeyEquivalent: (NSString *) keyEquivalent
+                  modifierMask: (NSEventModifierFlags) modifierMask
+{
+    NSEventType type = [self type];
+
+    if (keyEquivalent == nil || (type != NSEventTypeKeyDown && type != NSEventTypeKeyUp))
+        return NO;
+
+    const NSEventModifierFlags exactModifiers =
+            NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl;
+    NSEventModifierFlags flags = [self modifierFlags];
+
+    if ((flags & exactModifiers) != (modifierMask & exactModifiers))
+        return NO;
+
+    NSString *characters = [self charactersIgnoringModifiers];
+
+    if (characters == nil)
+        return NO;
+    if ((flags & NSEventModifierFlagCapsLock) && !(flags & NSEventModifierFlagShift))
+        characters = [characters lowercaseString];
+
+    return [keyEquivalent isEqualToString: characters];
+}
+
 - (NSString *) description {
     return [NSString
             stringWithFormat:
