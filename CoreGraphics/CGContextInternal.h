@@ -36,5 +36,7 @@ bool _CGContextDelegateBeginLayer(CGContextRef context, CGRect rect,
         CFDictionaryRef auxiliaryInfo);
 // Whether the context draws into an IOSurface (CGIOSurfaceContextCreate).
 bool _CGIOSurfaceContextIsIOSurfaceContext(CGContextRef context);
+// Maps an O2BlendMode value to the CGCompositeOperation numbering (2 for Normal).
+int _CGCompositeOperationForO2BlendMode(int mode);
 
 #endif

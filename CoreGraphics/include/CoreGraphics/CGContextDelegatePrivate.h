@@ -113,6 +113,71 @@ extern CGColorRef CGGStateGetFillColor(CGGStateRef gstate);
 extern CGColorRef CGGStateGetStrokeColor(CGGStateRef gstate);
 extern CGStyleRef CGGStateGetStyle(CGGStateRef gstate);
 
+extern CGContextDelegateRef CGContextGetDelegate(CGContextRef context);
+extern void *CGContextGetDelegateInfo(CGContextRef context);
+extern CGGStateRef CGContextGetGState(CGContextRef context);
+extern CGGStateRef CGContextCopyTopGState(CGContextRef context);
+extern CGRenderingStateRef CGContextGetRenderingState(CGContextRef context);
+
+extern CGGStateRef CGGStateRetain(CGGStateRef gstate);
+extern void CGGStateRelease(CGGStateRef gstate);
+extern CGGStateRef CGGStateCreate(void);
+extern CGGStateRef CGGStateCreateCopy(CGGStateRef gstate);
+
+extern int CGGStateGetCompositeOperation(CGGStateRef gstate);
+extern CGTextDrawingMode CGGStateGetTextDrawingMode(CGGStateRef gstate);
+extern bool CGGStateGetShouldAntialias(CGGStateRef gstate);
+extern bool CGGStateGetShouldAntialiasFonts(CGGStateRef gstate);
+extern bool CGGStateGetShouldSmoothFonts(CGGStateRef gstate);
+extern bool CGGStateGetShouldSubpixelPositionFonts(CGGStateRef gstate);
+extern bool CGGStateGetShouldSubpixelQuantizeFonts(CGGStateRef gstate);
+extern bool CGGStateGetShouldDrawBitmapRuns(CGGStateRef gstate);
+extern uint32_t CGGStateGetFontRenderingStyle(CGGStateRef gstate);
+extern uint32_t CGGStateGetFontSmoothingStyle(CGGStateRef gstate);
+extern uint32_t CGGStateGetFontAntialiasingStyle(CGGStateRef gstate);
+extern CGColorRef CGGStateGetFontSmoothingBackgroundColor(CGGStateRef gstate);
+extern CGFloat CGGStateGetFontSmoothingContrast(CGGStateRef gstate);
+extern CGSize CGGStateGetFontDilation(CGGStateRef gstate);
+extern uint32_t CGGStateGetFontSubpixelQuantizationLevel(CGGStateRef gstate);
+extern uint32_t CGGStateGetFontSubpixelQuantizationStyle(CGGStateRef gstate);
+extern CGFloat CGGStateGetLineWidth(CGGStateRef gstate);
+extern CGFloat CGGStateGetAdjustedLineWidth(CGGStateRef gstate);
+extern CGLineCap CGGStateGetLineCap(CGGStateRef gstate);
+extern CGLineJoin CGGStateGetLineJoin(CGGStateRef gstate);
+extern CGFloat CGGStateGetMiterLimit(CGGStateRef gstate);
+extern CGFloat CGGStateGetFlatness(CGGStateRef gstate);
+extern CGInterpolationQuality CGGStateGetInterpolationQuality(CGGStateRef gstate);
+extern CGColorRenderingIntent CGGStateGetRenderingIntent(CGGStateRef gstate);
+extern CGColorRenderingIntent CGGStateGetImageRenderingIntent(CGGStateRef gstate);
+extern CGFloat CGGStateGetCharacterSpacing(CGGStateRef gstate);
+extern CGSize CGGStateGetPatternPhase(CGGStateRef gstate);
+extern bool CGGStateGetAlphaIsShape(CGGStateRef gstate);
+extern void *CGGStateGetSoftMask(CGGStateRef gstate);
+extern void *CGGStateGetClipStack(CGGStateRef gstate);
+extern CGRect CGGStateGetClipBoundingBox(CGGStateRef gstate);
+extern bool CGGStateGetStrokeAdjust(CGGStateRef gstate);
+extern float CGGStateGetEDRTargetHeadroom(CGGStateRef gstate);
+extern void *CGGStateGetContentToneMappingInfo(CGGStateRef gstate);
+extern void *CGGStateCopyContentToneMappingInfo(CGGStateRef gstate);
+extern bool CGGStateGetTextKnockout(CGGStateRef gstate);
+extern CGFloat CGGStateGetTextGreekingThreshold(CGGStateRef gstate);
+extern void *CGGStateGetLineDash(CGGStateRef gstate, CGFloat *phase, const CGFloat **lengths, size_t *count);
+
+extern CGAffineTransform CGRenderingStateGetBaseCTM(CGRenderingStateRef rstate);
+extern bool CGRenderingStateGetAllowsAntialiasing(CGRenderingStateRef rstate);
+extern bool CGRenderingStateGetAllowsFontAntialiasing(CGRenderingStateRef rstate);
+extern bool CGRenderingStateGetAllowsFontSmoothing(CGRenderingStateRef rstate);
+extern bool CGRenderingStateGetAllowsFontSubpixelPositioning(CGRenderingStateRef rstate);
+extern bool CGRenderingStateGetAllowsFontSubpixelQuantization(CGRenderingStateRef rstate);
+extern uint32_t CGRenderingStateGetFontRenderingStyle(CGRenderingStateRef rstate);
+extern uint32_t CGRenderingStateGetAllowedFontRenderingStyle(CGRenderingStateRef rstate);
+extern CGInterpolationQuality CGRenderingStateGetMaxInterpolationQuality(CGRenderingStateRef rstate);
+extern CGInterpolationQuality CGRenderingStateGetMinInterpolationQuality(CGRenderingStateRef rstate);
+extern CGSize CGRenderingStateGetRenderingResolution(CGRenderingStateRef rstate);
+extern bool CGRenderingStateGetAllowsDithering(CGRenderingStateRef rstate);
+extern bool CGRenderingStateGetAllowsAcceleration(CGRenderingStateRef rstate);
+extern uint32_t CGRenderingStateGetVectorCapabilities(CGRenderingStateRef rstate);
+
 __END_DECLS
 
 #endif
