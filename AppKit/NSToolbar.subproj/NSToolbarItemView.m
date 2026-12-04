@@ -43,6 +43,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
+    [self setAutoresizesSubviews: NO];
     _toolbarItem = nil;
     return self;
 }
@@ -87,9 +88,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSRect availableRect = [self availableRectForSubview];
         NSRect viewRect = [view frame];
 
-        // An item that has no sizes of its own makes its view the size it asks for.
-        if ([_toolbarItem _sizeFollowsView])
+        // An item that has no sizes of its own makes its view the size it asks for;
+        // explicit-size items resize flexible subviews directly from availableRect
+        // (clamped to min/max) rather than letting superview autoresizing compound.
+        if ([_toolbarItem _sizeFollowsView]) {
             viewRect.size = [_toolbarItem _viewSize];
+        } else {
+            NSSize minSize = [_toolbarItem minSize];
+            NSSize maxSize = [_toolbarItem maxSize];
+            NSUInteger mask = [view autoresizingMask];
+
+            if (mask & NSViewWidthSizable) {
+                CGFloat targetW = NSWidth(availableRect);
+                if (maxSize.width > 0 && targetW > maxSize.width)
+                    targetW = maxSize.width;
+                if (minSize.width > 0 && targetW < minSize.width)
+                    targetW = minSize.width;
+                viewRect.size.width = MAX(0.f, MIN(targetW, NSWidth(availableRect)));
+            }
+            if (mask & NSViewHeightSizable) {
+                CGFloat targetH = NSHeight(availableRect);
+                if (maxSize.height > 0 && targetH > maxSize.height)
+                    targetH = maxSize.height;
+                if (minSize.height > 0 && targetH < minSize.height)
+                    targetH = minSize.height;
+                viewRect.size.height = MAX(0.f, MIN(targetH, NSHeight(availableRect)));
+            }
+        }
 
         // Center the subview within the available bounds, both ways, so that views of
         // different heights line up on the middle of the toolbar and none sticks out of it.

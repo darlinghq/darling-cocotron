@@ -202,15 +202,18 @@ NS_EXTRA_DEALLOC(NSTextField)
 - (NSSize) intrinsicContentSize {
     CGFloat maxWidth = NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth;
     NSCell *cell = [self cell];
+    NSSize size;
 
     if (maxWidth > 0 && [cell wraps]) {
-        NSSize size = [cell cellSizeForBounds: NSMakeRect(0, 0, maxWidth, NSStringDrawerLargeDimension)];
-
+        NSSize cellSize = [cell cellSizeForBounds: NSMakeRect(0, 0, maxWidth, NSStringDrawerLargeDimension)];
         NSSize inset = [(NSTextFieldCell *) cell _textInsetSize];
-
-        return NSMakeSize(ceil(size.width - inset.width), size.height);
+        size = NSMakeSize(ceil(cellSize.width - inset.width), cellSize.height);
+    } else {
+        size = [super intrinsicContentSize];
     }
-    return [super intrinsicContentSize];
+    if ([self isEditable])
+        size.width = NSViewNoIntrinsicMetric;
+    return size;
 }
 
 // QUIRK: a wrapping text field without a preferredMaxLayoutWidth that is laid out with constraints,
@@ -671,8 +674,11 @@ NS_EXTRA_DEALLOC(NSTextField)
 }
 
 - (void) setEditable: (BOOL) flag {
+    BOOL wasEditable = [self isEditable];
     [super setEditable: flag];
     [NS_EXTRA(NSControl, self)->_currentEditor setEditable: [self isEditable]];
+    if (wasEditable != [self isEditable])
+        [self invalidateIntrinsicContentSize];
 }
 
 - (void) setSelectable: (BOOL) flag {
