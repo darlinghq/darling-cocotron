@@ -10,6 +10,7 @@
 #include <set>
 #include <vector>
 #include <cmath>
+#include <algorithm>
 
 // Layout guides take part as rectangles without a view. The solved frame
 // is set on the guide, measured from its owning view's own origin.
@@ -437,6 +438,44 @@ private:
                              mask & NSViewMaxYMargin, mask & NSViewHeightSizable, mask & NSViewMinYMargin);
     }
 
+    // The Auto Layout documentation says an ambiguous layout has several valid solutions and the system picks one.
+    // A variable no constraint mentions is never solved, so its view landed at the root's origin on that axis
+    // (0 in the root's coordinates). GUESS (evidence tier: none, macOS behaviour not observed): that axis keeps
+    // the view's position in its superview, the conservative valid solution. Scope: only an axis no constraint
+    // mentions; one that is mentioned but undetermined (a container pinned only to its own subviews) is not kept.
+    // Test: tests/appkit-layout-underconstrained-origin.m
+    void keepUndeterminedOrigins() {
+        std::vector<kiwi::Variable> mentioned;
+        for (const std::vector<Item> *items : {&required, &soft})
+            for (const Item &item : *items)
+                for (const kiwi::Term &term : item.constraint.expression().terms())
+                    if (term.coefficient() != 0) mentioned.push_back(term.variable());
+        std::sort(mentioned.begin(), mentioned.end());
+        auto isMentioned = [&](const kiwi::Variable &v) { return std::binary_search(mentioned.begin(), mentioned.end(), v); };
+        for (NSView *view : traversal) {
+            if (view == root || [view translatesAutoresizingMaskIntoConstraints]) continue;
+            Geometry &g = geometry.at(view);
+            bool keepX = !isMentioned(g.x), keepY = !isMentioned(g.y);
+            if (!keepX && !keepY) continue;
+            NSView *parent = [view superview];
+            Geometry &p = geometry.at(parent);
+            // The inverse of applyResults: the frame less the parent's bounds origin, which a clip view does not add.
+            NSPoint offset = [parent isKindOfClass:[NSClipView class]] ? NSZeroPoint : [parent bounds].origin;
+            NSPoint origin = NSMakePoint([view frame].origin.x - offset.x, [view frame].origin.y - offset.y);
+            generatedOwner = view;
+            generatedOrdinal = 500;
+            if (keepX)
+                add(g.x - p.x == origin.x);
+            if (keepY) {
+                if ([parent isFlipped])
+                    add(g.y - p.y == origin.y);
+                else
+                    add(p.y + p.height - g.y - g.height == origin.y);
+            }
+        }
+        generatedOwner = nil;
+    }
+
     void build() {
         for (NSView *view : traversal) {
             Geometry &g = geometry.at(view);
@@ -489,6 +528,7 @@ private:
             default: [NSException raise:NSInvalidArgumentException format:@"Invalid constraint relation: %@", constraint];
             }
         }
+        keepUndeterminedOrigins();
         if (mode == FitMode) {
             Geometry &g = geometry.at(root);
             generatedOwner = root;
