@@ -149,6 +149,16 @@ static NSString *const NSAppearanceThreadKey = @"NSAppearanceCurrentDrawingAppea
     return YES;
 }
 
+// QUIRK: only the two vibrant appearances allow vibrancy; the accessibility high-contrast variants of Aqua, Dark
+// Aqua and of the vibrant appearances answer NO. The property's documentation names no appearance. Evidence:
+// black-box observation of -[NSAppearance allowsVibrancy] for every appearance name on macOS 10.14.4 (tier 2);
+// macOS 26.7.3 answers YES for the two high-contrast vibrant names, and the older answer is followed.
+// Test: tests/appkit-appearance-allows-vibrancy.m (test_quirk_high_contrast_vibrant_is_not_vibrant)
+- (BOOL) allowsVibrancy {
+    return [_name isEqualToString: NSAppearanceNameVibrantLight] ||
+           [_name isEqualToString: NSAppearanceNameVibrantDark];
+}
+
 BOOL NSAccessibilityDisplayShouldIncreaseContrast(void);
 
 static BOOL isDarkAppearanceName(NSAppearanceName name) {
