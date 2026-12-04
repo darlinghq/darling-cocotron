@@ -1,5 +1,22 @@
 #import <AppKit/NSTitlebarAccessoryViewController.h>
 #import <AppKit/NSScrollEdgeEffectStyle.h>
+#import <AppKit/NSView.h>
+
+// Private AppKit titlebar container views queried by class name (e.g.
+// NSClassFromString(@"NSTitlebarContainerView")).
+__attribute__((visibility("default")))
+@interface NSTitlebarContainerView : NSView
+@end
+
+@implementation NSTitlebarContainerView
+@end
+
+__attribute__((visibility("default")))
+@interface NSTitlebarView : NSView
+@end
+
+@implementation NSTitlebarView
+@end
 
 @implementation NSTitlebarAccessoryViewController
 

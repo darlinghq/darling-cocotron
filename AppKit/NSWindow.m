@@ -2476,12 +2476,17 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (BOOL) canBecomeKeyWindow {
+    // Sheets always accept key focus even though they have no title bar.
+    if ([self isSheet])
+        return YES;
     // The NSWindow implementation returns YES if the window has a title bar
     // (see the QUIRK above), or NO otherwise.
     return [self _hasTitlebarForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
 }
 
 - (BOOL) canBecomeMainWindow {
+    if ([self isSheet])
+        return NO;
     // The NSWindow implementation returns YES if the window is visible and has
     // a title bar. Otherwise it returns NO
     return [self isVisible] && [self _hasTitlebarForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
@@ -5031,7 +5036,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     BOOL keyStays = !requested &&
                     [currentKeyPlatform respondsToSelector: @selector(isFullyTransparent)] &&
                     [currentKeyPlatform isFullyTransparent];
-    if ([self canBecomeKeyWindow] && !keyStays) {
+    if ([self attachedSheet] != nil) {
+        [[self attachedSheet] makeKeyWindow];
+    } else if ([self canBecomeKeyWindow] && !keyStays) {
         [self becomeKeyWindow];
     }
     if ([self canBecomeMainWindow] && ![self isMainWindow]) {

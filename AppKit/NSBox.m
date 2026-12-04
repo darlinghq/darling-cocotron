@@ -215,12 +215,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setContentView: (NSView *) view {
-    if (![[self subviews] containsObject: view]) {
-        [[self subviews]
-                makeObjectsPerformSelector: @selector(removeFromSuperview)];
-        // FIX, adjust size
+    if (view == [self contentView])
+        return;
+    NSView *old = [self contentView];
+    NSRect contentFrame = (old != nil && !NSIsEmptyRect([old frame])) ? [old frame] : [self bounds];
+    [view retain];
+    [[self subviews]
+            makeObjectsPerformSelector: @selector(removeFromSuperview)];
+    if (view != nil) {
+        [view setFrame: contentFrame];
+        [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
         [self addSubview: view];
     }
+    [view release];
 }
 
 - (void) setContentViewMargins: (NSSize) value {
@@ -392,35 +399,40 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if ([self isTransparent])
         return;
 
-    switch (NS_EXTRA(NSBox, self)->_titlePosition) {
-
-    case NSNoTitle:
+    if (NS_EXTRA(NSBox, self)->_boxType == NSBoxCustom ||
+        NS_EXTRA(NSBox, self)->_boxType == NSBoxSeparator) {
         drawTitle = NO;
-        break;
+    } else {
+        switch (NS_EXTRA(NSBox, self)->_titlePosition) {
 
-    case NSAboveTop:
-        grooveRect.size.height -= titleRect.size.height + TEXTGAP;
-        break;
+        case NSNoTitle:
+            drawTitle = NO;
+            break;
 
-    case NSAtTop:
-        grooveRect.size.height -= floor(titleRect.size.height / 2);
-        break;
+        case NSAboveTop:
+            grooveRect.size.height -= titleRect.size.height + TEXTGAP;
+            break;
 
-    case NSBelowTop:
-        break;
+        case NSAtTop:
+            grooveRect.size.height -= floor(titleRect.size.height / 2);
+            break;
 
-    case NSAboveBottom:
-        break;
+        case NSBelowTop:
+            break;
 
-    case NSAtBottom:
-        grooveRect.origin.y += floor(titleRect.size.height / 2);
-        grooveRect.size.height -= floor(titleRect.size.height / 2);
-        break;
+        case NSAboveBottom:
+            break;
 
-    case NSBelowBottom:
-        grooveRect.origin.y += titleRect.size.height + TEXTGAP;
-        grooveRect.size.height -= titleRect.size.height + TEXTGAP;
-        break;
+        case NSAtBottom:
+            grooveRect.origin.y += floor(titleRect.size.height / 2);
+            grooveRect.size.height -= floor(titleRect.size.height / 2);
+            break;
+
+        case NSBelowBottom:
+            grooveRect.origin.y += titleRect.size.height + TEXTGAP;
+            grooveRect.size.height -= titleRect.size.height + TEXTGAP;
+            break;
+        }
     }
 
     BOOL aqua = NS_EXTRA(NSBox, self)->_boxType == NSBoxPrimary || NS_EXTRA(NSBox, self)->_boxType == NSBoxSecondary;
