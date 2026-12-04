@@ -3,9 +3,9 @@
 // NSButton's public symbolConfiguration property: nil by default, reads back what was set, nil clears it, is held
 // per button and stays valid after the caller releases its own reference. The configuration is only stored: the
 // image the button shows is the one that was set, whatever the configuration says.
-// Not run on macOS (Darling guest only). The name, type and read/write access come from the public documentation
-// of NSButton; that the image is left alone is this implementation's choice (see the GUESS in NSButton.m), not
-// pinned to macOS behaviour.
+// The name, type and read/write access come from the public documentation of NSButton; that -image keeps returning
+// the image that was set was observed on macOS 26.7.3. Sizing and drawing with the configuration are not implemented
+// (see the note in NSButton.m), so nothing here checks them.
 // Build: clang -fno-objc-arc -framework Foundation -framework AppKit appkit-button-symbol-configuration.m
 // No display needed. Prints PASS/FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>

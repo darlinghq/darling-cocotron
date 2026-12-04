@@ -583,8 +583,11 @@ static char bezelColorKey;
     return NS_EXTRA(NSButton, self)->_symbolConfiguration;
 }
 
-// GUESS: the documentation says the configuration applies to the button's symbol image; sizing and drawing read
-// the cell's image from several places, so the configuration is only kept and the image is left as set.
+// Known limitation: the configuration applies to the button's symbol image, and on macOS 26.7.3 it changes the
+// size the cell reports (a textured rounded button with a star symbol grows from 29 to about 47 points wide when
+// a 40 point bold configuration is set) while -image keeps returning the image that was set. Here the
+// configuration is only kept; sizing and drawing do not use it yet. The getter, the setter and the unchanged
+// -image follow macOS.
 - (void) setSymbolConfiguration: (NSImageSymbolConfiguration *) configuration {
     configuration = [configuration copy];
     [NS_EXTRA(NSButton, self)->_symbolConfiguration release];
