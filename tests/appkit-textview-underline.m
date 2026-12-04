@@ -1,8 +1,10 @@
 /*
-Guest test: -[NSTextView underline:] toggles like TextEdit.
-It read the underline at selection.location only, which raised for a caret at the end of the text and let the first character
-decide a mixed selection, and it set the typing underline even after removing it.
-Deletion probe: read the attribute at range.location again and the mixed-selection and caret checks report FAIL.
+Guest test: -[NSTextView underline:] toggles as macOS 26.7.3 and 10.14.4 do (the test runs there too): the first character
+of a selection decides, so one that starts underlined loses the underline as a whole and one that starts plain is
+underlined as a whole; a caret toggles the typing attributes from their current underline.
+It read the underline at selection.location for a caret at the end of the text, which raised, and it set the typing
+underline even after removing it.
+Deletion probe: read the attribute at range.location for a caret again and the caret checks report FAIL.
 Delete the undo registration (_addAttribute:/_removeAttribute:) and the undo checks report FAIL.
 */
 #import <AppKit/AppKit.h>
@@ -59,16 +61,16 @@ int main(void) {
         [view underline:nil];
         expect([[view typingAttributes] objectForKey:NSUnderlineStyleAttributeName] == nil, "a second command turns the typing underline off");
 
-        // A mixed selection (the first character underlined, the rest not) is underlined as a whole.
-        [[view textStorage] addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:NSMakeRange(0, 2)];
+        // A mixed selection whose first character is not underlined is underlined as a whole.
+        [[view textStorage] addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:NSMakeRange(2, 2)];
         [view setSelectedRange:NSMakeRange(0, 4)];
         [undoManager beginUndoGrouping];
         [view underline:nil];
         [undoManager endUndoGrouping];
-        expect(underlineAt(view, 0) != 0 && underlineAt(view, 3) != 0, "a mixed selection becomes underlined");
+        expect(underlineAt(view, 0) != 0 && underlineAt(view, 3) != 0, "a mixed selection that starts plain becomes underlined");
         expect([undoManager canUndo], "the change is recorded for undo");
         if ([undoManager canUndo]) [undoManager undo];
-        expect(underlineAt(view, 0) != 0 && underlineAt(view, 1) != 0 && underlineAt(view, 2) == 0 && underlineAt(view, 3) == 0,
+        expect(underlineAt(view, 0) == 0 && underlineAt(view, 1) == 0 && underlineAt(view, 2) != 0 && underlineAt(view, 3) != 0,
                "one undo restores the original mixed underline");
         [undoManager removeAllActions];
         [view setSelectedRange:NSMakeRange(0, 4)];
@@ -78,17 +80,37 @@ int main(void) {
         expect(NSEqualRanges([view selectedRange], NSMakeRange(0, 4)), "and stays selected");
         expect([[[view typingAttributes] objectForKey:NSUnderlineStyleAttributeName] integerValue] != 0, "the typing underline is on");
 
-        // A fully underlined selection loses the underline, and the typing attributes lose it too.
+        // A selection that starts underlined loses the underline as a whole, and the typing attributes lose it too.
         [undoManager beginUndoGrouping];
         [view underline:nil];
         [undoManager endUndoGrouping];
         expect(underlineAt(view, 0) == 0 && underlineAt(view, 3) == 0, "a fully underlined selection is not underlined any more");
+        expect([[view typingAttributes] objectForKey:NSUnderlineStyleAttributeName] == nil, "and the typing underline is off");
         if ([undoManager canUndo]) [undoManager undo];
         expect(underlineAt(view, 0) != 0 && underlineAt(view, 3) != 0, "one undo restores the underline");
+
+        // A mixed selection that starts underlined also loses it (the first character decides).
+        [undoManager removeAllActions];
+        [[view textStorage] removeAttribute:NSUnderlineStyleAttributeName range:NSMakeRange(0, 4)];
+        [[view textStorage] addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:NSMakeRange(0, 2)];
+        [view setSelectedRange:NSMakeRange(0, 4)];
         [undoManager beginUndoGrouping];
         [view underline:nil];
         [undoManager endUndoGrouping];
-        expect([[view typingAttributes] objectForKey:NSUnderlineStyleAttributeName] == nil, "and the typing underline is off");
+        expect(underlineAt(view, 0) == 0 && underlineAt(view, 1) == 0 && underlineAt(view, 3) == 0,
+               "a mixed selection that starts underlined loses the underline");
+
+        // A caret inside an underlined run turns the typing underline off, in a plain run on.
+        [undoManager removeAllActions];
+        [[view textStorage] removeAttribute:NSUnderlineStyleAttributeName range:NSMakeRange(0, 4)];
+        [[view textStorage] addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:NSMakeRange(0, 2)];
+        [view setSelectedRange:NSMakeRange(1, 0)];
+        expect([[[view typingAttributes] objectForKey:NSUnderlineStyleAttributeName] integerValue] != 0, "the typing underline follows the run");
+        [view underline:nil];
+        expect([[[view typingAttributes] objectForKey:NSUnderlineStyleAttributeName] integerValue] == 0, "a caret in an underlined run turns it off");
+        [view setSelectedRange:NSMakeRange(3, 0)];
+        [view underline:nil];
+        expect([[[view typingAttributes] objectForKey:NSUnderlineStyleAttributeName] integerValue] != 0, "a caret in a plain run turns it on");
         fprintf(stderr, "RESULT failures=%d\n", failures);
     }
     return failures ? 1 : 0;

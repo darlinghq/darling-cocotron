@@ -3254,8 +3254,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self _alignSelectedParagraphs: NSJustifiedTextAlignment];
 }
 
-// Like TextEdit: when every character of the selection is underlined the command removes the underline, otherwise it
-// underlines the selection. A caret has no characters, so it toggles the typing attributes only.
+// Toggles the underline: the first character of the selection decides, as on macOS 26.7.3 and 10.14.4 (a selection that
+// starts underlined loses the underline as a whole, one that starts plain is underlined as a whole, mixed ones included).
+// A caret has no characters, so it toggles the typing attributes only, from their current underline.
 - (void) underline: sender {
     NSRange range = [self rangeForUserCharacterAttributeChange];
 
@@ -3263,25 +3264,18 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
     }
 
-    __block BOOL allUnderlined = YES;
+    BOOL startsUnderlined;
     if (range.length == 0) {
-        allUnderlined = [[[self typingAttributes] objectForKey: NSUnderlineStyleAttributeName] integerValue] != 0;
+        startsUnderlined = [[[self typingAttributes] objectForKey: NSUnderlineStyleAttributeName] integerValue] != 0;
     } else {
-        [NS_EXTRA(NSTextView, self)->_textStorage
-                enumerateAttribute: NSUnderlineStyleAttributeName
-                           inRange: range
-                           options: 0
-                        usingBlock: ^(id value, NSRange runRange, BOOL *stop) {
-                            if ([value integerValue] == 0) {
-                                allUnderlined = NO;
-                                *stop = YES;
-                            }
-                        }];
+        startsUnderlined = [[NS_EXTRA(NSTextView, self)->_textStorage attribute: NSUnderlineStyleAttributeName
+                                                                     atIndex: range.location
+                                                              effectiveRange: NULL] integerValue] != 0;
 
         if (![self shouldChangeTextInRange: range replacementString: nil]) {
             return;
         }
-        if (allUnderlined) {
+        if (startsUnderlined) {
             [self _removeAttribute: NSUnderlineStyleAttributeName range: range];
         } else {
             [self _addAttribute: NSUnderlineStyleAttributeName
@@ -3295,7 +3289,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (attributes == nil) {
         attributes = [NSMutableDictionary dictionary];
     }
-    if (allUnderlined) {
+    if (startsUnderlined) {
         [attributes removeObjectForKey: NSUnderlineStyleAttributeName];
     } else {
         [attributes setObject: [NSNumber numberWithInt: NSUnderlineStyleSingle]
