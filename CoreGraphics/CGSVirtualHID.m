@@ -42,7 +42,8 @@ typedef struct {
 #define kLookupIntervalSeconds 5
 
 // Keyboard/Keypad page usage of a key, by the virtual key code of the key (the physical position of
-// the key; Carbon's kVK_ constants), or 0. The device has the usages 0x04 .. 0x73.
+// the key; Carbon's kVK_ constants), or 0. The device has the usages 0x04 .. 0x73 and the modifier keys
+// 0xe0 .. 0xe7.
 static uint8_t usageOfKeyCode(int64_t keyCode)
 {
 	static const uint8_t table[128] = {
@@ -85,8 +86,11 @@ typedef struct {
 static dispatch_queue_t g_queue;
 static io_connect_t g_keyboard, g_pointer;
 static time_t g_nextLookup;
-// The keys (by usage) and buttons (by usage - 1) this process holds down
-static uint8_t g_keysDown[16];
+// The keys (by usage) and buttons (by usage - 1) this process holds down. A key has a bit for every
+// usage a uint8_t holds: the modifier keys are 0xe0 .. 0xe7.
+#define kUsageCount (UINT8_MAX + 1)
+static uint8_t g_keysDown[kUsageCount / 8];
+_Static_assert(sizeof(g_keysDown) * 8 > UINT8_MAX, "g_keysDown must have a bit for the largest usage a uint8_t holds");
 static uint8_t g_buttonsDown;
 
 static BOOL isKeyDown(uint8_t usage)
@@ -258,7 +262,7 @@ static void releaseAll(void)
 	FeedValue values[kFeedMaxValues];
 	size_t count = 0;
 
-	for (int usage = 0; usage < 128; usage++)
+	for (int usage = 0; usage < kUsageCount; usage++)
 		if (isKeyDown((uint8_t) usage)) {
 			values[count++] = (FeedValue) { 0x07, (uint32_t) usage, 0 };
 			setKeyDown((uint8_t) usage, NO);
