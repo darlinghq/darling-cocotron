@@ -974,14 +974,20 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // The frame stays in points; only the window system's window and the surface are in device
     // pixels. The window system's window follows its size with its shape and opaque region.
     frame.size = NSMakeSize(fmax(frame.size.width, 1.0), fmax(frame.size.height, 1.0));
-    [_cgsWindow setToplevelFrame: NSRectToCGRect(cocoaFrame)];
-    [self invalidateContextWithNewSize: frame.size];
+    // A non-resizable window hints PMinSize == PMaxSize, and a window manager refuses any resize
+    // that falls outside the pair. Mutter checks XMoveResizeWindow against the *current*
+    // WM_NORMAL_HINTS, so the hints have to carry the new size before the request is sent: with
+    // them re-issued afterwards the request is checked against the old pair, refused, and the
+    // window keeps its old size. -updateSizeHints: hints a non-resizable window to -frame, so the
+    // new frame is recorded first. Only on a real change, so a drag does not re-issue them per
+    // pixel.
+    BOOL sizeChanged = !NSEqualSizes(previousSize, frame.size);
     _frame = frame;
-    // A non-resizable window hints PMinSize == PMaxSize, and a window manager
-    // refuses any resize that falls outside the pair, so the hints have to follow
-    // the size. Only on a real change so a drag does not re-issue them per pixel.
-    if (!NSEqualSizes(previousSize, frame.size))
+    if (sizeChanged)
         [self updateSizeHints: _styleMask];
+    [_cgsWindow setToplevelFrame: NSRectToCGRect(cocoaFrame)];
+    // The context compares the size with the one in _frame, which is the new one by now: a size change has to rebuild it.
+    [self invalidateContextWithNewSize: frame.size forceRebuild: sizeChanged];
     if (fullscreen && ![_cgsWindow toplevelFullscreenRequested])
         [self requestFullscreen: YES force: NO];
 }
