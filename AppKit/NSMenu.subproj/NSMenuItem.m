@@ -89,6 +89,10 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
     [coder encodeInt: NS_EXTRA(NSMenuItem, self)->_tag forKey: @"NSTag"];
     [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSMenuItem, self)->_action) forKey: @"NSAction"];
     [coder encodeObject: [self target] forKey: @"NSTarget"];
+    if (NS_EXTRA(NSMenuItem, self)->_representedObject != nil)
+        [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_representedObject forKey: @"NSRepObject"];
+    if (!NS_EXTRA(NSMenuItem, self)->_enabled)
+        [coder encodeBool: YES forKey: @"NSIsDisabled"];
 }
 
 // Sets the defaults of a new item. -initWithCoder: calls this instead of the overridable
@@ -135,6 +139,9 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
         if ([keyed containsValueForKey: @"NSState"])
             NS_EXTRA(NSMenuItem, self)->_state = [keyed decodeIntForKey: @"NSState"];
         NS_EXTRA(NSMenuItem, self)->_hidden = [keyed decodeBoolForKey: @"NSIsHidden"];
+        if ([keyed decodeBoolForKey: @"NSIsDisabled"])
+            NS_EXTRA(NSMenuItem, self)->_enabled = NO;
+        NS_EXTRA(NSMenuItem, self)->_representedObject = [[keyed decodeObjectForKey: @"NSRepObject"] retain];
         NS_EXTRA(NSMenuItem, self)->_image = [[coder decodeObjectForKey: @"NSImage"] retain];
         if ([keyed decodeBoolForKey: @"NSIsSeparator"]) {
             [_title release];
