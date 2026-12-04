@@ -2455,7 +2455,7 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 // (here: no drawing of ours); the system symbol methods never answer a
 // stand-in image. Observed on macOS 26.7.3 (nil for an unknown name), and
 // documented for init(systemSymbolName:accessibilityDescription:).
-// Test: tests/appkit-system-symbol-placeholder.m
+// Test: tests/appkit-system-symbol-unknown-nil.m
 + (NSImage *) _systemSymbolImageNamed: (NSString *) name
                           description: (NSString *) description
                         configuration: (NSImageSymbolConfiguration *) configuration

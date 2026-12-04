@@ -108,13 +108,8 @@ int main(void) {
         CHECK(clearAround(ruler, 4, 4));
     }
 
-    // Names without a glyph of their own are all drawn as one generic placeholder (Darling; macOS returns nil for
-    // unknown names, so the placeholder comparisons are skipped there with a notice). Each name below is drawn with
-    // the same glyph as the existing name listed beside it; macwindow.badge.plus has none and is only checked to
-    // differ from the placeholder.
-    NSBitmapImageRep *placeholder = render(@"no.such.symbol.a");
-    if (placeholder != nil)
-        CHECK(sameBitmap(placeholder, render(@"no.such.symbol.b")));
+    // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
+    // none to compare with and is only checked to give an image.
     static const char *const variants[][2] = {
         { "chevron.backward", "chevron.left" }, { "chevron.forward", "chevron.right" },
         { "sidebar.leading", "sidebar.left" }, { "sidebar.trailing", "sidebar.right" },
@@ -124,17 +119,12 @@ int main(void) {
         { "doc.badge.plus", "doc" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
     };
-    if (placeholder == nil)
-        fprintf(stderr, "SKIP: unknown symbol names return nil here, the placeholder and shared-glyph checks did not run\n");
     for (size_t i = 0; i < sizeof(variants) / sizeof(variants[0]); i++) {
         NSBitmapImageRep *named = render([NSString stringWithUTF8String: variants[i][0]]);
         CHECK(named != nil);
-        if (placeholder == nil)
-            continue;
-        CHECK(!sameBitmap(named, placeholder));
         if (variants[i][1] != NULL) {
             NSBitmapImageRep *sibling = render([NSString stringWithUTF8String: variants[i][1]]);
-            CHECK(!sameBitmap(sibling, placeholder));
+            CHECK(sibling != nil);
             CHECK(sameBitmap(named, sibling));
         }
     }
