@@ -18,38 +18,17 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSNibOutletConnector.h>
-#import <objc/runtime.h>
+#import <Foundation/NSKeyValueCoding.h>
 
 @implementation NSNibOutletConnector
 
 - (void) establishConnection {
-    NSString *methodName = [NSString
-            stringWithFormat: @"set%@%@:",
-                              [[_label substringToIndex: 1] uppercaseString],
-                              [_label substringFromIndex: 1]];
-    SEL selector = NSSelectorFromString(methodName);
+    if (_source == nil || [_label length] == 0)
+        return;
 
-    if (selector != NULL) {
-        if ([_source respondsToSelector: selector]) {
-            [_source performSelector: selector withObject: _destination];
-            return;
-        }
-    }
-
-    if (_source != nil && _label != nil) {
-        if (object_setInstanceVariable(_source, [_label UTF8String], _destination) != nil) {
-            return;
-        }
-
-        NSString *ivarName = [@"_" stringByAppendingString: _label];
-        if (object_setInstanceVariable(_source, [ivarName UTF8String], _destination) != nil) {
-            return;
-        }
-
-        // Key-value coding raises for an outlet the source cannot accept, as it
-        // does for any other key; the exception is not swallowed here.
-        [_source setValue: _destination forKey: _label];
-    }
+    // On macOS, nib outlet connections use Key-Value Coding so setters are
+    // invoked when present and direct object ivars are retained properly.
+    [_source setValue: _destination forKey: _label];
 }
 
 @end
