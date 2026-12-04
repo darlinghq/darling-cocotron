@@ -203,6 +203,7 @@ static char bezelColorKey;
     objc_setAssociatedObject(self, &bezelColorKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     if (NS_EXTRA_ALLOCATED(NSButton, self)) {
         [NS_EXTRA(NSButton, self)->_contentTintColor release];
+        [NS_EXTRA(NSButton, self)->_symbolConfiguration release];
     }
     [super dealloc];
 }
@@ -572,6 +573,22 @@ static char bezelColorKey;
     color = [color copy];
     [NS_EXTRA(NSButton, self)->_contentTintColor release];
     NS_EXTRA(NSButton, self)->_contentTintColor = color;
+}
+
+@end
+
+@implementation NSButton (NSButtonSymbolConfiguration)
+
+- (NSImageSymbolConfiguration *) symbolConfiguration {
+    return NS_EXTRA(NSButton, self)->_symbolConfiguration;
+}
+
+// GUESS: the documentation says the configuration applies to the button's symbol image; sizing and drawing read
+// the cell's image from several places, so the configuration is only kept and the image is left as set.
+- (void) setSymbolConfiguration: (NSImageSymbolConfiguration *) configuration {
+    configuration = [configuration copy];
+    [NS_EXTRA(NSButton, self)->_symbolConfiguration release];
+    NS_EXTRA(NSButton, self)->_symbolConfiguration = configuration;
 }
 
 @end
