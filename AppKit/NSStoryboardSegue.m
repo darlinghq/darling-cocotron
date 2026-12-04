@@ -30,6 +30,7 @@
                          destination: (id) destinationController
                       performHandler: (void (^)(void)) performHandler
 {
+    NSParameterAssert(performHandler != NULL);
     NSStoryboardSegue *segue = [[[self alloc] initWithIdentifier: identifier
                                                           source: sourceController
                                                      destination: destinationController] autorelease];
@@ -38,18 +39,12 @@
     return segue;
 }
 
-- (instancetype) init {
-    NSStoryboardSegueIdentifier nilIdentifier = nil;
-    id nilController = nil;
-    return [self initWithIdentifier: nilIdentifier
-                             source: nilController
-                        destination: nilController];
-}
-
 - (instancetype) initWithIdentifier: (NSStoryboardSegueIdentifier) identifier
                              source: (id) sourceController
                         destination: (id) destinationController
 {
+    NSParameterAssert(sourceController);
+    NSParameterAssert(destinationController);
     if ((self = [super init]) != nil) {
         _identifier = [identifier copy];
         _sourceController = [sourceController retain];
@@ -66,11 +61,19 @@
     [super dealloc];
 }
 
+// QUIRK: -perform of a segue that has no perform handler raises NSInternalInconsistencyException (a subclass is
+// expected to override it). The header does not say what the base class does. Evidence: black-box observation on
+// macOS 10.14.4 and 26.7.3 (tier 2); likewise the init and factory methods assert that the source and destination
+// controllers (and the handler of the factory) are not nil.
+// Test: tests/appkit-wc-progress-textcontent-segue.m
 - (void) perform {
-    if (_performHandler != NULL) {
-        [[self retain] autorelease];
-        _performHandler();
+    if (_performHandler == NULL) {
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"Could not perform segue with identifier '%@'. A segue must either have a performHandler or it must override -perform.",
+                            _identifier];
     }
+    [[self retain] autorelease];
+    _performHandler();
 }
 
 @end

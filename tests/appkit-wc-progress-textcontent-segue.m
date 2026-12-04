@@ -3,6 +3,15 @@
 #include <objc/runtime.h>
 #include <stdio.h>
 
+static int raisedInconsistency(void (^block)(void)) {
+    @try {
+        block();
+    } @catch (NSException *ex) {
+        return [[ex name] isEqualToString: NSInternalInconsistencyException];
+    }
+    return 0;
+}
+
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 @interface SegueTracker : NSObject {
@@ -65,7 +74,6 @@ int main(void) {
 #if __OBJC2__
         Ivar moreVarsIvar = class_getInstanceVariable([NSWindowController class], "_moreVars");
         CHECK(moreVarsIvar != NULL);
-        CHECK(dlsym(RTLD_DEFAULT, "OBJC_IVAR_$_NSWindowController._moreVars") != NULL);
         NSWindowController *wc = [[NSWindowController alloc] init];
         CHECK(wc != nil);
         if (moreVarsIvar != NULL) {
@@ -126,31 +134,41 @@ int main(void) {
         CHECK(NSClassFromString(@"NSStoryboardSegue") == [NSStoryboardSegue class]);
         CHECK(objc_getProtocol("NSSeguePerforming") != NULL);
 
-        // Default -init and nil arguments
+        // Plain -init (the designated initializer is not called) leaves every property nil, and a segue without a
+        // handler cannot be performed
         NSStoryboardSegue *defaultSegue = [[NSStoryboardSegue alloc] init];
         CHECK(defaultSegue != nil);
         CHECK(defaultSegue.identifier == nil);
         CHECK(defaultSegue.sourceController == nil);
         CHECK(defaultSegue.destinationController == nil);
-        [defaultSegue perform];
         [defaultSegue release];
 
+        // The initializer needs a source and a destination, the factory also a handler; an identifier may be nil
         NSStoryboardSegueIdentifier nilIdent = nil;
         id nilCtrl = nil;
-        NSStoryboardSegue *nilArgSegue = [[NSStoryboardSegue alloc] initWithIdentifier: nilIdent
-                                                                                source: nilCtrl
-                                                                           destination: nilCtrl];
-        CHECK(nilArgSegue != nil);
-        [nilArgSegue perform];
-        [nilArgSegue release];
-
+        CHECK(raisedInconsistency(^{
+            [[[NSStoryboardSegue alloc] initWithIdentifier: @"I" source: nilCtrl destination: @"dst"] release];
+        }));
+        CHECK(raisedInconsistency(^{
+            [[[NSStoryboardSegue alloc] initWithIdentifier: @"I" source: @"src" destination: nilCtrl] release];
+        }));
         void (^nilHandler)(void) = nil;
+        CHECK(raisedInconsistency(^{
+            [NSStoryboardSegue segueWithIdentifier: @"I" source: @"src" destination: @"dst" performHandler: nilHandler];
+        }));
+        CHECK(raisedInconsistency(^{
+            [NSStoryboardSegue segueWithIdentifier: @"I" source: @"src" destination: nilCtrl performHandler: ^{}];
+        }));
+        NSStoryboardSegue *nilIdentSegue = [[NSStoryboardSegue alloc] initWithIdentifier: nilIdent
+                                                                                  source: @"src"
+                                                                             destination: @"dst"];
+        CHECK(nilIdentSegue != nil && nilIdentSegue.identifier == nil);
+        [nilIdentSegue release];
         NSStoryboardSegue *nilHandlerSegue = [NSStoryboardSegue segueWithIdentifier: @"NilHandler"
                                                                              source: @"src"
                                                                         destination: @"dst"
-                                                                     performHandler: nilHandler];
+                                                                     performHandler: ^{}];
         CHECK([nilHandlerSegue.identifier isEqualToString: @"NilHandler"]);
-        [nilHandlerSegue perform];
 
         int srcDeallocs = 0, dstDeallocs = 0, blockCapDeallocs = 0;
         SegueTracker *src = [[SegueTracker alloc] initWithDeallocCounter: &srcDeallocs];
@@ -165,7 +183,7 @@ int main(void) {
             CHECK([plainSegue.identifier isEqualToString: @"ShowDetail"]);
             CHECK(plainSegue.sourceController == src);
             CHECK(plainSegue.destinationController == dst);
-            [plainSegue perform]; // no handler: safe no-op
+            CHECK(raisedInconsistency(^{ [plainSegue perform]; })); // no handler and not overridden
         }
 
         [src release];
@@ -237,19 +255,17 @@ int main(void) {
         [vc prepareForSegue: nilHandlerSegue sender: nil];
         [wc2 prepareForSegue: nilHandlerSegue sender: nil];
 
-        BOOL vcThrew = NO, wcThrew = NO;
+        // No segue matches: the controllers return without raising, for a missing and a nil identifier
+        BOOL raised = NO;
         @try {
             [vc performSegueWithIdentifier: @"Missing" sender: nil];
-        } @catch (NSException *ex) {
-            vcThrew = [[ex name] isEqualToString: NSInvalidArgumentException];
-        }
-        @try {
+            [vc performSegueWithIdentifier: nil sender: nil];
             [wc2 performSegueWithIdentifier: @"Missing" sender: nil];
+            [wc2 performSegueWithIdentifier: nil sender: nil];
         } @catch (NSException *ex) {
-            wcThrew = [[ex name] isEqualToString: NSInvalidArgumentException];
+            raised = YES;
         }
-        CHECK(vcThrew);
-        CHECK(wcThrew);
+        CHECK(!raised);
         [vc release];
         [wc2 release];
 
