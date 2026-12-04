@@ -1055,7 +1055,8 @@ static WaylandColorHDRMetadata HDRMetadataFromColorInfo(NSDictionary *info, CGCo
     NSValue *observed = nil;
     for (NSValue *output in _outputObservers)
         if ([[_outputObservers objectForKey: output] pointerValue] == managerOutput) {
-            observed = output;
+            // The key is used past its removal from the dictionary that owns it.
+            observed = [[output retain] autorelease];
             break;
         }
     if (observed == nil)

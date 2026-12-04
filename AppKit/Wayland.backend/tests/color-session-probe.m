@@ -5,8 +5,9 @@
 */
 // Guest side of wayland-color-session.sh. It exercises the compositor's color description (NSScreen),
 // the per-surface description and alpha mode (WaylandWindow), and the three ways a compositor session
-// can start: launch, recover after a crash, and restore saved state.
-// Usage: color-session-probe <color|launch|restore|recover|marker> <seconds>
+// can start: launch, recover after a crash, and restore saved state. The output mode only runs while
+// the compositor changes the description of its output.
+// Usage: color-session-probe <color|launch|restore|recover|marker|output> <seconds>
 // The marker mode runs on any backend, only to report whether the running marker exists while the
 // application runs: it is expected with a window-system session (Wayland offering
 // xdg-session-management) and nowhere else.
@@ -324,12 +325,13 @@ static int RunBundled(const char *mode, double seconds) {
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: color-session-probe <color|launch|restore|recover|marker> <seconds>\n");
+        fprintf(stderr, "usage: color-session-probe <color|launch|restore|recover|marker|output> <seconds>\n");
         return 2;
     }
     const char *mode = argv[1];
     if (strcmp(mode, "color") != 0 && strcmp(mode, "launch") != 0 &&
-        strcmp(mode, "restore") != 0 && strcmp(mode, "recover") != 0 && strcmp(mode, "marker") != 0) {
+        strcmp(mode, "restore") != 0 && strcmp(mode, "recover") != 0 && strcmp(mode, "marker") != 0 &&
+        strcmp(mode, "output") != 0) {
         fprintf(stderr, "unknown mode %s\n", mode);
         return 2;
     }

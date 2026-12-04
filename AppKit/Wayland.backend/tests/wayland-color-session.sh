@@ -15,6 +15,9 @@
 #   restore    saved state naming a session and a toplevel: reason=session_restore, and the saved
 #              toplevel is restored before its first surface commit
 #   recover    a leftover running marker without saved state: reason=recover, with a new toplevel
+#   output     the description of the output changes twice: the application asks for the output's
+#              new description after each change and keeps running (freed memory is scribbled,
+#              so that a use after free fails at once)
 # Compile the guest probe first, for example:
 #   scripts/guest-cc.sh -o /tmp/color-session-probe tests/color-session-probe.m -framework AppKit
 #   wayland-color-session.sh color darling shell /Volumes/SystemRoot/tmp/color-session-probe
@@ -34,7 +37,7 @@ trap cleanup EXIT INT TERM
 for tool in wayland-scanner pkg-config cc timeout; do
     command -v "$tool" >/dev/null || { echo "need $tool" >&2; exit 2; }
 done
-case "$scenario" in color|launch|restore|recover) ;; *) echo "unknown scenario $scenario" >&2; exit 2 ;; esac
+case "$scenario" in color|launch|restore|recover|output) ;; *) echo "unknown scenario $scenario" >&2; exit 2 ;; esac
 
 protocols=$(pkg-config --variable=pkgdatadir wayland-protocols)
 for pair in \
@@ -63,7 +66,14 @@ sock="$work/r/w"
 server_out="$work/server.out"
 guest_out="$work/guest.out"
 export XDG_RUNTIME_DIR="$work/r"
-"$work/server" w > "$server_out" 2>&1 &
+# Only the output scenario changes what the compositor does.
+server_scenario=
+guest_env=
+if [ "$scenario" = output ]; then
+    server_scenario=output
+    guest_env=MallocScribble=1
+fi
+"$work/server" w $server_scenario > "$server_out" 2>&1 &
 server_pid=$!
 for _ in $(seq 50); do [ -S "$sock" ] && break; sleep 0.1; done
 [ -S "$sock" ] || { echo "FAIL: the compositor did not start"; cat "$server_out"; exit 1; }
@@ -75,7 +85,7 @@ wait_for() {
     return 1
 }
 
-env DARLING_APPKIT_BACKEND=wayland WAYLAND_DISPLAY="$sock" \
+env $guest_env DARLING_APPKIT_BACKEND=wayland WAYLAND_DISPLAY="$sock" \
     timeout -s KILL 60 "$@" "$scenario" 8 > "$guest_out" 2>&1 < /dev/null
 guest_status=$?
 if grep -q '^SKIP ' "$guest_out"; then
@@ -121,6 +131,10 @@ restore)
     ;;
 recover)
     expect_server '^SESSION reason=2 id=test-session-1 op=add name=darling-[^ ]+ before_commit=1$' "recovered session"
+    ;;
+output)
+    expect_server '^OUTPUT_CHANGED 2$' "the output description changed twice"
+    expect_server '^COLOR_OUTPUT 3$' "the output asked for again after each change"
     ;;
 esac
 expect_guest '^RUNNING_MARKER present=1$' "running marker kept while the application runs (the compositor has sessions)"
