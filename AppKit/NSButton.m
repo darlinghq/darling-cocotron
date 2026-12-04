@@ -25,10 +25,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSController.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
+#import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSKeyEquivalentMatching.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSWindow.h>
+#import <objc/runtime.h>
 
 @interface NSButtonCell (NSButtonBorderTracking)
 - (void) _setMouseInside: (BOOL) inside;
@@ -46,8 +48,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
+static char bezelColorKey;
 
 @implementation NSButton
+
+- (NSColor *) bezelColor {
+    return objc_getAssociatedObject(self, &bezelColorKey);
+}
+
+- (void) setBezelColor: (NSColor *) color {
+    objc_setAssociatedObject(self, &bezelColorKey, color, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [self setNeedsDisplay: YES];
+}
 
 - (NSControlBorderShape) borderShape
 {
@@ -75,6 +87,7 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
     @synchronized(self) {
         NS_EXTRA(NSControl, self)->_tintProminence = value;
     }
+    [self setNeedsDisplay: YES];
 }
 
 // Operated at once: the click that activates the window is delivered to it
@@ -187,6 +200,7 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
 - (void) dealloc {
     // The window may still hold a collected tracking area for a moment.
     [self _removeBorderTrackingAreas];
+    objc_setAssociatedObject(self, &bezelColorKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     if (NS_EXTRA_ALLOCATED(NSButton, self)) {
         [NS_EXTRA(NSButton, self)->_contentTintColor release];
     }
@@ -210,10 +224,11 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
     if ([cell isKindOfClass: [NSButtonCell class]] && [cell _hasStockRoundedPushBezel])
         return [cell _roundedPushAlignmentInsets];
     if ([cell isKindOfClass: [NSButtonCell class]] && [cell _stockToggleKind] != 0 &&
-        [cell imagePosition] == NSImageLeft)
+        ([cell imagePosition] == NSImageLeft || [cell imagePosition] == NSImageOnly))
         return [cell _toggleAlignmentInsets];
     return [super alignmentRectInsets];
 }
+
 - (BOOL) isOpaque {
     return [_cell isOpaque];
 }
@@ -497,6 +512,7 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
 }
 
 - (void) performClick: sender {
+    [[self retain] autorelease];
     [self highlight: YES];
 
     [[self cell] setState: [[self cell] nextState]];
