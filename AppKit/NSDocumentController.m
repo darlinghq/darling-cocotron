@@ -1020,6 +1020,20 @@ static NSError *UntitledDocumentError(void) {
     return result;
 }
 
+// QUIRK: private AppKit SPI used to resolve recent document URLs for a defaults
+// key. Invokes updater synchronously on the calling thread with the result of
+// -_recentDocumentURLsForKey: rather than dispatching asynchronously.
+// Evidence: inference from selector signature (appears in missing-symbol logs
+// of applications launched under Darling).
+- (void) _resolveRecentDocumentsForKey: (NSString *) key
+                   asynchronousUpdater: (void (^)(NSArray *)) updater
+{
+    if (updater == nil)
+        return;
+    NSArray *urls = [self _recentDocumentURLsForKey: key];
+    updater(urls);
+}
+
 - (unsigned) maximumRecentDocumentCount {
     NSString *value = [[NSUserDefaults standardUserDefaults]
             stringForKey: @"NSRecentDocumentMaximum"];

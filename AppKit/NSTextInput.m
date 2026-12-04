@@ -36,6 +36,18 @@ NSString *const NSTextInsertionUndoableAttributeName = @"NSTextInsertionUndoable
     return nil;
 }
 
+// QUIRK: private NSTextInputContext class methods. NSTextInputContext uses a
+// fixed U.S. input source model, so these return the standard macOS ANSI
+// keyboard type (40, matching LMGetKbdType) and @"U.S." layout name.
+// Evidence: inference from selector names and macOS default ANSI kbdType.
++ (uint32_t) _currentKeyboardType {
+    return 40;
+}
+
++ (NSString *) _currentKeyboardLayoutName {
+    return @"U.S.";
+}
+
 // The client is not retained: it owns its context.
 - (instancetype) initWithClient: (id<NSTextInputClient>) client {
     if ((self = [super init]) != nil)
