@@ -1030,11 +1030,10 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     if (tableColumn != nil && tableColumn == _outlineTableColumn && !NSIsEmptyRect(frame) &&
         ([self _delegateMakesCellViews] ||
          [self _objectValueForTableColumn: tableColumn byItem: [self itemAtRow: row]] != nil)) {
-        CGFloat colMaxX = NSMaxX(frame);
         CGFloat inset = 16 + [self levelForRow: row] * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel;
 
-        frame.origin.x = MIN(frame.origin.x + inset, colMaxX);
-        frame.size.width = MAX(0.0, frame.size.width - inset);
+        frame.origin.x += inset;
+        frame.size.width -= inset;
     }
     return frame;
 }

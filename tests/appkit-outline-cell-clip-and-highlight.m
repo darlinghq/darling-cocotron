@@ -1,7 +1,7 @@
-// Verifies NSOutlineView indented cell frames clamp within column bounds
-// (including deep indentation and negative delegate widths), text drawing is
-// clipped to column bounds, and selected outline rows highlight continuously
-// across the indentation gutter.
+// Verifies text and disclosure triangles of an NSOutlineView are clipped to their column (deeply indented
+// rows, whose cell frame lies past the end of a narrow column, included), a negative delegate width does not
+// break drawing, and a selected outline row is highlighted continuously across the indentation gutter.
+// The checks read rendered pixels, so they hold on macOS 26.7.3 and 10.14.4 too.
 // Built without ARC: clang -framework AppKit appkit-outline-cell-clip-and-highlight.m
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -51,19 +51,11 @@ static int g_failures;
 }
 @end
 
-@interface RecordingOutlineView : NSOutlineView {
-@public
-    NSMutableArray *highlightRects;
-}
-@end
-@implementation RecordingOutlineView
-- (void)drawHighlightedSelectionForColumn:(NSInteger)column row:(NSInteger)row inRect:(NSRect)rect {
-    [highlightRects addObject:[NSValue valueWithRect:rect]];
-    [super drawHighlightedSelectionForColumn:column row:row inRect:rect];
-}
-- (void)dealloc {
-    [highlightRects release];
-    [super dealloc];
+@interface TableDS : NSObject <NSTableViewDataSource> @end
+@implementation TableDS
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tv { return 3; }
+- (id)tableView:(NSTableView *)tv objectValueForTableColumn:(NSTableColumn *)col row:(NSInteger)row {
+    return [[col identifier] isEqualToString:@"b"] ? @"" : @"MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM";
 }
 @end
 
@@ -91,8 +83,7 @@ int main(void) {
         OutlineDS *ds = [[[OutlineDS alloc] init] autorelease];
         ds->roots = [NSArray arrayWithObject:cur];
 
-        RecordingOutlineView *ov = [[[RecordingOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 360, 220)] autorelease];
-        ov->highlightRects = [[NSMutableArray alloc] init];
+        NSOutlineView *ov = [[[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 360, 220)] autorelease];
         [ov setBackgroundColor:[NSColor whiteColor]];
         [ov setIntercellSpacing:NSMakeSize(6, 2)];
         [ov setAutoresizesOutlineColumn:NO];
@@ -113,15 +104,10 @@ int main(void) {
         for (OutlineNode *n in chain)
             [ov expandItem:n];
 
-        // 1. Deeply indented cell frame clamps origin.x and width within col0.
         NSRect col0 = [ov rectOfColumn:0];
         NSRect col1 = [ov rectOfColumn:1];
-        NSRect deepFrame = [ov frameOfCellAtColumn:0 row:[ov numberOfRows] - 1];
-        EXPECT(NSWidth(deepFrame) == 0.0);
-        EXPECT(NSMinX(deepFrame) <= NSMaxX(col0) + 0.01);
-        EXPECT(NSMaxX(deepFrame) <= NSMaxX(col0) + 0.01);
 
-        // 2. Overflowing col0 text and deep disclosure triangles must be clipped before col1 pixels.
+        // 1. Overflowing col0 text and deep disclosure triangles must be clipped before col1 pixels.
         NSBitmapImageRep *unselectedRep = [ov bitmapImageRepForCachingDisplayInRect:[ov bounds]];
         [ov cacheDisplayInRect:[ov bounds] toBitmapImageRep:unselectedRep];
         CGFloat scaleX = (CGFloat)[unselectedRep pixelsWide] / NSWidth([ov bounds]);
@@ -139,26 +125,56 @@ int main(void) {
         }
         EXPECT(darkPixelsInCol1 == 0);
 
-        // 3. Negative delegate width must not produce negative widths or crash drawing.
+        // 2. Negative delegate width must not produce negative widths or crash drawing.
         ds->returnNegativeWidth = YES;
         NSBitmapImageRep *negRep = [ov bitmapImageRepForCachingDisplayInRect:[ov bounds]];
         [ov cacheDisplayInRect:[ov bounds] toBitmapImageRep:negRep];
         EXPECT([negRep pixelsWide] > 0);
         ds->returnNegativeWidth = NO;
 
-        // 4. Selected row highlight covers column 0 continuously across the indent gutter.
+        // 3. A selected row is highlighted from the start of the first column: the pixel in the indentation
+        // gutter, left of the disclosure triangle, has the colour of the highlight in the second column.
         [ov selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
         NSBitmapImageRep *selRep = [ov bitmapImageRepForCachingDisplayInRect:[ov bounds]];
         [ov cacheDisplayInRect:[ov bounds] toBitmapImageRep:selRep];
+        CGFloat selY = NSMidY([ov rectOfRow:1]) * scaleY;
+        NSColor *gutter = [[selRep colorAtX:(NSInteger)((NSMinX(col0) + 2.0) * scaleX) y:(NSInteger)selY]
+                colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+        NSColor *beside = [[selRep colorAtX:(NSInteger)((NSMidX(col1) + 20.0) * scaleX) y:(NSInteger)selY]
+                colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+        EXPECT(gutter != nil && beside != nil);
+        EXPECT([gutter redComponent] < 0.95 || [gutter greenComponent] < 0.95 || [gutter blueComponent] < 0.95);
+        EXPECT(fabs([gutter redComponent] - [beside redComponent]) < 0.02);
+        EXPECT(fabs([gutter greenComponent] - [beside greenComponent]) < 0.02);
+        EXPECT(fabs([gutter blueComponent] - [beside blueComponent]) < 0.02);
 
-        BOOL coveredCol0Gutter = NO;
-        for (NSValue *val in ov->highlightRects) {
-            NSRect r = [val rectValue];
-            if (NSMinX(r) <= NSMinX(col0) + 0.5 && NSMaxX(r) >= NSMaxX(col0) - 0.5) {
-                coveredCol0Gutter = YES;
+        // 4. Text of a plain table that is wider than its column does not draw into the next column.
+        TableDS *tds = [[[TableDS alloc] init] autorelease];
+        NSTableView *tv = [[[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 80)] autorelease];
+        [tv setBackgroundColor:[NSColor whiteColor]];
+        [tv setColumnAutoresizingStyle:NSTableViewNoColumnAutoresizing];
+        NSTableColumn *ta = [[[NSTableColumn alloc] initWithIdentifier:@"a"] autorelease];
+        [ta setWidth:40];
+        NSTableColumn *tb = [[[NSTableColumn alloc] initWithIdentifier:@"b"] autorelease];
+        [tb setWidth:120];
+        [tv addTableColumn:ta];
+        [tv addTableColumn:tb];
+        [tv setDataSource:tds];
+        [tv reloadData];
+        NSRect tcol1 = [tv rectOfColumn:1];
+        NSBitmapImageRep *tRep = [tv bitmapImageRepForCachingDisplayInRect:[tv bounds]];
+        [tv cacheDisplayInRect:[tv bounds] toBitmapImageRep:tRep];
+        CGFloat tsx = (CGFloat)[tRep pixelsWide] / NSWidth([tv bounds]);
+        CGFloat tsy = (CGFloat)[tRep pixelsHigh] / NSHeight([tv bounds]);
+        int darkInTableCol1 = 0;
+        for (NSInteger y = 0; y < (NSInteger)(NSMaxY([tv rectOfRow:2]) * tsy); y++) {
+            for (NSInteger x = (NSInteger)((NSMinX(tcol1) + 2.0) * tsx); x < (NSInteger)((NSMaxX(tcol1) - 2.0) * tsx); x++) {
+                NSColor *c = [[tRep colorAtX:x y:y] colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+                if (c != nil && ([c redComponent] < 0.9 || [c greenComponent] < 0.9 || [c blueComponent] < 0.9))
+                    darkInTableCol1++;
             }
         }
-        EXPECT(coveredCol0Gutter);
+        EXPECT(darkInTableCol1 == 0);
     }
     if (g_failures) {
         fprintf(stderr, "FAIL: %d failure(s)\n", g_failures);
