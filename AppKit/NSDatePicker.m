@@ -30,8 +30,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // A new picker has a bezel and no border (the cell on its own has neither): macOS 26.7.3 and 10.14.4, probe p768b.m
 // and p768c.m of batch 12a in mac-probes/cristim.
 - (instancetype) initWithFrame: (NSRect) frame {
-    if ((self = [super initWithFrame: frame]) != nil)
+    if ((self = [super initWithFrame: frame]) != nil) {
         [[self cell] setBezeled: YES];
+        [[self cell] setDrawsBackground: YES];
+    }
     return self;
 }
 

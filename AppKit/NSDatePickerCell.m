@@ -57,6 +57,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _elements = [coder decodeIntegerForKey: @"NSDatePickerElements"];
     _minDate = [[coder decodeObjectForKey: @"NSMinDate"] copy];
     _backgroundColor = [[coder decodeObjectForKey: @"NSBackgroundColor"] copy];
+    _drawsBackground = [coder containsValueForKey: @"NSDrawsBackground"]
+                               ? [coder decodeBoolForKey: @"NSDrawsBackground"]
+                               : YES;
     _textColor = [[coder decodeObjectForKey: @"NSTextColor"] copy];
     _timeInterval = [coder decodeDoubleForKey: @"NSTimeInterval"];
     _calendar = [[NSCalendar currentCalendar] copy];
@@ -347,20 +350,25 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
 }
 
 - (NSRect) _stepperFrameForFrame: (NSRect) frame {
-    NSRect stepper = frame;
-    stepper.origin.x = NSMaxX(stepper) - 15;
-    stepper.size.width = 15;
-    stepper = NSInsetRect(stepper, 0, 3);
-    return stepper;
+    if (_style != NSTextFieldAndStepperDatePickerStyle)
+        return NSZeroRect;
+    CGFloat width = MIN(13.0, MAX(0.0, NSWidth(frame)));
+    CGFloat height = MAX(0.0, NSHeight(frame) - 2.0);
+    if (width <= 0.0 || height <= 0.0)
+        return NSZeroRect;
+    return NSMakeRect(NSMaxX(frame) - width, NSMinY(frame) + 1.0, width, height);
 }
 
 - (NSRect) _bezelFrameForFrame: (NSRect) frame {
     NSRect stepper = [self _stepperFrameForFrame: frame];
-    NSRect bezel = frame;
+    CGFloat width = NSWidth(frame);
+    CGFloat height = MAX(0.0, NSHeight(frame) - 2.0);
 
-    bezel.size.width -= stepper.size.width;
-    bezel = NSInsetRect(bezel, 1, 3);
-    return bezel;
+    if (!NSIsEmptyRect(stepper))
+        width -= NSWidth(stepper) + 2.0;
+    if (width <= 0.0 || height <= 0.0)
+        return NSZeroRect;
+    return NSMakeRect(NSMinX(frame), NSMinY(frame) + 1.0, width, height);
 }
 
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) view {
@@ -368,9 +376,11 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
     NSInteger i, count = [array count];
     NSRect rects[count];
 
-    frame = [self _bezelFrameForFrame: [view bounds]];
+    frame = [self _bezelFrameForFrame: frame];
+    if (NSIsEmptyRect(frame))
+        return;
 
-    getRectsInFrameForAttributesStrings(rects, NSInsetRect(frame, 2, 0), array);
+    getRectsInFrameForAttributesStrings(rects, NSInsetRect(frame, 3, 0), array);
 
     for (i = 0; i < count; i++) {
         NSAttributedString *string = [array objectAtIndex: i];
@@ -478,33 +488,43 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
     NSRect stepper = [self _stepperFrameForFrame: frame];
     NSRect bezel = [self _bezelFrameForFrame: frame];
 
-    NSDrawWhiteBezel(bezel, bezel);
+    if (!NSIsEmptyRect(bezel)) {
+        if (_drawsBackground) {
+            NSColor *bg = _backgroundColor != nil ? _backgroundColor : [NSColor textBackgroundColor];
+            [bg setFill];
+            NSRectFill(bezel);
+        }
+        [[view graphicsStyle] drawTextFieldOutlineInRect: bezel
+                                                 enabled: [self isEnabled]];
 
-    [self drawInteriorWithFrame: frame inView: view];
+        NSRect clipRect = NSInsetRect(bezel, 1, 1);
+        if (NSWidth(clipRect) > 0 && NSHeight(clipRect) > 0) {
+            [NSGraphicsContext saveGraphicsState];
+            NSRectClip(clipRect);
+            [self drawInteriorWithFrame: frame inView: view];
+            [NSGraphicsContext restoreGraphicsState];
+        }
+    }
 
-    [[_controlView graphicsStyle]
-            drawStepperButtonInRect:
-                    [self _upArrowFrameForStepperFrame: stepper]
-                           clipRect: stepper
-                            enabled: [self isEnabled]
-                        highlighted: _isUpHighlighted
-                          upNotDown: YES];
-    [[_controlView graphicsStyle]
-            drawStepperButtonInRect:
-                    [self _downArrowFrameForStepperFrame: stepper]
-                           clipRect: stepper
-                            enabled: [self isEnabled]
-                        highlighted: _isDownHighlighted
-                          upNotDown: NO];
+    if (!NSIsEmptyRect(stepper)) {
+        [[view graphicsStyle] drawAquaStepperInRect: stepper
+                                        controlSize: [self controlSize]
+                                            enabled: [self isEnabled]
+                                      upHighlighted: _isUpHighlighted
+                                    downHighlighted: _isDownHighlighted];
+    }
 }
 
 - (void) selectComponentUnderPoint: (NSPoint) point inView: (NSView *) view {
+    NSRect frame = [self _bezelFrameForFrame: [view bounds]];
+    if (NSIsEmptyRect(frame))
+        return;
+
     NSArray *array = [self _attributedStrings];
     NSInteger i, count = [array count];
     NSRect rects[count];
-    NSRect frame = [self _bezelFrameForFrame: [view bounds]];
 
-    getRectsInFrameForAttributesStrings(rects, NSInsetRect(frame, 2, 0), array);
+    getRectsInFrameForAttributesStrings(rects, NSInsetRect(frame, 3, 0), array);
 
     for (i = 0; i < count; i++) {
 
@@ -525,6 +545,8 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
 
 - (void) incrementStepperUnderPoint: (NSPoint) point inView: (NSView *) view {
     NSRect stepper = [self _stepperFrameForFrame: [view bounds]];
+    if (NSIsEmptyRect(stepper))
+        return;
     NSRect checkUp = [self _upArrowFrameForStepperFrame: stepper];
     NSRect checkDown = [self _downArrowFrameForStepperFrame: stepper];
 
