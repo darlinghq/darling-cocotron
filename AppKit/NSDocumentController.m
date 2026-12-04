@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSOpenPanel.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindowController.h>
+#import <AppKit/NSWorkspace.h>
 #import <dispatch/dispatch.h>
 #import <objc/runtime.h>
 
@@ -35,6 +36,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSObject (NSDocumentControllerContentTypes)
 + (id) typeWithIdentifier: (NSString *) identifier;
 + (id) typeWithFilenameExtension: (NSString *) extension;
++ (NSArray *) typesWithTag: (NSString *) tag
+                  tagClass: (NSString *) tagClass
+          conformingToType: (id) supertype;
 - (NSString *) identifier;
 - (NSString *) preferredFilenameExtension;
 @end
@@ -128,8 +132,11 @@ static NSDocumentController *shared = nil;
         shared = [self retain];
 
     _documents = [NSMutableArray new];
-    _fileTypes = [[[[NSBundle mainBundle] infoDictionary]
-            objectForKey: @"CFBundleDocumentTypes"] retain];
+    id docTypes = [[[NSBundle mainBundle] infoDictionary]
+            objectForKey: @"CFBundleDocumentTypes"];
+    _fileTypes = [docTypes isKindOfClass: [NSArray class]]
+                         ? [docTypes retain]
+                         : nil;
     _autosavingDelay = 0;
 
     // A controller made before the main menu was set (by the main nib, say)
@@ -162,13 +169,51 @@ static NSDocumentController *shared = nil;
     NSUnimplementedMethod();
 }
 
+static NSString *SafeDocumentTypeNameForInfo(NSDictionary *info) {
+    id contentTypes = [info objectForKey: @"LSItemContentTypes"];
+    if ([contentTypes isKindOfClass: [NSArray class]] && [contentTypes count] > 0) {
+        for (id item in contentTypes) {
+            if ([item isKindOfClass: [NSString class]] && [item length] > 0)
+                return item;
+        }
+        return nil;
+    }
+    id name = [info objectForKey: @"CFBundleTypeName"];
+    return [name isKindOfClass: [NSString class]] ? name : nil;
+}
+
+static BOOL SafeDocumentInfoHasTypeName(NSDictionary *info, NSString *type) {
+    if ([type length] == 0)
+        return NO;
+    id contentTypes = [info objectForKey: @"LSItemContentTypes"];
+    if ([contentTypes isKindOfClass: [NSArray class]] && [contentTypes count] > 0)
+        return MatchingUTICaseInsensitive(contentTypes, type) != nil;
+    id name = [info objectForKey: @"CFBundleTypeName"];
+    return [name isKindOfClass: [NSString class]] && [name isEqual: type];
+}
+
+static NSString *MatchingUTICaseInsensitive(id contentTypes, NSString *uti) {
+    if (![contentTypes isKindOfClass: [NSArray class]] || [uti length] == 0)
+        return nil;
+    for (id item in contentTypes) {
+        if ([item isKindOfClass: [NSString class]] &&
+            [item caseInsensitiveCompare: uti] == NSOrderedSame)
+            return item;
+    }
+    return nil;
+}
+
 - (NSString *) defaultType {
     // The type new documents are made of is the first one the application can edit; an application
     // that declares none has no default.
-    for (NSDictionary *fileType in _fileTypes) {
+    if (![_fileTypes isKindOfClass: [NSArray class]])
+        return nil;
+    for (id fileType in _fileTypes) {
+        if (![fileType isKindOfClass: [NSDictionary class]])
+            continue;
         // GUESS: an Editor entry that has neither a content type nor a name cannot be the default
         // (there is no type name to return), so the search goes on to the next Editor entry.
-        NSString *name = NSDocumentTypeNameForInfo(fileType);
+        NSString *name = SafeDocumentTypeNameForInfo(fileType);
         if (name != nil && [[fileType objectForKey: @"CFBundleTypeRole"] isEqual: @"Editor"])
             return name;
     }
@@ -179,11 +224,15 @@ static NSDocumentController *shared = nil;
 - (NSArray *) documentClassNames {
     NSMutableSet *result = [NSMutableSet set];
 
-    for (NSDictionary *fileType in _fileTypes) {
-        // An entry that declares no document class has no name to list.
-        NSString *className = [fileType objectForKey: @"NSDocumentClass"];
-        if (className != nil)
-            [result addObject: className];
+    if ([_fileTypes isKindOfClass: [NSArray class]]) {
+        for (id fileType in _fileTypes) {
+            if (![fileType isKindOfClass: [NSDictionary class]])
+                continue;
+            // An entry that declares no document class has no name to list.
+            id className = [fileType objectForKey: @"NSDocumentClass"];
+            if ([className isKindOfClass: [NSString class]])
+                [result addObject: className];
+        }
     }
 
     return [result allObjects];
@@ -196,10 +245,11 @@ static NSDocumentController *shared = nil;
 // The CFBundleDocumentTypes entry for a type name: one of its LSItemContentTypes, or its
 // CFBundleTypeName when it declares none.
 - (NSDictionary *) _infoForType: (NSString *) type {
-    if (type == nil)
+    if (type == nil || ![_fileTypes isKindOfClass: [NSArray class]])
         return nil;
-    for (NSDictionary *check in _fileTypes) {
-        if (NSDocumentInfoHasTypeName(check, type))
+    for (id check in _fileTypes) {
+        if ([check isKindOfClass: [NSDictionary class]] &&
+            SafeDocumentInfoHasTypeName(check, type))
             return check;
     }
     return nil;
@@ -207,34 +257,112 @@ static NSDocumentController *shared = nil;
 
 - (NSString *) displayNameForType: (NSString *) type {
     NSDictionary *info = [self _infoForType: type];
-    NSString *result = [info objectForKey: @"CFBundleTypeName"];
+    id result = [info objectForKey: @"CFBundleTypeName"];
 
-    return (result == nil) ? type : result;
+    return [result isKindOfClass: [NSString class]] ? result : type;
 }
 
 - (Class) documentClassForType: (NSString *) type {
-    NSString *result = [[self _infoForType: type] objectForKey: @"NSDocumentClass"];
+    id result = [[self _infoForType: type] objectForKey: @"NSDocumentClass"];
 
-    return (result == nil) ? nil : NSClassFromString(result);
+    return [result isKindOfClass: [NSString class]]
+                   ? NSClassFromString(result)
+                   : nil;
+}
+
+static void EnumerateMainBundleUTIDeclarations(
+        void (^block)(NSString *uti, NSArray *extensions)) {
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    if (![info isKindOfClass: [NSDictionary class]])
+        return;
+    for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) {
+        id decls = [info objectForKey: key];
+        if (![decls isKindOfClass: [NSArray class]])
+            continue;
+        for (id decl in decls) {
+            if (![decl isKindOfClass: [NSDictionary class]])
+                continue;
+            id uti = [decl objectForKey: @"UTTypeIdentifier"];
+            id tags = [decl objectForKey: @"UTTypeTagSpecification"];
+            if (![uti isKindOfClass: [NSString class]] || [uti length] == 0 ||
+                ![tags isKindOfClass: [NSDictionary class]])
+                continue;
+            id rawExts = [tags objectForKey: @"public.filename-extension"];
+            NSMutableArray *exts = [NSMutableArray array];
+            if ([rawExts isKindOfClass: [NSString class]] && [rawExts length] > 0) {
+                [exts addObject: rawExts];
+            } else if ([rawExts isKindOfClass: [NSArray class]]) {
+                for (id ext in rawExts) {
+                    if ([ext isKindOfClass: [NSString class]] && [ext length] > 0)
+                        [exts addObject: ext];
+                }
+            }
+            if ([exts count] > 0)
+                block(uti, exts);
+        }
+    }
+}
+
+static NSArray *BundleDeclaredUTIsForExtension(NSString *extension) {
+    if ([extension length] == 0)
+        return nil;
+    NSMutableArray *matches = [NSMutableArray array];
+    EnumerateMainBundleUTIDeclarations(^(NSString *uti, NSArray *exts) {
+        for (NSString *ext in exts) {
+            if ([ext caseInsensitiveCompare: extension] == NSOrderedSame) {
+                if (![matches containsObject: uti])
+                    [matches addObject: uti];
+                break;
+            }
+        }
+    });
+    return [matches count] > 0 ? matches : nil;
+}
+
+static NSArray *BundleDeclaredExtensionsForUTI(NSString *identifier) {
+    if ([identifier length] == 0)
+        return nil;
+    NSMutableArray *matches = [NSMutableArray array];
+    EnumerateMainBundleUTIDeclarations(^(NSString *uti, NSArray *exts) {
+        if ([uti caseInsensitiveCompare: identifier] == NSOrderedSame) {
+            for (NSString *ext in exts) {
+                if (![matches containsObject: ext])
+                    [matches addObject: ext];
+            }
+        }
+    });
+    return [matches count] > 0 ? matches : nil;
 }
 
 - (NSArray *) fileExtensionsFromType: (NSString *) type {
     NSDictionary *info = [self _infoForType: type];
-    NSArray *extensions = [info objectForKey: @"CFBundleTypeExtensions"];
-    if ([extensions count] > 0)
+    id extensions = [info objectForKey: @"CFBundleTypeExtensions"];
+    if ([extensions isKindOfClass: [NSArray class]] && [extensions count] > 0)
         return extensions;
 
-    // Types named only by content type identifiers list no extensions; UTType knows them.
-    NSArray *identifiers = [info objectForKey: @"LSItemContentTypes"];
-    if (identifiers == nil && type != nil)
+    // Types named only by content type identifiers list no extensions; UTType knows them,
+    // or the main bundle's type declarations do when LaunchServices has not indexed them.
+    id identifiers = [info objectForKey: @"LSItemContentTypes"];
+    if (![identifiers isKindOfClass: [NSArray class]] && type != nil)
         identifiers = [NSArray arrayWithObject: type];
+    if (![identifiers isKindOfClass: [NSArray class]])
+        return nil;
     Class contentType = NSClassFromString(@"UTType");
     NSMutableArray *result = [NSMutableArray array];
-    for (NSString *identifier in identifiers) {
+    for (id identifier in identifiers) {
+        if (![identifier isKindOfClass: [NSString class]])
+            continue;
         NSString *extension = [[contentType typeWithIdentifier: identifier]
                 preferredFilenameExtension];
-        if ([extension length] > 0 && ![result containsObject: extension])
-            [result addObject: extension];
+        if ([extension length] > 0) {
+            if (![result containsObject: extension])
+                [result addObject: extension];
+        } else {
+            for (NSString *declared in BundleDeclaredExtensionsForUTI(identifier)) {
+                if (![result containsObject: declared])
+                    [result addObject: declared];
+            }
+        }
     }
     return [result count] > 0 ? result : nil;
 }
@@ -252,29 +380,63 @@ static NSDocumentController *shared = nil;
     return [set allObjects];
 }
 
+- (NSString *) _matchingDeclaredContentType: (NSString *) identifier {
+    if (![_fileTypes isKindOfClass: [NSArray class]] || [identifier length] == 0)
+        return nil;
+    for (id fileType in _fileTypes) {
+        if (![fileType isKindOfClass: [NSDictionary class]])
+            continue;
+        NSString *matched = MatchingUTICaseInsensitive(
+                [fileType objectForKey: @"LSItemContentTypes"], identifier);
+        if (matched != nil)
+            return matched;
+    }
+    return nil;
+}
+
 - (NSString *) typeFromFileExtension: (NSString *) extension {
     extension = [extension lowercaseString];
-    for (NSDictionary *fileType in _fileTypes)
-        for (NSString *name in
-             [fileType objectForKey: @"CFBundleTypeExtensions"]) {
-            if ([[name lowercaseString] isEqual: extension] ||
-                [name isEqual: @"*"])
-                return NSDocumentTypeNameForInfo(fileType);
+    if (![_fileTypes isKindOfClass: [NSArray class]])
+        return nil;
+    for (id fileType in _fileTypes) {
+        if (![fileType isKindOfClass: [NSDictionary class]])
+            continue;
+        id extensions = [fileType objectForKey: @"CFBundleTypeExtensions"];
+        if (![extensions isKindOfClass: [NSArray class]])
+            continue;
+        for (id name in extensions) {
+            if ([name isKindOfClass: [NSString class]] &&
+                ([[name lowercaseString] isEqual: extension] ||
+                 [name isEqual: @"*"]))
+                return SafeDocumentTypeNameForInfo(fileType);
         }
+    }
 
     // Modern bundles may declare only LSItemContentTypes. Keep explicit
     // extensions (including the legacy wildcard) ahead of registry lookup.
     if ([extension length] == 0)
         return nil;
     Class contentType = NSClassFromString(@"UTType");
-    if (![contentType respondsToSelector: @selector(typeWithFilenameExtension:)])
-        return nil;
-    NSString *identifier = [[contentType typeWithFilenameExtension: extension] identifier];
-    if (identifier != nil) {
-        for (NSDictionary *fileType in _fileTypes) {
-            if ([[fileType objectForKey: @"LSItemContentTypes"] containsObject: identifier])
-                return identifier;
+    if ([contentType respondsToSelector: @selector(typesWithTag:tagClass:conformingToType:)]) {
+        NSArray *utTypes = [contentType typesWithTag: extension
+                                            tagClass: @"public.filename-extension"
+                                    conformingToType: nil];
+        for (id utType in utTypes) {
+            NSString *matched = [self _matchingDeclaredContentType: [utType identifier]];
+            if (matched != nil)
+                return matched;
         }
+    }
+    if ([contentType respondsToSelector: @selector(typeWithFilenameExtension:)]) {
+        NSString *identifier = [[contentType typeWithFilenameExtension: extension] identifier];
+        NSString *matched = [self _matchingDeclaredContentType: identifier];
+        if (matched != nil)
+            return matched;
+    }
+    for (NSString *declared in BundleDeclaredUTIsForExtension(extension)) {
+        NSString *matched = [self _matchingDeclaredContentType: declared];
+        if (matched != nil)
+            return matched;
     }
     return nil;
 }
@@ -399,12 +561,16 @@ static NSError *TypeLookupError(NSURL *url, NSInteger code) {
 
     if (error != NULL)
         *error = nil;
-    for(NSDictionary *fileType in _fileTypes) {
-        if (success && UTI != nil && [[fileType objectForKey: @"LSItemContentTypes"] containsObject: UTI]) {
-            return UTI;
-        }
+    if (success && UTI != nil) {
+        NSString *matched = [self _matchingDeclaredContentType: UTI];
+        if (matched != nil)
+            return matched;
     }
-    NSString *type = isDirectory ? nil : [self typeFromFileExtension: extension];
+    BOOL isPackage = isDirectory &&
+                     [[NSWorkspace sharedWorkspace] isFilePackageAtPath: [url path]];
+    NSString *type = (!isDirectory || isPackage) ? [self typeFromFileExtension: extension] : nil;
+    if (type == nil && (!isDirectory || isPackage))
+        type = [BundleDeclaredUTIsForExtension(extension) firstObject];
     if (type == nil)
         type = UTI;
     if (type == nil)
@@ -781,7 +947,7 @@ static NSError *UntitledDocumentError(void) {
     [openPanel setAllowsMultipleSelection: YES];
 
     if ([self runModalOpenPanel: openPanel
-                       forTypes: [self _allFileExtensions]]) {
+                       forTypes: [self _allOpenableTypes]]) {
         return openPanel;
     }
 
@@ -799,14 +965,20 @@ static NSError *UntitledDocumentError(void) {
 // The types an open panel offers: the content type identifiers and extensions of every document
 // type, or nil (all files) when a type accepts any extension.
 - (NSArray *) _allOpenableTypes {
+    if (![_fileTypes isKindOfClass: [NSArray class]])
+        return nil;
     NSMutableArray *types = [NSMutableArray array];
 
-    for (NSDictionary *fileType in _fileTypes) {
+    for (id fileType in _fileTypes) {
+        if (![fileType isKindOfClass: [NSDictionary class]])
+            continue;
         for (NSString *key in [NSArray arrayWithObjects: @"LSItemContentTypes", @"CFBundleTypeExtensions", nil]) {
             id list = [fileType objectForKey: key];
             if (![list isKindOfClass: [NSArray class]])
                 continue;
-            for (NSString *type in list) {
+            for (id type in list) {
+                if (![type isKindOfClass: [NSString class]])
+                    continue;
                 if ([type isEqual: @"*"])
                     return nil;
                 if (![types containsObject: type])
