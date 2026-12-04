@@ -13,8 +13,15 @@
 #import <QuartzCore/CASpringAnimation.h>
 #import "CALayerInternal.h"
 
+#include <limits.h>
 #include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+
+@interface CALayer (PrivateMultiplyColor)
+- (CGColorRef) contentsMultiplyColor;
+@end
 
 @interface CASpringAnimation (Private)
 - (CGFloat) _springProgressAtTime: (CFTimeInterval) t;
@@ -509,13 +516,35 @@ static void applySublayerTransform(CATransform3D t, CGPoint anchorPoint,
     glTranslatef(-ax, -ay, 0);
 }
 
+static void texImage2DWithUnpackState(GLsizei width, GLsizei height,
+                                      GLenum format, GLenum type,
+                                      const void *pixels, GLint alignment)
+{
+    GLint prevAlign = 4, prevRowLen = 0, prevSkipRows = 0, prevSkipPixels = 0;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &prevAlign);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prevRowLen);
+    glGetIntegerv(GL_UNPACK_SKIP_ROWS, &prevSkipRows);
+    glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &prevSkipPixels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0,
+                 format, type, pixels);
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, prevAlign);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, prevRowLen);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, prevSkipRows);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, prevSkipPixels);
+}
+
 // Specifies the bound texture as a single transparent pixel, for contents
 // that have no pixels to upload, so that nothing stale is drawn.
 static void texImage2DTransparent(void) {
     static const uint8_t transparent[4] = {0, 0, 0, 0};
 
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, transparent);
+    texImage2DWithUnpackState(1, 1, GL_RGBA, GL_UNSIGNED_BYTE, transparent, 4);
 }
 
 void CATexImage2DCGImage(CGImageRef image) {
@@ -525,7 +554,8 @@ void CATexImage2DCGImage(CGImageRef image) {
     size_t imageWidth = image ? CGImageGetWidth(image) : 0;
     size_t imageHeight = image ? CGImageGetHeight(image) : 0;
 
-    if (pixelBytes == NULL || imageWidth == 0 || imageHeight == 0) {
+    if (pixelBytes == NULL || imageWidth == 0 || imageHeight == 0 ||
+        imageWidth > (size_t) INT_MAX || imageHeight > (size_t) INT_MAX) {
         if (data != NULL)
             CFRelease(data);
         texImage2DTransparent();
@@ -577,8 +607,50 @@ void CATexImage2DCGImage(CGImageRef image) {
         break;
     }
 
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, imageWidth, imageHeight, 0,
-                 glFormat, glType, pixelBytes);
+    size_t bpr = CGImageGetBytesPerRow(image);
+    size_t bpp = CGImageGetBitsPerPixel(image);
+    CFIndex rawLen = CFDataGetLength(data);
+    size_t dataLen = (rawLen > 0) ? (size_t) rawLen : 0;
+    uint8_t *packed = NULL;
+    const uint8_t *uploadPtr = pixelBytes;
+
+    if (alphaInfo == kCGImageAlphaOnly) {
+        if (bpp != 8 || bpr == 0 || bpr < imageWidth || imageWidth > SIZE_MAX / 4 / imageHeight) {
+            CFRelease(data);
+            texImage2DTransparent();
+            return;
+        }
+        packed = malloc(imageWidth * 4 * imageHeight);
+        if (packed == NULL) {
+            CFRelease(data);
+            texImage2DTransparent();
+            return;
+        }
+        for (size_t row = 0; row < imageHeight; row++) {
+            uint8_t *dst = packed + row * imageWidth * 4;
+            if (row > dataLen / bpr) {
+                memset(dst, 0, imageWidth * 4);
+                continue;
+            }
+            size_t srcOff = row * bpr;
+            size_t avail = dataLen - srcOff;
+            for (size_t col = 0; col < imageWidth; col++) {
+                uint8_t a = (col < avail) ? pixelBytes[srcOff + col] : 0;
+                dst[col * 4 + 0] = a;
+                dst[col * 4 + 1] = a;
+                dst[col * 4 + 2] = a;
+                dst[col * 4 + 3] = a;
+            }
+        }
+        glFormat = GL_RGBA;
+        glType = GL_UNSIGNED_BYTE;
+        uploadPtr = packed;
+    }
+
+    texImage2DWithUnpackState((GLsizei) imageWidth, (GLsizei) imageHeight,
+                              glFormat, glType, uploadPtr,
+                              packed != NULL ? 4 : 1);
+    free(packed);
     CFRelease(data);
 }
 
@@ -962,10 +1034,17 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
         }
     }
 
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
     glTexCoordPointer(2, GL_FLOAT, 0, textureVertices);
     glVertexPointer(2, GL_FLOAT, 0, vertices);
-    glColor4f(opacity, opacity, opacity, opacity);
-    glDrawArrays(GL_TRIANGLES, 0, count);
+    CGColorRef multiplyColor = [layer contentsMultiplyColor];
+    BOOL drawContents = YES;
+    if (multiplyColor != NULL)
+        drawContents = setPremultipliedColor(multiplyColor, opacity);
+    else
+        glColor4f(opacity, opacity, opacity, opacity);
+    if (drawContents)
+        glDrawArrays(GL_TRIANGLES, 0, count);
 
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glDisable(GL_TEXTURE_2D);
@@ -1582,6 +1661,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
     [self _drawBackdrop];
 
     // Painter's order instead of depth testing: every layer used to get z+1,
