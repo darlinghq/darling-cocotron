@@ -2134,6 +2134,10 @@ static int setWindowDepth;
     if (_layer != nil)
         [self _removeLayerFromSuperlayer];
     _superview = superview;
+    // The cached transforms to the window follow the superview chain. -_setWindow: places the native windows
+    // of root layers from them (layerContextFrame).
+    // Test: tests/appkit-layer-backed-subtree-origin.m
+    invalidateTransform(self);
     [self _updateLayerVisibility];
     if (_layer != nil && _superview != nil)
         [self _addLayerToSuperlayer];
