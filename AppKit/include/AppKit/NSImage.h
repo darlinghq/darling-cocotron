@@ -236,8 +236,9 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
                              variableValue: (double) value
                   accessibilityDescription: (nullable NSString *) description;
 // Documented on the AppKit page of NSImage init(symbolName:variableValue:)
-// (macOS 13), whose Objective-C declaration is this class method. Darling loads
-// no symbols of an application's own, so it answers like
+// (macOS 13), whose Objective-C declaration is this class method. A name that
+// is an image set of the main bundle's asset catalog gives that image as a
+// template; any other name answers like
 // imageWithSystemSymbolName:variableValue:accessibilityDescription: with no
 // description.
 + (nullable instancetype) imageWithSymbolName: (NSString *) name
