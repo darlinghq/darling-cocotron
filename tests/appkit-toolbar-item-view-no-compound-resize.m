@@ -52,6 +52,25 @@ int main(void) {
         [editable setEditable:YES];
         EXPECT([editable intrinsicContentSize].width == NSViewNoIntrinsicMetric);
 
+        // An editable field is one line high however long its text is: wrapping at the preferred
+        // width changes the height of a non-editable field only (macOS 10.14.4 and 26.7.3 agree).
+        NSTextField *wrapping = [[[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 120, 22)] autorelease];
+        [[wrapping cell] setWraps:YES];
+        [wrapping setStringValue:@"Hello world long text here that wraps over several lines"];
+        [wrapping setPreferredMaxLayoutWidth:80.0];
+        [wrapping setEditable:NO];
+        CGFloat wrappedHeight = [wrapping intrinsicContentSize].height;
+        [wrapping setEditable:YES];
+        EXPECT([wrapping intrinsicContentSize].width == NSViewNoIntrinsicMetric);
+        EXPECT([wrapping intrinsicContentSize].height > 0);
+        EXPECT([wrapping intrinsicContentSize].height < wrappedHeight);
+
+        // The same holds for the other text field classes.
+        NSSearchField *search = [[[NSSearchField alloc] initWithFrame:NSMakeRect(0, 0, 150, 22)] autorelease];
+        EXPECT([search intrinsicContentSize].width == NSViewNoIntrinsicMetric);
+        NSSecureTextField *secure = [[[NSSecureTextField alloc] initWithFrame:NSMakeRect(0, 0, 150, 22)] autorelease];
+        EXPECT([secure intrinsicContentSize].width == NSViewNoIntrinsicMetric);
+
         NSTextField *label = [NSTextField labelWithString:@"Hello"];
         EXPECT([label intrinsicContentSize].width > 0 && [label intrinsicContentSize].width != NSViewNoIntrinsicMetric);
 
@@ -75,12 +94,15 @@ int main(void) {
         [win setFrame:NSMakeRect(0, 0, 800, 400) display:NO];
         EXPECT(NSWidth([sf frame]) >= 239.0 && NSWidth([sf frame]) <= 240.5);
 
-        // Narrow window / enclosing item view below 240: subview shrinks and stays inside.
+        // Darling's own item view: shrunk below the maximum, it keeps the subview inside it. (macOS lays
+        // item views out through a private class and ignores a manual resize, so this is skipped there.)
         NSView *itemView = [sf superview];
         EXPECT(itemView != nil);
-        [itemView setFrameSize:NSMakeSize(160.0, NSHeight([itemView frame]))];
-        EXPECT(NSWidth([sf frame]) >= 159.0 && NSWidth([sf frame]) <= 161.0);
-        EXPECT(NSMinX([sf frame]) >= -0.5);
+        if ([NSStringFromClass([itemView class]) isEqualToString:@"NSToolbarItemView"]) {
+            [itemView setFrameSize:NSMakeSize(160.0, NSHeight([itemView frame]))];
+            EXPECT(NSWidth([sf frame]) >= 159.0 && NSWidth([sf frame]) <= 161.0);
+            EXPECT(NSMinX([sf frame]) >= -0.5);
+        }
 
         // Repeated window resizes never compound beyond maxSize.
         [win setFrame:NSMakeRect(0, 0, 900, 400) display:NO];
