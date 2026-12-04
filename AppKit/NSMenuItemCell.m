@@ -29,9 +29,10 @@
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsSizing, _needsSizing, BOOL, needsSizing, setNeedsSizing:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsDisplay, _needsDisplay, BOOL, needsDisplay, setNeedsDisplay:)
 
+// A new cell has to be sized before it is drawn, and has nothing to redraw yet (both as on macOS 26.7.3 and 10.14.4).
 static void initMenuItemCellState(NSMenuItemCell *self) {
     NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
-    NS_EXTRA(NSMenuItemCell, self)->_needsDisplay = YES;
+    NS_EXTRA(NSMenuItemCell, self)->_needsDisplay = NO;
 }
 
 - (instancetype) initTextCell: (NSString *) string {
@@ -80,6 +81,8 @@ static void initMenuItemCellState(NSMenuItemCell *self) {
 - (id) copyWithZone: (NSZone *) zone {
     NSMenuItemCell *copy = [super copyWithZone: zone];
     NS_EXTRA_COPY(NSMenuItemCell, copy, self);
+    // A copy has to be sized again, but keeps the redraw state of the original (macOS 26.7.3 and 10.14.4).
+    NS_EXTRA(NSMenuItemCell, copy)->_needsSizing = YES;
     copy->_menuItem = [_menuItem retain];
     return copy;
 }
@@ -105,7 +108,6 @@ static void initMenuItemCellState(NSMenuItemCell *self) {
         old = _menuItem;
         _menuItem = owned;
         NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
-        NS_EXTRA(NSMenuItemCell, self)->_needsDisplay = YES;
     }
     [old release];
 }
@@ -113,7 +115,6 @@ static void initMenuItemCellState(NSMenuItemCell *self) {
 - (void) setFont: (NSFont *) font {
     [super setFont: font];
     NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
-    NS_EXTRA(NSMenuItemCell, self)->_needsDisplay = YES;
 }
 
 - (void) calcSize {

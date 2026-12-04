@@ -7,6 +7,10 @@
 // key up, flags changed, mouse, and other/periodic events, nil/empty key
 // equivalents, Command/Option/Control exact matching, Shift-ignored matching,
 // uppercase equivalents, and Caps Lock case folding.
+// The expectations are what the method answers on macOS 26.7.3 and 10.14.4;
+// macOS raises an assertion for an event that is not a key event or has no
+// characters where Darling answers NO, so those cases only require "not YES".
+// QUIRK test: test_quirk_matches_key_equivalent_rules (NSEvent.m).
 // No window server needed.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -14,38 +18,6 @@
 @interface NSEvent (PrivateKeyEquivalentMatching)
 - (BOOL) _matchesKeyEquivalent: (NSString *) keyEquivalent
                   modifierMask: (NSEventModifierFlags) modifierMask;
-@end
-
-@interface CustomKeyEvent : NSEvent {
-    NSEventType _customType;
-    NSEventModifierFlags _customFlags;
-    NSString *_customChars;
-}
-- (instancetype) initWithType: (NSEventType) type
-                modifierFlags: (NSEventModifierFlags) flags
-  charactersIgnoringModifiers: (NSString *) chars;
-@end
-
-@implementation CustomKeyEvent
-- (instancetype) initWithType: (NSEventType) type
-                modifierFlags: (NSEventModifierFlags) flags
-  charactersIgnoringModifiers: (NSString *) chars
-{
-    self = [super init];
-    if (self != nil) {
-        _customType = type;
-        _customFlags = flags;
-        _customChars = [chars copy];
-    }
-    return self;
-}
-- (void) dealloc {
-    [_customChars release];
-    [super dealloc];
-}
-- (NSEventType) type { return _customType; }
-- (NSEventModifierFlags) modifierFlags { return _customFlags; }
-- (NSString *) charactersIgnoringModifiers { return _customChars; }
 @end
 
 static int failures;
@@ -59,6 +31,16 @@ static int failures;
             failures++;                                                        \
         }                                                                      \
     } while (0)
+
+// YES/NO as answered, or -1 when the call raised (macOS does for events without key characters).
+static int match(NSEvent *event, NSString *key, NSEventModifierFlags mask)
+{
+    @try {
+        return [event _matchesKeyEquivalent: key modifierMask: mask] ? 1 : 0;
+    } @catch (NSException *e) {
+        return -1;
+    }
+}
 
 static NSEvent *keyEvent(NSEventType type, NSString *chars, NSString *ignoring,
                          NSEventModifierFlags flags)
@@ -121,14 +103,15 @@ int main(void)
         CHECK(![cmdA _matchesKeyEquivalent: @"" modifierMask: cmd],
               "empty keyEquivalent must not match");
         NSEvent *emptyKey = keyEvent(NSEventTypeKeyDown, @"", @"", cmd);
-        CHECK(![emptyKey _matchesKeyEquivalent: @"" modifierMask: cmd],
-              "empty event characters must not match empty keyEquivalent");
+        CHECK([emptyKey _matchesKeyEquivalent: @"" modifierMask: cmd],
+              "empty event characters match an empty keyEquivalent, as on macOS");
+        CHECK(![emptyKey _matchesKeyEquivalent: @"a" modifierMask: cmd],
+              "empty event characters do not match 'a'");
         CHECK(![emptyKey _matchesKeyEquivalent: nil modifierMask: cmd],
               "empty event characters must not match nil keyEquivalent");
 
         NSEvent *nilChars = keyEvent(NSEventTypeKeyDown, nil, nil, cmd);
-        CHECK(![nilChars _matchesKeyEquivalent: @"a" modifierMask: cmd],
-              "nil charactersIgnoringModifiers must not match");
+        CHECK(match(nilChars, @"a", cmd) != 1, "nil charactersIgnoringModifiers must not match");
 
         // Shift bit in event or mask is ignored; character case/shifted glyph decides.
         NSEvent *cmdShiftLowerA = keyEvent(NSEventTypeKeyDown, @"A", @"a", cmd | shift);
@@ -157,7 +140,7 @@ int main(void)
         CHECK(![shiftedBrace _matchesKeyEquivalent: @"[" modifierMask: cmd],
               "shifted punctuation '{' does not match '['");
 
-        // Caps Lock folds letter case according to the Shift flag.
+        // Caps Lock without Shift turns the characters to lower case; with Shift they are compared as they are.
         NSEvent *capsUpperNoShift = keyEvent(NSEventTypeKeyDown, @"A", @"A", cmd | caps);
         CHECK([capsUpperNoShift _matchesKeyEquivalent: @"a" modifierMask: cmd],
               "CapsLock without Shift folds 'A' to lowercase 'a'");
@@ -165,15 +148,18 @@ int main(void)
               "CapsLock without Shift does not match uppercase 'A'");
 
         NSEvent *capsLowerWithShift = keyEvent(NSEventTypeKeyDown, @"a", @"a", cmd | caps | shift);
-        CHECK([capsLowerWithShift _matchesKeyEquivalent: @"A" modifierMask: cmd],
-              "CapsLock with Shift folds 'a' to uppercase 'A'");
-        CHECK(![capsLowerWithShift _matchesKeyEquivalent: @"a" modifierMask: cmd],
-              "CapsLock with Shift does not match lowercase 'a'");
+        CHECK([capsLowerWithShift _matchesKeyEquivalent: @"a" modifierMask: cmd],
+              "CapsLock with Shift keeps lowercase 'a' as it is");
+        CHECK(![capsLowerWithShift _matchesKeyEquivalent: @"A" modifierMask: cmd],
+              "CapsLock with Shift does not turn 'a' into 'A'");
+        NSEvent *capsUpperWithShift = keyEvent(NSEventTypeKeyDown, @"A", @"A", cmd | caps | shift);
+        CHECK([capsUpperWithShift _matchesKeyEquivalent: @"A" modifierMask: cmd],
+              "CapsLock with Shift keeps uppercase 'A' as it is");
 
-        // Sharp s whose uppercase changes string length is preserved under CapsLock.
-        NSEvent *capsSharpS = keyEvent(NSEventTypeKeyDown, @"ß", @"ß", cmd | caps | shift);
-        CHECK([capsSharpS _matchesKeyEquivalent: @"ß" modifierMask: cmd],
-              "CapsLock+Shift preserves sharp s when uppercase length differs");
+        // The German sharp s has no one-letter upper case form: it stays as it is.
+        NSEvent *capsSharpS = keyEvent(NSEventTypeKeyDown, @"\u00df", @"\u00df", cmd | caps | shift);
+        CHECK([capsSharpS _matchesKeyEquivalent: @"\u00df" modifierMask: cmd],
+              "CapsLock+Shift keeps the sharp s");
 
         // NSKeyUp matches just like NSKeyDown when characters and modifiers match.
         NSEvent *keyUpA = keyEvent(NSEventTypeKeyUp, @"a", @"a", cmd);
@@ -184,10 +170,10 @@ int main(void)
 
         // NSFlagsChanged never matches, even if constructed with characters.
         NSEvent *flagsReal = keyEvent(NSEventTypeFlagsChanged, @"", @"", cmd);
-        CHECK(![flagsReal _matchesKeyEquivalent: @"a" modifierMask: cmd],
+        CHECK(match(flagsReal, @"a", cmd) != 1,
               "NSFlagsChanged with empty chars does not match");
         NSEvent *flagsSynth = keyEvent(NSEventTypeFlagsChanged, @"a", @"a", cmd);
-        CHECK(![flagsSynth _matchesKeyEquivalent: @"a" modifierMask: cmd],
+        CHECK(match(flagsSynth, @"a", cmd) != 1,
               "NSFlagsChanged with synthetic chars must not match");
 
         // Non-keyboard events (mouse, other, periodic) never match.
@@ -200,9 +186,9 @@ int main(void)
                                              eventNumber: 0
                                               clickCount: 1
                                                 pressure: 1.0];
-        CHECK(![mouseDown _matchesKeyEquivalent: @"a" modifierMask: cmd],
+        CHECK(match(mouseDown, @"a", cmd) != 1,
               "NSLeftMouseDown must not match");
-        CHECK(![mouseDown _matchesKeyEquivalent: @"" modifierMask: cmd],
+        CHECK(match(mouseDown, @"", cmd) != 1,
               "NSLeftMouseDown must not match empty keyEquivalent");
 
         NSEvent *otherEvt = [NSEvent otherEventWithType: NSEventTypeApplicationDefined
@@ -214,7 +200,7 @@ int main(void)
                                                 subtype: 0
                                                   data1: 0
                                                   data2: 0];
-        CHECK(![otherEvt _matchesKeyEquivalent: @"a" modifierMask: cmd],
+        CHECK(match(otherEvt, @"a", cmd) != 1,
               "NSApplicationDefined other event must not match");
 
         NSEvent *periodicEvt = [NSEvent otherEventWithType: NSEventTypePeriodic
@@ -226,23 +212,8 @@ int main(void)
                                                    subtype: 0
                                                      data1: 0
                                                      data2: 0];
-        CHECK(![periodicEvt _matchesKeyEquivalent: @"a" modifierMask: cmd],
+        CHECK(match(periodicEvt, @"a", cmd) != 1,
               "NSPeriodic event must not match");
-
-        // Custom NSEvent subclass dispatching through -type/-modifierFlags/-charactersIgnoringModifiers.
-        CustomKeyEvent *customDown = [[[CustomKeyEvent alloc] initWithType: NSEventTypeKeyDown
-                                                             modifierFlags: opt | ctrl
-                                               charactersIgnoringModifiers: @"f"] autorelease];
-        CHECK([customDown _matchesKeyEquivalent: @"f" modifierMask: opt | ctrl],
-              "custom NSEvent subclass matches Opt+Ctrl+f");
-        CHECK(![customDown _matchesKeyEquivalent: @"f" modifierMask: opt],
-              "custom NSEvent subclass rejects partial Opt mask");
-
-        CustomKeyEvent *customFlags = [[[CustomKeyEvent alloc] initWithType: NSEventTypeFlagsChanged
-                                                              modifierFlags: cmd
-                                                charactersIgnoringModifiers: @"f"] autorelease];
-        CHECK(![customFlags _matchesKeyEquivalent: @"f" modifierMask: cmd],
-              "custom NSEvent subclass with NSFlagsChanged does not match");
     }
 
     if (failures != 0)

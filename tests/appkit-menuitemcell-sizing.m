@@ -6,7 +6,10 @@
 // Verifies NSMenuItemCell needsSizing, needsDisplay, and calcSize semantics
 // across initializers (-init, -initTextCell:, -initImageCell:, -initWithCoder:),
 // mutators (-setMenuItem:, -setFont:), -copyWithZone: isolation/lifetime,
-// and NSPopUpButtonCell inheritance.
+// and NSPopUpButtonCell inheritance. The expectations are what macOS 26.7.3
+// and 10.14.4 answer: a new cell needs sizing and has nothing to redraw,
+// -setMenuItem: and -setFont: ask for sizing and leave needsDisplay alone, a copy
+// needs sizing again and keeps the redraw state of the original.
 // No window server needed.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -28,115 +31,104 @@ int main(void)
     @autoreleasepool {
         [NSApplication sharedApplication];
 
-        // Default initializers start with needsSizing == YES and needsDisplay == YES.
+        // A new cell needs sizing and has nothing to redraw.
         NSMenuItemCell *initCell = [[[NSMenuItemCell alloc] init] autorelease];
         CHECK([initCell needsSizing], "-init sets needsSizing = YES");
-        CHECK([initCell needsDisplay], "-init sets needsDisplay = YES");
+        CHECK(![initCell needsDisplay], "-init leaves needsDisplay = NO");
 
         NSMenuItemCell *textCell = [[[NSMenuItemCell alloc] initTextCell: @"Item"] autorelease];
         CHECK([textCell needsSizing], "-initTextCell: sets needsSizing = YES");
-        CHECK([textCell needsDisplay], "-initTextCell: sets needsDisplay = YES");
+        CHECK(![textCell needsDisplay], "-initTextCell: leaves needsDisplay = NO");
 
         NSImage *img = [[[NSImage alloc] initWithSize: NSMakeSize(12, 12)] autorelease];
         NSMenuItemCell *imageCell = [[[NSMenuItemCell alloc] initImageCell: img] autorelease];
         CHECK([imageCell needsSizing], "-initImageCell: sets needsSizing = YES");
-        CHECK([imageCell needsDisplay], "-initImageCell: sets needsDisplay = YES");
+        CHECK(![imageCell needsDisplay], "-initImageCell: leaves needsDisplay = NO");
 
         // calcSize clears needsSizing without altering needsDisplay.
+        [textCell setNeedsDisplay: YES];
         [textCell calcSize];
         CHECK(![textCell needsSizing], "-calcSize clears needsSizing to NO");
         CHECK([textCell needsDisplay], "-calcSize keeps needsDisplay");
 
-        // Explicit property setters work.
+        // Explicit property setters work independently.
         [textCell setNeedsDisplay: NO];
         CHECK(![textCell needsDisplay], "-setNeedsDisplay:NO clears needsDisplay");
         [textCell setNeedsSizing: YES];
         CHECK([textCell needsSizing], "-setNeedsSizing:YES sets needsSizing");
         [textCell setNeedsSizing: NO];
         CHECK(![textCell needsSizing], "-setNeedsSizing:NO clears needsSizing");
+        CHECK(![textCell needsDisplay], "-setNeedsSizing: leaves needsDisplay");
 
-        // setMenuItem: marks both needsSizing and needsDisplay as YES.
+        // setMenuItem: asks for sizing and leaves needsDisplay as it is.
         NSMenuItem *item1 = [[[NSMenuItem alloc] initWithTitle: @"First"
                                                         action: NULL
                                                  keyEquivalent: @""] autorelease];
+        [textCell setNeedsDisplay: YES];
         [textCell setMenuItem: item1];
         CHECK([textCell menuItem] == item1, "-menuItem returns assigned item");
         CHECK([textCell needsSizing], "-setMenuItem: sets needsSizing = YES");
-        CHECK([textCell needsDisplay], "-setMenuItem: sets needsDisplay = YES");
-
-        // Clear both, then change font -> both become YES again.
-        [textCell calcSize];
+        CHECK([textCell needsDisplay], "-setMenuItem: leaves needsDisplay = YES as it was");
         [textCell setNeedsDisplay: NO];
-        CHECK(![textCell needsSizing] && ![textCell needsDisplay],
-              "precondition before setFont:");
+
+        // Changing the font asks for sizing, and leaves needsDisplay as it is.
+        [textCell calcSize];
+        CHECK(![textCell needsSizing] && ![textCell needsDisplay], "precondition before setFont:");
         [textCell setFont: [NSFont systemFontOfSize: 16]];
         CHECK([textCell needsSizing], "-setFont: sets needsSizing = YES");
-        CHECK([textCell needsDisplay], "-setFont: sets needsDisplay = YES");
+        CHECK(![textCell needsDisplay], "-setFont: leaves needsDisplay = NO as it was");
 
-        // Clearing menuItem back to nil also marks needsSizing and needsDisplay.
+        // Clearing menuItem back to nil also asks for sizing.
         [textCell calcSize];
-        [textCell setNeedsDisplay: NO];
         [textCell setMenuItem: nil];
         CHECK([textCell menuItem] == nil, "-setMenuItem:nil clears menuItem");
         CHECK([textCell needsSizing], "-setMenuItem:nil sets needsSizing = YES");
-        CHECK([textCell needsDisplay], "-setMenuItem:nil sets needsDisplay = YES");
         [textCell setMenuItem: item1];
 
-        // Keyed archive/unarchive (initWithCoder:) starts with needsSizing/needsDisplay = YES.
+        // Keyed archive/unarchive (initWithCoder:) starts as a new cell does.
         [textCell calcSize];
-        [textCell setNeedsDisplay: NO];
+        [textCell setNeedsDisplay: YES];
         NSData *archived = [NSKeyedArchiver archivedDataWithRootObject: textCell];
         NSMenuItemCell *decoded = [NSKeyedUnarchiver unarchiveObjectWithData: archived];
         CHECK(decoded != nil, "keyed unarchive succeeded");
         CHECK([decoded needsSizing], "-initWithCoder: sets needsSizing = YES");
-        CHECK([decoded needsDisplay], "-initWithCoder: sets needsDisplay = YES");
+        CHECK(![decoded needsDisplay], "-initWithCoder: leaves needsDisplay = NO");
 
-        // copyWithZone: copies state independently and retains menuItem safely.
+        // copyWithZone: needs sizing again, keeps needsDisplay, retains the menu item and is independent.
         [textCell calcSize];
-        [textCell setNeedsDisplay: NO];
-        NSMenuItemCell *copyNoSizing = [[textCell copy] autorelease];
-        CHECK(![copyNoSizing needsSizing], "copy preserves needsSizing = NO");
-        CHECK(![copyNoSizing needsDisplay], "copy preserves needsDisplay = NO");
-        CHECK([copyNoSizing menuItem] == item1, "copy keeps menuItem");
-
-        [copyNoSizing setNeedsSizing: YES];
-        [copyNoSizing setNeedsDisplay: YES];
-        CHECK(![textCell needsSizing], "mutating copy needsSizing does not affect original");
-        CHECK(![textCell needsDisplay], "mutating copy needsDisplay does not affect original");
-
-        [textCell setNeedsSizing: YES];
         [textCell setNeedsDisplay: YES];
-        NSMenuItemCell *copyYes = [textCell copy];
-        [textCell calcSize];
-        [textCell setNeedsDisplay: NO];
-        CHECK([copyYes needsSizing], "mutating original needsSizing does not affect copy");
-        CHECK([copyYes needsDisplay], "mutating original needsDisplay does not affect copy");
-        [copyYes release];
+        NSMenuItemCell *copy = [[textCell copy] autorelease];
+        CHECK([copy needsSizing], "copy needs sizing again");
+        CHECK([copy needsDisplay], "copy keeps needsDisplay = YES");
+        CHECK([copy menuItem] == item1, "copy keeps menuItem");
 
-        // NSPopUpButtonCell inherits needsSizing, needsDisplay, calcSize, setMenuItem:, setFont:, copyWithZone:.
+        [copy calcSize];
+        [copy setNeedsDisplay: NO];
+        CHECK(![textCell needsSizing], "mutating copy does not affect the original needsSizing");
+        CHECK([textCell needsDisplay], "mutating copy does not affect the original needsDisplay");
+        [textCell setNeedsSizing: YES];
+        CHECK(![copy needsSizing], "mutating original does not affect the copy");
+
+        [textCell setNeedsDisplay: NO];
+        NSMenuItemCell *copyNoDisplay = [[textCell copy] autorelease];
+        CHECK(![copyNoDisplay needsDisplay], "copy keeps needsDisplay = NO");
+
+        // NSPopUpButtonCell inherits the sizing behaviour (its needsDisplay start differs between macOS versions).
         NSPopUpButtonCell *popUp = [[[NSPopUpButtonCell alloc] initTextCell: @"One"
                                                                   pullsDown: NO] autorelease];
         CHECK([popUp needsSizing], "NSPopUpButtonCell inherits initial needsSizing = YES");
-        CHECK([popUp needsDisplay], "NSPopUpButtonCell inherits initial needsDisplay = YES");
         [popUp calcSize];
         CHECK(![popUp needsSizing], "NSPopUpButtonCell -calcSize clears needsSizing");
-        [popUp setNeedsDisplay: NO];
         [popUp setFont: [NSFont systemFontOfSize: 14]];
-        CHECK([popUp needsSizing] && [popUp needsDisplay],
-              "NSPopUpButtonCell -setFont: sets needsSizing and needsDisplay");
-
+        CHECK([popUp needsSizing], "NSPopUpButtonCell -setFont: sets needsSizing");
         [popUp calcSize];
-        [popUp setNeedsDisplay: NO];
         [popUp setMenuItem: item1];
-        CHECK([popUp needsSizing] && [popUp needsDisplay],
-              "NSPopUpButtonCell -setMenuItem: sets needsSizing and needsDisplay");
+        CHECK([popUp needsSizing], "NSPopUpButtonCell -setMenuItem: sets needsSizing");
 
         [popUp calcSize];
-        [popUp setNeedsDisplay: NO];
         NSPopUpButtonCell *popUpCopy = [popUp copy];
-        CHECK(![popUpCopy needsSizing] && ![popUpCopy needsDisplay],
-              "NSPopUpButtonCell copy preserves needsSizing and needsDisplay");
-        [popUpCopy setNeedsSizing: YES];
+        CHECK([popUpCopy needsSizing], "NSPopUpButtonCell copy needs sizing again");
+        [popUpCopy calcSize];
         CHECK(![popUp needsSizing], "NSPopUpButtonCell copy does not alias original extras");
         [popUpCopy release];
     }
