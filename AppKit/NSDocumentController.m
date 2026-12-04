@@ -169,6 +169,8 @@ static NSDocumentController *shared = nil;
     NSUnimplementedMethod();
 }
 
+static NSString *MatchingUTICaseInsensitive(id contentTypes, NSString *uti);
+
 static NSString *SafeDocumentTypeNameForInfo(NSDictionary *info) {
     id contentTypes = [info objectForKey: @"LSItemContentTypes"];
     if ([contentTypes isKindOfClass: [NSArray class]] && [contentTypes count] > 0) {
