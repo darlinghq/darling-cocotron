@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--Generator: test-->
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3300" height="2200">
+ <g id="Notes">
+  <rect height="2200" id="artboard" width="3300" x="0" y="0" fill="white"/>
+  <line fill="none" id="Line" stroke="black" stroke-width="0.5" x1="263" x2="3036" y1="292" y2="292"/>
+  <text font-family="'SF Pro'" font-size="13" font-weight="bold" transform="matrix(1 0 0 1 263 322)">Weight/Scale Variations</text>
+ </g>
+ <g id="Guides">
+  <g id="H-reference" style="fill:#27AAE1;stroke:none;" transform="matrix(1 0 0 1 339 696)">
+   <path d="M0.993654 0L3.29297 0L40.0391 -87.4219L41.2422 -87.4219L41.2422 0Z"/>
+  </g>
+  <line id="Baseline-S" x1="263" x2="3036" y1="696" y2="696" stroke="#27AAE1" stroke-width="0.5"/>
+  <line id="Capline-S" x1="263" x2="3036" y1="625.541" y2="625.541" stroke="#27AAE1" stroke-width="0.5"/>
+  <line id="Baseline-M" x1="263" x2="3036" y1="1126" y2="1126" stroke="#27AAE1" stroke-width="0.5"/>
+  <line id="Capline-M" x1="263" x2="3036" y1="1055.54" y2="1055.54" stroke="#27AAE1" stroke-width="0.5"/>
+  <line id="Baseline-L" x1="263" x2="3036" y1="1556" y2="1556" stroke="#27AAE1" stroke-width="0.5"/>
+  <line id="Capline-L" x1="263" x2="3036" y1="1485.54" y2="1485.54" stroke="#27AAE1" stroke-width="0.5"/>
+ </g>
+ <g id="Symbols">
+  <g id="Regular-S" transform="matrix(1 0 0 1 1500 696)">
+   <path d="M0 0L50 0L50 -50 L0 -50Z"/>
+  </g>
+  <g id="Regular-M" transform="matrix(1 0 0 1 1500 1126)">
+   <path d="M0 0L60 0L60 -60 L0 -60Z"/>
+  </g>
+  <g id="Regular-L" transform="matrix(1 0 0 1 1500 1556)">
+   <path d="M0 0L70 0L70 -70 L0 -70Z"/>
+  </g>
+ </g>
+</svg>

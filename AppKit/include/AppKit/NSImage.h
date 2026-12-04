@@ -87,6 +87,8 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
         NSImageSymbolConfiguration *_symbolConfiguration;
         // The system symbol a symbol image draws, nil for other images.
         NSString *_symbolName;
+        // The catalog (an NSAssetCatalog) a custom symbol image was made from, whose name is _symbolName.
+        id _catalogSymbolSource;
         NSMutableArray *_scaledRepCache;
         id _drawingHandlerRepCache;
         // the bitmap an image-level -lockFocus draws into, and its context

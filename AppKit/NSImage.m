@@ -42,7 +42,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSImageSymbolConfiguration (Private)
 - (CGFloat) _placeholderSide;
+// The size, weight, scale and text style the configuration asks for, 0 or nil where it does not.
+- (CGFloat) _requestedPointSize;
+- (CGFloat) _requestedWeight;
+- (NSImageSymbolScale) _requestedScale;
+- (NSFontTextStyle) _requestedTextStyle;
 @end
+
+static CGFloat symbolTextStylePointSize(NSFontTextStyle style);
 
 // Defined in NSImageSymbolGlyphs.m.
 BOOL NSImageSymbolHasGlyph(NSString *name);
@@ -868,6 +875,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
     [NS_EXTRA(NSImage, self)->_accessibilityDescription release];
     [NS_EXTRA(NSImage, self)->_symbolConfiguration release];
     [NS_EXTRA(NSImage, self)->_symbolName release];
+    [NS_EXTRA(NSImage, self)->_catalogSymbolSource release];
     [NS_EXTRA(NSImage, self)->_scaledRepCache release];
     [NS_EXTRA(NSImage, self)->_drawingHandlerRepCache release];
     [NS_EXTRA(NSImage, self)->_focusSnapshot release];
@@ -885,6 +893,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
     NS_EXTRA(NSImage, result)->_accessibilityDescription = [NS_EXTRA(NSImage, self)->_accessibilityDescription copy];
     NS_EXTRA(NSImage, result)->_symbolConfiguration = [NS_EXTRA(NSImage, self)->_symbolConfiguration retain];
     NS_EXTRA(NSImage, result)->_symbolName = [NS_EXTRA(NSImage, self)->_symbolName copy];
+    NS_EXTRA(NSImage, result)->_catalogSymbolSource = [NS_EXTRA(NSImage, self)->_catalogSymbolSource retain];
     NS_EXTRA(NSImage, result)->_scaledRepCache = nil;
     NS_EXTRA(NSImage, result)->_drawingHandlerRepCache = nil;
 
@@ -2536,6 +2545,30 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 - (NSImage *) imageWithSymbolConfiguration:
         (NSImageSymbolConfiguration *) configuration
 {
+    // A custom symbol of an asset catalog is sized again from the catalog for the configuration. Observed on
+    // macOS 26.7.3: the configuration replaces the one the image has, it is not merged into it (a point size
+    // given earlier does not survive a configuration that only has a scale), and a custom symbol's
+    // configuration of any other kind does not change its size.
+    // Test: tests/appkit-nsimage-symbol-name-catalog-actool.m
+    NSAssetCatalog *source = NS_EXTRA(NSImage, self)->_catalogSymbolSource;
+    if (source != nil) {
+        CGFloat pointSize = [configuration _requestedPointSize];
+        if (pointSize <= 0 && [configuration _requestedTextStyle] != nil)
+            pointSize = symbolTextStylePointSize([configuration _requestedTextStyle]);
+        NSImage *image = [source symbolImageNamed: NS_EXTRA(NSImage, self)->_symbolName
+                                        pointSize: pointSize
+                                           weight: [configuration _requestedWeight]
+                                            scale: [configuration _requestedScale]];
+        if (image != nil) {
+            [NS_EXTRA(NSImage, image)->_symbolConfiguration release];
+            NS_EXTRA(NSImage, image)->_symbolConfiguration =
+                    [(configuration != nil ? configuration : [NSImageSymbolConfiguration configurationWithScale: 0]) retain];
+            [image setAccessibilityDescription: NS_EXTRA(NSImage, self)->_accessibilityDescription];
+            return image;
+        }
+        return [[self copy] autorelease];
+    }
+
     if (NS_EXTRA(NSImage, self)->_symbolConfiguration == nil)
         return [[self copy] autorelease];
 
@@ -2565,6 +2598,34 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 
 - (void) setResizingMode: (NSImageResizingMode) resizingMode {
     NS_EXTRA(NSImage, self)->_resizingMode = resizingMode;
+}
+
+@end
+
+// The point size macOS gives each text style, from the table of built-in text styles in the Human Interface
+// Guidelines; 13 (the body) for a style it does not know.
+static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
+    static const struct { NSString *const *style; CGFloat pointSize; } sizes[] = {
+        { &NSFontTextStyleLargeTitle, 26 }, { &NSFontTextStyleTitle1, 22 }, { &NSFontTextStyleTitle2, 17 },
+        { &NSFontTextStyleTitle3, 15 }, { &NSFontTextStyleHeadline, 13 }, { &NSFontTextStyleSubheadline, 11 },
+        { &NSFontTextStyleBody, 13 }, { &NSFontTextStyleCallout, 12 }, { &NSFontTextStyleFootnote, 10 },
+        { &NSFontTextStyleCaption1, 10 }, { &NSFontTextStyleCaption2, 10 },
+    };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+        if ([style isEqualToString: *sizes[i].style])
+            return sizes[i].pointSize;
+    return 13;
+}
+
+@implementation NSImage (NSAssetCatalogSymbol)
+
+- (void) _setCatalogSymbolSource: (NSAssetCatalog *) catalog name: (NSString *) name {
+    [NS_EXTRA(NSImage, self)->_catalogSymbolSource release];
+    NS_EXTRA(NSImage, self)->_catalogSymbolSource = [catalog retain];
+    [NS_EXTRA(NSImage, self)->_symbolName release];
+    NS_EXTRA(NSImage, self)->_symbolName = [name copy];
+    if (NS_EXTRA(NSImage, self)->_symbolConfiguration == nil)
+        NS_EXTRA(NSImage, self)->_symbolConfiguration = [[NSImageSymbolConfiguration configurationWithScale: 0] retain];
 }
 
 @end
@@ -2752,6 +2813,22 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 - (NSUInteger) hash {
     return (NSUInteger) (_pointSize * 31) ^ (NSUInteger) _scale ^
            [_paletteColors hash];
+}
+
+- (CGFloat) _requestedPointSize {
+    return _pointSize;
+}
+
+- (CGFloat) _requestedWeight {
+    return _weight;
+}
+
+- (NSImageSymbolScale) _requestedScale {
+    return _scale;
+}
+
+- (NSFontTextStyle) _requestedTextStyle {
+    return _textStyle;
 }
 
 // Side of the square placeholder: the point size (default: the system font
