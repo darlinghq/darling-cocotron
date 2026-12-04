@@ -23,4 +23,6 @@
 
 @interface NSDynamicNamedColor : NSCatalogColor
 
+- (NSColor *) resolvedColor;
+
 @end

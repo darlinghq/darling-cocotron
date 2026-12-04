@@ -21,14 +21,8 @@
 
 @implementation NSCatalogColor
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (NSColorType) type {
+    return NSColorTypeCatalog;
 }
 
 + (instancetype)newWithCoder:(NSCoder *)coder zone:(NSZone *)zone
