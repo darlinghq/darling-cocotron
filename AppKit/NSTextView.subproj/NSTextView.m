@@ -3011,29 +3011,27 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 }
 
+// Sets the alignment of the paragraph styles in the range, each on a copy of its own style: lists, indents and spacing of a
+// paragraph stay as they are. An empty range (the empty last paragraph) has no style to change, so only the typing attributes
+// get the alignment.
 - (void) _setAlignment: (NSTextAlignment) alignment range: (NSRange) range {
-    NSMutableParagraphStyle *style = nil;
+    NSTextStorage *storage = [self textStorage];
 
-    if ([[self textStorage] length] > 0)
-        style = [[[[self textStorage] attribute: NSParagraphStyleAttributeName
-                                        atIndex: range.location
-                                 effectiveRange: NULL] mutableCopy]
-                autorelease];
-
-    if (style == nil)
-        style = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
-                autorelease];
-
-    [style setAlignment: alignment];
-
-    [self _addAttribute: NSParagraphStyleAttributeName
-                  value: style
-                  range: range];
+    if (range.length > 0) {
+        [self _registerAttributesUndoForRange: range];
+        [storage setAlignment: alignment range: range];
+    }
 
     // This method is always been called with the selected range - so update the
     // typing attributes with that
-    NSMutableDictionary *attributes =
-            [[[self typingAttributes] mutableCopy] autorelease];
+    NSMutableDictionary *attributes = [[[self typingAttributes] mutableCopy] autorelease];
+    if (attributes == nil) {
+        attributes = [NSMutableDictionary dictionary];
+    }
+    NSParagraphStyle *typingStyle = [attributes objectForKey: NSParagraphStyleAttributeName];
+    NSMutableParagraphStyle *style =
+            [[(typingStyle ? typingStyle : [NSParagraphStyle defaultParagraphStyle]) mutableCopy] autorelease];
+    [style setAlignment: alignment];
     [attributes setObject: style forKey: NSParagraphStyleAttributeName];
     [self setTypingAttributes: attributes];
 }
@@ -3232,46 +3230,28 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 }
 
-// making changes to textstorage attributes seems to wipe out the selection in
-// this codebase, the setSelectedRange calls shouldn't be neccessary
-- (void) alignCenter: sender {
-    NSRange range = [self rangeForUserParagraphAttributeChange];
-    if (range.location == NSNotFound) {
+// Aligns the paragraphs of the selection; plain text has one style for the whole text.
+- (void) _alignSelectedParagraphs: (NSTextAlignment) alignment {
+    if ([self rangeForUserParagraphAttributeChange].location == NSNotFound) {
         return;
     }
-    [self _setAlignment: NSCenterTextAlignment
-                  range: [self _rangeForSelectedParagraph]];
-    [self setSelectedRange: range];
+    [self setAlignment: alignment range: [self _rangeForSelectedParagraph]];
+}
+
+- (void) alignCenter: sender {
+    [self _alignSelectedParagraphs: NSCenterTextAlignment];
 }
 
 - (void) alignLeft: sender {
-    NSRange range = [self rangeForUserParagraphAttributeChange];
-    if (range.location == NSNotFound) {
-        return;
-    }
-    [self _setAlignment: NSLeftTextAlignment
-                  range: [self _rangeForSelectedParagraph]];
-    [self setSelectedRange: range];
+    [self _alignSelectedParagraphs: NSLeftTextAlignment];
 }
 
 - (void) alignRight: sender {
-    NSRange range = [self rangeForUserParagraphAttributeChange];
-    if (range.location == NSNotFound) {
-        return;
-    }
-    [self _setAlignment: NSRightTextAlignment
-                  range: [self _rangeForSelectedParagraph]];
-    [self setSelectedRange: range];
+    [self _alignSelectedParagraphs: NSRightTextAlignment];
 }
 
 - (void) alignJustified: sender {
-    NSRange range = [self rangeForUserParagraphAttributeChange];
-    if (range.location == NSNotFound) {
-        return;
-    }
-    [self _setAlignment: NSJustifiedTextAlignment
-                  range: [self _rangeForSelectedParagraph]];
-    [self setSelectedRange: range];
+    [self _alignSelectedParagraphs: NSJustifiedTextAlignment];
 }
 
 // Like TextEdit: when every character of the selection is underlined the command removes the underline, otherwise it
