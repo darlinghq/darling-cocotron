@@ -19,6 +19,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSCustomResource.h"
 #import <AppKit/NSImage.h>
+#import <AppKit/NSNibLoading.h>
+#import <Foundation/NSBundle.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSString.h>
@@ -58,6 +60,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return image;
 }
 
+// QUIRK: an image that +imageNamed: does not find is looked up in the bundle that holds the nib, so a
+// plug-in bundle (a preference pane) finds its own images. Evidence tier: runtime observation of a
+// third-party app that loads nibs from plug-in bundles (every image of the bundle was reported as
+// not found); that the bundle is searched at all is observed, the order is a guess (ladder rung 6):
+// +imageNamed: stays first so that a name that already resolved resolves as before. Test:
+// tests/appkit-nib-custom-resource-bundle.m.
+- (NSImage *) _imageInNibBundle {
+    return [[NSBundle currentNibLoadingBundle] imageForResource: _resourceName];
+}
+
 - awakeAfterUsingCoder: (NSCoder *) coder {
     if ([_className isEqualToString: @"NSImage"] && [_catalogName isEqualToString: @"system"]) {
         NSImage *image = [self _systemSymbolImage];
@@ -67,6 +79,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
     } else if ([_className isEqualToString: @"NSImage"]) {
         NSImage *image = [NSImage imageNamed: _resourceName];
+
+        if (image == nil)
+            image = [self _imageInNibBundle];
 
         if ([_resourceName hasSuffix: @"Template"])
             [image setTemplate: YES];

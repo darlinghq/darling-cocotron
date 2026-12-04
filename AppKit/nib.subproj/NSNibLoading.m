@@ -48,6 +48,25 @@ static NSMutableArray<NSString *> *_nibPaths(void) {
     return inst;
 }
 
+// The bundle that holds the nib at path: the one above the closest "Resources" directory (above
+// "Contents" too, for a bundle with a contents directory). A nib outside any bundle belongs to the
+// main bundle.
+static NSBundle *_bundleOfNibPath(NSString *path) {
+    NSString *directory = [path stringByDeletingLastPathComponent];
+
+    while ([directory length] > 1) {
+        if ([[directory lastPathComponent] isEqualToString: @"Resources"]) {
+            NSString *root = [directory stringByDeletingLastPathComponent];
+
+            if ([[root lastPathComponent] isEqualToString: @"Contents"])
+                root = [root stringByDeletingLastPathComponent];
+            return [NSBundle bundleWithPath: root] ?: [NSBundle mainBundle];
+        }
+        directory = [directory stringByDeletingLastPathComponent];
+    }
+    return [NSBundle mainBundle];
+}
+
 @implementation NSObject (NSNibLoading)
 
 - (void) awakeFromNib {
@@ -68,15 +87,23 @@ static NSMutableArray<NSString *> *_nibPaths(void) {
         return NO;
 
     [NSBundle pushNibPath: path];
+    [NSBundle pushNibLoadingBundle: _bundleOfNibPath(path)];
 
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
-    NSNib *nib = [[[NSNib allocWithZone: zone] initWithContentsOfFile: path]
-            autorelease];
+    BOOL result = NO;
 
-    BOOL result = [nib instantiateNibWithExternalNameTable: nameTable];
+    @try {
+        NSNib *nib = [[[NSNib allocWithZone: zone] initWithContentsOfFile: path]
+                autorelease];
+
+        result = [nib instantiateNibWithExternalNameTable: nameTable];
+    } @finally {
+        [NSBundle popNibPath];
+        [NSBundle popNibLoadingBundle];
+    }
+    // Not in the @finally: on an exception the pool stays, as before, since releasing it could free
+    // the exception in flight on the legacy runtime.
     [pool release];
-
-    [NSBundle popNibPath];
 
     return result;
 }
