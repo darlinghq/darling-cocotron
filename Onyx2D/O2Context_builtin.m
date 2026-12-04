@@ -40,9 +40,24 @@
 
 #define MAX_SAMPLES COVERAGE_MULTIPLIER
 
+// The most edges a context keeps allocated for the next paths once a path is
+// done: a path with more allocates the others again.
+#define EDGES_KEPT 1024
+
 void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
 
 @implementation O2Context_builtin
+
+// Frees the allocated edges from index start on.
+static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
+    int i;
+
+    for (i = start; i < self->_edgesAllocated; i++) {
+        NSZoneFree(NULL, self->_edges[i]->samples);
+        NSZoneFree(NULL, self->_edges[i]);
+    }
+    self->_edgesAllocated = MIN(self->_edgesAllocated, start);
+}
 
 + (BOOL) canInitBitmap {
     return YES;
@@ -81,6 +96,7 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
     _vpwidth = self->_vpheight = 0;
 
     _edgeCount = 0;
+    _edgesAllocated = 0;
     _edgeCapacity = 256;
     _edges = NSZoneMalloc(NULL, self->_edgeCapacity * sizeof(Edge *));
     _sortCache =
@@ -103,10 +119,7 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
     [_paint release];
 
     if (_edges != NULL) {
-        int i;
-        for (i = 0; i < _edgeCount; i++)
-            NSZoneFree(NULL, _edges[i]);
-
+        O2RasterizerFreeEdgesFrom(self, 0);
         NSZoneFree(NULL, _edges);
     }
     if (_sortCache != NULL)
@@ -114,6 +127,8 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
 
     if (_winding != NULL)
         free(_winding);
+    if (_windingCarry != NULL)
+        free(_windingCarry);
     if (_increase != NULL)
         free(_increase);
     if (samplesX != NULL)
@@ -1288,10 +1303,7 @@ void O2RasterizerSetViewport(O2Context_builtin *self, int x, int y, int width,
 }
 
 void O2RasterizerClear(O2Context_builtin *self) {
-    int i;
-    for (i = 0; i < self->_edgeCount; i++)
-        NSZoneFree(NULL, self->_edges[i]);
-
+    O2RasterizerFreeEdgesFrom(self, EDGES_KEPT);
     self->_edgeCount = 0;
 }
 
@@ -1311,7 +1323,6 @@ void O2DContextAddEdge(O2Context_builtin *self, const O2Point v0,
     if (v0.y >= MaxY && v1.y >= MaxY) // ignore above maxy
         return;
 
-    Edge *edge = NSZoneMalloc(NULL, sizeof(Edge));
     if (self->_edgeCount + 1 >= self->_edgeCapacity) {
         self->_edgeCapacity *= 2;
         self->_edges = NSZoneRealloc(NULL, self->_edges,
@@ -1320,7 +1331,18 @@ void O2DContextAddEdge(O2Context_builtin *self, const O2Point v0,
                 NSZoneRealloc(NULL, self->_sortCache,
                               (self->_edgeCapacity / 2 + 1) * sizeof(Edge *));
     }
-    self->_edges[self->_edgeCount] = edge;
+
+    Edge *edge;
+
+    if (self->_edgeCount < self->_edgesAllocated)
+        edge = self->_edges[self->_edgeCount];
+    else {
+        edge = NSZoneMalloc(NULL, sizeof(Edge));
+        edge->samples = NULL;
+        edge->samplesCapacity = 0;
+        self->_edges[self->_edgeCount] = edge;
+        self->_edgesAllocated++;
+    }
     self->_edgeCount++;
 
     if (v0.y < v1.y) { // edge is going upward
@@ -1683,7 +1705,11 @@ ONYX2D_STATIC_INLINE void initEdgeForAET(O2Context_builtin *self, Edge *edge,
     O2Float minx = RI_MIN(autosx, autoex);
 
     edge->minx = edgeMinX(minx, self->_vpx);
-    edge->samples = NSZoneMalloc(NULL, sizeof(O2Float) * self->numSamples);
+    if (edge->samplesCapacity < self->numSamples) {
+        NSZoneFree(NULL, edge->samples);
+        edge->samples = NSZoneMalloc(NULL, sizeof(O2Float) * self->numSamples);
+        edge->samplesCapacity = self->numSamples;
+    }
 
     O2Float *pre = edge->samples;
     int i, numberOfSamples = self->numSamples;
@@ -1720,10 +1746,6 @@ ONYX2D_STATIC_INLINE void incrementEdgeForAET(Edge *edge, int vpx) {
     O2Float minx = RI_MIN(autosx, autoex);
 
     edge->minx = edgeMinX(minx, vpx);
-}
-
-ONYX2D_STATIC_INLINE void removeEdgeFromAET(Edge *edge) {
-    NSZoneFree(NULL, edge->samples);
 }
 
 typedef struct CoverageNode {
@@ -1788,7 +1810,24 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 
     int scany;
 
+    // a value for every sample of every pixel up to the right of the viewport
+    size_t carryCount = (size_t) (self->_vpx + self->_vpwidth)
+                        << self->sampleSizeShift;
+    if (carryCount > self->_windingCarryCount) {
+        free(self->_windingCarry);
+        self->_windingCarry = calloc(carryCount, sizeof(int));
+        self->_windingCarryCount = carryCount;
+        if (self->_windingCarry == NULL) {
+            self->_windingCarryCount = 0;
+            return;
+        }
+    }
+
     int *winding = self->_winding;
+    int *windingCarry = self->_windingCarry;
+    // the winding carried to the pixel the accumulation of a row is at, as
+    // differences from one sample to the next, like a pixel's winding
+    int carried[MAX_SAMPLES];
     int numberOfSamples = self->numSamples;
     int shiftNumberOfSamples = self->sampleSizeShift;
     int totalActiveEdges = 0;
@@ -1826,7 +1865,6 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                 if (edge->isVertical && edge->isFullCoverage)
                     totalActiveVerticalEdgesFullCoverage--;
 
-                removeEdgeFromAET(edge);
                 if (previous == NULL)
                     activeRoot = edge->next;
                 else
@@ -1882,6 +1920,7 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 
         int minx = xlimit, maxx = 0;
         int *increase = self->_increase;
+        int rowHasCarry = 0;
 
         for (edge = activeRoot; edge != NULL; edge = edge->next) {
             if (edge->minx >= xlimit) {
@@ -1942,14 +1981,26 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                     increase[scanx] = 0;
 
                 if (pcxnormal <= edge->minSample) {
-                    windptr[belowY] += direction;
-
-                    if (aboveY != numberOfSamples)
-                        windptr[aboveY] -= direction;
-                    else if (belowY == 0) {
+                    // The edge is left of every sample of this pixel, and so of
+                    // every pixel to its right (pcxnormal only decreases): it
+                    // adds the same winding to all of them, which the
+                    // accumulation of the row carries. Writing it to each of
+                    // them made filling take time in proportion to the number
+                    // of edges times the width of the path, as the short edges
+                    // a curve is cut into mostly end within a row.
+                    if (belowY == 0 && aboveY == numberOfSamples) {
+                        windptr[0] += direction;
                         increase[scanx] += direction;
-                        break;
+                    } else {
+                        int *carry =
+                                windingCarry + (scanx << shiftNumberOfSamples);
+
+                        carry[belowY] += direction;
+                        if (aboveY != numberOfSamples)
+                            carry[aboveY] -= direction;
+                        rowHasCarry = 1;
                     }
+                    break;
                 } else {
                     int idx = belowY;
 
@@ -2003,11 +2054,30 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         }
         currentCoverage = NULL;
 
+        if (rowHasCarry)
+            memset(carried, 0, numberOfSamples * sizeof(int));
+
         for (; increase < maxAdvance;) {
             int total = accum;
             int coverage = 0;
 
-            if (fillRuleMask == 1) {
+            if (rowHasCarry) {
+                int *carry = windingCarry + (windptr - winding);
+                int *carriedSample = carried;
+
+                do {
+                    *carriedSample += *carry;
+                    *carry++ = 0;
+                    total += *windptr + *carriedSample++;
+
+                    if (fillRuleMask == 1)
+                        coverage += (total & 0x01);
+                    else
+                        coverage += total ? 1 : 0;
+
+                    *windptr++ = 0;
+                } while (windptr < windend);
+            } else if (fillRuleMask == 1) {
                 do {
                     total += *windptr;
 
@@ -2076,9 +2146,6 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                           node->coverage, node->length, blendFunction);
         }
     }
-
-    for (; activeRoot != NULL; activeRoot = activeRoot->next)
-        removeEdgeFromAET(activeRoot);
 
     CoverageNode *node, *next;
     for (node = freeCoverage; node != NULL; node = next) {

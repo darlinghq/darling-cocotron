@@ -59,6 +59,8 @@ typedef struct Edge {
     O2Float bmaxx;
     int minx;
     O2Float *samples;
+    // the number of values samples has room for
+    int samplesCapacity;
     O2Float minSample;
     O2Float maxSample;
 } Edge;
@@ -91,10 +93,18 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask,
 
     int _edgeCount;
     int _edgeCapacity;
+    // The edges allocated in _edges: the first _edgeCount are in use, the
+    // others are kept for the next paths.
+    int _edgesAllocated;
     Edge **_edges;
     Edge **_sortCache;
 
     int *_winding;
+    // The winding that edges add, in a row, to a pixel and to every pixel to its
+    // right: numSamples values per pixel, like _winding. Allocated by the first
+    // fill that needs more than _windingCarryCount values.
+    int *_windingCarry;
+    size_t _windingCarryCount;
     int *_increase;
 
     int sampleSizeShift;
