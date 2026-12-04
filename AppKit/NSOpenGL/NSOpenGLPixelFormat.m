@@ -105,9 +105,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _numberOfVirtualScreens;
 }
 
-- (void) getValues: (long *) values
+- (void) getValues: (GLint *) values
             forAttribute: (NSOpenGLPixelFormatAttribute) attribute
-        forVirtualScreen: (int) screen
+        forVirtualScreen: (GLint) screen
 {
     GLint glValue = 0;
 
