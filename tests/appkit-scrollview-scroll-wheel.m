@@ -17,10 +17,8 @@
 // A wheel event (made with mouseEventWithType:...deltaX:deltaY:) is not precise and its scrolling deltas
 // are its legacy deltas; a precise event is made through the private method that the window system backends
 // use, as tests/appkit-precise-scroll-events.m does.
-// On master the precise cases fail (the scroll view uses the legacy deltas, a tenth of the scrolling ones,
-// times the line scroll and 3); the wheel cases pass and pin the behaviour that must not change.
-// Not tested: the sign of the horizontal axis of a precise event (not documented, and the window system
-// backends disagree), and usesPredominantAxisScrolling (the scroll view does not use it).
+// Both X11 and Wayland backends emit positive-left / negative-right horizontal deltas (matching macOS).
+// Not tested here: usesPredominantAxisScrolling (the scroll view does not use it).
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
@@ -97,17 +95,17 @@ static void test_wheel_notches_scroll_lines(void) {
     [sv scrollWheel:wheel(0, -2)];
     CHECK_ORIGIN(sv, 100, 200 - kVerticalLine * kLinesPerNotch);
 
-    // The horizontal amount uses the horizontal line scroll.
+    // The horizontal amount uses the horizontal line scroll (positive deltaX scrolls left).
     sv = makeScrollView(YES);
     [sv scrollWheel:wheel(2, 0)];
-    CHECK_ORIGIN(sv, 100 + 2 * kHorizontalLine * kLinesPerNotch, 200);
+    CHECK_ORIGIN(sv, 100 - 2 * kHorizontalLine * kLinesPerNotch, 200);
     [sv scrollWheel:wheel(-1, 0)];
-    CHECK_ORIGIN(sv, 100 + kHorizontalLine * kLinesPerNotch, 200);
+    CHECK_ORIGIN(sv, 100 - kHorizontalLine * kLinesPerNotch, 200);
 
     // Both axes in one event scroll both, for a wheel.
     sv = makeScrollView(YES);
     [sv scrollWheel:wheel(1, -1)];
-    CHECK_ORIGIN(sv, 100 + kHorizontalLine * kLinesPerNotch, 200 + kVerticalLine * kLinesPerNotch);
+    CHECK_ORIGIN(sv, 100 - kHorizontalLine * kLinesPerNotch, 200 + kVerticalLine * kLinesPerNotch);
 
     // A wheel event sent to the document view reaches the enclosing scroll view.
     sv = makeScrollView(YES);
@@ -121,9 +119,9 @@ static void test_wheel_clamps(void) {
     CHECK_ORIGIN(sv, 100, 0);
     [sv scrollWheel:wheel(0, -1000)];
     CHECK_ORIGIN(sv, 100, 700);
-    [sv scrollWheel:wheel(1000, 0)];
-    CHECK_ORIGIN(sv, 800, 700);
     [sv scrollWheel:wheel(-1000, 0)];
+    CHECK_ORIGIN(sv, 800, 700);
+    [sv scrollWheel:wheel(1000, 0)];
     CHECK_ORIGIN(sv, 0, 700);
 
     sv = makeScrollView(NO);

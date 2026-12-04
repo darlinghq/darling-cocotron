@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSColor.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
+#import <CoreFoundation/CFPreferences.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImage.h>
@@ -53,10 +54,53 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
 
 @implementation DarlingDisplay
 
++ (BOOL) appKitPreference: (CFStringRef) key {
+    Boolean valid = false;
+    Boolean value = CFPreferencesGetAppBooleanValue(
+            key, CFSTR("org.darlinghq.AppKit"), &valid);
+    return valid && value;
+}
+
 - (id) init {
-    if ((self = [super init]) != nil)
+    if ((self = [super init]) != nil) {
         _buttonClickCounts = [NSMutableDictionary new];
+        _controlActsAsCommand = [[self class] appKitPreference: CFSTR("ControlKeyActsAsCommand")];
+    }
     return self;
+}
+
+// With ControlKeyActsAsCommand set, Control+C, V and X (without Command or
+// Option; Shift is kept) are the copy, paste and cut shortcuts of macOS; every
+// other Control chord is left alone.
+- (BOOL) controlStandsInForCommand: (NSEventModifierFlags) flags
+                       keyEquivalent: (unichar) key
+{
+    return _controlActsAsCommand && (flags & NSControlKeyMask) &&
+           !(flags & (NSCommandKeyMask | NSAlternateKeyMask)) &&
+           (key == 'c' || key == 'v' || key == 'x');
+}
+
+- (NSEvent *) applyControlActsAsCommandToKeyEvent: (NSEvent *) event {
+    if (!_controlActsAsCommand || ([event type] != NSKeyDown && [event type] != NSKeyUp))
+        return event;
+    NSString *letters = [event charactersIgnoringModifiers];
+    if ([letters length] != 1)
+        return event;
+    unichar key = [letters characterAtIndex: 0];
+    unichar lower = (key >= 'A' && key <= 'Z') ? key + ('a' - 'A') : key;
+    NSEventModifierFlags flags = [event modifierFlags];
+    if (lower >= 0x100 || ![self controlStandsInForCommand: flags keyEquivalent: lower])
+        return event;
+    return [NSEvent keyEventWithType: [event type]
+                            location: [event locationInWindow]
+                       modifierFlags: (flags & ~NSControlKeyMask) | NSCommandKeyMask
+                           timestamp: [event timestamp]
+                        windowNumber: [event windowNumber]
+                             context: nil
+                          characters: letters
+         charactersIgnoringModifiers: letters
+                           isARepeat: [event isARepeat]
+                             keyCode: [event keyCode]];
 }
 
 - (void) dealloc {

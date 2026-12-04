@@ -340,7 +340,7 @@ static int64_t buttonNumberForX(unsigned int xButton) {
 }
 
 // A press of a core wheel button: one notch of a wheel. Buttons 4 and 5 are up and down, 6 and 7 left and
-// right; up and right are positive (the direction the content is moved to).
+// right; up and left are positive (matching macOS CGEvent scroll axes).
 - (void) wheelButtonPress: (XButtonEvent *) press {
     // The server emulated the button for a notch of a smooth scrolling device, whose raw motion was posted.
     for (int i = 0; i < 16; i++) {
@@ -351,8 +351,8 @@ static int64_t buttonNumberForX(unsigned int xButton) {
     switch (press->button) {
     case Button4: vertical = 1; break;
     case Button5: vertical = -1; break;
-    case 6: horizontal = -1; break;
-    case 7: horizontal = 1; break;
+    case 6: horizontal = 1; break;
+    case 7: horizontal = -1; break;
     }
     [self postScrollContinuous: NO
                       vertical: vertical
@@ -402,8 +402,8 @@ static int64_t buttonNumberForX(unsigned int xButton) {
 - (void) rawMotionEvent: (const XIRawEvent *) raw {
     if (raw->evtype != XI_RawMotion || raw->valuators.mask == NULL || raw->raw_values == NULL)
         return;
-    // The distance scrolled, in notches: up and right are positive. A vertical valuator grows when the content
-    // moves up (scrolling down), a horizontal one when it moves left.
+    // The distance scrolled, in notches: up and left are positive. A vertical valuator grows when the content
+    // moves up (scrolling down), a horizontal one when it moves left (scrolling right).
     double vertical = 0, horizontal = 0;
     BOOL scrolled = NO;
     const double *values = raw->raw_values;
@@ -418,7 +418,7 @@ static int64_t buttonNumberForX(unsigned int xButton) {
             if ((raw->sourceid != 0 && axis->sourceID != raw->sourceid) || axis->valuator != bit || axis->increment == 0)
                 continue;
             if (axis->horizontal)
-                horizontal += value / axis->increment;
+                horizontal -= value / axis->increment;
             else
                 vertical -= value / axis->increment;
             scrolled = YES;

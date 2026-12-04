@@ -1448,7 +1448,7 @@ static const CGFloat NSScrollViewLinesPerWheelNotch = 3;
         deltaY *= [self verticalLineScroll] * NSScrollViewLinesPerWheelNotch;
     }
 
-    visible.origin.x += deltaX;
+    visible.origin.x -= deltaX;
     visible.origin.y += deltaY * direction;
 
     if (visible.origin.y < bounds.origin.y)
@@ -1616,7 +1616,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         motion->lastPreciseTime = now;
         const NSScrollViewTuning *tuning = NSScrollViewTuningInUse();
         CGFloat factor = tuning->touchpadGain * (1 + tuning->touchpadAccel * MIN(speed / NSScrollViewTouchpadFullSpeed, 1.0));
-        NSPoint step = NSMakePoint(deltaX * factor, deltaY * direction * factor);
+        NSPoint step = NSMakePoint(-deltaX * factor, deltaY * direction * factor);
         motion->position = NSScrollViewClampedOrigin(NSMakePoint(origin.x + step.x, origin.y + step.y), [documentView visibleRect],
                                                      [documentView bounds]);
         if (motion->sampleCount == 8) {
@@ -1644,7 +1644,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     motion->lastWheelTime = now;
     const NSScrollViewTuning *tuning = NSScrollViewTuningInUse();
     CGFloat wheelFactor = tuning->wheelGain * (1 + tuning->wheelAccel * 0.4 * motion->wheelStreak);
-    motion->target.x += [event scrollingDeltaX] * [self horizontalLineScroll] * NSScrollViewLinesPerWheelNotch * wheelFactor;
+    motion->target.x -= [event scrollingDeltaX] * [self horizontalLineScroll] * NSScrollViewLinesPerWheelNotch * wheelFactor;
     motion->target.y += [event scrollingDeltaY] * direction * [self verticalLineScroll] * NSScrollViewLinesPerWheelNotch * wheelFactor;
     motion->target = NSScrollViewClampedOrigin(motion->target, [documentView visibleRect], [documentView bounds]);
     motion->mode = 1;
