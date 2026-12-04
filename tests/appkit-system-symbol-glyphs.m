@@ -12,6 +12,7 @@
 // Build: clang -framework AppKit appkit-system-symbol-glyphs.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
@@ -47,6 +48,10 @@ static BOOL clearAround(NSBitmapImageRep *rep, int x, int y) {
             if ([rep bitmapData][(y + dy) * [rep bytesPerRow] + (x + dx) * 4 + 3] > 40)
                 return NO;
     return YES;
+}
+
+static BOOL sameBitmap(NSBitmapImageRep *a, NSBitmapImageRep *b) {
+    return a != nil && b != nil && memcmp([a bitmapData], [b bitmapData], 32 * [a bytesPerRow]) == 0;
 }
 
 int main(void) {
@@ -101,6 +106,37 @@ int main(void) {
     if (ruler != nil) {
         CHECK(inkAround(ruler, 16, 16));
         CHECK(clearAround(ruler, 4, 4));
+    }
+
+    // Names without a glyph of their own are all drawn as one generic placeholder (Darling; macOS returns nil for
+    // unknown names, so the placeholder comparisons are skipped there with a notice). Each name below is drawn with
+    // the same glyph as the existing name listed beside it; macwindow.badge.plus has none and is only checked to
+    // differ from the placeholder.
+    NSBitmapImageRep *placeholder = render(@"no.such.symbol.a");
+    if (placeholder != nil)
+        CHECK(sameBitmap(placeholder, render(@"no.such.symbol.b")));
+    static const char *const variants[][2] = {
+        { "chevron.backward", "chevron.left" }, { "chevron.forward", "chevron.right" },
+        { "sidebar.leading", "sidebar.left" }, { "sidebar.trailing", "sidebar.right" },
+        { "uiwindow.split.2x1", "rectangle.split.3x1" },
+        { "arrow.uturn.backward", "arrow.counterclockwise" }, { "bold", "bold.italic.underline" },
+        { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
+        { "doc.badge.plus", "doc" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
+        { "macwindow.badge.plus", NULL },
+    };
+    if (placeholder == nil)
+        fprintf(stderr, "SKIP: unknown symbol names return nil here, the placeholder and shared-glyph checks did not run\n");
+    for (size_t i = 0; i < sizeof(variants) / sizeof(variants[0]); i++) {
+        NSBitmapImageRep *named = render([NSString stringWithUTF8String: variants[i][0]]);
+        CHECK(named != nil);
+        if (placeholder == nil)
+            continue;
+        CHECK(!sameBitmap(named, placeholder));
+        if (variants[i][1] != NULL) {
+            NSBitmapImageRep *sibling = render([NSString stringWithUTF8String: variants[i][1]]);
+            CHECK(!sameBitmap(sibling, placeholder));
+            CHECK(sameBitmap(named, sibling));
+        }
     }
 
     [pool release];
