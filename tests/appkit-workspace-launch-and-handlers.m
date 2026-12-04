@@ -49,9 +49,15 @@ static void endApplication(NSRunningApplication *app) {
         kill([app processIdentifier], SIGKILL);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
         if (runsFromBundle()) {
+            const char *report = getenv("DARLING_WORKSPACE_TEST_REPORT");
+            if (report != NULL && argc == 2) {
+                NSString *argument = [NSString stringWithUTF8String: argv[1]];
+                [@{@"argument": argument, @"pid": @(getpid())}
+                    writeToFile: [NSString stringWithUTF8String: report] atomically: YES];
+            }
             [NSApplication sharedApplication];
             NSDate *end = [NSDate dateWithTimeIntervalSinceNow: 90];
             while ([end timeIntervalSinceNow] > 0)
@@ -242,6 +248,68 @@ int main(void) {
                                                              configuration: @{}
                                                                      error: &error3];
         expect(launched != nil && error3 == nil, "launchApplicationAtURL: starts the helper");
+
+        LSLaunchURLSpec spec = { .appURL = (CFURLRef) bundleURL, .launchFlags = kLSLaunchDefaults };
+        CFURLRef reopenedURL = NULL;
+        OSStatus reopened = LSOpenFromURLSpec(&spec, &reopenedURL);
+        expect(reopened == noErr && reopenedURL != NULL && CFEqual(reopenedURL, (CFURLRef) bundleURL),
+               "LaunchServices still returns the URL of the application it opened");
+        if (reopenedURL != NULL)
+            CFRelease(reopenedURL);
+
+        NSError *urlError = nil;
+        if ([workspace respondsToSelector: @selector(openURL:options:configuration:error:)]) {
+            NSString *report = [bundle stringByAppendingPathComponent: @"launch-report"];
+            NSRunningApplication *viaURL = [workspace openURL: bundleURL
+                                                      options: NSWorkspaceLaunchNewInstance
+                                                configuration: @{
+                                                    NSWorkspaceLaunchConfigurationArguments: @[@"argument with spaces"],
+                                                    NSWorkspaceLaunchConfigurationEnvironment: @{
+                                                        @"DARLING_WORKSPACE_TEST_REPORT": report,
+                                                    },
+                                                }
+                                                        error: &urlError];
+            expect(viaURL != nil && urlError == nil && [viaURL.bundleIdentifier isEqualToString: identifier],
+                   "openURL:options:configuration:error: returns the launched application");
+            NSDictionary *recorded = [NSDictionary dictionaryWithContentsOfFile: report];
+            expect([recorded[@"argument"] isEqualToString: @"argument with spaces"],
+                   "the application receives the configured arguments and environment");
+            expect(viaURL.processIdentifier > 0 && viaURL.processIdentifier != launched.processIdentifier &&
+                       [recorded[@"pid"] intValue] == viaURL.processIdentifier,
+                   "opening an app URL with NewInstance returns the process that received the configuration");
+            if (viaURL.processIdentifier != launched.processIdentifier)
+                endApplication(viaURL);
+            urlError = nil;
+            expect([workspace openURL: missing options: 0 configuration: @{} error: &urlError] == nil,
+                   "the synchronous URL opener returns nil for a missing file");
+            expectMissingApplicationError(urlError, "openURL:options:configuration:error:");
+        } else {
+            expect(NO, "the synchronous URL opener is implemented");
+        }
+
+        NSString *explicitReport = [bundle stringByAppendingPathComponent: @"explicit-launch-report"];
+        NSError *explicitError = nil;
+        NSRunningApplication *explicitApp = [workspace openURLs: @[file]
+                                           withApplicationAtURL: bundleURL
+                                                        options: NSWorkspaceLaunchNewInstance
+                                                  configuration: @{
+                                                      NSWorkspaceLaunchConfigurationArguments: @[@"explicit launch"],
+                                                      NSWorkspaceLaunchConfigurationEnvironment: @{
+                                                          @"DARLING_WORKSPACE_TEST_REPORT": explicitReport,
+                                                      },
+                                                  }
+                                                          error: &explicitError];
+        expect(explicitApp != nil && explicitError == nil && explicitApp.processIdentifier > 0 &&
+                       [explicitApp.bundleIdentifier isEqualToString: identifier],
+               "synchronously opening URLs with an explicit app returns its running process");
+        NSDictionary *explicitResult = [NSDictionary dictionaryWithContentsOfFile: explicitReport];
+        expect([explicitResult[@"argument"] isEqualToString: @"explicit launch"],
+               "synchronously opening URLs with an explicit app passes the launch configuration");
+        expect(explicitApp.processIdentifier > 0 && explicitApp.processIdentifier != launched.processIdentifier &&
+                   [explicitResult[@"pid"] intValue] == explicitApp.processIdentifier,
+               "opening URLs with NewInstance returns the process that received the configuration");
+        if (explicitApp.processIdentifier > 0 && explicitApp.processIdentifier != launched.processIdentifier)
+            endApplication(explicitApp);
         endApplication(launched);
 
         [fm removeItemAtPath: bundle error: NULL];

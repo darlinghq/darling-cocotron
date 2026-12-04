@@ -1312,11 +1312,8 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
     });
 }
 
-- (NSRunningApplication *) launchApplicationAtURL: (NSURL *) url
-                                          options: (NSWorkspaceLaunchOptions) options
-                                    configuration: (NSDictionary<NSString *, id> *) configuration
-                                            error: (NSError **) error
-{
+static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, NSArray<NSURL *> *items,
+        NSWorkspaceLaunchOptions options, NSDictionary<NSString *, id> *configuration, NSError **error) {
     // The launch options share their values with LaunchServices' launch flags, as for
     // -openURLs:withAppBundleIdentifier:options:additionalEventParamDescriptor:launchIdentifiers:.
     LSLaunchFlags flags = kLSLaunchDefaults |
@@ -1327,7 +1324,73 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
                         NSWorkspaceLaunchNewInstance |
                         NSWorkspaceLaunchAndHide |
                         NSWorkspaceLaunchAndHideOthers));
-    return openItemsWithApplication(nil, url, flags, error);
+    LSLaunchURLSpec spec = {
+        .appURL = (CFURLRef) applicationURL,
+        .itemURLs = (CFArrayRef) items,
+        .launchFlags = flags,
+    };
+    pid_t applicationPID = 0;
+    OSStatus status = _LSOpenFromURLSpecWithParameters(&spec,
+            (CFArrayRef) configuration[NSWorkspaceLaunchConfigurationArguments],
+            (CFDictionaryRef) configuration[NSWorkspaceLaunchConfigurationEnvironment], NULL, &applicationPID);
+    if (error != NULL)
+        *error = status == noErr ? nil : [NSError errorWithDomain: NSOSStatusErrorDomain
+                                                            code: status
+                                                        userInfo: nil];
+    if (status != noErr || applicationPID <= 0)
+        return nil;
+
+    // Wait for this process to connect to the window system, even when another instance is already registered.
+    for (int attempt = 0; attempt < 50; attempt++) {
+        NSRunningApplication *application = [NSRunningApplication runningApplicationWithProcessIdentifier: applicationPID];
+
+        if (application != nil)
+            return application;
+        usleep(100 * 1000);
+    }
+    return nil;
+}
+
+- (NSRunningApplication *) openURL: (NSURL *) url
+                            options: (NSWorkspaceLaunchOptions) options
+                      configuration: (NSDictionary<NSString *, id> *) configuration
+                              error: (NSError **) error
+{
+    // A file URL that names nothing gets the error of a missing file (observed on macOS 26.7.3:
+    // NSCocoaErrorDomain, NSFileReadNoSuchFileError), as for a missing application.
+    if ([url isFileURL] && !applicationExists(url)) {
+        if (error != NULL)
+            *error = errorForMissingApplication(url);
+        return nil;
+    }
+    return openWithLaunchConfiguration(nil, url != nil ? @[url] : nil, options, configuration, error);
+}
+
+- (NSRunningApplication *) openURLs: (NSArray<NSURL *> *) urls
+               withApplicationAtURL: (NSURL *) applicationURL
+                            options: (NSUInteger) options
+                      configuration: (NSDictionary *) configuration
+                              error: (NSError **) error
+{
+    if (applicationURL != nil && !applicationExists(applicationURL)) {
+        if (error != NULL)
+            *error = errorForMissingApplication(applicationURL);
+        return nil;
+    }
+    return openWithLaunchConfiguration(applicationURL, urls, options, configuration, error);
+}
+
+- (NSRunningApplication *) launchApplicationAtURL: (NSURL *) url
+                                          options: (NSWorkspaceLaunchOptions) options
+                                    configuration: (NSDictionary<NSString *, id> *) configuration
+                                            error: (NSError **) error
+{
+    if (!applicationExists(url)) {
+        if (error != NULL)
+            *error = errorForMissingApplication(url);
+        return nil;
+    }
+    return openWithLaunchConfiguration(url, nil, options, configuration, error);
 }
 
 #pragma mark - Applications for items and the default application
