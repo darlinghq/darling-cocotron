@@ -116,6 +116,26 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     NS_EXTRA(NSSplitViewItem, self)->_allowsFullHeightLayout = allowsFullHeightLayout;
 }
 
+- (NSTitlebarSeparatorStyle) titlebarSeparatorStyle {
+    return NS_EXTRA(NSSplitViewItem, self)->_titlebarSeparatorStyle;
+}
+
+- (void) setTitlebarSeparatorStyle: (NSTitlebarSeparatorStyle) titlebarSeparatorStyle {
+    NS_EXTRA(NSSplitViewItem, self)->_titlebarSeparatorStyle = titlebarSeparatorStyle;
+}
+
+- (BOOL) automaticallyAdjustsSafeAreaInsets {
+    return NS_EXTRA(NSSplitViewItem, self)->_automaticallyAdjustsSafeAreaInsets;
+}
+
+- (void) setAutomaticallyAdjustsSafeAreaInsets: (BOOL) automaticallyAdjustsSafeAreaInsets {
+    NS_EXTRA(NSSplitViewItem, self)->_automaticallyAdjustsSafeAreaInsets = automaticallyAdjustsSafeAreaInsets;
+}
+
+- (BOOL) isAnimating {
+    return NO;
+}
+
 + (instancetype) splitViewItemWithViewController: (NSViewController *) viewController {
     NSSplitViewItem *item = [[[self alloc] init] autorelease];
     [item setViewController: viewController];
@@ -156,6 +176,8 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         NS_EXTRA(NSSplitViewItem, self)->_minimumThickness = NSSplitViewItemUnspecifiedDimension;
         NS_EXTRA(NSSplitViewItem, self)->_maximumThickness = NSSplitViewItemUnspecifiedDimension;
         NS_EXTRA(NSSplitViewItem, self)->_allowsFullHeightLayout = YES;
+        NS_EXTRA(NSSplitViewItem, self)->_titlebarSeparatorStyle = NSTitlebarSeparatorStyleAutomatic;
+        NS_EXTRA(NSSplitViewItem, self)->_automaticallyAdjustsSafeAreaInsets = NO;
     }
     return self;
 }
@@ -174,6 +196,12 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
         NS_EXTRA(NSSplitViewItem, self)->_holdingPriority = [coder decodeFloatForKey: @"NSHoldingPriority"];
     NS_EXTRA(NSSplitViewItem, self)->_collapsed = [coder decodeBoolForKey: @"NSCollapsed"];
     NS_EXTRA(NSSplitViewItem, self)->_behavior = [coder decodeIntegerForKey: @"NSBehavior"];
+    if ([coder containsValueForKey: @"NSTitlebarSeparatorStyle"])
+        NS_EXTRA(NSSplitViewItem, self)->_titlebarSeparatorStyle =
+                (NSTitlebarSeparatorStyle)[coder decodeIntegerForKey: @"NSTitlebarSeparatorStyle"];
+    if ([coder containsValueForKey: @"NSAutomaticallyAdjustsSafeAreaInsets"])
+        NS_EXTRA(NSSplitViewItem, self)->_automaticallyAdjustsSafeAreaInsets =
+                [coder decodeBoolForKey: @"NSAutomaticallyAdjustsSafeAreaInsets"];
     // The limits of a decoded item start from those of its behavior; they are not decoded (their keys are
     // not documented).
     NSSplitViewItemBehavior behavior = NS_EXTRA(NSSplitViewItem, self)->_behavior;
@@ -181,6 +209,25 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     NS_EXTRA(NSSplitViewItem, self)->_maximumThickness = defaultMaximumThickness(behavior);
     NS_EXTRA(NSSplitViewItem, self)->_springLoaded = behavior == NSSplitViewItemBehaviorSidebar;
     return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %@] requires a keyed coder", [self class],
+                            NSStringFromSelector(_cmd)];
+    [coder encodeObject: NS_EXTRA(NSSplitViewItem, self)->_viewController
+                 forKey: @"NSSplitViewItemViewController"];
+    [coder encodeFloat: NS_EXTRA(NSSplitViewItem, self)->_holdingPriority
+                forKey: @"NSHoldingPriority"];
+    [coder encodeBool: NS_EXTRA(NSSplitViewItem, self)->_collapsed
+               forKey: @"NSCollapsed"];
+    [coder encodeInteger: NS_EXTRA(NSSplitViewItem, self)->_behavior
+                  forKey: @"NSBehavior"];
+    [coder encodeInteger: NS_EXTRA(NSSplitViewItem, self)->_titlebarSeparatorStyle
+                  forKey: @"NSTitlebarSeparatorStyle"];
+    [coder encodeBool: NS_EXTRA(NSSplitViewItem, self)->_automaticallyAdjustsSafeAreaInsets
+               forKey: @"NSAutomaticallyAdjustsSafeAreaInsets"];
 }
 
 - (void) dealloc {
