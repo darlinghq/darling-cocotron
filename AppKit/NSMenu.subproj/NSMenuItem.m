@@ -207,6 +207,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     [NS_EXTRA(NSMenuItem, self)->_toolTip release];
     [NS_EXTRA(NSMenuItem, self)->_badge release];
     [NS_EXTRA(NSMenuItem, self)->_actionImage release];
+    [NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride release];
     NS_EXTRA_FREE(NSMenuItem, self);
     [super dealloc];
 }
@@ -233,6 +234,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, copy)->_toolTip = [NS_EXTRA(NSMenuItem, self)->_toolTip copyWithZone: zone];
     NS_EXTRA(NSMenuItem, copy)->_badge = [NS_EXTRA(NSMenuItem, self)->_badge retain];
     NS_EXTRA(NSMenuItem, copy)->_actionImage = [NS_EXTRA(NSMenuItem, self)->_actionImage retain];
+    NS_EXTRA(NSMenuItem, copy)->_keyEquivalentDisplayOverride = [NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride copyWithZone: zone];
     // QUIRK: a copy keeps the accessibility label that was set on the original and none of the
     // other accessibility values. Not documented. Evidence: black-box observation on macOS 26.7.3
     // (tier 2): after setting every accessibility property of an item, its copy had the label only.
@@ -633,6 +635,20 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
     image = [image retain];
     [NS_EXTRA(NSMenuItem, self)->_actionImage release];
     NS_EXTRA(NSMenuItem, self)->_actionImage = image;
+}
+
+// Private AppKit SPI: custom display string for the item's key equivalent.
+// Stored and copied, and notifies the owning menu; Cocotron's menu drawing
+// does not substitute it yet.
+- (NSString *) _keyEquivalentDisplayOverride {
+    return NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride;
+}
+
+- (void) _setKeyEquivalentDisplayOverride: (NSString *) overrideString {
+    NSString *copied = [overrideString copy];
+    [NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride release];
+    NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride = copied;
+    [_menu itemChanged: self];
 }
 
 @end
