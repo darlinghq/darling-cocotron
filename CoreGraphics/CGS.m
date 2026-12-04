@@ -69,6 +69,14 @@ CGError CGSSetDenyWindowServerConnections(Boolean deny)
 	return kCGSErrorSuccess;
 }
 
+// The window server's debugging options (macOS SPI, no public header: its parameters are not confirmed). There is no window server
+// with debugging options here, so this sets none, whatever it is passed, and succeeds (my choice). WoW calls it at startup.
+CGError CGSSetDebugOptions(uint32_t options)
+{
+	(void)options;
+	return kCGSErrorSuccess;
+}
+
 Boolean _CGSWindowServerConnectionsDenied(void)
 {
 	return g_denyConnections;
