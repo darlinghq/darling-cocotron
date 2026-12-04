@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // a transparent background; template drawing only uses their coverage). The images have the point sizes the
 // named images have on macOS 10.14.4 (black-box: -[NSImage size] of +imageNamed:); the Touch Bar images are
 // 30 points high there, with the glyph in the middle. Test: tests/appkit-system-template-images.m
+// The same lookup also answers a few coloured standard images (status dots, a cloud) further down.
 
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
@@ -571,6 +572,58 @@ static void sortChevron(NSRect box, BOOL up) {
 static void ascendingSortIndicator(NSRect box) { sortChevron(box, YES); }
 static void descendingSortIndicator(NSRect box) { sortChevron(box, NO); }
 
+// The coloured (non-template) standard images. The artwork is Darling's own drawing, not a copy of any system
+// artwork. The status dots take their size (16 points, a dot 10 points across), fill colours and the darker
+// outline from black-box observation of +imageNamed: on macOS 26.7.3 and 10.14.4 (both agree; rendered into a
+// bitmap and sampled). QUIRK/GUESS: the cloud (32 points, a single blue) is a conventional choice, not measured
+// against the system's artwork. Evidence for the names: a third-party app that requests them in its Settings
+// window under Darling draws blank without them. Test: tests/appkit-standard-named-images.m
+static void statusDot(NSRect box, CGFloat red, CGFloat green, CGFloat blue) {
+    NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect: NSInsetRect(box, 3, 3)];
+
+    [[NSColor colorWithCalibratedRed: red green: green blue: blue alpha: 1] setFill];
+    [path fill];
+    [[NSColor colorWithCalibratedRed: red * 0.8 green: green * 0.85 blue: blue * 0.7 alpha: 1] setStroke];
+    [path setLineWidth: 1];
+    [path stroke];
+}
+
+static void statusAvailable(NSRect box) { statusDot(box, 0.16, 0.77, 0.19); }
+static void statusPartiallyAvailable(NSRect box) { statusDot(box, 0.99, 0.70, 0.15); }
+static void statusUnavailable(NSRect box) { statusDot(box, 0.98, 0.19, 0.20); }
+static void statusNone(NSRect box) { statusDot(box, 0.85, 0.85, 0.85); }
+
+// A cloud: three round bumps on a rounded base, in a single blue.
+static void cloud(NSRect box) {
+    CGFloat sx = NSWidth(box) / 32, sy = NSHeight(box) / 32;
+    NSRect parts[] = {
+            NSMakeRect(4, 8, 24, 10),
+            NSMakeRect(5, 11, 12, 12),
+            NSMakeRect(9.5, 12.5, 15, 15),
+            NSMakeRect(17.5, 10.5, 11, 11),
+    };
+
+    [[NSColor colorWithCalibratedRed: 0.36 green: 0.62 blue: 0.90 alpha: 1] setFill];
+    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        NSRect r = NSMakeRect(NSMinX(box) + parts[i].origin.x * sx, NSMinY(box) + parts[i].origin.y * sy,
+                              parts[i].size.width * sx, parts[i].size.height * sy);
+
+        if (i == 0)
+            [[NSBezierPath bezierPathWithRoundedRect: r xRadius: 5 * sx yRadius: 5 * sy] fill];
+        else
+            [[NSBezierPath bezierPathWithOvalInRect: r] fill];
+    }
+}
+
+static const NSSystemTemplate systemColorImages[] = {
+        {@"NSStatusAvailable", 16, 16, statusAvailable},
+        {@"NSStatusPartiallyAvailable", 16, 16, statusPartiallyAvailable},
+        {@"NSStatusUnavailable", 16, 16, statusUnavailable},
+        {@"NSStatusNone", 16, 16, statusNone},
+        {@"NSMobileMe", 32, 32, cloud},
+        {@"NSDotMac", 32, 32, cloud},
+};
+
 // Point sizes from macOS 10.14.4. The Touch Bar images are 30 points high; their glyph is drawn in the
 // middle, in the height given by kTouchBarGlyphHeight.
 static const CGFloat kTouchBarGlyphHeight = 14;
@@ -639,35 +692,45 @@ static const NSSystemTemplate systemTemplates[] = {
         {@"NSTouchBarVolumeUpTemplate", 23, 30, volumeUp},
 };
 
-NSImage *NSImageSystemTemplateNamed(NSString *name) {
-    if (![name hasSuffix: @"Template"] && ![name hasSuffix: @"SortIndicator"])
-        return nil;
+static NSImage *imageForEntry(const NSSystemTemplate *entry, BOOL isTemplate) {
+    NSSize size = NSMakeSize(entry->width, entry->height);
+    BOOL touchBar = [entry->name hasPrefix: @"NSTouchBar"];
+    NSSystemTemplateDraw draw = entry->draw;
+    NSImage *image = [NSImage imageWithSize: size
+                                    flipped: NO
+                             drawingHandler: ^BOOL(NSRect rect) {
+        NSRect box = NSMakeRect(0, 0, size.width, size.height);
 
-    for (size_t i = 0; i < sizeof(systemTemplates) / sizeof(systemTemplates[0]); i++) {
-        const NSSystemTemplate *entry = &systemTemplates[i];
+        if (touchBar)
+            box = NSMakeRect(0, floor((size.height - kTouchBarGlyphHeight) / 2), size.width,
+                             kTouchBarGlyphHeight);
+        [[NSColor blackColor] set];
+        draw(box);
+        return YES;
+    }];
 
-        if (![name isEqualToString: entry->name])
-            continue;
+    [image setTemplate: isTemplate];
+    [image setName: entry->name];
+    return image;
+}
 
-        NSSize size = NSMakeSize(entry->width, entry->height);
-        BOOL touchBar = [name hasPrefix: @"NSTouchBar"];
-        NSSystemTemplateDraw draw = entry->draw;
-        NSImage *image = [NSImage imageWithSize: size
-                                        flipped: NO
-                                 drawingHandler: ^BOOL(NSRect rect) {
-            NSRect box = NSMakeRect(0, 0, size.width, size.height);
-
-            if (touchBar)
-                box = NSMakeRect(0, floor((size.height - kTouchBarGlyphHeight) / 2), size.width,
-                                 kTouchBarGlyphHeight);
-            [[NSColor blackColor] set];
-            draw(box);
-            return YES;
-        }];
-
-        [image setTemplate: YES];
-        [image setName: name];
-        return image;
+static NSImage *imageNamedInTable(NSString *name, const NSSystemTemplate *table, size_t count, BOOL isTemplate) {
+    for (size_t i = 0; i < count; i++) {
+        if ([name isEqualToString: table[i].name])
+            return imageForEntry(&table[i], isTemplate);
     }
     return nil;
+}
+
+NSImage *NSImageSystemTemplateNamed(NSString *name) {
+    size_t templateCount = sizeof(systemTemplates) / sizeof(systemTemplates[0]);
+    size_t colorCount = sizeof(systemColorImages) / sizeof(systemColorImages[0]);
+
+    if ([name hasSuffix: @"Template"] || [name hasSuffix: @"SortIndicator"]) {
+        NSImage *image = imageNamedInTable(name, systemTemplates, templateCount, YES);
+
+        if (image != nil)
+            return image;
+    }
+    return imageNamedInTable(name, systemColorImages, colorCount, NO);
 }
