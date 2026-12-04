@@ -60,12 +60,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return image;
 }
 
-// QUIRK: an image that +imageNamed: does not find is looked up in the bundle that holds the nib, so a
-// plug-in bundle (a preference pane) finds its own images. Evidence tier: runtime observation of a
-// third-party app that loads nibs from plug-in bundles (every image of the bundle was reported as
-// not found); that the bundle is searched at all is observed, the order is a guess (ladder rung 6):
-// +imageNamed: stays first so that a name that already resolved resolves as before. Test:
-// tests/appkit-nib-custom-resource-bundle.m.
+// An image that +imageNamed: does not find is looked up in the bundle that holds the nib, so a plug-in bundle
+// (a preference pane) finds its own images. Observed on macOS 26.7.3 and 10.14.4 with a plug-in bundle whose
+// nib names an image only the bundle has and an image both AppKit and the bundle have: the bundle's image is
+// found by -loadNibNamed:owner:topLevelObjects: on both and by +loadNibFile:externalNameTable:withZone: on 26.7.3
+// only (10.14.4 leaves that image empty, which this goes beyond), and the AppKit image wins for the name both
+// have, which is the order here. Test: tests/appkit-nib-custom-resource-bundle.m.
 - (NSImage *) _imageInNibBundle {
     return [[NSBundle currentNibLoadingBundle] imageForResource: _resourceName];
 }

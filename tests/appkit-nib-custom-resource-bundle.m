@@ -6,9 +6,12 @@
 // registered image, and with AppKit's own bundle as the loading bundle (the nib of an application's
 // main menu) an AppKit image keeps its template flag.
 //
-// QUIRK: that the nib's bundle is searched is runtime observation of a third-party app that loads nibs
-// from plug-in bundles; that it is searched after +imageNamed: is a guess (ladder rung 6) that keeps
-// every name that resolved before resolving as before. Not verified on macOS.
+// Observed on macOS 26.7.3 and 10.14.4 (a plug-in bundle with a nib compiled by ibtool: one image only the
+// bundle has, one that AppKit and the bundle both have): the bundle's image is found by
+// -loadNibNamed:owner:topLevelObjects: on both and by +loadNibFile:externalNameTable:withZone: on 26.7.3 (10.14.4
+// leaves it empty; the lookup is done for that loader too here), and the name that AppKit has resolves to
+// AppKit's image. QUIRK: -[NSNib instantiateWithOwner:topLevelObjects:] on a nib made with
+// -initWithContentsOfURL: finds the bundle's image on 26.7.3 only; it is not done here (as on 10.14.4).
 //
 // The bundle and its nib are built here: the nib is an NSKeyedArchiver archive of stand-in classes whose
 // class names are then rewritten to the nib classes (see appkit-nib-external-objects.m).
