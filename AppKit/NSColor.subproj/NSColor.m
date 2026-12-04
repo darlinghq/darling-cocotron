@@ -837,6 +837,8 @@ void NSColorInitializeDynamicSystemColors(void) {
     registerDynamicSystemColor(@"controlTextColor", [NSColor colorWithSRGBRed: 0.0f green: 0.0f blue: 0.0f alpha: 0.847059f], constantWhite(1.0, 0.847059));
     registerDynamicSystemColor(@"selectedControlTextColor", [NSColor colorWithSRGBRed: 0.0f green: 0.0f blue: 0.0f alpha: 0.847059f], constantWhite(1.0, 0.847059));
     registerDynamicSystemColor(@"controlBackgroundColor", constantWhite(1.0, 1.0), constantRGB(0.118, 0.118, 0.118, 1.0));
+    registerDynamicSystemColor(@"contentBackgroundColor", constantWhite(1.0, 1.0), constantRGB(0.118, 0.118, 0.118, 1.0));
+    registerDynamicSystemColor(@"scrubberTexturedBackgroundColor", [NSColor colorWithSRGBRed: 0.925f green: 0.925f blue: 0.925f alpha: 1.0f], constantRGB(0.196, 0.196, 0.196, 1.0));
     registerDynamicSystemColor(@"labelColor", [NSColor colorWithSRGBRed: 0.0f green: 0.0f blue: 0.0f alpha: 0.847059f],
                                             [NSColor colorWithSRGBRed: 1.0f green: 1.0f blue: 1.0f alpha: 0.847059f]);
     registerDynamicSystemColor(@"secondaryLabelColor", [NSColor colorWithSRGBRed: 0.0f green: 0.0f blue: 0.0f alpha: 0.498f],
@@ -1069,6 +1071,16 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
 + (NSColor *) alternatingContentBackgroundColor {
     return [NSColor colorWithCatalogName: @"System"
                                colorName: @"alternatingContentBackgroundColor"];
+}
+
++ (NSColor *) contentBackgroundColor {
+    return [NSColor colorWithCatalogName: @"System"
+                               colorName: @"contentBackgroundColor"];
+}
+
++ (NSColor *) scrubberTexturedBackgroundColor {
+    return [NSColor colorWithCatalogName: @"System"
+                               colorName: @"scrubberTexturedBackgroundColor"];
 }
 
 + (NSArray<NSColor *> *) alternatingContentBackgroundColors {
@@ -1447,14 +1459,14 @@ static void releasePatternInfo(void *info) {
 }
 
 - (CGFloat) whiteComponent {
-    CGFloat white;
+    CGFloat white = 0.0;
 
     [self getWhite: &white alpha: NULL];
     return white;
 }
 
 - (CGFloat) redComponent {
-    CGFloat red;
+    CGFloat red = 0.0;
 
     [self getRed: &red green: NULL blue: NULL alpha: NULL];
 
@@ -1462,7 +1474,7 @@ static void releasePatternInfo(void *info) {
 }
 
 - (CGFloat) greenComponent {
-    CGFloat green;
+    CGFloat green = 0.0;
 
     [self getRed: NULL green: &green blue: NULL alpha: NULL];
 
@@ -1470,7 +1482,7 @@ static void releasePatternInfo(void *info) {
 }
 
 - (CGFloat) blueComponent {
-    CGFloat blue;
+    CGFloat blue = 0.0;
 
     [self getRed: NULL green: NULL blue: &blue alpha: NULL];
 
@@ -1478,7 +1490,7 @@ static void releasePatternInfo(void *info) {
 }
 
 - (CGFloat) hueComponent {
-    CGFloat hue;
+    CGFloat hue = 0.0;
 
     [self getHue: &hue saturation: NULL brightness: NULL alpha: NULL];
 
@@ -1486,7 +1498,7 @@ static void releasePatternInfo(void *info) {
 }
 
 - (CGFloat) saturationComponent {
-    CGFloat saturation;
+    CGFloat saturation = 0.0;
 
     [self getHue: NULL saturation: &saturation brightness: NULL alpha: NULL];
 
@@ -1494,7 +1506,7 @@ static void releasePatternInfo(void *info) {
 }
 
 - (CGFloat) brightnessComponent {
-    CGFloat brightness;
+    CGFloat brightness = 0.0;
 
     [self getHue: NULL saturation: NULL brightness: &brightness alpha: NULL];
 
@@ -1502,28 +1514,28 @@ static void releasePatternInfo(void *info) {
 }
 
 - (CGFloat) cyanComponent {
-    CGFloat cyan;
+    CGFloat cyan = 0.0;
 
     [self getCyan: &cyan magenta: NULL yellow: NULL black: NULL alpha: NULL];
     return cyan;
 }
 
 - (CGFloat) magentaComponent {
-    CGFloat magenta;
+    CGFloat magenta = 0.0;
 
     [self getCyan: NULL magenta: &magenta yellow: NULL black: NULL alpha: NULL];
     return magenta;
 }
 
 - (CGFloat) yellowComponent {
-    CGFloat yellow;
+    CGFloat yellow = 0.0;
 
     [self getCyan: NULL magenta: NULL yellow: &yellow black: NULL alpha: NULL];
     return yellow;
 }
 
 - (CGFloat) blackComponent {
-    CGFloat black;
+    CGFloat black = 0.0;
 
     [self getCyan: NULL magenta: NULL yellow: NULL black: &black alpha: NULL];
     return black;
@@ -1554,6 +1566,24 @@ static void releasePatternInfo(void *info) {
     return nil;
 }
 
+static NSColorSpace *colorSpaceForName(NSColorSpaceName name) {
+    if (name == nil)
+        return nil;
+    if ([name isEqualToString: NSDeviceRGBColorSpace])
+        return [NSColorSpace deviceRGBColorSpace];
+    if ([name isEqualToString: NSCalibratedRGBColorSpace])
+        return [NSColorSpace genericRGBColorSpace];
+    if ([name isEqualToString: NSDeviceWhiteColorSpace])
+        return [NSColorSpace deviceGrayColorSpace];
+    if ([name isEqualToString: NSCalibratedWhiteColorSpace] ||
+        [name isEqualToString: NSDeviceBlackColorSpace] ||
+        [name isEqualToString: NSCalibratedBlackColorSpace])
+        return [NSColorSpace genericGrayColorSpace];
+    if ([name isEqualToString: NSDeviceCMYKColorSpace])
+        return [NSColorSpace deviceCMYKColorSpace];
+    return nil;
+}
+
 // The same as passing a nil device description.
 - (NSColor *) colorUsingColorSpaceName: (NSColorSpaceName) colorSpace {
     return [self colorUsingColorSpaceName: colorSpace device: nil];
@@ -1562,6 +1592,30 @@ static void releasePatternInfo(void *info) {
 - (NSColor *) colorUsingColorSpaceName: (NSColorSpaceName) colorSpace
                                 device: (NSDictionary<NSString *,id> *) device
 {
+    if ([self methodForSelector: @selector(colorUsingColorSpace:)] !=
+        [NSColor instanceMethodForSelector: @selector(colorUsingColorSpace:)]) {
+        if (colorSpace == nil)
+            return self;
+        NSColorSpace *cs = colorSpaceForName(colorSpace);
+        if (cs == nil)
+            return nil;
+
+        static __thread int bridgeDepth = 0;
+        if (bridgeDepth == 0) {
+            bridgeDepth++;
+            @try {
+                NSColor *converted = [self colorUsingColorSpace: cs];
+                if (converted == nil || converted == self)
+                    return converted;
+                if (![[converted colorSpaceName] isEqualToString: colorSpace])
+                    return [converted colorUsingColorSpaceName: colorSpace device: device];
+                return converted;
+            }
+            @finally {
+                bridgeDepth--;
+            }
+        }
+    }
     NSInvalidAbstractInvocation();
     return nil;
 }

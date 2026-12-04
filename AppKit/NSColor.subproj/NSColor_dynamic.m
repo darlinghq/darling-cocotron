@@ -19,7 +19,12 @@
 
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSDynamicNamedColor.h>
 #import <Foundation/NSUUID.h>
+
+@interface NSColor (NSColorDynamicPrivate)
+- (NSColor *) _resolvedColor;
+@end
 
 // A color from +colorWithName:dynamicProvider:, resolved against the current appearance each time it is used.
 @interface NSColor_dynamic : NSColor {
@@ -54,8 +59,9 @@
     if (color == nil)
         [NSException raise: NSInternalInconsistencyException
                     format: @"dynamic color %@: the provider returned nil", _colorName];
-    if ([color isKindOfClass: [NSColor_dynamic class]])
-        return [(NSColor_dynamic *) color _resolvedColor];
+    if (color != self && ([color isKindOfClass: [NSColor_dynamic class]] ||
+                          [color isKindOfClass: [NSDynamicNamedColor class]]))
+        return [color _resolvedColor];
     return color;
 }
 
