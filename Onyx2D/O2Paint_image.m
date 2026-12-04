@@ -40,7 +40,11 @@ ONYX2D_STATIC int O2PaintReadResampledHighSpan_largb32f_PRE(O2Paint *selfX,int x
 
 static inline void O2PaintApplyGlobalAlpha8u(O2argb8u *span, int length, float alpha) {
     if (alpha >= 0.999f) return;
-    uint8_t a = (uint8_t)(alpha * 255.0f);
+    if (alpha <= 0.0f) {
+        memset(span, 0, (size_t) length * sizeof(*span));
+        return;
+    }
+    uint8_t a = (uint8_t)(alpha * 255.0f + 0.5f);
     for (int i = 0; i < length; i++) {
         span[i].r = O2Image_8u_mul_8u_div_255(span[i].r, a);
         span[i].g = O2Image_8u_mul_8u_div_255(span[i].g, a);
@@ -51,6 +55,10 @@ static inline void O2PaintApplyGlobalAlpha8u(O2argb8u *span, int length, float a
 
 static inline void O2PaintApplyGlobalAlpha32f(O2argb32f *span, int length, float alpha) {
     if (alpha >= 0.999f) return;
+    if (alpha <= 0.0f) {
+        memset(span, 0, (size_t) length * sizeof(*span));
+        return;
+    }
     for (int i = 0; i < length; i++) {
         span[i].r *= alpha;
         span[i].g *= alpha;
@@ -236,59 +244,108 @@ ONYX2D_STATIC int multiply(O2Paint *selfX, int x, int y, O2argb32f *span,
     return length;
 }
 
+enum { kStencilChunk = 256 };
+
+ONYX2D_STATIC int stencil_largb8u_PRE(O2Paint *selfX, int x, int y,
+                                      O2argb8u *span, int length)
+{
+    O2Paint_image *self = (O2Paint_image *) selfX;
+    int paintLength = O2PaintReadSpan_argb8u_PRE(self->_paint, x, y, span, length);
+    if (paintLength < 0)
+        return paintLength;
+    length = paintLength;
+
+    BOOL isMask = O2ImageIsMask(self->_image);
+    int offset = 0;
+    while (offset < length) {
+        int chunk = length - offset;
+        if (chunk > kStencilChunk)
+            chunk = kStencilChunk;
+        O2argb8u imageSpan[kStencilChunk];
+        if (self->_interpolationQuality == kO2InterpolationNone)
+            O2PaintReadResampledNoneSpan_largb8u_PRE(self, x + offset, y, imageSpan, chunk);
+        else
+            O2PaintReadResampledLowSpan_largb8u_PRE(self, x + offset, y, imageSpan, chunk);
+
+        if (isMask) {
+            for (int i = 0; i < chunk; i++) {
+                O2argb8u s = span[offset + i];
+                uint8_t cov = 255 - imageSpan[i].r;
+                s.r = O2Image_8u_mul_8u_div_255(s.r, cov);
+                s.g = O2Image_8u_mul_8u_div_255(s.g, cov);
+                s.b = O2Image_8u_mul_8u_div_255(s.b, cov);
+                s.a = O2Image_8u_mul_8u_div_255(s.a, cov);
+                span[offset + i] = s;
+            }
+        } else {
+            for (int i = 0; i < chunk; i++) {
+                O2argb8u s = span[offset + i];
+                O2argb8u im = imageSpan[i];
+                s.r = O2Image_8u_mul_8u_div_255(s.r, im.r);
+                s.g = O2Image_8u_mul_8u_div_255(s.g, im.g);
+                s.b = O2Image_8u_mul_8u_div_255(s.b, im.b);
+                s.a = O2Image_8u_mul_8u_div_255(s.a, im.a);
+                span[offset + i] = s;
+            }
+        }
+        offset += chunk;
+    }
+    return length;
+}
+
 ONYX2D_STATIC int stencil(O2Paint *selfX, int x, int y, O2argb32f *span,
                           int length)
 {
     O2Paint_image *self = (O2Paint_image *) selfX;
 
-    self->_paint->_paint_largb32f_PRE(self->_paint, x, y, span, length);
+    int paintLength = O2PaintReadSpan_largb32f_PRE(self->_paint, x, y, span, length);
+    if (paintLength < 0)
+        return paintLength;
+    length = paintLength;
 
-    O2argb32f imageSpan[length];
-    // FIXME: Should this take into account the interpolation quality? (depends
-    // on how it is used)
-    O2PaintReadResampledNoneSpan_largb32f_PRE(self, x, y, imageSpan, length);
+    BOOL isMask = O2ImageIsMask(self->_image);
+    int offset = 0;
+    while (offset < length) {
+        int chunk = length - offset;
+        if (chunk > kStencilChunk)
+            chunk = kStencilChunk;
+        O2argb32f imageSpan[kStencilChunk];
+        if (self->_interpolationQuality == kO2InterpolationNone)
+            O2PaintReadResampledNoneSpan_largb32f_PRE(self, x + offset, y, imageSpan, chunk);
+        else
+            O2PaintReadResampledLowSpan_largb32f_PRE(self, x + offset, y, imageSpan, chunk);
 
-    int i;
+        if (isMask) {
+            for (int i = 0; i < chunk; i++) {
+                O2argb32f s = span[offset + i];
+                O2Float cov = RI_CLAMP(1.0f - imageSpan[i].r, 0.0f, 1.0f);
+                s.r *= cov;
+                s.g *= cov;
+                s.b *= cov;
+                s.a *= cov;
+                span[offset + i] = s;
+            }
+        } else {
+            for (int i = 0; i < chunk; i++) {
+                O2argb32f s = span[offset + i];
+                O2argb32f im = imageSpan[i];
 
-    for (i = 0; i < length; i++, x++) {
-        // evaluate paint
-        O2argb32f s = span[i];
-        O2argb32f im = imageSpan[i];
+                O2Float ar = s.a, ag = s.a, ab = s.a;
+                s.r *= im.r;
+                s.g *= im.g;
+                s.b *= im.b;
+                s.a *= im.a;
+                ar *= im.r;
+                ag *= im.g;
+                ab *= im.b;
 
-        // apply image
-        // paint STENCIL image: convert paint to dst, convert image to dst
-        // number of channels, multiply
-
-        {
-            // FIX
-            // This needs to be changed to a nonpremultplied form. This is the
-            // only case which used ar, ag, ab premultiplied values for source.
-
-            O2Float ar = s.a, ag = s.a, ab = s.a;
-            // the result will be in paint color space.
-            // dst == RGB && image == RGB: RGB*RGB
-            // dst == RGB && image == L  : RGB*LLL
-            // dst == L   && image == RGB: L*(0.2126 R + 0.7152 G + 0.0722 B)
-            // dst == L   && image == L  : L*L
-
-            s.r *= im.r;
-            s.g *= im.g;
-            s.b *= im.b;
-            s.a *= im.a;
-            ar *= im.r;
-            ag *= im.g;
-            ab *= im.b;
-            // in nonpremultiplied form the result is
-            // s.rgb = paint.a * paint.rgb * image.a * image.rgb
-            // s.a = paint.a * image.a
-            // argb = paint.a * image.a * image.rgb
-
-            RI_ASSERT(s.r >= 0.0f && s.r <= s.a && s.r <= ar);
-            RI_ASSERT(s.g >= 0.0f && s.g <= s.a && s.g <= ag);
-            RI_ASSERT(s.b >= 0.0f && s.b <= s.a && s.b <= ab);
+                RI_ASSERT(s.r >= 0.0f && s.r <= s.a && s.r <= ar);
+                RI_ASSERT(s.g >= 0.0f && s.g <= s.a && s.g <= ag);
+                RI_ASSERT(s.b >= 0.0f && s.b <= s.a && s.b <= ab);
+                span[offset + i] = s;
+            }
         }
-
-        span[i] = s;
+        offset += chunk;
     }
     return length;
 }
@@ -331,6 +388,7 @@ ONYX2D_STATIC int stencil(O2Paint *selfX, int x, int y, O2argb32f *span,
         break;
 
     case VG_DRAW_IMAGE_STENCIL:
+        _paint_largb8u_PRE = stencil_largb8u_PRE;
         _paint_largb32f_PRE = stencil;
         break;
 
@@ -387,6 +445,7 @@ ONYX2D_STATIC int stencil(O2Paint *selfX, int x, int y, O2argb32f *span,
 
 - (void) dealloc {
     [_image release];
+    [_mask release];
     O2PaintRelease(_paint);
     [super dealloc];
 }

@@ -612,7 +612,6 @@ void O2BlendSpanXOR_ffff(O2argb32f *src, O2argb32f *dst, int length) {
 }
 
 void O2BlendSpanPlusDarker_ffff(O2argb32f *src, O2argb32f *dst, int length) {
-    // broken
     int i;
 
     for (i = 0; i < length; i++) {
@@ -620,13 +619,13 @@ void O2BlendSpanPlusDarker_ffff(O2argb32f *src, O2argb32f *dst, int length) {
         O2argb32f d = dst[i];
         O2argb32f r;
 
-#if 1
-        // Doc.s say:  R = MAX(0, (1 - D) + (1 - S)). No workie.
-        r.r = RI_MAX(0, (1 - d.r) + (1 - s.r));
-        r.g = RI_MAX(0, (1 - d.g) + (1 - s.g));
-        r.b = RI_MAX(0, (1 - d.b) + (1 - s.b));
-        r.a = RI_MAX(0, (1 - d.a) + (1 - s.a));
-#endif
+        r.r = s.r * (1.0f - d.a) + d.r * (1.0f - s.a) +
+              RI_MAX(0.0f, s.r * d.a + d.r * s.a - s.a * d.a);
+        r.g = s.g * (1.0f - d.a) + d.g * (1.0f - s.a) +
+              RI_MAX(0.0f, s.g * d.a + d.g * s.a - s.a * d.a);
+        r.b = s.b * (1.0f - d.a) + d.b * (1.0f - s.a) +
+              RI_MAX(0.0f, s.b * d.a + d.b * s.a - s.a * d.a);
+        r.a = RI_MIN(1.0f, s.a + d.a - s.a * d.a);
         src[i] = r;
     }
 }
