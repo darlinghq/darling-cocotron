@@ -1422,7 +1422,10 @@ static const CGFloat kImageMargin = 2.;
     // there, and a cell drawn by a view that is not its button, which never hears of the pointer, differs from
     // what it draws without the flag (taken to be the same hiding).
     if (NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside &&
-        !NS_EXTRA(NSButtonCell, self)->_mouseInside && ![self _bezelStyleKeepsBorderOutsidePointer])
+        !NS_EXTRA(NSButtonCell, self)->_mouseInside &&
+        ![self _bezelStyleKeepsBorderOutsidePointer] &&
+        !(NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRecessedBezelStyle &&
+          ([self _aquaBezelOn] || [self _aquaBezelPressed])))
         return;
 
     BOOL defaulted = ([[controlView window] defaultButtonCell] == self);

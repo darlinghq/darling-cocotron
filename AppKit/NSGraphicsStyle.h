@@ -218,6 +218,8 @@ typedef struct _Margins {
                     bezeledNotLine: (BOOL) bezeledNotLine;
 /* The square bezel of a text field: a white rectangle and a one point outline, lighter when disabled. */
 - (void) drawTextFieldBorderInRect: (NSRect) rect bezeledNotLine: (BOOL) bezeledNotLine enabled: (BOOL) enabled;
+/* Only the one point outline of a text field bezel, preserving the caller's background fill or transparency. */
+- (void) drawTextFieldOutlineInRect: (NSRect) rect enabled: (BOOL) enabled;
 - (void) drawTextViewInsertionPointInRect: (NSRect) rect
                                     color: (NSColor *) color;
 @end

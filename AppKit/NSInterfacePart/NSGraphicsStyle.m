@@ -1339,13 +1339,20 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
 // The one point outline of a text field bezel, blended over what is under it (NSRectFill would replace the pixels,
 // so that a window, which has no transparency, showed the outline as solid black).
 static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
+    if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0)
+        return;
     [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.2 : 0.1] setFill];
+    CGFloat sideH = MAX(0.0, NSHeight(rect) - 2);
     NSRect outline[4] = {NSMakeRect(NSMinX(rect), NSMinY(rect), NSWidth(rect), 1),
                          NSMakeRect(NSMinX(rect), NSMaxY(rect) - 1, NSWidth(rect), 1),
-                         NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, 1, NSHeight(rect) - 2),
-                         NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect) + 1, 1, NSHeight(rect) - 2)};
+                         NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, 1, sideH),
+                         NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect) + 1, 1, sideH)};
 
     NSRectFillListUsingOperation(outline, 4, NSCompositeSourceOver);
+}
+
+- (void) drawTextFieldOutlineInRect: (NSRect) rect enabled: (BOOL) enabled {
+    textFieldBezelOutline(rect, enabled);
 }
 
 - (void) drawTextFieldBorderInRect: (NSRect) rect bezeledNotLine: (BOOL) bezeledNotLine enabled: (BOOL) enabled {

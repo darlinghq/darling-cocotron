@@ -701,6 +701,32 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         CGFloat fitted = ceil([self _widestItemWidthForPopUp] + extra);
 
         result.width = MAX(result.width, fitted);
+    } else if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown &&
+               NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) {
+        if ([self isBordered]) {
+            CGFloat left, taken;
+
+            if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle)
+                texturedPopUpTitleInsets(YES, [self controlSize], &left, &taken);
+            else
+                popUpTitleInsets(YES, [self controlSize], &left, &taken);
+            NSAttributedString *title = [self attributedTitle];
+            CGFloat titleWidth = title != nil ? [title size].width : 0;
+            NSImage *image = [self image];
+            CGFloat imageWidth = image != nil ? [image size].width + 4 : 0;
+
+            result.width = MAX(result.width, ceil(titleWidth + imageWidth + taken));
+        } else {
+            NSImage *arrowImage = [self arrowImage];
+            if (arrowImage != nil) {
+                CGFloat sizeFactor = 0;
+                if ([self controlSize] == NSSmallControlSize)
+                    sizeFactor = 1;
+                else if ([self controlSize] == NSMiniControlSize)
+                    sizeFactor = 2;
+                result.width = ceil(result.width + [arrowImage size].width + (4 - sizeFactor) + 5.0);
+            }
+        }
     }
 
     switch ([self controlSize]) {
