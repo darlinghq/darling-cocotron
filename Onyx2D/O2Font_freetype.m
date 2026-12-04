@@ -27,6 +27,19 @@
 
 @implementation O2Font_freetype
 
+// The fonts made for the names of installed fonts, and for the faces that cover
+// text, are kept and handed to everyone who asks again: they stay the same
+// while the installed fonts do. Opening the face again read its file each time,
+// and the new font had none of the glyphs rendered before. A font can be shared
+// (a CTFont's graphics font is), as it locks its face around each use. Guarded
+// by the class lock; dropped when fonts are registered.
+static NSMutableDictionary *installedFontByName = nil;
+// "file:face index" of a face that covers text, to its font
+static NSMutableDictionary *installedFontByFace = nil;
+// The font O2FontCreateWithCodePointCoverage found for each query, or NSNull
+// when none covers it.
+static NSMutableDictionary *coveringFontByQuery = nil;
+
 #ifdef DARLING
 
 // The fonts registered with O2FontRegisterGraphicsFont, the newest last, guarded by the class lock. Each is a
@@ -116,7 +129,29 @@ O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
     O2FontRef registered = copyRegisteredGraphicsFont(name);
     if (registered != NULL)
         return registered;
-    return [[O2Font_freetype alloc] initWithFontName: name];
+    if (name == nil)
+        return [[O2Font_freetype alloc] initWithFontName: name];
+
+    O2Font_freetype *font;
+    @synchronized([O2Font_freetype class]) {
+        font = [[installedFontByName objectForKey: name] retain];
+    }
+    if (font != nil)
+        return font;
+    font = [[O2Font_freetype alloc] initWithFontName: name];
+    if (font == nil)
+        return nil;
+    @synchronized([O2Font_freetype class]) {
+        O2Font_freetype *made = [installedFontByName objectForKey: name];
+        if (made != nil) {
+            [font release];
+            return [made retain];
+        }
+        if (installedFontByName == nil)
+            installedFontByName = [[NSMutableDictionary alloc] init];
+        [installedFontByName setObject: font forKey: name];
+    }
+    return font;
 }
 
 O2FontRef O2FontCreateWithDataProvider_platform(O2DataProviderRef provider) {
@@ -329,6 +364,9 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
         [registered addObject: path];
         [standardFamilyCache removeAllObjects];
         [fontFileCache removeAllObjects];
+        [installedFontByName removeAllObjects];
+        [installedFontByFace removeAllObjects];
+        [coveringFontByQuery removeAllObjects];
     }
     return O2FontRegistrationSucceeded;
 }
@@ -753,6 +791,35 @@ static BOOL O2FontFaceHasOutlines(FT_Face face, const uint32_t *codePoints,
     return YES;
 }
 
+// The font of a face that covers text, opened from the file sourcePath at
+// sourceFaceIndex: the one made for it before, else one that takes face.
+static O2Font_freetype *copyCoveringFont(FT_Face face, NSString *sourcePath,
+                                         int sourceFaceIndex) {
+    NSString *key = [NSString stringWithFormat: @"%@:%d", sourcePath, sourceFaceIndex];
+    O2Font_freetype *font;
+    @synchronized([O2Font_freetype class]) {
+        font = [[installedFontByFace objectForKey: key] retain];
+    }
+    if (font != nil) {
+        FT_Done_Face(face);
+        return font;
+    }
+    font = [[O2Font_freetype alloc] initWithFace: face];
+    font->_sourcePath = [sourcePath copy];
+    font->_sourceFaceIndex = sourceFaceIndex;
+    @synchronized([O2Font_freetype class]) {
+        O2Font_freetype *made = [installedFontByFace objectForKey: key];
+        if (made != nil) {
+            [font release];
+            return [made retain];
+        }
+        if (installedFontByFace == nil)
+            installedFontByFace = [[NSMutableDictionary alloc] init];
+        [installedFontByFace setObject: font forKey: key];
+    }
+    return font;
+}
+
 O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
                                            size_t count, FT_Face baseFace,
                                            const char *language) {
@@ -800,11 +867,36 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
             added = added && FcPatternAddInteger(pattern, FC_SPACING, FC_MONO);
     }
     char fcLanguage[32];
-    if (language != NULL && fontconfigLanguage(language, fcLanguage, sizeof(fcLanguage)))
+    BOOL hasLanguage = language != NULL &&
+            fontconfigLanguage(language, fcLanguage, sizeof(fcLanguage));
+    if (hasLanguage)
         added = added && FcPatternAddString(pattern, FC_LANG,
                                             (const FcChar8 *)fcLanguage);
     if (!added) {
         FcPatternDestroy(pattern);
+        return nil;
+    }
+
+    // The answer to a query is kept: sorting every installed font, and opening
+    // faces until one covers the text, took milliseconds for each text with a
+    // character its font lacks, every time the text was laid out.
+    NSMutableString *query = [NSMutableString stringWithFormat: @"%s|%d|%d|%d|%s|",
+            baseFace != NULL && baseFace->family_name != NULL ? baseFace->family_name : "",
+            baseFace != NULL && (baseFace->style_flags & FT_STYLE_FLAG_BOLD) != 0,
+            baseFace != NULL && (baseFace->style_flags & FT_STYLE_FLAG_ITALIC) != 0,
+            baseFace != NULL && FT_IS_FIXED_WIDTH(baseFace),
+            hasLanguage ? fcLanguage : ""];
+    for (size_t index = 0; index < count; ++index)
+        [query appendFormat: @"%x,", codePoints[index]];
+    id found;
+    @synchronized([O2Font_freetype class]) {
+        found = [[coveringFontByQuery objectForKey: query] retain];
+    }
+    if (found != nil) {
+        FcPatternDestroy(pattern);
+        if (found != [NSNull null])
+            return found;
+        [found release];
         return nil;
     }
 
@@ -872,11 +964,16 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     }
     FcFontSetDestroy(candidates);
     FcPatternDestroy(pattern);
-    if (face == NULL)
-        return nil;
-    O2Font_freetype *font = [[O2Font_freetype alloc] initWithFace: face];
-    font->_sourcePath = sourcePath;
-    font->_sourceFaceIndex = sourceFaceIndex;
+    O2Font_freetype *font = nil;
+    if (face != NULL) {
+        font = copyCoveringFont(face, sourcePath, sourceFaceIndex);
+        [sourcePath release];
+    }
+    @synchronized([O2Font_freetype class]) {
+        if (coveringFontByQuery == nil)
+            coveringFontByQuery = [[NSMutableDictionary alloc] init];
+        [coveringFontByQuery setObject: font != nil ? (id) font : [NSNull null] forKey: query];
+    }
     return font;
 }
 
