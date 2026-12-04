@@ -54,6 +54,14 @@
     return self;
  }
 
+ - copyWithZone: (NSZone *) zone {
+    NSMenuItemCell *copy = [super copyWithZone: zone];
+
+    [copy->_menuItem retain];
+
+    return copy;
+ }
+
  - (void) dealloc {
     [_menuItem release];
     [super dealloc];
