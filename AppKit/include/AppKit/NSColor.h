@@ -125,6 +125,7 @@ typedef NS_ENUM(NSInteger, NSColorSystemEffect) {
 @property(class, strong, readonly) NSColor *controlAccentColor;
 @property(class, strong, readonly) NSColor *controlColor;
 @property(class, strong, readonly) NSColor *controlBackgroundColor;
+@property(class, strong, readonly) NSColor *contentBackgroundColor;
 @property(class, strong, readonly) NSColor *controlTextColor;
 @property(class, strong, readonly) NSColor *disabledControlTextColor;
 @property(class, strong, readonly) NSColor *selectedControlColor;
@@ -132,6 +133,7 @@ typedef NS_ENUM(NSInteger, NSColorSystemEffect) {
 @property(class, strong, readonly) NSColor *alternateSelectedControlTextColor;
 
 @property(class, strong, readonly) NSColor *windowBackgroundColor;
+@property(class, strong, readonly) NSColor *scrubberTexturedBackgroundColor;
 
 @property(class, strong, readonly) NSColor *highlightColor;
 @property(class, strong, readonly) NSColor *shadowColor;
@@ -211,6 +213,7 @@ typedef NS_ENUM(NSInteger, NSColorSystemEffect) {
 + (NSColor *) selectedControlTextColor;
 + (NSColor *) disabledControlTextColor;
 + (NSColor *) controlBackgroundColor;
++ (NSColor *) contentBackgroundColor;
 + (NSColor *) controlDarkShadowColor;
 + (NSColor *) controlHighlightColor;
 + (NSColor *) controlLightHighlightColor;
@@ -232,6 +235,7 @@ typedef NS_ENUM(NSInteger, NSColorSystemEffect) {
 + (NSColor *) selectedKnobColor;
 
 + (NSColor *) windowBackgroundColor;
++ (NSColor *) scrubberTexturedBackgroundColor;
 + (NSColor *) windowFrameColor;
 + (NSColor *) windowFrameTextColor;
 
