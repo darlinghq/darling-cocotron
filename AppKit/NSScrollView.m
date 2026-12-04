@@ -971,7 +971,8 @@ static Class _rulerViewClass = nil;
 
 - (void) setDocumentView: (NSView *) view {
     [_clipView setDocumentView: view];
-    [self reflectScrolledClipView: _clipView];
+    // Lays out the header, corner and scrollers for the new document; -tile reflects the clip view.
+    [self tile];
 }
 
 - (void) setContentView: (NSClipView *) clipView {
