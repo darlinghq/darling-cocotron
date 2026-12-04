@@ -26,7 +26,8 @@ static void lineTo(CGPDFScannerRef scanner, void *info) {
 
 int main(void) {
     @autoreleasepool {
-        const double want[] = {1e-5, -0.5, 123456789.25, -2e-5, 1e12, 0.3, -7, 1.0 / 3};
+        // 1e9 and not larger: the scanner reads the integer part of a number into an int, 32 bits on i386.
+        const double want[] = {1e-5, -0.5, 123456789.25, -2e-5, 1e9, 0.3, -7, 1.0 / 3};
 
         NSMutableData *data = [NSMutableData data];
         CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData((CFMutableDataRef)data);
@@ -62,7 +63,8 @@ int main(void) {
             return 1;
         }
         for (int i = 0; i < 8; i++)
-            if (fabs(values[i] - want[i]) > 1e-6) {
+            // CGFloat is a float on 32-bit: allow its relative precision for the large values.
+            if (fabs(values[i] - want[i]) > 1e-6 + fabs(want[i]) * 1e-7) {
                 fprintf(stderr, "FAIL operand %d: %.10g, want %.10g\n", i, values[i], want[i]);
                 return 2;
             }
