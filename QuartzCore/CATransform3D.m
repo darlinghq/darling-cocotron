@@ -1,4 +1,5 @@
 #import <QuartzCore/CATransform3D.h>
+#import "CAFilter.h"
 
 #include <math.h>
 #include <string.h>
@@ -202,6 +203,41 @@ CATransform3D CATransform3DMakeAffineTransform(CGAffineTransform m) {
     CATransform3D t;
     [self getValue: &t];
     return t;
+}
+
+@end
+
+_Static_assert(sizeof(CAColorMatrix) == 20 * sizeof(float),
+               "CAColorMatrix must be 20 packed floats");
+
+static const CAColorMatrix kCAColorMatrixIdentity = {
+    1, 0, 0, 0, 0,
+    0, 1, 0, 0, 0,
+    0, 0, 1, 0, 0,
+    0, 0, 0, 1, 0,
+};
+
+@implementation NSValue (CAColorMatrixAdditions)
+
++ (NSValue *) valueWithCAColorMatrix: (CAColorMatrix) m {
+    return [self valueWithBytes: &m objCType: @encode(CAColorMatrix)];
+}
+
+- (CAColorMatrix) CAColorMatrixValue {
+    // QUIRK: a value that does not hold a CAColorMatrix reads back as the
+    // identity color matrix without raising or reinterpreting bytes.
+    // Not documented (private SPI). Evidence: black-box observation (tier 2):
+    // macOS 10.14.4 does not raise and returns unspecified bytes for such a
+    // value, macOS 26.7.3 raises NSInvalidArgumentException ("Cannot get value
+    // with size 80"). The identity is a defined result for the callers that
+    // do not raise on the older system.
+    // Test: tests/quartzcore-colormatrix-gradient.m (testQuirkNonMatrixValueReturnsIdentity)
+    const char *type = [self objCType];
+    if (type == NULL || strcmp(type, @encode(CAColorMatrix)) != 0)
+        return kCAColorMatrixIdentity;
+    CAColorMatrix m;
+    [self getValue: &m];
+    return m;
 }
 
 @end
