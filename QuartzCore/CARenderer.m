@@ -13,7 +13,9 @@
 #import <QuartzCore/CASpringAnimation.h>
 #import "CALayerInternal.h"
 
+#include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 
 @interface CASpringAnimation (Private)
@@ -509,23 +511,66 @@ static void applySublayerTransform(CATransform3D t, CGPoint anchorPoint,
     glTranslatef(-ax, -ay, 0);
 }
 
+// Uploads client pixels into the bound GL_TEXTURE_2D object while isolating
+// caller unpack/PBO state and restoring it afterwards.
+static void texImage2DClient(GLenum internalFormat, GLsizei width, GLsizei height,
+                             GLenum format, GLenum type, GLint rowLength,
+                             const void *pixels)
+{
+    static const GLenum unpackState[] = {
+        GL_UNPACK_ROW_LENGTH,
+        GL_UNPACK_ALIGNMENT,
+        GL_UNPACK_SKIP_PIXELS,
+        GL_UNPACK_SKIP_ROWS,
+        GL_UNPACK_SWAP_BYTES,
+    };
+    const GLint unpackValues[] = {rowLength, 1, 0, 0, GL_FALSE};
+    GLint previousState[sizeof(unpackState) / sizeof(*unpackState)] = {
+        0, 4, 0, 0, GL_FALSE,
+    };
+    GLint previousBuffer = 0;
+
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previousBuffer);
+    if (previousBuffer != 0)
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    for (size_t i = 0; i < sizeof(unpackState) / sizeof(*unpackState); i++) {
+        glGetIntegerv(unpackState[i], &previousState[i]);
+        if (previousState[i] != unpackValues[i])
+            glPixelStorei(unpackState[i], unpackValues[i]);
+    }
+
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, format,
+                 type, pixels);
+
+    for (size_t i = 0; i < sizeof(unpackState) / sizeof(*unpackState); i++) {
+        if (previousState[i] != unpackValues[i])
+            glPixelStorei(unpackState[i], previousState[i]);
+    }
+    if (previousBuffer != 0)
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint) previousBuffer);
+}
+
 // Specifies the bound texture as a single transparent pixel, for contents
 // that have no pixels to upload, so that nothing stale is drawn.
 static void texImage2DTransparent(void) {
     static const uint8_t transparent[4] = {0, 0, 0, 0};
 
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, transparent);
+    texImage2DClient(GL_RGBA8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, 0, transparent);
 }
 
 void CATexImage2DCGImage(CGImageRef image) {
     CGDataProviderRef provider = image ? CGImageGetDataProvider(image) : NULL;
     CFDataRef data = provider ? CGDataProviderCopyData(provider) : NULL;
     const uint8_t *pixelBytes = data ? CFDataGetBytePtr(data) : NULL;
+    CFIndex rawLen = data ? CFDataGetLength(data) : 0;
     size_t imageWidth = image ? CGImageGetWidth(image) : 0;
     size_t imageHeight = image ? CGImageGetHeight(image) : 0;
+    CGColorSpaceRef colorSpace = image ? CGImageGetColorSpace(image) : NULL;
 
-    if (pixelBytes == NULL || imageWidth == 0 || imageHeight == 0) {
+    if (pixelBytes == NULL || rawLen <= 0 || imageWidth == 0 ||
+        imageHeight == 0 || imageWidth > INT_MAX || imageHeight > INT_MAX ||
+        colorSpace == NULL ||
+        CGColorSpaceGetModel(colorSpace) != kCGColorSpaceModelRGB) {
         if (data != NULL)
             CFRelease(data);
         texImage2DTransparent();
@@ -533,52 +578,148 @@ void CATexImage2DCGImage(CGImageRef image) {
     }
 
     CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(image);
-
-    GLenum glFormat = GL_BGRA;
-    GLenum glType = GL_UNSIGNED_INT_8_8_8_8_REV;
-
+    size_t bpc = CGImageGetBitsPerComponent(image);
+    size_t bpp = CGImageGetBitsPerPixel(image);
+    size_t bpr = CGImageGetBytesPerRow(image);
     CGImageAlphaInfo alphaInfo = bitmapInfo & kCGBitmapAlphaInfoMask;
     CGBitmapInfo byteOrder = bitmapInfo & kCGBitmapByteOrderMask;
+    BOOL validByteOrder = (byteOrder == kCGBitmapByteOrderDefault ||
+                           byteOrder == kCGBitmapByteOrder32Big ||
+                           byteOrder == kCGBitmapByteOrder32Little);
+    BOOL isPackedFormat =
+            (bitmapInfo & kCGImagePixelFormatMask) == kCGImagePixelFormatPacked;
 
-    switch (alphaInfo) {
+#ifdef __BIG_ENDIAN__
+    const GLenum glOrderPacked = GL_UNSIGNED_INT_8_8_8_8_REV;
+    const GLenum glOrderBytes = GL_UNSIGNED_INT_8_8_8_8;
+#else
+    const GLenum glOrderPacked = GL_UNSIGNED_INT_8_8_8_8;
+    const GLenum glOrderBytes = GL_UNSIGNED_INT_8_8_8_8_REV;
+#endif
 
-    case kCGImageAlphaNone:
-        break;
+    GLenum glInternalFormat = GL_RGBA8;
+    GLenum glFormat = GL_BGRA;
+    GLenum glType = glOrderBytes;
+    size_t pixelSize = 0;
+    BOOL needsPremultiply = NO;
+    BOOL alphaAtByte0 = NO;
 
-    case kCGImageAlphaPremultipliedLast:
-        // Without an explicit byte order the samples are R, G, B, A in memory
-        if (byteOrder == kCGBitmapByteOrderDefault ||
-            byteOrder == kO2BitmapByteOrder32Big) {
+    if ((bitmapInfo & kCGBitmapFloatComponents) == 0 && isPackedFormat &&
+        validByteOrder && bpc == 8 && bpp == 32) {
+        BOOL isLittle = (byteOrder == kCGBitmapByteOrder32Little);
+        switch (alphaInfo) {
+        case kCGImageAlphaNoneSkipLast:
+            // Unused alpha byte may be 0 or garbage; drop it so GL samples alpha = 1.0.
+            glInternalFormat = GL_RGB8;
+            /* fall through */
+        case kCGImageAlphaLast:
+            needsPremultiply = (alphaInfo == kCGImageAlphaLast);
+            /* fall through */
+        case kCGImageAlphaPremultipliedLast:
+            // Default and 32Big are R, G, B, A in memory; 32Little is 0xRRGGBBAA (A, B, G, R).
+            pixelSize = 4;
             glFormat = GL_RGBA;
-            glType = GL_UNSIGNED_INT_8_8_8_8_REV;
-        }
-        break;
+            glType = isLittle ? glOrderPacked : glOrderBytes;
+            alphaAtByte0 = isLittle;
+            break;
 
-    case kCGImageAlphaPremultipliedFirst: // ARGB
-        if (byteOrder == kCGBitmapByteOrder32Little) {
+        case kCGImageAlphaNoneSkipFirst:
+            glInternalFormat = GL_RGB8;
+            /* fall through */
+        case kCGImageAlphaFirst:
+            needsPremultiply = (alphaInfo == kCGImageAlphaFirst);
+            /* fall through */
+        case kCGImageAlphaPremultipliedFirst:
+            // Default and 32Big are A, R, G, B in memory; 32Little is 0xAARRGGBB (B, G, R, A).
+            pixelSize = 4;
             glFormat = GL_BGRA;
-            glType = GL_UNSIGNED_INT_8_8_8_8_REV;
+            glType = isLittle ? glOrderBytes : glOrderPacked;
+            alphaAtByte0 = !isLittle;
+            break;
+
+        default:
+            break;
         }
-        break;
-
-    case kCGImageAlphaLast:
-        break;
-
-    case kCGImageAlphaFirst:
-        break;
-
-    case kCGImageAlphaNoneSkipLast:
-        break;
-
-    case kCGImageAlphaNoneSkipFirst:
-        break;
-
-    case kCGImageAlphaOnly:
-        break;
+    } else if ((bitmapInfo & kCGBitmapFloatComponents) == 0 && isPackedFormat &&
+               validByteOrder && bpc == 8 && bpp == 24 &&
+               alphaInfo == kCGImageAlphaNone) {
+        pixelSize = 3;
+        glInternalFormat = GL_RGB8;
+        glFormat = GL_RGB;
+        glType = GL_UNSIGNED_BYTE;
     }
 
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, imageWidth, imageHeight, 0,
-                 glFormat, glType, pixelBytes);
+    size_t dataLen = (size_t) rawLen;
+    if (pixelSize == 0 || imageWidth > SIZE_MAX / pixelSize) {
+        CFRelease(data);
+        texImage2DTransparent();
+        return;
+    }
+
+    size_t rowBytes = imageWidth * pixelSize;
+    if (bpr < rowBytes || imageHeight - 1 > (SIZE_MAX - rowBytes) / bpr ||
+        dataLen < (imageHeight - 1) * bpr + rowBytes) {
+        CFRelease(data);
+        texImage2DTransparent();
+        return;
+    }
+
+    BOOL canUseRowLength = (bpr > rowBytes) &&
+                           (bpr % pixelSize) == 0 &&
+                           (bpr / pixelSize) <= INT_MAX &&
+                           imageHeight <= SIZE_MAX / bpr &&
+                           bpr * imageHeight <= dataLen;
+    BOOL needsPack = needsPremultiply || (bpr > rowBytes && !canUseRowLength);
+
+    uint8_t *packed = NULL;
+    const uint8_t *uploadPtr = pixelBytes;
+    GLint rowLength = 0;
+
+    if (needsPack) {
+        if (imageHeight > SIZE_MAX / rowBytes) {
+            CFRelease(data);
+            texImage2DTransparent();
+            return;
+        }
+        packed = malloc(rowBytes * imageHeight);
+        if (packed == NULL) {
+            CFRelease(data);
+            texImage2DTransparent();
+            return;
+        }
+        for (size_t row = 0; row < imageHeight; row++) {
+            uint8_t *dst = packed + row * rowBytes;
+            memcpy(dst, pixelBytes + row * bpr, rowBytes);
+            if (needsPremultiply) {
+                for (size_t col = 0; col < imageWidth; col++) {
+                    uint8_t *p = dst + col * 4;
+                    uint8_t a = p[alphaAtByte0 ? 0 : 3];
+                    if (a == 0) {
+                        p[0] = p[1] = p[2] = p[3] = 0;
+                    } else if (a < 255) {
+                        if (alphaAtByte0) {
+                            p[1] = (uint8_t) ((p[1] * a + 127) / 255);
+                            p[2] = (uint8_t) ((p[2] * a + 127) / 255);
+                            p[3] = (uint8_t) ((p[3] * a + 127) / 255);
+                        } else {
+                            p[0] = (uint8_t) ((p[0] * a + 127) / 255);
+                            p[1] = (uint8_t) ((p[1] * a + 127) / 255);
+                            p[2] = (uint8_t) ((p[2] * a + 127) / 255);
+                        }
+                    }
+                }
+            }
+        }
+        uploadPtr = packed;
+    } else if (canUseRowLength) {
+        rowLength = (GLint) (bpr / pixelSize);
+    }
+
+    texImage2DClient(glInternalFormat, (GLsizei) imageWidth,
+                     (GLsizei) imageHeight, glFormat, glType, rowLength,
+                     uploadPtr);
+
+    free(packed);
     CFRelease(data);
 }
 
