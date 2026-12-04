@@ -1096,20 +1096,187 @@ static BOOL eject_request_wait(struct eject_request *request) {
 - (void) noteUserDefaultsChanged {
 }
 
+static void AddPackageExtensionsFromValue(NSMutableSet *set, id value) {
+    if ([value isKindOfClass: [NSString class]] && [value length] > 0) {
+        [set addObject: [value lowercaseString]];
+    } else if ([value isKindOfClass: [NSArray class]]) {
+        for (id item in value) {
+            if ([item isKindOfClass: [NSString class]] && [item length] > 0)
+                [set addObject: [item lowercaseString]];
+        }
+    }
+}
+
+static BOOL UTIConformsToPackageOrBundle(
+        NSString *utiLower, NSDictionary *utiToConforms, NSMutableSet *visited) {
+    if ([utiLower length] == 0 || [visited containsObject: utiLower])
+        return NO;
+    if ([utiLower isEqualToString: @"com.apple.package"] ||
+        [utiLower isEqualToString: @"com.apple.bundle"])
+        return YES;
+    [visited addObject: utiLower];
+    if (UTTypeConformsTo((CFStringRef) utiLower, kUTTypePackage) ||
+        UTTypeConformsTo((CFStringRef) utiLower, kUTTypeBundle))
+        return YES;
+    for (NSString *parentLower in [utiToConforms objectForKey: utiLower]) {
+        if (UTIConformsToPackageOrBundle(parentLower, utiToConforms, visited))
+            return YES;
+    }
+    return NO;
+}
+
+static BOOL ConformsListIsPackageOrBundle(
+        id conforms, NSDictionary *utiToConforms) {
+    NSMutableArray *parents = [NSMutableArray array];
+    if ([conforms isKindOfClass: [NSString class]]) {
+        [parents addObject: [conforms lowercaseString]];
+    } else if ([conforms isKindOfClass: [NSArray class]]) {
+        for (id parent in conforms) {
+            if ([parent isKindOfClass: [NSString class]])
+                [parents addObject: [parent lowercaseString]];
+        }
+    }
+    for (NSString *parentLower in parents) {
+        NSMutableSet *visited = [NSMutableSet set];
+        if (UTIConformsToPackageOrBundle(parentLower, utiToConforms, visited))
+            return YES;
+    }
+    return NO;
+}
+
+static NSSet *MainBundlePackageExtensions(void) {
+    static NSDictionary *cachedInfo = nil;
+    static NSSet *cachedExtensions = nil;
+    @synchronized([NSWorkspace class]) {
+        NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+        if (cachedExtensions != nil && cachedInfo == info)
+            return [[cachedExtensions retain] autorelease];
+
+        NSMutableSet *set = [NSMutableSet setWithObjects:
+            @"app", @"bundle", @"plugin", @"kext", @"xpc", @"appex",
+            @"rtfd", @"pkg", @"mpkg", @"prefpane", @"qlgenerator", @"saver", @"wdgt",
+            nil];
+        NSMutableDictionary *utiToExts = [NSMutableDictionary dictionary];
+        NSMutableDictionary *utiToConforms = [NSMutableDictionary dictionary];
+        NSMutableArray *declaredEntries = [NSMutableArray array];
+        if ([info isKindOfClass: [NSDictionary class]]) {
+            for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) {
+                id decls = [info objectForKey: key];
+                if (![decls isKindOfClass: [NSArray class]])
+                    continue;
+                for (id decl in decls) {
+                    if (![decl isKindOfClass: [NSDictionary class]])
+                        continue;
+                    id tags = [decl objectForKey: @"UTTypeTagSpecification"];
+                    id exts = [tags isKindOfClass: [NSDictionary class]]
+                                      ? [tags objectForKey: @"public.filename-extension"]
+                                      : nil;
+                    id conforms = [decl objectForKey: @"UTTypeConformsTo"];
+                    id uti = [decl objectForKey: @"UTTypeIdentifier"];
+                    if ([uti isKindOfClass: [NSString class]] && [uti length] > 0) {
+                        NSString *utiLower = [uti lowercaseString];
+                        if (exts != nil) {
+                            NSMutableSet *extSet = [utiToExts objectForKey: utiLower];
+                            if (extSet == nil) {
+                                extSet = [NSMutableSet set];
+                                [utiToExts setObject: extSet forKey: utiLower];
+                            }
+                            AddPackageExtensionsFromValue(extSet, exts);
+                        }
+                        NSMutableSet *confSet = [utiToConforms objectForKey: utiLower];
+                        if (confSet == nil) {
+                            confSet = [NSMutableSet set];
+                            [utiToConforms setObject: confSet forKey: utiLower];
+                        }
+                        if ([conforms isKindOfClass: [NSString class]] && [conforms length] > 0) {
+                            [confSet addObject: [conforms lowercaseString]];
+                        } else if ([conforms isKindOfClass: [NSArray class]]) {
+                            for (id parent in conforms) {
+                                if ([parent isKindOfClass: [NSString class]] && [parent length] > 0)
+                                    [confSet addObject: [parent lowercaseString]];
+                            }
+                        }
+                    }
+                    if (exts != nil && conforms != nil)
+                        [declaredEntries addObject: @[ conforms, exts ]];
+                }
+            }
+            for (NSArray *entry in declaredEntries) {
+                if (ConformsListIsPackageOrBundle([entry objectAtIndex: 0], utiToConforms))
+                    AddPackageExtensionsFromValue(set, [entry objectAtIndex: 1]);
+            }
+            id docTypes = [info objectForKey: @"CFBundleDocumentTypes"];
+            if ([docTypes isKindOfClass: [NSArray class]]) {
+                for (id docType in docTypes) {
+                    if (![docType isKindOfClass: [NSDictionary class]])
+                        continue;
+                    id isPkgVal = [docType objectForKey: @"LSTypeIsPackage"];
+                    if (!([isPkgVal isKindOfClass: [NSNumber class]] ||
+                          [isPkgVal isKindOfClass: [NSString class]]) ||
+                        ![isPkgVal boolValue])
+                        continue;
+                    AddPackageExtensionsFromValue(set, [docType objectForKey: @"CFBundleTypeExtensions"]);
+                    id contentTypes = [docType objectForKey: @"LSItemContentTypes"];
+                    if ([contentTypes isKindOfClass: [NSArray class]]) {
+                        for (id uti in contentTypes) {
+                            if (![uti isKindOfClass: [NSString class]] || [uti length] == 0)
+                                continue;
+                            NSSet *exts = [utiToExts objectForKey: [uti lowercaseString]];
+                            if (exts != nil) {
+                                [set unionSet: exts];
+                            } else {
+                                CFArrayRef lsExts = UTTypeCopyAllTagsWithClass(
+                                        (CFStringRef) uti, kUTTagClassFilenameExtension);
+                                if (lsExts != NULL) {
+                                    AddPackageExtensionsFromValue(set, (NSArray *) lsExts);
+                                    CFRelease(lsExts);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        [cachedInfo release];
+        cachedInfo = [info retain];
+        [cachedExtensions release];
+        cachedExtensions = [set copy];
+        return [[cachedExtensions retain] autorelease];
+    }
+}
+
 // A package is a folder that is presented as one file. This is the same answer
 // as NSURLIsPackageKey, which LaunchServices gives from the type registry; an
 // item that cannot be read, and a symbolic link, are not packages.
 - (BOOL) isFilePackageAtPath: (NSString *) path {
-    if (path == nil)
+    if ([path length] == 0)
+        return NO;
+
+    NSString *trimmed = path;
+    while ([trimmed length] > 1 && [trimmed hasSuffix: @"/"])
+        trimmed = [trimmed substringToIndex: [trimmed length] - 1];
+
+    char fsPath[4096];
+    struct stat st;
+    if (![trimmed getFileSystemRepresentation: fsPath maxLength: sizeof(fsPath)] ||
+        lstat(fsPath, &st) != 0 || !S_ISDIR(st.st_mode))
         return NO;
 
     NSNumber *isPackage = nil;
-    NSURL *url = [NSURL fileURLWithPath: path];
-    if (![url getResourceValue: &isPackage
-                        forKey: NSURLIsPackageKey
-                         error: NULL])
+    NSURL *url = [NSURL fileURLWithPath: trimmed isDirectory: YES];
+    if ([url getResourceValue: &isPackage
+                       forKey: NSURLIsPackageKey
+                        error: NULL] &&
+        [isPackage boolValue])
+        return YES;
+
+    // When LaunchServices has not indexed an app's declared package UTIs yet,
+    // check whether this real (non-symlink) directory has an extension declared
+    // as a package by the host bundle or standard macOS package types.
+    NSString *ext = [[trimmed pathExtension] lowercaseString];
+    if ([ext length] == 0)
         return NO;
-    return [isPackage boolValue];
+    return [MainBundlePackageExtensions() containsObject: ext];
 }
 
 - (NSString *) absolutePathForAppBundleWithIdentifier: (NSString *) identifier {
