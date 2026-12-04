@@ -471,11 +471,15 @@ static const int8_t compositeOperationForBlendMode[28] = {
     0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
 };
 
+int _CGCompositeOperationForO2BlendMode(int mode) {
+    return (unsigned) mode < 28 ? compositeOperationForBlendMode[mode] : 2;
+}
+
 int CGContextGetCompositeOperation(CGContextRef context) {
     if (context == NULL)
         return 2;
-    unsigned mode = (unsigned)O2GStateBlendMode(O2ContextCurrentGState((O2ContextRef)context));
-    return mode < 28 ? compositeOperationForBlendMode[mode] : 2;
+    return _CGCompositeOperationForO2BlendMode(
+            (int) O2GStateBlendMode(O2ContextCurrentGState((O2ContextRef) context)));
 }
 
 void CGContextSetCompositeOperation(CGContextRef context, int operation) {
