@@ -157,7 +157,210 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
     return NSMakeSize(NSViewNoIntrinsicMetric, [[self _rows] count] * [self rowHeight]);
 }
 
+- (NSArray *) _buildDisplayViewsForRowAtIndex: (NSInteger) rowIndex {
+    NSPredicateEditorRowTemplate *tmpl = [self _templateOfRow: rowIndex];
+    return tmpl != nil ? [tmpl templateViews] : nil;
+}
+
 - (void) _layoutRowViewsAdjustingHeight: (BOOL) adjustHeight {
+    NSMutableArray *rows = [self _rows];
+    CGFloat rowHeight = [self rowHeight];
+    CGFloat width = NSWidth([self bounds]);
+    BOOL editable = [self isEditable];
+    NSUInteger count = [rows count];
+
+    for (NSUInteger i = 0; i < count; i++) {
+        _NSRuleEditorModelRow *row = [rows objectAtIndex: i];
+        NSUInteger depth = 0;
+        for (_NSRuleEditorModelRow *p = row->parent; p != nil; p = p->parent)
+            depth++;
+
+        if (row->displayViews == nil) {
+            NSArray *tViews = [self _buildDisplayViewsForRowAtIndex: (NSInteger) i];
+            if ([tViews count] > 0)
+                row->displayViews = [tViews mutableCopy];
+        }
+
+        CGFloat y = i * rowHeight;
+        CGFloat x = 8.0 + depth * 18.0;
+        CGFloat rightMargin = editable ? 60.0 : 8.0;
+        CGFloat rightLimit = width > rightMargin + x + 20.0 ? width - rightMargin : x + 120.0;
+        NSUInteger vCount = [row->displayViews count];
+
+        for (NSUInteger j = 0; j < vCount; j++) {
+            id item = [row->displayViews objectAtIndex: j];
+            if (![item isKindOfClass: [NSView class]])
+                continue;
+            NSView *v = (NSView *) item;
+            if ([v superview] != self)
+                [self addSubview: v];
+            if ([v isKindOfClass: [NSControl class]]) {
+                NSControl *ctrl = (NSControl *) v;
+                if ([ctrl target] == nil && [ctrl action] == NULL) {
+                    [ctrl setTarget: self];
+                    [ctrl setAction: @selector(_ruleEditorRowControlChanged:)];
+                }
+                if ([v isKindOfClass: [NSPopUpButton class]]) {
+                    NSPopUpButton *popUp = (NSPopUpButton *) v;
+                    NSString *selectedTitle = [popUp titleOfSelectedItem];
+                    if ([selectedTitle length] > 0) {
+                        NSFont *font = [popUp font] ?: [NSFont systemFontOfSize: [NSFont smallSystemFontSize]];
+                        NSDictionary *attrs = [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName];
+                        CGFloat titleW = ceil([selectedTitle sizeWithAttributes: attrs].width) + 34.0;
+                        CGFloat clampedW = MAX(48.0, MIN(titleW, 210.0));
+                        NSSize cur = [popUp frame].size;
+                        [popUp setFrameSize: NSMakeSize(clampedW, cur.height > 1.0 ? cur.height : MAX(16.0, rowHeight - 4.0))];
+                    } else if (NSWidth([v frame]) <= 1.0 || NSHeight([v frame]) <= 1.0) {
+                        [ctrl sizeToFit];
+                    }
+                } else if (NSWidth([v frame]) <= 1.0 || NSHeight([v frame]) <= 1.0) {
+                    [ctrl sizeToFit];
+                }
+            }
+
+            NSSize sz = [v frame].size;
+            if (sz.height <= 1.0 || sz.height > rowHeight - 2.0)
+                sz.height = MAX(16.0, rowHeight - 4.0);
+            if (sz.width <= 1.0)
+                sz.width = 90.0;
+
+            if (j + 1 == vCount && [v isKindOfClass: [NSTextField class]] && [(NSTextField *) v isEditable]) {
+                CGFloat avail = rightLimit - x;
+                if (avail > 40.0)
+                    sz.width = avail;
+            } else if (x + sz.width > rightLimit && rightLimit - x > 24.0) {
+                sz.width = rightLimit - x;
+            }
+
+            CGFloat vy = y + floor((rowHeight - sz.height) / 2.0);
+            [v setFrame: NSMakeRect(x, vy, sz.width, sz.height)];
+            x += sz.width + 6.0;
+        }
+
+        if (editable) {
+            CGFloat btnH = MIN(18.0, rowHeight - 4.0);
+            CGFloat btnW = 22.0;
+            CGFloat by = y + floor((rowHeight - btnH) / 2.0);
+
+            if (row->removeButton == nil) {
+                row->removeButton = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, btnW, btnH)];
+                [row->removeButton setTitle: @"-"];
+                [row->removeButton setBezelStyle: NSRoundRectBezelStyle];
+                [row->removeButton setFont: [NSFont systemFontOfSize: 11.0]];
+                [row->removeButton setTarget: self];
+                [row->removeButton setAction: @selector(_ruleEditorRemoveButtonClicked:)];
+            }
+            if ([row->removeButton superview] != self)
+                [self addSubview: row->removeButton];
+            [row->removeButton setHidden: NO];
+            [row->removeButton setEnabled: [self _canRemoveRowAtIndex: (NSInteger) i]];
+            [row->removeButton setFrame: NSMakeRect(MAX(x, width - 54.0), by, btnW, btnH)];
+
+            if (row->addButton == nil) {
+                row->addButton = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, btnW, btnH)];
+                [row->addButton setTitle: @"+"];
+                [row->addButton setBezelStyle: NSRoundRectBezelStyle];
+                [row->addButton setFont: [NSFont systemFontOfSize: 11.0]];
+                [row->addButton setTarget: self];
+                [row->addButton setAction: @selector(_ruleEditorAddButtonClicked:)];
+            }
+            if ([row->addButton superview] != self)
+                [self addSubview: row->addButton];
+            [row->addButton setHidden: NO];
+            [row->addButton setFrame: NSMakeRect(MAX(x + 26.0, width - 28.0), by, btnW, btnH)];
+        } else {
+            [row->removeButton setHidden: YES];
+            [row->addButton setHidden: YES];
+        }
+    }
+
+    if (adjustHeight) {
+        [self invalidateIntrinsicContentSize];
+        CGFloat neededHeight = count * rowHeight;
+        if (fabs(NSHeight([self frame]) - neededHeight) > 0.5) {
+            [super setFrameSize: NSMakeSize(NSWidth([self frame]), neededHeight)];
+        }
+    }
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setFrameSize: (NSSize) newSize {
+    [super setFrameSize: newSize];
+    [self _layoutRowViewsAdjustingHeight: NO];
+}
+
+- (void) layout {
+    [super layout];
+    [self _layoutRowViewsAdjustingHeight: NO];
+}
+
+- (void) drawRect: (NSRect) dirtyRect {
+    NSRect bounds = [self bounds];
+    CGFloat rowHeight = [self rowHeight];
+    NSUInteger count = [[self _rows] count];
+
+    [[NSColor colorWithCalibratedWhite: 0.94 alpha: 1.0] setFill];
+    NSRectFill(dirtyRect);
+
+    for (NSUInteger i = 0; i < count; i++) {
+        NSRect rowRect = NSMakeRect(0, i * rowHeight, NSWidth(bounds), rowHeight);
+        if (!NSIntersectsRect(rowRect, dirtyRect))
+            continue;
+        if (i % 2 == 1) {
+            [[NSColor colorWithCalibratedWhite: 0.91 alpha: 1.0] setFill];
+            NSRectFill(rowRect);
+        }
+        [[NSColor colorWithCalibratedWhite: 0.82 alpha: 1.0] setFill];
+        NSRectFill(NSMakeRect(0, NSMaxY(rowRect) - 1.0, NSWidth(bounds), 1.0));
+    }
+}
+
+- (void) _ruleEditorRemoveButtonClicked: (id) sender {
+    NSMutableArray *rows = [self _rows];
+    for (NSUInteger i = 0; i < [rows count]; i++) {
+        _NSRuleEditorModelRow *row = [rows objectAtIndex: i];
+        if (row->removeButton == sender) {
+            [self removeRowAtIndex: (NSInteger) i];
+            return;
+        }
+    }
+}
+
+- (void) _ruleEditorAddButtonClicked: (id) sender {
+    NSMutableArray *rows = [self _rows];
+    for (NSUInteger i = 0; i < [rows count]; i++) {
+        _NSRuleEditorModelRow *row = [rows objectAtIndex: i];
+        if (row->addButton == sender) {
+            NSInteger parentIdx = (row->type == NSRuleEditorRowTypeCompound)
+                                          ? (NSInteger) i
+                                          : [self parentRowForRow: (NSInteger) i];
+            [self insertRowAtIndex: (NSInteger) i + 1
+                          withType: NSRuleEditorRowTypeSimple
+                     asSubrowOfRow: parentIdx
+                           animate: NO];
+            return;
+        }
+    }
+}
+
+- (void) _rowAtIndex: (NSInteger) rowIndex controlDidChange: (id) sender {
+    if ([self action] != NULL)
+        [self sendAction: [self action] to: [self target]];
+    [self _postRowsDidChange];
+}
+
+- (void) _ruleEditorRowControlChanged: (id) sender {
+    NSMutableArray *rows = [self _rows];
+    for (NSUInteger i = 0; i < [rows count]; i++) {
+        _NSRuleEditorModelRow *row = [rows objectAtIndex: i];
+        if ([row->displayViews indexOfObjectIdenticalTo: sender] != NSNotFound) {
+            [self _rowAtIndex: (NSInteger) i controlDidChange: sender];
+            return;
+        }
+    }
+    if ([self action] != NULL)
+        [self sendAction: [self action] to: [self target]];
+    [self _postRowsDidChange];
 }
 
 - (void) _postRowsDidChange {
