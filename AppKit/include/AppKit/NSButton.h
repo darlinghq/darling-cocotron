@@ -21,6 +21,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSControl.h>
 
+@class NSImageSymbolConfiguration;
+
 NS_ASSUME_NONNULL_BEGIN
 
 #define _NS_SIDE_NSButton 0, 1,
@@ -31,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
     NS_EXTRA_IVARS_BEGIN(NSButton)
         NSColor *_contentTintColor;
         BOOL _hasDestructiveAction;
+        NSImageSymbolConfiguration *_symbolConfiguration;
     NS_SIDE_IVARS_END(NSButton)
 }
 
@@ -85,6 +88,11 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NSButton (NSButtonContentTint)
 // Stored only: the image and title aren't tinted.
 @property(nullable, copy) NSColor *contentTintColor;
+@end
+
+@interface NSButton (NSButtonSymbolConfiguration)
+// Stored only: the button's symbol image is not reconfigured.
+@property(nullable, copy) NSImageSymbolConfiguration *symbolConfiguration API_AVAILABLE(macos(11.0));
 @end
 
 @interface NSButton (NSDestructiveAction)
