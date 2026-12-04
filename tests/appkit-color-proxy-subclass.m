@@ -173,6 +173,32 @@ static NSColor *makeDynamicNamedColor(NSColor *(^resolver)(id selfObj)) {
     return obj;
 }
 
+@interface OnlyColorUsingSpaceColor : NSColor
+@end
+
+@implementation OnlyColorUsingSpaceColor
+- (NSColor *) colorUsingColorSpace: (NSColorSpace *) space {
+    if ([[space CGColorSpace] ? space : nil colorSpaceModel] == NSColorSpaceModelCMYK)
+        return nil;
+    return [NSColor colorWithSRGBRed: 0.25 green: 0.50 blue: 0.75 alpha: 0.80];
+}
+@end
+
+@interface RecursiveSuperSpaceColor : NSColor
+@end
+
+@implementation RecursiveSuperSpaceColor
+- (NSColor *) colorUsingColorSpace: (NSColorSpace *) space {
+    return [super colorUsingColorSpace: space];
+}
+@end
+
+@interface BrokenAbstractColor : NSColor
+@end
+
+@implementation BrokenAbstractColor
+@end
+
 static void testDynamicNamedColorDelegation(void) {
     CHECK(NSClassFromString(@"NSDynamicNamedColor") != Nil, "NSDynamicNamedColor class exists");
     CHECK(NSClassFromString(@"NSCatalogColor") != Nil, "NSCatalogColor class exists");
@@ -378,10 +404,215 @@ static void testDynamicNamedColorDelegation(void) {
           "NSDynamicNamedColor forwardingTargetForSelector: forwards custom selector");
 }
 
+static void testDynamicNamedColorEdgeCases(void) {
+    NSColor *nilDyn = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        (void) selfObj;
+        return nil;
+    });
+    CHECK([nilDyn colorSpaceName] == nil, "nil resolvedColor colorSpaceName");
+    CHECK([nilDyn colorSpace] == nil, "nil resolvedColor colorSpace");
+    CHECK([nilDyn CGColor] == NULL, "nil resolvedColor CGColor");
+    CHECK([nilDyn numberOfComponents] == 0, "nil resolvedColor numberOfComponents");
+    CHECK([nilDyn alphaComponent] == 0.0, "nil resolvedColor alphaComponent");
+    CHECK([nilDyn redComponent] == 0.0, "nil resolvedColor redComponent");
+    CGFloat r = 9.0, g = 9.0, b = 9.0, a = 9.0;
+    [nilDyn getRed: &r green: &g blue: &b alpha: &a];
+    CHECK(r == 0.0 && g == 0.0 && b == 0.0 && a == 0.0, "nil resolvedColor getRed: zeroes out-pointers");
+    CHECK([nilDyn colorUsingColorSpace: [NSColorSpace sRGBColorSpace]] == nil,
+          "nil resolvedColor colorUsingColorSpace:");
+    CHECK([nilDyn colorUsingColorSpaceName: NSCalibratedRGBColorSpace device: nil] == nil,
+          "nil resolvedColor colorUsingColorSpaceName:device:");
+    CHECK([nilDyn colorUsingType: NSColorTypeComponentBased] == nil,
+          "nil resolvedColor colorUsingType:component");
+    CHECK([nilDyn colorWithAlphaComponent: 0.5] == nil, "nil resolvedColor colorWithAlphaComponent:");
+    CHECK(![nilDyn respondsToSelector: @selector(proxyTestCustomSelector)],
+          "nil resolvedColor respondsToSelector: returns NO");
+    [nilDyn set];
+    [nilDyn setFill];
+    [nilDyn setStroke];
+    CHECK(raisesException(^{ (void)[nilDyn performSelector: @selector(proxyTestCustomSelector)]; },
+                          NSInvalidArgumentException),
+          "nil resolvedColor unrecognized selector raises doesNotRecognizeSelector");
+    CHECK(raisesException(^{ (void)[NSKeyedArchiver archivedDataWithRootObject: nilDyn]; },
+                          NSInvalidArgumentException),
+          "nil resolvedColor encodeWithCoder raises NSInvalidArgumentException");
+
+    // self-returning resolvedColor recursion guard
+    NSColor *selfDyn = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        return (NSColor *) selfObj;
+    });
+    CHECK([selfDyn colorSpaceName] == nil, "self resolvedColor colorSpaceName guarded");
+    CHECK([selfDyn CGColor] == NULL, "self resolvedColor CGColor guarded");
+    CHECK([selfDyn colorUsingColorSpaceName: NSCalibratedRGBColorSpace device: nil] == nil,
+          "self resolvedColor colorUsingColorSpaceName: guarded");
+
+    // Two-node and tail cycle A -> B -> C -> B recursion guard
+    __block NSColor *tailC = nil;
+    NSColor *tailB = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        (void) selfObj;
+        return tailC;
+    });
+    tailC = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        (void) selfObj;
+        return tailB;
+    });
+    NSColor *tailA = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        (void) selfObj;
+        return tailB;
+    });
+    CHECK([tailA CGColor] == NULL, "tail cycle A -> B -> C -> B guarded");
+    CHECK([tailA colorUsingColorSpaceName: NSCalibratedRGBColorSpace device: nil] == nil,
+          "tail cycle colorUsingColorSpaceName guarded");
+
+    // Cross-class cycle: NSDynamicNamedColor -> NSColor_dynamic -> NSDynamicNamedColor
+    __block NSColor *crossDyn = nil;
+    NSColor *crossProvider = [NSColor colorWithName: @"crossCycle"
+                                    dynamicProvider: ^NSColor *(NSAppearance *app) {
+                                        (void) app;
+                                        return crossDyn;
+                                    }];
+    crossDyn = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        (void) selfObj;
+        return crossProvider;
+    });
+    CHECK([crossDyn _resolvedColor] == nil, "cross-class cycle _resolvedColor returns nil cleanly");
+    CHECK([crossDyn CGColor] == NULL, "cross-class cycle CGColor returns NULL cleanly");
+    CHECK([crossDyn redComponent] == 0.0, "cross-class cycle redComponent returns 0.0 cleanly");
+
+    // Chained NSDynamicNamedColor -> NSDynamicNamedColor -> concrete
+    NSColor *innerDyn = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        (void) selfObj;
+        return [NSColor colorWithSRGBRed: 0.2 green: 0.8 blue: 0.4 alpha: 0.7];
+    });
+    NSColor *outerDyn = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        (void) selfObj;
+        return innerDyn;
+    });
+    CHECK(checkRGBA(outerDyn, 0.2, 0.8, 0.4, 0.7), "chained NSDynamicNamedColor resolution");
+
+    // Throwing resolvedColor must unwind active stack cleanly
+    NSColor *throwDyn = makeDynamicNamedColor(^NSColor *(id selfObj) {
+        (void) selfObj;
+        [NSException raise: @"DynamicResolveTestException" format: @"boom"];
+        return nil;
+    });
+    CHECK(raisesException(^{ (void)[throwDyn CGColor]; }, @"DynamicResolveTestException"),
+          "throwing resolvedColor propagates exception");
+    CHECK(checkRGBA(outerDyn, 0.2, 0.8, 0.4, 0.7),
+          "NSDynamicNamedColor active stack unwound cleanly after exception");
+
+    // Base NSDynamicNamedColor and NSCatalogColor have no bogus "v@:" stub
+    Class dynClass = NSClassFromString(@"NSDynamicNamedColor");
+    Class catClass = NSClassFromString(@"NSCatalogColor");
+    NSColor *baseDyn = [[[dynClass alloc] init] autorelease];
+    NSColor *baseCat = [[[catClass alloc] init] autorelease];
+    CHECK([baseDyn methodSignatureForSelector: @selector(proxyTestCustomSelector)] == nil,
+          "NSDynamicNamedColor has no bogus v@: signature");
+    CHECK([baseCat methodSignatureForSelector: @selector(proxyTestCustomSelector)] == nil,
+          "NSCatalogColor has no bogus v@: signature");
+}
+
+static void testColorSpaceBridgeAndBrokenSubclasses(void) {
+    OnlyColorUsingSpaceColor *onlyCS = [[[OnlyColorUsingSpaceColor alloc] init] autorelease];
+    NSColor *calRGB = [onlyCS colorUsingColorSpaceName: NSCalibratedRGBColorSpace device: nil];
+    CHECK(calRGB != nil && [[calRGB colorSpaceName] isEqualToString: NSCalibratedRGBColorSpace],
+          "colorUsingColorSpace: bridge normalizes colorSpaceName to NSCalibratedRGBColorSpace");
+    CHECK(checkRGBA(calRGB, 0.25, 0.50, 0.75, 0.80),
+          "colorUsingColorSpace: bridge preserves RGBA in NSCalibratedRGBColorSpace");
+
+    NSColor *devRGB = [onlyCS colorUsingColorSpaceName: NSDeviceRGBColorSpace device: nil];
+    CHECK(devRGB != nil && [[devRGB colorSpaceName] isEqualToString: NSDeviceRGBColorSpace],
+          "colorUsingColorSpace: bridge normalizes colorSpaceName to NSDeviceRGBColorSpace");
+    CHECK([onlyCS colorUsingColorSpaceName: @"NoSuchColorSpaceName" device: nil] == nil,
+          "colorUsingColorSpace: bridge returns nil for unknown space name");
+    CHECK([onlyCS colorUsingColorSpaceName: nil device: nil] == onlyCS,
+          "colorUsingColorSpace: bridge returns self for nil space name");
+    CHECK([onlyCS colorUsingColorSpaceName: NSDeviceCMYKColorSpace device: nil] == nil,
+          "colorUsingColorSpace: bridge respects subclass nil for unsupported CMYK");
+
+    RecursiveSuperSpaceColor *recSuper = [[[RecursiveSuperSpaceColor alloc] init] autorelease];
+    CHECK(raisesException(^{ (void)[recSuper colorUsingColorSpace: [NSColorSpace deviceRGBColorSpace]]; },
+                          NSInvalidArgumentException),
+          "super colorUsingColorSpace: loop terminates with NSInvalidArgumentException");
+
+    BrokenAbstractColor *broken = [[[BrokenAbstractColor alloc] init] autorelease];
+    CHECK(raisesException(^{ (void)[broken colorSpaceName]; }, NSInvalidArgumentException),
+          "broken subclass colorSpaceName raises");
+    CHECK(raisesException(^{ (void)[broken colorSpace]; }, NSInvalidArgumentException),
+          "broken subclass colorSpace raises");
+    CHECK(raisesException(^{ (void)[broken numberOfComponents]; }, NSInvalidArgumentException),
+          "broken subclass numberOfComponents raises");
+    CHECK(raisesException(^{ CGFloat c[4]; [broken getComponents: c]; }, NSInvalidArgumentException),
+          "broken subclass getComponents: raises");
+    CHECK(raisesException(^{ CGFloat w = 0; [broken getWhite: &w alpha: NULL]; }, NSInvalidArgumentException),
+          "broken subclass getWhite: raises");
+    CHECK(raisesException(^{ CGFloat r = 0; [broken getRed: &r green: NULL blue: NULL alpha: NULL]; },
+                          NSInvalidArgumentException),
+          "broken subclass getRed: raises");
+    CHECK(raisesException(^{ CGFloat h = 0; [broken getHue: &h saturation: NULL brightness: NULL alpha: NULL]; },
+                          NSInvalidArgumentException),
+          "broken subclass getHue: raises");
+    CHECK(raisesException(^{ CGFloat c = 0; [broken getCyan: &c magenta: NULL yellow: NULL black: NULL alpha: NULL]; },
+                          NSInvalidArgumentException),
+          "broken subclass getCyan: raises");
+    CHECK(raisesException(^{ (void)[broken patternImage]; }, NSInvalidArgumentException),
+          "broken subclass patternImage raises");
+    CHECK(raisesException(^{ (void)[broken catalogNameComponent]; }, NSInvalidArgumentException),
+          "broken subclass catalogNameComponent raises");
+    CHECK(raisesException(^{ (void)[broken colorNameComponent]; }, NSInvalidArgumentException),
+          "broken subclass colorNameComponent raises");
+    CHECK(raisesException(^{ (void)[broken CGColor]; }, NSInvalidArgumentException),
+          "broken subclass CGColor raises");
+    CHECK(raisesException(^{ (void)[broken colorUsingColorSpaceName: NSCalibratedRGBColorSpace device: nil]; },
+                          NSInvalidArgumentException),
+          "broken subclass colorUsingColorSpaceName: raises");
+    CHECK(raisesException(^{ (void)[broken colorUsingColorSpace: [NSColorSpace sRGBColorSpace]]; },
+                          NSInvalidArgumentException),
+          "broken subclass colorUsingColorSpace: raises");
+    CHECK(raisesException(^{ [broken setFill]; }, NSInvalidArgumentException),
+          "broken subclass setFill raises");
+    CHECK(raisesException(^{ [broken setStroke]; }, NSInvalidArgumentException),
+          "broken subclass setStroke raises");
+    CHECK([broken colorUsingType: NSColorTypeComponentBased] == broken,
+          "broken subclass colorUsingType:component returns self");
+    CHECK([broken colorUsingType: NSColorTypeCatalog] == nil,
+          "broken subclass colorUsingType:catalog returns nil");
+}
+
+static void testNewSystemColors(void) {
+    [NSAppearance setCurrentAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
+    NSColor *contentBg = [NSColor contentBackgroundColor];
+    CHECK(contentBg != nil, "contentBackgroundColor non-nil");
+    CHECK([contentBg type] == NSColorTypeCatalog, "contentBackgroundColor is catalog color");
+    CHECK([[contentBg catalogNameComponent] isEqualToString: @"System"], "contentBackgroundColor catalog");
+    CHECK([[contentBg colorNameComponent] isEqualToString: @"contentBackgroundColor"], "contentBackgroundColor name");
+    CHECK(checkRGBA([contentBg colorUsingColorSpace: [NSColorSpace sRGBColorSpace]], 1.0, 1.0, 1.0, 1.0),
+          "contentBackgroundColor light sRGB");
+
+    NSColor *scrubberBg = [NSColor scrubberTexturedBackgroundColor];
+    CHECK(scrubberBg != nil, "scrubberTexturedBackgroundColor non-nil");
+    CHECK([scrubberBg type] == NSColorTypeCatalog, "scrubberTexturedBackgroundColor is catalog color");
+    CHECK([[scrubberBg catalogNameComponent] isEqualToString: @"System"], "scrubberTexturedBackgroundColor catalog");
+    CHECK([[scrubberBg colorNameComponent] isEqualToString: @"scrubberTexturedBackgroundColor"],
+          "scrubberTexturedBackgroundColor name");
+    CHECK(checkRGBA([scrubberBg colorUsingColorSpace: [NSColorSpace sRGBColorSpace]], 0.925, 0.925, 0.925, 1.0),
+          "scrubberTexturedBackgroundColor light sRGB");
+
+    [NSAppearance setCurrentAppearance: [NSAppearance appearanceNamed: NSAppearanceNameDarkAqua]];
+    CHECK(checkRGBA([contentBg colorUsingColorSpace: [NSColorSpace sRGBColorSpace]], 0.118, 0.118, 0.118, 1.0),
+          "contentBackgroundColor dark sRGB");
+    CHECK(checkRGBA([scrubberBg colorUsingColorSpace: [NSColorSpace sRGBColorSpace]], 0.196, 0.196, 0.196, 1.0),
+          "scrubberTexturedBackgroundColor dark sRGB");
+    [NSAppearance setCurrentAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         testDynamicNamedColorDelegation();
+        testDynamicNamedColorEdgeCases();
+        testColorSpaceBridgeAndBrokenSubclasses();
+        testNewSystemColors();
     }
     if (gFailures > 0) {
         printf("FAIL: %d failure(s)\n", gFailures);
