@@ -620,7 +620,7 @@ static BOOL isSystemTextColor(NSColor *color) {
 
 - (id) _replacementKeyPathForBinding: (id) binding {
     if ([binding isEqual: @"value"])
-        return @"stringValue";
+        return @"objectValue";
     return [super _replacementKeyPathForBinding: binding];
 }
 
