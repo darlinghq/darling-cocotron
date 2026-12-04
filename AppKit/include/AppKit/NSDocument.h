@@ -118,6 +118,9 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 - (BOOL) isDocumentEdited;
 @property(nonatomic, getter=isDraft) BOOL draft;
 - (void) updateChangeCount: (NSDocumentChangeType) changeType;
+- (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation;
+- (void) updateChangeCountWithToken: (id) changeCountToken
+                   forSaveOperation: (NSSaveOperationType) saveOperation;
 
 - (BOOL) readFromData: (NSData *) data
                ofType: (NSString *) type
