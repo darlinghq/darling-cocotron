@@ -71,13 +71,16 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 
 - (void) dealloc {
     unlinkView(self, _view);
-    [NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading release];
-    [NS_EXTRA(NSViewController, self)->_identifier release];
-    for (NSViewController *child in NS_EXTRA(NSViewController, self)->_childViewControllers)
-        NS_EXTRA(NSViewController, child)->_parentViewController = nil;
-    [NS_EXTRA(NSViewController, self)->_childViewControllers release];
-    [NS_EXTRA(NSViewController, self)->_storyboard release];
-    [NS_EXTRA(NSViewController, self)->_editors release];
+    if (NS_EXTRA_ALLOCATED(NSViewController, self)) {
+        [NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading release];
+        [NS_EXTRA(NSViewController, self)->_identifier release];
+        for (NSViewController *child in NS_EXTRA(NSViewController, self)->_childViewControllers)
+            NS_EXTRA(NSViewController, child)->_parentViewController = nil;
+        [NS_EXTRA(NSViewController, self)->_childViewControllers release];
+        [NS_EXTRA(NSViewController, self)->_storyboard release];
+        [NS_EXTRA(NSViewController, self)->_editors release];
+        [NS_EXTRA(NSViewController, self)->_autounbinder release];
+    }
 
     NS_EXTRA_FREE(NSViewController, self);
     [super dealloc];

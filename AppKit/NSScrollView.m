@@ -1746,5 +1746,12 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         [self _horizontalScroll: _horizontalScroller];
 }
 
+- (void) addFloatingSubview: (NSView *) view forAxis: (NSEventGestureAxis) axis {
+    (void) axis;
+    if (view == nil)
+        return;
+    [self addSubview: view];
+}
+
 @end
 

@@ -2092,6 +2092,8 @@ static int setWindowDepth;
 }
 
 - (void) _insertSubview: (NSView *) view atIndex: (NSInteger) index {
+    if (view == nil)
+        return;
 
     [view retain];
 
@@ -2185,6 +2187,9 @@ static int setWindowDepth;
          positioned: (NSWindowOrderingMode) ordering
          relativeTo: (NSView *) relativeTo
 {
+    if (view == nil)
+        return;
+
     NSUInteger index = [_subviews indexOfObjectIdenticalTo: relativeTo];
 
     if (index == NSNotFound)

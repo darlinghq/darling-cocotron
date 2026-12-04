@@ -174,6 +174,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 
 - (void) tile;
 - (void) reflectScrolledClipView: (NSClipView *) clipView;
+- (void) addFloatingSubview: (NSView *) view forAxis: (NSEventGestureAxis) axis API_AVAILABLE(macos(10.9));
 
 @end
 
