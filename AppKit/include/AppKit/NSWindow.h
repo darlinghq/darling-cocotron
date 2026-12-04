@@ -566,7 +566,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // and has a tabbing identifier of its own or prefers tabs.
 @property(nullable, nonatomic, readonly) NSWindowTabGroup *tabGroup;
 
-@property(null_unspecified, nonatomic, retain) id windowController;
+@property(nullable, nonatomic, weak) id windowController;
 - (null_unspecified NSArray *) drawers;
 
 @property(nonatomic, readonly) NSInteger windowNumber;
