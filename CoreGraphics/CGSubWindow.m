@@ -47,4 +47,7 @@ NSString *const CGSubWindowBackdropDidChangeNotification = @"CGSubWindowBackdrop
 - (void) setClipRect: (CGRect) clip {
 }
 
+- (void) setOpaque: (BOOL) opaque {
+}
+
 @end

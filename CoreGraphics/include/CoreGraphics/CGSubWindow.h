@@ -58,6 +58,12 @@ extern NSString *const CGSubWindowBackdropDidChangeNotification;
 // the subwindow. Backends that cannot crop a child window show all of it.
 - (void) setClipRect: (CGRect) clip;
 
+// Whether the subwindow is shown without blending it with what lies beneath it, whatever alpha the owner
+// draws into it (the default is NO: the alpha is blended where the backend can). An OpenGL context with a
+// destination alpha shows its surface like this by default (NSOpenGLCPSurfaceOpacity). Backends whose child
+// windows never blend ignore it.
+- (void) setOpaque: (BOOL) opaque;
+
 @end
 
 #endif

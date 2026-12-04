@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _startObservingView;
 - (void) _stopObservingView;
 - (void) _applyPendingViewportReset;
+- (void) _updateSubwindowOpacity;
 @end
 
 @interface _NSOpenGLViewContextEntry : NSObject {
@@ -223,6 +224,20 @@ static inline void _clearCurrentContext() {
         forParameter: (NSOpenGLContextParameter) parameter
 {
     CGLSetParameter(_glContext, (CGLContextParameter)parameter, vals);
+    if (parameter == NSOpenGLContextParameterSurfaceOpacity)
+        [self _updateSubwindowOpacity];
+}
+
+// The surface of a context is shown opaque, whatever the alpha it draws (as its destination alpha is for the
+// application's own use), unless the surface opacity parameter was set to 0 (NSOpenGLCPSurfaceOpacity).
+- (void) _updateSubwindowOpacity {
+    CGSubWindow *subwindow = NS_EXTRA(NSOpenGLContext, self)->_subwindow;
+    GLint opacity = 1;
+
+    if (subwindow == nil || ![subwindow respondsToSelector: @selector(setOpaque:)])
+        return;
+    CGLGetParameter(_glContext, kCGLCPSurfaceOpacity, &opacity);
+    [subwindow setOpaque: opacity != 0];
 }
 
 // A client that swaps through CGLFlushDrawable() directly (not -flushBuffer)
@@ -291,6 +306,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
         rect = [NS_EXTRA(NSOpenGLContext, self)->_view convertRect: rect toView: nil];
     if (NS_EXTRA(NSOpenGLContext, self)->_subwindow == nil) {
         NS_EXTRA(NSOpenGLContext, self)->_subwindow = [[[NS_EXTRA(NSOpenGLContext, self)->_view window] _createSubWindowWithFrame: rect] retain];
+        [self _updateSubwindowOpacity];
         NS_EXTRA(NSOpenGLContext, self)->_cglWindow = CGLGetWindowForContext(_glContext, [NS_EXTRA(NSOpenGLContext, self)->_subwindow nativeWindow]);
         // Record the drawable as a surface of the view's window, so that CGLGetSurface() and
         // the window server calls (CGSGetSurfaceBounds()) can find it.
