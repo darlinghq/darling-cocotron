@@ -266,6 +266,9 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSView, appearance, _appearance, NSAppearance *, appe
     NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurfaceSet = YES;
 }
 
+static void configureLayerMask(NSView *self);
+static inline void configureLayerGeometry(NSView *self);
+
 static BOOL NSViewLayersEnabled = YES;
 static BOOL NSShowAllViews = NO;
 
@@ -578,8 +581,21 @@ typedef struct __VFlags {
         NS_EXTRA(NSView, self)->_invalidRectCount = 0;
         NS_EXTRA(NSView, self)->_invalidRects = NULL;
         NS_EXTRA(NSView, self)->_trackingAreas = [[NSMutableArray alloc] init];
+        BOOL hadLayer = (_layer != nil);
         [self setWantsLayer:
                         [keyed decodeBoolForKey: @"NSViewIsLayerTreeHost"]];
+        if (_layer == nil && [_superview layer] != nil) {
+            [self _createLayersInTreeIfNeeded];
+            [_superview _synchronizeSublayerOrder];
+        } else if (hadLayer && _layer != nil) {
+            configureLayerGeometry(self);
+            configureLayerMask(self);
+            [self _updateLayerVisibility];
+            [_subviews makeObjectsPerformSelector: @selector(_createLayersInTreeIfNeeded)];
+            [self _synchronizeSublayerOrder];
+        } else if (_layer != nil) {
+            [self _synchronizeSublayerOrder];
+        }
 
         NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy =
                 [keyed decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"];
@@ -3145,7 +3161,8 @@ static char inputContextKey;
     if (!value) {
         if (NS_EXTRA(NSView, self)->_wantsLayer) {
             NS_EXTRA(NSView, self)->_wantsLayer = NO;
-            [self _removeLayerBackedViewsFromTree];
+            if ([_superview layer] == nil)
+                [self _removeLayerBackedViewsFromTree];
         }
     } else {
         if (!NS_EXTRA(NSView, self)->_wantsLayer) {
