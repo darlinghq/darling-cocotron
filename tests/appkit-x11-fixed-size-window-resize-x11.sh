@@ -29,6 +29,7 @@ win=$(xdotool search --name '^fixed-size-resize$' | head -1)
 info=$(xwininfo -id "$win")
 width=$(echo "$info" | sed -n 's/^ *Width: *//p')
 height=$(echo "$info" | sed -n 's/^ *Height: *//p')
+echo "window ${width}x${height}"
 status=0
 if [ "$width" != 640 ] || [ "$height" != 480 ]; then
     echo "FAIL: the window is ${width}x${height}, not 640x480"
@@ -36,7 +37,7 @@ if [ "$width" != 640 ] || [ "$height" != 480 ]; then
 fi
 pixel=$(import -window "$win" -crop 1x1+600+440 txt:- 2>/dev/null | tail -n 1)
 case $pixel in
-    *"#FF0000"*) ;;
+    *"#FF0000"*|*"#FFFF00000000"*) ;;
     *) echo "FAIL: the drawing does not cover the new size: $pixel"; status=1;;
 esac
 wait $pid

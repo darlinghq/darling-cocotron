@@ -27,7 +27,7 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 300)
-                                                       styleMask: NSWindowStyleMaskBorderless
+                                                       styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                          backing: NSBackingStoreBuffered
                                                            defer: NO];
         [window setTitle: @"fixed-size-resize"];
@@ -39,8 +39,10 @@ int main(void) {
         spin(0.5);
 
         NSRect frame = [window frame];
-        frame.size = NSMakeSize(640, 480);
+        NSRect content = [window contentRectForFrameRect: frame];
+        frame.size = NSMakeSize(frame.size.width + 240, frame.size.height + 180);
         [window setFrame: frame display: YES];
+        printf("CONTENT %.0f %.0f\n", content.size.width + 240, content.size.height + 180);
         spin(1.5);
         [[window contentView] setNeedsDisplay: YES];
         spin(1.0);
