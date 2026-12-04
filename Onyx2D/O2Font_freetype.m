@@ -413,8 +413,42 @@ static double normalizedWeightOfFace(int weight) {
     return points[count - 1].normalized;
 }
 
-NSArray *O2FontCopyInstalledFaces(NSString *family, NSString *postScriptName,
-                                  NSString *style, NSString *fullName)
+static bool fontconfigLanguage(const char *tag, char *out, size_t size);
+
+// Whether the face supports every language, by the language set fontconfig keeps for it (the languages
+// whose orthography the face covers). A tag without a region ("ja") is supported by any language set
+// that holds that language, whatever its region. A tag with a region ("en-us", "zh-cn") is supported
+// when the set holds it or holds the bare language ("en"); a set with only another region of the
+// language is not enough: a face that covers only "zh-tw" does not support "zh-cn". A tag with no
+// language supports nothing.
+static BOOL faceSupportsLanguages(FcPattern *pattern, NSArray *languages) {
+    FcLangSet *supported = NULL;
+    if (FcPatternGetLangSet(pattern, FC_LANG, 0, &supported) != FcResultMatch)
+        return NO;
+    for (NSString *tag in languages) {
+        char fcLanguage[32];
+        if (![tag isKindOfClass: [NSString class]] ||
+            !fontconfigLanguage([tag UTF8String], fcLanguage, sizeof(fcLanguage)))
+            return NO;
+        FcLangResult result = FcLangSetHasLang(supported, (const FcChar8 *) fcLanguage);
+        if (result == FcLangDifferentLang)
+            return NO;
+        // fontconfig answers "different territory" both for a set with the bare language and for a
+        // set with another region of it; only the first supports a tag with a region.
+        char *dash = strchr(fcLanguage, '-');
+        if (result != FcLangEqual && dash != NULL) {
+            *dash = '\0';
+            if (FcLangSetHasLang(supported, (const FcChar8 *) fcLanguage) != FcLangEqual)
+                return NO;
+        }
+    }
+    return YES;
+}
+
+// The faces O2FontCopyInstalledFaces lists, narrowed to those that support every one of the given
+// languages (BCP 47 tags) when it is not nil.
+static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, NSString *style,
+                                   NSString *fullName, NSArray *languages)
 {
     const char *properties[] = { FC_FAMILY, FC_POSTSCRIPT_NAME, FC_STYLE,
                                  FC_FULLNAME, FC_FILE };
@@ -438,6 +472,7 @@ NSArray *O2FontCopyInstalledFaces(NSString *family, NSString *postScriptName,
     FcObjectSetAdd(objects, FC_SLANT);
     FcObjectSetAdd(objects, FC_WEIGHT);
     FcObjectSetAdd(objects, FC_WIDTH);
+    FcObjectSetAdd(objects, FC_LANG);
 
     for (int i = 0; i < filterCount; i++) {
         if (values[i] != nil)
@@ -454,6 +489,8 @@ NSArray *O2FontCopyInstalledFaces(NSString *family, NSString *postScriptName,
         FcBool variable = FcFalse;
         if (FcPatternGetBool(fonts->fonts[i], FC_VARIABLE, 0, &variable) == FcResultMatch &&
             variable)
+            continue;
+        if (languages != nil && !faceSupportsLanguages(fonts->fonts[i], languages))
             continue;
         NSMutableDictionary *face = [[NSMutableDictionary alloc] init];
         for (int j = 0; j < count; j++) {
@@ -501,6 +538,19 @@ out:
     if (pattern != NULL)
         FcPatternDestroy(pattern);
     return result;
+}
+
+NSArray *O2FontCopyInstalledFaces(NSString *family, NSString *postScriptName,
+                                  NSString *style, NSString *fullName)
+{
+    return copyInstalledFaces(family, postScriptName, style, fullName, nil);
+}
+
+NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSString *family,
+                                                     NSString *postScriptName, NSString *style,
+                                                     NSString *fullName)
+{
+    return copyInstalledFaces(family, postScriptName, style, fullName, languages);
 }
 
 // The families macOS ships, each with the generic class that picks its stand-in, so that a

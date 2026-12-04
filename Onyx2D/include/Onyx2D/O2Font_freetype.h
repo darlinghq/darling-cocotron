@@ -114,6 +114,12 @@ O2FontRegistrationResult O2FontUnregisterGraphicsFont(O2FontRef font);
 NSArray *O2FontCopyInstalledFaces(NSString *family, NSString *postScriptName,
                                   NSString *style, NSString *fullName);
 
+/* As O2FontCopyInstalledFaces, for the faces that support every language of the array of BCP 47
+ * tags, as fontconfig's language sets say. A tag that names no language supports nothing. */
+NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSString *family,
+                                                     NSString *postScriptName, NSString *style,
+                                                     NSString *fullName);
+
 /* macOS always has a set of font families (Times, Helvetica, Lucida Grande, ...) that
  * applications name without checking that they exist. When family (compared without regard
  * to case) is one of them and no installed family has that name, returns the installed
