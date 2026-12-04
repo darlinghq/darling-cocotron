@@ -40,6 +40,20 @@ static NSMutableDictionary *installedFontByFace = nil;
 // when none covers it.
 static NSMutableDictionary *coveringFontByQuery = nil;
 
+// The most entries each of the three dictionaries above keeps. A program can ask for any number of names and
+// texts, and each font kept holds an open face. A dictionary that is full is emptied before the next entry goes
+// in: the fonts it held stay valid for whoever retained them, and are made again when asked for.
+enum { O2FontKeptEntriesLimit = 256 };
+
+// Keeps object for key in *dictionary, which the caller guards with the class lock.
+static void keepFont(NSMutableDictionary **dictionary, id object, id key) {
+    if (*dictionary == nil)
+        *dictionary = [[NSMutableDictionary alloc] init];
+    else if ([*dictionary count] >= O2FontKeptEntriesLimit)
+        [*dictionary removeAllObjects];
+    [*dictionary setObject: object forKey: key];
+}
+
 #ifdef DARLING
 
 // The fonts registered with O2FontRegisterGraphicsFont, the newest last, guarded by the class lock. Each is a
@@ -147,9 +161,7 @@ O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
             [font release];
             return [made retain];
         }
-        if (installedFontByName == nil)
-            installedFontByName = [[NSMutableDictionary alloc] init];
-        [installedFontByName setObject: font forKey: name];
+        keepFont(&installedFontByName, font, name);
     }
     return font;
 }
@@ -813,9 +825,7 @@ static O2Font_freetype *copyCoveringFont(FT_Face face, NSString *sourcePath,
             [font release];
             return [made retain];
         }
-        if (installedFontByFace == nil)
-            installedFontByFace = [[NSMutableDictionary alloc] init];
-        [installedFontByFace setObject: font forKey: key];
+        keepFont(&installedFontByFace, font, key);
     }
     return font;
 }
@@ -970,9 +980,7 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
         [sourcePath release];
     }
     @synchronized([O2Font_freetype class]) {
-        if (coveringFontByQuery == nil)
-            coveringFontByQuery = [[NSMutableDictionary alloc] init];
-        [coveringFontByQuery setObject: font != nil ? (id) font : [NSNull null] forKey: query];
+        keepFont(&coveringFontByQuery, font != nil ? (id) font : [NSNull null], query);
     }
     return font;
 }
