@@ -383,6 +383,18 @@ static NSString *stringAttribute(NSDictionary *attributes, CFStringRef key) {
     return [value isKindOfClass: [NSString class]] ? value : nil;
 }
 
+// The installed faces of a query's name attributes. A kCTFontLanguagesAttribute array in the query keeps
+// only the faces that support all its languages (as fontconfig's language sets say). GUESS: all, not
+// any, of the languages; the attribute is not reported on the matches.
+static NSArray *copyInstalledFacesForQuery(NSDictionary *query, NSString *family, NSString *postScriptName) {
+    NSString *style = stringAttribute(query, kCTFontStyleNameAttribute);
+    NSString *displayName = stringAttribute(query, kCTFontDisplayNameAttribute);
+    id languages = [query objectForKey: (NSString *) kCTFontLanguagesAttribute];
+    if ([languages isKindOfClass: [NSArray class]])
+        return O2FontCopyInstalledFacesSupportingLanguages(languages, family, postScriptName, style, displayName);
+    return O2FontCopyInstalledFaces(family, postScriptName, style, displayName);
+}
+
 CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef descriptor,
                                                         CFSetRef mandatoryAttributes)
 {
@@ -399,20 +411,12 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
     NSString *postScriptName = stringAttribute(query, kCTFontNameAttribute);
     if (postScriptName == nil)
         postScriptName = stringAttribute(query, kCTFontPostScriptNameAttribute);
-    NSArray *faces = O2FontCopyInstalledFaces(
-            family,
-            postScriptName,
-            stringAttribute(query, kCTFontStyleNameAttribute),
-            stringAttribute(query, kCTFontDisplayNameAttribute));
+    NSArray *faces = copyInstalledFacesForQuery(query, family, postScriptName);
     if (family != nil && [faces count] == 0) {
         NSString *installedFamily = O2FontCopyInstalledFamilyForStandardFamily(family);
         if (installedFamily != nil) {
             [faces release];
-            faces = O2FontCopyInstalledFaces(
-                    installedFamily,
-                    postScriptName,
-                    stringAttribute(query, kCTFontStyleNameAttribute),
-                    stringAttribute(query, kCTFontDisplayNameAttribute));
+            faces = copyInstalledFacesForQuery(query, installedFamily, postScriptName);
             [installedFamily release];
         }
     }
@@ -462,6 +466,8 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
 
         BOOL accepted = YES;
         for (id key in (NSSet *) mandatoryAttributes) {
+            if (CFEqual((CFStringRef) key, kCTFontLanguagesAttribute))
+                continue; // already applied to the faces, and not reported on them
             id expected = attributeOrAlias(query, (CFStringRef) key);
             if (expected == nil || ![expected isEqual: attributeOrAlias(attributes, (CFStringRef) key)]) {
                 accepted = NO;
