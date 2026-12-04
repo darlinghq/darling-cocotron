@@ -16,6 +16,8 @@
 #import <objc/runtime.h>
 
 static const char navigationKey;
+static const char delegateEnabledCacheKey;
+static const char delegateCacheOwnerKey;
 
 static const CGFloat contentWidth = 660, contentHeight = 460;
 static const CGFloat sidebarWidth = 150, margin = 16, gap = 12;
@@ -565,12 +567,32 @@ static CGFloat accessoryAreaBottom(void) {
 
 #pragma mark - Which entries can be selected
 
-- (BOOL) _isEnabledURL: (NSURL *) url isDirectory: (BOOL) isDirectory {
-    BOOL enabled = [_panel _canSelectURL: url isDirectory: isDirectory];
+- (BOOL) _cachedDelegateAllowsURL: (NSURL *) url {
     id delegate = [_panel delegate];
-    if (enabled && [delegate respondsToSelector: @selector(panel:shouldEnableURL:)])
-        enabled = [delegate panel: _panel shouldEnableURL: url];
-    return enabled;
+    if (![delegate respondsToSelector: @selector(panel:shouldEnableURL:)])
+        return YES;
+    NSMutableDictionary *cache = objc_getAssociatedObject(self, &delegateEnabledCacheKey);
+    NSValue *owner = objc_getAssociatedObject(self, &delegateCacheOwnerKey);
+    if (cache == nil || owner == nil || [owner pointerValue] != (const void *) delegate) {
+        cache = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self, &delegateEnabledCacheKey, cache,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, &delegateCacheOwnerKey,
+                                 [NSValue valueWithPointer: delegate],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSNumber *cached = [cache objectForKey: url];
+    if (cached != nil)
+        return [cached boolValue];
+    BOOL allowed = [delegate panel: _panel shouldEnableURL: url];
+    [cache setObject: [NSNumber numberWithBool: allowed] forKey: url];
+    return allowed;
+}
+
+- (BOOL) _isEnabledURL: (NSURL *) url isDirectory: (BOOL) isDirectory {
+    if (![_panel _canSelectURL: url isDirectory: isDirectory])
+        return NO;
+    return [self _cachedDelegateAllowsURL: url];
 }
 
 #pragma mark - The directory
@@ -639,6 +661,10 @@ static CGFloat accessoryAreaBottom(void) {
 
 - (void) reloadList {
     _clickCountOffset = _lastClickCount;
+    objc_setAssociatedObject(self, &delegateEnabledCacheKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &delegateCacheOwnerKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSString *directory = [_panel directory];
     [_source setRootURL: [directory length] > 0
                                  ? [NSURL fileURLWithPath: directory isDirectory: YES]
@@ -715,6 +741,10 @@ static CGFloat accessoryAreaBottom(void) {
 
 - (void) panelDidEnd {
     _shown = NO;
+    objc_setAssociatedObject(self, &delegateEnabledCacheKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &delegateCacheOwnerKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [_notifiedDirectory release];
     _notifiedDirectory = nil;
 }
@@ -756,8 +786,8 @@ static CGFloat accessoryAreaBottom(void) {
     if ([_list numberOfSelectedRows] != 1)
         return nil;
     NSURL *url = [_list itemAtRow: [_list selectedRow]];
-    if ([_source isDirectoryEntry: url] && [_source isEnabledEntry: url] &&
-        ![[NSWorkspace sharedWorkspace] isFilePackageAtPath: [url path]])
+    if ([_source isDirectoryEntry: url] && ![_panel _packageAtURL: url] &&
+        [self _isEnabledURL: url isDirectory: YES])
         return url;
     return nil;
 }
@@ -767,10 +797,10 @@ static CGFloat accessoryAreaBottom(void) {
     if (row < 0)
         return;
     NSURL *url = [_list itemAtRow: row];
-    if (![_source isEnabledEntry: url])
+    BOOL isDir = [_source isDirectoryEntry: url];
+    if (![self _isEnabledURL: url isDirectory: isDir])
         return;
-    if ([_source isDirectoryEntry: url] &&
-        ![[NSWorkspace sharedWorkspace] isFilePackageAtPath: [url path]])
+    if (isDir && ![_panel _packageAtURL: url])
         [_panel setDirectory: [url path]];
     else
         [_panel _selectFile: self];
@@ -884,12 +914,14 @@ static CGFloat accessoryAreaBottom(void) {
     [_panel setDirectory: path];
     if (selectName != nil) {
         NSArray *entries = [_source entries];
-        for (NSUInteger i = 0; i < [entries count]; i++)
-            if ([[[entries objectAtIndex: i] lastPathComponent]
-                        isEqual: selectName] &&
-                [_source isEnabledEntry: [entries objectAtIndex: i]])
+        for (NSUInteger i = 0; i < [entries count]; i++) {
+            NSURL *entry = [entries objectAtIndex: i];
+            if ([[entry lastPathComponent] isEqual: selectName] &&
+                [self _isEnabledURL: entry
+                        isDirectory: [_source isDirectoryEntry: entry]])
                 [_list selectRowIndexes: [NSIndexSet indexSetWithIndex: i]
                    byExtendingSelection: NO];
+        }
     }
 }
 
@@ -961,7 +993,7 @@ static CGFloat accessoryAreaBottom(void) {
 #pragma mark - The list
 
 - (BOOL) outlineView: (NSOutlineView *) outlineView shouldSelectItem: (NSURL *) url {
-    return [_source isEnabledEntry: url];
+    return [self _isEnabledURL: url isDirectory: [_source isDirectoryEntry: url]];
 }
 
 - (void) outlineView: (NSOutlineView *) outlineView
@@ -969,7 +1001,8 @@ static CGFloat accessoryAreaBottom(void) {
           forTableColumn: (NSTableColumn *) column
                     item: (NSURL *) url
 {
-    [cell setEnabled: [_source isEnabledEntry: url]];
+    [cell setEnabled: [self _isEnabledURL: url
+                              isDirectory: [_source isDirectoryEntry: url]]];
 }
 
 - (void) outlineViewSelectionDidChange: (NSNotification *) notification {
