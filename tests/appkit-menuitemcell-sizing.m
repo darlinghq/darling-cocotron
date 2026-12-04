@@ -51,6 +51,18 @@ int main(void)
         CHECK(![textCell needsSizing], "-calcSize clears needsSizing to NO");
         CHECK([textCell needsDisplay], "-calcSize keeps needsDisplay");
 
+        // test_quirk_cellsize_clears_needs_sizing: -cellSize clears needsSizing and leaves needsDisplay alone
+        // (macOS 26.7.3 and 10.14.4).
+        [textCell setNeedsSizing: YES];
+        (void) [textCell cellSize];
+        CHECK(![textCell needsSizing], "-cellSize clears needsSizing to NO");
+        CHECK([textCell needsDisplay], "-cellSize keeps needsDisplay");
+        [textCell setNeedsSizing: YES];
+        [textCell setNeedsDisplay: NO];
+        (void) [textCell cellSize];
+        CHECK(![textCell needsSizing] && ![textCell needsDisplay], "-cellSize leaves needsDisplay NO");
+        [textCell setNeedsDisplay: YES];
+
         // Explicit property setters work independently.
         [textCell setNeedsDisplay: NO];
         CHECK(![textCell needsDisplay], "-setNeedsDisplay:NO clears needsDisplay");

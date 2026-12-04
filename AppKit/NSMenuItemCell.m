@@ -121,6 +121,17 @@ static void initMenuItemCellState(NSMenuItemCell *self) {
     NS_EXTRA(NSMenuItemCell, self)->_needsSizing = NO;
 }
 
+// QUIRK: -cellSize, like -calcSize, leaves the cell sized: needsSizing is NO afterwards and needsDisplay is
+// not changed. Not documented. Evidence: black-box observation of the public properties on macOS 26.7.3 and
+// 10.14.4, identical (tier 2), for NSMenuItemCell and NSPopUpButtonCell.
+// Test: tests/appkit-menuitemcell-sizing.m (test_quirk_cellsize_clears_needs_sizing)
+- (NSSize) cellSize {
+    NSSize size = [super cellSize];
+
+    NS_EXTRA(NSMenuItemCell, self)->_needsSizing = NO;
+    return size;
+}
+
 // The widths of the parts of a menu item as the cell lays them out: state
 // column, image, title and key equivalent. A cell without a menu item has
 // none of them. The values follow what macOS 26.7.3 reports for cells not
