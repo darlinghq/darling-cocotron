@@ -21,6 +21,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSecureTextField.h>
 #import <AppKit/NSSecureTextFieldCell.h>
 #import <AppKit/NSColor.h>
+#import <Foundation/NSKeyedArchiver.h>
+
+@interface NSControl (CellDecoding)
+- (id) _decodeCellWithKeyedCoder: (NSCoder *) coder;
+@end
 
 @implementation NSSecureTextField
 
@@ -43,29 +48,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // still gives the decoded field a secure cell (bullets, secure field editor).
 // So that archived class is read as NSSecureTextFieldCell; other cell classes,
 // such as subclasses, are kept. Not documented. Evidence: black-box
-// observation on macOS 10.14.4 (tier 2). Test: tests/appkit-secure-text-field.m.
-- initWithCoder: (NSCoder *) coder {
+// observation on macOS 10.14.4 (tier 2). That a plain text field keeps a plain
+// cell, and a secure field has a secure cell, is the documented pairing of the
+// two classes. So the reading is limited to the decoding of the field's own
+// cell, not to everything decoded along with the field (its superview and the
+// sibling views): that scoping is inferred, not observed on macOS.
+// Test: tests/appkit-secure-text-field.m.
+- (id) _decodeCellWithKeyedCoder: (NSCoder *) coder {
     static NSString *const plainCellName = @"NSTextFieldCell";
     // The keyed unarchiver and the decoder of compiled nibs both map the class
     // names of an archive to classes.
-    BOOL mapsClasses = [coder allowsKeyedCoding] &&
-                       [coder respondsToSelector: @selector(setClass:forClassName:)] &&
-                       [coder respondsToSelector: @selector(classForClassName:)];
+    NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
+    BOOL mapsClasses = [keyed respondsToSelector: @selector(setClass:forClassName:)] &&
+                       [keyed respondsToSelector: @selector(classForClassName:)];
     Class previous = Nil;
 
     if (mapsClasses) {
-        previous = [(NSKeyedUnarchiver *) coder classForClassName: plainCellName];
-        [(NSKeyedUnarchiver *) coder setClass: [NSSecureTextFieldCell class]
-                                 forClassName: plainCellName];
+        previous = [keyed classForClassName: plainCellName];
+        [keyed setClass: [NSSecureTextFieldCell class] forClassName: plainCellName];
     }
 
-    self = [super initWithCoder: coder];
-
-    if (mapsClasses) {
-        // Mappings of other classes of the same decoder stay as they were.
-        [(NSKeyedUnarchiver *) coder setClass: previous forClassName: plainCellName];
+    @try {
+        return [super _decodeCellWithKeyedCoder: coder];
+    } @finally {
+        if (mapsClasses) {
+            // Mappings of other classes of the same decoder stay as they were.
+            [keyed setClass: previous forClassName: plainCellName];
+        }
     }
-    return self;
 }
 
 - (BOOL) echosBullets {

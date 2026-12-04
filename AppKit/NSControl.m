@@ -117,6 +117,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
     }
 }
 
+// A hook so that a subclass can limit what it changes in the decoder to the
+// decoding of its own cell (see NSSecureTextField).
+- (id) _decodeCellWithKeyedCoder: (NSCoder *) coder {
+    return [coder decodeObjectForKey: @"NSCell"];
+}
+
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
 
@@ -124,7 +130,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
-        [self setCell: [keyed decodeObjectForKey: @"NSCell"]];
+        [self setCell: [self _decodeCellWithKeyedCoder: keyed]];
 
         [_aux setTag: [keyed decodeIntegerForKey: @"NSTag"]];
 
