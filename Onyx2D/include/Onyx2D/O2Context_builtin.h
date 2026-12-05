@@ -58,9 +58,15 @@ typedef struct Edge {
     O2Float bminx;
     O2Float bmaxx;
     int minx;
+    // The value the edge gives each sample (see the fill), worked out when the
+    // fill first needs them.
     O2Float *samples;
+    // the number of values samples has room for
+    int samplesCapacity;
+    BOOL samplesReady;
+    // At most the smallest value of samples: the edge is left of every sample
+    // of a pixel whose value is at most this.
     O2Float minSample;
-    O2Float maxSample;
 } Edge;
 
 typedef void (*O2BlendSpan_argb8u)(O2argb8u *src, O2argb8u *dst, int length);
@@ -91,10 +97,22 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask,
 
     int _edgeCount;
     int _edgeCapacity;
+    // The edges allocated in _edges: the first _edgeCount are in use, the
+    // others are kept for the next paths.
+    int _edgesAllocated;
     Edge **_edges;
+    // room for _edgeCapacity edges, to sort _edges
     Edge **_sortCache;
+    // For each row a fill scans, the end in _edges of the edges loaded there.
+    int *_rowEdgeEnd;
+    int _rowEdgeEndCount;
 
     int *_winding;
+    // The winding that edges add, in a row, to a pixel and to every pixel to its
+    // right: numSamples values per pixel, like _winding. Allocated by the first
+    // fill that needs more than _windingCarryCount values.
+    int *_windingCarry;
+    size_t _windingCarryCount;
     int *_increase;
 
     int sampleSizeShift;
@@ -103,6 +121,11 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask,
     O2Float *samplesX;
     O2Float samplesInitialY;
     O2Float samplesDeltaY;
+    // the vertical position of each sample in its pixel
+    O2Float *samplesY;
+    // the samples at the vertices of the convex hull of their positions
+    int *samplesHull;
+    int samplesHullCount;
     int alias;
 }
 
