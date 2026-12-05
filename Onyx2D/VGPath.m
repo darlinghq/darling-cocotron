@@ -100,7 +100,9 @@ enum VertexFlags {
 typedef struct Vertex {
     O2Point userPosition;
     O2Point userTangent;
-    O2Float pathLength;
+    // The length of the path up to the vertex, in double also where O2Float is
+    // float: the dashes of a path much longer than the surface are found by it.
+    double pathLength;
     unsigned int flags;
 } Vertex;
 
@@ -115,7 +117,7 @@ typedef struct {
     O2Point t;
     O2Point ccw;
     O2Point cw;
-    O2Float pathLength;
+    double pathLength;
     unsigned int flags;
     BOOL inDash;
 } StrokeVertex;
@@ -760,6 +762,101 @@ void VGPathDoJoin(O2AffineTransform pathToSurface, O2Context_builtin *context,
     }
 }
 
+// Dashing visits every dash of a path, however far from the surface the dash
+// lies, so a long path with a small pattern would append millions of dashes
+// that never reach the surface. The dasher therefore only works on the part of
+// a segment that can reach the surface and moves over whole repetitions of the
+// pattern elsewhere. A segment so long, in repetitions of the pattern, that its
+// visible part would still be too much is stroked solid.
+#define VG_DASH_MAX_REPETITIONS 16384
+// A pattern whose repetitions are shorter than this on the surface is stroked
+// solid.
+#define VG_DASH_MIN_PERIOD ((O2Float) 1)
+
+// The part of the segment from a to b inside the box, as fractions along the
+// segment (Liang-Barsky). NO if the segment misses the box. A segment with a
+// coordinate that is not finite counts as inside entirely.
+static BOOL VGPathSegmentWindow(O2Point a, O2Point b, double minX, double minY,
+                                double maxX, double maxY, double *outT0,
+                                double *outT1)
+{
+    double dx = b.x - a.x, dy = b.y - a.y;
+    double p[4] = {-dx, dx, -dy, dy};
+    double q[4] = {a.x - minX, maxX - a.x, a.y - minY, maxY - a.y};
+    double t0 = 0, t1 = 1;
+    int i;
+
+    *outT0 = 0;
+    *outT1 = 1;
+
+    if (!isfinite(dx) || !isfinite(dy) || !isfinite(a.x) || !isfinite(a.y) ||
+        !isfinite(minX) || !isfinite(minY) || !isfinite(maxX) ||
+        !isfinite(maxY))
+        return YES;
+
+    for (i = 0; i < 4; i++) {
+        if (p[i] == 0) {
+            if (q[i] < 0)
+                return NO;
+        } else {
+            double r = q[i] / p[i];
+
+            if (p[i] < 0) {
+                if (r > t1)
+                    return NO;
+                if (r > t0)
+                    t0 = r;
+            } else {
+                if (r < t0)
+                    return NO;
+                if (r < t1)
+                    t1 = r;
+            }
+        }
+    }
+    *outT0 = t0;
+    *outT1 = t1;
+    return YES;
+}
+
+// Moves the next dash stop forward over whole repetitions of the pattern, as
+// far as target, without stroking them. The dash and gap the path is in after
+// it are the same as before. Returns whether it moved.
+static BOOL VGPathDashSkip(double *nextDash, double target,
+                           double patternLength)
+{
+    double repetitions = floor((target - *nextDash) / patternLength);
+
+    if (!(repetitions >= 1))
+        return NO;
+    *nextDash += repetitions * patternLength;
+    return YES;
+}
+
+// The vertex of a dash stop at ratio along the segment from v0 to v1. The
+// position is worked out in double: on a segment much longer than the surface a
+// float ratio would place the stop several pixels off.
+static StrokeVertex VGPathDashVertex(StrokeVertex v0, StrokeVertex v1,
+                                     double ratio, O2Float strokeWidth)
+{
+    StrokeVertex result = StrokeVertexInit();
+
+    result.p = O2PointMake(v0.p.x + ((double) v1.p.x - v0.p.x) * ratio,
+                           v0.p.y + ((double) v1.p.y - v0.p.y) * ratio);
+    result.t = circularLerp(v0.t, v1.t, ratio);
+    result.ccw = Vector2Add(
+            result.p,
+            Vector2MultiplyByFloat(
+                    Vector2Normalize(Vector2PerpendicularCCW(result.t)),
+                    strokeWidth * 0.5f));
+    result.cw = Vector2Add(
+            result.p,
+            Vector2MultiplyByFloat(
+                    Vector2Normalize(Vector2PerpendicularCW(result.t)),
+                    strokeWidth * 0.5f));
+    return result;
+}
+
 // Tessellate a path, apply stroking, dashing, caps and joins, and append
 // resulting edges to a context.
 
@@ -790,6 +887,40 @@ void VGPathStroke(VGPath *self, O2AffineTransform pathToSurface,
         dashing = NO;
     dashPatternLength = RI_MIN(dashPatternLength, RI_FLOAT_MAX);
 
+    // QUIRK: a dash pattern whose repetitions are shorter than a device pixel
+    // is stroked as a solid line, with no dash or gap showing as partial
+    // coverage, however fine the pattern. Not documented. Evidence: black-box
+    // observation on macOS 26.7.3 and 10.14.4 (x86_64 and i386), tier 2: a
+    // pattern of 0.45 on and 0.45 off, or 0.5 on and 0.4 off, strokes solid,
+    // 0.5 on and 0.5 off gives half coverage; the length that counts is on
+    // the surface (the same with a scale of 10 and a pattern of 0.04, 0.05).
+    // Also bounds the dashes of a path to a number the surface can show.
+    // Test: onyx2d-dash-extent (the checkSolid cases)
+    O2Float transformScale = VGPathTransformScale(pathToSurface);
+
+    if (dashing && !(dashPatternLength * transformScale >= VG_DASH_MIN_PERIOD))
+        dashing = NO;
+
+    // The box of the surface a stroke can reach: the viewport and the width
+    // of the stroke at its widest (a miter join reaches miterLimit times half
+    // the width).
+    double reachBoxMinX = 0, reachBoxMinY = 0, reachBoxMaxX = 0,
+           reachBoxMaxY = 0;
+
+    if (dashing) {
+        int viewportX, viewportY, viewportWidth, viewportHeight;
+        double reach = 0.5 * strokeWidth * transformScale *
+                               MAX(miterLimit, (O2Float) 1.5) +
+                       2;
+
+        O2DContextGetViewport(context, &viewportX, &viewportY, &viewportWidth,
+                              &viewportHeight);
+        reachBoxMinX = viewportX - reach;
+        reachBoxMinY = viewportY - reach;
+        reachBoxMaxX = viewportX + viewportWidth + reach;
+        reachBoxMaxY = viewportY + viewportHeight + reach;
+    }
+
     // walk along the path
     // stop at the next event which is either:
     //-path vertex
@@ -799,7 +930,7 @@ void VGPathStroke(VGPath *self, O2AffineTransform pathToSurface,
 
     // loop vertex events
 
-    O2Float nextDash = 0.0f;
+    double nextDash = 0.0f;
     int d = 0;
     BOOL inDash = YES;
     StrokeVertex v0 = StrokeVertexInit(), v1 = StrokeVertexInit(),
@@ -899,7 +1030,7 @@ void VGPathStroke(VGPath *self, O2AffineTransform pathToSurface,
                             nextDash = v1.pathLength -
                                        RI_MOD(dashPhase, dashPatternLength);
                             for (;;) {
-                                O2Float prevDash = nextDash;
+                                double prevDash = nextDash;
                                 nextDash =
                                         prevDash + RI_MAX(dashPattern[d], 0.0f);
                                 if (nextDash >= v1.pathLength)
@@ -948,9 +1079,37 @@ void VGPathStroke(VGPath *self, O2AffineTransform pathToSurface,
                                 v0; // dashing of the segment starts from the
                                     // previous vertex
 
-                        if (nextDash + 10000.0f * dashPatternLength <
-                            v1.pathLength)
-                            NSLog(@"too many dashes");
+                        // The path lengths of the segment that can reach the
+                        // surface, with a repetition of the pattern around them,
+                        // for the dashes that start before the surface and
+                        // reach it. An invisible segment is lo = hi = its end.
+                        double segmentStart = v0.pathLength;
+                        double segmentEnd = v1.pathLength;
+                        double segmentLength = segmentEnd - segmentStart;
+                        double lo = segmentEnd, hi = segmentEnd;
+                        double t0 = 0, t1 = 1;
+                        BOOL solidSegment = NO;
+
+                        if (segmentLength > 0.0) {
+                            O2Point a = O2PointApplyAffineTransform(
+                                    v0.p, pathToSurface);
+                            O2Point b = O2PointApplyAffineTransform(
+                                    v1.p, pathToSurface);
+
+                            if (VGPathSegmentWindow(a, b, reachBoxMinX,
+                                                    reachBoxMinY, reachBoxMaxX,
+                                                    reachBoxMaxY, &t0, &t1)) {
+                                lo = segmentStart + t0 * segmentLength -
+                                     dashPatternLength;
+                                hi = segmentStart + t1 * segmentLength +
+                                     dashPatternLength;
+                                solidSegment = (hi - lo) / dashPatternLength >
+                                               VG_DASH_MAX_REPETITIONS;
+                            }
+                        } else {
+                            lo = -INFINITY;
+                            hi = INFINITY;
+                        }
 
                         // loop dash events until the next vertex event
                         // zero length dashes are handled as a special case
@@ -958,34 +1117,73 @@ void VGPathStroke(VGPath *self, O2AffineTransform pathToSurface,
                         // their starting point to this segment already in order
                         // to generate a join
                         int numDashStops = 0;
-                        while (nextDash < v1.pathLength ||
+
+                        if (solidSegment) {
+                            // Moves over the stops of the segment without
+                            // stroking them, then strokes it as one piece; its
+                            // joins are drawn as for a dash.
+                            VGPathDashSkip(&nextDash, segmentEnd,
+                                           dashPatternLength);
+                            while (nextDash < segmentEnd ||
+                                   (nextDash <= segmentEnd &&
+                                    dashPattern[(d + 1) % dashPatternSize] ==
+                                            0.0f)) {
+                                double before = nextDash;
+
+                                d = (d + 1) % dashPatternSize;
+                                nextDash += RI_MAX(dashPattern[d], 0.0f);
+                                if (!(nextDash > before) &&
+                                    dashPattern[d] > 0.0f)
+                                    nextDash = INFINITY;
+                            }
+                            inDash = !(d & 1);
+                            v0.inDash = YES;
+                            if (v0.flags & START_SUBPATH)
+                                vs.inDash = YES;
+                            VGPathInterpolateStroke(pathToSurface, context, v0,
+                                                    v1, strokeWidth);
+                        } else if (VGPathDashSkip(&nextDash, lo,
+                                                  dashPatternLength)) {
+                            double previousStop =
+                                    nextDash -
+                                    RI_MAX(dashPattern[d], 0.0f);
+
+                            prevDashVertex = VGPathDashVertex(
+                                    v0, v1,
+                                    RI_CLAMP((previousStop - segmentStart) /
+                                                     segmentLength,
+                                             0.0, 1.0),
+                                    strokeWidth);
+                            numDashStops = 1;
+                        }
+
+                        while (!solidSegment && numDashStops < (1 << 20) &&
+                               (nextDash < v1.pathLength ||
                                (nextDash <= v1.pathLength &&
                                 dashPattern[(d + 1) % dashPatternSize] ==
-                                        0.0f)) {
-                            O2Float edgeLength = v1.pathLength - v0.pathLength;
-                            O2Float ratio = 0.0f;
+                                        0.0f))) {
+                            if (nextDash > hi &&
+                                VGPathDashSkip(&nextDash, segmentEnd,
+                                               dashPatternLength)) {
+                                double previousStop =
+                                        nextDash -
+                                        RI_MAX(dashPattern[d], 0.0f);
+
+                                prevDashVertex = VGPathDashVertex(
+                                        v0, v1,
+                                        RI_CLAMP((previousStop - segmentStart) /
+                                                         segmentLength,
+                                                 0.0, 1.0),
+                                        strokeWidth);
+                                numDashStops = 1;
+                                continue;
+                            }
+                            double edgeLength = v1.pathLength - v0.pathLength;
+                            double ratio = 0.0f;
                             if (edgeLength > 0.0f)
                                 ratio = (nextDash - v0.pathLength) / edgeLength;
-                            StrokeVertex nextDashVertex = StrokeVertexInit();
-                            nextDashVertex.p = Vector2Add(
-                                    Vector2MultiplyByFloat(v0.p,
-                                                           (1.0f - ratio)),
-                                    Vector2MultiplyByFloat(v1.p, ratio));
-                            nextDashVertex.t = circularLerp(v0.t, v1.t, ratio);
-                            nextDashVertex.ccw = Vector2Add(
-                                    nextDashVertex.p,
-                                    Vector2MultiplyByFloat(
-                                            Vector2Normalize(
-                                                    Vector2PerpendicularCCW(
-                                                            nextDashVertex.t)),
-                                            strokeWidth * 0.5f));
-                            nextDashVertex.cw = Vector2Add(
-                                    nextDashVertex.p,
-                                    Vector2MultiplyByFloat(
-                                            Vector2Normalize(
-                                                    Vector2PerpendicularCW(
-                                                            nextDashVertex.t)),
-                                            strokeWidth * 0.5f));
+                            StrokeVertex nextDashVertex = VGPathDashVertex(
+                                    v0, v1, ratio, strokeWidth);
 
                             if (inDash) { // stroke from prevDashVertex ->
                                           // nextDashVertex
@@ -1018,11 +1216,19 @@ void VGPathStroke(VGPath *self, O2AffineTransform pathToSurface,
                                 inDash = NO;
                             }
                             d = (d + 1) % dashPatternSize;
+
+                            double previousNextDash = nextDash;
+
                             nextDash += RI_MAX(dashPattern[d], 0.0f);
+                            // Too far along the path for the stop to differ
+                            // from the one before: no more stops on it.
+                            if (!(nextDash > previousNextDash) &&
+                                dashPattern[d] > 0.0f)
+                                nextDash = INFINITY;
                             numDashStops++;
                         }
 
-                        if (inDash) {           // stroke prevDashVertex -> v1
+                        if (!solidSegment && inDash) { // stroke prevDashVertex -> v1
                             if (numDashStops) { // prevDashVertex is not the
                                                 // start vertex of the segment,
                                                 // cap it (start vertex has
@@ -1041,8 +1247,9 @@ void VGPathStroke(VGPath *self, O2AffineTransform pathToSurface,
                             // no cap, leave path open
                         }
 
-                        v1.inDash = inDash; // update inDash status of the
-                                            // segment end point
+                        // update the inDash status of the segment end point (a
+                        // segment stroked solid joins as a dash does)
+                        v1.inDash = solidSegment ? YES : inDash;
                     } else // no dashing, just interpolate segment end points
                         VGPathInterpolateStroke(pathToSurface, context, v0, v1,
                                                 strokeWidth);
@@ -1251,7 +1458,7 @@ void VGPathGetPathTransformedBounds(VGPath *self,
 
 // Adds a vertex to a tessellated path.
 
-void VGPathAddVertex(VGPath *self, O2Point p, O2Point t, O2Float pathLength,
+void VGPathAddVertex(VGPath *self, O2Point p, O2Point t, double pathLength,
                      unsigned int flags)
 {
     RI_ASSERT(!Vector2IsZero(t));
@@ -1281,7 +1488,7 @@ void VGPathAddVertex(VGPath *self, O2Point p, O2Point t, O2Float pathLength,
 void VGPathAddEdge(VGPath *self, O2Point p0, O2Point p1, O2Point t0, O2Point t1,
                    unsigned int startFlags, unsigned int endFlags)
 {
-    O2Float pathLength = 0.0f;
+    double pathLength = 0.0f;
 
     RI_ASSERT(!Vector2IsZero(t0) && !Vector2IsZero(t1));
 
@@ -1299,7 +1506,8 @@ void VGPathAddEdge(VGPath *self, O2Point p0, O2Point p1, O2Point t0, O2Point t1,
         // is infinite
         O2Float l = Vector2Length(Vector2Subtract(p1, p0));
         pathLength = self->_vertices[self->_vertexCount - 1].pathLength + l;
-        pathLength = RI_MIN(pathLength, RI_FLOAT_MAX);
+        if (pathLength > RI_FLOAT_MAX)
+            pathLength = RI_FLOAT_MAX;
     }
 
     VGPathAddVertex(self, p1, t1, pathLength, endFlags);

@@ -1316,6 +1316,15 @@ void O2RasterizerClear(O2Context_builtin *self) {
     self->_edgeCount = 0;
 }
 
+void O2DContextGetViewport(O2Context_builtin *self, int *x, int *y, int *width,
+                           int *height)
+{
+    *x = self->_vpx;
+    *y = self->_vpy;
+    *width = self->_vpwidth;
+    *height = self->_vpheight;
+}
+
 void O2DContextAddEdge(O2Context_builtin *self, const O2Point v0,
                        const O2Point v1)
 {

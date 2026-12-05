@@ -139,6 +139,9 @@ void O2RasterizerSetViewport(O2Context_builtin *self, int x, int y, int vpwidth,
 void O2RasterizerClear(O2Context_builtin *self);
 void O2DContextAddEdge(O2Context_builtin *self, const O2Point v0,
                        const O2Point v1);
+// The part of the surface edges are rasterized in.
+void O2DContextGetViewport(O2Context_builtin *self, int *x, int *y, int *width,
+                           int *height);
 void O2RasterizerSetShouldAntialias(O2Context_builtin *self, BOOL antialias,
                                     int quality);
 void O2RasterizerFill(O2Context_builtin *self, int fillRule);
