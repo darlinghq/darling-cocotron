@@ -496,6 +496,70 @@ ACCESSIBILITY_COMMON_METHODS
 
 @end
 
+@implementation NSMenu (NSAccessibility)
+
+ACCESSIBILITY_COMMON_METHODS
+
+// The documentation gives no accessibility defaults for NSMenu. Black-box observation of a new menu on macOS 10.14.4
+// (x86_64): an element, no role, not enabled, no children, no parent, window or top level element, a zero frame, no
+// identifier, label or title; set values are read back. macOS 26.7.3 answers more (the menu or menu bar role,
+// enabled, its items as children, the supermenu's item or the application as parent); the older answers are
+// followed. Values are kept per object, so a copy of a menu starts without them (also observed on both).
+// Test: tests/appkit-menu-accessibility.m
+- (BOOL) isAccessibilityElement {
+    return _NSAccessibilityStoredBool(self, _NSAccessibilityElementKey, YES);
+}
+
+- (void) setAccessibilityElement: (BOOL) value {
+    _NSAccessibilitySetStoredValue(self, _NSAccessibilityElementKey, [NSNumber numberWithBool: value]);
+}
+
+- (void) setAccessibilityFrame: (NSRect) value {
+    _NSAccessibilitySetStoredValue(self, _NSAccessibilityFrameKey, [NSValue valueWithRect: value]);
+}
+
+- (NSAccessibilityRole) accessibilityRole {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityRoleAttribute, nil);
+}
+
+- (NSArray *) accessibilityChildren {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityChildrenAttribute, [NSArray array]);
+}
+
+- (id) accessibilityParent {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityParentAttribute, nil);
+}
+
+- (id) accessibilityWindow {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityWindowAttribute, nil);
+}
+
+- (id) accessibilityTopLevelUIElement {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityTopLevelUIElementAttribute, nil);
+}
+
+- (NSRect) accessibilityFrame {
+    return _NSAccessibilityStoredRect(self, _NSAccessibilityFrameKey, NSZeroRect);
+}
+
+- (NSString *) accessibilityLabel {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityDescriptionAttribute, nil);
+}
+
+- (NSString *) accessibilityTitle {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityTitleAttribute, nil);
+}
+
+- (id) accessibilityValue {
+    return _NSAccessibilityStoredObject(self, NSAccessibilityValueAttribute, nil);
+}
+
+- (BOOL) isAccessibilityEnabled {
+    return _NSAccessibilityStoredBool(self, NSAccessibilityEnabledAttribute, NO);
+}
+
+@end
+
 @implementation NSWindow (NSAccessibility)
 
 ACCESSIBILITY_COMMON_METHODS

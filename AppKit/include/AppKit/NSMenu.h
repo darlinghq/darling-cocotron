@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/AppKitExport.h>
+#import <AppKit/NSAccessibilityProtocols.h>
 #import <AppKit/NSAppearance.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>
@@ -189,6 +190,9 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
              atIndex: (NSInteger) index
         shouldCancel: (BOOL) shouldCancel;
 
+@end
+
+@interface NSMenu (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
 @end
 
 NS_ASSUME_NONNULL_END
