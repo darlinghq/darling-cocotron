@@ -500,11 +500,14 @@ ACCESSIBILITY_COMMON_METHODS
 
 ACCESSIBILITY_COMMON_METHODS
 
-// The documentation gives no accessibility defaults for NSMenu and none were observed, so a menu answers only what
-// was set: not an element, the unknown role and not enabled (the NSView defaults for those), no children, no parent,
-// window or top level element, a zero frame. Values are kept per object, so a copy of a menu starts without them.
+// The documentation gives no accessibility defaults for NSMenu. Black-box observation of a new menu on macOS 10.14.4
+// (x86_64): an element, no role, not enabled, no children, no parent, window or top level element, a zero frame, no
+// identifier, label or title; set values are read back. macOS 26.7.3 answers more (the menu or menu bar role,
+// enabled, its items as children, the supermenu's item or the application as parent); the older answers are
+// followed. Values are kept per object, so a copy of a menu starts without them (also observed on both).
+// Test: tests/appkit-menu-accessibility.m
 - (BOOL) isAccessibilityElement {
-    return _NSAccessibilityStoredBool(self, _NSAccessibilityElementKey, NO);
+    return _NSAccessibilityStoredBool(self, _NSAccessibilityElementKey, YES);
 }
 
 - (void) setAccessibilityElement: (BOOL) value {
@@ -516,7 +519,7 @@ ACCESSIBILITY_COMMON_METHODS
 }
 
 - (NSAccessibilityRole) accessibilityRole {
-    return _NSAccessibilityStoredObject(self, NSAccessibilityRoleAttribute, NSAccessibilityUnknownRole);
+    return _NSAccessibilityStoredObject(self, NSAccessibilityRoleAttribute, nil);
 }
 
 - (NSArray *) accessibilityChildren {

@@ -1,8 +1,8 @@
 // Copyright (C) 2026 Lubos Dolezel
 // NSMenu is documented to adopt NSAccessibility: -setAccessibilityIdentifier:
 // and the other setters of the protocol are accepted and read back. The documentation gives no defaults for a
-// menu and none were observed, so the only default checked below is the absence of an identifier; everything
-// else is checked after it was set.
+// menu; the defaults checked below are those of a new menu on macOS 10.14.4 (x86_64, black box). macOS 26.7.3
+// answers more for some of them (a role, enabled, the items as children, a parent); the older answers are pinned.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -35,8 +35,16 @@ int main(void) {
         CHECK([menu conformsToProtocol: @protocol(NSAccessibility)], "NSMenu conforms to NSAccessibility");
         CHECK([menu conformsToProtocol: @protocol(NSAccessibilityElement)], "NSMenu conforms to NSAccessibilityElement");
 
-        // defaults
+        // defaults of a new menu, as observed on macOS 10.14.4 (26.7.3 answers a role, enabled, children and a parent)
         CHECK_EQ([menu accessibilityIdentifier], nil);
+        CHECK([menu isAccessibilityElement], "a new menu is an accessibility element");
+        CHECK_EQ([menu accessibilityRole], nil);
+        CHECK(![menu isAccessibilityEnabled], "a new menu is not enabled");
+        CHECK([[menu accessibilityChildren] count] == 0, "a new menu has no children");
+        CHECK_EQ([menu accessibilityParent], nil);
+        CHECK_EQ([menu accessibilityLabel], nil);
+        CHECK_EQ([menu accessibilityTitle], nil);
+        CHECK(NSEqualRects([menu accessibilityFrame], NSZeroRect), "a new menu has a zero frame");
 
         // the identifier round-trips, a later one replaces it, and nil clears it
         CHECK_NO_RAISE([menu setAccessibilityIdentifier: @"main-menu"]);
@@ -58,7 +66,7 @@ int main(void) {
         CHECK_NO_RAISE([menu setAccessibilityValue: @"Value"]);
         CHECK_NO_RAISE([menu setAccessibilityRole: NSAccessibilityButtonRole]);
         CHECK_NO_RAISE([menu setAccessibilitySubrole: NSAccessibilityUnknownSubrole]);
-        CHECK_NO_RAISE([menu setAccessibilityElement: YES]);
+        CHECK_NO_RAISE([menu setAccessibilityElement: NO]);
         CHECK_NO_RAISE([menu setAccessibilityFrame: frame]);
         CHECK_NO_RAISE([menu setAccessibilityParent: other]);
         CHECK_NO_RAISE([menu setAccessibilityChildren: @[other]]);
@@ -73,7 +81,7 @@ int main(void) {
         CHECK_EQ([menu accessibilityValue], @"Value");
         CHECK_EQ([menu accessibilityRole], NSAccessibilityButtonRole);
         CHECK_EQ([menu accessibilitySubrole], NSAccessibilityUnknownSubrole);
-        CHECK([menu isAccessibilityElement], "the element flag was set");
+        CHECK(![menu isAccessibilityElement], "the element flag was cleared");
         CHECK(NSEqualRects([menu accessibilityFrame], frame), "the frame was set");
         CHECK_EQ([menu accessibilityParent], other);
         CHECK_EQ([menu accessibilityChildren], @[other]);
