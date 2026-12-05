@@ -41,10 +41,12 @@
 #import <CoreFoundation/CFRunLoop.h>
 #import <CoreFoundation/CFSocket.h>
 #import <Foundation/Foundation.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <wayland-util.h>
 
 struct wl_display;
+struct wl_event_queue;
 struct wl_proxy;
 
 @class CGSWindowWayland;
@@ -58,7 +60,6 @@ typedef enum {
     CGSWaylandObjectNone = 0, // Install no dispatcher.
     CGSWaylandObjectRegistry,
     CGSWaylandObjectOutput,
-    CGSWaylandObjectWmBase,
     CGSWaylandObjectXdgSurface,
     CGSWaylandObjectToplevel,
     CGSWaylandObjectLogicalOutput,
@@ -214,9 +215,16 @@ typedef enum {
     // libnotify registration for requests to activate this process' windows.
     BOOL _activationRegistered;
     int _activationNotifyToken;
+    struct wl_event_queue *_pingQueue;
+    pthread_t _pingThread;
+    pthread_mutex_t _pingMutex;
+    BOOL _pingThreadRunning, _pingMutexInitialized;
+    int _pingWakePipe[2];
+    CFRunLoopSourceRef _pingMainWakeSource;
 }
 
 - (void) flush;
+- (int) roundtrip;
 // The shared color manager, or nil when the compositor offers neither color protocol.
 - (WaylandColorManager *) colorManager;
 - (id) waylandColorManager;

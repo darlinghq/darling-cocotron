@@ -280,7 +280,7 @@
 
     // The answer comes with the next events; the compositor may take a few round trips.
     for (int i = 0; i < 400 && configuration->_result == 0; i++) {
-        if (WL.wl_display_roundtrip(_connection->_wlDisplay) < 0)
+        if ([_connection roundtrip] < 0)
             break;
         if (configuration->_result == 0) {
             struct timespec pause = {0, 5 * 1000 * 1000};
@@ -302,7 +302,7 @@
     // A cancelled configuration means the state moved on while it was built:
     // the events that say so are dispatched meanwhile, so try again with them.
     for (int attempt = 0; attempt < 4; attempt++) {
-        WL.wl_display_roundtrip(_connection->_wlDisplay);
+        [_connection roundtrip];
         CGSWaylandOutputHead *head = [self headAtX: x y: y width: currentWidth height: currentHeight];
         if (head == nil)
             return NO;
@@ -331,7 +331,7 @@
             return NO;
         // The new state arrives as head and output events.
         for (int i = 0; i < 400 && head->_current != wanted; i++) {
-            if (WL.wl_display_roundtrip(_connection->_wlDisplay) < 0)
+            if ([_connection roundtrip] < 0)
                 break;
             if (head->_current != wanted) {
                 struct timespec pause = {0, 5 * 1000 * 1000};

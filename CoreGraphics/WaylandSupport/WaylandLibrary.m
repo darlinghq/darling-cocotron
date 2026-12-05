@@ -472,6 +472,7 @@ bool WaylandCheckOpcodes(void) {
             {&wl_output_interface, true, WP_OUTPUT_EV_MODE, "mode"},
             {&wl_output_interface, true, WP_OUTPUT_EV_DONE, "done"},
             {&wl_output_interface, true, WP_OUTPUT_EV_SCALE, "scale"},
+            {&xdg_wm_base_interface, false, WP_WM_BASE_DESTROY, "destroy"},
             {&xdg_wm_base_interface, false, WP_WM_BASE_CREATE_POSITIONER, "create_positioner"},
             {&xdg_surface_interface, false, WP_XDG_SURFACE_GET_POPUP, "get_popup"},
             {&xdg_positioner_interface, false, WP_POSITIONER_DESTROY, "destroy"},

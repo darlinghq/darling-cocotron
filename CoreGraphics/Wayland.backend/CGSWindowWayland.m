@@ -377,7 +377,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 
         union wl_argument none[1] = {{.o = NULL}};
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
-        if (WL.wl_display_roundtrip(_waylandConnection->_wlDisplay) < 0) {
+        if ([_waylandConnection roundtrip] < 0) {
             NSLog(@"CoreGraphics Wayland backend: the connection failed while "
                   @"creating a window (error %d)",
                   WL.wl_display_get_error(_waylandConnection->_wlDisplay));
@@ -1655,14 +1655,14 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
         union wl_argument none[1] = {{.o = NULL}};
         // What the compositor sent so far is acknowledged before the window is unmapped
-        if (WL.wl_display_roundtrip(_waylandConnection->_wlDisplay) < 0)
+        if ([_waylandConnection roundtrip] < 0)
             return kCGErrorFailure;
         _unmapping = YES;
         _unmappedToplevel = YES;
         WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
-        int result = WL.wl_display_roundtrip(_waylandConnection->_wlDisplay);
+        int result = [_waylandConnection roundtrip];
         _unmapping = NO;
         if (_hasPendingConfigure) {
             _hasPendingConfigure = NO;

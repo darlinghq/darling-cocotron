@@ -52,6 +52,8 @@
 
 #include <dispatch/dispatch.h>
 #include <elfcalls.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <notify.h>
 #include <poll.h>
@@ -293,6 +295,100 @@ static const CGEventFlags kHotKeyModifierMask =
 
 @implementation CGSConnectionWayland
 
+static int CGSWaylandWmBaseDispatch(const void *data, void *proxy, uint32_t opcode,
+                                    const struct wl_message *message,
+                                    union wl_argument *args)
+{
+    (void) data;
+    (void) message;
+    if (opcode == WP_WM_BASE_EV_PING) {
+        union wl_argument pong[1] = {{.u = args[0].u}};
+        WaylandMarshal((struct wl_proxy *) proxy, WP_WM_BASE_PONG, NULL, 0, pong);
+    }
+    return 0;
+}
+
+static int CGSDispatchPingQueue(CGSConnectionWayland *connection) {
+    pthread_mutex_lock(&connection->_pingMutex);
+    int ret = WL.wl_display_dispatch_queue_pending(connection->_wlDisplay,
+                                                   connection->_pingQueue);
+    pthread_mutex_unlock(&connection->_pingMutex);
+    if (ret > 0)
+        WL.wl_display_flush(connection->_wlDisplay);
+    return ret;
+}
+
+static void CGSWaylandPingWakeMainRunLoop(void *info) {
+    [(CGSConnectionWayland *) info processPendingEvents];
+}
+
+static void *CGSWaylandPingThreadMain(void *arg) {
+    CGSConnectionWayland *connection = (CGSConnectionWayland *) arg;
+    struct wl_display *wlDisplay = connection->_wlDisplay;
+    struct wl_event_queue *queue = connection->_pingQueue;
+    int wlFd = WL.wl_display_get_fd(wlDisplay);
+    int wakeFd = connection->_pingWakePipe[0];
+
+    for (;;) {
+        while (WL.wl_display_prepare_read_queue(wlDisplay, queue) != 0) {
+            if (CGSDispatchPingQueue(connection) < 0)
+                goto wake_error;
+        }
+        short wlEvents = POLLIN;
+        if (WL.wl_display_flush(wlDisplay) < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                wlEvents |= POLLOUT;
+            } else {
+                WL.wl_display_cancel_read(wlDisplay);
+                goto wake_error;
+            }
+        }
+
+        struct pollfd fds[2] = {
+            {.fd = wlFd, .events = wlEvents},
+            {.fd = wakeFd, .events = POLLIN},
+        };
+        int ready = poll(fds, 2, -1);
+        if (ready < 0) {
+            WL.wl_display_cancel_read(wlDisplay);
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (fds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) {
+            WL.wl_display_cancel_read(wlDisplay);
+            break;
+        }
+        if (fds[0].revents & POLLNVAL) {
+            WL.wl_display_cancel_read(wlDisplay);
+            break;
+        }
+        if (!(fds[0].revents & (POLLIN | POLLERR | POLLHUP))) {
+            WL.wl_display_cancel_read(wlDisplay);
+            continue;
+        }
+
+        if (WL.wl_display_read_events(wlDisplay) < 0)
+            goto wake_error;
+        if (CGSDispatchPingQueue(connection) < 0)
+            goto wake_error;
+
+        // Wake the main run loop when reading wlFd queued default-queue events for it.
+        if (connection->_pingMainWakeSource != NULL) {
+            CFRunLoopSourceSignal(connection->_pingMainWakeSource);
+            CFRunLoopWakeUp(CFRunLoopGetMain());
+        }
+    }
+    return NULL;
+
+wake_error:
+    if (connection->_pingMainWakeSource != NULL) {
+        CFRunLoopSourceSignal(connection->_pingMainWakeSource);
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
+    return NULL;
+}
+
 + (BOOL) isAvailable {
     // WaylandBackendSelected() is the decision AppKit's Wayland backend makes too (see
     // WaylandLibrary.h); CGS.m selects by NSPriority alone, so asking the same question keeps
@@ -308,6 +404,9 @@ static const CGEventFlags kHotKeyModifierMask =
 }
 
 - (instancetype) initWithConnectionID: (CGSConnectionID) connId {
+    _pingWakePipe[0] = -1;
+    _pingWakePipe[1] = -1;
+
     if (!WaylandLibraryLoad() || !WaylandCheckOpcodes()) {
         NSLog(@"CoreGraphics Wayland backend: unavailable, trying the next "
               @"backend");
@@ -318,6 +417,12 @@ static const CGEventFlags kHotKeyModifierMask =
     self = [super initWithConnectionID: connId];
     if (self == nil)
         return nil;
+
+    if (pthread_mutex_init(&_pingMutex, NULL) != 0) {
+        [self release];
+        return nil;
+    }
+    _pingMutexInitialized = YES;
 
     _outputs = [NSMutableArray new];
     // Before the first event: the seat gives the pointer, and with it work to do after the dispatch, during the setup.
@@ -343,6 +448,13 @@ static const CGEventFlags kHotKeyModifierMask =
         return nil;
     }
 
+    _pingQueue = WL.wl_display_create_queue(_wlDisplay);
+    if (_pingQueue == NULL) {
+        NSLog(@"CoreGraphics Wayland backend: cannot create the ping event queue");
+        [self release];
+        return nil;
+    }
+
     union wl_argument args[1] = {{.o = NULL}};
     _registry = [self createObject: (struct wl_proxy *) _wlDisplay
                             opcode: WP_DISPLAY_GET_REGISTRY
@@ -357,8 +469,7 @@ static const CGEventFlags kHotKeyModifierMask =
 
     // The first roundtrip delivers the globals, the second the initial events
     // of the objects bound meanwhile (output geometry and modes).
-    if (WL.wl_display_roundtrip(_wlDisplay) < 0 ||
-        WL.wl_display_roundtrip(_wlDisplay) < 0)
+    if ([self roundtrip] < 0 || [self roundtrip] < 0)
     {
         NSLog(@"CoreGraphics Wayland backend: the compositor connection failed "
               @"during setup (error %d)", WL.wl_display_get_error(_wlDisplay));
@@ -420,11 +531,67 @@ static const CGEventFlags kHotKeyModifierMask =
     [self observeDisplaySleepAssertions];
 
     _setupDone = YES;
+    if (![self startPingResponder]) {
+        NSLog(@"CoreGraphics Wayland backend: cannot start the ping responder");
+        [self release];
+        return nil;
+    }
     [self flush];
     return self;
 }
 
+- (BOOL) startPingResponder {
+    CFRunLoopSourceContext wakeContext = {
+        .version = 0,
+        .info = self,
+        .perform = CGSWaylandPingWakeMainRunLoop,
+    };
+    _pingMainWakeSource = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &wakeContext);
+    if (_pingMainWakeSource == NULL)
+        return NO;
+    CFRunLoopAddSource(CFRunLoopGetMain(), _pingMainWakeSource, kCFRunLoopCommonModes);
+
+    if (pipe(_pingWakePipe) != 0) {
+        _pingWakePipe[0] = -1;
+        _pingWakePipe[1] = -1;
+        return NO;
+    }
+    for (int i = 0; i < 2; i++) {
+        int flags = fcntl(_pingWakePipe[i], F_GETFD);
+        if (flags < 0 || fcntl(_pingWakePipe[i], F_SETFD, flags | FD_CLOEXEC) < 0)
+            return NO;
+    }
+    if (pthread_create(&_pingThread, NULL, CGSWaylandPingThreadMain, self) != 0)
+        return NO;
+    _pingThreadRunning = YES;
+    return YES;
+}
+
+- (void) stopPingResponder {
+    if (_pingMainWakeSource != NULL)
+        CFRunLoopSourceInvalidate(_pingMainWakeSource);
+    if (_pingThreadRunning) {
+        if (_pingWakePipe[1] >= 0) {
+            char byte = 0;
+            (void) write(_pingWakePipe[1], &byte, 1);
+        }
+        pthread_join(_pingThread, NULL);
+        _pingThreadRunning = NO;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (_pingWakePipe[i] >= 0) {
+            close(_pingWakePipe[i]);
+            _pingWakePipe[i] = -1;
+        }
+    }
+    if (_pingMainWakeSource != NULL) {
+        CFRelease(_pingMainWakeSource);
+        _pingMainWakeSource = NULL;
+    }
+}
+
 - (void) dealloc {
+    [self stopPingResponder];
     // Windows destroy wl_proxies and flush, so they have to go while the
     // display is still connected; -[CGSConnection dealloc] releases _windows
     // only after this body runs.
@@ -502,18 +669,33 @@ static const CGEventFlags kHotKeyModifierMask =
     }
     [_outputs release];
 
-    if (render->_dmabuf != NULL)
-        WL.wl_proxy_destroy(render->_dmabuf);
-    if (render->_syncobjManager != NULL)
-        WL.wl_proxy_destroy(render->_syncobjManager);
-    if (render->_fifoManager != NULL)
-        WL.wl_proxy_destroy(render->_fifoManager);
-    [render release];
-    _render = nil;
+    if (render != nil) {
+        if (render->_dmabuf != NULL)
+            WL.wl_proxy_destroy(render->_dmabuf);
+        if (render->_syncobjManager != NULL)
+            WL.wl_proxy_destroy(render->_syncobjManager);
+        if (render->_fifoManager != NULL)
+            WL.wl_proxy_destroy(render->_fifoManager);
+        [render release];
+        _render = nil;
+    }
+
+    if (_wmBase != NULL) {
+        WaylandMarshal(_wmBase, WP_WM_BASE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+        _wmBase = NULL;
+    }
+    if (_pingQueue != NULL) {
+        WL.wl_event_queue_destroy(_pingQueue);
+        _pingQueue = NULL;
+    }
 
     if (_wlDisplay != NULL) {
         WL.wl_display_disconnect(_wlDisplay);
         _wlDisplay = NULL;
+    }
+    if (_pingMutexInitialized) {
+        pthread_mutex_destroy(&_pingMutex);
+        _pingMutexInitialized = NO;
     }
 
     [super dealloc];
@@ -528,7 +710,22 @@ static const CGEventFlags kHotKeyModifierMask =
                               kind: (CGSWaylandObjectKind) kind
                             object: (id) object
 {
-    struct wl_proxy *created = WaylandMarshal(proxy, opcode, interface, 0, args);
+    struct wl_proxy *parent = proxy;
+    void *wrapper = NULL;
+    if (proxy != NULL && proxy == _wmBase) {
+        // _wmBase sits on _pingQueue; wrap it on the default queue so child objects inherit that.
+        wrapper = WL.wl_proxy_create_wrapper(proxy);
+        if (wrapper == NULL) {
+            NSLog(@"CoreGraphics Wayland backend: cannot wrap xdg_wm_base for %s",
+                  interface->name);
+            return NULL;
+        }
+        WL.wl_proxy_set_queue((struct wl_proxy *) wrapper, NULL);
+        parent = (struct wl_proxy *) wrapper;
+    }
+    struct wl_proxy *created = WaylandMarshal(parent, opcode, interface, 0, args);
+    if (wrapper != NULL)
+        WL.wl_proxy_wrapper_destroy(wrapper);
     if (created == NULL) {
         NSLog(@"CoreGraphics Wayland backend: cannot create a %s",
               interface->name);
@@ -568,8 +765,20 @@ static const CGEventFlags kHotKeyModifierMask =
 }
 
 - (void) flush {
-    if (_wlDisplay != NULL)
+    if (_wlDisplay != NULL) {
+        if (_pingQueue != NULL)
+            CGSDispatchPingQueue(self);
         WL.wl_display_flush(_wlDisplay);
+    }
+}
+
+- (int) roundtrip {
+    if (_wlDisplay == NULL)
+        return -1;
+    int ret = WL.wl_display_roundtrip(_wlDisplay);
+    if (ret >= 0 && _pingQueue != NULL && CGSDispatchPingQueue(self) < 0)
+        return -1;
+    return ret;
 }
 
 - (WaylandColorManager *) colorManager {
@@ -674,6 +883,8 @@ static const CGEventFlags kHotKeyModifierMask =
         WL.wl_display_cancel_read(_wlDisplay);
     }
 
+    if (_pingQueue != NULL && CGSDispatchPingQueue(self) < 0)
+        [self connectionFailed];
     if (WL.wl_display_dispatch_pending(_wlDisplay) < 0)
         [self connectionFailed];
     _dispatching = NO;
@@ -933,9 +1144,24 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                         version: 1
                            kind: CGSWaylandObjectNone object: nil];
     } else if (strcmp(interface, "xdg_wm_base") == 0 && _wmBase == NULL) {
-        _wmBase = [self bindGlobal: name interface: &xdg_wm_base_interface
-                           version: MIN(version, 7u)
-                              kind: CGSWaylandObjectWmBase object: self];
+        void *registryWrapper = WL.wl_proxy_create_wrapper(_registry);
+        if (registryWrapper == NULL) {
+            NSLog(@"CoreGraphics Wayland backend: cannot wrap wl_registry for xdg_wm_base");
+            return;
+        }
+        WL.wl_proxy_set_queue((struct wl_proxy *) registryWrapper, _pingQueue);
+        uint32_t wmVersion = MIN(version, 7u);
+        union wl_argument args[4] = {
+            {.u = name}, {.s = xdg_wm_base_interface.name}, {.u = wmVersion}, {.o = NULL}};
+        _wmBase = WL.wl_proxy_marshal_array_flags((struct wl_proxy *) registryWrapper,
+                                                  WP_REGISTRY_BIND, &xdg_wm_base_interface,
+                                                  wmVersion, 0, args);
+        WL.wl_proxy_wrapper_destroy(registryWrapper);
+        if (_wmBase == NULL) {
+            NSLog(@"CoreGraphics Wayland backend: cannot bind xdg_wm_base");
+            return;
+        }
+        WL.wl_proxy_add_dispatcher(_wmBase, ELFCALLS_STRIP(CGSWaylandWmBaseDispatch), NULL, NULL);
     } else if (strcmp(interface, "zwlr_layer_shell_v1") == 0 && _layerShell == NULL) {
         _layerShell = [self bindGlobal: name interface: &zwlr_layer_shell_v1_interface
                                version: MIN(version, 4u)
@@ -1502,14 +1728,6 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
             [self registryGlobal: args[0].u interface: args[1].s version: args[2].u];
         else if (opcode == WP_REGISTRY_EV_GLOBAL_REMOVE)
             [self registryGlobalRemove: args[0].u];
-        break;
-
-    case CGSWaylandObjectWmBase:
-        if (opcode == WP_WM_BASE_EV_PING) {
-            union wl_argument pong[1] = {{.u = args[0].u}};
-            WaylandMarshal(_wmBase, WP_WM_BASE_PONG, NULL, 0, pong);
-            [self flush];
-        }
         break;
 
     case CGSWaylandObjectActivationToken:
@@ -2282,7 +2500,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         // wl_output.done for the new mode normally came with the round trips; if it is still on its way, wait
         // for it so that the displays are up to date.
         for (int i = 0; i < 200 && (output->_current.width != width || output->_current.height != height); i++) {
-            if (WL.wl_display_roundtrip(_wlDisplay) < 0)
+            if ([self roundtrip] < 0)
                 break;
             usleep(5000);
         }
