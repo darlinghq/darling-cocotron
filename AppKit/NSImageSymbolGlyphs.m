@@ -11,6 +11,7 @@
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImage.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSData.h>
@@ -845,6 +846,25 @@ static void drawTextSquareFilled(NSRect box, CGFloat line) {
     [path fill];
 }
 
+// A window with a side pane: a rounded rectangle, a divider, and the pane on one side filled. The leading side is the
+// left and the trailing side the right whatever the writing direction, as do the drawings of the other directional names.
+static void drawSidebar(NSRect box, CGFloat line, BOOL trailing) {
+    CGFloat radius = MIN(NSWidth(box), NSHeight(box)) / 6.0;
+    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: box xRadius: radius yRadius: radius];
+    CGFloat divider = trailing ? 0.64 : 0.36;
+    NSRect pane = trailing ? part(box, divider, 0.0, 1.0, 1.0) : part(box, 0.0, 0.0, divider, 1.0);
+    [NSGraphicsContext saveGraphicsState];
+    [outline addClip];
+    [NSBezierPath fillRect: pane];
+    [NSGraphicsContext restoreGraphicsState];
+    [outline setLineWidth: line];
+    [outline stroke];
+    strokeLine(box, line, divider, 0.0, divider, 1.0);
+}
+
+static void drawSidebarLeading(NSRect box, CGFloat line) { drawSidebar(box, line, NO); }
+static void drawSidebarTrailing(NSRect box, CGFloat line) { drawSidebar(box, line, YES); }
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
@@ -922,6 +942,11 @@ static const struct {
     { "rectangle.topthird.inset.filled", drawPanelTopThird },
     { "rectangle.trailingthird.inset.filled", drawPanelTrailingThird },
     { "safari", drawCompass },
+    { "sidebar", drawSidebarLeading },
+    { "sidebar.leading", drawSidebarLeading },
+    { "sidebar.left", drawSidebarLeading },
+    { "sidebar.right", drawSidebarTrailing },
+    { "sidebar.trailing", drawSidebarTrailing },
     { "slider.horizontal.below.square.fill.and.square", drawSliderSquares },
     { "slider.horizontal.below.square.filled.and.square", drawSliderSquares },
     { "square.dashed", drawSquareDashed },
@@ -1082,11 +1107,6 @@ static const struct {
     { "share", "document-send-symbolic" },
     { "shippingbox", "package-x-generic-symbolic" },
     { "shuffle", "media-playlist-shuffle-symbolic" },
-    { "sidebar", "sidebar-show-symbolic" },
-    { "sidebar.leading", "sidebar-show-symbolic" },
-    { "sidebar.left", "sidebar-show-symbolic" },
-    { "sidebar.right", "sidebar-show-right-symbolic" },
-    { "sidebar.trailing", "sidebar-show-right-symbolic" },
     { "sparkles", "star-new-symbolic" },
     { "square.and.arrow.down", "folder-download-symbolic" },
     { "square.and.arrow.up", "document-send-symbolic" },

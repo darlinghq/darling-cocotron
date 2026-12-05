@@ -315,10 +315,30 @@ int main(void) {
     CHECK(finder != nil && clearAt(finder, 16, 7) && clearAt(finder, 16, 17) && clearAt(finder, 6, 12));
     CHECK(sameBitmap(render(@"appstore.app.fill"), render(@"appstore")));
 
+    // The sidebar names are drawn in code, with no resource file: a window outline, a divider and the pane on one side
+    // filled (leading: left, trailing: right). These checks pin Darling's own drawing; they are not an observation of
+    // macOS, whose symbol differs in detail. What the symbol is for is documented: the names are those of SF Symbols.
+    NSBitmapImageRep *leading = render(@"sidebar.leading");
+    CHECK(leading != nil);
+    if (leading != nil) {
+        CHECK(inkAround(leading, 8, 16));
+        CHECK(inkAround(leading, 16, 4));
+        CHECK(clearAround(leading, 22, 16));
+        CHECK(clearAround(leading, 1, 1));
+    }
+    NSBitmapImageRep *trailing = render(@"sidebar.trailing");
+    CHECK(trailing != nil);
+    if (trailing != nil) {
+        CHECK(inkAround(trailing, 24, 16));
+        CHECK(inkAround(trailing, 16, 4));
+        CHECK(clearAround(trailing, 9, 16));
+        CHECK(clearAround(trailing, 1, 1));
+    }
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
     static const char *const variants[][2] = {
         { "chevron.backward", "chevron.left" }, { "chevron.forward", "chevron.right" },
+        { "sidebar", "sidebar.left" },
         { "sidebar.leading", "sidebar.left" }, { "sidebar.trailing", "sidebar.right" },
         { "uiwindow.split.2x1", "rectangle.split.3x1" },
         { "arrow.uturn.backward", "arrow.counterclockwise" }, { "bold", "bold.italic.underline" },
