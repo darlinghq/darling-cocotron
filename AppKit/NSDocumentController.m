@@ -1195,21 +1195,28 @@ static NSError *UntitledDocumentError(void) {
     return result;
 }
 
-// QUIRK: private AppKit SPI that resolves the recent document URLs of a defaults key and hands them to the updater
-// block. The updater is not called before the method returns: it runs later, on the main queue, with an array of
-// URLs. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): the block had not run
-// when the call returned and ran once the main run loop ran. Test: tests/appkit-keybinding-alert-doc.m
-- (void) _resolveRecentDocumentsForKey: (NSString *) key
-                   asynchronousUpdater: (void (^)(NSArray *)) updater
+// QUIRK: private AppKit SPI that takes a defaults key and an updater block. It returns an object (type encoding
+// @32@0:8@16@?24), and that object is an empty array, returned immediately. The updater is not called before the
+// method returns: it runs later, on the main thread, with an array. Not documented. Evidence: black-box observation
+// on macOS 26.1 (tier 2), for the keys NSRecentDocuments, NSRecentDocumentPaths and an unset key: the return value was
+// an empty NSArray, the block had not run when the call returned, and it ran once on the main thread within 3 s of run
+// loop time, with an empty array in that probe (also when recentDocumentURLs held 2 URLs; the contents of the
+// NSRecent* defaults keys were not recorded). For a custom key holding 2 path strings the block did not run at all in
+// that probe. Here the array holds the resolved recent document URLs and the block always runs: that is our choice
+// (the observation only shows empty arrays), not an observed behavior.
+// Test: tests/appkit-keybinding-alert-doc.m
+- (NSArray *) _resolveRecentDocumentsForKey: (NSString *) key
+                        asynchronousUpdater: (void (^)(NSArray *)) updater
 {
     if (updater == nil)
-        return;
+        return [NSArray array];
     NSArray *urls = [self _recentDocumentURLsForKey: key];
     void (^block)(NSArray *) = [updater copy];
     dispatch_async(dispatch_get_main_queue(), ^{
         block(urls);
         [block release];
     });
+    return [NSArray array];
 }
 
 - (unsigned) maximumRecentDocumentCount {
