@@ -346,10 +346,12 @@ static NSView *copyToolbarItemView(NSView *view) {
     return NS_EXTRA(NSToolbarItem, self)->_view;
 }
 
-// The size of an item whose view brings its own: the view's intrinsic content size, or
-// its frame in a dimension without one. On macOS an item with a view and no explicit
-// minimum and maximum size reports that size as both (black-box observation on macOS
-// 26.7.3, tests/appkit-toolbar-item-view-sizes.m).
+// The size of an item whose view brings its own: the view's intrinsic content size, or in a dimension without
+// one the size its constraints fit it to, or else its frame. Black-box observation on macOS 26.7.3: a view sized
+// by width and height constraints gets that size whether or not it translates its autoresizing mask (also with an
+// empty frame); a view that translates its mask, has a 200 x 30 frame and a subview that fits it to 50 x 10 gets
+// 50 x 10; a view without constraints gets its frame (tests/appkit-toolbar-item-view-constraint-size.m,
+// tests/appkit-toolbar-item-view-sizes.m).
 - (BOOL) _sizeFollowsView {
     return NS_EXTRA(NSToolbarItem, self)->_view != nil && !NS_EXTRA(NSToolbarItem, self)->_hasExplicitSizes;
 }
@@ -358,10 +360,13 @@ static NSView *copyToolbarItemView(NSView *view) {
     NSView *view = NS_EXTRA(NSToolbarItem, self)->_view;
     NSSize size = [view intrinsicContentSize];
     NSSize frameSize = [view frame].size;
-    if (size.width == NSViewNoIntrinsicMetric)
-        size.width = frameSize.width;
-    if (size.height == NSViewNoIntrinsicMetric)
-        size.height = frameSize.height;
+    BOOL fitWidth = size.width == NSViewNoIntrinsicMetric;
+    BOOL fitHeight = size.height == NSViewNoIntrinsicMetric;
+    NSSize fitting = fitWidth || fitHeight ? [view fittingSize] : NSZeroSize;
+    if (fitWidth)
+        size.width = fitting.width > 0 ? fitting.width : frameSize.width;
+    if (fitHeight)
+        size.height = fitting.height > 0 ? fitting.height : frameSize.height;
     return size;
 }
 
