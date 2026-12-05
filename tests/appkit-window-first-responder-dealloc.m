@@ -24,11 +24,11 @@
 // The window's pointer is read without messaging it (TestWindow -rawFirstResponder) and compared with the address
 // of the gone view, so a window that still holds it fails a check here instead of crashing the test. Run with
 // MallocScribble=1, calling -firstResponder on such a window crashes.
-// GUESS: that the window itself is the first responder when its first responder is gone is a conservative
-// inference from the two public pages above (ladder rung 6), not observed behaviour of macOS. The crash of a
-// third-party app under Darling that led here is where the problem was found, not evidence of what macOS does.
-// Test: tests/appkit-window-first-responder-dealloc.m
-// Build: clang -framework AppKit appkit-window-first-responder-dealloc.m (no ARC)
+// That the window itself is the first responder once its first responder is gone was observed on macOS 10.14.4 and
+// 26.7.3 (x86_64, black box) for a responder that was never in the window, for one that refused to resign and was
+// removed, and after -endEditingFor: nil (a separate probe: this file reads the window's instance variable, which
+// the macOS SDK does not declare).
+// Build: clang -framework AppKit appkit-window-first-responder-dealloc.m (no ARC, Darling's SDK headers)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 

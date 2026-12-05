@@ -2292,11 +2292,10 @@ static NSArray *onScreenWindowDescriptions(void) {
 // The window does not retain its first responder. The slot is a zeroing weak reference, so a responder that is
 // deallocated while it is still recorded here (a view that was released without leaving the window, or that was
 // made first responder without ever being in it) cannot be messaged afterwards. An empty slot is the window itself.
-// GUESS: that the window is its own first responder when its first responder is gone is a conservative inference
-// from two public pages, not observed behaviour of macOS (ladder rung 6): NSView removeFromSuperview ("removes it
-// from the responder chain") and NSWindow makeFirstResponder: (nil makes the window the first responder). The
-// crash that led here, in a third-party app under Darling, is where the problem was found, not evidence of what
-// macOS does. Test: tests/appkit-window-first-responder-dealloc.m
+// The SDK declares firstResponder weak. Black-box observation on macOS 10.14.4 and 26.7.3 (x86_64): once the first
+// responder has been deallocated (a view made first responder without being in the window, or a view that refused
+// to resign and was removed), -firstResponder answers the window itself; it also does after -endEditingFor: nil
+// while a field editor was the first responder. Test: tests/appkit-window-first-responder-dealloc.m
 // -objc_storeWeakOrNil stores nil for a responder that is already deallocating (a responder that makes itself the
 // first responder, or ends editing for itself, from its own -dealloc), where objc_storeWeak would abort.
 - (NSResponder *) _currentFirstResponder {
