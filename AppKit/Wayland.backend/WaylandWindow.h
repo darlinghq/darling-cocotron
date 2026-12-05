@@ -124,6 +124,9 @@ typedef enum {
     BOOL _genericPopup; // an xdg_popup for a pop-up window that is not a menu or tool tip (see DarlingWindowPresentation.h)
     // -makeKey was called and the activation it asks for has not arrived yet.
     BOOL _keyRequested;
+    // Activations in the compositor's configure events of this window whose report to the NSWindow is still queued
+    // on the display (see -awaitsActivation).
+    NSUInteger _pendingActivationReports;
     // The activation is being reported to the NSWindow; its -becomeKeyWindow asks -makeKey, which is no new request.
     BOOL _reportingActivation;
     BOOL _configured;
