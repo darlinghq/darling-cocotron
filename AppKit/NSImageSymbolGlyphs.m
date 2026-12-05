@@ -98,15 +98,70 @@ static void drawNetwork(NSRect box, CGFloat line) {
     [path stroke];
 }
 
+// A window with a prompt: a rounded rectangle holding a chevron and a cursor bar.
+static void drawTerminal(NSRect box, CGFloat line) {
+    NSRect window = NSMakeRect(NSMinX(box), NSMinY(box) + 0.1 * NSHeight(box), NSWidth(box), 0.8 * NSHeight(box));
+    CGFloat radius = NSWidth(box) / 7.0;
+    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: window xRadius: radius yRadius: radius];
+    [outline setLineWidth: line];
+    [outline stroke];
+    NSBezierPath *prompt = strokePath(line);
+    [prompt moveToPoint: at(box, 0.2, 0.67)];
+    [prompt lineToPoint: at(box, 0.38, 0.5)];
+    [prompt lineToPoint: at(box, 0.2, 0.33)];
+    [prompt moveToPoint: at(box, 0.5, 0.33)];
+    [prompt lineToPoint: at(box, 0.75, 0.33)];
+    [prompt stroke];
+}
+
+// A compass: a circle with a needle along its diagonal.
+static void drawCompass(NSRect box, CGFloat line) {
+    CGFloat side = MIN(NSWidth(box), NSHeight(box));
+    NSRect circle = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
+    NSBezierPath *ring = strokePath(line);
+    [ring appendBezierPathWithOvalInRect: circle];
+    [ring stroke];
+    NSBezierPath *needle = [NSBezierPath bezierPath];
+    [needle moveToPoint: at(circle, 0.76, 0.76)];
+    [needle lineToPoint: at(circle, 0.41, 0.59)];
+    [needle lineToPoint: at(circle, 0.24, 0.24)];
+    [needle lineToPoint: at(circle, 0.59, 0.41)];
+    [needle closePath];
+    [needle fill];
+}
+
+// A classical building: a pediment over four columns on a base.
+static void drawColumns(NSRect box, CGFloat line) {
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, 0.0, 0.72)];
+    [path lineToPoint: at(box, 0.5, 0.95)];
+    [path lineToPoint: at(box, 1.0, 0.72)];
+    [path closePath];
+    [path moveToPoint: at(box, 0.08, 0.6)];
+    [path lineToPoint: at(box, 0.92, 0.6)];
+    for (int column = 0; column < 4; column++) {
+        CGFloat x = 0.18 + 0.213 * column;
+        [path moveToPoint: at(box, x, 0.52)];
+        [path lineToPoint: at(box, x, 0.27)];
+    }
+    [path moveToPoint: at(box, 0.05, 0.17)];
+    [path lineToPoint: at(box, 0.95, 0.17)];
+    [path stroke];
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
+    { "apple.terminal", drawTerminal },
+    { "building.columns", drawColumns },
     { "eject.fill", drawEjectFill },
     { "folder", drawFolder },
     { "globe", drawNetwork },
     { "network", drawNetwork },
     { "plus.square", drawPlusSquare },
+    { "safari", drawCompass },
+    { "terminal", drawTerminal },
 };
 
 static GlyphDrawer drawerForName(NSString *name) {

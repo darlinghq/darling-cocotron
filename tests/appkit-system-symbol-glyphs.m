@@ -108,6 +108,39 @@ int main(void) {
         CHECK(clearAround(ruler, 4, 4));
     }
 
+    // Darling's own drawings of names an application asks for (not Apple's artwork, not an observation of it).
+    // The checks pin where the 32 x 32 bitmap has ink and where it has none (the drawing is inset by three pixels).
+    NSBitmapImageRep *terminal = render(@"terminal");
+    CHECK(terminal != nil);
+    if (terminal != nil) {
+        CHECK(inkAround(terminal, 16, 7));
+        CHECK(inkAround(terminal, 12, 16));
+        CHECK(inkAround(terminal, 19, 20));
+        CHECK(clearAround(terminal, 24, 11));
+        CHECK(clearAround(terminal, 2, 2));
+        CHECK(sameBitmap(terminal, render(@"apple.terminal")));
+    }
+
+    NSBitmapImageRep *compass = render(@"safari");
+    CHECK(compass != nil);
+    if (compass != nil) {
+        CHECK(inkAround(compass, 16, 16));
+        CHECK(inkAround(compass, 16, 4));
+        CHECK(clearAround(compass, 8, 16));
+        CHECK(clearAround(compass, 2, 2));
+    }
+
+    NSBitmapImageRep *columns = render(@"building.columns");
+    CHECK(columns != nil);
+    if (columns != nil) {
+        CHECK(inkAround(columns, 16, 5));
+        CHECK(inkAround(columns, 8, 16));
+        CHECK(inkAround(columns, 16, 25));
+        CHECK(inkAround(columns, 19, 16));
+        CHECK(inkAround(columns, 24, 16));
+        CHECK(clearAround(columns, 16, 10));
+    }
+
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
     static const char *const variants[][2] = {
