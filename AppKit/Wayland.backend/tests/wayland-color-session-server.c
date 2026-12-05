@@ -8,7 +8,9 @@
 // feedback, premultiplied electrical alpha, linear 8-bit and half-float dma-buf formats, explicit
 // sync and fifo. It renders nothing and prints the protocol activity used by
 // wayland-color-session.sh. With the "surface" scenario it also changes each surface's preferred
-// description once, for wayland-surface-color.sh. The "formats" scenario advertises every format
+// description once, for wayland-surface-color.sh. With the "output" scenario the description of the
+// output changes twice, a moment after the client asks for the output's color management object, for
+// wayland-color-session.sh. The "formats" scenario advertises every format
 // the render manager can negotiate, for wayland-render-formats.sh. The "tablet" scenario also offers a
 // seat and zwp_tablet_manager_v2 and plays one pen stroke on the first toplevel, for
 // wayland-tablet-session.sh.
@@ -350,13 +352,53 @@ static const struct wp_color_management_output_v1_interface color_output_impl = 
     .get_image_description = color_output_get_image_description,
 };
 
-static void color_output_gone(struct wl_resource *r) {}
+// The "output" scenario: the color management object of an output whose description changes.
+struct color_output {
+    struct wl_resource *resource;
+    struct wl_event_source *changeTimer;
+};
+
+static int outputDescriptionChanges;
+
+static int outputDescriptionChanged(void *data) {
+    struct color_output *output = data;
+    output->changeTimer = NULL;
+    printf("OUTPUT_CHANGED %d\n", ++outputDescriptionChanges);
+    fflush(stdout);
+    wp_color_management_output_v1_send_image_description_changed(output->resource);
+    return 0;
+}
+
+static void color_output_gone(struct wl_resource *r) {
+    struct color_output *output = wl_resource_get_user_data(r);
+    if (output == NULL)
+        return;
+    if (output->changeTimer != NULL)
+        wl_event_source_remove(output->changeTimer);
+    free(output);
+}
 
 static void manager_get_output(struct wl_client *c, struct wl_resource *r, uint32_t id,
                                struct wl_resource *output) {
     struct wl_resource *color_output = wl_resource_create(c, &wp_color_management_output_v1_interface,
                                                           wl_resource_get_version(r), id);
-    wl_resource_set_implementation(color_output, &color_output_impl, NULL, color_output_gone);
+    struct color_output *changing = NULL;
+    if (strcmp(scenario, "output") == 0) {
+        static int outputsAsked;
+        printf("COLOR_OUTPUT %d\n", ++outputsAsked);
+        fflush(stdout);
+        // A client that follows the changes asks for the output again after each one: change the
+        // first two objects it gets.
+        changing = outputsAsked <= 2 ? calloc(1, sizeof(*changing)) : NULL;
+        if (changing != NULL) {
+            changing->resource = color_output;
+            changing->changeTimer = wl_event_loop_add_timer(wl_display_get_event_loop(display),
+                                                            outputDescriptionChanged, changing);
+            if (changing->changeTimer != NULL)
+                wl_event_source_timer_update(changing->changeTimer, 250);
+        }
+    }
+    wl_resource_set_implementation(color_output, &color_output_impl, changing, color_output_gone);
 }
 
 static void color_surface_destroy(struct wl_client *c, struct wl_resource *r) {
