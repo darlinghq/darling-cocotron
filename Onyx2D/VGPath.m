@@ -359,13 +359,67 @@ int VGPathCountNumCoordinates(const uint8_t *segments, int numSegments) {
     return coordinates;
 }
 
+// Curves are cut into line segments that stay within this distance of the
+// curve, in device pixels: well below what 64 samples of antialiasing resolve.
+#define VG_CURVE_TOLERANCE ((O2Float) 1 / 32)
+// The number of segments every curve was cut into before the count depended on
+// its size, and the most a curve is cut into now.
+#define VG_CURVE_MAX_SEGMENTS 256
+
+// The most a transform stretches a vector: the largest singular value of its
+// linear part.
+static O2Float VGPathTransformScale(O2AffineTransform m) {
+    O2Float sum = m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d;
+    O2Float det = m.a * m.d - m.b * m.c;
+    O2Float root = sqrt(MAX(0, sum * sum - 4 * det * det));
+
+    return sqrt((sum + root) / 2);
+}
+
+// The number of pieces of equal parameter length that keep a Bezier curve
+// within VG_CURVE_TOLERANCE of their chords on the surface. Cut into n pieces,
+// a curve of degree d stays within d(d-1)/8 * M / n^2 of the chords, where M is
+// the largest length of a second difference of its control points (Wang's
+// formula); degreeFactor is d(d-1)/8.
+static int VGPathCurveSegments(VGPath *self, O2Float degreeFactor,
+                               O2Float secondDifference)
+{
+    O2Float scale = self->_tessellationScale;
+
+    // Without the transform the size on the surface is not known.
+    if (!(scale > 0))
+        return VG_CURVE_MAX_SEGMENTS;
+
+    O2Float n = sqrt(degreeFactor * secondDifference * scale /
+                     VG_CURVE_TOLERANCE);
+
+    // Also when a coordinate is not finite.
+    if (!(n < VG_CURVE_MAX_SEGMENTS))
+        return VG_CURVE_MAX_SEGMENTS;
+
+    return MAX(1, (int) ceil(n));
+}
+
+// Tessellates the path, if it is not yet, into as many segments as its curves
+// need through pathToSurface. The tessellation is kept for the later uses of the
+// path: the built-in context makes a path for each drawing or clip, and uses it
+// with one transform.
+static void VGPathTessellateIfNeededForTransform(VGPath *self,
+                                                 O2AffineTransform pathToSurface)
+{
+    if (self->_vertexCount == 0)
+        self->_tessellationScale = VGPathTransformScale(pathToSurface);
+
+    VGPathTessellateIfNeeded(self);
+}
+
 // Tessellates a path for filling and appends resulting edges to a context.
 
 void VGPathFill(VGPath *self, O2AffineTransform pathToSurface,
                 O2Context_builtin *context)
 {
 
-    VGPathTessellateIfNeeded(self);
+    VGPathTessellateIfNeededForTransform(self, pathToSurface);
 
     O2Point p0 = O2PointMake(0, 0);
     int i;
@@ -444,41 +498,24 @@ void VGPathInterpolateStroke(O2AffineTransform pathToSurface,
         O2DContextAddEdge(context, nnccw, nncw);
         O2DContextAddEdge(context, nncw, npcw);
         O2DContextAddEdge(context, npcw, npccw);
-#if 0
-		if(Vector2Dot(n,v0.t) <= 0.0f){
-			O2DContextAddEdge(context,pnccw, npcw);
-			O2DContextAddEdge(context,npcw, pncw);	
-			O2DContextAddEdge(context,pncw, npccw);
-			O2DContextAddEdge(context,npccw, pnccw);
-		}
-		else {
-			O2DContextAddEdge(context,pnccw, npccw);
-			O2DContextAddEdge(context,npccw, pncw);
-			O2DContextAddEdge(context,pncw, npcw);	
-			O2DContextAddEdge(context,npcw, pnccw);
-		}
 
-		ppccw = npccw;
-		ppcw = npcw;
-		pnccw = nnccw;
-		pncw = nncw;
+        // The box starts across v0 along v1's normal, while the piece before
+        // ends along v0's: connect the two as the interpolated pieces below are
+        // connected, or a wedge between them stays uncovered on the outer side
+        // of a curve, wider the fewer lines the curve is made of.
+        O2Point pathNormal = Vector2PerpendicularCCW(v1.t);
 
-	//connect the last segment to the end coordinates
-	 n = Vector2PerpendicularCCW(v1.t);
-    
-     if(Vector2Dot(n,tangent) <= 0.0f){
-      O2DContextAddEdge(context,pnccw, endcw);
-      O2DContextAddEdge(context,endcw, pncw);
-      O2DContextAddEdge(context,pncw, endccw);
-      O2DContextAddEdge(context,endccw, pnccw);
-     }
-     else {
-      O2DContextAddEdge(context,pnccw, endccw);
-      O2DContextAddEdge(context,endccw, pncw);
-      O2DContextAddEdge(context,pncw, endcw);
-      O2DContextAddEdge(context,endcw, pnccw);
-     }
-#endif
+        if (Vector2Dot(pathNormal, v0.t) <= 0.0f) {
+            O2DContextAddEdge(context, pnccw, npcw);
+            O2DContextAddEdge(context, npcw, pncw);
+            O2DContextAddEdge(context, pncw, npccw);
+            O2DContextAddEdge(context, npccw, pnccw);
+        } else {
+            O2DContextAddEdge(context, pnccw, npccw);
+            O2DContextAddEdge(context, npccw, pncw);
+            O2DContextAddEdge(context, pncw, npcw);
+            O2DContextAddEdge(context, npcw, pnccw);
+        }
     } else {
         O2Point prev = v0.p;
         O2Point prevt = v0.t;
@@ -735,7 +772,7 @@ void VGPathStroke(VGPath *self, O2AffineTransform pathToSurface,
     RI_ASSERT(strokeWidth >= 0.0f);
     RI_ASSERT(miterLimit >= 1.0f);
 
-    VGPathTessellateIfNeeded(self);
+    VGPathTessellateIfNeededForTransform(self, pathToSurface);
 
     if (!self->_vertexCount)
         return;
@@ -1190,7 +1227,7 @@ void VGPathGetPathTransformedBounds(VGPath *self,
                                     O2Float *maxy)
 {
 
-    VGPathTessellateIfNeeded(self);
+    VGPathTessellateIfNeededForTransform(self, pathToSurface);
 
     if (self->_vertexCount == 0) {
         *minx = *miny = 0;
@@ -1350,7 +1387,10 @@ BOOL VGPathAddQuadTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
     if (!subpathHasGeometry)
         startFlags |= START_SUBPATH;
 
-    const int segments = 256;
+    O2Point d = Vector2Add(Vector2Subtract(p0, Vector2MultiplyByFloat(p1, 2)),
+                           p2);
+    const int segments =
+            VGPathCurveSegments(self, (O2Float) 1 / 4, sqrt(Vector2Dot(d, d)));
     O2Point pp = p0;
     O2Point tp = incomingTangent;
     unsigned int prevFlags = startFlags;
@@ -1461,7 +1501,13 @@ BOOL VGPathAddCubicTo(VGPath *self, O2Point p0, O2Point p1, O2Point p2,
     bezier(self,p0.x,p0.y,p1.x,p1.y,p2.x,p2.y,p3.x,p3.y,&prevFlags,&pp,&tp);
 	VGPathAddEdge(self,pp, p3, tp, outgoingTangent, prevFlags, END_SEGMENT);
 #else
-    const int segments = 256;
+    O2Point d1 = Vector2Add(
+            Vector2Subtract(p0, Vector2MultiplyByFloat(p1, 2)), p2);
+    O2Point d2 = Vector2Add(
+            Vector2Subtract(p1, Vector2MultiplyByFloat(p2, 2)), p3);
+    const int segments = VGPathCurveSegments(
+            self, (O2Float) 3 / 4,
+            sqrt(MAX(Vector2Dot(d1, d1), Vector2Dot(d2, d2))));
     O2Point pp = p0;
     O2Point tp = incomingTangent;
     unsigned int prevFlags = startFlags;
