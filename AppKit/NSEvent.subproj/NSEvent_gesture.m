@@ -30,9 +30,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                      rotation: (float) rotation
 {
     if (type != NSEventTypeMagnify && type != NSEventTypeRotate) {
+        Class cls = [self class];
         [self release];
         [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %s]: not a gesture event type: %lu", [self class], sel_getName(_cmd),
+                    format: @"-[%@ %s]: not a gesture event type: %lu", cls, sel_getName(_cmd),
                             (unsigned long) type];
     }
     self = [super initWithType: type location: location modifierFlags: modifierFlags window: window];
