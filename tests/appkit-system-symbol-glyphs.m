@@ -108,18 +108,22 @@ int main(void) {
         CHECK(clearAround(ruler, 4, 4));
     }
 
-    // Darling's own drawings of names an application asks for (not Apple's artwork, not an observation of it).
-    // The checks pin where the 32 x 32 bitmap has ink and where it has none (the drawing is inset by three pixels).
+    // terminal and apple.terminal are drawn with Adwaita's utilities-terminal-symbolic, which fills the bitmap: a frame
+    // with a prompt chevron and a cursor bar inside.
     NSBitmapImageRep *terminal = render(@"terminal");
     CHECK(terminal != nil);
     if (terminal != nil) {
-        CHECK(inkAround(terminal, 16, 7));
-        CHECK(inkAround(terminal, 12, 16));
-        CHECK(inkAround(terminal, 19, 20));
-        CHECK(clearAround(terminal, 24, 11));
-        CHECK(clearAround(terminal, 2, 2));
+        CHECK(inkAround(terminal, 16, 2));     // top of the frame
+        CHECK(inkAround(terminal, 2, 16));     // left side of the frame
+        CHECK(inkAround(terminal, 10, 16));    // the chevron
+        CHECK(inkAround(terminal, 17, 20));    // the cursor bar
+        CHECK(clearAround(terminal, 16, 8));
+        CHECK(clearAround(terminal, 23, 14));
         CHECK(sameBitmap(terminal, render(@"apple.terminal")));
     }
+
+    // Darling's own drawings of names an application asks for (not Apple's artwork, not an observation of it).
+    // The checks pin where the 32 x 32 bitmap has ink and where it has none (the drawing is inset by three pixels).
 
     NSBitmapImageRep *compass = render(@"safari");
     CHECK(compass != nil);
@@ -138,7 +142,8 @@ int main(void) {
         CHECK(inkAround(columns, 16, 25));
         CHECK(inkAround(columns, 19, 16));
         CHECK(inkAround(columns, 24, 16));
-        CHECK(clearAround(columns, 16, 10));
+        CHECK(clearAround(columns, 10, 18));   // between the first two columns
+        CHECK(clearAround(columns, 16, 7));    // inside the pediment
     }
 
     NSBitmapImageRep *laptop = render(@"macbook.and.vision.pro");

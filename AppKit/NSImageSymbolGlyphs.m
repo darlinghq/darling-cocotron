@@ -98,22 +98,6 @@ static void drawNetwork(NSRect box, CGFloat line) {
     [path stroke];
 }
 
-// A window with a prompt: a rounded rectangle holding a chevron and a cursor bar.
-static void drawTerminal(NSRect box, CGFloat line) {
-    NSRect window = NSMakeRect(NSMinX(box), NSMinY(box) + 0.1 * NSHeight(box), NSWidth(box), 0.8 * NSHeight(box));
-    CGFloat radius = NSWidth(box) / 7.0;
-    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: window xRadius: radius yRadius: radius];
-    [outline setLineWidth: line];
-    [outline stroke];
-    NSBezierPath *prompt = strokePath(line);
-    [prompt moveToPoint: at(box, 0.2, 0.67)];
-    [prompt lineToPoint: at(box, 0.38, 0.5)];
-    [prompt lineToPoint: at(box, 0.2, 0.33)];
-    [prompt moveToPoint: at(box, 0.5, 0.33)];
-    [prompt lineToPoint: at(box, 0.75, 0.33)];
-    [prompt stroke];
-}
-
 // A compass: a circle with a needle along its diagonal.
 static void drawCompass(NSRect box, CGFloat line) {
     CGFloat side = MIN(NSWidth(box), NSHeight(box));
@@ -170,7 +154,6 @@ static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
-    { "apple.terminal", drawTerminal },
     { "building.columns", drawColumns },
     { "eject.fill", drawEjectFill },
     { "folder", drawFolder },
@@ -179,7 +162,6 @@ static const struct {
     { "network", drawNetwork },
     { "plus.square", drawPlusSquare },
     { "safari", drawCompass },
-    { "terminal", drawTerminal },
 };
 
 static GlyphDrawer drawerForName(NSString *name) {
@@ -198,6 +180,7 @@ static const struct {
 } adwaitaSymbols[] = {
     { "antenna.radiowaves.left.and.right", "network-wireless-signal-excellent-symbolic" },
     { "apple.intelligence", "star-new-symbolic" },
+    { "apple.terminal", "utilities-terminal-symbolic" },
     { "arrow.clockwise", "view-refresh-symbolic" },
     { "arrow.counterclockwise", "edit-undo-symbolic" },
     { "arrow.up.and.down.text.horizontal", "view-sort-descending-symbolic" },
@@ -292,6 +275,7 @@ static const struct {
     { "stop", "media-playback-stop-symbolic" },
     { "stop.fill", "media-playback-stop-symbolic" },
     { "tag", "bookmark-new-symbolic" },
+    { "terminal", "utilities-terminal-symbolic" },
     { "text.page", "document-new-symbolic" },
     { "text.quote", "format-text-rich-symbolic" },
     { "textformat", "format-text-rich-symbolic" },

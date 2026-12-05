@@ -638,6 +638,7 @@ set(AppKit_resources
 	SystemSymbols/network-wireless-signal-excellent-symbolic.svg SystemSymbols/network-wireless-signal-excellent-symbolic.svg
 	SystemSymbols/preferences-other-symbolic.svg SystemSymbols/preferences-other-symbolic.svg
 	SystemSymbols/view-sort-descending-symbolic.svg SystemSymbols/view-sort-descending-symbolic.svg
+	SystemSymbols/utilities-terminal-symbolic.svg SystemSymbols/utilities-terminal-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler
