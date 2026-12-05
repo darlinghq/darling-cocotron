@@ -7,21 +7,27 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSImage.h>
 
-// The color space a catalog color is stored in.
+// The color space a catalog color is stored in. The numbers are the codes a catalog stores.
 typedef NS_ENUM(NSUInteger, NSAssetCatalogColorSpace) {
     NSAssetCatalogColorSpaceSRGB = 1,
     NSAssetCatalogColorSpaceGrayGamma22 = 2,
     NSAssetCatalogColorSpaceDisplayP3 = 3,
+    NSAssetCatalogColorSpaceExtendedSRGB = 4,
+    NSAssetCatalogColorSpaceExtendedLinearSRGB = 5,
+    NSAssetCatalogColorSpaceExtendedGray = 6,
 };
 
 // One stored value of a named color: the one for the default appearance, or
-// the one for a dark appearance.
+// the one for a dark appearance. A value that refers to a system color (a class
+// method of NSColor, such as labelColor) names it and also carries the color
+// that name had when the catalog was compiled, in the components.
 @interface NSAssetCatalogColor : NSObject {
 @public
     NSAssetCatalogColorSpace colorSpace;
     BOOL dark;
     NSUInteger componentCount;
     double components[4];
+    NSString *systemColorName; // nil unless the value refers to a system color
 }
 @end
 
