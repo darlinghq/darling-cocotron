@@ -69,6 +69,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSStatusItem
 
+@synthesize view = _view;
+
 #pragma mark Private Methods
 
 
@@ -176,16 +178,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 - (void) setAttributedTitle: (NSAttributedString *) title {
     [_button setAttributedTitle: title];
-}
-
-- (NSView *) view {
-    return _view;
-}
-- (void) setView: (NSView *) view {
-    [_view release];
-    _view = nil;
-    _view = [view copy];
-    // Start capture timer
 }
 
 - (BOOL) highlightMode {
