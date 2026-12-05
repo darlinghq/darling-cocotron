@@ -72,6 +72,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <unistd.h>
 #include <math.h>
 #import <objc/runtime.h>
+#import <objc/objc-internal.h>
 #import "NSGestureRecognizer-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
 
@@ -188,6 +189,8 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (void) _updateOcclusionState;
 - (NSArray *) _willChangeViewAppearanceForVisible: (BOOL) visible;
 - (void) _willOrderOnScreen: (BOOL) visible;
+- (NSResponder *) _currentFirstResponder;
+- (void) _setCurrentFirstResponder: (NSResponder *) responder;
 
 @end
 
@@ -995,7 +998,6 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_title = @"";
     NS_EXTRA(NSWindow, self)->_miniwindowTitle = @"";
     _backgroundColor = [[NSColor windowBackgroundColor] copy];
-    _firstResponder = self;
     NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen = YES;
     NS_EXTRA(NSWindow, self)->_releaseWhenClosed = YES;
     NS_EXTRA(NSWindow, self)->_viewsNeedDisplay = YES;
@@ -1138,6 +1140,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_identifier release];
     [NS_EXTRA(NSWindow, self)->_colorSpace release];
     [NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers release];
+    // A weak slot has to be unregistered before the memory holding it goes.
+    objc_storeWeak((id *) &_firstResponder, nil);
     NS_EXTRA_FREE(NSWindow, self);
     [super dealloc];
 }
@@ -2285,11 +2289,31 @@ static NSArray *onScreenWindowDescriptions(void) {
     return 1.0;
 }
 
+// The window does not retain its first responder. The slot is a zeroing weak reference, so a responder that is
+// deallocated while it is still recorded here (a view that was released without leaving the window, or that was
+// made first responder without ever being in it) cannot be messaged afterwards. An empty slot is the window itself.
+// The SDK declares firstResponder weak. Black-box observation on macOS 10.14.4 and 26.7.3 (x86_64): once the first
+// responder has been deallocated (a view made first responder without being in the window, or a view that refused
+// to resign and was removed), -firstResponder answers the window itself; it also does after -endEditingFor: nil
+// while a field editor was the first responder. Test: tests/appkit-window-first-responder-dealloc.m
+// -objc_storeWeakOrNil stores nil for a responder that is already deallocating (a responder that makes itself the
+// first responder, or ends editing for itself, from its own -dealloc), where objc_storeWeak would abort.
+- (NSResponder *) _currentFirstResponder {
+    NSResponder *responder = objc_loadWeak((id *) &_firstResponder);
+    return responder != nil ? responder : self;
+}
+
+- (void) _setCurrentFirstResponder: (NSResponder *) responder {
+    objc_storeWeakOrNil((id *) &_firstResponder, responder == self ? nil : responder);
+}
+
 - (NSResponder *) firstResponder {
-    if ([_firstResponder isKindOfClass: [NSDrawer class]])
-        return [_firstResponder nextResponder];
+    NSResponder *responder = [self _currentFirstResponder];
+
+    if ([responder isKindOfClass: [NSDrawer class]])
+        return [responder nextResponder];
     else
-        return _firstResponder;
+        return responder;
 }
 
 - (NSButton *) standardWindowButton: (NSWindowButton) value {
@@ -2806,31 +2830,33 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (BOOL) makeFirstResponder: (NSResponder *) responder {
-    if (_firstResponder == responder) {
+    NSResponder *previous = [self _currentFirstResponder];
+
+    if (previous == responder) {
         return YES;
     }
     if ([responder isKindOfClass: [NSControl class]] &&
-        _firstResponder == [(NSControl *) responder currentEditor]) {
+        previous == [(NSControl *) responder currentEditor]) {
         return YES;
     }
 
     // a field editor forgets its control once it resigns, so find the control first
-    NSView *previousView = [NSView _focusRingViewForResponder: _firstResponder];
+    NSView *previousView = [NSView _focusRingViewForResponder: previous];
 
-    if (![_firstResponder resignFirstResponder]) {
+    if (![previous resignFirstResponder]) {
         return NO;
     }
 
-    _firstResponder = responder;
+    [self _setCurrentFirstResponder: responder];
 
-    if ([_firstResponder becomeFirstResponder]) {
+    if ([responder becomeFirstResponder]) {
         [self textInputFirstResponderChanged];
         // the focus rings of both views are drawn by their superviews
         [previousView _focusRingStateChanged];
-        [[NSView _focusRingViewForResponder: _firstResponder] _focusRingStateChanged];
+        [[NSView _focusRingViewForResponder: [self _currentFirstResponder]] _focusRingStateChanged];
         return YES;
     } else {
-        _firstResponder = self;
+        [self _setCurrentFirstResponder: self];
         [self textInputFirstResponderChanged];
         [previousView _focusRingStateChanged];
         return NO;
@@ -2902,8 +2928,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [NSApp _setKeyWindow: self];
     [keyWindow resignKeyWindow];
 
-    if (_firstResponder != self && [_firstResponder respondsToSelector: _cmd])
-        [_firstResponder performSelector: _cmd];
+    NSResponder *responder = [self _currentFirstResponder];
+
+    if (responder != self && [responder respondsToSelector: _cmd])
+        [responder performSelector: _cmd];
 
     [self postNotificationName: NSWindowDidBecomeKeyNotification];
     // controls draw differently in a window that is not key (see NSGraphicsStyle), so redraw them
@@ -2911,8 +2939,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) resignKeyWindow {
-    if (_firstResponder != self && [_firstResponder respondsToSelector: _cmd])
-        [_firstResponder performSelector: _cmd];
+    NSResponder *responder = [self _currentFirstResponder];
+
+    if (responder != self && [responder respondsToSelector: _cmd])
+        [responder performSelector: _cmd];
 
     [self postNotificationName: NSWindowDidResignKeyNotification];
     [[self contentView] setNeedsDisplay: YES];
@@ -2951,8 +2981,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // and a set initial first responder wins in both directions.
 // Test: appkit-window-select-key-view-initial.m
 - (void) selectNextKeyView: sender {
-    if ([_firstResponder isKindOfClass: [NSView class]]) {
-        NSView *view = (NSView *) _firstResponder;
+    NSResponder *responder = [self _currentFirstResponder];
+
+    if ([responder isKindOfClass: [NSView class]]) {
+        NSView *view = (NSView *) responder;
 
         if ([view nextValidKeyView] != nil)
             [self selectKeyViewFollowingView: view];
@@ -2968,8 +3000,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) selectPreviousKeyView: sender {
-    if ([_firstResponder isKindOfClass: [NSView class]]) {
-        NSView *view = (NSView *) _firstResponder;
+    NSResponder *responder = [self _currentFirstResponder];
+
+    if ([responder isKindOfClass: [NSView class]]) {
+        NSView *view = (NSView *) responder;
 
         if ([view previousValidKeyView] != nil)
             [self selectKeyViewPrecedingView: view];
@@ -3118,8 +3152,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) endEditingFor: (id) object {
     if (NS_EXTRA(NSWindow, self)->_currentFieldEditor) {
-        if ((NSResponder *) NS_EXTRA(NSWindow, self)->_currentFieldEditor == _firstResponder) {
-            _firstResponder = object;
+        if ((NSResponder *) NS_EXTRA(NSWindow, self)->_currentFieldEditor == [self _currentFirstResponder]) {
+            [self _setCurrentFirstResponder: object];
             [NS_EXTRA(NSWindow, self)->_currentFieldEditor resignFirstResponder];
         }
         [NS_EXTRA(NSWindow, self)->_currentFieldEditor setDelegate: nil];
@@ -3931,15 +3965,15 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         break;
 
     case NSKeyDown:
-        [_firstResponder keyDown: event];
+        [[self _currentFirstResponder] keyDown: event];
         break;
 
     case NSKeyUp:
-        [_firstResponder keyUp: event];
+        [[self _currentFirstResponder] keyUp: event];
         break;
 
     case NSFlagsChanged:
-        [_firstResponder flagsChanged: event];
+        [[self _currentFirstResponder] flagsChanged: event];
         break;
 
     case NSPlatformSpecific:
@@ -4718,7 +4752,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         NSString *characters = [event charactersIgnoringModifiers];
 
         if ([characters isEqualToString: @" "]) {
-            [_firstResponder tryToPerform: @selector(performClick:) with: nil];
+            [[self _currentFirstResponder] tryToPerform: @selector(performClick:) with: nil];
         } else if ([characters isEqualToString: @"\t"]) {
             if ([event modifierFlags] & NSShiftKeyMask) {
                 [self selectPreviousKeyView: nil];
