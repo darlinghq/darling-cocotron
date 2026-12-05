@@ -532,9 +532,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [self nextKeyView];
 }
 
+// Copies the text of the field editor into the cell. The cell's setters tell the key-value observers of the
+// field about the change, and an observer's read of the old value goes back through -[NSActionCell objectValue]
+// into -validateEditing. The flush is therefore off while it runs, or that read would start another one without
+// end. Text the cell already shows is not stored again, so the read of a value that does not change takes no
+// part in redisplay and observers see no change.
 - (void) validateEditing {
     if (NS_EXTRA(NSTextField, self)->_suppressesEditorFlush)
         return;
+    if (NS_EXTRA(NSControl, self)->_currentEditor) {
+        NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = YES;
+        @try {
+            [self _flushCurrentEditor];
+        } @finally {
+            NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = NO;
+        }
+    }
+}
+
+- (void) _flushCurrentEditor {
     if (NS_EXTRA(NSControl, self)->_currentEditor) {
         NSString *string = [NS_EXTRA(NSControl, self)->_currentEditor string];
         BOOL acceptsString = YES;
@@ -567,11 +583,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     NSAttributedString *text = [textview textStorage];
                     NSAttributedString *attrStr = [[[NSAttributedString alloc]
                             initWithAttributedString: text] autorelease];
-                    [[self selectedCell] setAttributedStringValue: attrStr];
+                    if (![attrStr isEqual: [[self selectedCell] objectValue]])
+                        [[self selectedCell] setAttributedStringValue: attrStr];
                 } else {
                     [[self selectedCell] setStringValue: string];
                 }
-            } else {
+            } else if (![[[self selectedCell] stringValue] isEqualToString: string]) {
                 [[self selectedCell] setStringValue: string];
             }
         }
