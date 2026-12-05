@@ -44,10 +44,14 @@ APPKIT_EXPORT NSTouchBarItemIdentifier const
 
 @interface NSTouchBarItem : NSObject <NSCoding> {
     NSTouchBarItemIdentifier _identifier;
-    NS_LEGACY_IVAR_PAD(_NSTouchBarItemReserved, 28)
+    NS_LEGACY_IVAR_PAD(_NSTouchBarItemReserved, 24)
+    NS_EXTRA_IVARS_BEGIN(NSTouchBarItem)
+        NSTouchBarItemPriority _visibilityPriority;
+    NS_EXTRA_IVARS_END(NSTouchBarItem)
 }
 
 - (instancetype) initWithIdentifier: (NSTouchBarItemIdentifier) identifier;
 @property(readonly, copy) NSTouchBarItemIdentifier identifier;
+@property NSTouchBarItemPriority visibilityPriority;
 
 @end
