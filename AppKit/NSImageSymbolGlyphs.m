@@ -98,15 +98,70 @@ static void drawNetwork(NSRect box, CGFloat line) {
     [path stroke];
 }
 
+// A compass: a circle with a needle along its diagonal.
+static void drawCompass(NSRect box, CGFloat line) {
+    CGFloat side = MIN(NSWidth(box), NSHeight(box));
+    NSRect circle = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
+    NSBezierPath *ring = strokePath(line);
+    [ring appendBezierPathWithOvalInRect: circle];
+    [ring stroke];
+    NSBezierPath *needle = [NSBezierPath bezierPath];
+    [needle moveToPoint: at(circle, 0.76, 0.76)];
+    [needle lineToPoint: at(circle, 0.41, 0.59)];
+    [needle lineToPoint: at(circle, 0.24, 0.24)];
+    [needle lineToPoint: at(circle, 0.59, 0.41)];
+    [needle closePath];
+    [needle fill];
+}
+
+// A classical building: a pediment over four columns on a base.
+static void drawColumns(NSRect box, CGFloat line) {
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, 0.0, 0.72)];
+    [path lineToPoint: at(box, 0.5, 0.95)];
+    [path lineToPoint: at(box, 1.0, 0.72)];
+    [path closePath];
+    [path moveToPoint: at(box, 0.08, 0.6)];
+    [path lineToPoint: at(box, 0.92, 0.6)];
+    for (int column = 0; column < 4; column++) {
+        CGFloat x = 0.18 + 0.213 * column;
+        [path moveToPoint: at(box, x, 0.52)];
+        [path lineToPoint: at(box, x, 0.27)];
+    }
+    [path moveToPoint: at(box, 0.05, 0.17)];
+    [path lineToPoint: at(box, 0.95, 0.17)];
+    [path stroke];
+}
+
+// A laptop with a small headset in front of it: a screen over a base line, and a filled visor.
+static void drawLaptopHeadset(NSRect box, CGFloat line) {
+    NSRect screen = NSMakeRect(NSMinX(box) + 0.1 * NSWidth(box), NSMinY(box) + 0.38 * NSHeight(box),
+                               0.8 * NSWidth(box), 0.54 * NSHeight(box));
+    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: screen xRadius: NSWidth(box) / 14.0
+                                                            yRadius: NSWidth(box) / 14.0];
+    [outline setLineWidth: line];
+    [outline stroke];
+    NSBezierPath *base = strokePath(line);
+    [base moveToPoint: at(box, 0.0, 0.28)];
+    [base lineToPoint: at(box, 1.0, 0.28)];
+    [base stroke];
+    NSRect visor = NSMakeRect(NSMinX(box) + 0.55 * NSWidth(box), NSMinY(box) + 0.04 * NSHeight(box),
+                              0.4 * NSWidth(box), 0.18 * NSHeight(box));
+    [[NSBezierPath bezierPathWithRoundedRect: visor xRadius: NSHeight(visor) / 2 yRadius: NSHeight(visor) / 2] fill];
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
+    { "building.columns", drawColumns },
     { "eject.fill", drawEjectFill },
     { "folder", drawFolder },
     { "globe", drawNetwork },
+    { "macbook.and.vision.pro", drawLaptopHeadset },
     { "network", drawNetwork },
     { "plus.square", drawPlusSquare },
+    { "safari", drawCompass },
 };
 
 static GlyphDrawer drawerForName(NSString *name) {
@@ -125,6 +180,7 @@ static const struct {
 } adwaitaSymbols[] = {
     { "antenna.radiowaves.left.and.right", "network-wireless-signal-excellent-symbolic" },
     { "apple.intelligence", "star-new-symbolic" },
+    { "apple.terminal", "utilities-terminal-symbolic" },
     { "arrow.clockwise", "view-refresh-symbolic" },
     { "arrow.counterclockwise", "edit-undo-symbolic" },
     { "arrow.up.and.down.text.horizontal", "view-sort-descending-symbolic" },
@@ -219,6 +275,7 @@ static const struct {
     { "stop", "media-playback-stop-symbolic" },
     { "stop.fill", "media-playback-stop-symbolic" },
     { "tag", "bookmark-new-symbolic" },
+    { "terminal", "utilities-terminal-symbolic" },
     { "text.page", "document-new-symbolic" },
     { "text.quote", "format-text-rich-symbolic" },
     { "textformat", "format-text-rich-symbolic" },

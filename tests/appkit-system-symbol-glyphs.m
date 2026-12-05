@@ -108,6 +108,55 @@ int main(void) {
         CHECK(clearAround(ruler, 4, 4));
     }
 
+    // terminal and apple.terminal are drawn with Adwaita's utilities-terminal-symbolic, which fills the bitmap: a frame
+    // with a prompt chevron and a cursor bar inside.
+    NSBitmapImageRep *terminal = render(@"terminal");
+    CHECK(terminal != nil);
+    if (terminal != nil) {
+        CHECK(inkAround(terminal, 16, 2));     // top of the frame
+        CHECK(inkAround(terminal, 2, 16));     // left side of the frame
+        CHECK(inkAround(terminal, 10, 16));    // the chevron
+        CHECK(inkAround(terminal, 17, 20));    // the cursor bar
+        CHECK(clearAround(terminal, 16, 8));
+        CHECK(clearAround(terminal, 23, 14));
+        CHECK(sameBitmap(terminal, render(@"apple.terminal")));
+    }
+
+    // Darling's own drawings of names an application asks for (not Apple's artwork, not an observation of it).
+    // The checks pin where the 32 x 32 bitmap has ink and where it has none (the drawing is inset by three pixels).
+
+    NSBitmapImageRep *compass = render(@"safari");
+    CHECK(compass != nil);
+    if (compass != nil) {
+        CHECK(inkAround(compass, 16, 16));
+        CHECK(inkAround(compass, 16, 4));
+        CHECK(clearAround(compass, 8, 16));
+        CHECK(clearAround(compass, 2, 2));
+    }
+
+    NSBitmapImageRep *columns = render(@"building.columns");
+    CHECK(columns != nil);
+    if (columns != nil) {
+        CHECK(inkAround(columns, 16, 5));
+        CHECK(inkAround(columns, 8, 16));
+        CHECK(inkAround(columns, 16, 25));
+        CHECK(inkAround(columns, 19, 16));
+        CHECK(inkAround(columns, 24, 16));
+        CHECK(clearAround(columns, 10, 18));   // between the first two columns
+        CHECK(clearAround(columns, 16, 7));    // inside the pediment
+    }
+
+    NSBitmapImageRep *laptop = render(@"macbook.and.vision.pro");
+    CHECK(laptop != nil);
+    if (laptop != nil) {
+        CHECK(inkAround(laptop, 16, 6));
+        CHECK(inkAround(laptop, 10, 22));
+        CHECK(inkAround(laptop, 24, 26));
+        CHECK(clearAround(laptop, 16, 12));
+        CHECK(clearAround(laptop, 8, 26));
+        CHECK(clearAround(laptop, 2, 2));
+    }
+
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
     static const char *const variants[][2] = {
