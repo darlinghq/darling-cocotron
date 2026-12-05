@@ -200,6 +200,7 @@ static const struct {
     { "point.3.connected.trianglepath.dotted", "network-workgroup-symbolic" },
     { "printer", "document-print-symbolic" },
     { "questionmark.circle", "system-help-symbolic" },
+    { "questionmark.diamond", "system-help-symbolic" },
     { "record", "media-record-symbolic" },
     { "rectangle.split.3x1", "view-dual-symbolic" },
     { "share", "document-send-symbolic" },
