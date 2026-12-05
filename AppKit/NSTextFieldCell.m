@@ -33,6 +33,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextFieldCell.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+// NSActionCell's private flush of the field editor into the cell.
+@interface NSActionCell (NSTextFieldCellEditing)
+- (void) _validateEditing;
+@end
+
 @implementation NSTextFieldCell
 
 NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInputSourceLocales, NSArray *, allowedInputSourceLocales, setAllowedInputSourceLocales:)
@@ -280,6 +285,9 @@ static BOOL isSystemTextColor(NSColor *color) {
 }
 
 - (NSAttributedString *) attributedStringValue {
+    // Reading the value validates the editing, as NSActionCell's readers do: this override replaces NSActionCell's.
+    [self _validateEditing];
+
     // On an emphasized (dark) background, as in a selected row of a table, a borderless, transparent cell
     // draws its system text colour as the selected text colour.
     BOOL onDarkBackground = [self isEnabled] && [self backgroundStyle] == NSBackgroundStyleEmphasized &&
