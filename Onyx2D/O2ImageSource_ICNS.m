@@ -725,13 +725,22 @@ static bool isPNGElementType(uint32_t type) {
     _maskNodes = NULL;
 
     // The images are listed from the largest to the smallest, equal sizes in file order.
-    [_images sortWithOptions: NSSortStable
-             usingComparator: ^NSComparisonResult(O2Image *a, O2Image *b) {
-                 size_t areaA = O2ImageGetWidth(a) * O2ImageGetHeight(a);
-                 size_t areaB = O2ImageGetWidth(b) * O2ImageGetHeight(b);
+    for (NSUInteger i = 1; i < [_images count]; i++) {
+        O2Image *moving = [[_images objectAtIndex: i] retain];
+        size_t area = O2ImageGetWidth(moving) * O2ImageGetHeight(moving);
+        NSUInteger j = i;
 
-                 return areaA == areaB ? NSOrderedSame : (areaA > areaB ? NSOrderedAscending : NSOrderedDescending);
-             }];
+        while (j > 0) {
+            O2Image *before = [_images objectAtIndex: j - 1];
+
+            if (O2ImageGetWidth(before) * O2ImageGetHeight(before) >= area)
+                break;
+            [_images replaceObjectAtIndex: j withObject: before];
+            j--;
+        }
+        [_images replaceObjectAtIndex: j withObject: moving];
+        [moving release];
+    }
 }
 
 - (void) parseIfNeeded {

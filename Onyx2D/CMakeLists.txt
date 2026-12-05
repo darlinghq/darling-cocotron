@@ -171,3 +171,40 @@ add_framework(Onyx2D
 		fontconfig
 		jpeg png tiff gif
 )
+
+# The ppc slice (opt-in, see cmake/darling_ppc.cmake): the same sources, built with the GCC cross toolchain from a copy
+# without the annotations clang accepts and GCC does not. The host libraries (FreeType, libpng, libtiff, libjpeg,
+# giflib, fontconfig) are reached through the wrap_elf wrappers (src/native), as in the other slices.
+if (DARLING_PPC)
+	set(o2_ppc_mirror "${CMAKE_CURRENT_BINARY_DIR}/ppc-mirror/onyx2d")
+	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
+	set(fnd_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/foundation/ppc-mirror/foundation")
+	set(onyx2d_ppc_sources "")
+	foreach (source IN LISTS Onyx2D_sources)
+		list(APPEND onyx2d_ppc_sources "${o2_ppc_mirror}/${source}")
+	endforeach ()
+	darling_ppc_mirror(onyx2d_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}" "${o2_ppc_mirror}" BYPRODUCTS ${onyx2d_ppc_sources})
+	darling_ppc_library(Onyx2D
+		SOURCES ${onyx2d_ppc_sources}
+		COMPILE_DEPENDS "${o2_ppc_mirror}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp" "${fnd_ppc_mirror}.stamp"
+		DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
+			-DOBJC_OLD_DISPATCH_PROTOTYPES=1
+		INCLUDE_DIRECTORIES
+			"${o2_ppc_mirror}" "${o2_ppc_mirror}/include" "${o2_ppc_mirror}/include/Onyx2D"
+			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+		COMPILE_OPTIONS
+			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
+			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+		OUTPUT_NAME Onyx2D
+		INSTALL_NAME /System/Library/Frameworks/Onyx2D.framework/Versions/A/Onyx2D
+		LIBRARIES system launch system_notify system_asl system_dnssd system_kernel system_c system_malloc
+			system_pthread platform system_dyld compiler_rt macho keymgr unwind system_m system_blocks system_info
+			system_coreservices CoreFoundation objc Foundation z ColorSync
+			FreeType fontconfig jpeg png tiff gif
+		STATIC_LIBGCC
+		# __darling_vchroot_expand is looked up weakly (the ppc slice has no virtual chroot)
+		ALLOW_UNDEFINED)
+	add_dependencies(Onyx2D_ppc onyx2d_ppc_mirror_target cf_ppc_mirror foundation_ppc_mirror_target)
+	darling_ppc_merge(Onyx2D Onyx2D)
+endif ()

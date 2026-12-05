@@ -177,13 +177,17 @@ CGColorRef CGStyleGetColor(CGStyleRef style) {
 // black at one third alpha (documented).
 static CGColorRef defaultShadowColor(void) {
     static CGColorRef color;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+    // created once (pthread_mutex: the ppc slice has no libdispatch)
+    pthread_mutex_lock(&lock);
+    if (color == NULL) {
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
         CGFloat components[4] = {0, 0, 0, 1.0 / 3.0};
         color = CGColorCreate(space, components);
         CGColorSpaceRelease(space);
-    });
+    }
+    pthread_mutex_unlock(&lock);
     return color;
 }
 

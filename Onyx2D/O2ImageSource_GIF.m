@@ -85,12 +85,12 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     // The pixel size is that of the image createImageAtIndex: makes for this
     // frame.
     GifImageDesc *desc = &_gif->SavedImages[index].ImageDesc;
-    return (CFDictionaryRef)[@{
-        kO2ImagePropertyPixelWidth : @(desc->Width),
-        kO2ImagePropertyPixelHeight : @(desc->Height),
-        kO2ImagePropertyDPIWidth : @(72),
-        kO2ImagePropertyDPIHeight : @(72)
-    } retain];
+    return (CFDictionaryRef)[[NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithInt: desc->Width], kO2ImagePropertyPixelWidth,
+        [NSNumber numberWithInt: desc->Height], kO2ImagePropertyPixelHeight,
+        [NSNumber numberWithInt: 72], kO2ImagePropertyDPIWidth,
+        [NSNumber numberWithInt: 72], kO2ImagePropertyDPIHeight,
+        nil] retain];
 }
 
 - (O2Image *) createImageAtIndex: (NSUInteger) index

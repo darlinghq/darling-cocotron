@@ -909,17 +909,19 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
 // the named destinations, as the name tree of the catalog's Names dictionary,
 // whose keys must be in byte order
+static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
+    NSData *x = [(NSString *)a dataUsingEncoding: NSUTF8StringEncoding];
+    NSData *y = [(NSString *)b dataUsingEncoding: NSUTF8StringEncoding];
+    int order = memcmp([x bytes], [y bytes], MIN([x length], [y length]));
+    if (order == 0)
+        return [x length] < [y length] ? NSOrderedAscending : ([x length] > [y length] ? NSOrderedDescending : NSOrderedSame);
+    return order < 0 ? NSOrderedAscending : NSOrderedDescending;
+}
+
 - (void) encodeDestinations {
     if ([_destinations count] == 0)
         return;
-    NSArray *names = [[_destinations allKeys] sortedArrayUsingComparator: ^NSComparisonResult(NSString *a, NSString *b) {
-        NSData *x = [a dataUsingEncoding: NSUTF8StringEncoding];
-        NSData *y = [b dataUsingEncoding: NSUTF8StringEncoding];
-        int order = memcmp([x bytes], [y bytes], MIN([x length], [y length]));
-        if (order == 0)
-            return [x length] < [y length] ? NSOrderedAscending : ([x length] > [y length] ? NSOrderedDescending : NSOrderedSame);
-        return order < 0 ? NSOrderedAscending : NSOrderedDescending;
-    }];
+    NSArray *names = [[_destinations allKeys] sortedArrayUsingFunction: O2PDFDestinationNameOrder context: NULL];
     O2PDFArray *pairs = [O2PDFArray pdfArray];
     for (NSString *name in names) {
         [pairs addObject: [O2PDFString pdfObjectWithString: name]];

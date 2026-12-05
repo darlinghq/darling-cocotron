@@ -276,3 +276,45 @@ endfunction(add_backend)
 
 add_subdirectory(X11.backend)
 add_subdirectory(Wayland.backend)
+
+# The ppc slice (opt-in, see cmake/darling_ppc.cmake): the same sources, built with the GCC cross toolchain from a copy
+# without the annotations clang accepts and GCC does not. Cairo is reached through its wrap_elf wrapper.
+if (DARLING_PPC)
+	set(cg_ppc_mirror "${CMAKE_CURRENT_BINARY_DIR}/ppc-mirror/coregraphics")
+	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
+	set(fnd_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/foundation/ppc-mirror/foundation")
+	set(o2_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/Onyx2D/ppc-mirror/onyx2d")
+	set(coregraphics_ppc_sources "")
+	foreach (source IN LISTS CoreGraphics_sources)
+		# The window server interface (CGS*, CPS), the event, display, screen refresh and OpenGL surface parts are built on Blocks,
+		# libdispatch and the window system of the host; they are not part of the ppc slice yet
+		if (NOT source MATCHES "^(CGS[A-Z.]|CPS|CGEvent|CGDirectDisplay|CGDisplayStream|CGScreenRefresh|CGIOSurfaceContext|CGLPixelSurface|src/)")
+			list(APPEND coregraphics_ppc_sources "${cg_ppc_mirror}/${source}")
+		endif ()
+	endforeach ()
+	darling_ppc_mirror(coregraphics_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}" "${cg_ppc_mirror}" BYPRODUCTS ${coregraphics_ppc_sources})
+	darling_ppc_library(CoreGraphics
+		SOURCES ${coregraphics_ppc_sources}
+		COMPILE_DEPENDS "${cg_ppc_mirror}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp" "${fnd_ppc_mirror}.stamp"
+			"${o2_ppc_mirror}.stamp"
+		DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
+			-DOBJC_OLD_DISPATCH_PROTOTYPES=1
+		INCLUDE_DIRECTORIES
+			"${cg_ppc_mirror}" "${cg_ppc_mirror}/include" "${cg_ppc_mirror}/include/CoreGraphics"
+			"${o2_ppc_mirror}" "${o2_ppc_mirror}/include" "${o2_ppc_mirror}/include/Onyx2D"
+			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+		COMPILE_OPTIONS
+			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
+			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+		OUTPUT_NAME CoreGraphics
+		INSTALL_NAME /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+		COMPATIBILITY_VERSION 64.0.0
+		CURRENT_VERSION 1070.22.0
+		LIBRARIES system launch system_notify system_asl system_dnssd system_kernel system_c system_malloc
+			system_pthread platform system_dyld compiler_rt macho keymgr unwind system_m system_blocks system_info
+			system_coreservices CoreFoundation objc Foundation Onyx2D ColorSync
+		STATIC_LIBGCC)
+	darling_ppc_merge(CoreGraphics CoreGraphics)
+	add_dependencies(CoreGraphics_ppc coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target cf_ppc_mirror foundation_ppc_mirror_target)
+endif ()
