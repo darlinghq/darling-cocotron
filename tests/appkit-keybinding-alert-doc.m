@@ -46,8 +46,8 @@ static int failures = 0;
 @end
 
 @interface NSDocumentController (TestSPI)
-- (void) _resolveRecentDocumentsForKey: (NSString *) key
-                   asynchronousUpdater: (void (^)(NSArray *)) updater;
+- (NSArray *) _resolveRecentDocumentsForKey: (NSString *) key
+                        asynchronousUpdater: (void (^)(NSArray *)) updater;
 @end
 
 @interface TighteningTextFieldSubclass : NSTextField {
@@ -242,23 +242,44 @@ static void testDocumentControllerResolveRecentDocuments(void) {
 
     __block BOOL called = NO;
     __block NSArray *resolved = nil;
-    [controller _resolveRecentDocumentsForKey: key
-                          asynchronousUpdater: ^(NSArray *urls) {
-                              called = YES;
-                              resolved = [urls copy];
-                          }];
-    // QUIRK (black-box observation on macOS 26.7.3 and 10.14.4): the updater runs later, on the main run loop.
+    __block BOOL calledOnMainThread = NO;
+    NSArray *returned = [controller _resolveRecentDocumentsForKey: key
+                                              asynchronousUpdater: ^(NSArray *urls) {
+                                                  called = YES;
+                                                  calledOnMainThread = [NSThread isMainThread];
+                                                  resolved = [urls copy];
+                                              }];
+    // QUIRK (black-box observation on macOS 26.1): the method returns an empty array immediately and the updater has
+    // not run yet. That a custom key of path strings later calls the updater with URLs is our design: 26.1 never
+    // called it for such a key (the unset-key case below pins the observed call).
+    CHECK(returned != nil && [returned isKindOfClass: [NSArray class]] && [returned count] == 0);
     CHECK(!called);
     [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
     CHECK(called);
+    CHECK(calledOnMainThread);
     CHECK([resolved count] == 2);
     CHECK([[resolved objectAtIndex: 0] isKindOfClass: [NSURL class]]);
     CHECK([[[resolved objectAtIndex: 0] path] isEqualToString: @"/tmp/doc-one.txt"]);
     CHECK([[[resolved objectAtIndex: 1] path] isEqualToString: @"/tmp/doc-two.txt"]);
     [resolved release];
 
-    // A nil updater is ignored (a nil key is not exercised: it crashes on macOS 26.7.3).
-    [controller _resolveRecentDocumentsForKey: key asynchronousUpdater: nil];
+    // QUIRK (black-box observation on macOS 26.1, unset key): empty array returned at once, then one updater call on
+    // the main thread.
+    __block int missingCalls = 0;
+    __block BOOL missingOnMain = NO;
+    NSArray *missingReturn = [controller _resolveRecentDocumentsForKey: @"TestRecentDocumentsMissingKey"
+                                                  asynchronousUpdater: ^(NSArray *urls) {
+                                                      missingCalls++;
+                                                      missingOnMain = [NSThread isMainThread];
+                                                  }];
+    CHECK(missingReturn != nil && [missingReturn isKindOfClass: [NSArray class]] && [missingReturn count] == 0);
+    CHECK(missingCalls == 0);
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+    CHECK(missingCalls == 1 && missingOnMain);
+
+    // A nil updater is ignored (not observed on macOS; a nil key is not exercised).
+    NSArray *nilUpdaterReturn = [controller _resolveRecentDocumentsForKey: key asynchronousUpdater: nil];
+    CHECK(nilUpdaterReturn != nil && [nilUpdaterReturn isKindOfClass: [NSArray class]] && [nilUpdaterReturn count] == 0);
 
     [defaults removeObjectForKey: key];
 }
