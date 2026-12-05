@@ -74,6 +74,8 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
         CGFloat _editingCellPadding;
         id _dropItem;                       // the drop being validated, as setDropItem:dropChildIndex: may change it
         NSInteger _dropChildIndex;
+        NSMutableArray *_retainedItems;     // the items the data source returned, kept alive while stronglyReferencesItems
+        BOOL _doesNotRetainItems;           // stronglyReferencesItems is NO (the default is YES, so the flag is inverted)
     NS_EXTRA_IVARS_END(NSOutlineView)
 }
 
@@ -92,6 +94,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
 @property(nonatomic) BOOL autoresizesOutlineColumn;
 @property(nonatomic) BOOL indentationMarkerFollowsCell;
 @property(nonatomic) BOOL autosaveExpandedItems;
+@property(nonatomic) BOOL stronglyReferencesItems API_AVAILABLE(macos(10.12));
 
 
 

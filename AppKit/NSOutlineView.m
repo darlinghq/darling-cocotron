@@ -119,6 +119,18 @@ static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
     return (BOOL)((unsigned) NSMapGet(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item));
 }
 
+// The outline view retains and releases the objects its data source returns while stronglyReferencesItems is YES (the
+// documented default for applications linked on macOS 10.12 or later). The map tables hold the items by address, so this
+// array is what keeps them alive: the last load's items, replaced by loadRootItem once the new tables are built, plus the
+// items expandItem: / collapseItem: were given.
+static inline void retainItem(NSOutlineView *self, id item) {
+    if (item == nil || NS_EXTRA(NSOutlineView, self)->_doesNotRetainItems)
+        return;
+    if (NS_EXTRA(NSOutlineView, self)->_retainedItems == nil)
+        NS_EXTRA(NSOutlineView, self)->_retainedItems = [[NSMutableArray alloc] init];
+    [NS_EXTRA(NSOutlineView, self)->_retainedItems addObject: item];
+}
+
 // The root item is nil, and a nil key in a map table is not portable: Apple's
 // Foundation crashes on it. Key the root's child count by a placeholder object.
 static id rootItemKey(void) {
@@ -137,6 +149,7 @@ static inline NSInteger numberOfChildrenOfItemAndReload(NSOutlineView *self,
     if (!reload)
         result = (NSInteger) NSMapGet(NS_EXTRA(NSOutlineView, self)->_itemToNumberOfChildren, key);
     else {
+        retainItem(self, item);
         result = usesDataSourceContent(self)
                          ? [self->_dataSource outlineView: self
                                    numberOfChildrenOfItem: item]
@@ -298,6 +311,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     [_markerCell release];
     [_outlineTableColumn release];
     [NS_EXTRA(NSOutlineView, self)->_dropItem release];
+    [NS_EXTRA(NSOutlineView, self)->_retainedItems release];
 
     NS_EXTRA_FREE(NSOutlineView, self);
     [super dealloc];
@@ -379,6 +393,20 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     return NS_EXTRA(NSOutlineView, self)->_indentationMarkerFollowsCell;
 }
 
+- (BOOL) stronglyReferencesItems {
+    return !NS_EXTRA(NSOutlineView, self)->_doesNotRetainItems;
+}
+
+- (void) setStronglyReferencesItems: (BOOL) flag {
+    if (flag == !NS_EXTRA(NSOutlineView, self)->_doesNotRetainItems)
+        return;
+    // The items already in the tables are only retained by loads made while the property is YES: with NO they stay held
+    // until the next load (they may be the only reference), and with YES the next load retains them.
+    NS_EXTRA(NSOutlineView, self)->_doesNotRetainItems = !flag;
+    if (flag)
+        [self invalidateRowCache];
+}
+
 - (BOOL) autosaveExpandedItems {
     return NS_EXTRA(NSOutlineView, self)->_autosaveExpandedItems;
 }
@@ -428,6 +456,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
                               object: self
                             userInfo: userInfo];
 
+        retainItem(self, item);
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item, (void *) YES);
 
         [self invalidateRowCache];
@@ -539,6 +568,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
                               object: self
                             userInfo: userInfo];
 
+        retainItem(self, item);
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item, (void *) NO);
 
         [self invalidateRowCache];
@@ -856,6 +886,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     for (i = 0; i < numberOfChildren; ++i) {
         id child = childOfItemAtIndex(self, item, i);
 
+        retainItem(self, child);
         NSHashRemove(removeItems, child);
 
         //   NSLog(@"got child %@ for row %d, level %d", child, *rowCountPtr,
@@ -881,6 +912,11 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
         return;
     NS_EXTRA(NSOutlineView, self)->_isBuildingCache = YES;
 
+    // The previous items stay alive until the new tables are built: the expansion state is keyed by their addresses.
+    NSMutableArray *previousItems = NS_EXTRA(NSOutlineView, self)->_retainedItems;
+    NS_EXTRA(NSOutlineView, self)->_retainedItems = nil;
+    BOOL loaded = NO;
+
     [self _resetMapTables];
     NS_EXTRA(NSOutlineView, self)->_numberOfCachedRows = 0;
 
@@ -904,8 +940,17 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
         while ((key = NSNextHashEnumeratorItem(&state)) != NULL)
             NSMapRemove(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, key);
         NS_EXTRA(NSOutlineView, self)->_rowCacheValid = YES;
+        loaded = YES;
     } @finally {
         NSFreeHashTable(removeItems);
+        if (!loaded && previousItems != nil) {
+            // The data source threw: the expansion state was not pruned, so it may still be keyed by the old items.
+            if (NS_EXTRA(NSOutlineView, self)->_retainedItems != nil)
+                [previousItems addObjectsFromArray: NS_EXTRA(NSOutlineView, self)->_retainedItems];
+            [NS_EXTRA(NSOutlineView, self)->_retainedItems release];
+            NS_EXTRA(NSOutlineView, self)->_retainedItems = previousItems;
+        } else
+            [previousItems release];
         NS_EXTRA(NSOutlineView, self)->_isBuildingCache = NO;
     }
 }
