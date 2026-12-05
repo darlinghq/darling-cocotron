@@ -1,8 +1,8 @@
 /*
  * Copyright (C) 2026 Lubos Dolezel
  *
- * NSTextView in a window: following links, the delegate's say over the context
- * menu and the spelling state, and substitutions in typed text. Expected
+ * NSTextView in a window: the caret a press places, following links, the delegate's
+ * say over the context menu and the spelling state, and substitutions in typed text. Expected
  * behaviour was observed on macOS 10.14.4 and 26.7.3. Needs a window server.
  */
 #import <AppKit/AppKit.h>
@@ -205,10 +205,56 @@ static void testTypedSubstitution(void)
     [window release];
 }
 
+@interface PressRecordingView : NSTextView {
+@public
+    NSRange firstPressRange;
+    BOOL recorded;
+}
+@end
+
+@implementation PressRecordingView
+- (void) setSelectedRange: (NSRange) range affinity: (NSSelectionAffinity) affinity stillSelecting: (BOOL) stillSelecting
+{
+    if (!recorded && stillSelecting) {
+        recorded = YES;
+        firstPressRange = range;
+    }
+    [super setSelectedRange: range affinity: affinity stillSelecting: stillSelecting];
+}
+@end
+
+// A plain press puts a caret under the pointer from the first moment; it is not widened by anything the press
+// has not measured yet.
+static void testPressPlacesCaret(void)
+{
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 400, 200)
+                                                   styleMask: NSTitledWindowMask
+                                                     backing: NSBackingStoreBuffered
+                                                       defer: NO];
+    PressRecordingView *view = [[PressRecordingView alloc] initWithFrame: NSMakeRect(0, 0, 400, 200)];
+    [[window contentView] addSubview: view];
+    [view release];
+    [view setFont: [NSFont systemFontOfSize: 12]];
+    [view setString: @"om.exampleom.exampleo"];
+    [view setSelectedRange: NSMakeRange(0, [[view string] length])];
+
+    NSPoint point = windowPointOfCharacter(view, 4);
+    click(view, window, point, 1);
+    expect(view->recorded && view->firstPressRange.length == 0,
+           "the selection set by the press itself is a caret");
+    expect([view selectedRange].length == 0 && [view selectedRange].location <= 5,
+           "after the release the selection is a caret at the pointer");
+
+    [view insertText: @"X"];
+    expect([[view string] length] == 22, "typing after the click inserts one character and replaces nothing");
+    [window release];
+}
+
 int main(void)
 {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        testPressPlacesCaret();
         testLinks();
         testMenuAndSpelling();
         testTypedSubstitution();
