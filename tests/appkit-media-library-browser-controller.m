@@ -30,6 +30,17 @@ int main(void)
         expect(controller.mediaLibraries == (NSMediaLibraryAudio | NSMediaLibraryMovie),
                @"the media libraries are kept");
 
+        // The option values of the public SDK header.
+        expect(NSMediaLibraryAudio == 1 && NSMediaLibraryImage == 2 && NSMediaLibraryMovie == 4,
+               @"the media library option values");
+
+        // visible is a read-write property: the setter exists.
+        expect([controller respondsToSelector:@selector(setVisible:)], @"the controller has a visible setter");
+        controller.visible = YES;
+        expect(![controller isVisible], @"showing does not make a panel that does not exist visible");
+        controller.visible = NO;
+        expect(![controller isVisible], @"hiding leaves the panel invisible");
+
         [controller togglePanel:nil];
         expect(![controller isVisible], @"toggling does not show a panel that does not exist");
         NSLog(@"PASS: NSMediaLibraryBrowserController");

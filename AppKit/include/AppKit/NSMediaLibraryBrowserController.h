@@ -20,7 +20,7 @@
 #import <AppKit/AppKitExport.h>
 #import <Foundation/Foundation.h>
 
-// The documentation gives no case names or values here: both are a GUESS.
+// Names and values as in the public macOS SDK (macOS 10.9 and later).
 typedef NS_OPTIONS(NSUInteger, NSMediaLibrary) {
     NSMediaLibraryAudio = 1 << 0,
     NSMediaLibraryImage = 1 << 1,
@@ -37,7 +37,7 @@ APPKIT_EXPORT
 
 @property NSRect frame;
 @property NSMediaLibrary mediaLibraries;
-@property(readonly, getter=isVisible) BOOL visible;
+@property(getter=isVisible) BOOL visible;
 
 - (void) togglePanel: (id) sender;
 

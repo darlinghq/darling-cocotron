@@ -20,8 +20,8 @@
 #import <AppKit/NSMediaLibraryBrowserController.h>
 #import "NSStubForwarding-Private.h"
 
-// There is no media browser panel: it is never visible, and toggling it is
-// logged once.
+// There is no media browser panel: it is never visible, and showing or
+// toggling it is logged once.
 @implementation NSMediaLibraryBrowserController
 @synthesize frame = _frame;
 @synthesize mediaLibraries = _mediaLibraries;
@@ -37,6 +37,11 @@
 
 - (BOOL) isVisible {
     return NO;
+}
+
+- (void) setVisible: (BOOL) visible {
+    if (visible)
+        NSStubLogUnimplementedOnce([self class], _cmd);
 }
 
 - (void) togglePanel: (id) sender {
