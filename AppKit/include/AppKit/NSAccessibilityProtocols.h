@@ -39,7 +39,7 @@
 
 @end
 
-// The property-based accessibility API (macOS 10.10). NSView, NSWindow, NSCell, NSMenuItem
+// The property-based accessibility API (macOS 10.10). NSView, NSWindow, NSCell, NSMenu, NSMenuItem
 // and NSApplication implement these; there is no assistive-technology backend behind them.
 @protocol NSAccessibility <NSObject>
 
