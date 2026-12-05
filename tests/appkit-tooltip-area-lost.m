@@ -6,7 +6,8 @@
 // A tool tip ends when the pointer leaves the area that raised it. A view may replace that area (-setToolTip: again,
 // removing the tool tips) while the tool tip waits to show or is shown; the area the pointer left is then not the
 // window's any more and no exit is seen, so the tool tip window must be taken away anyway, and a delayed tool tip of
-// a lost area must not show at all, and a replacement area under the pointer starts its own delay.
+// a lost area must not show at all, and a replacement area under the pointer starts its own delay. A window that is
+// ordered out or closed takes its tool tip with it.
 // Build without ARC. Prints PASS and exits 0 on success.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -153,13 +154,49 @@ static void testKeptAreaShowsAndExits(void) {
     [win release];
 }
 
+// Long enough for the shortened tool tip delay set in main() to pass.
+static void spin(void) {
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+}
+
+// A window that leaves the screen takes its tool tip with it, shown or still waiting to show: the window gets no
+// more pointer events that could end it.
+static void testOrderedOutWindowTakesToolTip(void) {
+    NSView *view;
+    ProbeWindow *win = makeWindow(&view);
+    NSWindow *tip = sharedTip();
+
+    // the window closes while the delayed show is still to come
+    enter(win);
+    [win close];
+    spin();
+    CHECK(![tip isVisible]);
+    CHECK(trackingAreaOf(tip) == nil);
+    [win release];
+
+    // the window is ordered out while the tool tip is shown
+    win = makeWindow(&view);
+    enter(win);
+    spin();
+    CHECK([tip isVisible]);
+    [win orderOut: nil];
+    CHECK(![tip isVisible]);
+    CHECK(trackingAreaOf(tip) == nil);
+
+    [win close];
+    [win release];
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        // tool tips show 50 ms after the pointer enters (registration domain only, nothing is written)
+        [[NSUserDefaults standardUserDefaults] registerDefaults: @{@"NSInitialToolTipDelay": @50}];
         testLostAreaWhileShown();
         testLostAreaBeforeDelayedShow();
         testReplacedAreaUnderPointerIsRearmed();
         testKeptAreaShowsAndExits();
+        testOrderedOutWindowTakesToolTip();
     }
     if (failures) {
         fprintf(stderr, "FAILED %d\n", failures);

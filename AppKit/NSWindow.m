@@ -3457,14 +3457,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
     if (!toolTipsAllowed) {
         // We have to do this here as Area handling won't even recignize
-        // ToolTips now.
-        NSToolTipWindow *toolTipWindow = [NSToolTipWindow sharedToolTipWindow];
-
-        [NSObject
-                cancelPreviousPerformRequestsWithTarget: toolTipWindow
-                                               selector: @selector(orderFront:)
-                                                 object: nil];
-        [toolTipWindow orderOut: nil];
+        // ToolTips now. Dismissing also lets go of the area the tool tip window keeps.
+        [[NSToolTipWindow sharedToolTipWindow] _dismiss];
     }
 }
 
@@ -3480,6 +3474,15 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return;
     [self _resetTrackingAreas];
     if ([NS_EXTRA(NSWindow, self)->_trackingAreas indexOfObjectIdenticalTo: area] == NSNotFound)
+        [toolTipWindow _dismiss];
+}
+
+// A window that leaves the screen takes its tool tip with it, shown or waiting to show: no pointer event of the
+// window would end it later.
+- (void) _dismissToolTipOfWindow {
+    NSToolTipWindow *toolTipWindow = [NSToolTipWindow _existingSharedToolTipWindow];
+
+    if (toolTipWindow != nil && [toolTipWindow _trackingWindow] == self)
         [toolTipWindow _dismiss];
 }
 
@@ -3613,6 +3616,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self _willOrderOnScreen: NO];
         appearance = [self _willChangeViewAppearanceForVisible: NO];
         NS_EXTRA(NSWindow, self)->_isVisible = NO;
+        [self _dismissToolTipOfWindow];
         [[self platformWindow] hideWindow];
         // A window that the application closes reports through its close
         // notification instead.
