@@ -18,12 +18,15 @@
 // lists (attribute 17 is the rendition identifier), KEYFORMAT lists the
 // attribute order of rendition keys, APPEARANCEKEYS names appearance values,
 // and RENDITIONS maps keys to "CTSI" renditions. A color rendition (layout
-// 1009) carries a "COLR" record: a tag, a version, the color space (the low
-// byte of the third word), the component count and the components as
-// little-endian doubles.
-// Layout reference: the BSD-licensed libbom/libcar format headers of xcbuild;
-// the color space numbers and component layout were checked against catalogs
-// compiled from our own inputs.
+// 1009) carries a "COLR" record: a tag, a version, a word of which the low byte is the color space and the other
+// bytes are flags (so far 0 or 1), the component count and the components as little-endian doubles. Color space codes 1 to 6 are sRGB,
+// gray (gamma 2.2, two components), Display P3, extended sRGB, extended linear sRGB and extended gray (two
+// components). The flags are 1 for a color that refers to a system color: the record then ends with a second
+// record of the same kind (a tag, a version of 1, a name length and the name, such as "labelColor"), and the components
+// are the sRGB value the name had when the catalog was compiled.
+// Layout reference: the BSD-licensed libbom/libcar format headers of xcbuild; the color space codes, the flag
+// and the trailing name were established from catalogs compiled from our own inputs
+// (tests/fixtures/assetcatalog/Assets-colorspaces.car, whose inputs are tests/fixtures/assetcatalog/colorspaces.xcassets).
 //
 // Image renditions, as found in catalogs that actool compiled from our own
 // images (tests/fixtures/assetcatalog):
@@ -202,25 +205,71 @@ static BOOL bomTree(const BOMStore *bom, const char *name, LeafHandler handler) 
 
 
 @implementation NSAssetCatalogColor
+- (void) dealloc {
+    [systemColorName release];
+    [super dealloc];
+}
 @end
+
+// A record this reader does not decode leaves a color with only such records not found (nil), like an absent name.
+// Logged once per (color space code, flags, component count) as stored; no meaning is attached to an unknown one.
+static void noteSkippedColorRecord(uint32_t space, uint32_t flags, uint32_t count) {
+    static NSMutableSet *noted = nil;
+    NSNumber *kind = [NSNumber numberWithUnsignedLongLong: ((unsigned long long) (space | flags << 8) << 32) | count];
+    @synchronized([NSAssetCatalogColor class]) {
+        if (noted == nil)
+            noted = [[NSMutableSet alloc] init];
+        if ([noted containsObject: kind])
+            return;
+        [noted addObject: kind];
+    }
+    NSLog(@"AppKit: asset catalog: a color record with color space code %u, flags %u and %u components is not supported; "
+           "a named color with only such records is not found",
+          space, flags, count);
+}
+
+enum { ColorFlagSystemReference = 1 };
+
+// The name of the system color that a record ends with (see the layout above); nil if the trailer is malformed
+// (a tag or version other than the ones seen, no name, a name past the end or with a NUL in it).
+static NSString *systemColorNameOfRecord(Span trailer) {
+    if (trailer.length < 12 || memcmp(trailer.bytes, "RLOC", 4) != 0 || le32(trailer.bytes + 4) != 1)
+        return nil;
+    size_t length = le32(trailer.bytes + 8);
+    if (length == 0 || length > trailer.length - 12 || memchr(trailer.bytes + 12, 0, length) != NULL)
+        return nil;
+    return [[[NSString alloc] initWithBytes: trailer.bytes + 12 length: length encoding: NSUTF8StringEncoding] autorelease];
+}
 
 static NSAssetCatalogColor *colorFromRecord(Span record, BOOL dark) {
     if (record.length < 16 || memcmp(record.bytes, "RLOC", 4) != 0)
         return nil;
     uint32_t space = le32(record.bytes + 8) & 0xff;
+    uint32_t flags = (le32(record.bytes + 8) >> 8) & 0xffffff;
     uint32_t count = le32(record.bytes + 12);
     if (count == 0 || count > 4 || count > (record.length - 16) / 8)
         return nil;
-    if (space != NSAssetCatalogColorSpaceSRGB && space != NSAssetCatalogColorSpaceGrayGamma22 &&
-        space != NSAssetCatalogColorSpaceDisplayP3)
+    BOOL gray = space == NSAssetCatalogColorSpaceGrayGamma22 || space == NSAssetCatalogColorSpaceExtendedGray;
+    BOOL rgb = space == NSAssetCatalogColorSpaceSRGB || space == NSAssetCatalogColorSpaceDisplayP3 ||
+               space == NSAssetCatalogColorSpaceExtendedSRGB || space == NSAssetCatalogColorSpaceExtendedLinearSRGB;
+    NSString *systemName = nil;
+    if (flags == ColorFlagSystemReference) {
+        Span trailer;
+        if (spanFrom(record, 16 + 8 * (size_t) count, &trailer))
+            systemName = systemColorNameOfRecord(trailer);
+    }
+    BOOL shapeKnown = gray ? count == 2 : (rgb && count == 4);
+    BOOL flagsKnown = flags == 0 || (flags == ColorFlagSystemReference && systemName != nil);
+    if (!shapeKnown || !flagsKnown) {
+        noteSkippedColorRecord(space, flags, count);
         return nil;
-    if (space == NSAssetCatalogColorSpaceGrayGamma22 ? count != 2 : count != 4)
-        return nil;
+    }
 
     NSAssetCatalogColor *color = [[[NSAssetCatalogColor alloc] init] autorelease];
     color->colorSpace = space;
     color->dark = dark;
     color->componentCount = count;
+    color->systemColorName = [systemName copy];
     for (uint32_t i = 0; i < count; i++)
         color->components[i] = leDouble(record.bytes + 16 + 8 * i);
     return color;
