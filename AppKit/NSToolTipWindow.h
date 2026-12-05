@@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPanel.h>
 #import <Foundation/NSGeometry.h>
 
-@class NSString, NSTextField, NSTrackingArea;
+@class NSString, NSTextField, NSTrackingArea, NSWindow;
 
 // Hmm. I assume that we're going to only have 1 tool tip active per application
 // with this implementation.
@@ -29,19 +29,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSTextField *_textField;
 
   @private
-    // Needed by NSWindow, weak reference.
+    // Needed by NSWindow. The area is retained: it is compared by identity, and the view that made it may replace
+    // it while the tool tip waits to show or is shown.
     NSTrackingArea *_trackingArea;
+    // The window whose area it is, a weak reference.
+    NSWindow *_trackingWindow;
 
     BOOL _sizeAdjusted;
 }
 
 + (NSToolTipWindow *) sharedToolTipWindow;
+// The shared window if one was made, without making it.
++ (NSToolTipWindow *) _existingSharedToolTipWindow;
 
 - (NSString *) toolTip;
 - (void) setToolTip: (NSString *) toolTip;
 
 // Private
 - (NSTrackingArea *) _trackingArea;
-- (void) _setTrackingArea: (NSTrackingArea *) trackingArea;
+- (void) _setTrackingArea: (NSTrackingArea *) trackingArea inWindow: (NSWindow *) window;
+- (NSWindow *) _trackingWindow;
+// Cancels a tool tip that is waiting to show, orders the window out and forgets the area.
+- (void) _dismiss;
 
 @end
