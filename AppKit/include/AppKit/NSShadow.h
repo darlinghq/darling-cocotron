@@ -18,16 +18,14 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSGeometry.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 
 @class NSColor;
 
-@interface NSShadow : NSObject <NSSecureCoding, NSCopying> {
+@interface NSShadow : NSObject <NSCoding, NSCopying> {
     NSSize _offset;
     NSColor *_color;
     CGFloat _blurRadius;
-    NS_LEGACY_IVAR_PAD(_NSShadowReserved, 20)
 }
 
 - (NSSize) shadowOffset;
@@ -38,6 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setShadowColor: (NSColor *) color;
 - (void) setShadowBlurRadius: (CGFloat) radius;
 
+- (void) encodeWithCoder: (NSCoder *) coder;
 - (void) set;
 
 @end

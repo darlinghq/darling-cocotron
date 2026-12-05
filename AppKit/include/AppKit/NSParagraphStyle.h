@@ -18,121 +18,72 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSText.h>
-#import <AppKit/AppKitIvarLayout.h>
 
-@class NSTextBlock, NSTextList, NSTextTab;
-
-NS_ASSUME_NONNULL_BEGIN
-
-#if !__NSPARAGRAPH_STYLE_SHARED_SECTION__
-#define __NSPARAGRAPH_STYLE_SHARED_SECTION__ 1
-
-typedef NS_ENUM(NSUInteger, NSLineBreakMode) {
-    NSLineBreakByWordWrapping = 0,
+typedef enum {
+    NSLineBreakByWordWrapping,
     NSLineBreakByCharWrapping,
     NSLineBreakByClipping,
     NSLineBreakByTruncatingHead,
     NSLineBreakByTruncatingTail,
     NSLineBreakByTruncatingMiddle
-};
+} NSLineBreakMode;
 
-typedef NS_OPTIONS(NSUInteger, NSLineBreakStrategy) {
-    NSLineBreakStrategyNone = 0,
-    NSLineBreakStrategyPushOut = 1 << 0,
-    NSLineBreakStrategyHangulWordPriority = 1 << 1,
-    NSLineBreakStrategyStandard = 0xFFFF
-};
-
-#endif // !__NSPARAGRAPH_STYLE_SHARED_SECTION__
-
-// The primary interfaces match Apple's declarations member for member: Clang
-// rejects a class that two modules define differently.
-// i386's fragile runtime needs these in the @interface; elsewhere the
-// implementation declares them, keeping the interface identical to Apple's.
-// Tells the implementation (UIFoundation) that the instance variables are in
-// the extra-state structure, to be reached with NS_EXTRA.
-#define _NS_HAS_EXTRA_IVARS_NSParagraphStyle 1
-
-#define _NSPARAGRAPHSTYLE_IVARS \
-    NS_LEGACY_IVAR_PAD(_NSParagraphStyleReserved, 40) \
-    NS_EXTRA_IVARS_BEGIN(NSParagraphStyle) \
-    NSWritingDirection _writingDirection; \
-    CGFloat _paragraphSpacing; \
-    CGFloat _paragraphSpacingBefore; \
-    NSArray *_textBlocks; \
-    NSArray *_textLists; \
-    NSInteger _headerLevel; \
-    CGFloat _firstLineHeadIndent; \
-    CGFloat _headIndent; \
-    CGFloat _tailIndent; \
-    NSTextAlignment _alignment; \
-    NSLineBreakMode _lineBreakMode; \
-    CGFloat _minimumLineHeight; \
-    CGFloat _maximumLineHeight; \
-    CGFloat _lineHeightMultiple; \
-    CGFloat _lineSpacing; \
-    CGFloat _defaultTabInterval; \
-    NSMutableArray *_tabStops; \
-    float _hyphenationFactor; \
-    float _tighteningFactorForTruncation; \
-    NSInteger _horizontalAlignment; \
-    BOOL _usesDefaultHyphenation; \
-    BOOL _allowsDefaultTighteningForTruncation; \
-    NSLineBreakStrategy _lineBreakStrategy; \
-    NS_EXTRA_IVARS_END(NSParagraphStyle)
-
-@interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
-#if !__OBJC2__
-{
-    _NSPARAGRAPHSTYLE_IVARS
+@interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying> {
+    NSWritingDirection _writingDirection;
+    CGFloat _paragraphSpacing;
+    CGFloat _paragraphSpacingBefore;
+    NSArray *_textBlocks;
+    NSArray *_textLists;
+    int _headerLevel;
+    CGFloat _firstLineHeadIndent;
+    CGFloat _headIndent;
+    CGFloat _tailIndent;
+    NSTextAlignment _alignment;
+    NSLineBreakMode _lineBreakMode;
+    CGFloat _minimumLineHeight;
+    CGFloat _maximumLineHeight;
+    CGFloat _lineHeightMultiple;
+    CGFloat _lineSpacing;
+    CGFloat _defaultTabInterval;
+    NSMutableArray *_tabStops;
+    float _hyphenationFactor;
+    float _tighteningFactorForTruncation;
+    BOOL _allowsDefaultTighteningForTruncation;
 }
-#endif
 
-@property (class, readonly, copy, NS_NONATOMIC_IOSONLY) NSParagraphStyle *defaultParagraphStyle;
++ (NSParagraphStyle *) defaultParagraphStyle;
 
-+ (NSWritingDirection)defaultWritingDirectionForLanguage:(nullable NSString *)languageName;
++ (NSWritingDirection)defaultWritingDirectionForLanguage: (NSString *)languageName;
 
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat lineSpacing;
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat paragraphSpacing;
+- (NSWritingDirection) baseWritingDirection;
 
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat headIndent;
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat tailIndent;
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat firstLineHeadIndent;
+- (CGFloat) paragraphSpacing;
+- (CGFloat) paragraphSpacingBefore;
 
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat minimumLineHeight;
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat maximumLineHeight;
+- (NSArray *) textBlocks;
+- (NSArray *) textLists;
 
-@property (readonly, NS_NONATOMIC_IOSONLY) NSLineBreakMode lineBreakMode;
+- (int) headerLevel;
 
-@property (readonly, NS_NONATOMIC_IOSONLY) NSWritingDirection baseWritingDirection;
+- (CGFloat) firstLineHeadIndent;
+- (CGFloat) headIndent;
+- (CGFloat) tailIndent;
 
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat lineHeightMultiple;
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat paragraphSpacingBefore;
+- (NSTextAlignment) alignment;
+- (NSLineBreakMode) lineBreakMode;
 
-@property (readonly, NS_NONATOMIC_IOSONLY) float hyphenationFactor;
+- (CGFloat) minimumLineHeight;
+- (CGFloat) maximumLineHeight;
+- (CGFloat) lineHeightMultiple;
+- (CGFloat) lineSpacing;
 
-@property (readonly, NS_NONATOMIC_IOSONLY) BOOL usesDefaultHyphenation;
+- (CGFloat) defaultTabInterval;
+- (NSArray *) tabStops;
 
-@property (readonly,copy, NS_NONATOMIC_IOSONLY) NSArray<NSTextTab *> *tabStops;
-@property (readonly, NS_NONATOMIC_IOSONLY) CGFloat defaultTabInterval;
-
-@property (readonly, copy, NS_NONATOMIC_IOSONLY) NSArray<NSTextList *> *textLists;
-
-@property (readonly, NS_NONATOMIC_IOSONLY) BOOL allowsDefaultTighteningForTruncation;
-
-@property (readonly, NS_NONATOMIC_IOSONLY) NSLineBreakStrategy lineBreakStrategy;
+- (float) hyphenationFactor;
+- (float) tighteningFactorForTruncation;
+- (BOOL) allowsDefaultTighteningForTruncation;
 
 @end
-
-@interface NSParagraphStyle (NSParagraphStyleAppKit)
-@property (readonly, NS_NONATOMIC_IOSONLY) NSTextAlignment alignment;
-@property (readonly, copy, NS_NONATOMIC_IOSONLY) NSArray<__kindof NSTextBlock *> *textBlocks;
-@property (readonly) float tighteningFactorForTruncation;
-@property (readonly) NSInteger headerLevel;
-// Undocumented (TextEdit on macOS 26 sets 0); stored, not used for layout.
-@property (readonly) NSInteger horizontalAlignment;
-@end
-
-NS_ASSUME_NONNULL_END
 
 #import <AppKit/NSMutableParagraphStyle.h>

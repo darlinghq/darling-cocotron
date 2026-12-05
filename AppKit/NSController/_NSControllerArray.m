@@ -1,5 +1,6 @@
 #import "_NSControllerArray.h"
 #import "NSObservationProxy.h"
+#import <Foundation/NSException.h>
 #import <Foundation/NSIndexSet.h>
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSString.h>
@@ -25,43 +26,17 @@
 }
 
 - (void) dealloc {
-    // Observers that outlive the array are released with it rather than
-    // raising, which would crash ordinary controller-binding teardown. The
-    // proxies are registered with the elements they observe, which do not
-    // retain them: unregister them first or the elements keep notifying
-    // freed proxies. An operator path is left alone: its registration
-    // raises before it reaches the elements, so there is nothing to undo,
-    // and undoing it would raise here.
-    for (_NSObservationProxy *proxy in _observationProxies)
-        if (![[proxy keyPath] hasPrefix: @"@"])
-            [self _removeElementObservations: proxy];
+    if ([_observationProxies count] > 0)
+        [NSException
+                 raise: NSInvalidArgumentException
+                format: @"_NSControllerArray still being observed by %@ on %@",
+                        [[_observationProxies objectAtIndex: 0] observer],
+                        [[_observationProxies objectAtIndex: 0] keyPath]];
+
     [_observationProxies release];
     [_array release];
     [_roi release];
     [super dealloc];
-}
-
-// Unregisters a proxy from the elements it observes: the key path, or what follows the operator of an operator path.
-- (void) _removeElementObservations: (_NSObservationProxy *) proxy {
-    NSString *keyPath = [proxy keyPath];
-    NSIndexSet *idxs = _roi;
-
-    if ([keyPath hasPrefix: @"@"]) {
-        NSString *firstPart, *rest;
-        NSStringKVCSplitOnDot(keyPath, &firstPart, &rest);
-        keyPath = rest;
-        idxs = nil;
-    }
-    if (idxs == nil)
-        idxs = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, [_array count])];
-    else {
-        // the ROI may be stale after elements were removed
-        NSMutableIndexSet *valid = [[idxs mutableCopy] autorelease];
-        [valid removeIndexesInRange: NSMakeRange([_array count], NSNotFound - [_array count])];
-        idxs = valid;
-    }
-    if ([_array count] && keyPath)
-        [_array removeObserver: proxy fromObjectsAtIndexes: idxs forKeyPath: keyPath];
 }
 
 - (void) addObserver: (id) observer
@@ -124,17 +99,37 @@
                                                   object: self];
     NSUInteger idx = [_observationProxies indexOfObject: proxy];
     [proxy release];
-    // Nothing to remove. The observance may already have been torn down, and
-    // the proxy list is then empty; indexing it with the not-found value
-    // raised rather than doing nothing.
     if (idx == NSNotFound)
-        return;
+        return; // not observing this array
     proxy = [[[_observationProxies objectAtIndex: idx] retain] autorelease];
     [_observationProxies removeObjectAtIndex: idx];
 
-    if ([[proxy keyPath] hasPrefix: @"@"])
-        [super removeObserver: observer forKeyPath: [proxy keyPath]];
-    [self _removeElementObservations: proxy];
+    // get the relevant indexes
+    id idxs;
+
+    if (_roi)
+        idxs = _roi;
+    else
+        idxs = [NSIndexSet
+                indexSetWithIndexesInRange: NSMakeRange(0, [_array count])];
+
+    // operator?
+    if ([keyPath hasPrefix: @"@"]) {
+        NSString *firstPart, *rest;
+        NSStringKVCSplitOnDot(keyPath, &firstPart, &rest);
+
+        [super removeObserver: observer forKeyPath: keyPath];
+
+        // remove dependent key path from all children
+        keyPath = rest;
+        idxs = [NSIndexSet
+                indexSetWithIndexesInRange: NSMakeRange(0, [_array count])];
+    }
+    if ([_array count] && keyPath) {
+        [_array removeObserver: proxy
+                fromObjectsAtIndexes: idxs
+                          forKeyPath: keyPath];
+    }
 }
 
 - (void) insertObject: (id) obj atIndex: (NSUInteger) idx {

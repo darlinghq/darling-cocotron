@@ -23,26 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreText/CoreTextExport.h>
 #import <ATS/ATS.h>
 
-#ifdef __OBJC__
-// A Core Text adaptive image provider supplies an image for a proposed layout size.
-@protocol CTAdaptiveImageProviding
-- (CGImageRef _Nullable)imageForProposedSize:(CGSize)proposedSize
-                               scaleFactor:(CGFloat)scaleFactor
-                               imageOffset:(CGPoint * _Nonnull)outImageOffset
-                                 imageSize:(CGSize * _Nonnull)outImageSize CF_RETURNS_NOT_RETAINED;
-@end
-#endif
-
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
 typedef struct CF_BRIDGED_TYPE(id) KTFont *CTFontRef;
-#else
-typedef const struct CF_BRIDGED_TYPE(id) __CTFont *CTFontRef;
-#endif
-
-// The version of CoreText: 0x000B0000 is the one of macOS 10.14.
-CORETEXT_EXPORT uint32_t CTGetCoreTextVersion(void);
 
 CORETEXT_EXPORT const CFStringRef kCTFontCopyrightNameKey;
 CORETEXT_EXPORT const CFStringRef kCTFontFamilyNameKey;
@@ -78,68 +59,66 @@ CORETEXT_EXPORT const CFStringRef kCTFontFeatureSelectorIdentifierKey;
 CORETEXT_EXPORT const CFStringRef kCTFontFeatureSelectorNameKey;
 CORETEXT_EXPORT const CFStringRef kCTFontFeatureSelectorDefaultKey;
 CORETEXT_EXPORT const CFStringRef kCTFontFeatureSelectorSettingKey;
-CORETEXT_EXPORT const CFStringRef kCTFontOpenTypeFeatureTag;
-CORETEXT_EXPORT const CFStringRef kCTFontOpenTypeFeatureValue;
 CORETEXT_EXPORT const CFStringRef kCTFontFeatureSampleTextKey;
 CORETEXT_EXPORT const CFStringRef kCTFontFeatureTooltipTextKey;
 
-typedef CF_ENUM(uint32_t, CTFontUIFontType) {
-    kCTFontUIFontNone CF_SWIFT_NAME(none) = (uint32_t)-1,
-    kCTFontUIFontUser CF_SWIFT_NAME(user) = 0,
+typedef enum CTFontUIFontType : uint32_t {
+    kCTFontUIFontNone = (uint32_t)-1,
+    kCTFontUIFontUser = 0,
     kCTFontUserFontType = 0, // Deprecated
-    kCTFontUIFontUserFixedPitch CF_SWIFT_NAME(userFixedPitch) = 1,
+    kCTFontUIFontUserFixedPitch = 1,
     kCTFontUserFixedPitchFontType = 1,
-    kCTFontUIFontSystem CF_SWIFT_NAME(system) = 2,
+    kCTFontUIFontSystem = 2,
     kCTFontSystemFontType = 2, // Deprecated
-    kCTFontUIFontEmphasizedSystem CF_SWIFT_NAME(emphasizedSystem) = 3,
+    kCTFontUIFontEmphasizedSystem = 3,
     kCTFontEmphasizedSystemFontType = 3, // Deprecated
-    kCTFontUIFontSmallSystem CF_SWIFT_NAME(smallSystem) = 4,
+    kCTFontUIFontSmallSystem = 4,
     kCTFontSmallSystemFontType = 4, // Deprecated
-    kCTFontUIFontSmallEmphasizedSystem CF_SWIFT_NAME(smallEmphasizedSystem) = 5,
+    kCTFontUIFontSmallEmphasizedSystem = 5,
     kCTFontSmallEmphasizedSystemFontType = 5, // Deprecated
-    kCTFontUIFontMiniSystem CF_SWIFT_NAME(miniSystem) = 6,
+    kCTFontUIFontMiniSystem = 6,
     kCTFontMiniSystemFontType = 6, // Deprecated
-    kCTFontUIFontMiniEmphasizedSystem CF_SWIFT_NAME(miniEmphasizedSystem) = 7,
+    kCTFontUIFontMiniEmphasizedSystem = 7,
     kCTFontMiniEmphasizedSystemFontType = 7, // Deprecated
-    kCTFontUIFontViews CF_SWIFT_NAME(views) = 8,
+    kCTFontUIFontViews = 8,
     kCTFontViewsFontType = 8, // Deprecated
-    kCTFontUIFontApplication CF_SWIFT_NAME(application) = 9,
+    kCTFontUIFontApplication = 9,
     kCTFontApplicationFontType = 9, // Deprecated
-    kCTFontUIFontLabel CF_SWIFT_NAME(label) = 10,
+    kCTFontUIFontLabel = 10,
     kCTFontLabelFontType = 10, // Deprecated
-    kCTFontUIFontMenuTitle CF_SWIFT_NAME(menuTitle) = 11,
+    kCTFontUIFontMenuTitle = 11,
     kCTFontMenuTitleFontType = 11, // Deprecated
-    kCTFontUIFontMenuItem CF_SWIFT_NAME(menuItem) = 12,
+    kCTFontUIFontMenuItem = 12,
     kCTFontMenuItemFontType = 12, // Deprecated
-    kCTFontUIFontMenuItemMark CF_SWIFT_NAME(menuItemMark) = 13,
+    kCTFontUIFontMenuItemMark = 13,
     kCTFontMenuItemMarkFontType = 13, // Deprecated
-    kCTFontUIFontMenuItemCmdKey CF_SWIFT_NAME(menuItemCmdKey) = 14,
+    kCTFontUIFontMenuItemCmdKey = 14,
     kCTFontMenuItemCmdKeyFontType = 14, // Deprecated
-    kCTFontUIFontWindowTitle CF_SWIFT_NAME(windowTitle) = 15,
+    kCTFontUIFontWindowTitle = 15,
     kCTFontWindowTitleFontType = 15, // Deprecated
-    kCTFontUIFontPushButton CF_SWIFT_NAME(pushButton) = 16,
+    kCTFontUIFontPushButton = 16,
     kCTFontPushButtonFontType = 16, // Deprecated
-    kCTFontUIFontUtilityWindowTitle CF_SWIFT_NAME(utilityWindowTitle) = 17,
+    kCTFontUIFontUtilityWindowTitle = 17,
     kCTFontUtilityWindowTitleFontType = 17, // Deprecated
-    kCTFontUIFontAlertHeader CF_SWIFT_NAME(alertHeader) = 18,
+    kCTFontUIFontAlertHeader = 18,
     kCTFontAlertHeaderFontType = 18, // Deprecated
-    kCTFontUIFontSystemDetail CF_SWIFT_NAME(systemDetail) = 19,
+    kCTFontUIFontSystemDetail = 19,
     kCTFontSystemDetailFontType = 19, // Deprecated
-    kCTFontUIFontEmphasizedSystemDetail CF_SWIFT_NAME(emphasizedSystemDetail) = 20,
+    kCTFontUIFontEmphasizedSystemDetail = 20,
     kCTFontEmphasizedSystemDetailFontType = 20, // Deprecated
-    kCTFontUIFontToolbar CF_SWIFT_NAME(toolbar) = 21,
+    kCTFontUIFontToolbar = 21,
     kCTFontToolbarFontType = 21, // Deprecated
-    kCTFontUIFontSmallToolbar CF_SWIFT_NAME(smallToolbar) = 22,
+    kCTFontUIFontSmallToolbar = 22,
     kCTFontSmallToolbarFontType = 22, // Deprecated
-    kCTFontUIFontMessage CF_SWIFT_NAME(message) = 23,
+    kCTFontUIFontMessage = 23,
     kCTFontMessageFontType = 23, // Deprecated
-    kCTFontUIFontPalette CF_SWIFT_NAME(palette) = 24,
+    kCTFontUIFontPalette = 24,
     kCTFontPaletteFontType = 24, // Deprecated
-    kCTFontUIFontToolTip CF_SWIFT_NAME(toolTip) = 25,
+    kCTFontUIFontToolTip = 25,
     kCTFontToolTipFontType = 25, // Deprecated
-    kCTFontUIFontControlContent CF_SWIFT_NAME(controlContent) = 26,
+    kCTFontUIFontControlContent = 26,
     kCTFontControlContentFontType = 26 // Deprecated
-};
+} CTFontUIFontType;
 
 typedef CF_OPTIONS(uint32_t, CTFontTableOptions) {
     kCTFontTableOptionNoOptions        = 0,
@@ -158,11 +137,9 @@ enum : unsigned int {
     kCTFontTableGSUB = 'GSUB',
     kCTFontTableJSTF = 'JSTF',
     kCTFontTableLTSH = 'LTSH',
-    kCTFontTableMATH = 'MATH',
     kCTFontTableOS2  = 'OS/2',
     kCTFontTablePCLT = 'PCLT',
     kCTFontTableVDMX = 'VDMX',
-    kCTFontTableSTAT = 'STAT',
     kCTFontTableVORG = 'VORG',
     kCTFontTableZapf = 'Zapf',
     kCTFontTableAcnt = 'acnt',
@@ -202,19 +179,18 @@ enum : unsigned int {
     kCTFontTableProp = 'prop',
     kCTFontTableSbit = 'sbit',
     kCTFontTableSbix = 'sbix',
-    kCTFontTableSVG = 'SVG ',
     kCTFontTableTrak = 'trak',
     kCTFontTableVhea = 'vhea',
     kCTFontTableVmtx = 'vmtx'
 };
 typedef FourCharCode CTFontTableTag;
 
-typedef CF_OPTIONS(CFOptionFlags, CTFontOptions) {
+typedef enum CTFontOptions : CFOptionFlags {
     kCTFontOptionsDefault = 0,
     kCTFontOptionsPreventAutoActivation = 1 << 0,
     kCTFontOptionsPreventAutoDownload = 1 << 1,
     kCTFontOptionsPreferSystemFont = 1 << 2,
-};
+} CTFontOptions;
 
 CF_IMPLICIT_BRIDGING_ENABLED
 
@@ -274,7 +250,6 @@ CORETEXT_EXPORT CGFloat CTFontGetXHeight(CTFontRef self);
 CORETEXT_EXPORT CGPathRef CTFontCreatePathForGlyph(CTFontRef self,
                                                    CGGlyph glyph,
                                                    CGAffineTransform *xform);
-CORETEXT_EXPORT CFStringRef CTFontCopyNameForGlyph(CTFontRef font, CGGlyph glyph);
 CORETEXT_EXPORT CGGlyph CTFontGetGlyphWithName(CTFontRef font, CFStringRef glyphName);
 CORETEXT_EXPORT CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orientation, const CGGlyph *glyphs, CGRect *boundingRects, CFIndex count);
 CORETEXT_EXPORT double CTFontGetAdvancesForGlyphs(CTFontRef font, CTFontOrientation orientation,
@@ -305,7 +280,6 @@ CORETEXT_EXPORT CTFontRef CTFontCreateWithQuickdrawInstance(ConstStr255Param nam
 
 CORETEXT_EXPORT CFArrayRef CTFontCopyAvailableTables(CTFontRef font, CTFontTableOptions options);
 CORETEXT_EXPORT CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag table, CTFontTableOptions options);
-CORETEXT_EXPORT bool CTFontHasTable(CTFontRef font, CTFontTableTag table);
 
 CORETEXT_EXPORT CFTypeID CTFontGetTypeID(void);
 

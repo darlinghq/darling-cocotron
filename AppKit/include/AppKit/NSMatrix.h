@@ -17,79 +17,68 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
 
-@class NSCell;
-
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_ENUM(NSUInteger, NSMatrixMode) {
+typedef enum {
     NSRadioModeMatrix,
     NSHighlightModeMatrix,
     NSListModeMatrix,
     NSTrackModeMatrix
-};
+} NSMatrixMode;
 
-// Legacy ObjC ABI (i386): instance size must stay 0xb0, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
 @interface NSMatrix : NSControl {
-    NS_LEGACY_IVAR_PAD(_NSMatrixReserved1, 8)
-    SEL _doubleAction;
-    NS_LEGACY_IVAR_PAD(_NSMatrixReserved2, 4)
     id _delegate;
-    NS_LEGACY_IVAR_PAD(_NSMatrixReserved3, 12)
+    id _target;
+    SEL _action;
+    SEL _doubleAction;
+    NSFont *_font;
+    NSColor *_backgroundColor;
+    NSColor *_cellBackgroundColor;
+
+    NSMutableArray *_cells;
     NSInteger _numberOfRows;
     NSInteger _numberOfColumns;
+    NSInteger _selectedIndex;
+    NSInteger _keyCellIndex;
     NSSize _cellSize;
     NSSize _intercellSpacing;
-    NSFont *_font;
     id _protoCell;
     Class _cellClass;
-    NSColor *_backgroundColor;
-    NS_LEGACY_IVAR_PAD(_NSMatrixReserved4, 4)
-    NSMutableArray *_cells;
-    NS_EXTRA_IVARS_BEGIN(NSMatrix)
-        id _target;
-        SEL _action;
-        NSColor *_cellBackgroundColor;
-
-        NSInteger _selectedIndex;
-        NSInteger _keyCellIndex;
-        NSMatrixMode _mode;
-        BOOL _selectionByRect;
-        BOOL _allowsEmptySelection;
-        BOOL _tabKeyTraversesCells;
-        BOOL _isAutoscroll;
-        BOOL _isEnabled;
-        BOOL _autosizesCells;
-        BOOL _drawsBackground;
-        BOOL _drawsCellBackground;
-        BOOL _refusesFirstResponder;
-    NS_EXTRA_IVARS_END(NSMatrix)
+    NSMatrixMode _mode;
+    BOOL _selectionByRect;
+    BOOL _autorecalculatesCellSize;
+    BOOL _allowsEmptySelection;
+    BOOL _tabKeyTraversesCells;
+    BOOL _isAutoscroll;
+    BOOL _isEnabled;
+    BOOL _autosizesCells;
+    BOOL _drawsBackground;
+    BOOL _drawsCellBackground;
+    BOOL _refusesFirstResponder;
 }
 
-- (instancetype) initWithFrame: (NSRect) frame
+- (void) encodeWithCoder: (NSCoder *) coder;
+
+- initWithFrame: (NSRect) frame
                    mode: (NSMatrixMode) mode
               prototype: (NSCell *) prototype
            numberOfRows: (NSInteger) rows
         numberOfColumns: (NSInteger) columns;
-- (instancetype) initWithFrame: (NSRect) frame
+- initWithFrame: (NSRect) frame
                    mode: (NSMatrixMode) mode
-              cellClass: (nullable Class) cls
+              cellClass: (Class) cls
            numberOfRows: (NSInteger) rows
         numberOfColumns: (NSInteger) columns;
 
-- (null_unspecified id) delegate;
-@property(nonatomic) SEL doubleAction;
+- delegate;
+- (SEL) doubleAction;
 
-@property(nonatomic) Class cellClass;
-- (null_unspecified id) prototype;
+- (Class) cellClass;
+- prototype;
 
-- (NSArray<NSCell *> *) cells;
-- (null_unspecified id) cellWithTag: (NSInteger) tag;
-- (null_unspecified id) cellAtRow: (NSInteger) row column: (NSInteger) column;
+- (NSArray *) cells;
+- cellWithTag: (NSInteger) tag;
+- cellAtRow: (NSInteger) row column: (NSInteger) column;
 - (NSRect) cellFrameAtRow: (NSInteger) row column: (NSInteger) column;
 - (BOOL) getRow: (NSInteger *) row
          column: (NSInteger *) column
@@ -100,35 +89,36 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
 
 - (NSInteger) numberOfRows;
 - (NSInteger) numberOfColumns;
-- (void) getNumberOfRows: (nullable NSInteger *) rows columns: (nullable NSInteger *) columns;
+- (void) getNumberOfRows: (NSInteger *) rows columns: (NSInteger *) columns;
 
-- (nullable NSString *) toolTipForCell: (NSCell *) cell;
+- (NSString *) toolTipForCell: (NSCell *) cell;
 
-- (null_unspecified id) keyCell;
+- keyCell;
 
-@property(nonatomic) NSMatrixMode mode;
-@property(nonatomic) BOOL allowsEmptySelection;
-@property(nonatomic, getter=isSelectionByRect) BOOL selectionByRect;
-@property(nonatomic) BOOL tabKeyTraversesCells;
+- (NSMatrixMode) mode;
+- (BOOL) allowsEmptySelection;
+- (BOOL) tabKeyTraversesCells;
 
-@property(nonatomic) BOOL autosizesCells;
-@property(nonatomic) NSSize cellSize;
-@property(nonatomic) NSSize intercellSpacing;
+- (BOOL) autosizesCells;
+- (NSSize) cellSize;
+- (NSSize) intercellSpacing;
 
-@property(nonatomic) BOOL drawsBackground;
-@property(nonatomic, retain) NSColor *backgroundColor;
+- (BOOL) drawsBackground;
+- (NSColor *) backgroundColor;
 
-@property(nonatomic) BOOL drawsCellBackground;
-@property(nullable, nonatomic, retain) NSColor *cellBackgroundColor;
+- (BOOL) drawsCellBackground;
+- (NSColor *) cellBackgroundColor;
 
-@property(nonatomic, getter=isAutoscroll) BOOL autoscroll;
+- (BOOL) isAutoscroll;
 
 - (NSInteger) selectedRow;
 - (NSInteger) selectedColumn;
-- (NSArray<__kindof NSCell *> *) selectedCells;
+- (NSArray *) selectedCells;
 
-- (void) setDelegate: (null_unspecified id) delegate;
-- (void) setPrototype: (nullable __kindof NSCell *) cell;
+- (void) setDelegate: delegate;
+- (void) setDoubleAction: (SEL) action;
+- (void) setCellClass: (Class) aClass;
+- (void) setPrototype: (NSCell *) cell;
 
 - (void) renewRows: (NSInteger) rows columns: (NSInteger) columns;
 - (NSCell *) makeCellAtRow: (NSInteger) row column: (NSInteger) col;
@@ -139,28 +129,49 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
 - (void) addRow;
 - (void) insertRow: (NSInteger) row;
 - (void) removeRow: (NSInteger) row;
-- (void) insertRow: (NSInteger) row withCells: (nullable NSArray<NSCell *> *) cells;
+- (void) insertRow: (NSInteger) row withCells: (NSArray *) cells;
 
 - (void) addColumn;
 - (void) removeColumn: (NSInteger) col;
 
-- (void) setToolTip: (nullable NSString *) tip forCell: (NSCell *) cell;
+- (void) setToolTip: (NSString *) tip forCell: (NSCell *) cell;
 
-- (void) setKeyCell: (null_unspecified id) cell;
+- (void) setKeyCell: cell;
 
+- (void) setMode: (NSMatrixMode) mode;
+- (void) setAllowsEmptySelection: (BOOL) flag;
+- (void) setTabKeyTraversesCells: (BOOL) flag;
 
+- (void) setAutosizesCells: (BOOL) flag;
+- (void) setCellSize: (NSSize) size;
+- (void) setIntercellSpacing: (NSSize) size;
 
+- (void) setDrawsBackground: (BOOL) flag;
+- (void) setBackgroundColor: (NSColor *) color;
+- (void) setDrawsCellBackground: (BOOL) flag;
+- (void) setCellBackgroundColor: (NSColor *) color;
 
+- (void) setAutoscroll: (BOOL) flag;
 
 - (void) selectCellAtRow: (NSInteger) row column: (NSInteger) column;
 - (void) selectCell: (NSCell *) cell;
 - (BOOL) selectCellWithTag: (NSInteger) tag;
-- (void) selectAll: (nullable id) sender;
+- (void) selectAll: sender;
 - (void) setSelectionFrom: (NSInteger) from
                        to: (NSInteger) to
                    anchor: (NSInteger) anchor
                 highlight: (BOOL) highlight;
 - (void) deselectAllCells;
+
+- (BOOL) autorecalculatesCellSize;
+- (void) setAutorecalculatesCellSize: (BOOL) flag;
+- (BOOL) isSelectionByRect;
+- (void) setSelectionByRect: (BOOL) flag;
+- (void) insertColumn: (NSInteger) column;
+- (void) selectText: (id) sender;
+- (void) sortUsingSelector: (SEL) comparator;
+- (BOOL) textShouldBeginEditing: (NSText *) textObject;
+- (BOOL) textShouldEndEditing: (NSText *) textObject;
 - (void) deselectSelectedCell;
 
 - (void) sizeToCells;
@@ -185,5 +196,3 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
 // TODO
 
 @end
-
-NS_ASSUME_NONNULL_END

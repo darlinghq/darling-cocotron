@@ -18,49 +18,32 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTextAttachmentCell.h>
-#import <AppKit/NSImage.h>
 #import <AppKit/NSTextAttachment.h>
+#import <AppKit/NSImage.h>
 
 @implementation NSTextAttachmentCell
-
-/* The attachment carries raw bytes; it never builds an NSImage for us (`initWithData:ofType:` leaves
- * `_attachmentImage` nil and `_bounds` zero), so the cell decodes and caches one. Cached because -cellSize is called
- * repeatedly by the layout manager while it measures a line fragment. */
-- (NSImage *) attachmentImage {
-    if (NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage == nil) {
-        NSData *contents = [_attachment contents];
-        if (contents != nil && [contents length] > 0)
-            NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage = [[NSImage alloc] initWithData: contents];
-    }
-    return NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage;
-}
-
-- (void) setAttachment: (NSTextAttachment *) attachment {
-    if (attachment != _attachment) {
-        [NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage release];
-        NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage = nil;
-    }
-    /* Unretained on purpose: the attachment owns the cell, so a strong reference back would be a
-     * retain cycle and -dealloc would never run. The cell only reads the attachment while the
-     * attachment is alive, during layout and drawing. */
-    _attachment = attachment;
-}
 
 - (NSTextAttachment *) attachment {
     return _attachment;
 }
 
+- (void) setAttachment: (NSTextAttachment *) attachment {
+    _attachment = attachment;
+}
+
 - (NSSize) cellSize {
-    NSImage *image = [self attachmentImage];
-    if (image == nil) {
-        /* No decodable image: fall back to whatever bounds the attachment declares, else nothing. */
-        return [_attachment bounds].size;
-    }
-    return [image size];
+    NSRect bounds = [_attachment bounds];
+    if (bounds.size.width != 0 || bounds.size.height != 0)
+        return bounds.size;
+
+    NSImage *image = [self image];
+    if (image == nil)
+        image = [_attachment image];
+    return (image != nil) ? [image size] : NSZeroSize;
 }
 
 - (NSPoint) cellBaselineOffset {
-    return NSMakePoint(0, 0);
+    return NSZeroPoint;
 }
 
 - (NSRect) cellFrameForTextContainer: (NSTextContainer *) textContainer
@@ -68,13 +51,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                        glyphPosition: (NSPoint) glyphPoint
                       characterIndex: (unsigned) characterIndex
 {
-    /* Attachments lay out inline at the proposed origin; height comes from the cell, width from the
-     * fragment so a wide image does not run past the container. */
+    NSRect bounds = [_attachment bounds];
     NSSize size = [self cellSize];
-    CGFloat width = size.width;
-    if (proposedRect.size.width > 0 && width > proposedRect.size.width)
-        width = proposedRect.size.width;
-    return NSMakeRect(NSMinX(proposedRect), NSMinY(proposedRect), width, size.height);
+
+    if (bounds.size.width == 0 && bounds.size.height == 0)
+        bounds.size = size;
+
+    bounds.origin.x += glyphPoint.x;
+    bounds.origin.y += glyphPoint.y;
+    return bounds;
 }
 
 - (BOOL) wantsToTrackMouse {
@@ -95,7 +80,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         atCharacterIndex: (unsigned) characterIndex
             untilMouseUp: (BOOL) untilMouseUp
 {
-    return NO;
+    return [super trackMouse: event
+                      inRect: rect
+                      ofView: view
+                untilMouseUp: untilMouseUp];
 }
 
 - (BOOL) trackMouse: (NSEvent *) event
@@ -103,15 +91,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
               ofView: (NSView *) view
         untilMouseUp: (BOOL) untilMouseUp
 {
-    return NO;
+    return [super trackMouse: event
+                      inRect: rect
+                      ofView: view
+                untilMouseUp: untilMouseUp];
 }
 
 - (void) highlight: (BOOL) highlight
          withFrame: (NSRect) frame
             inView: (NSView *) view
 {
-    /* Deliberately a no-op: selection highlighting for attachments is drawn by the layout manager's
-     * own highlight pass, and painting here would double-draw it. */
+    [super highlight: highlight withFrame: frame inView: view];
 }
 
 - (void) drawWithFrame: (NSRect) frame
@@ -119,43 +109,28 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         characterIndex: (unsigned) characterIndex
          layoutManager: (NSLayoutManager *) layoutManager
 {
-    NSImage *image = [self attachmentImage];
-    if (image == nil || NSIsEmptyRect(frame))
-        return;
-    /* Draw the representation rather than the NSImage: -[NSImage drawInRect:] is not registered in
-     * this AppKit (the runtime raises "unrecognized selector" for it), while NSImageRep's
-     * drawInRect: is what NSImage's own drawing path calls internally. */
-    NSImageRep *rep = [[image representations] lastObject];
-    if (rep != nil)
-        [rep drawInRect: frame];
-    else
-        [image drawInRect: frame];
+    [self drawWithFrame: frame inView: view characterIndex: characterIndex];
 }
 
 - (void) drawWithFrame: (NSRect) frame
                 inView: (NSView *) view
         characterIndex: (unsigned) characterIndex
 {
-    [self drawWithFrame: frame inView: view characterIndex: characterIndex layoutManager: nil];
+    [self drawWithFrame: frame inView: view];
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) view {
-    [self drawWithFrame: frame inView: view characterIndex: 0 layoutManager: nil];
+    NSImage *image = [self image];
+    if (image == nil)
+        image = [_attachment image];
+
+    if (image != nil)
+        [image drawInRect: frame];
+    else
+        [super drawWithFrame: frame inView: view];
 }
 
-- copyWithZone: (NSZone *) zone {
-    NSTextAttachmentCell *copy = [super copyWithZone: zone];
+@end
 
-    // the extra state is not shared between the copies
-    NS_EXTRA_COPY(NSTextAttachmentCell, copy, self);
-    [NS_EXTRA(NSTextAttachmentCell, copy)->_attachmentImage retain];
-    return copy;
-}
-
-- (void) dealloc {
-    [NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage release];
-    NS_EXTRA_FREE(NSTextAttachmentCell, self);
-    [super dealloc];
-}
-
+@implementation NSViewTextAttachmentCell
 @end

@@ -17,46 +17,24 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/NSCell.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSFont.h>
 #import <Foundation/Foundation.h>
-
-@class NSRulerMarker;
-
-NS_ASSUME_NONNULL_BEGIN
 
 @class NSTextStorage, NSGlyphGenerator, NSTypesetter, NSTextContainer,
         NSTextView, NSRulerView;
 @class NSWindow, NSColor, NSCell;
 
-typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
+typedef enum {
     NSGlyphInscribeBase,
     NSGlyphInscribeBelow,
     NSGlyphInscribeAbove,
     NSGlyphInscribeOverstrike,
     NSGlyphInscribeOverBelow,
-};
+} NSGlyphInscription;
 
 typedef NS_ENUM(NSInteger, NSTextLayoutOrientation) {
     NSTextLayoutOrientationHorizontal,
     NSTextLayoutOrientationVertical,
-};
-
-typedef NS_OPTIONS(NSInteger, NSGlyphProperty) {
-    NSGlyphPropertyNull = (1 << 0),
-    NSGlyphPropertyControlCharacter = (1 << 1),
-    NSGlyphPropertyElastic = (1 << 2),
-    NSGlyphPropertyNonBaseCharacter = (1 << 3),
-};
-
-typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
-    NSControlCharacterActionZeroAdvancement = (1 << 0),
-    NSControlCharacterActionWhitespace = (1 << 1),
-    NSControlCharacterActionHorizontalTab = (1 << 2),
-    NSControlCharacterActionLineBreak = (1 << 3),
-    NSControlCharacterActionParagraphBreak = (1 << 4),
-    NSControlCharacterActionContainerBreak = (1 << 5),
 };
 
 @interface NSLayoutManager : NSObject {
@@ -83,44 +61,39 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
     NSUInteger _rectCacheCapacity, _rectCacheCount;
     NSRect *_rectCache;
 
-    BOOL _showsControlCharacters;
-    BOOL _showsInvisibleCharacters;
-    BOOL _usesFontLeading;
-    BOOL _backgroundLayoutEnabled;
-    NSFont *_textFont;
-    NSImageScaling _defaultAttachmentScaling;
-    BOOL _usesDefaultHyphenation;
-    BOOL _doesNotUseScreenFonts; // inverted: a zeroed layout manager uses screen fonts
-    NS_LEGACY_IVAR_PAD(_NSLayoutManagerReserved, 111)
+    BOOL _lmShowsControlCharacters;
+    BOOL _lmShowsInvisibleCharacters;
+    BOOL _lmBackgroundLayoutDisabled;
+    BOOL _lmUsesFontLeadingDisabled;
+    BOOL _lmTypesetterBehaviorSet;
+    NSInteger _lmTypesetterBehavior;
+    CGFloat _lmHyphenationFactor;
 }
 
-- (null_unspecified instancetype) init;
+- init;
 
-@property(null_unspecified, nonatomic, retain) NSFont *textFont;
+- (NSTextStorage *) textStorage;
+- (NSGlyphGenerator *) glyphGenerator;
+- (NSTypesetter *) typesetter;
+- delegate;
+- (NSArray *) textContainers;
 
-@property(nonatomic) BOOL showsControlCharacters;
-@property(nonatomic) BOOL showsInvisibleCharacters;
-@property(nonatomic) BOOL usesFontLeading;
-@property(nonatomic) BOOL backgroundLayoutEnabled;
-
-@property(nullable, nonatomic, retain) NSTextStorage *textStorage;
-@property(nonatomic, retain) NSGlyphGenerator *glyphGenerator;
-@property(null_unspecified, nonatomic, retain) NSTypesetter *typesetter;
-- (null_unspecified id) delegate;
-- (nullable NSArray<NSTextContainer *> *) textContainers;
-
-- (nullable NSTextView *) firstTextView;
-- (nullable NSTextView *) textViewForBeginningOfSelection;
+- (NSTextView *) firstTextView;
+- (NSTextView *) textViewForBeginningOfSelection;
 - (BOOL) layoutManagerOwnsFirstResponderInWindow: (NSWindow *) window;
 
-- (void) replaceTextStorage: (null_unspecified NSTextStorage *) textStorage;
-- (void) setDelegate: (null_unspecified id) delegate;
+- (void) setTextStorage: (NSTextStorage *) textStorage;
+- (void) replaceTextStorage: (NSTextStorage *) textStorage;
+- (void) setGlyphGenerator: (NSGlyphGenerator *) generator;
+- (void) setTypesetter: (NSTypesetter *) typesetter;
+- (void) setDelegate: delegate;
 
-@property(nonatomic) BOOL usesScreenFonts;
+- (BOOL) usesScreenFonts;
+- (void) setUsesScreenFonts: (BOOL) yorn;
 
-- (void) addTextContainer: (null_unspecified NSTextContainer *) container;
+- (void) addTextContainer: (NSTextContainer *) container;
 - (void) removeTextContainerAtIndex: (NSUInteger) index;
-- (void) insertTextContainer: (null_unspecified NSTextContainer *) container
+- (void) insertTextContainer: (NSTextContainer *) container
                      atIndex: (NSUInteger) index;
 
 - (void) insertGlyph: (NSGlyph) glyph
@@ -138,43 +111,38 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
                      forGlyphAtIndex: (NSUInteger) glyphIndex;
 
 - (NSUInteger) numberOfGlyphs;
-- (NSUInteger) getGlyphs: (nullable NSGlyph *) glyphs range: (NSRange) glyphRange;
+- (NSUInteger) getGlyphs: (NSGlyph *) glyphs range: (NSRange) glyphRange;
 
 - (NSUInteger) getGlyphsInRange: (NSRange) range
-                         glyphs: (nullable NSGlyph *) glyphs
-               characterIndexes: (nullable NSUInteger *) charIndexes
-              glyphInscriptions: (nullable NSGlyphInscription *) inscriptions
-                    elasticBits: (nullable BOOL *) elasticBits;
+                         glyphs: (NSGlyph *) glyphs
+               characterIndexes: (NSUInteger *) charIndexes
+              glyphInscriptions: (NSGlyphInscription *) inscriptions
+                    elasticBits: (BOOL *) elasticBits;
 - (NSUInteger) getGlyphsInRange: (NSRange) range
-                         glyphs: (nullable NSGlyph *) glyphs
-               characterIndexes: (nullable NSUInteger *) charIndexes
-              glyphInscriptions: (nullable NSGlyphInscription *) inscriptions
-                    elasticBits: (nullable BOOL *) elasticBits
-                     bidiLevels: (nullable unsigned char *) bidiLevels;
+                         glyphs: (NSGlyph *) glyphs
+               characterIndexes: (NSUInteger *) charIndexes
+              glyphInscriptions: (NSGlyphInscription *) inscriptions
+                    elasticBits: (BOOL *) elasticBits
+                     bidiLevels: (unsigned char *) bidiLevels;
 
-- (null_unspecified NSTextContainer *) textContainerForGlyphAtIndex: (NSUInteger) glyphIndex
-                                    effectiveRange: (nullable NSRangePointer)
+- (NSTextContainer *) textContainerForGlyphAtIndex: (NSUInteger) glyphIndex
+                                    effectiveRange: (NSRangePointer)
                                                             effectiveGlyphRange;
 - (NSRect) lineFragmentRectForGlyphAtIndex: (NSUInteger) glyphIndex
                             effectiveRange:
-                                    (nullable NSRangePointer) effectiveGlyphRange;
+                                    (NSRangePointer) effectiveGlyphRange;
 - (NSPoint) locationForGlyphAtIndex: (NSUInteger) glyphIndex;
 - (NSRect) lineFragmentUsedRectForGlyphAtIndex: (NSUInteger) glyphIndex
                                 effectiveRange:
-                                        (nullable NSRangePointer) effectiveGlyphRange;
-- (void) enumerateLineFragmentsForGlyphRange: (NSRange) glyphRange
-                                  usingBlock: (void (^)(NSRect lineRect, NSRect usedRect,
-                                                        NSTextContainer *textContainer,
-                                                        NSRange lineGlyphRange,
-                                                        BOOL *stop)) block;
-- (NSRect) usedRectForTextContainer: (null_unspecified NSTextContainer *) container;
+                                        (NSRangePointer) effectiveGlyphRange;
+- (NSRect) usedRectForTextContainer: (NSTextContainer *) container;
 - (NSRect) extraLineFragmentRect;
 - (NSRect) extraLineFragmentUsedRect;
-- (null_unspecified NSTextContainer *) extraLineFragmentTextContainer;
+- (NSTextContainer *) extraLineFragmentTextContainer;
 
-@property(nonatomic) BOOL allowsNonContiguousLayout;
+- (BOOL) allowsNonContiguousLayout;
 
-- (void) setTextContainer: (null_unspecified NSTextContainer *) container
+- (void) setTextContainer: (NSTextContainer *) container
             forGlyphRange: (NSRange) glyphRange;
 - (void) setLineFragmentRect: (NSRect) fragmentRect
                forGlyphRange: (NSRange) glyphRange
@@ -184,16 +152,14 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 
 - (void) setExtraLineFragmentRect: (NSRect) fragmentRect
                          usedRect: (NSRect) usedRect
-                    textContainer: (null_unspecified NSTextContainer *) container;
+                    textContainer: (NSTextContainer *) container;
 
 - (void) invalidateGlyphsForCharacterRange: (NSRange) charRange
                             changeInLength: (NSInteger) delta
-                      actualCharacterRange: (nullable NSRangePointer) actualCharRange;
-- (void) invalidateLayoutForCharacterRange: (NSRange) charRange
-                      actualCharacterRange: (nullable NSRangePointer) actualCharRange;
+                      actualCharacterRange: (NSRangePointer) actualCharRange;
 - (void) invalidateLayoutForCharacterRange: (NSRange) charRange
                                     isSoft: (BOOL) isSoft
-                      actualCharacterRange: (nullable NSRangePointer) actualCharRange;
+                      actualCharacterRange: (NSRangePointer) actualCharRange;
 - (void) invalidateDisplayForGlyphRange: (NSRange) glyphRange;
 - (void) invalidateDisplayForCharacterRange: (NSRange) charRange;
 
@@ -203,52 +169,49 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
           changeInLength: (NSInteger) changeInLength
         invalidatedRange: (NSRange) invalidateRange;
 
-- (void) textContainerChangedGeometry: (null_unspecified NSTextContainer *) container;
-- (void) ensureLayoutForTextContainer: (null_unspecified NSTextContainer *) container;
-- (void) ensureLayoutForGlyphRange: (NSRange) glyphRange;
-- (void) ensureLayoutForCharacterRange: (NSRange) charRange;
+- (void) textContainerChangedGeometry: (NSTextContainer *) container;
+- (void) ensureLayoutForTextContainer: (NSTextContainer *) container;
 
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
-                       inTextContainer: (null_unspecified NSTextContainer *) container
-        fractionOfDistanceThroughGlyph: (null_unspecified CGFloat *) fraction;
+                       inTextContainer: (NSTextContainer *) container
+        fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
-                  inTextContainer: (null_unspecified NSTextContainer *) container;
+                  inTextContainer: (NSTextContainer *) container;
 - (CGFloat) fractionOfDistanceThroughGlyphForPoint: (NSPoint) point
                                    inTextContainer:
-                                           (null_unspecified NSTextContainer *) container;
+                                           (NSTextContainer *) container;
 
-- (NSRange) glyphRangeForTextContainer: (null_unspecified NSTextContainer *) container;
+- (NSRange) glyphRangeForTextContainer: (NSTextContainer *) container;
 - (NSRange) glyphRangeForCharacterRange: (NSRange) charRange
-                   actualCharacterRange: (nullable NSRangePointer) actualCharRange;
+                   actualCharacterRange: (NSRangePointer) actualCharRange;
 - (NSRange) glyphRangeForBoundingRect: (NSRect) bounds
-                      inTextContainer: (null_unspecified NSTextContainer *) container;
+                      inTextContainer: (NSTextContainer *) container;
 - (NSRange) glyphRangeForBoundingRectWithoutAdditionalLayout: (NSRect) bounds
                                              inTextContainer:
-                                                     (null_unspecified NSTextContainer *)
+                                                     (NSTextContainer *)
                                                              container;
 - (NSRange) rangeOfNominallySpacedGlyphsContainingIndex:
         (NSUInteger) glyphIndex;
 
 - (NSRect) boundingRectForGlyphRange: (NSRange) glyphRange
-                     inTextContainer: (null_unspecified NSTextContainer *) container;
-- (null_unspecified NSRect *) rectArrayForGlyphRange: (NSRange) glyphRange
+                     inTextContainer: (NSTextContainer *) container;
+- (NSRect *) rectArrayForGlyphRange: (NSRange) glyphRange
            withinSelectedGlyphRange: (NSRange) selectedGlyphRange
                     inTextContainer: (NSTextContainer *) container
                           rectCount: (NSUInteger *) rectCount;
 
-- (NSUInteger) glyphIndexForCharacterAtIndex: (NSUInteger) charIndex;
 - (NSUInteger) characterIndexForGlyphAtIndex: (NSUInteger) glyphIndex;
 - (NSRange) characterRangeForGlyphRange: (NSRange) glyphRange
-                       actualGlyphRange: (null_unspecified NSRange *) actualGlyphRange;
-- (null_unspecified NSRect *) rectArrayForCharacterRange: (NSRange) characterRange
+                       actualGlyphRange: (NSRange *) actualGlyphRange;
+- (NSRect *) rectArrayForCharacterRange: (NSRange) characterRange
            withinSelectedCharacterRange: (NSRange) selectedCharRange
                         inTextContainer: (NSTextContainer *) container
                               rectCount: (NSUInteger *) rectCount;
 
 - (NSUInteger) firstUnlaidGlyphIndex;
 - (NSUInteger) firstUnlaidCharacterIndex;
-- (void) getFirstUnlaidCharacterIndex: (null_unspecified NSUInteger *) charIndex
-                           glyphIndex: (null_unspecified NSUInteger *) glyphIndex;
+- (void) getFirstUnlaidCharacterIndex: (NSUInteger *) charIndex
+                           glyphIndex: (NSUInteger *) glyphIndex;
 
 - (void) showPackedGlyphs: (char *) glyphs
                     length: (NSUInteger) length
@@ -287,60 +250,97 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
           lineFragmentGlyphRange: (NSRange) lineGlyphRange
                  containerOrigin: (NSPoint) containerOrigin;
 
-- (CGFloat) defaultLineHeightForFont: (null_unspecified NSFont *) font;
-- (CGFloat) defaultBaselineOffsetForFont: (null_unspecified NSFont *) font;
+- (CGFloat) defaultLineHeightForFont: (NSFont *) font;
 
-- (null_unspecified NSDictionary *) temporaryAttributesAtCharacterIndex: (NSUInteger) charIndex
+- (NSDictionary *) temporaryAttributesAtCharacterIndex: (NSUInteger) charIndex
                                         effectiveRange:
-                                                (nullable NSRangePointer)
+                                                (NSRangePointer)
                                                         effectiveCharRange;
-- (void) setTemporaryAttributes: (null_unspecified NSDictionary *) attrs
+- (void) setTemporaryAttributes: (NSDictionary *) attrs
               forCharacterRange: (NSRange) charRange;
-- (void) addTemporaryAttributes: (null_unspecified NSDictionary *) attrs
+- (void) addTemporaryAttributes: (NSDictionary *) attrs
               forCharacterRange: (NSRange) charRange;
-- (void) removeTemporaryAttribute: (null_unspecified NSString *) attrName
+- (void) removeTemporaryAttribute: (NSString *) attrName
                 forCharacterRange: (NSRange) charRange;
 
-- (null_unspecified id) temporaryAttribute: (null_unspecified NSString *) attrName
+- (id) temporaryAttribute: (NSString *) attrName
          atCharacterIndex: (NSUInteger) location
-           effectiveRange: (nullable NSRangePointer) range;
-- (null_unspecified id) temporaryAttribute: (null_unspecified NSString *) attrName
+           effectiveRange: (NSRangePointer) range;
+- (id) temporaryAttribute: (NSString *) attrName
              atCharacterIndex: (NSUInteger) location
-        longestEffectiveRange: (nullable NSRangePointer) range
+        longestEffectiveRange: (NSRangePointer) range
                       inRange: (NSRange) rangeLimit;
-- (null_unspecified NSDictionary *) temporaryAttributesAtCharacterIndex: (NSUInteger) location
-                                 longestEffectiveRange: (nullable NSRangePointer) range
+- (NSDictionary *) temporaryAttributesAtCharacterIndex: (NSUInteger) location
+                                 longestEffectiveRange: (NSRangePointer) range
                                                inRange: (NSRange) rangeLimit;
-- (void) addTemporaryAttribute: (null_unspecified NSString *) attrName
-                         value: (null_unspecified id) value
+- (void) addTemporaryAttribute: (NSString *) attrName
+                         value: (id) value
              forCharacterRange: (NSRange) charRange;
 
-- (NSArray<NSRulerMarker *> *) rulerMarkersForTextView: (NSTextView *) view
+- (NSArray *) rulerMarkersForTextView: (NSTextView *) view
                        paragraphStyle: (NSParagraphStyle *) style
                                 ruler: (NSRulerView *) ruler;
-- (nullable __kindof NSView *) rulerAccessoryViewForTextView: (NSTextView *) view
+- (NSView *) rulerAccessoryViewForTextView: (NSTextView *) view
                             paragraphStyle: (NSParagraphStyle *) style
                                      ruler: (NSRulerView *) ruler
                                    enabled: (BOOL) isEnabled;
 
+- (void) setAllowsNonContiguousLayout: (BOOL) value;
 
-// Stored only: attachments are drawn at their own size. NSImageScaleNone
-// by default.
-@property(nonatomic) NSImageScaling defaultAttachmentScaling;
-// Stored only (NO by default): the typesetter doesn't hyphenate.
-@property(nonatomic) BOOL usesDefaultHyphenation;
+- (NSSize) attachmentSizeForGlyphAtIndex: (NSUInteger) glyphIndex;
+- (NSUInteger) characterIndexForPoint: (NSPoint) point
+                      inTextContainer: (NSTextContainer *) container
+        fractionOfDistanceBetweenInsertionPoints: (CGFloat *) partialFraction;
+- (void) ensureLayoutForCharacterRange: (NSRange) charRange;
+- (void) ensureLayoutForGlyphRange: (NSRange) glyphRange;
+- (void) fillBackgroundRectArray: (const NSRect *) rectArray
+                           count: (NSUInteger) rectCount
+               forCharacterRange: (NSRange) charRange
+                           color: (NSColor *) color;
+- (NSUInteger) getGlyphsInRange: (NSRange) glyphRange
+                         glyphs: (unsigned short *) glyphBuffer
+                     properties: (NSInteger *) props
+               characterIndexes: (NSUInteger *) charIndexBuffer
+                     bidiLevels: (unsigned char *) bidiLevelBuffer;
+- (NSGlyph) glyphAtIndex: (NSUInteger) glyphIndex;
+- (NSGlyph) glyphAtIndex: (NSUInteger) glyphIndex
+            isValidIndex: (BOOL *) isValidIndex;
+- (NSUInteger) glyphIndexForCharacterAtIndex: (NSUInteger) charIndex;
+- (CGFloat) hyphenationFactor;
+- (void) setHyphenationFactor: (CGFloat) factor;
+- (void) insertGlyphs: (const NSGlyph *) glyphs
+                     length: (NSUInteger) length
+        forStartingGlyphAtIndex: (NSUInteger) glyphIndex
+                 characterIndex: (NSUInteger) charIndex;
+- (void) invalidateLayoutForCharacterRange: (NSRange) charRange
+                      actualCharacterRange: (NSRangePointer) actualCharRange;
+- (void) setBackgroundLayoutEnabled: (BOOL) flag;
+- (BOOL) backgroundLayoutEnabled;
+- (void) setShowsControlCharacters: (BOOL) flag;
+- (BOOL) showsControlCharacters;
+- (void) setShowsInvisibleCharacters: (BOOL) flag;
+- (BOOL) showsInvisibleCharacters;
+- (void) setTypesetterBehavior: (NSInteger) behavior;
+- (NSInteger) typesetterBehavior;
+- (void) setUsesFontLeading: (BOOL) flag;
+- (BOOL) usesFontLeading;
+- (void) showAttachmentCell: (NSCell *) cell
+                     inRect: (NSRect) rect
+             characterIndex: (NSUInteger) attachmentIndex;
+- (NSRange) truncatedGlyphRangeInLineFragmentForGlyphAtIndex:
+        (NSUInteger) glyphIndex;
 @end
 
 @protocol NSLayoutManagerDelegate <NSObject>
 @optional
 - (void) layoutManager: (NSLayoutManager *) layoutManager
-        didCompleteLayoutForTextContainer: (nullable NSTextContainer *) textContainer
+        didCompleteLayoutForTextContainer: (NSTextContainer *) textContainer
                                     atEnd: (BOOL) layoutFinishedFlag;
-- (nullable NSDictionary<NSAttributedStringKey, id> *) layoutManager: (NSLayoutManager *) layoutManager
-        shouldUseTemporaryAttributes: (NSDictionary<NSAttributedStringKey, id> *) attrs
+- (NSDictionary *) layoutManager: (NSLayoutManager *) layoutManager
+        shouldUseTemporaryAttributes: (NSDictionary *) attrs
                   forDrawingToScreen: (BOOL) toScreen
                     atCharacterIndex: (NSUInteger) charIndex
-                      effectiveRange: (nullable NSRangePointer) effectiveCharRange;
+                      effectiveRange: (NSRangePointer) effectiveCharRange;
 @end
 
 @protocol NSTextLayoutOrientationProvider
@@ -348,5 +348,3 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (NSTextLayoutOrientation) layoutOrientation;
 
 @end
-
-NS_ASSUME_NONNULL_END

@@ -57,31 +57,16 @@ enum
 };
 
 #if LIBPNG_PRESENT
-#ifdef DARLING
-#include <elfcalls.h>
-#endif
-// libpng is a host (ELF) library and branches to the callbacks it is given
-// without authenticating them, so under arm64e they must be passed as plain
-// addresses. ELFCALLS_STRIP comes from elfcalls.h (darling#1469). Until the
-// superproject carries it, this fallback, spelled as in O2TIFFImageDirectory.m,
-// is used; it is to be shared or removed once the macro is available.
-#ifndef ELFCALLS_STRIP
-#if defined(__has_feature)
-#if __has_feature(ptrauth_calls)
-# define ELFCALLS_STRIP(fn) \
-	((__typeof__(&*(fn)))__builtin_ptrauth_strip((void*)(fn), 0))
-#endif
-#endif
-#endif
-#ifndef ELFCALLS_STRIP
-#define ELFCALLS_STRIP(fn) (fn)
-#endif
 #include <png.h>
 
 typedef struct png_data_t {
 	const uint8_t *data;
 	int len;
 } png_data_t;
+
+static void O2ImageSource_PNGError(png_structp png_ptr, png_const_charp error_message) {
+    [NSException raise: @"PNG exception" format: @"%s", error_message];
+}
 
 static void png_read_data(png_structp pngPtr, png_bytep data, png_size_t length) {
     //Here we get our IO pointer back from the read struct.
@@ -95,7 +80,7 @@ static void png_read_data(png_structp pngPtr, png_bytep data, png_size_t length)
 
 // Load an unpacked image into outData - RGBA 8 bits/pixels
 // Adapted from libpng sample code
-bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int *outHeight, int *outComp, void **outData) {
+bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int *outHeight, void **outData) {
     png_structp png_ptr;
     png_infop info_ptr;
     unsigned int sig_read = 0;
@@ -111,7 +96,7 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
      * was compiled with a compatible version
      * of the library.  REQUIRED
      */
-    png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+    png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, O2ImageSource_PNGError, NULL);
 
     if (png_ptr == NULL) {
         return false;
@@ -125,15 +110,6 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
         return false;
     }
 
-    /* libpng reports errors (a truncated or corrupt file) by longjmp-ing here: an
-       Objective-C exception raised from its error callback cannot unwind through
-       libpng's C frames and aborted the process. Nothing is allocated by us before
-       png_read_png, the only call that can fail. */
-    if (setjmp(png_jmpbuf(png_ptr))) {
-        png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
-        return false;
-    }
-
     @try {
         /* Set up the output control if
          * you are using standard C streams */
@@ -141,7 +117,7 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
 		.data = buffer,
 		.len = length
 	};
-	png_set_read_fn(png_ptr, (png_voidp) &data, ELFCALLS_STRIP(png_read_data));
+	png_set_read_fn(png_ptr, (png_voidp) &data, png_read_data);
 
         /* If we have already
          * read some of the signature */
@@ -186,7 +162,6 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
 
         *outWidth = width;
         *outHeight = height;
-        *outComp = nb_comp; // 3: no alpha channel in the file, 4: alpha
     } @catch (NSException *ex) {
         NSLog(@"Error reading PNG: %@", ex);
         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
@@ -205,12 +180,11 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
 unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, int *x, int *y, int *comp, int req_comp)
 {
 	void* result = NULL;
-	int channels = 4;
-	if (load_png_image(buffer, len, x, y, &channels, &result) == NO) {
-		result = NULL;
-	}
 	if (comp) {
-		*comp = channels;
+		*comp = 4;
+	}
+	if (load_png_image(buffer, len, x, y, &result) == NO) {
+		result = NULL;
 	}
 	return result;
 }
@@ -677,122 +651,6 @@ unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, i
 
 // clang-format on
 
-static uint32_t O2PNGReadBE32(const unsigned char *p) {
-    return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) |
-           ((uint32_t) p[2] << 8) | p[3];
-}
-
-/* Apple's iPhone PNGs (Xcode's "pngcrush -iphone") put a CgBI chunk before
-   IHDR, store IDAT as raw deflate with no zlib header, and keep the pixels
-   as premultiplied BGRA. libpng rejects them. The tool writes this form only
-   for 8-bit RGB and RGBA input and always as colour type 6 (RGB gets an opaque
-   alpha channel); other layouts stay ordinary PNGs. Returns premultiplied RGBA,
-   or NULL if the file is not CgBI or is not that layout. */
-static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger length,
-                                    int *outWidth, int *outHeight)
-{
-    if (length < 16 || memcmp(buffer + 12, "CgBI", 4) != 0)
-        return NULL;
-
-    const int channels = 4;
-    uint32_t width = 0, height = 0;
-    NSMutableData *deflated = [NSMutableData data];
-    /* The inflater wants a zlib header; it does not check the trailer. */
-    static const unsigned char zlibHeader[2] = {0x78, 0x9c};
-    [deflated appendBytes: zlibHeader length: 2];
-
-    NSUInteger offset = 8;
-    while (offset + 12 <= length) {
-        uint32_t chunkLength = O2PNGReadBE32(buffer + offset);
-        const unsigned char *type = buffer + offset + 4;
-        const unsigned char *data = buffer + offset + 8;
-        if (chunkLength > length - offset - 12)
-            return NULL;
-        if (memcmp(type, "IHDR", 4) == 0 && chunkLength >= 13) {
-            width = O2PNGReadBE32(data);
-            height = O2PNGReadBE32(data + 4);
-            int depth = data[8], colorType = data[9], interlace = data[12];
-            if (depth != 8 || colorType != 6 || interlace != 0)
-                return NULL;
-        } else if (memcmp(type, "IDAT", 4) == 0) {
-            [deflated appendBytes: data length: chunkLength];
-        } else if (memcmp(type, "IEND", 4) == 0) {
-            break;
-        }
-        offset += 12 + chunkLength;
-    }
-    if (width == 0 || height == 0 || width > 16384 || height > 16384)
-        return NULL;
-
-    int rawLength;
-    unsigned char *raw = stbi_zlib_decode_malloc([deflated bytes], [deflated length], &rawLength);
-    size_t stride = (size_t) width * channels;
-    if (raw == NULL || (size_t) rawLength < height * (stride + 1)) {
-        free(raw);
-        return NULL;
-    }
-
-    unsigned char *pixels = malloc((size_t) width * height * 4);
-    unsigned char *previous = calloc(stride, 1);
-    unsigned char *row = malloc(stride);
-    if (pixels == NULL || previous == NULL || row == NULL) {
-        free(pixels);
-        free(previous);
-        free(row);
-        free(raw);
-        return NULL;
-    }
-    for (uint32_t y = 0; y < height; y++) {
-        const unsigned char *src = raw + y * (stride + 1);
-        int filter = src[0];
-        src++;
-        if (filter > 4) {
-            free(pixels);
-            free(previous);
-            free(row);
-            free(raw);
-            return NULL;
-        }
-        for (size_t i = 0; i < stride; i++) {
-            int left = i >= channels ? row[i - channels] : 0;
-            int up = previous[i];
-            int upLeft = i >= channels ? previous[i - channels] : 0;
-            int predictor;
-            switch (filter) {
-            case 1: predictor = left; break;
-            case 2: predictor = up; break;
-            case 3: predictor = (left + up) >> 1; break;
-            case 4: {
-                int p = left + up - upLeft;
-                int pa = abs(p - left), pb = abs(p - up), pc = abs(p - upLeft);
-                predictor = (pa <= pb && pa <= pc) ? left : (pb <= pc ? up : upLeft);
-                break;
-            }
-            default: predictor = 0; break; /* 0: None */
-            }
-            row[i] = src[i] + predictor;
-        }
-        unsigned char *dest = pixels + (size_t) y * width * 4;
-        for (uint32_t x = 0; x < width; x++) {
-            const unsigned char *p = row + x * channels;
-            dest[x * 4 + 0] = p[2];
-            dest[x * 4 + 1] = p[1];
-            dest[x * 4 + 2] = p[0];
-            dest[x * 4 + 3] = p[3];
-        }
-        unsigned char *swap = previous;
-        previous = row;
-        row = swap;
-    }
-    free(previous);
-    free(row);
-    free(raw);
-
-    *outWidth = width;
-    *outHeight = height;
-    return pixels;
-}
-
 @implementation O2ImageSource_PNG
 
 + (BOOL) isPresentInDataProvider: (O2DataProvider *) provider {
@@ -834,44 +692,14 @@ static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger leng
     return 1;
 }
 
-// The size in pixels, from the IHDR chunk (the first one, or the second after an iPhone PNG's CgBI); nothing is
-// decoded. A file without a readable IHDR has no properties.
-- (CFDictionaryRef) copyPropertiesAtIndex: (NSUInteger) index
-                                  options: (CFDictionaryRef) options
-{
-    const unsigned char *bytes = [_png bytes];
-    NSUInteger length = [_png length];
-    NSUInteger offset = 8;
-    for (int chunk = 0; index == 0 && chunk < 2 && offset + 8 + 13 <= length; chunk++) {
-        uint32_t chunkLength = O2PNGReadBE32(bytes + offset);
-        if (memcmp(bytes + offset + 4, "IHDR", 4) == 0 && chunkLength >= 13) {
-            uint32_t width = O2PNGReadBE32(bytes + offset + 8), height = O2PNGReadBE32(bytes + offset + 12);
-            if (width == 0 || height == 0)
-                break;
-            return (CFDictionaryRef)[@{
-                kO2ImagePropertyPixelWidth : @(width),
-                kO2ImagePropertyPixelHeight : @(height)
-            } retain];
-        }
-        if (memcmp(bytes + offset + 4, "CgBI", 4) != 0 || chunkLength > length - offset - 12)
-            break;
-        offset += 12 + chunkLength;
-    }
-    return (CFDictionaryRef)[[NSDictionary alloc] init];
-}
-
 - (O2Image *) createImageAtIndex: (NSUInteger) index
                          options: (NSDictionary *) options
 {
     int width, height;
-    int comp = 4;
-    // A CgBI file is already premultiplied RGBA; everything else is decoded by libpng.
+    int comp;
     unsigned char *pixels =
-            O2PNGLoadCgBI([_png bytes], [_png length], &width, &height);
-    BOOL premultiplied = pixels != NULL;
-    if (pixels == NULL)
-        pixels = stbi_png_load_from_memory([_png bytes], [_png length], &width,
-                                           &height, &comp, STBI_rgb_alpha);
+            stbi_png_load_from_memory([_png bytes], [_png length], &width,
+                                      &height, &comp, STBI_rgb_alpha);
     int bitsPerPixel = 32;
     int bytesPerRow = (bitsPerPixel / (sizeof(char) * 8)) * width;
     NSData *bitmap;
@@ -879,18 +707,19 @@ static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger leng
     if (pixels == NULL)
         return nil;
 
-    // A file without alpha (gray, RGB or palette without transparency) yields an image
-    // without an alpha channel: its fourth byte is padding.
-    BOOL hasAlpha = comp == 2 || comp == 4;
-
-    // PNG stores straight alpha; the image below is declared premultiplied.
+    // clamp premultiplied data, this should probably be moved into the O2Image
+    // init
     int i;
-    for (i = 0; hasAlpha && !premultiplied && i < bytesPerRow * height; i += 4) {
-        unsigned a = pixels[i + 3];
+    for (i = 0; i < bytesPerRow * height; i += 4) {
+        unsigned char a = pixels[i + 3];
         if (a != 0xff) {
-            pixels[i + 0] = (unsigned char) ((pixels[i + 0] * a + 127) / 255);
-            pixels[i + 1] = (unsigned char) ((pixels[i + 1] * a + 127) / 255);
-            pixels[i + 2] = (unsigned char) ((pixels[i + 2] * a + 127) / 255);
+            unsigned char r = pixels[i + 0];
+            unsigned char g = pixels[i + 1];
+            unsigned char b = pixels[i + 2];
+
+            pixels[i + 0] = MIN(r, a);
+            pixels[i + 1] = MIN(g, a);
+            pixels[i + 2] = MIN(b, a);
         }
     }
 
@@ -907,8 +736,7 @@ static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger leng
                               bitsPerPixel: bitsPerPixel
                                bytesPerRow: bytesPerRow
                                 colorSpace: colorSpace
-                                bitmapInfo: (hasAlpha ? kO2ImageAlphaPremultipliedLast
-                                                      : kO2ImageAlphaNoneSkipLast) |
+                                bitmapInfo: kO2ImageAlphaPremultipliedLast |
                                             kO2BitmapByteOrder32Big
                                    decoder: NULL
                                   provider: provider

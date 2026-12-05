@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2026 Lubos Dolezel
+ Copyright (C) 2019 Lubos Dolezel
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,46 +17,31 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <Foundation/Foundation.h>
 #import <CoreData/NSPersistentStoreRequest.h>
+#import <CoreData/NSPersistentStoreResult.h>
 
-@class NSDictionary, NSEntityDescription, NSPredicate, NSString;
+@class NSEntityDescription;
 
-typedef NS_ENUM(NSUInteger, NSBatchUpdateRequestResultType) {
-    NSStatusOnlyResultType = 0,
-    NSUpdatedObjectIDsResultType = 1,
-    NSUpdatedObjectsCountResultType = 2,
-};
 
-// Describes an update of every object of an entity that matches a predicate.
 @interface NSBatchUpdateRequest : NSPersistentStoreRequest {
-    NSString *_entityName;
-    NSEntityDescription *_entity;
+    id _entity;
+    BOOL _entityIsName;
     NSPredicate *_predicate;
-    NSDictionary *_propertiesToUpdate;
-    NSBatchUpdateRequestResultType _resultType;
     BOOL _includesSubentities;
+    NSBatchUpdateRequestResultType _resultType;
+    NSDictionary *_propertiesToUpdate;
 }
 
 + (instancetype) batchUpdateRequestWithEntityName: (NSString *) entityName;
 - (instancetype) initWithEntityName: (NSString *) entityName;
 - (instancetype) initWithEntity: (NSEntityDescription *) entity;
 
-@property(readonly, copy) NSString *entityName;
-// Raises NSObjectInaccessibleException for a request created from an entity name only.
-@property(readonly, retain) NSEntityDescription *entity;
-@property(nonatomic, retain) NSPredicate *predicate;
-@property(nonatomic, copy) NSDictionary *propertiesToUpdate;
-@property(nonatomic) NSBatchUpdateRequestResultType resultType;
-@property(nonatomic) BOOL includesSubentities;
-
-@end
-
-@interface NSBatchUpdateResult : NSPersistentStoreResult {
-    id _result;
-    NSBatchUpdateRequestResultType _resultType;
-}
-
-@property(readonly, retain) id result;
-@property(readonly) NSBatchUpdateRequestResultType resultType;
+@property (copy, readonly) NSString *entityName;
+@property (strong, readonly) NSEntityDescription *entity;
+@property (nullable, strong) NSPredicate *predicate;
+@property BOOL includesSubentities;
+@property NSBatchUpdateRequestResultType resultType;
+@property (nullable, copy) NSDictionary *propertiesToUpdate;
 
 @end

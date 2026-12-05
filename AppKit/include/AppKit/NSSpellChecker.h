@@ -18,7 +18,6 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSTextCheckingResult.h>
@@ -30,17 +29,9 @@ APPKIT_EXPORT NSString
         *const NSSpellCheckerDidChangeAutomaticTextReplacementNotification;
 APPKIT_EXPORT NSString
         *const NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification;
-APPKIT_EXPORT NSString
-        *const NSSpellCheckerDidChangeAutomaticQuoteSubstitutionNotification;
-APPKIT_EXPORT NSString
-        *const NSSpellCheckerDidChangeAutomaticDashSubstitutionNotification;
 
 APPKIT_EXPORT NSString *const NSTextCheckingOrthographyKey;
 APPKIT_EXPORT NSString *const NSTextCheckingQuotesKey;
-#ifdef DARLING
-// not in the macOS SDK; code built against it declares it itself
-APPKIT_EXPORT NSString *const NSTextCheckingInsertionPointKey;
-#endif
 APPKIT_EXPORT NSString *const NSTextCheckingReplacementsKey;
 APPKIT_EXPORT NSString *const NSTextCheckingReferenceDateKey;
 APPKIT_EXPORT NSString *const NSTextCheckingReferenceTimeZoneKey;
@@ -48,13 +39,14 @@ APPKIT_EXPORT NSString *const NSTextCheckingDocumentURLKey;
 APPKIT_EXPORT NSString *const NSTextCheckingDocumentTitleKey;
 APPKIT_EXPORT NSString *const NSTextCheckingDocumentAuthorKey;
 
-typedef NS_ENUM(NSInteger, NSCorrectionIndicatorType) {
+enum {
     NSCorrectionIndicatorTypeDefault = 0,
     NSCorrectionIndicatorTypeReversion,
     NSCorrectionIndicatorTypeGuesses,
 };
+typedef NSInteger NSCorrectionIndicatorType;
 
-typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
+enum {
     NSCorrectionResponseNone,
     NSCorrectionResponseAccepted,
     NSCorrectionResponseRejected,
@@ -62,6 +54,7 @@ typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
     NSCorrectionResponseEdited,
     NSCorrectionResponseReverted,
 };
+typedef NSInteger NSCorrectionResponse;
 
 @interface NSSpellChecker : NSObject {
     NSPanel *_spellingPanel;
@@ -72,13 +65,12 @@ typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
     NSMutableSet *_learnedWords;
     NSString *_language;
     BOOL _automaticallyIdentifiesLanguages;
-    NS_LEGACY_IVAR_PAD(_NSSpellCheckerReserved, 48)
 }
 
 #pragma mark -
 #pragma mark Getting the Spell Checker
 
-@property(class, readonly, retain, nonnull) NSSpellChecker *sharedSpellChecker;
++ (NSSpellChecker *) sharedSpellChecker;
 + (BOOL) sharedSpellCheckerExists;
 
 #pragma mark -
@@ -132,7 +124,7 @@ typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
                    orthography: (NSOrthography **) orthography
                      wordCount: (NSInteger *) wordCount;
 
-#if defined(NS_BLOCKS) || defined(__BLOCKS__)
+#ifdef NS_BLOCKS
 - (NSInteger) requestCheckingOfString: (NSString *) stringToCheck
                                 range: (NSRange) range
                                 types: (NSTextCheckingTypes) checkingTypes
@@ -143,16 +135,6 @@ typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
                                       NSArray *results,
                                       NSOrthography *orthography,
                                       NSInteger wordCount)) completionHandler;
-
-- (NSInteger) requestCandidatesForSelectedRange: (NSRange) selectedRange
-                                       inString: (NSString *) stringToCheck
-                                          types: (NSTextCheckingTypes) checkingTypes
-                                        options: (NSDictionary *) options
-                         inSpellDocumentWithTag: (NSInteger) tag
-                              completionHandler:
-                                      (void (^)(NSInteger sequenceNumber,
-                                                NSArray<NSTextCheckingResult *> *candidates))
-                                              completionHandler;
 #endif
 
 - (NSArray *) guessesForWordRange: (NSRange) range
@@ -199,7 +181,7 @@ typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
                inSpellDocumentWithTag: (NSInteger) tag;
 + (BOOL) isAutomaticSpellingCorrectionEnabled;
 
-#if defined(NS_BLOCKS) || defined(__BLOCKS__)
+#ifdef NS_BLOCKS
 - (void) showCorrectionIndicatorOfType: (NSCorrectionIndicatorType) type
                          primaryString: (NSString *) primaryString
                     alternativeStrings: (NSArray *) alternativeStrings
@@ -220,16 +202,8 @@ typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
 #pragma mark Automatic Text Replacement
 
 + (BOOL) isAutomaticTextReplacementEnabled;
-
-#pragma mark -
-#pragma mark Automatic Substitution Settings
-
-// The user's settings (NSGlobalDomain keys such as
-// NSAutomaticQuoteSubstitutionEnabled); NO when unset.
-+ (BOOL) isAutomaticQuoteSubstitutionEnabled;
 + (BOOL) isAutomaticDashSubstitutionEnabled;
-+ (BOOL) isAutomaticCapitalizationEnabled;
-+ (BOOL) isAutomaticPeriodSubstitutionEnabled;
++ (BOOL) isAutomaticQuoteSubstitutionEnabled;
 + (BOOL) isAutomaticTextCompletionEnabled;
 
 @end

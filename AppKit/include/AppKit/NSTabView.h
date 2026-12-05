@@ -20,102 +20,81 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/NSView.h>
 
-#import <AppKit/AppKitIvarLayout.h>
 @class NSTabViewItem, NSFont;
 
-NS_ASSUME_NONNULL_BEGIN
+typedef enum {
+    NSTopTabsBezelBorder,
+    NSLeftTabsBezelBorder,
+    NSBottomTabsBezelBorder,
+    NSRightTabsBezelBorder,
+    NSNoTabsBezelBorder,
+    NSNoTabsLineBorder,
+    NSNoTabsNoBorder
+} NSTabViewType;
 
-typedef NS_ENUM(NSUInteger, NSTabViewType) {
-    NSTabViewTypeTopTabsBezelBorder,
-    NSTabViewTypeLeftTabsBezelBorder,
-    NSTabViewTypeBottomTabsBezelBorder,
-    NSTabViewTypeRightTabsBezelBorder,
-    NSTabViewTypeNoTabsBezelBorder,
-    NSTabViewTypeNoTabsLineBorder,
-    NSTabViewTypeNoTabsNoBorder
-};
-
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
-    NSTopTabsBezelBorder = NSTabViewTypeTopTabsBezelBorder,
-    NSLeftTabsBezelBorder = NSTabViewTypeLeftTabsBezelBorder,
-    NSBottomTabsBezelBorder = NSTabViewTypeBottomTabsBezelBorder,
-    NSRightTabsBezelBorder = NSTabViewTypeRightTabsBezelBorder,
-    NSNoTabsBezelBorder = NSTabViewTypeNoTabsBezelBorder,
-    NSNoTabsLineBorder = NSTabViewTypeNoTabsLineBorder,
-    NSNoTabsNoBorder = NSTabViewTypeNoTabsNoBorder,
-};
-
-typedef NS_ENUM(NSUInteger, NSTabPosition) {
+typedef enum {
     NSTabPositionNone,
     NSTabPositionTop,
     NSTabPositionLeft,
     NSTabPositionBottom,
     NSTabPositionRight
-};
+} NSTabPosition;
 
-typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
-    NSTabViewBorderTypeNone = 0,
-    NSTabViewBorderTypeLine = 1,
-    NSTabViewBorderTypeBezel = 2,
-};
-
-#define _NS_SIDE_NSTabView 0, 1,
-// Legacy ObjC ABI (i386): instance size must stay 0x94, Apple's; an
-// application's subclass is laid out right after it. New state goes to a
-// side structure, never to a larger ivar block.
 @interface NSTabView : NSView {
     NSMutableArray *_items;
     NSTabViewItem *_selectedItem;
     NSFont *_font;
     NSTabViewType _type;
+    NSTabPosition _position;
     BOOL _allowsTruncatedLabels;
     id _delegate;
-    NS_LEGACY_IVAR_PAD(_NSTabViewReserved1, 1)
     BOOL _drawsBackground;
-    NSTabPosition _position;
     NSControlSize _controlSize;
-    NS_LEGACY_IVAR_PAD(_NSTabViewReserved2, 32)
-    NS_EXTRA_IVARS_BEGIN(NSTabView)
-        NSTabViewBorderType _borderType;
-    NS_SIDE_IVARS_END(NSTabView)
+    NSControlTint _tabViewControlTint;
 }
 
-- (null_unspecified id) delegate;
+- delegate;
 
 - (NSSize) minimumSize;
 - (NSRect) contentRect;
 
-@property(nonatomic, retain) NSFont *font;
-@property(nonatomic) NSControlSize controlSize;
-@property(nonatomic) NSTabViewType tabViewType;
-@property(nonatomic) NSTabPosition tabPosition;
-@property(nonatomic) NSTabViewBorderType tabViewBorderType;
-@property(nonatomic) BOOL drawsBackground;
-@property(nonatomic) BOOL allowsTruncatedLabels;
+- (NSFont *) font;
+- (NSTabViewType) tabViewType;
+- (NSTabPosition) tabPosition;
+- (BOOL) drawsBackground;
+- (BOOL) allowsTruncatedLabels;
 
-- (void) setDelegate: (null_unspecified id) delegate;
+- (void) setDelegate: delegate;
+- (void) setFont: (NSFont *) font;
+- (void) setTabViewType: (NSTabViewType) type;
+- (void) setTabPosition: (NSTabPosition) position;
+- (void) setDrawsBackground: (BOOL) flag;
+- (void) setAllowsTruncatedLabels: (BOOL) flag;
 
 - (NSInteger) numberOfTabViewItems;
-- (NSArray<__kindof NSTabViewItem *> *) tabViewItems;
+- (NSArray *) tabViewItems;
 - (NSTabViewItem *) tabViewItemAtIndex: (NSInteger) index;
-- (nullable NSTabViewItem *) tabViewItemAtPoint: (NSPoint) point;
+- (NSTabViewItem *) tabViewItemAtPoint: (NSPoint) point;
 - (NSInteger) indexOfTabViewItem: (NSTabViewItem *) item;
-- (NSInteger) indexOfTabViewItemWithIdentifier: (id) identifier;
+- (NSInteger) indexOfTabViewItemWithIdentifier: identifier;
 
 - (void) addTabViewItem: (NSTabViewItem *) item;
 - (void) removeTabViewItem: (NSTabViewItem *) item;
 - (void) insertTabViewItem: (NSTabViewItem *) item atIndex: (NSInteger) index;
 
-- (nullable NSTabViewItem *) selectedTabViewItem;
-- (void) selectTabViewItem: (nullable NSTabViewItem *) item;
+- (NSTabViewItem *) selectedTabViewItem;
+- (void) selectTabViewItem: (NSTabViewItem *) item;
 - (void) selectTabViewItemAtIndex: (NSInteger) index;
-- (void) selectTabViewItemWithIdentifier: (id) identifier;
-- (void) selectFirstTabViewItem: (nullable id) sender;
-- (void) selectLastTabViewItem: (nullable id) sender;
-- (void) takeSelectedTabViewItemFromSender: (nullable id) sender;
+- (void) selectTabViewItemWithIdentifier: identifier;
+- (void) selectFirstTabViewItem: sender;
+- (void) selectLastTabViewItem: sender;
+- (void) takeSelectedTabViewItemFromSender: sender;
 
-- (void) _itemViewDidChange: (null_unspecified NSTabViewItem *) item;
+- (NSControlSize) controlSize;
+- (void) setControlSize: (NSControlSize) size;
+- (NSControlTint) controlTint;
+- (void) setControlTint: (NSControlTint) tint;
+- (void) _itemViewDidChange: (NSTabViewItem *) item;
 
 @end
 
@@ -123,11 +102,9 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 - (void) tabViewDidChangeNumberOfTabViewItems: (NSTabView *) tabView;
 
 - (BOOL) tabView: (NSTabView *) tabView
-        shouldSelectTabViewItem: (nullable NSTabViewItem *) item;
+        shouldSelectTabViewItem: (NSTabViewItem *) item;
 - (void) tabView: (NSTabView *) tabView
-        willSelectTabViewItem: (nullable NSTabViewItem *) item;
+        willSelectTabViewItem: (NSTabViewItem *) item;
 - (void) tabView: (NSTabView *) tabView
-        didSelectTabViewItem: (nullable NSTabViewItem *) item;
+        didSelectTabViewItem: (NSTabViewItem *) item;
 @end
-
-NS_ASSUME_NONNULL_END

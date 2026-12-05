@@ -5,19 +5,16 @@
 	"control,0x0063" = "copy:";				/* command-c */
 	"control,0x0076" = "paste:";				/* command-v */
 	"control,0x0061" = "selectAll:";				/* command-a */
-	"control,0x007a" = "undo:";				/* command-z */
 
 	"command,0x0078" = "cut:";				/* command-x */
 	"command,0x0063" = "copy:";				/* command-c */
 	"command,0x0076" = "paste:";				/* command-v */
 	"command,0x0061" = "selectAll:";				/* command-a */
-	"command,0x007a" = "undo:";				/* command-z */
 
 	"0x0008" = "deleteBackward:";			/* (backspace? heh) */
-	"0x001B" = "cancelOperation:";			/* Escape */
+	"0x001B" = "cancel:";				/* Escape */
 	"0x0009" = "insertTab:";
 	"shift,0x0009" = "insertBacktab:";
-	"shift,0x0019" = "insertBacktab:";		/* NSBackTabCharacter, the characters of Shift-Tab */
 	"0x000A" = "insertNewline:";
 	"0x000D" = "insertNewline:";
 
@@ -28,8 +25,8 @@
 
 	"keypad,0xF702" = "moveLeft:";		/* NSLeftArrowFunctionKey */
 	"keypad,0xF703" = "moveRight:";		/* NSRightArrowFunctionKey */
-	"shift,keypad,0xF702" = "moveLeftAndModifySelection:";
-	"shift,keypad,0xF703" = "moveRightAndModifySelection:";
+	"shift,keypad,0xF702" = "moveBackwardAndModifySelection:";
+	"shift,keypad,0xF703" = "moveForwardAndModifySelection:";
 
 	"command,keypad,0xF702" = "moveWordBackward:";
 	"command,keypad,0xF703" = "moveWordForward:";
@@ -68,20 +65,6 @@
 	"control,keypad,0xF72B" = "scrollToEndOfDocument:";
 	"command,shift,keypad,0xF729" = "moveToBeginningOfDocumentAndModifySelection:";
 	"command,shift,keypad,0xF72B" = "moveToEndOfDocumentAndModifySelection:";
-
-	/* QUIRK: Control-arrow line and page bindings; Control-Z has no binding (noop:), Control-Y is yank:.
-	   Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2), MC26.4 in the
-	   evidence notes. Test: tests/appkit-control-arrow-bindings.m. */
-	"control,keypad,0xF702" = "moveToLeftEndOfLine:";
-	"control,keypad,0xF703" = "moveToRightEndOfLine:";
-	"control,shift,keypad,0xF702" = "moveToLeftEndOfLineAndModifySelection:";
-	"control,shift,keypad,0xF703" = "moveToRightEndOfLineAndModifySelection:";
-	"control,keypad,0xF700" = "scrollPageUp:";
-	"control,keypad,0xF701" = "scrollPageDown:";
-	"control,alt,keypad,0xF702" = "noop:";
-	"control,alt,keypad,0xF703" = "noop:";
-	"control,0x0079" = "yank:";				/* control-y */
-	"control,0x007a" = "noop:";				/* control-z */
 
 	/* hmm. command + { - } produces no codes? these are menu keyEquivs anyway,just bound for testing */
 	"alt,shift,0x007b" = "alignLeft:";			/* { */

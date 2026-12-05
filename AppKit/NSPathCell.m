@@ -16,13 +16,8 @@
                                 [coder class]];
         }
 
-        // The one key holds either a plain string or an attributed string, whichever the cell had.
-        id placeholder = [coder decodeObjectForKey: @"NSPlaceholderString"];
-
-        if ([placeholder isKindOfClass: [NSAttributedString class]])
-            [self setPlaceholderAttributedString: placeholder];
-        else
-            [self setPlaceholderString: placeholder];
+        [self setPlaceholderString:
+                        [coder decodeObjectForKey: @"NSPlaceholderString"]];
         [self setBackgroundColor:
                         [coder decodeObjectForKey: @"NSBackgroundColor"]];
         [self setPathComponentCells:
@@ -48,14 +43,12 @@
             withFrame: (NSRect) frame
                inView: (NSView *) view
 {
-    NSUnimplementedMethod();
 }
 
 - (void) mouseExited: (NSEvent *) event
            withFrame: (NSRect) frame
               inView: (NSView *) view
 {
-    NSUnimplementedMethod();
 }
 
 - (NSArray *) allowedTypes {
@@ -94,15 +87,8 @@
                         [self class], _cmd, [(id) value class]];
 }
 
-// A cell has one placeholder, a plain string or an attributed string: setting either replaces what was there (a
-// nil clears it whichever kind it was), and each getter answers nil while the placeholder is of the other kind.
-// Not documented (the documentation only says the attributed string is drawn when it is not nil and the plain one
-// with default attributes otherwise). Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (x86_64 and
-// i386) (tier 2), probes p765.m and p765b.m of batch 12a in mac-probes/cristim; the archive holds the one object
-// under the key NSPlaceholderString.
-// Test: appkit-pathcell-nil-placeholder (test_quirk_pathcell_has_one_placeholder)
 - (NSAttributedString *) placeholderAttributedString {
-    return [_placeholder isKindOfClass: [NSAttributedString class]] ? _placeholder : nil;
+    return _placeholder;
 }
 
 - (void) setPlaceholderAttributedString: (NSAttributedString *) value {
@@ -112,15 +98,13 @@
 }
 
 - (NSString *) placeholderString {
-    return [_placeholder isKindOfClass: [NSString class]] ? _placeholder : nil;
+    return [_placeholder string];
 }
 
-// The documented property is optional: nil clears the placeholder, and it is the
-// normal value of a cell decoded from an archive that has none.
 - (void) setPlaceholderString: (NSString *) string {
-    string = [string copy];
-    [_placeholder release];
-    _placeholder = string;
+    [self setPlaceholderAttributedString: [[[NSAttributedString alloc]
+                                                  initWithString: string]
+                                                  autorelease]];
 }
 
 - (NSColor *) backgroundColor {
@@ -282,7 +266,7 @@
             }
 
             NSPathComponentCell *cell =
-                    [[[pcClass alloc] initTextCell: @""] autorelease];
+                    [[[pcClass alloc] initTextCell: nil] autorelease];
             [cell setURL: currentURL];
             [cell setImage: image];
             [cell setStringValue: title];
@@ -303,10 +287,8 @@
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) view {
-    if (_backgroundColor != nil) {
-        [_backgroundColor set];
-        [NSBezierPath fillRect: frame];
-    }
+    [_backgroundColor set];
+    [NSBezierPath fillRect: frame];
 
     // Draw them last to first to get the proper overlapping arrows drawing
 

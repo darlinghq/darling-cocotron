@@ -1,10 +1,16 @@
 #import <Foundation/Foundation.h>
-#import <AppKit/AppKitIvarLayout.h>
+
+@class NSPasteboard;
 
 @interface NSMovie : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSMovieReserved, 20)
+    NSURL *_URL;
 }
 
 + (NSArray *) movieUnfilteredPasteboardTypes;
++ (BOOL) canInitWithPasteboard: (NSPasteboard *) pasteboard;
+
+- (id) initWithURL: (NSURL *) url byReference: (BOOL) byRef;
+- (id) initWithPasteboard: (NSPasteboard *) pasteboard;
+- (NSURL *) URL;
 
 @end

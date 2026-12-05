@@ -57,9 +57,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
           returnCode: (NSModalResponse) returnCode
          contextInfo: (void *) contextInfo
 {
-    if (completionHandler != nil) {
-        completionHandler(returnCode);
-    }
+    completionHandler(returnCode);
     [self release];
 }
 
@@ -95,7 +93,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                            backing: NSBackingStoreBuffered
                                              defer: NO];
     _suppressionButton = [[NSButton alloc] init];
-    [_suppressionButton setButtonType: NSSwitchButton];
+    //  [_suppressionButton setButtonType:NSSwitchButton];
     [_suppressionButton
             setTitle: NSLocalizedStringFromTableInBundle(
                               @"Do not show this message again", nil,
@@ -121,7 +119,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                         returnCode: (NSModalResponse) returnCode
 {
     NSButton *result = [[NSButton alloc] init];
-    [result setBezelStyle: NSRoundedBezelStyle];
     [result setTitle: title];
     [result setTarget: self];
     [result setAction: @selector(_alertButton:)];
@@ -302,44 +299,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) layout {
-// The geometry follows the layout macOS 10.14 gives an alert (measured through
-// the public API, see tests/appkit-alert-layout.m): a 64 point icon at the
-// left, a 290 point wide text column to its right, and the buttons right
-// aligned under it. The panel is 420 points wide unless the buttons need more.
-#define BOTTOM_MARGIN 17
+#define BOTTOM_MARGIN 16
 #define TOP_MARGIN 16
-#define LEFT_MARGIN 24
-#define RIGHT_MARGIN 26
-#define BUTTON_RIGHT_MARGIN 20
+#define LEFT_MARGIN 16
+#define RIGHT_MARGIN 16
 
 // A NSTextField adds a small margin around the text.
 #define TEXTFIELD_MARGIN 2.
 
 #define INTERTEXT_GAP 8.
-// The suppression checkbox is 18 points tall; it sits 10 points below the
-// informative text (which has its own 2 point margin) and 6 above an accessory
-// view, as on macOS 10.14.
-#define SUPPRESSION_HEIGHT 18.
-#define SUPPRESSION_TEXT_GAP 10.
-#define SUPPRESSION_ACCESSORY_GAP 6.
-#define BUTTON_MARGIN 22
-#define MIN_BUTTON_WIDTH 79.
-#define INTERBUTTON_GAP 14
-#define OTHER_GAP 28
-#define ICON_MAIN_GAP 16
-#define MAIN_BUTTON_GAP 12
-#define ICON_SIDE 64.
-#define TEXT_COLUMN_WIDTH 290.
+#define BUTTON_MARGIN 8
+#define INTERBUTTON_GAP 6
+#define OTHER_GAP 20
+#define ICON_MAIN_GAP 20
+#define MAIN_BUTTON_GAP 20
 
+    NSSize screenSize = [[NSScreen mainScreen] visibleFrame].size;
     NSSize textSize = NSZeroSize;
     NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
-    NSSize iconSize = (_icon != nil) ? NSMakeSize(ICON_SIDE, ICON_SIDE) : NSZeroSize;
+    NSSize iconSize = (_icon != nil) ? [_icon size] : NSZeroSize;
     NSDictionary *messageAttributes = [NSDictionary
             dictionaryWithObjectsAndKeys: [NSFont boldSystemFontOfSize: 0],
                                           NSFontAttributeName, nil];
     NSSize messageSize = NSZeroSize;
     NSDictionary *informativeAttributes = [NSDictionary
-            dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: [NSFont smallSystemFontSize]],
+            dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 0],
                                           NSFontAttributeName, nil];
     NSSize informativeSize = NSZeroSize;
     CGFloat messageInformativeGap = 0.;
@@ -354,34 +338,36 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSSize mainSize = NSZeroSize;
     NSSize panelSize = NSZeroSize;
     NSUInteger i, count = [_buttons count];
-    NSSize okCancelButtonSize = NSMakeSize(MIN_BUTTON_WIDTH, 24);
+    NSSize okCancelButtonSize = NSMakeSize(40, 24);
     NSSize otherButtonSize = okCancelButtonSize;
     NSSize allButtonsSize = NSZeroSize;
 
-    // Size the buttons, reserving room for rounded bezel alignment insets.
-    NSSize (^sizeButtonRange)(NSRange) = ^(NSRange range) {
-        NSSize result = okCancelButtonSize;
-        NSUInteger end = NSMaxRange(range);
-        for (NSUInteger idx = range.location; idx < end; idx++) {
-            NSButton *check = [_buttons objectAtIndex: idx];
-            NSAttributedString *title = [check attributedTitle];
-            NSSize size = [drawer sizeOfAttributedString: title inSize: NSZeroSize];
-            NSEdgeInsets insets = [check alignmentRectInsets];
-            CGFloat minHeight = MAX(size.height + insets.top + insets.bottom,
-                                    [[check cell] cellSize].height);
+    // Size the buttons.
+    for (i = 0; i < count && i < 2; i++) {
+        NSButton *check = [_buttons objectAtIndex: i];
+        NSAttributedString *title = [check attributedTitle];
+        NSSize size = [drawer sizeOfAttributedString: title inSize: NSZeroSize];
 
-            result.width = MAX(size.width + BUTTON_MARGIN * 2, result.width);
-            result.height = MAX(minHeight, result.height);
-        }
-        for (NSUInteger idx = range.location; idx < end; idx++)
-            [[_buttons objectAtIndex: idx] setFrameSize: result];
-        return result;
-    };
+        okCancelButtonSize.width =
+                MAX(size.width + BUTTON_MARGIN * 2, okCancelButtonSize.width);
+        okCancelButtonSize.height = MAX(size.height, okCancelButtonSize.height);
+    }
 
-    if (count > 0)
-        okCancelButtonSize = sizeButtonRange(NSMakeRange(0, MIN(count, (NSUInteger) 2)));
-    if (count > 2)
-        otherButtonSize = sizeButtonRange(NSMakeRange(2, count - 2));
+    for (i = 0; i < count && i < 2; i++)
+        [[_buttons objectAtIndex: i] setFrameSize: okCancelButtonSize];
+
+    for (i = 2; i < count; i++) {
+        NSButton *check = [_buttons objectAtIndex: i];
+        NSAttributedString *title = [check attributedTitle];
+        NSSize size = [drawer sizeOfAttributedString: title inSize: NSZeroSize];
+
+        otherButtonSize.width =
+                MAX(size.width + BUTTON_MARGIN * 2, otherButtonSize.width);
+        otherButtonSize.height = MAX(size.height, otherButtonSize.height);
+    }
+
+    for (i = 2; i < count; i++)
+        [[_buttons objectAtIndex: i] setFrameSize: otherButtonSize];
 
     for (i = 0; i < count; i++) {
         NSButton *button = [_buttons objectAtIndex: i];
@@ -390,17 +376,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         allButtonsSize.height =
                 MAX(allButtonsSize.height, [button frame].size.height);
 
-        if (i > 0)
-            allButtonsSize.width += INTERBUTTON_GAP;
-        if (i == 2)
+        allButtonsSize.width += INTERBUTTON_GAP;
+        if (i == 1)
             allButtonsSize.width += OTHER_GAP;
     }
 
-    // The text wraps at a fixed width that does not depend on the screen (a
-    // short message gives a narrow alert, as on macOS), unless an accessory
-    // view is wider.
-    CGFloat wrapWidth = MAX(TEXT_COLUMN_WIDTH, accessorySize.width);
-    textSize = NSMakeSize(wrapWidth - TEXTFIELD_MARGIN * 2,
+    // Size the main reasonable and at least wide enough to make all buttons
+    // fit.
+    mainSize.width = MAX(screenSize.width / 3.,
+                         allButtonsSize.width - iconSize.width - ICON_MAIN_GAP);
+    mainSize.width = MAX(mainSize.width, accessorySize.width);
+
+    // Size the texts.
+    textSize = NSMakeSize(mainSize.width - TEXTFIELD_MARGIN * 2,
                           NSStringDrawerLargeDimension);
 
     if (_messageText != nil) {
@@ -419,24 +407,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         informativeSize.height += TEXTFIELD_MARGIN * 2;
     }
 
-    // The text fields and the suppression checkbox span the whole text column.
-    mainSize.width = wrapWidth;
-    messageSize.width = informativeSize.width = mainSize.width;
-
     if (_messageText != nil && _informativeText != nil)
         messageInformativeGap = INTERTEXT_GAP;
 
-    if (_showsSuppressionButton) {
-        NSSize titleSize = [drawer sizeOfString: [_suppressionButton title]
-                                 withAttributes: suppressionAttributes
-                                         inSize: textSize];
+    if (_showsSuppressionButton)
+        supressionSize = [drawer sizeOfString: [_suppressionButton title]
+                               withAttributes: suppressionAttributes
+                                       inSize: textSize];
 
-        supressionSize = NSMakeSize(mainSize.width,
-                                    MAX(SUPPRESSION_HEIGHT, titleSize.height));
-        informativeSuppressionGap = SUPPRESSION_TEXT_GAP;
-        if (_accessoryView != nil)
-            suppressionAccessoryGap = SUPPRESSION_ACCESSORY_GAP;
-    }
+    if (_informativeText != nil && _showsSuppressionButton)
+        informativeSuppressionGap = INTERTEXT_GAP;
+
+    if (_showsSuppressionButton && _accessoryView != nil)
+        suppressionAccessoryGap = INTERTEXT_GAP;
 
     // Now we can size the heights as well.
     mainSize.height = messageSize.height + informativeSize.height +
@@ -444,12 +427,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                       informativeSuppressionGap + accessorySize.height +
                       suppressionAccessoryGap;
 
-    // The buttons never reach left of the text column, and the panel grows to
-    // make that so.
-    panelSize.width = MAX(LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP +
-                                  mainSize.width + RIGHT_MARGIN,
-                          LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP +
-                                  allButtonsSize.width + BUTTON_RIGHT_MARGIN);
+    panelSize.width = LEFT_MARGIN + mainSize.width + iconSize.width +
+                      ICON_MAIN_GAP + RIGHT_MARGIN;
     panelSize.height = TOP_MARGIN + MAX(mainSize.height, iconSize.height) +
                        MAIN_BUTTON_GAP + allButtonsSize.height + BOTTOM_MARGIN;
 
@@ -481,7 +460,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [textField setEditable: NO];
         [textField setSelectable: YES];
         [textField setBordered: NO];
-        [textField setDrawsBackground: NO];
         [[_window contentView] addSubview: textField];
     }
 
@@ -502,7 +480,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [textField setEditable: NO];
         [textField setSelectable: YES];
         [textField setBordered: NO];
-        [textField setDrawsBackground: NO];
         [[_window contentView] addSubview: textField];
     }
 
@@ -510,14 +487,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSRect frame;
 
         frame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
-        frame.size = supressionSize;
         frame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height -
                          messageInformativeGap - informativeSize.height -
                          informativeSuppressionGap - frame.size.height;
+        frame.size = supressionSize;
         [_suppressionButton setFrame: frame];
         [[_window contentView] addSubview: _suppressionButton];
-    } else {
-        [_suppressionButton removeFromSuperview];
     }
 
     if (_accessoryView != nil) {
@@ -531,7 +506,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [_accessoryView setFrame: frame];
     }
 
-    NSPoint origin = {panelSize.width - BUTTON_RIGHT_MARGIN, BOTTOM_MARGIN};
+    NSPoint origin = {panelSize.width - RIGHT_MARGIN, BOTTOM_MARGIN};
 
     for (i = 0; i < count; i++) {
         NSButton *button = [_buttons objectAtIndex: i];
@@ -558,16 +533,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _needsLayout = NO;
 }
 
-// The default button is the first one, unless the caller gave another button the Return key equivalent
-// (and took it from the first), as the NSAlert documentation describes for choosing a different default.
-- (NSButton *) _defaultButton {
-    for (NSButton *button in _buttons) {
-        if ([[button keyEquivalent] isEqualToString: @"\r"])
-            return button;
-    }
-    return [_buttons objectAtIndex: 0];
-}
-
 - (void) layoutIfNeeded {
     // This isn't an optimization per se, it is to prevent relayout after a
     // manual layout
@@ -589,14 +554,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
          contextInfo: (void *) contextInfo
 {
     typedef void (*alertDidEnd)(id, SEL, NSAlert *, NSModalResponse, void *);
-    if (_sheetDelegate != nil && _sheetDidEnd != NULL) {
+    if (_sheetDidEnd) {
         alertDidEnd endFunction =
                 (alertDidEnd) [_sheetDelegate methodForSelector: _sheetDidEnd];
 
-        if (endFunction != NULL) {
-            endFunction(_sheetDelegate, _sheetDidEnd, self, returnCode,
-                        contextInfo);
-        }
+        endFunction(_sheetDelegate, _sheetDidEnd, self, returnCode,
+                    contextInfo);
     }
     [self release];
 }
@@ -608,7 +571,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 {
     [_window setStyleMask: NSDocModalWindowMask];
     [self layoutIfNeeded];
-    [_window setDefaultButtonCell: [[self _defaultButton] cell]];
+    [_window setDefaultButtonCell: [[_buttons objectAtIndex: 0] cell]];
     _sheetDelegate = delegate;
     _sheetDidEnd = selector;
 
@@ -635,16 +598,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_window setLevel: NSModalPanelWindowLevel];
     [_window setStyleMask: NSTitledWindowMask];
     [self layoutIfNeeded];
-    [_window setDefaultButtonCell: [[self _defaultButton] cell]];
+    [_window setDefaultButtonCell: [[_buttons objectAtIndex: 0] cell]];
     return [NSApp runModalForWindow: _window];
 }
 
 - (void) _alertButton: sender {
-    // Ending the sheet runs the caller's end handler and -sheetDidEnd:'s
-    // balancing release, which can drop the last reference to the alert.
-    // Hold it until this method is done with its window.
-    [[self retain] autorelease];
-
     if ([_window isSheet])
         [NSApp endSheet: _window returnCode: [sender tag]];
     else

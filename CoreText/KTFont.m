@@ -19,7 +19,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreText/KTFont.h>
 #import <Foundation/NSArray.h>
 #import <Onyx2D/O2Exceptions.h>
-#import <Onyx2D/O2Font.h>
 
 @implementation KTFont
 
@@ -43,34 +42,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
-- (CFTypeID) _cfTypeID {
-    return CTFontGetTypeID();
-}
-
 - (CFStringRef) copyName {
     return CGFontCopyFullName(_font);
-}
-
-- (CGFontRef) copyGraphicsFont {
-    return CGFontRetain(_font);
-}
-
-// A CTFont can be used where an NSFont is expected (the two are toll-free
-// bridged), so answer NSFont's identity methods too.
-- (NSString *) fontName {
-    return [(NSString *) CTFontCopyPostScriptName((CTFontRef) self) autorelease];
-}
-
-- (NSString *) familyName {
-    return [(NSString *) CTFontCopyFamilyName((CTFontRef) self) autorelease];
-}
-
-- (id) printerFont {
-    return self;
-}
-
-- (id) screenFont {
-    return self;
 }
 
 - (CGFloat) pointSize {
@@ -82,12 +55,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (CGRect) boundingRect {
-    if (_unitsPerEm == 0)
-        return CGRectZero;
-    CGRect box = CGFontGetFontBBox(_font);
-    CGFloat scale = _size / _unitsPerEm;
-    return CGRectMake(box.origin.x * scale, box.origin.y * scale,
-                      box.size.width * scale, box.size.height * scale);
+    O2InvalidAbstractInvocation();
+    return CGRectZero;
 }
 
 - (CGFloat) ascender {
@@ -153,10 +122,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return CGPointMake(((CGFloat) advancement / _unitsPerEm) * _size, 0);
 }
 
-- (CGFloat) kerningBetweenGlyph: (CGGlyph) first andGlyph: (CGGlyph) second {
-    return 0;
-}
-
 - (void) getGlyphs: (CGGlyph *) glyphs
         forCharacters: (const unichar *) characters
                length: (NSUInteger) length
@@ -189,82 +154,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
-- (void) getVerticalAdvancements: (CGSize *) advancements
-                       forGlyphs: (const CGGlyph *) glyphs
-                           count: (NSUInteger) count
-{
-    int advances[count];
-
-    O2FontGetGlyphVerticalAdvances((O2FontRef) _font, glyphs, count, advances);
-    for (NSUInteger i = 0; i < count; i++) {
-        advancements[i].width =
-                ((CGFloat) advances[i] / (CGFloat) _unitsPerEm) * _size;
-        advancements[i].height = 0;
-    }
-}
-
-// The rest of NSFont's glyph interface. A CTFontRef is toll-free bridged to
-// NSFont, so code holding one can send these messages to it. The glyph
-// parameters are NSGlyph (NSUInteger) as in NSFont.
-
-- (CGRect) boundingRectForGlyph: (NSUInteger) glyph {
-    CGGlyph cgGlyph = (CGGlyph) glyph;
-    CGRect rect = CGRectZero;
-    CTFontGetBoundingRectsForGlyphs((CTFontRef) self, kCTFontOrientationDefault, &cgGlyph,
-                                    &rect, 1);
-    return rect;
-}
-
-// NSNativeShortGlyphPacking
-- (NSUInteger) glyphPacking {
-    return 0;
-}
-
-- (NSUInteger) glyphWithName: (NSString *) name {
-    return name == nil ? 0 : CTFontGetGlyphWithName((CTFontRef) self, (CFStringRef) name);
-}
-
-- (BOOL) glyphIsEncoded: (NSUInteger) glyph {
-    return glyph < [self numberOfGlyphs];
-}
-
-- (CGSize) advancementForGlyph: (NSUInteger) glyph {
-    CGGlyph cgGlyph = (CGGlyph) glyph;
-    CGSize advance = CGSizeZero;
-    [self getAdvancements: &advance forGlyphs: &cgGlyph count: 1];
-    return advance;
-}
-
-- (CGSize) maximumAdvancement {
-    enum { batchSize = 256 };
-    CGGlyph glyphs[batchSize];
-    CGSize advances[batchSize];
-    CGSize max = CGSizeZero;
-    NSUInteger glyphCount = [self numberOfGlyphs];
-
-    for (NSUInteger offset = 0; offset < glyphCount; offset += batchSize) {
-        NSUInteger batch = MIN((NSUInteger) batchSize, glyphCount - offset);
-        for (NSUInteger i = 0; i < batch; i++)
-            glyphs[i] = (CGGlyph) (offset + i);
-        [self getAdvancements: advances forGlyphs: glyphs count: batch];
-        for (NSUInteger i = 0; i < batch; i++) {
-            max.width = MAX(max.width, advances[i].width);
-            max.height = MAX(max.height, advances[i].height);
-        }
-    }
-    return max;
-}
-
-- (CFCharacterSetRef) copyCharacterSet {
-    return NULL;
-}
-
 - (CGPathRef) createPathForGlyph: (CGGlyph) glyph
                        transform: (CGAffineTransform *) xform
 {
-    // Glyph outlines are not available; CTFontCreatePathForGlyph reports
-    // that as NULL.
-    return NULL;
+    O2InvalidAbstractInvocation();
+    return nil;
 }
 
 @end

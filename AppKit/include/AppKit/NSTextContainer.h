@@ -17,64 +17,66 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
-#import <AppKit/NSLayoutManager.h>
 #import <Foundation/Foundation.h>
 
-@class NSTextView;
+@class NSLayoutManager, NSTextView;
 
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_ENUM(NSUInteger, NSLineSweepDirection) {
+typedef enum {
     NSLineSweepUp,
     NSLineSweepDown,
     NSLineSweepLeft,
     NSLineSweepRight,
-};
+} NSLineSweepDirection;
 
-typedef NS_ENUM(NSUInteger, NSLineMovementDirection) {
+typedef enum {
     NSLineDoesntMove,
     NSLineMovesUp,
     NSLineMovesDown,
     NSLineMovesLeft,
     NSLineMovesRight,
-};
+} NSLineMovementDirection;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x1c, Apple's; the ivars
-// before the extras keep their position in the original order. Add new state
-// to the extra struct, never as an ivar.
 @interface NSTextContainer : NSObject {
-    NSLayoutManager *_layoutManager;
-    NSTextView *_textView;
     NSSize _size;
+    NSTextView *_textView;
+    NSLayoutManager *_layoutManager;
     CGFloat _lineFragmentPadding;
-    NS_EXTRA_IVARS_BEGIN(NSTextContainer)
-        NSUInteger _maximumNumberOfLines;
-        BOOL _widthTracksTextView;
-        BOOL _heightTracksTextView;
-    NS_EXTRA_IVARS_END(NSTextContainer)
+    NSUInteger _maximumNumberOfLines;
+    BOOL _widthTracksTextView;
+    BOOL _heightTracksTextView;
+    NSUInteger _lineBreakModeValue;
 }
 
-- (instancetype) initWithSize: (NSSize) size;
-- (instancetype) initWithContainerSize: (NSSize) size;
+- initWithContainerSize: (NSSize) size;
+- initWithSize: (NSSize) size;
 
-@property(nonatomic) NSSize size;
-@property(nonatomic) NSSize containerSize;
+- (NSSize) containerSize;
 
-@property(nullable, nonatomic, retain) NSTextView *textView;
-@property(readonly) NSTextLayoutOrientation layoutOrientation;
-@property(nonatomic) BOOL widthTracksTextView;
-@property(nonatomic) BOOL heightTracksTextView;
+- (NSTextView *) textView;
+- (BOOL) widthTracksTextView;
+- (BOOL) heightTracksTextView;
 
-@property(nullable, nonatomic, retain) NSLayoutManager *layoutManager;
+- (NSLayoutManager *) layoutManager;
 
-@property(nonatomic) CGFloat lineFragmentPadding;
-@property(nonatomic) NSUInteger maximumNumberOfLines;
+- (CGFloat) lineFragmentPadding;
+- (NSUInteger) maximumNumberOfLines;
 
+- (void) setContainerSize: (NSSize) size;
 
+- (void) setTextView: (NSTextView *) textView;
+- (void) setWidthTracksTextView: (BOOL) flag;
+- (void) setHeightTracksTextView: (BOOL) flag;
 
+- (void) setLayoutManager: (NSLayoutManager *) layoutManager;
 - (void) replaceLayoutManager: (NSLayoutManager *) layoutManager;
 
+- (void) setLineFragmentPadding: (CGFloat) padding;
+- (void) setMaximumNumberOfLines: (NSUInteger) maximumNumberOfLines;
+
+- (NSSize) size;
+- (void) setSize: (NSSize) size;
+- (NSUInteger) lineBreakMode;
+- (void) setLineBreakMode: (NSUInteger) lineBreakMode;
 
 - (BOOL) isSimpleRectangularTextContainer;
 
@@ -83,8 +85,6 @@ typedef NS_ENUM(NSUInteger, NSLineMovementDirection) {
 - (NSRect) lineFragmentRectForProposedRect: (NSRect) proposed
                             sweepDirection: (NSLineSweepDirection) sweep
                          movementDirection: (NSLineMovementDirection) movement
-                             remainingRect: (nullable NSRectPointer) remaining;
+                             remainingRect: (NSRectPointer) remaining;
 
 @end
-
-NS_ASSUME_NONNULL_END

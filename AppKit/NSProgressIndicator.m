@@ -16,10 +16,8 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-#import "NSViewLayoutInternal.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSColor.h>
-#import <AppKit/NSFont.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSObject+BindingSupport.h>
@@ -28,20 +26,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSKeyedArchiver.h>
-#import <objc/runtime.h>
-
-static char progressIndicatorFontKey;
 
 @implementation NSProgressIndicator
 
-// A progress indicator hugs like a control (observed on macOS 10.14.4 and 26.7.3).
-- (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {
-    return orientation == NSLayoutConstraintOrientationVertical ? NSLayoutPriorityDefaultHigh : NSLayoutPriorityDefaultLow;
-}
-
-
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"%@ requires a keyed coder",
+                            [self class]];
+
+    [super encodeWithCoder: coder];
+
+    unsigned flags = 0;
+    if (_style == NSProgressIndicatorSpinningStyle)
+        flags |= 0x1000;
+    if (_size == NSSmallControlSize)
+        flags |= 0x100;
+    if (!_displayWhenStopped)
+        flags |= 0x2000;
+    if (_isIndeterminate)
+        flags |= 0x02;
+
+    [coder encodeInt: flags forKey: @"NSpiFlags"];
+    [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+    [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+    [coder encodeDouble: _value forKey: @"NSValue"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -53,7 +62,8 @@ static char progressIndicatorFontKey;
 
         _minValue = [keyed decodeDoubleForKey: @"NSMinValue"];
         _maxValue = [keyed decodeDoubleForKey: @"NSMaxValue"];
-        _value = _minValue;
+        _value = [keyed containsValueForKey: @"NSValue"]
+                ? [keyed decodeDoubleForKey: @"NSValue"] : _minValue;
         _animationDelay = 5.0 / 60.0;
         _animationTimer = nil;
         _animationValue = 0;
@@ -65,33 +75,9 @@ static char progressIndicatorFontKey;
         _isIndeterminate = (flags & 0x02) ? YES : NO;
         _usesThreadedAnimation = NO;
     } else {
-        NSInteger version = [coder versionForClassName: @"NSProgressIndicator"];
-        char bezeled = 0, indeterminate = 0, sizeByte = 0;
-
-        // The two flag bytes, the range (floats up to version 211, doubles after) and, from
-        // version 219, a byte with the control size in bits 2-3 (its other bits have an
-        // unknown meaning). The style, the displayed-when-stopped and threaded-animation
-        // settings and the value are not archived: the value reads as the minimum.
-        if (version <= 211) {
-            float minValue, maxValue;
-            [coder decodeValuesOfObjCTypes: "ccff", &bezeled, &indeterminate, &minValue, &maxValue];
-            _minValue = minValue;
-            _maxValue = maxValue;
-        } else if (version <= 218) {
-            [coder decodeValuesOfObjCTypes: "ccdd", &bezeled, &indeterminate, &_minValue, &_maxValue];
-        } else {
-            [coder decodeValuesOfObjCTypes: "ccddc", &bezeled, &indeterminate, &_minValue, &_maxValue, &sizeByte];
-        }
-        _isBezeled = bezeled != 0;
-        _isIndeterminate = indeterminate != 0;
-        _size = (sizeByte >> 2) & 3;
-        _value = _minValue;
-        _animationDelay = 5.0 / 60.0;
-        _animationTimer = nil;
-        _animationValue = 0;
-        _style = NSProgressIndicatorBarStyle;
-        _displayWhenStopped = YES;
-        _usesThreadedAnimation = NO;
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
     return self;
 }
@@ -107,8 +93,7 @@ static char progressIndicatorFontKey;
     _style = NSProgressIndicatorBarStyle;
     _size = NSRegularControlSize;
     _tint = 0;
-    // documented default: the indicator is shown while it is not animating
-    _displayWhenStopped = YES;
+    _displayWhenStopped = NO;
     _isBezeled = YES;
     _isIndeterminate = YES;
     _usesThreadedAnimation = NO;
@@ -148,8 +133,6 @@ static char progressIndicatorFontKey;
 
 - (void) dealloc {
     [self _invalidateTimer];
-    objc_setAssociatedObject(self, &progressIndicatorFontKey, nil,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     [super dealloc];
 }
@@ -158,24 +141,45 @@ static char progressIndicatorFontKey;
     return YES;
 }
 
-// QUIRK: the spinning style is drawn at the size of its control size (32, 16 or 10 points square for the regular,
-// small and mini sizes), centred in the view (rounded down), whatever the view's size. Not documented. Evidence:
-// black-box renders of NSProgressIndicator on macOS 10.14.4 at 1x in 40 x 40 point views (tier 2).
-// Test: test_quirk_spinner_size in tests/appkit-small-controls-aqua.m
-- (NSRect) _spinnerRect {
-    NSRect bounds = [self bounds];
-    CGFloat side = _size == NSSmallControlSize ? 16 : (_size == NSMiniControlSize ? 10 : 32);
-    CGFloat left = floor((NSWidth(bounds) - side) / 2), top = floor((NSHeight(bounds) - side) / 2);
-
-    return NSMakeRect(NSMinX(bounds) + left, [self isFlipped] ? NSMinY(bounds) + top : NSMaxY(bounds) - top - side,
-                      side, side);
-}
-
 - (void) drawIndeterminateCircular {
-    // the leading spoke moves clockwise as the animation runs; at rest it is at the top
-    NSInteger phase = lround(_animationValue * 11);
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    int i, numberOfRays = 12;
+    int offset = roundf(_animationValue * (numberOfRays - 1));
+    NSRect bounds = [self bounds];
+    CGPoint center = CGPointMake(bounds.origin.x + bounds.size.width / 2,
+                                 bounds.origin.y + bounds.size.height / 2);
+    CGFloat angle = 0; // MI_PI*2.0/4.0;
+    CGFloat arc = M_PI * 2.0 / numberOfRays;
+    CGFloat minAxis = MIN(bounds.size.width, bounds.size.height);
+    CGFloat lineWidth = minAxis / numberOfRays / 2;
 
-    [[self graphicsStyle] drawSpinningProgressIndicatorInRect: [self _spinnerRect] phase: phase];
+    lineWidth += lineWidth * 0.50;
+    CGContextSaveGState(context);
+    CGContextSetLineWidth(context, lineWidth);
+    CGContextSetLineCap(context, kCGLineCapRound);
+    for (i = 0; i < numberOfRays; i++) {
+        CGFloat startGray = 0;
+        CGFloat endGray = 0.90;
+        int place = (i - offset < 0) ? numberOfRays + (i - offset) : i - offset;
+        CGFloat gray =
+                startGray + ((endGray - startGray) / numberOfRays) * place;
+        CGAffineTransform rotate =
+                CGAffineTransformMakeRotation(angle + arc * i);
+        CGPoint ray;
+
+        CGContextSetGrayStrokeColor(context, gray, 1.0);
+        ray.x = 0;
+        ray.y = minAxis / 2 - lineWidth;
+        ray = CGPointApplyAffineTransform(ray, rotate);
+        CGContextMoveToPoint(context, center.x + ray.x, center.y + ray.y);
+
+        ray.x = 0;
+        ray.y = minAxis / 4;
+        ray = CGPointApplyAffineTransform(ray, rotate);
+        CGContextAddLineToPoint(context, center.x + ray.x, center.y + ray.y);
+        CGContextStrokePath(context);
+    }
+    CGContextRestoreGState(context);
 }
 
 - (void) drawRect: (NSRect) clipRect {
@@ -202,11 +206,9 @@ static char progressIndicatorFontKey;
                 [self drawIndeterminateCircular];
             }
         } else {
-            double range = _maxValue - _minValue;
-
-            [[self graphicsStyle] drawSpinningProgressPieInRect: [self _spinnerRect]
-                                                          value: range > 0 ? (_value - _minValue) / range : 0
-                                                        flipped: [self isFlipped]];
+            // FIXME
+            [[NSColor redColor] set];
+            NSRectFill([self bounds]);
         }
     }
 }
@@ -253,11 +255,6 @@ static char progressIndicatorFontKey;
 
 - (BOOL) isBezeled {
     return _isBezeled;
-}
-
-// Compatibility getter/setter; stored via OBJC_ASSOCIATION_RETAIN_NONATOMIC so the 0x90 i386 layout is unchanged.
-- (NSFont *) font {
-    return objc_getAssociatedObject(self, &progressIndicatorFontKey);
 }
 
 - (void) setStyle: (NSProgressIndicatorStyle) value {
@@ -324,24 +321,11 @@ static char progressIndicatorFontKey;
     [self setNeedsDisplay: YES];
 }
 
-- (void) setFont: (NSFont *) font {
-    objc_setAssociatedObject(self, &progressIndicatorFontKey, font,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 - (void) incrementBy: (double) value {
     [self setDoubleValue: _value + value];
 }
 
-// QUIRK: a spinning indicator sizes itself to a square of 32, 16 or 10 points for the regular, small and mini
-// control sizes. Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2) of the frame after
-// -sizeToFit. Test: appkit-progress-aqua.m
 - (void) sizeToFit {
-    if (_style == NSProgressIndicatorSpinningStyle) {
-        CGFloat side = _size == NSSmallControlSize ? 16 : (_size == NSMiniControlSize ? 10 : 32);
-
-        [self setFrameSize: NSMakeSize(side, side)];
-    }
 }
 
 - (void) _runThreadedAnimation: (id) arg {

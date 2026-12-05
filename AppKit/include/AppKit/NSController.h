@@ -17,7 +17,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSObject.h>
 
@@ -29,10 +28,13 @@ APPKIT_EXPORT BOOL NSIsControllerMarker(id object);
 
 @interface NSController : NSObject <NSCoding> {
     NSMutableArray *_editors;
-    NS_LEGACY_IVAR_PAD(_NSControllerReserved, 52)
 }
 
+- (void) encodeWithCoder: (NSCoder *) coder;
 - (BOOL) commitEditing;
+- (void) commitEditingWithDelegate: (id) delegate
+                 didCommitSelector: (SEL) didCommitSelector
+                       contextInfo: (void *) contextInfo;
 - (void) discardEditing;
 - (BOOL) isEditing;
 - (void) objectDidBeginEditing: editor;

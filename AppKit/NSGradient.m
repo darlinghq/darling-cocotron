@@ -154,6 +154,58 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
     return self;
 }
 
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    NSArray *colors = nil;
+    NSData *locationData = nil;
+    NSColorSpace *space = nil;
+
+    if ([coder allowsKeyedCoding]) {
+        colors = [coder decodeObjectForKey: @"NSColors"];
+        locationData = [coder decodeObjectForKey: @"NSLocations"];
+        space = [coder decodeObjectForKey: @"NSColorSpace"];
+    } else {
+        colors = [coder decodeObject];
+        locationData = [coder decodeObject];
+    }
+
+    NSInteger count = [colors count];
+    if (count < 2 || [locationData length] < count * sizeof(CGFloat)) {
+        // Archive carries no usable stops; fall back to a black to white ramp.
+        colors = [NSArray arrayWithObjects: [NSColor blackColor],
+                                            [NSColor whiteColor], nil];
+        CGFloat fallback[2] = {0.0, 1.0};
+        return [self initWithColors: colors
+                        atLocations: fallback
+                         colorSpace: space];
+    }
+
+    return [self initWithColors: colors
+                    atLocations: (const CGFloat *) [locationData bytes]
+                     colorSpace: space ? space : [NSColorSpace deviceRGBColorSpace]];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    NSMutableArray *colors = [NSMutableArray array];
+    NSInteger i;
+
+    for (i = 0; i < _numberOfColors; i++)
+        [colors addObject: [NSColor colorWithDeviceRed: _components[i][0]
+                                                 green: _components[i][1]
+                                                  blue: _components[i][2]
+                                                 alpha: _components[i][3]]];
+    NSData *locations = [NSData dataWithBytes: _locations
+                                       length: sizeof(CGFloat) * _numberOfColors];
+
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeObject: colors forKey: @"NSColors"];
+        [coder encodeObject: locations forKey: @"NSLocations"];
+        [coder encodeObject: _colorSpace forKey: @"NSColorSpace"];
+    } else {
+        [coder encodeObject: colors];
+        [coder encodeObject: locations];
+    }
+}
+
 - (void) dealloc {
     NSInteger i;
 
@@ -192,7 +244,29 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
                  radius: (CGFloat) endRadius
                 options: (NSGradientDrawingOptions) options
 {
-    NSUnimplementedMethod();
+    if (_numberOfColors < 2 || startRadius < 0 || endRadius < 0)
+        return;
+
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    if (context == NULL)
+        return;
+
+    CGFunctionCallbacks callbacks = {0, evaluate, NULL};
+    CGFunctionRef function = CGFunctionCreate(
+            self, 1, NULL, _numberOfComponents, NULL, &callbacks);
+    if (function == NULL)
+        return;
+
+    CGShadingRef shading = CGShadingCreateRadial(
+            [_colorSpace CGColorSpace], startCenter, startRadius, endCenter,
+            endRadius, function,
+            (options & NSGradientDrawsBeforeStartingLocation) != 0,
+            (options & NSGradientDrawsAfterEndingLocation) != 0);
+    if (shading != NULL) {
+        CGContextDrawShading(context, shading);
+        CGShadingRelease(shading);
+    }
+    CGFunctionRelease(function);
 }
 
 - (void) drawInRect: (NSRect) rect angle: (CGFloat) angle {
@@ -253,13 +327,52 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
 }
 
 - (void) drawInRect: (NSRect) rect relativeCenterPosition: (NSPoint) center {
-    NSUnimplementedMethod();
+    if (_numberOfColors < 2 || rect.size.width <= 0 || rect.size.height <= 0)
+        return;
+
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    if (context == NULL)
+        return;
+
+    NSPoint centerPoint = NSMakePoint(
+            rect.origin.x + rect.size.width * (0.5 + center.x * 0.5),
+            rect.origin.y + rect.size.height * (0.5 + center.y * 0.5));
+    CGFloat radius = 0;
+    NSPoint corners[4] = {
+        rect.origin,
+        NSMakePoint(rect.origin.x + rect.size.width, rect.origin.y),
+        NSMakePoint(rect.origin.x, rect.origin.y + rect.size.height),
+        NSMakePoint(rect.origin.x + rect.size.width,
+                    rect.origin.y + rect.size.height)
+    };
+    for (NSInteger i = 0; i < 4; i++) {
+        CGFloat dx = corners[i].x - centerPoint.x;
+        CGFloat dy = corners[i].y - centerPoint.y;
+        radius = MAX(radius, sqrt(dx * dx + dy * dy));
+    }
+
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, rect);
+    [self drawFromCenter: centerPoint
+                  radius: 0
+                toCenter: centerPoint
+                  radius: radius
+                 options: NSGradientDrawsBeforeStartingLocation |
+                          NSGradientDrawsAfterEndingLocation];
+    CGContextRestoreGState(context);
 }
 
 - (void) drawInBezierPath: (NSBezierPath *) path
         relativeCenterPosition: (NSPoint) center
 {
-    NSUnimplementedMethod();
+    if (path == nil)
+        return;
+
+    NSRect rect = [path bounds];
+    [NSGraphicsContext saveGraphicsState];
+    [path addClip];
+    [self drawInRect: rect relativeCenterPosition: center];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 - (NSColorSpace *) colorSpace {

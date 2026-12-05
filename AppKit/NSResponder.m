@@ -26,12 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSResponder.h>
 #import <Foundation/NSKeyedArchiver.h>
-#import <objc/message.h>
 #import <objc/runtime.h>
-
-@interface NSResponder (NSTextInputClientInsertion)
-- (void) insertText: (id) string replacementRange: (NSRange) range;
-@end
 
 @implementation NSResponder
 
@@ -51,36 +46,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _nextResponder = [keyed decodeObjectForKey: @"NSNextResponder"];
     } else {
         _nextResponder = [coder decodeObject];
+        NSLog(@"nextResponder <- %p\n", _nextResponder);
     }
     return self;
 }
 
-- (void) dealloc {
-    if (NS_EXTRA_ALLOCATED(NSResponder, self)) {
-        [NS_EXTRA(NSResponder, self)->_touchBar release];
-        [NS_EXTRA(NSResponder, self)->_userActivity release];
-    }
-    [super dealloc];
-}
-
 - (NSResponder *) nextResponder {
     return _nextResponder;
-}
-
-- (NSTouchBar *) touchBar {
-    if (NS_EXTRA(NSResponder, self)->_touchBar == nil)
-        NS_EXTRA(NSResponder, self)->_touchBar = [[self makeTouchBar] retain];
-    return NS_EXTRA(NSResponder, self)->_touchBar;
-}
-
-- (void) setTouchBar: (NSTouchBar *) touchBar {
-    [touchBar retain];
-    [NS_EXTRA(NSResponder, self)->_touchBar release];
-    NS_EXTRA(NSResponder, self)->_touchBar = touchBar;
-}
-
-- (NSTouchBar *) makeTouchBar {
-    return nil;
 }
 
 - (NSMenu *) menu {
@@ -136,8 +108,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 [self doCommandBySelector: NSSelectorFromString([selectorNames
                                                    objectAtIndex: j])];
             }
-        } else if ([self respondsToSelector: @selector(insertText:)] ||
-                   [self respondsToSelector: @selector(insertText:replacementRange:)]) {
+        } else if ([self respondsToSelector: @selector(insertText:)]) {
             string = [event characters];
 
             if ([string length] >
@@ -161,10 +132,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     buffer[j] = check;
                 }
                 string = [NSString stringWithCharacters: buffer length: length];
-                if ([self respondsToSelector: @selector(insertText:)])
-                    [self insertText: string];
-                else
-                    [self insertText: string replacementRange: NSMakeRange(NSNotFound, 0)];
+                [self insertText: string];
             }
         }
     }
@@ -181,14 +149,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 
     return [_nextResponder tryToPerform: action with: object];
-}
-
-// Public since macOS 10.7. The base implementation returns nil and does not
-// forward to the next responder (observed on macOS); a subclass names an object
-// outside the responder chain (a window controller, a document) that handles
-// the action by overriding this, for itself only.
-- (id) supplementalTargetForAction: (SEL) action sender: (id) sender {
-    return nil;
 }
 
 - (void) noResponderFor: (SEL) action {
@@ -279,11 +239,99 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         didPresentSelector: (SEL) selector
                contextInfo: (void *) info
 {
-    // No document-modal sheets: the error is presented application-modally,
-    // then the delegate gets -didPresentErrorWithRecovery:contextInfo:.
-    BOOL recovered = [self presentError: error];
-    if (delegate != nil && selector != NULL)
-        ((void (*)(id, SEL, BOOL, void *)) objc_msgSend)(delegate, selector, recovered, info);
+    NSError *errorToPresent = [self willPresentError: error];
+    NSResponder *responder = _nextResponder;
+
+    if (responder == nil && self != NSApp)
+        responder = NSApp;
+
+    if (responder != nil) {
+        [responder presentError: errorToPresent
+                 modalForWindow: window
+                       delegate: delegate
+             didPresentSelector: selector
+                    contextInfo: info];
+        return;
+    }
+
+    if (self == NSApp) {
+        id applicationDelegate = [NSApp delegate];
+        if ([applicationDelegate respondsToSelector:
+                        @selector(application: willPresentError:)])
+            errorToPresent = [applicationDelegate application: NSApp
+                                               willPresentError: errorToPresent];
+
+        NSArray *recoveryOptions = [errorToPresent localizedRecoveryOptions];
+        id recoveryAttempter = [errorToPresent recoveryAttempter];
+        if ([recoveryOptions count] &&
+            ![recoveryAttempter respondsToSelector:
+                    @selector(attemptRecoveryFromError:optionIndex:)] &&
+            ![recoveryAttempter respondsToSelector:
+                    @selector(attemptRecoveryFromError:optionIndex:delegate:didRecoverSelector:contextInfo:)]) {
+            NSMutableDictionary *userInfo = [NSMutableDictionary
+                    dictionaryWithDictionary: [errorToPresent userInfo]];
+            [userInfo removeObjectForKey: NSLocalizedRecoveryOptionsErrorKey];
+            errorToPresent = [NSError errorWithDomain: [errorToPresent domain]
+                                                 code: [errorToPresent code]
+                                             userInfo: userInfo];
+        }
+    }
+
+    void (^notifyDelegate)(BOOL) = ^(BOOL didRecover) {
+        if (delegate != nil && selector != NULL) {
+            NSMethodSignature *signature =
+                    [delegate methodSignatureForSelector: selector];
+            if (signature != nil) {
+                NSInvocation *invocation =
+                        [NSInvocation invocationWithMethodSignature: signature];
+                void *contextInfo = info;
+                [invocation setSelector: selector];
+                [invocation setArgument: &didRecover atIndex: 2];
+                [invocation setArgument: &contextInfo atIndex: 3];
+                [invocation invokeWithTarget: delegate];
+            }
+        }
+    };
+
+    if (self == NSApp &&
+        [[errorToPresent domain] isEqualToString: NSCocoaErrorDomain] &&
+        [errorToPresent code] == NSUserCancelledError) {
+        notifyDelegate(NO);
+        return;
+    }
+
+    NSAlert *alert = [NSAlert alertWithError: errorToPresent];
+    void (^handleResponse)(NSModalResponse) = ^(NSModalResponse response) {
+        NSArray *options = [errorToPresent localizedRecoveryOptions];
+        id recoveryAttempter = [errorToPresent recoveryAttempter];
+        NSInteger optionIndex = response - NSAlertFirstButtonReturn;
+        if (optionIndex < 0 || optionIndex >= [options count]) {
+            notifyDelegate(NO);
+        } else if ([recoveryAttempter respondsToSelector:
+                           @selector(attemptRecoveryFromError:optionIndex:delegate:didRecoverSelector:contextInfo:)]) {
+            [recoveryAttempter attemptRecoveryFromError: errorToPresent
+                                           optionIndex: optionIndex
+                                              delegate: delegate
+                                   didRecoverSelector: selector
+                                          contextInfo: info];
+        } else if ([recoveryAttempter respondsToSelector:
+                           @selector(attemptRecoveryFromError:optionIndex:)]) {
+            notifyDelegate([recoveryAttempter
+                    attemptRecoveryFromError: errorToPresent
+                                  optionIndex: optionIndex]);
+        } else {
+            notifyDelegate(NO);
+        }
+    };
+
+    if (window != nil) {
+        [alert beginSheetModalForWindow: window
+                      completionHandler: ^(NSModalResponse response) {
+                          handleResponse(response);
+                      }];
+    } else {
+        handleResponse([alert runModal]);
+    }
 }
 
 - (void) flagsChanged: (NSEvent *) event {
@@ -303,54 +351,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) scrollWheel: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) magnifyWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) rotateWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) swipeWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) beginGestureWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) endGestureWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) pressureChangeWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) tabletPoint: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) tabletProximity: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) touchesBeganWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) touchesMovedWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) touchesEndedWithEvent: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
-}
-
-- (void) touchesCancelledWithEvent: (NSEvent *) event {
     [_nextResponder performSelector: _cmd withObject: event];
 }
 
@@ -390,54 +390,117 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_nextResponder performSelector: _cmd withObject: event];
 }
 
-- (void) otherMouseUp: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
+- (void) beginGestureWithEvent: (NSEvent *) event {
+    [_nextResponder beginGestureWithEvent: event];
+}
+
+- (void) endGestureWithEvent: (NSEvent *) event {
+    [_nextResponder endGestureWithEvent: event];
+}
+
+- (void) magnifyWithEvent: (NSEvent *) event {
+    [_nextResponder magnifyWithEvent: event];
+}
+
+- (void) pressureChangeWithEvent: (NSEvent *) event {
+    [_nextResponder pressureChangeWithEvent: event];
+}
+
+- (void) quickLookWithEvent: (NSEvent *) event {
+    [_nextResponder quickLookWithEvent: event];
+}
+
+- (void) rotateWithEvent: (NSEvent *) event {
+    [_nextResponder rotateWithEvent: event];
+}
+
+- (void) smartMagnifyWithEvent: (NSEvent *) event {
+    [_nextResponder smartMagnifyWithEvent: event];
+}
+
+- (void) swipeWithEvent: (NSEvent *) event {
+    [_nextResponder swipeWithEvent: event];
+}
+
+- (void) touchesBeganWithEvent: (NSEvent *) event {
+    [_nextResponder touchesBeganWithEvent: event];
+}
+
+- (void) touchesCancelledWithEvent: (NSEvent *) event {
+    [_nextResponder touchesCancelledWithEvent: event];
+}
+
+- (void) touchesEndedWithEvent: (NSEvent *) event {
+    [_nextResponder touchesEndedWithEvent: event];
+}
+
+- (void) touchesMovedWithEvent: (NSEvent *) event {
+    [_nextResponder touchesMovedWithEvent: event];
 }
 
 - (void) otherMouseDown: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
+    [_nextResponder otherMouseDown: event];
 }
 
 - (void) otherMouseDragged: (NSEvent *) event {
-    [_nextResponder performSelector: _cmd withObject: event];
+    [_nextResponder otherMouseDragged: event];
 }
 
-- (void) noop: sender {
+- (void) otherMouseUp: (NSEvent *) event {
+    [_nextResponder otherMouseUp: event];
 }
 
-+ (NSArray *) restorableStateKeyPaths {
-    return [NSArray array];
+- (void) tabletPoint: (NSEvent *) event {
+    [_nextResponder tabletPoint: event];
+}
+
+- (void) tabletProximity: (NSEvent *) event {
+    [_nextResponder tabletProximity: event];
+}
+
+- (BOOL) wantsScrollEventsForSwipeTrackingOnAxis: (NSInteger) axis {
+    return NO;
+}
+
+- (id) supplementalTargetForAction: (SEL) action sender: (id) sender {
+    return [_nextResponder supplementalTargetForAction: action sender: sender];
+}
+
+- (BOOL) validateProposedFirstResponder: (NSResponder *) responder
+                               forEvent: (NSEvent *) event {
+    return YES;
+}
+
+- (NSTouchBar *) makeTouchBar {
+    return nil;
+}
+
+- (void) performTextFinderAction: (id) sender {
+    [_nextResponder tryToPerform: _cmd with: sender];
+}
+
+- (void) newWindowForTab: (id) sender {
+    [_nextResponder tryToPerform: _cmd with: sender];
+}
+
+- (NSInterfaceStyle) interfaceStyle {
+    return _interfaceStyle;
+}
+
+- (void) setInterfaceStyle: (NSInterfaceStyle) style {
+    _interfaceStyle = style;
 }
 
 - (void) encodeRestorableStateWithCoder: (NSCoder *) coder {
 }
 
-- (void) encodeRestorableStateWithCoder: (NSCoder *) coder backgroundQueue: (NSOperationQueue *) queue {
-    [self encodeRestorableStateWithCoder: coder];
-}
-
 - (void) restoreStateWithCoder: (NSCoder *) coder {
 }
 
-// Marks the receiver's state as changed. State is only written when something
-// calls -encodeRestorableStateWithCoder:, so there is nothing to schedule.
 - (void) invalidateRestorableState {
 }
 
-- (NSUserActivity *) userActivity {
-    return NS_EXTRA(NSResponder, self)->_userActivity;
-}
-
-- (void) setUserActivity: (NSUserActivity *) userActivity {
-    [userActivity retain];
-    [NS_EXTRA(NSResponder, self)->_userActivity release];
-    NS_EXTRA(NSResponder, self)->_userActivity = userActivity;
-}
-
-- (void) updateUserActivityState: (NSUserActivity *) userActivity {
-}
-
-- (void) restoreUserActivityState: (NSUserActivity *) userActivity {
+- (void) noop: sender {
 }
 
 @end

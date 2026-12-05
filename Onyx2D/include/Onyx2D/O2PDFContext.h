@@ -21,15 +21,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Context.h>
 
 @class O2PDFContext, O2PDFxref, O2PDFObject, O2PDFDictionary, O2PDFArray,
-        NSMutableData, NSMutableDictionary, O2DataConsumer, O2Font;
+        NSMutableData, NSMutableDictionary, O2DataConsumer;
 
 extern const NSString *kO2PDFContextTitle;
-extern const NSString *kO2PDFContextAuthor;
-extern const NSString *kO2PDFContextCreator;
 
 @interface O2PDFContext : O2Context {
     O2DataConsumer *_dataConsumer;
-    NSMapTable *_fontCache;
+    NSMutableDictionary *_fontCache;
     NSMapTable *_objectToRef;
     NSMutableArray *_indirectObjects;
     NSMutableArray *_indirectEntries;
@@ -44,23 +42,11 @@ extern const NSString *kO2PDFContextCreator;
     NSMutableArray *_textStateStack;
     NSMutableArray *_contentStreamStack;
     size_t _length;
-    O2Rect _defaultBoxes[5];
-    BOOL _defaultBoxPresent[5];
-    NSMutableDictionary *_destinations;
-    NSDictionary *_outline;
 }
 
 - initWithConsumer: (O2DataConsumer *) consumer
              mediaBox: (const O2Rect *) mediaBox
         auxiliaryInfo: (NSDictionary *) auxiliaryInfo;
-
-- (void) beginPDFPage: (NSDictionary *) pageInfo;
-- (void) beginPageWithInfo: (NSDictionary *) pageInfo
-                mediaBox: (const O2Rect *) mediaBox;
-
-// Sets the document outline (a dictionary whose "Children" array holds dictionaries with a "Title" and
-// optional "Children"), written into the catalog when the context is closed. nil removes it.
-- (void) setOutline: (NSDictionary *) outline;
 
 - (NSUInteger) length;
 
@@ -72,19 +58,14 @@ extern const NSString *kO2PDFContextCreator;
 - (void) appendPDFStringWithBytes: (const void *) bytes
                            length: (NSUInteger) length;
 
-- (O2PDFObject *) referenceForFont: (O2Font *) font size: (O2Float) size;
+- (O2PDFObject *) referenceForFontWithName: (NSString *) name
+                                      size: (O2Float) size;
 - (void) setReference: (O2PDFObject *) reference
-              forFont: (O2Font *) font
-                 size: (O2Float) size;
+        forFontWithName: (NSString *) name
+                   size: (O2Float) size;
 - (O2PDFObject *) referenceForObject: (O2PDFObject *) object;
 
 - (void) encodePDFObject: (O2PDFObject *) object;
 - (O2PDFObject *) encodeIndirectPDFObject: (O2PDFObject *) object;
-
-// links and named destinations on the current page (PDF 1.3, sections 8.2.1
-// and 8.4.5); the point and rect are in user space
-- (void) setURL: (NSURL *) url forRect: (O2Rect) rect;
-- (void) addDestinationWithName: (NSString *) name atPoint: (O2Point) point;
-- (void) setDestinationWithName: (NSString *) name forRect: (O2Rect) rect;
 
 @end

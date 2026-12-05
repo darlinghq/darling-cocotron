@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSNibConnector.h>
+#import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
 
 @implementation NSNibConnector
@@ -98,8 +99,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [self setDestination: replacement];
 }
 
-// Interface Builder archives plain NSNibConnectors with no destination to order decoding
-// (e.g. an NSStackView's), so the base connector has nothing to connect.
+// Nibs have plain connectors that only say in which order to decode.
 - (void) establishConnection {
 }
 

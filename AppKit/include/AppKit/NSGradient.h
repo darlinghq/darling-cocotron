@@ -18,23 +18,21 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSGeometry.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 
 @class NSColor, NSMutableArray, NSArray, NSColorSpace, NSBezierPath;
 
-typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
+typedef enum {
     NSGradientDrawsBeforeStartingLocation = (1 << 0),
     NSGradientDrawsAfterEndingLocation = (1 << 1),
-};
+} NSGradientDrawingOptions;
 
-@interface NSGradient : NSObject <NSCopying> {
+@interface NSGradient : NSObject <NSCopying, NSCoding> {
     NSColorSpace *_colorSpace;
     NSInteger _numberOfColors;
     NSInteger _numberOfComponents;
     CGFloat **_components;
     CGFloat *_locations;
-    NS_LEGACY_IVAR_PAD(_NSGradientReserved, 8)
 }
 
 - initWithColors: (NSArray *) colors
@@ -43,6 +41,7 @@ typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
 - initWithStartingColor: (NSColor *) startingColor
             endingColor: (NSColor *) endingColor;
 - initWithColors: (NSArray *) colors;
+- (instancetype) initWithCoder: (NSCoder *) coder;
 - initWithColorsAndLocations: (NSColor *) firstColor, ...;
 
 - (void) drawFromPoint: (NSPoint) startingPoint

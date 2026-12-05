@@ -20,9 +20,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSFetchRequest;
 
-@interface NSManagedObjectModel : NSObject <NSCoding, NSCopying> {
+@interface NSManagedObjectModel : NSObject {
     NSMutableDictionary *_entities;
-    BOOL _inUse;
     NSMutableDictionary *_fetchRequestTemplates;
     NSSet *_versionIdentifiers;
     NSDictionary *_localizationDictionary;
@@ -47,6 +46,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setEntities: (NSArray *) entities
         forConfiguration: (NSString *) configuration;
 
+- (NSDictionary *) fetchRequestTemplatesByName;
 - (NSFetchRequest *) fetchRequestTemplateForName: (NSString *) name;
 - (NSFetchRequest *) fetchRequestFromTemplateWithName: (NSString *) name
                                 substitutionVariables:

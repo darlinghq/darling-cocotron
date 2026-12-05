@@ -29,23 +29,28 @@ typedef enum {
     NSDeleteRule _deleteRule;
     NSEntityDescription *_destinationEntity;
     NSRelationshipDescription *_inverseRelationship;
+    BOOL _optional;
     NSUInteger _maxCount;
     NSUInteger _minCount;
     NSString *_destinationEntityName;
     NSString *_inverseRelationshipName;
+    BOOL _relationshipOrdered;
 }
 
 - (BOOL) isToMany;
-- (NSUInteger) maxCount;
-- (NSUInteger) minCount;
+- (int) maxCount;
+- (int) minCount;
 - (NSDeleteRule) deleteRule;
 - (NSEntityDescription *) destinationEntity;
 - (NSRelationshipDescription *) inverseRelationship;
 
-- (void) setMaxCount: (NSUInteger) value;
-- (void) setMinCount: (NSUInteger) value;
+- (void) setMaxCount: (int) value;
+- (void) setMinCount: (int) value;
 - (void) setDeleteRule: (NSDeleteRule) value;
 - (void) setDestinationEntity: (NSEntityDescription *) value;
 - (void) setInverseRelationship: (NSRelationshipDescription *) value;
+
+- (BOOL) isOrdered;
+- (void) setOrdered: (BOOL) ordered;
 
 @end

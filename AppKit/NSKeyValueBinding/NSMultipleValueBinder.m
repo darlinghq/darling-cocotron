@@ -21,8 +21,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSTableColumn.h>
 #import <AppKit/NSTableView.h>
-#import <AppKit/NSOutlineView.h>
-#import <AppKit/NSTreeNode.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
@@ -41,19 +39,6 @@ static void *NSMultipleValueBinderWholeArrayChangeContext;
 
 @implementation _NSMultipleValueBinder
 
-// An outline view bound to a tree controller has NSTreeNode rows, not arranged array elements.
-- (id) _objectForRow: (NSInteger) row {
-    if ([_source respondsToSelector: @selector(tableView)]) {
-        id table = [_source tableView];
-        if ([table isKindOfClass: [NSOutlineView class]]) {
-            id item = [table itemAtRow: row];
-            if ([item isKindOfClass: [NSTreeNode class]])
-                return [item representedObject];
-        }
-    }
-    return [_rowValues objectAtIndex: row];
-}
-
 - (NSArray *) rowValues {
     return _rowValues;
 }
@@ -65,18 +50,15 @@ static void *NSMultipleValueBinderWholeArrayChangeContext;
     }
 }
 
-// An exception from the bound key path or from the setter is not caught here: it leaves
-// -[NSTableView preparedCellAtColumn:row:] and reaches its caller. The documentation of that method does not
-// mention errors.
-// QUIRK: macOS 26.7.3 (black-box, tier 2) raises them out of preparedCellAtColumn:row: on every call and leaves the
-// column unchanged: NSGenericException from a getter that throws (fontBold binding), and
-// NSInternalInconsistencyException "Cannot create BOOL from object null of class NSNull" for NSNull in a BOOL
-// binding. Observed with column bindings to a key-value-coding source, and with an NSArrayController source (calling
-// preparedCellAtColumn:row: directly).
-// Test: tests/appkit-table-column-binding-exceptions.m
 - (void) applyToObject: (id) object inRow: (NSInteger) row keyPath: (id) path {
-    [object setValue: [self transformedObject: [[self _objectForRow: row] valueForKeyPath: _valueKeyPath]]
-              forKey: path];
+    @try {
+        [object setValue: [[_rowValues objectAtIndex: row]
+                                  valueForKeyPath: _valueKeyPath]
+                  forKey: path];
+    } @catch (id e) {
+        NSLog(@"exception %@ while setting value for key path %@ for row %ld", e,
+              _valueKeyPath, (long) row);
+    }
 }
 
 - (void) applyToObject: (id) object inRow: (NSInteger) row {
@@ -95,12 +77,7 @@ static void *NSMultipleValueBinderWholeArrayChangeContext;
                    inRow: (NSInteger) row
                  keyPath: (id) keypath
 {
-    // A value transformer that cannot reverse makes the binding read-only: the column stays editable but no row
-    // reports editable, no editor starts, nothing is raised and the model is unchanged. Observed on macOS 26.7.3
-    // and 10.14.4 (black-box test); pinned by tests/appkit-table-column-value-transformers.m.
-    if (![self allowsReverseTransformation])
-        return;
-    [[self _objectForRow: row] setValue: [self reverseTransformedObject: [object valueForKeyPath: keypath]]
+    [[_rowValues objectAtIndex: row] setValue: [object valueForKeyPath: keypath]
                                    forKeyPath: _valueKeyPath];
 }
 
@@ -121,7 +98,7 @@ static void *NSMultipleValueBinderWholeArrayChangeContext;
 }
 
 - (id) objectAtIndex: (NSUInteger) row {
-    return [self transformedObject: [[self _objectForRow: row] valueForKeyPath: _valueKeyPath]];
+    return [[_rowValues objectAtIndex: row] valueForKeyPath: _valueKeyPath];
 }
 
 - (void) cacheArrayKeyPath {
@@ -152,9 +129,7 @@ static void *NSMultipleValueBinderWholeArrayChangeContext;
 }
 
 - (BOOL) allowsEditingForRow: (NSInteger) row {
-    if (![self allowsReverseTransformation]) // observed, see applyFromObject:inRow:keyPath:
-        return NO;
-    if ([[self _objectForRow: row] classForCoder] == [NSDictionary class])
+    if ([[_rowValues objectAtIndex: row] classForCoder] == [NSDictionary class])
         return NO;
     return YES;
 }

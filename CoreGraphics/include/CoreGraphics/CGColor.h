@@ -1,6 +1,3 @@
-#ifndef CGCOLOR_H
-#define CGCOLOR_H
-
 /* Copyright (c) 2007 Christopher J. W. Lloyd
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -22,13 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreGraphics/CoreGraphicsExport.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
 typedef struct CF_BRIDGED_TYPE(id) O2Color *CGColorRef;
-#else
-typedef struct CF_BRIDGED_TYPE(id) CGColor *CGColorRef;
-#endif
 
 #import "CGColorSpace.h"
 #import "CGGeometry.h"
@@ -40,15 +31,11 @@ COREGRAPHICS_EXPORT CGColorRef CGColorRetain(CGColorRef self);
 COREGRAPHICS_EXPORT void CGColorRelease(CGColorRef self);
 
 COREGRAPHICS_EXPORT CGColorRef CGColorCreate(CGColorSpaceRef colorSpace,
-                                             const CGFloat *components)
-    CF_SWIFT_NAME(CGColor.init(colorSpace:components:));
+                                             const CGFloat *components);
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericGray(CGFloat gray,
                                                         CGFloat a);
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericRGB(CGFloat r, CGFloat g,
                                                        CGFloat b, CGFloat a);
-COREGRAPHICS_EXPORT CGColorRef CGColorCreateSRGB(CGFloat red, CGFloat green,
-                                                CGFloat blue, CGFloat alpha)
-    CF_SWIFT_NAME(CGColor.init(srgbRed:green:blue:alpha:));
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericCMYK(CGFloat c, CGFloat m,
                                                         CGFloat y, CGFloat k,
                                                         CGFloat a);
@@ -57,14 +44,8 @@ CGColorCreateWithPattern(CGColorSpaceRef colorSpace, CGPatternRef pattern,
                          const CGFloat *components);
 
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateCopy(CGColorRef self);
-COREGRAPHICS_EXPORT CGColorRef CGColorCreateCopyByMatchingToColorSpace(
-    CGColorSpaceRef colorSpace, CGColorRenderingIntent intent, CGColorRef color,
-    CFDictionaryRef options)
-    CF_SWIFT_NAME(CGColor.converted(to:intent:self:options:));
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateCopyWithAlpha(CGColorRef self,
                                                           CGFloat a);
-
-COREGRAPHICS_EXPORT CFTypeID CGColorGetTypeID(void);
 
 COREGRAPHICS_EXPORT bool CGColorEqualToColor(CGColorRef self, CGColorRef other);
 
@@ -82,5 +63,3 @@ COREGRAPHICS_EXPORT const CFStringRef kCGColorBlack;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorClear;
 
 CF_IMPLICIT_BRIDGING_DISABLED
-
-#endif /* CGCOLOR_H */

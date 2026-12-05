@@ -19,7 +19,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSString.h>
 #import <Onyx2D/O2PDFObject_const.h>
-#import <Onyx2D/O2PDFContext.h>
 
 @implementation O2PDFObject_const
 
@@ -55,16 +54,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             autorelease];
 }
 
-+ pdfObjectWithMissingObject {
-    static O2PDFObject_const *missing;
-
-    @synchronized(self) {
-        if (missing == nil)
-            missing = [[self alloc] initWithObjectType: kO2PDFObjectTypeNull];
-    }
-    return missing;
-}
-
 + pdfObjectProcMark {
     return [[[self alloc] initWithObjectType: O2PDFObjectTypeMark_proc_open]
             autorelease];
@@ -84,12 +73,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return NO;
 
     return YES;
-}
-
-// only the null object appears in a written file; the marks are parser state
-- (void) encodeWithPDFContext: (O2PDFContext *) encoder {
-    if (_objectType == kO2PDFObjectTypeNull)
-        [encoder appendCString: "null "];
 }
 
 - (NSString *) description {

@@ -16,7 +16,6 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-#import <AppKit/NSButton.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSImage.h>
@@ -30,43 +29,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSWindow (private)
 - (BOOL) hasMainMenu;
 + (BOOL) hasMainMenuForStyleMask: (NSUInteger) styleMask;
-+ (BOOL) _reservesMenuStripForStyleMask: (NSUInteger) styleMask;
 @end
-
-static void fillThemeBackground(NSWindow *window, NSRect rect) {
-    NSColor *bg = [window backgroundColor];
-    if (bg == nil)
-        bg = [window isOpaque] ? [NSColor windowBackgroundColor] : [NSColor clearColor];
-    if ([bg alphaComponent] < 1.0) {
-        if (![window isOpaque]) {
-            [bg setFill];
-            NSRectFillUsingOperation(rect, NSCompositingOperationCopy);
-        } else {
-            [[NSColor windowBackgroundColor] setFill];
-            NSRectFill(rect);
-            if ([bg alphaComponent] > 0.0) {
-                [bg setFill];
-                NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
-            }
-        }
-    } else {
-        [bg setFill];
-        NSRectFill(rect);
-    }
-}
 
 @implementation NSThemeFrame
 
-// The frame view is opaque when the window's background colour is opaque, whatever the window's
-// own isOpaque says (black-box observation on macOS 10.14.4 and 26.7.3: windowBackgroundColor
-// gives YES and clearColor or a translucent colour give NO, for opaque and non-opaque windows
-// alike).
 - (BOOL) isOpaque {
-    NSColor *background = [[self window] backgroundColor];
-
-    if (background == nil)
-        return [[self window] isOpaque];
-    return [background alphaComponent] >= 1.0;
+    return YES;
 }
 
 - (NSWindowBorderType) windowBorderType {
@@ -86,16 +54,19 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     NSRect bounds = [self bounds];
     CGFloat cheatSheet = 0;
 
+    [[[self window] backgroundColor] setFill];
+    NSRectFill(bounds);
+
     switch (_borderType) {
     case NSNoBorder:
-        fillThemeBackground([self window], rect);
-        return;
+        break;
 
     case NSWindowToolTipBorderType:
-        fillThemeBackground([self window], rect);
         [[NSColor blackColor] setStroke];
         NSFrameRect(bounds);
-        return;
+        bounds = NSInsetRect(bounds, 1, 1);
+        cheatSheet = 1;
+        break;
 
     case NSWindowSheetBorderType:
         NSDrawButton(bounds, bounds);
@@ -107,23 +78,14 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     if ([[self window] isSheet])
         bounds.size.height += cheatSheet;
 
-    NSRect contentRect = NSIntersectionRect(rect, bounds);
-    if (!NSIsEmptyRect(contentRect))
-        fillThemeBackground([self window], contentRect);
+    [[[self window] backgroundColor] setFill];
+    NSRectFill([[[self window] contentView] frame]);
 }
 
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
     NSView *menuView = nil;
     NSToolbarView *toolbarView = nil;
-    // The subview that holds the window's content view, which may be the
-    // content view itself or a view wrapping it. Other subviews added to the
-    // frame view are not the content, even when they come last.
-    NSView *contentView = [[self window] contentView];
-    while (contentView != nil && [contentView superview] != nil &&
-           [contentView superview] != self)
-        contentView = [contentView superview];
-    if ([contentView superview] != self)
-        contentView = nil;
+    NSView *contentView = nil;
 
     // tile the subviews, when/if we add titlebars and such do it here
     for (NSView *view in _subviews) {
@@ -131,12 +93,9 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
             menuView = view;
         else if ([view isKindOfClass: [NSToolbarView class]])
             toolbarView = (NSToolbarView *) view;
+        else
+            contentView = view;
     }
-
-    // Any other subview follows its own autoresizing mask.
-    for (NSView *view in [[_subviews copy] autorelease])
-        if (view != contentView && view != menuView && view != toolbarView)
-            [view resizeWithOldSuperviewSize: oldSize];
 
     // subtracts menu height but not toolbar height
     NSRect contentFrame = [[[self window] class]
@@ -148,7 +107,7 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     // contentRectForFrameRect subtracts it
 
     if ([[[self window] class]
-                _reservesMenuStripForStyleMask: [[self window] styleMask]]) {
+                hasMainMenuForStyleMask: [[self window] styleMask]]) {
         if (![[self window] hasMainMenu])
             contentFrame.size.height += [NSMainMenuView menuHeight];
     }
@@ -169,102 +128,31 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     [toolbarView setFrame: toolbarFrame];
     [toolbarView layoutViews];
 
-    // A hidden toolbar takes no room
-    if (toolbarView != nil && ![toolbarView isHidden])
-        contentFrame.size.height -= toolbarFrame.size.height;
+    contentFrame.size.height -= toolbarFrame.size.height;
     [contentView setFrame: contentFrame];
 }
 
-// The standard buttons go at the top left of the title bar area, 7, 27 and 47
-// points from the left edge and 3 points below the top, as on Mac OS X
-// 10.14.4 (black-box: -[NSButton frame] of the window's buttons in window
-// coordinates; macOS 26.7.3 puts its 14 point buttons at 9, 32 and 55, 9
-// points below the top).
-static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
-    return NSMakeRect(NSMinX(bounds) + 7 + 20 * kind, NSMaxY(bounds) - 3 - 16, 14, 16);
-}
-
-- (void) _updateStandardWindowButtons {
-    NSWindow *window = [self window];
-    if (window == nil)
-        return;
-    BOOL shown = [window _hasInvisibleTitlebarForStyleMask: [window styleMask]];
-
-    for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
-        NSButton *button = [window standardWindowButton: kind];
-        if (button == nil)
-            continue;
-        if (!shown) {
-            if ([button superview] == self)
-                [button removeFromSuperview];
-        } else if ([button superview] == nil) {
-            // Placed once: the application may move them afterwards.
-            [button setFrame: standardButtonFrame(kind, [self bounds])];
-            [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
-            [self addSubview: button positioned: NSWindowAbove relativeTo: nil];
-        }
-    }
-}
-
-// The buttons stay in front of the content, also of a content view set after
-// they were shown.
-- (void) didAddSubview: (NSView *) subview {
-    [super didAddSubview: subview];
-
-    Class buttonClass = NSClassFromString(@"NSStandardWindowButton");
-    if ([subview isKindOfClass: buttonClass])
-        return;
-    for (NSView *view in [[_subviews copy] autorelease])
-        if ([view isKindOfClass: buttonClass])
-            [self addSubview: view positioned: NSWindowAbove relativeTo: nil];
-}
-
-// Height of the title bar of a titled window: 22 points on macOS 10.14
-// (32 on macOS 26). Measured as the difference between the frame and the
-// content rect of a titled window (+frameRectForContentRect:styleMask:) on
-// macOS 10.14.4 and 26.7.3.
-static const CGFloat NSThemeFrameTitlebarHeight = 22;
-
-// Whether a press that reached the frame view moves the window. That is a
-// press on the window background, or on a view that does not handle it and
-// lets the window move (-mouseDownCanMoveWindow), in a window that is movable
-// by its background, or in the title bar area of a window that shows no
-// title bar, where the application's content covers the title bar.
-- (BOOL) _mouseDownMovesWindow: (NSEvent *) event {
-    NSWindow *window = [self window];
-    if (![window isMovable])
-        return NO;
-
-    NSPoint location = [event locationInWindow];
-    NSView *hit = [self hitTest: location];
-    if (hit != nil && hit != self && ![hit mouseDownCanMoveWindow])
-        return NO;
-
-    if ([window isMovableByWindowBackground])
-        return YES;
-
-    NSPoint point = [self convertPoint: location fromView: nil];
-    return [window _hasInvisibleTitlebarForStyleMask: [window styleMask]] &&
-           point.y >= NSMaxY([self bounds]) - NSThemeFrameTitlebarHeight;
-}
-
-// The frame view is the window's own chrome: the press that activates a window
-// and lands on it, in the title bar area or on the background of a window that is
-// movable by it, drags the window at once, as pressing the title bar of an inactive
-// window does on macOS, instead of only activating it.
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
-}
-
 - (void) mouseDown: (NSEvent *) event {
-    // A click that reaches the background either moves the window or goes
-    // on up the responder chain.
-    if (![self _mouseDownMovesWindow: event]) {
-        [super mouseDown: event];
+    if (![[self window] isMovableByWindowBackground])
         return;
-    }
 
-    [[self window] performWindowDragWithEvent: event];
+    NSPoint origin = [[self window] frame].origin;
+    NSPoint firstLocation =
+            [[self window] convertBaseToScreen: [event locationInWindow]];
+    do {
+        event = [[self window] nextEventMatchingMask: NSLeftMouseUpMask |
+                                                      NSLeftMouseDraggedMask];
+
+        NSPoint delta =
+                [[self window] convertBaseToScreen: [event locationInWindow]];
+
+        delta.x -= firstLocation.x;
+        delta.y -= firstLocation.y;
+
+        [[self window] setFrameOrigin: NSMakePoint(origin.x + delta.x,
+                                                   origin.y + delta.y)];
+
+    } while ([event type] != NSLeftMouseUp);
 }
 
 @end

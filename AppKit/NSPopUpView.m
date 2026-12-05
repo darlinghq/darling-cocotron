@@ -19,7 +19,6 @@
  SOFTWARE. */
 
 #import <AppKit/NSGraphicsStyle.h>
-#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPopUpView.h>
 #import <AppKit/NSStringDrawer.h>
@@ -39,17 +38,9 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
 // on screen. This threshold is the dividing line between those two behaviours.
 static const NSTimeInterval kMenuInitialClickThreshold = .3f;
 
-// The metrics of the menu look (see -[NSGraphicsStyle menuItemGutterSize] and its neighbours): no frame line,
-// 4 points of padding above the first and below the last row, rows of the font size plus 5 points (18 for the
-// 13 point font of a pop-up button on macOS 10.14.4, measured from window images of its menu, black-box, tier 2).
-#define WINDOW_BORDER_THICKNESS 0
-#define WINDOW_VERTICAL_PADDING 4
-#define IMAGE_ROW_EXTRA 5
-
-// The menu is drawn in its own appearance, else the nearest one up its supermenus, else the application's.
-- (NSAppearance *) effectiveAppearance {
-    return _NSMenuDrawingAppearance([self menu]);
-}
+#define MIN_TITLE_KEY_GAP 8
+#define WINDOW_BORDER_THICKNESS 3
+#define IMAGE_TITLE_GAP 8
 
 // Note: moved these above init to avoid compiler warnings
 - (NSDictionary *) itemAttributes {
@@ -85,12 +76,11 @@ static const NSTimeInterval kMenuInitialClickThreshold = .3f;
     CGFloat maxTitleWidth = 0.0f;
     BOOL anItemHasAnImage = NO;
     CGFloat maxKeyWidth = 0.0f;
-    CGFloat totalHeight = WINDOW_VERTICAL_PADDING;
-    CGFloat maxKeyTitleWidth = 0.0f;
-    BOOL anItemHasSubmenu = NO;
-    NSGraphicsStyle *style = [self graphicsStyle];
-    NSSize gutterSize = [style menuItemGutterSize];
-    CGFloat rowHeight = _font != nil ? ceil([_font pointSize]) + 5 : [style menuItemRowHeight];
+    CGFloat totalHeight =
+            WINDOW_BORDER_THICKNESS; // border. Magic constants that may not be
+                                     // right for Win7 vs XP
+    NSSize gutterSize = [[self graphicsStyle] menuItemGutterSize];
+    NSSize rightArrowSize = [[self graphicsStyle] menuItemBranchArrowSize];
     unsigned i, count = [items count];
     NSRect rects[count];
 
@@ -106,20 +96,16 @@ static const NSTimeInterval kMenuInitialClickThreshold = .3f;
     for (i = 0; i < count; i++) {
         NSMenuItem *item = [items objectAtIndex: i];
         CGFloat height = 0.;
-        CGFloat titleAndIconWidth = 0.0f;
+        CGFloat titleAndIconWidth = self.bounds.size.width;
         if ([item isSeparatorItem]) {
-            height = [style menuItemSeparatorSize].height;
+            height = [[self graphicsStyle] menuItemSeparatorSize].height;
         } else {
             NSSize size = NSZeroSize;
 
-            height = rowHeight;
             size = [self sizeForMenuItemImage: item];
-            if (size.width > 0.0f) {
-                height = MAX(height, size.height + IMAGE_ROW_EXTRA);
+            height = MAX(height, size.height);
+            if ((titleAndIconWidth = size.width) > 0.0f)
                 anItemHasAnImage = YES;
-                titleAndIconWidth = size.width + [style menuItemImageTitleGap];
-            }
-            titleAndIconWidth += [item indentationLevel] * [style menuItemIndentationWidth];
 
             if ([item attributedTitle]) {
                 size = [[self graphicsStyle]
@@ -146,26 +132,30 @@ static const NSTimeInterval kMenuInitialClickThreshold = .3f;
                 size = [[self graphicsStyle]
                         menuItemTextSize: [item _keyEquivalentDescription]];
                 maxKeyWidth = MAX(maxKeyWidth, size.width);
-                maxKeyTitleWidth = MAX(maxKeyTitleWidth, titleAndIconWidth);
+                height = MAX(height, size.height);
             }
-            if ([item hasSubmenu])
-                anItemHasSubmenu = YES;
+            height = MAX(height, gutterSize.height);
+            height = MAX(height, rightArrowSize.height);
         }
         rects[i] = NSMakeRect(0, totalHeight, titleAndIconWidth, height);
         totalHeight += height;
     }
 
-    // Wide enough for the widest title and its trailing margin (plus the submenu arrow's column when an item has a
-    // submenu), and for the widest key equivalent after the widest title that has one; as in NSSubmenuView.
-    result.height = totalHeight + WINDOW_VERTICAL_PADDING;
-    CGFloat titleBased = gutterSize.width + maxTitleWidth +
-                         [style menuItemTrailingMargin] + (anItemHasSubmenu ? [style menuItemSubmenuColumnWidth] : 0);
-    CGFloat keyBased = 0.0f;
-    if (maxKeyWidth > 0.0f)
-        keyBased = gutterSize.width + maxKeyTitleWidth + [style menuItemKeyEquivalentGap] + maxKeyWidth +
-                   [style menuItemKeyEquivalentRightMargin] + 1;
-    result.width = MAX(titleBased, keyBased);
-    (void) anItemHasAnImage;
+    result.height = totalHeight;
+    result.width = gutterSize.width;
+    result.width += [[self graphicsStyle] menuItemGutterGap];
+    if (anItemHasAnImage)
+        result.width += IMAGE_TITLE_GAP;
+    result.width += maxTitleWidth;
+    if (maxKeyWidth > 0.0f) {
+        result.width += MIN_TITLE_KEY_GAP;
+        result.width += maxKeyWidth;
+    }
+    result.width += rightArrowSize.width;
+
+    // Add the left+right and bottom borders
+    result.width += WINDOW_BORDER_THICKNESS * 2;
+    result.height += WINDOW_BORDER_THICKNESS;
 
     if (_cachedItemRects == nil && [items isEqual: [self visibleItemArray]]) {
         // Build our cached item rects
@@ -256,7 +246,7 @@ static const NSTimeInterval kMenuInitialClickThreshold = .3f;
 }
 
 static NSRect boundsToTitleAreaRect(NSRect rect) {
-    return NSInsetRect(rect, WINDOW_BORDER_THICKNESS, WINDOW_VERTICAL_PADDING);
+    return NSInsetRect(rect, WINDOW_BORDER_THICKNESS, WINDOW_BORDER_THICKNESS);
 }
 
 - (void) drawRect: (NSRect) rect {
@@ -276,10 +266,6 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     }
 
     [[self graphicsStyle] drawMenuWindowBackgroundInRect: self.bounds];
-
-    CGContextRef clipContext = [[NSGraphicsContext currentContext] graphicsPort];
-    CGContextSaveGState(clipContext);
-    [[self graphicsStyle] clipToMenuWindowShape];
 
     for (i = 0; i < count; i++) {
         NSMenuItem *item = [items objectAtIndex: i];
@@ -320,94 +306,149 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                 [[self graphicsStyle] drawMenuSelectionInRect: partRect
                                                       enabled: showsEnabled];
 
-            NSGraphicsStyle *style = [self graphicsStyle];
-            NSSize gutterSize = [style menuItemGutterSize];
-
-            // The state mark, in the gutter column at the left edge.
-            NSImage *stateImage = nil;
-            if ([item state] == NSControlStateValueOn)
-                stateImage = [item onStateImage];
-            else if ([item state] == NSControlStateValueMixed)
-                stateImage = [item mixedStateImage];
-            else if (_initialSelectedIndex == i)
-                stateImage = [item onStateImage];
-            else
-                stateImage = [item offStateImage];
-            if (stateImage != nil) {
-                NSRect gutterRect = NSMakeRect(origin.x, origin.y, gutterSize.width, itemHeight);
-
-                [style drawMenuGutterInRect: gutterRect];
-                [style drawMenuStateImage: stateImage inRect: gutterRect enabled: showsEnabled selected: selected];
+            // Draw the gutter and checkmark (if any)
+            CENTER_PART_RECT_VERTICALLY(
+                    [[self graphicsStyle] menuItemGutterSize]);
+            if ([item state] || _initialSelectedIndex == i) {
+                [[self graphicsStyle] drawMenuGutterInRect: partRect];
+                [[self graphicsStyle] drawMenuCheckmarkInRect: partRect
+                                                      enabled: showsEnabled
+                                                     selected: selected];
             }
 
-            CGFloat x = origin.x + gutterSize.width + [item indentationLevel] * [style menuItemIndentationWidth];
+            partRect.origin.x += [[self graphicsStyle] menuItemGutterGap];
 
-            // The image, then the title after it.
+            // Draw the image
             if (image) {
-                NSSize imageSize = [image size];
-                NSRect drawingRect = NSMakeRect(x, origin.y + floor((itemHeight - imageSize.height) / 2), imageSize.width,
-                                                imageSize.height);
-                CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+                NSRect imageRect;
 
+                partRect.origin.x += partRect.size.width;
+                CENTER_PART_RECT_VERTICALLY([image size]);
+
+                CGContextRef ctx =
+                        [[NSGraphicsContext currentContext] graphicsPort];
                 CGContextSaveGState(ctx);
-                CGContextTranslateCTM(ctx, drawingRect.origin.x, drawingRect.origin.y);
+                CGContextTranslateCTM(ctx, partRect.origin.x,
+                                      partRect.origin.y);
                 if ([self isFlipped]) {
-                    CGContextTranslateCTM(ctx, 0, drawingRect.size.height);
+                    CGContextTranslateCTM(ctx, 0, partRect.size.height);
                     CGContextScaleCTM(ctx, 1, -1);
                 }
+                NSRect drawingRect = partRect;
                 drawingRect.origin = NSZeroPoint;
-                [style drawButtonImage: image inRect: drawingRect enabled: showsEnabled mixed: NO];
+                [[self graphicsStyle] drawButtonImage: image
+                                               inRect: drawingRect
+                                              enabled: showsEnabled
+                                                mixed: NO];
                 CGContextRestoreGState(ctx);
 
-                x += imageSize.width + [style menuItemImageTitleGap];
+                partRect.origin.x += IMAGE_TITLE_GAP;
             }
+
+            // Draw the title
+            partRect.origin.x += partRect.size.width;
 
             NSAttributedString *atitle = [item attributedTitle];
-            NSString *title = [item title];
-
-            partRect = NSMakeRect(x, origin.y, 0, 0);
             if (atitle != nil && [atitle length] > 0) {
-                partSize = [style menuItemAttributedTextSize: atitle];
-            } else if (useCustomFont) {
-                NSDictionary *attributes = [self itemAttributes];
-
-                atitle = [[[NSAttributedString alloc] initWithString: title attributes: attributes] autorelease];
-                partSize = [style menuItemAttributedTextSize: atitle];
+                CENTER_PART_RECT_VERTICALLY([[self graphicsStyle]
+                        menuItemAttributedTextSize: atitle]);
+#if WINDOWS
+                // On Windows, when using the AGG graphics context, enabling
+                // font smoothing switches to using AGG for text drawing,
+                // instead of the native Win32 API.
+                // In case we're using a lot of different fonts, like for a
+                // styled for menu, that's leading to much faster drawing thanks
+                // to fonts caching done by this context. However, drawing is
+                // more smoothed that when traditional Win32 text rendering,
+                // leading to a different look than standard Win32 menus - so
+                // we'll do that only if we're just drawing "normal" text,
+                // without any special attributes It would probably be better to
+                // add font caching to the regular Win32 drawing context
+                CGContextSetShouldSmoothFonts(
+                        (CGContextRef)[[NSGraphicsContext
+                                currentContext] graphicsPort],
+                        YES);
+#endif
+                [[self graphicsStyle] drawAttributedMenuItemText: atitle
+                                                          inRect: partRect
+                                                         enabled: showsEnabled
+                                                        selected: selected];
             } else {
-                partSize = [style menuItemTextSize: title];
+#if WINDOWS
+                // On Windows, when using the AGG graphics context, enabling
+                // font smoothing switches to using AGG for text drawing,
+                // instead of the native Win32 API.
+                // In case we're using a lot of different fonts, like for a
+                // styled for menu, that's leading to much faster drawing thanks
+                // to fonts caching done by this context. However, drawing is
+                // more smoothed that when traditional Win32 text rendering,
+                // leading to a different look than standard Win32 menus - so
+                // we'll do that only if we're just drawing "normal" text,
+                // without any special attributes It would probably be better to
+                // add font caching to the regular Win32 drawing context
+                CGContextSetShouldSmoothFonts(
+                        (CGContextRef)[[NSGraphicsContext
+                                currentContext] graphicsPort],
+                        NO);
+#endif
+                NSString *title = [item title];
+                if (useCustomFont) {
+                    NSDictionary *attributes = [self itemAttributes];
+                    NSAttributedString *attributedTitle =
+                            [[[NSAttributedString alloc]
+                                    initWithString: title
+                                        attributes: attributes] autorelease];
+                    CENTER_PART_RECT_VERTICALLY([[self graphicsStyle]
+                            menuItemAttributedTextSize: attributedTitle]);
+                    [[self graphicsStyle]
+                            drawAttributedMenuItemText: attributedTitle
+                                                inRect: partRect
+                                               enabled: showsEnabled
+                                              selected: selected];
+                } else {
+                    CENTER_PART_RECT_VERTICALLY(
+                            [[self graphicsStyle] menuItemTextSize: title]);
+                    [[self graphicsStyle] drawMenuItemText: title
+                                                    inRect: partRect
+                                                   enabled: showsEnabled
+                                                  selected: selected];
+                }
             }
-            partRect.size = partSize;
-            partRect.size.width = ceilf(partRect.size.width);
-            partRect.origin.y = origin.y + (itemHeight - partSize.height) / 2;
-            if (atitle != nil && [atitle length] > 0)
-                [style drawAttributedMenuItemText: atitle inRect: partRect enabled: showsEnabled selected: selected];
-            else
-                [style drawMenuItemText: title inRect: partRect enabled: showsEnabled selected: selected];
 
-            // The key equivalent, ending at a fixed distance from the right edge.
+            // Draw the key equivalent
             if ([[item keyEquivalent] length] != 0) {
                 NSString *keyString = [item _keyEquivalentDescription];
-                NSSize keySize = [style menuItemTextSize: keyString];
-                NSRect keyRect = NSMakeRect(NSMaxX(itemArea) - [style menuItemKeyEquivalentRightMargin] - keySize.width,
-                                            origin.y + (itemHeight - keySize.height) / 2, keySize.width, keySize.height);
+                NSSize branchArrowSize =
+                        [[self graphicsStyle] menuItemBranchArrowSize];
+                NSSize keyEquivalentSize =
+                        [[self graphicsStyle] menuItemTextSize: keyString];
 
-                [style drawMenuItemText: keyString inRect: keyRect enabled: showsEnabled selected: selected];
+                partRect.origin.x = origin.x + NSWidth(itemArea) -
+                                    branchArrowSize.width -
+                                    keyEquivalentSize.width;
+                CENTER_PART_RECT_VERTICALLY(keyEquivalentSize);
+                [[self graphicsStyle] drawMenuItemText: keyString
+                                                inRect: partRect
+                                               enabled: showsEnabled
+                                              selected: selected];
             }
 
-            // The submenu arrow.
+            // Draw the submenu arrow
             if ([item hasSubmenu]) {
-                NSSize arrowSize = [style menuItemBranchArrowSize];
-                NSRect arrowRect = NSMakeRect(NSMaxX(itemArea) - [style menuItemBranchArrowMargins].right - arrowSize.width,
-                                              origin.y + (itemHeight - arrowSize.height) / 2, arrowSize.width,
-                                              arrowSize.height);
-
-                [style drawMenuBranchArrowInRect: arrowRect enabled: showsEnabled selected: selected];
+                NSSize branchArrowSize =
+                        [[self graphicsStyle] menuItemBranchArrowSize];
+                partRect.origin.x =
+                        origin.x + NSWidth(itemArea) - branchArrowSize.width;
+                partRect.size.width = branchArrowSize.width;
+                CENTER_PART_RECT_VERTICALLY(branchArrowSize);
+                [[self graphicsStyle] drawMenuBranchArrowInRect: partRect
+                                                        enabled: showsEnabled
+                                                       selected: selected];
             }
 
             origin.y += itemHeight;
         }
     }
-    CGContextRestoreGState(clipContext);
 }
 /*
  * Returns NSNotFound if the point is outside of the menu
@@ -418,6 +459,8 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     NSInteger result;
     NSArray *items = [self visibleItemArray];
     int i, count = [items count];
+
+    point.y -= 2;
 
     if (point.y < 0) {
         return NSNotFound;
@@ -474,6 +517,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     } state = STATE_FIRSTMOUSEDOWN;
     NSPoint firstLocation, point = [event locationInWindow];
     NSInteger initialSelectedIndex = _selectedIndex;
+    firstLocation = point;
 
     // Make sure we get mouse moved events, too, so we can respond apporpiately
     // to click-click actions as well as of click-and-drag
@@ -482,9 +526,6 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 
     // point comes in on controls window
     point = [[event window] convertBaseToScreen: point];
-    // Movement is measured against the pointer's screen position, which is
-    // what -[NSEvent mouseLocation] gives below.
-    firstLocation = point;
     point = [[self window] convertScreenToBase: point];
     point = [self convertPoint: point fromView: nil];
 
@@ -542,8 +583,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
             _keyboardUIState = KEYBOARD_INACTIVE;
 
         if ([event type] == NSAppKitDefined) {
-            if ([event subtype] == NSApplicationDeactivated &&
-                [event timestamp] >= [NSApp _lastActivationTime]) {
+            if ([event subtype] == NSApplicationDeactivated) {
                 cancelled = YES;
             }
         }
@@ -676,10 +716,6 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 
 - (void) cancel: (id) sender {
     _keyboardUIState = KEYBOARD_CANCEL;
-}
-
-- (void) cancelOperation: (id) sender {
-    [self cancel: sender];
 }
 
 - (void) insertNewline: (id) sender {

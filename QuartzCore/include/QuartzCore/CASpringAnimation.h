@@ -18,26 +18,7 @@
 */
 
 #import <QuartzCore/CAAnimation.h>
-#import <QuartzCore/LegacyIvarLayout.h>
 
-// Animates along a damped spring (mass on a spring with a damper) from
-// fromValue to toValue instead of a timing function. Time is in seconds
-// since the animation began; set duration to settlingDuration to let the
-// spring come to rest.
-#define _NS_SIDE_CASpringAnimation 0, 1,
-@interface CASpringAnimation : CABasicAnimation {
-    NS_EXTRA_IVARS_BEGIN(CASpringAnimation)
-        CGFloat _mass;
-        CGFloat _stiffness;
-        CGFloat _damping;
-        CGFloat _initialVelocity;
-    NS_SIDE_IVARS_END(CASpringAnimation)
-}
-
-@property CGFloat mass;            // default 1; a value <= 0 resets it to 1
-@property CGFloat stiffness;       // default 100; a value <= 0 resets it to 100
-@property CGFloat damping;         // default 10; a negative value resets it to 10
-@property CGFloat initialVelocity; // default 0, in fromValue-to-toValue distances per second
-@property(readonly) CFTimeInterval settlingDuration; // FLT_MAX for an undamped spring
+@interface CASpringAnimation : CABasicAnimation
 
 @end

@@ -1,307 +1,207 @@
 #import <CoreText/CTFontManager.h>
-#import "KTFontDescriptor.h"
-#import "KTFontSuitcase.h"
 #import <Foundation/Foundation.h>
 #import <Onyx2D/O2Font_freetype.h>
-#include <errno.h>
 
+const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = CFSTR("CTFontManagerFontChangedNotification");
 const CFStringRef kCTFontManagerErrorDomain = CFSTR("com.apple.CoreText.CTFontManagerErrorDomain");
 const CFStringRef kCTFontManagerErrorFontURLsKey = CFSTR("CTFontManagerErrorFontURLs");
-const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = CFSTR("CTFontManagerFontChangedNotification");
 
-// The registration lasts for the process. A font that was not made from font data (CGFontCreateWithDataProvider)
-// has no data to register: kCTFontManagerErrorInvalidFontData. UNVERIFIED against macOS: the code for that case.
-bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef* error)
+/*
+ * fontconfig cannot drop a single application font again, so registration is
+ * tracked here: it is what makes a second registration of the same file fail
+ * with kCTFontManagerErrorAlreadyRegistered, and what unregistration checks.
+ * Every registration is process-wide, whatever scope the caller asked for.
+ */
+static NSMutableSet *registeredFontPaths(void)
 {
-    O2FontRegistrationResult result = O2FontRegisterGraphicsFont((O2FontRef) font);
-    if (result == O2FontRegistrationSucceeded) {
+    static NSMutableSet *paths = nil;
+    static dispatch_once_t once;
+
+    dispatch_once(&once, ^{
+        paths = [[NSMutableSet alloc] init];
+    });
+    return paths;
+}
+
+static void setFontManagerError(CFErrorRef *error, CFIndex code, CFURLRef url)
+{
+    if (error == NULL)
+        return;
+
+    NSDictionary *info = nil;
+    if (url != NULL)
+        info = @{ (NSString *) kCTFontManagerErrorFontURLsKey: @[ (NSURL *) url ] };
+
+    *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, code,
+                           (CFDictionaryRef) info);
+}
+
+static void postFontsChanged(void)
+{
+    CFNotificationCenterPostNotification(CFNotificationCenterGetLocalCenter(),
+                                         kCTFontManagerRegisteredFontsChangedNotification,
+                                         NULL, NULL, true);
+}
+
+static NSString *standardizedFontPath(CFURLRef fontURL)
+{
+    NSURL *url = (NSURL *) fontURL;
+
+    if (url == nil || ![url isFileURL])
+        return nil;
+    return [[url path] stringByStandardizingPath];
+}
+
+bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error)
+{
+    @autoreleasepool {
+        NSString *path = standardizedFontPath(fontURL);
+        BOOL isDirectory = NO;
+
         if (error != NULL)
             *error = NULL;
+
+        if (scope == kCTFontManagerScopeNone) {
+            setFontManagerError(error, kCTFontManagerErrorInvalidFontData, fontURL);
+            return false;
+        }
+
+        if (path == nil ||
+            ![[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &isDirectory] ||
+            isDirectory)
+        {
+            setFontManagerError(error, kCTFontManagerErrorFileNotFound, fontURL);
+            return false;
+        }
+
+        if (![[NSFileManager defaultManager] isReadableFileAtPath: path]) {
+            setFontManagerError(error, kCTFontManagerErrorInsufficientPermissions, fontURL);
+            return false;
+        }
+
+        NSMutableSet *paths = registeredFontPaths();
+        @synchronized(paths) {
+            if ([paths containsObject: path]) {
+                setFontManagerError(error, kCTFontManagerErrorAlreadyRegistered, fontURL);
+                return false;
+            }
+
+            if (!O2FontRegisterFontFile(path)) {
+                setFontManagerError(error, kCTFontManagerErrorInvalidFontData, fontURL);
+                return false;
+            }
+
+            [paths addObject: path];
+        }
+
+        postFontsChanged();
         return true;
     }
-    if (error != NULL) {
-        CFIndex code = result == O2FontRegistrationAlreadyRegistered ? kCTFontManagerErrorAlreadyRegistered
-                                                                     : kCTFontManagerErrorInvalidFontData;
-        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, code, NULL);
+}
+
+bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error)
+{
+    @autoreleasepool {
+        NSString *path = standardizedFontPath(fontURL);
+        NSMutableSet *paths = registeredFontPaths();
+
+        if (error != NULL)
+            *error = NULL;
+
+        @synchronized(paths) {
+            if (path == nil || ![paths containsObject: path]) {
+                setFontManagerError(error, kCTFontManagerErrorNotRegistered, fontURL);
+                return false;
+            }
+            /*
+             * fontconfig keeps the face in its application font set; it stops
+             * counting as registered, and registering it again succeeds.
+             */
+            [paths removeObject: path];
+        }
+
+        postFontsChanged();
+        return true;
     }
-    return false;
+}
+
+static bool registerFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors,
+                             bool (*op)(CFURLRef, CTFontManagerScope, CFErrorRef *))
+{
+    CFMutableArrayRef failures = NULL;
+    bool allOK = true;
+    CFIndex count = (fontURLs != NULL) ? CFArrayGetCount(fontURLs) : 0;
+
+    if (errors != NULL)
+        *errors = NULL;
+
+    for (CFIndex i = 0; i < count; i++) {
+        CFErrorRef error = NULL;
+
+        if (!op((CFURLRef) CFArrayGetValueAtIndex(fontURLs, i), scope, &error)) {
+            allOK = false;
+            if (errors != NULL && error != NULL) {
+                if (failures == NULL)
+                    failures = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                CFArrayAppendValue(failures, error);
+            }
+        }
+        if (error != NULL)
+            CFRelease(error);
+    }
+
+    if (errors != NULL)
+        *errors = failures;
+    else if (failures != NULL)
+        CFRelease(failures);
+
+    return allOK;
+}
+
+bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors)
+{
+    return registerFontURLs(fontURLs, scope, errors, CTFontManagerRegisterFontsForURL);
+}
+
+bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors)
+{
+    return registerFontURLs(fontURLs, scope, errors, CTFontManagerUnregisterFontsForURL);
+}
+
+/*
+ * A CGFont already lives in memory, and CoreText looks fonts up by name
+ * through fontconfig, which only knows files.  Registering one is accepted so
+ * callers can go on to use the CGFont they hold directly.
+ */
+bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef *error)
+{
+    if (error != NULL)
+        *error = NULL;
+
+    if (font == NULL) {
+        setFontManagerError(error, kCTFontManagerErrorInvalidFontData, NULL);
+        return false;
+    }
+    postFontsChanged();
+    return true;
 }
 
 bool CTFontManagerUnregisterGraphicsFont(CGFontRef font, CFErrorRef *error)
 {
-    if (O2FontUnregisterGraphicsFont((O2FontRef) font) == O2FontRegistrationSucceeded) {
-        if (error != NULL)
-            *error = NULL;
-        return true;
-    }
     if (error != NULL)
-        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, kCTFontManagerErrorNotRegistered, NULL);
-    return false;
+        *error = NULL;
+
+    if (font == NULL) {
+        setFontManagerError(error, kCTFontManagerErrorNotRegistered, NULL);
+        return false;
+    }
+    postFontsChanged();
+    return true;
 }
 
 CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
 {
-    NSArray *faces = O2FontCopyInstalledFaces(nil, nil, nil, nil);
-    NSMutableSet *families = [NSMutableSet set];
-    for (NSDictionary *face in faces) {
-        NSString *family = [face objectForKey: @"family"];
-        if (family != nil)
-            [families addObject: family];
+    @autoreleasepool {
+        return (CFArrayRef) O2FontCopyAvailableFamilyNames();
     }
-    [faces release];
-    NSArray *sorted = [[families allObjects]
-            sortedArrayUsingSelector: @selector(localizedStandardCompare:)];
-    return (CFArrayRef) [sorted copy];
-}
-
-// The registration lasts for the process whatever the scope asked for.
-bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
-{
-    NSURL *url = (NSURL *) fontURL;
-    O2FontRegistrationResult result = O2FontRegistrationNotFound;
-
-    if (url != nil && [url isFileURL])
-        result = O2FontRegisterFontFile([url path]);
-    if (result == O2FontRegistrationSucceeded) {
-        if (error != NULL)
-            *error = NULL;
-        return true;
-    }
-    if (error != NULL) {
-        CFIndex code = kCTFontManagerErrorFileNotFound;
-        if (result == O2FontRegistrationUnrecognized)
-            code = kCTFontManagerErrorUnrecognizedFormat;
-        else if (result == O2FontRegistrationAlreadyRegistered)
-            code = kCTFontManagerErrorAlreadyRegistered;
-        NSDictionary *userInfo = url == nil ? nil
-            : [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: url]
-                                          forKey: (NSString *) kCTFontManagerErrorFontURLsKey];
-        *error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain, code,
-                               (CFDictionaryRef) userInfo);
-    }
-    return false;
-}
-
-// The handler is called once, before the function returns, with every error and done set, as on
-// macOS 26.7.3 (tests/coretext-manager-register-font-urls.m). Without a URL to register, its one
-// error is EINVAL, as there. The fonts are enabled whatever enabled says: the setting is for
-// persistent registrations, and registrations last for the process here.
-void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool enabled,
-                                   bool (^registrationHandler)(CFArrayRef errors, bool done))
-{
-    NSMutableArray *errors = [NSMutableArray array];
-    CFIndex count = fontURLs != NULL ? CFArrayGetCount(fontURLs) : 0;
-    if (count == 0)
-        [errors addObject: [NSError errorWithDomain: NSPOSIXErrorDomain code: EINVAL userInfo: nil]];
-    for (CFIndex i = 0; i < count; i++) {
-        CFErrorRef error = NULL;
-        if (!CTFontManagerRegisterFontsForURL((CFURLRef) CFArrayGetValueAtIndex(fontURLs, i), scope, &error)
-                && error != NULL) {
-            [errors addObject: (id) error];
-            CFRelease(error);
-        }
-    }
-    if (registrationHandler != NULL)
-        registrationHandler((CFArrayRef) errors, true);
-}
-
-// Registers the fonts that the descriptors name, as CTFontManagerRegisterFontURLs does for files: a descriptor
-// that carries font data (CTFontManagerCreateFontDescriptorsFromData) registers that face, one that has only a
-// file URL registers the file. The handler is called once, before the function returns, with the errors, one for
-// each descriptor that could not be registered, and done set.
-void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool enabled,
-                                          bool (^registrationHandler)(CFArrayRef errors, bool done))
-{
-    NSMutableArray *errors = [NSMutableArray array];
-    CFIndex count = fontDescriptors != NULL ? CFArrayGetCount(fontDescriptors) : 0;
-    for (CFIndex i = 0; i < count; i++) {
-        CTFontDescriptorRef descriptor = (CTFontDescriptorRef) CFArrayGetValueAtIndex(fontDescriptors, i);
-        CFErrorRef error = NULL;
-        bool registered = false;
-        CFDataRef data = KTFontDescriptorGetFontData(descriptor);
-        if (data != NULL) {
-            CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
-            CGFontRef font = provider == NULL ? NULL
-                : (CGFontRef) O2FontCreateWithDataProviderAndFaceIndex((O2DataProviderRef) provider,
-                                                                      KTFontDescriptorGetFaceIndex(descriptor));
-            CGDataProviderRelease(provider);
-            if (font != NULL) {
-                registered = CTFontManagerRegisterGraphicsFont(font, &error);
-                // The registry keeps what it needs: it holds the font, which holds the data.
-                CGFontRelease(font);
-            }
-        } else {
-            CFTypeRef url = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute);
-            if (url != NULL) {
-                if ([(id) url isKindOfClass: [NSURL class]])
-                    registered = CTFontManagerRegisterFontsForURL((CFURLRef) url, scope, &error);
-                CFRelease(url);
-            }
-        }
-        if (!registered) {
-            if (error == NULL)
-                error = CFErrorCreate(kCFAllocatorDefault, kCTFontManagerErrorDomain,
-                                      kCTFontManagerErrorInvalidFontData, NULL);
-            [errors addObject: (id) error];
-            CFRelease(error);
-        }
-    }
-    if (registrationHandler != NULL)
-        registrationHandler((CFArrayRef) errors, true);
-}
-
-// The descriptor of one face of font data: the naming attributes are those of the face, and the
-// descriptor keeps the data and the face index, so CTFontCreateWithFontDescriptor makes its font
-// from these bytes rather than looking the name up among the installed fonts.
-static CTFontDescriptorRef createDescriptorForFace(CFDataRef data, int faceIndex,
-                                                   NSString *postScriptName, NSURL *url)
-{
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
-    if (provider == NULL)
-        return NULL;
-    CGFontRef font = (CGFontRef) O2FontCreateWithDataProviderAndFaceIndex(
-            (O2DataProviderRef) provider, faceIndex);
-    CGDataProviderRelease(provider);
-    if (font == NULL)
-        return NULL;
-
-    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-    NSString *name = (NSString *) CGFontCopyPostScriptName(font);
-    NSString *family = (NSString *) O2FontCopyFamilyName((O2FontRef) font);
-    NSString *fullName = (NSString *) O2FontCopyFullName((O2FontRef) font);
-    NSString *style = (NSString *) O2FontCopyStyleName((O2FontRef) font);
-    if (postScriptName != nil)
-        [attributes setObject: postScriptName forKey: (NSString *) kCTFontNameAttribute];
-    else if (name != nil)
-        [attributes setObject: name forKey: (NSString *) kCTFontNameAttribute];
-    if (family != nil)
-        [attributes setObject: family forKey: (NSString *) kCTFontFamilyNameAttribute];
-    if (fullName != nil)
-        [attributes setObject: fullName forKey: (NSString *) kCTFontDisplayNameAttribute];
-    if (style != nil)
-        [attributes setObject: style forKey: (NSString *) kCTFontStyleNameAttribute];
-    if (url != nil)
-        [attributes setObject: url forKey: (NSString *) kCTFontURLAttribute];
-    [name release];
-    [family release];
-    [fullName release];
-    [style release];
-    CGFontRelease(font);
-    return KTFontDescriptorCreateWithFontDataAndFaceIndex((CFDictionaryRef) attributes, data,
-                                                          faceIndex);
-}
-
-// One descriptor per face of the data: every face of a font collection, every 'sfnt' resource of a
-// font suitcase (".dfont"), the one face of a plain font file. Returns an empty array for data
-// that holds no font.
-static CFArrayRef createDescriptorsFromData(CFDataRef data, NSURL *url)
-{
-    NSMutableArray *descriptors = [NSMutableArray array];
-    NSArray *suitcase = KTFontSuitcaseCopyFaces((NSData *) data);
-    long count = suitcase != nil ? (long) [suitcase count]
-                                 : O2FontFaceCountOfData(CFDataGetBytePtr(data),
-                                                         (size_t) CFDataGetLength(data));
-    for (long position = 0; position < count; position++) {
-        // A suitcase lists its faces in the order of its family records, which is not the order
-        // of the font resources that the face index counts.
-        NSDictionary *entry = suitcase != nil ? [suitcase objectAtIndex: (NSUInteger) position] : nil;
-        int faceIndex = entry != nil ? [[entry objectForKey: @"faceIndex"] intValue] : (int) position;
-        CTFontDescriptorRef descriptor = createDescriptorForFace(
-                data, faceIndex, [entry objectForKey: @"postScriptName"], url);
-        if (descriptor != NULL) {
-            [descriptors addObject: (id) descriptor];
-            CFRelease(descriptor);
-        }
-    }
-    [suitcase release];
-    return (CFArrayRef) [descriptors copy];
-}
-
-CTFontDescriptorRef CTFontManagerCreateFontDescriptorFromData(CFDataRef data)
-{
-    if (data == NULL)
-        return NULL;
-    CFArrayRef descriptors = createDescriptorsFromData(data, nil);
-    CTFontDescriptorRef first = NULL;
-    if (CFArrayGetCount(descriptors) > 0)
-        first = (CTFontDescriptorRef) CFRetain(CFArrayGetValueAtIndex(descriptors, 0));
-    CFRelease(descriptors);
-    return first;
-}
-
-CFArrayRef CTFontManagerCreateFontDescriptorsFromData(CFDataRef data)
-{
-    if (data == NULL)
-        return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
-    return createDescriptorsFromData(data, nil);
-}
-
-CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef fileURL)
-{
-    if (fileURL == NULL)
-        return NULL;
-    NSData *data = [NSData dataWithContentsOfURL: (NSURL *) fileURL];
-    if (data == nil)
-        return NULL;
-    // The descriptors report the file they came from.
-    CFArrayRef descriptors = createDescriptorsFromData((CFDataRef) data, (NSURL *) fileURL);
-    if (CFArrayGetCount(descriptors) == 0) {
-        CFRelease(descriptors);
-        return NULL;
-    }
-    return descriptors;
-}
-
-// CTFontManagerIsSupportedFont decides from the file name and the file's size, without looking at the font data: a
-// regular file on the local file system whose name ends (in any letter case) in one of the extensions below, and which
-// holds at least four bytes. A file URL for a missing file, a directory, an empty file or a name with another extension
-// (including woff, woff2, fon, bdf, pcf) is not supported; neither is a URL that is not a file URL.
-// QUIRK: the four-byte minimum is not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): .ttf files
-// of 0 to 3 bytes are refused and of 4 to 16 bytes accepted.
-// Test: tests/coretext-manager-supported-font.c (test_quirk_four_byte_minimum)
-bool CTFontManagerIsSupportedFont(CFURLRef fontURL)
-{
-    if (fontURL == NULL || ![(NSURL *) fontURL isFileURL])
-        return false;
-    NSString *path = [(NSURL *) fontURL path];
-    static NSSet *extensions;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        extensions = [[NSSet alloc] initWithObjects: @"ttf", @"otf", @"ttc", @"otc", @"dfont", @"pfb", @"pfa", @"suit", nil];
-    });
-    if (![extensions containsObject: [[path pathExtension] lowercaseString]])
-        return false;
-    NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath: path error: NULL];
-    if (![[attributes fileType] isEqualToString: NSFileTypeRegular])
-        return false;
-    return [attributes fileSize] >= 4;
-}
-
-// Documented functions (macOS 10.6) that Font Book imports. Not probed or not reproducible without a registry of
-// the installed font files, so each prints its name and aborts instead of answering with an invented value.
-static void notImplemented(const char *name)
-{
-    fprintf(stderr, "CoreText: %s is not implemented\n", name);
-    abort();
-}
-
-CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
-{
-    notImplemented(__func__);
-    return kCTFontManagerScopeNone;
-}
-
-void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable)
-{
-    notImplemented(__func__);
-}
-
-// GUESS (rung 6): no public header or documentation gives the signature of CTFontManagerEnableSystemVisibleFonts, and the name
-// is all that is known (Notes imports it and calls it while launching). Cocotron CoreText has no set of installed fonts that
-// are hidden from a process, so every font is already visible and the request has nothing to do. It returns 0 (false, or NULL
-// if the real result is a pointer or error object): a caller that releases or dereferences a result stops at NULL, not at 1,
-// and Notes launches past this call with either value (tried both), so nothing needs "true".
-bool CTFontManagerEnableSystemVisibleFonts(void)
-{
-    return false;
 }

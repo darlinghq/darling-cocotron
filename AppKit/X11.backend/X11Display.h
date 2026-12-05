@@ -6,8 +6,7 @@
 //  Copyright 2008 -. All rights reserved.
 //
 
-#import "../private-include/AppKit/DarlingDisplay.h"
-#import "../../CoreGraphics/X11.backend/X11Monitors.h"
+#import <AppKit/NSDisplay.h>
 #import <X11/Xlib.h>
 #import <X11/Xresource.h>
 #import <X11/Xlocale.h>
@@ -17,67 +16,41 @@
 #import <CoreFoundation/CFSocket.h>
 #endif
 
-#import <CoreGraphics/CGSNativeConnection.h>
+@class X11Cursor;
 
-@class X11AppMenu, X11Window;
-
-@interface X11Display : DarlingDisplay <CGSNativeConnectionObserver> {
+@interface X11Display : NSDisplay {
     Display *_display;
+    int _fileDescriptor;
+#ifndef DARLING
+    NSSelectInputSource *_inputSource;
+#else
+    // We use CFRunLoop directly, without going through any Foundation wrapper,
+    // because Apple's Cocoa has none. Unlike Apple's Cocoa, we need to watch
+    // over a Unix domain socket, not a Mach port.
+    CFSocketRef _cfSocket;
+    CFRunLoopSourceRef _source;
+#endif
     NSMutableDictionary *_windowsByID;
-    // Shows the main menu outside the windows (see X11AppMenu), nil until the
-    // application has one or when the menu is drawn inside the windows.
-    X11AppMenu *_appMenu;
 
     id lastFocusedWindow;
-    // ConfinePointerToFullscreenWindows (org.darlinghq.AppKit): keep the
-    // pointer inside the focused fullscreen window, through a pointer grab on
-    // _confinedWindow while one is held.
-    BOOL _confinesPointer;
-    Window _confinedWindow;
-    // Xwayland forwards a pointer warp to the compositor only while the X
-    // cursor is hidden, so warps are not honoured with a visible cursor there.
-    BOOL _isXwayland;
-    // See -primaryRootFrame. Device pixels, root coordinates.
-    NSRect _primaryRootFrame;
-    BOOL _primaryRootFrameValid;
-    CGFloat _backingScale;
+    NSTimeInterval lastClickTimeStamp;
+    unsigned int _lastClickButton;
+    Window _lastClickWindow;
+    XPoint _lastClickPoint;
+    int clickCount;
+    X11Cursor *_blankCursor, *_defaultCursor;
+    BOOL _cursorGrabbed;
+    KeySym _lastKeySym;
+    int _rrEventBase;
+    NSArray* _lastScreens;
+
+@public
+    XIM _xim;
 }
 
 - (Display *) display;
 
-// The main monitor's rectangle in root coordinates. It is the origin of the
-// global coordinate space; see X11Monitors.h.
-- (NSRect) primaryRootFrame;
-// The same rectangle as an X11Frame, in the unit of window frames (points).
-- (X11Frame) primaryFrameInPoints;
-// Device pixels per point: the Darling preference X11BackingScale of the
-// org.darlinghq.AppKit domain, else GDK_SCALE, else 1.
-- (CGFloat) backingScale;
-// Converts a point in root coordinates to CoreGraphics' global space.
-- (NSPoint) cgPointFromRoot: (NSPoint) root;
 - (void) setWindow: (id) window forID: (XID) i;
-- (id) windowForID: (XID) i;
-- (void) windowHoldsFocus: (X11Window *) window;
-// The window system's keyboard focus came to the window or left it.
-- (void) window: (X11Window *) window focusChanged: (BOOL) gained;
-// The AppKit modifier flags for an X modifier state (the core protocol's state mask).
-- (NSEventModifierFlags) modifierFlagsForState: (unsigned int) state;
-
-// YES while a cursor hidden until the pointer moves waits for that motion. The server only reports
-// a motion to a window that selected PointerMotionMask, which a window does for mouse-moved events,
-// so every window selects it while this is YES.
-- (BOOL) cursorAwaitsPointerMotion;
-
-// Re-reads the backing scale and, when it changed, resizes the windows to the
-// new scale and notifies them.
-- (void) reevaluateBackingScale;
-
-// The object that shows the main menu outside the windows, created on first
-// use; nil if the menu is drawn inside the windows (DarlingInWindowMenuBar).
-- (X11AppMenu *) appMenu;
-#ifdef DARLING
-- (void) processPendingEvents;
-#endif
 
 - (CGFloat) doubleClickInterval;
 - (int) handleError: (XErrorEvent *) errorEvent;

@@ -1,5 +1,4 @@
 #import "NSXMLPersistentStore.h"
-#import "NSManagedObjectID-Private.h"
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSEntityDescription.h>
@@ -77,10 +76,6 @@
             lastObject];
 }
 
-- (BOOL)_readStoreURLOnInitialization {
-    return YES;
-}
-
 - initWithPersistentStoreCoordinator:
           (NSPersistentStoreCoordinator *) coordinator
                    configurationName: (NSString *) configurationName
@@ -93,7 +88,9 @@
                                           options: options] == nil)
         return nil;
 
-    NSData *data = [self _readStoreURLOnInitialization] ? [[NSData alloc] initWithContentsOfURL:[self URL] options:0 error:NULL] : nil;
+    NSData *data = [[NSData alloc] initWithContentsOfURL: [self URL]
+                                                 options: 0
+                                                   error: NULL];
     NSInteger xmlOptions =
             NSXMLNodePreserveCharacterReferences | NSXMLNodePreserveWhitespace;
 
@@ -335,8 +332,8 @@
 
             if ([objectValue count] > 1) {
                 NSLog(@"relationship description is not to many, but "
-                      @"destination is %lu",
-                      (unsigned long)[objectValue count]);
+                      @"destination is %d",
+                      [objectValue count]);
             }
 
             objectValue = [objectValue anyObject];
@@ -485,8 +482,8 @@
         NSXMLElement *relationshipElement =
                 [NSXMLNode elementWithName: @"relationship"];
         NSString *relationshipType = [NSString
-                stringWithFormat: @"%lu/%lu", (unsigned long)[relationshipDescription minCount],
-                                  (unsigned long)[relationshipDescription maxCount]];
+                stringWithFormat: @"%d/%d", [relationshipDescription minCount],
+                                  [relationshipDescription maxCount]];
         NSEntityDescription *destinationEntity =
                 [relationshipDescription destinationEntity];
         id value = [managedObject primitiveValueForKey: relationshipName];
@@ -500,7 +497,7 @@
             }
             valueSet = value;
         } else {
-            valueSet = value != nil ? [NSSet setWithObject: value] : [NSSet set];
+            valueSet = [NSSet setWithObject: value];
         }
 
         [relationshipElement
@@ -525,8 +522,7 @@
                     [self cacheNodeForEntity: destinationEntity
                              referenceObject: referenceObject];
 
-            if (relNode != nil)
-                [cacheNodeSet addObject: relNode];
+            [cacheNodeSet addObject: relNode];
         }
 
         [relationshipElement
@@ -545,8 +541,8 @@
         } else {
             if ([cacheNodeSet count] > 1) {
                 NSLog(@"relationship is one to one, yet cacheNodeSet count is "
-                      @"%lu",
-                      (unsigned long)[cacheNodeSet count]);
+                      @"%d",
+                      [cacheNodeSet count]);
                 continue;
             }
 
@@ -584,8 +580,8 @@
 
     [[self databaseElement] addChild: entityElement];
 
-    // The properties are filled in by -updateCacheNode:fromManagedObject:, which the context calls
-    // once the nodes of all objects saved together exist (relationships may point at them).
+    [self updateCacheNode: cacheNode fromManagedObject: managedObject];
+
     return cacheNode;
 }
 
@@ -612,24 +608,9 @@
 
     [nextObjectIDElement
             setStringValue: [NSString
-                                    stringWithFormat: @"%ld", (long)(nextInteger + 1)]];
+                                    stringWithFormat: @"%d", nextInteger + 1]];
 
-    return [[NSString alloc] initWithFormat: @"r%ld", (long)nextInteger];
-}
-
-// References of this store are the strings r<N>; they show as p<N> in URIs.
-- (NSString *) _URIComponentForReferenceObject: (id) reference {
-    NSString *text = [reference description];
-
-    if ([text length] > 1 && [text characterAtIndex: 0] == 'r')
-        return [@"p" stringByAppendingString: [text substringFromIndex: 1]];
-    return text;
-}
-
-- (id) _referenceObjectForURIComponent: (NSString *) component {
-    id number = [super _referenceObjectForURIComponent: component];
-
-    return number != nil ? [@"r" stringByAppendingString: [number stringValue]] : nil;
+    return [[NSString alloc] initWithFormat: @"r%d", nextInteger];
 }
 
 - (void) willRemoveCacheNodes: (NSSet *) cacheNodes {

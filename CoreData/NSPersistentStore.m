@@ -45,9 +45,7 @@
 
 - (void) dealloc {
     [_identifier release];
-    [_configurationName release];
-    [_url release];
-    [_options release];
+    [_persistentStoreMetadata release];
     [super dealloc];
 }
 
@@ -81,6 +79,8 @@
 }
 
 - (NSDictionary *) metadata {
+    if (_persistentStoreMetadata != nil)
+        return _persistentStoreMetadata;
     return [NSDictionary
             dictionaryWithObjectsAndKeys: [self identifier], NSStoreUUIDKey,
                                           [self type], NSStoreTypeKey, nil];
@@ -103,7 +103,13 @@
 }
 
 - (void) setMetadata: (NSDictionary *) value {
-    NSUnimplementedMethod();
+    value = [value copy];
+    [_persistentStoreMetadata release];
+    _persistentStoreMetadata = value;
+
+    NSString *identifier = [_persistentStoreMetadata objectForKey: NSStoreUUIDKey];
+    if ([identifier isKindOfClass: [NSString class]])
+        [self setIdentifier: identifier];
 }
 
 - (BOOL) loadMetadata: (NSError **) error {

@@ -20,68 +20,168 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
-#import "DarlingPortalFileChooser.h"
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSButton.h>
 #import <AppKit/NSOutlineView.h>
 #import <AppKit/NSSavePanel.h>
-#import <AppKit/NSScrollView.h>
-#import <AppKit/NSTextField.h>
 #import <AppKit/NSView.h>
-#import <AppKit/NSWorkspace.h>
 #import "_NSFileSystemDataSource.h"
-#import "_NSSavePanelNavigation.h"
-#import <CoreServices/CoreServices.h>
+#import "_NSFileBrowser.h"
 
-// UTType; Darling's UTType may not implement it.
-@interface NSObject (NSSavePanelContentTypes)
-- (NSString *) preferredFilenameExtension;
+@interface NSSavePanel ()
+- (void) _completeWithResult: (NSModalResponse) result;
+- (void) _setSelectedURLs: (NSArray *) urls;
+- (void) _prepareOutline;
 @end
+
 
 @implementation NSSavePanel
 
 @synthesize showsHiddenFiles=_showsHiddenFiles;
-@dynamic delegate; // the window's, typed here as an NSOpenSavePanelDelegate
-@synthesize canSelectHiddenExtension = _canSelectHiddenExtension;
-@synthesize extensionHidden = _extensionHidden;
 
-// Like macOS, panels start in ~/Documents when there is one.
-static NSString *defaultDirectory(void) {
-    NSString *documents =
-            [NSHomeDirectory() stringByAppendingPathComponent: @"Documents"];
-    BOOL isDirectory = NO;
-    if ([[NSFileManager defaultManager] fileExistsAtPath: documents
-                                             isDirectory: &isDirectory] &&
-        isDirectory)
-        return documents;
-    return NSHomeDirectory();
+// Creates a panel of this class with the Finder-style browser (the nib's
+// outline view only showed a tree from "/", had no name field to save with
+// and couldn't create folders).
++ (id) _newPanelWithFileBrowser {
+    NSSavePanel *panel = [[self alloc]
+            initWithContentRect: NSMakeRect(0, 0, 820, 520)
+                      styleMask: NSTitledWindowMask | NSClosableWindowMask |
+                                 NSResizableWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: YES];
+    [panel setReleasedWhenClosed: NO];
+    panel->_browser = [[_NSFileBrowser alloc] initWithPanel: panel];
+    [panel->_browser install];
+    return panel;
 }
 
-// QUIRK: a save panel is titled, not resizable, and shows its title; its prompt is "Save" and its message
-// is empty, with no other style bits. Not documented. Evidence: black-box observation of -title, -prompt,
-// -message, -styleMask and -titleVisibility of a new save panel on macOS 10.14.4 (tier 2).
-// Test: appkit-panel-default-values.m
 - (id) resetToDefaultValues {
-    NSBundle *bundle = [NSBundle bundleForClass: [NSSavePanel class]];
-    NSString *save = NSLocalizedStringFromTableInBundle(@"Save", nil, bundle, @"The title of the save panel");
-    [self setStyleMask: NSWindowStyleMaskTitled];
-    [self setTitleVisibility: NSWindowTitleVisible];
-    [self setTitle: save];
-    [self setPrompt: save];
-    [self setMessage: @""];
-    [self setNameFieldStringValue: @""];
-    [self _setFilename: @""];
-    [self setDirectory: defaultDirectory()];
-    [self setRequiredFileType: @""];
-    [self setAllowedFileTypes: nil];
-    [self setAllowsOtherFileTypes: NO];
+    if (_completionHandler != nil)
+        [self _completeWithResult: (NSModalResponse) NSCancelButton];
+    _dialogTitle = @"Save";
+    _nameFieldStringValue = @"";
+    _filename = @"";
+    _directory = [NSHomeDirectory() copy];
+    _requiredFileType = @"";
     _treatsFilePackagesAsDirectories = NO;
-    [self setAccessoryView: nil];
+    _accessoryView = nil;
     _showsHiddenFiles = false;
-    // QUIRK: a new save panel allows making folders (canCreateDirectories is YES). Not documented.
-    // Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
-    // Test: appkit-panel-create-directories.m
     _canCreateDirectories = YES;
+    _allowsOtherFileTypes = YES;
+    _usesModalCompletionHandler = NO;
+    [_completionHandler release];
+    _completionHandler = nil;
+    [_nameFieldLabel release];
+    _nameFieldLabel = nil;
+    _canSelectHiddenExtension = NO;
+    _extensionHidden = NO;
+    _showsTagField = YES;
+    _expanded = NO;
     return self;
+}
+
+- (void) awakeFromNib {
+    [super awakeFromNib];
+    id dataSource = [_outlineView dataSource];
+    if ([dataSource isKindOfClass: [_NSFileSystemDataSource class]])
+        [dataSource setPanel: self];
+    [_outlineView setTarget: self];
+    [_outlineView setDoubleAction: @selector(_doubleClick:)];
+}
+
+- (void) _doubleClick: (id) sender {
+    NSInteger row = [_outlineView clickedRow];
+    if (row < 0)
+        return;
+    id item = [_outlineView itemAtRow: row];
+    _NSFileSystemDataSource *dataSource = [_outlineView dataSource];
+    if (![dataSource isKindOfClass: [_NSFileSystemDataSource class]])
+        return;
+    // Folders expand/collapse on their own, everything else is chosen.
+    if ([_outlineView isExpandable: item])
+        return;
+    if ([dataSource isEnabledItem: item])
+        [self _selectFile: sender];
+}
+
+- (void) _prepareOutline {
+    if (_browser != nil) {
+        if ([[self title] length] == 0 || [[self title] isEqualToString: @"Window"])
+            [super setTitle: _dialogTitle];
+        [_browser prepareForRun];
+        [self center];
+        return;
+    }
+
+    id dataSource = [_outlineView dataSource];
+    if (![dataSource isKindOfClass: [_NSFileSystemDataSource class]])
+        return;
+
+    [dataSource setPanel: self];
+    [dataSource reset];
+    if ([_prompt length] > 0) {
+        for (NSView *view in [[self contentView] subviews])
+            if ([view isKindOfClass: [NSButton class]] &&
+                [(NSButton *) view action] == @selector(_selectFile:))
+                [(NSButton *) view setTitle: _prompt];
+    }
+    [_outlineView setAllowsMultipleSelection: [self respondsToSelector:
+                                    @selector(allowsMultipleSelection)] &&
+                                    [(id) self allowsMultipleSelection]];
+    [_outlineView reloadData];
+
+    // Expand down to the initial directory and select the initial file.
+    NSString *path = [_filename length] > 0 ? _filename : _directory;
+    if ([path length] == 0)
+        return;
+    if (![path isAbsolutePath])
+        path = [_directory stringByAppendingPathComponent: path];
+
+    NSString *walk = @"/";
+    NSArray *components = [path pathComponents];
+    id target = nil;
+    for (NSString *component in components) {
+        if ([component isEqualToString: @"/"])
+            continue;
+        walk = [walk stringByAppendingPathComponent: component];
+        id item = [dataSource itemForPath: walk];
+        if (![[NSFileManager defaultManager] fileExistsAtPath: walk])
+            break;
+        if (![_outlineView isExpandable: item]) {
+            target = item;
+            break;
+        }
+        target = item;
+        if (![walk isEqualToString: path])
+            [_outlineView expandItem: item];
+    }
+    if (target != nil) {
+        NSInteger row = [_outlineView rowForItem: target];
+        if (row >= 0) {
+            [_outlineView selectRowIndexes: [NSIndexSet indexSetWithIndex: row]
+                      byExtendingSelection: NO];
+            [_outlineView scrollRowToVisible: row];
+        }
+    }
+}
+
+- (void) _setSelectedURLs: (NSArray *) urls {
+    [self _setFilename: [[urls objectAtIndex: 0] path]];
+}
+
+- (BOOL) isExpanded {
+    return _expanded;
+}
+
+- (void) setExpanded: (BOOL) flag {
+    _expanded = flag;
+}
+
+- (void) validateVisibleColumns {
+}
+
+- (IBAction) ok: (id) sender {
+    [self _selectFile: sender];
 }
 
 static NSSavePanel *_newPanel = nil;
@@ -98,114 +198,10 @@ static NSSavePanel *_newPanel = nil;
                             backing: NSBackingStoreBuffered
                               defer: YES];
     } else {
-        [NSBundle loadNibNamed: @"NSSavePanel" owner: self];
-        [_newPanel _addNameField];
-        [_newPanel _installNavigation];
+        _newPanel = [self _newPanelWithFileBrowser];
     }
     // FIXME: release it?
     return [_newPanel resetToDefaultValues];
-}
-
-// The panel nib only has a file browser; saving also needs a field for the new file's name.
-- (void) _addNameField {
-    const CGFloat height = 22, spacing = 8, labelWidth = 64;
-    NSScrollView *browser = [_outlineView enclosingScrollView];
-    NSRect frame = [browser frame];
-    frame.size.height -= height + spacing;
-    [browser setFrame: frame];
-
-    NSRect row = NSMakeRect(NSMinX(frame), NSMaxY(frame) + spacing, labelWidth,
-                            height);
-    NSTextField *label = [[[NSTextField alloc] initWithFrame: row] autorelease];
-    [label setStringValue: NSLocalizedStringFromTableInBundle(
-                                   @"Save As:", nil,
-                                   [NSBundle bundleForClass: [NSSavePanel class]],
-                                   @"The label of the save panel's name field")];
-    [label setEditable: NO];
-    [label setSelectable: NO];
-    [label setBezeled: NO];
-    [label setDrawsBackground: NO];
-    [label setAutoresizingMask: NSViewMinYMargin];
-    [[browser superview] addSubview: label];
-
-    row.origin.x += labelWidth;
-    row.size.width = NSWidth(frame) - labelWidth;
-    _nameField = [[NSTextField alloc] initWithFrame: row];
-    [_nameField setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
-    [_nameField setTarget: self];
-    [_nameField setAction: @selector(_selectFile:)];
-    [[browser superview] addSubview: _nameField];
-}
-
-// The folder navigation controls of the nib-based panel; see _NSSavePanelNavigation.
-- (void) _installNavigation {
-    if (_outlineView == nil)
-        return;
-    _NSSavePanelNavigation *navigation =
-            [[_NSSavePanelNavigation alloc] initWithPanel: self
-                                              outlineView: _outlineView
-                                                nameField: _nameField];
-    [navigation installLayout];
-    [navigation release]; // owned by the panel now
-}
-
-- (void) setShowsHiddenFiles: (BOOL) flag {
-    _showsHiddenFiles = flag;
-    [[_NSSavePanelNavigation navigationForPanel: self] reloadList];
-}
-
-- (BOOL) performKeyEquivalent: (NSEvent *) event {
-    if ([[_NSSavePanelNavigation navigationForPanel: self]
-                handleKeyEquivalent: event])
-        return YES;
-    NSString *chars = [event charactersIgnoringModifiers];
-    NSUInteger mods = [event modifierFlags] & (NSCommandKeyMask | NSControlKeyMask | NSAlternateKeyMask);
-    if ([chars isEqualToString: @"."] && mods == NSCommandKeyMask) {
-        [self cancelOperation: self];
-        return YES;
-    }
-    return [super performKeyEquivalent: event];
-}
-
-- (BOOL) _packageAtURL: (NSURL *) url {
-    return !_treatsFilePackagesAsDirectories &&
-           [[NSWorkspace sharedWorkspace] isFilePackageAtPath: [url path]];
-}
-
-// The extension test of allowedFileTypes. A type that is not a plain
-// extension (a UTI) is not interpreted here and lets the file through, so
-// that no file is ever made unselectable by a type this panel cannot read.
-- (BOOL) _fileURLMatchesAllowedTypes: (NSURL *) url {
-    NSArray *types = [self allowedFileTypes];
-    if ([types count] == 0)
-        return YES;
-    NSString *extension = [url pathExtension];
-    for (NSString *type in types) {
-        if ([type rangeOfString: @"."].location != NSNotFound)
-            return YES;
-        if ([type caseInsensitiveCompare: extension] == NSOrderedSame)
-            return YES;
-    }
-    return NO;
-}
-
-// A save panel lists files, but only folders can be entered.
-- (BOOL) _canSelectURL: (NSURL *) url isDirectory: (BOOL) isDirectory {
-    return isDirectory && ![self _packageAtURL: url];
-}
-
-- (void) _navigationSelectionChanged {
-    id delegate = [self delegate];
-    if ([delegate respondsToSelector: @selector(panelSelectionDidChange:)])
-        [delegate panelSelectionDidChange: self];
-}
-
-- (void) ok: (id) sender {
-    [self _selectFile: sender];
-}
-
-- (void) cancel: (id) sender {
-    [self _cancel: sender];
 }
 
 - init {
@@ -214,19 +210,15 @@ static NSSavePanel *_newPanel = nil;
 }
 
 - (void) dealloc {
-    // while the views are still alive: the navigation object is released after them
-    [[_NSSavePanelNavigation navigationForPanel: self] detachFromViews];
     [_dialogTitle release];
     [_nameFieldStringValue release];
     [_filename release];
     [_directory release];
     [_requiredFileType release];
-    [_allowedFileTypes release];
-    [_allowedContentTypes release];
     [_accessoryView release];
-    [_nameField release];
-    [_sheetCompletionHandler release];
-    [_modelessCompletionHandler release];
+    [_nameFieldLabel release];
+    [_completionHandler release];
+    [_browser release];
     [super dealloc];
 }
 
@@ -243,8 +235,7 @@ static NSSavePanel *_newPanel = nil;
 }
 
 - (NSURL *) URL {
-    NSString *fn = [self filename];
-    return (fn != nil && [fn length] > 0) ? [NSURL fileURLWithPath: fn] : nil;
+    return [NSURL fileURLWithPath: [self filename]];
 }
 
 - (NSString *) filename {
@@ -256,11 +247,8 @@ static NSSavePanel *_newPanel = nil;
 }
 
 - (NSString *) nameFieldStringValue {
-    if (_nameField != nil) {
-        [_nameField validateEditing];
-        return [_nameField stringValue];
-    }
-    return [[_nameFieldStringValue copy] autorelease];
+    id ret = [_nameFieldStringValue copy];
+    return ret;
 }
 
 - (void) setNameFieldStringValue: (NSString *) value {
@@ -270,310 +258,169 @@ static NSSavePanel *_newPanel = nil;
     if (_nameFieldStringValue == nil) {
         _nameFieldStringValue = @"";
     }
-    [_nameField setStringValue: _nameFieldStringValue];
-}
-
-// The directory selected in the browser, the one holding a selected file, or the panel's directory.
-- (NSString *) _selectedDirectory {
-    NSInteger row = [_outlineView selectedRow];
-    if (row < 0)
-        return _directory;
-
-    NSString *path = [[_outlineView itemAtRow: row] path];
-    BOOL isDirectory = NO;
-    if ([[NSFileManager defaultManager] fileExistsAtPath: path
-                                             isDirectory: &isDirectory] &&
-        isDirectory)
-        return path;
-    return [path stringByDeletingLastPathComponent];
-}
-
-// An allowed file type with a dot is a uniform type identifier, any other a
-// filename extension.
-static BOOL isTypeIdentifier(NSString *type) {
-    return [type rangeOfString: @"."].location != NSNotFound;
-}
-
-// Whether a filename extension is one of an allowed type: the same extension,
-// or for a type identifier, an extension whose type conforms to it.
-static BOOL extensionIsOfAllowedType(NSString *extension, NSString *type) {
-    if ([extension length] == 0)
-        return NO;
-    if (!isTypeIdentifier(type))
-        return [type caseInsensitiveCompare: extension] == NSOrderedSame;
-
-    CFStringRef identifier = UTTypeCreatePreferredIdentifierForTag(
-            kUTTagClassFilenameExtension, (CFStringRef) extension, NULL);
-    if (identifier == NULL)
-        return NO;
-    BOOL conforms = UTTypeConformsTo(identifier, (CFStringRef) type);
-    CFRelease(identifier);
-    return conforms;
-}
-
-// The extension a name gets for an allowed type: the type itself, or for a
-// type identifier, its preferred filename extension (nil when it has none).
-static NSString *extensionForAllowedType(NSString *type) {
-    if (!isTypeIdentifier(type))
-        return type;
-    CFStringRef tag = UTTypeCopyPreferredTagWithClass(
-            (CFStringRef) type, kUTTagClassFilenameExtension);
-    return [(NSString *) tag autorelease];
-}
-
-// Like macOS, a name without an allowed extension gets the extension of the
-// first allowed type that has one.
-- (NSString *) _nameWithAllowedExtension: (NSString *) name {
-    NSArray *types = [self allowedFileTypes];
-    if ([types count] == 0 && [_requiredFileType length] > 0)
-        types = [NSArray arrayWithObject: _requiredFileType];
-    if ([types count] == 0)
-        return name;
-
-    NSString *extension = [name pathExtension];
-    if (_allowsOtherFileTypes && [extension length] > 0)
-        return name;
-    for (NSString *type in types) {
-        if (extensionIsOfAllowedType(extension, type))
-            return name;
-    }
-    for (NSString *type in types) {
-        NSString *allowed = extensionForAllowedType(type);
-        if ([allowed length] > 0)
-            return [name stringByAppendingPathExtension: allowed];
-    }
-    return name;
-}
-
-// The paths of the rows selected in the file browser, in row order.
-- (NSArray *) _selectedPaths {
-    NSMutableArray *paths = [NSMutableArray array];
-    NSIndexSet *rows = [_outlineView selectedRowIndexes];
-    for (NSUInteger row = [rows firstIndex]; row != NSNotFound;
-         row = [rows indexGreaterThanIndex: row]) {
-        id item = [_outlineView itemAtRow: row];
-        if ([item isKindOfClass: [NSURL class]] && [[item path] length] > 0)
-            [paths addObject: [item path]];
-    }
-    return paths;
-}
-
-// What a panel without a name field accepts: the selected rows. Empty when
-// there is nothing to accept, and the panel then stays up.
-- (NSArray *) _acceptablePaths {
-    return [self _selectedPaths];
-}
-
-- (void) _setAcceptedPaths: (NSArray *) paths {
-    [self _setFilename: [paths firstObject]];
-}
-
-// Asks the delegate whether each chosen URL is acceptable; the panel stays up when one is not.
-- (BOOL) _validatePaths: (NSArray *) paths {
-    id delegate = [self delegate];
-    if (![delegate respondsToSelector: @selector(panel:validateURL:error:)])
-        return YES;
-    for (NSString *path in paths) {
-        NSError *error = nil;
-        if (![delegate panel: self
-                  validateURL: [NSURL fileURLWithPath: path]
-                        error: &error]) {
-            if (error != nil)
-                [NSApp presentError: error];
-            else
-                NSBeep();
-            return NO;
-        }
-    }
-    return YES;
 }
 
 - (IBAction) _selectFile: (id) sender {
-    if (_nameField == nil) {
-        NSArray *paths = [self _acceptablePaths];
-        if ([paths count] == 0) {
-            // Nothing to accept, but a selected folder is opened instead.
-            NSURL *folder = [[_NSSavePanelNavigation navigationForPanel: self]
-                    selectedFolderToOpen];
-            if (folder != nil)
-                [self setDirectory: [folder path]];
-            else
-                NSBeep();
-            return;
-        }
-        if (![self _validatePaths: paths])
-            return;
-        [self _setAcceptedPaths: paths];
+    NSMutableArray *urls = [NSMutableArray array];
+
+    if (_browser != nil) {
+        NSArray *chosen = [_browser chosenURLs];
+        if (chosen == nil)
+            return; // the browser beeped, navigated or asked; stay up
+        [urls addObjectsFromArray: chosen];
     } else {
-        NSString *name = [self nameFieldStringValue];
-        if ([name length] == 0) {
-            NSURL *folder = [[_NSSavePanelNavigation navigationForPanel: self]
-                    selectedFolderToOpen];
-            if (folder != nil) {
-                [self setDirectory: [folder path]];
-                return;
-            }
-            [_nameField selectText: self];
-            NSBeep();
-            return;
+        _NSFileSystemDataSource *dataSource = [_outlineView dataSource];
+        BOOL filtered = [dataSource isKindOfClass: [_NSFileSystemDataSource class]];
+        NSIndexSet *rows = [_outlineView selectedRowIndexes];
+
+        for (NSUInteger row = [rows firstIndex]; row != NSNotFound;
+             row = [rows indexGreaterThanIndex: row]) {
+            NSURL *url = [_outlineView itemAtRow: row];
+            if (![url isKindOfClass: [NSURL class]])
+                continue;
+            if (filtered && ![dataSource isEnabledItem: url])
+                continue;
+            [urls addObject: url];
         }
-        // Like macOS, a typed path starting with / or ~ names the folder too.
-        NSString *path = [name stringByExpandingTildeInPath];
-        if (![path isAbsolutePath])
-            path = [[self _selectedDirectory]
-                    stringByAppendingPathComponent: name];
-        NSString *target = [[path stringByDeletingLastPathComponent]
-                stringByAppendingPathComponent:
-                        [self _nameWithAllowedExtension: [path lastPathComponent]]];
-        if (![self _validatePaths: @[ target ]])
-            return;
-        [self _setFilename: target];
     }
 
-    [self _endWithCode: NSOKButton];
+    // Nothing selectable is selected: the panel stays up.
+    if ([urls count] == 0) {
+        NSBeep();
+        return;
+    }
+
+    id delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(panel:validateURL:error:)]) {
+        for (NSURL *url in urls) {
+            NSError *error = nil;
+            if (![delegate panel: self validateURL: url error: &error]) {
+                if (error != nil)
+                    [self presentError: error];
+                return;
+            }
+        }
+    }
+
+    [self _setSelectedURLs: urls];
+
+    if (_completionHandler != nil && !_usesModalCompletionHandler) {
+        [self orderOut: nil];
+        [self _completeWithResult: (NSModalResponse) NSOKButton];
+    } else {
+        [NSApp stopModalWithCode: NSOKButton];
+    }
 }
 
-- (IBAction) _cancel: (id) sender {
-    [self _endWithCode: NSCancelButton];
-}
-
-- (void) cancelOperation: (id) sender {
+- (IBAction) cancel: (id) sender {
     [self _cancel: sender];
 }
 
-- (void) _endWithCode: (NSModalResponse) code {
-    [[_NSSavePanelNavigation navigationForPanel: self] panelDidEnd];
-    if (_runsAsSheet) {
-        [NSApp endSheet: self returnCode: code];
-    } else if (_runsModeless) {
-        void (^handler)(NSModalResponse) = _modelessCompletionHandler;
-        _modelessCompletionHandler = nil;
-        _runsModeless = NO;
-        [self orderOut: nil];
-        if (handler != nil) {
-            handler(code);
-            [handler release];
-        }
-    } else {
-        if ([NSApp modalWindow] == self)
-            [NSApp stopModalWithCode: code];
-        [self orderOut: nil];
-    }
-}
-
-// Presents the panel as a modeless window and returns at once; the handler
-// gets the button the user pressed once the panel is dismissed. A display
-// with its own panels has no modeless form, so it runs them modally.
-- (void) beginWithCompletionHandler: (void (^)(NSModalResponse result)) handler {
-    if (_runsAsSheet || _runsModeless)
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ %@]: the panel is already running",
-                            [self class], NSStringFromSelector(_cmd)];
-    if ([[NSDisplay currentDisplay]
-                implementsCustomPanelForClass: [self class]]) {
-        NSModalResponse result = [self runModal];
-        if (handler != nil)
-            handler(result);
-        return;
-    }
-    if (DarlingPortalBegin(self, nil, handler))
-        return;
-
-    _modelessCompletionHandler = [handler copy];
-    _runsModeless = YES;
-    [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
-    [self center];
-    [_nameField selectText: self];
-    [self makeKeyAndOrderFront: nil];
-}
-
-- (void) setNameFieldLabel: (NSString *) label {
+- (void) selectText: (id) sender {
+    id responder = [self firstResponder];
+    if (responder != self && [responder respondsToSelector: @selector(selectText:)])
+        [responder selectText: sender];
 }
 
 - (NSString *) nameFieldLabel {
-    return @"";
+    return _nameFieldLabel != nil ? _nameFieldLabel : @"Save As:";
 }
 
-- (void) setShowsTagField: (BOOL) flag {
-}
-
-- (BOOL) showsTagField {
-    return NO;
-}
-
-- (void) setTagNames: (NSArray *) names {
-    (void)names;
-}
-
-- (NSArray *) tagNames {
-    return [NSArray array];
-}
-
-- (void) setExtensionHidden: (BOOL) flag {
-}
-
-- (BOOL) isExtensionHidden {
-    return NO;
-}
-
-- (void) setCanSelectHiddenExtension: (BOOL) flag {
+- (void) setNameFieldLabel: (NSString *) label {
+    label = [label copy];
+    [_nameFieldLabel release];
+    _nameFieldLabel = label;
 }
 
 - (BOOL) canSelectHiddenExtension {
-    return NO;
+    return _canSelectHiddenExtension;
+}
+
+- (void) setCanSelectHiddenExtension: (BOOL) flag {
+    _canSelectHiddenExtension = flag;
+}
+
+- (BOOL) isExtensionHidden {
+    return _extensionHidden;
+}
+
+- (void) setExtensionHidden: (BOOL) flag {
+    _extensionHidden = flag;
+}
+
+- (BOOL) showsTagField {
+    return _showsTagField;
+}
+
+- (void) setShowsTagField: (BOOL) flag {
+    _showsTagField = flag;
+}
+
+- (IBAction) _cancel: (id) sender {
+    if (_completionHandler != nil && !_usesModalCompletionHandler) {
+        [self orderOut: nil];
+        [self _completeWithResult: (NSModalResponse) NSCancelButton];
+    } else {
+        [NSApp stopModalWithCode: NSCancelButton];
+    }
+}
+
+- (void) beginWithCompletionHandler: (void (^)(NSModalResponse result)) handler {
+    if (_completionHandler != nil)
+        [self _completeWithResult: (NSModalResponse) NSCancelButton];
+    [_completionHandler release];
+    _completionHandler = [handler copy];
+
+    if ([[NSDisplay currentDisplay]
+                implementsCustomPanelForClass: [self class]]) {
+        // Custom panels only expose a synchronous runModal hook in Cocotron.
+        _usesModalCompletionHandler = YES;
+        NSInteger result = [self runModal];
+        _usesModalCompletionHandler = NO;
+        [self _completeWithResult: (NSModalResponse) result];
+    } else {
+        _usesModalCompletionHandler = NO;
+        [self _prepareOutline];
+        [self makeKeyAndOrderFront: nil];
+    }
 }
 
 - (void) beginSheetModalForWindow: (NSWindow *) window
                 completionHandler: (void (^)(NSModalResponse result)) handler
 {
-    if (_runsAsSheet || _runsModeless)
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ %@]: the panel is already running",
-                            [self class], NSStringFromSelector(_cmd)];
-    if (window == nil) {
-        NSModalResponse result = [self runModal];
-        if (handler != nil)
-            handler(result);
-        return;
-    }
-
-    // The portal's dialog is a window of its own, made a child of the window.
-    if (DarlingPortalBegin(self, window, handler))
-        return;
-
-    _sheetCompletionHandler = [handler copy];
-    _styleMaskBeforeSheet = [self styleMask];
-    _runsAsSheet = YES;
-    [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
-    [NSApp beginSheet: self
-            modalForWindow: window
-             modalDelegate: self
-            didEndSelector: @selector(_sheetDidEnd:returnCode:contextInfo:)
-               contextInfo: NULL];
+    // There is no sheet presentation here, the panel is shown on its own.
+    [self beginWithCompletionHandler: handler];
 }
 
-- (void) _sheetDidEnd: (NSWindow *) sheet
-           returnCode: (NSModalResponse) code
-          contextInfo: (void *) info
-{
-    void (^handler)(NSModalResponse) = _sheetCompletionHandler;
-    _sheetCompletionHandler = nil;
-    _runsAsSheet = NO;
-    [self orderOut: nil];
-    [self setStyleMask: _styleMaskBeforeSheet];
+- (void) _completeWithResult: (NSModalResponse) result {
+    void (^handler)(NSModalResponse) = [_completionHandler copy];
+    [_completionHandler release];
+    _completionHandler = nil;
+    // On macOS the panel runs in another process and its accessory view is
+    // out of any window once the panel is done: Xcode's completion handler
+    // invalidates the view controller of the accessory and asserts that its
+    // view has no window. The next run puts it back.
+    if (_accessoryView != nil && [_accessoryView window] == self)
+        [_accessoryView removeFromSuperview];
     if (handler != nil) {
-        handler(code);
+        handler(result);
         [handler release];
     }
+}
+
+- (void) close {
+    BOOL shouldComplete =
+            _completionHandler != nil && !_usesModalCompletionHandler;
+    [super close];
+    if (shouldComplete && _completionHandler != nil)
+        [self _completeWithResult: (NSModalResponse) NSCancelButton];
 }
 
 - (NSInteger) runModalForDirectory: (NSString *) directory
                               file: (NSString *) file
 {
     [self _setFilename: file];
-    if (directory != nil)
-        [self setDirectory: directory];
-    [self setNameFieldStringValue: file];
+    [self setDirectory: directory];
 
     return [self runModal];
 }
@@ -585,13 +432,8 @@ static NSString *extensionForAllowedType(NSString *type) {
         res = [[NSDisplay currentDisplay] savePanel: self
                                runModalForDirectory: [self directory]
                                                file: [self filename]];
-    } else if (DarlingPortalRunModal(self, &res)) {
-        // The desktop's file chooser ran it.
     } else {
-        [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
-        // Like macOS, show the panel centered rather than at the (screen-clamped) origin saved in its nib.
-        [self center];
-        [_nameField selectText: self];
+        [self _prepareOutline];
         res = [NSApp runModalForWindow: self];
         [self close];
     }
@@ -611,24 +453,25 @@ static NSString *extensionForAllowedType(NSString *type) {
 }
 
 - (void) setTitle: (NSString *) title {
-    // the title is the one of the window, which is what the window manager shows
-    [super setTitle: title];
     title = [title copy];
     [_dialogTitle release];
     _dialogTitle = title;
-}
-
-// The file browser lists the panel's directory, as documented for
-// directoryURL; without one it lists "/".
-- (void) _showDirectory {
-    [[_NSSavePanelNavigation navigationForPanel: self] directoryDidChange];
+    [super setTitle: title];
 }
 
 - (void) setDirectory: (NSString *) directory {
     directory = [directory copy];
     [_directory release];
     _directory = directory;
-    [self _showDirectory];
+
+    // As on macOS, a panel that is showing goes to the new directory (the
+    // browser sets the directory too when it navigates: nothing to do then).
+    if (_browser != nil && [self isVisible] && [_directory length] > 0) {
+        NSString *standardized = [[_directory stringByExpandingTildeInPath]
+                stringByStandardizingPath];
+        if (![[_browser directory] isEqualToString: standardized])
+            [_browser goToDirectory: standardized];
+    }
 }
 
 - (void) setDirectoryURL: (NSURL *) url {
@@ -636,8 +479,7 @@ static NSString *extensionForAllowedType(NSString *type) {
 }
 
 - (NSURL *) directoryURL {
-    NSString *dir = [self directory];
-    return (dir != nil && [dir length] > 0) ? [NSURL fileURLWithPath: dir] : nil;
+    return [NSURL fileURLWithPath: [self directory]];
 }
 
 - (void) setRequiredFileType: (NSString *) type {
@@ -695,11 +537,9 @@ static NSString *extensionForAllowedType(NSString *type) {
 }
 
 - (void) setAccessoryView: (NSView *) view {
-    NSView *old = _accessoryView;
-    _accessoryView = [view retain];
-    // The navigation puts the view into the panel, below the file list.
-    [[_NSSavePanelNavigation navigationForPanel: self] accessoryViewDidChangeFrom: old];
-    [old release];
+    view = [view retain];
+    [_accessoryView release];
+    _accessoryView = view;
 }
 
 - (void) setCanCreateDirectories: (BOOL) value {
@@ -719,30 +559,12 @@ static NSString *extensionForAllowedType(NSString *type) {
     return [[_allowedFileTypes copy] autorelease];
 }
 
-- (NSArray *) allowedContentTypes {
-    return _allowedContentTypes ? [[_allowedContentTypes copy] autorelease]
-                                : [NSArray array];
-}
-
-- (void) setAllowedContentTypes: (NSArray *) types {
-    NSArray *copy = [types copy];
-    [_allowedContentTypes release];
-    _allowedContentTypes = copy;
-
-    NSMutableArray *extensions = [NSMutableArray array];
-    for (id type in types) {
-        if (![type respondsToSelector: @selector(preferredFilenameExtension)])
-            continue;
-        NSString *extension = [type preferredFilenameExtension];
-        if ([extension isKindOfClass: [NSString class]] &&
-            [extension length] > 0 && ![extensions containsObject: extension])
-            [extensions addObject: extension];
-    }
-    [self setAllowedFileTypes: [extensions count] > 0 ? extensions : nil];
-}
-
 - (void) setAllowsOtherFileTypes: (BOOL) value {
     _allowsOtherFileTypes = value;
+}
+
+- (BOOL) allowsOtherFileTypes {
+    return _allowsOtherFileTypes;
 }
 
 - (void) beginSheetForDirectory: (NSString *) path

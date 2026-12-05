@@ -1,150 +1,205 @@
 #import "_NSFileSystemDataSource.h"
-#include <stdlib.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSOpenPanel.h>
 #import <AppKit/NSOutlineView.h>
-#import <AppKit/NSTableColumn.h>
+#import <AppKit/NSSavePanel.h>
+
+static NSSet *_packageExtensions(void) {
+    static NSSet *set = nil;
+    if (set == nil)
+        set = [[NSSet alloc] initWithObjects: @"app", @"bundle", @"framework",
+                                              @"plugin", @"xpc", @"appex",
+                                              @"kext", @"pkg", @"xcodeproj",
+                                              @"xcworkspace", @"playground",
+                                              @"xcarchive", @"dSYM", @"xctest",
+                                              @"prefPane", @"saver",
+                                              @"qlgenerator", @"mdimporter",
+                                              @"rtfd", @"xcframework", nil];
+    return set;
+}
 
 @implementation _NSFileSystemDataSource
 
-@synthesize showsHiddenFiles = _showsHiddenFiles;
-@synthesize enabledBlock = _enabledBlock;
-
 - (id) init {
     self = [super init];
+    _cachedPaths = [[NSMutableSet alloc] init];
+    _childrenCache = [[NSMutableDictionary alloc] init];
     _fileManager = [[NSFileManager defaultManager] retain];
-    _entries = [[NSMutableArray alloc] init];
-    _directoryFlags = [[NSMutableArray alloc] init];
-    _enabledFlags = [[NSMutableArray alloc] init];
     return self;
 }
 
 - (void) dealloc {
+    [_cachedPaths release];
+    [_childrenCache release];
     [_fileManager release];
-    [_rootURL release];
-    [_entries release];
-    [_directoryFlags release];
-    [_enabledFlags release];
-    [_enabledBlock release];
     [super dealloc];
 }
 
-- (void) setRootURL: (NSURL *) url {
-    url = [url retain];
-    [_rootURL release];
-    _rootURL = url;
+- (void) setPanel: (NSSavePanel *) panel {
+    _panel = panel;
 }
 
-- (NSURL *) rootURL {
-    if (_rootURL != nil)
-        return _rootURL;
-    return [NSURL fileURLWithPath: @"/" isDirectory: YES];
+- (void) reset {
+    [_childrenCache removeAllObjects];
 }
 
-- (void) reload {
-    [_entries removeAllObjects];
-    [_directoryFlags removeAllObjects];
-    [_enabledFlags removeAllObjects];
-
-    NSArray *urls = [_fileManager contentsOfDirectoryAtURL: [self rootURL]
-                                includingPropertiesForKeys: nil
-                                                   options: 0
-                                                     error: nil];
-    // A folder can have tens of thousands of entries, so the work per entry must not leave
-    // temporary strings behind (they would all stay alive until the run loop's pool drains):
-    // each name is made once, the sort compares those names, and the loops drain their own pools.
-    NSUInteger count = [urls count];
-    NSMutableArray *names = [NSMutableArray arrayWithCapacity: count];
-    NSUInteger *order = malloc(sizeof(NSUInteger) * (count + 1));
-    NSUInteger shown = 0;
-    for (NSUInteger i = 0; i < count; i++) {
-        @autoreleasepool {
-            NSString *name = [[urls objectAtIndex: i] lastPathComponent];
-            if (!_showsHiddenFiles && [name hasPrefix: @"."])
-                continue;
-            [names addObject: name];
-            order[shown++] = i;
-        }
+- (NSURL *) _canonicalURL: (NSURL *) url {
+    NSURL *member = [_cachedPaths member: url];
+    if (member == nil) {
+        [_cachedPaths addObject: url];
+        member = url;
     }
-    // order holds URL indexes while names holds the shown names in the same sequence; sort by
-    // position in names, then translate to URL indexes
-    NSUInteger *position = malloc(sizeof(NSUInteger) * (shown + 1));
-    for (NSUInteger i = 0; i < shown; i++)
-        position[i] = i;
-    qsort_b(position, shown, sizeof(NSUInteger), ^int(const void *a, const void *b) {
-        return (int) [[names objectAtIndex: *(const NSUInteger *) a]
-                localizedStandardCompare: [names objectAtIndex: *(const NSUInteger *) b]];
-    });
+    return member;
+}
 
-    for (NSUInteger i = 0; i < shown; i++) {
-        @autoreleasepool {
-            NSURL *url = [urls objectAtIndex: order[position[i]]];
-            BOOL isDirectory = NO;
-            [_fileManager fileExistsAtPath: [url path] isDirectory: &isDirectory];
-            [_entries addObject: url];
-            [_directoryFlags addObject: [NSNumber numberWithBool: isDirectory]];
-            [_enabledFlags addObject:
-                    [NSNumber numberWithBool: _enabledBlock == nil ||
-                                                      _enabledBlock(url, isDirectory)]];
-        }
+- (NSURL *) itemForPath: (NSString *) path {
+    return [self _canonicalURL: [NSURL fileURLWithPath: path]];
+}
+
+- (BOOL) isDirectoryItem: (NSURL *) url {
+    BOOL isDirectory = NO;
+    return [_fileManager fileExistsAtPath: [url path]
+                              isDirectory: &isDirectory] &&
+           isDirectory;
+}
+
+- (BOOL) _allowedTypesMatch: (NSURL *) url {
+    NSArray *types = [_panel allowedFileTypes];
+    if ([types count] == 0)
+        return YES;
+
+    NSString *extension = [[url path] pathExtension];
+    for (NSString *type in types) {
+        if (![type isKindOfClass: [NSString class]])
+            continue;
+        // Dotted identifiers are UTIs which cannot be resolved here, so they
+        // do not restrict anything.
+        if ([type rangeOfString: @"."].location != NSNotFound)
+            return YES;
+        if ([type caseInsensitiveCompare: extension] == NSOrderedSame ||
+            [type isEqualToString: @"*"])
+            return YES;
     }
-    free(position);
-    free(order);
+    return NO;
 }
 
-- (NSArray *) entries {
-    return _entries;
+- (BOOL) isPackageItem: (NSURL *) url {
+    if (![self isDirectoryItem: url])
+        return NO;
+    NSString *extension = [[url path] pathExtension];
+    if ([extension length] == 0)
+        return NO;
+    for (NSString *package in _packageExtensions())
+        if ([package caseInsensitiveCompare: extension] == NSOrderedSame)
+            return YES;
+    for (NSString *type in [_panel allowedFileTypes])
+        if ([type isKindOfClass: [NSString class]] &&
+            [type caseInsensitiveCompare: extension] == NSOrderedSame)
+            return YES;
+    return NO;
 }
 
-- (NSUInteger) indexOfEntry: (NSURL *) url {
-    return [_entries indexOfObjectIdenticalTo: url];
+- (BOOL) _isExpandable: (NSURL *) url {
+    if (![self isDirectoryItem: url])
+        return NO;
+    if ([_panel treatsFilePackagesAsDirectories])
+        return YES;
+    return ![self isPackageItem: url];
 }
 
-- (BOOL) isDirectoryEntry: (NSURL *) url {
-    NSUInteger index = [self indexOfEntry: url];
-    return index != NSNotFound && [[_directoryFlags objectAtIndex: index] boolValue];
+- (BOOL) isEnabledItem: (NSURL *) url {
+    if (![_panel isKindOfClass: [NSOpenPanel class]])
+        return YES;
+
+    NSOpenPanel *open = (NSOpenPanel *) _panel;
+    BOOL enabled;
+
+    if ([self isDirectoryItem: url]) {
+        if ([self isPackageItem: url] &&
+            ![_panel treatsFilePackagesAsDirectories])
+            // A package is shown, and chosen, like a file.
+            enabled = ([open canChooseFiles] || [open canChooseDirectories]) &&
+                      [self _allowedTypesMatch: url];
+        else
+            enabled = [open canChooseDirectories] &&
+                      ([[[url path] pathExtension] length] == 0 ||
+                       [self _allowedTypesMatch: url]);
+    } else {
+        enabled = [open canChooseFiles] && [self _allowedTypesMatch: url];
+    }
+
+    id delegate = [_panel delegate];
+    if (enabled && [delegate respondsToSelector: @selector(panel:
+                                                      shouldEnableURL:)])
+        enabled = [delegate panel: _panel shouldEnableURL: url];
+    return enabled;
 }
 
-- (BOOL) isEnabledEntry: (NSURL *) url {
-    NSUInteger index = [self indexOfEntry: url];
-    return index != NSNotFound && [[_enabledFlags objectAtIndex: index] boolValue];
+- (NSArray *) _childrenOfItem: (NSURL *) url {
+    NSString *path = (url == nil) ? @"/" : [url path];
+    NSArray *children = [_childrenCache objectForKey: path];
+    if (children != nil)
+        return children;
+
+    NSArray *names = [_fileManager contentsOfDirectoryAtPath: path error: NULL];
+    names = [names sortedArrayUsingSelector: @selector(caseInsensitiveCompare:)];
+    BOOL showsHidden = [_panel showsHiddenFiles];
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [names count]];
+
+    for (NSString *name in names) {
+        if (!showsHidden && [name hasPrefix: @"."])
+            continue;
+        NSString *child = [path stringByAppendingPathComponent: name];
+        NSURL *childURL = [self _canonicalURL: [NSURL fileURLWithPath: child]];
+        // Disabled items stay listed (greyed out); only items the delegate
+        // refuses to show are dropped.
+        id delegate = [_panel delegate];
+        if ([delegate respondsToSelector: @selector(panel:shouldShowFilename:)] &&
+            ![delegate panel: _panel shouldShowFilename: child])
+            continue;
+        [result addObject: childURL];
+    }
+
+    [_childrenCache setObject: result forKey: path];
+    return result;
 }
 
 - (NSInteger) outlineView: (NSOutlineView *) outlineView
         numberOfChildrenOfItem: (NSURL *) url
 {
-    return url == nil ? [_entries count] : 0;
+    return [[self _childrenOfItem: url] count];
 }
 
 - (BOOL) outlineView: (NSOutlineView *) outlineView
         isItemExpandable: (NSURL *) url
 {
-    return NO;
+    if (url == nil)
+        return YES;
+    return [self _isExpandable: url];
 }
 
 - (NSURL *) outlineView: (NSOutlineView *) outlineView
                   child: (NSInteger) index
                  ofItem: (NSURL *) url
 {
-    return [_entries objectAtIndex: index];
+    return [[self _childrenOfItem: url] objectAtIndex: index];
 }
 
-- (NSString *) outlineView: (NSOutlineView *) outlineView
+- (id) outlineView: (NSOutlineView *) outlineView
         objectValueForTableColumn: (NSTableColumn *) tableColumn
                            byItem: (NSURL *) url
 {
-    if ([[tableColumn identifier] isEqual: @"kind"]) {
-        NSBundle *bundle = [NSBundle bundleForClass: [self class]];
-        if ([self isDirectoryEntry: url]) {
-            if ([[[url pathExtension] lowercaseString] isEqual: @"app"])
-                return NSLocalizedStringFromTableInBundle(
-                        @"Application", nil, bundle,
-                        @"The kind of an application in a file panel");
-            return NSLocalizedStringFromTableInBundle(
-                    @"Folder", nil, bundle, @"The kind of a folder in a file panel");
-        }
-        return NSLocalizedStringFromTableInBundle(
-                @"Document", nil, bundle, @"The kind of a file in a file panel");
-    }
-    return [url lastPathComponent];
+    NSString *name = [[url path] lastPathComponent];
+    if ([self isEnabledItem: url] || [self _isExpandable: url])
+        return name;
+
+    NSDictionary *attributes = [NSDictionary
+            dictionaryWithObject: [NSColor disabledControlTextColor]
+                          forKey: NSForegroundColorAttributeName];
+    return [[[NSAttributedString alloc] initWithString: name
+                                            attributes: attributes]
+            autorelease];
 }
 
 @end

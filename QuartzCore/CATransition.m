@@ -3,39 +3,56 @@
 @implementation CATransition
 
 - (NSString *) type {
-    return NS_EXTRA(CATransition, self)->_type;
+    return _type;
 }
 
 - (void) setType: (NSString *) value {
     value = [value copy];
-    [NS_EXTRA(CATransition, self)->_type release];
-    NS_EXTRA(CATransition, self)->_type = value;
+    [_type release];
+    _type = value;
 }
 
 - (NSString *) subtype {
-    return NS_EXTRA(CATransition, self)->_subtype;
+    return _subtype;
 }
 
 - (void) setSubtype: (NSString *) value {
     value = [value copy];
-    [NS_EXTRA(CATransition, self)->_subtype release];
-    NS_EXTRA(CATransition, self)->_subtype = value;
+    [_subtype release];
+    _subtype = value;
 }
 
 - (float) startProgress {
-    return NS_EXTRA(CATransition, self)->_startProgress;
+    return _startProgress;
 }
 
 - (void) setStartProgress: (float) value {
-    NS_EXTRA(CATransition, self)->_startProgress = value;
+    _startProgress = value;
 }
 
 - (float) endProgress {
-    return NS_EXTRA(CATransition, self)->_endProgress;
+    return _endProgress;
 }
 
 - (void) setEndProgress: (float) value {
-    NS_EXTRA(CATransition, self)->_endProgress = value;
+    _endProgress = value;
+}
+
+- (id) filter {
+    return _filter;
+}
+
+- (void) setFilter: (id) value {
+    value = [value retain];
+    [_filter release];
+    _filter = value;
+}
+
+- (void) dealloc {
+    [_type release];
+    [_subtype release];
+    [_filter release];
+    [super dealloc];
 }
 
 @end

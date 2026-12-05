@@ -8,14 +8,14 @@ typedef struct __CTFrame* CTFrameRef;
 
 CFTypeID CTFrameGetTypeID(void);
 
-typedef CF_ENUM(uint32_t, CTFrameProgression)
+typedef NS_ENUM(uint32_t, CTFrameProgression)
 {
     kCTFrameProgressionTopToBottom  = 0,
     kCTFrameProgressionRightToLeft  = 1,
     kCTFrameProgressionLeftToRight  = 2
 };
 
-typedef CF_ENUM(uint32_t, CTFramePathFillRule)
+typedef NS_ENUM(uint32_t, CTFramePathFillRule)
 {
     kCTFramePathFillEvenOdd         = 0,
     kCTFramePathFillWindingNumber   = 1

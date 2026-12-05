@@ -19,7 +19,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSSpellCheckerTagData.h"
 #import "NSSpellingViewController.h"
-#import <AppKit/AKSpellEngines.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPanel.h>
@@ -28,26 +27,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSOrthography.h>
-#import <dispatch/dispatch.h>
 #import <Foundation/NSUserDefaults.h>
+#import <Foundation/NSSpellEngine.h>
+#import <objc/runtime.h>
 
 NSString *const NSSpellCheckerDidChangeAutomaticTextReplacementNotification =
         @"NSSpellCheckerDidChangeAutomaticTextReplacementNotification";
 NSString *const NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification =
         @"NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification";
-NSString *const NSSpellCheckerDidChangeAutomaticQuoteSubstitutionNotification =
-        @"NSSpellCheckerDidChangeAutomaticQuoteSubstitutionNotification";
-NSString *const NSSpellCheckerDidChangeAutomaticDashSubstitutionNotification =
-        @"NSSpellCheckerDidChangeAutomaticDashSubstitutionNotification";
 
 NSString *const NSTextCheckingOrthographyKey = @"NSTextCheckingOrthographyKey";
 NSString *const NSTextCheckingQuotesKey = @"NSTextCheckingQuotesKey";
-// Not in the macOS SDK; the name is the one macOS 26.7.3 and Mac OS X 10.14.4 give it.
-NSString *const NSTextCheckingInsertionPointKey = @"InsertionPoint";
-// Not in the macOS SDK either: an option asking not to capitalize the first
-// word. The checker here never capitalizes it, so it has nothing to do. The
-// name is the one macOS 26.7.3 gives it.
-NSString *const NSTextCheckingSuppressInitialCapitalizationKey = @"SuppressInitialCapitalization";
 NSString *const NSTextCheckingReplacementsKey =
         @"NSTextCheckingReplacementsKey";
 NSString *const NSTextCheckingReferenceDateKey =
@@ -60,20 +50,9 @@ NSString *const NSTextCheckingDocumentTitleKey =
 NSString *const NSTextCheckingDocumentAuthorKey =
         @"NSTextCheckingDocumentAuthorKey";
 
-// Private: marks text in an attributed string as a completion that is
-// suggested inline and not yet accepted. The string was read from the
-// exported constant on macOS 26.7.3 (black-box observation; 10.14.4 does not
-// export it).
-NSString *const NSTextCompletionAttributeName = @"NSTextCompletion";
+static char NSSpellCheckerSubstitutionsAccessoryViewControllerKey;
 
 #define SPELLCHECK_DEBUG 0
-
-// The automatic substitution settings are the user's global preferences; a
-// setting nobody has written reads as disabled.
-static BOOL automaticSettingEnabled(NSString *key) {
-    id value = [[NSUserDefaults standardUserDefaults] objectForKey: key];
-    return value ? [value boolValue] : NO;
-}
 
 @implementation NSSpellChecker
 
@@ -93,8 +72,8 @@ static BOOL automaticSettingEnabled(NSString *key) {
 #pragma mark -
 #pragma mark Getting the Spell Checker
 
-+ (id<AKSpellEngine>) _currentSpellEngine {
-    return [AKSpellEngines() firstObject];
++ (NSSpellEngine *) _currentSpellEngine {
+    return [[NSSpellEngine allSpellEngines] firstObject];
 }
 
 static NSSpellChecker *shared = nil;
@@ -123,7 +102,7 @@ static NSSpellChecker *shared = nil;
     if (availableLanguages == nil) {
         availableLanguages = [[NSMutableArray alloc] init];
 
-        for (id<AKSpellEngine> engine in AKSpellEngines()) {
+        for (NSSpellEngine *engine in [NSSpellEngine allSpellEngines]) {
             [availableLanguages addObjectsFromArray: [engine languages]];
         }
 
@@ -222,11 +201,15 @@ static NSSpellChecker *shared = nil;
 - (void) updateSpellingPanelWithGrammarString: (NSString *) problemString
                                        detail: (NSDictionary *) detail
 {
-    NSUnimplementedMethod();
+    (void) detail;
+    [[self _spellingViewController]
+            updateSpellingPanelWithMisspelledWord: problemString];
 }
 
 - (void) updatePanels {
-    NSUnimplementedMethod();
+    if (_spellingViewController != nil)
+        [_spellingViewController
+                performSelector: @selector(reloadGuessesForCurrentWord)];
 }
 
 - (NSView *) accessoryView {
@@ -237,18 +220,19 @@ static NSSpellChecker *shared = nil;
     view = [view retain];
     [_accessoryView release];
     _accessoryView = view;
-    NSUnimplementedMethod();
 }
 
 - (NSViewController *) substitutionsPanelAccessoryViewController {
-    NSUnimplementedMethod();
-    return 0;
+    return objc_getAssociatedObject(
+            self, &NSSpellCheckerSubstitutionsAccessoryViewControllerKey);
 }
 
 - (void) setSubstitutionsPanelAccessoryViewController:
         (NSViewController *) viewController
 {
-    NSUnimplementedMethod();
+    objc_setAssociatedObject(
+            self, &NSSpellCheckerSubstitutionsAccessoryViewControllerKey,
+            viewController, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #pragma mark -
@@ -257,8 +241,21 @@ static NSSpellChecker *shared = nil;
 - (NSInteger) countWordsInString: (NSString *) string
                         language: (NSString *) language
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSSpellEngine *spellEngine = [[self class] _currentSpellEngine];
+    NSInteger wordCount = -1;
+
+    if (![spellEngine respondsToSelector:
+                  @selector(findMisspelledWordInString:language:wordCount:countOnly:)])
+        return -1;
+
+    if (language == nil)
+        language = [self currentLanguage];
+
+    [spellEngine findMisspelledWordInString: string
+                                   language: language
+                                  wordCount: &wordCount
+                                  countOnly: YES];
+    return wordCount;
 }
 
 - (NSRange) checkSpellingOfString: (NSString *) string
@@ -301,7 +298,7 @@ static NSSpellChecker *shared = nil;
     NSArray *checking = [self checkString: string
                                     range: NSMakeRange(offset,
                                                        [string length] - offset)
-                                    types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
+                                    types: NSTextCheckingTypeSpelling
                                   options: options
                    inSpellDocumentWithTag: tag
                               orthography: NULL
@@ -322,8 +319,48 @@ static NSSpellChecker *shared = nil;
           inSpellDocumentWithTag: (NSInteger) documentTag
                          details: (NSArray **) outDetails
 {
-    NSUnimplementedMethod();
-    return NSMakeRange(0, 0);
+    NSSpellEngine *spellEngine = [[self class] _currentSpellEngine];
+    NSArray *details = nil;
+    NSRange result;
+    NSUInteger searchStart;
+    NSUInteger resultOffset;
+
+    if (outDetails != NULL)
+        *outDetails = [NSArray array];
+
+    if (![spellEngine respondsToSelector:
+                  @selector(checkGrammarInString:language:details:)])
+        return NSMakeRange(0, 0);
+
+    if (language == nil)
+        language = [self language] ?: [self currentLanguage];
+
+    searchStart = (start < 0) ? 0 : (NSUInteger) start;
+    if (searchStart > [string length])
+        searchStart = [string length];
+
+    resultOffset = searchStart;
+    result = [spellEngine checkGrammarInString:
+                           [string substringFromIndex: searchStart]
+                                             language: language
+                                              details: &details];
+
+    if (result.length == 0 && wrap && searchStart > 0) {
+        details = nil;
+        resultOffset = 0;
+        result = [spellEngine checkGrammarInString:
+                               [string substringToIndex: searchStart]
+                                                 language: language
+                                                  details: &details];
+    }
+
+    if (result.length == 0)
+        return NSMakeRange(0, 0);
+
+    if (outDetails != NULL)
+        *outDetails = details ?: [NSArray array];
+
+    return NSMakeRange(result.location + resultOffset, result.length);
 }
 
 - (NSArray *) checkString: (NSString *) string
@@ -334,7 +371,7 @@ static NSSpellChecker *shared = nil;
                    orthography: (NSOrthography **) orthography
                      wordCount: (NSInteger *) wordCount
 {
-    id<AKSpellEngine> spellEngine = [[self class] _currentSpellEngine];
+    NSSpellEngine *spellEngine = [[self class] _currentSpellEngine];
 
     /* NSSpellChecker and NSSpellServer have inconsistent API, we accept a range
      * but the server only takes an offset. */
@@ -370,7 +407,7 @@ static NSSpellChecker *shared = nil;
     return results;
 }
 
-#if defined(NS_BLOCKS) || defined(__BLOCKS__)
+#ifdef NS_BLOCKS
 - (NSInteger) requestCheckingOfString: (NSString *) stringToCheck
                                 range: (NSRange) range
                                 types: (NSTextCheckingTypes) checkingTypes
@@ -382,111 +419,31 @@ static NSSpellChecker *shared = nil;
                                       NSOrthography *orthography,
                                       NSInteger wordCount)) completionHandler
 {
-    static NSInteger lastSequenceNumber = 0;
-    NSInteger sequenceNumber =
-            __atomic_add_fetch(&lastSequenceNumber, 1, __ATOMIC_RELAXED);
-    NSString *string = [[stringToCheck copy] autorelease];
-    NSDictionary *checkingOptions = [[options copy] autorelease];
+    static NSInteger sequenceNumber = 0;
+    NSInteger thisSequenceNumber;
+    NSInteger wordCount = 0;
+    NSOrthography *orthography =
+            [options objectForKey: NSTextCheckingOrthographyKey];
+    NSArray *results;
 
-    // The check runs later, on the main queue, so that the spell engine and
-    // the document state are only ever used from one thread.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSOrthography *orthography = nil;
-        NSInteger wordCount = 0;
-        NSArray *results = [self checkString: string
-                                       range: range
-                                       types: checkingTypes
-                                     options: checkingOptions
-                      inSpellDocumentWithTag: tag
-                                 orthography: &orthography
-                                   wordCount: &wordCount];
+    @synchronized([self class]) {
+        thisSequenceNumber = ++sequenceNumber;
+    }
 
-        if (completionHandler != nil)
-            completionHandler(sequenceNumber,
-                              results ? results : [NSArray array],
-                              orthography, wordCount);
-    });
+    results = [self checkString: stringToCheck
+                          range: range
+                          types: checkingTypes
+                        options: options
+         inSpellDocumentWithTag: tag
+                    orthography: &orthography
+                      wordCount: &wordCount];
+    if (results == nil)
+        results = [NSArray array];
 
-    return sequenceNumber;
-}
+    if (completionHandler != nil)
+        completionHandler(thisSequenceNumber, results, orthography, wordCount);
 
-// The word the candidates replace: the one the selection is in or touches,
-// as macOS chooses it (observed on macOS 26.7.3: in "Hello wor" with the
-// insertion point at the end, the candidates replace "wor"). It is empty, at
-// the selection, when there is no word there.
-static NSRange candidateWordRange(NSString *string, NSRange selectedRange) {
-    NSMutableCharacterSet *wordCharacters =
-            [[[NSCharacterSet alphanumericCharacterSet] mutableCopy] autorelease];
-    [wordCharacters addCharactersInString: @"'\u2019"];
-
-    NSUInteger length = [string length];
-    NSUInteger start = MIN(selectedRange.location, length);
-    NSUInteger end = MIN(MAX(start, NSMaxRange(selectedRange)), length);
-    while (start > 0 &&
-           [wordCharacters characterIsMember: [string characterAtIndex: start - 1]])
-        start--;
-    while (end < length &&
-           [wordCharacters characterIsMember: [string characterAtIndex: end]])
-        end++;
-    return NSMakeRange(start, end - start);
-}
-
-// QUIRK: a candidate's replacement string is the word followed by a space,
-// so that accepting it also ends the word. Not documented. Evidence:
-// black-box observation on macOS 26.7.3 (tier 2): every candidate of
-// "I like teh", "Hello wor" and "" ends with one space ("teh ", "the ", ...).
-// Test: appkit-spell-checker-candidates.m, "quirk: a candidate ends with a space".
-static NSString *candidateReplacement(NSString *word) {
-    return [word stringByAppendingString: @" "];
-}
-
-- (NSInteger) requestCandidatesForSelectedRange: (NSRange) selectedRange
-                                       inString: (NSString *) stringToCheck
-                                          types: (NSTextCheckingTypes) checkingTypes
-                                        options: (NSDictionary *) options
-                         inSpellDocumentWithTag: (NSInteger) tag
-                              completionHandler:
-                                      (void (^)(NSInteger sequenceNumber,
-                                                NSArray<NSTextCheckingResult *> *candidates))
-                                              completionHandler
-{
-    static NSInteger lastSequenceNumber = 0;
-    NSInteger sequenceNumber =
-            __atomic_add_fetch(&lastSequenceNumber, 1, __ATOMIC_RELAXED);
-    NSString *string = [[stringToCheck copy] autorelease];
-    void (^handler)(NSInteger, NSArray<NSTextCheckingResult *> *) =
-            [[completionHandler copy] autorelease];
-
-    // As for requestCheckingOfString:, the spell engine is used on the main
-    // queue. The candidates are the word as typed, then the engine's guesses
-    // for it; macOS also offers completions, which Darling's engine does not
-    // make (see completionsForPartialWordRange:). The handler is called on
-    // another queue, as on macOS 26.7.3 (observed).
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSMutableArray<NSTextCheckingResult *> *candidates = [NSMutableArray array];
-        NSRange wordRange = candidateWordRange(string, selectedRange);
-        if (wordRange.length > 0) {
-            NSString *word = [string substringWithRange: wordRange];
-            NSMutableArray<NSString *> *words = [NSMutableArray arrayWithObject: word];
-            for (NSString *guess in [self guessesForWordRange: wordRange
-                                                     inString: string
-                                                     language: [self language]
-                                       inSpellDocumentWithTag: tag])
-                if (![words containsObject: guess])
-                    [words addObject: guess];
-            for (NSString *candidate in words)
-                [candidates addObject: [NSTextCheckingResult
-                                              correctionCheckingResultWithRange: wordRange
-                                                              replacementString: candidateReplacement(candidate)]];
-        }
-
-        if (handler != nil)
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-                handler(sequenceNumber, candidates);
-            });
-    });
-
-    return sequenceNumber;
+    return thisSequenceNumber;
 }
 #endif
 
@@ -495,7 +452,7 @@ static NSString *candidateReplacement(NSString *word) {
                          language: (NSString *) language
            inSpellDocumentWithTag: (NSInteger) tag
 {
-    id<AKSpellEngine> spellEngine = [[self class] _currentSpellEngine];
+    NSSpellEngine *spellEngine = [[self class] _currentSpellEngine];
 
     NSString *word = [string substringWithRange: range];
 
@@ -525,7 +482,7 @@ static NSString *candidateReplacement(NSString *word) {
 }
 
 - (void) closeSpellDocumentWithTag: (NSInteger) tag {
-    NSUnimplementedMethod();
+    [_tagToData removeObjectForKey: [NSNumber numberWithInteger: tag]];
 }
 
 - (void) ignoreWord: (NSString *) word inSpellDocumentWithTag: (NSInteger) tag {
@@ -543,7 +500,8 @@ static NSString *candidateReplacement(NSString *word) {
 }
 
 - (void) setWordFieldStringValue: (NSString *) string {
-    NSUnimplementedMethod();
+    [[self _spellingViewController]
+            updateSpellingPanelWithMisspelledWord: string];
 }
 
 - (void) updateSpellingPanelWithMisspelledWord: (NSString *) word {
@@ -566,8 +524,19 @@ static NSString *candidateReplacement(NSString *word) {
                                     language: (NSString *) language
                       inSpellDocumentWithTag: (NSInteger) tag
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSSpellEngine *spellEngine = [[self class] _currentSpellEngine];
+
+    if (![spellEngine respondsToSelector:
+                  @selector(suggestCompletionsForPartialWordRange:inString:language:)])
+        return nil;
+
+    if (language == nil)
+        language = [self currentLanguage];
+
+    return [spellEngine suggestCompletionsForPartialWordRange:
+                           partialWordRange
+                                                   inString: string
+                                                    language: language];
 }
 
 - (BOOL) hasLearnedWord: (NSString *) word {
@@ -575,7 +544,10 @@ static NSString *candidateReplacement(NSString *word) {
 }
 
 - (void) unlearnWord: (NSString *) word {
-    NSUnimplementedMethod();
+    [_learnedWords removeObject: word];
+    [[[self class] _currentSpellEngine]
+            didForgetWord: word
+               inLanguage: [self language] ?: [self currentLanguage]];
 }
 
 - (void) learnWord: (NSString *) word {
@@ -583,13 +555,12 @@ static NSString *candidateReplacement(NSString *word) {
 }
 
 - (NSArray *) userQuotesArrayForLanguage: (NSString *) language {
-    NSUnimplementedMethod();
-    return 0;
+    (void) language;
+    return [NSArray arrayWithObjects: @"“", @"”", @"‘", @"’", nil];
 }
 
 - (NSDictionary *) userReplacementsDictionary {
-    NSUnimplementedMethod();
-    return 0;
+    return [NSDictionary dictionary];
 }
 
 #pragma mark -
@@ -601,7 +572,7 @@ static NSString *candidateReplacement(NSString *word) {
                 atLocation: (NSPoint) location
                     inView: (NSView *) view
 {
-    id<AKSpellEngine> engine = [[self class] _currentSpellEngine];
+    NSSpellEngine *engine = [[self class] _currentSpellEngine];
 
     NSMenu *result = [[NSMenu alloc] initWithTitle: @""];
 
@@ -636,13 +607,33 @@ static NSString *candidateReplacement(NSString *word) {
 }
 
 #pragma mark -
+#pragma mark Automatic Substitutions
+
+static BOOL NSSpellCheckerDefaultsFlag(NSString *key) {
+    id value = [[NSUserDefaults standardUserDefaults] objectForKey: key];
+    return (value == nil) ? YES : [value boolValue];
+}
+
++ (BOOL) isAutomaticDashSubstitutionEnabled {
+    return NSSpellCheckerDefaultsFlag(@"NSAutomaticDashSubstitutionEnabled");
+}
+
++ (BOOL) isAutomaticQuoteSubstitutionEnabled {
+    return NSSpellCheckerDefaultsFlag(@"NSAutomaticQuoteSubstitutionEnabled");
+}
+
++ (BOOL) isAutomaticTextCompletionEnabled {
+    return NSSpellCheckerDefaultsFlag(@"NSAutomaticTextCompletionEnabled");
+}
+
+#pragma mark -
 #pragma mark Automatic Spelling Correction
 
 + (BOOL) isAutomaticSpellingCorrectionEnabled {
-    return automaticSettingEnabled(@"NSAutomaticSpellingCorrectionEnabled");
+    return NSSpellCheckerDefaultsFlag(@"NSAutomaticSpellingCorrectionEnabled");
 }
 
-#if defined(NS_BLOCKS) || defined(__BLOCKS__)
+#ifdef NS_BLOCKS
 - (void) showCorrectionIndicatorOfType: (NSCorrectionIndicatorType) type
                          primaryString: (NSString *) primaryString
                     alternativeStrings: (NSArray *) alternativeStrings
@@ -651,7 +642,8 @@ static NSString *candidateReplacement(NSString *word) {
                      completionHandler: (void (^)(NSString *acceptedString))
                                                 completionBlock
 {
-    NSUnimplementedMethod();
+    if (completionBlock != nil)
+        completionBlock(nil);
 }
 #endif
 
@@ -660,8 +652,12 @@ static NSString *candidateReplacement(NSString *word) {
                              language: (NSString *) language
                inSpellDocumentWithTag: (NSInteger) tag
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSArray *guesses = [self guessesForWordRange: range
+                                        inString: string
+                                        language: language
+                          inSpellDocumentWithTag: tag];
+
+    return ([guesses count] > 0) ? [guesses objectAtIndex: 0] : nil;
 }
 
 - (void) recordResponse: (NSCorrectionResponse) response
@@ -670,52 +666,22 @@ static NSString *candidateReplacement(NSString *word) {
                       language: (NSString *) language
         inSpellDocumentWithTag: (NSInteger) tag
 {
-    NSUnimplementedMethod();
+    (void) response;
+    (void) correction;
+    (void) word;
+    (void) language;
+    (void) tag;
 }
 
 - (void) dismissCorrectionIndicatorForView: (NSView *) view {
-    // No correction indicator is ever shown, so there is none to dismiss.
+    (void) view;
 }
 
 #pragma mark -
 #pragma mark Automatic Text Replacement
 
 + (BOOL) isAutomaticTextReplacementEnabled {
-    return automaticSettingEnabled(@"NSAutomaticTextReplacementEnabled");
-}
-
-#pragma mark -
-#pragma mark Automatic Substitution Settings
-
-+ (BOOL) isAutomaticQuoteSubstitutionEnabled {
-    return automaticSettingEnabled(@"NSAutomaticQuoteSubstitutionEnabled");
-}
-
-+ (BOOL) isAutomaticDashSubstitutionEnabled {
-    return automaticSettingEnabled(@"NSAutomaticDashSubstitutionEnabled");
-}
-
-+ (BOOL) isAutomaticCapitalizationEnabled {
-    return automaticSettingEnabled(@"NSAutomaticCapitalizationEnabled");
-}
-
-+ (BOOL) isAutomaticPeriodSubstitutionEnabled {
-    return automaticSettingEnabled(@"NSAutomaticPeriodSubstitutionEnabled");
-}
-
-+ (BOOL) isAutomaticTextCompletionEnabled {
-    return automaticSettingEnabled(@"NSAutomaticTextCompletionEnabled");
-}
-
-#pragma mark -
-#pragma mark Grammar Checking
-
-// Whether text views check grammar along with spelling when the application has
-// not chosen. Observed on macOS 26.7.3: YES, in a process with no preferences
-// set; the preference that turns it off there is not known, so Darling's is
-// always on. Test: tests/appkit-spellchecker-grammar-checking.m.
-+ (BOOL) grammarCheckingEnabled {
-    return YES;
+    return NSSpellCheckerDefaultsFlag(@"NSAutomaticTextReplacementEnabled");
 }
 
 @end

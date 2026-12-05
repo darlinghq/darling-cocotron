@@ -18,39 +18,115 @@
 */
 
 #import <AppKit/NSVisualEffectView.h>
+#import <AppKit/NSImage.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
 
 @implementation NSVisualEffectView
 
-@synthesize material = _material;
-@synthesize blendingMode = _blendingMode;
-@synthesize state = _state;
-@synthesize maskImage = _maskImage;
-@synthesize emphasized = _emphasized;
-
 - (void) dealloc {
-    [_maskImage release];
+    [_vevMaskImage release];
     [super dealloc];
 }
 
-- (instancetype) initWithFrame: (NSRect) frame {
-    self = [super initWithFrame: frame];
-    if (self) {
-        _material = NSVisualEffectMaterialWindowBackground;
-        _blendingMode = NSVisualEffectBlendingModeBehindWindow;
-        _state = NSVisualEffectStateFollowsWindowActiveState;
-    }
-    return self;
+- (NSVisualEffectMaterial) material {
+    return _vevMaterial;
 }
 
-- (BOOL) isOpaque {
-    return YES;
-}
-
+// There is no compositor to blur what lies behind the view, so paint the
+// material's flat color. Drawing nothing left the area transparent, which
+// shows up black on X11 (the right half of Xcode's welcome window).
 - (void) drawRect: (NSRect) rect {
-    [[NSColor windowBackgroundColor] setFill];
+    CGFloat white;
+
+    switch (_vevMaterial) {
+    case NSVisualEffectMaterialDark:
+    case NSVisualEffectMaterialUltraDark:
+    case NSVisualEffectMaterialHUDWindow:
+    case NSVisualEffectMaterialFullScreenUI:
+        white = 0.17;
+        break;
+    case NSVisualEffectMaterialSidebar:
+    case NSVisualEffectMaterialUnderWindowBackground:
+        white = 0.91;
+        break;
+    case NSVisualEffectMaterialMenu:
+    case NSVisualEffectMaterialPopover:
+    case NSVisualEffectMaterialToolTip:
+    case NSVisualEffectMaterialContentBackground:
+        white = 0.97;
+        break;
+    default:
+        white = 0.93;
+        break;
+    }
+
+    [[NSColor colorWithCalibratedWhite: white alpha: 1.0] setFill];
     NSRectFill(rect);
+}
+
+- (void) setMaterial: (NSVisualEffectMaterial) value {
+    if (_vevMaterial != value) {
+        _vevMaterial = value;
+        [self setNeedsDisplay: YES];
+    }
+}
+
+- (NSBackgroundStyle) interiorBackgroundStyle {
+    switch (_vevMaterial) {
+    case NSVisualEffectMaterialDark:
+    case NSVisualEffectMaterialUltraDark:
+    case NSVisualEffectMaterialHUDWindow:
+    case NSVisualEffectMaterialFullScreenUI:
+    case NSVisualEffectMaterialToolTip:
+        return NSBackgroundStyleDark;
+    default:
+        return NSBackgroundStyleLight;
+    }
+}
+
+- (NSVisualEffectBlendingMode) blendingMode {
+    return _vevBlendingMode;
+}
+
+- (void) setBlendingMode: (NSVisualEffectBlendingMode) value {
+    if (_vevBlendingMode != value) {
+        _vevBlendingMode = value;
+        [self setNeedsDisplay: YES];
+    }
+}
+
+- (NSVisualEffectState) state {
+    return _vevState;
+}
+
+- (void) setState: (NSVisualEffectState) value {
+    if (_vevState != value) {
+        _vevState = value;
+        [self setNeedsDisplay: YES];
+    }
+}
+
+- (NSImage *) maskImage {
+    return _vevMaskImage;
+}
+
+- (void) setMaskImage: (NSImage *) value {
+    value = [value retain];
+    [_vevMaskImage release];
+    _vevMaskImage = value;
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) isEmphasized {
+    return _vevEmphasized;
+}
+
+- (void) setEmphasized: (BOOL) value {
+    if (_vevEmphasized != value) {
+        _vevEmphasized = value;
+        [self setNeedsDisplay: YES];
+    }
 }
 
 @end

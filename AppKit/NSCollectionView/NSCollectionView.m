@@ -19,269 +19,126 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCollectionView.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
-#import <AppKit/NSCollectionViewFlowLayout.h>
-#import <AppKit/NSCollectionViewLayoutAttributes.h>
-#import <AppKit/NSCollectionViewLayoutInvalidationContext.h>
-#import <AppKit/NSClipView.h>
-#import <AppKit/NSColor.h>
-#import <AppKit/NSGraphics.h>
 #import <AppKit/NSNib.h>
-#import <AppKit/NSApplication.h>
-#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSCollectionViewLayout.h>
+#import <AppKit/NSCollectionViewLayoutAttributes.h>
+#import <AppKit/NSCollectionViewFlowLayout.h>
+#import <AppKit/NSClipView.h>
 #import <AppKit/NSEvent.h>
-#import <AppKit/NSDraggingItem.h>
-#import <AppKit/NSDraggingManager.h>
-#import <AppKit/NSImage.h>
-#import <AppKit/NSBitmapImageRep.h>
-#import <Foundation/NSNotification.h>
-#import <objc/runtime.h>
-#include <math.h>
+#import <AppKit/NSColor.h>
 
-// Private, named by Notes. No public source gives the values (GUESS: the names)
-// or whether the real symbols are data (GUESS: string keys, from their "Key"
-// suffix), and nothing in this tree reads them. Notes binds all three; only the
-// first was the wall, the other two are its siblings, which the next run would
-// stop on. They live here because NSCollectionViewFlowLayout has no source file
-// of its own in this tree.
-NSString *const NSFlowLayoutCommonRowHorizontalAlignmentKey =
-        @"NSFlowLayoutCommonRowHorizontalAlignmentKey";
-NSString *const NSFlowLayoutLastRowHorizontalAlignmentKey =
-        @"NSFlowLayoutLastRowHorizontalAlignmentKey";
-NSString *const NSFlowLayoutRowVerticalAlignmentKey =
-        @"NSFlowLayoutRowVerticalAlignmentKey";
+@implementation NSIndexPath (NSCollectionViewAdditions)
 
-// Exported by AppKit but not declared in the public headers.
-APPKIT_EXPORT NSString *const NSCollectionElementKindSelectionRectIndicator;
-NSString *const NSCollectionElementKindSelectionRectIndicator =
-        @"NSCollectionElementKindSelectionRectIndicator";
-
-// The private interface to UIFoundation's collection view layouts (UIFoundation's NSCollectionViewLayoutPrivate.h)
-@interface NSCollectionViewLayout (NSCollectionViewPrivate)
-- (void) _setCollectionView: (NSCollectionView *) collectionView;
-@end
-
-@interface NSCollectionViewLayoutInvalidationContext (NSCollectionViewPrivate)
-- (void) _setInvalidateEverything: (BOOL) invalidate;
-- (void) _setInvalidateDataSourceCounts: (BOOL) invalidate;
-@end
-
-@interface NSCollectionViewItem (NSCollectionViewPrivate)
-- (void) _setCollectionView: (NSCollectionView *) collectionView;
-@end
-
-// QUIRK: a collection view in a clip view grows along one axis only. A horizontal flow layout makes it as wide as its
-// content and as high as the clip view; every other layout makes it as wide as the clip view, even when the content is
-// wider, and as high as its content. Either way it is at least as large as the clip view.
-// Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's
-// tests/collection-view.md). Test: test_document_view_size and test_items_follow_custom_layout in
-// tests/appkit-collection-view-layout.m.
-static NSSize sizeInClipView(NSCollectionViewLayout *layout, NSSize content, NSSize clip)
-{
-    BOOL horizontal = [layout isKindOfClass: [NSCollectionViewFlowLayout class]] &&
-                      [(NSCollectionViewFlowLayout *) layout scrollDirection] == NSCollectionViewScrollDirectionHorizontal;
-    if (horizontal)
-        return NSMakeSize(MAX(content.width, clip.width), clip.height);
-    return NSMakeSize(clip.width, MAX(content.height, clip.height));
++ (NSIndexPath *) indexPathForItem: (NSInteger) item inSection: (NSInteger) section {
+    NSUInteger indexes[2] = { (NSUInteger) section, (NSUInteger) item };
+    return [NSIndexPath indexPathWithIndexes: indexes length: 2];
 }
 
-// The translucent rectangle a rubber band selection draws over the items
-@interface _NSCollectionViewRubberBand : NSView
+- (NSInteger) item {
+    NSUInteger length = [self length];
+    return length > 0 ? (NSInteger) [self indexAtPosition: length - 1] : 0;
+}
+
+- (NSInteger) section {
+    return [self length] > 0 ? (NSInteger) [self indexAtPosition: 0] : 0;
+}
+
 @end
 
-@implementation _NSCollectionViewRubberBand
-- (NSView *) hitTest: (NSPoint) point {
-    return nil;
+static NSString *NSCollectionViewSupplementaryKey(NSString *kind, NSString *identifier) {
+    return [NSString stringWithFormat: @"%@/%@", kind, identifier];
 }
-- (void) drawRect: (NSRect) dirtyRect {
-    NSRect bounds = NSInsetRect([self bounds], 0.5, 0.5);
-    [[[NSColor selectedControlColor] colorWithAlphaComponent: 0.3] setFill];
-    NSRectFillUsingOperation([self bounds], NSCompositingOperationSourceOver);
-    [[NSColor selectedControlColor] setStroke];
-    [NSBezierPath strokeRect: bounds];
-}
-@end
 
-// The bar a drop between items shows in the gap it goes to
-@interface _NSCollectionViewDropGapIndicator : NSView
-@end
-
-@implementation _NSCollectionViewDropGapIndicator
-- (NSView *) hitTest: (NSPoint) point {
-    return nil;
-}
-- (void) drawRect: (NSRect) dirtyRect {
-    NSRect bounds = [self bounds];
-    BOOL vertical = NSHeight(bounds) >= NSWidth(bounds);
-    CGFloat thickness = 2;
-    NSRect bar = vertical ? NSMakeRect(NSMidX(bounds) - thickness / 2, NSMinY(bounds), thickness, NSHeight(bounds))
-                          : NSMakeRect(NSMinX(bounds), NSMidY(bounds) - thickness / 2, NSWidth(bounds), thickness);
-    [[NSColor alternateSelectedControlColor] setFill];
-    NSRectFill(bar);
-}
-@end
-
-// How far the mouse moves from where it was pressed on an item before a drag starts
-static const CGFloat dragThreshold = 3;
-
-static char kCVSuppStateKey;
-static char kCVSuppViewTokenKey;
-
-@interface _NSCollectionViewSupplementaryToken : NSObject {
-@public
-    NSString *regKey;
-}
-@end
-
-@implementation _NSCollectionViewSupplementaryToken
-- (instancetype) initWithRegKey: (NSString *) key {
-    if ((self = [super init]) != nil)
-        regKey = [key copy];
-    return self;
-}
-- (void) dealloc {
-    [regKey release];
-    [super dealloc];
-}
-@end
-
-// Associated-object holder avoids changing i386 fragile-ABI ivar layout.
-@interface _NSCollectionViewSupplementaryState : NSObject {
-@public
-    NSMutableDictionary *classes;
-    NSMutableDictionary *nibs;
-    NSMutableDictionary *shown;
-    NSMutableDictionary *reuseQueues;
-    NSMutableDictionary *tokens;
-}
-@end
-
-@implementation _NSCollectionViewSupplementaryState
-- (instancetype) init {
-    if ((self = [super init]) != nil) {
-        classes = [[NSMutableDictionary alloc] init];
-        nibs = [[NSMutableDictionary alloc] init];
-        shown = [[NSMutableDictionary alloc] init];
-        reuseQueues = [[NSMutableDictionary alloc] init];
-        tokens = [[NSMutableDictionary alloc] init];
+static id NSCollectionViewInstantiateNib(NSNib *nib, Class wanted) {
+    NSArray *objects = nil;
+    if (![nib instantiateNibWithOwner: nil topLevelObjects: &objects])
+        return nil;
+    for (id object in objects) {
+        if ([object isKindOfClass: wanted])
+            return object;
     }
+    return nil;
+}
+
+@interface _NSCollectionViewCore : NSObject {
+    NSCollectionViewLayout *_archivedLayout;
+}
+- (NSCollectionViewLayout *) archivedLayout;
+@end
+
+@implementation _NSCollectionViewCore
+
+- initWithCoder: (NSCoder *) coder {
+    self = [super init];
+    if (self != nil && [coder allowsKeyedCoding])
+        _archivedLayout =
+                [[coder decodeObjectForKey: @"UICollectionLayout"] retain];
     return self;
 }
 
 - (void) dealloc {
-    [classes release];
-    [nibs release];
-    [shown release];
-    [reuseQueues release];
-    [tokens release];
+    [_archivedLayout release];
     [super dealloc];
 }
+
+- (NSCollectionViewLayout *) archivedLayout {
+    return _archivedLayout;
+}
+
 @end
-
-static _NSCollectionViewSupplementaryState *cvSuppState(id obj, BOOL create) {
-    _NSCollectionViewSupplementaryState *state = objc_getAssociatedObject(obj, &kCVSuppStateKey);
-    if (state == nil && create) {
-        state = [[[_NSCollectionViewSupplementaryState alloc] init] autorelease];
-        objc_setAssociatedObject(obj, &kCVSuppStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    return state;
-}
-
-static NSString *cvSuppRegKey(NSCollectionViewSupplementaryElementKind kind, NSUserInterfaceItemIdentifier identifier) {
-    return [NSString stringWithFormat: @"%@\x1f%@", kind ?: @"", identifier ?: @""];
-}
-
-static NSString *cvSuppIndexKey(NSCollectionViewSupplementaryElementKind kind, NSIndexPath *path) {
-    NSUInteger len = [path length];
-    if (len == 2)
-        return [NSString stringWithFormat: @"%@\x1f%ld:%ld", kind ?: @"", (long) path.section, (long) path.item];
-    NSMutableString *s = [NSMutableString stringWithFormat: @"%@\x1f", kind ?: @""];
-    for (NSUInteger i = 0; i < len; i++) {
-        if (i > 0)
-            [s appendString: @":"];
-        [s appendFormat: @"%lu", (unsigned long) [path indexAtPosition: i]];
-    }
-    return s;
-}
-
-// Orders item views by their layout attributes' zIndex; views that aren't items (the background view) stay below
-static NSInteger compareZIndex(id first, id second, void *context)
-{
-    NSDictionary *zIndexes = (NSDictionary *) context;
-    NSNumber *a = [zIndexes objectForKey: [NSValue valueWithNonretainedObject: first]];
-    NSNumber *b = [zIndexes objectForKey: [NSValue valueWithNonretainedObject: second]];
-    NSInteger za = a ? [a integerValue] : NSIntegerMin, zb = b ? [b integerValue] : NSIntegerMin;
-    return za < zb ? NSOrderedAscending : za > zb ? NSOrderedDescending : NSOrderedSame;
-}
 
 @implementation NSCollectionView
 
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
+- (void) dealloc {
+    [_content release];
+    [_itemPrototype release];
+    [_backgroundColors release];
+    [_selectionIndexes release];
+    [_selectionIndexPaths release];
+    [_collectionViewLayout release];
+    [_registeredItemClasses release];
+    [_registeredItemNibs release];
+    [_registeredSupplementaryClasses release];
+    [_registeredSupplementaryNibs release];
+    [_itemsByIndexPath release];
+    [_supplementaryViews release];
+    [_backgroundView release];
+    [super dealloc];
 }
-@synthesize dataSource = _dataSource;
-@synthesize delegate = _delegate;
 
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) == nil)
-        return nil;
+- initWithCoder: (NSCoder *) coder {
+    [super initWithCoder: coder];
 
     if ([coder allowsKeyedCoding]) {
-        // The keys are those macOS writes when it archives a collection view (observed by archiving one with the
-        // public API on macOS 26.7.3 and 10.14.4); the layout and the multiple selection flag are archived inside
-        // a private core object, the other settings in the view itself.
-        id layout = nil;
-        if ([coder containsValueForKey: @"NSCollectionViewCore"]) {
-            // _NSCollectionViewCore is UIFoundation's class (it has no such method where UIFoundation does not decode it)
-            id core = [coder decodeObjectForKey: @"NSCollectionViewCore"];
-            if ([core respondsToSelector: @selector(collectionViewLayout)])
-                layout = [core performSelector: @selector(collectionViewLayout)];
-        }
-        if (![layout isKindOfClass: [NSCollectionViewLayout class]])
-            layout = [[[NSCollectionViewFlowLayout alloc] init] autorelease];
-        [self setCollectionViewLayout: layout];
+        NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
+        if ([keyed containsValueForKey: @"NSMaxNumberOfGridRows"])
+            _maxNumberOfRows = [keyed decodeIntegerForKey: @"NSMaxNumberOfGridRows"];
+        if ([keyed containsValueForKey: @"NSMaxNumberOfGridColumns"])
+            _maxNumberOfColumns = [keyed decodeIntegerForKey: @"NSMaxNumberOfGridColumns"];
+        if ([keyed containsValueForKey: @"NSMinGridSize"])
+            _minItemSize = [keyed decodeSizeForKey: @"NSMinGridSize"];
+        if ([keyed containsValueForKey: @"NSMaxGridSize"])
+            _maxItemSize = [keyed decodeSizeForKey: @"NSMaxGridSize"];
+        if ([keyed containsValueForKey: @"NSSelectable"])
+            _isSelectable = [keyed decodeBoolForKey: @"NSSelectable"];
+        if ([keyed containsValueForKey: @"NSAllowsMultipleSelection"])
+            _allowsMultipleSelection = [keyed decodeBoolForKey: @"NSAllowsMultipleSelection"];
+        if ([keyed containsValueForKey: @"NSBackgroundColors"])
+            _backgroundColors = [[keyed decodeObjectForKey: @"NSBackgroundColors"] copy];
 
-        if ([coder containsValueForKey: @"NSBackgroundColors"]) {
-            id colors = [coder decodeObjectForKey: @"NSBackgroundColors"];
-            if ([colors isKindOfClass: [NSArray class]]) {
-                NSMutableArray *validColors = [NSMutableArray arrayWithCapacity: [colors count]];
-                for (id c in colors)
-                    if ([c isKindOfClass: [NSColor class]])
-                        [validColors addObject: c];
-                [self setBackgroundColors: validColors];
-            }
+        // Nibs keep the layout in the view that lays out the items, which is
+        // this one here.
+        _NSCollectionViewCore *core =
+                [keyed decodeObjectForKey: @"NSCollectionViewCore"];
+        if ([core isKindOfClass: [_NSCollectionViewCore class]]) {
+            if ([core archivedLayout] != nil)
+                [self setCollectionViewLayout: [core archivedLayout]];
         }
-        if ([coder containsValueForKey: @"NSSelectable"])
-            _isSelectable = [coder decodeBoolForKey: @"NSSelectable"];
-        if ([coder containsValueForKey: @"NSAllowsMultipleSelection"])
-            _allowsMultipleSelection = [coder decodeBoolForKey: @"NSAllowsMultipleSelection"];
-        if ([coder containsValueForKey: @"NSAvoidsEmptySelection"])
-            _disallowsEmptySelection = [coder decodeBoolForKey: @"NSAvoidsEmptySelection"];
-        if ([coder containsValueForKey: @"NSMinGridSize"])
-            _minItemSize = [coder decodeSizeForKey: @"NSMinGridSize"];
-        if ([coder containsValueForKey: @"NSMaxGridSize"])
-            _maxItemSize = [coder decodeSizeForKey: @"NSMaxGridSize"];
-        if ([coder containsValueForKey: @"NSMaxNumberOfGridRows"]) {
-            NSInteger rows = [coder decodeIntegerForKey: @"NSMaxNumberOfGridRows"];
-            _maxNumberOfRows = rows > 0 ? (NSUInteger) rows : 0;
-        }
-        if ([coder containsValueForKey: @"NSMaxNumberOfGridColumns"]) {
-            NSInteger cols = [coder decodeIntegerForKey: @"NSMaxNumberOfGridColumns"];
-            _maxNumberOfColumns = cols > 0 ? (NSUInteger) cols : 0;
-        }
-        if ([coder containsValueForKey: @"NSItemPrototype"]) {
-            id proto = [coder decodeObjectForKey: @"NSItemPrototype"];
-            if ([proto isKindOfClass: [NSCollectionViewItem class]])
-                [self setItemPrototype: proto];
-        }
-    } else {
-        Class cls = [self class];
-        [self release];
+        _needsReload = YES;
+    } else
         [NSException raise: NSInvalidArgumentException
                     format: @"-[%@ %s] is not implemented for coder %@",
-                            cls, sel_getName(_cmd), coder];
-    }
+                            [self class], sel_getName(_cmd), coder];
 
     return self;
 }
@@ -314,12 +171,7 @@ static NSInteger compareZIndex(id first, id second, void *context)
     return _maxNumberOfColumns;
 }
 
-// QUIRK: until colors are set, the background colors are the control background color alone; the documentation
-// names the alternating row colors instead. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's tests/collection-view.md).
-// Test: appkit-collection-view-layout.m test_default_background
 - (NSArray *) backgroundColors {
-    if (_backgroundColors == nil)
-        return [NSArray arrayWithObject: [NSColor controlBackgroundColor]];
     return _backgroundColors;
 }
 
@@ -327,29 +179,22 @@ static NSInteger compareZIndex(id first, id second, void *context)
     return _allowsMultipleSelection;
 }
 
-// The legacy selection: the items of section 0 in selectionIndexPaths
 - (NSIndexSet *) selectionIndexes {
-    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
-    for (NSIndexPath *path in [self selectionIndexPaths])
-        if (path.section == 0 && path.item >= 0)
-            [indexes addIndex: path.item];
-    return indexes;
-}
-
-+ (NSSet *) keyPathsForValuesAffectingSelectionIndexes {
-    return [NSSet setWithObject: @"selectionIndexPaths"];
+    return _selectionIndexes;
 }
 
 - (void) setContent: (NSArray *) value {
     value = [value retain];
     [_content release];
     _content = value;
+    [self _scheduleReload];
 }
 
 - (void) setItemPrototype: (NSCollectionViewItem *) value {
     value = [value retain];
     [_itemPrototype release];
     _itemPrototype = value;
+    [self _scheduleReload];
 }
 
 - (void) setSelectable: (BOOL) value {
@@ -376,7 +221,6 @@ static NSInteger compareZIndex(id first, id second, void *context)
     value = [value copy];
     [_backgroundColors release];
     _backgroundColors = value;
-    [self setNeedsDisplay: YES];
 }
 
 - (void) setAllowsMultipleSelection: (BOOL) value {
@@ -384,10 +228,62 @@ static NSInteger compareZIndex(id first, id second, void *context)
 }
 
 - (void) setSelectionIndexes: (NSIndexSet *) value {
+    if (value == nil)
+        value = [NSIndexSet indexSet];
+    value = [value copy];
+    [_selectionIndexes release];
+    _selectionIndexes = value;
+
     NSMutableSet *paths = [NSMutableSet set];
-    for (NSUInteger index = [value firstIndex]; index != NSNotFound; index = [value indexGreaterThanIndex: index])
-        [paths addObject: [NSIndexPath indexPathForItem: index inSection: 0]];
-    [self setSelectionIndexPaths: paths];
+    [_selectionIndexes enumerateIndexesUsingBlock: ^(NSUInteger index, BOOL *stop) {
+      [paths addObject: [NSIndexPath indexPathForItem: index inSection: 0]];
+    }];
+    [_selectionIndexPaths release];
+    _selectionIndexPaths = [paths copy];
+    [self _refreshItemSelection];
+}
+
+- (BOOL) isFirstResponder {
+    return ([[self window] firstResponder] == self) ? YES : NO;
+}
+
+- (NSCollectionViewItem *) newItemForRepresentedObject: object {
+    NSCollectionViewItem *item = [_itemPrototype copy];
+    [item setRepresentedObject: object];
+    return item;
+}
+
+- (id<NSCollectionViewDataSource>) dataSource {
+    return _dataSource;
+}
+
+- (void) setDataSource: (id<NSCollectionViewDataSource>) value {
+    _dataSource = value;
+    [self _scheduleReload];
+}
+
+- (NSCollectionViewLayout *) collectionViewLayout {
+    return _collectionViewLayout;
+}
+
+- (void) setCollectionViewLayout: (NSCollectionViewLayout *) value {
+    if (_collectionViewLayout == value)
+        return;
+    [_collectionViewLayout _setCollectionView: nil];
+    value = [value retain];
+    [_collectionViewLayout release];
+    _collectionViewLayout = value;
+    [_collectionViewLayout _setCollectionView: self];
+    [_collectionViewLayout invalidateLayout];
+    [self _scheduleRelayout];
+}
+
+- (id<NSCollectionViewPrefetching>) prefetchDataSource {
+    return _prefetchDataSource;
+}
+
+- (void) setPrefetchDataSource: (id<NSCollectionViewPrefetching>) value {
+    _prefetchDataSource = value;
 }
 
 - (BOOL) allowsEmptySelection {
@@ -398,542 +294,31 @@ static NSInteger compareZIndex(id first, id second, void *context)
     _disallowsEmptySelection = !value;
 }
 
-- (BOOL) isFirstResponder {
-    return ([[self window] firstResponder] == self) ? YES : NO;
-}
-
-- (NSCollectionViewItem *) newItemForRepresentedObject: object {
-    NSUnimplementedMethod();
-    return nil;
-}
-
-- (void) _enqueueSupplementaryViews: (NSDictionary *) views {
-    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
-    for (NSString *skey in [[views allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
-        NSView *view = [views objectForKey: skey];
-        [view removeFromSuperview];
-        _NSCollectionViewSupplementaryToken *token = objc_getAssociatedObject(view, &kCVSuppViewTokenKey);
-        if (token == nil || suppState == nil || [suppState->tokens objectForKey: token->regKey] != token)
-            continue;
-        NSMutableArray *queue = [suppState->reuseQueues objectForKey: token->regKey];
-        if (queue == nil) {
-            queue = [NSMutableArray array];
-            [suppState->reuseQueues setObject: queue forKey: token->regKey];
-        }
-        if (![queue containsObject: view])
-            [queue addObject: view];
-    }
-}
-
-- (void) dealloc {
-    [_content release];
-    [_itemPrototype release];
-    [_backgroundColors release];
-    [_selectionIndexes release];
-    [_collectionViewLayout _setCollectionView: nil];
-    [_collectionViewLayout release];
-    [_selectionIndexPaths release];
-    [[NSNotificationCenter defaultCenter] removeObserver: self];
-    for (NSCollectionViewItem *item in [_loadedItems allValues])
-        [item _setCollectionView: nil];
-    for (NSArray *queue in [_reuseQueues allValues])
-        for (NSCollectionViewItem *item in queue)
-            [item _setCollectionView: nil];
-    [_itemClasses release];
-    [_loadedItems release];
-    [_loadedPaths release];
-    [_reuseQueues release];
-    [_itemNibs release];
-    [_itemIdentifiers release];
-    [_backgroundView release];
-    [_selectionAnchor release];
-    [_selectionLead release];
-    [_draggedIndexPaths release];
-    [_dropIndexPath release];
-    [_dropTargetItem release];
-    [_dropGapIndicator release];
-    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
-    if (suppState != nil) {
-        [suppState->shown removeAllObjects];
-        [suppState->reuseQueues removeAllObjects];
-        [suppState->tokens removeAllObjects];
-        objc_setAssociatedObject(self, &kCVSuppStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [super dealloc];
-}
-
-- (NSCollectionViewLayout *) collectionViewLayout {
-    return _collectionViewLayout;
-}
-
-// The layout learns which collection view it lays out; the one it replaces no longer has one
-- (void) setCollectionViewLayout: (NSCollectionViewLayout *) layout {
-    if (layout == _collectionViewLayout)
-        return;
-    [_collectionViewLayout _setCollectionView: nil];
-    [layout retain];
-    [_collectionViewLayout release];
-    _collectionViewLayout = layout;
-    [_collectionViewLayout _setCollectionView: self];
-    [self _enqueueItems: [[_loadedItems copy] autorelease]];
-    [_loadedItems removeAllObjects];
-    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
-    if (suppState != nil && [suppState->shown count] > 0) {
-        [self _enqueueSupplementaryViews: [[suppState->shown copy] autorelease]];
-        [suppState->shown removeAllObjects];
-    }
-    _needsPrepareLayout = YES;
-    [self setNeedsLayout: YES];
-}
-
-- (BOOL)isFlipped { return YES; }
-
-- (NSInteger)numberOfSections {
-    if (_dataSource == nil) return 0;
-    NSInteger count = [_dataSource respondsToSelector:@selector(numberOfSectionsInCollectionView:)]
-        ? [_dataSource numberOfSectionsInCollectionView:self] : 1;
-    if (count < 0)
-        [NSException raise:NSInvalidArgumentException format:@"negative collection section count"];
-    return count;
-}
-
-- (NSInteger)numberOfItemsInSection:(NSInteger)section {
-    if (section < 0 || section >= [self numberOfSections])
-        [NSException raise:NSInvalidArgumentException format:@"invalid collection section"];
-    NSInteger count = [_dataSource collectionView:self numberOfItemsInSection:section];
-    if (count < 0)
-        [NSException raise:NSInvalidArgumentException format:@"negative collection item count"];
-    return count;
-}
-
-- (NSCollectionViewItem *)itemAtIndexPath:(NSIndexPath *)path {
-    return [_loadedItems objectForKey:path];
-}
-
-// QUIRK: items no longer shown keep their views as hidden subviews, ready for reuse, and a reload hands the first
-// of them to the first index paths. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's tests/collection-view.md).
-// Test: appkit-collection-view-layout.m test_scroll_reuses_items, test_reload_after_count_change
-// They are queued in index path order and handed out from the front.
-- (void) _enqueueItems: (NSDictionary *) items {
-    for (NSIndexPath *path in [[items allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
-        NSCollectionViewItem *item = [items objectForKey: path];
-        NSString *identifier = [_itemIdentifiers objectForKey: [NSValue valueWithNonretainedObject: item]];
-        if (identifier == nil) {
-            // Not made by makeItemWithIdentifier:forIndexPath:, so nothing will ask for it again
-            [[item view] removeFromSuperview];
-            [item _setCollectionView: nil];
-            continue;
-        }
-        [[item view] setHidden: YES];
-        if (_reuseQueues == nil)
-            _reuseQueues = [[NSMutableDictionary alloc] init];
-        NSMutableArray *queue = [_reuseQueues objectForKey: identifier];
-        if (queue == nil) {
-            queue = [NSMutableArray array];
-            [_reuseQueues setObject: queue forKey: identifier];
-        }
-        [queue addObject: item];
-    }
-}
-
-- (void) _collectionViewLayout: (NSCollectionViewLayout *) layout
-      didInvalidateWithContext: (NSCollectionViewLayoutInvalidationContext *) context
-{
-    if (layout != _collectionViewLayout)
-        return;
-    _needsPrepareLayout = YES;
-    [self setNeedsLayout: YES];
-}
-
-- (void) _prepareLayoutIfNeeded {
-    if (_needsPrepareLayout && _collectionViewLayout != nil) {
-        _needsPrepareLayout = NO;
-        [_collectionViewLayout prepareLayout];
-    }
-}
-
-- (NSClipView *) _clipView {
-    NSView *superview = [self superview];
-    return [superview isKindOfClass: [NSClipView class]] ? (NSClipView *) superview : nil;
-}
-
-// A new size may invalidate the layout; the layout decides
-- (void) _willChangeToSize: (NSSize) size {
-    if (_collectionViewLayout == nil || NSEqualSizes(size, [self frame].size))
-        return;
-    NSRect bounds = [self bounds];
-    bounds.size = size;
-    if ([_collectionViewLayout shouldInvalidateLayoutForBoundsChange: bounds])
-        [_collectionViewLayout
-            invalidateLayoutWithContext: [_collectionViewLayout invalidationContextForBoundsChange: bounds]];
-}
-
-- (void) setFrame: (NSRect) frame {
-    [self _willChangeToSize: frame.size];
-    [super setFrame: frame];
-}
-
-- (void) setFrameSize: (NSSize) size {
-    [self _willChangeToSize: size];
-    [super setFrameSize: size];
-}
-
-// Sizes the view for its content, then shows an item for each element of the layout in the visible rect: the items
-// already shown keep their views, the others come from the data source, and the rest go back for reuse.
-- (void) _layoutItems {
-    if (_collectionViewLayout == nil)
-        return;
-    for (int pass = 0; pass < 3; pass++) {
-        [self _prepareLayoutIfNeeded];
-        NSClipView *clip = [self _clipView];
-        // outside a clip view, constraints own the frame of a view laid out with them; sizing
-        // it to the content would fight every layout pass and never settle.
-        // Test: tests/appkit-collection-view-constrained-frame.m
-        if (clip == nil && ![self translatesAutoresizingMaskIntoConstraints])
-            break;
-        NSSize content = [_collectionViewLayout collectionViewContentSize];
-        NSSize size = clip != nil ? sizeInClipView(_collectionViewLayout, content, [clip bounds].size) : content;
-        if (NSEqualSizes(size, [self frame].size))
-            break;
-        [self setFrameSize: size];
-    }
-    [self _prepareLayoutIfNeeded];
-
-    NSArray *elements = [_collectionViewLayout layoutAttributesForElementsInRect: [self visibleRect]];
-    NSMutableDictionary *previous = [[_loadedItems mutableCopy] autorelease];
-    // The items that leave go back for reuse first, so the data source gets them for the paths that come in
-    NSMutableDictionary *leaving = [[previous mutableCopy] autorelease];
-    for (NSCollectionViewLayoutAttributes *attributes in elements)
-        if (attributes.representedElementCategory == NSCollectionElementCategoryItem && attributes.indexPath != nil)
-            [leaving removeObjectForKey: attributes.indexPath];
-    [previous removeObjectsForKeys: [leaving allKeys]];
-    [self _enqueueItems: leaving];
-    NSMutableDictionary *shown = [NSMutableDictionary dictionary];
-    NSMutableDictionary *zIndexes = [NSMutableDictionary dictionary];
-    BOOL ordered = NO;
-    for (NSCollectionViewLayoutAttributes *attributes in elements) {
-        if (attributes.representedElementCategory != NSCollectionElementCategoryItem)
-            continue;
-        NSIndexPath *path = attributes.indexPath;
-        if (path == nil || [shown objectForKey: path] != nil)
-            continue;
-        NSCollectionViewItem *item = [previous objectForKey: path];
-        if (item != nil)
-            [previous removeObjectForKey: path];
-        else {
-            item = [_dataSource collectionView: self itemForRepresentedObjectAtIndexPath: path];
-            if (![item isKindOfClass: [NSCollectionViewItem class]] || [item view] == nil)
-                [NSException raise: NSInvalidArgumentException format: @"collection data source returned an invalid item"];
-            [item _setCollectionView: self];
-        }
-        [shown setObject: item forKey: path];
-
-        [item setSelected: [_selectionIndexPaths containsObject: path]];
-        NSView *view = [item view];
-        if ([view superview] != self)
-            [self addSubview: view];
-        [view setFrame: attributes.frame];
-        [view setAlphaValue: attributes.alpha];
-        [view setHidden: attributes.hidden];
-        if ([item respondsToSelector: @selector(applyLayoutAttributes:)])
-            [item applyLayoutAttributes: attributes];
-        [zIndexes setObject: [NSNumber numberWithInteger: attributes.zIndex]
-                     forKey: [NSValue valueWithNonretainedObject: view]];
-        if (attributes.zIndex != 0)
-            ordered = YES;
-    }
-    if (_loadedItems == nil)
-        _loadedItems = [[NSMutableDictionary alloc] init];
-    [_loadedItems setDictionary: shown];
-
-    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
-    BOOL handlesSupp = [_dataSource respondsToSelector: @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:)];
-    if (suppState != nil && [suppState->shown count] > 0) {
-        NSMutableDictionary *leavingSupp = [[suppState->shown mutableCopy] autorelease];
-        if (handlesSupp) {
-            for (NSCollectionViewLayoutAttributes *attributes in elements) {
-                if (attributes.representedElementCategory != NSCollectionElementCategorySupplementaryView)
-                    continue;
-                if (attributes.indexPath != nil && attributes.representedElementKind != nil)
-                    [leavingSupp removeObjectForKey: cvSuppIndexKey(attributes.representedElementKind, attributes.indexPath)];
-            }
-        }
-        if ([leavingSupp count] > 0) {
-            [suppState->shown removeObjectsForKeys: [leavingSupp allKeys]];
-            [self _enqueueSupplementaryViews: leavingSupp];
-        }
-    }
-    if (handlesSupp) {
-        NSMutableDictionary *prevSupp = suppState != nil ? [[suppState->shown mutableCopy] autorelease] : nil;
-        NSMutableDictionary *nextSupp = [NSMutableDictionary dictionary];
-        for (NSCollectionViewLayoutAttributes *attributes in elements) {
-            if (attributes.representedElementCategory != NSCollectionElementCategorySupplementaryView)
-                continue;
-            NSIndexPath *path = attributes.indexPath;
-            NSString *kind = attributes.representedElementKind;
-            if (path == nil || kind == nil)
-                continue;
-            NSString *skey = cvSuppIndexKey(kind, path);
-            if ([nextSupp objectForKey: skey] != nil)
-                continue;
-            NSView *sview = prevSupp != nil ? [prevSupp objectForKey: skey] : nil;
-            if (sview != nil) {
-                [prevSupp removeObjectForKey: skey];
-            } else {
-                sview = [_dataSource collectionView: self
-                    viewForSupplementaryElementOfKind: kind
-                                          atIndexPath: path];
-            }
-            if (sview == nil)
-                continue;
-            [nextSupp setObject: sview forKey: skey];
-            if ([sview superview] != self)
-                [self addSubview: sview];
-            [sview setFrame: attributes.frame];
-            [sview setAlphaValue: attributes.alpha];
-            [sview setHidden: attributes.hidden];
-            if ([sview respondsToSelector: @selector(applyLayoutAttributes:)])
-                [(id) sview applyLayoutAttributes: attributes];
-            [zIndexes setObject: [NSNumber numberWithInteger: attributes.zIndex]
-                         forKey: [NSValue valueWithNonretainedObject: sview]];
-            if (attributes.zIndex != 0)
-                ordered = YES;
-        }
-        if ([nextSupp count] > 0) {
-            if (suppState == nil)
-                suppState = cvSuppState(self, YES);
-            [suppState->shown setDictionary: nextSupp];
-        } else if (suppState != nil) {
-            [suppState->shown removeAllObjects];
-        }
-    }
-
-    if (ordered)
-        [self sortSubviewsUsingFunction: compareZIndex context: zIndexes];
-    [self _placeBackgroundView];
-}
-
-- (void) layout {
-    [super layout];
-    [self _layoutItems];
-}
-
-// Scrolling shows other elements, and a new clip view size may change the view's own
-- (void) _clipViewDidChange: (NSNotification *) notification {
-    [self setNeedsLayout: YES];
-}
-
-- (void) viewWillMoveToSuperview: (NSView *) superview {
-    NSClipView *clip = [self _clipView];
-    if (clip != nil) {
-        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-        [center removeObserver: self name: NSViewBoundsDidChangeNotification object: clip];
-        [center removeObserver: self name: NSViewFrameDidChangeNotification object: clip];
-    }
-    [super viewWillMoveToSuperview: superview];
-}
-
-- (void) viewDidMoveToSuperview {
-    [super viewDidMoveToSuperview];
-    NSClipView *clip = [self _clipView];
-    if (clip != nil) {
-        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-        [clip setPostsBoundsChangedNotifications: YES];
-        [clip setPostsFrameChangedNotifications: YES];
-        [center addObserver: self selector: @selector(_clipViewDidChange:) name: NSViewBoundsDidChangeNotification object: clip];
-        [center addObserver: self selector: @selector(_clipViewDidChange:) name: NSViewFrameDidChangeNotification object: clip];
-    }
-    [self setNeedsLayout: YES];
-}
-
-// The items go back for reuse at once; the data source is asked again on the next layout pass
-- (void)reloadData {
-    if (_dataSource != nil && (![_dataSource respondsToSelector:@selector(collectionView:numberOfItemsInSection:)]
-        || ![_dataSource respondsToSelector:@selector(collectionView:itemForRepresentedObjectAtIndexPath:)]))
-        [NSException raise:NSInvalidArgumentException format:@"collection data source lacks required methods"];
-    [self _enqueueItems: [[_loadedItems copy] autorelease]];
-    [_loadedItems removeAllObjects];
-    _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
-    if (suppState != nil && [suppState->shown count] > 0) {
-        [self _enqueueSupplementaryViews: [[suppState->shown copy] autorelease]];
-        [suppState->shown removeAllObjects];
-    }
-    // QUIRK: any reload empties the selection. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's tests/collection-view.md).
-    // Test: appkit-collection-view-selection.m test_reload_drops_selection
-    [self _setSelection: [NSSet set]];
-    [self _setAnchor: nil lead: nil];
-    if (_collectionViewLayout != nil) {
-        NSCollectionViewLayoutInvalidationContext *context =
-            [[[[_collectionViewLayout class] invalidationContextClass] alloc] init];
-        [context _setInvalidateEverything: YES];
-        [context _setInvalidateDataSourceCounts: YES];
-        [_collectionViewLayout invalidateLayoutWithContext: context];
-        [context release];
-    }
-    _needsPrepareLayout = YES;
-    [self setNeedsLayout: YES];
-}
-
-- (NSArray *) visibleItems {
-    return [_loadedItems allValues];
-}
-
-- (NSSet *) indexPathsForVisibleItems {
-    return [NSSet setWithArray: [_loadedItems allKeys]];
-}
-
-- (NSIndexPath *) indexPathForItem: (NSCollectionViewItem *) item {
-    for (NSIndexPath *path in _loadedItems)
-        if ([_loadedItems objectForKey: path] == item)
-            return path;
-    return nil;
-}
-
-- (NSIndexPath *) indexPathForItemAtPoint: (NSPoint) point {
-    [self _prepareLayoutIfNeeded];
-    NSArray *elements = [_collectionViewLayout layoutAttributesForElementsInRect: NSMakeRect(point.x, point.y, 1, 1)];
-    for (NSCollectionViewLayoutAttributes *attributes in elements)
-        if (attributes.representedElementCategory == NSCollectionElementCategoryItem &&
-            NSPointInRect(point, attributes.frame))
-            return attributes.indexPath;
-    return nil;
-}
-
-- (NSCollectionViewLayoutAttributes *) layoutAttributesForItemAtIndexPath: (NSIndexPath *) indexPath {
-    [self _prepareLayoutIfNeeded];
-    return [_collectionViewLayout layoutAttributesForItemAtIndexPath: indexPath];
-}
-
-- (NSRect) frameForItemAtIndex: (NSUInteger) index {
-    NSCollectionViewLayoutAttributes *attributes =
-        [self layoutAttributesForItemAtIndexPath: [NSIndexPath indexPathForItem: index inSection: 0]];
-    return attributes != nil ? attributes.frame : NSZeroRect;
-}
-
-// Scrolls the enclosing clip view so the items' frames are where the position asks; with no position, just visible
-- (void) scrollToItemsAtIndexPaths: (NSSet *) indexPaths scrollPosition: (NSCollectionViewScrollPosition) position {
-    NSRect target = NSZeroRect;
-    for (NSIndexPath *path in indexPaths) {
-        NSRect frame = [[self layoutAttributesForItemAtIndexPath: path] frame];
-        target = NSIsEmptyRect(target) ? frame : NSUnionRect(target, frame);
-    }
-    if (NSIsEmptyRect(target))
-        return;
-    NSCollectionViewScrollPosition vertical = NSCollectionViewScrollPositionTop | NSCollectionViewScrollPositionBottom |
-        NSCollectionViewScrollPositionCenteredVertically | NSCollectionViewScrollPositionNearestHorizontalEdge;
-    NSCollectionViewScrollPosition horizontal = NSCollectionViewScrollPositionLeft | NSCollectionViewScrollPositionRight |
-        NSCollectionViewScrollPositionCenteredHorizontally | NSCollectionViewScrollPositionLeadingEdge |
-        NSCollectionViewScrollPositionTrailingEdge | NSCollectionViewScrollPositionNearestVerticalEdge;
-    // NSCollectionViewScrollPositionNone names no edge to scroll to: nothing scrolls, even for an item out of view
-    // (macOS 10.14.4 and 26.7.3; tests/appkit-collection-view-scroll-position-none.m)
-    if ((position & (vertical | horizontal)) == 0)
-        return;
-    NSRect visible = [self visibleRect];
-    NSPoint origin = visible.origin;
-    if (position & NSCollectionViewScrollPositionTop)
-        origin.y = NSMinY(target);
-    else if (position & NSCollectionViewScrollPositionBottom)
-        origin.y = NSMaxY(target) - NSHeight(visible);
-    else if (position & NSCollectionViewScrollPositionCenteredVertically)
-        origin.y = NSMidY(target) - NSHeight(visible) / 2;
-    else if (position & NSCollectionViewScrollPositionNearestHorizontalEdge) {
-        if (NSMinY(target) < NSMinY(visible))
-            origin.y = NSMinY(target);
-        else if (NSMaxY(target) > NSMaxY(visible))
-            origin.y = NSMaxY(target) - NSHeight(visible);
-    }
-    if (position & (NSCollectionViewScrollPositionLeft | NSCollectionViewScrollPositionLeadingEdge))
-        origin.x = NSMinX(target);
-    else if (position & (NSCollectionViewScrollPositionRight | NSCollectionViewScrollPositionTrailingEdge))
-        origin.x = NSMaxX(target) - NSWidth(visible);
-    else if (position & NSCollectionViewScrollPositionCenteredHorizontally)
-        origin.x = NSMidX(target) - NSWidth(visible) / 2;
-    else if (position & NSCollectionViewScrollPositionNearestVerticalEdge) {
-        if (NSMinX(target) < NSMinX(visible))
-            origin.x = NSMinX(target);
-        else if (NSMaxX(target) > NSMaxX(visible))
-            origin.x = NSMaxX(target) - NSWidth(visible);
-    }
-    [self scrollPoint: origin];
-}
-
-- (NSView *) backgroundView {
-    return _backgroundView;
-}
-
-- (void) setBackgroundView: (NSView *) view {
-    if (view == _backgroundView)
-        return;
-    [_backgroundView removeFromSuperview];
-    [view retain];
-    [_backgroundView release];
-    _backgroundView = view;
-    [self _placeBackgroundView];
-}
-
-- (BOOL) backgroundViewScrollsWithContent {
-    return _backgroundViewScrollsWithContent;
-}
-
-- (void) setBackgroundViewScrollsWithContent: (BOOL) flag {
-    _backgroundViewScrollsWithContent = flag;
-    [self _placeBackgroundView];
-}
-
-// Behind the items: over the whole content when it scrolls with it, otherwise over the visible part
-- (void) _placeBackgroundView {
-    if (_backgroundView == nil)
-        return;
-    if ([_backgroundView superview] != self)
-        [self addSubview: _backgroundView positioned: NSWindowBelow relativeTo: nil];
-    [_backgroundView setFrame: _backgroundViewScrollsWithContent ? [self bounds] : [self visibleRect]];
-}
-
-// The first background color fills the view when there is no background view
-- (void) drawRect: (NSRect) dirtyRect {
-    if (_backgroundView != nil)
-        return;
-    NSArray *colors = [self backgroundColors];
-    if ([colors count] == 0)
-        return;
-    [[colors objectAtIndex: 0] setFill];
-    NSRectFillUsingOperation(dirtyRect, NSCompositeSourceOver);
-}
-
 - (NSSet *) selectionIndexPaths {
-    return _selectionIndexPaths ? [[_selectionIndexPaths retain] autorelease] : [NSSet set];
-}
-
-// Changes the selection and shows it on the visible items.
-// QUIRK: the key-value notification for selectionIndexPaths comes from its setter only: selecting and deselecting
-// by index path sends none. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's tests/collection-view.md).
-// Test: appkit-collection-view-selection.m test_kvo_notifies_selection
-- (void) _setSelection: (NSSet *) selection {
-    selection = [selection copy];
-    [_selectionIndexPaths release];
-    _selectionIndexPaths = selection;
-    for (NSIndexPath *path in _loadedItems)
-        [[_loadedItems objectForKey: path] setSelected: [_selectionIndexPaths containsObject: path]];
+    if (_selectionIndexPaths == nil)
+        return [NSSet set];
+    return _selectionIndexPaths;
 }
 
 - (void) setSelectionIndexPaths: (NSSet *) value {
-    [self _setSelection: value != nil ? value : [NSSet set]];
+    value = [value copy];
+    [_selectionIndexPaths release];
+    _selectionIndexPaths = value;
+
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    for (NSIndexPath *path in _selectionIndexPaths) {
+        if ([path section] == 0)
+            [indexes addIndex: [path item]];
+    }
+    [_selectionIndexes release];
+    _selectionIndexes = [indexes copy];
+    [self _refreshItemSelection];
 }
 
-// Documented not to consult the delegate; it works whether or not the view is selectable
-- (void) selectItemsAtIndexPaths: (NSSet *) indexPaths scrollPosition: (NSCollectionViewScrollPosition) scrollPosition {
-    [self _setSelection: [[self selectionIndexPaths] setByAddingObjectsFromSet: indexPaths]];
-    if (scrollPosition != NSCollectionViewScrollPositionNone)
-        [self scrollToItemsAtIndexPaths: indexPaths scrollPosition: scrollPosition];
-}
+- (IBAction) selectAll: (id) sender {
+    if (!_isSelectable || !_allowsMultipleSelection)
+        return;
 
-- (void) deselectItemsAtIndexPaths: (NSSet *) indexPaths {
-    NSMutableSet *selection = [[[self selectionIndexPaths] mutableCopy] autorelease];
-    [selection minusSet: indexPaths];
-    [self _setSelection: selection];
-}
-
-- (NSSet *) _allIndexPaths {
     NSMutableSet *paths = [NSMutableSet set];
     NSInteger sections = [self numberOfSections];
     for (NSInteger section = 0; section < sections; section++) {
@@ -941,302 +326,538 @@ static NSInteger compareZIndex(id first, id second, void *context)
         for (NSInteger item = 0; item < count; item++)
             [paths addObject: [NSIndexPath indexPathForItem: item inSection: section]];
     }
-    return paths;
-}
-
-// A selection made by the user: the delegate may narrow it and is told what changed. Without `extend` the paths
-// replace the selection; without multiple selection only one path is kept.
-- (void) _userSelectIndexPaths: (NSSet *) paths byExtending: (BOOL) extend {
-    if (!_isSelectable || [paths count] == 0)
-        return;
-    if (!_allowsMultipleSelection) {
-        paths = [NSSet setWithObject: [paths anyObject]];
-        extend = NO;
-    }
-    NSMutableSet *selecting = [[paths mutableCopy] autorelease];
-    [selecting minusSet: [self selectionIndexPaths]];
-    if ([selecting count] > 0 && [_delegate respondsToSelector: @selector(collectionView:shouldSelectItemsAtIndexPaths:)])
-        selecting = [[[_delegate collectionView: self shouldSelectItemsAtIndexPaths: selecting] mutableCopy] autorelease];
-
-    NSMutableSet *deselecting = [NSMutableSet set];
-    if (!extend) {
-        [deselecting unionSet: [self selectionIndexPaths]];
-        [deselecting minusSet: paths];
-        if ([deselecting count] > 0 &&
-            [_delegate respondsToSelector: @selector(collectionView:shouldDeselectItemsAtIndexPaths:)])
-            deselecting = [[[_delegate collectionView: self shouldDeselectItemsAtIndexPaths: deselecting] mutableCopy]
-                autorelease];
-    }
-    if ([selecting count] == 0 && [deselecting count] == 0)
-        return;
-
-    NSMutableSet *selection = [[[self selectionIndexPaths] mutableCopy] autorelease];
-    [selection minusSet: deselecting];
-    [selection unionSet: selecting];
-    if (!_allowsMultipleSelection && [selection count] > 1)
-        return;
-    if (!self.allowsEmptySelection && [selection count] == 0)
-        return;
-    [self setSelectionIndexPaths: selection];
-    if ([deselecting count] > 0 && [_delegate respondsToSelector: @selector(collectionView:didDeselectItemsAtIndexPaths:)])
-        [_delegate collectionView: self didDeselectItemsAtIndexPaths: deselecting];
-    if ([selecting count] > 0 && [_delegate respondsToSelector: @selector(collectionView:didSelectItemsAtIndexPaths:)])
-        [_delegate collectionView: self didSelectItemsAtIndexPaths: selecting];
-}
-
-- (void) _userDeselectIndexPaths: (NSSet *) paths {
-    NSMutableSet *deselecting = [[paths mutableCopy] autorelease];
-    [deselecting intersectSet: [self selectionIndexPaths]];
-    if ([deselecting count] > 0 && [_delegate respondsToSelector: @selector(collectionView:shouldDeselectItemsAtIndexPaths:)])
-        deselecting = [[[_delegate collectionView: self shouldDeselectItemsAtIndexPaths: deselecting] mutableCopy]
-            autorelease];
-    if ([deselecting count] == 0)
-        return;
-    NSMutableSet *selection = [[[self selectionIndexPaths] mutableCopy] autorelease];
-    [selection minusSet: deselecting];
-    if (!self.allowsEmptySelection && [selection count] == 0)
-        return;
-    [self setSelectionIndexPaths: selection];
-    if ([_delegate respondsToSelector: @selector(collectionView:didDeselectItemsAtIndexPaths:)])
-        [_delegate collectionView: self didDeselectItemsAtIndexPaths: deselecting];
-}
-
-- (void) _setAnchor: (NSIndexPath *) anchor lead: (NSIndexPath *) lead {
-    [anchor retain];
-    [_selectionAnchor release];
-    _selectionAnchor = anchor;
-    [lead retain];
-    [_selectionLead release];
-    _selectionLead = lead;
-}
-
-// The delegate's part in a selection the user makes. These return what the delegate allows.
-- (NSSet *) _askSelect: (NSSet *) paths {
-    if ([paths count] > 0 && [_delegate respondsToSelector: @selector(collectionView:shouldSelectItemsAtIndexPaths:)])
-        return [_delegate collectionView: self shouldSelectItemsAtIndexPaths: paths];
-    return paths;
-}
-
-- (void) _tellSelected: (NSSet *) paths {
-    if ([paths count] > 0 && [_delegate respondsToSelector: @selector(collectionView:didSelectItemsAtIndexPaths:)])
-        [_delegate collectionView: self didSelectItemsAtIndexPaths: paths];
-}
-
-- (NSSet *) _askDeselect: (NSSet *) paths {
-    if ([paths count] > 0 && [_delegate respondsToSelector: @selector(collectionView:shouldDeselectItemsAtIndexPaths:)])
-        return [_delegate collectionView: self shouldDeselectItemsAtIndexPaths: paths];
-    return paths;
-}
-
-- (void) _tellDeselected: (NSSet *) paths {
-    if ([paths count] > 0 && [_delegate respondsToSelector: @selector(collectionView:didDeselectItemsAtIndexPaths:)])
-        [_delegate collectionView: self didDeselectItemsAtIndexPaths: paths];
-}
-
-// Asks, changes the selection and tells. Returns what was selected or deselected.
-- (NSSet *) _userAdd: (NSSet *) paths {
-    NSMutableSet *adding = [[paths mutableCopy] autorelease];
-    [adding minusSet: [self selectionIndexPaths]];
-    NSSet *allowed = [self _askSelect: adding];
-    if ([allowed count] > 0) {
-        [self setSelectionIndexPaths: [[self selectionIndexPaths] setByAddingObjectsFromSet: allowed]];
-        [self _tellSelected: allowed];
-    }
-    return allowed;
-}
-
-- (NSSet *) _userRemove: (NSSet *) paths {
-    NSSet *allowed = [self _askDeselect: paths];
-    if ([allowed count] > 0) {
-        NSMutableSet *selection = [[[self selectionIndexPaths] mutableCopy] autorelease];
-        [selection minusSet: allowed];
-        [self setSelectionIndexPaths: selection];
-        [self _tellDeselected: allowed];
-    }
-    return allowed;
-}
-
-// The delegate may narrow the paths; the visible items among the rest take the state
-- (NSSet *) _highlightIndexPaths: (NSSet *) paths state: (NSCollectionViewItemHighlightState) state {
-    if ([paths count] == 0)
-        return paths;
-    if ([_delegate respondsToSelector: @selector(collectionView:shouldChangeItemsAtIndexPaths:toHighlightState:)])
-        paths = [_delegate collectionView: self shouldChangeItemsAtIndexPaths: paths toHighlightState: state];
+    [self setSelectionIndexPaths: paths];
     for (NSIndexPath *path in paths)
-        [[_loadedItems objectForKey: path] setHighlightState: state];
-    if ([paths count] > 0 &&
-        [_delegate respondsToSelector: @selector(collectionView:didChangeItemsAtIndexPaths:toHighlightState:)])
-        [_delegate collectionView: self didChangeItemsAtIndexPaths: paths toHighlightState: state];
-    return paths;
+        [[self itemAtIndexPath: path] setSelected: YES];
 }
 
-- (NSEvent *) _nextTrackingEvent {
-    return [NSApp nextEventMatchingMask: NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged
-                              untilDate: [NSDate distantFuture]
-                                 inMode: NSEventTrackingRunLoopMode
-                                dequeue: YES];
+- (IBAction) deselectAll: (id) sender {
+    for (NSIndexPath *path in [[_selectionIndexPaths copy] autorelease])
+        [[self itemAtIndexPath: path] setSelected: NO];
+    [self setSelectionIndexPaths: [NSSet set]];
 }
 
-- (NSSet *) _itemIndexPathsInRect: (NSRect) rect {
-    NSMutableSet *paths = [NSMutableSet set];
-    for (NSCollectionViewLayoutAttributes *attributes in [_collectionViewLayout layoutAttributesForElementsInRect: rect])
-        if (attributes.representedElementCategory == NSCollectionElementCategoryItem && attributes.indexPath != nil &&
-            NSIntersectsRect(attributes.frame, rect))
-            [paths addObject: attributes.indexPath];
-    return paths;
+- (void) reloadData {
+    if (_inLayout)
+        return;
+    _needsReload = NO;
+    _needsRelayout = NO;
+    [self _removeAllItems];
+    [self _populateItems];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSInteger) numberOfSections {
+    if ([_dataSource respondsToSelector: @selector(numberOfSectionsInCollectionView:)])
+        return [_dataSource numberOfSectionsInCollectionView: self];
+    return 1;
+}
+
+- (NSInteger) numberOfItemsInSection: (NSInteger) section {
+    if ([_dataSource respondsToSelector: @selector(collectionView:numberOfItemsInSection:)])
+        return [_dataSource collectionView: self numberOfItemsInSection: section];
+    if (section == 0)
+        return [_content count];
+    return 0;
+}
+
+- (NSCollectionViewLayoutAttributes *) layoutAttributesForItemAtIndexPath: (NSIndexPath *) indexPath {
+    return [_collectionViewLayout layoutAttributesForItemAtIndexPath: indexPath];
+}
+
+- (void) registerClass: (Class) itemClass forItemWithIdentifier: (NSUserInterfaceItemIdentifier) identifier {
+    if (_registeredItemClasses == nil)
+        _registeredItemClasses = [[NSMutableDictionary alloc] init];
+    if (itemClass != Nil)
+        [_registeredItemClasses setObject: itemClass forKey: identifier];
+    else
+        [_registeredItemClasses removeObjectForKey: identifier];
+    [_registeredItemNibs removeObjectForKey: identifier];
+}
+
+- (void) registerNib: (NSNib *) nib forItemWithIdentifier: (NSUserInterfaceItemIdentifier) identifier {
+    if (_registeredItemNibs == nil)
+        _registeredItemNibs = [[NSMutableDictionary alloc] init];
+    if (nib != nil)
+        [_registeredItemNibs setObject: nib forKey: identifier];
+    else
+        [_registeredItemNibs removeObjectForKey: identifier];
+    [_registeredItemClasses removeObjectForKey: identifier];
+}
+
+- (void) registerClass: (Class) viewClass
+    forSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                withIdentifier: (NSUserInterfaceItemIdentifier) identifier {
+    NSString *key = NSCollectionViewSupplementaryKey(kind, identifier);
+    if (_registeredSupplementaryClasses == nil)
+        _registeredSupplementaryClasses = [[NSMutableDictionary alloc] init];
+    if (viewClass != Nil)
+        [_registeredSupplementaryClasses setObject: viewClass forKey: key];
+    else
+        [_registeredSupplementaryClasses removeObjectForKey: key];
+    [_registeredSupplementaryNibs removeObjectForKey: key];
+}
+
+- (void) registerNib: (NSNib *) nib
+    forSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                withIdentifier: (NSUserInterfaceItemIdentifier) identifier {
+    NSString *key = NSCollectionViewSupplementaryKey(kind, identifier);
+    if (_registeredSupplementaryNibs == nil)
+        _registeredSupplementaryNibs = [[NSMutableDictionary alloc] init];
+    if (nib != nil)
+        [_registeredSupplementaryNibs setObject: nib forKey: key];
+    else
+        [_registeredSupplementaryNibs removeObjectForKey: key];
+    [_registeredSupplementaryClasses removeObjectForKey: key];
+}
+
+- (NSCollectionViewItem *) makeItemWithIdentifier: (NSUserInterfaceItemIdentifier) identifier
+                                     forIndexPath: (NSIndexPath *) indexPath {
+    NSCollectionViewItem *item = nil;
+    Class itemClass = [_registeredItemClasses objectForKey: identifier];
+    NSNib *nib = [_registeredItemNibs objectForKey: identifier];
+
+    if (itemClass != Nil)
+        item = [[[itemClass alloc] init] autorelease];
+    else if (nib != nil)
+        item = NSCollectionViewInstantiateNib(nib, [NSCollectionViewItem class]);
+    if (item == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"could not dequeue an item with identifier %@ - must register a nib or a class for the identifier",
+                            identifier];
+
+    [item _setCollectionView: self];
+    if (indexPath != nil) {
+        if (_itemsByIndexPath == nil)
+            _itemsByIndexPath = [[NSMutableDictionary alloc] init];
+        [_itemsByIndexPath setObject: item forKey: indexPath];
+        [item setSelected: [[self selectionIndexPaths] containsObject: indexPath]];
+    }
+    return item;
+}
+
+- (NSView *) makeSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) elementKind
+                          withIdentifier: (NSUserInterfaceItemIdentifier) identifier
+                            forIndexPath: (NSIndexPath *) indexPath {
+    NSString *key = NSCollectionViewSupplementaryKey(elementKind, identifier);
+    NSView *view = nil;
+    Class viewClass = [_registeredSupplementaryClasses objectForKey: key];
+    NSNib *nib = [_registeredSupplementaryNibs objectForKey: key];
+
+    if (viewClass != Nil)
+        view = [[[viewClass alloc] initWithFrame: NSZeroRect] autorelease];
+    else if (nib != nil)
+        view = NSCollectionViewInstantiateNib(nib, [NSView class]);
+    if (view == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"could not dequeue a view of kind %@ with identifier %@ - must register a nib or a class for the identifier",
+                            elementKind, identifier];
+    return view;
+}
+
+- (NSCollectionViewItem *) itemAtIndexPath: (NSIndexPath *) indexPath {
+    [self _reloadIfNeeded];
+    return [_itemsByIndexPath objectForKey: indexPath];
+}
+
+- (NSArray *) visibleItems {
+    [self _reloadIfNeeded];
+    NSArray *paths = [[_itemsByIndexPath allKeys]
+        sortedArrayUsingSelector: @selector(compare:)];
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [paths count]];
+    for (NSIndexPath *path in paths)
+        [result addObject: [_itemsByIndexPath objectForKey: path]];
+    return result;
+}
+
+#pragma mark - Layout and population
+
+- (BOOL) isFlipped {
+    return YES;
 }
 
 - (BOOL) acceptsFirstResponder {
     return _isSelectable;
 }
 
-// A click on an item highlights it until the mouse goes up, then changes the selection in the order (and with the
-// delegate calls) both Macs use (darling's tests/collection-view.md): ⌘ toggles the item, shift adds it, a plain click
-// selects only it. When the delegate can provide the items' data, moving the mouse far enough drags the selection,
-// after making the change the click would.
-// QUIRK: a plain click on an item that is already selected changes nothing and calls no delegate method, even when
-// other items are selected too. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's tests/collection-view.md).
-// Test: appkit-collection-view-mouse.m test_click_selected_item_changes_nothing
-- (void) _clickItemAtIndexPath: (NSIndexPath *) path
-                        toggle: (BOOL) toggle
-                        extend: (BOOL) extend
-                         event: (NSEvent *) down
-{
-    BOOL wasSelected = [[self selectionIndexPaths] containsObject: path];
-    BOOL changes = toggle || extend || !wasSelected;
-    BOOL deselect = toggle && wasSelected;
-    if (changes)
-        [self _highlightIndexPaths: [NSSet setWithObject: path]
-                             state: deselect ? NSCollectionViewItemHighlightForDeselection
-                                             : NSCollectionViewItemHighlightForSelection];
-
-    BOOL draggable = !deselect && [self _delegateProvidesDragData];
-    NSPoint start = [down locationInWindow];
-    for (;;) {
-        NSEvent *event = [self _nextTrackingEvent];
-        if ([event type] == NSEventTypeLeftMouseUp)
-            break;
-        NSPoint point = [event locationInWindow];
-        if (!draggable || MAX(fabs(point.x - start.x), fabs(point.y - start.y)) < dragThreshold)
-            continue;
-        if (changes) {
-            [self _changeSelectionForClickAtIndexPath: path toggle: toggle extend: extend wasSelected: wasSelected];
-            changes = NO;
-        }
-        if ([self _dragSelectionWithEvent: down])
-            return;
-    }
-    if (changes)
-        [self _changeSelectionForClickAtIndexPath: path toggle: toggle extend: extend wasSelected: wasSelected];
+- (id) delegate {
+    return _delegate;
 }
 
-- (void) _changeSelectionForClickAtIndexPath: (NSIndexPath *) path
-                                      toggle: (BOOL) toggle
-                                      extend: (BOOL) extend
-                                 wasSelected: (BOOL) wasSelected
-{
-    NSSet *clicked = [NSSet setWithObject: path];
-    BOOL unhighlighted = NO;
-    if (toggle && wasSelected) {
-        if (self.allowsEmptySelection || [[self selectionIndexPaths] count] > 1)
-            [self _userRemove: clicked];
-    } else if (_allowsMultipleSelection && (toggle || extend))
-        [self _userAdd: clicked];
-    else if (_allowsMultipleSelection) {
-        NSMutableSet *others = [[[self selectionIndexPaths] mutableCopy] autorelease];
-        [others removeObject: path];
-        if ([others count] > 0) {
-            [self _highlightIndexPaths: others state: NSCollectionViewItemHighlightForDeselection];
-            [self _userRemove: others];
-            [self _highlightIndexPaths: others state: NSCollectionViewItemHighlightNone];
+- (void) setDelegate: (id) value {
+    _delegate = value;
+}
+
+- (NSView *) backgroundView {
+    return _backgroundView;
+}
+
+- (void) setBackgroundView: (NSView *) value {
+    if (value == _backgroundView)
+        return;
+    [_backgroundView removeFromSuperview];
+    value = [value retain];
+    [_backgroundView release];
+    _backgroundView = value;
+    if (_backgroundView != nil) {
+        [_backgroundView setFrame: [self bounds]];
+        [_backgroundView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [self addSubview: _backgroundView positioned: NSWindowBelow relativeTo: nil];
+    }
+}
+
+// Reloading and relayout are deferred to the run loop so that setting up the
+// data source, layout and registrations in any order works.
+- (void) _schedulePending {
+    if (_pendingScheduled)
+        return;
+    _pendingScheduled = YES;
+    [self performSelector: @selector(_flushPending) withObject: nil afterDelay: 0.0];
+}
+
+- (void) _scheduleReload {
+    _needsReload = YES;
+    if (_batchUpdateDepth == 0)
+        [self _schedulePending];
+}
+
+- (void) _scheduleRelayout {
+    _needsRelayout = YES;
+    if (_batchUpdateDepth == 0)
+        [self _schedulePending];
+}
+
+- (void) _layoutDidInvalidate {
+    if (!_inLayout)
+        [self _scheduleRelayout];
+}
+
+- (void) _flushPending {
+    _pendingScheduled = NO;
+    if (_needsReload)
+        [self reloadData];
+    else if (_needsRelayout)
+        [self _layoutItems];
+}
+
+- (void) _reloadIfNeeded {
+    if (_needsReload && !_inLayout && _batchUpdateDepth == 0)
+        [self reloadData];
+}
+
+// Without an explicit layout (legacy itemPrototype API) the collection view
+// lays its items out on a grid sized from the prototype view.
+- (NSCollectionViewLayout *) _effectiveLayout {
+    if (_collectionViewLayout == nil) {
+        NSCollectionViewGridLayout *grid = [[[NSCollectionViewGridLayout alloc] init] autorelease];
+        NSSize minSize = _minItemSize;
+        NSSize maxSize = _maxItemSize;
+        if (maxSize.width <= 0 && maxSize.height <= 0 && minSize.width <= 0 && minSize.height <= 0 &&
+            _itemPrototype != nil) {
+            minSize = maxSize = [[_itemPrototype view] frame].size;
         }
-        [self _userAdd: clicked];
-    } else if (!wasSelected) {
-        // One item at most: the new one is selected first, then the old one deselected
-        NSMutableSet *others = [[[self selectionIndexPaths] mutableCopy] autorelease];
-        [others removeObject: path];
-        NSSet *allowed = [self _askSelect: clicked];
-        if ([allowed count] > 0) {
-            [self setSelectionIndexPaths: clicked];
-            [self _tellSelected: clicked];
-            [self _highlightIndexPaths: clicked state: NSCollectionViewItemHighlightNone];
-            unhighlighted = YES;
-            if ([others count] > 0) {
-                [self _tellDeselected: [self _askDeselect: others]];
-                [self _highlightIndexPaths: others state: NSCollectionViewItemHighlightNone];
+        [grid setMinimumItemSize: minSize];
+        [grid setMaximumItemSize: maxSize];
+        [grid setMaximumNumberOfRows: _maxNumberOfRows];
+        [grid setMaximumNumberOfColumns: _maxNumberOfColumns];
+        _inLayout = YES;
+        [self setCollectionViewLayout: grid];
+        _inLayout = NO;
+        _needsRelayout = NO;
+    }
+    return _collectionViewLayout;
+}
+
+- (void) _removeAllItems {
+    NSDictionary *items = [[_itemsByIndexPath copy] autorelease];
+    for (NSIndexPath *path in items) {
+        NSCollectionViewItem *item = [items objectForKey: path];
+        if ([_delegate respondsToSelector: @selector(collectionView:didEndDisplayingItem:forRepresentedObjectAtIndexPath:)])
+            [_delegate collectionView: self didEndDisplayingItem: item forRepresentedObjectAtIndexPath: path];
+        [[item view] removeFromSuperview];
+    }
+    [_itemsByIndexPath removeAllObjects];
+    for (NSView *view in [_supplementaryViews allValues])
+        [view removeFromSuperview];
+    [_supplementaryViews removeAllObjects];
+}
+
+static NSString *NSCollectionViewSupplementaryDictKey(NSString *kind, NSIndexPath *path) {
+    return [NSString stringWithFormat: @"%@:%ld:%ld", kind, (long) [path section], (long) [path item]];
+}
+
+- (void) _populateItems {
+    if (_inLayout)
+        return;
+    BOOL legacy = ![_dataSource respondsToSelector: @selector(collectionView:itemForRepresentedObjectAtIndexPath:)];
+    if (legacy && _itemPrototype == nil && _dataSource == nil)
+        return;
+
+    _inLayout = YES;
+    @try {
+        NSCollectionViewLayout *layout = [self _effectiveLayout];
+        NSInteger sections = [self numberOfSections];
+        for (NSInteger section = 0; section < sections; section++) {
+            NSInteger count = [self numberOfItemsInSection: section];
+            for (NSInteger index = 0; index < count; index++) {
+                NSIndexPath *path = [NSIndexPath indexPathForItem: index inSection: section];
+                NSCollectionViewItem *item = nil;
+                if (!legacy) {
+                    item = [_dataSource collectionView: self itemForRepresentedObjectAtIndexPath: path];
+                } else if (_itemPrototype != nil && section == 0 && index < (NSInteger) [_content count]) {
+                    item = [[self newItemForRepresentedObject: [_content objectAtIndex: index]] autorelease];
+                }
+                if (item == nil)
+                    continue;
+
+                [item _setCollectionView: self];
+                if (_itemsByIndexPath == nil)
+                    _itemsByIndexPath = [[NSMutableDictionary alloc] init];
+                [_itemsByIndexPath setObject: item forKey: path];
+                [item setSelected: [_selectionIndexPaths containsObject: path]];
+
+                NSView *view = [item view];
+                NSCollectionViewLayoutAttributes *attributes = [layout layoutAttributesForItemAtIndexPath: path];
+                if (attributes != nil)
+                    [view setFrame: [attributes frame]];
+                [view setAutoresizingMask: NSViewNotSizable];
+                [self addSubview: view];
+                if ([_delegate respondsToSelector: @selector(collectionView:willDisplayItem:forRepresentedObjectAtIndexPath:)])
+                    [_delegate collectionView: self willDisplayItem: item forRepresentedObjectAtIndexPath: path];
+            }
+
+            if ([_dataSource respondsToSelector: @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:)]) {
+                NSIndexPath *sectionPath = [NSIndexPath indexPathForItem: 0 inSection: section];
+                NSString *kinds[2] = { NSCollectionElementKindSectionHeader, NSCollectionElementKindSectionFooter };
+                for (int k = 0; k < 2; k++) {
+                    NSCollectionViewLayoutAttributes *attributes =
+                        [layout layoutAttributesForSupplementaryViewOfKind: kinds[k] atIndexPath: sectionPath];
+                    if (attributes == nil)
+                        continue;
+                    NSView *view = [_dataSource collectionView: self
+                                viewForSupplementaryElementOfKind: kinds[k]
+                                                      atIndexPath: sectionPath];
+                    if (view == nil)
+                        continue;
+                    if (_supplementaryViews == nil)
+                        _supplementaryViews = [[NSMutableDictionary alloc] init];
+                    [_supplementaryViews setObject: view
+                                            forKey: NSCollectionViewSupplementaryDictKey(kinds[k], sectionPath)];
+                    [view setFrame: [attributes frame]];
+                    [view setAutoresizingMask: NSViewNotSizable];
+                    [self addSubview: view];
+                    if ([_delegate respondsToSelector: @selector(collectionView:willDisplaySupplementaryView:forElementKind:atIndexPath:)])
+                        [_delegate collectionView: self
+                                willDisplaySupplementaryView: view
+                                              forElementKind: kinds[k]
+                                                 atIndexPath: sectionPath];
+                }
             }
         }
+        [self _updateFrameForContent];
+    } @finally {
+        _inLayout = NO;
     }
-    if (!unhighlighted)
-        [self _highlightIndexPaths: clicked state: NSCollectionViewItemHighlightNone];
-    if ([[self selectionIndexPaths] containsObject: path])
-        [self _setAnchor: path lead: path];
 }
 
-// A drag from the background selects the items a rectangle covers. Without modifiers the selection is emptied first,
-// as a click on the background does. With ⌘, a band that first reaches a selected item deselects what it covers.
-- (void) _rubberBandFrom: (NSPoint) start toggle: (BOOL) toggle extend: (BOOL) extend {
-    if (!toggle && !extend && self.allowsEmptySelection) {
-        NSSet *selected = [self selectionIndexPaths];
-        if ([selected count] > 0) {
-            [self _userRemove: selected];
-            [self _highlightIndexPaths: selected state: NSCollectionViewItemHighlightNone];
-        }
-    }
-    if (!_allowsMultipleSelection) {
-        while ([[self _nextTrackingEvent] type] != NSEventTypeLeftMouseUp)
-            ;
+// Repositions the existing item views after a layout invalidation or resize.
+- (void) _layoutItems {
+    if (_inLayout || _collectionViewLayout == nil)
         return;
+    _needsRelayout = NO;
+    _inLayout = YES;
+    for (NSIndexPath *path in _itemsByIndexPath) {
+        NSCollectionViewItem *item = [_itemsByIndexPath objectForKey: path];
+        NSCollectionViewLayoutAttributes *attributes = [_collectionViewLayout layoutAttributesForItemAtIndexPath: path];
+        if (attributes != nil)
+            [[item view] setFrame: [attributes frame]];
     }
-
-    _NSCollectionViewRubberBand *band = [[[_NSCollectionViewRubberBand alloc] initWithFrame: NSZeroRect] autorelease];
-    [self addSubview: band positioned: NSWindowAbove relativeTo: nil];
-    NSMutableSet *covered = [NSMutableSet set];
-    NSCollectionViewItemHighlightState state = NSCollectionViewItemHighlightNone;
-    for (;;) {
-        NSEvent *event = [self _nextTrackingEvent];
-        NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
-        NSRect rect = NSMakeRect(MIN(start.x, point.x), MIN(start.y, point.y), fabs(point.x - start.x),
-                                 fabs(point.y - start.y));
-        if ([event type] == NSEventTypeLeftMouseDragged)
-            [self autoscroll: event];
-        [band setFrame: rect];
-        [self setNeedsDisplayInRect: NSInsetRect(NSUnionRect(rect, [band frame]), -2, -2)];
-
-        NSSet *inside = [self _itemIndexPathsInRect: rect];
-        if (state == NSCollectionViewItemHighlightNone && [inside count] > 0)
-            state = toggle && [inside intersectsSet: [self selectionIndexPaths]]
-                        ? NSCollectionViewItemHighlightForDeselection
-                        : NSCollectionViewItemHighlightForSelection;
-        NSMutableSet *added = [[inside mutableCopy] autorelease];
-        [added minusSet: covered];
-        NSMutableSet *removed = [[covered mutableCopy] autorelease];
-        [removed minusSet: inside];
-        if ([removed count] > 0) {
-            [self _highlightIndexPaths: removed state: NSCollectionViewItemHighlightNone];
-            [covered minusSet: removed];
-        }
-        if ([added count] > 0) {
-            [self _highlightIndexPaths: added state: state];
-            [covered unionSet: added];
-        }
-        if ([event type] == NSEventTypeLeftMouseUp)
-            break;
+    for (NSString *key in _supplementaryViews) {
+        NSArray *parts = [key componentsSeparatedByString: @":"];
+        if ([parts count] != 3)
+            continue;
+        NSIndexPath *path = [NSIndexPath indexPathForItem: [[parts objectAtIndex: 2] integerValue]
+                                                inSection: [[parts objectAtIndex: 1] integerValue]];
+        NSCollectionViewLayoutAttributes *attributes =
+            [_collectionViewLayout layoutAttributesForSupplementaryViewOfKind: [parts objectAtIndex: 0]
+                                                                  atIndexPath: path];
+        if (attributes != nil)
+            [[_supplementaryViews objectForKey: key] setFrame: [attributes frame]];
     }
-    [band removeFromSuperview];
+    [self _updateFrameForContent];
+    _inLayout = NO;
+}
 
-    if ([covered count] == 0)
+// Inside a scroll view the collection view grows to its content.
+- (void) _updateFrameForContent {
+    NSView *superview = [self superview];
+    if (_collectionViewLayout == nil || ![superview isKindOfClass: [NSClipView class]])
         return;
-    if (state == NSCollectionViewItemHighlightForDeselection)
-        [self _userRemove: covered];
-    else {
-        NSSet *allowed = [self _askSelect: covered];
-        if ([allowed count] > 0) {
-            [self setSelectionIndexPaths: [[self selectionIndexPaths] setByAddingObjectsFromSet: allowed]];
-            [self _tellSelected: allowed];
-        }
+    NSSize content = [_collectionViewLayout collectionViewContentSize];
+    NSSize clip = [superview bounds].size;
+    NSSize size = [self frame].size;
+    BOOL horizontal = [_collectionViewLayout respondsToSelector: @selector(scrollDirection)] &&
+                      [(NSCollectionViewFlowLayout *) _collectionViewLayout scrollDirection] ==
+                          NSCollectionViewScrollDirectionHorizontal;
+    if (horizontal)
+        size.width = MAX(content.width, clip.width);
+    else
+        size.height = MAX(content.height, clip.height);
+    if (!NSEqualSizes(size, [self frame].size))
+        [super setFrameSize: size];
+}
+
+- (void) setFrameSize: (NSSize) size {
+    NSSize old = [self frame].size;
+    [super setFrameSize: size];
+    if (!_inLayout && (old.width != size.width || old.height != size.height) && _collectionViewLayout != nil)
+        [self _layoutItems];
+}
+
+- (void) viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if ([self window] != nil && (_needsReload || _needsRelayout))
+        [self _schedulePending];
+}
+
+- (void) viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    if ([self superview] != nil && _collectionViewLayout != nil)
+        [self _scheduleRelayout];
+}
+
+- (NSCollectionViewLayoutAttributes *) layoutAttributesForSupplementaryElementOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                                                                         atIndexPath: (NSIndexPath *) indexPath {
+    return [_collectionViewLayout layoutAttributesForSupplementaryViewOfKind: kind atIndexPath: indexPath];
+}
+
+- (NSRect) frameForItemAtIndex: (NSUInteger) index {
+    return [self frameForItemAtIndex: index withNumberOfItems: [self numberOfItemsInSection: 0]];
+}
+
+- (NSRect) frameForItemAtIndex: (NSUInteger) index withNumberOfItems: (NSUInteger) numberOfItems {
+    NSCollectionViewLayoutAttributes *attributes = [[self _effectiveLayout]
+        layoutAttributesForItemAtIndexPath: [NSIndexPath indexPathForItem: index inSection: 0]];
+    return attributes != nil ? [attributes frame] : NSZeroRect;
+}
+
+#pragma mark - Item lookup
+
+- (NSCollectionViewItem *) itemAtIndex: (NSUInteger) index {
+    return [self itemAtIndexPath: [NSIndexPath indexPathForItem: index inSection: 0]];
+}
+
+- (NSSet *) indexPathsForVisibleItems {
+    [self _reloadIfNeeded];
+    return [NSSet setWithArray: [_itemsByIndexPath allKeys]];
+}
+
+- (NSIndexPath *) indexPathForItem: (NSCollectionViewItem *) item {
+    for (NSIndexPath *path in _itemsByIndexPath) {
+        if ([_itemsByIndexPath objectForKey: path] == item)
+            return path;
     }
-    [self _highlightIndexPaths: covered state: NSCollectionViewItemHighlightNone];
+    return nil;
+}
+
+- (NSIndexPath *) indexPathForItemAtPoint: (NSPoint) point {
+    [self _reloadIfNeeded];
+    for (NSIndexPath *path in _itemsByIndexPath) {
+        NSView *view = [[_itemsByIndexPath objectForKey: path] view];
+        if (NSPointInRect(point, [view frame]))
+            return path;
+    }
+    return nil;
+}
+
+- (NSView *) supplementaryViewForElementKind: (NSCollectionViewSupplementaryElementKind) elementKind
+                                 atIndexPath: (NSIndexPath *) indexPath {
+    return [_supplementaryViews objectForKey: NSCollectionViewSupplementaryDictKey(elementKind, indexPath)];
+}
+
+- (NSArray *) visibleSupplementaryViewsOfKind: (NSCollectionViewSupplementaryElementKind) elementKind {
+    NSMutableArray *result = [NSMutableArray array];
+    NSString *prefix = [elementKind stringByAppendingString: @":"];
+    for (NSString *key in _supplementaryViews) {
+        if ([key hasPrefix: prefix])
+            [result addObject: [_supplementaryViews objectForKey: key]];
+    }
+    return result;
+}
+
+#pragma mark - Selection
+
+- (void) _refreshItemSelection {
+    for (NSIndexPath *path in _itemsByIndexPath)
+        [[_itemsByIndexPath objectForKey: path] setSelected: [_selectionIndexPaths containsObject: path]];
+}
+
+- (void) selectItemsAtIndexPaths: (NSSet *) indexPaths
+                  scrollPosition: (NSCollectionViewScrollPosition) scrollPosition {
+    if (!_isSelectable)
+        return;
+    if ([_delegate respondsToSelector: @selector(collectionView:shouldSelectItemsAtIndexPaths:)])
+        indexPaths = [_delegate collectionView: self shouldSelectItemsAtIndexPaths: indexPaths];
+    if ([indexPaths count] == 0)
+        return;
+
+    NSMutableSet *selection = _allowsMultipleSelection ? [[_selectionIndexPaths mutableCopy] autorelease]
+                                                       : [NSMutableSet set];
+    if (selection == nil)
+        selection = [NSMutableSet set];
+    if (_allowsMultipleSelection)
+        [selection unionSet: indexPaths];
+    else
+        [selection addObject: [indexPaths anyObject]];
+
+    NSMutableSet *added = [[selection mutableCopy] autorelease];
+    [added minusSet: _selectionIndexPaths];
+    NSMutableSet *removed = [[_selectionIndexPaths mutableCopy] autorelease];
+    [removed minusSet: selection];
+
+    [self setSelectionIndexPaths: selection];
+    if ([removed count] > 0 &&
+        [_delegate respondsToSelector: @selector(collectionView:didDeselectItemsAtIndexPaths:)])
+        [_delegate collectionView: self didDeselectItemsAtIndexPaths: removed];
+    if ([added count] > 0 &&
+        [_delegate respondsToSelector: @selector(collectionView:didSelectItemsAtIndexPaths:)])
+        [_delegate collectionView: self didSelectItemsAtIndexPaths: added];
+    if (scrollPosition != NSCollectionViewScrollPositionNone)
+        [self scrollToItemsAtIndexPaths: indexPaths scrollPosition: scrollPosition];
+}
+
+- (void) deselectItemsAtIndexPaths: (NSSet *) indexPaths {
+    if ([_delegate respondsToSelector: @selector(collectionView:shouldDeselectItemsAtIndexPaths:)])
+        indexPaths = [_delegate collectionView: self shouldDeselectItemsAtIndexPaths: indexPaths];
+    NSMutableSet *removed = [[indexPaths mutableCopy] autorelease];
+    [removed intersectSet: _selectionIndexPaths];
+    if ([removed count] == 0)
+        return;
+
+    NSMutableSet *selection = [[_selectionIndexPaths mutableCopy] autorelease];
+    [selection minusSet: removed];
+    [self setSelectionIndexPaths: selection];
+    if ([_delegate respondsToSelector: @selector(collectionView:didDeselectItemsAtIndexPaths:)])
+        [_delegate collectionView: self didDeselectItemsAtIndexPaths: removed];
+}
+
+- (void) scrollToItemsAtIndexPaths: (NSSet *) indexPaths
+                    scrollPosition: (NSCollectionViewScrollPosition) scrollPosition {
+    NSRect rect = NSZeroRect;
+    BOOL first = YES;
+    for (NSIndexPath *path in indexPaths) {
+        NSCollectionViewLayoutAttributes *attributes = [_collectionViewLayout layoutAttributesForItemAtIndexPath: path];
+        if (attributes == nil)
+            continue;
+        rect = first ? [attributes frame] : NSUnionRect(rect, [attributes frame]);
+        first = NO;
+    }
+    if (!first)
+        [self scrollRectToVisible: rect];
+}
+
+- (BOOL) becomeFirstResponder {
+    return YES;
 }
 
 - (void) mouseDown: (NSEvent *) event {
@@ -1244,566 +865,76 @@ static NSInteger compareZIndex(id first, id second, void *context)
         [super mouseDown: event];
         return;
     }
-    if ([[self window] firstResponder] != self)
-        [[self window] makeFirstResponder: self];
+    [[self window] makeFirstResponder: self];
+
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
-    NSEventModifierFlags flags = [event modifierFlags];
-    BOOL toggle = (flags & NSEventModifierFlagCommand) != 0, extend = (flags & NSEventModifierFlagShift) != 0;
     NSIndexPath *path = [self indexPathForItemAtPoint: point];
-    if (path != nil) {
-        // The first click selected the item; a double click is the item's (or its view's) to handle
-        if ([event clickCount] > 1)
+    if (path == nil) {
+        if (![self allowsEmptySelection])
             return;
-        [self _clickItemAtIndexPath: path toggle: toggle extend: extend event: event];
-    } else
-        [self _rubberBandFrom: point toggle: toggle extend: extend];
-}
-
-- (void) keyDown: (NSEvent *) event {
-    if (_isSelectable)
-        [self interpretKeyEvents: [NSArray arrayWithObject: event]];
-    else
-        [super keyDown: event];
-}
-
-typedef enum { MoveLeft, MoveRight, MoveUp, MoveDown } MoveDirection;
-
-// The item next to the given one on screen: within its row for left and right, in the nearest row above or below
-// (the item whose middle is closest) for up and down
-- (NSIndexPath *) _indexPathFrom: (NSIndexPath *) from direction: (MoveDirection) direction {
-    NSRect current = [[self layoutAttributesForItemAtIndexPath: from] frame];
-    if (NSIsEmptyRect(current))
-        return nil;
-    NSRect bounds = [self bounds];
-    NSRect search;
-    switch (direction) {
-    case MoveLeft:
-        search = NSMakeRect(NSMinX(bounds), NSMinY(current), NSMinX(current) - NSMinX(bounds), NSHeight(current));
-        break;
-    case MoveRight:
-        search = NSMakeRect(NSMaxX(current), NSMinY(current), NSMaxX(bounds) - NSMaxX(current), NSHeight(current));
-        break;
-    case MoveUp:
-        search = NSMakeRect(NSMinX(bounds), NSMinY(bounds), NSWidth(bounds), NSMinY(current) - NSMinY(bounds));
-        break;
-    default:
-        search = NSMakeRect(NSMinX(bounds), NSMaxY(current), NSWidth(bounds), NSMaxY(bounds) - NSMaxY(current));
-        break;
-    }
-    NSArray *elements = [_collectionViewLayout layoutAttributesForElementsInRect: search];
-    NSCollectionViewLayoutAttributes *best = nil;
-    for (NSCollectionViewLayoutAttributes *a in elements) {
-        if (a.representedElementCategory != NSCollectionElementCategoryItem || [a.indexPath isEqual: from])
-            continue;
-        NSRect frame = a.frame;
-        switch (direction) {
-        case MoveLeft:
-            if (NSMaxX(frame) <= NSMinX(current) && NSMaxY(frame) > NSMinY(current) && NSMinY(frame) < NSMaxY(current) &&
-                (best == nil || NSMaxX(frame) > NSMaxX(best.frame)))
-                best = a;
-            break;
-        case MoveRight:
-            if (NSMinX(frame) >= NSMaxX(current) && NSMaxY(frame) > NSMinY(current) && NSMinY(frame) < NSMaxY(current) &&
-                (best == nil || NSMinX(frame) < NSMinX(best.frame)))
-                best = a;
-            break;
-        case MoveUp:
-            if (NSMaxY(frame) <= NSMinY(current) &&
-                (best == nil || NSMaxY(frame) > NSMaxY(best.frame) ||
-                 (NSMaxY(frame) == NSMaxY(best.frame) &&
-                  fabs(NSMidX(frame) - NSMidX(current)) < fabs(NSMidX(best.frame) - NSMidX(current)))))
-                best = a;
-            break;
-        default:
-            if (NSMinY(frame) >= NSMaxY(current) &&
-                (best == nil || NSMinY(frame) < NSMinY(best.frame) ||
-                 (NSMinY(frame) == NSMinY(best.frame) &&
-                  fabs(NSMidX(frame) - NSMidX(current)) < fabs(NSMidX(best.frame) - NSMidX(current)))))
-                best = a;
-            break;
-        }
-    }
-    return best.indexPath;
-}
-
-// Every index path from one to the other, both included, in index order
-- (NSSet *) _indexPathsFrom: (NSIndexPath *) first to: (NSIndexPath *) last {
-    if ([first compare: last] == NSOrderedDescending) {
-        NSIndexPath *swap = first;
-        first = last;
-        last = swap;
-    }
-    NSMutableSet *paths = [NSMutableSet set];
-    for (NSInteger section = first.section; section <= last.section; section++) {
-        NSInteger count = [self numberOfItemsInSection: section];
-        NSInteger start = section == first.section ? first.item : 0;
-        NSInteger end = section == last.section ? last.item : count - 1;
-        for (NSInteger item = start; item <= end && item < count; item++)
-            [paths addObject: [NSIndexPath indexPathForItem: item inSection: section]];
-    }
-    return paths;
-}
-
-// An arrow key: the selection moves to the next item, deselecting first; with shift it becomes the range from where
-// it started to the new item (both Macs, darling's tests/collection-view.md)
-- (void) _moveSelection: (MoveDirection) direction extend: (BOOL) extend {
-    NSSet *selection = [self selectionIndexPaths];
-    if (!_isSelectable || [selection count] == 0)
-        return;
-    NSIndexPath *lead = _selectionLead;
-    if (lead == nil || ![selection containsObject: lead])
-        lead = [[[selection allObjects] sortedArrayUsingSelector: @selector(compare:)] lastObject];
-    NSIndexPath *target = [self _indexPathFrom: lead direction: direction];
-    if (target == nil)
-        return;
-
-    if (extend && _allowsMultipleSelection) {
-        NSIndexPath *anchor = _selectionAnchor;
-        if (anchor == nil || ![selection containsObject: anchor])
-            anchor = lead;
-        NSSet *range = [self _indexPathsFrom: anchor to: target];
-        NSMutableSet *leaving = [[[self _indexPathsFrom: anchor to: lead] mutableCopy] autorelease];
-        [leaving minusSet: range];
-        [leaving intersectSet: selection];
-        [self _userRemove: leaving];
-        [self _userAdd: range];
-        [self _setAnchor: anchor lead: target];
-    } else {
-        NSMutableSet *others = [[selection mutableCopy] autorelease];
-        [others removeObject: target];
-        [self _userRemove: others];
-        [self _userAdd: [NSSet setWithObject: target]];
-        [self _setAnchor: target lead: target];
-    }
-    [self scrollToItemsAtIndexPaths: [NSSet setWithObject: target]
-                     scrollPosition: NSCollectionViewScrollPositionNearestHorizontalEdge];
-}
-
-- (void) moveLeft: (id) sender {
-    [self _moveSelection: MoveLeft extend: NO];
-}
-- (void) moveRight: (id) sender {
-    [self _moveSelection: MoveRight extend: NO];
-}
-- (void) moveUp: (id) sender {
-    [self _moveSelection: MoveUp extend: NO];
-}
-- (void) moveDown: (id) sender {
-    [self _moveSelection: MoveDown extend: NO];
-}
-- (void) moveLeftAndModifySelection: (id) sender {
-    [self _moveSelection: MoveLeft extend: YES];
-}
-- (void) moveRightAndModifySelection: (id) sender {
-    [self _moveSelection: MoveRight extend: YES];
-}
-- (void) moveUpAndModifySelection: (id) sender {
-    [self _moveSelection: MoveUp extend: YES];
-}
-- (void) moveDownAndModifySelection: (id) sender {
-    [self _moveSelection: MoveDown extend: YES];
-}
-
-// Only when the view is selectable and allows multiple selection (the documented contract; both Macs agree)
-- (IBAction) selectAll: (id) sender {
-    if (!_allowsMultipleSelection)
-        return;
-    [self _userSelectIndexPaths: [self _allIndexPaths] byExtending: YES];
-}
-
-- (IBAction) deselectAll: (id) sender {
-    [self _userDeselectIndexPaths: [self selectionIndexPaths]];
-}
-
-#pragma mark - Dragging source
-
-- (BOOL) _delegateProvidesDragData {
-    return [_delegate respondsToSelector: @selector(collectionView:pasteboardWriterForItemAtIndexPath:)] ||
-           [_delegate respondsToSelector: @selector(collectionView:writeItemsAtIndexPaths:toPasteboard:)];
-}
-
-static NSInteger compareIndexPaths(id first, id second, void *context)
-{
-    return [(NSIndexPath *) first compare: (NSIndexPath *) second];
-}
-
-// Where an item is dragged from: its view where it shows, or where the layout puts it
-- (NSRect) _draggingFrameForItemAtIndexPath: (NSIndexPath *) path {
-    NSCollectionViewItem *item = [_loadedItems objectForKey: path];
-    if ([item view] != nil && [[item view] superview] == self)
-        return [[item view] frame];
-    return [self layoutAttributesForItemAtIndexPath: path].frame;
-}
-
-// A picture of an item's view, or nil when it isn't shown
-- (NSImage *) _draggingImageForItemAtIndexPath: (NSIndexPath *) path {
-    NSView *view = [[_loadedItems objectForKey: path] view];
-    NSRect bounds = [view bounds];
-    if (view == nil || NSIsEmptyRect(bounds))
-        return nil;
-    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect: bounds];
-    if (rep == nil)
-        return nil;
-    [view cacheDisplayInRect: bounds toBitmapImageRep: rep];
-    NSImage *image = [[[NSImage alloc] initWithSize: bounds.size] autorelease];
-    [image addRepresentation: rep];
-    return image;
-}
-
-// Starts dragging the selected items if the delegate lets them be dragged and provides their data: one dragging
-// item per item with a pasteboard writer, in index path order, framed where the item is. Returns whether it did.
-- (BOOL) _dragSelectionWithEvent: (NSEvent *) down {
-    NSSet *selection = [self selectionIndexPaths];
-    if ([selection count] == 0)
-        return NO;
-    if ([_delegate respondsToSelector: @selector(collectionView:canDragItemsAtIndexPaths:withEvent:)] &&
-        ![_delegate collectionView: self canDragItemsAtIndexPaths: selection withEvent: down])
-        return NO;
-    NSArray *paths = [[selection allObjects] sortedArrayUsingFunction: compareIndexPaths context: NULL];
-
-    NSMutableArray *items = [NSMutableArray array];
-    NSMutableSet *dragged = [NSMutableSet set];
-    BOOL writers = [_delegate respondsToSelector: @selector(collectionView:pasteboardWriterForItemAtIndexPath:)];
-    NSPasteboard *pasteboard = [NSPasteboard pasteboardWithName: NSPasteboardNameDrag];
-    if (!writers && ![_delegate collectionView: self writeItemsAtIndexPaths: selection toPasteboard: pasteboard])
-        return NO;
-    for (NSIndexPath *path in paths) {
-        id<NSPasteboardWriting> writer = nil;
-        if (writers && (writer = [_delegate collectionView: self pasteboardWriterForItemAtIndexPath: path]) == nil)
-            continue;
-        NSRect frame = [self _draggingFrameForItemAtIndexPath: path];
-        if (NSIsEmptyRect(frame))
-            continue;
-        NSDraggingItem *item = [[[NSDraggingItem alloc] initWithPasteboardWriter: writer] autorelease];
-        [item setDraggingFrame: frame contents: [self _draggingImageForItemAtIndexPath: path]];
-        [items addObject: item];
-        [dragged addObject: path];
-    }
-    if ([items count] == 0)
-        return NO;
-
-    [_draggedIndexPaths release];
-    _draggedIndexPaths = [dragged copy];
-    if (writers)
-        [self beginDraggingSessionWithItems: items event: down source: self];
-    else {
-        // The delegate wrote the data itself: the items only show what is dragged
-        NSDraggingSession *session = [[[NSDraggingSession alloc] _initWithItems: items
-                                                                           view: self
-                                                                          event: down
-                                                                         source: self
-                                                                     pasteboard: pasteboard] autorelease];
-        [session _scheduleStart];
-    }
-    return YES;
-}
-
-- (void) setDraggingSourceOperationMask: (NSDragOperation) mask forLocal: (BOOL) localDestination {
-    if (localDestination)
-        _localDragMaskInverted = ~mask;
-    else
-        _outsideDragMask = mask;
-}
-
-// Every operation within the application and none outside it until set (the documented default; both Macs agree)
-- (NSDragOperation) draggingSession: (NSDraggingSession *) session
-    sourceOperationMaskForDraggingContext: (NSDraggingContext) context
-{
-    return context == NSDraggingContextWithinApplication ? ~_localDragMaskInverted : _outsideDragMask;
-}
-
-- (NSDragOperation) draggingSourceOperationMaskForLocal: (BOOL) local {
-    return local ? ~_localDragMaskInverted : _outsideDragMask;
-}
-
-- (void) draggingSession: (NSDraggingSession *) session willBeginAtPoint: (NSPoint) screenPoint {
-    if ([_delegate respondsToSelector: @selector(collectionView:draggingSession:willBeginAtPoint:forItemsAtIndexPaths:)])
-        [_delegate collectionView: self
-                  draggingSession: session
-                 willBeginAtPoint: screenPoint
-             forItemsAtIndexPaths: _draggedIndexPaths];
-}
-
-- (void) draggingSession: (NSDraggingSession *) session
-            endedAtPoint: (NSPoint) screenPoint
-               operation: (NSDragOperation) operation
-{
-    if ([_delegate respondsToSelector: @selector(collectionView:draggingSession:endedAtPoint:dragOperation:)])
-        [_delegate collectionView: self draggingSession: session endedAtPoint: screenPoint dragOperation: operation];
-    [_draggedIndexPaths release];
-    _draggedIndexPaths = nil;
-}
-
-#pragma mark - Drop target
-
-// Shows where a drop would go: the item it would go on as the drop target, or a bar in the gap it would go to
-- (void) _showDropAtIndexPath: (NSIndexPath *) path operation: (NSCollectionViewDropOperation) operation {
-    NSCollectionViewItem *target =
-        path != nil && operation == NSCollectionViewDropOn ? [_loadedItems objectForKey: path] : nil;
-    if (target != _dropTargetItem) {
-        if (_dropTargetItem.highlightState == NSCollectionViewItemHighlightAsDropTarget)
-            _dropTargetItem.highlightState = NSCollectionViewItemHighlightNone;
-        [_dropTargetItem release];
-        _dropTargetItem = [target retain];
-        _dropTargetItem.highlightState = NSCollectionViewItemHighlightAsDropTarget;
-    }
-
-    NSCollectionViewLayoutAttributes *gap = nil;
-    if (path != nil && operation == NSCollectionViewDropBefore)
-        gap = [_collectionViewLayout layoutAttributesForInterItemGapBeforeIndexPath: path];
-    if (gap == nil || NSIsEmptyRect(gap.frame)) {
-        [_dropGapIndicator removeFromSuperview];
-        [_dropGapIndicator release];
-        _dropGapIndicator = nil;
+        [self deselectItemsAtIndexPaths: [[_selectionIndexPaths copy] autorelease]];
         return;
     }
-    if (_dropGapIndicator == nil)
-        _dropGapIndicator = [[_NSCollectionViewDropGapIndicator alloc] initWithFrame: gap.frame];
-    else
-        [_dropGapIndicator setFrame: gap.frame];
-    if ([_dropGapIndicator superview] != self)
-        [self addSubview: _dropGapIndicator positioned: NSWindowAbove relativeTo: nil];
-    [_dropGapIndicator setNeedsDisplay: YES];
-}
 
-- (void) _setDropIndexPath: (NSIndexPath *) path
-                 operation: (NSCollectionViewDropOperation) operation
-             dragOperation: (NSDragOperation) dragOperation
-{
-    [path retain];
-    [_dropIndexPath release];
-    _dropIndexPath = path;
-    _dropOperation = operation;
-    _dropDragOperation = dragOperation;
-    [self _showDropAtIndexPath: dragOperation != NSDragOperationNone ? path : nil operation: operation];
-}
-
-// Proposes the drop the layout finds at the drag's location (on an item, or before the item after a gap) and lets
-// the delegate validate or change it
-- (NSDragOperation) _validateDrop: (id<NSDraggingInfo>) info {
-    NSIndexPath *path = nil;
-    NSCollectionViewDropOperation operation = NSCollectionViewDropOn;
-    NSDragOperation result = NSDragOperationNone;
-    if ([_delegate respondsToSelector: @selector(collectionView:validateDrop:proposedIndexPath:dropOperation:)]) {
-        [self _prepareLayoutIfNeeded];
-        NSPoint point = [self convertPoint: [info draggingLocation] fromView: nil];
-        NSCollectionViewLayoutAttributes *target = [_collectionViewLayout layoutAttributesForDropTargetAtPoint: point];
-        if (target.indexPath != nil) {
-            path = target.indexPath;
-            operation = target.representedElementCategory == NSCollectionElementCategoryItem ? NSCollectionViewDropOn
-                                                                                              : NSCollectionViewDropBefore;
-            result = [_delegate collectionView: self
-                                  validateDrop: info
-                             proposedIndexPath: &path
-                                 dropOperation: &operation];
-        }
-    }
-    [self _setDropIndexPath: path operation: operation dragOperation: result];
-    return result;
-}
-
-- (NSDragOperation) draggingEntered: (id<NSDraggingInfo>) info {
-    return [self _validateDrop: info];
-}
-
-- (NSDragOperation) draggingUpdated: (id<NSDraggingInfo>) info {
-    return [self _validateDrop: info];
-}
-
-- (void) draggingExited: (id<NSDraggingInfo>) info {
-    [self _setDropIndexPath: nil operation: NSCollectionViewDropOn dragOperation: NSDragOperationNone];
-}
-
-- (BOOL) prepareForDragOperation: (id<NSDraggingInfo>) info {
-    return YES;
-}
-
-- (BOOL) performDragOperation: (id<NSDraggingInfo>) info {
-    if (_dropDragOperation == NSDragOperationNone || _dropIndexPath == nil ||
-        ![_delegate respondsToSelector: @selector(collectionView:acceptDrop:indexPath:dropOperation:)])
-        return NO;
-    return [_delegate collectionView: self
-                          acceptDrop: info
-                           indexPath: _dropIndexPath
-                       dropOperation: (NSCollectionViewDropOperation) _dropOperation];
-}
-
-// QUIRK: the drop target stays shown through performDragOperation: and concludeDragOperation: and goes at
-// draggingEnded:. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2; darling's tests/collection-view.md).
-// Test: appkit-collection-view-drag.m test_drop_target_highlight
-- (void) concludeDragOperation: (id<NSDraggingInfo>) info {
-}
-
-- (void) draggingEnded: (id<NSDraggingInfo>) info {
-    [self _setDropIndexPath: nil operation: NSCollectionViewDropOn dragOperation: NSDragOperationNone];
-}
-
-- (void) registerClass: (Class) itemClass forItemWithIdentifier: (NSString *) identifier {
-    if (_itemClasses == nil)
-        _itemClasses = [[NSMutableDictionary alloc] init];
-    if (itemClass != Nil) {
-        [_itemClasses setObject: itemClass forKey: identifier];
-        [_itemNibs removeObjectForKey: identifier];
-    } else
-        [_itemClasses removeObjectForKey: identifier];
-}
-
-- (void) registerNib: (NSNib *) nib forItemWithIdentifier: (NSString *) identifier {
-    if (_itemNibs == nil)
-        _itemNibs = [[NSMutableDictionary alloc] init];
-    if (nib != nil) {
-        [_itemNibs setObject: nib forKey: identifier];
-        [_itemClasses removeObjectForKey: identifier];
-    } else
-        [_itemNibs removeObjectForKey: identifier];
-}
-
-// A hidden item made for the same identifier is reused (after -prepareForReuse); otherwise a new one comes from the
-// class or nib registered for the identifier
-- (NSCollectionViewItem *) makeItemWithIdentifier: (NSString *) identifier
-                                     forIndexPath: (NSIndexPath *) indexPath
-{
-    NSMutableArray *queue = [_reuseQueues objectForKey: identifier];
-    if ([queue count] > 0) {
-        NSCollectionViewItem *item = [[[queue objectAtIndex: 0] retain] autorelease];
-        [queue removeObjectAtIndex: 0];
-        [item prepareForReuse];
-        return item;
-    }
-
-    NSCollectionViewItem *item = nil;
-    Class itemClass = [_itemClasses objectForKey: identifier];
-    NSNib *nib = [_itemNibs objectForKey: identifier];
-    if (itemClass != Nil)
-        item = [[[itemClass alloc] init] autorelease];
-    else if (nib != nil) {
-        NSArray *objects = nil;
-        if ([nib instantiateWithOwner: nil topLevelObjects: &objects])
-            for (id object in objects)
-                if ([object isKindOfClass: [NSCollectionViewItem class]]) {
-                    item = object;
-                    break;
-                }
-        if (item == nil)
-            [NSException raise: NSInternalInconsistencyException
-                        format: @"-[%@ %s]: the nib registered for identifier %@ has no collection view item",
-                                [self class], sel_getName(_cmd), identifier];
-    } else
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ %s]: no item class or nib registered for identifier %@",
-                            [self class], sel_getName(_cmd), identifier];
-
-    if (_itemIdentifiers == nil)
-        _itemIdentifiers = [[NSMutableDictionary alloc] init];
-    [_itemIdentifiers setObject: identifier forKey: [NSValue valueWithNonretainedObject: item]];
-    return item;
-}
-
-- (void) _registerSupplementarySource: (id) source
-                                isClass: (BOOL) isClass
-                                forKind: (NSCollectionViewSupplementaryElementKind) kind
-                         withIdentifier: (NSUserInterfaceItemIdentifier) identifier
-{
-    if (kind == nil || identifier == nil)
-        return;
-    NSString *key = cvSuppRegKey(kind, identifier);
-    _NSCollectionViewSupplementaryState *state = cvSuppState(self, source != nil);
-    if (state == nil)
-        return;
-    NSMutableDictionary *primary = isClass ? state->classes : state->nibs;
-    NSMutableDictionary *secondary = isClass ? state->nibs : state->classes;
-    if (source != nil) {
-        [state->reuseQueues removeObjectForKey: key];
-        [primary setObject: source forKey: key];
-        [secondary removeObjectForKey: key];
-        _NSCollectionViewSupplementaryToken *token = [[[_NSCollectionViewSupplementaryToken alloc] initWithRegKey: key] autorelease];
-        [state->tokens setObject: token forKey: key];
-    } else if ([primary objectForKey: key] != nil) {
-        [state->reuseQueues removeObjectForKey: key];
-        [primary removeObjectForKey: key];
-        [state->tokens removeObjectForKey: key];
+    BOOL extend = _allowsMultipleSelection && ([event modifierFlags] & (NSCommandKeyMask | NSShiftKeyMask));
+    if (extend && [_selectionIndexPaths containsObject: path]) {
+        if ([_selectionIndexPaths count] > 1 || [self allowsEmptySelection])
+            [self deselectItemsAtIndexPaths: [NSSet setWithObject: path]];
+    } else if (extend) {
+        [self selectItemsAtIndexPaths: [NSSet setWithObject: path]
+                       scrollPosition: NSCollectionViewScrollPositionNone];
+    } else if (![_selectionIndexPaths containsObject: path] || [_selectionIndexPaths count] > 1) {
+        // A plain click replaces the selection.
+        BOOL multiple = _allowsMultipleSelection;
+        _allowsMultipleSelection = NO;
+        [self selectItemsAtIndexPaths: [NSSet setWithObject: path]
+                       scrollPosition: NSCollectionViewScrollPositionNone];
+        _allowsMultipleSelection = multiple;
     }
 }
 
-- (void) registerClass: (Class) viewClass
-    forSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind
-                withIdentifier: (NSUserInterfaceItemIdentifier) identifier
-{
-    [self _registerSupplementarySource: viewClass isClass: YES forKind: kind withIdentifier: identifier];
+#pragma mark - Updates
+
+- (void) insertSections: (NSIndexSet *) sections {
+    [self _scheduleReload];
 }
 
-- (void) registerNib: (NSNib *) nib
-    forSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind
-                withIdentifier: (NSUserInterfaceItemIdentifier) identifier
-{
-    [self _registerSupplementarySource: nib isClass: NO forKind: kind withIdentifier: identifier];
+- (void) deleteSections: (NSIndexSet *) sections {
+    [self _scheduleReload];
 }
 
-// A supplementary view that is made for an index path starts at the frame the layout gives it (macOS does the same)
-- (void) _placeSupplementaryView: (NSView *) view
-                          ofKind: (NSCollectionViewSupplementaryElementKind) kind
-                     atIndexPath: (NSIndexPath *) indexPath
-{
-    NSCollectionViewLayoutAttributes *attributes = indexPath != nil ?
-        [_collectionViewLayout layoutAttributesForSupplementaryViewOfKind: kind atIndexPath: indexPath] : nil;
-
-    if (attributes != nil)
-        [view setFrame: attributes.frame];
+- (void) reloadSections: (NSIndexSet *) sections {
+    [self _scheduleReload];
 }
 
-- (NSView *) makeSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) elementKind
-                          withIdentifier: (NSUserInterfaceItemIdentifier) identifier
-                            forIndexPath: (NSIndexPath *) indexPath
-{
-    if (elementKind == nil || identifier == nil)
-        return nil;
-    NSString *key = cvSuppRegKey(elementKind, identifier);
-    _NSCollectionViewSupplementaryState *state = cvSuppState(self, NO);
-    // QUIRK: asking for a supplementary view whose kind and identifier were not registered raises
-    // NSInternalInconsistencyException (registered views give nil only when the layout has none to make).
-    // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2; request made with a layout that
-    // supplies a header for the section).
-    // Test: appkit-collection-view-coder-supplementary.m test_supplementary_views_and_recycling
-    if (state == nil || ([state->classes objectForKey: key] == nil && [state->nibs objectForKey: key] == nil))
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"could not dequeue a view of kind: %@ with identifier %@ - must register a nib or a class for the identifier",
-                            elementKind, identifier];
+- (void) insertItemsAtIndexPaths: (NSSet *) indexPaths {
+    [self _scheduleReload];
+}
 
-    NSMutableArray *queue = [state->reuseQueues objectForKey: key];
-    if ([queue count] > 0) {
-        NSView *view = [[[queue objectAtIndex: 0] retain] autorelease];
-        [queue removeObjectAtIndex: 0];
-        [view prepareForReuse];
-        [view setHidden: NO];
-        [self _placeSupplementaryView: view ofKind: elementKind atIndexPath: indexPath];
-        return view;
-    }
+- (void) deleteItemsAtIndexPaths: (NSSet *) indexPaths {
+    [self _scheduleReload];
+}
 
-    Class viewClass = [state->classes objectForKey: key];
-    NSNib *nib = [state->nibs objectForKey: key];
-    NSView *view = nil;
-    if (viewClass != Nil) {
-        view = [[[viewClass alloc] initWithFrame: NSZeroRect] autorelease];
-    } else if (nib != nil) {
-        NSArray *objects = nil;
-        if ([nib instantiateWithOwner: nil topLevelObjects: &objects]) {
-            for (id object in objects) {
-                if ([object isKindOfClass: [NSView class]]) {
-                    view = object;
-                    break;
-                }
-            }
-        }
+- (void) reloadItemsAtIndexPaths: (NSSet *) indexPaths {
+    [self _scheduleReload];
+}
+
+- (void) performBatchUpdates: (void (^)(void)) updates
+           completionHandler: (void (^)(BOOL finished)) completionHandler {
+    _batchUpdateDepth++;
+    @try {
+        if (updates != NULL)
+            updates();
+    } @finally {
+        _batchUpdateDepth--;
     }
-    if (view != nil) {
-        if ([view identifier] == nil)
-            [view setIdentifier: identifier];
-        _NSCollectionViewSupplementaryToken *token = [state->tokens objectForKey: key];
-        if (token != nil)
-            objc_setAssociatedObject(view, &kCVSuppViewTokenKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [self _placeSupplementaryView: view ofKind: elementKind atIndexPath: indexPath];
-    }
-    return view;
+    if (_batchUpdateDepth == 0 && _needsReload)
+        [self reloadData];
+    if (completionHandler != NULL)
+        completionHandler(YES);
+}
+
+- (void) setDraggingSourceOperationMask: (NSDragOperation) dragOperationMask forLocal: (BOOL) localDestination {
 }
 
 @end

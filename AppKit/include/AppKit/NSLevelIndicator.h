@@ -21,25 +21,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSliderCell.h>
 #import <AppKit/NSLevelIndicatorCell.h>
 
-typedef NS_ENUM(NSInteger, NSLevelIndicatorPlaceholderVisibility) {
-    NSLevelIndicatorPlaceholderVisibilityAutomatic = 0,
-    NSLevelIndicatorPlaceholderVisibilityAlways = 1,
-    NSLevelIndicatorPlaceholderVisibilityWhileEditing = 2,
-};
+@class NSImage, NSColor;
 
-@interface NSLevelIndicator : NSControl
+@interface NSLevelIndicator : NSControl {
+    NSImage *_ratingImage;
+    NSImage *_ratingPlaceholderImage;
+    NSColor *_warningFillColor;
+}
 
-@property NSLevelIndicatorStyle levelIndicatorStyle;
-@property(nullable, strong) NSImage *ratingImage;
-@property(nullable, strong) NSImage *ratingPlaceholderImage;
-@property double minValue;
-@property double maxValue;
+- (NSLevelIndicatorStyle) levelIndicatorStyle;
+- (void) setLevelIndicatorStyle: (NSLevelIndicatorStyle) style;
+- (NSImage *) ratingImage;
+- (void) setRatingImage: (NSImage *) image;
+- (NSImage *) ratingPlaceholderImage;
+- (void) setRatingPlaceholderImage: (NSImage *) image;
+- (NSColor *) warningFillColor;
+- (void) setWarningFillColor: (NSColor *) color;
+
+- (double) minValue;
+- (double) maxValue;
 - (double) warningValue;
 - (double) criticalValue;
 - (int) numberOfTickMarks;
 - (int) numberOfMajorTickMarks;
 - (NSTickMarkPosition) tickMarkPosition;
 
+- (void) setMinValue: (double) value;
+- (void) setMaxValue: (double) value;
 - (void) setWarningValue: (double) value;
 - (void) setCriticalValue: (double) value;
 - (void) setNumberOfTickMarks: (int) count;

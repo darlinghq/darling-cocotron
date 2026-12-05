@@ -18,16 +18,11 @@
 */
 
 #import <AppKit/NSView.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSCell.h>
 
 @class NSImage;
 
 typedef NS_ENUM(NSInteger, NSVisualEffectMaterial) {
-    NSVisualEffectMaterialAppearanceBased = 0,
-    NSVisualEffectMaterialLight = 1,
-    NSVisualEffectMaterialDark = 2,
-    NSVisualEffectMaterialMediumLight = 8,
-    NSVisualEffectMaterialUltraDark = 9,
     NSVisualEffectMaterialTitlebar = 3,
     NSVisualEffectMaterialSelection = 4,
     NSVisualEffectMaterialMenu = 5,
@@ -42,30 +37,42 @@ typedef NS_ENUM(NSInteger, NSVisualEffectMaterial) {
     NSVisualEffectMaterialContentBackground = 18,
     NSVisualEffectMaterialUnderWindowBackground = 21,
     NSVisualEffectMaterialUnderPageBackground = 22,
+    NSVisualEffectMaterialAppearanceBased = 0,
+    NSVisualEffectMaterialLight = 1,
+    NSVisualEffectMaterialDark = 2,
+    NSVisualEffectMaterialMediumLight = 8,
+    NSVisualEffectMaterialUltraDark = 9,
 };
 
 typedef NS_ENUM(NSInteger, NSVisualEffectBlendingMode) {
-    NSVisualEffectBlendingModeBehindWindow = 0,
-    NSVisualEffectBlendingModeWithinWindow = 1,
+    NSVisualEffectBlendingModeBehindWindow,
+    NSVisualEffectBlendingModeWithinWindow,
 };
 
 typedef NS_ENUM(NSInteger, NSVisualEffectState) {
-    NSVisualEffectStateFollowsWindowActiveState = 0,
-    NSVisualEffectStateActive = 1,
-    NSVisualEffectStateInactive = 2,
+    NSVisualEffectStateFollowsWindowActiveState,
+    NSVisualEffectStateActive,
+    NSVisualEffectStateInactive,
 };
 
 @interface NSVisualEffectView : NSView {
-    NSVisualEffectMaterial _material;
-    NSVisualEffectBlendingMode _blendingMode;
-    NSVisualEffectState _state;
-    NSImage *_maskImage;
-    BOOL _emphasized;
-    NS_LEGACY_IVAR_PAD(_NSVisualEffectViewReserved, 40)
+    NSVisualEffectMaterial _vevMaterial;
+    NSVisualEffectBlendingMode _vevBlendingMode;
+    NSVisualEffectState _vevState;
+    NSImage *_vevMaskImage;
+    BOOL _vevEmphasized;
 }
-@property NSVisualEffectMaterial material;
-@property NSVisualEffectBlendingMode blendingMode;
-@property NSVisualEffectState state;
-@property(strong, nullable) NSImage *maskImage;
-@property(getter=isEmphasized) BOOL emphasized;
+
+- (NSVisualEffectMaterial) material;
+- (void) setMaterial: (NSVisualEffectMaterial) value;
+- (NSBackgroundStyle) interiorBackgroundStyle;
+- (NSVisualEffectBlendingMode) blendingMode;
+- (void) setBlendingMode: (NSVisualEffectBlendingMode) value;
+- (NSVisualEffectState) state;
+- (void) setState: (NSVisualEffectState) value;
+- (NSImage *) maskImage;
+- (void) setMaskImage: (NSImage *) value;
+- (BOOL) isEmphasized;
+- (void) setEmphasized: (BOOL) value;
+
 @end

@@ -18,20 +18,20 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
-@class NSImage, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, UTType;
+@class NSImage, NSView, NSRunningApplication, NSAppleEventDescriptor;
 
-NS_ASSUME_NONNULL_BEGIN
+#ifndef NSWorkspaceLaunchOptions_DEFINED_BY_DARLING
+#define NSWorkspaceLaunchOptions_DEFINED_BY_DARLING 1
+typedef NSUInteger NSWorkspaceLaunchOptions;
+#endif
 
 APPKIT_EXPORT NSString *const NSWorkspaceApplicationKey;
 
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 
 APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
-APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
-APPKIT_EXPORT NSString *const NSWorkspaceMoveOperation;
 
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationAppleEvent;
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationArguments;
@@ -48,112 +48,69 @@ APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidWakeNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceWillSleepNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceSessionDidBecomeActiveNotification;
 APPKIT_EXPORT NSNotificationName const NSWorkspaceDidActivateApplicationNotification;
-APPKIT_EXPORT const NSNotificationName NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
 
 APPKIT_EXPORT NSNotificationName NSWorkspaceDidMountNotification;
 APPKIT_EXPORT NSNotificationName NSWorkspaceDidUnmountNotification;
 APPKIT_EXPORT NSNotificationName NSWorkspaceWillUnmountNotification;
 
-typedef NS_OPTIONS(NSUInteger, NSWorkspaceIconCreationOptions) {
-    NSExcludeQuickDrawElementsIconCreationOption = 1 << 1,
-    NSExclude10_4ElementsIconCreationOption = 1 << 2,
-};
-
-typedef NS_OPTIONS(NSUInteger, NSWorkspaceLaunchOptions) {
-    NSWorkspaceLaunchAndPrint = 0x00000002,
-    NSWorkspaceLaunchWithErrorPresentation = 0x00000040,
-    NSWorkspaceLaunchInhibitingBackgroundOnly = 0x00000080,
-    NSWorkspaceLaunchWithoutAddingToRecents = 0x00000100,
-    NSWorkspaceLaunchWithoutActivation = 0x00000200,
-    NSWorkspaceLaunchAsync = 0x00010000,
-    NSWorkspaceLaunchNewInstance = 0x00080000,
-    NSWorkspaceLaunchAndHide = 0x00100000,
-    NSWorkspaceLaunchAndHideOthers = 0x00200000,
-    NSWorkspaceLaunchDefault = NSWorkspaceLaunchAsync,
-};
-
-typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
-    NSWorkspaceAuthorizationTypeCreateSymbolicLink,
-    NSWorkspaceAuthorizationTypeSetAttributes,
-    NSWorkspaceAuthorizationTypeReplaceFile,
-};
+typedef NSUInteger NSWorkspaceIconCreationOptions;
 
 @interface NSWorkspace : NSObject {
     NSNotificationCenter *_notificationCenter;
-    NS_LEGACY_IVAR_PAD(_NSWorkspaceReserved, 12)
 }
 
-@property (class, readonly, retain, nonnull) NSWorkspace *sharedWorkspace;
++ (NSWorkspace *) sharedWorkspace;
 
 - (NSNotificationCenter *) notificationCenter;
 
-@property(readonly) BOOL accessibilityDisplayShouldDifferentiateWithoutColor;
-@property(readonly) BOOL accessibilityDisplayShouldIncreaseContrast;
-@property(readonly) BOOL accessibilityDisplayShouldReduceTransparency;
-@property(readonly) BOOL accessibilityDisplayShouldInvertColors;
-@property(readonly) BOOL accessibilityDisplayShouldReduceMotion;
-@property(readonly, getter=isVoiceOverEnabled) BOOL voiceOverEnabled;
-@property(readonly, getter=isSwitchControlEnabled) BOOL switchControlEnabled;
-
 - (NSImage *) iconForFile: (NSString *) path;
-- (nullable NSImage *) iconForFiles: (NSArray<NSString *> *) array;
+- (NSImage *) iconForFiles: (NSArray *) array;
 - (NSImage *) iconForFileType: (NSString *) type;
-- (nullable NSString *) localizedDescriptionForType: (NSString *) type;
+- (NSString *) localizedDescriptionForType: (NSString *) type;
 - (BOOL) filenameExtension: (NSString *) extension
             isValidForType: (NSString *) type;
-- (nullable NSString *) preferredFilenameExtensionForType: (NSString *) type;
+- (NSString *) preferredFilenameExtensionForType: (NSString *) type;
 - (BOOL) type: (NSString *) type conformsToType: (NSString *) conformsToType;
-- (nullable NSString *) typeOfFile: (NSString *) path error: (NSError **) error;
+- (NSString *) typeOfFile: (NSString *) path error: (NSError **) error;
 
 - (BOOL) openFile: (NSString *) path;
-- (BOOL) openFile: (NSString *) path withApplication: (nullable NSString *) application;
+- (BOOL) openFile: (NSString *) path withApplication: (NSString *) application;
 - (BOOL) openTempFile: (NSString *) path;
 - (BOOL) openFile: (NSString *) path
-        fromImage: (nullable NSImage *) image
+        fromImage: (NSImage *) image
                at: (NSPoint) point
-           inView: (nullable NSView *) view;
+           inView: (NSView *) view;
 - (BOOL) openFile: (NSString *) path
-        withApplication: (nullable NSString *) application
+        withApplication: (NSString *) application
           andDeactivate: (BOOL) deactivate;
 - (BOOL) openURL: (NSURL *) url;
-- (void) openURL: (NSURL *) url
-        configuration: (NSWorkspaceOpenConfiguration *) configuration
-    completionHandler: (void (^ _Nullable)(NSRunningApplication *_Nullable app, NSError *_Nullable error)) completionHandler;
-- (BOOL) openURLs: (NSArray<NSURL *> *) urls
-           withAppBundleIdentifier: (nullable NSString *) bundleIdentifier
-                           options: (NSWorkspaceLaunchOptions) options
-    additionalEventParamDescriptor: (nullable NSAppleEventDescriptor *) descriptor
-                 launchIdentifiers: (NSArray<NSNumber *> * _Nullable * _Nullable) identifiers;
 
-- (BOOL) selectFile: (nullable NSString *) path
+- (BOOL) selectFile: (NSString *) path
         inFileViewerRootedAtPath: (NSString *) rootedAtPath;
 - (void) slideImage: (NSImage *) image from: (NSPoint) from to: (NSPoint) to;
-- (BOOL) performFileOperation: (null_unspecified NSString *) operation
+- (BOOL) performFileOperation: (NSString *) operation
                        source: (NSString *) source
                   destination: (NSString *) destination
                         files: (NSArray *) files
-                          tag: (nullable NSInteger *) tag;
+                          tag: (NSInteger *) tag;
 
 - (BOOL) getFileSystemInfoForPath: (NSString *) path
-                      isRemovable: (nullable BOOL *) isRemovable
-                       isWritable: (nullable BOOL *) isWritable
-                    isUnmountable: (nullable BOOL *) isUnmountable
-                      description: (NSString * _Nullable * _Nullable) description
-                             type: (NSString * _Nullable * _Nullable) type;
+                      isRemovable: (BOOL *) isRemovable
+                       isWritable: (BOOL *) isWritable
+                    isUnmountable: (BOOL *) isUnmountable
+                      description: (NSString **) description
+                             type: (NSString **) type;
 
 - (BOOL) getInfoForFile: (NSString *) path
-            application: (NSString * _Nullable* _Nullable) application
-                   type: (NSString * _Nullable* _Nullable) type;
+            application: (NSString **) application
+                   type: (NSString **) type;
 
 - (void) checkForRemovableMedia;
-- (nullable NSArray *) mountNewRemovableMedia;
-- (nullable NSArray *) mountedRemovableMedia;
-- (nullable NSArray *) mountedLocalVolumePaths;
+- (NSArray *) mountNewRemovableMedia;
+- (NSArray *) mountedRemovableMedia;
+- (NSArray *) mountedLocalVolumePaths;
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path;
-- (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error;
-- (void) recycleURLs: (NSArray<NSURL *> *) URLs
-   completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler;
 
 - (BOOL) fileSystemChanged;
 - (BOOL) userDefaultsChanged;
@@ -163,33 +120,53 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 - (void) noteUserDefaultsChanged;
 
 - (BOOL) isFilePackageAtPath: (NSString *) path;
-- (nullable NSString *) absolutePathForAppBundleWithIdentifier: (NSString *) identifier;
-- (null_unspecified NSString *) pathForApplication: (null_unspecified NSString *) application;
-- (nullable NSArray *) launchedApplications;
-@property(nonatomic, readonly) NSArray<NSRunningApplication *> *runningApplications;
-// The application that has the input focus, and the one that owns the menu bar. Both are
-// key-value observable and nil when no application is known to have the focus.
-@property(nonatomic, readonly, nullable) NSRunningApplication *frontmostApplication;
-@property(nonatomic, readonly, nullable) NSRunningApplication *menuBarOwningApplication;
+- (NSString *) absolutePathForAppBundleWithIdentifier: (NSString *) identifier;
+- (NSString *) pathForApplication: (NSString *) application;
+- (NSArray *) launchedApplications;
+- (NSArray *) runningApplications;
 - (BOOL) launchApplication: (NSString *) application;
 - (BOOL) launchApplication: (NSString *) application
                   showIcon: (BOOL) showIcon
                 autolaunch: (BOOL) autolaunch;
 
 - (void) findApplications;
-- (nullable NSDictionary *) activeApplication;
+- (NSDictionary *) activeApplication;
 - (void) hideOtherApplications;
 
 - (NSInteger) extendPowerOffBy: (NSInteger) milliseconds;
 
-- (BOOL) setIcon: (nullable NSImage *) image
+- (BOOL) setIcon: (NSImage *) image
          forFile: (NSString *) fullPath
          options: (NSWorkspaceIconCreationOptions) options;
 - (void) activateFileViewerSelectingURLs: (NSArray<NSURL *> *) fileURLs;
-- (nullable NSURL *) URLForApplicationToOpenURL: (NSURL *) url;
-- (nullable NSURL *) URLForApplicationWithBundleIdentifier:
+- (NSURL *) URLForApplicationWithBundleIdentifier:
         (NSString *) bundleIdentifier;
-- (nullable NSString *) fullPathForApplication: (NSString *) appName;
+- (NSString *) fullPathForApplication: (NSString *) appName;
+- (NSURL *) URLForApplicationToOpenURL: (NSURL *) url;
+- (BOOL) accessibilityDisplayShouldIncreaseContrast;
+- (BOOL) accessibilityDisplayShouldReduceMotion;
+- (BOOL) isVoiceOverEnabled;
+- (NSRunningApplication *) launchApplicationAtURL: (NSURL *) url
+                                          options: (NSWorkspaceLaunchOptions) options
+                                    configuration: (NSDictionary *) configuration
+                                            error: (NSError **) error;
+- (NSRunningApplication *) openURLs: (NSArray<NSURL *> *) urls
+               withApplicationAtURL: (NSURL *) applicationURL
+                            options: (NSWorkspaceLaunchOptions) options
+                      configuration: (NSDictionary *) configuration
+                              error: (NSError **) error;
+- (BOOL) launchAppWithBundleIdentifier: (NSString *) bundleIdentifier
+                               options: (NSWorkspaceLaunchOptions) options
+        additionalEventParamDescriptor: (NSAppleEventDescriptor *) descriptor
+                      launchIdentifier: (NSNumber **) identifier;
+- (BOOL) openURLs: (NSArray<NSURL *> *) urls
+        withAppBundleIdentifier: (NSString *) bundleIdentifier
+                        options: (NSWorkspaceLaunchOptions) options
+        additionalEventParamDescriptor: (NSAppleEventDescriptor *) descriptor
+              launchIdentifiers: (NSArray<NSNumber *> **) identifiers;
+- (void) recycleURLs: (NSArray<NSURL *> *) URLs
+        completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs,
+                                     NSError *error)) handler;
 
 @end
 
@@ -198,25 +175,11 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 // Cocoa should provide a simple method for this - but it doesn't. You have to
 // build it with Launch Services But so many files are typically hidden from
 // users in GUI browsers that this just makes life better for everyone...
-- (BOOL) isFileHiddenAtPath: (null_unspecified NSString *) path;
+- (BOOL) isFileHiddenAtPath: (NSString *) path;
 
 @end
 
-@interface NSWorkspaceOpenConfiguration : NSObject <NSCopying> {
-    BOOL _requiresUniversalLinks;
-    BOOL _forPrinting;
-    BOOL _activates;
-    BOOL _addsToRecentItems;
-    BOOL _allowsRunningApplicationSubstitution;
-    BOOL _createsNewApplicationInstance;
-    BOOL _hides;
-    BOOL _hidesOthers;
-    BOOL _promptsUserIfNeeded;
-    NSAppleEventDescriptor *_appleEvent;
-    NSArray<NSString *> *_arguments;
-    NSDictionary<NSString *, NSString *> *_environment;
-    cpu_type_t _architecture;
-}
+@interface NSWorkspaceOpenConfiguration : NSObject <NSCopying>
 + (instancetype)configuration;
 
 @property BOOL requiresUniversalLinks;
@@ -228,62 +191,9 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 @property BOOL hides;
 @property BOOL hidesOthers;
 @property BOOL promptsUserIfNeeded;
-@property (nullable, strong) NSAppleEventDescriptor *appleEvent;
+@property (strong) NSAppleEventDescriptor *appleEvent;
 @property (copy) NSArray<NSString *> *arguments;
 @property (copy) NSDictionary<NSString *, NSString *> *environment;
 @property cpu_type_t architecture;
 
 @end
-
-@class NSRunningApplication;
-
-@interface NSWorkspace (NSOpenURLsWithApplication)
-- (nullable NSRunningApplication *) openURLs: (NSArray<NSURL *> *) urls
-               withApplicationAtURL: (NSURL *) applicationURL
-                            options: (NSUInteger) options
-                      configuration: (NSDictionary *) configuration
-                              error: (NSError **) error;
-@end
-
-@interface NSWorkspace (NSApplicationLaunching)
-- (nullable NSRunningApplication *) openURL: (NSURL *) url
-                                    options: (NSWorkspaceLaunchOptions) options
-                              configuration: (NSDictionary<NSString *, id> *) configuration
-                                      error: (NSError **) error;
-// The completion handlers run on a concurrent queue. The running application is nil when the opened
-// application does not connect to the window system.
-- (void) openApplicationAtURL: (NSURL *) applicationURL
-                configuration: (NSWorkspaceOpenConfiguration *) configuration
-            completionHandler: (void (^ _Nullable)(NSRunningApplication *_Nullable app, NSError *_Nullable error)) completionHandler;
-- (void) openURLs: (NSArray<NSURL *> *) urls
-        withApplicationAtURL: (NSURL *) applicationURL
-               configuration: (NSWorkspaceOpenConfiguration *) configuration
-           completionHandler: (void (^ _Nullable)(NSRunningApplication *_Nullable app, NSError *_Nullable error)) completionHandler;
-- (nullable NSRunningApplication *) launchApplicationAtURL: (NSURL *) url
-                                                   options: (NSWorkspaceLaunchOptions) options
-                                             configuration: (NSDictionary<NSString *, id> *) configuration
-                                                     error: (NSError **) error;
-- (NSArray<NSURL *> *) URLsForApplicationsToOpenURL: (NSURL *) url;
-- (NSArray<NSURL *> *) URLsForApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier;
-- (NSImage *) iconForContentType: (UTType *) contentType;
-- (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
-                  toOpenURLsWithScheme: (NSString *) urlScheme
-                     completionHandler: (void (^ _Nullable)(NSError *_Nullable error)) completionHandler;
-- (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
-                    toOpenContentType: (UTType *) contentType
-                    completionHandler: (void (^ _Nullable)(NSError *_Nullable error)) completionHandler;
-- (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
-                    toOpenFileAtURL: (NSURL *) url
-                  completionHandler: (void (^ _Nullable)(NSError *_Nullable error)) completionHandler;
-@end
-
-APPKIT_EXPORT NSNotificationName const NSWorkspaceDidHideApplicationNotification;
-APPKIT_EXPORT NSNotificationName const NSWorkspaceDidUnhideApplicationNotification;
-APPKIT_EXPORT NSString * const NSWorkspaceVolumeLocalizedNameKey;
-APPKIT_EXPORT NSString * const NSWorkspaceVolumeURLKey;
-APPKIT_EXPORT NSString * const NSWorkspaceVolumeOldLocalizedNameKey;
-APPKIT_EXPORT NSString * const NSWorkspaceVolumeOldURLKey;
-APPKIT_EXPORT NSNotificationName const NSWorkspaceDidRenameVolumeNotification;
-APPKIT_EXPORT NSNotificationName const NSWorkspaceDidChangeFileLabelsNotification;
-
-NS_ASSUME_NONNULL_END

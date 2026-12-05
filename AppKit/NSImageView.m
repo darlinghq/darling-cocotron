@@ -18,45 +18,43 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import "NSViewLayoutInternal.h"
+#import <AppKit/NSColor.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSRaise.h>
 #import <objc/runtime.h>
 
+static char NSImageViewAllowsCutCopyPasteKey;
+static char NSImageViewAnimatesKey;
+
 @implementation NSImageView
-
-// An image view hugs like a plain view (observed on macOS 10.14.4 and 26.7.3).
-- (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {
-    return NSLayoutPriorityDefaultLow;
-}
-
 
 + (Class) cellClass {
     return [NSImageCell class];
 }
 
-- initWithCoder: (NSCoder *) coder {
-    self = [super initWithCoder: coder];
++ (instancetype) imageViewWithImage: (NSImage *) image {
+    NSImageView *view = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
 
-    if (![coder allowsKeyedCoding]) {
-        // A single byte follows the control; its meaning is unknown (no accessor of the
-        // view changes with it).
-        char unknown;
-        [coder decodeValuesOfObjCTypes: "c", &unknown];
-    }
-    return self;
+    [view setImage: image];
+    return view;
 }
 
-- (instancetype) initWithImage: (NSImage *) image {
-    if ((self = [super initWithFrame: NSMakeRect(0, 0, 0, 0)]) != nil)
-        [self setImage: image];
-    return self;
+- (void) dealloc {
+    [_contentTintColor release];
+    [super dealloc];
 }
 
-+ (NSImageView *) imageViewWithImage: (NSImage *) image {
-    return [[[self alloc] initWithImage: image] autorelease];
+- (NSColor *) contentTintColor {
+    return _contentTintColor;
+}
+
+- (void) setContentTintColor: (NSColor *) color {
+    color = [color copy];
+    [_contentTintColor release];
+    _contentTintColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 - target {
@@ -77,12 +75,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) allowsCutCopyPaste {
     // Because cut, copy, paste isn't implemented yet ...
-    return NO;
+    return [objc_getAssociatedObject(self, &NSImageViewAllowsCutCopyPasteKey)
+            boolValue];
 }
 
 - (BOOL) animates {
     // Because animation isn't implemented yet ...
-    return NO;
+    return [objc_getAssociatedObject(self, &NSImageViewAnimatesKey) boolValue];
 }
 
 - (NSImage *) image {
@@ -95,21 +94,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSImageFrameStyle) imageFrameStyle {
     return [_cell imageFrameStyle];
-}
-
-// The intrinsic size is the size of the image (zero without one), so a view that pins the image view to
-// its edges is not asked for the "no preference" size of a plain cell. QUIRK: with an image frame style
-// other than NSImageFrameNone the view has no intrinsic size at all (NSViewNoIntrinsicMetric in both
-// dimensions). Not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2),
-// identical on both; probe vd-upstream mac-probes/ua7-imageview-size.m.
-// Test: tests/appkit-image-view-intrinsic-size.m (test_quirk_image_view_frame_style_has_no_intrinsic_size)
-- (NSSize) intrinsicContentSize {
-    if ([self imageFrameStyle] != NSImageFrameNone)
-        return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
-
-    NSImage *image = [self image];
-
-    return image != nil ? [image size] : NSZeroSize;
 }
 
 - (NSImageScaling) imageScaling {
@@ -125,26 +109,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [_cell isEditable];
 }
 
-// An image view that is not editable and sends no action takes no part in a click: it goes to the next
-// responder, so that an image inside a custom button or a cell is a click on the button or the cell. Not
-// documented. Evidence: GoPro Player's close button is a view whose only content is an image view, and
-// handles -mouseDown: and -mouseUp: itself; it works on macOS (inferred from the application, not measured
-// on a Mac). Test: tests/appkit-image-view-forwards-mouse.m
-- (void) mouseDown: (NSEvent *) event {
-    if ([self isEditable] || [self action] != NULL)
-        [super mouseDown: event];
-    else
-        [[self nextResponder] mouseDown: event];
-}
-
 - (void) setAllowsCutCopyPaste: (BOOL) allow {
-    if (allow != NO)
-        NSUnimplementedMethod();
+    objc_setAssociatedObject(self, &NSImageViewAllowsCutCopyPasteKey,
+                             [NSNumber numberWithBool: allow],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (void) setAnimates: (BOOL) flag {
-    if (flag != NO)
-        ; // NSUnimplementedMethod(); ignore until implemented
+    objc_setAssociatedObject(self, &NSImageViewAnimatesKey,
+                             [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (void) setEditable: (BOOL) flag {
@@ -153,7 +127,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setImage: (NSImage *) image {
     [_cell setImage: image];
-    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
 
@@ -161,14 +134,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSImage *image =
             [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
     [_cell setImage: image];
-    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setValueURL: (NSURL *) url {
     NSImage *image = [[[NSImage alloc] initWithContentsOfURL: url] autorelease];
     [_cell setImage: image];
-    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
 
@@ -179,24 +150,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setImageFrameStyle: (NSImageFrameStyle) frameStyle {
     [_cell setImageFrameStyle: frameStyle];
-    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setImageScaling: (NSImageScaling) scaling {
     [_cell setImageScaling: scaling];
-    [self setNeedsDisplay: YES];
-}
-
-static char imageViewContentTintColorKey;
-
-- (NSColor *) contentTintColor {
-    return objc_getAssociatedObject(self, &imageViewContentTintColorKey);
-}
-
-- (void) setContentTintColor: (NSColor *) color {
-    objc_setAssociatedObject(self, &imageViewContentTintColorKey, color,
-                             OBJC_ASSOCIATION_COPY);
     [self setNeedsDisplay: YES];
 }
 

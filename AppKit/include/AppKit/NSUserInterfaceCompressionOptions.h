@@ -1,6 +1,8 @@
 /*
  This file is part of Darling.
 
+ Copyright (C) 2025 Darling Developers
+
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
  the Free Software Foundation, either version 3 of the License, or
@@ -15,30 +17,31 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <Foundation/NSObject.h>
-#import <Foundation/NSSet.h>
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKitExport.h>
 
-// A set-like value naming the ways a view may compress its layout.
-API_AVAILABLE(macos(10.13))
 @interface NSUserInterfaceCompressionOptions : NSObject <NSCopying, NSCoding> {
     NSSet *_identifiers;
 }
 
-@property (class, readonly, copy) NSUserInterfaceCompressionOptions *hideImagesOption;
-@property (class, readonly, copy) NSUserInterfaceCompressionOptions *hideTextOption;
-@property (class, readonly, copy) NSUserInterfaceCompressionOptions *reduceMetricsOption;
-@property (class, readonly, copy) NSUserInterfaceCompressionOptions *breakEqualWidthsOption;
-@property (class, readonly, copy) NSUserInterfaceCompressionOptions *standardOptions;
+- (instancetype)init;
+- (instancetype)initWithCoder:(NSCoder *)coder;
+- (instancetype)initWithIdentifier:(NSString *)identifier;
+- (instancetype)initWithCompressionOptions:(NSSet *)options;
 
-- (instancetype) init;
-- (instancetype) initWithIdentifier: (NSString *) identifier;
-- (instancetype) initWithCompressionOptions: (NSSet<NSUserInterfaceCompressionOptions *> *) options;
+- (BOOL)containsOptions:(NSUserInterfaceCompressionOptions *)options;
+- (BOOL)intersectsOptions:(NSUserInterfaceCompressionOptions *)options;
 
-@property (readonly, getter=isEmpty) BOOL empty;
+@property(readonly, getter = isEmpty) BOOL empty;
+- (BOOL)isEmpty;
 
-- (BOOL) containsOptions: (NSUserInterfaceCompressionOptions *) options;
-- (BOOL) intersectsOptions: (NSUserInterfaceCompressionOptions *) options;
-- (NSUserInterfaceCompressionOptions *) optionsByAddingOptions: (NSUserInterfaceCompressionOptions *) options;
-- (NSUserInterfaceCompressionOptions *) optionsByRemovingOptions: (NSUserInterfaceCompressionOptions *) options;
+- (NSUserInterfaceCompressionOptions *)optionsByAddingOptions:(NSUserInterfaceCompressionOptions *)options;
+- (NSUserInterfaceCompressionOptions *)optionsByRemovingOptions:(NSUserInterfaceCompressionOptions *)options;
+
+@property(class, readonly, copy) NSUserInterfaceCompressionOptions *hideImagesOption;
+@property(class, readonly, copy) NSUserInterfaceCompressionOptions *hideTextOption;
+@property(class, readonly, copy) NSUserInterfaceCompressionOptions *reduceMetricsOption;
+@property(class, readonly, copy) NSUserInterfaceCompressionOptions *breakEqualWidthsOption;
+@property(class, readonly, copy) NSUserInterfaceCompressionOptions *standardOptions;
 
 @end

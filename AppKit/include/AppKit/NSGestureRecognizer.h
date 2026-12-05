@@ -18,126 +18,108 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
-#import <AppKit/NSEvent.h>
-#import <AppKit/NSTouch.h>
 #import <Foundation/Foundation.h>
 
-@class NSEvent, NSGestureRecognizer, NSPressureConfiguration, NSView;
+@class NSView, NSEvent;
 @protocol NSGestureRecognizerDelegate;
 
 typedef NS_ENUM(NSInteger, NSGestureRecognizerState) {
-    NSGestureRecognizerStatePossible = 0,
+    NSGestureRecognizerStatePossible,
     NSGestureRecognizerStateBegan,
     NSGestureRecognizerStateChanged,
     NSGestureRecognizerStateEnded,
     NSGestureRecognizerStateCancelled,
     NSGestureRecognizerStateFailed,
-    NSGestureRecognizerStateRecognized = NSGestureRecognizerStateEnded,
-} NS_SWIFT_NAME(NSGestureRecognizer.State);
+    NSGestureRecognizerStateRecognized = NSGestureRecognizerStateEnded
+};
 
-// NSWindow gives a recognizer the mouse and gesture events aimed at its view or
-// the view's subviews, before the view itself gets them. Recognizers don't
-// delay or cancel the view's events (the delays properties are kept, but have
-// no effect), and failure requirements aren't modelled.
-#define _NSGESTURERECOGNIZER_IVARS \
-    id _target; \
-    SEL _action; \
-    NSGestureRecognizerState _state; \
-    id<NSGestureRecognizerDelegate> _delegate; \
-    BOOL _enabled; \
-    NSView *_view; \
-    NSEvent *_lastEvent; \
-    unsigned int _delayedEvents; \
-    NSPressureConfiguration *_pressureConfiguration; \
-    NSTouchTypeMask _allowedTouchTypes; \
-    NSString *_name;
-
-@interface NSGestureRecognizer : NSObject <NSCoding>
-#if !__OBJC2__
-{
-    _NSGESTURERECOGNIZER_IVARS
-    NS_LEGACY_IVAR_PAD(_NSGestureRecognizerReserved, 24)
+@interface NSGestureRecognizer : NSObject <NSCoding> {
+    id _target;
+    SEL _action;
+    NSView *_view;
+    NSEvent *_lastEvent;
+    id<NSGestureRecognizerDelegate> _delegate;
+    NSGestureRecognizerState _state;
+    BOOL _enabled;
+    BOOL _delaysPrimaryMouseButtonEvents;
+    BOOL _delaysSecondaryMouseButtonEvents;
+    BOOL _delaysOtherMouseButtonEvents;
+    BOOL _delaysKeyEvents;
+    BOOL _delaysMagnificationEvents;
+    BOOL _delaysRotationEvents;
+    NSUInteger _allowedTouchTypes;
 }
-#endif
 
-- (instancetype) initWithTarget: (id) target action: (SEL) action NS_DESIGNATED_INITIALIZER;
-- (instancetype) initWithCoder: (NSCoder *) coder NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithTarget:(id)target action:(SEL)action;
+- (instancetype)initWithCoder:(NSCoder *)coder;
 
-@property(assign) id target;
+@property (weak) id target;
 @property SEL action;
-@property(readonly) NSGestureRecognizerState state;
-@property(assign) id<NSGestureRecognizerDelegate> delegate;
-@property(getter=isEnabled) BOOL enabled;
-@property(readonly) NSView *view;
-@property(retain) NSPressureConfiguration *pressureConfiguration;
-
-// The defaults depend on the class: see each subclass.
+@property (readonly) NSGestureRecognizerState state;
+@property (weak) id<NSGestureRecognizerDelegate> delegate;
+@property (getter=isEnabled) BOOL enabled;
+@property (readonly) NSView *view;
 @property BOOL delaysPrimaryMouseButtonEvents;
 @property BOOL delaysSecondaryMouseButtonEvents;
 @property BOOL delaysOtherMouseButtonEvents;
 @property BOOL delaysKeyEvents;
 @property BOOL delaysMagnificationEvents;
 @property BOOL delaysRotationEvents;
+@property NSUInteger allowedTouchTypes; // NSTouchTypeMask
 
-- (NSPoint) locationInView: (NSView *) view;
-
-@property(copy) NSString *name;
-@property(readonly) NSEventModifierFlags modifierFlags;
-
-// Only NSTouchTypeMaskDirect is supported.
-@property NSTouchTypeMask allowedTouchTypes;
+- (NSPoint)locationInView:(NSView *)view;
 
 @end
 
 @protocol NSGestureRecognizerDelegate <NSObject>
 @optional
-- (BOOL) gestureRecognizerShouldBegin: (NSGestureRecognizer *) gestureRecognizer;
-- (BOOL) gestureRecognizer: (NSGestureRecognizer *) gestureRecognizer
-        shouldAttemptToRecognizeWithEvent: (NSEvent *) event;
-- (BOOL) gestureRecognizer: (NSGestureRecognizer *) gestureRecognizer
-        shouldRecognizeSimultaneouslyWithGestureRecognizer: (NSGestureRecognizer *) otherGestureRecognizer;
-- (BOOL) gestureRecognizer: (NSGestureRecognizer *) gestureRecognizer
-        shouldRequireFailureOfGestureRecognizer: (NSGestureRecognizer *) otherGestureRecognizer;
-- (BOOL) gestureRecognizer: (NSGestureRecognizer *) gestureRecognizer
-        shouldBeRequiredToFailByGestureRecognizer: (NSGestureRecognizer *) otherGestureRecognizer;
-- (BOOL) gestureRecognizer: (NSGestureRecognizer *) gestureRecognizer
-        shouldReceiveTouch: (NSTouch *) touch;
+- (BOOL)gestureRecognizerShouldBegin:(NSGestureRecognizer *)gestureRecognizer;
+- (BOOL)gestureRecognizer:(NSGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(NSGestureRecognizer *)otherGestureRecognizer;
 @end
 
 @interface NSGestureRecognizer (NSSubclassUse)
 
-// Began and Changed send the action; so do Ended (Recognized) and Cancelled,
-// after which NSWindow resets the recognizer once the event is dispatched.
-@property(readwrite) NSGestureRecognizerState state;
+@property NSGestureRecognizerState state;
 
-- (void) reset;
+- (void)reset;
 
-- (BOOL) canPreventGestureRecognizer: (NSGestureRecognizer *) preventedGestureRecognizer;
-- (BOOL) canBePreventedByGestureRecognizer: (NSGestureRecognizer *) preventingGestureRecognizer;
-- (BOOL) shouldRequireFailureOfGestureRecognizer: (NSGestureRecognizer *) otherGestureRecognizer;
-- (BOOL) shouldBeRequiredToFailByGestureRecognizer: (NSGestureRecognizer *) otherGestureRecognizer;
+- (void)mouseDown:(NSEvent *)event;
+- (void)rightMouseDown:(NSEvent *)event;
+- (void)otherMouseDown:(NSEvent *)event;
+- (void)mouseUp:(NSEvent *)event;
+- (void)rightMouseUp:(NSEvent *)event;
+- (void)otherMouseUp:(NSEvent *)event;
+- (void)mouseDragged:(NSEvent *)event;
+- (void)rightMouseDragged:(NSEvent *)event;
+- (void)otherMouseDragged:(NSEvent *)event;
+- (void)keyDown:(NSEvent *)event;
+- (void)keyUp:(NSEvent *)event;
+- (void)flagsChanged:(NSEvent *)event;
+- (void)tabletPoint:(NSEvent *)event;
+- (void)magnifyWithEvent:(NSEvent *)event;
+- (void)rotateWithEvent:(NSEvent *)event;
+- (void)pressureChangeWithEvent:(NSEvent *)event;
+- (void)touchesBeganWithEvent:(NSEvent *)event;
+- (void)touchesMovedWithEvent:(NSEvent *)event;
+- (void)touchesEndedWithEvent:(NSEvent *)event;
+- (void)touchesCancelledWithEvent:(NSEvent *)event;
 
-- (void) mouseDown: (NSEvent *) event NS_SWIFT_NAME(mouseDown(with:));
-- (void) rightMouseDown: (NSEvent *) event NS_SWIFT_NAME(rightMouseDown(with:));
-- (void) otherMouseDown: (NSEvent *) event NS_SWIFT_NAME(otherMouseDown(with:));
-- (void) mouseUp: (NSEvent *) event NS_SWIFT_NAME(mouseUp(with:));
-- (void) rightMouseUp: (NSEvent *) event NS_SWIFT_NAME(rightMouseUp(with:));
-- (void) otherMouseUp: (NSEvent *) event NS_SWIFT_NAME(otherMouseUp(with:));
-- (void) mouseDragged: (NSEvent *) event NS_SWIFT_NAME(mouseDragged(with:));
-- (void) rightMouseDragged: (NSEvent *) event NS_SWIFT_NAME(rightMouseDragged(with:));
-- (void) otherMouseDragged: (NSEvent *) event NS_SWIFT_NAME(otherMouseDragged(with:));
-- (void) magnifyWithEvent: (NSEvent *) event;
-- (void) rotateWithEvent: (NSEvent *) event;
-- (void) mouseCancelled: (NSEvent *) event NS_SWIFT_NAME(mouseCancelled(with:));
-- (void) keyDown: (NSEvent *) event NS_SWIFT_NAME(keyDown(with:));
-- (void) keyUp: (NSEvent *) event NS_SWIFT_NAME(keyUp(with:));
-- (void) flagsChanged: (NSEvent *) event NS_SWIFT_NAME(flagsChanged(with:));
-- (void) tabletPoint: (NSEvent *) event NS_SWIFT_NAME(tabletPoint(with:));
-- (void) pressureChangeWithEvent: (NSEvent *) event;
-- (void) touchesBeganWithEvent: (NSEvent *) event;
-- (void) touchesMovedWithEvent: (NSEvent *) event;
-- (void) touchesEndedWithEvent: (NSEvent *) event;
-- (void) touchesCancelledWithEvent: (NSEvent *) event;
+/* Used by NSView when a recognizer is added to / removed from it. */
+- (void)_setView:(NSView *)view;
+- (BOOL)_delaysEventsForButton:(NSInteger)button;
+- (void)_noteEvent:(NSEvent *)event;
 
+@end
+
+@interface NSMagnificationGestureRecognizer : NSGestureRecognizer {
+    CGFloat _magnification;
+}
+@property CGFloat magnification;
+@end
+
+@interface NSRotationGestureRecognizer : NSGestureRecognizer {
+    CGFloat _rotation;
+}
+@property CGFloat rotation;
+@property CGFloat rotationInDegrees;
 @end

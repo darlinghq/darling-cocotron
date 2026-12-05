@@ -17,117 +17,89 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/AppKitExport.h>
-#import <AppKit/NSAppearance.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>
-#import <AppKit/NSUserInterfaceLayoutDirection.h>
 
 @class NSScreen, NSMenu, NSMenuItem, NSWindow, NSEvent, NSView, NSFont;
 
 @protocol NSMenuDelegate;
 
-NS_ASSUME_NONNULL_BEGIN
-
-APPKIT_EXPORT const NSNotificationName NSMenuWillSendActionNotification;
-APPKIT_EXPORT const NSNotificationName NSMenuDidSendActionNotification;
-APPKIT_EXPORT const NSNotificationName NSMenuDidBeginTrackingNotification;
-APPKIT_EXPORT const NSNotificationName NSMenuDidEndTrackingNotification;
-APPKIT_EXPORT const NSNotificationName NSMenuDidAddItemNotification;
-APPKIT_EXPORT const NSNotificationName NSMenuDidRemoveItemNotification;
-APPKIT_EXPORT const NSNotificationName NSMenuDidChangeItemNotification;
-
-typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
-    NSMenuSelectionModeAutomatic = 0,
-    NSMenuSelectionModeSelectOne = 1,
-    NSMenuSelectionModeSelectAny = 2,
-};
-
-typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
+typedef NSUInteger NSMenuProperties;
+enum {
     NSMenuPropertyItemTitle = 1 << 0,
     NSMenuPropertyItemAttributedTitle = 1 << 1,
     NSMenuPropertyItemKeyEquivalent = 1 << 2,
     NSMenuPropertyItemImage = 1 << 3,
     NSMenuPropertyItemEnabled = 1 << 4,
-    NSMenuPropertyItemAccessibilityDescription = 1 << 5,
+    NSMenuPropertyItemAccessibilityDescription = 1 << 5
 };
 
-// Legacy ObjC ABI (i386): instance size must stay 0x1c, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
-@interface NSMenu : NSObject <NSCopying, NSUserInterfaceItemIdentification, NSAppearanceCustomization> {
+APPKIT_EXPORT const NSNotificationName NSMenuWillSendActionNotification;
+APPKIT_EXPORT const NSNotificationName NSMenuDidSendActionNotification;
+APPKIT_EXPORT const NSNotificationName NSMenuDidBeginTrackingNotification;
+APPKIT_EXPORT const NSNotificationName NSMenuDidEndTrackingNotification;
+
+@interface NSMenu : NSObject <NSCopying, NSUserInterfaceItemIdentification> {
     NSMenu *_supermenu;
     NSString *_title;
-    NS_LEGACY_IVAR_PAD(_NSMenuReserved1, 12)
-    NS_EXTRA_IVARS_BEGIN(NSMenu)
-        NSString *_name;
-        NSMutableArray *_itemArray;
-        BOOL _autoenablesItems;
-        id<NSMenuDelegate> _delegate;
-        BOOL _showsStateColumn;
-        NSUserInterfaceItemIdentifier _identifier;
-        BOOL _hasExplicitUserInterfaceLayoutDirection;
-        NSUserInterfaceLayoutDirection _userInterfaceLayoutDirection;
-        NSAppearance *_appearance;
-        NSFont *_font;
-        BOOL _allowsContextMenuPlugIns;
-        BOOL _automaticallyInsertsWritingToolsItems;
-    NS_EXTRA_IVARS_END(NSMenu)
+    NSString *_name;
+    NSMutableArray *_itemArray;
+    BOOL _autoenablesItems;
+    id<NSMenuDelegate> _delegate;
+    BOOL _showsStateColumn;
+    NSUserInterfaceItemIdentifier _identifier;
+    NSFont *_font;
+    CGFloat _minimumWidth;
+    BOOL _allowsContextMenuPlugIns;
+    BOOL _hasLayoutDirection;
+    NSInteger _userInterfaceLayoutDirection;
+    NSMenuItem *_highlightedItem;
+    NSMenuProperties _propertiesToUpdate;
+    id _trackingView;
+    BOOL _cancelTrackingRequested;
 }
 
 @property BOOL showsStateColumn;
-@property (null_resettable, strong) NSFont *font;
-@property BOOL allowsContextMenuPlugIns;
-@property BOOL automaticallyInsertsWritingToolsItems;
-// the direction the menu's items are laid out in; unless set, the
-// application's
-@property NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
 
-@property(nullable, strong) NSAppearance *appearance;
-@property(readonly, strong) NSAppearance *effectiveAppearance;
++ (void) popUpContextMenu: (NSMenu *) menu
+                withEvent: (NSEvent *) event
+                  forView: (NSView *) view;
 
-+ (void) popUpContextMenu: (NSMenu*) menu
-                withEvent: (NSEvent*) event
-                  forView: (NSView*) view;
++ (void) popUpContextMenu: (NSMenu *) menu
+                withEvent: (NSEvent *) event
+                  forView: (NSView *) view
+                 withFont: (NSFont *) font;
 
-+ (null_unspecified NSZone *) menuZone;
++ (NSZone *) menuZone;
 
-+ (BOOL) menuBarVisible;
-+ (void) setMenuBarVisible: (BOOL) visible;
+- initWithTitle: (NSString *) title;
 
-- (BOOL) popUpMenuPositioningItem: (nullable NSMenuItem *) item
-                       atLocation: (NSPoint) location
-                           inView: (nullable NSView *) view;
+- (NSMenu *) supermenu;
+- (NSString *) title;
+- (NSInteger) numberOfItems;
+- (NSArray *) itemArray;
+- (BOOL) autoenablesItems;
 
-- (void) cancelTracking;
-- (void) cancelTrackingWithoutAnimation;
-
-- (instancetype) initWithTitle: (NSString *) title;
-
-@property(nullable, nonatomic, retain) NSMenu *supermenu;
-@property(nonatomic, copy) NSString *title;
-@property(nonatomic, readonly) NSInteger numberOfItems;
-// Setting it replaces every item; an item may not be in another menu.
-@property(copy) NSArray<NSMenuItem *> *itemArray;
-@property(nonatomic) BOOL autoenablesItems;
-
-- (nullable NSMenuItem *) itemAtIndex: (NSInteger) index;
-- (nullable NSMenuItem *) itemWithTag: (NSInteger) tag;
-- (nullable NSMenuItem *) itemWithTitle: (NSString *) title;
+- (NSMenuItem *) itemAtIndex: (NSInteger) index;
+- (NSMenuItem *) itemWithTag: (NSInteger) tag;
+- (NSMenuItem *) itemWithTitle: (NSString *) title;
 
 - (NSInteger) indexOfItem: (NSMenuItem *) item;
 - (NSInteger) indexOfItemWithTag: (NSInteger) tag;
 - (NSInteger) indexOfItemWithTitle: (NSString *) title;
-- (NSInteger) indexOfItemWithRepresentedObject: (nullable id) object;
-- (NSInteger) indexOfItemWithTarget: (nullable id) target andAction: (nullable SEL) action;
-- (NSInteger) indexOfItemWithSubmenu: (nullable NSMenu *) menu;
+- (NSInteger) indexOfItemWithRepresentedObject: object;
+- (NSInteger) indexOfItemWithTarget: (id) target andAction: (SEL) action;
+- (NSInteger) indexOfItemWithSubmenu: (NSMenu *) menu;
 
+- (void) setSupermenu: (NSMenu *) value;
+- (void) setTitle: (NSString *) title;
+- (void) setAutoenablesItems: (BOOL) flag;
 - (void) setMenuChangedMessagesEnabled: (BOOL) flag;
 
 - (void) addItem: (NSMenuItem *) item;
 - (NSMenuItem *) addItemWithTitle: (NSString *) title
-                           action: (nullable SEL) action
+                           action: (SEL) action
                     keyEquivalent: (NSString *) keyEquivalent;
 
 - (void) removeAllItems; // private, don't use outside framework
@@ -136,26 +108,39 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 
 - (void) insertItem: (NSMenuItem *) item atIndex: (NSInteger) index;
 - (NSMenuItem *) insertItemWithTitle: (NSString *) title
-                              action: (nullable SEL) action
+                              action: (SEL) action
                        keyEquivalent: (NSString *) keyEquivalent
                              atIndex: (NSInteger) index;
 
-- (void) setSubmenu: (nullable NSMenu *) submenu forItem: (NSMenuItem *) item;
+- (void) setSubmenu: (NSMenu *) submenu forItem: (NSMenuItem *) item;
 
 - (void) update;
 
 - (void) itemChanged: (NSMenuItem *) item;
-- (void) performActionForItemAtIndex: (NSInteger) index;
 
 - (BOOL) performKeyEquivalent: (NSEvent *) event;
 
-@property(nullable, nonatomic, assign) id<NSMenuDelegate> delegate;
+- (BOOL) popUpMenuPositioningItem: (NSMenuItem *) item
+                       atLocation: (NSPoint) location
+                           inView: (NSView *) view;
+- (void) performActionForItemAtIndex: (NSInteger) index;
+- (CGFloat) menuBarHeight;
+- (void) cancelTracking;
+- (NSMenuItem *) highlightedItem;
+- (CGFloat) minimumWidth;
+- (void) setMinimumWidth: (CGFloat) width;
+- (NSFont *) font;
+- (void) setFont: (NSFont *) font;
+- (BOOL) allowsContextMenuPlugIns;
+- (void) setAllowsContextMenuPlugIns: (BOOL) flag;
+- (NSInteger) userInterfaceLayoutDirection;
+- (void) setUserInterfaceLayoutDirection: (NSInteger) direction;
+- (NSMenuProperties) propertiesToUpdate;
+- (NSSize) size;
+- (void) sizeToFit;
 
-// The size the menu has when it is shown as a pop-up, in points.
-@property(readonly) NSSize size;
-
-// The height of the menu bar when this is the application's main menu, 0 for any other menu.
-@property(readonly) CGFloat menuBarHeight;
+- (void) setDelegate: (id<NSMenuDelegate>) object;
+- (id<NSMenuDelegate>) delegate;
 
 @end
 
@@ -163,32 +148,24 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 - (BOOL) validateMenuItem: (NSMenuItem *) item;
 @end
 
-// Objects that validate menu items adopt this protocol (macOS 11); the NSObject category above is the
-// older informal form of it.
-@protocol NSMenuItemValidation <NSObject>
-- (BOOL) validateMenuItem: (NSMenuItem *) menuItem;
-@end
-
 @protocol NSMenuDelegate <NSObject>
 
 @optional
 
 - (NSRect) confinementRectForMenu: (NSMenu *) menu
-                         onScreen: (nullable NSScreen *) screen;
-- (BOOL) menuHasKeyEquivalent: (NSMenu*) menu
-                     forEvent: (NSEvent*) event
-                       target: (_Nullable id* _Nonnull) target
-                       action: (_Nullable SEL* _Nonnull) action;
-- (void) menuNeedsUpdate: (NSMenu*) menu;
+                         onScreen: (NSScreen *) screen;
+- (BOOL) menuHasKeyEquivalent: (NSMenu *) menu
+                     forEvent: (NSEvent *) event
+                       target: (id *) target
+                       action: (SEL *) action;
+- (void) menuNeedsUpdate: (NSMenu *) menu;
 - (void) menuWillOpen: (NSMenu *) menu;
 - (void) menuDidClose: (NSMenu *) menu;
-- (NSInteger) numberOfItemsInMenu: (NSMenu*) menu;
-- (void) menu: (NSMenu *) menu willHighlightItem: (nullable NSMenuItem *) item;
-- (BOOL) menu: (NSMenu*) menu
-          updateItem: (NSMenuItem*) item
+- (NSInteger) numberOfItemsInMenu: (NSMenu *) menu;
+- (void) menu: (NSMenu *) menu willHighlightItem: (NSMenuItem *) item;
+- (BOOL) menu: (NSMenu *) menu
+          updateItem: (NSMenuItem *) item
              atIndex: (NSInteger) index
         shouldCancel: (BOOL) shouldCancel;
 
 @end
-
-NS_ASSUME_NONNULL_END

@@ -17,78 +17,73 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
-#import <AppKit/NSMenuView.h>
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
-#import <objc/runtime.h>
-
-NSNotificationName NSPopUpButtonCellWillPopUpNotification =
-        @"NSPopUpButtonCellWillPopUpNotification";
-
-@interface NSButtonCell (AquaToolbarBezel)
-- (NSRect) _aquaBezelArtworkRectForFrame: (NSRect) frame inView: (NSView *) controlView;
-@end
 
 @implementation NSPopUpButtonCell
 
 - init {
     self = [super init];
-    NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = NO;
-    _menu = [[NSMenu alloc] init];
+    _pullsDown = NO;
+    _popUpMenu = [[NSMenu alloc] init];
     _selectedIndex = -1;
-    NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = NSPopUpArrowAtCenter;
-    NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = NSMaxYEdge;
-    NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = YES;
-    NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = YES;
-    // QUIRK: a new pop-up or pull-down button has the rounded bezel style. Not documented. Evidence:
-    // black-box observation on macOS 10.14.4 (tier 2): -bezelStyle of a new NSPopUpButton is 1
-    // (NSRoundedBezelStyle). Test: appkit-popup-aqua.m
-    NS_EXTRA(NSButtonCell, self)->_bezelStyle = NSRoundedBezelStyle;
-    // QUIRK: left aligned title, as in -initTextCell:pullsDown: (test_quirk_popup_title_left_aligned).
-    [self setAlignment: NSTextAlignmentLeft];
+    _arrowPosition = NSPopUpArrowAtCenter;
+    _preferredEdge = NSMaxYEdge;
+    _usesItemFromMenu = YES;
+    _altersStateOfSelectedItem = YES;
     return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"%@ does not support unkeyed encoding",
+                            [self class]];
+        return;
+    }
+
+    [super encodeWithCoder: coder];
+
+    [coder encodeBool: _pullsDown forKey: @"NSPullDown"];
+    [coder encodeObject: _popUpMenu forKey: @"NSMenu"];
+    [coder encodeInt: (int) _selectedIndex forKey: @"NSSelectedIndex"];
+    [coder encodeInt: (int) _arrowPosition forKey: @"NSArrowPosition"];
+    [coder encodeInt: (int) _preferredEdge forKey: @"NSPreferredEdge"];
+    [coder encodeBool: _usesItemFromMenu forKey: @"NSUsesItemFromMenu"];
+    [coder encodeBool: _altersStateOfSelectedItem forKey: @"NSAltersState"];
 }
 
 - initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
     if ([coder allowsKeyedCoding]) {
-        NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = [coder decodeBoolForKey: @"NSPullDown"];
-        _menu = [[coder decodeObjectForKey: @"NSMenu"] retain];
+        _pullsDown = [coder decodeBoolForKey: @"NSPullDown"];
+        _popUpMenu = [[coder decodeObjectForKey: @"NSMenu"] retain];
         _selectedIndex = [coder decodeIntForKey: @"NSSelectedIndex"];
-        NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = [coder decodeIntForKey: @"NSArrowPosition"];
-        NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = [coder decodeIntForKey: @"NSPreferredEdge"];
-        NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = [coder decodeBoolForKey: @"NSUsesItemFromMenu"];
-        // Written only when set (macOS 26.7.3, black-box).
-        NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = [coder decodeBoolForKey: @"NSAltersState"];
+        _arrowPosition = [coder decodeIntForKey: @"NSArrowPosition"];
+        _preferredEdge = [coder decodeIntForKey: @"NSPreferredEdge"];
+        _usesItemFromMenu = [coder decodeBoolForKey: @"NSUsesItemFromMenu"];
+        _altersStateOfSelectedItem = YES;
+        if ([coder containsValueForKey: @"NSAltersState"]) {
+            _altersStateOfSelectedItem =
+                    [coder decodeBoolForKey: @"NSAltersState"];
+        }
 
         [self synchronizeTitleAndSelectedItem];
     } else {
-        int flags, selectedIndex;
-        [coder decodeValuesOfObjCTypes: "i@i", &flags, &_menu, &selectedIndex];
-        _selectedIndex = selectedIndex;
+        _altersStateOfSelectedItem = YES;
+        int flags; // TODO: Handle flags
+        [coder decodeValuesOfObjCTypes:"i@i", &flags, &_popUpMenu, &_selectedIndex];
 
-        // The flag word, in Mac archives: bit 31 pulls down, bits 28-29 the preferred edge,
-        // bit 27 uses the item from the menu, bit 26 alters the state of the selected
-        // item and bits 24-25 the arrow position.
-        NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = (flags >> 31) & 1;
-        NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = (flags >> 28) & 3;
-        NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = (flags >> 27) & 1;
-        NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = (flags >> 26) & 1;
-        NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = (flags >> 24) & 3;
-
-        // We can't call synchronizeTitleAndSelectedItem, as the _menu may not be finished decoding and we can't access the items
-        NS_EXTRA(NSPopUpButtonCell, self)->_syncTitleNeeded = YES;
+        // We can't call synchronizeTitleAndSelectedItem, as the _popUpMenu may not be finished decoding and we can't access the items
+        _syncTitleNeeded = YES;
     }
     return self;
 }
@@ -96,46 +91,54 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 - copyWithZone: (NSZone *) zone {
     NSPopUpButtonCell *copy = [super copyWithZone: zone];
 
-    NS_EXTRA_COPY(NSPopUpButtonCell, copy, self);
-    NS_EXTRA(NSPopUpButtonCell, copy)->_delegate = nil;
-    objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, copy)->_delegate, [self delegate]);
-    copy->_menu = [_menu copy];
+    copy->_popUpMenu = [_popUpMenu copy];
 
     return copy;
 }
 
 - initTextCell: (NSString *) string pullsDown: (BOOL) pullDown {
     self = [super initTextCell: string];
-    _menu = [[NSMenu alloc] initWithTitle: string ?: @""];
-    // The title becomes the first item; an empty title adds none.
-    if ([string length] > 0) {
-        [_menu addItemWithTitle: string action: [self action] keyEquivalent: @""];
-        _selectedIndex = 0;
-    } else {
-        _selectedIndex = -1;
-    }
-    NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = NSPopUpArrowAtCenter;
-    NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = NSMaxYEdge;
-    NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = pullDown;
-    NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = YES;
-    NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = YES;
-    // QUIRK: the title of a new pop-up or pull-down button is left aligned (a plain button's is centered). Not
-    // documented. Evidence: black-box observation on macOS 10.14.4 (tier 2): -alignment is 0 and the rendered title
-    // starts at the title area's left edge. Test: tests/appkit-popup-title-rect.m (test_quirk_popup_title_left_aligned)
-    [self setAlignment: NSTextAlignmentLeft];
-    // QUIRK: a new pop-up or pull-down button has the rounded bezel style. Not documented. Evidence:
-    // black-box observation on macOS 10.14.4 (tier 2): -bezelStyle of a new NSPopUpButton is 1
-    // (NSRoundedBezelStyle). Test: appkit-popup-aqua.m
-    NS_EXTRA(NSButtonCell, self)->_bezelStyle = NSRoundedBezelStyle;
+    _popUpMenu = [[NSMenu alloc] initWithTitle: string];
+    [_popUpMenu addItemWithTitle: string action: [self action] keyEquivalent: @""];
+    _arrowPosition = NSPopUpArrowAtCenter;
+    _preferredEdge = NSMaxYEdge;
+    _pullsDown = pullDown;
     return self;
 }
 
 - (void) dealloc {
-    if (NS_EXTRA_ALLOCATED(NSPopUpButtonCell, self))
-        objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate, nil);
-    [_menu release];
-    NS_EXTRA_FREE(NSPopUpButtonCell, self);
+    [_popUpMenu release];
     [super dealloc];
+}
+
+- (BOOL) usesItemFromMenu {
+    return _usesItemFromMenu;
+}
+
+- (void) setUsesItemFromMenu: (BOOL) flag {
+    _usesItemFromMenu = flag;
+}
+
+- (BOOL) altersStateOfSelectedItem {
+    return _altersStateOfSelectedItem;
+}
+
+- (void) setAltersStateOfSelectedItem: (BOOL) flag {
+    _altersStateOfSelectedItem = flag;
+}
+
+- (void) attachPopUpWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
+    // Prepare the menu so it is current when the pop up is shown.
+    [[_popUpMenu delegate] menuNeedsUpdate: _popUpMenu];
+    [_popUpMenu update];
+}
+
+- (void) performClickWithFrame: (NSRect) frame inView: (NSView *) controlView {
+    [self attachPopUpWithFrame: frame inView: controlView];
+    [self synchronizeTitleAndSelectedItem];
+    if ([self action] != NULL) {
+        [NSApp sendAction: [self action] to: [self target] from: controlView];
+    }
 }
 
 - (BOOL) isOpaque {
@@ -143,115 +146,77 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (BOOL) pullsDown {
-    return NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown;
+    return _pullsDown;
 }
 
 - (NSMenu *) menu {
-    return _menu;
-}
-
-- (BOOL) usesItemFromMenu {
-    return NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu;
-}
-
-- (void) setUsesItemFromMenu: (BOOL) flag {
-    NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = flag;
-    [self synchronizeTitleAndSelectedItem];
-}
-
-- (void) setMenuItem: (NSMenuItem *) item {
-    [super setMenuItem: item];
-    if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu)
-        [self synchronizeTitleAndSelectedItem];
-}
-
-// The cell's menu item is the item it shows.
-- (NSMenuItem *) menuItem {
-    return [self _displayedItem];
-}
-
-// The item whose title and image the button shows: the selected item of a
-// pop-up menu or the first item of a pull-down menu, or, when the cell does
-// not use an item from its menu, the cell's own menu item (none by default).
-- (NSMenuItem *) _displayedItem {
-    if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu)
-        return [super menuItem];
-
-    NSArray *itemArray = [_menu itemArray];
-
-    if (_selectedIndex < 0 || NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
-        if ([itemArray count] > 0)
-            return [itemArray objectAtIndex: 0];
-    } else if (_selectedIndex < [itemArray count]) {
-        return [itemArray objectAtIndex: _selectedIndex];
-    }
-    return nil;
+    return _popUpMenu;
 }
 
 - (BOOL) autoenablesItems {
-    return NS_EXTRA(NSPopUpButtonCell, self)->_autoenablesItems;
+    return _autoenablesItems;
 }
 
 - (NSPopUpArrowPosition) arrowPosition {
-    return NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition;
+    return _arrowPosition;
 }
 
 - (NSRectEdge) preferredEdge {
-    return NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge;
+    return _preferredEdge;
 }
 
 - (NSArray *) itemArray {
-    return [_menu itemArray];
+    return [_popUpMenu itemArray];
 }
 
 - (NSInteger) numberOfItems {
-    return [_menu numberOfItems];
+    return [_popUpMenu numberOfItems];
 }
 
 - (NSMenuItem *) itemAtIndex: (NSInteger) index {
-    return [_menu itemAtIndex: index];
+    return [_popUpMenu itemAtIndex: index];
 }
 
 - (NSMenuItem *) itemWithTitle: (NSString *) title {
-    return [_menu itemWithTitle: title];
+    return [_popUpMenu itemWithTitle: title];
 }
 
 - (NSMenuItem *) lastItem {
-    if ([_menu numberOfItems] == 0)
+    if ([_popUpMenu numberOfItems] == 0)
         return nil;
 
-    return [_menu itemAtIndex: [_menu numberOfItems] - 1];
+    return [_popUpMenu itemAtIndex: [_popUpMenu numberOfItems] - 1];
 }
 
 - (NSInteger) indexOfItem: (NSMenuItem *) item {
-    return [_menu indexOfItem: item];
+    return [_popUpMenu indexOfItem: item];
 }
 
 - (NSInteger) indexOfItemWithTitle: (NSString *) title {
-    return [_menu indexOfItemWithTitle: title];
+    return [_popUpMenu indexOfItemWithTitle: title];
 }
 
 - (NSInteger) indexOfItemWithTag: (NSInteger) tag {
-    return [_menu indexOfItemWithTag: tag];
+    return [_popUpMenu indexOfItemWithTag: tag];
 }
 
 - (NSInteger) indexOfItemWithRepresentedObject: object {
-    return [_menu indexOfItemWithRepresentedObject: object];
+    return [_popUpMenu indexOfItemWithRepresentedObject: object];
 }
 
 - (NSInteger) indexOfItemWithTarget: target andAction: (SEL) action {
-    return [_menu indexOfItemWithTarget: target andAction: action];
+    return [_popUpMenu indexOfItemWithTarget: target andAction: action];
 }
 
 - (NSMenuItem *) selectedItem {
     if (_selectedIndex < 0)
         return nil;
 
-    if (_selectedIndex >= [_menu numberOfItems]) {
+    if (_selectedIndex >= [_popUpMenu numberOfItems]) {
         return nil;
     }
 
-    return [_menu itemAtIndex: _selectedIndex];
+    return [_popUpMenu itemAtIndex: _selectedIndex];
 }
 
 - (NSString *) titleOfSelectedItem {
@@ -263,15 +228,15 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) setPullsDown: (BOOL) flag {
-    NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = flag;
+    _pullsDown = flag;
 }
 
 - (void) setMenu: (NSMenu *) menu {
     menu = [menu retain];
-    [_menu release];
-    _menu = menu;
+    [_popUpMenu release];
+    _popUpMenu = menu;
 
-    if ([_menu numberOfItems] > 0)
+    if ([_popUpMenu numberOfItems] > 0)
         _selectedIndex = 0;
     else
         _selectedIndex = -1;
@@ -280,46 +245,33 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) setAutoenablesItems: (BOOL) value {
-    NS_EXTRA(NSPopUpButtonCell, self)->_autoenablesItems = value ? YES : NO;
+    _autoenablesItems = value ? YES : NO;
 }
 
 - (void) setArrowPosition: (NSPopUpArrowPosition) position {
-    NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = position;
+    _arrowPosition = position;
 }
 
 - (void) setPreferredEdge: (NSRectEdge) edge {
-    edge = NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge;
-}
-
-// Appends an item for the title without looking for an earlier item of the
-// same title. The first item of an empty menu becomes the selected one.
-- (NSMenuItem *) _appendItemWithTitle: (NSString *) title {
-    NSMenuItem *item = [_menu addItemWithTitle: title
-                                        action: @selector(_popUpItemAction:)
-                                 keyEquivalent: @""];
-    [item setTarget: self];
-
-    if (_selectedIndex < 0) {
-        _selectedIndex = 0;
-        [self _setStateOfItemAtIndex: 0 to: NSControlStateValueOn];
-    }
-    return item;
+    edge = _preferredEdge;
 }
 
 - (void) _addItemWithTitle: (NSString *) title {
 
-    // QUIRK: an item with an empty title never replaces an earlier one: only titled items are
-    // de-duplicated, so adding @"" to a pop-up that holds a separator or an empty-titled item
-    // keeps both. Not documented. Evidence: black-box observation of NSPopUpButtonCell on
-    // macOS 26.7.3 and 10.14.4 (tier 2): [A]+A has 1 item, []+@"" 2, [A,@"",B]+@"" 4.
-    // Test: appkit-nsmenuitem-title-never-nil (quirk: empty titles are not de-duplicated)
-    NSMenuItem *duplicate = [title length] > 0 ? [_menu itemWithTitle: title] : nil;
+    NSMenuItem *duplicate = [_popUpMenu itemWithTitle: title];
     if (duplicate != nil) {
         // don't allow items with duplicate titles by default
-        [_menu removeItem: duplicate];
+        [_popUpMenu removeItem: duplicate];
     }
 
-    [self _appendItemWithTitle: title];
+    [_popUpMenu addItemWithTitle: title
+                     action: @selector(_popUpItemAction:)
+              keyEquivalent: nil];
+    NSMenuItem *item = [[_popUpMenu itemArray] lastObject];
+    [item setTarget: self];
+
+    if (_selectedIndex < 0)
+        _selectedIndex = 0;
 }
 
 - (void) addItemWithTitle: (NSString *) title {
@@ -337,15 +289,15 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) removeAllItems {
-    [_menu removeAllItems];
+    [_popUpMenu removeAllItems];
     _selectedIndex = -1;
     [self synchronizeTitleAndSelectedItem];
 }
 
 - (void) removeItemAtIndex: (NSInteger) index {
-    [_menu removeItemAtIndex: index];
+    [_popUpMenu removeItemAtIndex: index];
 
-    if (_selectedIndex >= [_menu numberOfItems]) {
+    if (_selectedIndex >= [_popUpMenu numberOfItems]) {
         // Don't know what to select anymore...
         _selectedIndex = -1;
     }
@@ -358,11 +310,11 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) insertItemWithTitle: (NSString *) title atIndex: (NSInteger) index {
-    [_menu insertItemWithTitle: title
+    [_popUpMenu insertItemWithTitle: title
                         action: @selector(_popUpItemAction:)
-                 keyEquivalent: @""
+                 keyEquivalent: nil
                        atIndex: index];
-    NSMenuItem *check = [_menu itemAtIndex: index];
+    NSMenuItem *check = [_popUpMenu itemAtIndex: index];
     [check setTarget: self];
 
     [self synchronizeTitleAndSelectedItem];
@@ -374,18 +326,16 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     if (item == nil)
         selectedIndex = -1;
     else {
-        NSInteger check = [[_menu itemArray] indexOfObjectIdenticalTo: item];
+        NSInteger check = [[_popUpMenu itemArray] indexOfObjectIdenticalTo: item];
 
         selectedIndex = (check == NSNotFound) ? -1 : check;
     }
 
     if (selectedIndex != _selectedIndex) {
         [self willChangeValueForKey: @"selectedItem"];
-        [self _setStateOfItemAtIndex: _selectedIndex to: NSControlStateValueOff];
         _selectedIndex = selectedIndex;
         [self didChangeValueForKey: @"selectedItem"];
     }
-    [self _setStateOfItemAtIndex: _selectedIndex to: NSControlStateValueOn];
     [self synchronizeTitleAndSelectedItem];
 }
 
@@ -395,16 +345,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     [self selectItem: item];
 }
 
-// QUIRK: a title that only matches a separator item (an empty title) selects nothing: the index
-// of the selected item becomes -1. Not documented. Evidence: black-box observation of
-// NSPopUpButtonCell on macOS 26.7.3 and 10.14.4 (tier 2), [A, separator] with @"".
-// Test: appkit-nsmenuitem-title-never-nil (quirk: selecting the title of a separator)
 - (void) selectItemWithTitle: (NSString *) title {
-    NSInteger index = [self indexOfItemWithTitle: title];
-
-    if (index >= 0 && [[self itemAtIndex: index] isSeparatorItem])
-        index = -1;
-    [self selectItemAtIndex: index];
+    [self selectItemAtIndex: [self indexOfItemWithTitle: title]];
 }
 
 - (BOOL) selectItemWithTag: (NSInteger) tag {
@@ -432,47 +374,23 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     return result;
 }
 
-- (BOOL) altersStateOfSelectedItem {
-    return NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem;
-}
-
-// As on macOS 26.7.3 (black-box): turning it off clears the state of every item, turning it on
-// sets the selected item's state and leaves the others alone.
-- (void) setAltersStateOfSelectedItem: (BOOL) flag {
-    NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = flag;
-    if (flag)
-        [self _setStateOfItemAtIndex: _selectedIndex to: NSControlStateValueOn];
-    else
-        for (NSMenuItem *item in [_menu itemArray])
-            [item setState: NSControlStateValueOff];
-}
-
-// With altersStateOfSelectedItem, the item a pop-up menu selects is turned on and the one it
-// selected before is turned off (macOS 26.7.3, black-box). A pull-down menu's items keep their
-// states.
-- (void) _setStateOfItemAtIndex: (NSInteger) index to: (NSControlStateValue) state {
-    if (!NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem || NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
-        return;
-    if (index >= 0 && index < [_menu numberOfItems])
-        [[_menu itemAtIndex: index] setState: state];
-}
-
 - (void) synchronizeTitleAndSelectedItem {
-    NSMenuItem *item = [self _displayedItem];
-    // With no items the title is the empty string rather than nil.
-    NSString *oldTitle = [[self title] retain];
+    NSArray *itemArray = [_popUpMenu itemArray];
+    NSMenuItem *item = nil;
 
-    [super setTitle: item != nil ? [item title] : @""];
-    // The size of a pop-up button follows the title it shows.
-    if (![oldTitle isEqual: [self title]])
-        [[self controlView] invalidateIntrinsicContentSize];
-    [oldTitle release];
+    if (_selectedIndex < 0 || _pullsDown) {
+        if ([itemArray count] > 0)
+            item = [itemArray objectAtIndex: 0];
+    } else {
+        item = [itemArray objectAtIndex: _selectedIndex];
+    }
+    [super setTitle: [item title]];
     // For a redraw of the control
     [(NSControl *) [self controlView] updateCell: self];
 }
 
 - (NSImage *) arrowImage {
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+    if (_pullsDown)
         return [NSImage imageNamed: @"NSPopUpButtonCellPullDown"];
     else
         return [NSImage imageNamed: @"NSPopUpButtonCellPopUp"];
@@ -487,9 +405,9 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     result.size.width = 0;
     result.size.height = frame.size.height;
 
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) {
+    if (_arrowPosition != NSPopUpNoArrow) {
         NSImage *arrowImage =
-                (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) ? [self arrowImage] : NULL;
+                (_arrowPosition != NSPopUpNoArrow) ? [self arrowImage] : NULL;
 
         if (arrowImage != nil) {
 
@@ -499,7 +417,6 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 
             switch ([self controlSize]) {
             case NSRegularControlSize:
-            case NSControlSizeLarge:
                 sizeFactor = 0;
                 break;
             case NSSmallControlSize:
@@ -523,54 +440,9 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     return result;
 }
 
-// QUIRK: the title area of a bordered pop-up or pull-down button with an arrow starts a fixed distance from the left
-// edge and leaves a fixed width at the right for the bezel's arrows, which is why a pop-up button sized to its widest
-// title (see -cellSize) shows that title in full. The distances depend on the type and the control size (left, then
-// total width taken, at the regular, small and mini sizes): pop-up 11/32, 11/31, 11/32; pull-down 12/34, 11/33, 10/31.
-// Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2) of -titleRectForBounds: with bounds 60 and
-// 200 points wide, and of the ink of a rendered title.
-// Test: tests/appkit-popup-title-rect.m (test_quirk_popup_title_rect)
-static void popUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat *left, CGFloat *taken) {
-    switch (size) {
-    case NSSmallControlSize:
-        *left = 11;
-        *taken = pullsDown ? 33 : 31;
-        break;
-    case NSMiniControlSize:
-        *left = pullsDown ? 10 : 11;
-        *taken = pullsDown ? 31 : 32;
-        break;
-    default:
-        *left = pullsDown ? 12 : 11;
-        *taken = pullsDown ? 34 : 32;
-        break;
-    }
-}
-
-// QUIRK: with the textured rounded bezel style the title area starts 7 points from the left edge and leaves 23
-// points (pop-up) or 24 (pull-down) at the right for the chevrons, 22 for a small pop-up. Not documented. Evidence:
-// black-box observation of -titleRectForBounds: with 100 point bounds on macOS 10.14.4 (tier 2), probe
-// mac-probes/aqua-toolbar.m of the research notes. Test: appkit-toolbar-controls-aqua.m (test_quirk_textured_popup)
-static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat *left, CGFloat *taken) {
-    *left = 7;
-    *taken = pullsDown ? 24 : (size == NSSmallControlSize ? 22 : 23);
-}
-
 - (NSRect) titleRectForBounds: (NSRect) rect {
     rect = [super titleRectForBounds: rect];
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) {
-        if ([self isBordered]) {
-            CGFloat left, taken;
-
-            if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle)
-                texturedPopUpTitleInsets(NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown, [self controlSize], &left,
-                                         &taken);
-            else
-                popUpTitleInsets(NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown, [self controlSize], &left, &taken);
-            rect.origin.x += left;
-            rect.size.width = MAX(0, rect.size.width - taken);
-            return rect;
-        }
+    if (_arrowPosition != NSPopUpNoArrow) {
         // Don't use the room used by the arrow, with some margin
         NSRect arrowRect = [self _arrowRectForRect: rect];
         rect.size.width = NSMinX(arrowRect) - NSMinX(rect) - 5.;
@@ -578,83 +450,14 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     return rect;
 }
 
-// QUIRK: a title that is a little too wide for its area is drawn with tighter spacing (here: squeezed horizontally) before it
-// is shortened with an ellipsis: the overflow is taken up as long as it is at most 4% of the text's width. Not
-// documented for this cell (the documented NSParagraphStyle property allowsDefaultTighteningForTruncation names the
-// idea, not the limit). Evidence: black-box observation on macOS 10.14.4 (tier 2) of the rendered ink of a 13 and an
-// 11 point title in areas 2 to 6 points narrower than the text: it narrows by the overflow up to about 4 points of
-// 104 and 89, and loses a character from about 6 and 5 points on.
-// Test: tests/appkit-popup-title-rect.m (test_quirk_popup_title_tightened)
-- (NSRect) drawTitle: (NSAttributedString *) title withFrame: (NSRect) titleRect inView: (NSView *) controlView {
-    CGFloat width = ceil([title size].width);
-    CGFloat excess = width - titleRect.size.width;
-
-    if (excess > 0 && excess <= width * 0.04) {
-        // The text is squeezed horizontally into the area (its letters and the spaces between them).
-        CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
-        NSRect wide = titleRect;
-        NSRect result;
-
-        wide.size.width = width;
-        CGContextSaveGState(context);
-        CGContextTranslateCTM(context, titleRect.origin.x, 0);
-        CGContextScaleCTM(context, titleRect.size.width / width, 1);
-        CGContextTranslateCTM(context, -titleRect.origin.x, 0);
-        result = [super drawTitle: title withFrame: wide inView: controlView];
-        CGContextRestoreGState(context);
-        return result;
-    }
-    return [super drawTitle: title withFrame: titleRect inView: controlView];
-}
-
-// The border and background of a pop-up button cell is its bezel (with the arrows of the styles that have them), and
-// the whole cell is that and then the interior, so a subclass overriding the step is called once, before the bezel.
-// Observed on macOS 26.7.3 and 10.14.4 (x86_64 and i386), probe p767.m of batch 12a in mac-probes/cristim: for a
-// bordered pop-up button cell the step draws the pixels of the bezel and calls it once.
-- (void) drawBorderAndBackgroundWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
-    [self drawBezelWithFrame: cellFrame inView: controlView];
-}
-
-- (void) drawWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
-    _controlView = controlView;
-
-    if ([self isTransparent])
-        return;
-
-    [self drawBorderAndBackgroundWithFrame: cellFrame inView: controlView];
-    [self drawInteriorWithFrame: cellFrame inView: controlView];
-}
-
 - (void) drawBezelWithFrame: (NSRect) frame inView: (NSView *) controlView {
 
     [super drawBezelWithFrame: frame inView: controlView];
 
-    // Now draw the arrow, unless the bezel included it
-    if ([self isBordered] && NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRoundedBezelStyle)
-        return;
-    if ([self isBordered] && NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle) {
-        if (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition == NSPopUpNoArrow)
-            return;
-
-        // the chevrons are drawn by the style, on the bezel's artwork, for a view that is not flipped
-        NSRect art = [self _aquaBezelArtworkRectForFrame: frame inView: controlView];
-        CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
-
-        CGContextSaveGState(context);
-        if ([controlView isFlipped]) {
-            CGContextTranslateCTM(context, 0, 2 * art.origin.y + art.size.height);
-            CGContextScaleCTM(context, 1, -1);
-        }
-        [[controlView graphicsStyle] drawTexturedPopUpArrowsInRect: art
-                                                         pullsDown: NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown
-                                                           enabled: [self isEnabled]
-                                                       controlSize: [self controlSize]];
-        CGContextRestoreGState(context);
-        return;
-    }
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) {
+    // Now draw the arrow
+    if (_arrowPosition != NSPopUpNoArrow) {
         NSImage *arrowImage =
-                (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) ? [self arrowImage] : NULL;
+                (_arrowPosition != NSPopUpNoArrow) ? [self arrowImage] : NULL;
 
         if (arrowImage == NULL)
             return;
@@ -667,72 +470,12 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     }
 }
 
-// QUIRK: a pop-up button (not a pull-down) is as wide as its widest item, not as the item that is
-// shown, so that the selection changing does not resize it: the widest title plus a fixed amount
-// for the bezel and the arrows, rounded up. The amount depends on the control size. Not documented.
-// Evidence: black-box observation on macOS 10.14.4 (tier 2) of the intrinsic width with titles of
-// 156, 135 and 113 points at the three control sizes, probe mac-probes/ua5-intrinsic.m of the
-// Darling research notes; 26.7.3 differs and is not followed.
-// Test: tests/appkit-popup-stepper-intrinsic-size.m (test_quirk_popup_widest_item_width)
-- (CGFloat) _widestItemWidthForPopUp {
-    NSFont *font = [self font];
-    NSDictionary *attributes = font != nil ? [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName] : nil;
-    CGFloat widest = 0;
-
-    for (NSMenuItem *item in [self itemArray]) {
-        NSString *title = [item title];
-
-        if (![item isSeparatorItem])
-            widest = MAX(widest, [title sizeWithAttributes: attributes].width);
-    }
-    return widest;
-}
-
 - (NSSize) cellSize {
     NSSize result = [super cellSize];
-
-    if (!NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown && [[self itemArray] count] > 0) {
-        CGFloat extra = 32;
-
-        if ([self controlSize] == NSSmallControlSize)
-            extra = 28;
-        else if ([self controlSize] == NSMiniControlSize)
-            extra = 33;
-        CGFloat fitted = ceil([self _widestItemWidthForPopUp] + extra);
-
-        result.width = MAX(result.width, fitted);
-    } else if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown &&
-               NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) {
-        if ([self isBordered]) {
-            CGFloat left, taken;
-
-            if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle)
-                texturedPopUpTitleInsets(YES, [self controlSize], &left, &taken);
-            else
-                popUpTitleInsets(YES, [self controlSize], &left, &taken);
-            NSAttributedString *title = [self attributedTitle];
-            CGFloat titleWidth = title != nil ? [title size].width : 0;
-            NSImage *image = [self image];
-            CGFloat imageWidth = image != nil ? [image size].width + 4 : 0;
-
-            result.width = MAX(result.width, ceil(titleWidth + imageWidth + taken));
-        } else {
-            NSImage *arrowImage = [self arrowImage];
-            if (arrowImage != nil) {
-                CGFloat sizeFactor = 0;
-                if ([self controlSize] == NSSmallControlSize)
-                    sizeFactor = 1;
-                else if ([self controlSize] == NSMiniControlSize)
-                    sizeFactor = 2;
-                result.width = ceil(result.width + [arrowImage size].width + (4 - sizeFactor) + 5.0);
-            }
-        }
-    }
 
     switch ([self controlSize]) {
 
     case NSRegularControlSize:
-    case NSControlSizeLarge:
         result.height = 22;
         break;
 
@@ -750,12 +493,12 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 
 - (void) setTitle: (NSString *) title {
 
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
+    if (_pullsDown) {
         // Doc.s for pulls down behavior are not correct, it just sets the title
         // to the argument and doesn't affect the selection
         [super setTitle: title];
     } else {
-        NSMenuItem *item = [_menu itemWithTitle: title];
+        NSMenuItem *item = [_popUpMenu itemWithTitle: title];
 
         if (item == nil)
             [self addItemWithTitle: title];
@@ -773,7 +516,15 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 }
 
 - (NSImage *) image {
-    return [[self _displayedItem] image];
+    NSArray *itemArray = [_popUpMenu itemArray];
+    NSMenuItem *item = nil;
+    if (_selectedIndex < 0 || _pullsDown) {
+        if ([itemArray count] > 0)
+            item = [itemArray objectAtIndex: 0];
+    } else {
+        item = [itemArray objectAtIndex: _selectedIndex];
+    }
+    return [item image];
 }
 
 - (NSCellImagePosition) imagePosition {
@@ -797,7 +548,7 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 #if 0
    // Note: the min options don't mean much unless we don't have room for the menu, so either way we just pop
    // up over the button itself. However, maxX and maxY *do* have special meanings
-   switch( NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge )
+   switch( _preferredEdge )
    {
       case NSMinXEdge:
       case NSMinYEdge:
@@ -815,49 +566,32 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     origin = [controlView convertPoint: origin toView: nil];
     origin = [[controlView window] convertBaseToScreen: origin];
 
-    // The delegate calls are optional, and go to the menu itself, not to the copy shown for a pull-down: the
-    // update (-menuNeedsUpdate: once, then the validation of the items), the tracking notification and
-    // -menuWillOpen:, in the order macOS makes them; after the tracking come -menuDidClose: and the end
-    // notification. The list of items does not open submenus, so a submenu's delegate is not asked: macOS
-    // updates and opens a submenu of a pop-up, which is not implemented here.
-    // QUIRK: a pop-up (not pull-down) button's menu is updated before NSMenuDidBeginTrackingNotification is
-    // posted, a pull-down's after it. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
-    // Test: appkit-popupbuttoncell-menu-delegate (test_quirk_pop_up_updates_before_begin_notification)
-    BOOL pullsDown = NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown;
-    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-
-    if (pullsDown) {
-        [center postNotificationName: NSMenuDidBeginTrackingNotification object: _menu];
-        [_menu _updateWithoutSubmenus];
-    } else {
-        [_menu _updateWithoutSubmenus];
-        [center postNotificationName: NSMenuDidBeginTrackingNotification object: _menu];
-    }
-    if ([[_menu delegate] respondsToSelector: @selector(menuWillOpen:)])
-        [[_menu delegate] menuWillOpen: _menu];
-    NSMenu *menu = _menu;
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown && [_menu numberOfItems]) {
+    [[_popUpMenu delegate] menuNeedsUpdate: _popUpMenu];
+    //	[[_popUpMenu delegate] menuWillOpen: _popUpMenu];
+    NSMenu *menu = _popUpMenu;
+    if (_pullsDown && [_popUpMenu numberOfItems]) {
         // Don't display the first item for pullDowns controls
-        menu = [[_menu copy] autorelease];
+        menu = [[_popUpMenu copy] autorelease];
         [menu removeItemAtIndex: 0];
     }
+    [menu update];
 
     NSPopUpWindow *window = [[NSPopUpWindow alloc]
             initWithFrame: NSMakeRect(origin.x, origin.y, cellFrame.size.width,
                                       cellFrame.size.height)];
-    [window setPullsDown: NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown];
+    [window setPullsDown: _pullsDown];
     [window setMenu: menu];
     if ([self font] != nil)
         [window setFont: [self font]];
 
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+    if (_pullsDown)
         [window selectItemAtIndex: -1]; // No initial selection for pullsDown
     else
         [window selectItemAtIndex: _selectedIndex];
 
     NSInteger itemIndex = [window runTrackingWithEvent: event];
     if (itemIndex != NSNotFound) {
-        if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
+        if (_pullsDown) {
             // remember that thing we did with the first menu item?
             itemIndex++;
         }
@@ -869,9 +603,7 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     }
     _selectedIndex = (itemIndex == NSNotFound) ? -1 : itemIndex;
     [window close]; // release when closed=YES
-    if ([[_menu delegate] respondsToSelector: @selector(menuDidClose:)])
-        [[_menu delegate] menuDidClose: _menu];
-    [center postNotificationName: NSMenuDidEndTrackingNotification object: _menu];
+                    //	[[_popUpMenu delegate] menuDidClose: _popUpMenu];
 
     return itemIndex != NSNotFound;
 }
@@ -892,8 +624,8 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 
 /* That's the action the menu items are connected to in nibs */
 - (void) _popUpItemAction: (id) sender {
-    NSUInteger itemIndex = [_menu indexOfItem: sender];
-    if (itemIndex != NSNotFound) {
+    NSInteger itemIndex = [_popUpMenu indexOfItem: sender];
+    if (itemIndex >= 0) {
         [self selectItemAtIndex: itemIndex];
     }
     [NSApp sendAction: [self action] to: [self target] from: _controlView];
@@ -902,20 +634,12 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 - (void) setControlView: (NSView *) view {
     [super setControlView: view];
 
-    // Is this hacky? We need to a way to sync the title after _menu is fully initialized
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_syncTitleNeeded) {
+    // Is this hacky? We need to a way to sync the title after _popUpMenu is fully initialized
+    if (_syncTitleNeeded) {
         [self synchronizeTitleAndSelectedItem];
-        NS_EXTRA(NSPopUpButtonCell, self)->_syncTitleNeeded = NO;
+        _syncTitleNeeded = NO;
 
     }
-}
-
-- (id) delegate {
-    return objc_loadWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate);
-}
-
-- (void) setDelegate: (id) delegate {
-    objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate, delegate);
 }
 
 @end

@@ -18,78 +18,11 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPrinter.h>
+
+#import <Foundation/Foundation.h>
 #import <AppKit/NSGraphics.h>
-#import <Foundation/NSArray.h>
-#import <Foundation/NSDictionary.h>
-#import <Foundation/NSString.h>
-#import <Foundation/NSValue.h>
-#import <dispatch/dispatch.h>
-
-// Darling has no print queue backend yet (PrintCore is stubbed), so there is one built-in
-// printer: a PostScript printer that takes the standard paper sizes.
-static NSString *const GenericPrinterName = @"Generic PostScript Printer";
-static NSString *const GenericPrinterType = @"PostScript";
-
-// Paper sizes in points, by the names print info uses (and their short forms).
-static NSSize paperSizeForName(NSString *name) {
-    static NSDictionary *sizes = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSValue *letter = [NSValue valueWithSize: NSMakeSize(612, 792)];
-        NSValue *legal = [NSValue valueWithSize: NSMakeSize(612, 1008)];
-        NSValue *a3 = [NSValue valueWithSize: NSMakeSize(842, 1191)];
-        NSValue *a4 = [NSValue valueWithSize: NSMakeSize(595, 842)];
-        NSValue *a5 = [NSValue valueWithSize: NSMakeSize(420, 595)];
-        NSValue *tabloid = [NSValue valueWithSize: NSMakeSize(792, 1224)];
-        sizes = [[NSDictionary alloc] initWithObjectsAndKeys:
-                letter, @"US Letter", letter, @"Letter", legal, @"US Legal", legal, @"Legal",
-                a3, @"A3", a4, @"A4", a5, @"A5", tabloid, @"Tabloid", nil];
-    });
-    NSValue *size = name != nil ? [sizes objectForKey: name] : nil;
-    return size != nil ? [size sizeValue] : NSZeroSize;
-}
-
-static NSPrinter *genericPrinter = nil;
-
-@interface NSPrinter ()
-+ (NSPrinter *) _genericPrinter;
-- initWithName: (NSString *) name type: (NSString *) type;
-@end
 
 @implementation NSPrinter
-
-+ (NSPrinter *) _genericPrinter {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        genericPrinter = [[NSPrinter alloc] initWithName: GenericPrinterName type: GenericPrinterType];
-    });
-    return genericPrinter;
-}
-
-+ (NSArray *) printerNames {
-    return [NSArray arrayWithObject: GenericPrinterName];
-}
-
-+ (NSArray *) printerTypes {
-    return [NSArray arrayWithObject: GenericPrinterType];
-}
-
-+ (NSPrinter *) printerWithName: (NSString *) name {
-    return [name isEqualToString: GenericPrinterName] ? [self _genericPrinter] : nil;
-}
-
-+ (NSPrinter *) printerWithType: (NSString *) type {
-    return [type isEqualToString: GenericPrinterType] ? [self _genericPrinter] : nil;
-}
-
-- initWithName: (NSString *) name type: (NSString *) type {
-    self = [super init];
-    if (self) {
-        _name = [name copy];
-        _type = [type copy];
-    }
-    return self;
-}
 
 - (void) dealloc {
     [_name release];
@@ -98,40 +31,32 @@ static NSPrinter *genericPrinter = nil;
 }
 
 - (NSString *) name {
-    return _name;
+    return _name != nil ? _name : @"";
 }
 
 - (NSString *) type {
-    return _type;
-}
-
-- (int) languageLevel {
-    return 2;
-}
-
-// NSZeroSize for a paper the printer does not know.
-- (NSSize) pageSizeForPaper: (NSString *) paperName {
-    return paperSizeForName(paperName);
+    return _type != nil ? _type : @"";
 }
 
 - (NSDictionary *) deviceDescription {
-    return [NSDictionary dictionaryWithObjectsAndKeys:
-        [NSNumber numberWithBool: YES], NSDeviceIsPrinter,
-        [NSValue valueWithSize: [self pageSizeForPaper: @"US Letter"]], NSDeviceSize,
-        [NSValue valueWithSize: NSMakeSize(72.0, 72.0)], NSDeviceResolution,
-        NSDeviceRGBColorSpace, NSDeviceColorSpaceName,
-        [NSNumber numberWithInt: 8], NSDeviceBitsPerSample,
-        nil];
+    return [NSDictionary dictionaryWithObject: [NSNumber numberWithBool: YES]
+                                       forKey: NSDeviceIsPrinter];
 }
 
-// The remaining NSPrinter queries (PPD table lookups) have no backend: they do nothing and
-// return the zero value.
-- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
-    NSMethodSignature *signature = [super methodSignatureForSelector: aSelector];
-    return signature != nil ? signature : [NSMethodSignature signatureWithObjCTypes: "v@:"];
+- (NSString *) domain {
+    return @"";
 }
 
-- (void) forwardInvocation: (NSInvocation *) anInvocation {
+- (NSString *) host {
+    return @"localhost";
+}
+
+- (NSString *) note {
+    return @"";
+}
+
+- (BOOL) isColor {
+    return NO;
 }
 
 @end

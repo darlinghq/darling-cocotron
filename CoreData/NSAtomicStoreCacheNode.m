@@ -21,7 +21,7 @@
 }
 
 - (BOOL) isEqual: other {
-    return [other isKindOfClass:[NSAtomicStoreCacheNode class]] && [_objectID isEqual:[other objectID]];
+    return [_objectID isEqual: other];
 }
 
 - (NSManagedObjectID *) objectID {

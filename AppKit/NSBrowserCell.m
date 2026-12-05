@@ -26,17 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 
-@interface NSCell (NSBrowserCellFlags)
-- (void) _applyAppleFlags: (unsigned int) flags flags2: (unsigned int) flags2;
-@end
-
 @implementation NSBrowserCell
-
-// Bit 17 of the first cell flag word is the leaf flag.
-- (void) _applyAppleFlags: (unsigned int) flags flags2: (unsigned int) flags2 {
-    [super _applyAppleFlags: flags flags2: flags2];
-    NS_EXTRA(NSBrowserCell, self)->_isLeaf = (flags & 0x00020000) ? YES : NO;
-}
 
 + (NSImage *) branchImage {
     return [NSImage imageNamed: @"NSBrowserCellArrow"];
@@ -51,80 +41,58 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [self initTextCell: @""];
 }
 
-- copyWithZone: (NSZone *) zone {
-    NSBrowserCell *copy = [super copyWithZone: zone];
-
-    // the extra state is not shared between the copies
-    NS_EXTRA_COPY(NSBrowserCell, copy, self);
-    [NS_EXTRA(NSBrowserCell, copy)->_alternateImage retain];
-    return copy;
-}
-
 - (void) dealloc {
-    [NS_EXTRA(NSBrowserCell, self)->_alternateImage release];
-    NS_EXTRA_FREE(NSBrowserCell, self);
+    [_alternateImage release];
     [super dealloc];
 }
 
 - (BOOL) isLeaf {
-    return NS_EXTRA(NSBrowserCell, self)->_isLeaf;
+    return _isLeaf;
 }
 
 - (BOOL) isLoaded {
-    return NS_EXTRA(NSBrowserCell, self)->_isLoaded;
+    return _isLoaded;
 }
 
-/*
--(NSImage *)image {
-   NSUnimplementedMethod();
-   return nil;
+- (NSImage *) image {
+    return [super image];
 }
-*/
 
 - (NSImage *) alternateImage {
-    return NS_EXTRA(NSBrowserCell, self)->_alternateImage;
+    return _alternateImage;
 }
 
 - (void) setLeaf: (BOOL) value {
-    NS_EXTRA(NSBrowserCell, self)->_isLeaf = value;
+    _isLeaf = value;
 }
 
 - (void) setLoaded: (BOOL) value {
-    NS_EXTRA(NSBrowserCell, self)->_isLoaded = value;
+    _isLoaded = value;
 }
 
-// A browser cell stays a text cell with the image beside its title; -[NSCell setImage:] would make it
-// an image cell, so the image is stored without going through it. The control view is refreshed the
-// way -[NSCell setImage:] does it.
 - (void) setImage: (NSImage *) value {
-    value = [value retain];
-    [NS_EXTRA(NSCell, self)->_image release];
-    NS_EXTRA(NSCell, self)->_image = value;
-    if ([[self controlView] respondsToSelector: @selector(updateCell:)])
-        [[self controlView] performSelector: @selector(updateCell:) withObject: self];
-    else
-        [[self controlView] setNeedsDisplay: YES];
+    [super setImage: value];
 }
 
 - (void) setAlternateImage: (NSImage *) value {
     value = [value retain];
-    [NS_EXTRA(NSBrowserCell, self)->_alternateImage release];
-    NS_EXTRA(NSBrowserCell, self)->_alternateImage = value;
+    [_alternateImage release];
+    _alternateImage = value;
 }
 
 - (void) setState: (NSControlStateValue) value {
-    NS_EXTRA(NSCell, self)->_state = value;
-    NS_EXTRA(NSCell, self)->_isHighlighted = NS_EXTRA(NSCell, self)->_state == NSOnState;
+    _state = value;
+    _isHighlighted = _state == NSOnState;
 }
 
 - (void) set {
     [self setState: NSControlStateValueOn];
-    NS_EXTRA(NSCell, self)->_isHighlighted = YES;
+    _isHighlighted = YES;
 }
 
 - (void) reset {
     [self setState: NSControlStateValueOff];
-    NS_EXTRA(NSCell, self)->_isHighlighted = NO;
+    _isHighlighted = NO;
 }
 
 - (NSColor *) highlightColorInView: (NSView *) view {

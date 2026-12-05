@@ -22,13 +22,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSAffineTransform.h>
-#import "NSGraphics-Private.h"
 
 @implementation NSBezierPath
-
-+ (BOOL) supportsSecureCoding {
-    return YES;
-}
 
 static CGFloat _defaultLineWidth = 1.0;
 static CGFloat _defaultMiterLimit = 10.0;
@@ -115,99 +110,6 @@ static void CGPathConverter(void *info, const CGPathElement *element) {
     _windingRuleIsDefault = YES;
     _lineCapStyleIsDefault = YES;
     _lineJoinStyleIsDefault = YES;
-    return self;
-}
-
-// QUIRK: NSArchiver (typedstream) form of a bezier path, class version 524: an
-// "i" point count, a "cff" group (element type, x, y) per point, then
-// "iiifffi": winding rule, line cap, line join, line width, miter limit,
-// flatness and dash count, followed, when the count is not 0, by the dash phase
-// and then the dash lengths as single floats. A curve is three groups: control
-// point 1, control point 2, end point. Not documented.
-// Evidence: archive written by NSArchiver on macOS 27 for a path with a curve,
-// a close, two subpaths and a dash pattern (tier 2, MC13.7 and its fixture
-// bezierpath.typedstream); the phase-before-lengths order is confirmed by
-// archives written on macOS 26.7.3 (tier 2, MC26.12; phases 0, 1.5 and -1, the
-// negative phase is kept).
-// Test: test_quirk_typedstream_bezier_path in tests/appkit-typedstream-text.m
-- initWithCoder: (NSCoder *) coder {
-    if ([coder allowsKeyedCoding] ||
-        [coder versionForClassName: @"NSBezierPath"] != 524) {
-        [self release];
-        [NSException raise: NSInvalidArgumentException
-                    format: @"NSBezierPath: only version 524 NSArchiver archives are supported"];
-    }
-    self = [self init];
-
-    int count = 0, curvePoints = 0;
-    NSPoint curve[2];
-    [coder decodeValueOfObjCType: @encode(int) at: &count];
-    for (int i = 0; i < count; i++) {
-        char type = -1;
-        float x = 0, y = 0;
-        [coder decodeValuesOfObjCTypes: "cff", &type, &x, &y];
-        if (curvePoints > 0 && type != NSCurveToBezierPathElement)
-            type = -1;
-        switch (type) {
-        case NSMoveToBezierPathElement:
-            [self moveToPoint: NSMakePoint(x, y)];
-            break;
-        case NSLineToBezierPathElement:
-            [self lineToPoint: NSMakePoint(x, y)];
-            break;
-        case NSCurveToBezierPathElement:
-            if (curvePoints < 2)
-                curve[curvePoints++] = NSMakePoint(x, y);
-            else {
-                [self curveToPoint: NSMakePoint(x, y)
-                     controlPoint1: curve[0]
-                     controlPoint2: curve[1]];
-                curvePoints = 0;
-            }
-            break;
-        case NSClosePathBezierPathElement:
-            [self closePath];
-            break;
-        default:
-            [self release];
-            [NSException raise: NSInvalidArgumentException
-                        format: @"NSBezierPath: unsupported archived element type %d", type];
-        }
-    }
-    if (curvePoints > 0) {
-        [self release];
-        [NSException raise: NSInvalidArgumentException
-                    format: @"NSBezierPath: archived curve is missing points"];
-    }
-
-    int windingRule = _windingRule, lineCap = _lineCapStyle,
-        lineJoin = _lineJoinStyle, dashCount = 0;
-    float lineWidth = _lineWidth, miterLimit = _miterLimit, flatness = _flatness;
-    [coder decodeValuesOfObjCTypes: "iiifffi", &windingRule, &lineCap, &lineJoin,
-                                    &lineWidth, &miterLimit, &flatness, &dashCount];
-    CGFloat dashes[16];
-    float dashPhase = 0;
-    if (dashCount < 0 || dashCount > 16) {
-        [self release];
-        [NSException raise: NSInvalidArgumentException
-                    format: @"NSBezierPath: unsupported archived dash count %d", dashCount];
-    }
-    if (dashCount > 0) {
-        [coder decodeValueOfObjCType: @encode(float) at: &dashPhase];
-        for (int i = 0; i < dashCount; i++) {
-            float dash = 0;
-            [coder decodeValueOfObjCType: @encode(float) at: &dash];
-            dashes[i] = dash;
-        }
-    }
-    [self setWindingRule: windingRule];
-    [self setLineCapStyle: lineCap];
-    [self setLineJoinStyle: lineJoin];
-    [self setLineWidth: lineWidth];
-    [self setMiterLimit: miterLimit];
-    [self setFlatness: flatness];
-    if (dashCount > 0)
-        [self setLineDash: dashes count: dashCount phase: dashPhase];
     return self;
 }
 
@@ -350,8 +252,8 @@ static void CGPathConverter(void *info, const CGPathElement *element) {
     CGContextSetLineWidth(context, [self defaultLineWidth]);
     CGContextSetMiterLimit(context, [self defaultMiterLimit]);
     CGContextSetFlatness(context, [self defaultFlatness]);
-    CGContextSetLineCap(context, (CGLineCap)[self defaultLineCapStyle]);
-    CGContextSetLineJoin(context, (CGLineJoin)[self defaultLineJoinStyle]);
+    CGContextSetLineCap(context, [self defaultLineCapStyle]);
+    CGContextSetLineJoin(context, [self defaultLineJoinStyle]);
     CGContextSetLineDash(context, 0, NULL, 0);
     CGContextStrokeRect(context, rect);
     CGContextRestoreGState(context);
@@ -1088,7 +990,6 @@ static inline CGFloat degreesToRadians(CGFloat degrees) {
     // FIX, unpack glyphs
     // does this use the current font?
     //   [self appendBezierPathWithGlyphs:glyphs count:count inFont:font];
-    NSUnimplementedMethod();
 }
 
 - (void) appendBezierPath: (NSBezierPath *) other {
@@ -1371,78 +1272,31 @@ static void _addPathToContext(NSBezierPath *self, CGContextRef context) {
     }
 }
 
-// The outline of the path as a CGPath, for the focus ring style; NULL when no focus ring is asked for.
-static CGPathRef focusRingPathForBezierPath(NSBezierPath *self) {
-    if ([[NSGraphicsContext currentContext] _focusRingPlacement] == 0)
-        return NULL;
-
-    CGMutablePathRef path = CGPathCreateMutable();
-    CGPoint *points = self->_points;
-
-    for (int i = 0; i < self->_numberOfElements; i++) {
-        switch (self->_elements[i]) {
-        case NSMoveToBezierPathElement:
-            CGPathMoveToPoint(path, NULL, points[0].x, points[0].y);
-            points += 1;
-            break;
-        case NSLineToBezierPathElement:
-            CGPathAddLineToPoint(path, NULL, points[0].x, points[0].y);
-            points += 1;
-            break;
-        case NSCurveToBezierPathElement:
-            CGPathAddCurveToPoint(path, NULL, points[0].x, points[0].y, points[1].x, points[1].y, points[2].x,
-                                  points[2].y);
-            points += 3;
-            break;
-        case NSClosePathBezierPathElement:
-            CGPathCloseSubpath(path);
-            break;
-        }
-    }
-    return path;
-}
-
 - (void) stroke {
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
-    CGPathRef ringPath = focusRingPathForBezierPath(self);
-    BOOL paint = ringPath == NULL ? YES : _NSFocusRingBeforePaintingPath(context, ringPath);
 
-    if (paint) {
-        CGContextSaveGState(context);
-        CGContextSetLineWidth(context, [self lineWidth]);
-        CGContextSetMiterLimit(context, [self miterLimit]);
-        CGContextSetFlatness(context, [self flatness]);
-        CGContextSetLineCap(context, (CGLineCap)[self lineCapStyle]);
-        CGContextSetLineJoin(context, (CGLineJoin)[self lineJoinStyle]);
-        CGContextSetLineDash(context, _dashPhase, _dashes, _dashCount);
-        CGContextBeginPath(context);
-        _addPathToContext(self, context);
-        CGContextStrokePath(context);
-        CGContextRestoreGState(context);
-    }
-    if (ringPath != NULL) {
-        _NSFocusRingAfterPaintingPath(context, ringPath);
-        CGPathRelease(ringPath);
-    }
+    CGContextSaveGState(context);
+    CGContextSetLineWidth(context, [self lineWidth]);
+    CGContextSetMiterLimit(context, [self miterLimit]);
+    CGContextSetFlatness(context, [self flatness]);
+    CGContextSetLineCap(context, [self lineCapStyle]);
+    CGContextSetLineJoin(context, [self lineJoinStyle]);
+    CGContextSetLineDash(context, _dashPhase, _dashes, _dashCount);
+    CGContextBeginPath(context);
+    _addPathToContext(self, context);
+    CGContextStrokePath(context);
+    CGContextRestoreGState(context);
 }
 
 - (void) fill {
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
-    CGPathRef ringPath = focusRingPathForBezierPath(self);
-    BOOL paint = ringPath == NULL ? YES : _NSFocusRingBeforePaintingPath(context, ringPath);
 
-    if (paint) {
-        CGContextBeginPath(context);
-        _addPathToContext(self, context);
-        if ([self windingRule] == NSNonZeroWindingRule)
-            CGContextFillPath(context);
-        else
-            CGContextEOFillPath(context);
-    }
-    if (ringPath != NULL) {
-        _NSFocusRingAfterPaintingPath(context, ringPath);
-        CGPathRelease(ringPath);
-    }
+    CGContextBeginPath(context);
+    _addPathToContext(self, context);
+    if ([self windingRule] == NSNonZeroWindingRule)
+        CGContextFillPath(context);
+    else
+        CGContextEOFillPath(context);
 }
 
 - (void) addClip {

@@ -1,580 +1,562 @@
 #import <AppKit/AppKitExport.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
-#import <AppKit/NSAccessibility.h>
 #import <AppKit/NSAccessibilityConstants.h>
-#import <AppKit/NSErrors.h>
 #import <AppKit/NSView.h>
-#import <AppKit/NSWindow.h>
 
 NSString *const NSAccessibilityChildrenAttribute =
-        @"AXChildren";
+        @"NSAccessibilityChildrenAttribute";
 NSString *const NSAccessibilityContentsAttribute =
-        @"AXContents";
+        @"NSAccessibilityContentsAttribute";
 NSString *const NSAccessibilityDescriptionAttribute =
-        @"AXDescription";
+        @"NSAccessibilityDescriptionAttribute";
 NSString *const NSAccessibilityEnabledAttribute =
-        @"AXEnabled";
+        @"NSAccessibilityEnabledAttribute";
 NSString *const NSAccessibilityFocusedAttribute =
-        @"AXFocused";
-NSString *const NSAccessibilityRequiredAttribute = @"AXRequired";
-NSString *const NSAccessibilityHelpAttribute = @"AXHelp";
+        @"NSAccessibilityFocusedAttribute";
+NSString *const NSAccessibilityHelpAttribute = @"NSAccessibilityHelpAttribute";
 NSString *const NSAccessibilityMaxValueAttribute =
-        @"AXMaxValue";
+        @"NSAccessibilityMaxValueAttribute";
 NSString *const NSAccessibilityMinValueAttribute =
-        @"AXMinValue";
+        @"NSAccessibilityMinValueAttribute";
 NSString *const NSAccessibilityParentAttribute =
-        @"AXParent";
+        @"NSAccessibilityParentAttribute";
 NSString *const NSAccessibilityPositionAttribute =
-        @"AXPosition";
-NSString *const NSAccessibilityRoleAttribute = @"AXRole";
+        @"NSAccessibilityPositionAttribute";
+NSString *const NSAccessibilityRoleAttribute = @"NSAccessibilityRoleAttribute";
 NSString *const NSAccessibilityRoleDescriptionAttribute =
-        @"AXRoleDescription";
+        @"NSAccessibilityRoleDescriptionAttribute";
 NSString *const NSAccessibilitySelectedChildrenAttribute =
-        @"AXSelectedChildren";
+        @"NSAccessibilitySelectedChildrenAttribute";
 NSString *const NSAccessibilityShownMenuAttribute =
-        @"AXShownMenuUIElement";
-NSString *const NSAccessibilitySizeAttribute = @"AXSize";
+        @"NSAccessibilityShownMenuAttribute";
+NSString *const NSAccessibilitySizeAttribute = @"NSAccessibilitySizeAttribute";
 NSString *const NSAccessibilitySubroleAttribute =
-        @"AXSubrole";
+        @"NSAccessibilitySubroleAttribute";
 NSString *const NSAccessibilityTitleAttribute =
-        @"AXTitle";
+        @"NSAccessibilityTitleAttribute";
 NSString *const NSAccessibilityTopLevelUIElementAttribute =
-        @"AXTopLevelUIElement";
+        @"NSAccessibilityTopLevelUIElementAttribute";
 NSString *const NSAccessibilityValueAttribute =
-        @"AXValue";
+        @"NSAccessibilityValueAttribute";
 NSString *const NSAccessibilityValueDescriptionAttribute =
-        @"AXValueDescription";
+        @"NSAccessibilityValueDescriptionAttribute";
 NSString *const NSAccessibilityVisibleChildrenAttribute =
-        @"AXVisibleChildren";
+        @"NSAccessibilityVisibleChildrenAttribute";
 NSString *const NSAccessibilityWindowAttribute =
-        @"AXWindow";
+        @"NSAccessibilityWindowAttribute";
 NSString *const NSAccessibilityIdentifierAttribute =
-        @"AXIdentifier";
+        @"NSAccessibilityIdentifierAttribute";
 
 NSString *const NSAccessibilityInsertionPointLineNumberAttribute =
-        @"AXInsertionPointLineNumber";
+        @"NSAccessibilityInsertionPointLineNumberAttribute";
 NSString *const NSAccessibilityNumberOfCharactersAttribute =
-        @"AXNumberOfCharacters";
+        @"NSAccessibilityNumberOfCharactersAttribute";
 NSString *const NSAccessibilitySelectedTextAttribute =
-        @"AXSelectedText";
+        @"NSAccessibilitySelectedTextAttribute";
 NSString *const NSAccessibilitySelectedTextRangeAttribute =
-        @"AXSelectedTextRange";
+        @"NSAccessibilitySelectedTextRangeAttribute";
 NSString *const NSAccessibilitySelectedTextRangesAttribute =
-        @"AXSelectedTextRanges";
+        @"NSAccessibilitySelectedTextRangesAttribute";
 NSString *const NSAccessibilitySharedCharacterRangeAttribute =
-        @"AXSharedCharacterRange";
+        @"NSAccessibilitySharedCharacterRangeAttribute";
 NSString *const NSAccessibilitySharedTextUIElementsAttribute =
-        @"AXSharedTextUIElements";
+        @"NSAccessibilitySharedTextUIElementsAttribute";
 NSString *const NSAccessibilityVisibleCharacterRangeAttribute =
-        @"AXVisibleCharacterRange";
+        @"NSAccessibilityVisibleCharacterRangeAttribute";
 
 NSString *const NSAccessibilityAttributedStringForRangeParameterizedAttribute =
-        @"AXAttributedStringForRange";
+        @"NSAccessibilityAttributedStringForRangeParameterizedAttribute";
 NSString *const NSAccessibilityBoundsForRangeParameterizedAttribute =
-        @"AXBoundsForRange";
+        @"NSAccessibilityBoundsForRangeParameterizedAttribute";
 NSString *const NSAccessibilityLineForIndexParameterizedAttribute =
-        @"AXLineForIndex";
+        @"NSAccessibilityLineForIndexParameterizedAttribute";
 NSString *const NSAccessibilityRTFForRangeParameterizedAttribute =
-        @"AXRTFForRange";
+        @"NSAccessibilityRTFForRangeParameterizedAttribute";
 NSString *const NSAccessibilityRangeForIndexParameterizedAttribute =
-        @"AXRangeForIndex";
+        @"NSAccessibilityRangeForIndexParameterizedAttribute";
 NSString *const NSAccessibilityRangeForLineParameterizedAttribute =
-        @"AXRangeForLine";
+        @"NSAccessibilityRangeForLineParameterizedAttribute";
 NSString *const NSAccessibilityRangeForPositionParameterizedAttribute =
-        @"AXRangeForPosition";
+        @"NSAccessibilityRangeForPositionParameterizedAttribute";
 NSString *const NSAccessibilityStringForRangeParameterizedAttribute =
-        @"AXStringForRange";
+        @"NSAccessibilityStringForRangeParameterizedAttribute";
 NSString *const NSAccessibilityStyleRangeForIndexParameterizedAttribute =
-        @"AXStyleRangeForIndex";
+        @"NSAccessibilityStyleRangeForIndexParameterizedAttribute";
 
 NSString *const NSAccessibilityAttachmentTextAttribute =
-        @"AXAttachment";
+        @"NSAccessibilityAttachmentTextAttribute";
 NSString *const NSAccessibilityBackgroundColorTextAttribute =
-        @"AXBackgroundColor";
-NSString *const NSAccessibilityFontFamilyKey = @"AXFontFamily";
-NSString *const NSAccessibilityFontNameKey = @"AXFontName";
-NSString *const NSAccessibilityFontSizeKey = @"AXFontSize";
+        @"NSAccessibilityBackgroundColorTextAttribute";
+NSString *const NSAccessibilityFontFamilyKey = @"NSAccessibilityFontFamilyKey";
+NSString *const NSAccessibilityFontNameKey = @"NSAccessibilityFontNameKey";
+NSString *const NSAccessibilityFontSizeKey = @"NSAccessibilityFontSizeKey";
 NSString *const NSAccessibilityFontTextAttribute =
-        @"AXFont";
+        @"NSAccessibilityFontTextAttribute";
 NSString *const NSAccessibilityForegroundColorTextAttribute =
-        @"AXForegroundColor";
+        @"NSAccessibilityForegroundColorTextAttribute";
 NSString *const NSAccessibilityLinkTextAttribute =
-        @"AXLink";
+        @"NSAccessibilityLinkTextAttribute";
 NSAttributedStringKey const NSAccessibilityMarkedMisspelledTextAttribute = @"AXMarkedMisspelled";
 NSString *const NSAccessibilityMisspelledTextAttribute =
-        @"AXMisspelled";
+        @"NSAccessibilityMisspelledTextAttribute";
 NSString *const NSAccessibilityShadowTextAttribute =
-        @"AXShadow";
+        @"NSAccessibilityShadowTextAttribute";
 NSString *const NSAccessibilityStrikethroughColorTextAttribute =
-        @"AXStrikethroughColor";
+        @"NSAccessibilityStrikethroughColorTextAttribute";
 NSString *const NSAccessibilityStrikethroughTextAttribute =
-        @"AXStrikethrough";
+        @"NSAccessibilityStrikethroughTextAttribute";
 NSString *const NSAccessibilitySuperscriptTextAttribute =
-        @"AXSuperscript";
+        @"NSAccessibilitySuperscriptTextAttribute";
 NSString *const NSAccessibilityUnderlineColorTextAttribute =
-        @"AXUnderlineColor";
+        @"NSAccessibilityUnderlineColorTextAttribute";
 NSString *const NSAccessibilityUnderlineTextAttribute =
-        @"AXUnderline";
+        @"NSAccessibilityUnderlineTextAttribute";
 NSString *const NSAccessibilityVisibleNameKey =
-        @"AXVisibleName";
+        @"NSAccessibilityVisibleNameKey";
 
 NSString *const NSAccessibilityCancelButtonAttribute =
-        @"AXCancelButton";
+        @"NSAccessibilityCancelButtonAttribute";
 NSString *const NSAccessibilityCloseButtonAttribute =
-        @"AXCloseButton";
-NSString *const NSAccessibilityFullScreenButtonAttribute =
-        @"AXFullScreenButton";
+        @"NSAccessibilityCloseButtonAttribute";
 NSString *const NSAccessibilityDefaultButtonAttribute =
-        @"AXDefaultButton";
+        @"NSAccessibilityDefaultButtonAttribute";
 NSString *const NSAccessibilityGrowAreaAttribute =
-        @"AXGrowArea";
-NSString *const NSAccessibilityMainAttribute = @"AXMain";
+        @"NSAccessibilityGrowAreaAttribute";
+NSString *const NSAccessibilityMainAttribute = @"NSAccessibilityMainAttribute";
 NSString *const NSAccessibilityMinimizeButtonAttribute =
-        @"AXMinimizeButton";
+        @"NSAccessibilityMinimizeButtonAttribute";
 NSString *const NSAccessibilityMinimizedAttribute =
-        @"AXMinimized";
+        @"NSAccessibilityMinimizedAttribute";
 NSString *const NSAccessibilityModalAttribute =
-        @"AXModal";
+        @"NSAccessibilityModalAttribute";
 NSString *const NSAccessibilityProxyAttribute =
-        @"AXProxy";
+        @"NSAccessibilityProxyAttribute";
 NSString *const NSAccessibilityToolbarButtonAttribute =
-        @"AXToolbarButton";
+        @"NSAccessibilityToolbarButtonAttribute";
 NSString *const NSAccessibilityZoomButtonAttribute =
-        @"AXZoomButton";
+        @"NSAccessibilityZoomButtonAttribute";
 
 NSString *const NSAccessibilityHorizontalOrientationValue =
-        @"AXHorizontalOrientation";
+        @"NSAccessibilityHorizontalOrientationValue";
 NSString *const NSAccessibilityVerticalOrientationValue =
-        @"AXVerticalOrientation";
+        @"NSAccessibilityVerticalOrientationValue";
 NSString *const NSAccessibilityUnknownOrientationValue =
-        @"AXUnknownOrientation";
+        @"NSAccessibilityUnknownOrientationValue";
 
 NSString *const NSAccessibilityClearButtonAttribute =
-        @"AXClearButton";
+        @"NSAccessibilityClearButtonAttribute";
 NSString *const NSAccessibilityColumnTitlesAttribute =
-        @"AXColumnTitles";
+        @"NSAccessibilityColumnTitlesAttribute";
 NSString *const NSAccessibilityFocusedUIElementAttribute =
-        @"AXFocusedUIElement";
+        @"NSAccessibilityFocusedUIElementAttribute";
 NSString *const NSAccessibilityFocusedWindowAttribute =
-        @"AXFocusedWindow";
+        @"NSAccessibilityFocusedWindowAttribute";
 NSString *const NSAccessibilityFrontmostAttribute =
-        @"AXFrontmost";
+        @"NSAccessibilityFrontmostAttribute";
 NSString *const NSAccessibilityHiddenAttribute =
-        @"AXHidden";
+        @"NSAccessibilityHiddenAttribute";
 NSString *const NSAccessibilityMainWindowAttribute =
-        @"AXMainWindow";
+        @"NSAccessibilityMainWindowAttribute";
 NSString *const NSAccessibilityMenuBarAttribute =
-        @"AXMenuBar";
+        @"NSAccessibilityMenuBarAttribute";
 NSString *const NSAccessibilityOrientationAttribute =
-        @"AXOrientation";
+        @"NSAccessibilityOrientationAttribute";
 NSString *const NSAccessibilitySearchButtonAttribute =
-        @"AXSearchButton";
+        @"NSAccessibilitySearchButtonAttribute";
 NSString *const NSAccessibilitySearchMenuAttribute =
-        @"AXSearchMenu";
+        @"NSAccessibilitySearchMenuAttribute";
 NSString *const NSAccessibilityWindowsAttribute =
-        @"AXWindows";
+        @"NSAccessibilityWindowsAttribute";
 
 NSString *const NSAccessibilityColumnCountAttribute =
-        @"AXColumnCount";
+        @"NSAccessibilityColumnCountAttribute";
 NSString *const NSAccessibilityOrderedByRowAttribute =
-        @"AXOrderedByRow";
+        @"NSAccessibilityOrderedByRowAttribute";
 NSString *const NSAccessibilityRowCountAttribute =
-        @"AXRowCount";
+        @"NSAccessibilityRowCountAttribute";
 
 NSString *const NSAccessibilityColumnHeaderUIElementsAttribute =
-        @"AXColumnHeaderUIElements";
+        @"NSAccessibilityColumnHeaderUIElementsAttribute";
 NSString *const NSAccessibilityColumnsAttribute =
-        @"AXColumns";
+        @"NSAccessibilityColumnsAttribute";
 NSString *const NSAccessibilityRowHeaderUIElementsAttribute =
-        @"AXRowHeaderUIElements";
-NSString *const NSAccessibilityRowsAttribute = @"AXRows";
+        @"NSAccessibilityRowHeaderUIElementsAttribute";
+NSString *const NSAccessibilityRowsAttribute = @"NSAccessibilityRowsAttribute";
 NSString *const NSAccessibilitySelectedColumnsAttribute =
-        @"AXSelectedColumns";
+        @"NSAccessibilitySelectedColumnsAttribute";
 NSString *const NSAccessibilitySelectedRowsAttribute =
-        @"AXSelectedRows";
+        @"NSAccessibilitySelectedRowsAttribute";
 NSString *const NSAccessibilitySortDirectionAttribute =
-        @"AXSortDirection";
+        @"NSAccessibilitySortDirectionAttribute";
 NSString *const NSAccessibilityVisibleColumnsAttribute =
-        @"AXVisibleColumns";
+        @"NSAccessibilityVisibleColumnsAttribute";
 NSString *const NSAccessibilityVisibleRowsAttribute =
-        @"AXVisibleRows";
+        @"NSAccessibilityVisibleRowsAttribute";
 
 NSString *const NSAccessibilityDisclosedByRowAttribute =
-        @"AXDisclosedByRow";
+        @"NSAccessibilityDisclosedByRowAttribute";
 NSString *const NSAccessibilityDisclosedRowsAttribute =
-        @"AXDisclosedRows";
+        @"NSAccessibilityDisclosedRowsAttribute";
 NSString *const NSAccessibilityDisclosingAttribute =
-        @"AXDisclosing";
+        @"NSAccessibilityDisclosingAttribute";
 NSString *const NSAccessibilityDisclosureLevelAttribute =
-        @"AXDisclosureLevel";
+        @"NSAccessibilityDisclosureLevelAttribute";
 
 NSString *const NSAccessibilitySelectedCellsAttribute =
-        @"AXSelectedCells";
+        @"NSAccessibilitySelectedCellsAttribute";
 NSString *const NSAccessibilityVisibleCellsAttribute =
-        @"AXVisibleCells";
+        @"NSAccessibilityVisibleCellsAttribute";
 
 NSString *const NSAccessibilityCellForColumnAndRowParameterizedAttribute =
-        @"AXCellForColumnAndRow";
+        @"NSAccessibilityCellForColumnAndRowParameterizedAttribute";
 
 NSString *const NSAccessibilityRowIndexRangeAttribute =
-        @"AXRowIndexRange";
+        @"NSAccessibilityRowIndexRangeAttribute";
 NSString *const NSAccessibilityColumnIndexRangeAttribute =
-        @"AXColumnIndexRange";
+        @"NSAccessibilityColumnIndexRangeAttribute";
 
 NSString *const NSAccessibilityAscendingSortDirectionValue =
-        @"AXAscendingSortDirection";
+        @"NSAccessibilityAscendingSortDirectionValue";
 NSString *const NSAccessibilityDescendingSortDirectionValue =
-        @"AXDescendingSortDirection";
+        @"NSAccessibilityDescendingSortDirectionValue";
 NSString *const NSAccessibilityUnknownSortDirectionValue =
-        @"AXUnknownSortDirection";
+        @"NSAccessibilityUnknownSortDirectionValue";
 
 NSString *const NSAccessibilityHorizontalUnitsAttribute =
-        @"AXHorizontalUnits";
+        @"NSAccessibilityHorizontalUnitsAttribute";
 NSString *const NSAccessibilityVerticalUnitsAttribute =
-        @"AXVerticalUnits";
+        @"NSAccessibilityVerticalUnitsAttribute";
 NSString *const NSAccessibilityHorizontalUnitDescriptionAttribute =
-        @"AXHorizontalUnitDescription";
+        @"NSAccessibilityHorizontalUnitDescriptionAttribute";
 NSString *const NSAccessibilityVerticalUnitDescriptionAttribute =
-        @"AXVerticalUnitDescription";
+        @"NSAccessibilityVerticalUnitDescriptionAttribute";
 
 NSString *const NSAccessibilityLayoutPointForScreenPointParameterizedAttribute =
-        @"AXLayoutPointForScreenPoint";
+        @"NSAccessibilityLayoutPointForScreenPointParameterizedAttribute";
 NSString *const NSAccessibilityLayoutSizeForScreenSizeParameterizedAttribute =
-        @"AXLayoutSizeForScreenSize";
+        @"NSAccessibilityLayoutSizeForScreenSizeParameterizedAttribute";
 NSString *const NSAccessibilityScreenPointForLayoutPointParameterizedAttribute =
-        @"AXScreenPointForLayoutPoint";
+        @"NSAccessibilityScreenPointForLayoutPointParameterizedAttribute";
 NSString *const NSAccessibilityScreenSizeForLayoutSizeParameterizedAttribute =
-        @"AXScreenSizeForLayoutSize";
+        @"NSAccessibilityScreenSizeForLayoutSizeParameterizedAttribute";
 
 NSString *const NSAccessibilityHandlesAttribute =
-        @"AXHandles";
+        @"NSAccessibilityHandlesAttribute";
 
 NSString *const NSAccessibilityAllowedValuesAttribute =
-        @"AXAllowedValues";
+        @"NSAccessibilityAllowedValuesAttribute";
 NSString *const NSAccessibilityLabelUIElementsAttribute =
-        @"AXLabelUIElements";
+        @"NSAccessibilityLabelUIElementsAttribute";
 NSString *const NSAccessibilityLabelValueAttribute =
-        @"AXLabelValue";
+        @"NSAccessibilityLabelValueAttribute";
 
 NSString *const NSAccessibilityMatteContentUIElementAttribute =
-        @"AXMatteContentUIElement";
+        @"NSAccessibilityMatteContentUIElementAttribute";
 NSString *const NSAccessibilityMatteHoleAttribute =
-        @"AXMatteHole";
+        @"NSAccessibilityMatteHoleAttribute";
 
 NSString *const NSAccessibilityMarkerGroupUIElementAttribute =
-        @"AXMarkerGroupUIElement";
+        @"NSAccessibilityMarkerGroupUIElementAttribute";
 NSString *const NSAccessibilityMarkerTypeAttribute =
-        @"AXMarkerType";
+        @"NSAccessibilityMarkerTypeAttribute";
 NSString *const NSAccessibilityMarkerTypeDescriptionAttribute =
-        @"AXMarkerTypeDescription";
+        @"NSAccessibilityMarkerTypeDescriptionAttribute";
 NSString *const NSAccessibilityMarkerUIElementsAttribute =
-        @"AXMarkerUIElements";
+        @"NSAccessibilityMarkerUIElementsAttribute";
 NSString *const NSAccessibilityMarkerValuesAttribute =
-        @"AXMarkerValues";
+        @"NSAccessibilityMarkerValuesAttribute";
 NSString *const NSAccessibilityUnitDescriptionAttribute =
-        @"AXUnitDescription";
+        @"NSAccessibilityUnitDescriptionAttribute";
 NSString *const NSAccessibilityUnitsAttribute =
-        @"AXUnits";
+        @"NSAccessibilityUnitsAttribute";
 
 NSString *const NSAccessibilityCenterTabStopMarkerTypeValue =
-        @"AXCenterTabStopMarkerType";
+        @"NSAccessibilityCenterTabStopMarkerTypeValue";
 NSString *const NSAccessibilityDecimalTabStopMarkerTypeValue =
-        @"AXDecimalTabStopMarkerType";
+        @"NSAccessibilityDecimalTabStopMarkerTypeValue";
 NSString *const NSAccessibilityFirstLineIndentMarkerTypeValue =
-        @"AXFirstLineIndentMarkerType";
+        @"NSAccessibilityFirstLineIndentMarkerTypeValue";
 NSString *const NSAccessibilityHeadIndentMarkerTypeValue =
-        @"AXHeadIndentMarkerType";
+        @"NSAccessibilityHeadIndentMarkerTypeValue";
 NSString *const NSAccessibilityLeftTabStopMarkerTypeValue =
-        @"AXLeftTabStopMarkerType";
+        @"NSAccessibilityLeftTabStopMarkerTypeValue";
 NSString *const NSAccessibilityRightTabStopMarkerTypeValue =
-        @"AXRightTabStopMarkerType";
+        @"NSAccessibilityRightTabStopMarkerTypeValue";
 NSString *const NSAccessibilityTailIndentMarkerTypeValue =
-        @"AXTailIndentMarkerType";
+        @"NSAccessibilityTailIndentMarkerTypeValue";
 NSString *const NSAccessibilityUnknownMarkerTypeValue =
-        @"AXUnknownMarkerType";
+        @"NSAccessibilityUnknownMarkerTypeValue";
 
 NSString *const NSAccessibilityCentimetersUnitValue =
-        @"AXCentimentersUnit";
+        @"NSAccessibilityCentimetersUnitValue";
 NSString *const NSAccessibilityInchesUnitValue =
-        @"AXInchesUnit";
+        @"NSAccessibilityInchesUnitValue";
 NSString *const NSAccessibilityPicasUnitValue =
-        @"AXPicasUnit";
+        @"NSAccessibilityPicasUnitValue";
 NSString *const NSAccessibilityPointsUnitValue =
-        @"AXPointsUnit";
+        @"NSAccessibilityPointsUnitValue";
 NSString *const NSAccessibilityUnknownUnitValue =
-        @"AXUnknownUnit";
+        @"NSAccessibilityUnknownUnitValue";
 
 NSString *const NSAccessibilityLinkedUIElementsAttribute =
-        @"AXLinkedUIElements";
+        @"NSAccessibilityLinkedUIElementsAttribute";
 NSString *const NSAccessibilityServesAsTitleForUIElementsAttribute =
-        @"AXServesAsTitleForUIElements";
+        @"NSAccessibilityServesAsTitleForUIElementsAttribute";
 NSString *const NSAccessibilityTitleUIElementAttribute =
-        @"AXTitleUIElement";
+        @"NSAccessibilityTitleUIElementAttribute";
 
 NSString *const NSAccessibilityDecrementButtonAttribute =
-        @"AXDecrementButton";
+        @"NSAccessibilityDecrementButtonAttribute";
 NSString *const NSAccessibilityDocumentAttribute =
-        @"AXDocument";
+        @"NSAccessibilityDocumentAttribute";
 NSString *const NSAccessibilityEditedAttribute =
-        @"AXEdited";
+        @"NSAccessibilityEditedAttribute";
 NSString *const NSAccessibilityExpandedAttribute =
-        @"AXExpanded";
+        @"NSAccessibilityExpandedAttribute";
 NSString *const NSAccessibilityFilenameAttribute =
-        @"AXFilename";
+        @"NSAccessibilityFilenameAttribute";
 NSString *const NSAccessibilityHeaderAttribute =
-        @"AXHeader";
+        @"NSAccessibilityHeaderAttribute";
 NSString *const NSAccessibilityHorizontalScrollBarAttribute =
-        @"AXHorizontalScrollBar";
+        @"NSAccessibilityHorizontalScrollBarAttribute";
 NSString *const NSAccessibilityIncrementButtonAttribute =
-        @"AXIncrementButton";
+        @"NSAccessibilityIncrementButtonAttribute";
 NSString *const NSAccessibilityIndexAttribute =
-        @"AXIndex";
+        @"NSAccessibilityIndexAttribute";
 NSString *const NSAccessibilityNextContentsAttribute =
-        @"AXNextContents";
+        @"NSAccessibilityNextContentsAttribute";
 NSString *const NSAccessibilityOverflowButtonAttribute =
-        @"AXOverflowButton";
+        @"NSAccessibilityOverflowButtonAttribute";
 NSString *const NSAccessibilityPreviousContentsAttribute =
-        @"AXPreviousContents";
+        @"NSAccessibilityPreviousContentsAttribute";
 NSString *const NSAccessibilitySelectedAttribute =
-        @"AXSelected";
+        @"NSAccessibilitySelectedAttribute";
 NSString *const NSAccessibilitySplittersAttribute =
-        @"AXSplitters";
-NSString *const NSAccessibilityTabsAttribute = @"AXTabs";
-NSString *const NSAccessibilityURLAttribute = @"AXURL";
+        @"NSAccessibilitySplittersAttribute";
+NSString *const NSAccessibilityTabsAttribute = @"NSAccessibilityTabsAttribute";
+NSString *const NSAccessibilityURLAttribute = @"NSAccessibilityURLAttribute";
 NSString *const NSAccessibilityVerticalScrollBarAttribute =
-        @"AXVerticalScrollBar";
+        @"NSAccessibilityVerticalScrollBarAttribute";
 NSString *const NSAccessibilityWarningValueAttribute =
-        @"AXWarningValue";
+        @"NSAccessibilityWarningValueAttribute";
 NSString *const NSAccessibilityCriticalValueAttribute =
-        @"AXCriticalValue";
+        @"NSAccessibilityCriticalValueAttribute";
 NSString *const NSAccessibilityPlaceholderValueAttribute =
-        @"AXPlaceholderValue";
+        @"NSAccessibilityPlaceholderValueAttribute";
 
 NSString *const NSAccessibilityApplicationRole =
-        @"AXApplication";
-NSString *const NSAccessibilityBrowserRole = @"AXBrowser";
+        @"NSAccessibilityApplicationRole";
+NSString *const NSAccessibilityBrowserRole = @"NSAccessibilityBrowserRole";
 NSString *const NSAccessibilityBusyIndicatorRole =
-        @"AXBusyIndicator";
-NSString *const NSAccessibilityButtonRole = @"AXButton";
-NSString *const NSAccessibilityCellRole = @"AXCell";
-NSString *const NSAccessibilityCheckBoxRole = @"AXCheckBox";
-NSString *const NSAccessibilityColorWellRole = @"AXColorWell";
-NSString *const NSAccessibilityColumnRole = @"AXColumn";
-NSString *const NSAccessibilityComboBoxRole = @"AXComboBox";
+        @"NSAccessibilityBusyIndicatorRole";
+NSString *const NSAccessibilityButtonRole = @"NSAccessibilityButtonRole";
+NSString *const NSAccessibilityCellRole = @"NSAccessibilityCellRole";
+NSString *const NSAccessibilityCheckBoxRole = @"NSAccessibilityCheckBoxRole";
+NSString *const NSAccessibilityColorWellRole = @"NSAccessibilityColorWellRole";
+NSString *const NSAccessibilityColumnRole = @"NSAccessibilityColumnRole";
+NSString *const NSAccessibilityComboBoxRole = @"NSAccessibilityComboBoxRole";
 NSString *const NSAccessibilityDisclosureTriangleRole =
-        @"AXDisclosureTriangle";
-NSString *const NSAccessibilityDrawerRole = @"AXDrawer";
-NSString *const NSAccessibilityGridRole = @"AXGrid";
-NSString *const NSAccessibilityGroupRole = @"AXGroup";
-NSString *const NSAccessibilityGrowAreaRole = @"AXGrowArea";
-NSString *const NSAccessibilityHandleRole = @"AXHandle";
-NSString *const NSAccessibilityHelpTagRole = @"AXHelpTag";
-NSString *const NSAccessibilityImageRole = @"AXImage";
+        @"NSAccessibilityDisclosureTriangleRole";
+NSString *const NSAccessibilityDrawerRole = @"NSAccessibilityDrawerRole";
+NSString *const NSAccessibilityGridRole = @"NSAccessibilityGridRole";
+NSString *const NSAccessibilityGroupRole = @"NSAccessibilityGroupRole";
+NSString *const NSAccessibilityGrowAreaRole = @"NSAccessibilityGrowAreaRole";
+NSString *const NSAccessibilityHandleRole = @"NSAccessibilityHandleRole";
+NSString *const NSAccessibilityHelpTagRole = @"NSAccessibilityHelpTagRole";
+NSString *const NSAccessibilityImageRole = @"NSAccessibilityImageRole";
 NSString *const NSAccessibilityIncrementorRole =
-        @"AXIncrementor";
+        @"NSAccessibilityIncrementorRole";
 NSString *const NSAccessibilityLayoutAreaRole =
-        @"AXLayoutArea";
+        @"NSAccessibilityLayoutAreaRole";
 NSString *const NSAccessibilityLayoutItemRole =
-        @"AXLayoutItem";
+        @"NSAccessibilityLayoutItemRole";
 NSAccessibilityRole const NSAccessibilityLevelIndicatorRole = @"AXLevelIndicator";
-NSString *const NSAccessibilityLinkRole = @"AXLink";
-NSString *const NSAccessibilityListRole = @"AXList";
-NSString *const NSAccessibilityMatteRole = @"AXMatte";
-NSAccessibilityRole const NSAccessibilityMenuBarItemRole = @"AXMenuBarItem";
-NSString *const NSAccessibilityMenuBarRole = @"AXMenuBar";
+NSString *const NSAccessibilityLinkRole = @"NSAccessibilityLinkRole";
+NSString *const NSAccessibilityListRole = @"NSAccessibilityListRole";
+NSString *const NSAccessibilityMatteRole = @"NSAccessibilityMatteRole";
+NSString *const NSAccessibilityMenuBarRole = @"NSAccessibilityMenuBarRole";
 NSString *const NSAccessibilityMenuButtonRole =
-        @"AXMenuButton";
-NSString *const NSAccessibilityMenuItemRole = @"AXMenuItem";
-NSString *const NSAccessibilityMenuRole = @"AXMenu";
-NSString *const NSAccessibilityOutlineRole = @"AXOutline";
+        @"NSAccessibilityMenuButtonRole";
+NSString *const NSAccessibilityMenuItemRole = @"NSAccessibilityMenuItemRole";
+NSString *const NSAccessibilityMenuRole = @"NSAccessibilityMenuRole";
+NSString *const NSAccessibilityOutlineRole = @"NSAccessibilityOutlineRole";
 NSString *const NSAccessibilityPopUpButtonRole =
-        @"AXPopUpButton";
-NSString *const NSAccessibilityPopoverRole = @"AXPopover";
-NSString *const NSAccessibilityChildrenInNavigationOrderAttribute =
-        @"AXChildrenInNavigationOrder";
-NSString *const NSAccessibilityDateTimeComponentsAttribute =
-        @"AXDateTimeComponents";
-
-// Not declared in a public header.
-APPKIT_EXPORT NSString *const NSAccessibilityOpenAction;
-APPKIT_EXPORT NSString *const NSAccessibilityEnhancedUserInterfaceAttribute;
-APPKIT_EXPORT NSString *const NSAccessibilityFocusedElementKey;
-NSString *const NSAccessibilityOpenAction = @"AXOpen";
-NSString *const NSAccessibilityEnhancedUserInterfaceAttribute =
-        @"AXEnhancedUserInterface";
-NSString *const NSAccessibilityFocusedElementKey =
-        @"NSAccessibilityFocusedElementKey";
+        @"NSAccessibilityPopUpButtonRole";
 NSString *const NSAccessibilityProgressIndicatorRole =
-        @"AXProgressIndicator";
+        @"NSAccessibilityProgressIndicatorRole";
 NSString *const NSAccessibilityRadioButtonRole =
-        @"AXRadioButton";
+        @"NSAccessibilityRadioButtonRole";
 NSString *const NSAccessibilityRadioGroupRole =
-        @"AXRadioGroup";
+        @"NSAccessibilityRadioGroupRole";
 NSString *const NSAccessibilityRelevanceIndicatorRole =
-        @"AXRelevanceIndicator";
-NSString *const NSAccessibilityRowRole = @"AXRow";
+        @"NSAccessibilityRelevanceIndicatorRole";
+NSString *const NSAccessibilityRowRole = @"NSAccessibilityRowRole";
 NSString *const NSAccessibilityRulerMarkerRole =
-        @"AXRulerMarker";
-NSString *const NSAccessibilityRulerRole = @"AXRuler";
+        @"NSAccessibilityRulerMarkerRole";
+NSString *const NSAccessibilityRulerRole = @"NSAccessibilityRulerRole";
 NSString *const NSAccessibilityScrollAreaRole =
-        @"AXScrollArea";
-NSString *const NSAccessibilityScrollBarRole = @"AXScrollBar";
-NSString *const NSAccessibilitySheetRole = @"AXSheet";
-NSString *const NSAccessibilitySliderRole = @"AXSlider";
+        @"NSAccessibilityScrollAreaRole";
+NSString *const NSAccessibilityScrollBarRole = @"NSAccessibilityScrollBarRole";
+NSString *const NSAccessibilitySheetRole = @"NSAccessibilitySheetRole";
+NSString *const NSAccessibilitySliderRole = @"NSAccessibilitySliderRole";
 NSString *const NSAccessibilitySortButtonRole =
-        @"AXSortButton";
+        @"NSAccessibilitySortButtonRole";
 NSString *const NSAccessibilitySplitGroupRole =
-        @"AXSplitGroup";
-NSString *const NSAccessibilitySplitterRole = @"AXSplitter";
+        @"NSAccessibilitySplitGroupRole";
+NSString *const NSAccessibilitySplitterRole = @"NSAccessibilitySplitterRole";
 NSString *const NSAccessibilityStaticTextRole =
-        @"AXStaticText";
+        @"NSAccessibilityStaticTextRole";
 NSString *const NSAccessibilitySystemWideRole =
-        @"AXSystemWide";
-NSString *const NSAccessibilityTabGroupRole = @"AXTabGroup";
-NSString *const NSAccessibilityTableRole = @"AXTable";
-NSString *const NSAccessibilityTextAreaRole = @"AXTextArea";
-NSString *const NSAccessibilityTextFieldRole = @"AXTextField";
-NSString *const NSAccessibilityToolbarRole = @"AXToolbar";
-NSString *const NSAccessibilityUnknownRole = @"AXUnknown";
+        @"NSAccessibilitySystemWideRole";
+NSString *const NSAccessibilityTabGroupRole = @"NSAccessibilityTabGroupRole";
+NSString *const NSAccessibilityTableRole = @"NSAccessibilityTableRole";
+NSString *const NSAccessibilityTextAreaRole = @"NSAccessibilityTextAreaRole";
+NSString *const NSAccessibilityTextFieldRole = @"NSAccessibilityTextFieldRole";
+NSString *const NSAccessibilityToolbarRole = @"NSAccessibilityToolbarRole";
+NSString *const NSAccessibilityUnknownRole = @"NSAccessibilityUnknownRole";
 NSString *const NSAccessibilityValueIndicatorRole =
-        @"AXValueIndicator";
-NSString *const NSAccessibilityWindowRole = @"AXWindow";
+        @"NSAccessibilityValueIndicatorRole";
+NSString *const NSAccessibilityWindowRole = @"NSAccessibilityWindowRole";
 
 NSString *const NSAccessibilityCloseButtonSubrole =
-        @"AXCloseButton";
+        @"NSAccessibilityCloseButtonSubrole";
 NSString *const NSAccessibilityDecrementArrowSubrole =
-        @"AXDecrementArrow";
+        @"NSAccessibilityDecrementArrowSubrole";
 NSString *const NSAccessibilityDecrementPageSubrole =
-        @"AXDecrementPage";
-NSString *const NSAccessibilityDialogSubrole = @"AXDialog";
+        @"NSAccessibilityDecrementPageSubrole";
+NSString *const NSAccessibilityDialogSubrole = @"NSAccessibilityDialogSubrole";
 NSString *const NSAccessibilityFloatingWindowSubrole =
-        @"AXFloatingWindow";
+        @"NSAccessibilityFloatingWindowSubrole";
 NSString *const NSAccessibilityIncrementArrowSubrole =
-        @"AXIncrementArrow";
+        @"NSAccessibilityIncrementArrowSubrole";
 NSString *const NSAccessibilityIncrementPageSubrole =
-        @"AXIncrementPage";
+        @"NSAccessibilityIncrementPageSubrole";
 NSString *const NSAccessibilityMinimizeButtonSubrole =
-        @"AXMinimizeButton";
+        @"NSAccessibilityMinimizeButtonSubrole";
 NSString *const NSAccessibilityOutlineRowSubrole =
-        @"AXOutlineRow";
+        @"NSAccessibilityOutlineRowSubrole";
 NSString *const NSAccessibilitySearchFieldSubrole =
-        @"AXSearchField";
+        @"NSAccessibilitySearchFieldSubrole";
 NSString *const NSAccessibilitySecureTextFieldSubrole =
-        @"AXSecureTextField";
+        @"NSAccessibilitySecureTextFieldSubrole";
 NSString *const NSAccessibilityStandardWindowSubrole =
-        @"AXStandardWindow";
+        @"NSAccessibilityStandardWindowSubrole";
 NSString *const NSAccessibilitySystemDialogSubrole =
-        @"AXSystemDialog";
+        @"NSAccessibilitySystemDialogSubrole";
 NSString *const NSAccessibilitySystemFloatingWindowSubrole =
-        @"AXSystemFloatingWindow";
-NSString *const NSAccessibilityTabButtonSubrole = @"AXTabButton";
+        @"NSAccessibilitySystemFloatingWindowSubrole";
 NSString *const NSAccessibilityTableRowSubrole =
-        @"AXTableRow";
+        @"NSAccessibilityTableRowSubrole";
 NSString *const NSAccessibilityTextAttachmentSubrole =
-        @"AXTextAttachment";
+        @"NSAccessibilityTextAttachmentSubrole";
 NSString *const NSAccessibilityTextLinkSubrole =
-        @"AXTextLink";
+        @"NSAccessibilityTextLinkSubrole";
 NSString *const NSAccessibilityTimelineSubrole =
-        @"AXTimeline";
+        @"NSAccessibilityTimelineSubrole";
 NSString *const NSAccessibilityToolbarButtonSubrole =
-        @"AXToolbarButton";
+        @"NSAccessibilityToolbarButtonSubrole";
 NSString *const NSAccessibilityUnknownSubrole =
-        @"AXUnknown";
+        @"NSAccessibilityUnknownSubrole";
 NSString *const NSAccessibilityZoomButtonSubrole =
-        @"AXZoomButton";
+        @"NSAccessibilityZoomButtonSubrole";
 NSString *const NSAccessibilitySortButtonSubrole =
-        @"AXSortButton";
+        @"NSAccessibilitySortButtonSubrole";
 NSString *const NSAccessibilityRatingIndicatorSubrole =
-        @"AXRatingIndicator";
+        @"NSAccessibilityRatingIndicatorSubrole";
 NSString *const NSAccessibilityContentListSubrole =
-        @"AXContentList";
+        @"NSAccessibilityContentListSubrole";
 NSString *const NSAccessibilityDefinitionListSubrole =
-        @"AXDefinitionList";
+        @"NSAccessibilityDefinitionListSubrole";
 
-NSString *const NSAccessibilityCancelAction = @"AXCancel";
-NSString *const NSAccessibilityConfirmAction = @"AXConfirm";
-NSString *const NSAccessibilityDecrementAction = @"AXDecrement";
-NSString *const NSAccessibilityDeleteAction = @"AXDelete";
-NSString *const NSAccessibilityIncrementAction = @"AXIncrement";
-NSString *const NSAccessibilityPickAction = @"AXPick";
-NSString *const NSAccessibilityPressAction = @"AXPress";
-NSString *const NSAccessibilityRaiseAction = @"AXRaise";
+NSString *const NSAccessibilityCancelAction = @"NSAccessibilityCancelAction";
+NSString *const NSAccessibilityConfirmAction = @"NSAccessibilityConfirmAction";
+NSString *const NSAccessibilityDecrementAction =
+        @"NSAccessibilityDecrementAction";
+NSString *const NSAccessibilityDeleteAction = @"NSAccessibilityDeleteAction";
+NSString *const NSAccessibilityIncrementAction =
+        @"NSAccessibilityIncrementAction";
+NSString *const NSAccessibilityPickAction = @"NSAccessibilityPickAction";
+NSString *const NSAccessibilityPressAction = @"NSAccessibilityPressAction";
+NSString *const NSAccessibilityRaiseAction = @"NSAccessibilityRaiseAction";
 NSAccessibilityActionName const NSAccessibilityShowAlternateUIAction = @"AXShowAlternateUI";
 NSAccessibilityActionName const NSAccessibilityShowDefaultUIAction = @"AXShowDefaultUI";
-NSString *const NSAccessibilityShowMenuAction = @"AXShowMenu";
+NSString *const NSAccessibilityShowMenuAction =
+        @"NSAccessibilityShowMenuAction";
 
 NSString *const NSAccessibilityMainWindowChangedNotification =
-        @"AXMainWindowChanged";
+        @"NSAccessibilityMainWindowChangedNotification";
 NSString *const NSAccessibilityFocusedWindowChangedNotification =
-        @"AXFocusedWindowChanged";
+        @"NSAccessibilityFocusedWindowChangedNotification";
 NSString *const NSAccessibilityFocusedUIElementChangedNotification =
-        @"AXFocusedUIElementChanged";
+        @"NSAccessibilityFocusedUIElementChangedNotification";
 
 NSString *const NSAccessibilityWindowCreatedNotification =
-        @"AXWindowCreated";
+        @"NSAccessibilityWindowCreatedNotification";
 NSString *const NSAccessibilityWindowDeminiaturizedNotification =
-        @"AXWindowDeminiaturized";
+        @"NSAccessibilityWindowDeminiaturizedNotification";
 NSString *const NSAccessibilityWindowMiniaturizedNotification =
-        @"AXWindowMiniaturized";
+        @"NSAccessibilityWindowMiniaturizedNotification";
 NSString *const NSAccessibilityWindowMovedNotification =
-        @"AXWindowMoved";
+        @"NSAccessibilityWindowMovedNotification";
 NSString *const NSAccessibilityWindowResizedNotification =
-        @"AXWindowResized";
+        @"NSAccessibilityWindowResizedNotification";
 
 NSString *const NSAccessibilityApplicationActivatedNotification =
-        @"AXApplicationActivated";
+        @"NSAccessibilityApplicationActivatedNotification";
 NSString *const NSAccessibilityApplicationDeactivatedNotification =
-        @"AXApplicationDeactivated";
+        @"NSAccessibilityApplicationDeactivatedNotification";
 NSString *const NSAccessibilityApplicationHiddenNotification =
-        @"AXApplicationHidden";
+        @"NSAccessibilityApplicationHiddenNotification";
 NSString *const NSAccessibilityApplicationShownNotification =
-        @"AXApplicationShown";
+        @"NSAccessibilityApplicationShownNotification";
 
 NSString *const NSAccessibilityDrawerCreatedNotification =
-        @"AXDrawerCreated";
+        @"NSAccessibilityDrawerCreatedNotification";
 NSString *const NSAccessibilitySheetCreatedNotification =
-        @"AXSheetCreated";
+        @"NSAccessibilitySheetCreatedNotification";
 
 NSString *const NSAccessibilityCreatedNotification =
-        @"AXCreated";
+        @"NSAccessibilityCreatedNotification";
 NSString *const NSAccessibilityMovedNotification =
-        @"AXMoved";
+        @"NSAccessibilityMovedNotification";
 NSString *const NSAccessibilityResizedNotification =
-        @"AXResized";
+        @"NSAccessibilityResizedNotification";
 NSString *const NSAccessibilityTitleChangedNotification =
-        @"AXTitleChanged";
+        @"NSAccessibilityTitleChangedNotification";
 NSString *const NSAccessibilityUIElementDestroyedNotification =
-        @"AXUIElementDestroyed";
+        @"NSAccessibilityUIElementDestroyedNotification";
 NSString *const NSAccessibilityValueChangedNotification =
-        @"AXValueChanged";
+        @"NSAccessibilityValueChangedNotification";
 
 NSString *const NSAccessibilityHelpTagCreatedNotification =
-        @"AXHelpTagCreated";
+        @"NSAccessibilityHelpTagCreatedNotification";
 NSString *const NSAccessibilityRowCountChangedNotification =
-        @"AXRowCountChanged";
+        @"NSAccessibilityRowCountChangedNotification";
 NSString *const NSAccessibilitySelectedChildrenChangedNotification =
-        @"AXSelectedChildrenChanged";
+        @"NSAccessibilitySelectedChildrenChangedNotification";
 NSString *const NSAccessibilitySelectedColumnsChangedNotification =
-        @"AXSelectedColumnsChanged";
+        @"NSAccessibilitySelectedColumnsChangedNotification";
 NSString *const NSAccessibilitySelectedRowsChangedNotification =
-        @"AXSelectedRowsChanged";
+        @"NSAccessibilitySelectedRowsChangedNotification";
 NSString *const NSAccessibilitySelectedTextChangedNotification =
-        @"AXSelectedTextChanged";
+        @"NSAccessibilitySelectedTextChangedNotification";
 NSString *const NSAccessibilityRowExpandedNotification =
-        @"AXRowExpanded";
+        @"NSAccessibilityRowExpandedNotification";
 NSString *const NSAccessibilityRowCollapsedNotification =
-        @"AXRowCollapsed";
+        @"NSAccessibilityRowCollapsedNotification";
 NSString *const NSAccessibilitySelectedCellsChangedNotification =
-        @"AXSelectedCellsChanged";
+        @"NSAccessibilitySelectedCellsChangedNotification";
 NSString *const NSAccessibilityUnitsChangedNotification =
-        @"AXUnitsChanged";
+        @"NSAccessibilityUnitsChangedNotification";
 NSString *const NSAccessibilitySelectedChildrenMovedNotification =
-        @"AXSelectedChildrenMoved";
+        @"NSAccessibilitySelectedChildrenMovedNotification";
 
-// Checked against macOS: this is the only constant here whose value is its own name.
 NSString *const NSAccessibilityErrorCodeExceptionInfo =
         @"NSAccessibilityErrorCodeExceptionInfo";
 
+/* The above constants are probably all wrong */
+/* The one below is right */
 NSString *const NSAccessibilityActivationPointAttribute = @"AXActivationPoint";
 
 /* Undocumented */
@@ -592,9 +574,7 @@ NSString *const NSAccessibilitySupportsMainThreadIdleNotificationAttribute =
 
 NSString *const NSAccessibilityLayoutChangedNotification = @"AXLayoutChanged";
 NSString *const NSAccessibilityUIElementsKey = @"AXUIElementsKey";
-NSString *const NSAccessibilityToggleSubrole = @"AXToggle";
-// macOS 10.15; named like the toggle subrole (not read on macOS)
-NSString *const NSAccessibilitySwitchSubrole = @"AXSwitch";
+NSString *const NSAccessibilityToggleSubrole = @"NSAccessibilityToggleSubrole";
 
 NSString *const NSAccessibilityFullScreenButtonSubrole = @"AXFullScreenButton";
 
@@ -603,415 +583,39 @@ NSString *const NSAccessibilityAnnouncementRequestedNotification = @"AXAnnouncem
 NSString *const NSAccessibilityPriorityKey = @"AXPriorityKey";
 
 NSRect NSAccessibilityFrameInView(NSView *parentView, NSRect frame) {
-    NSWindow *window = [parentView window];
-
-    if (window != nil)
-        return [window convertRectToScreen: [parentView convertRect: frame toView: nil]];
-
-    // Outside a window, the frame is in the coordinates of the topmost view.
-    NSView *topView = parentView;
-    while ([topView superview] != nil)
-        topView = [topView superview];
-    return [topView convertRect: frame fromView: parentView];
+    printf("STUB %s\n", __PRETTY_FUNCTION__);
+    return frame;
 }
 
-NSPoint NSAccessibilityPointInView(NSView *parentView, NSPoint point) {
-    return NSAccessibilityFrameInView(parentView, NSMakeRect(point.x, point.y, 0, 0)).origin;
+void NSAccessibilityPostNotification(id element, NSString *notification) {
 }
 
-void NSAccessibilityPostNotification(id element, NSAccessibilityNotificationName notification) {
-}
-
-// The English descriptions macOS 26 gives for each role, and for the role and
-// subrole pairs whose description differs from the role's own.
-static NSDictionary *roleDescriptions(void) {
-    static NSDictionary *descriptions;
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-        descriptions = [@{
-            NSAccessibilityApplicationRole: @"application",
-            NSAccessibilityBrowserRole: @"browser",
-            NSAccessibilityBusyIndicatorRole: @"busy indicator",
-            NSAccessibilityButtonRole: @"button",
-            NSAccessibilityCellRole: @"cell",
-            NSAccessibilityCheckBoxRole: @"checkbox",
-            NSAccessibilityColorWellRole: @"color well",
-            NSAccessibilityColumnRole: @"column",
-            NSAccessibilityComboBoxRole: @"combo box",
-            NSAccessibilityDisclosureTriangleRole: @"disclosure triangle",
-            NSAccessibilityDrawerRole: @"drawer",
-            NSAccessibilityGridRole: @"grid",
-            NSAccessibilityGroupRole: @"group",
-            NSAccessibilityGrowAreaRole: @"grow area",
-            NSAccessibilityHandleRole: @"handle",
-            NSAccessibilityHelpTagRole: @"help tag",
-            NSAccessibilityImageRole: @"image",
-            NSAccessibilityIncrementorRole: @"stepper",
-            NSAccessibilityLayoutAreaRole: @"layout area",
-            NSAccessibilityLayoutItemRole: @"layout item",
-            NSAccessibilityLevelIndicatorRole: @"level indicator",
-            NSAccessibilityLinkRole: @"link",
-            NSAccessibilityListRole: @"list",
-            NSAccessibilityMatteRole: @"matte",
-            NSAccessibilityMenuBarItemRole: @"menu bar item",
-            NSAccessibilityMenuBarRole: @"menu bar",
-            NSAccessibilityMenuButtonRole: @"menu button",
-            NSAccessibilityMenuItemRole: @"menu item",
-            NSAccessibilityMenuRole: @"menu",
-            NSAccessibilityOutlineRole: @"outline",
-            NSAccessibilityPopoverRole: @"popover",
-            NSAccessibilityPopUpButtonRole: @"pop up button",
-            NSAccessibilityProgressIndicatorRole: @"progress indicator",
-            NSAccessibilityRadioButtonRole: @"radio button",
-            NSAccessibilityRadioGroupRole: @"radio group",
-            NSAccessibilityRelevanceIndicatorRole: @"relevance indicator",
-            NSAccessibilityRowRole: @"row",
-            NSAccessibilityRulerMarkerRole: @"ruler marker",
-            NSAccessibilityRulerRole: @"ruler",
-            NSAccessibilityScrollAreaRole: @"scroll area",
-            NSAccessibilityScrollBarRole: @"scroll bar",
-            NSAccessibilitySheetRole: @"sheet",
-            NSAccessibilitySliderRole: @"slider",
-            NSAccessibilitySortButtonRole: @"sort button",
-            NSAccessibilitySplitGroupRole: @"split group",
-            NSAccessibilitySplitterRole: @"splitter",
-            NSAccessibilityStaticTextRole: @"text",
-            NSAccessibilitySystemWideRole: @"system wide element",
-            NSAccessibilityTabGroupRole: @"tab group",
-            NSAccessibilityTableRole: @"table",
-            NSAccessibilityTextAreaRole: @"text entry area",
-            NSAccessibilityTextFieldRole: @"text field",
-            NSAccessibilityToolbarRole: @"toolbar",
-            NSAccessibilityUnknownRole: @"unknown",
-            NSAccessibilityValueIndicatorRole: @"value indicator",
-            NSAccessibilityWindowRole: @"window",
-        } retain];
-    });
-    return descriptions;
-}
-
-static NSDictionary *subroleDescriptions(void) {
-    static NSDictionary *descriptions;
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-        NSString *(^pair)(NSString *, NSString *) = ^(NSString *role, NSString *subrole) {
-            return [NSString stringWithFormat: @"%@\n%@", role, subrole];
-        };
-        descriptions = [@{
-            pair(NSAccessibilityWindowRole, NSAccessibilityStandardWindowSubrole): @"standard window",
-            pair(NSAccessibilityWindowRole, NSAccessibilityDialogSubrole): @"dialog",
-            pair(NSAccessibilityWindowRole, NSAccessibilitySystemDialogSubrole): @"system dialog",
-            pair(NSAccessibilityWindowRole, NSAccessibilityFloatingWindowSubrole): @"floating window",
-            pair(NSAccessibilityWindowRole, NSAccessibilitySystemFloatingWindowSubrole): @"system floating window",
-            pair(NSAccessibilityButtonRole, NSAccessibilityCloseButtonSubrole): @"close button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityMinimizeButtonSubrole): @"minimize button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityZoomButtonSubrole): @"zoom button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityFullScreenButtonSubrole): @"full screen button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityToolbarButtonSubrole): @"toolbar button",
-            pair(NSAccessibilityButtonRole, NSAccessibilitySortButtonSubrole): @"sort button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityIncrementArrowSubrole): @"increment arrow button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityDecrementArrowSubrole): @"decrement arrow button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityIncrementPageSubrole): @"increment page button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityDecrementPageSubrole): @"decrement page button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityToggleSubrole): @"toggle button",
-            pair(NSAccessibilityCheckBoxRole, NSAccessibilityToggleSubrole): @"toggle button",
-            pair(NSAccessibilityCheckBoxRole, NSAccessibilitySwitchSubrole): @"switch",
-            pair(NSAccessibilityTextFieldRole, NSAccessibilitySearchFieldSubrole): @"search text field",
-            pair(NSAccessibilityTextFieldRole, NSAccessibilitySecureTextFieldSubrole): @"secure text field",
-            pair(NSAccessibilityRowRole, NSAccessibilityOutlineRowSubrole): @"outline row",
-            pair(NSAccessibilityRowRole, NSAccessibilityTableRowSubrole): @"table row",
-            pair(NSAccessibilityRadioButtonRole, NSAccessibilityTabButtonSubrole): @"tab",
-            pair(NSAccessibilityListRole, NSAccessibilityContentListSubrole): @"content list",
-            pair(NSAccessibilityListRole, NSAccessibilityDefinitionListSubrole): @"definition list",
-            pair(NSAccessibilityLinkRole, NSAccessibilityTextLinkSubrole): @"hyperlink",
-            pair(NSAccessibilityImageRole, NSAccessibilityTextAttachmentSubrole): @"attached image",
-            pair(NSAccessibilitySliderRole, NSAccessibilityTimelineSubrole): @"time line",
-        } retain];
-    });
-    return descriptions;
-}
-
-NSString *NSAccessibilityRoleDescription(NSAccessibilityRole role, NSAccessibilitySubrole subrole) {
-    if (role == nil)
-        return nil;
-
-    if (subrole != nil) {
-        NSString *key = [NSString stringWithFormat: @"%@\n%@", role, subrole];
-        NSString *description = [subroleDescriptions() objectForKey: key];
-        if (description != nil)
-            return description;
-    }
-
-    // A role AppKit does not define is described by its own name.
-    NSString *description = [roleDescriptions() objectForKey: role];
-    return description ? description : role;
-}
-
-NSString *NSAccessibilityRoleDescriptionForUIElement(id element) {
-    if ([element respondsToSelector: @selector(accessibilityRoleDescription)])
-        return [element accessibilityRoleDescription];
-    if ([element respondsToSelector: @selector(accessibilityRole)])
-        return NSAccessibilityRoleDescription([element accessibilityRole], nil);
+NSString *NSAccessibilityRoleDescription(NSString *role, NSString *subrole) {
     return nil;
 }
 
-void NSAccessibilityRaiseBadArgumentException(id element, NSAccessibilityAttributeName attribute,
-                                              id value)
-{
-    [NSException raise: NSAccessibilityException
-                format: @"Bad argument %@ for attribute %@ of %@", value,
-                        attribute, element];
-}
-
-// Private. The open-source OpenSwiftUI shim declares it as `NSArray * _Nullable (id element)`
-// (AppKit_Private.h:38); that is the only source of the signature (GUESS). This tree has no accessibility server
-// and no public source fixes the result, so a call fails loudly instead of answering. A nil result would match the
-// signature (OpenSwiftUI's caller, AppKitAccessibility.swift:660, handles nil with `if let`): switch to nil only
-// once App Store is shown to cope with it.
-NSArray *NSAccessibilityEntryPointActionNames(id element) {
-    fprintf(stderr, "AppKit: NSAccessibilityEntryPointActionNames is not implemented\n");
-    abort();
-}
-
-// An object is ignored when it is not an accessibility element. Objects that only
-// have the legacy methods answer through -accessibilityIsIgnored.
-static BOOL isIgnored(id element) {
-    if ([element respondsToSelector: @selector(isAccessibilityElement)])
-        return ![element isAccessibilityElement];
-    if ([element respondsToSelector: @selector(accessibilityIsIgnored)])
-        return [element accessibilityIsIgnored];
-    return NO;
-}
-
-static NSArray *childrenOf(id element) {
-    if ([element respondsToSelector: @selector(accessibilityChildren)])
-        return [element accessibilityChildren];
-    if ([element respondsToSelector: @selector(accessibilityAttributeValue:)])
-        return [element accessibilityAttributeValue: NSAccessibilityChildrenAttribute];
-    return nil;
-}
-
-static id parentOf(id element) {
-    if ([element respondsToSelector: @selector(accessibilityParent)])
-        return [element accessibilityParent];
-    if ([element respondsToSelector: @selector(accessibilityAttributeValue:)])
-        return [element accessibilityAttributeValue: NSAccessibilityParentAttribute];
-    return nil;
-}
-
+// Darling has no assistive clients, so no element is ignored and each of
+// these hands back what it was given.
 id NSAccessibilityUnignoredAncestor(id element) {
-    while (element != nil && isIgnored(element))
-        element = parentOf(element);
     return element;
 }
 
 id NSAccessibilityUnignoredDescendant(id element) {
-    // Follows an ignored element down through its single children.
-    while (element != nil && isIgnored(element)) {
-        NSArray *children = childrenOf(element);
-        if ([children count] != 1)
-            return nil;
-        element = [children objectAtIndex: 0];
-    }
     return element;
 }
 
-static void addUnignored(NSMutableArray *result, NSArray *children) {
-    for (id child in children) {
-        if (isIgnored(child))
-            addUnignored(result, childrenOf(child));
-        else
-            [result addObject: child];
-    }
-}
-
 NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildren) {
-    NSMutableArray *result = [NSMutableArray array];
-
-    addUnignored(result, originalChildren);
-    return result;
+    return originalChildren;
 }
 
 NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalChild) {
-    if (originalChild == nil)
-        return [NSArray array];
-    return NSAccessibilityUnignoredChildren([NSArray arrayWithObject: originalChild]);
+    return originalChild != nil ? [NSArray arrayWithObject: originalChild]
+                                : [NSArray array];
 }
-
-@implementation NSObject (NSAccessibilityAdditions)
-
-- (BOOL) accessibilitySetOverrideValue: (id) value forAttribute: (NSString *) attribute {
-    return NO;
-}
-
-- (BOOL) _accessibilitySetOverrideValue: (id) value forAttribute: (NSString *) attribute {
-    return [self accessibilitySetOverrideValue: value forAttribute: attribute];
-}
-
-@end
 
 void NSAccessibilityPostNotificationWithUserInfo(id element,
                                                  NSAccessibilityNotificationName notification,
                                                  NSDictionary<NSAccessibilityNotificationUserInfoKey, id> *userInfo)
 {
-    // Like NSAccessibilityPostNotification: there is no assistive client to tell.
+    printf("STUB %s\n", __PRETTY_FUNCTION__);
 }
-
-// Private: tells the accessibility server that the focused element changed, so
-// it asks the application for it again. Darling has no accessibility server
-// (see NSAccessibilityPostNotification), so there is nobody to tell.
-void NSAccessibilityHandleFocusChanged(void) {
-}
-
-// Private: the AXUIElementRef (a Create rule reference) that stands for an
-// accessibility element of this process, for embedding the element in
-// attributed strings handed to assistive clients. Darling's HIServices has no
-// AXUIElement type to make one of, so there is no such reference: NULL, as
-// for an element that cannot be represented.
-CFTypeRef NSAccessibilityCreateAXUIElementRef(id element) {
-    return NULL;
-}
-
-// Private: an element going away tells AppKit to forget the unique id it
-// handed to the accessibility server for that element. Darling has no
-// accessibility server (see NSAccessibilityPostNotification) and hands out no
-// ids, so there is nothing to forget. As on macOS 26.7.3, observed through
-// the call, any object, nil, or one already unregistered is fine.
-void NSAccessibilityUnregisterUniqueIdForUIElement(id element) {
-}
-
-NSString *NSAccessibilityActionDescription(NSAccessibilityActionName action) {
-    if (action == nil)
-        return @"";
-
-    static struct {
-        NSString *const *action;
-        NSString *description;
-    } const descriptions[] = {
-        {&NSAccessibilityCancelAction, @"cancel"},
-        {&NSAccessibilityConfirmAction, @"confirm"},
-        {&NSAccessibilityDecrementAction, @"decrement"},
-        {&NSAccessibilityDeleteAction, @"delete"},
-        {&NSAccessibilityIncrementAction, @"increment"},
-        {&NSAccessibilityPickAction, @"pick"},
-        {&NSAccessibilityPressAction, @"press"},
-        {&NSAccessibilityRaiseAction, @"raise"},
-        {&NSAccessibilityShowAlternateUIAction, @"show alternate items"},
-        {&NSAccessibilityShowDefaultUIAction, @"show default items"},
-        {&NSAccessibilityShowMenuAction, @"show menu"},
-    };
-
-    for (size_t i = 0; i < sizeof(descriptions) / sizeof(descriptions[0]); i++) {
-        if ([action isEqualToString: *descriptions[i].action])
-            return descriptions[i].description;
-    }
-
-    // An action AppKit does not define is described by its own name.
-    return action;
-}
-
-NSString *const NSAccessibilityAlternateUIVisibleAttribute = @"AXAlternateUIVisible";
-NSString *const NSAccessibilityAnnotationElement = @"AXAnnotationElement";
-NSString *const NSAccessibilityAnnotationLabel = @"AXAnnotationLabel";
-NSString *const NSAccessibilityAnnotationLocation = @"AXAnnotationLocation";
-NSString *const NSAccessibilityAnnotationTextAttribute = @"AXAnnotation";
-NSString *const NSAccessibilityAnyTypeSearchKey = @"AXAnyTypeSearchKey";
-NSString *const NSAccessibilityArticleSearchKey = @"AXArticleSearchKey";
-NSString *const NSAccessibilityAutoInteractableAttribute = @"AXAutoInteractable";
-NSString *const NSAccessibilityAutocorrectedTextAttribute = @"AXAutocorrected";
-NSString *const NSAccessibilityAutocorrectionOccurredNotification = @"AXAutocorrectionOccurred";
-NSString *const NSAccessibilityBlockQuoteLevelAttribute = @"AXBlockQuoteLevel";
-NSString *const NSAccessibilityBlockquoteSameLevelSearchKey = @"AXBlockquoteSameLevelSearchKey";
-NSString *const NSAccessibilityBlockquoteSearchKey = @"AXBlockquoteSearchKey";
-NSString *const NSAccessibilityBoldFontSearchKey = @"AXBoldFontSearchKey";
-NSString *const NSAccessibilityButtonSearchKey = @"AXButtonSearchKey";
-NSString *const NSAccessibilityCheckBoxSearchKey = @"AXCheckBoxSearchKey";
-NSString *const NSAccessibilityCollectionListSubrole = @"AXCollectionList";
-NSString *const NSAccessibilityContainsProtectedContentAttribute = @"AXContainsProtectedContent";
-NSString *const NSAccessibilityControlSearchKey = @"AXControlSearchKey";
-NSString *const NSAccessibilityCustomTextAttribute = @"AXCustom";
-NSString *const NSAccessibilityDateTimeAreaRole = @"AXDateTimeArea";
-NSString *const NSAccessibilityDescriptionListSubrole = @"AXDescriptionList";
-NSString *const NSAccessibilityDifferentTypeSearchKey = @"AXDifferentTypeSearchKey";
-NSString *const NSAccessibilityDraggingDestinationDragAcceptedNotification = @"AXDraggingDestinationDragAccepted";
-NSString *const NSAccessibilityDraggingDestinationDragNotAcceptedNotification = @"AXDraggingDestinationDragNotAccepted";
-NSString *const NSAccessibilityDraggingDestinationDropAllowedNotification = @"AXDraggingDestinationDropAllowed";
-NSString *const NSAccessibilityDraggingDestinationDropNotAllowedNotification = @"AXDraggingDestinationDropNotAllowed";
-NSString *const NSAccessibilityDraggingSourceDragBeganNotification = @"AXDraggingSourceDragBegan";
-NSString *const NSAccessibilityDraggingSourceDragEndedNotification = @"AXDraggingSourceDragEnded";
-NSString *const NSAccessibilityEmbeddedImageDescriptionAttribute = @"AXEmbeddedImageDescription";
-NSString *const NSAccessibilityExtrasMenuBarAttribute = @"AXExtrasMenuBar";
-NSString *const NSAccessibilityFontBoldAttribute = @"AXFontBold";
-NSString *const NSAccessibilityFontChangeSearchKey = @"AXFontChangeSearchKey";
-NSString *const NSAccessibilityFontColorChangeSearchKey = @"AXFontColorChangeSearchKey";
-NSString *const NSAccessibilityFontItalicAttribute = @"AXFontItalic";
-NSString *const NSAccessibilityFrameSearchKey = @"AXFrameSearchKey";
-NSString *const NSAccessibilityGraphicSearchKey = @"AXGraphicSearchKey";
-NSString *const NSAccessibilityHeadingLevel1SearchKey = @"AXHeadingLevel1SearchKey";
-NSString *const NSAccessibilityHeadingLevel2SearchKey = @"AXHeadingLevel2SearchKey";
-NSString *const NSAccessibilityHeadingLevel3SearchKey = @"AXHeadingLevel3SearchKey";
-NSString *const NSAccessibilityHeadingLevel4SearchKey = @"AXHeadingLevel4SearchKey";
-NSString *const NSAccessibilityHeadingLevel5SearchKey = @"AXHeadingLevel5SearchKey";
-NSString *const NSAccessibilityHeadingLevel6SearchKey = @"AXHeadingLevel6SearchKey";
-NSString *const NSAccessibilityHeadingLevelAttribute = @"AXHeadingLevel";
-NSString *const NSAccessibilityHeadingRole = @"AXHeading";
-NSString *const NSAccessibilityHeadingSameLevelSearchKey = @"AXHeadingSameLevelSearchKey";
-NSString *const NSAccessibilityHeadingSearchKey = @"AXHeadingSearchKey";
-NSString *const NSAccessibilityIndexForChildUIElementAttribute = @"AXIndexForChildUIElement";
-NSString *const NSAccessibilityIndexForChildUIElementInNavigationOrderAttribute = @"AXIndexForChildUIElementInNavigationOrder";
-NSString *const NSAccessibilityItalicFontSearchKey = @"AXItalicFontSearchKey";
-NSString *const NSAccessibilityKeyboardFocusableSearchKey = @"AXKeyboardFocusableSearchKey";
-NSString *const NSAccessibilityLandmarkSearchKey = @"AXLandmarkSearchKey";
-NSString *const NSAccessibilityLanguageAttribute = @"AXLanguage";
-NSString *const NSAccessibilityLanguageTextAttribute = @"AXLanguage";
-NSString *const NSAccessibilityLinkSearchKey = @"AXLinkSearchKey";
-NSString *const NSAccessibilityListItemIndexTextAttribute = @"AXListItemIndex";
-NSString *const NSAccessibilityListItemLevelTextAttribute = @"AXListItemLevel";
-NSString *const NSAccessibilityListItemPrefixTextAttribute = @"AXListItemPrefix";
-NSString *const NSAccessibilityListMarkerRole = @"AXListMarker";
-NSString *const NSAccessibilityListSearchKey = @"AXListSearchKey";
-NSString *const NSAccessibilityLiveRegionSearchKey = @"AXLiveRegionSearchKey";
-NSString *const NSAccessibilityMisspelledWordSearchKey = @"AXMisspelledWordSearchKey";
-NSString *const NSAccessibilityOutlineSearchKey = @"AXOutlineSearchKey";
-NSString *const NSAccessibilityPageRole = @"AXPage";
-NSString *const NSAccessibilityPathAttribute = @"AXPath";
-NSString *const NSAccessibilityPlainTextSearchKey = @"AXPlainTextSearchKey";
-NSString *const NSAccessibilityRadioGroupSearchKey = @"AXRadioGroupSearchKey";
-NSString *const NSAccessibilityResultsForSearchPredicateParameterizedAttribute = @"AXResultsForSearchPredicate";
-NSString *const NSAccessibilitySameTypeSearchKey = @"AXSameTypeSearchKey";
-NSString *const NSAccessibilityScrollToVisibleAction = @"AXScrollToVisible";
-NSString *const NSAccessibilitySearchCurrentElementKey = @"AXStartElement";
-NSString *const NSAccessibilitySearchCurrentRangeKey = @"AXStartRange";
-NSString *const NSAccessibilitySearchDirectionKey = @"AXDirection";
-NSString *const NSAccessibilitySearchDirectionNext = @"AXDirectionNext";
-NSString *const NSAccessibilitySearchDirectionPrevious = @"AXDirectionPrevious";
-NSString *const NSAccessibilitySearchIdentifiersKey = @"AXSearchKey";
-NSString *const NSAccessibilitySearchResultDescriptionOverrideKey = @"AXSearchResultDescriptionOverride";
-NSString *const NSAccessibilitySearchResultElementKey = @"AXSearchResultElement";
-NSString *const NSAccessibilitySearchResultLoaderKey = @"AXSearchResultLoader";
-NSString *const NSAccessibilitySearchResultRangeKey = @"AXSearchResultRange";
-NSString *const NSAccessibilitySearchResultsLimitKey = @"AXResultsLimit";
-NSString *const NSAccessibilitySearchTextKey = @"AXSearchText";
-NSString *const NSAccessibilitySectionListSubrole = @"AXSectionList";
-NSString *const NSAccessibilitySharedFocusElementsAttribute = @"AXSharedFocusElements";
-NSString *const NSAccessibilityStaticTextSearchKey = @"AXStaticTextSearchKey";
-NSString *const NSAccessibilityStyleChangeSearchKey = @"AXStyleChangeSearchKey";
-NSString *const NSAccessibilitySuggestionSubrole = @"AXSuggestion";
-NSString *const NSAccessibilityTableSameLevelSearchKey = @"AXTableSameLevelSearchKey";
-NSString *const NSAccessibilityTableSearchKey = @"AXTableSearchKey";
-NSString *const NSAccessibilityTextAlignmentAttribute = @"AXATextAlignmentValue";
-NSString *const NSAccessibilityTextCompletionAttribute = @"AXTextCompletion";
-NSString *const NSAccessibilityTextFieldSearchKey = @"AXTextFieldSearchKey";
-NSString *const NSAccessibilityTextInputMarkedRangeAttribute = @"AXTextInputMarkedRange";
-NSString *const NSAccessibilityTextInputMarkingSessionBeganNotification = @"AXTextInputMarkingSessionBegan";
-NSString *const NSAccessibilityTextInputMarkingSessionEndedNotification = @"AXTextInputMarkingSessionEnded";
-NSString *const NSAccessibilityTextStateChangeTypeKey = @"AXTextStateChangeType";
-NSString *const NSAccessibilityTextStateSyncKey = @"AXTextStateSync";
-NSString *const NSAccessibilityUIElementsForSearchPredicateParameterizedAttribute = @"AXUIElementsForSearchPredicate";
-NSString *const NSAccessibilityUnderlineSearchKey = @"AXUnderlineSearchKey";
-NSString *const NSAccessibilityUnvisitedLinkSearchKey = @"AXUnvisitedLinkSearchKey";
-NSString *const NSAccessibilityVisitedAttribute = @"AXVisited";
-NSString *const NSAccessibilityVisitedLinkSearchKey = @"AXVisitedLinkSearchKey";
-NSString *const NSAccessibilityWebAreaRole = @"AXWebArea";

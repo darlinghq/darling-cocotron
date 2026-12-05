@@ -19,7 +19,6 @@
 
 #import <AppKit/NSRaise.h>
 #import <QuartzCore/CAAnimation.h>
-#import <QuartzCore/CALayer.h>
 #import <QuartzCore/CATransaction.h>
 
 NSString *const kCATransitionFade = @"fade";
@@ -43,57 +42,19 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
 
 @implementation CAAnimation
 
-+ (instancetype) animation {
++ animation {
     return [[[self alloc] init] autorelease];
 }
 
-// As +[CALayer defaultValueForKey:]. Values observed on macOS 26.7.3: speed 1 and
-// removedOnCompletion YES, nil for the rest (duration included).
-+ (id) defaultValueForKey: (NSString *) key {
-    if ([key isEqualToString: @"speed"])
-        return @1.0f;
-    if ([key isEqualToString: @"removedOnCompletion"])
-        return @YES;
-    return nil;
-}
-
-// An animation used as a layer action animates the property it was found for.
-- (void) runActionForKey: (NSString *) event
-                  object: (id) anObject
-               arguments: (NSDictionary *) dict
-{
-    if ([anObject isKindOfClass: [CALayer class]])
-        [(CALayer *) anObject addAnimation: self forKey: event];
-}
-
 - init {
-    NS_EXTRA(CAAnimation, self)->_duration = [CATransaction animationDuration];
-    NS_EXTRA(CAAnimation, self)->_timingFunction = [[CATransaction animationTimingFunction] retain];
+    _duration = [CATransaction animationDuration];
+    _timingFunction = [[CATransaction animationTimingFunction] retain];
     return self;
 }
 
 - (void) dealloc {
-    [NS_EXTRA(CAAnimation, self)->_timingFunction release];
-    [NS_EXTRA(CAAnimation, self)->_undefinedKeyValues release];
-    NS_EXTRA_FREE(CAAnimation, self);
+    [_timingFunction release];
     [super dealloc];
-}
-
-// An animation is a key-value coding container, as a layer is: a key it has no property for holds
-// whatever value is set for it, and reads as nil until then (Core Animation Programming Guide,
-// "Key-Value Coding Extensions"). Test: tests/quartzcore-kvc-arbitrary-keys.m.
-- (id) valueForUndefinedKey: (NSString *) key {
-    return [[[NS_EXTRA(CAAnimation, self)->_undefinedKeyValues objectForKey: key] retain] autorelease];
-}
-
-- (void) setValue: (id) value forUndefinedKey: (NSString *) key {
-    if (value == nil) {
-        [NS_EXTRA(CAAnimation, self)->_undefinedKeyValues removeObjectForKey: key];
-        return;
-    }
-    if (NS_EXTRA(CAAnimation, self)->_undefinedKeyValues == nil)
-        NS_EXTRA(CAAnimation, self)->_undefinedKeyValues = [[NSMutableDictionary alloc] init];
-    [NS_EXTRA(CAAnimation, self)->_undefinedKeyValues setObject: value forKey: key];
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -102,97 +63,151 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
 }
 
 - delegate {
-    return NS_EXTRA(CAAnimation, self)->_delegate;
+    return _delegate;
 }
 
 - (void) setDelegate: object {
     object = [object retain];
-    [NS_EXTRA(CAAnimation, self)->_delegate release];
-    NS_EXTRA(CAAnimation, self)->_delegate = object;
+    [_delegate release];
+    _delegate = object;
 }
 
 - (BOOL) isRemovedOnCompletion {
-    return NS_EXTRA(CAAnimation, self)->_removedOnCompletion;
+    return _removedOnCompletion;
 }
 
 - (void) setRemovedOnCompletion: (BOOL) value {
-    NS_EXTRA(CAAnimation, self)->_removedOnCompletion = value;
+    _removedOnCompletion = value;
 }
 
 - (CAMediaTimingFunction *) timingFunction {
-    return NS_EXTRA(CAAnimation, self)->_timingFunction;
+    return _timingFunction;
 }
 
 - (void) setTimingFunction: (CAMediaTimingFunction *) value {
     value = [value retain];
-    [NS_EXTRA(CAAnimation, self)->_timingFunction release];
-    NS_EXTRA(CAAnimation, self)->_timingFunction = value;
+    [_timingFunction release];
+    _timingFunction = value;
 }
 
 - (BOOL) autoreverses {
-    return NS_EXTRA(CAAnimation, self)->_autoreverses;
+    return _autoreverses;
 }
 
 - (void) setAutoreverses: (BOOL) value {
-    NS_EXTRA(CAAnimation, self)->_autoreverses = value;
+    _autoreverses = value;
 }
 
 - (CFTimeInterval) beginTime {
-    return NS_EXTRA(CAAnimation, self)->_beginTime;
+    return _beginTime;
 }
 
 - (void) setBeginTime: (CFTimeInterval) value {
-    NS_EXTRA(CAAnimation, self)->_beginTime = value;
+    _beginTime = value;
 }
 
 - (CFTimeInterval) duration {
-    return NS_EXTRA(CAAnimation, self)->_duration;
+    return _duration;
 }
 
 - (void) setDuration: (CFTimeInterval) value {
-    NS_EXTRA(CAAnimation, self)->_duration = value;
+    _duration = value;
 }
 
 - (NSString *) fillMode {
-    return NS_EXTRA(CAAnimation, self)->_fillMode;
+    return _fillMode;
 }
 
 - (void) setFillMode: (NSString *) value {
     value = [value copy];
-    [NS_EXTRA(CAAnimation, self)->_fillMode release];
-    NS_EXTRA(CAAnimation, self)->_fillMode = value;
+    [_fillMode release];
+    _fillMode = value;
 }
 
 - (float) repeatCount {
-    return NS_EXTRA(CAAnimation, self)->_repeatCount;
+    return _repeatCount;
 }
 
 - (void) setRepeatCount: (float) value {
-    NS_EXTRA(CAAnimation, self)->_repeatCount = value;
+    _repeatCount = value;
 }
 
 - (CFTimeInterval) repeatDuration {
-    return NS_EXTRA(CAAnimation, self)->_repeatDuration;
+    return _repeatDuration;
 }
 
 - (void) setRepeatDuration: (CFTimeInterval) value {
-    NS_EXTRA(CAAnimation, self)->_repeatDuration = value;
+    _repeatDuration = value;
 }
 
 - (float) speed {
-    return NS_EXTRA(CAAnimation, self)->_speed;
+    return _speed;
 }
 
 - (void) setSpeed: (float) value {
-    NS_EXTRA(CAAnimation, self)->_speed = value;
+    _speed = value;
 }
 
 - (CFTimeInterval) timeOffset {
-    return NS_EXTRA(CAAnimation, self)->_timeOffset;
+    return _timeOffset;
 }
 
 - (void) setTimeOffset: (CFTimeInterval) value {
-    NS_EXTRA(CAAnimation, self)->_timeOffset = value;
+    _timeOffset = value;
+}
+
+@end
+
+@implementation CAKeyframeAnimation
+
+@synthesize values = _values, keyTimes = _keyTimes,
+        timingFunctions = _timingFunctions, tensionValues = _tensionValues,
+        continuityValues = _continuityValues, biasValues = _biasValues,
+        rotationMode = _rotationMode;
+
+- (NSString *) calculationMode {
+    return _calculationMode != nil ? _calculationMode : kCAAnimationLinear;
+}
+
+- (void) setCalculationMode: (NSString *) mode {
+    mode = [mode copy];
+    [_calculationMode release];
+    _calculationMode = mode;
+}
+
+- (CGPathRef) path {
+    return _path;
+}
+
+- (void) setPath: (CGPathRef) path {
+    if (path != NULL)
+        CGPathRetain(path);
+    if (_path != NULL)
+        CGPathRelease(_path);
+    _path = path;
+}
+
+- (void) dealloc {
+    [_values release];
+    [_keyTimes release];
+    [_timingFunctions release];
+    [_calculationMode release];
+    [_tensionValues release];
+    [_continuityValues release];
+    [_biasValues release];
+    [_rotationMode release];
+    if (_path != NULL)
+        CGPathRelease(_path);
+    [super dealloc];
+}
+
+- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
+    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+}
+
+- (void) forwardInvocation: (NSInvocation *) anInvocation {
+    NSLog(@"Stub called: %@ in %@",
+          NSStringFromSelector([anInvocation selector]), [self class]);
 }
 
 @end

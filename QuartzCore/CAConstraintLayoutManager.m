@@ -1,29 +1,11 @@
-/*
- This file is part of Darling.
-
- Copyright (C) 2019 Lubos Dolezel
-
- Darling is free software: you can redistribute it and/or modify
- it under the terms of the GNU General Public License as published by
- the Free Software Foundation, either version 3 of the License, or
- (at your option) any later version.
-
- Darling is distributed in the hope that it will be useful,
- but WITHOUT ANY WARRANTY; without even the implied warranty of
- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- GNU General Public License for more details.
-
- You should have received a copy of the GNU General Public License
- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
-*/
-
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CAConstraintLayoutManager.h>
-#import "CAKeyedCoding.h"
-
-static NSString *const CAConstraintSuperlayerName = @"superlayer";
 
 @implementation CAConstraint
+
++ (BOOL) supportsSecureCoding {
+    return YES;
+}
 
 + (instancetype) constraintWithAttribute: (CAConstraintAttribute) attribute
                               relativeTo: (NSString *) sourceName
@@ -46,7 +28,7 @@ static NSString *const CAConstraintSuperlayerName = @"superlayer";
     return [self constraintWithAttribute: attribute
                               relativeTo: sourceName
                                attribute: sourceAttribute
-                                   scale: 1
+                                   scale: 1.0
                                   offset: offset];
 }
 
@@ -57,12 +39,8 @@ static NSString *const CAConstraintSuperlayerName = @"superlayer";
     return [self constraintWithAttribute: attribute
                               relativeTo: sourceName
                                attribute: sourceAttribute
-                                   scale: 1
-                                  offset: 0];
-}
-
-static BOOL isValidAttribute(CAConstraintAttribute attribute) {
-    return attribute >= kCAConstraintMinX && attribute <= kCAConstraintHeight;
+                                   scale: 1.0
+                                  offset: 0.0];
 }
 
 - (instancetype) initWithAttribute: (CAConstraintAttribute) attribute
@@ -71,156 +49,124 @@ static BOOL isValidAttribute(CAConstraintAttribute attribute) {
                              scale: (CGFloat) scale
                             offset: (CGFloat) offset
 {
-    if (!isValidAttribute(attribute) || !isValidAttribute(sourceAttribute)) {
-        [self release];
-        [NSException raise: NSInvalidArgumentException
-                    format: @"Invalid CAConstraintAttribute %d or %d",
-                            attribute, sourceAttribute];
-    }
-    if (sourceName == nil) {
-        [self release];
-        [NSException raise: NSInvalidArgumentException
-                    format: @"CAConstraint needs a source layer name"];
-    }
-    if ((self = [super init])) {
-        NS_EXTRA(CAConstraint, self)->_attribute = attribute;
-        NS_EXTRA(CAConstraint, self)->_sourceName = [sourceName copy];
-        NS_EXTRA(CAConstraint, self)->_sourceAttribute = sourceAttribute;
-        NS_EXTRA(CAConstraint, self)->_scale = scale;
-        NS_EXTRA(CAConstraint, self)->_offset = offset;
+    self = [super init];
+    if (self != nil) {
+        _attribute = attribute;
+        _sourceName = [sourceName copy];
+        _sourceAttribute = sourceAttribute;
+        _scale = scale;
+        _offset = offset;
     }
     return self;
 }
 
-+ (BOOL) supportsSecureCoding {
-    return YES;
-}
-
-// Keys as on macOS; the source name, scale and offset are written only when
-// they differ from the defaults (no source, 1 and 0).
-- (void) encodeWithCoder: (NSCoder *) coder {
-    CAArchiveRequireKeyedCoder(coder);
-    [coder encodeInt: NS_EXTRA(CAConstraint, self)->_attribute forKey: @"CAAttr"];
-    if (NS_EXTRA(CAConstraint, self)->_sourceName != nil)
-        [coder encodeObject: NS_EXTRA(CAConstraint, self)->_sourceName forKey: @"CASrcId"];
-    [coder encodeInt: NS_EXTRA(CAConstraint, self)->_sourceAttribute forKey: @"CASrcAttr"];
-    if (NS_EXTRA(CAConstraint, self)->_scale != 1)
-        [coder encodeDouble: NS_EXTRA(CAConstraint, self)->_scale forKey: @"CAScale"];
-    if (NS_EXTRA(CAConstraint, self)->_offset != 0)
-        [coder encodeDouble: NS_EXTRA(CAConstraint, self)->_offset forKey: @"CAOffset"];
-}
-
 - (instancetype) initWithCoder: (NSCoder *) coder {
-    CAArchiveRequireKeyedCoder(coder);
-    CAConstraintAttribute attribute = [coder decodeIntForKey: @"CAAttr"];
-    CAConstraintAttribute sourceAttribute = [coder decodeIntForKey: @"CASrcAttr"];
-    NSString *sourceName = [coder decodeObjectOfClass: [NSString class] forKey: @"CASrcId"];
-    if (!isValidAttribute(attribute) || !isValidAttribute(sourceAttribute) || sourceName == nil) {
-        [self release];
-        [NSException raise: NSInvalidUnarchiveOperationException
-                    format: @"Archived CAConstraint has an invalid attribute or no source name"];
-    }
-    return [self initWithAttribute: attribute
-                        relativeTo: sourceName
-                         attribute: sourceAttribute
-                             scale: [coder containsValueForKey: @"CAScale"] ? [coder decodeDoubleForKey: @"CAScale"] : 1
-                            offset: [coder decodeDoubleForKey: @"CAOffset"]];
+    return [self initWithAttribute: [coder decodeIntForKey: @"CAConstraintAttribute"]
+                        relativeTo: [coder decodeObjectForKey: @"CAConstraintSourceName"]
+                         attribute: [coder decodeIntForKey: @"CAConstraintSourceAttribute"]
+                             scale: [coder decodeDoubleForKey: @"CAConstraintScale"]
+                            offset: [coder decodeDoubleForKey: @"CAConstraintOffset"]];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeInt: _attribute forKey: @"CAConstraintAttribute"];
+    [coder encodeObject: _sourceName forKey: @"CAConstraintSourceName"];
+    [coder encodeInt: _sourceAttribute forKey: @"CAConstraintSourceAttribute"];
+    [coder encodeDouble: _scale forKey: @"CAConstraintScale"];
+    [coder encodeDouble: _offset forKey: @"CAConstraintOffset"];
 }
 
 - (void) dealloc {
-    [NS_EXTRA(CAConstraint, self)->_sourceName release];
-    NS_EXTRA_FREE(CAConstraint, self);
+    [_sourceName release];
     [super dealloc];
 }
 
 - (CAConstraintAttribute) attribute {
-    return NS_EXTRA(CAConstraint, self)->_attribute;
+    return _attribute;
 }
 
 - (NSString *) sourceName {
-    return NS_EXTRA(CAConstraint, self)->_sourceName;
+    return _sourceName;
 }
 
 - (CAConstraintAttribute) sourceAttribute {
-    return NS_EXTRA(CAConstraint, self)->_sourceAttribute;
+    return _sourceAttribute;
 }
 
 - (CGFloat) scale {
-    return NS_EXTRA(CAConstraint, self)->_scale;
+    return _scale;
 }
 
 - (CGFloat) offset {
-    return NS_EXTRA(CAConstraint, self)->_offset;
+    return _offset;
 }
 
 @end
 
 @implementation CALayer (CAConstraintLayoutManager)
 
-- (NSArray *) constraints {
-    return NS_EXTRA(CALayer, self)->_constraints;
-}
-
-- (void) setConstraints: (NSArray *) value {
-    value = [value copy];
-    [NS_EXTRA(CALayer, self)->_constraints release];
-    NS_EXTRA(CALayer, self)->_constraints = value;
-    [NS_EXTRA(CALayer, self)->_superlayer setNeedsLayout];
-}
+// Stored by CALayer's dynamic properties.
+@dynamic constraints;
 
 - (void) addConstraint: (CAConstraint *) constraint {
-    NSArray *constraints = NS_EXTRA(CALayer, self)->_constraints ? [NS_EXTRA(CALayer, self)->_constraints arrayByAddingObject: constraint]
-                                        : [NSArray arrayWithObject: constraint];
-    [self setConstraints: constraints];
+    if (constraint == nil)
+        return;
+    NSArray *constraints = [self constraints];
+    [self setConstraints: constraints != nil
+                                  ? [constraints arrayByAddingObject: constraint]
+                                  : [NSArray arrayWithObject: constraint]];
 }
 
 @end
 
-static CGFloat attributeValue(CGRect rect, CAConstraintAttribute attribute) {
+static CGFloat CAConstraintValueOfAttribute(CGRect frame,
+                                            CAConstraintAttribute attribute)
+{
     switch (attribute) {
     case kCAConstraintMinX:
-        return CGRectGetMinX(rect);
+        return CGRectGetMinX(frame);
     case kCAConstraintMidX:
-        return CGRectGetMidX(rect);
+        return CGRectGetMidX(frame);
     case kCAConstraintMaxX:
-        return CGRectGetMaxX(rect);
+        return CGRectGetMaxX(frame);
     case kCAConstraintWidth:
-        return CGRectGetWidth(rect);
+        return frame.size.width;
     case kCAConstraintMinY:
-        return CGRectGetMinY(rect);
+        return CGRectGetMinY(frame);
     case kCAConstraintMidY:
-        return CGRectGetMidY(rect);
+        return CGRectGetMidY(frame);
     case kCAConstraintMaxY:
-        return CGRectGetMaxY(rect);
+        return CGRectGetMaxY(frame);
     case kCAConstraintHeight:
-        return CGRectGetHeight(rect);
+        return frame.size.height;
     }
     return 0;
 }
 
-enum { AxisMin, AxisMid, AxisMax, AxisSize };
+// Solves one axis from the constrained values: position[0..2] are
+// min/mid/max, size is width or height; has* say which are constrained.
+static void CAConstraintSolveAxis(CGFloat *origin, CGFloat *length,
+                                  const BOOL has[4], const CGFloat value[4])
+{
+    CGFloat size = has[3] ? value[3] : *length;
 
-// Resolves one axis from its min, mid, max and size values; with a single
-// edge value the current size is kept, as the CAConstraint documentation says.
-static void resolveAxis(const BOOL has[4], const CGFloat value[4], CGFloat *origin, CGFloat *size) {
-    if (has[AxisSize])
-        *size = value[AxisSize];
-    else if (has[AxisMin] && has[AxisMax])
-        *size = value[AxisMax] - value[AxisMin];
-    else if (has[AxisMin] && has[AxisMid])
-        *size = 2 * (value[AxisMid] - value[AxisMin]);
-    else if (has[AxisMid] && has[AxisMax])
-        *size = 2 * (value[AxisMax] - value[AxisMid]);
+    if (has[0] && has[2])
+        size = value[2] - value[0];
+    else if (has[0] && has[1])
+        size = 2 * (value[1] - value[0]);
+    else if (has[1] && has[2])
+        size = 2 * (value[2] - value[1]);
+    if (size < 0)
+        size = 0;
 
-    if (has[AxisMin])
-        *origin = value[AxisMin];
-    else if (has[AxisMid])
-        *origin = value[AxisMid] - *size / 2;
-    else if (has[AxisMax])
-        *origin = value[AxisMax] - *size;
+    if (has[0])
+        *origin = value[0];
+    else if (has[1])
+        *origin = value[1] - size / 2;
+    else if (has[2])
+        *origin = value[2] - size;
+    *length = size;
 }
-
-enum { Unvisited, InProgress, Done };
 
 @implementation CAConstraintLayoutManager
 
@@ -228,82 +174,86 @@ enum { Unvisited, InProgress, Done };
     return [[[self alloc] init] autorelease];
 }
 
-// The manager has no state of its own.
-+ (BOOL) supportsSecureCoding {
-    return YES;
-}
-
-- (void) encodeWithCoder: (NSCoder *) coder {
-    CAArchiveRequireKeyedCoder(coder);
-}
-
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    CAArchiveRequireKeyedCoder(coder);
-    return [self init];
-}
-
-static void layoutSublayer(CALayer *layer, NSArray *sublayers, NSDictionary *byName,
-                           unsigned char *state, NSUInteger index)
+// Frames are in the superlayer's coordinates; "superlayer" means its bounds.
+static CGRect CAConstraintFrameForLayer(CALayer *layer, CALayer *superlayer,
+                                        NSMutableDictionary *solved,
+                                        NSMutableSet *solving)
 {
-    if (state[index] != Unvisited)
-        return;
-    state[index] = InProgress;
-
-    CALayer *sublayer = [sublayers objectAtIndex: index];
-    CGRect frame = [sublayer frame];
-    BOOL has[8] = {NO};
-    CGFloat value[8];
-
-    for (CAConstraint *constraint in [sublayer constraints]) {
-        NSString *sourceName = [constraint sourceName];
-        CGRect source;
-
-        if ([sourceName isEqualToString: CAConstraintSuperlayerName]) {
-            source = [layer bounds];
-        } else {
-            NSNumber *sourceIndex = [byName objectForKey: sourceName];
-            if (sourceIndex == nil)
-                continue;
-            // A layer that is still being resolved is part of a cycle; the
-            // documentation leaves that undefined, so its current frame is used.
-            layoutSublayer(layer, sublayers, byName, state, [sourceIndex unsignedIntegerValue]);
-            source = [[sublayers objectAtIndex: [sourceIndex unsignedIntegerValue]] frame];
-        }
-
-        CAConstraintAttribute attribute = [constraint attribute];
-        has[attribute] = YES;
-        value[attribute] = attributeValue(source, [constraint sourceAttribute]) *
-                                   [constraint scale] +
-                           [constraint offset];
+    NSValue *key = [NSValue valueWithNonretainedObject: layer];
+    NSValue *known = [solved objectForKey: key];
+    if (known != nil) {
+        CGRect frame;
+        [known getValue: &frame];
+        return frame;
     }
 
-    resolveAxis(has, value, &frame.origin.x, &frame.size.width);
-    resolveAxis(has + kCAConstraintMinY, value + kCAConstraintMinY, &frame.origin.y,
-                &frame.size.height);
-    if (!CGRectEqualToRect(frame, [sublayer frame]))
-        [sublayer setFrame: frame];
+    CGRect frame = [layer frame];
+    NSArray *constraints = [layer constraints];
+    if ([constraints count] == 0 || [solving containsObject: key])
+        return frame;
+    [solving addObject: key];
 
-    state[index] = Done;
+    BOOL hasX[4] = { NO, NO, NO, NO }, hasY[4] = { NO, NO, NO, NO };
+    CGFloat valueX[4] = { 0, 0, 0, 0 }, valueY[4] = { 0, 0, 0, 0 };
+
+    for (CAConstraint *constraint in constraints) {
+        NSString *sourceName = [constraint sourceName];
+        CGRect sourceFrame;
+        if (sourceName == nil || [sourceName isEqualToString: @"superlayer"])
+            sourceFrame = [superlayer bounds];
+        else {
+            CALayer *source = nil;
+            for (CALayer *sibling in [superlayer sublayers])
+                if (sibling != layer && [[sibling name] isEqualToString: sourceName]) {
+                    source = sibling;
+                    break;
+                }
+            if (source == nil)
+                continue;
+            sourceFrame = CAConstraintFrameForLayer(source, superlayer, solved,
+                                                    solving);
+        }
+
+        CGFloat value = CAConstraintValueOfAttribute(
+                                sourceFrame, [constraint sourceAttribute]) *
+                                [constraint scale] +
+                        [constraint offset];
+        CAConstraintAttribute attribute = [constraint attribute];
+        if (attribute <= kCAConstraintWidth) {
+            hasX[attribute] = YES;
+            valueX[attribute] = value;
+        } else if (attribute <= kCAConstraintHeight) {
+            hasY[attribute - kCAConstraintMinY] = YES;
+            valueY[attribute - kCAConstraintMinY] = value;
+        }
+    }
+
+    CAConstraintSolveAxis(&frame.origin.x, &frame.size.width, hasX, valueX);
+    CAConstraintSolveAxis(&frame.origin.y, &frame.size.height, hasY, valueY);
+
+    [solving removeObject: key];
+    [solved setObject: [NSValue valueWithBytes: &frame objCType: @encode(CGRect)]
+               forKey: key];
+    return frame;
 }
 
 - (void) layoutSublayersOfLayer: (CALayer *) layer {
-    NSArray *sublayers = [[layer sublayers] copy];
-    NSUInteger count = [sublayers count];
-    NSMutableDictionary *byName = [[NSMutableDictionary alloc] init];
+    NSMutableDictionary *solved = [NSMutableDictionary dictionary];
+    NSMutableSet *solving = [NSMutableSet set];
 
-    for (NSUInteger i = count; i > 0; i--) {
-        NSString *name = [[sublayers objectAtIndex: i - 1] name];
-        if (name != nil)
-            [byName setObject: [NSNumber numberWithUnsignedInteger: i - 1] forKey: name];
+    for (CALayer *sublayer in [layer sublayers]) {
+        if ([[sublayer constraints] count] == 0)
+            continue;
+        [sublayer setFrame: CAConstraintFrameForLayer(sublayer, layer, solved,
+                                                      solving)];
     }
+}
 
-    unsigned char *state = calloc(count ? count : 1, 1);
-    for (NSUInteger i = 0; i < count; i++)
-        layoutSublayer(layer, sublayers, byName, state, i);
+- (CGSize) preferredSizeOfLayer: (CALayer *) layer {
+    return [layer bounds].size;
+}
 
-    free(state);
-    [byName release];
-    [sublayers release];
+- (void) invalidateLayoutOfLayer: (CALayer *) layer {
 }
 
 @end

@@ -17,16 +17,13 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/NSDisplay.h>
-#import <AppKit/NSFont.h>
 #import <AppKit/NSFontDescriptor.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSFontManager.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
-#import <CoreText/CTFontDescriptor.h>
-#import <objc/runtime.h>
-#import "KTFontDescriptor.h"
 
 NSFontDescriptorAttributeName NSFontFamilyAttribute = @"NSFontFamilyAttribute";
 NSFontDescriptorAttributeName NSFontNameAttribute = @"NSFontNameAttribute";
@@ -49,23 +46,27 @@ NSFontDescriptorTraitKey NSFontWeightTrait = @"NSCTFontWeightTrait";
 NSFontDescriptorTraitKey NSFontWidthTrait = @"NSCTFontProportionTrait";
 NSFontDescriptorTraitKey NSFontSlantTrait = @"NSCTFontSlantTrait";
 
-// The weights are single-precision values widened to CGFloat.
-const NSFontWeight NSFontWeightThin = -0.6f;
-const NSFontWeight NSFontWeightLight = -0.4f;
-const NSFontWeight NSFontWeightUltraLight = -0.8f;
-const NSFontWeight NSFontWeightBlack = 0.62f;
-const NSFontWeight NSFontWeightHeavy = 0.56f;
-const NSFontWeight NSFontWeightSemibold = 0.3f;
-const NSFontWeight NSFontWeightBold = 0.4f;
-const NSFontWeight NSFontWeightMedium = 0.23f;
-const NSFontWeight NSFontWeightRegular = 0;
+const NSFontWeight NSFontWeightThin = -0.6;
+const NSFontWeight NSFontWeightLight = -0.4;
+const NSFontWeight NSFontWeightUltraLight = -0.8;
+const NSFontWeight NSFontWeightBlack = 0.62;
+const NSFontWeight NSFontWeightHeavy = 0.56;
+const NSFontWeight NSFontWeightSemibold = 0.3;
+const NSFontWeight NSFontWeightBold = 0.4;
+const NSFontWeight NSFontWeightMedium = 0.23;
+const NSFontWeight NSFontWeightRegular = 0.0;
 
-NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignDefault = @"NSCTFontUIFontDesignDefault";
-NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignSerif = @"NSCTFontUIFontDesignSerif";
-NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignMonospaced = @"NSCTFontUIFontDesignMonospaced";
-NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignRounded = @"NSCTFontUIFontDesignRounded";
-
-static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
+static NSComparisonResult compareFontDescriptorMatches(id left, id right,
+                                                        void *context)
+{
+    NSInteger leftScore = [[left objectForKey: @"score"] integerValue];
+    NSInteger rightScore = [[right objectForKey: @"score"] integerValue];
+    if (leftScore > rightScore)
+        return NSOrderedAscending;
+    if (leftScore < rightScore)
+        return NSOrderedDescending;
+    return NSOrderedSame;
+}
 
 @implementation NSFontDescriptor : NSObject
 
@@ -146,11 +147,6 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
     return [[self class] fontDescriptorWithFontAttributes: copy];
 }
 
-// A descriptor with another family no longer names the font it came from: observed on macOS 10.14.4 and 26.7.3,
-// the result of -fontDescriptorWithFamily: has neither a font name nor a face; everything else is kept. (macOS also
-// drops the name in -fontDescriptorWithFace:; here it stays, because CoreText resolves the face of a descriptor that
-// has a name, while the descriptors of NSFont carry a regular weight trait that would win over the face.)
-// Test: tests/appkit-font-descriptor-family-face.m
 - (NSFontDescriptor *) fontDescriptorWithFace: (NSString *) face {
     NSMutableDictionary *copy =
             [NSMutableDictionary dictionaryWithDictionary: _attributes];
@@ -164,8 +160,6 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
     NSMutableDictionary *copy =
             [NSMutableDictionary dictionaryWithDictionary: _attributes];
 
-    [copy removeObjectForKey: NSFontNameAttribute];
-    [copy removeObjectForKey: NSFontFaceAttribute];
     [copy setObject: family forKey: NSFontFamilyAttribute];
 
     return [[self class] fontDescriptorWithFontAttributes: copy];
@@ -206,118 +200,63 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
     return [[self class] fontDescriptorWithFontAttributes: copy];
 }
 
-// Only system font descriptors and their design variants have designs;
-// non-default designs map to fontconfig's CSS generic families.
-- (NSFontDescriptor *) fontDescriptorWithDesign:
-        (NSFontDescriptorSystemDesign) design
-{
-    NSString *systemFamily = [[NSFont systemFontOfSize: 0] familyName];
-    if (systemFamily == nil) {
-        return nil;
-    }
-    NSDictionary *traits = [_attributes objectForKey: NSFontTraitsAttribute];
-    if ([traits objectForKey: NSFontUIFontDesignTrait] == nil) {
-        NSFont *font = [NSFont fontWithDescriptor: self size: [self pointSize]];
-        if (![[font familyName] isEqualToString: systemFamily]) {
-            return nil;
-        }
-    }
-
-    NSString *generic = nil;
-    if ([design isEqualToString: NSFontDescriptorSystemDesignSerif]) {
-        generic = @"serif";
-    } else if ([design isEqualToString: NSFontDescriptorSystemDesignMonospaced]) {
-        generic = @"monospace";
-    } else if ([design isEqualToString: NSFontDescriptorSystemDesignRounded]) {
-        generic = @"ui-rounded";
-    } else if (![design isEqualToString: NSFontDescriptorSystemDesignDefault]) {
-        return nil;
-    }
-
-    NSString *family = systemFamily;
-    if (generic != nil) {
-        family = [[NSDisplay currentDisplay] fontFamilyNameForGenericFamily: generic];
-        if (family == nil) {
-            return nil;
-        }
-    }
-
-    NSMutableDictionary *attributes =
-            [NSMutableDictionary dictionaryWithDictionary: _attributes];
-    [attributes removeObjectsForKeys: @[
-        NSFontNameAttribute, NSFontVisibleNameAttribute, NSFontFaceAttribute,
-        NSFontFixedAdvanceAttribute
-    ]];
-    [attributes setObject: family forKey: NSFontFamilyAttribute];
-    NSMutableDictionary *designTraits =
-            [NSMutableDictionary dictionaryWithDictionary: traits];
-    [designTraits setObject: design forKey: NSFontUIFontDesignTrait];
-    [attributes setObject: designTraits forKey: NSFontTraitsAttribute];
-
-    return [[self class] fontDescriptorWithFontAttributes: attributes];
-}
-
 - (NSArray *) matchingFontDescriptorsWithMandatoryKeys: (NSSet *) keys {
-    NSUnimplementedMethod();
-    return nil;
+    NSMutableArray *matches = [NSMutableArray array];
+    NSDictionary *requestedAttributes = _attributes;
+    CGFloat size = [self pointSize];
+
+    for (NSString *fontName in [[NSFontManager sharedFontManager]
+                 availableFonts]) {
+        NSFont *font = [NSFont fontWithName: fontName size: size];
+        if (font == nil)
+            continue;
+
+        NSFontDescriptor *candidate = [font fontDescriptor];
+        NSDictionary *candidateAttributes = [candidate fontAttributes];
+        BOOL satisfiesMandatoryKeys = YES;
+        for (id key in keys) {
+            id expected = [requestedAttributes objectForKey: key];
+            id actual = [candidateAttributes objectForKey: key];
+            if (expected == nil ? actual != nil : ![expected isEqual: actual]) {
+                satisfiesMandatoryKeys = NO;
+                break;
+            }
+        }
+        if (!satisfiesMandatoryKeys)
+            continue;
+
+        NSInteger score = 0;
+        for (id key in requestedAttributes) {
+            id expected = [requestedAttributes objectForKey: key];
+            id actual = [candidateAttributes objectForKey: key];
+            if (expected != nil && [expected isEqual: actual]) {
+                if ([key isEqual: NSFontNameAttribute])
+                    score += 1000;
+                else if ([key isEqual: NSFontFamilyAttribute])
+                    score += 100;
+                else if ([key isEqual: NSFontFaceAttribute])
+                    score += 50;
+                else
+                    score += 10;
+            }
+        }
+        [matches addObject: [NSDictionary
+                dictionaryWithObjectsAndKeys: candidate, @"descriptor",
+                                             [NSNumber numberWithInteger: score],
+                                             @"score", nil]];
+    }
+
+    [matches sortUsingFunction: compareFontDescriptorMatches context: NULL];
+    NSMutableArray *descriptors = [NSMutableArray
+            arrayWithCapacity: [matches count]];
+    for (NSDictionary *match in matches)
+        [descriptors addObject: [match objectForKey: @"descriptor"]];
+    return descriptors;
 }
 
 - (NSFontDescriptor *) matchingFontDescriptorWithMandatoryKeys: (NSSet *) keys {
-    NSUnimplementedMethod();
-    return nil;
+    NSArray *matches = [self matchingFontDescriptorsWithMandatoryKeys: keys];
+    return ([matches count] == 0) ? nil : [matches objectAtIndex: 0];
 }
 
 @end
-
-// NSFontDescriptor and CTFontDescriptorRef are toll-free bridged. CoreText's
-// descriptor functions given an NSFontDescriptor use the CoreText descriptor
-// with the same attributes, made once (a descriptor does not change).
-static char coreTextDescriptorKey;
-
-@implementation NSFontDescriptor (CoreTextDescriptors)
-
-- (CTFontDescriptorRef) _coreTextFontDescriptor {
-    id descriptor = objc_getAssociatedObject(self, &coreTextDescriptorKey);
-    if (descriptor == nil) {
-        descriptor = [(id) CTFontDescriptorCreateWithAttributes(
-                (CFDictionaryRef) [self fontAttributes]) autorelease];
-        objc_setAssociatedObject(self, &coreTextDescriptorKey, descriptor,
-                                 OBJC_ASSOCIATION_RETAIN);
-    }
-    return (CTFontDescriptorRef) descriptor;
-}
-
-@end
-
-// A descriptor made with a CoreText function may be used as an
-// NSFontDescriptor: CoreText's descriptor object sends NSFontDescriptor's
-// messages to an NSFontDescriptor with its attributes.
-@implementation KTFontDescriptor (NSFontDescriptorMessages)
-
-- (id) forwardingTargetForSelector: (SEL) selector {
-    if ([NSFontDescriptor instancesRespondToSelector: selector]) {
-        NSDictionary *attributes = [(NSDictionary *)
-                CTFontDescriptorCopyAttributes((CTFontDescriptorRef) self) autorelease];
-        return [NSFontDescriptor fontDescriptorWithFontAttributes: attributes];
-    }
-    return [super forwardingTargetForSelector: selector];
-}
-
-- (BOOL) respondsToSelector: (SEL) selector {
-    return [super respondsToSelector: selector] ||
-           [NSFontDescriptor instancesRespondToSelector: selector];
-}
-
-@end
-
-NSFontTextStyle const NSFontTextStyleLargeTitle = @"UICTFontTextStyleTitle0";
-NSFontTextStyle const NSFontTextStyleTitle1 = @"UICTFontTextStyleTitle1";
-NSFontTextStyle const NSFontTextStyleTitle2 = @"UICTFontTextStyleTitle2";
-NSFontTextStyle const NSFontTextStyleTitle3 = @"UICTFontTextStyleTitle3";
-NSFontTextStyle const NSFontTextStyleHeadline = @"UICTFontTextStyleHeadline";
-NSFontTextStyle const NSFontTextStyleSubheadline = @"UICTFontTextStyleSubhead";
-NSFontTextStyle const NSFontTextStyleBody = @"UICTFontTextStyleBody";
-NSFontTextStyle const NSFontTextStyleCallout = @"UICTFontTextStyleCallout";
-NSFontTextStyle const NSFontTextStyleFootnote = @"UICTFontTextStyleFootnote";
-NSFontTextStyle const NSFontTextStyleCaption1 = @"UICTFontTextStyleCaption1";
-NSFontTextStyle const NSFontTextStyleCaption2 = @"UICTFontTextStyleCaption2";

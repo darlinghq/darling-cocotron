@@ -17,53 +17,44 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSObjectController.h>
-#import <AppKit/AppKitIvarLayout.h>
 
-@class NSIndexPath, NSTreeNode;
+@class NSIndexPath, NSSortDescriptor, NSTreeNode;
 
 @interface NSTreeController : NSObjectController <NSCoding, NSCopying> {
     NSString *_childrenKeyPath;
     NSString *_countKeyPath;
     NSString *_leafKeyPath;
     NSArray *_sortDescriptors;
+    NSArray *_arrangedObjects;
     NSArray *_selectionIndexPaths;
-    NSTreeNode *_arrangedRoot;
     BOOL _avoidsEmptySelection;
-    BOOL _preservesSelection;
-    BOOL _selectsInsertedObjects;
-    BOOL _alwaysUsesMultipleValuesMarker;
-    NS_LEGACY_IVAR_PAD(_NSTreeControllerReserved, 20)
 }
 
 - (NSString *) childrenKeyPath;
+- (void) setChildrenKeyPath: (NSString *) path;
 - (NSString *) countKeyPath;
 - (NSString *) leafKeyPath;
 - (NSArray *) sortDescriptors;
-- (BOOL) avoidsEmptySelection;
-- (BOOL) preservesSelection;
-- (BOOL) selectsInsertedObjects;
-- (BOOL) alwaysUsesMultipleValuesMarker;
-
-- (void) setChildrenKeyPath: (NSString *) keyPath;
-- (void) setCountKeyPath: (NSString *) keyPath;
-- (void) setLeafKeyPath: (NSString *) keyPath;
 - (void) setSortDescriptors: (NSArray *) descriptors;
+- (BOOL) avoidsEmptySelection;
 - (void) setAvoidsEmptySelection: (BOOL) flag;
-- (void) setPreservesSelection: (BOOL) flag;
-- (void) setSelectsInsertedObjects: (BOOL) flag;
-- (void) setAlwaysUsesMultipleValuesMarker: (BOOL) flag;
 
-// A proxy root node: its childNodes are NSTreeNodes for the content objects.
 - (id) arrangedObjects;
 - (void) rearrangeObjects;
 
-- (NSArray *) selectedObjects;
-- (NSArray *) selectedNodes;
+- (void) insertObject: (id) object
+        atArrangedObjectIndexPath: (NSIndexPath *) indexPath;
+
 - (NSIndexPath *) selectionIndexPath;
 - (NSArray *) selectionIndexPaths;
 - (BOOL) setSelectionIndexPath: (NSIndexPath *) indexPath;
 - (BOOL) setSelectionIndexPaths: (NSArray *) indexPaths;
-- (BOOL) addSelectionIndexPaths: (NSArray *) indexPaths;
-- (BOOL) removeSelectionIndexPaths: (NSArray *) indexPaths;
+- (NSArray *) selectedNodes;
+
+- (BOOL) canInsert;
+- (void) add: (id) sender;
+- (void) addChild: (id) sender;
+- (void) insert: (id) sender;
+- (void) remove: (id) sender;
 
 @end

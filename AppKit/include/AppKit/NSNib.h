@@ -18,12 +18,9 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 
-@class NSURL, NSBundle, NSDictionary, NSArray, NSData, NSMutableArray, NSNib;
-
-typedef NSString *NSNibName NS_SWIFT_BRIDGED_TYPEDEF NS_SWIFT_NAME(NSNib.Name);
+@class NSURL, NSBundle, NSDictionary, NSArray, NSData, NSMutableArray;
 
 APPKIT_EXPORT NSString *const NSNibOwner;
 APPKIT_EXPORT NSString *const NSNibTopLevelObjects;
@@ -37,16 +34,15 @@ APPKIT_EXPORT NSString *const NSNibTopLevelObjects;
         unsigned int _inheritsDecodeTimeBundle : 1;
         unsigned int _reserved : 30;
     } _flags;
-    NS_LEGACY_IVAR_PAD(_NSNibReserved, 12)
 }
 
 - initWithCoder: (NSCoder *) coder;
 - initWithContentsOfURL: (NSURL *) url;
-- initWithNibNamed: (NSNibName) name bundle: (NSBundle *) bundle;
-- (instancetype) initWithNibData: (NSData *) data bundle: (NSBundle *) bundle;
+- initWithNibNamed: (NSString *) name bundle: (NSBundle *) bundle;
 
 - (BOOL) instantiateNibWithExternalNameTable: (NSDictionary *) nameTable;
 - (BOOL) instantiateNibWithOwner: owner topLevelObjects: (NSArray **) objects;
-- (BOOL) instantiateWithOwner: (id) owner topLevelObjects: (NSArray **) objects;
+- (BOOL) instantiateWithOwner: (id) owner
+              topLevelObjects: (NSArray **) objects;
 
 @end

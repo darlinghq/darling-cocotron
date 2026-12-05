@@ -3,12 +3,68 @@
 #import "AppKit/NSRaise.h"
 #import <objc/runtime.h>
 
+static char NSPathControlLocalDraggingMaskKey;
+static char NSPathControlRemoteDraggingMaskKey;
+
 @implementation NSPathControl
 
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
+- (void) dealloc {
+    [_pathItems release];
+    [super dealloc];
+}
+
+- (NSArray<NSString *> *) allowedTypes {
+    NSPathCell *cell = [self cell];
+    return [cell allowedTypes];
+}
+
+- (void) setAllowedTypes: (NSArray<NSString *> *) allowedTypes {
+    NSPathCell *cell = [self cell];
+    [cell setAllowedTypes: allowedTypes];
+}
+
+- (NSString *) placeholderString {
+    NSPathCell *cell = [self cell];
+    return [cell placeholderString];
+}
+
+- (void) setPlaceholderString: (NSString *) string {
+    NSPathCell *cell = [self cell];
+    [cell setPlaceholderString: string];
+}
+
+- (NSAttributedString *) placeholderAttributedString {
+    NSPathCell *cell = [self cell];
+    return [cell placeholderAttributedString];
+}
+
+- (void) setPlaceholderAttributedString: (NSAttributedString *) string {
+    NSPathCell *cell = [self cell];
+    [cell setPlaceholderAttributedString: string];
+}
+
+- (NSArray<NSPathControlItem *> *) pathItems {
+    return _pathItems != nil ? _pathItems : [NSArray array];
+}
+
+- (void) setPathItems: (NSArray<NSPathControlItem *> *) items {
+    NSArray *copy = [items copy];
+    [_pathItems release];
+    _pathItems = copy;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSPathControlItem *) clickedPathItem {
+    // Items correspond one to one with the component cells
+    NSPathComponentCell *clicked = [self clickedPathComponentCell];
+    if (clicked == nil) {
+        return nil;
+    }
+    NSUInteger index = [[self pathComponentCells] indexOfObjectIdenticalTo: clicked];
+    if (index == NSNotFound || index >= [_pathItems count]) {
+        return nil;
+    }
+    return [_pathItems objectAtIndex: index];
 }
 
 - (BOOL) isFlipped {
@@ -69,28 +125,33 @@
     [cell setURL: url];
 }
 
-// Apple's SDK declares the delegate property weak, so it is kept as a zeroing
-// weak reference in the extra ivars and cannot dangle.
 - (id<NSPathControlDelegate>) delegate; {
-    return objc_loadWeak(&NS_EXTRA(NSPathControl, self)->_delegate);
+    NSPathCell *cell = [self cell];
+    return [cell delegate];
 }
 
 - (void) setDelegate: (id<NSPathControlDelegate>) delegate; {
-    objc_storeWeak(&NS_EXTRA(NSPathControl, self)->_delegate, delegate);
-}
-
-- (void) dealloc {
-    // A weak slot has to be unregistered before the memory holding it goes.
-    if (NS_EXTRA_ALLOCATED(NSPathControl, self))
-        objc_storeWeak(&NS_EXTRA(NSPathControl, self)->_delegate, nil);
-    NS_EXTRA_FREE(NSPathControl, self);
-    [super dealloc];
+    NSPathCell *cell = [self cell];
+    [cell setDelegate: delegate];
 }
 
 - (void) setDraggingSourceOperationMask: (NSDragOperation) mask
                                forLocal: (BOOL) isLocal;
 {
-    NSUnimplementedMethod();
+    objc_setAssociatedObject(self,
+                             isLocal ? &NSPathControlLocalDraggingMaskKey
+                                     : &NSPathControlRemoteDraggingMaskKey,
+                             [NSNumber numberWithUnsignedInteger: mask],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSDragOperation) draggingSourceOperationMaskForLocal: (BOOL) isLocal {
+    const void *key = isLocal ? &NSPathControlLocalDraggingMaskKey
+                              : &NSPathControlRemoteDraggingMaskKey;
+    NSNumber *mask = objc_getAssociatedObject(self, key);
+    if (mask != nil)
+        return [mask unsignedIntegerValue];
+    return isLocal ? NSDragOperationEvery : NSDragOperationNone;
 }
 
 - (NSMenu *) menu; {

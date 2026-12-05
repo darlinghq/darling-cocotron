@@ -18,33 +18,16 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSNibLoading.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSPanel.h>
 #import <Foundation/NSURL.h>
 
-@class NSView, NSOutlineView, NSTextField;
-
-NS_ASSUME_NONNULL_BEGIN
+@class NSView, NSOutlineView;
 
 enum {
     NSFileHandlingPanelCancelButton = NSCancelButton,
     NSFileHandlingPanelOKButton = NSOKButton,
 };
 
-@protocol NSOpenSavePanelDelegate <NSObject>
-@optional
-// Return NO to make the URL unselectable in the panel's list.
-- (BOOL) panel: (id) sender shouldEnableURL: (NSURL *) url;
-// Return NO (and set the error) to keep the panel up when the chosen URL is not acceptable.
-- (BOOL) panel: (id) sender validateURL: (NSURL *) url error: (NSError **) outError;
-// Sent when the folder shown by the panel changes, and once when it is shown.
-- (void) panel: (id) sender didChangeToDirectoryURL: (nullable NSURL *) url;
-- (void) panelSelectionDidChange: (nullable id) sender;
-@end
-
-// Legacy ObjC ABI (i386): instance size must stay 0xf8, Apple's; an
-// application's subclass is laid out right after it. New state goes to a
-// side structure, never to a larger ivar block.
 @interface NSSavePanel : NSPanel {
     NSString *_dialogTitle;
 
@@ -57,96 +40,110 @@ enum {
     NSString *_prompt;
 
     BOOL _showsHiddenFiles;
-
-    BOOL _treatsFilePackagesAsDirectories;
+    NSString *_nameFieldLabel;
     BOOL _canSelectHiddenExtension;
     BOOL _extensionHidden;
+    BOOL _showsTagField;
+    BOOL _canCreateDirectories;
+    BOOL _allowsOtherFileTypes;
+    BOOL _usesModalCompletionHandler;
+    void (^_completionHandler)(NSModalResponse result);
+
+    BOOL _treatsFilePackagesAsDirectories;
+    BOOL _expanded;
     NSView *_accessoryView;
 
     IBOutlet NSOutlineView *_outlineView;
-    NSTextField *_nameField;
-    BOOL _allowsOtherFileTypes;
-    BOOL _runsAsSheet;
-    NSUInteger _styleMaskBeforeSheet;
-    id _sheetCompletionHandler;
-    BOOL _runsModeless;
-    id _modelessCompletionHandler;
-    NSArray *_allowedContentTypes;
-    BOOL _canCreateDirectories;
-    NS_LEGACY_IVAR_PAD(_NSSavePanelReserved1, 43)
+    // Finder-style browser used instead of the nib's outline view.
+    id _browser;
 }
 
 @property (copy) NSString *nameFieldStringValue;
 @property BOOL showsHiddenFiles;
-// Stored only: the panel has no hide-extension checkbox.
-@property BOOL canSelectHiddenExtension;
-@property (getter=isExtensionHidden) BOOL extensionHidden;
+@property BOOL canCreateDirectories;
+@property BOOL allowsOtherFileTypes;
 
 + (NSSavePanel *) savePanel;
 
-- (nullable NSURL *) URL;
+- (NSURL *) URL;
 - (NSString *) filename;
 
 - (void) beginWithCompletionHandler: (void (^)(NSModalResponse result)) handler;
-- (void) beginSheetModalForWindow: (NSWindow *) window
-                completionHandler: (void (^)(NSModalResponse result)) handler;
 
-- (NSModalResponse) runModalForDirectory: (nullable NSString *) directory
-                                    file: (nullable NSString *) file;
-- (NSModalResponse) runModal;
+- (NSInteger) runModalForDirectory: (NSString *) directory
+                              file: (NSString *) file;
+- (NSInteger) runModal;
 
-@property(null_resettable, nonatomic, copy) NSString *directory;
-@property(nonatomic) BOOL treatsFilePackagesAsDirectories;
-@property(nullable, nonatomic, retain) NSView *accessoryView;
+- (NSString *) directory;
+- (BOOL) treatsFilePackagesAsDirectories;
+- (NSView *) accessoryView;
 
-- (void) setTitle: (nullable NSString *) title;
+- (void) setTitle: (NSString *) title;
 
+- (void) setDirectory: (NSString *) directory;
 
-- (void) setRequiredFileType: (nullable NSString *) type;
+- (void) setRequiredFileType: (NSString *) type;
+- (void) setTreatsFilePackagesAsDirectories: (BOOL) flag;
 
-@property(nullable, nonatomic, copy) NSURL *directoryURL;
+- (void) setDirectoryURL: (NSURL *) url;
+- (NSURL *) directoryURL;
 
-@property(nullable, nonatomic, copy) NSArray<NSString *> *allowedFileTypes;
+- (NSArray *) allowedFileTypes;
 
-// Stored only: the panel has no button for making a new folder.
-@property BOOL canCreateDirectories;
-// UTType objects (macOS 11). Setting them also sets allowedFileTypes to their
-// preferred filename extensions, or nil (any file) when none has one.
-@property(nonatomic, copy) NSArray *allowedContentTypes;
+- (void) setAccessoryView: (NSView *) view;
+- (void) setCanCreateDirectories: (BOOL) value;
+- (void) setAllowedFileTypes: (NSArray *) value;
 - (void) setAllowsOtherFileTypes: (BOOL) value;
 
-@property(null_resettable, nonatomic, copy) NSString *message;
+- (void) setMessage: (NSString *) message;
+- (NSString *) message;
 
-@property(null_resettable, nonatomic, copy) NSString *prompt;
+- (void) setPrompt: (NSString *) message;
+- (NSString *) prompt;
 
-@property(null_resettable, nonatomic, copy) NSString *nameFieldLabel;
-@property(nonatomic) BOOL showsTagField;
-@property(nullable, nonatomic, copy) NSArray<NSString *> *tagNames;
-- (void) setExtensionHidden: (BOOL) flag;
-- (BOOL) isExtensionHidden;
-- (void) setCanSelectHiddenExtension: (BOOL) flag;
+- (void) beginSheetForDirectory: (NSString *) path
+                           file: (NSString *) name
+                 modalForWindow: (NSWindow *) docWindow
+                  modalDelegate: (id) modalDelegate
+                 didEndSelector: (SEL) didEndSelector
+                    contextInfo: (void *) contextInfo;
+
+- (IBAction) cancel: (id) sender;
+- (void) selectText: (id) sender;
+
+- (NSString *) nameFieldLabel;
+- (void) setNameFieldLabel: (NSString *) label;
 - (BOOL) canSelectHiddenExtension;
+- (void) setCanSelectHiddenExtension: (BOOL) flag;
+- (BOOL) isExtensionHidden;
+- (void) setExtensionHidden: (BOOL) flag;
+- (BOOL) showsTagField;
+- (void) setShowsTagField: (BOOL) flag;
 
-- (void) cancelOperation: (nullable id) sender;
-- (void) beginWithCompletionHandler: (void (^)(NSModalResponse result)) handler;
+- (void) beginSheetModalForWindow: (NSWindow *) window
+               completionHandler: (void (^)(NSModalResponse result)) handler;
 
-- (void) beginSheetForDirectory: (nullable NSString *) path
-                           file: (nullable NSString *) name
-                 modalForWindow: (nullable NSWindow *) docWindow
-                  modalDelegate: (nullable id) modalDelegate
-                 didEndSelector: (nullable SEL) didEndSelector
-                    contextInfo: (nullable void *) contextInfo;
+- (BOOL) isExpanded;
+- (void) setExpanded: (BOOL) flag;
+- (void) validateVisibleColumns;
+- (IBAction) ok: (id) sender;
 
-- (void) ok: (nullable id) sender;
-- (void) cancel: (nullable id) sender;
-// Like NSWindow's delegate, typed for the panel's own delegate protocol (the SDK's
-// header redeclares it the same way).
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wincompatible-property-type"
-@property(nullable, assign) id<NSOpenSavePanelDelegate> delegate;
-#pragma clang diagnostic pop
-- (IBAction) _selectFile: (null_unspecified id) sender;
-- (IBAction) _cancel: (null_unspecified id) sender;
+- (IBAction) _selectFile: (id) sender;
+- (IBAction) _cancel: (id) sender;
 @end
 
-NS_ASSUME_NONNULL_END
+@protocol NSOpenSavePanelDelegate <NSObject>
+@optional
+- (BOOL) panel: (id) sender shouldEnableURL: (NSURL *) url;
+- (BOOL) panel: (id) sender validateURL: (NSURL *) url error: (NSError **) error;
+- (void) panel: (id) sender didChangeToDirectoryURL: (NSURL *) url;
+- (NSString *) panel: (id) sender
+        userEnteredFilename: (NSString *) filename
+                  confirmed: (BOOL) okFlag;
+- (void) panel: (id) sender willExpand: (BOOL) expanding;
+- (void) panelSelectionDidChange: (id) sender;
+@end
+
+@interface NSObject (NSSavePanelDelegateDeprecated)
+- (BOOL) panel: (id) sender shouldShowFilename: (NSString *) filename;
+@end

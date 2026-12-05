@@ -29,8 +29,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSView.h>
 
-static NSInteger lastTag;
-
 @implementation NSTrackingArea
 
 - (id) initWithRect: (NSRect) rect
@@ -57,110 +55,96 @@ static NSInteger lastTag;
 {
     self = [super init];
     if (self != nil) {
-        NS_EXTRA(NSTrackingArea, self)->_rect = rect;
-        NS_EXTRA(NSTrackingArea, self)->_options = options;
-        NS_EXTRA(NSTrackingArea, self)->_owner = [owner retain];
-        NS_EXTRA(NSTrackingArea, self)->_userData = userData;
-        NS_EXTRA(NSTrackingArea, self)->_retainUserData = retainUserData;
-        if (NS_EXTRA(NSTrackingArea, self)->_retainUserData)
-            NS_EXTRA(NSTrackingArea, self)->_userData = [(id) userData retain];
+        _rect = rect;
+        _options = options;
+        _owner = [owner retain];
+        _userData = userData;
+        _retainUserData = retainUserData;
+        if (_retainUserData)
+            _userData = [(id) userData retain];
 
-        if (NS_EXTRA(NSTrackingArea, self)->_options & NSTrackingAssumeInside)
-            NS_EXTRA(NSTrackingArea, self)->_mouseInside = YES;
+        if (_options & NSTrackingAssumeInside)
+            _mouseInside = YES;
         else
-            NS_EXTRA(NSTrackingArea, self)->_mouseInside = NO;
-        NS_EXTRA(NSTrackingArea, self)->_view = nil;
-        NS_EXTRA(NSTrackingArea, self)->_rectInWindow = NSZeroRect;
-        NS_EXTRA(NSTrackingArea, self)->_isToolTip = isToolTip;
-        NS_EXTRA(NSTrackingArea, self)->_legacy = legacy;
-        NS_EXTRA(NSTrackingArea, self)->_tag = __sync_add_and_fetch(&lastTag, 1);
+            _mouseInside = NO;
+        _view = nil;
+        _rectInWindow = NSZeroRect;
+        _isToolTip = isToolTip;
+        _legacy = legacy;
     }
     return self;
 }
 
 - (void) dealloc {
-    [NS_EXTRA(NSTrackingArea, self)->_owner release];
-    if (NS_EXTRA(NSTrackingArea, self)->_retainUserData)
-        [(id) NS_EXTRA(NSTrackingArea, self)->_userData release];
-    NS_EXTRA_FREE(NSTrackingArea, self);
+    [_owner release];
+    if (_retainUserData)
+        [(id) _userData release];
     [super dealloc];
 }
 
 - (NSRect) rect {
-    return NS_EXTRA(NSTrackingArea, self)->_rect;
+    return _rect;
 }
 
 - (NSTrackingAreaOptions) options {
-    return NS_EXTRA(NSTrackingArea, self)->_options;
+    return _options;
 }
 
 - (id) owner {
-    return NS_EXTRA(NSTrackingArea, self)->_owner;
+    return _owner;
 }
 
 - (NSDictionary *) userInfo {
-    return (id) NS_EXTRA(NSTrackingArea, self)->_userData;
+    return (id) _userData;
 }
 
 - (NSRect) _rectInWindow {
-    return NS_EXTRA(NSTrackingArea, self)->_rectInWindow;
+    return _rectInWindow;
 }
 
 - (void) _setRectInWindow: (NSRect) rectInWindow {
-    NS_EXTRA(NSTrackingArea, self)->_rectInWindow = rectInWindow;
+    _rectInWindow = rectInWindow;
 }
 
 - (void) _setRect: (NSRect) rect {
-    NS_EXTRA(NSTrackingArea, self)->_rect = rect;
+    _rect = rect;
 }
 
 - (NSView *) _view {
-    return NS_EXTRA(NSTrackingArea, self)->_view;
+    return _view;
 }
 
 - (void) _setView: (NSView *) newView {
     // Don't retain or we could create a retain loop between the view array of
     // tracking areas and this tracking area
-    NS_EXTRA(NSTrackingArea, self)->_view = newView;
+    _view = newView;
 }
 
 - (BOOL) _isToolTip {
-    return NS_EXTRA(NSTrackingArea, self)->_isToolTip;
+    return _isToolTip;
 }
 
 - (BOOL) _isLegacy {
-    return NS_EXTRA(NSTrackingArea, self)->_legacy;
-}
-
-- (NSInteger) _tag {
-    return NS_EXTRA(NSTrackingArea, self)->_tag;
-}
-
-- (BOOL) _isFromTagAPI {
-    return NS_EXTRA(NSTrackingArea, self)->_fromTagAPI;
-}
-
-- (void) _setFromTagAPI: (BOOL) fromTagAPI {
-    NS_EXTRA(NSTrackingArea, self)->_fromTagAPI = fromTagAPI;
+    return _legacy;
 }
 
 - (BOOL) _mouseInside {
-    return NS_EXTRA(NSTrackingArea, self)->_mouseInside;
+    return _mouseInside;
 }
 
 - (void) _setMouseInside: (BOOL) inside {
-    NS_EXTRA(NSTrackingArea, self)->_mouseInside = inside;
+    _mouseInside = inside;
 }
 
 - (NSString *) description {
     return [NSString
             stringWithFormat:
-                    @"<%@[%p] rect:%@ options:%lu owner:%@ userInfo:%p view:%@ "
+                    @"<%@[%p] rect:%@ options:%d owner:%@ userInfo:%p view:%@ "
                     @"rectInWindow:%@ mouseInside:%@ isToolTip:%@>",
-                    [self class], self, NSStringFromRect(NS_EXTRA(NSTrackingArea, self)->_rect), (unsigned long)NS_EXTRA(NSTrackingArea, self)->_options,
-                    [NS_EXTRA(NSTrackingArea, self)->_owner class], NS_EXTRA(NSTrackingArea, self)->_userData, [NS_EXTRA(NSTrackingArea, self)->_view class],
-                    NSStringFromRect(NS_EXTRA(NSTrackingArea, self)->_rectInWindow),
-                    NS_EXTRA(NSTrackingArea, self)->_mouseInside ? @"YES" : @"NO", NS_EXTRA(NSTrackingArea, self)->_isToolTip ? @"YES" : @"NO"];
+                    [self class], self, NSStringFromRect(_rect), _options,
+                    [_owner class], _userData, [_view class],
+                    NSStringFromRect(_rectInWindow),
+                    _mouseInside ? @"YES" : @"NO", _isToolTip ? @"YES" : @"NO"];
 }
 
 @end

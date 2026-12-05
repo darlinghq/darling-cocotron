@@ -20,141 +20,153 @@
 #import <AppKit/NSTableRowView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
+#import "NSTableView+ViewBased.h"
+#import <objc/runtime.h>
 
 @implementation NSTableRowView
 
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, draggingDestinationFeedbackStyle, _draggingDestinationFeedbackStyle, NSTableViewDraggingDestinationFeedbackStyle, draggingDestinationFeedbackStyle, setDraggingDestinationFeedbackStyle:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, indentationForDropOperation, _indentationForDropOperation, CGFloat, indentationForDropOperation, setIndentationForDropOperation:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, groupRowStyle, _groupRowStyle, BOOL, isGroupRowStyle, setGroupRowStyle:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, floating, _floating, BOOL, isFloating, setFloating:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, targetForDropOperation, _targetForDropOperation, BOOL, isTargetForDropOperation, setTargetForDropOperation:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, previousRowSelected, _previousRowSelected, BOOL, isPreviousRowSelected, setPreviousRowSelected:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, nextRowSelected, _nextRowSelected, BOOL, isNextRowSelected, setNextRowSelected:)
-NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSColor *, backgroundColor, setBackgroundColor:)
+static const char NSTableRowViewHighlightStyleKey;
 
-- (instancetype) initWithFrame: (NSRect) frame {
-    if ((self = [super initWithFrame: frame])) {
-        NS_EXTRA(NSTableRowView, self)->_selectionHighlightStyle = NSTableViewSelectionHighlightStyleRegular;
-        NS_EXTRA(NSTableRowView, self)->_emphasized = YES;
+- (NSTableViewSelectionHighlightStyle) selectionHighlightStyle {
+    NSNumber *style = objc_getAssociatedObject(self, &NSTableRowViewHighlightStyleKey);
+    return style != nil ? [style integerValue]
+                        : NSTableViewSelectionHighlightStyleRegular;
+}
+
+- (void) setSelectionHighlightStyle: (NSTableViewSelectionHighlightStyle) style {
+    objc_setAssociatedObject(self, &NSTableRowViewHighlightStyleKey,
+                             [NSNumber numberWithInteger: style],
+                             OBJC_ASSOCIATION_RETAIN);
+    [self setNeedsDisplay: YES];
+}
+
+- (void) drawBackgroundInRect: (NSRect) dirtyRect {
+    if (_rowBackgroundColor != nil) {
+        [_rowBackgroundColor setFill];
+        NSRectFill(dirtyRect);
     }
-    return self;
 }
 
-- (void) dealloc {
-    [NS_EXTRA(NSTableRowView, self)->_backgroundColor release];
-    NS_EXTRA_FREE(NSTableRowView, self);
-    [super dealloc];
+static const char NSTableRowViewCellViewsKey;
+
+- (void) _setCellViews: (NSArray *) views {
+    objc_setAssociatedObject(self, &NSTableRowViewCellViewsKey, views,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// A row view is flipped and its cell views are not (as on macOS), so a cell
-// view draws and places its content with the origin at the bottom left.
+- (id) viewAtColumn: (NSInteger) column {
+    NSArray *views = objc_getAssociatedObject(self, &NSTableRowViewCellViewsKey);
+    if (column < 0 || column >= (NSInteger) [views count])
+        return nil;
+    id view = [views objectAtIndex: column];
+    return view != [NSNull null] ? view : nil;
+}
+
 - (BOOL) isFlipped {
     return YES;
 }
 
+- (void) drawRect: (NSRect) dirtyRect {
+    [self drawBackgroundInRect: dirtyRect];
+    if (_rowSelected && [self selectionHighlightStyle] !=
+                                NSTableViewSelectionHighlightStyleNone)
+        [self drawSelectionInRect: dirtyRect];
+}
+
+- (void) dealloc {
+    [_rowBackgroundColor release];
+    [super dealloc];
+}
+
+- (NSColor *) backgroundColor {
+    return _rowBackgroundColor;
+}
+
+- (void) setBackgroundColor: (NSColor *) color {
+    color = [color copy];
+    [_rowBackgroundColor release];
+    _rowBackgroundColor = color;
+    [self setNeedsDisplay: YES];
+}
+
 - (BOOL) isSelected {
-    return NS_EXTRA(NSTableRowView, self)->_selected;
+    return _rowSelected;
 }
 
-// The cell views in the row take the interior background style of the row: a dark one while the row is
-// selected and emphasized, a normal one otherwise.
-- (void) _syncInteriorBackgroundStyle {
-    NSBackgroundStyle style = [self interiorBackgroundStyle];
-
-    for (NSView *subview in [self subviews]) {
-        if ([subview respondsToSelector: @selector(setBackgroundStyle:)])
-            [(id) subview setBackgroundStyle: style];
-    }
-}
-
-- (void) didAddSubview: (NSView *) subview {
-    [super didAddSubview: subview];
-    if ([subview respondsToSelector: @selector(setBackgroundStyle:)])
-        [(id) subview setBackgroundStyle: [self interiorBackgroundStyle]];
-}
-
-- (NSTableViewSelectionHighlightStyle) selectionHighlightStyle {
-    return NS_EXTRA(NSTableRowView, self)->_selectionHighlightStyle;
-}
-
-- (void) setSelectionHighlightStyle: (NSTableViewSelectionHighlightStyle) value {
-    if (NS_EXTRA(NSTableRowView, self)->_selectionHighlightStyle != value) {
-        NS_EXTRA(NSTableRowView, self)->_selectionHighlightStyle = value;
-        [self _syncInteriorBackgroundStyle];
-        [self setNeedsDisplay: YES];
-    }
+- (void) setSelected: (BOOL) flag {
+    _rowSelected = flag;
+    [self setNeedsDisplay: YES];
 }
 
 - (BOOL) isEmphasized {
-    return NS_EXTRA(NSTableRowView, self)->_emphasized;
+    return _rowEmphasized;
 }
 
-- (void) setEmphasized: (BOOL) value {
-    if (NS_EXTRA(NSTableRowView, self)->_emphasized != value) {
-        NS_EXTRA(NSTableRowView, self)->_emphasized = value;
-        [self _syncInteriorBackgroundStyle];
-        [self setNeedsDisplay: YES];
-    }
+- (void) setEmphasized: (BOOL) flag {
+    _rowEmphasized = flag;
+    [self setNeedsDisplay: YES];
 }
 
-- (void) setSelected: (BOOL) selected {
-    if (NS_EXTRA(NSTableRowView, self)->_selected != selected) {
-        NS_EXTRA(NSTableRowView, self)->_selected = selected;
-        [self _syncInteriorBackgroundStyle];
-        [self setNeedsDisplay: YES];
-    }
+- (BOOL) isGroupRowStyle {
+    return _rowGroupRowStyle;
 }
 
-// The cell views draw on a dark background in a selected, emphasized row.
+- (void) setGroupRowStyle: (BOOL) flag {
+    _rowGroupRowStyle = flag;
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) isFloating {
+    return _rowFloating;
+}
+
+- (void) setFloating: (BOOL) flag {
+    _rowFloating = flag;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setDraggingDestinationFeedbackStyle:
+        (NSTableViewDraggingDestinationFeedbackStyle) style {
+    _rowDraggingFeedbackStyle = style;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSTableViewDraggingDestinationFeedbackStyle) draggingDestinationFeedbackStyle {
+    return _rowDraggingFeedbackStyle;
+}
+
 - (NSBackgroundStyle) interiorBackgroundStyle {
-    if ([self isSelected] && [self isEmphasized] &&
-        [self selectionHighlightStyle] != NSTableViewSelectionHighlightStyleNone)
-        return NSBackgroundStyleEmphasized;
-    return NSBackgroundStyleNormal;
+    if (_rowSelected && _rowEmphasized)
+        return NSBackgroundStyleDark;
+    return NSBackgroundStyleLight;
 }
 
 - (NSInteger) numberOfColumns {
-    NSView *table = [self superview];
-    return [table isKindOfClass: [NSTableView class]] ? [(NSTableView *) table numberOfColumns] : 0;
+    return [objc_getAssociatedObject(self, &NSTableRowViewCellViewsKey) count];
 }
 
-// The cell view of a column: the subview the table placed at that column.
-- (NSView *) viewAtColumn: (NSInteger) column {
-    NSView *table = [self superview];
-    if (![table isKindOfClass: [NSTableView class]])
-        return nil;
-    NSInteger row = [(NSTableView *) table rowForView: self];
-    if (row < 0 || column < 0 || column >= [(NSTableView *) table numberOfColumns])
-        return nil;
-    NSView *view = [(NSTableView *) table viewAtColumn: column row: row makeIfNecessary: NO];
-    return [view superview] == self ? view : nil;
-}
-
-- (void) drawBackgroundInRect: (NSRect) dirtyRect {
-    NSColor *color = [self backgroundColor];
-    if (color != nil) {
-        [color setFill];
-        NSRectFillUsingOperation(dirtyRect, NSCompositingOperationSourceOver);
-    }
-}
-
-// The table draws the selection of its rows behind the row views; a subclass
-// draws its own selection here.
 - (void) drawSelectionInRect: (NSRect) dirtyRect {
+    if (!_rowSelected)
+        return;
+    if (_rowEmphasized)
+        [[NSColor alternateSelectedControlColor] setFill];
+    else
+        [[NSColor secondarySelectedControlColor] setFill];
+    NSRectFill(NSIntersectionRect(dirtyRect, [self bounds]));
 }
 
 - (void) drawSeparatorInRect: (NSRect) dirtyRect {
-}
+    NSRect bounds = [self bounds];
+    NSRect line = bounds;
 
-- (void) drawDraggingDestinationFeedbackInRect: (NSRect) dirtyRect {
-}
-
-- (void) drawRect: (NSRect) dirtyRect {
-    [self drawBackgroundInRect: dirtyRect];
-    if ([self isSelected] && [self selectionHighlightStyle] != NSTableViewSelectionHighlightStyleNone)
-        [self drawSelectionInRect: dirtyRect];
-    if ([self isTargetForDropOperation])
-        [self drawDraggingDestinationFeedbackInRect: dirtyRect];
+    line.size.height = 1;
+    if ([self isFlipped])
+        line.origin.y = NSMaxY(bounds) - 1;
+    line = NSIntersectionRect(line, dirtyRect);
+    if (NSIsEmptyRect(line))
+        return;
+    [[NSColor separatorColor] setFill];
+    NSRectFill(line);
 }
 
 @end

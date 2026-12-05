@@ -18,69 +18,59 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSCollectionView.h>
 #import <Foundation/NSString.h>
+#import <AppKit/NSCollectionViewLayoutAttributes.h>
 
-typedef NSString *NSCollectionViewDecorationElementKind NS_SWIFT_BRIDGED_TYPEDEF;
+typedef NSString *NSCollectionViewDecorationElementKind;
 
 APPKIT_EXPORT NSCollectionViewSupplementaryElementKind const
         NSCollectionElementKindInterItemGapIndicator;
 
-typedef NS_ENUM(NSInteger, NSCollectionElementCategory) {
-    NSCollectionElementCategoryItem,
-    NSCollectionElementCategorySupplementaryView,
-    NSCollectionElementCategoryDecorationView,
-    NSCollectionElementCategoryInterItemGap,
-};
-
-typedef NS_ENUM(NSInteger, NSCollectionUpdateAction) {
-    NSCollectionUpdateActionInsert,
-    NSCollectionUpdateActionDelete,
-    NSCollectionUpdateActionReload,
-    NSCollectionUpdateActionMove,
-    NSCollectionUpdateActionNone,
-};
-
-@class NSCollectionViewLayoutAttributes, NSCollectionViewLayoutInvalidationContext, NSNib;
-
-// The instance variables fill 8 of the 124 bytes Apple's legacy (i386) layout has
 @interface NSCollectionViewLayout : NSObject <NSCoding> {
-    NSCollectionView *_collectionView; // not retained: the collection view owns its layout
-    NSMutableDictionary *_decorationViews;
-    NS_LEGACY_IVAR_PAD(_NSCollectionViewLayoutReserved, 116)
+    NSCollectionView *_collectionView;
 }
 
-@property(readonly, weak) NSCollectionView *collectionView;
+- (NSCollectionView *) collectionView;
+- (void) _setCollectionView: (NSCollectionView *) value;
 
 - (void) invalidateLayout;
-- (void) invalidateLayoutWithContext: (NSCollectionViewLayoutInvalidationContext *) context;
-
-- (void) registerClass: (Class) viewClass forDecorationViewOfKind: (NSCollectionViewDecorationElementKind) elementKind;
-- (void) registerNib: (NSNib *) nib forDecorationViewOfKind: (NSCollectionViewDecorationElementKind) elementKind;
+- (void) prepareLayout;
+- (NSArray<NSCollectionViewLayoutAttributes *> *) layoutAttributesForElementsInRect: (NSRect) rect;
+- (NSCollectionViewLayoutAttributes *) layoutAttributesForItemAtIndexPath: (NSIndexPath *) indexPath;
+- (NSCollectionViewLayoutAttributes *) layoutAttributesForSupplementaryViewOfKind: (NSString *) kind
+                                                                      atIndexPath: (NSIndexPath *) indexPath;
+- (BOOL) shouldInvalidateLayoutForBoundsChange: (NSRect) newBounds;
+- (NSSize) collectionViewContentSize;
 
 @end
 
-@interface NSCollectionViewLayout (NSSubclassingHooks)
+@interface NSCollectionViewGridLayout : NSCollectionViewLayout {
+    NSEdgeInsets _margins;
+    CGFloat _minimumInteritemSpacing;
+    CGFloat _minimumLineSpacing;
+    NSUInteger _maximumNumberOfRows;
+    NSUInteger _maximumNumberOfColumns;
+    NSSize _minimumItemSize;
+    NSSize _maximumItemSize;
+    NSArray *_backgroundColors;
+}
 
-@property(class, readonly) Class layoutAttributesClass;
-@property(class, readonly) Class invalidationContextClass;
-
-- (void) prepareLayout;
-- (NSArray<__kindof NSCollectionViewLayoutAttributes *> *) layoutAttributesForElementsInRect: (NSRect) rect;
-- (NSCollectionViewLayoutAttributes *) layoutAttributesForItemAtIndexPath: (NSIndexPath *) indexPath;
-- (NSCollectionViewLayoutAttributes *) layoutAttributesForSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) elementKind
-                                                                      atIndexPath: (NSIndexPath *) indexPath;
-- (NSCollectionViewLayoutAttributes *) layoutAttributesForDecorationViewOfKind: (NSCollectionViewDecorationElementKind) elementKind
-                                                                   atIndexPath: (NSIndexPath *) indexPath;
-- (NSCollectionViewLayoutAttributes *) layoutAttributesForDropTargetAtPoint: (NSPoint) pointInCollectionView;
-- (NSCollectionViewLayoutAttributes *) layoutAttributesForInterItemGapBeforeIndexPath: (NSIndexPath *) indexPath;
-
-- (BOOL) shouldInvalidateLayoutForBoundsChange: (NSRect) newBounds;
-- (NSCollectionViewLayoutInvalidationContext *) invalidationContextForBoundsChange: (NSRect) newBounds;
-
-- (NSPoint) targetContentOffsetForProposedContentOffset: (NSPoint) proposedContentOffset;
-
-@property(readonly) NSSize collectionViewContentSize;
+- (NSEdgeInsets) margins;
+- (void) setMargins: (NSEdgeInsets) value;
+- (CGFloat) minimumInteritemSpacing;
+- (void) setMinimumInteritemSpacing: (CGFloat) value;
+- (CGFloat) minimumLineSpacing;
+- (void) setMinimumLineSpacing: (CGFloat) value;
+- (NSUInteger) maximumNumberOfRows;
+- (void) setMaximumNumberOfRows: (NSUInteger) value;
+- (NSUInteger) maximumNumberOfColumns;
+- (void) setMaximumNumberOfColumns: (NSUInteger) value;
+- (NSSize) minimumItemSize;
+- (void) setMinimumItemSize: (NSSize) value;
+- (NSSize) maximumItemSize;
+- (void) setMaximumItemSize: (NSSize) value;
+- (NSArray *) backgroundColors;
+- (void) setBackgroundColors: (NSArray *) value;
 
 @end

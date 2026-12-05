@@ -1,17 +1,15 @@
 #import <Foundation/NSObject.h>
-#import <Foundation/NSRange.h>
-#import <AppKit/AppKitIvarLayout.h>
 
-@class NSEvent;
+@class NSImage, NSString;
 
 @interface NSInputManager : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSInputManagerReserved, 60)
+    id _server;
+    NSString *_language;
+    NSImage *_image;
 }
 
-+ (NSInputManager *) currentInputManager;
-- (void) markedTextAbandoned: (id) client;
-- (void) markedTextSelectionChanged: (NSRange) newSelection client: (id) client;
-- (BOOL) wantsToHandleMouseEvents;
-- (BOOL) handleMouseEvent: (NSEvent *) event;
+- (NSString *) language;
+- (NSImage *) image;
+- (id) server;
 
 @end

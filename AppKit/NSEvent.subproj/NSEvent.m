@@ -26,194 +26,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent_other.h>
 #import <AppKit/NSEvent_periodic.h>
 #import <AppKit/NSWindow.h>
-#import <CoreGraphics/CGEventSource.h>
-#import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <Foundation/NSDate.h>
 #import <Foundation/NSException.h>
-#import "../private-include/AppKit/NSEventTime.h"
-#import "../NSEventQueue.h"
-#import <HIToolbox/CarbonEvents.h>
-#import <HIToolbox/CarbonEventsCore.h>
 #import <Foundation/NSRaise.h>
-
-// The object +addLocalMonitorForEventsMatchingMask:handler: returns.
-@interface NSLocalEventMonitor : NSObject {
-@public
-    NSEventMask _mask;
-    NSEvent * (^_handler)(NSEvent *);
-}
-@end
-
-@implementation NSLocalEventMonitor
-
-- (void) dealloc {
-    [_handler release];
-    [super dealloc];
-}
-
-@end
-
-// The object +addGlobalMonitorForEventsMatchingMask:handler: returns. It keeps
-// its handler only so that the monitor lives until it is removed; the handler
-// is never called (see the method).
-@interface NSGlobalEventMonitor : NSObject {
-@public
-    NSEventMask _mask;
-    void (^_handler)(NSEvent *);
-}
-@end
-
-@implementation NSGlobalEventMonitor
-
-- (void) dealloc {
-    [_handler release];
-    [super dealloc];
-}
-
-@end
-
-static NSMutableArray *localEventMonitors = nil;
-static NSMutableArray *globalEventMonitors = nil;
-
-__attribute__((visibility("hidden")))
-NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
-    if ([localEventMonitors count] == 0)
-        return event;
-
-    // A handler may add or remove monitors. Added ones see the next event;
-    // removed ones are not called again, not even for this one.
-    NSArray *monitors = [[localEventMonitors copy] autorelease];
-
-    for (NSLocalEventMonitor *monitor in monitors) {
-        if (event == nil)
-            break;
-        if ([localEventMonitors indexOfObjectIdenticalTo: monitor] == NSNotFound)
-            continue;
-        if (monitor->_mask & NSEventMaskFromType([event type]))
-            event = monitor->_handler(event);
-    }
-    return event;
-}
 
 @implementation NSEvent
 
-// The mouse motion is coalesced in HIToolbox's event queue, which holds AppKit's events
-+ (void) setMouseCoalescingEnabled: (BOOL) flag {
-    SetMouseCoalescingEnabled(flag, NULL);
-}
-
-+ (BOOL) isMouseCoalescingEnabled {
-    return IsMouseCoalescingEnabled();
-}
-
-- (void) dealloc {
-    if (NS_EXTRA_ALLOCATED(NSEvent, self)) {
-        if (NS_EXTRA(NSEvent, self)->_cgEvent != NULL)
-            CFRelease(NS_EXTRA(NSEvent, self)->_cgEvent);
-        if (NS_EXTRA(NSEvent, self)->_eventRef != NULL)
-            ReleaseEvent((EventRef) NS_EXTRA(NSEvent, self)->_eventRef);
-    }
-    NS_EXTRA_FREE(NSEvent, self);
-    [super dealloc];
-}
-
-// The CGEvent the event was made from or taken from the queue as; any other event gives a new
-// CGEvent each time (as observed on macOS 26.7.3 for events made with the class methods).
-- (CGEventRef) CGEvent {
-    CGEventRef stored = [self _storedCGEvent];
-
-    if (stored != NULL)
-        return stored;
-    return (CGEventRef) CFAutorelease(_NSEventCreateCGEvent(self, _NSEventMainScreenMaxY()));
-}
-
-// Made once, from the event's CGEvent, unless the event came with one
-- (const void *) eventRef {
-    void *stored = __atomic_load_n(&NS_EXTRA(NSEvent, self)->_eventRef, __ATOMIC_ACQUIRE);
-    EventRef carbonEvent = NULL;
-
-    if (stored != NULL)
-        return stored;
-    if (CreateEventWithCGEvent(NULL, [self CGEvent], kEventAttributeNone, &carbonEvent) != noErr)
-        return NULL;
-    [self _setCGEvent: NULL eventRef: carbonEvent];
-    ReleaseEvent(carbonEvent);
-    return NS_EXTRA(NSEvent, self)->_eventRef;
-}
-
-+ (NSEvent *) eventWithCGEvent: (CGEventRef) cgEvent {
-    if (cgEvent == NULL)
-        return nil;
-
-    NSEvent *event = _NSEventCreateFromCGEvent(cgEvent);
-    [event _setCGEvent: cgEvent eventRef: NULL];
-    return [event autorelease];
-}
-
-// Only a Carbon event made from a CGEvent becomes an NSEvent (macOS 26.7.3 returns nil for a raw
-// keyboard event made with CreateEvent, and for events of other classes).
-+ (NSEvent *) eventWithEventRef: (const void *) eventRef {
-    if (eventRef == NULL)
-        return nil;
-
-    CGEventRef cgEvent = CopyEventCGEvent((EventRef) eventRef);
-    if (cgEvent == NULL)
-        return nil;
-
-    NSEvent *event = _NSEventCreateFromCGEvent(cgEvent);
-    [event _setCGEvent: cgEvent eventRef: (void *) eventRef];
-    CFRelease(cgEvent);
-    return [event autorelease];
-}
-
-- (NSSet *) touchesMatchingPhase: (NSUInteger) phase inView: (NSView *) view {
-    return [NSSet set];
-}
-
-- (NSSet *) allTouches {
-    return [NSSet set];
-}
-
-- (NSSet *) touchesForView: (NSView *) view {
-    return [NSSet set];
-}
-
-- (NSArray *) coalescedTouchesForTouch: (id) touch {
-    return @[];
-}
-
-// The state queries are CoreGraphics', whose decoders of the window system's input hold it: the location of an
-// event made from nothing is where the pointer is, and the hardware state functions of the event source report
-// the modifier flags and the buttons that are held.
 + (NSPoint) mouseLocation {
-    CGEventRef event = CGEventCreate(NULL);
-    if (event == NULL)
-        return NSZeroPoint;
-    CGPoint point = CGEventGetLocation(event);
-    CFRelease(event);
-    // A window system that does not say where the pointer is (Wayland outside the process' surfaces, before it has
-    // been over one) gives no position.
-    if (point.x >= CGFLOAT_MAX / 2 || point.y >= CGFLOAT_MAX / 2)
-        return NSZeroPoint;
-    return NSMakePoint(point.x, _NSEventMainScreenMaxY() - point.y);
+    return [[NSDisplay currentDisplay] mouseLocation];
 }
 
 + (NSEventModifierFlags) modifierFlags {
-    return (NSEventModifierFlags) CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
-}
-
-+ (NSUInteger) pressedMouseButtons {
-    NSUInteger buttons = 0;
-    for (unsigned button = 0; button < 32; button++) {
-        if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, (CGMouseButton) button))
-            buttons |= (NSUInteger) 1 << button;
-    }
-    return buttons;
-}
-
-// The user's double-click interval, which CoreGraphics reads from the global preferences.
-+ (NSTimeInterval) doubleClickInterval {
-    return _CGSDoubleClickInterval();
+    return [[NSDisplay currentDisplay] currentModifierFlags];
 }
 
 - (instancetype) initWithType: (NSEventType) type
@@ -222,8 +46,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                        window: (NSWindow *) window
 {
     _type = type;
-    // Event times are seconds since the system started (see -[NSEvent timestamp]).
-    _timestamp = NSEventCurrentTime();
+    _timestamp = [NSDate timeIntervalSinceReferenceDate];
     _locationInWindow = location;
     _modifierFlags = modifierFlags;
     _windowNumber = [window windowNumber];
@@ -332,7 +155,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
                           isARepeat: (BOOL) isARepeat
                             keyCode: (unsigned short) keyCode
 {
-    NSEvent *event = [[[NSEvent_keyboard alloc]
+    return [[[NSEvent_keyboard alloc]
                            initWithType: type
                                location: location
                           modifierFlags: modifierFlags
@@ -342,8 +165,6 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
             charactersIgnoringModifiers: charactersIgnoringModifiers
                               isARepeat: isARepeat
                                 keyCode: keyCode] autorelease];
-    event->_timestamp = timestamp;
-    return event;
 }
 
 + (instancetype) otherEventWithType: (NSEventType) type
@@ -395,10 +216,6 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
     return 0;
 }
 
-- (NSInteger) eventNumber {
-    return 0;
-}
-
 - (CGFloat) deltaX {
     return 0;
 }
@@ -407,134 +224,8 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
     return 0;
 }
 
-// Only magnify and rotate events (NSEvent_gesture) and scroll events marked as
-// precise (NSEvent_mouse) carry a phase. Every other scroll event is a wheel
-// notch measured in lines, with no phase, as a mouse wheel reports on macOS.
-- (NSEventPhase) phase {
-    return NSEventPhaseNone;
-}
-
-- (NSEventPhase) momentumPhase {
-    return NSEventPhaseNone;
-}
-
-- (BOOL) hasPreciseScrollingDeltas {
-    return NO;
-}
-
-- (CGFloat) scrollingDeltaX {
-    return [self deltaX];
-}
-
-- (CGFloat) scrollingDeltaY {
-    return [self deltaY];
-}
-
-- (BOOL) isDirectionInvertedFromDevice {
-    return NO;
-}
-
-+ (BOOL) isSwipeTrackingFromScrollEventsEnabled {
-    return NO;
-}
-
 - (CGFloat) deltaZ {
     return 0;
-}
-
-- (CGFloat) magnification {
-    return 0;
-}
-
-// No pressure stages: only the mouse (NSEvent_mouse) and tablet (NSEvent_tablet) classes carry
-// pressure. The tablet accessors have neutral values on every other event.
-- (float) pressure {
-    return 0;
-}
-
-- (NSInteger) stage {
-    return 0;
-}
-
-- (CGFloat) stageTransition {
-    return 0;
-}
-
-// The private spelling, which returns the same event.
-- (void *) _eventRef {
-    return (void *) [self eventRef];
-}
-
-- (float) rotation {
-    return 0;
-}
-
-- (NSInteger) absoluteX {
-    return 0;
-}
-
-- (NSInteger) absoluteY {
-    return 0;
-}
-
-- (NSInteger) absoluteZ {
-    return 0;
-}
-
-- (NSEventButtonMask) buttonMask {
-    return 0;
-}
-
-- (NSPoint) tilt {
-    return NSZeroPoint;
-}
-
-- (float) tangentialPressure {
-    return 0;
-}
-
-- (NSUInteger) vendorID {
-    return 0;
-}
-
-- (NSUInteger) tabletID {
-    return 0;
-}
-
-- (NSUInteger) pointingDeviceID {
-    return 0;
-}
-
-- (NSUInteger) deviceID {
-    return 0;
-}
-
-- (NSUInteger) systemTabletID {
-    return 0;
-}
-
-- (NSUInteger) vendorPointingDeviceType {
-    return 0;
-}
-
-- (NSUInteger) pointingDeviceSerialNumber {
-    return 0;
-}
-
-- (unsigned long long) uniqueID {
-    return 0;
-}
-
-- (NSUInteger) capabilityMask {
-    return 0;
-}
-
-- (NSPointingDeviceType) pointingDeviceType {
-    return NSPointingDeviceTypeUnknown;
-}
-
-- (BOOL) isEnteringProximity {
-    return NO;
 }
 
 - (NSString *) characters {
@@ -547,40 +238,6 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
 
 - (unsigned short) keyCode {
     return 0xFFFF;
-}
-
-// QUIRK: whether a key event matches a key equivalent and the modifier mask of an item. The key equivalent is
-// compared as a whole string with the event's characters ignoring modifiers; Command, Option and Control must
-// match the mask exactly and no other flag, Shift included, matters. Caps Lock without Shift turns the characters
-// to lower case first; with Shift they are compared as they are (this differs from how a menu matches
-// Caps Lock plus Shift, see NSKeyEquivalentMatchesEvent). An empty key equivalent matches empty characters, a nil
-// one matches nothing. macOS raises an assertion for an event that is not a key event or has no characters; this
-// answers NO then. Not documented. Evidence: black-box observation of the method on macOS 26.7.3 and 10.14.4
-// (x86_64 and i386), events built by hand (tier 2).
-// Test: appkit-event-matches-key-equivalent (test_quirk_matches_key_equivalent_rules)
-- (BOOL) _matchesKeyEquivalent: (NSString *) keyEquivalent
-                  modifierMask: (NSEventModifierFlags) modifierMask
-{
-    NSEventType type = [self type];
-
-    if (keyEquivalent == nil || (type != NSEventTypeKeyDown && type != NSEventTypeKeyUp))
-        return NO;
-
-    const NSEventModifierFlags exactModifiers =
-            NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl;
-    NSEventModifierFlags flags = [self modifierFlags];
-
-    if ((flags & exactModifiers) != (modifierMask & exactModifiers))
-        return NO;
-
-    NSString *characters = [self charactersIgnoringModifiers];
-
-    if (characters == nil)
-        return NO;
-    if ((flags & NSEventModifierFlagCapsLock) && !(flags & NSEventModifierFlagShift))
-        characters = [characters lowercaseString];
-
-    return [keyEquivalent isEqualToString: characters];
 }
 
 - (NSString *) description {
@@ -618,9 +275,9 @@ static NSTimer *_periodicTimer = nil;
                                                modifierFlags: 0
                                                       window: nil] autorelease];
 
-    // Only the newest periodic event stays queued
-    _NSEventQueuePost(event, NO);
-    _NSEventQueueDiscard(NSPeriodicMask, event);
+    [[NSDisplay currentDisplay] postEvent: event atStart: NO];
+    [[NSDisplay currentDisplay] discardEventsMatchingMask: NSPeriodicMask
+                                              beforeEvent: event];
 }
 
 + (void) startPeriodicEventsAfterDelay: (NSTimeInterval) delay
@@ -695,52 +352,130 @@ static NSTimer *_periodicTimer = nil;
 + (id) addLocalMonitorForEventsMatchingMask: (NSEventMask) mask
                                     handler: (NSEvent * (^)(NSEvent *event)) block
 {
-    if (block == nil)
-        return nil;
-
-    if (localEventMonitors == nil)
-        localEventMonitors = [[NSMutableArray alloc] init];
-
-    NSLocalEventMonitor *monitor = [[NSLocalEventMonitor alloc] init];
-    monitor->_mask = mask;
-    monitor->_handler = [block copy];
-    [localEventMonitors addObject: monitor];
-    return [monitor autorelease];
-}
-
-+ (id) addGlobalMonitorForEventsMatchingMask: (NSEventMask) mask
-                                      handler: (void (^)(NSEvent *event)) block
-{
-    // A global monitor is for events that go to other applications. Neither
-    // X11 nor Wayland lets a client see another client's input (Wayland
-    // deliberately; X11 only through grabs or XInput2 root-window selection,
-    // which would also steal or duplicate this application's own input), so
-    // the handler never fires. The returned monitor is a valid token that
-    // removeMonitor: accepts, which is all that callers can observe on a
-    // system where the event stream of the other applications is hidden from
-    // them, as when macOS withholds it without accessibility permission.
-    if (block == nil)
-        return nil;
-
-    if (globalEventMonitors == nil)
-        globalEventMonitors = [[NSMutableArray alloc] init];
-
-    NSGlobalEventMonitor *monitor = [[NSGlobalEventMonitor alloc] init];
-    monitor->_mask = mask;
-    monitor->_handler = [block copy];
-    [globalEventMonitors addObject: monitor];
-    return [monitor autorelease];
+    // The event dispatch path has no local-monitor hook in this AppKit port.
+    return nil;
 }
 
 + (void) removeMonitor: (id) eventMonitor {
-    // Removing a monitor that is already removed, or nil, does nothing.
-    [localEventMonitors removeObjectIdenticalTo: eventMonitor];
-    [globalEventMonitors removeObjectIdenticalTo: eventMonitor];
+    // Monitors are only tokens; nothing delivers events to them, so there
+    // is nothing to unregister.
+}
+
++ (id) addGlobalMonitorForEventsMatchingMask: (NSEventMask) mask
+                                     handler: (void (^)(NSEvent *event)) block
+{
+    // Events for other applications are never delivered here; hand back a
+    // token that can be passed to +removeMonitor:.
+    return [[[NSObject alloc] init] autorelease];
+}
+
++ (NSTimeInterval) doubleClickInterval {
+    return 0.5;
+}
+
++ (BOOL) isSwipeTrackingFromScrollEventsEnabled {
+    return NO;
+}
+
++ (NSUInteger) pressedMouseButtons {
+    return 0;
+}
+
+- (CGEventRef) CGEvent {
+    return NULL;
+}
+
+- (NSEventButtonMask) buttonMask {
+    return 0;
+}
+
+- (NSGraphicsContext *) context {
+    return nil;
+}
+
+- (NSUInteger) deviceID {
+    return 0;
+}
+
+- (NSInteger) eventNumber {
+    return 0;
+}
+
+- (BOOL) hasPreciseScrollingDeltas {
+    return NO;
+}
+
+- (BOOL) isDirectionInvertedFromDevice {
+    return NO;
+}
+
+- (CGFloat) magnification {
+    return 0.0;
+}
+
+- (NSEventPhase) momentumPhase {
+    return NSEventPhaseNone;
+}
+
+- (NSEventPhase) phase {
+    return NSEventPhaseNone;
+}
+
+- (float) pressure {
+    switch (_type) {
+    case NSEventTypeLeftMouseDown:
+    case NSEventTypeRightMouseDown:
+    case NSEventTypeOtherMouseDown:
+    case NSEventTypeLeftMouseDragged:
+    case NSEventTypeRightMouseDragged:
+        return 1.0f;
+    default:
+        return 0.0f;
+    }
+}
+
+- (float) rotation {
+    return 0.0f;
+}
+
+- (CGFloat) scrollingDeltaX {
+    return [self deltaX];
+}
+
+- (CGFloat) scrollingDeltaY {
+    return [self deltaY];
+}
+
+- (NSInteger) stage {
+    return 0;
+}
+
+- (NSSet *) touchesMatchingPhase: (NSTouchPhase) phase inView: (NSView *) view {
+    // No touch hardware is available.
+    return [NSSet set];
+}
+
+- (void) trackSwipeEventWithOptions: (NSEventSwipeTrackingOptions) options
+           dampenAmountThresholdMin: (CGFloat) minDampenThreshold
+                                max: (CGFloat) maxDampenThreshold
+                       usingHandler: (void (^)(CGFloat gestureAmount,
+                                               NSEventPhase phase,
+                                               BOOL isComplete,
+                                               BOOL *stop)) trackingHandler
+{
+    // Without gesture hardware the swipe ends immediately.
+    if (trackingHandler != NULL) {
+        BOOL stop = NO;
+        trackingHandler(0.0, NSEventPhaseEnded, YES, &stop);
+    }
+}
+
+- (unsigned long long) uniqueID {
+    return 0;
 }
 
 @end
 
 NSEventMask NSEventMaskFromType(NSEventType type) {
-    // Types from 32 up (touches) need the full width; NSAppKitSystem has no bit.
-    return type < 64 ? 1ULL << type : 0;
+    return 1 << type;
 }

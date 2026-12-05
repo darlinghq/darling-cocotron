@@ -22,22 +22,21 @@
 @implementation NSPressureConfiguration
 
 - (instancetype) init {
-    return [self initWithPressureBehavior: NSPressureBehaviorPrimaryDefault];
+    return [self initWithPressureBehavior: 0];
 }
 
-- (instancetype) initWithPressureBehavior: (NSPressureBehavior) pressureBehavior {
-    if ((self = [super init]))
+- (instancetype) initWithPressureBehavior: (NSInteger) pressureBehavior {
+    if ((self = [super init]) != nil)
         _pressureBehavior = pressureBehavior;
     return self;
 }
 
-- (NSPressureBehavior) pressureBehavior {
+- (NSInteger) pressureBehavior {
     return _pressureBehavior;
 }
 
-// A configuration only takes effect during a pressure event sequence, and
-// Darling never delivers one.
 - (void) set {
+    // No pressure-sensitive hardware: the configuration has nothing to apply.
 }
 
 @end

@@ -17,39 +17,23 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSColorSpace.h>
 #import <AppKit/NSGraphics.h>
-#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImageRep.h>
 #import <ApplicationServices/ApplicationServices.h>
 
-@class NSImageRep;
+@class CIImage;
 
-NS_ASSUME_NONNULL_BEGIN
+typedef enum {
+    NSTIFFFileType,
+    NSBMPFileType,
+    NSGIFFileType,
+    NSJPEGFileType,
+    NSPNGFileType,
+    NSJPEG2000FileType,
+} NSBitmapImageFileType;
 
-typedef NS_ENUM(NSUInteger, NSBitmapImageFileType) {
-    NSBitmapImageFileTypeTIFF,
-    NSBitmapImageFileTypeBMP,
-    NSBitmapImageFileTypeGIF,
-    NSBitmapImageFileTypeJPEG,
-    NSBitmapImageFileTypePNG,
-    NSBitmapImageFileTypeJPEG2000,
-
-    // Names used by the macOS 10.12+ SDK.
-};
-
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
-    NSTIFFFileType = NSBitmapImageFileTypeTIFF,
-    NSBMPFileType = NSBitmapImageFileTypeBMP,
-    NSGIFFileType = NSBitmapImageFileTypeGIF,
-    NSJPEGFileType = NSBitmapImageFileTypeJPEG,
-    NSPNGFileType = NSBitmapImageFileTypePNG,
-    NSJPEG2000FileType = NSBitmapImageFileTypeJPEG2000,
-};
-
-typedef NS_ENUM(NSUInteger, NSTIFFCompression) {
+typedef enum {
     NSTIFFCompressionNone = 1,
     NSTIFFCompressionCCITTFAX3 = 3,
     NSTIFFCompressionCCITTFAX4 = 4,
@@ -58,22 +42,15 @@ typedef NS_ENUM(NSUInteger, NSTIFFCompression) {
     NSTIFFCompressionNEXT = 32766,
     NSTIFFCompressionPackBits = 32773,
     NSTIFFCompressionOldJPEG = 32865,
-};
+} NSTIFFCompression;
 
-typedef NS_OPTIONS(NSUInteger, NSBitmapFormat) {
-    NSBitmapFormatAlphaFirst = 0x01,
-    NSBitmapFormatAlphaNonpremultiplied = 0x02,
-    NSBitmapFormatFloatingPointSamples = 0x04,
-};
+typedef enum {
+    NSAlphaFirstBitmapFormat = 0x01,
+    NSAlphaNonpremultipliedBitmapFormat = 0x02,
+    NSFloatingPointSamplesBitmapFormat = 0x04,
+} NSBitmapFormat;
 
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
-    NSAlphaFirstBitmapFormat = NSBitmapFormatAlphaFirst,
-    NSAlphaNonpremultipliedBitmapFormat = NSBitmapFormatAlphaNonpremultiplied,
-    NSFloatingPointSamplesBitmapFormat = NSBitmapFormatFloatingPointSamples,
-};
-
-typedef NSString *NSBitmapImageRepPropertyKey NS_STRING_ENUM;
+typedef NSString *NSBitmapImageRepPropertyKey;
 
 APPKIT_EXPORT NSBitmapImageRepPropertyKey NSImageCompressionFactor;
 APPKIT_EXPORT NSBitmapImageRepPropertyKey NSImageCompressionMethod;
@@ -90,81 +67,69 @@ APPKIT_EXPORT NSBitmapImageRepPropertyKey NSImageLoopCount;
 APPKIT_EXPORT NSBitmapImageRepPropertyKey NSImageCurrentFrameDuration;
 APPKIT_EXPORT NSBitmapImageRepPropertyKey NSImageCurrentFrame;
 
-typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
-    NSImageRepLoadStatusUnknownType = -1,
-    NSImageRepLoadStatusReadingHeader = -2,
-    NSImageRepLoadStatusWillNeedAllData = -3,
-    NSImageRepLoadStatusInvalidData = -4,
-    NSImageRepLoadStatusUnexpectedEOF = -5,
-    NSImageRepLoadStatusCompleted = -6,
-};
-
-// Legacy ObjC ABI (i386): instance size must stay 0x34, Apple's; the ivars
-// before the extras keep their position in the original order. Add new state
-// to the extra struct, never as an ivar.
-@interface NSBitmapImageRep : NSImageRep <NSSecureCoding> {
+@interface NSBitmapImageRep : NSImageRep {
     int _samplesPerPixel;
     int _bitsPerPixel;
     int _bytesPerRow;
     int _bytesPerPlane;
     NSBitmapFormat _bitmapFormat;
-    NS_EXTRA_IVARS_BEGIN(NSBitmapImageRep)
-        BOOL _freeWhenDone;
-        BOOL _isPlanar;
-        unsigned char **_bitmapPlanes;
-        NSMutableDictionary *_properties;
+    BOOL _freeWhenDone;
+    BOOL _isPlanar;
+    unsigned char **_bitmapPlanes;
+    NSMutableDictionary *_properties;
 
-        CGImageRef _cgImage;
-        NSColorSpace *_colorSpace;
-    NS_EXTRA_IVARS_END(NSBitmapImageRep)
+    CGImageRef _cgImage;
 }
 
-+ (void) getTIFFCompressionTypes: (const NSTIFFCompression * _Nullable * _Nonnull) types
-                           count: (null_unspecified int *) count;
-+ (nullable NSString *) localizedNameForTIFFCompressionType: (NSTIFFCompression) type;
-+ (nullable NSData *) TIFFRepresentationOfImageRepsInArray: (NSArray<NSImageRep *> *) array;
-+ (nullable NSData *) TIFFRepresentationOfImageRepsInArray: (NSArray<NSImageRep *> *) array
++ (void) getTIFFCompressionTypes: (const NSTIFFCompression **) types
+                           count: (int *) count;
++ (NSString *) localizedNameForTIFFCompressionType: (NSTIFFCompression) type;
++ (NSData *) TIFFRepresentationOfImageRepsInArray: (NSArray *) array;
++ (NSData *) TIFFRepresentationOfImageRepsInArray: (NSArray *) array
                                  usingCompression:
                                          (NSTIFFCompression) compression
                                            factor: (float) factor;
 
-+ (nullable NSData *) representationOfImageRepsInArray: (NSArray<NSImageRep *> *) array
++ (NSData *) representationOfImageRepsInArray: (NSArray *) array
                                     usingType: (NSBitmapImageFileType) type
-                                   properties: (NSDictionary<NSBitmapImageRepPropertyKey, id> *) properties;
+                                   properties: (NSDictionary *) properties;
 
-+ (NSArray<NSImageRep *> *) imageRepsWithData: (NSData *) data;
-+ (null_unspecified id) imageRepWithData: (NSData *) data;
++ (NSArray *) imageRepsWithData: (NSData *) data;
++ imageRepWithData: (NSData *) data;
 
-- (nullable instancetype) initWithBitmapDataPlanes: (unsigned char *_Nullable *_Nullable) planes
+- initWithBitmapDataPlanes: (unsigned char **) planes
                 pixelsWide: (int) width
                 pixelsHigh: (int) height
              bitsPerSample: (int) bitsPerSample
            samplesPerPixel: (int) samplesPerPixel
                   hasAlpha: (BOOL) hasAlpha
                   isPlanar: (BOOL) isPlanar
-            colorSpaceName: (null_unspecified NSString *) colorSpaceName
+            colorSpaceName: (NSString *) colorSpaceName
               bitmapFormat: (NSBitmapFormat) bitmapFormat
                bytesPerRow: (int) bytesPerRow
               bitsPerPixel: (int) bitsPerPixel;
 
-- (nullable instancetype) initWithBitmapDataPlanes: (unsigned char *_Nullable *_Nullable) planes
+- initWithBitmapDataPlanes: (unsigned char **) planes
                 pixelsWide: (int) width
                 pixelsHigh: (int) height
              bitsPerSample: (int) bitsPerSample
            samplesPerPixel: (int) samplesPerPixel
                   hasAlpha: (BOOL) hasAlpha
                   isPlanar: (BOOL) isPlanar
-            colorSpaceName: (null_unspecified NSString *) colorSpaceName
+            colorSpaceName: (NSString *) colorSpaceName
                bytesPerRow: (int) bytesPerRow
               bitsPerPixel: (int) bitsPerPixel;
 
-- (instancetype) initForIncrementalLoad;
+- initForIncrementalLoad;
 
-- (nullable instancetype) initWithFocusedViewRect: (NSRect) rect;
+- initWithFocusedViewRect: (NSRect) rect;
 
-- (nullable instancetype) initWithData: (NSData *) data;
-- (nullable instancetype) initWithContentsOfFile: (NSString *) path;
-- (instancetype) initWithCGImage: (CGImageRef) cgImage;
+- initWithData: (NSData *) data;
+- initWithContentsOfFile: (NSString *) path;
+- initWithCGImage: (CGImageRef) cgImage;
+- (instancetype) initWithCIImage: (CIImage *) ciImage;
+
+- (NSColorSpace *) colorSpace;
 
 - (int) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete;
 
@@ -176,45 +141,39 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 - (int) bytesPerPlane;
 
 - (NSBitmapFormat) bitmapFormat;
-- (nullable unsigned char *) bitmapData;
+- (unsigned char *) bitmapData;
 
-- (void) getBitmapDataPlanes: (unsigned char *_Nullable *_Nonnull) planes;
+- (void) getBitmapDataPlanes: (unsigned char **) planes;
 
-- (void) getPixel: (NSUInteger[_Nonnull]) pixel atX: (NSInteger) x y: (NSInteger) y;
-- (void) setPixel: (NSUInteger[_Nonnull]) pixel atX: (NSInteger) x y: (NSInteger) y;
+- (void) getPixel: (NSUInteger[]) pixel atX: (NSInteger) x y: (NSInteger) y;
+- (void) setPixel: (NSUInteger[]) pixel atX: (NSInteger) x y: (NSInteger) y;
 
-- (nullable NSColor *) colorAtX: (NSInteger) x y: (NSInteger) y;
+- (NSColor *) colorAtX: (NSInteger) x y: (NSInteger) y;
 - (void) setColor: (NSColor *) color atX: (NSInteger) x y: (NSInteger) y;
 
-- (nullable id) valueForProperty: (null_unspecified NSString *) property;
-- (void) setProperty: (null_unspecified NSString *) property withValue: (nullable id) value;
+- valueForProperty: (NSString *) property;
+- (void) setProperty: (NSString *) property withValue: value;
 
 - (void) colorizeByMappingGray: (CGFloat) gray
-                       toColor: (nullable NSColor *) color
-                  blackMapping: (nullable NSColor *) blackMapping
-                  whiteMapping: (nullable NSColor *) whiteMapping;
+                       toColor: (NSColor *) color
+                  blackMapping: (NSColor *) blackMapping
+                  whiteMapping: (NSColor *) whiteMapping;
 
-- (void) getCompression: (nullable NSTIFFCompression *) compression
-                 factor: (nullable float *) factor;
+- (void) getCompression: (NSTIFFCompression *) compression
+                 factor: (float *) factor;
 - (void) setCompression: (NSTIFFCompression) compression factor: (float) factor;
 
 - (BOOL) canBeCompressedUsing: (NSTIFFCompression) compression;
 
-- (nullable NSData *) representationUsingType: (NSBitmapImageFileType) type
-                          properties: (NSDictionary<NSBitmapImageRepPropertyKey, id> *) properties;
+- (NSData *) representationUsingType: (NSBitmapImageFileType) type
+                          properties: (NSDictionary *) properties;
 
-- (nullable NSData *) TIFFRepresentation;
-- (nullable NSData *) TIFFRepresentationUsingCompression: (NSTIFFCompression) compression
+- (NSData *) TIFFRepresentation;
+- (NSData *) TIFFRepresentationUsingCompression: (NSTIFFCompression) compression
                                          factor: (float) factor;
 
-- (nullable CGImageRef) CGImage;
+- (CGImageRef) CGImage;
 
-@property(nullable, readonly, strong) NSColorSpace *colorSpace;
-
-- (nullable NSBitmapImageRep *) bitmapImageRepByConvertingToColorSpace: (NSColorSpace *) targetSpace
-                                                       renderingIntent: (NSColorRenderingIntent) renderingIntent;
-- (nullable NSBitmapImageRep *) bitmapImageRepByRetaggingWithColorSpace: (NSColorSpace *) newSpace;
+- (NSBitmapImageRep *) bitmapImageRepByRetaggingWithColorSpace: (NSColorSpace *) newSpace;
 
 @end
-
-NS_ASSUME_NONNULL_END

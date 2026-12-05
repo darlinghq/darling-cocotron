@@ -21,49 +21,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSRaise.h>
-#import "NSEntityDescription-Private.h"
-#import "NSManagedObjectModel-Private.h"
-
-static NSMutableSet *LiveModels;
 
 @implementation NSManagedObjectModel
-
-- (void)_registerLiveModel {
-    @synchronized([NSManagedObjectModel class]) {
-        if (!LiveModels) LiveModels = [NSMutableSet new];
-        [LiveModels addObject:[NSValue valueWithNonretainedObject:self]];
-    }
-}
-
-+ (NSEntityDescription *)_entityForManagedClass:(Class)managedClass {
-    @synchronized(self) {
-        NSEntityDescription *match = nil;
-        for (NSValue *reference in LiveModels) {
-            NSManagedObjectModel *model = [reference nonretainedObjectValue];
-            for (NSEntityDescription *entity in [model entities]) {
-                if (NSClassFromString([entity managedObjectClassName]) == managedClass) {
-                    if (match && match != entity)
-                        [NSException raise:NSInvalidArgumentException format:@"Multiple live entities represent this managed class."];
-                    match = entity;
-                }
-            }
-        }
-        if (!match) [NSException raise:NSInvalidArgumentException format:@"No live entity represents this managed class."];
-        return [[match retain] autorelease];
-    }
-}
-
-- (void)dealloc {
-    @synchronized([NSManagedObjectModel class]) {
-        [LiveModels removeObject:[NSValue valueWithNonretainedObject:self]];
-    }
-    [_entities release];
-    [_fetchRequestTemplates release];
-    [_configurations release];
-    [_versionIdentifiers release];
-    [_localizationDictionary release];
-    [super dealloc];
-}
 
 + (NSManagedObjectModel *) modelByMergingModels: (NSArray *) models {
     NSManagedObjectModel *result = [[NSManagedObjectModel alloc] init];
@@ -109,7 +68,6 @@ static NSMutableSet *LiveModels;
     _entities = [[NSMutableDictionary alloc] init];
     _fetchRequestTemplates = [[NSMutableDictionary alloc] init];
     _configurations = [[NSMutableDictionary alloc] init];
-    [self _registerLiveModel];
     return self;
 }
 
@@ -119,20 +77,15 @@ static NSMutableSet *LiveModels;
                     format: @"%@ can not initWithCoder:%@", [self class],
                             [coder class]];
 
-    NSDictionary *decoded = [coder decodeObjectForKey: @"NSEntities"];
-    _entities = [[NSMutableDictionary alloc] init];
-    for (NSEntityDescription *entity in [decoded allValues]) {
-        if ([[entity name] length]) {
-            [_entities setObject:entity forKey:[entity name]];
-            [entity _setManagedObjectModel:self];
-        }
-    }
+    _entities = [[coder decodeObjectForKey: @"NSEntities"] retain];
+    for (NSEntityDescription *entity in [_entities allValues])
+        [_entities setObject: entity forKey: [[entity name] uppercaseString]];
 
     _fetchRequestTemplates =
             [[coder decodeObjectForKey: @"NSFetchRequestTemplates"] retain];
     _versionIdentifiers =
             [[coder decodeObjectForKey: @"NSVersionIdentifiers"] retain];
-    [self _registerLiveModel];
+
     return self;
 }
 
@@ -141,14 +94,12 @@ static NSMutableSet *LiveModels;
 
     NSData *data = [[NSData alloc] initWithContentsOfURL: url];
 
-    if (data == nil) {
+    if (data == nil)
         return nil;
-    }
 
     NSKeyedUnarchiver *unarchiver =
             [[NSKeyedUnarchiver alloc] initForReadingWithData: data];
-    NSManagedObjectModel *result =
-            [[unarchiver decodeObjectForKey: @"root"] retain];
+    NSManagedObjectModel *result = [unarchiver decodeObjectForKey: @"root"];
 
     [unarchiver release];
     [data release];
@@ -160,16 +111,6 @@ static NSMutableSet *LiveModels;
     return [_entities allValues];
 }
 
-- copyWithZone: (NSZone *) zone {
-    NSManagedObjectModel *copy = [[NSManagedObjectModel allocWithZone: zone] init];
-    copy->_entities = [_entities mutableCopyWithZone: zone];
-    copy->_fetchRequestTemplates = [_fetchRequestTemplates mutableCopyWithZone: zone];
-    copy->_configurations = [_configurations mutableCopyWithZone: zone];
-    copy->_localizationDictionary = [_localizationDictionary copyWithZone: zone];
-    copy->_versionIdentifiers = [_versionIdentifiers copyWithZone: zone];
-    return copy;
-}
-
 - (NSDictionary *) entitiesByName {
     return _entities;
 }
@@ -179,38 +120,12 @@ static NSMutableSet *LiveModels;
 }
 
 - (void) setEntities: (NSArray *) entities {
-    if (_inUse)
-        [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
-    NSMutableDictionary *configured = [NSMutableDictionary dictionary];
+    [_entities removeAllObjects];
+
     for (NSEntityDescription *entity in entities) {
-        if (![entity isKindOfClass:[NSEntityDescription class]] || ![[entity name] length] ||
-            ([entity managedObjectModel] && [entity managedObjectModel] != self) ||
-            [configured objectForKey:[entity name]])
-            [NSException raise:NSInvalidArgumentException format:@"Invalid or duplicate model entity."];
-        [configured setObject:entity forKey:[entity name]];
+        [_entities setObject: entity forKey: [entity name]];
+        [_entities setObject: entity forKey: [[entity name] uppercaseString]];
     }
-    for (NSEntityDescription *entity in [_entities allValues])
-        if ([configured objectForKey:[entity name]] != entity)
-            [entity _setManagedObjectModel:nil];
-    for (NSEntityDescription *entity in [configured allValues])
-        [entity _setManagedObjectModel:self];
-    [_entities release];
-    _entities = [configured retain];
-}
-
-- (void)_renameEntity:(NSEntityDescription *)entity from:(NSString *)oldName to:(NSString *)newName {
-    NSEntityDescription *existing = [_entities objectForKey:newName];
-    if (existing && existing != entity)
-        [NSException raise:NSInvalidArgumentException format:@"Entity names must be unique within a model."];
-    [_entities setObject:entity forKey:newName];
-    if (oldName && ![oldName isEqual:newName])
-        [_entities removeObjectForKey:oldName];
-}
-
-- (void)_setInUse {
-    _inUse = YES;
-    for (NSEntityDescription *entity in [_entities allValues])
-        [entity _setInUse];
 }
 
 - (void) setLocalizationDictionary: (NSDictionary *) dictionary {
@@ -224,13 +139,17 @@ static NSMutableSet *LiveModels;
 }
 
 - (NSArray *) entitiesForConfiguration: (NSString *) configuration {
-    return configuration ? [_configurations objectForKey:configuration] : [self entities];
+    return [_configurations objectForKey: configuration];
 }
 
 - (void) setEntities: (NSArray *) entities
         forConfiguration: (NSString *) configuration
 {
     [_configurations setObject: entities forKey: configuration];
+}
+
+- (NSDictionary *) fetchRequestTemplatesByName {
+    return [NSDictionary dictionaryWithDictionary: _fetchRequestTemplates];
 }
 
 - (NSFetchRequest *) fetchRequestTemplateForName: (NSString *) name {

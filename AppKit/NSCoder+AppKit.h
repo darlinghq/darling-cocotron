@@ -3,5 +3,4 @@
 
 @interface NSCoder (AppKit)
 - (NSColor *) decodeNXColor;
-- (unsigned char) _decodeByte;
 @end

@@ -18,29 +18,20 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSUserInterfaceValidation.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSObject.h>
-#import <Foundation/NSSet.h>
 
-@class NSString, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView, NSItemBadge, NSColor;
+@class NSString, NSImage, NSView, NSMenuItem, NSToolbar, NSToolbarItemView;
 
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_ENUM(NSInteger, NSToolbarItemStyle) {
-    NSToolbarItemStylePlain = 0,
-    NSToolbarItemStyleProminent = 1
+enum {
+    NSToolbarItemVisibilityPriorityStandard = 0,
+    NSToolbarItemVisibilityPriorityLow = -1000,
+    NSToolbarItemVisibilityPriorityHigh = 1000,
+    NSToolbarItemVisibilityPriorityUser = 2000
 };
 
-typedef NSInteger NSToolbarItemVisibilityPriority NS_TYPED_EXTENSIBLE_ENUM;
-
-static const NSToolbarItemVisibilityPriority NSToolbarItemVisibilityPriorityStandard = 0;
-static const NSToolbarItemVisibilityPriority NSToolbarItemVisibilityPriorityLow = -1000;
-static const NSToolbarItemVisibilityPriority NSToolbarItemVisibilityPriorityHigh = 1000;
-static const NSToolbarItemVisibilityPriority NSToolbarItemVisibilityPriorityUser = 2000;
-
-typedef NSString *NSToolbarItemIdentifier NS_EXTENSIBLE_STRING_ENUM;
+typedef NSString *NSToolbarItemIdentifier;
 
 APPKIT_EXPORT const NSToolbarItemIdentifier
         NSToolbarCustomizeToolbarItemIdentifier;
@@ -51,15 +42,8 @@ APPKIT_EXPORT const NSToolbarItemIdentifier NSToolbarSeparatorItemIdentifier;
 APPKIT_EXPORT const NSToolbarItemIdentifier NSToolbarShowColorsItemIdentifier;
 APPKIT_EXPORT const NSToolbarItemIdentifier NSToolbarShowFontsItemIdentifier;
 APPKIT_EXPORT const NSToolbarItemIdentifier NSToolbarSpaceItemIdentifier;
-// The system SDK declares these three without const.
-APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleSidebarItemIdentifier;
-APPKIT_EXPORT NSToolbarItemIdentifier
-        NSToolbarSidebarTrackingSeparatorItemIdentifier;
-APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier;
 
 @interface NSToolbarItem : NSObject <NSCopying, NSValidatedUserInterfaceItem> {
-    NS_LEGACY_IVAR_PAD(_NSToolbarItemReserved, 64)
-    NS_EXTRA_IVARS_BEGIN(NSToolbarItem)
     NSToolbarItemIdentifier _itemIdentifier;
     NSToolbar *_toolbar;
     NSToolbarItemView *_enclosingView;
@@ -70,75 +54,60 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier;
     NSString *_paletteLabel;
     id _target;
     SEL _action;
+
     NSMenuItem *_menuFormRepresentation;
+
     NSView *_view;
+
     NSSize _minSize;
     NSSize _maxSize;
-    // Whether _minSize and _maxSize were given (set, or decoded from a nib that does not ignore them);
-    // without them an item with a view is as big as the view's intrinsic content size.
-    BOOL _hasExplicitSizes;
     NSInteger _visibilityPriority;
     BOOL _autovalidates;
     BOOL _isEnabled;
-    BOOL _bordered;
-    NSItemBadge *_badge;
-    BOOL _hidden;
-    BOOL _navigational;
-    NSString *_title;
-    NSSet<NSString *> *_possibleLabels;
-    NSColor *_backgroundTintColor;
-    NSToolbarItemStyle _style;
-    NS_EXTRA_IVARS_END(NSToolbarItem)
 }
 
 - (instancetype) initWithItemIdentifier: (NSToolbarItemIdentifier) identifier;
 
 - (NSToolbarItemIdentifier) itemIdentifier;
-- (nullable NSToolbar *) toolbar;
+- (NSToolbar *) toolbar;
 
-@property(nonatomic, copy) NSString *label;
-@property(nonatomic, copy) NSString *paletteLabel;
-@property(nullable, nonatomic, retain) NSMenuItem *menuFormRepresentation;
-@property(nullable, nonatomic, retain) NSView *view;
-@property(nonatomic) NSSize minSize;
-@property(nonatomic) NSSize maxSize;
-@property(nonatomic) NSInteger visibilityPriority;
-@property(nonatomic) BOOL autovalidates;
-// Whether the item has a bordered style; the default is NO. A custom view that has a bordered property gets
-// the value too.
-@property(nonatomic, getter=isBordered) BOOL bordered API_AVAILABLE(macos(10.15));
+- (NSString *) label;
+- (NSString *) paletteLabel;
+- (NSMenuItem *) menuFormRepresentation;
+- (NSView *) view;
+- (NSSize) minSize;
+- (NSSize) maxSize;
+- (NSInteger) visibilityPriority;
+- (BOOL) autovalidates;
 - (BOOL) allowsDuplicatesInToolbar;
 
+- (void) setLabel: (NSString *) label;
+- (void) setPaletteLabel: (NSString *) label;
+- (void) setMenuFormRepresentation: (NSMenuItem *) menuItem;
+- (void) setView: (NSView *) view;
+- (void) setMinSize: (NSSize) size;
+- (void) setMaxSize: (NSSize) size;
+- (void) setVisibilityPriority: (NSInteger) value;
+- (void) setAutovalidates: (BOOL) value;
 
-@property(null_unspecified, nonatomic, retain) NSImage *image;
-- (nullable id) target;
-@property(nonatomic) SEL action;
-@property(nonatomic) NSInteger tag;
-@property(nonatomic, getter=isEnabled) BOOL enabled;
-@property(nullable, nonatomic, copy) NSString *toolTip;
-@property(nullable, nonatomic, copy) NSItemBadge *badge API_AVAILABLE(macos(26.0));
-@property(nonatomic, getter=isHidden) BOOL hidden API_AVAILABLE(macos(15.0));
-@property(nonatomic, getter=isNavigational) BOOL navigational API_AVAILABLE(macos(11.0));
-@property(null_resettable, nonatomic, copy) NSString *title API_AVAILABLE(macos(10.15));
-@property(nonatomic, copy) NSSet<NSString *> *possibleLabels API_AVAILABLE(macos(13.0));
-@property(nullable, nonatomic, copy) NSColor *backgroundTintColor API_AVAILABLE(macos(26.0));
-@property(nonatomic) NSToolbarItemStyle style API_AVAILABLE(macos(15.0));
+- (NSImage *) image;
+- target;
+- (SEL) action;
+- (NSInteger) tag;
+- (BOOL) isEnabled;
+- (NSString *) toolTip;
 
-- (void) setTarget: (nullable id) target;
+- (void) setImage: (NSImage *) image;
+- (void) setTarget: target;
+- (void) setAction: (SEL) action;
+- (void) setTag: (NSInteger) tag;
+- (void) setEnabled: (BOOL) enabled;
+- (void) setToolTip: (NSString *) tip;
 
 - (void) validate;
 
 @end
 
-// A controller that validates the toolbar items it owns. AppKit sends
-// -validateToolbarItem: to the item's target (or to the toolbar delegate) when
-// the toolbar is about to be displayed.
-@protocol NSToolbarItemValidation <NSObject>
-- (BOOL) validateToolbarItem: (NSToolbarItem *) item;
-@end
-
 @interface NSObject (NSToolbarItem_validation)
 - (BOOL) validateToolbarItem: (NSToolbarItem *) item;
 @end
-
-NS_ASSUME_NONNULL_END

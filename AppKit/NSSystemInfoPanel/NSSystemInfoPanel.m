@@ -53,11 +53,7 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
     if (icon != nil)
         [appIconView setImage: icon];
 
-    // An executable without an Info.plist has no CFBundleName: the panel shows the process name.
-    NSString *appName = [[NSBundle mainBundle] objectForInfoDictionaryKey: @"CFBundleName"];
-    if (appName == nil)
-        appName = [[NSProcessInfo processInfo] processName];
-    [appNameField setStringValue: appName];
+    [appNameField setStringValue: [[NSBundle mainBundle] objectForInfoDictionaryKey: @"CFBundleName"]];
 
     NSString *bundleVersion = [[[NSBundle mainBundle] infoDictionary]
             objectForKey: @"CFBundleVersion"];

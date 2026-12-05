@@ -18,15 +18,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
-#import <AppKit/AppKitIvarLayout.h>
 
-@class NSView, NSColor, NSTabView, NSViewController;
+@class NSView, NSColor, NSTabView, NSImage, NSViewController;
 
-typedef NS_ENUM(NSUInteger, NSTabState) {
-    NSSelectedTab,
-    NSBackgroundTab,
-    NSPressedTab,
-};
+typedef enum { NSSelectedTab, NSBackgroundTab, NSPressedTab } NSTabState;
 
 @interface NSTabViewItem : NSObject {
     id _identifier;
@@ -37,19 +32,15 @@ typedef NS_ENUM(NSUInteger, NSTabState) {
     id _initialFirstResponder;
     NSTabState _state;
     NSRect _lastRect;
-    NSViewController *_viewController;
-    BOOL _loadingControllerView;
-    NS_LEGACY_IVAR_PAD(_NSTabViewItemReserved, 16)
+    NSImage *_tabItemImage;
+    NSString *_tabItemToolTip;
+    NSViewController *_tabItemViewController;
 }
 
-+ (instancetype) tabViewItemWithViewController: (NSViewController *) viewController;
-- (NSViewController *) viewController;
-- (void) setViewController: (NSViewController *) viewController;
-
 - initWithIdentifier: identifier;
+- (void) encodeWithCoder: (NSCoder *) coder;
 
 - identifier;
-- (void) setIdentifier: (id) identifier;
 - (NSString *) label;
 - view;
 - (NSColor *) color;
@@ -57,6 +48,13 @@ typedef NS_ENUM(NSUInteger, NSTabState) {
 - (NSTabState) tabState;
 - initialFirstResponder;
 
+- (void) setIdentifier: identifier;
+- (NSImage *) image;
+- (void) setImage: (NSImage *) image;
+- (NSString *) toolTip;
+- (void) setToolTip: (NSString *) toolTip;
+- (NSViewController *) viewController;
+- (void) setViewController: (NSViewController *) viewController;
 - (void) setLabel: (NSString *) label;
 - (void) setView: (NSView *) view;
 - (void) setColor: (NSColor *) color;

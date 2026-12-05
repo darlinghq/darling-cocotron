@@ -18,19 +18,21 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSTouchBarItem.h>
 #import <Foundation/Foundation.h>
 
-@class NSView;
-
 @interface NSCustomTouchBarItem : NSTouchBarItem {
     NSView *_view;
+    NSViewController *_viewController;
     NSString *_customizationLabel;
-    NS_LEGACY_IVAR_PAD(_NSCustomTouchBarItemReserved, 28)
 }
-@property(retain) NSView *view;
-@property(copy) NSString *customizationLabel;
+
+- (NSView *) view;
+- (void) setView: (NSView *) view;
+- (NSViewController *) viewController;
+- (void) setViewController: (NSViewController *) viewController;
+- (NSString *) customizationLabel;
+- (void) setCustomizationLabel: (NSString *) label;
 @end
 
 // Undocumented, used by Xcode

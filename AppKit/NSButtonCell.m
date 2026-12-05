@@ -17,13 +17,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import "NSImage+TemplateDrawing.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
-#import <AppKit/NSBezierPath.h>
-#import <AppKit/NSButton.h>
 #import <AppKit/NSButtonCell.h>
-#import <objc/runtime.h>
 #import <AppKit/NSButtonImageSource.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSComboBoxCell.h>
@@ -43,224 +39,120 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 
-static CGFloat roundedPushHeightForControlSize(NSControlSize controlSize) {
-    switch (controlSize) {
-    case NSSmallControlSize:
-        return 18;
-    case NSMiniControlSize:
-        return 15;
-    case NSControlSizeLarge:
-        return 28;
-    case NSControlSizeExtraLarge:
-        return 36;
-    default:
-        return 21;
-    }
-}
-
-static BOOL _isDarkDrawingAppearance(void) {
-    NSAppearanceName appName = [[NSAppearance currentDrawingAppearance]
-        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
-    return [appName isEqualToString: NSAppearanceNameDarkAqua];
-}
-
 @implementation NSButtonCell
-
-+ (BOOL) prefersTrackingUntilMouseUp {
-    return YES;
-}
 
 // Margin between an image and the Button interior borders
 static const CGFloat kImageMargin = 2.;
 
-// The button flags of a keyed archive, the inverse of
-// -_applyButtonCellAppleFlags:flags2:.
-- (unsigned) _buttonCellAppleFlags {
-    unsigned flags = 0;
-    NSInteger highlightsBy = NS_EXTRA(NSButtonCell, self)->_highlightsBy;
-    NSInteger showsStateBy = NS_EXTRA(NSButtonCell, self)->_showsStateBy;
-
-    switch (NS_EXTRA(NSButtonCell, self)->_imagePosition) {
-    case NSImageOnly:
-        flags |= 0x00400000;
-        break;
-    case NSImageOverlaps:
-        flags |= 0x00480000;
-        break;
-    case NSImageLeft:
-        flags |= 0x00380000;
-        break;
-    case NSImageRight:
-        flags |= 0x00280000;
-        break;
-    case NSImageBelow:
-        flags |= 0x00180000;
-        break;
-    case NSImageAbove:
-        flags |= 0x00080000;
-        break;
-    default:
-        break;
-    }
-
-    if (highlightsBy & NSPushInCellMask)
-        flags |= 0x80000000;
-    if (showsStateBy & NSContentsCellMask)
-        flags |= 0x40000000;
-    if (showsStateBy & NSChangeBackgroundCellMask)
-        flags |= 0x20000000;
-    if (showsStateBy & NSChangeGrayCellMask)
-        flags |= 0x10000000;
-    if (highlightsBy & NSContentsCellMask)
-        flags |= 0x08000000;
-    if (highlightsBy & NSChangeBackgroundCellMask)
-        flags |= 0x04000000;
-    if (highlightsBy & NSChangeGrayCellMask)
-        flags |= 0x02000000;
-    if (NS_EXTRA(NSCell, self)->_isBordered)
-        flags |= 0x00800000;
-    if (NS_EXTRA(NSButtonCell, self)->_isTransparent)
-        flags |= 0x00008000;
-    if (!NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled)
-        flags |= 0x00002000;
-    return flags;
-}
-
-- (unsigned) _buttonCellAppleFlags2 {
-    NSUInteger bezel = NS_EXTRA(NSButtonCell, self)->_bezelStyle;
-    unsigned flags2 = (bezel & 0x7) | ((bezel & 0x8) << 2);
-
-    if (NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside)
-        flags2 |= 0x8;
-    switch (NS_EXTRA(NSButtonCell, self)->_imageScaling) {
-    case NSImageScaleProportionallyUpOrDown:
-        flags2 |= 1 << 6;
-        break;
-    case NSImageScaleProportionallyDown:
-        flags2 |= 2 << 6;
-        break;
-    case NSImageScaleAxesIndependently:
-        flags2 |= 3 << 6;
-        break;
-    default:
-        break;
-    }
-    flags2 |= (unsigned) NS_EXTRA(NSButtonCell, self)->_keyEquivalentModifierMask << 8;
-    return flags2;
-}
-
-// The archived contents of a button cell are its title.
-- (id) _archivedContents {
-    return NS_EXTRA(NSCell, self)->_titleOrAttributedTitle;
-}
-
-// Writes the keys that -initWithCoder: reads, as macOS writes them: the
-// button flags, the title as the contents, the alternate title and image and
-// the key equivalent.
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
-    [coder encodeInt: (int) [self _buttonCellAppleFlags] forKey: @"NSButtonFlags"];
-    [coder encodeInt: (int) [self _buttonCellAppleFlags2] forKey: @"NSButtonFlags2"];
-    // in milliseconds, as macOS writes them
-    [coder encodeInt: (int) lroundf(NS_EXTRA(NSButtonCell, self)->_periodicDelay * 1000) forKey: @"NSPeriodicDelay"];
-    [coder encodeInt: (int) lroundf(NS_EXTRA(NSButtonCell, self)->_periodicInterval * 1000) forKey: @"NSPeriodicInterval"];
-    if (_alternateTitle != nil)
-        [coder encodeObject: _alternateTitle forKey: @"NSAlternateContents"];
-    if (NS_EXTRA(NSButtonCell, self)->_alternateImage != nil)
-        [coder encodeObject: NS_EXTRA(NSButtonCell, self)->_alternateImage forKey: @"NSAlternateImage"];
-    [coder encodeObject: _keyEquivalent != nil ? _keyEquivalent : @"" forKey: @"NSKeyEquivalent"];
+    [coder encodeObject: _titleOrAttributedTitle forKey: @"NSButtonCell title"];
+    [coder encodeObject: _alternateTitle
+                 forKey: @"NSButtonCell alternateTitle"];
+    [coder encodeInt: _imagePosition forKey: @"NSButtonCell imagePosition"];
+    [coder encodeInt: _highlightsBy forKey: @"NSButtonCell highlightsBy"];
+    [coder encodeInt: _showsStateBy forKey: @"NSButtonCell showsStateBy"];
+    [coder encodeBool: _isTransparent forKey: @"NSButtonCell transparent"];
+    [coder encodeBool: _imageDimsWhenDisabled
+               forKey: @"NSButtonCell imageDimsWhenDisabled"];
+    [coder encodeObject: _alternateImage
+                 forKey: @"NSButtonCell alternateImage"];
+    [coder encodeObject: _keyEquivalent forKey: @"NSButtonCell keyEquivalent"];
+    [coder encodeInt: _keyEquivalentModifierMask
+              forKey: @"NSButtonCell keyEquivalentModifierMask"];
 }
 
 - (void) _applyButtonCellAppleFlags: (unsigned) flags flags2: (unsigned) flags2 {
-    NS_EXTRA(NSButtonCell, self)->_imagePosition = NSNoImage;
+    _imagePosition = NSNoImage;
     if ((flags & 0x00480000) == 0x00400000)
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageOnly;
+        _imagePosition = NSImageOnly;
     else if ((flags & 0x00480000) == 0x00480000)
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageOverlaps;
+        _imagePosition = NSImageOverlaps;
     else if ((flags & 0x00380000) == 0x00380000)
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageLeft;
+        _imagePosition = NSImageLeft;
     else if ((flags & 0x00380000) == 0x00280000)
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageRight;
+        _imagePosition = NSImageRight;
     else if ((flags & 0x00380000) == 0x00180000)
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageBelow;
+        _imagePosition = NSImageBelow;
     else if ((flags & 0x00380000) == 0x00080000)
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageAbove;
+        _imagePosition = NSImageAbove;
 
     //  bits 6 and 7 in flags2, but not in order
     switch ((flags2 >> 6) & 0x3) {
 
     case 0:
-        NS_EXTRA(NSButtonCell, self)->_imageScaling = NSImageScaleNone;
+        _imageScaling = NSImageScaleNone;
         break;
 
     case 1:
-        NS_EXTRA(NSButtonCell, self)->_imageScaling = NSImageScaleProportionallyUpOrDown;
+        _imageScaling = NSImageScaleProportionallyUpOrDown;
         break;
 
     case 2:
-        NS_EXTRA(NSButtonCell, self)->_imageScaling = NSImageScaleProportionallyDown;
+        _imageScaling = NSImageScaleProportionallyDown;
         break;
 
     case 3:
-        NS_EXTRA(NSButtonCell, self)->_imageScaling = NSImageScaleAxesIndependently;
+        _imageScaling = NSImageScaleAxesIndependently;
         break;
     }
 
-    NS_EXTRA(NSButtonCell, self)->_highlightsBy = 0;
-    NS_EXTRA(NSButtonCell, self)->_showsStateBy = 0;
+    _highlightsBy = 0;
+    _showsStateBy = 0;
 
     if (flags & 0x80000000)
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy |= NSPushInCellMask;
+        _highlightsBy |= NSPushInCellMask;
     if (flags & 0x40000000)
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy |= NSContentsCellMask;
+        _showsStateBy |= NSContentsCellMask;
     if (flags & 0x20000000)
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy |= NSChangeBackgroundCellMask;
+        _showsStateBy |= NSChangeBackgroundCellMask;
     if (flags & 0x10000000)
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy |= NSChangeGrayCellMask;
+        _showsStateBy |= NSChangeGrayCellMask;
     if (flags & 0x08000000)
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy |= NSContentsCellMask;
+        _highlightsBy |= NSContentsCellMask;
     if (flags & 0x04000000)
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy |= NSChangeBackgroundCellMask;
+        _highlightsBy |= NSChangeBackgroundCellMask;
     if (flags & 0x02000000)
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy |= NSChangeGrayCellMask;
+        _highlightsBy |= NSChangeGrayCellMask;
 
-    NS_EXTRA(NSCell, self)->_isBordered =
+    _isBordered =
             (flags & 0x00800000) ? YES : NO; // err, this flag is in NSCell too
 
-    // The archive stores the style in the low three bits of the second flag word and, for the styles
-    // from 8 up (textured, round rect, recessed, inline and so on), the fourth bit in bit 5.
-    NS_EXTRA(NSButtonCell, self)->_bezelStyle = (flags2 & 0x7) | ((flags2 & 0x20) >> 2);
+    _bezelStyle = (flags2 & 0x7) | (flags2 & 0x20 >> 2);
 
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == 0) // no style at all: how older archives encode textured buttons
-        NS_EXTRA(NSButtonCell, self)->_bezelStyle = NSTexturedSquareBezelStyle;
+    if (_bezelStyle == 0) // this is how textured buttons are encoded by IB
+        _bezelStyle = NSTexturedSquareBezelStyle;
+    if (_bezelStyle == 3)
+        _bezelStyle = NSTexturedRoundedBezelStyle;
+    if (_bezelStyle == 4)
+        _bezelStyle = NSRoundRectBezelStyle;
 
-    NS_EXTRA(NSButtonCell, self)->_isTransparent = (flags & 0x00008000) ? YES : NO;
-    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = (flags & 0x00002000) ? NO : YES;
+    _isTransparent = (flags & 0x00008000) ? YES : NO;
+    _imageDimsWhenDisabled = (flags & 0x00002000) ? NO : YES;
 
-    NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside = (flags2 & 0x8) ? YES : NO;
+    _showsBorderOnlyWhileMouseInside = (flags2 & 0x8) ? YES : NO;
 
-    // The highlight and state masks above are kept as they are; only a cell
-    // that shows and highlights by its contents is checked for the switch and
-    // radio images.
-    if ((flags & 0x7e800000) == 0x48000000) {
-        if (flags & 0x100) {
-            id altImageSource = NS_EXTRA(NSButtonCell, self)->_alternateImage;
-            if ([[altImageSource name] isEqualToString: @"NSSwitch"])
-                [self setButtonType: NSSwitchButton];
-            if ([[altImageSource name] isEqualToString: @"NSRadioButton"])
-                [self setButtonType: NSRadioButton];
-        } else {
-            if (([[[self image] name] isEqualToString: @"NSRadioButton"] &&
-                 [[[self alternateImage] name]
-                         isEqualToString: @"NSHighlightedRadioButton"]) &&
-                (flags & 0x20000) == 0) {
-                [self setButtonType: NSRadioButton];
-            } else if (([[[self image] name] isEqualToString: @"NSSwitch"] &&
-                        [[[self alternateImage] name]
-                                isEqualToString: @"NSHighlightedSwitch"]) &&
-                       (flags & 0x20000) == 0) {
-                [self setButtonType: NSMomentaryPushInButton];
-            }
+    if ((flags & 0x7e800000) != 0x48000000)
+        [self setButtonType: NSMomentaryPushInButton];
+    else if (flags & 0x100) {
+        id altImageSource = nil;
+        if (flags & 0x100)
+            altImageSource = self->_alternateImage;
+        if ([[altImageSource name] isEqualToString: @"NSSwitch"])
+            [self setButtonType: NSSwitchButton];
+        if ([[altImageSource name] isEqualToString: @"NSRadioButton"])
+            [self setButtonType: NSRadioButton];
+    } else {
+        if (([[[self image] name] isEqualToString: @"NSRadioButton"] &&
+             [[[self alternateImage] name]
+                     isEqualToString: @"NSHighlightedRadioButton"]) &&
+            (flags & 0x20000) == 0) {
+            [self setButtonType: NSRadioButton];
+        } else if (([[[self image] name] isEqualToString: @"NSSwitch"] &&
+                    [[[self alternateImage] name]
+                            isEqualToString: @"NSHighlightedSwitch"]) &&
+                   (flags & 0x20000) == 0) {
+            [self setButtonType: NSMomentaryPushInButton];
         }
     }
 }
@@ -274,13 +166,9 @@ static const CGFloat kImageMargin = 2.;
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
         flags = [keyed decodeIntForKey: @"NSButtonFlags"];
         flags2 = [keyed decodeIntForKey: @"NSButtonFlags2"];
-        [self _applyDefaultHighlightingAndRepeat]; // for archives that have no repeat keys
-        if ([keyed containsValueForKey: @"NSPeriodicDelay"] && [keyed containsValueForKey: @"NSPeriodicInterval"])
-            [self setPeriodicDelay: [keyed decodeIntForKey: @"NSPeriodicDelay"] / 1000.0f
-                          interval: [keyed decodeIntForKey: @"NSPeriodicInterval"] / 1000.0f];
         id check;
 
-        NS_EXTRA(NSCell, self)->_titleOrAttributedTitle =
+        _titleOrAttributedTitle =
                 [[keyed decodeObjectForKey: @"NSContents"] retain];
         _alternateTitle =
                 [[keyed decodeObjectForKey: @"NSAlternateContents"] retain];
@@ -289,197 +177,196 @@ static const CGFloat kImageMargin = 2.;
 
         check = [keyed decodeObjectForKey: @"NSAlternateImage"];
         if ([check isKindOfClass: [NSImage class]])
-            NS_EXTRA(NSButtonCell, self)->_alternateImage = [check retain];
+            _alternateImage = [check retain];
         else if ([check isKindOfClass: [NSButtonImageSource class]]) {
-            [NS_EXTRA(NSCell, self)->_image release];
-            NS_EXTRA(NSCell, self)->_image = [[check normalImage] retain];
-            NS_EXTRA(NSButtonCell, self)->_alternateImage = [[check alternateImage] retain];
+            [_image release];
+            _image = [[check normalImage] retain];
+            _alternateImage = [[check alternateImage] retain];
         } else
-            NS_EXTRA(NSButtonCell, self)->_alternateImage = nil;
+            _alternateImage = nil;
 
         /* _normalImage is a private ivar in Apple's AppKit. Third party library
            BGHUDAppKit uses it to figure out what kind of standard button is
            being drawn. We emulate it for BGHUDAppKit. */
-        _normalImage = [NS_EXTRA(NSCell, self)->_image retain];
+        _normalImage = [_image retain];
 
         _keyEquivalent =
                 [[keyed decodeObjectForKey: @"NSKeyEquivalent"] retain];
-        NS_EXTRA(NSButtonCell, self)->_keyEquivalentModifierMask = flags2 >> 8;
-        [self setIntValue: NS_EXTRA(NSCell, self)->_state]; // make the int value of NSButtonCell to be
+        _keyEquivalentModifierMask = flags2 >> 8;
+        [self setIntValue: _state]; // make the int value of NSButtonCell to be
                                     // in synch with the bare _state of NSCell
     } else {
         NSInteger version = [coder versionForClassName: @"NSButtonCell"];
-        unsigned int keyEquivModMask = 0;
-        id altContents = nil, keyEquivalent = nil, keyEquivalentFont = nil, normalImage = nil;
-        id alternateImageOrFont = nil, sound = nil;
-
-        // Read layout per class version: only the sequence of public decode calls is
-        // dictated by the archive; what the unknown values mean is not known.
+        NSLog(@"NSButtonCell version is %ld\n", (long) version);
+        unichar keyEquivModMask;
         if (version <= 16) {
-            if ([coder systemVersion] > 82) {
+            if ([(NSUnarchiver *) coder systemVersion] > 82) {
                 short periodicDelay, periodicInterval;
-                [coder decodeValuesOfObjCTypes: "ss", &periodicDelay, &periodicInterval];
+                [coder decodeValuesOfObjCTypes: "ss", &periodicDelay,
+                                                &periodicInterval];
 
-                [self setPeriodicDelay: periodicDelay / 1000.0f interval: periodicInterval / 1000.0f];
+                [self setPeriodicDelay: periodicDelay / 1000.0f
+                              interval: periodicInterval / 1000.0f];
             }
 
-            char *altContentsString = NULL;
+            char *altContents;
             unsigned short inFlags1, inFlags2;
-            [coder decodeValuesOfObjCTypes: "*@ss", &altContentsString, &sound, &inFlags1, &inFlags2];
+            [coder decodeValuesOfObjCTypes: "*@ss", &altContents, &_sound,
+                                            &inFlags1, &inFlags2];
 
             flags = (((unsigned) inFlags1) << 16) & 0xFEF80000;
             flags |= (((unsigned) inFlags1) & 0x3) << 17;
             flags |= (((unsigned) inFlags2) << 8) & 0x8000;
             flags |= (((unsigned) inFlags2) & 0x6) << 12;
 
-            unichar keyEquivalentChar = inFlags2 >> 8;
-            if (keyEquivalentChar != 0) {
-                keyEquivalent = [[NSString alloc] initWithCharacters: &keyEquivalentChar length: 1];
+            unichar keyEquivalent = inFlags2 >> 8;
+            if (keyEquivalent != 0) {
+                _keyEquivalent =
+                        [[NSString alloc] initWithCharacters: &keyEquivalent
+                                                      length: 1];
             }
 
-            if (altContentsString) {
-                altContents = [[NSString alloc] initWithBytesNoCopy: altContentsString
-                                                             length: strlen(altContentsString)
-                                                           encoding: NSUTF8StringEncoding
-                                                       freeWhenDone: YES];
+            if (altContents) {
+                _alternateTitle = [[NSString alloc]
+                        initWithBytesNoCopy: altContents
+                                     length: strlen(altContents)
+                                   encoding: NSUTF8StringEncoding
+                               freeWhenDone: TRUE];
             }
 
-            // Two objects follow whatever the flags say. The first is the normal image
-            // when bit 17 is set, else the alternate image; the second is only kept
-            // as the alternate image when bit 17 is set.
-            id first = nil, second = nil;
-            [coder decodeValuesOfObjCTypes: "@@", &first, &second];
             if (flags & 0x20000) {
-                normalImage = first;
-                alternateImageOrFont = second;
+                [coder decodeValuesOfObjCTypes: "@@", &_normalImage,
+                                                &_alternateImage];
             } else {
-                alternateImageOrFont = first;
-                [second release];
+                float dummy;
+                [coder decodeValuesOfObjCTypes: "@f", &_alternateImage, &dummy];
             }
 
             if (version >= 2)
                 [coder decodeValuesOfObjCTypes: "I", &keyEquivModMask];
+            else
+                keyEquivModMask = 0;
         } else if (version <= 40) {
             short periodicDelay, periodicInterval;
-            [coder decodeValuesOfObjCTypes: "ss", &periodicDelay, &periodicInterval];
+            NSUnarchiver *una = (NSUnarchiver *) coder;
+            [coder decodeValuesOfObjCTypes: "ss", &periodicDelay,
+                                            &periodicInterval];
 
-            [self setPeriodicDelay: periodicDelay / 1000.0f interval: periodicInterval / 1000.0f];
+            [self setPeriodicDelay: periodicDelay / 1000.0f
+                          interval: periodicInterval / 1000.0f];
 
             [coder decodeValuesOfObjCTypes: "I", &keyEquivModMask];
 
-            // Eighteen separate flag bytes. Seventeen are mapped to the flag word; the
-            // eighth (index 7) is read and ignored (its meaning is unknown).
-            static const struct {
-                int shift;
-                unsigned mask;
-            } bytes[18] = {
-                { 31, 1 }, { 30, 1 }, { 29, 1 }, { 28, 1 }, { 27, 1 }, { 26, 1 },
-                { 25, 1 },    { 0, 0 },  { 23, 1 }, { 22, 1 }, { 21, 1 }, { 20, 1 },
-                { 19, 1 },    { 18, 1 }, { 17, 1 }, { 15, 1 }, { 13, 3 }, { 12, 1 },
-            };
-            int i;
-            for (i = 0; i < 18; i++) {
-                char c = 0;
-                [coder decodeValuesOfObjCTypes: "c", &c];
-                if (bytes[i].mask != 0) {
-                    flags |= (((unsigned) (unsigned char) c) & bytes[i].mask) << bytes[i].shift;
-                }
-            }
+            unsigned int inFlags = [una decodeByte];
+            flags = inFlags << 31;
 
-            altContents = [[coder decodeObject] retain];
-            keyEquivalent = [[coder decodeObject] retain];
-            keyEquivalentFont = [[coder decodeObject] retain];
-            normalImage = [[coder decodeObject] retain];
-            alternateImageOrFont = [[coder decodeObject] retain];
-            sound = [[coder decodeObject] retain];
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 30;
 
-            // Values of unknown meaning, kept in the archive layout and dropped:
-            // two words from version 19 (the second from 21) up to 26, a byte at 26 and
-            // a further byte from 26 on; versions 27 and later have two bytes only.
-            unsigned int unknownWord;
-            char unknownByte;
-            if (version >= 19 && version <= 26)
-                [coder decodeValuesOfObjCTypes: "I", &unknownWord];
-            if (version >= 21 && version <= 26)
-                [coder decodeValuesOfObjCTypes: "I", &unknownWord];
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 29;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 28;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 27;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 26;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 25;
+
+            [una decodeByte];
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 23;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 22;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 21;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 20;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 19;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 18;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 17;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 15;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 3) << 13;
+
+            inFlags = [una decodeByte];
+            flags |= (inFlags & 1) << 12;
+
+            id altContents = [coder decodeObject];
+            // TODO: _setAltContents
+
+            [self setKeyEquivalent: [coder decodeObject]];
+            [self setKeyEquivalentFont: [coder decodeObject]];
+            [self setImage: [coder decodeObject]];
+            [self setAlternateImage: [coder decodeObject]];
+            [self setSound: [coder decodeObject]];
+
+            unsigned int var50;
+            if (version >= 19)
+                [coder decodeValuesOfObjCTypes: "I", &var50];
+            if (version > 20)
+                [coder decodeValuesOfObjCTypes: "I", &var50];
+            if (version > 26)
+                [una decodeByte];
             if (version >= 26)
-                [coder decodeValuesOfObjCTypes: "c", &unknownByte];
-            if (version >= 27)
-                [coder decodeValuesOfObjCTypes: "c", &unknownByte];
+                [una decodeByte];
         } else if (version <= 57) {
             short periodicDelay, periodicInterval;
-            [coder decodeValuesOfObjCTypes: "ssIi@@@@@", &periodicDelay, &periodicInterval, &keyEquivModMask, &flags,
-                                            &altContents, &keyEquivalent, &normalImage, &alternateImageOrFont, &sound];
+            [coder decodeValuesOfObjCTypes: "ssIi@@@@@", &periodicDelay,
+                                            &periodicInterval, &flags,
+                                            &keyEquivModMask, &_alternateTitle,
+                                            &_keyEquivalent, &_normalImage,
+                                            &_alternateImage, &_sound];
 
-            [self setPeriodicDelay: periodicDelay / 1000.0f interval: periodicInterval / 1000.0f];
+            [self setPeriodicDelay: periodicDelay / 1000.0f
+                          interval: periodicInterval / 1000.0f];
 
             flags &= 0xfeffffff;
             flags2 &= 0xFFFFFFD8;
         } else {
             short periodicDelay, periodicInterval;
-            [coder decodeValuesOfObjCTypes: "ssii@@@@@", &periodicDelay, &periodicInterval, &flags2, &flags, &altContents,
-                                            &keyEquivalent, &normalImage, &alternateImageOrFont, &sound];
+            id alternateImageOrFont;
+            [coder decodeValuesOfObjCTypes: "ssii@@@@@", &periodicDelay,
+                                            &periodicInterval, &flags2, &flags,
+                                            &_alternateTitle, &_keyEquivalent,
+                                            &_normalImage, &alternateImageOrFont,
+                                            &_sound];
 
-            [self setPeriodicDelay: periodicDelay / 1000.0f interval: periodicInterval / 1000.0f];
-
-            // As in the keyed form, the key equivalent's modifier mask sits above the
-            // low byte of the second flag word.
-            keyEquivModMask = flags2 >> 8;
-            flags &= 0xfeffffff;
-        }
-
-        [_alternateTitle release];
-        _alternateTitle = [altContents isKindOfClass: [NSString class]] ? altContents : nil;
-        if (_alternateTitle == nil)
-            [altContents release];
-
-        [_keyEquivalent release];
-        _keyEquivalent = [keyEquivalent isKindOfClass: [NSString class]] ? keyEquivalent : nil;
-        if (_keyEquivalent == nil) {
-            [keyEquivalent release];
-            _keyEquivalent = [@"" retain];
-        }
-
-        [NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont release];
-        NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont = [keyEquivalentFont isKindOfClass: [NSFont class]] ? keyEquivalentFont : nil;
-        if (NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont == nil)
-            [keyEquivalentFont release];
-
-        [_sound release];
-        _sound = sound;
-
-        // The normal image is also the cell's own image, as in the keyed form.
-        if (normalImage != nil) {
-            if ([normalImage isKindOfClass: [NSImage class]]) {
-                [NS_EXTRA(NSCell, self)->_image release];
-                NS_EXTRA(NSCell, self)->_image = normalImage;
+            if ([alternateImageOrFont isKindOfClass:[NSButtonImageSource class]]) {
+                _alternateImage = alternateImageOrFont;
+            } else if ([alternateImageOrFont isKindOfClass:[NSFont class]]) {
+                _keyEquivalentFont = alternateImageOrFont;
             } else {
-                [normalImage release];
+                [alternateImageOrFont release];
             }
-        }
-        _normalImage = [NS_EXTRA(NSCell, self)->_image retain];
 
-        // The slot after the key equivalent and image holds the alternate image, a
-        // button image source standing for both images, or the key equivalent font.
-        [NS_EXTRA(NSButtonCell, self)->_alternateImage release];
-        NS_EXTRA(NSButtonCell, self)->_alternateImage = nil;
-        if ([alternateImageOrFont isKindOfClass: [NSButtonImageSource class]]) {
-            [NS_EXTRA(NSCell, self)->_image release];
-            NS_EXTRA(NSCell, self)->_image = [[alternateImageOrFont normalImage] retain];
-            [_normalImage release];
-            _normalImage = [NS_EXTRA(NSCell, self)->_image retain];
-            NS_EXTRA(NSButtonCell, self)->_alternateImage = [[alternateImageOrFont alternateImage] retain];
-        } else if ([alternateImageOrFont isKindOfClass: [NSImage class]]) {
-            NS_EXTRA(NSButtonCell, self)->_alternateImage = [alternateImageOrFont retain];
-        } else if ([alternateImageOrFont isKindOfClass: [NSFont class]] && NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont == nil) {
-            NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont = [alternateImageOrFont retain];
-        }
-        [alternateImageOrFont release];
+            // Title is in the _objectValue decoded in NSCell
+            NSString* stringValue = [self stringValue];
+            if ([stringValue length] > 0) {
+                [self setTitle: stringValue];
+            }
 
-        // The title is the object value decoded by NSCell.
-        NSString *stringValue = [self stringValue];
-        if ([stringValue length] > 0) {
-            [self setTitle: stringValue];
+            [self setPeriodicDelay: periodicDelay / 1000.0f
+                          interval: periodicInterval / 1000.0f];
+
+            flags &= 0xfeffffff;
         }
 
         if (version <= 36) {
@@ -519,43 +406,35 @@ static const CGFloat kImageMargin = 2.;
                     flags &= 0xB70000;
                 }
             }
+
+            [self _applyButtonCellAppleFlags: flags flags2: flags2];
+
+            [self setKeyEquivalentModifierMask: keyEquivModMask];
+        } else {
+            [self _applyButtonCellAppleFlags: flags flags2: flags2];
         }
 
-        [self _applyButtonCellAppleFlags: flags flags2: flags2];
-        [self setKeyEquivalentModifierMask: keyEquivModMask];
-
-        // The object value holds the state (NSCell decoded the title there), as after
-        // keyed decoding.
-        [self setIntValue: NS_EXTRA(NSCell, self)->_state];
+        if (version < 58) {
+            [self setKeyEquivalentModifierMask: keyEquivModMask];
+        }
+        // TODO: set alternate image based on buttonType
     }
     return self;
 }
 
-// QUIRK: a new button cell highlights by pushing in, changing its gray and changing its background (highlightsBy
-// 14) whichever initializer made it, and repeats (for continuous buttons) after 0.4 seconds every 0.075 seconds.
-// Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2) of cells made with -init,
-// -initTextCell:, -initImageCell: and by NSButton, and of an archived cell's NSPeriodicDelay and
-// NSPeriodicInterval keys (400 and 75, in milliseconds); vd-upstream/mac-probes/aqua-leftovers-buttoncell.m.
-// Test: test_quirk_button_cell_highlight_defaults in tests/appkit-button-cell-highlights.m
-- (void) _applyDefaultHighlightingAndRepeat {
-    NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSPushInCellMask | NSChangeGrayCellMask | NSChangeBackgroundCellMask;
-    NS_EXTRA(NSButtonCell, self)->_periodicDelay = 0.4f;
-    NS_EXTRA(NSButtonCell, self)->_periodicInterval = 0.075f;
-}
-
 - initTextCell: (NSString *) string {
     [super initTextCell: string];
-    NS_EXTRA(NSCell, self)->_titleOrAttributedTitle = [string copy];
+    _titleOrAttributedTitle = [string copy];
     _alternateTitle = @"";
-    NS_EXTRA(NSButtonCell, self)->_imagePosition = NSNoImage;
-    [self _applyDefaultHighlightingAndRepeat];
-    NS_EXTRA(NSButtonCell, self)->_showsStateBy = 0;
-    NS_EXTRA(NSButtonCell, self)->_isTransparent = NO;
-    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = NO;
-    NS_EXTRA(NSButtonCell, self)->_alternateImage = nil;
+    _imagePosition = NSNoImage;
+    _highlightsBy = NSPushInCellMask;
+    _showsStateBy = 0;
+    _isTransparent = NO;
+    _imageDimsWhenDisabled = NO;
+    _alternateImage = nil;
     _keyEquivalent = @"";
-    NS_EXTRA(NSButtonCell, self)->_keyEquivalentModifierMask = 0;
-    NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside = NO;
+    _keyEquivalentModifierMask = 0;
+    _showsBorderOnlyWhileMouseInside = NO;
 
     [self setBordered: YES];
     [self setBezeled: YES];
@@ -567,9 +446,8 @@ static const CGFloat kImageMargin = 2.;
 
 - initImageCell: (NSImage *) image {
     [super initImageCell: image];
-    NS_EXTRA(NSCell, self)->_titleOrAttributedTitle = @""; // empty string, not nil
-    NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageOnly;
-    [self _applyDefaultHighlightingAndRepeat];
+    _titleOrAttributedTitle = @""; // empty string, not nil
+    _imagePosition = NSImageOnly;
     [self setObjectValue: [NSNumber numberWithBool: NO]];
 
     return self;
@@ -580,35 +458,33 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) dealloc {
-    [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle release];
+    [_titleOrAttributedTitle release];
     [_normalImage release];
     [_alternateTitle release];
-    [NS_EXTRA(NSButtonCell, self)->_alternateImage release];
+    [_alternateImage release];
     [_keyEquivalent release];
     [_sound release];
-    [NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont release];
-    [NS_EXTRA(NSButtonCell, self)->_backgroundColor release];
-    NS_EXTRA_FREE(NSButtonCell, self);
+    [_keyEquivalentFont release];
+    [_backgroundColor release];
     [super dealloc];
 }
 
 - copyWithZone: (NSZone *) zone {
     NSButtonCell *result = [super copyWithZone: zone];
-    NS_EXTRA_COPY(NSButtonCell, result, self);
 
-    NS_EXTRA(NSCell, result)->_titleOrAttributedTitle = [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle copy];
+    result->_titleOrAttributedTitle = [_titleOrAttributedTitle copy];
     result->_alternateTitle = [_alternateTitle copy];
-    NS_EXTRA(NSButtonCell, result)->_alternateImage = [NS_EXTRA(NSButtonCell, self)->_alternateImage retain];
+    result->_alternateImage = [_alternateImage retain];
     result->_keyEquivalent = [_keyEquivalent copy];
     result->_sound = [_sound retain];
-    NS_EXTRA(NSButtonCell, result)->_keyEquivalentFont = [NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont retain];
-    NS_EXTRA(NSButtonCell, result)->_backgroundColor = [NS_EXTRA(NSButtonCell, self)->_backgroundColor retain];
+    result->_keyEquivalentFont = [_keyEquivalentFont retain];
+    result->_backgroundColor = [_backgroundColor retain];
 
     return result;
 }
 
 - (BOOL) isTransparent {
-    return NS_EXTRA(NSButtonCell, self)->_isTransparent;
+    return _isTransparent;
 }
 
 - (NSString *) keyEquivalent {
@@ -616,32 +492,34 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (NSCellImagePosition) imagePosition {
-    return NS_EXTRA(NSButtonCell, self)->_imagePosition;
+    return _imagePosition;
 }
 
 - (NSString *) title {
-    if ([NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSAttributedString class]])
-        return [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle string];
+    if ([_titleOrAttributedTitle isKindOfClass: [NSAttributedString class]])
+        return [_titleOrAttributedTitle string];
     else
-        return NS_EXTRA(NSCell, self)->_titleOrAttributedTitle;
+        return _titleOrAttributedTitle;
 }
 
 - (NSString *) alternateTitle {
+    if ([_alternateTitle isKindOfClass: [NSAttributedString class]])
+        return [(NSAttributedString *) _alternateTitle string];
     return _alternateTitle;
 }
 
 - (NSImage *) alternateImage {
-    return NS_EXTRA(NSButtonCell, self)->_alternateImage;
+    return _alternateImage;
 }
 
 - (NSAttributedString *) attributedTitle {
-    if (NS_EXTRA(NSCell, self)->_titleOrAttributedTitle == nil) {
+    if (_titleOrAttributedTitle == nil) {
         // attributedTitle is explicitly documented to return an empty
         // attributed string when title is nil
         return [[NSAttributedString alloc] initWithString: @""];
-    } else if ([NS_EXTRA(NSCell, self)->_titleOrAttributedTitle
+    } else if ([_titleOrAttributedTitle
                        isKindOfClass: [NSAttributedString class]])
-        return NS_EXTRA(NSCell, self)->_titleOrAttributedTitle;
+        return _titleOrAttributedTitle;
     else {
         NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
         NSMutableParagraphStyle *paraStyle =
@@ -652,8 +530,8 @@ static const CGFloat kImageMargin = 2.;
         if (font != nil)
             [attributes setObject: font forKey: NSFontAttributeName];
 
-        [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
-        [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+        [paraStyle setLineBreakMode: _lineBreakMode];
+        [paraStyle setAlignment: _textAlignment];
         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
         if ([self isEnabled])
@@ -670,6 +548,9 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (NSAttributedString *) attributedAlternateTitle {
+    if ([_alternateTitle isKindOfClass: [NSAttributedString class]])
+        return (NSAttributedString *) _alternateTitle;
+
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
     NSMutableParagraphStyle *paraStyle =
             [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
@@ -679,8 +560,8 @@ static const CGFloat kImageMargin = 2.;
     if (font != nil)
         [attributes setObject: font forKey: NSFontAttributeName];
 
-    [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
-    [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [paraStyle setLineBreakMode: _lineBreakMode];
+    [paraStyle setAlignment: _textAlignment];
     [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
     if ([self isEnabled])
@@ -690,43 +571,36 @@ static const CGFloat kImageMargin = 2.;
         [attributes setObject: [NSColor disabledControlTextColor]
                        forKey: NSForegroundColorAttributeName];
 
-    return [[[NSAttributedString alloc] initWithString: [self alternateTitle]
+    NSString *alternateTitle = [self alternateTitle];
+    if (alternateTitle == nil)
+        alternateTitle = @"";
+    return [[[NSAttributedString alloc] initWithString: alternateTitle
                                             attributes: attributes]
             autorelease];
 }
 
 - (int) highlightsBy {
-    return NS_EXTRA(NSButtonCell, self)->_highlightsBy;
+    return _highlightsBy;
 }
 
 - (int) showsStateBy {
-    return NS_EXTRA(NSButtonCell, self)->_showsStateBy;
+    return _showsStateBy;
 }
 
 - (BOOL) imageDimsWhenDisabled {
-    return NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled;
+    return _imageDimsWhenDisabled;
 }
 
 - (unsigned) keyEquivalentModifierMask {
-    return NS_EXTRA(NSButtonCell, self)->_keyEquivalentModifierMask;
+    return _keyEquivalentModifierMask;
 }
 
 - (NSBezelStyle) bezelStyle {
-    return NS_EXTRA(NSButtonCell, self)->_bezelStyle;
+    return _bezelStyle;
 }
 
 - (BOOL) showsBorderOnlyWhileMouseInside {
-    return NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside;
-}
-
-- (BOOL) imageHugsTitle {
-    return NS_EXTRA(NSButtonCell, self)->_imageHugsTitle;
-}
-
-// Only the layout of an image to the left or right of the title changes; see -drawInteriorWithFrame:inView:.
-- (void) setImageHugsTitle: (BOOL) hugs {
-    NS_EXTRA(NSButtonCell, self)->_imageHugsTitle = hugs;
-    [(NSControl *) [self controlView] updateCell: self];
+    return _showsBorderOnlyWhileMouseInside;
 }
 
 - (NSSound *) sound {
@@ -734,41 +608,39 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (NSGradientType) gradientType {
-    return NS_EXTRA(NSButtonCell, self)->_gradientType;
+    return _gradientType;
 }
 
 - (NSImageScaling) imageScaling {
-    return NS_EXTRA(NSButtonCell, self)->_imageScaling;
+    return _imageScaling;
 }
 
 - (BOOL) isOpaque {
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle)
+    if (_bezelStyle == NSDisclosureBezelStyle)
         return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedSquareBezelStyle)
+    if (_bezelStyle == NSTexturedSquareBezelStyle)
         return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle)
+    if (_bezelStyle == NSTexturedRoundedBezelStyle)
         return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSShadowlessSquareBezelStyle)
+    if (_bezelStyle == NSShadowlessSquareBezelStyle)
         return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRecessedBezelStyle)
-        return NO;
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSBezelStyleHelpButton)
+    if (_bezelStyle == NSRecessedBezelStyle)
         return NO;
 
     return ![self isTransparent] && [self isBordered];
 }
 
 - (NSFont *) keyEquivalentFont {
-    return NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont;
+    return _keyEquivalentFont;
 }
 
 - (NSColor *) backgroundColor {
-    return NS_EXTRA(NSButtonCell, self)->_backgroundColor;
+    return _backgroundColor;
 }
 
 - (void) getPeriodicDelay: (float *) delay interval: (float *) interval {
-    *delay = NS_EXTRA(NSButtonCell, self)->_periodicDelay;
-    *interval = NS_EXTRA(NSButtonCell, self)->_periodicInterval;
+    *delay = _periodicDelay;
+    *interval = _periodicInterval;
 }
 
 - (NSControlStateValue) state {
@@ -776,7 +648,7 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setTransparent: (BOOL) flag {
-    NS_EXTRA(NSButtonCell, self)->_isTransparent = flag;
+    _isTransparent = flag;
 }
 
 - (void) setKeyEquivalent: (NSString *) keyEquivalent {
@@ -786,27 +658,13 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setImagePosition: (NSCellImagePosition) position {
-    NS_EXTRA(NSButtonCell, self)->_imagePosition = position;
-}
-
-- (void) setImage: (NSImage *) image {
-    [super setImage: image];
-    // QUIRK: giving a button cell an image while its image position is
-    // NSNoImage changes the position to NSImageOnly, so the image shows; a
-    // position set before is kept. Not documented. Evidence: black-box
-    // observation on macOS 10.14.4 and 26.7.3 (tier 2), e.g. a new
-    // -[NSButton initWithFrame:] button reports NSImageOnly after -setImage:.
-    // macOS 26 does not do it again once NSNoImage was set explicitly;
-    // 10.14.4 does, which is followed here.
-    // Test: tests/appkit-button-image-position.m (test_quirk_set_image_shows_image)
-    if (image != nil && NS_EXTRA(NSButtonCell, self)->_imagePosition == NSNoImage)
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageOnly;
+    _imagePosition = position;
 }
 
 - (void) setTitle: (NSString *) title {
     title = [title copy];
-    [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle release];
-    NS_EXTRA(NSCell, self)->_titleOrAttributedTitle = title;
+    [_titleOrAttributedTitle release];
+    _titleOrAttributedTitle = title;
 }
 
 - (void) setAlternateTitle: (NSString *) title {
@@ -817,34 +675,36 @@ static const CGFloat kImageMargin = 2.;
 
 - (void) setAlternateImage: (NSImage *) image {
     image = [image retain];
-    [NS_EXTRA(NSButtonCell, self)->_alternateImage release];
-    NS_EXTRA(NSButtonCell, self)->_alternateImage = image;
+    [_alternateImage release];
+    _alternateImage = image;
 }
 
 - (void) setAttributedTitle: (NSAttributedString *) title {
     title = [title copy];
-    [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle release];
-    NS_EXTRA(NSCell, self)->_titleOrAttributedTitle = title;
+    [_titleOrAttributedTitle release];
+    _titleOrAttributedTitle = title;
 }
 
 - (void) setAttributedAlternateTitle: (NSAttributedString *) title {
-    NSUnimplementedMethod();
+    title = [title copy];
+    [_alternateTitle release];
+    _alternateTitle = (NSString *) title;
 }
 
 - (void) setHighlightsBy: (int) type {
-    NS_EXTRA(NSButtonCell, self)->_highlightsBy = type;
+    _highlightsBy = type;
 }
 
 - (void) setShowsStateBy: (int) type {
-    NS_EXTRA(NSButtonCell, self)->_showsStateBy = type;
+    _showsStateBy = type;
 }
 
 - (void) setImageDimsWhenDisabled: (BOOL) flag {
-    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = flag;
+    _imageDimsWhenDisabled = flag;
 }
 
 - (void) setKeyEquivalentModifierMask: (unsigned) mask {
-    NS_EXTRA(NSButtonCell, self)->_keyEquivalentModifierMask = mask;
+    _keyEquivalentModifierMask = mask;
 }
 
 - (void) setState: (NSControlStateValue) value {
@@ -862,8 +722,8 @@ static const CGFloat kImageMargin = 2.;
         [super setState: 0];
 
     [[self controlView] willChangeValueForKey: @"objectValue"];
-    [NS_EXTRA(NSCell, self)->_objectValue release];
-    NS_EXTRA(NSCell, self)->_objectValue = [[NSNumber numberWithInt: [super state]] retain];
+    [_objectValue release];
+    _objectValue = [[NSNumber numberWithInt: [super state]] retain];
     [[self controlView] didChangeValueForKey: @"objectValue"];
 
     if ([[self controlView] respondsToSelector: @selector(updateCell:)])
@@ -871,57 +731,52 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setBezelStyle: (NSBezelStyle) bezelStyle {
-    NS_EXTRA(NSButtonCell, self)->_bezelStyle = bezelStyle;
+    _bezelStyle = bezelStyle;
 }
 
 - (void) setButtonType: (NSButtonType) buttonType {
     switch (buttonType) {
-    // QUIRK: highlightsBy and showsStateBy per button type are 12 and 0 for momentary light, 14 and 0 for momentary
-    // push in, 14 and 12 for push on push off (the others as before: momentary change 1 and 0, on off 12 and 12,
-    // toggle 3 and 1, switch and radio 1 and 1). Not documented. Evidence: black-box observation on macOS 10.14.4
-    // (tier 2), vd-upstream/mac-probes/aqua-leftovers-buttoncell.m. Test:
-    // test_quirk_button_cell_highlight_defaults in tests/appkit-button-cell-highlights.m
     case NSMomentaryLightButton:
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSChangeBackgroundCellMask | NSChangeGrayCellMask;
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy = NSNoCellMask;
-        NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
+        _highlightsBy = NSChangeBackgroundCellMask;
+        _showsStateBy = NSNoCellMask;
+        _imageDimsWhenDisabled = YES;
         break;
 
     case NSMomentaryPushInButton:
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSPushInCellMask | NSChangeGrayCellMask | NSChangeBackgroundCellMask;
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy = NSNoCellMask;
-        NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
+        _highlightsBy = NSPushInCellMask | NSChangeGrayCellMask;
+        _showsStateBy = NSNoCellMask;
+        _imageDimsWhenDisabled = YES;
         break;
 
     case NSMomentaryChangeButton:
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSContentsCellMask;
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy = NSNoCellMask;
-        NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
+        _highlightsBy = NSContentsCellMask;
+        _showsStateBy = NSNoCellMask;
+        _imageDimsWhenDisabled = YES;
         break;
 
     case NSPushOnPushOffButton:
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSPushInCellMask | NSChangeGrayCellMask | NSChangeBackgroundCellMask;
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy = NSChangeBackgroundCellMask | NSChangeGrayCellMask;
-        NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
+        _highlightsBy = NSPushInCellMask | NSChangeGrayCellMask;
+        _showsStateBy = NSChangeBackgroundCellMask;
+        _imageDimsWhenDisabled = YES;
         break;
 
     case NSOnOffButton:
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSChangeBackgroundCellMask | NSChangeGrayCellMask;
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy = NSChangeBackgroundCellMask | NSChangeGrayCellMask;
-        NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
+        _highlightsBy = NSChangeBackgroundCellMask | NSChangeGrayCellMask;
+        _showsStateBy = NSChangeBackgroundCellMask | NSChangeGrayCellMask;
+        _imageDimsWhenDisabled = YES;
         break;
 
     case NSToggleButton:
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSPushInCellMask | NSContentsCellMask;
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy = NSContentsCellMask;
-        NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
+        _highlightsBy = NSPushInCellMask | NSContentsCellMask;
+        _showsStateBy = NSContentsCellMask;
+        _imageDimsWhenDisabled = YES;
         break;
 
     case NSSwitchButton:
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSContentsCellMask;
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy = NSContentsCellMask;
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageLeft;
-        NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = NO;
+        _highlightsBy = NSContentsCellMask;
+        _showsStateBy = NSContentsCellMask;
+        _imagePosition = NSImageLeft;
+        _imageDimsWhenDisabled = NO;
         [self setImage: [NSImage imageNamed: @"NSSwitch"]];
         [self setAlternateImage: [NSImage imageNamed: @"NSHighlightedSwitch"]];
         [self setAlignment: NSLeftTextAlignment];
@@ -930,10 +785,10 @@ static const CGFloat kImageMargin = 2.;
         break;
 
     case NSRadioButton:
-        NS_EXTRA(NSButtonCell, self)->_highlightsBy = NSContentsCellMask;
-        NS_EXTRA(NSButtonCell, self)->_showsStateBy = NSContentsCellMask;
-        NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageLeft;
-        NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = NO;
+        _highlightsBy = NSContentsCellMask;
+        _showsStateBy = NSContentsCellMask;
+        _imagePosition = NSImageLeft;
+        _imageDimsWhenDisabled = NO;
         [self setImage: [NSImage imageNamed: @"NSRadioButton"]];
         [self setAlternateImage:
                         [NSImage imageNamed: @"NSHighlightedRadioButton"]];
@@ -947,13 +802,8 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setShowsBorderOnlyWhileMouseInside: (BOOL) show {
-    NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside = show;
-    NS_EXTRA(NSButtonCell, self)->_mouseInside = NO;
-    // The button is the one that watches the pointer (and works out where it is now), so it is told
-    // when the cell it draws changes; a cell the button does not draw is not watched at all.
-    NSView *control = [self controlView];
-    if ([control isKindOfClass: [NSButton class]] && [(NSButton *) control cell] == self)
-        [control updateTrackingAreas];
+    _showsBorderOnlyWhileMouseInside = show;
+    [[self controlView] setNeedsDisplay: YES];
 }
 
 - (void) setSound: (NSSound *) sound {
@@ -963,23 +813,23 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setGradientType: (NSGradientType) value {
-    NS_EXTRA(NSButtonCell, self)->_gradientType = value;
+    _gradientType = value;
 }
 
 - (void) setBackgroundColor: (NSColor *) value {
     value = [value copy];
-    [NS_EXTRA(NSButtonCell, self)->_backgroundColor release];
-    NS_EXTRA(NSButtonCell, self)->_backgroundColor = value;
+    [_backgroundColor release];
+    _backgroundColor = value;
 }
 
 - (void) setImageScaling: (NSImageScaling) value {
-    NS_EXTRA(NSButtonCell, self)->_imageScaling = value;
+    _imageScaling = value;
 }
 
 - (void) setKeyEquivalentFont: (NSFont *) value {
     value = [value retain];
-    [NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont release];
-    NS_EXTRA(NSButtonCell, self)->_keyEquivalentFont = value;
+    [_keyEquivalentFont release];
+    _keyEquivalentFont = value;
 }
 
 - (void) setKeyEquivalentFont: (NSString *) value size: (CGFloat) size {
@@ -988,8 +838,8 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (void) setPeriodicDelay: (float) delay interval: (float) interval {
-    NS_EXTRA(NSButtonCell, self)->_periodicDelay = delay;
-    NS_EXTRA(NSButtonCell, self)->_periodicInterval = interval;
+    _periodicDelay = delay;
+    _periodicInterval = interval;
 }
 
 - (NSAttributedString *) titleForHighlight {
@@ -1005,7 +855,7 @@ static const CGFloat kImageMargin = 2.;
 }
 
 - (NSImage *) imageForHighlight {
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle) {
+    if (_bezelStyle == NSDisclosureBezelStyle) {
 
         if ((([self highlightsBy] & NSContentsCellMask) &&
              [self isHighlighted]))
@@ -1026,13 +876,6 @@ static const CGFloat kImageMargin = 2.;
     }
 }
 
-- (BOOL) _isStockToggleImage: (NSImage *) image {
-    NSString *name = [image name];
-
-    return [name isEqualToString: @"NSSwitch"] || [name isEqualToString: @"NSHighlightedSwitch"] ||
-           [name isEqualToString: @"NSRadioButton"] || [name isEqualToString: @"NSHighlightedRadioButton"];
-}
-
 - (NSRect) imageRectForBounds: (NSRect) rect {
     // Make sure we use the same image as will be drawn!
     NSImage *image = [self imageForHighlight];
@@ -1046,19 +889,6 @@ static const CGFloat kImageMargin = 2.;
                                                               enabled: enabled
                                                                 mixed: mixed];
     }
-    NSString *name = [image name];
-
-    if ([name isEqualToString: @"NSSwitch"] || [name isEqualToString: @"NSHighlightedSwitch"] ||
-        [name isEqualToString: @"NSRadioButton"] || [name isEqualToString: @"NSHighlightedRadioButton"]) {
-        // QUIRK: the title of a check box or radio button starts 18 points from the left edge of the cell
-        // (15 at the mini size), clear of the box; its ink starts 20 points from the edge on macOS, with
-        // the glyph's own margin (a title that started further right would not fit the cell, which is as
-        // wide as the title and 18 points). Not documented. Evidence: black-box renders on macOS 10.14.4 (tier 2),
-        // regular, small and mini, equal for check boxes and radio buttons.
-        // The width of the image area is what the title is placed after.
-        // Test: appkit-button-aqua.m
-        imageSize.width = [self controlSize] == NSMiniControlSize ? 11 : 14;
-    }
     return NSMakeRect(rect.origin.x, rect.origin.y, imageSize.width,
                       imageSize.height);
 }
@@ -1067,33 +897,6 @@ static const CGFloat kImageMargin = 2.;
     return ((([self highlightsBy] & NSChangeGrayCellMask) &&
              [self isHighlighted]) ||
             (([self showsStateBy] & NSChangeGrayCellMask) && [self state]));
-}
-
-// A push button of the rounded style that highlights by pushing in, as the buttons of a nib mostly are.
-- (BOOL) _hasStockRoundedPushBezel {
-    return [self isBordered] &&
-           ![self isKindOfClass: [NSPopUpButtonCell class]] &&
-           NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRoundedBezelStyle &&
-           (NS_EXTRA(NSButtonCell, self)->_highlightsBy & NSPushInCellMask) &&
-           (NS_EXTRA(NSButtonCell, self)->_highlightsBy & NSChangeGrayCellMask) &&
-           NS_EXTRA(NSButtonCell, self)->_showsStateBy == NSNoCellMask;
-}
-
-// QUIRK: a stock rounded push button's alignment insets (the frame minus the alignment rectangle, which is also
-// where its bezel is drawn) are (top, left, bottom, right) = (4, 6, 7, 6) regular, (3, 5, 6, 5) small and
-// (0, 1, 1, 1) mini, in a view that is not flipped with the top and bottom shares swapped. Not documented.
-// Evidence: black-box observation on macOS 10.14.4 (tier 2): -alignmentRectInsets of the button and the ink
-// of a bitmap of the button's frame, at the three control sizes. Large buttons use the regular insets.
-// Test: tests/appkit-push-button-alignment-insets.m
-- (NSEdgeInsets) _roundedPushAlignmentInsets {
-    switch (NS_EXTRA(NSCell, self)->_controlSize) {
-    case NSSmallControlSize:
-        return NSEdgeInsetsMake(3, 5, 6, 5);
-    case NSMiniControlSize:
-        return NSEdgeInsetsMake(0, 1, 1, 1);
-    default:
-        return NSEdgeInsetsMake(4, 6, 7, 6);
-    }
 }
 
 - (NSRect) getControlSizeAdjustment: (BOOL) flipped {
@@ -1107,9 +910,8 @@ static const CGFloat kImageMargin = 2.;
     NSRect frame = {{0, 0}, {0, 0}};
 
     if ([self isKindOfClass: [NSComboBoxCell class]]) {
-        switch (NS_EXTRA(NSCell, self)->_controlSize) {
+        switch (_controlSize) {
         case NSRegularControlSize:
-        case NSControlSizeLarge:
             frame.size.width = 2;
             frame.size.height = 1;
             frame.origin.x = 1;
@@ -1130,9 +932,8 @@ static const CGFloat kImageMargin = 2.;
             break;
         }
     } else if ([self isKindOfClass: [NSPopUpButtonCell class]]) {
-        switch (NS_EXTRA(NSCell, self)->_controlSize) {
+        switch (_controlSize) {
         case NSRegularControlSize:
-        case NSControlSizeLarge:
             frame.size.width = 2;
             frame.size.height = 1;
             frame.origin.x = 1;
@@ -1149,15 +950,23 @@ static const CGFloat kImageMargin = 2.;
             // Mini controls don't need adjusting they're small enough already.
             break;
         }
-    } else if ([self _hasStockRoundedPushBezel]) {
-        // The bezel is the frame without the alignment insets: the frame is larger than the bezel by the room for
-        // the shadow, which is below the bezel (the insets' bottom share), so the space above is the top share.
-        NSEdgeInsets insets = [self _roundedPushAlignmentInsets];
-        frame.size.width = insets.left + insets.right;
-        frame.size.height = insets.top + insets.bottom;
-        frame.origin.x = insets.left;
-        frame.origin.y = flipped ? insets.top : insets.bottom;
-    } else if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRegularSquareBezelStyle) {
+    } else if ((_bezelStyle == NSRoundedBezelStyle) &&
+               (_highlightsBy & NSPushInCellMask) &&
+               (_highlightsBy & NSChangeGrayCellMask) &&
+               (_showsStateBy == NSNoCellMask)) {
+        switch (_controlSize) {
+        default:
+            frame.size.width = 10 - _controlSize * 2;
+            frame.size.height = 10 - _controlSize * 2;
+            frame.origin.x = 5 - _controlSize;
+            frame.origin.y =
+                    flipped ? _controlSize * 2 - 3 : 7 - _controlSize * 2;
+            break;
+
+        case NSMiniControlSize:
+            break;
+        }
+    } else if (_bezelStyle == NSRegularSquareBezelStyle) {
     }
 
     return frame;
@@ -1177,20 +986,6 @@ static const CGFloat kImageMargin = 2.;
     }
     renderDarkenBg = highlighted;
     renderOutlineShadow = highlighted || pressed;
-    // the dark look: translucent white over the window colour (lighter while highlighted or on) instead of the grays
-    BOOL dark = _isDarkDrawingAppearance();
-    CGFloat darkTopAlpha = 0.10, darkBottomAlpha = 0.14, darkStrokeAlpha = 0.25;
-    if (dark) {
-        if (pressed) {
-            darkTopAlpha = 0.4;
-            darkBottomAlpha = 0.3;
-        } else if (highlighted) {
-            darkTopAlpha = 0.18;
-            darkBottomAlpha = 0.24;
-        }
-        renderDarkenBg = NO;
-        renderOutlineShadow = NO;
-    }
 
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     CGContextSaveGState(ctx);
@@ -1212,12 +1007,6 @@ static const CGFloat kImageMargin = 2.;
                 bottomGray + (topGray - bottomGray) *
                                      ((r.origin.y - baseY) / (maxY - baseY));
         CGFloat components[4] = {g, g, g, 1.0};
-        if (dark) {
-            CGFloat t = (r.origin.y - baseY) / (maxY - baseY);
-
-            components[0] = components[1] = components[2] = 1.0;
-            components[3] = darkBottomAlpha + (darkTopAlpha - darkBottomAlpha) * t;
-        }
         CGContextSetFillColor(ctx, components);
 
         if (r.origin.y < baseY + 1.0f || r.origin.y > maxY - 1.0f) {
@@ -1250,10 +1039,6 @@ static const CGFloat kImageMargin = 2.;
     CGContextClosePath(ctx);
 
     CGFloat components[4] = {strokeGray, strokeGray, strokeGray, 1.0};
-    if (dark) {
-        components[0] = components[1] = components[2] = 1.0;
-        components[3] = darkStrokeAlpha;
-    }
     CGContextSetStrokeColor(ctx, components);
     CGContextSetLineWidth(ctx, 1.0);
 
@@ -1286,154 +1071,22 @@ static const CGFloat kImageMargin = 2.;
     CGContextRestoreGState(ctx);
 }
 
-/* Pop-up and pull-down buttons with a rounded bezel and an arrow are drawn whole by the graphics style (the
-   arrows are part of the end cap). Answers NO for every other button. */
-- (BOOL) _drawsPopUpBezelInRect: (NSRect) frame {
-    if (![self isKindOfClass: [NSPopUpButtonCell class]] ||
-        NS_EXTRA(NSButtonCell, self)->_bezelStyle != NSRoundedBezelStyle ||
-        [(NSPopUpButtonCell *) self arrowPosition] == NSPopUpNoArrow)
-        return NO;
+static void drawRoundedBezel(CGContextRef context, CGRect frame) {
+    CGFloat radius = frame.size.height / 2;
 
-    BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
-
-    [[_controlView graphicsStyle] drawPopUpButtonInRect: frame
-                                              pullsDown: [(NSPopUpButtonCell *) self pullsDown]
-                                                pressed: pressed
-                                                enabled: [self isEnabled]
-                                                 active: [[_controlView window] isKeyWindow]
-                                            controlSize: [self controlSize]];
-    return YES;
-}
-
-// The bezel styles drawn with the Aqua artwork of textured, recessed and round-rect buttons.
-- (BOOL) _hasAquaToolbarBezel {
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
-    case NSTexturedRoundedBezelStyle:
-    case NSTexturedSquareBezelStyle:
-    case NSRecessedBezelStyle:
-    case NSRoundRectBezelStyle:
-        return [self isBordered];
-    default:
-        return NO;
-    }
-}
-
-// Pressed: highlighted by a click, for buttons that show highlighting with their bezel. On: the on (or mixed)
-// state of a button that shows its state with its bezel.
-- (BOOL) _aquaBezelPressed {
-    return [self isHighlighted] &&
-           ([self highlightsBy] & (NSPushInCellMask | NSChangeGrayCellMask | NSChangeBackgroundCellMask));
-}
-
-- (BOOL) _aquaBezelOn {
-    // a pop-up button has no on state of its own (its state is that of the selected item)
-    if ([self isKindOfClass: [NSPopUpButtonCell class]])
-        return NO;
-    return [self state] != NSOffState && ([self showsStateBy] & (NSChangeGrayCellMask | NSChangeBackgroundCellMask));
-}
-
-// QUIRK: the textured rounded, recessed and round-rect bezels have a fixed height for each control size (with the
-// point below the bezel: 23, 19 and 16 points textured; 19, 17 and 15 recessed and round-rect) and are centred
-// vertically in a frame of another height, the odd point going above; the textured square bezel follows the
-// frame. Not documented. Evidence: black-box renders of NSButton in frames 14 to 32 points high on macOS 10.14.4
-// (tier 2), probe mac-probes/aqua-toolbar-2.m of the research notes.
-// Test: appkit-toolbar-controls-aqua.m (test_quirk_bezel_heights)
-- (NSRect) _aquaBezelArtworkRectForFrame: (NSRect) frame inView: (NSView *) controlView {
-    static const CGFloat textured[3] = {23, 19, 16}, recessed[3] = {19, 17, 15};
-    NSControlSize size = [self controlSize];
-    int index = size == NSSmallControlSize ? 1 : (size == NSMiniControlSize ? 2 : 0);
-    CGFloat height;
-
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
-    case NSTexturedRoundedBezelStyle:
-        height = textured[index];
-        break;
-    case NSRecessedBezelStyle:
-    case NSRoundRectBezelStyle:
-        height = recessed[index];
-        break;
-    default:
-        return frame;
-    }
-
-    CGFloat above = ceil((NSHeight(frame) - height) / 2);
-
-    frame.origin.y += [controlView isFlipped] ? above : NSHeight(frame) - height - above;
-    frame.size.height = height;
-    return frame;
-}
-
-- (void) _drawAquaToolbarBezelInFrame: (NSRect) frame inView: (NSView *) controlView {
-    NSBezelStyle bezel = NS_EXTRA(NSButtonCell, self)->_bezelStyle;
-    NSGraphicsStyle *style = [controlView graphicsStyle];
-    NSRect art = [self _aquaBezelArtworkRectForFrame: frame inView: controlView];
-    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
-    BOOL pressed = [self _aquaBezelPressed], on = [self _aquaBezelOn];
-
-    // the style draws for a view that is not flipped; in a flipped view the drawing is mirrored about the artwork
-    CGContextSaveGState(context);
-    if ([controlView isFlipped]) {
-        CGContextTranslateCTM(context, 0, 2 * art.origin.y + art.size.height);
-        CGContextScaleCTM(context, 1, -1);
-    }
-    switch (bezel) {
-    case NSTexturedRoundedBezelStyle:
-    case NSTexturedSquareBezelStyle:
-        [style drawTexturedBezelInRect: art
-                                square: bezel == NSTexturedSquareBezelStyle
-                               pressed: pressed
-                                    on: on
-                           controlSize: [self controlSize]];
-        break;
-    case NSRecessedBezelStyle:
-        // a disabled recessed button shows no bezel
-        if ([self isEnabled])
-            [style drawRecessedBezelInRect: art pressed: pressed on: on controlSize: [self controlSize]];
-        break;
-    default:
-        [style drawRoundRectBezelInRect: art filled: pressed || on enabled: [self isEnabled]];
-        break;
-    }
-    CGContextRestoreGState(context);
-}
-
-// QUIRK: with showsBorderOnlyWhileMouseInside on and the pointer outside, the help, rounded disclosure and inline
-// bezel styles still draw their border (exactly as with the property off); every other style draws what it does
-// without a border. The documentation of the property does not mention styles. Evidence: black-box renders
-// of an NSButton (empty title, 120x32 points, active key window, pointer outside the window) on macOS 26.7.3 (tier 2):
-// for those three styles the render with the property on is identical to the one with it off and differs from the
-// borderless one, for the others it is identical to the borderless one; the inline style alone was also observed on
-// macOS 26.1. Not checked on older systems.
-// Test: appkit-button-border-only-while-mouse-inside (the block over the bezel styles).
-- (BOOL) _bezelStyleKeepsBorderOutsidePointer {
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
-    case NSBezelStyleHelpButton:
-    case NSBezelStyleRoundedDisclosure:
-    case NSBezelStyleInline:
-        return YES;
-    default:
-        return NO;
-    }
+    CGContextBeginPath(context);
+    CGContextAddArc(context, CGRectGetMaxX(frame) - radius,
+                    CGRectGetMinY(frame) + radius, radius, M_PI_2, M_PI_2 * 3,
+                    YES);
+    CGContextAddArc(context, CGRectGetMinX(frame) + radius,
+                    CGRectGetMinY(frame) + radius, radius, M_PI_2 * 3, M_PI_2,
+                    YES);
+    CGContextClosePath(context);
+    CGContextFillPath(context);
 }
 
 - (void) drawBezelWithFrame: (NSRect) frame inView: (NSView *) controlView {
-    // The border is not drawn until the pointer is reported over the cell (see -[NSButton updateTrackingAreas]).
-    // Observed on macOS 26.7.3: a button of a bordered style draws exactly what a button without a border does
-    // there, and a cell drawn by a view that is not its button, which never hears of the pointer, differs from
-    // what it draws without the flag (taken to be the same hiding).
-    if (NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside &&
-        !NS_EXTRA(NSButtonCell, self)->_mouseInside &&
-        ![self _bezelStyleKeepsBorderOutsidePointer] &&
-        !(NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRecessedBezelStyle &&
-          ([self _aquaBezelOn] || [self _aquaBezelPressed])))
-        return;
-
     BOOL defaulted = ([[controlView window] defaultButtonCell] == self);
-
-    if ([self _hasAquaToolbarBezel]) {
-        [self _drawAquaToolbarBezelInFrame: frame inView: controlView];
-        return;
-    }
 
     NSRect adjustment =
             [self getControlSizeAdjustment: [controlView isFlipped]];
@@ -1442,37 +1095,9 @@ static const CGFloat kImageMargin = 2.;
     frame.origin.x += adjustment.origin.x;
     frame.origin.y += adjustment.origin.y;
 
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
+    switch (_bezelStyle) {
 
     case NSDisclosureBezelStyle:
-        break;
-
-    case NSBezelStyleHelpButton:
-        if ([self isBordered]) {
-            CGFloat side = MIN(frame.size.width, frame.size.height);
-            if (side <= 1.0)
-                break;
-            NSRect circle = NSMakeRect(NSMidX(frame) - side * 0.5, NSMidY(frame) - side * 0.5, side, side);
-            NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect: NSInsetRect(circle, 0.5, 0.5)];
-            BOOL enabled = [self isEnabled];
-            BOOL pressed = enabled && [self isHighlighted];
-            BOOL dark = _isDarkDrawingAppearance();
-            CGFloat fillWhite = dark ? (pressed ? 0.35 : 0.25) : (pressed ? 0.85 : 1.0);
-            [[NSColor colorWithCalibratedWhite: fillWhite alpha: enabled ? 0.9 : 0.45] setFill];
-            [path fill];
-            [[[NSColor controlTextColor] colorWithAlphaComponent: enabled ? 0.3 : 0.15] setStroke];
-            [path setLineWidth: 1.0];
-            [path stroke];
-            if ([self imageForHighlight] == nil) {
-                NSColor *fg = enabled ? [NSColor controlTextColor] : [NSColor disabledControlTextColor];
-                NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
-                    [NSFont systemFontOfSize: MAX(9.0, side * 0.6)], NSFontAttributeName,
-                    fg, NSForegroundColorAttributeName, nil];
-                NSAttributedString *q = [[[NSAttributedString alloc] initWithString: @"?" attributes: attrs] autorelease];
-                NSSize qsz = [q size];
-                [q drawAtPoint: NSMakePoint(floor(NSMidX(circle) - qsz.width * 0.5), floor(NSMidY(circle) - qsz.height * 0.5))];
-            }
-        }
         break;
 
     case NSRegularSquareBezelStyle:
@@ -1490,21 +1115,12 @@ static const CGFloat kImageMargin = 2.;
             else
                 top.origin.y += bottom.size.height;
 
-            if (_isDarkDrawingAppearance()) {
-                // translucent white over the window colour, lighter while pressed, with a dark frame
-                [[NSColor colorWithCalibratedWhite: 1 alpha: highlighted ? 0.36 : 0.25] set];
-                NSRectFillUsingOperation(top, NSCompositeSourceOver);
-                NSRectFillUsingOperation(bottom, NSCompositeSourceOver);
-                [[NSColor colorWithCalibratedWhite: 0 alpha: 0.2] set];
-                NSFrameRectWithWidthUsingOperation(frame, 1, NSCompositeSourceOver);
-            } else {
-                [[NSColor colorWithCalibratedWhite: topGray alpha: 1] set];
-                NSRectFill(top);
-                [[NSColor colorWithCalibratedWhite: bottomGray alpha: 1] set];
-                NSRectFill(bottom);
-                [[NSColor lightGrayColor] set];
-                NSFrameRectWithWidth(frame, 1);
-            }
+            [[NSColor colorWithCalibratedWhite: topGray alpha: 1] set];
+            NSRectFill(top);
+            [[NSColor colorWithCalibratedWhite: bottomGray alpha: 1] set];
+            NSRectFill(bottom);
+            [[NSColor lightGrayColor] set];
+            NSFrameRectWithWidth(frame, 1);
         }
         break;
 
@@ -1517,184 +1133,51 @@ static const CGFloat kImageMargin = 2.;
         }
         break;
 
-    case NSRecessedBezelStyle:
-        // drawn above when bordered
+    case NSRecessedBezelStyle:;
+        if ([self isBordered] && [self isVisuallyHighlighted]) {
+            CGContextRef context =
+                    [[NSGraphicsContext currentContext] graphicsPort];
+
+            frame.size.height--;
+            frame.origin.y += [controlView isFlipped] ? 1 : 0;
+            [[NSColor lightGrayColor] setFill];
+            drawRoundedBezel(context, frame);
+
+            frame.origin.y += [controlView isFlipped] ? -1 : 1;
+            [[NSColor darkGrayColor] setFill];
+            drawRoundedBezel(context, frame);
+
+            frame.origin.y += [controlView isFlipped] ? 0 : -1;
+            frame.size.height++;
+
+            frame = CGRectInset(frame, 1, 1.5);
+            [[NSColor grayColor] setFill];
+            drawRoundedBezel(context, frame);
+        }
         break;
 
-    default: {
-        // The graphics style draws its images for a view that is not flipped; in a flipped view they
-        // are mirrored about the frame so that they come out the right way up.
-        CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
-        BOOL mirror = [controlView isFlipped];
-
-        if (mirror) {
-            CGContextSaveGState(context);
-            CGContextTranslateCTM(context, 0, 2 * frame.origin.y + frame.size.height);
-            CGContextScaleCTM(context, 1, -1);
-        }
+    default:
         if (![self isBordered]) {
             [[_controlView graphicsStyle]
                     drawUnborderedButtonInRect: frame
                                      defaulted: defaulted];
         } else {
-            // pressed push-in buttons and default buttons are blue when drawn by the style
-            BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
-
-            if (![self _drawsPopUpBezelInRect: frame])
-                [[_controlView graphicsStyle] drawPushButtonInRect: frame
-                                                         defaulted: defaulted
-                                                           pressed: pressed || [self isVisuallyHighlighted]
-                                                           enabled: [self isEnabled]
-                                                            active: [[controlView window] isKeyWindow]];
+            if (([self highlightsBy] & NSPushInCellMask) &&
+                [self isHighlighted])
+                [[_controlView graphicsStyle]
+                        drawPushButtonPressedInRect: frame];
+            else if ([self isVisuallyHighlighted])
+                [[_controlView graphicsStyle]
+                        drawPushButtonHighlightedInRect: frame];
+            else
+                [[_controlView graphicsStyle]
+                        drawPushButtonNormalInRect: frame
+                                         defaulted: defaulted];
         }
-        if (mirror)
-            CGContextRestoreGState(context);
         break;
     }
-    }
 }
 
-- (void) drawImage: (NSImage *) image
-         withFrame: (NSRect) rect
-            inView: (NSView *) controlView
-{
-    BOOL enabled = [self isEnabled] ? YES : ![self imageDimsWhenDisabled];
-    BOOL mixed = ([self state] == NSMixedState) ? YES : NO;
-
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, rect.origin.x, rect.origin.y);
-    if ([controlView isFlipped]) {
-        CGContextTranslateCTM(ctx, 0, rect.size.height);
-        CGContextScaleCTM(ctx, 1, -1);
-    }
-    NSString *name = [image name];
-    BOOL isSwitch = [name isEqualToString: @"NSSwitch"] || [name isEqualToString: @"NSHighlightedSwitch"];
-    BOOL isRadio = [name isEqualToString: @"NSRadioButton"] || [name isEqualToString: @"NSHighlightedRadioButton"];
-    NSRect local = NSMakeRect(0, 0, rect.size.width, rect.size.height);
-
-    if (isSwitch || isRadio) {
-        // the stock check box and radio button are drawn for the cell's state and size, whichever of
-        // the images the cell's state selected. The style places the box relative to the left edge of the
-        // cell, which is where the image margin starts.
-        local.origin.x -= kImageMargin;
-        local.size.width += kImageMargin;
-        NSInteger state = [self state];
-        BOOL active = [[controlView window] isKeyWindow];
-
-        if (isSwitch)
-            [[controlView graphicsStyle] drawCheckBoxInRect: local
-                                                      state: state
-                                                highlighted: [self isHighlighted]
-                                                    enabled: [self isEnabled]
-                                                     active: active
-                                                controlSize: [self controlSize]];
-        else
-            [[controlView graphicsStyle] drawRadioButtonInRect: local
-                                                         state: state
-                                                   highlighted: [self isHighlighted]
-                                                       enabled: [self isEnabled]
-                                                        active: active
-                                                   controlSize: [self controlSize]];
-        // the box, in the coordinates of the control (the drawing is translated to the image's rectangle and mirrored
-        // in a flipped control)
-        NSBezierPath *box = [[[controlView graphicsStyle] toggleBoxPathInRect: local
-                                                                         radio: isRadio
-                                                                   controlSize: [self controlSize]] copy];
-        NSAffineTransform *toControl = [NSAffineTransform transform];
-
-        [toControl translateXBy: NSMinX(rect) yBy: [controlView isFlipped] ? NSMaxY(rect) : NSMinY(rect)];
-        if ([controlView isFlipped])
-            [toControl scaleXBy: 1 yBy: -1];
-        [box transformUsingAffineTransform: toControl];
-        objc_setAssociatedObject(self, &toggleFocusRingPathKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [box release];
-    } else if ([image isTemplate])
-        [image _drawTemplateInRect: local color: [self _templateImageColor] fraction: enabled ? 1.0 : 0.5];
-    else
-        [[controlView graphicsStyle]
-                drawButtonImage: image
-                         inRect: local
-                        enabled: enabled
-                          mixed: mixed];
-    CGContextRestoreGState(ctx);
-}
-
-// QUIRK: the title colour of textured, recessed and round-rect buttons with the light appearance. Textured: black
-// at 65% opacity, 85% while pressed, 25% disabled, and white (60% disabled) on the dark bezel of the on state.
-// Recessed: white while pressed or on, otherwise the control text colours. Round-rect: the control text colours.
-// nil means the colours of the title's attributes. Not documented. Evidence: black-box renders of NSButton on
-// macOS 10.14.4 at 1x (tier 2), the darkest title pixel over the bezel in each state, probe
-// mac-probes/aqua-toolbar.m of the research notes. Test: appkit-toolbar-controls-aqua.m (test_quirk_title_colours)
-- (NSColor *) _aquaBezelTitleColor {
-    if (![self _hasAquaToolbarBezel])
-        return nil;
-
-    BOOL enabled = [self isEnabled], pressed = [self _aquaBezelPressed], on = [self _aquaBezelOn];
-    BOOL dark = _isDarkDrawingAppearance();
-
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
-    case NSTexturedRoundedBezelStyle:
-    case NSTexturedSquareBezelStyle:
-        if (on && dark)
-            return [NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.75 : 0.35]; // dark text on the light bezel
-        if (on)
-            return [NSColor colorWithCalibratedWhite: 1 alpha: enabled ? 1 : 0.6];
-        return [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: enabled ? (pressed ? 0.85 : 0.65) : 0.25];
-    case NSRecessedBezelStyle:
-        if (dark && enabled && on && !pressed)
-            return [NSColor colorWithCalibratedWhite: 0 alpha: 0.75];
-        return (enabled && (pressed || on)) ? [NSColor whiteColor] : nil;
-    default:
-        return nil;
-    }
-}
-
-// QUIRK: the colour a template image is drawn in depends on the button. With the light appearance, black at
-// 80 % opacity on a bordered button, 60 % on a textured one (white when a textured button shows its on state
-// on its dark bezel) and 50 % without a border; half as opaque when the button is disabled. The image's own
-// colours are not used, only its coverage. Not documented beyond "template images are drawn by the control in
-// a suitable colour". Evidence: black-box renders of buttons with a template image on macOS 10.14.4 (tier 2).
-// Test: tests/appkit-template-image-tint.m (test_quirk_template_image_colours)
-- (NSColor *) _templateImageColor {
-    NSBezelStyle bezel = NS_EXTRA(NSButtonCell, self)->_bezelStyle;
-    BOOL textured = bezel == NSTexturedSquareBezelStyle || bezel == NSTexturedRoundedBezelStyle;
-    CGFloat white = _isDarkDrawingAppearance() ? 1.0 : 0.0;
-
-    if (![self isBordered])
-        return [NSColor colorWithCalibratedWhite: white alpha: 0.5];
-    if (textured) {
-        if ([self state] && ([self showsStateBy] & NSChangeBackgroundCellMask))
-            return _isDarkDrawingAppearance() ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor whiteColor];
-        return [NSColor colorWithCalibratedWhite: white alpha: 0.6];
-    }
-    return [NSColor colorWithCalibratedWhite: white alpha: 0.8];
-}
-
-- (NSRect) drawTitle: (NSAttributedString *) title
-           withFrame: (NSRect) titleRect
-              inView: (NSView *) controlView
-{
-
-    // The title is centered vertically in the frame it is given, which may be taller than the text; the
-    // rectangle it was drawn in is returned.
-    // QUIRK: not documented. Evidence: black-box observation on macOS 10.14.4 (flipped view) and 26.7.3
-    // (flipped and unflipped view) of a 40 point frame with a 13 point title: the returned rectangle is the
-    // height of the text and centered in the frame, and the ink lies in the middle rows. Mojave puts the
-    // title at the top edge in a view that is not flipped; that is not followed because buttons are views
-    // that are flipped there. Test: tests/appkit-button-cell-draw-title-centered.m
-    // (test_quirk_button_cell_title_centered)
-    NSSize textSize = [title size];
-    CGFloat textHeight = MIN(ceil(textSize.height), titleRect.size.height);
-    titleRect.origin.y += floor((titleRect.size.height - textHeight) / 2 + 0.5);
-    titleRect.size.height = textHeight;
-
-    [title _clipAndDrawInRect: titleRect];
-
-    return titleRect; // FIXME: wrong value
-}
-
-// This function is duplicated in NSImageCell, consolidate
 static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
                                          NSImageScaling scaling)
 {
@@ -1731,14 +1214,72 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     }
 }
 
+- (void) drawImage: (NSImage *) image
+         withFrame: (NSRect) rect
+            inView: (NSView *) controlView
+{
+    BOOL enabled = [self isEnabled] ? YES : ![self imageDimsWhenDisabled];
+    BOOL mixed = ([self state] == NSMixedState) ? YES : NO;
+
+    // The image keeps its own size in the middle of a larger frame.
+    NSSize size = [[controlView graphicsStyle] sizeOfButtonImage: image
+                                                         enabled: enabled
+                                                           mixed: mixed];
+    size = scaledImageSizeInFrameSize(size, rect.size, [self imageScaling]);
+    rect.origin.x += floor((rect.size.width - size.width) / 2);
+    rect.origin.y += floor((rect.size.height - size.height) / 2);
+    rect.size = size;
+
+    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, rect.origin.x, rect.origin.y);
+    if ([controlView isFlipped]) {
+        CGContextTranslateCTM(ctx, 0, rect.size.height);
+        CGContextScaleCTM(ctx, 1, -1);
+    }
+    [[controlView graphicsStyle]
+            drawButtonImage: image
+                     inRect: NSMakeRect(0, 0, rect.size.width, rect.size.height)
+                    enabled: enabled
+                      mixed: mixed];
+    CGContextRestoreGState(ctx);
+}
+
+- (NSRect) drawTitle: (NSAttributedString *) title
+           withFrame: (NSRect) titleRect
+              inView: (NSView *) controlView
+{
+
+    [title _clipAndDrawInRect: titleRect];
+
+    BOOL drawDottedRect = NO;
+
+    if ([[controlView window] firstResponder] == controlView) {
+
+        if ([controlView isKindOfClass: [NSMatrix class]]) {
+            NSMatrix *matrix = (NSMatrix *) controlView;
+
+            drawDottedRect = ([matrix keyCell] == self) ? YES : NO;
+        } else if ([controlView isKindOfClass: [NSControl class]]) {
+            NSControl *control = (NSControl *) controlView;
+
+            drawDottedRect = ([control selectedCell] == self) ? YES : NO;
+        }
+    }
+
+    if (drawDottedRect)
+        NSDottedFrameRect(NSInsetRect(titleRect, 1, 1));
+
+    return titleRect; // FIXME: wrong value
+}
+
+// This function is duplicated in NSImageCell, consolidate
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) controlView {
     /* This method gets the original button frame. We have to compensate for
        borders. There is some duplication of rect calculation which can be split
        out
      */
     BOOL defaulted = ([[controlView window] defaultButtonCell] == self);
-    // The title area of a pop-up button is measured from the whole frame, not from the bezel's.
-    NSRect wholeFrame = frame;
     NSRect adjustment =
             [self getControlSizeAdjustment: [controlView isFlipped]];
     frame.size.width -= adjustment.size.width;
@@ -1746,39 +1287,17 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     frame.origin.x += adjustment.origin.x;
     frame.origin.y += adjustment.origin.y;
 
-    if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle)
+    if (_bezelStyle == NSDisclosureBezelStyle)
         ;
-    else if ([self isBordered])
+    else if (![self isBordered]) {
+        if (defaulted)
+            frame = NSInsetRect(frame, 1, 1);
+    } else {
         frame = NSInsetRect(frame, 2, 2);
+    }
 
     NSAttributedString *title = [self titleForHighlight];
     NSImage *image = [self imageForHighlight];
-
-    // QUIRK: the title of a plain-text rounded push button is white on the blue bezel of a default button in an
-    // active window or of a pressed button. Evidence: black-box renders on macOS 10.14.4 (tier 2).
-    // Test: appkit-button-aqua.m
-    if ([self isBordered] && image == nil && [title length] > 0 &&
-        NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRoundedBezelStyle &&
-        [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]] && [self isEnabled]) {
-        BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
-
-        if (pressed || (defaulted && [[controlView window] isKeyWindow])) {
-            NSMutableAttributedString *white = [[title mutableCopy] autorelease];
-
-            [white addAttribute: NSForegroundColorAttributeName
-                          value: [NSColor whiteColor]
-                          range: NSMakeRange(0, [white length])];
-            title = white;
-        }
-    }
-    NSColor *aquaTitleColor = [self _aquaBezelTitleColor];
-    if (aquaTitleColor != nil && [title length] > 0 &&
-        [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]]) {
-        NSMutableAttributedString *colored = [[title mutableCopy] autorelease];
-
-        [colored addAttribute: NSForegroundColorAttributeName value: aquaTitleColor range: NSMakeRange(0, [colored length])];
-        title = colored;
-    }
     BOOL enabled = [self isEnabled] ? YES : ![self imageDimsWhenDisabled];
     BOOL mixed = ([self state] == NSMixedState) ? YES : NO;
     NSRect imageRect = [self imageRectForBounds: frame];
@@ -1786,12 +1305,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     NSPoint imageOrigin = imageRect.origin;
     NSSize titleSize = [title size];
     NSRect titleRect = [self titleRectForBounds: frame];
-    if ([self isKindOfClass: [NSPopUpButtonCell class]]) {
-        NSRect whole = [self titleRectForBounds: wholeFrame];
-
-        titleRect.origin.x = whole.origin.x;
-        titleRect.size.width = whole.size.width;
-    }
     BOOL drawImage = YES, drawTitle = YES;
     NSCellImagePosition imagePosition = [self imagePosition];
 
@@ -1812,27 +1325,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     titleRect.origin.y += floor((titleRect.size.height - titleSize.height) / 2);
     titleRect.size.height = titleSize.height;
 
-    // With imageHugsTitle, an image to the left or right of the title and the title are one group (when the cell is
-    // wider than the group), instead of the image being at the cell's edge. The group is placed as the title is: at the
-    // left edge, centered or at the right edge for a left, centered or right aligned cell. On macOS 26.7.3 an
-    // unbordered and a bordered button give exactly that for all three alignments (black-box renders of a 16 point image
-    // next to a one word title, test: appkit-button-image-hugs-title); macOS 10.14.4 draws the same with and without
-    // the flag, so the flag only changes what is drawn where the contract says it does.
-    CGFloat hugSlack = frame.size.width - (imageSize.width + 4 + titleSize.width);
-    CGFloat hugLeft;
-    switch ([self alignment]) {
-    case NSRightTextAlignment:
-        hugLeft = frame.origin.x + hugSlack - kImageMargin;
-        break;
-    case NSCenterTextAlignment:
-        hugLeft = frame.origin.x + floor(hugSlack / 2);
-        break;
-    default:
-        hugLeft = frame.origin.x + kImageMargin;
-        break;
-    }
-    BOOL hugsTitle = NS_EXTRA(NSButtonCell, self)->_imageHugsTitle && hugSlack >= 0;
-
     switch (imagePosition) {
 
     case NSNoImage:
@@ -1845,33 +1337,13 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
 
     case NSImageLeft:
         imageOrigin.x = frame.origin.x + kImageMargin;
-        // a pop-up button without an image has no image area: its title area is already placed (see
-        // -[NSPopUpButtonCell titleRectForBounds:])
-        if (image == nil && [self isKindOfClass: [NSPopUpButtonCell class]])
-            break;
-        if (hugsTitle) {
-            imageOrigin.x = hugLeft;
-            titleRect.origin.x = hugLeft + imageSize.width + 4;
-            titleRect.size.width = ceil(titleSize.width);
-            break;
-        }
         titleRect.origin.x += imageSize.width + 4;
         titleRect.size.width -= imageSize.width + 4;
-        if ([self _isStockToggleImage: image])
-            // a cell is as wide as its title and 18 points; the title may use the room the margin to the
-            // right of it leaves, so that it is not truncated by the width of the image area
-            titleRect.size.width += 4;
         break;
 
     case NSImageRight:
         imageOrigin.x = frame.origin.x + (frame.size.width - imageSize.width) -
                         kImageMargin;
-        if (hugsTitle) {
-            titleRect.origin.x = hugLeft;
-            titleRect.size.width = ceil(titleSize.width);
-            imageOrigin.x = hugLeft + titleRect.size.width + 4;
-            break;
-        }
         titleRect.size.width -= (imageSize.width + 4);
         break;
 
@@ -1897,8 +1369,17 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         break;
     }
 
-    // the textured, recessed and round-rect bezels do not move their content while pressed
-    if ([self isBordered] && ![self _hasAquaToolbarBezel]) {
+    if (![self isBordered]) {
+        if ([self isVisuallyHighlighted]) {
+            [[NSColor whiteColor] setFill];
+            NSRectFill(frame);
+        }
+    }
+
+    const BOOL isTextured = (_bezelStyle == NSTexturedSquareBezelStyle ||
+                             _bezelStyle == NSTexturedRoundedBezelStyle);
+
+    if ([self isBordered] && !isTextured) {
         if (([self highlightsBy] & NSPushInCellMask) && [self isHighlighted]) {
             imageOrigin.x += 1;
             imageOrigin.y += [controlView isFlipped] ? 1 : -1;
@@ -1913,8 +1394,58 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         [self drawImage: image withFrame: rect inView: controlView];
     }
 
-    if (drawTitle &&
-        !([self isBordered] && NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSBezelStyleHelpButton)) {
+    if (drawTitle) {
+        if (isTextured && [title length]) {
+            // FIXME: use shadow in attributed string and implement shadow text
+            // drawing
+            const BOOL pressed = [self state] && ([self showsStateBy] &
+                                                  NSChangeBackgroundCellMask);
+            const CGFloat fgGray = (pressed) ? 0.98 : 0.0;
+            const CGFloat fgGrayDisabled = 0.5;
+            const CGFloat shadowGray = (pressed) ? 0.07 : 0.93;
+            const CGFloat shadowAlpha = ([self isHighlighted]) ? 0.15 : 0.25;
+            NSString *baseTitle = [NSString stringWithString: [title string]];
+            NSMutableDictionary *shadowAttrs =
+                    [[[title attributesAtIndex: 0
+                                effectiveRange: NULL] mutableCopy] autorelease];
+
+            if (titleRect.origin.y >
+                frame.origin.y + 1) { // only draw the shadow if it doesn't come
+                                      // too close to the edge
+                [shadowAttrs
+                        setObject: [NSColor colorWithDeviceRed: shadowGray
+                                                         green: shadowGray
+                                                          blue: shadowGray
+                                                         alpha: shadowAlpha]
+                           forKey: NSForegroundColorAttributeName];
+
+                NSAttributedString *shadowTitle = [[[NSAttributedString alloc]
+                        initWithString: baseTitle
+                            attributes: shadowAttrs] autorelease];
+                NSRect shadowRect = NSOffsetRect(titleRect, 0, 1);
+
+                [shadowTitle _clipAndDrawInRect: shadowRect];
+            }
+
+            NSMutableDictionary *fgAttrs =
+                    [[shadowAttrs mutableCopy] autorelease];
+            if ([self isEnabled])
+                [fgAttrs setObject: [NSColor colorWithDeviceRed: fgGray
+                                                          green: fgGray
+                                                           blue: fgGray
+                                                          alpha: 1.0]
+                            forKey: NSForegroundColorAttributeName];
+            else
+                [fgAttrs setObject: [NSColor colorWithDeviceRed: fgGrayDisabled
+                                                          green: fgGrayDisabled
+                                                           blue: fgGrayDisabled
+                                                          alpha: 1.0]
+                            forKey: NSForegroundColorAttributeName];
+            title = [[[NSAttributedString alloc] initWithString: baseTitle
+                                                     attributes: fgAttrs]
+                    autorelease];
+        }
+
         [self drawTitle: title withFrame: titleRect inView: controlView];
     }
 }
@@ -1922,11 +1453,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
 - (NSSize) cellSize {
     NSSize result = NSMakeSize(0, 0);
     NSAttributedString *title = [self attributedTitle];
-    // Disclosure buttons draw a built-in glyph even when image is nil.
-    // Measure that glyph, keeping the size independent of the current state.
-    NSImage *image = NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle
-            ? [NSImage imageNamed: @"NSButtonCell_disclosure_normal"]
-            : [self image];
+    NSImage *image = [self image];
     BOOL enabled = [self isEnabled] ? YES : ![self imageDimsWhenDisabled];
     BOOL mixed = ([self state] == NSMixedState) ? YES : NO;
     NSSize imageSize, titleSize;
@@ -1945,7 +1472,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     } else {
         titleSize = [title size];
     }
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle ? NSImageOnly : [self imagePosition]) {
+    switch ([self imagePosition]) {
 
     case NSNoImage:
         result = titleSize;
@@ -1973,14 +1500,19 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         break;
     }
 
+    // A button without a title or an image still has the height of a line
+    if ([self isBordered] || [self isBezeled]) {
+        NSFont *font = [self font];
+        result.height = MAX(result.height,
+                            ceil([font ascender] - [font descender]));
+    }
+
     // Add some margin
     result.width += 4;
     if ([self isBordered] || [self isBezeled]) {
         result.width += 4;
         result.height += 4;
     }
-
-    [self _applyStockButtonMetricsToSize: &result titleWidth: titleSize.width];
 
     NSRect adjustment = [self getControlSizeAdjustment: NO];
     result.width += adjustment.size.width;
@@ -1989,245 +1521,15 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     return result;
 }
 
-- (NSSize) cellSizeForBounds: (NSRect) rect {
-    NSSize result = [super cellSizeForBounds: rect];
-
-    if (![self isKindOfClass: [NSPopUpButtonCell class]] &&
-        [self isBordered] &&
-        NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRoundedBezelStyle) {
-        CGFloat pushH = roundedPushHeightForControlSize(NS_EXTRA(NSCell, self)->_controlSize);
-        CGFloat minHeight = pushH + [self getControlSizeAdjustment: NO].size.height;
-
-        result.height = MAX(result.height, minHeight);
-    }
-
-    return result;
-}
-
-// QUIRK: a rounded push button, a checkbox and a radio button have a size of their own derived from the
-// title width: the title width plus a fixed amount per control size, rounded up. A push button also has a
-// fixed height per control size. Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2)
-// of the intrinsic content size with titles of 0 to 196 points at the three control sizes (26.7.3 differs
-// and is not followed for regular/small/mini); large (28pt, macOS 11+) and extra-large (36pt, macOS 26+)
-// heights follow their public control-size metrics. The amounts are 28, 16 and 22 for push buttons (regular,
-// small, mini; heights 21, 18, 15, 28, 36), 18, 17 and 16 for checkboxes and 19, 19 and 17 for radio buttons.
-// Image-only switches/radios without a title take 14x14, 12x12, and 10x10 points (macOS 10.14.4, tier 2).
-// Test: tests/appkit-button-stock-intrinsic-size.m, tests/appkit-button-metrics-events.m
-- (void) _applyStockButtonMetricsToSize: (NSSize *) size titleWidth: (CGFloat) titleWidth {
-    static const CGFloat pushPadding[3] = {28, 16, 22};
-    NSControlSize controlSize = NS_EXTRA(NSCell, self)->_controlSize;
-    int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
-    CGFloat pushH = roundedPushHeightForControlSize(controlSize);
-    NSImage *image = [self image];
-    BOOL isBorderedRoundedPush = NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRoundedBezelStyle &&
-                                 [self isBordered] &&
-                                 ![self isKindOfClass: [NSPopUpButtonCell class]];
-
-    if (image == nil) {
-        // QUIRK: a help button without an image is 25 x 25 points regular, 18 x 19 small and 16 x 17 mini.
-        // Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2) of -cellSize of a
-        // NSBezelStyleHelpButton button at the three control sizes; 26.7.3 gives 24, 20 and 16 square and is
-        // not followed. Test: tests/appkit-dark-appearance-drawing.m
-        if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSBezelStyleHelpButton) {
-            static const CGFloat helpWidth[3] = {25, 18, 16};
-            static const CGFloat helpHeight[3] = {25, 19, 17};
-            size->width = helpWidth[index];
-            size->height = helpHeight[index];
-            return;
-        }
-
-        if (!isBorderedRoundedPush)
-            return;
-        if ([self imagePosition] == NSImageOnly) {
-            size->width = MAX(size->width, pushPadding[index]);
-            size->height = MAX(size->height, pushH);
-            return;
-        }
-        size->width = ceil(titleWidth + pushPadding[index]);
-        size->height = pushH;
-        return;
-    }
-
-    static const CGFloat switchPadding[3] = {18, 17, 16};
-    static const CGFloat radioPadding[3] = {19, 19, 17};
-    BOOL isSwitch = [[image name] isEqualToString: @"NSSwitch"];
-    BOOL isRadio = [[image name] isEqualToString: @"NSRadioButton"];
-
-    if ((isSwitch || isRadio) && [self imagePosition] == NSImageLeft) {
-        NSEdgeInsets insets = [self _toggleAlignmentInsets];
-
-        // QUIRK: the cell of a check box or radio button is as wide as the title plus the padding above and the
-        // alignment insets (so its intrinsic width stays the title width plus the padding), and 18 points high at
-        // every control size; the intrinsic height is that minus the insets. Not documented. Evidence: black-box
-        // observation on macOS 10.14.4 (tier 2): -cellSize of check boxes and radio buttons with titles of
-        // several widths at the three control sizes (vd-upstream/mac-probes/aqua-leftovers-metrics.m); 26.7.3
-        // differs and is not followed. Test: test_quirk_toggle_metrics in tests/appkit-toggle-metrics.m
-        size->width = ceil(titleWidth + (isSwitch ? switchPadding[index] : radioPadding[index])) + insets.left + insets.right;
-        size->height = 18;
-    } else if ((isSwitch || isRadio) && [self imagePosition] == NSImageOnly) {
-        // QUIRK: the cell of an image-only check box or radio button is 18 x 18 points at every control size
-        // (the intrinsic size is that minus the alignment insets). Not documented. Evidence: black-box
-        // observation on macOS 10.14.4 (tier 2): -cellSize of image-only check boxes and radio buttons at the
-        // three control sizes; 26.7.3 differs and is not followed. Test: tests/appkit-button-metrics-events.m
-        size->width = 18;
-        size->height = 18;
-    } else if (isBorderedRoundedPush) {
-        size->height = MAX(size->height, pushH);
-    }
-}
-
-// 0 for a button that is not a stock check box or radio button, 1 for a check box and 2 for a radio button.
-- (int) _stockToggleKind {
-    NSString *name = [[self image] name];
-
-    if ([name isEqualToString: @"NSSwitch"])
-        return 1;
-    if ([name isEqualToString: @"NSRadioButton"])
-        return 2;
-    return 0;
-}
-
-// QUIRK: the alignment insets (top, left, bottom, right) of a check box are (2, 2, 2, 2) regular, (3, 3, 3, 2)
-// small and (5, 4, 3, 2) mini, those of a radio button (1, 1, 1, 2), (2, 2, 2, 1) and (4, 4, 4, 1), in a flipped
-// button. They are where the box sits in the 18 point high cell. Not documented. Evidence: black-box
-// observation on macOS 10.14.4 (tier 2), -alignmentRectInsets of both at the three control sizes; 26.7.3
-// differs and is not followed. Test: test_quirk_toggle_metrics in tests/appkit-toggle-metrics.m
-- (NSEdgeInsets) _toggleAlignmentInsets {
-    static const CGFloat check[3][4] = {{2, 2, 2, 2}, {3, 3, 3, 2}, {5, 4, 3, 2}};
-    static const CGFloat radio[3][4] = {{1, 1, 1, 2}, {2, 2, 2, 1}, {4, 4, 4, 1}};
-    NSControlSize controlSize = NS_EXTRA(NSCell, self)->_controlSize;
-    int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
-    int kind = [self _stockToggleKind];
-
-    if (kind == 0)
-        return NSEdgeInsetsMake(0, 0, 0, 0);
-    const CGFloat *v = kind == 1 ? check[index] : radio[index];
-    return NSEdgeInsetsMake(v[0], v[1], v[2], v[3]);
-}
-
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {
     _controlView = control;
 
     if ([self isTransparent])
         return;
 
-    [self drawBezelWithFrame: frame inView: control];
+    if (!_showsBorderOnlyWhileMouseInside || (_bcFlags & 1))
+        [self drawBezelWithFrame: frame inView: control];
     [self drawInteriorWithFrame: frame inView: control];
-}
-
-// The ring of a bordered button follows its bezel, the one of a check box or radio button the box (recorded when
-// the box is drawn, see drawImage:withFrame:inView:). The bezel of a rounded-style button is its adjusted frame
-// without the row of shadow below it.
-static char toggleFocusRingPathKey;
-
-- (NSBezierPath *) _focusRingPathWithFrame: (NSRect) frame inView: (NSView *) controlView {
-    NSBezierPath *toggle = objc_getAssociatedObject(self, &toggleFocusRingPathKey);
-
-    if (toggle != nil)
-        return toggle;
-    if (![self isBordered])
-        return nil;
-
-    NSRect adjustment = [self getControlSizeAdjustment: [controlView isFlipped]];
-    frame.size.width -= adjustment.size.width;
-    frame.size.height -= adjustment.size.height;
-    frame.origin.x += adjustment.origin.x;
-    frame.origin.y += adjustment.origin.y;
-
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
-    case NSDisclosureBezelStyle:
-    case NSRecessedBezelStyle:
-        return nil;
-    case NSRegularSquareBezelStyle:
-    case NSTexturedSquareBezelStyle:
-    case NSTexturedRoundedBezelStyle:
-    case NSShadowlessSquareBezelStyle:
-        return [NSBezierPath bezierPathWithRect: frame];
-    default: {
-        NSRect body = frame;
-
-        body.size.height -= 1;
-        if (![controlView isFlipped])
-            body.origin.y += 1;
-        CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
-
-        return [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
-    }
-    }
-}
-
-- (BOOL) trackMouse: (NSEvent *) event
-              inRect: (NSRect) frame
-              ofView: (NSView *) view
-        untilMouseUp: (BOOL) untilMouseUp
-{
-    if (event == nil)
-        return NO;
-    if (!untilMouseUp)
-        return [super trackMouse: event inRect: frame ofView: view untilMouseUp: NO];
-
-    [[self retain] autorelease];
-    [[view retain] autorelease];
-
-    NSPoint lastPoint = [event locationInWindow];
-    if (![self startTrackingAt: lastPoint inView: view])
-        return NO;
-
-    BOOL flipped = [view isFlipped];
-    BOOL result = NO;
-
-    for (;;) {
-        NSPoint currentWindowPoint = [event locationInWindow];
-        NSPoint currentPoint = [view convertPoint: currentWindowPoint fromView: nil];
-        BOOL isWithinCellFrame = NSMouseInRect(currentPoint, frame, flipped);
-
-        if ([self isHighlighted] != isWithinCellFrame) {
-            [self highlight: isWithinCellFrame withFrame: frame inView: view];
-            [view setNeedsDisplay: YES];
-        }
-
-        if ([event type] == NSLeftMouseUp) {
-            [self stopTracking: lastPoint
-                            at: currentWindowPoint
-                        inView: view
-                     mouseIsUp: YES];
-            result = isWithinCellFrame;
-            break;
-        }
-
-        if (![self continueTracking: lastPoint at: currentWindowPoint inView: view]) {
-            [self stopTracking: lastPoint
-                            at: currentWindowPoint
-                        inView: view
-                     mouseIsUp: NO];
-            result = NO;
-            break;
-        }
-
-        if ([self isContinuous] && isWithinCellFrame && [view isKindOfClass: [NSControl class]])
-            [(NSControl *) view sendAction: [(NSControl *) view action]
-                                        to: [(NSControl *) view target]];
-
-        [[view window] flushWindow];
-        lastPoint = currentWindowPoint;
-        event = [[view window] nextEventMatchingMask: NSLeftMouseUpMask |
-                                                      NSLeftMouseDraggedMask];
-        if (event == nil) {
-            [self stopTracking: lastPoint
-                            at: currentWindowPoint
-                        inView: view
-                     mouseIsUp: NO];
-            result = NO;
-            break;
-        }
-    }
-
-    if ([self isHighlighted]) {
-        [self highlight: NO withFrame: frame inView: view];
-        [view setNeedsDisplay: YES];
-    }
-
-    return result;
 }
 
 - (void) performClick: sender {
@@ -2236,21 +1538,20 @@ static char toggleFocusRingPathKey;
                            withObject: sender];
 }
 
-// The border of a cell that shows it only while the pointer is over it is drawn between these two.
-- (void) _setMouseInside: (BOOL) inside {
-    if (!NS_EXTRA(NSButtonCell, self)->_showsBorderOnlyWhileMouseInside ||
-        NS_EXTRA(NSButtonCell, self)->_mouseInside == inside)
-        return;
-    NS_EXTRA(NSButtonCell, self)->_mouseInside = inside;
-    [[self controlView] setNeedsDisplay: YES];
-}
-
 - (void) mouseEntered: (NSEvent *) event {
-    [self _setMouseInside: YES];
+    (void) event;
+    if (!(_bcFlags & 1)) {
+        _bcFlags |= 1;
+        [[self controlView] setNeedsDisplay: YES];
+    }
 }
 
 - (void) mouseExited: (NSEvent *) event {
-    [self _setMouseInside: NO];
+    (void) event;
+    if (_bcFlags & 1) {
+        _bcFlags &= ~((NSUInteger) 1);
+        [[self controlView] setNeedsDisplay: YES];
+    }
 }
 
 @end

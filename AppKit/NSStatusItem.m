@@ -26,100 +26,260 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStatusItem+Private.h>
 #import <AppKit/NSStatusItem.h>
 #import <AppKit/NSWindow.h>
-#import "NSStatusItemNotifier.h"
+#ifdef WIN32
+#import <AppKit/NSStatusBar_(Private).h>
+#import <AppKit/Win32Window.h>
+#import <Foundation/NSPlatform_win32.h>
+#endif
 
 @implementation NSStatusBarButton
-
-- (BOOL) appearsDisabled {
-    return _appearsDisabled;
-}
-
-- (void) setAppearsDisabled: (BOOL) flag {
-    _appearsDisabled = flag;
-    [self setNeedsDisplay: YES];
-}
-
-// What the button shows is what the item shows in the system tray, whoever
-// changes it, the item or the application through its button.
-- (void) setImage: (NSImage *) image {
-    [super setImage: image];
-    [_statusItem _contentChanged: NSStatusItemNotifierIcon];
-}
-
-- (void) setTitle: (NSString *) title {
-    [super setTitle: title];
-    [_statusItem _contentChanged: NSStatusItemNotifierTitle];
-}
-
-- (void) setAttributedTitle: (NSAttributedString *) title {
-    [super setAttributedTitle: title];
-    [_statusItem _contentChanged: NSStatusItemNotifierTitle];
-}
-
-- (void) setToolTip: (NSString *) toolTip {
-    [super setToolTip: toolTip];
-    [_statusItem _contentChanged: NSStatusItemNotifierToolTip];
-}
-
-- (void) _setStatusItem: (NSStatusItem *) item {
-    _statusItem = item;
-}
-
 @end
 
 @implementation NSStatusItem
 
 #pragma mark Private Methods
 
+#ifdef WIN32
+
+- (void) _createTrayIcon {
+    ZeroMemory(&niData, sizeof(NOTIFYICONDATA_V2_SIZE));
+    niData.cbSize = NOTIFYICONDATA_V2_SIZE;
+    srand(time(NULL));
+    _trayIconID = rand();
+    niData.uID = _trayIconID;
+    niData.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    if (_trayIcon == NULL) {
+        [self _setHICONFromImage: [self image]];
+    }
+    niData.hIcon = _trayIcon;
+    Win32Window *window = [[NSStatusBar systemStatusBar] fakeWindow];
+    niData.hWnd = [window windowHandle];
+    niData.uCallbackMessage = 9001;
+    Shell_NotifyIcon(NIM_ADD, &niData);
+}
+
+- (void) _removeTrayIcon {
+    // If tray icon has been created, destroy it
+    if (_trayIconID > -1) {
+        Shell_NotifyIcon(NIM_DELETE, &niData);
+    }
+}
+
+- (int) trayIconID {
+    return _trayIconID;
+}
+
+- (void) _processWin32Event: (int) event {
+    switch (event) {
+    case WM_RBUTTONUP:
+        NSLog(@"Clicked Contextual");
+        [[NSNotificationCenter defaultCenter]
+                addObserver: self
+                   selector: @selector(processCommandEvent:)
+                       name: @"WIN32_WM_COMMAND"
+                     object: nil];
+        [self _showContextMenu];
+        break;
+    case WM_LBUTTONUP:
+        NSLog(@"Clicked");
+        break;
+    default:
+        break;
+    }
+}
+
+- (void) processCommandEvent: (NSNotification *) notification {
+    NSValue *obj = [notification object];
+    NSLog(@"Got command event with data: %d:%d", [obj pointValue].x,
+          [obj pointValue].y);
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
+}
+
+- (void) _w32loadMenuItem: (NSMenuItem *) item
+           withIdentifier: (int) i
+                 intoMenu: (HMENU) menu
+{
+    if ([item hasSubmenu]) {
+        // Configure Submenu based item
+        NSString *title = [item title];
+        HMENU submenu = CreatePopupMenu();
+        if (submenu) {
+            NSMenu *sub = [item submenu];
+            if (sub) {
+                for (int pos = 0; pos < [sub itemArray].count; pos++) {
+                    [self _w32loadMenuItem: [[sub itemArray] objectAtIndex: pos]
+                            withIdentifier: (i * 10) + pos
+                                  intoMenu: submenu];
+                }
+            };
+            NSString *title = [item title];
+            MENUITEMINFO item = {0};
+            item.cbSize = sizeof(MENUITEMINFO);
+            item.fMask = MIIM_TYPE | MIIM_ID | MIIM_DATA | MIIM_SUBMENU;
+            item.fType = MFT_STRING;
+            char *string = [title cStringUsingEncoding: NSUTF8StringEncoding];
+            item.dwTypeData = string;
+            item.cch = lstrlen(string);
+            item.hSubMenu = submenu;
+            InsertMenuItem(menu, i, FALSE, &item);
+        }
+    } else {
+        NSString *title = [item title];
+        MENUITEMINFO item = {0};
+        item.cbSize = sizeof(MENUITEMINFO);
+        item.fMask = MIIM_TYPE | MIIM_ID | MIIM_DATA;
+        item.fType = MFT_STRING;
+        char *string = [title cStringUsingEncoding: NSUTF8StringEncoding];
+        item.dwTypeData = string;
+        item.cch = lstrlen(string);
+        InsertMenuItem(menu, i, FALSE, &item);
+    }
+}
+
+- (void) _setHICONFromImage: (NSImage *) image {
+    // Taken from NSCursor.m
+
+    /// move to the platform files
+    size_t width = [self length];
+    size_t height = width;
+
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(
+            NULL, width, height, 8, 0, colorSpace,
+            kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(colorSpace);
+
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    NSGraphicsContext *graphicsContext =
+            [NSGraphicsContext graphicsContextWithGraphicsPort: context
+                                                       flipped: NO];
+
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext: graphicsContext];
+
+    [image drawInRect: NSMakeRect(0, 0, width, height)
+             fromRect: NSZeroRect
+            operation: NSCompositeCopy
+             fraction: 1.0];
+
+    [NSGraphicsContext restoreGraphicsState];
+
+    [pool release];
+
+    uint8_t *rowBytes = CGBitmapContextGetData(context);
+    size_t bytesPerRow = CGBitmapContextGetBytesPerRow(context);
+
+    HDC displayDC = GetDC(NULL);
+    HBITMAP colorBitmap;
+    HBITMAP maskBitmap;
+
+    if (NSPlatformGreaterThanOrEqualToWindows2000()) {
+        // Cursor with alpha channel, no mask. Win2k and above
+        BITMAPV5HEADER bi;
+        void *lpBits;
+        uint8_t *dibRowBytes;
+
+        ZeroMemory(&bi, sizeof(BITMAPV5HEADER));
+        bi.bV5Size = sizeof(BITMAPV5HEADER);
+        bi.bV5Width = width;
+        bi.bV5Height = -height;
+        bi.bV5Planes = 1;
+        bi.bV5BitCount = 32;
+        bi.bV5Compression = BI_BITFIELDS;
+        bi.bV5RedMask = 0x00FF0000;
+        bi.bV5GreenMask = 0x0000FF00;
+        bi.bV5BlueMask = 0x000000FF;
+        bi.bV5AlphaMask = 0xFF000000;
+
+        colorBitmap = CreateDIBSection(displayDC, (BITMAPINFO *) &bi,
+                                       DIB_RGB_COLORS, &lpBits, NULL, 0);
+        dibRowBytes = lpBits;
+
+        maskBitmap = CreateBitmap(width, height, 1, 1, NULL);
+        int row, column;
+
+        for (row = 0; row < height;
+             row++, rowBytes += bytesPerRow, dibRowBytes += width * 4) {
+            for (column = 0; column < width; column++) {
+                dibRowBytes[column * 4] = rowBytes[column * 4];
+                dibRowBytes[column * 4 + 1] = rowBytes[column * 4 + 1];
+                dibRowBytes[column * 4 + 2] = rowBytes[column * 4 + 2];
+                dibRowBytes[column * 4 + 3] = rowBytes[column * 4 + 3];
+            }
+        }
+
+    } else {
+        // This works for versions lower than 2k, not really needed, but here.
+        HDC colorDC = CreateCompatibleDC(displayDC);
+        HDC maskDC = CreateCompatibleDC(displayDC);
+
+        colorBitmap = CreateCompatibleBitmap(displayDC, width, height);
+        maskBitmap = CreateCompatibleBitmap(displayDC, width, height);
+
+        HBITMAP oldColorBitmap = SelectObject(colorDC, colorBitmap);
+        HBITMAP oldMaskBitmap = SelectObject(maskDC, maskBitmap);
+
+        int row, column;
+
+        for (row = 0; row < height; row++, rowBytes += bytesPerRow) {
+            for (column = 0; column < width; column++) {
+                uint8_t b = rowBytes[column * 4];
+                uint8_t g = rowBytes[column * 4 + 1];
+                uint8_t r = rowBytes[column * 4 + 2];
+                uint8_t a = rowBytes[column * 4 + 3];
+
+                if (a < 255) {
+                    SetPixel(colorDC, column, row, RGB(r, g, b));
+                    SetPixel(maskDC, column, row, RGB(255, 255, 255));
+                } else {
+                    SetPixel(colorDC, column, row, RGB(r, g, b));
+                    SetPixel(maskDC, column, row, RGB(0, 0, 0));
+                }
+            }
+        }
+        SelectObject(colorDC, oldColorBitmap);
+        SelectObject(maskDC, oldMaskBitmap);
+        DeleteDC(colorDC);
+        DeleteDC(maskDC);
+    }
+
+    ReleaseDC(NULL, displayDC);
+
+    CGContextRelease(context);
+
+    ICONINFO iconInfo;
+
+    iconInfo.fIcon = FALSE;
+    iconInfo.hbmMask = maskBitmap;
+    iconInfo.hbmColor = colorBitmap;
+
+    _trayIcon = CreateIconIndirect(&iconInfo);
+
+    DeleteObject(colorBitmap);
+    DeleteObject(maskBitmap);
+}
+
+#endif
 
 #pragma mark Public Methods
 
 - (id) init {
     self = [super init];
     if (self) {
-        // Items are visible until the application hides them, highlight on click and send
-        // their action when the left button goes up (as observed on macOS 10.14 and 26).
-        _visible = YES;
-        _highlightMode = YES;
-        _actionMask = NSLeftMouseUpMask;
-        // The item's image, title, target and action live in its button, which exists from the start.
-        _button = [[NSStatusBarButton alloc] initWithFrame: NSMakeRect(0, 0, 16, 22)];
-        // A status item shows nothing until the application gives it a title or an image, unlike a plain NSButton.
-        [_button setTitle: @""];
-        [_button _setStatusItem: self];
+#ifdef WIN32
+        _trayIcon = NULL;
+        _trayIconID = -1;
+        _win32Menu = NULL;
+#endif
     }
     return self;
 }
 
-- (void) _attachToStatusBar {
-    if (_notifier == nil)
-        _notifier = [[NSStatusItemNotifier alloc] initWithStatusItem: self];
-}
-
-- (void) _detachFromStatusBar {
-    [_notifier invalidate];
-    [_notifier release];
-    _notifier = nil;
-}
-
-- (void) _contentChanged: (NSUInteger) aspects {
-    [_notifier itemChanged: aspects];
-}
-
-// The click that the system tray calls the primary one is the left click, the
-// secondary one is the right click; the action goes out when the item is set
-// to send it on that kind of click (the left button going up, unless
-// sendActionOn: says otherwise).
-- (void) _sendActionForClick: (BOOL) secondary {
-    NSInteger mask = _actionMask;
-    NSInteger wanted = secondary ? (NSRightMouseDownMask | NSRightMouseUpMask)
-                                 : (NSLeftMouseDownMask | NSLeftMouseUpMask);
-
-    if ((mask & wanted) == 0 || ![_button isEnabled] || [_button action] == NULL)
-        return;
-    [[NSApplication sharedApplication] sendAction: [_button action]
-                                               to: [_button target]
-                                             from: _button];
+- (void) dealloc {
+    [_toolTip release];
+    [_autosaveName release];
+    [_button release];
+    [super dealloc];
 }
 
 - (NSStatusBar *) statusBar {
@@ -127,9 +287,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (SEL) action {
-    return [_button action];
+    return _action;
 }
 - (void) setAction: (SEL) action {
+    _action = action;
     [_button setAction: action];
 }
 - (SEL) doubleAction {
@@ -139,43 +300,110 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _doubleAction = action;
 }
 - (id) target {
-    return [_button target];
+    return _target;
 }
 - (void) setTarget: (id) target {
+    _target = target;
     [_button setTarget: target];
 }
 
 - (NSImage *) image {
-    return [_button image];
+    return _image;
 }
 
 - (void) setImage: (NSImage *) image {
-    [_button setImage: image];
+    [_image release];
+    _image = nil;
+    _image = [image copy];
+    [_button setImage: _image];
+#ifdef WIN32
+    if (_trayIconID <= -1) {
+        [self _createTrayIcon];
+    }
+#endif
 }
 - (NSImage *) alternateImage {
-    return [_button alternateImage];
+    return _alternateImage;
 }
 - (void) setAlternateImage: (NSImage *) image {
-    [_button setAlternateImage: image];
+#ifndef WIN32
+    [_alternateImage release];
+    _alternateImage = nil;
+    _alternateImage = [image copy];
+    [_button setAlternateImage: _alternateImage];
+#endif
 }
 
 - (NSString *) title {
-    return [_button title];
+    return _title;
 }
 - (void) setTitle: (NSString *) title {
-    [_button setTitle: title];
+#ifndef WIN32
+    [_title release];
+    _title = nil;
+    _title = [title copy];
+    [_button setTitle: _title ? _title : @""];
+#endif
 }
 - (NSString *) toolTip {
-    return [_button toolTip];
+    return _toolTip;
 }
 - (void) setToolTip: (NSString *) toolTip {
-    [_button setToolTip: toolTip];
+    if (toolTip != _toolTip) {
+        [_toolTip release];
+        _toolTip = [toolTip copy];
+    }
+    [_button setToolTip: _toolTip];
+}
+
+/* There is no system menu bar to host the item, so the button is a plain
+   NSButton that mirrors the item's image, title, tooltip and action. */
+- (NSStatusBarButton *) button {
+    if (_button == nil) {
+        _button = [[NSStatusBarButton alloc] initWithFrame: NSMakeRect(0, 0, 22, 22)];
+        [_button setImage: _image];
+        [_button setAlternateImage: _alternateImage];
+        [_button setTitle: _title ? _title : @""];
+        [_button setToolTip: _toolTip];
+        [_button setTarget: _target];
+        [_button setAction: _action];
+        [_button setEnabled: _enabled];
+    }
+    return _button;
+}
+
+- (NSString *) autosaveName {
+    return _autosaveName;
+}
+- (void) setAutosaveName: (NSString *) autosaveName {
+    if (autosaveName != _autosaveName) {
+        [_autosaveName release];
+        _autosaveName = [autosaveName copy];
+    }
+}
+
+- (NSStatusItemBehavior) behavior {
+    return _behavior;
+}
+- (void) setBehavior: (NSStatusItemBehavior) behavior {
+    _behavior = behavior;
+}
+
+- (BOOL) isVisible {
+    return !_hidden;
+}
+- (void) setVisible: (BOOL) visible {
+    _hidden = !visible;
 }
 - (NSAttributedString *) attributedTitle {
-    return [_button attributedTitle];
+    return _atrTitle;
 }
 - (void) setAttributedTitle: (NSAttributedString *) title {
-    [_button setAttributedTitle: title];
+#ifndef WIN32
+    [_atrTitle release];
+    _atrTitle = nil;
+    _atrTitle = [title copy];
+#endif
 }
 
 - (NSView *) view {
@@ -196,34 +424,72 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) isEnabled {
-    return [_button isEnabled];
+    return _enabled;
 }
 - (void) setEnabled: (BOOL) flag {
-    [_button setEnabled: flag];
+    _enabled = flag;
 }
 
 - (CGFloat) length {
+#ifdef WIN32
+    int traySizeX = GetSystemMetrics(SM_CXSMICON);
+    int traySizeY = GetSystemMetrics(SM_CYSMICON);
+    // Make sure we return a value that will ensure icon will not be clipped
+    // with non-standard tray icon sizes
+    NSLog(@"X:%d Y:%d", traySizeX, traySizeY);
+    if (traySizeX > traySizeY) {
+        return traySizeY;
+    } else {
+        return traySizeX;
+    }
+#endif
     return _length;
 }
 - (void) setLength: (CGFloat) len {
+#ifndef WIN32
     _length = len;
+#endif
 }
 
 - (NSMenu *) menu {
     return _menu;
 }
 - (void) setMenu: (NSMenu *) menu {
-    if (_menu != menu) {
-        [_menu release];
-        _menu = [menu retain];
+    [_menu release];
+    _menu = nil;
+    _menu = [menu copy];
+#ifdef WIN32
+    // Preprocess Menu into HMENU ready for Win32 Events
+    if (_win32Menu == NULL) {
+        _win32Menu = CreatePopupMenu();
     }
-    [self _contentChanged: NSStatusItemNotifierMenu | NSStatusItemNotifierStatus];
+    if (_win32Menu) {
+        for (int i = 0; i < [_menu itemArray].count; i++) {
+            [self _w32loadMenuItem: [[_menu itemArray] objectAtIndex: i]
+                    withIdentifier: i
+                          intoMenu: _win32Menu];
+        }
+        NSLog(@"Done");
+    }
+#endif
 }
 
 - (void) popUpStatusItemMenu: (NSMenu *) menu {
 }
 
 - (void) _showContextMenu {
+#ifdef WIN32
+    if (_win32Menu) {
+        POINT pt;
+        GetCursorPos(&pt);
+        Win32Window *window = [[NSStatusBar systemStatusBar] fakeWindow];
+        SetForegroundWindow([window windowHandle]);
+        TrackPopupMenu(_win32Menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0,
+                       [window windowHandle], NULL);
+    } else {
+        NSLog(@"win32Menu is null!");
+    }
+#endif
 }
 
 - (NSInteger) sendActionOn: (NSInteger) mask {
@@ -235,62 +501,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) drawStatusBarBackgroundInRect: (NSRect) rect
                          withHighlight: (BOOL) highlight
 {
-    NSUnimplementedMethod();
-}
-
-- (NSStatusItemBehavior) behavior {
-    return _behavior;
-}
-
-- (void) setBehavior: (NSStatusItemBehavior) behavior {
-    _behavior = behavior;
-}
-
-- (NSStatusBarButton *) button {
-    return _button;
-}
-
-- (NSString *) autosaveName {
-    return _autosaveName != nil ? _autosaveName : _defaultAutosaveName;
-}
-
-- (void) setAutosaveName: (NSString *) name {
-    // A nil name returns the item to the name the status bar gave it.
-    if (_autosaveName != name) {
-        [_autosaveName release];
-        _autosaveName = [name copy];
-    }
-}
-
-- (NSString *) _defaultAutosaveName {
-    return _defaultAutosaveName;
-}
-
-- (void) _setDefaultAutosaveName: (NSString *) name {
-    if (_defaultAutosaveName != name) {
-        [_defaultAutosaveName release];
-        _defaultAutosaveName = [name copy];
-    }
-}
-
-- (BOOL) isVisible {
-    return _visible;
-}
-
-- (void) setVisible: (BOOL) visible {
-    _visible = visible;
-    [self _contentChanged: NSStatusItemNotifierStatus];
-}
-
-- (void) dealloc {
-    [self _detachFromStatusBar];
-    [_button _setStatusItem: nil];
-    [_view release];
-    [_menu release];
-    [_button release];
-    [_autosaveName release];
-    [_defaultAutosaveName release];
-    [super dealloc];
 }
 
 @end

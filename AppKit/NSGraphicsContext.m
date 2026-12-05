@@ -19,21 +19,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBitmapImageRep-Private.h>
 #import <AppKit/NSCachedImageRep.h>
 #import <AppKit/NSGraphicsContext.h>
-#import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow-Private.h>
-#import <AppKit/AKThreadShared.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/CIContext.h>
-#import "NSGraphics-Private.h"
 
 @class NSColor;
 
 @implementation NSGraphicsContext
-
-- (NSInteger) contextID {
-    return CGSMainConnectionID();
-}
 
 + (void) initialize {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -51,28 +44,28 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - initWithWindow: (NSWindow *) window {
-    NS_EXTRA(NSGraphicsContext, self)->_graphicsPort = CGContextRetain([window cgContext]);
-    NS_EXTRA(NSGraphicsContext, self)->_focusStack = [NSMutableArray new];
-    NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_isFlipped = NO;
-    NS_EXTRA(NSGraphicsContext, self)->_deviceDescription = [[window deviceDescription] copy];
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
+    _graphicsPort = CGContextRetain([window cgContext]);
+    _focusStack = [NSMutableArray new];
+    _isDrawingToScreen = YES;
+    _isFlipped = NO;
+    _deviceDescription = [[window deviceDescription] copy];
+    _shouldAntialias = YES;
+    _renderingIntent = NSColorRenderingIntentDefault;
+    _compOperation = NSCompositeSourceOver;
     return self;
 }
 
 - initWithGraphicsPort: (CGContextRef) context flipped: (BOOL) flipped {
-    NS_EXTRA(NSGraphicsContext, self)->_graphicsPort = CGContextRetain(context);
-    NS_EXTRA(NSGraphicsContext, self)->_focusStack = [NSMutableArray new];
-    NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen = CGContextIsBitmapContext(context);
-    NS_EXTRA(NSGraphicsContext, self)->_isFlipped = flipped;
-    NS_EXTRA(NSGraphicsContext, self)->_deviceDescription =
+    _graphicsPort = CGContextRetain(context);
+    _focusStack = [NSMutableArray new];
+    _isDrawingToScreen = CGContextIsBitmapContext(context);
+    _isFlipped = flipped;
+    _deviceDescription =
             [[NSDictionary dictionaryWithObject: [NSNumber numberWithBool: NO]
                                          forKey: NSDeviceIsScreen] copy];
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
+    _shouldAntialias = YES;
+    _renderingIntent = NSColorRenderingIntentDefault;
+    _compOperation = NSCompositeSourceOver;
     return self;
 }
 
@@ -84,33 +77,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return nil;
     }
 
-    NS_EXTRA(NSGraphicsContext, self)->_graphicsPort = CGBitmapContextCreate(
+    _graphicsPort = CGBitmapContextCreate(
             [imageRep bitmapData], [imageRep pixelsWide], [imageRep pixelsHigh],
             [imageRep bitsPerSample], [imageRep bytesPerRow], colorSpace,
             [imageRep CGBitmapInfo]);
 
-    if (NS_EXTRA(NSGraphicsContext, self)->_graphicsPort == nil) {
+    if (_graphicsPort == nil) {
         [self dealloc];
         return nil;
     }
 
-    NS_EXTRA(NSGraphicsContext, self)->_focusStack = [NSMutableArray new];
-    NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_isFlipped = NO;
-    NS_EXTRA(NSGraphicsContext, self)->_deviceDescription =
+    _focusStack = [NSMutableArray new];
+    _isDrawingToScreen = YES;
+    _isFlipped = NO;
+    _deviceDescription =
             [[NSDictionary dictionaryWithObject: [NSNumber numberWithBool: YES]
                                          forKey: NSDeviceIsScreen] copy];
     return self;
 }
 
 - (void) dealloc {
-    if (NS_EXTRA(NSGraphicsContext, self)->_graphicsPort != NULL)
-        CGContextRelease(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
-    [NS_EXTRA(NSGraphicsContext, self)->_ciContext release];
-    [NS_EXTRA(NSGraphicsContext, self)->_focusStack release];
-    [NS_EXTRA(NSGraphicsContext, self)->_focusRingStack release];
-    [NS_EXTRA(NSGraphicsContext, self)->_deviceDescription release];
-    NS_EXTRA_FREE(NSGraphicsContext, self);
+    if (_graphicsPort != NULL)
+        CGContextRelease(_graphicsPort);
+    [_ciContext release];
+    [_focusStack release];
+    [_deviceDescription release];
+    [_attributes release];
     [super dealloc];
 }
 
@@ -139,7 +131,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 static NSMutableArray *_contextStack() {
-    NSMutableDictionary *shared = AKThreadSharedDictionary();
+    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
     NSMutableArray *stack = [shared objectForKey: @"NSGraphicsContext.stack"];
 
     if (stack == nil) {
@@ -151,7 +143,7 @@ static NSMutableArray *_contextStack() {
 }
 
 static NSGraphicsContext *_currentContext() {
-    NSMutableDictionary *shared = AKThreadSharedDictionary();
+    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
     id result = [shared objectForKey: @"NSGraphicsContext"];
 
     if (result == [NSNull null])
@@ -164,14 +156,14 @@ CGContextRef NSCurrentGraphicsPort() {
     if (_currentContext() == nil)
         return NULL;
 
-    return NS_EXTRA(NSGraphicsContext, _currentContext())->_graphicsPort;
+    return _currentContext()->_graphicsPort;
 }
 
 NSMutableArray *NSCurrentFocusStack() {
     if (_currentContext() == nil)
         return nil;
 
-    return NS_EXTRA(NSGraphicsContext, _currentContext())->_focusStack;
+    return _currentContext()->_focusStack;
 }
 
 + (NSGraphicsContext *) currentContext {
@@ -181,7 +173,7 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 + (void) setCurrentContext: (NSGraphicsContext *) context {
-    NSMutableDictionary *shared = AKThreadSharedDictionary();
+    NSMutableDictionary *shared = [NSCurrentThread() sharedDictionary];
 
     if (context == nil)
         [shared setObject: [NSNull null] forKey: @"NSGraphicsContext"];
@@ -212,186 +204,120 @@ NSMutableArray *NSCurrentFocusStack() {
     return [[NSGraphicsContext currentContext] isDrawingToScreen];
 }
 
-- (void *) graphicsPort {
-    return NS_EXTRA(NSGraphicsContext, self)->_graphicsPort;
+- (CGContextRef) graphicsPort {
+    return _graphicsPort;
 }
 
 - (CGContextRef) CGContext {
-    return [self graphicsPort];
+    return _graphicsPort;
+}
+
+- (NSDictionary *) attributes {
+    return _attributes;
 }
 
 - (NSMutableArray *) focusStack {
-    return NS_EXTRA(NSGraphicsContext, self)->_focusStack;
+    return _focusStack;
 }
 
 - (BOOL) isDrawingToScreen {
-    return NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen;
+    return _isDrawingToScreen;
 }
 
 - (BOOL) isFlipped {
-    NSView *focusView = [NS_EXTRA(NSGraphicsContext, self)->_focusStack lastObject];
+    NSView *focusView = [_focusStack lastObject];
 
     if (focusView != nil)
         return [focusView isFlipped];
 
-    return NS_EXTRA(NSGraphicsContext, self)->_isFlipped;
+    return _isFlipped;
 }
 
 - (void) setShouldAntialias: (BOOL) flag {
-    CGContextSetShouldAntialias(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, flag);
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = flag;
+    CGContextSetShouldAntialias(_graphicsPort, flag);
+    _shouldAntialias = flag;
 }
 
 - (void) setImageInterpolation: (NSImageInterpolation) value {
-    CGContextSetInterpolationQuality(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, (CGInterpolationQuality)value);
+    CGContextSetInterpolationQuality(_graphicsPort, value);
 }
 
 - (void) setColorRenderingIntent: (NSColorRenderingIntent) value {
-    CGContextSetRenderingIntent(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, (CGColorRenderingIntent)value);
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = value;
+    CGContextSetRenderingIntent(_graphicsPort, value);
+    _renderingIntent = value;
 }
 
 - (void) setCompositingOperation: (NSCompositingOperation) value {
-    switch ((int)value) {
-    case NSCompositingOperationClear:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeClear); break;
-    case NSCompositingOperationCopy:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeCopy); break;
-    case NSCompositingOperationSourceOver:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeNormal); break;
-    case NSCompositingOperationSourceIn:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSourceIn); break;
-    case NSCompositingOperationSourceOut:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSourceOut); break;
-    case NSCompositingOperationSourceAtop:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSourceAtop); break;
-    case NSCompositingOperationDestinationOver:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDestinationOver); break;
-    case NSCompositingOperationDestinationIn:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDestinationIn); break;
-    case NSCompositingOperationDestinationOut:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDestinationOut); break;
-    case NSCompositingOperationDestinationAtop:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDestinationAtop); break;
-    case NSCompositingOperationXOR:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeXOR); break;
-    case NSCompositingOperationPlusDarker:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModePlusDarker); break;
-    case NSCompositingOperationHighlight:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeNormal); break;
-    case NSCompositingOperationPlusLighter:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModePlusLighter); break;
-    case NSCompositingOperationMultiply:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeMultiply); break;
-    case NSCompositingOperationScreen:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeScreen); break;
-    case NSCompositingOperationOverlay:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeOverlay); break;
-    case NSCompositingOperationDarken:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDarken); break;
-    case NSCompositingOperationLighten:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeLighten); break;
-    case NSCompositingOperationColorDodge:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeColorDodge); break;
-    case NSCompositingOperationColorBurn:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeColorBurn); break;
-    case NSCompositingOperationSoftLight:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSoftLight); break;
-    case NSCompositingOperationHardLight:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeHardLight); break;
-    case NSCompositingOperationDifference:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeDifference); break;
-    case NSCompositingOperationExclusion:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeExclusion); break;
-    case NSCompositingOperationHue:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeHue); break;
-    case NSCompositingOperationSaturation:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeSaturation); break;
-    case NSCompositingOperationColor:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeColor); break;
-    case NSCompositingOperationLuminosity:
-        CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, kCGBlendModeLuminosity); break;
-    default:
+    CGBlendMode blendMode[] = {
+            kCGBlendModeClear,
+            kCGBlendModeCopy,
+            kCGBlendModeNormal,
+            kCGBlendModeSourceIn,
+            kCGBlendModeSourceOut,
+            kCGBlendModeSourceAtop,
+            kCGBlendModeDestinationOver,
+            kCGBlendModeDestinationIn,
+            kCGBlendModeDestinationOut,
+            kCGBlendModeDestinationAtop,
+            kCGBlendModeXOR,
+            kCGBlendModePlusDarker,
+            kCGBlendModeNormal,
+            kCGBlendModePlusLighter,
+    };
+    if (value < NSCompositeClear || value > NSCompositePlusLighter)
         return;
-    }
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = value;
+
+    CGContextSetBlendMode(_graphicsPort, blendMode[value]);
+    _compOperation = value;
 }
 
 - (void) setPatternPhase: (NSPoint) phase {
-    CGContextSetPatternPhase(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, CGSizeMake(phase.x, phase.y));
-    NS_EXTRA(NSGraphicsContext, self)->_patternPhase = phase;
+    CGContextSetPatternPhase(_graphicsPort, CGSizeMake(phase.x, phase.y));
+    _patternPhase = phase;
 }
 
 - (BOOL) shouldAntialias {
-    return NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias;
+    return _shouldAntialias;
 }
 
 - (NSImageInterpolation) imageInterpolation {
-    return (NSImageInterpolation)CGContextGetInterpolationQuality(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+    return CGContextGetInterpolationQuality(_graphicsPort);
 }
 
 - (NSColorRenderingIntent) colorRenderingIntent {
-    return NS_EXTRA(NSGraphicsContext, self)->_renderingIntent;
+    return _renderingIntent;
 }
 
 - (NSCompositingOperation) compositingOperation {
-    return NS_EXTRA(NSGraphicsContext, self)->_compOperation;
+    return _compOperation;
 }
 
 - (NSPoint) patternPhase {
-    return NS_EXTRA(NSGraphicsContext, self)->_patternPhase;
+    return _patternPhase;
 }
 
 - (CIContext *) CIContext {
-    if (NS_EXTRA(NSGraphicsContext, self)->_ciContext == nil)
-        NS_EXTRA(NSGraphicsContext, self)->_ciContext = [[CIContext contextWithCGContext: NS_EXTRA(NSGraphicsContext, self)->_graphicsPort
+    if (_ciContext == nil)
+        _ciContext = [[CIContext contextWithCGContext: _graphicsPort
                                               options: nil] retain];
 
-    return NS_EXTRA(NSGraphicsContext, self)->_ciContext;
+    return _ciContext;
 }
 
 - (void) saveGraphicsState {
-    CGContextSaveGState(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
-    // the focus ring style is part of the graphics state
-    if (NS_EXTRA(NSGraphicsContext, self)->_focusRingStack == nil)
-        NS_EXTRA(NSGraphicsContext, self)->_focusRingStack = [[NSMutableArray alloc] init];
-    NSInteger packed = NS_EXTRA(NSGraphicsContext, self)->_focusRingPlacement * 2 +
-                       (NS_EXTRA(NSGraphicsContext, self)->_focusRingOuterOnly ? 1 : 0);
-    [NS_EXTRA(NSGraphicsContext, self)->_focusRingStack addObject: [NSNumber numberWithInteger: packed]];
+    CGContextSaveGState(_graphicsPort);
 }
 
 - (void) restoreGraphicsState {
-    CGContextRestoreGState(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
-    NSMutableArray *stack = NS_EXTRA(NSGraphicsContext, self)->_focusRingStack;
-
-    if ([stack count] > 0) {
-        NSInteger packed = [[stack lastObject] integerValue];
-
-        NS_EXTRA(NSGraphicsContext, self)->_focusRingPlacement = packed / 2;
-        NS_EXTRA(NSGraphicsContext, self)->_focusRingOuterOnly = (packed & 1) ? YES : NO;
-        [stack removeLastObject];
-    }
-}
-
-- (NSInteger) _focusRingPlacement {
-    return NS_EXTRA(NSGraphicsContext, self)->_focusRingPlacement;
-}
-
-- (BOOL) _focusRingOuterOnly {
-    return NS_EXTRA(NSGraphicsContext, self)->_focusRingOuterOnly;
-}
-
-- (void) _setFocusRingPlacement: (NSInteger) placement outerOnly: (BOOL) outerOnly {
-    NS_EXTRA(NSGraphicsContext, self)->_focusRingPlacement = placement;
-    NS_EXTRA(NSGraphicsContext, self)->_focusRingOuterOnly = outerOnly;
+    CGContextRestoreGState(_graphicsPort);
 }
 
 - (void) flushGraphics {
-    CGContextFlush(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+    CGContextFlush(_graphicsPort);
 }
 
 - (NSDictionary *) deviceDescription {
-    return NS_EXTRA(NSGraphicsContext, self)->_deviceDescription;
+    return _deviceDescription;
 }
 
 @end

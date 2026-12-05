@@ -17,7 +17,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSUserInterfaceValidation.h>
 #import <Foundation/Foundation.h>
 
@@ -34,7 +33,7 @@ typedef enum NSDocumentChangeType : NSUInteger {
     NSChangeDiscardable = 256,
 } NSDocumentChangeType;
 
-typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
+typedef enum {
     NSSaveOperation,
     NSSaveAsOperation,
     NSSaveToOperation,
@@ -42,34 +41,28 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
     NSAutosaveInPlaceOperation,
     NSAutosaveAsOperation,
     NSAutosaveOperation,
-};
+} NSSaveOperationType;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x34, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
 @interface NSDocument : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSDocumentReserved1, 44)
-    NS_EXTRA_IVARS_BEGIN(NSDocument)
-        NSMutableArray *_windowControllers;
-        NSURL *_fileURL;
-        NSString *_fileType;
-        NSDate *_fileModificationDate;
-        NSString *_lastComponentOfFileName;
-        NSURL *_autosavedContentsFileURL;
-        NSPrintInfo *_printInfo;
-        int _changeCount;
-        unsigned _untitledNumber;
-        NSUndoManager *_undoManager;
-        BOOL _hasUndoManager;
-        NSMutableArray *_activeEditors; // registered via NSEditorRegistration
-        BOOL _draft;
-        BOOL _autosaveScheduled;
-        NSString *_displayName;
-        BOOL _displayNameReset;
-        NSString *_duplicateBaseName; // the name a duplicate's copies are numbered from
-        BOOL _removesAutosavedContents; // autosavedContentsFileURL is a temporary file of -duplicateAndReturnError:
-    NS_EXTRA_IVARS_END(NSDocument)
+    NSMutableArray *_windowControllers;
+    NSURL *_fileURL;
+    NSString *_fileType;
+    NSDate *_fileModificationDate;
+    NSString *_lastComponentOfFileName;
+    NSURL *_autosavedContentsFileURL;
+    NSPrintInfo *_printInfo;
+    int _changeCount;
+    unsigned _untitledNumber;
+    NSUndoManager *_undoManager;
+    BOOL _hasUndoManager;
+    NSMutableArray *_activeEditors; // registered via NSEditorRegistration
+    NSString *_displayName;
+    BOOL _locked;
 }
+
++ (BOOL) autosavesInPlace;
++ (BOOL) preservesVersions;
++ (BOOL) autosavesDrafts;
 
 + (NSArray *) readableTypes;
 + (NSArray *) writableTypes;
@@ -86,14 +79,21 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
                    ofType: (NSString *) type
                     error: (NSError **) error;
 
-@property(nonatomic, copy) NSURL *autosavedContentsFileURL;
-@property(nonatomic, retain) NSDate *fileModificationDate;
-@property(nonatomic, copy) NSURL *fileURL;
-@property(nonatomic, retain) NSPrintInfo *printInfo;
-@property(nonatomic, copy) NSString *fileType;
-@property(nonatomic) BOOL hasUndoManager;
-@property(nonatomic, retain) NSUndoManager *undoManager;
+- (NSURL *) autosavedContentsFileURL;
+- (NSDate *) fileModificationDate;
+- (NSURL *) fileURL;
+- (NSPrintInfo *) printInfo;
+- (NSString *) fileType;
+- (BOOL) hasUndoManager;
+- (NSUndoManager *) undoManager;
 
+- (void) setAutosavedContentsFileURL: (NSURL *) url;
+- (void) setFileModificationDate: (NSDate *) value;
+- (void) setFileURL: (NSURL *) url;
+- (void) setPrintInfo: (NSPrintInfo *) value;
+- (void) setFileType: (NSString *) value;
+- (void) setHasUndoManager: (BOOL) value;
+- (void) setUndoManager: (NSUndoManager *) value;
 
 - (BOOL) hasUnautosavedChanges;
 - (NSString *) autosavingFileType;
@@ -112,15 +112,10 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 - (void) removeWindowController: (NSWindowController *) controller;
 
 - (NSString *) displayName;
-- (void) setDisplayName: (NSString *) displayNameOrNil;
 - (NSWindow *) windowForSheet;
 
 - (BOOL) isDocumentEdited;
-@property(nonatomic, getter=isDraft) BOOL draft;
 - (void) updateChangeCount: (NSDocumentChangeType) changeType;
-- (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation;
-- (void) updateChangeCountWithToken: (id) changeCountToken
-                   forSaveOperation: (NSSaveOperationType) saveOperation;
 
 - (BOOL) readFromData: (NSData *) data
                ofType: (NSString *) type
@@ -172,12 +167,6 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
                contextInfo: (void *) info;
 
 - (NSArray *) writableTypesForSaveOperation: (NSSaveOperationType) operation;
-// The extension to append to a base file name for a type: the preferred
-// extension when the type is a content type identifier, otherwise the first
-// extension -[NSDocumentController fileExtensionsFromType:] lists. nil when
-// there is none.
-- (NSString *) fileNameExtensionForType: (NSString *) typeName
-                          saveOperation: (NSSaveOperationType) saveOperation;
 - (BOOL) shouldRunSavePanelWithAccessoryView;
 - (BOOL) prepareSavePanel: (NSSavePanel *) panel;
 - (BOOL) fileNameExtensionWasHiddenInLastRunSavePanel;
@@ -227,18 +216,6 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
                  shouldCloseSelector: (SEL) selector
                          contextInfo: (void *) info;
 
-// Creates a new, unsaved document with the same contents, named after the
-// receiver, added to the document controller. Returns nil with an error when
-// the contents cannot be written or read back.
-- (NSDocument *) duplicateAndReturnError: (NSError **) outError;
-- (void) duplicateDocumentWithDelegate: delegate
-                  didDuplicateSelector: (SEL) selector
-                           contextInfo: (void *) info;
-- (void) duplicateDocument: sender;
-
-// The default has no document-specific reason to refuse: YES, without an error.
-- (BOOL) checkAutosavingSafetyAndReturnError: (NSError **) outError;
-
 - (void) revertDocumentToSaved: sender;
 - (void) saveDocument: sender;
 - (void) saveDocumentAs: sender;
@@ -259,7 +236,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 - (NSDictionary *) fileAttributesToWriteToFile: (NSString *) path
                                         ofType: (NSString *) type
                                  saveOperation: (NSSaveOperationType) operation;
-@property(nonatomic, copy) NSString *fileName;
+- (NSString *) fileName;
 - (NSString *) fileNameFromRunningSavePanelForSaveOperation:
         (NSSaveOperationType) operation;
 - (NSFileWrapper *) fileWrapperRepresentationOfType: (NSString *) type;
@@ -276,6 +253,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 - (int) runModalSavePanel: (NSSavePanel *) savePanel
         withAccessoryView: (NSView *) accessoryView;
 - (int) runModalPageLayoutWithPrintInfo: (NSPrintInfo *) printInfo;
+- (void) setFileName: (NSString *) path;
 - (void) saveToFile: (NSString *) path
           saveOperation: (NSSaveOperationType) operation
                delegate: delegate
@@ -300,44 +278,30 @@ completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
 - (void)autosaveWithImplicitCancellability: (BOOL) autosavingIsImplicitlyCancellable 
                          completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
 
-// Cocotron has no asynchronous file access: the block runs at once on the
-// calling thread, which also covers a nested call.
-- (void) performSynchronousFileAccessUsingBlock: (void (NS_NOESCAPE ^)(void)) block;
-
-// Cocotron has no document activity queue: each block runs at once on the
-// calling thread, and completion handlers passed to it do nothing.
+- (BOOL) autosavingIsImplicitlyCancellable;
+- (NSURL *) backupFileURL;
+- (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation;
+- (void) updateChangeCountWithToken: (id) changeCountToken
+                   forSaveOperation: (NSSaveOperationType) saveOperation;
 - (void) continueActivityUsingBlock: (void (^)(void)) block;
-- (void) performActivityWithSynchronousWaiting: (BOOL) waitSynchronously
-                                    usingBlock: (void (^)(void (^activityCompletionHandler)(void))) block;
-- (void) performAsynchronousFileAccessUsingBlock: (void (^)(void (^fileAccessCompletionHandler)(void))) block;
-
-// Saving is synchronous, so there is currently no blocked interaction to resume.
-- (void) unblockUserInteraction;
-// Enqueues work on the main queue; this does not implement document activity
-// serialization or interruption of a blocked activity.
 - (void) continueAsynchronousWorkOnMainThreadUsingBlock: (void (^)(void)) block;
-
-// Does nothing: there are no document versions to browse.
-- (void) browseDocumentVersions: (id) sender;
-// Does nothing: Cocotron doesn't restore state.
-- (void) invalidateRestorableState;
-
-// State restoration: nothing is saved, so the encode/restore hooks do nothing.
-@property(class, readonly, copy) NSArray *restorableStateKeyPaths;
+- (void) performAsynchronousFileAccessUsingBlock:
+        (void (^)(void (^fileAccessCompletionHandler)(void))) block;
+- (NSDocument *) duplicateAndReturnError: (NSError **) outError;
 - (void) encodeRestorableStateWithCoder: (NSCoder *) coder;
-- (void) encodeRestorableStateWithCoder: (NSCoder *) coder backgroundQueue: (NSOperationQueue *) queue;
 - (void) restoreStateWithCoder: (NSCoder *) coder;
-// Calls the handler with the document window whose identifier matches, or nil and an error.
+- (void) invalidateRestorableState;
 - (void) restoreDocumentWindowWithIdentifier: (NSString *) identifier
                                        state: (NSCoder *) state
-                           completionHandler: (void (^)(NSWindow *window, NSError *error)) completionHandler;
+                           completionHandler: (void (^)(NSWindow *window,
+                                                        NSError *error)) completionHandler;
+- (NSString *) fileNameExtensionForType: (NSString *) typeName
+                          saveOperation: (NSSaveOperationType) saveOperation;
+- (id) handleCloseScriptCommand: (id) command;
+- (id) objectSpecifier;
+- (BOOL) isLocked;
+- (void) moveDocument: (id) sender;
+- (void) scheduleAutosaving;
+- (void) setDisplayName: (NSString *) displayNameOrNil;
 
-@end
-
-@interface NSDocument (NSDocumentViewingAndSaveType)
-// Always NO: there are no document versions to view.
-- (BOOL) isInViewingMode;
-// Private AppKit action of the save panel's file format pop-up. Does nothing:
-// Cocotron's save panel has no such pop-up.
-- (void) changeSaveType: (id) sender;
 @end

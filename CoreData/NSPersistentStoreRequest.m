@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2026 Lubos Dolezel
+ Copyright (C) 2019 Lubos Dolezel
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -18,28 +18,33 @@
 */
 
 #import <CoreData/NSPersistentStoreRequest.h>
-#import <Foundation/NSArray.h>
 
 @implementation NSPersistentStoreRequest
-
-@synthesize affectedStores = _affectedStores;
-
-- (NSPersistentStoreRequestType) requestType {
-    return 0;
-}
-
-- (id) copyWithZone: (NSZone *) zone {
-    NSPersistentStoreRequest *copy = [[[self class] allocWithZone: zone] init];
-    copy->_affectedStores = [_affectedStores retain];
-    return copy;
-}
 
 - (void) dealloc {
     [_affectedStores release];
     [super dealloc];
 }
 
-@end
+- (NSArray *) affectedStores {
+    return _affectedStores;
+}
 
-@implementation NSPersistentStoreResult
+- (void) setAffectedStores: (NSArray *) stores {
+    if (_affectedStores != stores) {
+        [_affectedStores release];
+        _affectedStores = [stores retain];
+    }
+}
+
+- (NSPersistentStoreRequestType) requestType {
+    return NSFetchRequestType;
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    NSPersistentStoreRequest *copy = [[[self class] allocWithZone: zone] init];
+    copy->_affectedStores = [_affectedStores copy];
+    return copy;
+}
+
 @end

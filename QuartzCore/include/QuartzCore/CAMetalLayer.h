@@ -18,18 +18,17 @@
 */
 
 #import <QuartzCore/CALayer.h>
-#import <QuartzCore/CAEDRMetadata.h>
 #import <Metal/Metal.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
-#import <QuartzCore/CAMetalDrawable.h>
+@protocol CAMetalDrawable;
+
+@class CAEDRMetadata;
 
 struct _CAMetalLayerPrivate;
 
-@interface CAMetalLayer : CALayer {
-    NS_LEGACY_IVAR_PAD(_legacyPadCAMetalLayer, 4)
-}
+@interface CAMetalLayer : CALayer
 
 @property(retain) id<MTLDevice> device;
 @property(readonly) id<MTLDevice> preferredDevice;

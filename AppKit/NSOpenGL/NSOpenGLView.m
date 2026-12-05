@@ -22,14 +22,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
-#import <Foundation/NSArray.h>
-#import <Foundation/NSNull.h>
-
-#include <math.h>
-@interface NSOpenGLContext (DrawableScale)
-- (NSSize) _drawablePixelSize;
-- (BOOL) _drawableAttachmentSucceeded;
-@end
 
 @implementation NSOpenGLView
 
@@ -47,7 +39,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     _pixelFormat = [pixelFormat retain];
     _context = nil;
-    NS_EXTRA(NSOpenGLView, self)->_lastDrawablePixelSize = NSZeroSize;
 
     return self;
 }
@@ -57,7 +48,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     _pixelFormat = [[[self class] defaultPixelFormat] retain];
     _context = nil;
-    NS_EXTRA(NSOpenGLView, self)->_lastDrawablePixelSize = NSZeroSize;
 
     return self;
 }
@@ -67,26 +57,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     if ([coder allowsKeyedCoding])
         _pixelFormat = [[coder decodeObjectForKey: @"NSPixelFormat"] retain];
-    else {
-        // NSArchiver (typedstream): the pixel format (nil when the view has none) and three
-        // integers, zero in every archive seen, after the NSView fields. Layout established by
-        // archiving views with NSArchiver on macOS 10.14.4 (black-box,
-        // tests/src/typedstream_appkit.m).
-        NSOpenGLPixelFormat *format = nil;
-        int reserved[3];
-
-        [coder decodeValuesOfObjCTypes: "@iii", &format, &reserved[0], &reserved[1], &reserved[2]];
-        _pixelFormat = format;
-    }
+    else
+        _pixelFormat = [[coder decodeObject] retain];
 
     return self;
 }
 
 - (void) dealloc {
-    [NS_EXTRA(NSOpenGLView, self)->_focusContexts release];
     [_pixelFormat release];
     [_context release];
-    NS_EXTRA_FREE(NSOpenGLView, self);
     [super dealloc];
 }
 
@@ -99,14 +78,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _context = [[NSOpenGLContext alloc] initWithFormat: _pixelFormat
                                               shareContext: nil];
         [_context setView: self];
-        NS_EXTRA(NSOpenGLView, self)->_needsReshape = YES;
+        _needsReshape = YES;
     }
 
     return _context;
 }
 
 - (void) _setWindow: (NSWindow *) window {
-    if ([self window] != window) [_context clearDrawable];
     [super _setWindow: window];
     [_context setView: self];
 }
@@ -122,9 +100,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     context = [context retain];
     [_context release];
     _context = context;
-    NS_EXTRA(NSOpenGLView, self)->_lastDrawablePixelSize = NSZeroSize;
     [_context setView: self];
-    NS_EXTRA(NSOpenGLView, self)->_needsReshape = YES;
+    _needsReshape = YES;
 }
 
 - (void) update {
@@ -145,51 +122,35 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) viewDidHide {
-    // setView:self is a no-op when the view is unchanged.
-    [_context update];
+    // reflect hidden setting
+    [_context setView: self];
 }
 
 - (void) viewDidUnhide {
-    // setView:self is a no-op when the view is unchanged.
-    [_context update];
+    // reflect hidden setting
+    [_context setView: self];
 }
 
 - (void) lockFocus {
     [super lockFocus];
+    // create if needed
     NSOpenGLContext *context = [self openGLContext];
-    if (!NS_EXTRA(NSOpenGLView, self)->_focusContexts) NS_EXTRA(NSOpenGLView, self)->_focusContexts = [NSMutableArray new];
-    // The paired unlock must use the context we locked, even if application
-    // prepareOpenGL/reshape replaces it or recursively focuses another view.
-    [NS_EXTRA(NSOpenGLView, self)->_focusContexts addObject: context ?: (id)[NSNull null]];
+
     CGLLockContext([context CGLContextObj]);
-    @try {
-        [context setView: self];
-        [context makeCurrentContext];
-        if (_context == context && [context view] == self && [context _drawableAttachmentSucceeded] &&
-            [NSOpenGLContext currentContext] == context &&
-            CGLGetCurrentContext() == [context CGLContextObj]) {
-            NSSize pixels = [context _drawablePixelSize];
-            if (!NSEqualSizes(pixels, NS_EXTRA(NSOpenGLView, self)->_lastDrawablePixelSize)) {
-                NS_EXTRA(NSOpenGLView, self)->_lastDrawablePixelSize = pixels;
-                NS_EXTRA(NSOpenGLView, self)->_needsReshape = YES;
-            }
-            if (NS_EXTRA(NSOpenGLView, self)->_needsReshape) {
-                NS_EXTRA(NSOpenGLView, self)->_needsReshape = NO;
-                [self reshape];
-            }
-        }
-    } @catch (id exception) {
-        if (_context == context) NS_EXTRA(NSOpenGLView, self)->_needsReshape = YES;
-        [self unlockFocus];
-        @throw;
+    [_context setView: self];
+    [context makeCurrentContext];
+
+    if (_needsReshape) {
+        [self reshape];
+        _needsReshape = NO;
     }
 }
 
 - (void) unlockFocus {
-    id context = [[NS_EXTRA(NSOpenGLView, self)->_focusContexts lastObject] retain];
-    if (context != nil) [NS_EXTRA(NSOpenGLView, self)->_focusContexts removeLastObject];
-    if (context != [NSNull null]) CGLUnlockContext([context CGLContextObj]);
-    [context release];
+    // Cocoa _does not_ flushBuffer
+    // Single buffered contexts need to be updated somehow else
+    CGLUnlockContext([_context CGLContextObj]);
+
     [super unlockFocus];
 }
 
@@ -197,44 +158,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_context clearDrawable];
     [_context release];
     _context = nil;
-    NS_EXTRA(NSOpenGLView, self)->_lastDrawablePixelSize = NSZeroSize;
-}
-
-// Backing coordinates belong to this GL drawable, whose preferred scale can
-// differ from its parent surface. Map full bounds to the exact allocation.
-- (BOOL) _drawableSize: (NSSize *) pixels logicalSize: (NSSize *) logical {
-    if ([_context view] != self) return NO;
-    *pixels = [_context _drawablePixelSize]; *logical = [self bounds].size;
-    return isfinite(pixels->width) && isfinite(pixels->height) &&
-        pixels->width > 0 && pixels->height > 0 &&
-        floor(pixels->width) == pixels->width && floor(pixels->height) == pixels->height &&
-        isfinite(logical->width) && isfinite(logical->height) &&
-        logical->width > 0 && logical->height > 0;
-}
-- (NSRect) convertRectToBacking: (NSRect) rect {
-    NSSize pixels, logical;
-    if (![self _drawableSize: &pixels logicalSize: &logical]) return [super convertRectToBacking: rect];
-    // Divide first so full bounds map exactly to integral allocation dimensions
-    // (71 * (124 / 71) can otherwise become 123.999..., then truncate to 123).
-    return NSMakeRect(rect.origin.x / logical.width * pixels.width, rect.origin.y / logical.height * pixels.height,
-        rect.size.width / logical.width * pixels.width, rect.size.height / logical.height * pixels.height);
-}
-- (NSRect) convertRectFromBacking: (NSRect) rect {
-    NSSize pixels, logical;
-    if (![self _drawableSize: &pixels logicalSize: &logical]) return [super convertRectFromBacking: rect];
-    return NSMakeRect(rect.origin.x / pixels.width * logical.width, rect.origin.y / pixels.height * logical.height,
-        rect.size.width / pixels.width * logical.width, rect.size.height / pixels.height * logical.height);
-}
-
-// -setFrame: goes through both of these.
-- (void) setFrameOrigin: (NSPoint) origin {
-    [super setFrameOrigin: origin];
-    [self update];
 }
 
 - (void) setFrameSize: (NSSize) size {
     [super setFrameSize: size];
-    NS_EXTRA(NSOpenGLView, self)->_needsReshape = YES;
+    _needsReshape = YES;
+    [self update];
+}
+
+- (void) setFrameOrigin: (NSPoint) origin {
+    [super setFrameOrigin: origin];
+    _needsReshape = YES;
     [self update];
 }
 @end

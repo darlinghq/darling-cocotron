@@ -19,15 +19,13 @@
  SOFTWARE. */
 
 #import "X11Display.h"
-#include <string.h>
 #import "NSEvent_mouse.h"
-#import "../NSCGSDraggingManager.h"
-#import "X11Crossing.h"
-#import "../private-include/AppKit/NSEventTime.h"
+#import "X11Cursor.h"
+#import "X11Pasteboard.h"
 #import "X11Window.h"
-#import "X11AppMenu.h"
-#import "../private-include/AppKit/NSGlobalMenu+Private.h"
 #import <AppKit/NSApplication.h>
+#include <stdlib.h>
+#include <string.h>
 #import <AppKit/NSScreen.h>
 #import <Foundation/NSDebug.h>
 
@@ -48,15 +46,12 @@
 
 #import <OpenGL/CGLInternal.h>
 
+#import "CarbonKeys.h"
+#import "X11KeySymToUCS.h"
 #import <X11/XKBlib.h>
 #import <X11/Xutil.h>
 #import <X11/extensions/XKBrules.h>
-#import "../../CoreGraphics/X11.backend/X11Xrandr.h"
-#import "../../CoreGraphics/X11.backend/X11Monitors.h"
-#import "../../CoreGraphics/X11.backend/X11RandR.h"
-#import <CoreGraphics/CGWindowPrivate.h>
-#import <CoreGraphics/CoreGraphicsPrivate.h>
-#import <CoreGraphics/CGSNativeConnection.h>
+#import <X11/extensions/Xrandr.h>
 #import <X11/keysym.h>
 #import <fcntl.h>
 #import <fontconfig/fontconfig.h>
@@ -70,51 +65,114 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     return [(X11Display *) [X11Display currentDisplay] handleError: errorEvent];
 }
 
+#ifdef DARLING
+static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
+                           CFDataRef address, const void *data, void *info)
+{
+    X11Display *self = info;
+    [self processPendingEvents];
+}
+#endif
+
 - init {
     if (self = [super init]) {
-        // The process has one connection to the X server and CoreGraphics owns it: it reads its
-        // socket, handles the events that are its own (hot keys, keymap, the displays) and gives the
-        // rest to this display through the observer registered at the end. EGL also uses this Display
-        // from compositor threads; CoreGraphics made Xlib thread-safe before opening it.
-        if (_CGSNativeConnectionKind() != CGSNativeConnectionKindX11) {
-            [self release];
-            return nil;
-        }
-        _display = (Display *) _CGSNativeConnectionDisplay();
+
+        _display = XOpenDisplay(NULL);
+
         if (_display == NULL) {
+            _display = XOpenDisplay(":0");
+        }
+
+        if (_display == NULL) {
+            // Failed to connect.
             [self release];
             return nil;
         }
+
+        if (NSDebugEnabled)
+            XSynchronize(_display, True);
 
         XSetErrorHandler(errorHandler);
+
+        _fileDescriptor = ConnectionNumber(_display);
+#ifndef DARLING
+        _inputSource = [[NSSelectInputSource
+                socketInputSourceWithSocket:
+                        [NSSocket_bsd socketWithDescriptor: _fileDescriptor]]
+                retain];
+        [_inputSource setDelegate: self];
+        [_inputSource setSelectEventMask: NSSelectReadEvent];
+#else
+        // There's no need to retain/release the display,
+        // because the display is guaranteed to outlive
+        // the socket.
+        CFSocketContext context = {.version = 0,
+                                   .info = self,
+                                   .retain = NULL,
+                                   .release = NULL,
+                                   .copyDescription = NULL};
+        _cfSocket = CFSocketCreateWithNative(
+                kCFAllocatorDefault, _fileDescriptor, kCFSocketReadCallBack,
+                socketCallback, &context);
+        _source =
+                CFSocketCreateRunLoopSource(kCFAllocatorDefault, _cfSocket, 0);
+        CFRunLoopAddSource(CFRunLoopGetMain(), _source, kCFRunLoopCommonModes);
+
         CGLRegisterNativeDisplay(_display);
+#endif
 
         _windowsByID = [NSMutableDictionary new];
+        [self _enableDetectableAutoRepeat];
 
-        // RandR events are CoreGraphics', which reports the new layout (see -nativeConnectionDisplayLayoutChanged).
-        // Which window covers one of ours is judged by CoreGraphics, which tells the windows (see
-        // kCGSToplevelEventOcclusionChanged).
+        // The system input method (XMODIFIERS, e.g. IBus) is opt-in with
+        // DARLING_X11_INPUT_METHOD=1 (or xim): with IBus and the Unikey
+        // engine it swallowed every key typed into Xcode's text fields and
+        // never committed the text, so typing did nothing. By default the
+        // local input method gives plain keyboard input (dead keys and
+        // compose sequences still work).
+        const char *inputMethod = getenv("DARLING_X11_INPUT_METHOD");
+        _xim = NULL;
+        if (inputMethod != NULL && (strcmp(inputMethod, "1") == 0 || strcmp(inputMethod, "xim") == 0)) {
+            XSetLocaleModifiers("");
+            _xim = XOpenIM(_display, NULL, NULL, NULL);
+        }
 
-        int xwaylandOpcode, xwaylandEvent, xwaylandError;
-        _isXwayland = XQueryExtension(_display, "XWAYLAND", &xwaylandOpcode,
-                                      &xwaylandEvent, &xwaylandError);
+        if (!_xim) {
+            if (inputMethod != NULL)
+                NSLog(@"Failed to open XIM, falling back to im=none\n");
+
+            XSetLocaleModifiers("@im=none");
+            _xim = XOpenIM(_display, NULL, NULL, NULL);
+        }
+
+        int errorBase;
+        if (XRRQueryExtension(_display, &_rrEventBase, &errorBase)) {
+            XRRSelectInput(_display, DefaultRootWindow(_display), RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask | RROutputChangeNotifyMask | RROutputPropertyNotifyMask);
+        }
 
         lastFocusedWindow = nil;
-        _confinesPointer = [[self class] appKitPreference: CFSTR("ConfinePointerToFullscreenWindows")];
-
-        // From here on CoreGraphics hands this display the events of the connection.
-        _CGSSetNativeConnectionObserver(self);
+        lastClickTimeStamp = 0.0;
+        clickCount = 0;
     }
     return self;
 }
 
 - (void) dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver: self];
-    _CGSSetNativeConnectionObserver(nil);
+    [_blankCursor release];
+    [_defaultCursor release];
 
-    // -init releases self when it cannot use the connection, so none of these may exist yet.
-    // The connection itself is CoreGraphics'; it stays open.
-    [_appMenu release];
+    XCloseIM(_xim);
+
+    if (_display)
+        XCloseDisplay(_display);
+#ifdef DARLING
+    CFRunLoopRemoveSource(CFRunLoopGetMain(), _source, kCFRunLoopCommonModes);
+    if (_source != NULL)
+        CFRelease(_source);
+    if (_cfSocket != NULL)
+        CFRelease(_cfSocket);
+#endif
+
     [_windowsByID release];
     [super dealloc];
 }
@@ -127,111 +185,213 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     return _display;
 }
 
-// Device pixels per point. X11 has no scale protocol; CoreGraphics decides the scale of the displays (see
-// X11ScaleChoose()), and the main display's is the one window geometry here uses.
-- (CGFloat) backingScale {
-    if (_backingScale > 0)
-        return _backingScale;
+- (void) _enableDetectableAutoRepeat {
+    int major = XkbMajorVersion, minor = XkbMinorVersion;
+    XkbStateRec state;
 
-    _backingScale = (CGFloat) _CGSDisplayBackingScaleFactor(CGMainDisplayID());
-    return _backingScale;
-}
-
-// The layout of the monitors changed. The displays are CoreGraphics', which reads RandR on the shared
-// connection: it has brought them up to date (and reported the change to the display reconfiguration
-// callbacks, which is what posts NSApplicationDidChangeScreenParametersNotification) before it says so
-// here, so what this display derives from the layout is dropped now.
-- (void) nativeConnectionDisplayLayoutChanged {
-    _primaryRootFrameValid = NO;
-    [self reevaluateBackingScale];
-}
-
-// Called when the displays changed, from any thread: the main monitor's rectangle is read again.
-- (void) _invalidateScreens {
-    [super _invalidateScreens];
-    _primaryRootFrameValid = NO;
-}
-
-// X11 has no scale event: the scale comes from the user's setting or the
-// session's GDK_SCALE (CoreGraphics reads them with the displays), so the places
-// where it is looked at again are the moments the display layout changes. When
-// the value differs from the one in use, the screens drop their cached frames and every window
-// keeps its size in points at the new scale, and learns of the change (which
-// posts NSWindowDidChangeBackingPropertiesNotification).
-- (void) reevaluateBackingScale {
-    CGFloat oldScale = _backingScale;
-    if (oldScale <= 0)
-        return; // Nothing has used a scale yet; the first use reads it.
-    _backingScale = 0;
-    CGFloat newScale = [self backingScale];
-    if (newScale == oldScale)
+    if (!XkbLibraryVersion(&major, &minor))
         return;
-
-    [self _invalidateScreens];
-    // The windows follow the new scale in CoreGraphics, which tells them (see CGSToplevelEvent).
+    if (!XkbQueryExtension(_display, NULL, NULL, &major, &minor, NULL))
+        return;
+    
+    Bool supported;
+    XkbSetDetectableAutoRepeat(_display, TRUE, &supported);
 }
 
-// The windows carry the application icon in _NET_WM_ICON: when the application sets another one,
-// the windows already shown are given it too.
-- (void) applicationIconImageChanged {
-    [super applicationIconImageChanged];
-    for (id window in [_windowsByID allValues]) {
-        if ([window isKindOfClass: [X11Window class]])
-            [window setWindowIcon];
+- (void) _invalidateRRCache {
+    if (_lastScreens) {
+        [_lastScreens release];
+        _lastScreens = nil;
     }
-    XFlush(_display);
 }
 
-// The main monitor's rectangle in root coordinates, device pixels: the origin
-// of the global coordinate space, as on macOS. With one monitor, or without
-// RandR, it is the root window. It is the display CoreGraphics lists first,
-// which describes it in the window system's pixels.
-- (NSRect) primaryRootFrame {
-    if (!_primaryRootFrameValid) {
-        CGRect frame;
+- (NSArray *) screens {
 
-        if (_CGSDisplayNativeFrame(CGMainDisplayID(), &frame))
-            _primaryRootFrame = NSMakeRect(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height);
-        else
-            _primaryRootFrame = NSMakeRect(0, 0, DisplayWidth(_display, DefaultScreen(_display)),
-                                           DisplayHeight(_display, DefaultScreen(_display)));
-        _primaryRootFrameValid = YES;
+    NSArray* last = [_lastScreens retain];
+    if (last) {
+        return [last autorelease];
     }
-    return _primaryRootFrame;
+
+    int eventBase, errorBase;
+
+    if (XRRQueryExtension(_display, &eventBase, &errorBase)) {
+        XRRScreenResources *screen;
+
+        screen = XRRGetScreenResources(_display, DefaultRootWindow(_display));
+        NSMutableArray<NSScreen *> *retval =
+                [NSMutableArray arrayWithCapacity: screen->noutput];
+
+        Atom edidAtom = XInternAtom(_display, "EDID", FALSE);
+
+        for (int i = 0; i < screen->noutput; i++) {
+            XRROutputInfo *oinfo =
+                    XRRGetOutputInfo(_display, screen, screen->outputs[i]);
+            NSScreen *nsscreen;
+
+            if (oinfo->crtc) {
+                XRRCrtcInfo *crtc =
+                        XRRGetCrtcInfo(_display, screen, oinfo->crtc);
+                NSRect frame =
+                        NSMakeRect(crtc->x, crtc->y, crtc->width, crtc->height);
+
+                nsscreen =
+                        [[[NSScreen alloc] initWithFrame: frame
+                                            visibleFrame: frame] autorelease];
+
+                Atom actualType;
+                unsigned long nitems, bytesAfter;
+                int actualFormat;
+                unsigned char *prop;
+
+                if (XRRGetOutputProperty(_display, screen->outputs[i], edidAtom,
+                                         0, 100, FALSE, FALSE, AnyPropertyType,
+                                         &actualType, &actualFormat, &nitems,
+                                         &bytesAfter, &prop) == Success) {
+                    if (prop && nitems > 0)
+                        [nsscreen setEdid: [NSData dataWithBytes: prop
+                                                          length: nitems]];
+                }
+
+                XRRFreeCrtcInfo(crtc);
+            } else {
+                nsscreen = [[[NSScreen alloc] initWithFrame: NSZeroRect
+                                               visibleFrame: NSZeroRect]
+                        autorelease];
+            }
+            [nsscreen setCgDirectDisplayID: (i + 1)];
+
+            [retval addObject: nsscreen];
+
+            XRRFreeOutputInfo(oinfo);
+        }
+
+        XRRFreeScreenResources(screen);
+
+        NSArray* array = [NSArray arrayWithArray: retval];
+        _lastScreens = [array retain];
+        return array;
+    } else {
+        NSRect frame = NSMakeRect(
+                0, 0, DisplayWidth(_display, DefaultScreen(_display)),
+                DisplayHeight(_display, DefaultScreen(_display)));
+        return [NSArray
+                arrayWithObject: [[[NSScreen alloc] initWithFrame: frame
+                                                     visibleFrame: frame]
+                                         autorelease]];
+    }
 }
 
-// The main monitor in root coordinates, in the unit of window frames: points.
-- (X11Frame) primaryFrameInPoints {
-    NSRect primary = [self primaryRootFrame];
-    CGFloat scale = [self backingScale];
-    return (X11Frame){NSMinX(primary) / scale, NSMinY(primary) / scale,
-                      NSWidth(primary) / scale, NSHeight(primary) / scale};
+static NSDictionary *modeInfoToDictionary(const XRRModeInfo *mi, int depth) {
+    double rate = 0;
+
+    if (mi->hTotal && mi->vTotal)
+        rate = (double) mi->dotClock /
+               ((double) mi->hTotal * (double) mi->vTotal);
+
+    return @{
+        @"Width" : @(mi->width),
+        @"Height" : @(mi->height),
+        @"Depth" : @(depth),
+        @"RefreshRate" : @(rate)
+    };
 }
 
-// Converts a point in root coordinates (device pixels) to CoreGraphics' global
-// space (points).
-- (NSPoint) cgPointFromRoot: (NSPoint) root {
-    CGFloat scale = [self backingScale];
-    X11Point point = X11CGPointFromRoot([self primaryFrameInPoints],
-                                        (X11Point){root.x / scale, root.y / scale});
-    return NSMakePoint(point.x, point.y);
+- (NSArray *) modesForScreen: (int) screenIndex {
+    int eventBase, errorBase;
+    const int defaultDepth =
+            XDefaultDepthOfScreen(XDefaultScreenOfDisplay(_display));
+
+    if (!XRRQueryExtension(_display, &eventBase, &errorBase)) {
+        Screen *defaultScreen = XDefaultScreenOfDisplay(_display);
+        return @[ @{
+            @"Width" : @(WidthOfScreen(defaultScreen)),
+            @"Height" : @(HeightOfScreen(defaultScreen)),
+            @"Depth" : @(defaultDepth)
+        } ];
+    } else {
+        XRRScreenResources *screen =
+                XRRGetScreenResources(_display, DefaultRootWindow(_display));
+
+        if (screenIndex < 0 || screenIndex >= screen->noutput) {
+            XRRFreeScreenResources(screen);
+            return nil;
+        }
+
+        XRROutputInfo *oinfo = XRRGetOutputInfo(_display, screen,
+                                                screen->outputs[screenIndex]);
+
+        NSMutableArray<NSDictionary *> *retval =
+                [NSMutableArray arrayWithCapacity: oinfo->nmode];
+
+        for (int i = 0; i < oinfo->nmode; i++) {
+            XRRModeInfo *mode = NULL;
+            for (int j = 0; j < screen->nmode; j++) {
+                if (screen->modes[j].id == oinfo->modes[i]) {
+                    mode = &screen->modes[j];
+                    break;
+                }
+            }
+
+            if (mode != NULL) {
+                NSDictionary *dict = modeInfoToDictionary(mode, defaultDepth);
+                [retval addObject: dict];
+            }
+        }
+
+        XRRFreeOutputInfo(oinfo);
+        XRRFreeScreenResources(screen);
+        return [NSArray arrayWithArray: retval];
+    }
 }
 
-- (void) textInputCandidateRectChangedInWindow: (NSWindow *) window {
-    X11Window *platformWindow = (X11Window *) [window platformWindow];
+- (BOOL) setMode: (NSDictionary *) mode forScreen: (int) screenIndex {
+    int eventBase, errorBase;
 
-    if ([platformWindow isKindOfClass: [X11Window class]])
-        [platformWindow updateInputMethodSpot];
+    if (XRRQueryExtension(_display, &eventBase, &errorBase)) {
+        // TODO: Use XRRSetCrtcConfig
+        // https://cgit.freedesktop.org/xorg/lib/libXrandr/tree/include/X11/extensions/Xrandr.h#n283
+    }
+
+    return FALSE;
 }
 
-// The file chooser portal names a parent window of an X11 client as "x11:"
-// and the window's id in hexadecimal.
-- (NSString *) portalParentHandleForWindow: (NSWindow *) window {
-    X11Window *platformWindow = (X11Window *) [window platformWindow];
+- (NSDictionary *) currentModeForScreen: (int) screenIndex {
+    int eventBase, errorBase;
+    NSDictionary *dict = @{};
 
-    if (![platformWindow isKindOfClass: [X11Window class]])
-        return nil;
-    return [NSString stringWithFormat: @"x11:%lx", (unsigned long) [platformWindow windowHandle]];
+    if (XRRQueryExtension(_display, &eventBase, &errorBase)) {
+        XRRScreenResources *screen =
+                XRRGetScreenResources(_display, DefaultRootWindow(_display));
+
+        if (screenIndex < 0 || screenIndex >= screen->noutput) {
+            XRRFreeScreenResources(screen);
+            return dict;
+        }
+
+        XRROutputInfo *oinfo = XRRGetOutputInfo(_display, screen,
+                                                screen->outputs[screenIndex]);
+
+        if (oinfo->crtc) {
+            XRRCrtcInfo *crtc = XRRGetCrtcInfo(_display, screen, oinfo->crtc);
+
+            for (int i = 0; i < screen->nmode; i++) {
+                if (screen->modes[i].id == crtc->mode) {
+                    const int defaultDepth = XDefaultDepthOfScreen(
+                            XDefaultScreenOfDisplay(_display));
+                    dict = modeInfoToDictionary(&screen->modes[i],
+                                                defaultDepth);
+
+                    break;
+                }
+            }
+
+            XRRFreeCrtcInfo(crtc);
+        }
+
+        XRRFreeOutputInfo(oinfo);
+        XRRFreeScreenResources(screen);
+    }
+    return dict;
 }
 
 - (int) keyboardLayoutId {
@@ -298,106 +458,488 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     }
 }
 
-// Drag and drop is CoreGraphics' (XDND on its connection); this is the manager on top of it.
-- (NSDraggingManager *) draggingManager {
-    return [NSCGSDraggingManager sharedManager];
-}
+- (UCKeyboardLayout *) keyboardLayout: (uint32_t *) byteLength {
+    int major = XkbMajorVersion, minor = XkbMinorVersion;
+    XkbDescPtr pKBDesc;
+    unsigned char group = 0;
+    XkbStateRec state;
 
-- (BOOL) usesPointerController {
-    return NO;
-}
+    struct MyLayout {
+        UCKeyboardLayout layout;
+        UCKeyModifiersToTableNum modifierVariants;
+        UInt8 secondTableNum, thirdTableNum;
+        UCKeyToCharTableIndex tableIndex;
+        UInt32 secontTableOffset;
+        UCKeyOutput table1[128];
+        UCKeyOutput table2[128];
+    };
 
-- (void) hideCursorCounted {
-    CGDisplayHideCursor(kCGNullDirectDisplay);
-}
+    if (byteLength)
+        *byteLength = 0;
 
-- (void) unhideCursorCounted {
-    CGDisplayShowCursor(kCGNullDirectDisplay);
-}
+    if (!XkbLibraryVersion(&major, &minor))
+        return NULL;
+    if (!XkbQueryExtension(_display, NULL, NULL, &major, &minor, NULL))
+        return NULL;
 
-- (void) forceShowCursor {
-    _cursorHiddenUntilMouseMoves = NO;
-    CGSForceShowCursor(CGSMainConnectionID());
-}
+    pKBDesc = XkbGetMap(_display, XkbAllClientInfoMask, XkbUseCoreKbd);
+    if (!pKBDesc)
+        return NULL;
 
-// The window CoreGraphics grabs the pointer for while the mouse is disassociated from the cursor, unless a display
-// overlay is up: the key window, else the main, else the first visible, else the first window.
-- (unsigned long) nativeConnectionRelativeMouseWindow {
-    NSWindow *nswin = [NSApp keyWindow];
-    if (!nswin)
-        nswin = [NSApp mainWindow];
-    if (!nswin) {
-        NSArray *windows = [NSApp windows];
-        for (NSWindow *w in windows) {
-            if ([w isVisible]) {
-                nswin = w;
-                break;
+    if (XkbGetState(_display, XkbUseCoreKbd, &state) == Success)
+        group = state.group;
+
+    struct MyLayout *layout =
+            (struct MyLayout *) malloc(sizeof(struct MyLayout));
+
+    layout->layout.keyLayoutHeaderFormat = kUCKeyLayoutHeaderFormat;
+    layout->layout.keyLayoutDataVersion = 0;
+    layout->layout.keyLayoutFeatureInfoOffset = 0;
+    layout->layout.keyboardTypeCount = 1;
+
+    memset(layout->layout.keyboardTypeList, 0, sizeof(UCKeyboardTypeHeader));
+
+    layout->layout.keyboardTypeList[0].keyModifiersToTableNumOffset =
+            offsetof(struct MyLayout, modifierVariants);
+    layout->layout.keyboardTypeList[0].keyToCharTableIndexOffset =
+            offsetof(struct MyLayout, tableIndex);
+
+    layout->modifierVariants.keyModifiersToTableNumFormat =
+            kUCKeyModifiersToTableNumFormat;
+    layout->modifierVariants.defaultTableNum = 0;
+    layout->modifierVariants.modifiersCount = 3;
+    layout->modifierVariants.tableNum[0] = 0;
+    layout->modifierVariants.tableNum[1] = 0; // cmd key bit
+    layout->modifierVariants.tableNum[2] = 1; // shift key bit
+
+    layout->tableIndex.keyToCharTableIndexFormat = kUCKeyToCharTableIndexFormat;
+    layout->tableIndex.keyToCharTableSize = 128;
+    layout->tableIndex.keyToCharTableCount = 2;
+    layout->tableIndex.keyToCharTableOffsets[0] =
+            offsetof(struct MyLayout, table1);
+    layout->tableIndex.keyToCharTableOffsets[1] =
+            offsetof(struct MyLayout, table2);
+
+    for (int shift = 0; shift <= 1; shift++) {
+        UCKeyOutput *outTable = (shift == 0) ? layout->table1 : layout->table2;
+        for (int i = 0; i < 128; i++) {
+            // Reverse the operation we do in -postXEvent:
+            const int x11KeyCode = carbonToX11[i];
+
+            if (!x11KeyCode) {
+                outTable[i] = 0;
+                continue;
             }
+
+            // NOTE: Not using the group here. It just works with 0 instead...
+            KeySym sym = XkbKeycodeToKeysym(_display, x11KeyCode, 0, shift);
+
+            if (sym != NoSymbol)
+                outTable[i] = X11KeySymToUCS(sym);
+            else
+                outTable[i] = 0;
         }
-        if (!nswin && [windows count] > 0)
-            nswin = [windows objectAtIndex: 0];
     }
-    X11Window *xwin = (X11Window *) [nswin platformWindow];
-    return xwin ? (unsigned long) [xwin windowHandle] : 0;
+
+    XkbFreeClientMap(pKBDesc, XkbAllClientInfoMask, true);
+
+    if (byteLength)
+        *byteLength = sizeof(struct MyLayout);
+
+    return &layout->layout;
 }
 
-// The grab was taken or released: a confinement grab was replaced, and the window's cursor position is where the
-// cursor froze (absolute motion after the release starts from there).
-// The pointer is held for the window of a menu that is being tracked (see -[CGSWindow setToplevelHoldsInputForMenu:]):
-// the grab replaced the confinement of the pointer, which is taken again when the menus are gone.
-- (void) nativeConnectionMenuGrabChanged: (BOOL) active {
-    if (active) {
-        _confinedWindow = None;
-        return;
+- (NSUInteger) currentModifierFlags {
+    XkbStateRec r;
+    if (XkbGetState(_display, XkbUseCoreKbd, &r) != Success)
+        return 0;
+
+    return [self modifierFlagsForState: r.mods];
+}
+
+- (NSPasteboard *) pasteboardWithName: (NSString *) name {
+    return [X11Pasteboard pasteboardWithName: name];
+}
+
+- (NSDraggingManager *) draggingManager {
+    return nil;
+}
+
+- (NSColor *) colorWithName: (NSString *) colorName {
+    if ([colorName isEqual: @"controlColor"])
+        return [NSColor colorWithCalibratedWhite: 0.93 alpha: 1.0];
+    if ([colorName isEqual: @"disabledControlTextColor"])
+        return [NSColor grayColor];
+    if ([colorName isEqual: @"controlTextColor"])
+        return [NSColor blackColor];
+    if ([colorName isEqual: @"menuBackgroundColor"])
+        return [NSColor colorWithCalibratedWhite: 0.9 alpha: 1.0];
+    if ([colorName isEqual: @"mainMenuBarColor"])
+        return [NSColor colorWithCalibratedWhite: 0.9 alpha: 1.0];
+    if ([colorName isEqual: @"controlShadowColor"])
+        return [NSColor darkGrayColor];
+    if ([colorName isEqual: @"selectedControlColor"])
+        return [NSColor blueColor];
+    if ([colorName isEqual: @"controlBackgroundColor"])
+        return [NSColor whiteColor];
+    if ([colorName isEqual: @"_sourceListBackgroundColor"])
+        return [NSColor colorWithCalibratedWhite: 0.965 alpha: 1.0];
+    if ([colorName isEqual: @"controlLightHighlightColor"])
+        return [NSColor lightGrayColor];
+    if ([colorName isEqual: @"headerColor"])
+        return [NSColor greenColor];
+    if ([colorName isEqual: @"textBackgroundColor"])
+        return [NSColor whiteColor];
+    if ([colorName isEqual: @"textColor"])
+        return [NSColor blackColor];
+    if ([colorName isEqual: @"selectedTextColor"])
+        return [NSColor whiteColor];
+    if ([colorName isEqual: @"headerTextColor"])
+        return [NSColor blackColor];
+    if ([colorName isEqual: @"menuItemTextColor"])
+        return [NSColor blackColor];
+    if ([colorName isEqual: @"selectedMenuItemTextColor"])
+        return [NSColor whiteColor];
+    if ([colorName isEqual: @"selectedMenuItemColor"])
+        return [NSColor blueColor];
+    if ([colorName isEqual: @"selectedControlTextColor"])
+        return [NSColor blackColor];
+    if ([colorName isEqual: @"windowFrameColor"])
+        return [NSColor lightGrayColor];
+    if ([colorName isEqual: @"shadowColor"])
+        return [NSColor colorWithGenericGamma22White: 0.0f alpha: 1.0f];
+    if ([colorName isEqual: @"alternateSelectedControlTextColor"])
+        return [NSColor colorWithGenericGamma22White: 1.0f alpha: 1.0f];
+    if ([colorName isEqual: @"labelColor"])
+        return [NSColor colorWithSRGBRed: 0.0f
+                                   green: 0.0f
+                                    blue: 0.0f
+                                   alpha: 0.847059f];
+    if ([colorName isEqual: @"linkColor"])
+        return [NSColor colorWithSRGBRed: 0.0f
+                                   green: 0.411765f
+                                    blue: 0.850980f
+                                   alpha: 1.0f];
+    if ([colorName isEqual: @"unemphasizedSelectedTextColor"])
+        return [NSColor
+                colorWithGenericGamma22White: 0.0f /* 1.0f on dark mode */
+                                               alpha: 1.0f];
+    if ([colorName isEqual: @"selectedContentBackgroundColor"])
+        return [NSColor colorWithSRGBRed: 0.0f
+                                   green: 0.388235f /* 0.345098f on dark mode */
+                                    blue: 0.882353f /* 0.815686f on dark mode */
+                                   alpha: 1.0f];
+    if ([colorName isEqual: @"unemphasizedSelectedContentBackgroundColor"])
+        return [NSColor colorWithSRGBRed: 0.862745f /* 0.274510f on dark mode */
+                                   green: 0.862745f /* 0.274510f on dark mode */
+                                    blue: 0.862745f /* 0.274510f on dark mode */
+                                   alpha: 1.0f];
+    if ([colorName isEqual: @"alternatingContentBackgroundColor"])
+        return [NSColor colorWithSRGBRed: 0.956863f
+                                   green: 0.960784f
+                                    blue: 0.960784f
+                                   alpha: 1.0f];
+    if ([colorName isEqual: @"selectedTextBackgroundColor"])
+        return [NSColor colorWithCalibratedRed: 0.20f
+                                         green: 0.55f
+                                          blue: 1.00f
+                                         alpha: 1.00f];
+    if ([colorName isEqual: @"alternateSelectedControlColor"])
+        return [NSColor colorWithSRGBRed: 0.0f
+                                   green: 0.411765f
+                                    blue: 0.850980f
+                                    alpha: 1.0f];
+    if ([colorName isEqual: @"controlDarkShadowColor"])
+        return [NSColor colorWithCalibratedRed: 0.0f
+                                         green: 0.0f
+                                          blue: 0.0f
+                                         alpha: 1.0f];
+    if ([colorName isEqual: @"controlHighlightColor"])
+        return [NSColor colorWithCalibratedRed: 0.890097f
+                                         green: 0.890097f
+                                          blue: 0.890097f
+                                         alpha: 1.0f];
+    if ([colorName isEqual: @"gridColor"])
+        return [NSColor colorWithGenericGamma22White: 0.80f alpha: 1.0f];
+    if ([colorName isEqual: @"highlightColor"])
+        return [NSColor colorWithGenericGamma22White: 1.0f alpha: 1.0f];
+    if ([colorName isEqual: @"keyboardFocusIndicatorColor"])
+        return [NSColor colorWithSRGBRed: 0.231373f
+                                   green: 0.60f
+                                    blue: 0.988235f
+                                    alpha: 1.0f];
+    if ([colorName isEqual: @"knobColor"])
+        return [NSColor colorWithSRGBRed: 0.60f
+                                   green: 0.60f
+                                    blue: 0.733333f
+                                    alpha: 1.0f];
+    if ([colorName isEqual: @"scrollBarColor"])
+        return [NSColor colorWithSRGBRed: 0.666667f
+                                   green: 0.666667f
+                                    blue: 0.666667f
+                                    alpha: 1.0f];
+    if ([colorName isEqual: @"secondarySelectedControlColor"])
+        return [NSColor colorWithSRGBRed: 0.862745f
+                                   green: 0.862745f
+                                    blue: 0.862745f
+                                    alpha: 1.0f];
+    if ([colorName isEqual: @"selectedKnobColor"])
+        return [NSColor colorWithSRGBRed: 0.40f
+                                   green: 0.40f
+                                    blue: 0.60f
+                                    alpha: 1.0f];
+
+    NSLog(@"missing color for %@", colorName);
+    return [NSColor redColor];
+}
+
+- (void) _addSystemColor: (NSColor *) result forName: (NSString *) colorName {
+    NSColorSetCatalogColor(@"System", colorName, result);
+}
+
+- (NSTimeInterval) textCaretBlinkInterval {
+    return 0.5;
+}
+
+- (void) hideCursor {
+    if (!_blankCursor)
+        _blankCursor = [[X11Cursor alloc] initBlank];
+    [self setCursor: _blankCursor];
+}
+
+- (void) unhideCursor {
+    NSCursor *current = [NSCursor currentCursor];
+    if (current != nil) {
+        [current push];
+        [current pop];
+    } else {
+        if (!_defaultCursor)
+            _defaultCursor = [[X11Cursor alloc] init];
+        [self setCursor: _defaultCursor];
     }
-    [self updatePointerConfinement];
 }
 
-- (void) nativeConnectionRelativeMouseGrabChanged: (BOOL) active window: (unsigned long) window rootX: (int) x rootY: (int) y {
-    if (!active)
-        return;
-    _confinedWindow = None;
-    X11Window *xwin = (X11Window *) [self windowForID: (XID) window];
-    Window child;
-    int windowX, windowY;
-    if ([xwin isKindOfClass: [X11Window class]] &&
-        XTranslateCoordinates(_display, DefaultRootWindow(_display), (Window) window, x, y, &windowX, &windowY, &child))
-        [xwin setLastKnownCursorPosition: [xwin logicalPoint: NSMakePoint(windowX, windowY)]];
+// Arrow, IBeam, HorizontalResize, VerticalResize
+- (id) cursorWithName: (NSString *) name {
+    unsigned int shape = XC_left_ptr;
+    const char *xname = "left_ptr";
+
+    if ([name isEqualToString: @"arrowCursor"])
+        xname = "left_ptr";
+    else if ([name isEqualToString: @"closedHandCursor"])
+        xname = "hand3";
+    else if ([name isEqualToString: @"crosshairCursor"])
+        xname = "crosshair";
+    // else if([name isEqualToString:@"disappearingItemCursor"])
+    // shape = XC_left_ptr;
+    else if ([name isEqualToString: @"IBeamCursor"])
+        xname = "xterm";
+    else if ([name isEqualToString: @"openHandCursor"])
+        xname = "fleur";
+    else if ([name isEqualToString: @"pointingHandCursor"])
+        xname = "hand";
+    else if ([name isEqualToString: @"resizeDownCursor"])
+        xname = "bottom_side";
+    else if ([name isEqualToString: @"resizeLeftCursor"])
+        xname = "left_side";
+    else if ([name isEqualToString: @"resizeLeftRightCursor"])
+        xname = "h_double_arrow";
+    else if ([name isEqualToString: @"resizeRightCursor"])
+        xname = "right_side";
+    else if ([name isEqualToString: @"resizeUpCursor"])
+        xname = "top_side";
+    else if ([name isEqualToString: @"resizeUpDownCursor"])
+        xname = "v_double_arrow";
+
+    return [[[X11Cursor alloc] initWithName: xname] autorelease];
 }
 
-- (BOOL) cursorAwaitsPointerMotion {
-    return _cursorHiddenUntilMouseMoves;
+- (id) cursorWithImage: (NSImage *) image hotSpot: (NSPoint) hotSpot {
+    return [[[X11Cursor alloc] initWithImage: image
+                                    hotPoint: hotSpot] autorelease];
 }
 
-// Windows re-select their events when the wait for motion starts and when it ends.
-- (void) selectPointerMotionOnWindows {
-    for (id window in [_windowsByID allValues]) {
-        if ([window isKindOfClass: [X11Window class]])
-            [window syncDelegateProperties];
+- (void) setCursor: (id) cursor {
+    CGWindow *window = [[NSApp keyWindow] platformWindow];
+    if (window != nil) {
+        Window w = [(X11Window *) window windowHandle];
+        Cursor c = ((X11Cursor *) cursor).cursor;
+
+        XDefineCursor(_display, w, c);
+        XSync(_display, False);
     }
-}
-
-- (void) setCursorHiddenUntilMouseMoves: (BOOL) flag {
-    BOOL awaited = _cursorHiddenUntilMouseMoves;
-
-    [super setCursorHiddenUntilMouseMoves: flag];
-    if (awaited != _cursorHiddenUntilMouseMoves)
-        [self selectPointerMotionOnWindows];
-}
-
-- (void) pointerMoved {
-    BOOL awaited = _cursorHiddenUntilMouseMoves;
-
-    [super pointerMoved];
-    if (awaited)
-        [self selectPointerMotionOnWindows];
 }
 
 - (void) beep {
     XBell(_display, 100);
 }
 
+- (NSSet *) allFontFamilyNames {
+    FcPattern *pat = FcPatternCreate();
+    FcObjectSet *props = FcObjectSetBuild(FC_FAMILY, NULL);
 
+    FcFontSet *set = FcFontList(O2FontSharedFontConfig(), pat, props);
+    NSMutableSet *ret = [NSMutableSet set];
+
+    for (int i = 0; i < set->nfont; i++) {
+        FcChar8 *family;
+        if (FcPatternGetString(set->fonts[i], FC_FAMILY, 0, &family) ==
+            FcResultMatch) {
+            [ret addObject: [NSString stringWithUTF8String: (const char *)
+                                                                    family]];
+        }
+    }
+
+    FcPatternDestroy(pat);
+    FcObjectSetDestroy(props);
+    FcFontSetDestroy(set);
+    return ret;
+}
+
+- (NSString *) substituteFamilyName: (NSString *) familyName {
+    FcConfig *config = O2FontSharedFontConfig();
+
+    FcPattern *pat = FcNameParse((FcChar8 *) [familyName UTF8String]);
+    FcConfigSubstitute(config, pat, FcMatchPattern);
+    FcDefaultSubstitute(pat);
+
+    FcResult fcResult;
+    FcPattern *match = FcFontMatch(config, pat, &fcResult);
+    FcPatternDestroy(pat);
+    if (match == NULL)
+        return NULL;
+
+    FcChar8 *rawRes = NULL;
+    FcPatternGetString(match, FC_FAMILY, 0, &rawRes);
+
+    NSString *res = nil;
+    if (rawRes != NULL) {
+        res = [NSString stringWithUTF8String: (char *) rawRes];
+    }
+
+    FcPatternDestroy(match);
+    return res;
+}
+
+- (NSArray<NSFontTypeface *> *) fontTypefacesForFamilyName:
+        (NSString *) familyName
+{
+    familyName = [self substituteFamilyName: familyName];
+    if (familyName == nil) {
+        return @[];
+    }
+    FcPattern *pat = FcPatternCreate();
+    FcPatternAddString(pat, FC_FAMILY,
+                       (unsigned char *) [familyName UTF8String]);
+    FcObjectSet *props = FcObjectSetBuild(FC_FAMILY, FC_STYLE, FC_SLANT,
+                                          FC_WIDTH, FC_WEIGHT, NULL);
+
+    FcFontSet *set = FcFontList(O2FontSharedFontConfig(), pat, props);
+    NSMutableArray *ret = [NSMutableArray array];
+
+    for (int i = 0; i < set->nfont; i++) {
+        FcChar8 *typeface;
+        FcPattern *p = set->fonts[i];
+        if (FcPatternGetString(p, FC_STYLE, 0, &typeface) == FcResultMatch) {
+            NSString *traitName =
+                    [NSString stringWithUTF8String: (const char *) typeface];
+            FcChar8 *pattern = FcNameUnparse(p);
+            NSString *name =
+                    [NSString stringWithUTF8String: (const char *) pattern];
+            FcStrFree(pattern);
+
+            NSFontTraitMask traits = 0;
+            int slant, width, weight;
+            FcPatternGetInteger(p, FC_SLANT, FC_SLANT_ROMAN, &slant);
+            FcPatternGetInteger(p, FC_WIDTH, FC_WIDTH_NORMAL, &width);
+            FcPatternGetInteger(p, FC_WEIGHT, FC_WEIGHT_REGULAR, &weight);
+
+            switch (slant) {
+            case FC_SLANT_OBLIQUE:
+            case FC_SLANT_ITALIC:
+                traits |= NSItalicFontMask;
+                break;
+            default:
+                traits |= NSUnitalicFontMask;
+                break;
+            }
+
+            if (weight <= FC_WEIGHT_LIGHT)
+                traits |= NSUnboldFontMask;
+            else if (weight >= FC_WEIGHT_SEMIBOLD)
+                traits |= NSBoldFontMask;
+
+            if (width <= FC_WIDTH_SEMICONDENSED)
+                traits |= NSNarrowFontMask;
+            else if (width >= FC_WIDTH_SEMIEXPANDED)
+                traits |= NSExpandedFontMask;
+
+            NSFontTypeface *face =
+                    [[NSFontTypeface alloc] initWithName: name
+                                               traitName: traitName
+                                                  traits: traits];
+            [ret addObject: face];
+            [face release];
+        }
+    }
+
+    FcPatternDestroy(pat);
+    FcObjectSetDestroy(props);
+    FcFontSetDestroy(set);
+    return ret;
+}
+
+- (CGFloat) scrollerWidth {
+    return 15.0;
+}
+
+- (CGFloat) doubleClickInterval {
+    return 1.0;
+}
+
+- (int) runModalPageLayoutWithPrintInfo: (NSPrintInfo *) printInfo {
+    return 0;
+}
+
+- (int) runModalPrintPanelWithPrintInfoDictionary:
+        (NSMutableDictionary *) attributes
+{
+    return 0;
+}
+
+- (O2Context *) graphicsPortForPrintOperationWithView: (NSView *) view
+                                            printInfo: (NSPrintInfo *) printInfo
+                                            pageRange: (NSRange) pageRange
+{
+    return nil;
+}
+
+- (int) savePanel: (NSSavePanel *) savePanel
+        runModalForDirectory: (NSString *) directory
+                        file: (NSString *) file
+{
+    return 0;
+}
+
+- (int) openPanel: (NSOpenPanel *) openPanel
+        runModalForDirectory: (NSString *) directory
+                        file: (NSString *) file
+                       types: (NSArray *) types
+{
+    return 0;
+}
+
+- (NSPoint) mouseLocation {
+    Window child, root = DefaultRootWindow(_display);
+    int root_x, root_y;
+    int win_x, win_y;
+    unsigned int mask;
+
+    XQueryPointer(_display, root, &root, &child, &root_x, &root_y, &win_x,
+                  &win_y, &mask);
+    int height = DisplayHeight(_display, DefaultScreen(_display));
+    return NSMakePoint(root_x, height - root_y);
+}
 
 - (void) setWindow: (id) window forID: (XID) i {
     if (window)
@@ -409,55 +951,40 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         [_windowsByID removeObjectForKey: [NSNumber numberWithUnsignedLong:
                                                             (unsigned long) i]];
 
-        [_appMenu windowDestroyed: i];
-
         // if "lastFocusedWindow" is dying, drop it
         //
         // this is an ugly hack because we miss FocusOut events sometimes and
         // retaining the window causes it to keep popping back up endlessly even after dismissing it
         if (lastFocusedWindow && [[lastFocusedWindow platformWindow] windowHandle] == i)
             lastFocusedWindow = nil;
-        // The server released a grab on a window that became unviewable.
-        if (_confinedWindow == i)
-            _confinedWindow = None;
-        // The pointer grab of the relative mouse (CoreGraphics') is released with the window.
-        _CGSNativeConnectionObjectDestroyed((void *) (uintptr_t) i);
     }
-}
-
-// Whether a registrar owns its name on the session bus. Asked with a throw-away exporter. -appMenu is not used: it asks
-// +[NSWindow _usesInWindowMenuBar], which is being answered.
-- (BOOL) _probeGlobalMenuRegistrar {
-    X11AppMenu *probe = [[X11AppMenu alloc] initWithDisplay: _display exporting: YES];
-    BOOL present = [probe globalMenuPresent];
-
-    [probe release];
-    return present;
-}
-
-// The menu is exported for the desktop's global menu unless the windows carry it as strips. The menu bar is
-// kept for the time no window carries a strip, where the window manager places it.
-- (X11AppMenu *) appMenu {
-    if (_appMenu == nil) {
-        BOOL strips = [NSWindow _usesInWindowMenuBar];
-
-        if (!strips || _CGSNativeConnectionPlacesMenuBar())
-            _appMenu = [[X11AppMenu alloc] initWithDisplay: _display exporting: !strips];
-    }
-    return _appMenu;
-}
-
-- (void) _mainMenuDidChange: (NSMenu *) menu {
-    [[self appMenu] setMainMenu: menu];
 }
 
 - (id) windowForID: (XID) i {
     return [_windowsByID objectForKey: [NSNumber numberWithUnsignedLong: i]];
 }
 
-// Xlib may have read events into its own queue, which leaves the connection's descriptor quiet
-- (void) willWaitForEvents {
+- (NSEvent *) nextEventMatchingMask: (NSEventMask) mask
+                          untilDate: (NSDate *) untilDate
+                             inMode: (NSRunLoopMode) mode
+                            dequeue: (BOOL) dequeue
+{
+#ifndef DARLING
+    [[NSRunLoop currentRunLoop] addInputSource: _inputSource forMode: mode];
+#else
     [self processPendingEvents];
+#endif
+
+    NSEvent *result = [super nextEventMatchingMask: mask
+                                         untilDate: untilDate
+                                            inMode: mode
+                                           dequeue: dequeue];
+
+#ifndef DARLING
+    [[NSRunLoop currentRunLoop] removeInputSource: _inputSource forMode: mode];
+#endif
+
+    return result;
 }
 
 - (NSEventModifierFlags) modifierFlagsForState: (unsigned int) state {
@@ -480,151 +1007,349 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
     return ret;
 }
 
-// The window numbers of this app's windows, frontmost first, in the window system's stacking order (the order
-// CGWindowListCopyWindowInfo lists them in).
 - (NSArray *) orderedWindowNumbers {
-    // A window gets its number, and so its place in the registry that maps numbers back to windows, when it is
-    // first asked for it; the numbers CoreGraphics lists have to be known by then.
-    for (id window in [_windowsByID allValues]) {
-        if ([window isKindOfClass: [X11Window class]])
-            [window windowNumber];
+    // X11 gives us no stacking order here: approximate it with key window first, then the main
+    // window, then the other visible windows, then the hidden ones.
+    NSMutableArray *result = [NSMutableArray array];
+    NSMutableArray *rest = [NSMutableArray array];
+    NSWindow *key = [NSApp keyWindow];
+    NSWindow *main = [NSApp mainWindow];
+
+    if (key != nil)
+        [result addObject: @([key windowNumber])];
+    if (main != nil && main != key)
+        [result addObject: @([main windowNumber])];
+
+    for (NSWindow *win in [NSApp windows]) {
+        if (win == key || win == main)
+            continue;
+        if ([win isVisible])
+            [result addObject: @([win windowNumber])];
+        else
+            [rest addObject: @([win windowNumber])];
     }
-    return _CGSOrderedToplevelWindowIDs();
-}
+    [result addObjectsFromArray: rest];
 
-// The window has the input focus: tell the NSWindow it is active, which makes it the key window unless
-// the rule in -[NSWindow platformWindowActivated:displayIfNeeded:] keeps the key status where it is.
-// Reached by FocusIn, and by -[X11Window makeKey] when the window already held the focus.
-- (void) windowHoldsFocus: (X11Window *) window {
-    id delegate = [window delegate];
-
-    if (lastFocusedWindow) {
-        [lastFocusedWindow platformWindowDeactivated: window
-                             checkForAppDeactivation: NO];
-        lastFocusedWindow = nil;
-    }
-    if (window != nil)
-        window->_receivingFocus = YES;
-    [delegate platformWindowActivated: window displayIfNeeded: YES];
-    if (window != nil)
-        window->_receivingFocus = NO;
-    lastFocusedWindow = delegate;
-    // The input method took the focus with the window system's (CoreGraphics gives it); it needs to know where
-    // the client's caret is.
-    [window updateInputMethodSpot];
-}
-
-// The window system's keyboard focus came to a window or left it (see kCGSToplevelEventFocusGained). Focus
-// changes caused by a grab, or by the pointer entering the window or one of its children, are not reported.
-- (void) window: (X11Window *) window focusChanged: (BOOL) gained {
-    id delegate = [window delegate];
-
-    if (gained) {
-        // The server can still report FocusIn (detail NotifyPointer) for a
-        // window we have unmapped; an ordered-out window must not become key.
-        if (window != nil && ![window isMapped])
-            return;
-        if ([delegate attachedSheet]) {
-            [[delegate attachedSheet] makeKeyAndOrderFront: delegate];
-            return;
-        }
-        [self windowHoldsFocus: window];
-        [self updatePointerConfinement];
-        return;
-    }
-
-    [delegate platformWindowDeactivated: window
-                checkForAppDeactivation: NO];
-    lastFocusedWindow = nil;
-    [self updatePointerConfinement];
-}
-
-// The window system's input focus went to a window of another client: the application is no longer active, even
-// when none of its own windows ever held the focus and so no focus-out will tell it.
-- (void) nativeConnectionFocusMovedToAnotherClient {
-    [NSApp _systemFocusMovedToAnotherClient];
+    return result;
 }
 
 - (void) postXEvent: (XEvent *) ev {
     id event = nil;
     NSEventType type;
-    NSPoint pos;
     X11Window* window = (X11Window*) [self windowForID: ev->xany.window];
 
     id delegate = [window delegate];
 
     switch (ev->type) {
     case KeyPress:
-    case KeyRelease:
-        // CoreGraphics decodes the keyboard and posts the keys as CGEvents (and the modifier state the
-        // pointer events carry); the NSEvents are made from those (-windowNumber:location:forKeyEvent:).
-        break;
+    case KeyRelease:;
 
-    case ButtonPress:
-    case ButtonRelease:
-        // CoreGraphics decodes the buttons and the wheel into CGEvents (click state, button number, flags,
-        // window), whichever window they are for; the NSEvents are made from those.
-        break;
+        NSEventModifierFlags modifierFlags = [self modifierFlagsForState: ev->xkey.state];
+        char stackBuffer[128] = {0};
+        char *buf = stackBuffer;
+        KeySym keySym = NoSymbol;
+        int strLen;
 
-    case MotionNotify: {
-        // CoreGraphics decoded the motion into a CGEvent (the deltas are added to the pointer's total when it is
-        // about to be posted, see -nativeConnectionWillPostPointerEvent:forXEvent:). What stays here is what
-        // depends on the windows: where the pointer is in the window, the cursor and the tracking areas.
-        [window setLastKnownCursorPosition:
-                        [window logicalPoint: NSMakePoint(ev->xmotion.x, ev->xmotion.y)]];
-        [self pointerMoved];
-        BOOL moved = !(ev->xmotion.state & (Button1Mask | Button2Mask | Button3Mask));
-        if (moved && ![delegate acceptsMouseMovedEvents])
+        if (XFilterEvent(ev, None)) // XIM processing
             break;
-        [delegate platformWindowSetCursorEvent: window];
+
+        if (ev->type == KeyPress) {
+            // text committed by an input method can be longer than one key
+            Status status = 0;
+            strLen = Xutf8LookupString(window->_xic, (XKeyPressedEvent *) ev, buf, sizeof(stackBuffer) - 1, &keySym, &status);
+            if (status == XBufferOverflow && strLen > 0) {
+                buf = malloc(strLen + 1);
+                strLen = Xutf8LookupString(window->_xic, (XKeyPressedEvent *) ev, buf, strLen, &keySym, &status);
+            }
+            if (strLen < 0)
+                strLen = 0;
+            buf[strLen] = 0;
+        } else {
+            // Xutf8LookupString() may not be used with KeyRelease
+            strLen = XLookupString((XKeyEvent*) ev, buf, sizeof(stackBuffer) - 1, &keySym, NULL);
+            buf[strLen] = 0;
+        }
+
+        id str = [[NSString alloc] initWithCString: buf
+                                          encoding: NSUTF8StringEncoding];
+        if (str == nil)
+            str = [[NSString alloc] initWithString: @""];
+        if (buf != stackBuffer)
+            free(buf);
+        NSPoint pos =
+                [window transformPoint: NSMakePoint(ev->xkey.x, ev->xkey.y)];
+
+        uint16_t ucsCode = (uint16_t) X11KeySymToUCS(keySym); // All defined codes in the table fit into 16 bits
+        NSString* strIg = [NSString stringWithCharacters: &ucsCode length: 1];
+
+        // If there's an app that uses constants from HIToolbox/Events.h (e.g.
+        // kVK_ANSI_A), this gives it a chance to work.
+        const int carbonKeyCode = x11ToCarbon[ev->xkey.keycode];
+
+        BOOL isARepeat = NO;
+
+        if (ev->type == KeyPress) {
+            isARepeat = _lastKeySym == keySym;
+            _lastKeySym = keySym;
+        } else {
+            _lastKeySym = 0;
+        }
+
+        // Keys typed in a window that has a sheet attached go to the sheet,
+        // as on macOS (the sheet is key while the window it is attached to
+        // may hold the X input focus).
+        NSWindow *keyTarget = delegate;
+        if ([keyTarget respondsToSelector: @selector(attachedSheet)] && [keyTarget attachedSheet] != nil)
+            keyTarget = [keyTarget attachedSheet];
+        id event = [NSEvent keyEventWithType: ev->type == KeyPress ? NSKeyDown
+                                                                   : NSKeyUp
+                                    location: pos
+                               modifierFlags: modifierFlags
+                                   timestamp: 0.0
+                                windowNumber: [keyTarget windowNumber]
+                                     context: nil
+                                  characters: str
+                 charactersIgnoringModifiers: strIg
+                                   isARepeat: isARepeat
+                                     keyCode: carbonKeyCode];
+
+        [self postEvent: event atStart: NO];
+
+        [str release];
         break;
-    }
+
+    case ButtonPress:;
+        NSTimeInterval now = [[NSDate date] timeIntervalSinceReferenceDate];
+
+        // Clicks in different places are separate clicks, however fast they are.
+        if (now - lastClickTimeStamp < [self doubleClickInterval] &&
+            ev->xbutton.button == _lastClickButton &&
+            ev->xbutton.window == _lastClickWindow &&
+            abs(ev->xbutton.x - _lastClickPoint.x) <= 5 &&
+            abs(ev->xbutton.y - _lastClickPoint.y) <= 5) {
+            clickCount++;
+        } else {
+            clickCount = 1;
+        }
+        lastClickTimeStamp = now;
+        _lastClickButton = ev->xbutton.button;
+        _lastClickWindow = ev->xbutton.window;
+        _lastClickPoint = (XPoint){ev->xbutton.x, ev->xbutton.y};
+
+        pos = [window
+                transformPoint: NSMakePoint(ev->xbutton.x, ev->xbutton.y)];
+
+        switch (ev->xbutton.button) {
+        case Button1:
+            type = NSLeftMouseDown;
+            break;
+        case Button3:
+            type = NSRightMouseDown;
+            break;
+        case Button4:
+        case Button5:
+            // Skip these, we'll send NSScrollWheel on release.
+            return;
+        default:
+            type = NSOtherMouseDown;
+        }
+
+        event = [NSEvent
+                mouseEventWithType: type
+                          location: pos
+                     modifierFlags: [self modifierFlagsForState: ev->xbutton
+                                                                         .state]
+                            window: delegate
+                        clickCount: clickCount
+                            deltaX: 0.0
+                            deltaY: 0.0];
+        [(NSEvent_mouse *) event _setButtonNumber: ev->xbutton.button];
+        [self postEvent: event atStart: NO];
+        break;
+
+    case ButtonRelease:
+        pos = [window
+                transformPoint: NSMakePoint(ev->xbutton.x, ev->xbutton.y)];
+
+        CGFloat deltaY = 0.0;
+
+        switch (ev->xbutton.button) {
+        case Button1:
+            type = NSLeftMouseUp;
+            break;
+        case Button3:
+            type = NSRightMouseUp;
+            break;
+        case Button4:
+            type = NSScrollWheel;
+            deltaY = 1.0;
+            break;
+        case Button5:
+            type = NSScrollWheel;
+            deltaY = -1.0;
+            break;
+        default:
+            type = NSOtherMouseUp;
+        }
+
+        event = [NSEvent
+                mouseEventWithType: type
+                          location: pos
+                     modifierFlags: [self modifierFlagsForState: ev->xbutton
+                                                                         .state]
+                            window: delegate
+                        clickCount: clickCount
+                            deltaX: 0.0
+                            deltaY: deltaY];
+        [event _setButtonNumber: ev->xbutton.button];
+        [self postEvent: event atStart: NO];
+        break;
+
+    case MotionNotify:; {
+            // NSLog(@"MotionNotify, x=%d, y=%d, xroot=%d, yroot=%d\n",
+            // ev->xmotion.x, ev->xmotion.y, ev->xmotion.x_root,
+            // ev->xmotion.y_root);
+
+            CGPoint lastMotionPos = [window mouseLocationOutsideOfEventStream];
+            pos = [window
+                    transformPoint: NSMakePoint(ev->xmotion.x, ev->xmotion.y)];
+
+            CGFloat deltaX = pos.x - lastMotionPos.x;
+            CGFloat deltaY = pos.y - lastMotionPos.y;
+
+            // NSLog(@"cursorGrabbed=%d, deltaX=%f, deltaY=%f\n",
+            // _cursorGrabbed, deltaX, deltaY);
+            if (_cursorGrabbed) {
+                if (pos.x != lastMotionPos.x || pos.y != lastMotionPos.y) {
+                    CGPoint globalPos = [window transformPoint: lastMotionPos];
+                    // NSLog(@"last known pos in window: x=%f, y=%f",
+                    // globalPos.x, globalPos.y);
+                    CGRect frame = [window transformFrame: [window frame]];
+
+                    globalPos.x += frame.origin.x;
+                    globalPos.y += frame.origin.y;
+
+                    [self warpMouse: globalPos];
+
+                    pos.x = lastMotionPos.x;
+                    pos.y = lastMotionPos.y;
+                } else {
+                    // This is an event generated by [self warpMouse:] above
+                    break;
+                }
+            } else {
+                [window setLastKnownCursorPosition: pos];
+            }
+
+            type = NSMouseMoved;
+
+            if (ev->xmotion.state & Button1Mask) {
+                type = NSLeftMouseDragged;
+            } else if (ev->xmotion.state & Button2Mask) {
+                type = NSRightMouseDragged;
+            }
+
+            if (type == NSMouseMoved && ![delegate acceptsMouseMovedEvents])
+                break;
+
+            event = [NSEvent
+                    mouseEventWithType: type
+                              location: pos
+                         modifierFlags:
+                                 [self modifierFlagsForState: ev->xmotion.state]
+                                window: delegate
+                            clickCount: 1
+                                deltaX: deltaX
+                                deltaY: deltaY];
+            [self postEvent: event atStart: NO];
+            [self discardEventsMatchingMask: NSLeftMouseDraggedMask
+                                beforeEvent: event];
+
+            [delegate platformWindowSetCursorEvent: window];
+            break;
+        }
 
     case EnterNotify:
-        if (!_CGSNativeConnectionRelativeMouseState(NULL, NULL))
+        NSLog(@"EnterNotify");
+        if (!_cursorGrabbed)
             [window setLastKnownCursorPosition:
-                            [window logicalPoint: NSMakePoint(
-                                                          ev->xcrossing.x,
-                                                          ev->xcrossing.y)]];
+                            [window transformPoint: NSMakePoint(
+                                                            ev->xcrossing.x,
+                                                            ev->xcrossing.y)]];
         break;
 
     case LeaveNotify:
-        // The pointer left the window (X11Crossing.h says which crossings mean that), and the event carries where it
-        // was. The window re-evaluates its tracking areas at that position, as it does for a motion, and sends the
-        // exits for the areas the position is outside. A leave that comes with the pointer still inside the window's
-        // rectangle (another window mapped over it) finds the areas still containing it and sends nothing. A pointer
-        // on another screen has no usable position here.
-        if (window == nil || _CGSNativeConnectionRelativeMouseState(NULL, NULL) || !ev->xcrossing.same_screen ||
-            !X11LeaveNotifyMeansPointerLeft(ev->xcrossing.mode, ev->xcrossing.detail))
-            break;
-        [window setLastKnownCursorPosition:
-                        [window logicalPoint: NSMakePoint(ev->xcrossing.x,
-                                                          ev->xcrossing.y)]];
-        [delegate platformWindowSetCursorEvent: window];
+        NSLog(@"LeaveNotify");
         break;
 
     case FocusIn:
+        NSLog(@"FocusIn");
+        // This can come in after the window was ordered out.
+        if ([delegate respondsToSelector: @selector(isVisible)] &&
+            ![delegate isVisible])
+            break;
+        if ([delegate attachedSheet]) {
+            // keys typed here go to the sheet (the key window), through this
+            // window's input context
+            if (window != nil && window->_xic != NULL)
+                XSetICFocus(window->_xic);
+            [[delegate attachedSheet] makeKeyAndOrderFront: delegate];
+            break;
+        }
+        if (lastFocusedWindow) {
+            [lastFocusedWindow platformWindowDeactivated: window
+                                 checkForAppDeactivation: NO];
+            lastFocusedWindow = nil;
+        }
+        [delegate platformWindowActivated: window displayIfNeeded: YES];
+        lastFocusedWindow = delegate;
+        if (window != nil)
+            XSetICFocus(window->_xic);
+        break;
+
     case FocusOut:
-        // Told by the window system's window (see kCGSToplevelEventFocusGained).
+        NSLog(@"FocusOut");
+        [delegate platformWindowDeactivated: window
+                    checkForAppDeactivation: NO];
+        lastFocusedWindow = nil;
+        if (_cursorGrabbed)
+            [self grabMouse: NO];
+        if (window != nil)
+            XUnsetICFocus(window->_xic);
         break;
 
     case KeymapNotify:
+        NSLog(@"KeymapNotify");
         break;
 
-    case Expose:
-        // Painting the window again is the window system's window's to report (see CGSToplevelEvent).
+    case Expose:;
+        O2Rect rect = NSMakeRect(ev->xexpose.x, ev->xexpose.y,
+                                 ev->xexpose.width, ev->xexpose.height);
+
+        rect.origin.y =
+                [window frame].size.height - rect.origin.y - rect.size.height;
+        // rect=NSInsetRect(rect, -10, -10);
+        // [_backingContext addToDirtyRect:rect];
+        if (ev->xexpose.count == 0)
+            [window flushBuffer];
+
+        [delegate platformWindowExposed: window inRect: rect];
         break;
 
     case GraphicsExpose:
+        NSLog(@"GraphicsExpose");
         break;
 
     case NoExpose:
+        NSLog(@"NoExpose");
         break;
 
     case VisibilityNotify:
+        NSLog(@"VisibilityNotify");
         break;
 
     case CreateNotify:
+        NSLog(@"CreateNotify");
         break;
 
     case DestroyNotify:;
@@ -634,171 +1359,131 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         break;
 
     case UnmapNotify:
-        // The server released a grab whose window became unviewable.
-        if (ev->xany.window == _confinedWindow)
-            _confinedWindow = None;
+        NSLog(@"UnmapNotify");
         break;
 
     case MapNotify:
-        [self updatePointerConfinement];
+        NSLog(@"MapNotify");
         break;
 
     case MapRequest:
+        NSLog(@"MapRequest");
+        break;
+
+    case ReparentNotify:
+        NSLog(@"ReparentNotify");
         break;
 
     case ConfigureNotify:
-        // The new frame of the window is the window system's window's to report (see CGSToplevelEvent).
-        [self updatePointerConfinement];
+        [window frameChanged];
+        [delegate platformWindow: window
+                    frameChanged: [window frame]
+                         didSize: YES];
         break;
 
     case ConfigureRequest:
+        NSLog(@"ConfigureRequest");
         break;
 
     case GravityNotify:
+        NSLog(@"GravityNotify");
         break;
 
     case ResizeRequest:
+        NSLog(@"ResizeRequest");
         break;
 
     case CirculateNotify:
+        NSLog(@"CirculateNotify");
         break;
 
     case CirculateRequest:
+        NSLog(@"CirculateRequest");
         break;
 
     case PropertyNotify:
-        // The window may have entered or left fullscreen (its _NET_WM_STATE is the window system's window's to
-        // report, see kCGSToplevelEventFullscreenChanged).
-        if ([window isKindOfClass: [X11Window class]])
-            [self updatePointerConfinement];
+        if ([window respondsToSelector: @selector(propertyNotify:)]) {
+            [window propertyNotify: &ev->xproperty];
+        }
         break;
 
-    // The selections (the requests, replies and clears of the clipboard and of a drag's data, and the property
-    // changes that pace their transfers) are handled by CoreGraphics, which owns the connection.
+    case SelectionClear:
+        if ([window respondsToSelector: @selector(selectionClear:)]) {
+            [window selectionClear: &ev->xselectionclear];
+        }
+        break;
 
-    case ReparentNotify:
-        // A window manager reparenting a top-level window into its frame is tracked by CoreGraphics,
-        // which owns the connection; AppKit has nothing to do.
+    case SelectionRequest:
+        if ([window respondsToSelector: @selector(selectionRequest:)]) {
+            [window selectionRequest: &ev->xselectionrequest];
+        }
+        break;
+
+    case SelectionNotify:
+        if ([window respondsToSelector: @selector(selectionNotify:)]) {
+            [window selectionNotify: &ev->xselection];
+        }
         break;
 
     case ColormapNotify:
+        NSLog(@"ColormapNotify");
         break;
 
     case ClientMessage:
-        // XDND (drag and drop) is CoreGraphics', which owns the connection. The close request is the window
-        // system's window's to report (see CGSToplevelEvent).
+        if (ev->xclient.format == 32 &&
+            ev->xclient.data.l[0] ==
+                    XInternAtom(_display, "WM_DELETE_WINDOW", False)) {
+            NSLog(@"ClientMessage:WM_DELETE_WINDOW");
+            [[NSRunLoop currentRunLoop] cancelPerformSelector: @selector(platformWindowWillClose:)
+                                                       target: delegate
+                                                     argument: window];
+            [[NSRunLoop currentRunLoop] performSelector: @selector(platformWindowWillClose:)
+                                                 target: delegate
+                                               argument: window
+                                                  order: 0
+                                                  modes: @[
+                                                        NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
+                                                        NSEventTrackingRunLoopMode
+                                                    ]];
+        }
         break;
 
     case MappingNotify:
-        // Xlib caches the keyboard and modifier mappings, and the client has
-        // to tell it when they change, or XLookupString() and
-        // XKeycodeToKeysym() keep answering for the old layout.
-        if (ev->xmapping.request == MappingKeyboard ||
-            ev->xmapping.request == MappingModifier)
-            XRefreshKeyboardMapping(&ev->xmapping);
+        NSLog(@"MappingNotify");
         break;
 
     case GenericEvent:
-        // The events of XInput2 (touch screens, pinch gestures, smooth scrolling) are CoreGraphics', which
-        // decodes them into CGEvents; the events of other extensions are not used.
+        NSLog(@"GenericEvent");
         break;
 
     default:
+        if (ev->type == _rrEventBase + RRNotify) {
+            [self _invalidateRRCache];
+            break;
+        }
         NSLog(@"Unknown X11 event type %i", ev->type);
         break;
     }
 }
 
-// CoreGraphics reads the connection and gives this display each event it did not handle itself (see
-// CGSNativeConnection.h); an event that was only read into Xlib's queue while a request waited for its
-// reply is still delivered, since CoreGraphics also reads before the run loop sleeps.
-- (void) nativeConnectionEvent: (void *) event {
-    XEvent *e = event;
-
-    // The input method has seen it already: CoreGraphics runs it.
-    [self postXEvent: e];
-}
-
-// CoreGraphics decoded a pointer event and is about to post it. What AppKit knows when the event arrives is
-// added: whether a pressed button's window was the key window (the window manager may focus it for this very
-// click before or after the press reaches us, so the press is judged by what we knew at its arrival). A mouse
-// moved event for a window that did not ask for them goes to the event taps only (a display overlay has no window
-// and takes them all).
-- (BOOL) nativeConnectionWillPostPointerEvent: (CGEventRef) event forXEvent: (void *) xEvent {
-    XEvent *ev = (XEvent *) xEvent;
-    X11Window *window = (X11Window *) [self windowForID: ev->xany.window];
-    id delegate = [window delegate];
-
-    switch (CGEventGetType(event)) {
-    case kCGEventLeftMouseDown:
-    case kCGEventRightMouseDown:
-    case kCGEventOtherMouseDown:
-        CGEventSetIntegerValueField(event, kCGSMouseEventWindowKeyState, [delegate isKeyWindow] ? 1 : 2);
-        return YES;
-    case kCGEventMouseMoved:
-    case kCGEventLeftMouseDragged:
-    case kCGEventRightMouseDragged:
-    case kCGEventOtherMouseDragged:
-        return CGEventGetType(event) != kCGEventMouseMoved || window == nil || [delegate acceptsMouseMovedEvents];
-    default:
-        return YES;
-    }
-}
-
-// The window a pointer event is for and where the pointer was in it, from the X window and the position
-// CoreGraphics read from the server. They apply only while no event tap has moved the event.
-- (BOOL) windowNumber: (NSInteger *) windowNumber
-             location: (NSPoint *) location
-          hasLocation: (BOOL *) hasLocation
-      forPointerEvent: (CGEventRef) event {
-    Window native = (Window) CGEventGetIntegerValueField(event, kCGSEventNativeWindow);
-    X11Window *window = (X11Window *) [self windowForID: native];
-
-    if (![window isKindOfClass: [X11Window class]])
-        return NO;
-    *windowNumber = [[window delegate] windowNumber];
-    CGPoint global = CGEventGetLocation(event);
-    if (llround(global.x * 1024) == CGEventGetIntegerValueField(event, kCGSEventPostedLocationX) &&
-        llround(global.y * 1024) == CGEventGetIntegerValueField(event, kCGSEventPostedLocationY)) {
-        *location = [window logicalPoint: NSMakePoint(CGEventGetIntegerValueField(event, kCGSEventNativeLocationX),
-                                                      CGEventGetIntegerValueField(event, kCGSEventNativeLocationY))];
-        *hasLocation = YES;
-    }
-    return YES;
-}
-
-// The window a key event is for, and where the pointer is in it (the NSEvent made from a CGEvent of the
-// keyboard). Key events belong to the key window whichever window of the application holds the X focus.
-// That matters when the key window is one with alpha 0, which does not get the focus once the window manager
-// moves it to a window that was ordered in. Menus and pop-ups that hold the focus keep the keys.
-- (BOOL) windowNumber: (NSInteger *) windowNumber location: (NSPoint *) location forKeyEvent: (CGEventRef) event {
-    // An event the application or Carbon posted names no window: it is for the key window.
-    Window native = (Window) CGEventGetIntegerValueField(event, kCGSEventNativeWindow);
-    if (native == None)
-        return [super windowNumber: windowNumber location: location forKeyEvent: event];
-
-    // A window of a display overlay (or one that is gone) is no NSWindow: the event has no window.
-    X11Window *window = (X11Window *) [self windowForID: native];
-    if (![window isKindOfClass: [X11Window class]])
-        window = nil;
-    NSWindow *keyWindow = [NSApp keyWindow];
-    id keyPlatformWindow = [keyWindow platformWindow];
-    if (window != nil && ![window isMenuOrPopup] && keyPlatformWindow != window &&
-        [keyPlatformWindow isKindOfClass: [X11Window class]] && [keyPlatformWindow isMapped])
-        window = keyPlatformWindow;
-
-    *windowNumber = [[window delegate] windowNumber];
-    *location = window != nil ? [window mouseLocationOutsideOfEventStream] : NSZeroPoint;
-    return YES;
-}
-
-- (NSEvent *) keyEventCreated: (NSEvent *) event fromCGEvent: (CGEventRef) cgEvent {
-    return [self applyControlActsAsCommandToKeyEvent: event];
-}
-
-// Reads what the server has sent, now (CoreGraphics' pump; the events come back through the methods above).
+#ifndef DARLING
+- (void) selectInputSource: (NSSelectInputSource *) inputSource
+               selectEvent: (NSUInteger) selectEvent
+{
+#else
 - (void) processPendingEvents {
-    _CGSProcessNativeConnectionEvents();
+#endif
+    int numEvents;
+
+    while ((numEvents = XPending(_display)) > 0) {
+        XEvent e;
+        int error;
+
+        if ((error = XNextEvent(_display, &e)) != 0)
+            NSLog(@"XNextEvent returned %d", error);
+        else
+            [self postXEvent: &e];
+    }
 }
 
 - (int) handleError: (XErrorEvent *) errorEvent {
@@ -819,46 +1504,100 @@ void CGNativeBorderFrameWidthsForStyle(NSUInteger styleMask, CGFloat *top,
     *right = 0.0;
 }
 
-// With ConfinePointerToFullscreenWindows set, the pointer cannot leave the
-// window that has the keyboard focus while that window is fullscreen, so that
-// on a setup with several monitors it stays on the fullscreen window's one, as
-// applications that scroll when the pointer reaches a screen edge expect.
-// macOS does not confine the pointer, so this is off by default. The grab is
-// taken and released as the focus, the fullscreen state and the mapping
-// change; relative mouse mode has its own grab, which takes precedence.
-- (void) updatePointerConfinement {
-    if (!_confinesPointer || _CGSNativeConnectionRelativeMouseState(NULL, NULL))
-        return;
+- (CGRect) insetRect: (CGRect) frame
+        forNativeWindowBorderWithStyle: (NSUInteger) styleMask
+{
+    CGFloat top, left, bottom, right;
 
-    Window target = None;
-    BOOL relativeRequested = NO;
-    _CGSNativeConnectionRelativeMouseState(&relativeRequested, NULL);
-    if (!relativeRequested && lastFocusedWindow != nil) {
-        X11Window *window = (X11Window *) [lastFocusedWindow platformWindow];
-        if ([window isKindOfClass: [X11Window class]] && [window isMapped] &&
-            [window isFullscreen])
-            target = [window windowHandle];
-    }
+    CGNativeBorderFrameWidthsForStyle(styleMask, &top, &left, &bottom, &right);
 
-    if (target == _confinedWindow)
-        return;
-    if (_confinedWindow != None) {
+    frame.origin.x += left;
+    frame.origin.y += bottom;
+    frame.size.width -= left + right;
+    frame.size.height -= top + bottom;
+
+    return frame;
+}
+
+- (CGRect) outsetRect: (CGRect) frame
+        forNativeWindowBorderWithStyle: (NSUInteger) styleMask
+{
+    CGFloat top, left, bottom, right;
+
+    CGNativeBorderFrameWidthsForStyle(styleMask, &top, &left, &bottom, &right);
+
+    frame.origin.x -= left;
+    frame.origin.y -= bottom;
+    frame.size.width += left + right;
+    frame.size.height += top + bottom;
+
+    return frame;
+}
+
+- (void) warpMouse: (NSPoint) position {
+    NSLog(@"Warp to: x=%f, y=%f\n", position.x, position.y);
+    XWarpPointer(_display, None, DefaultRootWindow(_display), 0, 0, 0, 0,
+                 position.x, position.y);
+    XSync(_display, False);
+}
+
+- (void) grabMouse: (BOOL) doGrab {
+    if (doGrab) {
+        NSWindow *nswin = [NSApp keyWindow];
+        if (!nswin)
+            nswin = [NSApp mainWindow];
+
+        X11Window *xwin = (X11Window *) [nswin platformWindow];
+        Window win = [xwin windowHandle];
+        // Window win = DefaultRootWindow(_display);
+        const unsigned int mask = ButtonPressMask | ButtonReleaseMask |
+                                  PointerMotionMask | FocusChangeMask;
+        int result = XGrabPointer(_display, win, False, mask, GrabModeAsync,
+                                  GrabModeAsync, None, None, CurrentTime);
+        if (result == GrabSuccess) {
+            _cursorGrabbed = YES;
+            NSLog(@"XGrabPointer() succeeded for window %lu\n", win);
+
+            NSRect frame = [xwin transformFrame: nswin.frame];
+            // NSLog(@"Window's frame is at %f,%f, size %fx%f\n",
+            // frame.origin.x, frame.origin.y, frame.size.width,
+            // frame.size.height);
+            CGPoint ptGlobal =
+                    NSMakePoint(frame.size.width / 2.0 + frame.origin.x,
+                                frame.size.height / 2.0 + frame.origin.y);
+            CGPoint ptLocal = NSMakePoint(frame.size.width / 2.0,
+                                          frame.size.height / 2.0);
+
+            // NSLog(@"setting last known pos in window to x=%f, y=%f\n",
+            // ptLocal.x, ptLocal.y);
+
+            [xwin setLastKnownCursorPosition: [xwin transformPoint: ptLocal]];
+            [self warpMouse: ptGlobal];
+        } else {
+            NSLog(@"XGrabPointer() failed with error %d for window %lu\n",
+                  result, win);
+        }
+    } else {
         XUngrabPointer(_display, CurrentTime);
-        _confinedWindow = None;
+        _cursorGrabbed = NO;
     }
-    if (target != None) {
-        // owner_events keeps delivering events to the window they happen in,
-        // including subwindows; confine_to keeps the pointer inside.
-        int result = XGrabPointer(_display, target, True,
-                                  ButtonPressMask | ButtonReleaseMask |
-                                          PointerMotionMask,
-                                  GrabModeAsync, GrabModeAsync, target, None,
-                                  CurrentTime);
-        // AlreadyGrabbed (the window manager is mid-operation) or
-        // NotViewable: the next focus, configure or state change retries.
-        if (result == GrabSuccess)
-            _confinedWindow = target;
-    }
+    XSync(_display, False);
+}
+
+@end
+
+#import <AppKit/NSGraphicsStyle.h>
+
+@implementation NSGraphicsStyle (Overrides)
+- (void) drawMenuBranchArrowInRect: (NSRect) rect selected: (BOOL) selected {
+    NSImage *arrow = [NSImage imageNamed: @"NSMenuArrow"];
+    // ??? magic numbers
+    rect.origin.y += 5;
+    rect.origin.x -= 2;
+    [arrow drawInRect: rect
+             fromRect: NSZeroRect
+            operation: NSCompositeSourceOver
+             fraction: 1.0];
 }
 
 @end

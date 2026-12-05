@@ -18,113 +18,17 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSSlider.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 
-@interface NSSliderCell (NSSliderOrientation)
-- (void) _setOrientationFromFrame: (NSRect) frame;
-@end
-
-@interface NSSliderAccessory : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSSliderAccessoryReserved, 28)
-}
-@end
-
-@interface NSSliderAccessoryBehavior : NSObject
-@end
-
-@interface NSSliderCell (NSSliderVertical)
-- (void) _setVerticalForSize: (NSSize) size;
+@interface NSSliderAccessoryBehavior ()
+- (instancetype) _initWithKind: (NSInteger) kind;
 @end
 
 @implementation NSSlider
 
-- (NSTintProminence) tintProminence
-{
-    @synchronized(self) {
-        return NS_EXTRA(NSControl, self)->_tintProminence;
-    }
-}
-
-- (void) setTintProminence: (NSTintProminence) value
-{
-    @synchronized(self) {
-        NS_EXTRA(NSControl, self)->_tintProminence = value;
-    }
-}
-
 + (Class) cellClass {
     return [NSSliderCell class];
-}
-
-// Documented as a continuous horizontal slider with the given range, value, target and action.
-// GUESS (not in the public documentation, not observed): the initial frame. A slider has no intrinsic length
-// (see -intrinsicContentSize), so a caller that does not constrain the width needs one; 96 x 15 is the size
-// Interface Builder gives a new horizontal slider.
-+ (instancetype) sliderWithValue: (double) value minValue: (double) minValue maxValue: (double) maxValue target: (id) target action: (SEL) action {
-    NSSlider *slider = [[[self alloc] initWithFrame: NSMakeRect(0, 0, 96, 15)] autorelease];
-    [slider setMinValue: minValue];
-    [slider setMaxValue: maxValue];
-    [slider setDoubleValue: value];
-    [slider setTarget: target];
-    [slider setAction: action];
-    [slider setContinuous: YES];
-    return slider;
-}
-
-- initWithFrame: (NSRect) frame {
-    if ((self = [super initWithFrame: frame]) == nil)
-        return nil;
-    // A new slider reports its orientation before it is drawn (macOS 26.7.3): taller than wide is vertical.
-    if ([[self cell] respondsToSelector: @selector(_setOrientationFromFrame:)])
-        [[self cell] _setOrientationFromFrame: frame];
-    return self;
-}
-
-// Sliders are flipped views on macOS 10.14.4 and 26.7.3; the cell mirrors its drawing to match.
-- (BOOL) isFlipped {
-    return YES;
-}
-
-// Like macOS, a slider knows whether it is vertical from its frame before it is first drawn.
-- (void) setFrameSize: (NSSize) size {
-    [super setFrameSize: size];
-    if ([[self cell] isKindOfClass: [NSSliderCell class]])
-        [(NSSliderCell *) [self cell] _setVerticalForSize: size];
-}
-
-// QUIRK: the intrinsic size of a linear slider has no length and is 15, 13 or 12 points thick for the regular, small
-// and mini control sizes (21, 18 or 15 with tick marks below and 22, 17 or 15 above a horizontal slider; 22, 18 or 15 right and 21, 17
-// or 15 left of a vertical one);
-// a circular slider's is 24 x 24 points (18 x 18 for the small size). Not documented. Evidence: black-box
-// observation on macOS 10.14.4 (tier 2). Test: test_quirk_slider_cell_size in tests/appkit-small-controls-aqua.m
-- (NSSize) intrinsicContentSize {
-    NSSliderCell *cell = [self cell];
-    NSControlSize size = [cell controlSize];
-    int z = size == NSSmallControlSize ? 1 : (size == NSMiniControlSize ? 2 : 0);
-
-    if (![cell isKindOfClass: [NSSliderCell class]])
-        return [super intrinsicContentSize];
-    if ([cell sliderType] == NSCircularSlider)
-        return z == 1 ? NSMakeSize(18, 18) : NSMakeSize(24, 24);
-
-    // [no tick marks, horizontal below, horizontal above, vertical right, vertical left][control size]
-    static const CGFloat thickness[5][3] = {{15, 13, 12}, {21, 18, 15}, {22, 17, 15}, {22, 18, 15}, {21, 17, 15}};
-    int t = [cell numberOfTickMarks] <= 0 ? 0 : ([cell tickMarkPosition] == NSTickMarkBelow ? 1 : 2);
-    BOOL vertical = NSHeight([self bounds]) > NSWidth([self bounds]);
-    CGFloat t2 = thickness[vertical && t ? t + 2 : t][z];
-
-    return vertical ? NSMakeSize(t2, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, t2);
-}
-
-// A slider is the same size whatever its value, unless a subclass works out its own size or its cell is not
-// a slider cell (the size then comes from the cell, which may follow the value). The intrinsic size is read through
-// the method's implementation, so a category or swizzle that replaces -[NSSlider intrinsicContentSize] itself is
-// not noticed; such a replacement has to invalidate the size on its own.
-- (BOOL) _intrinsicContentSizeDependsOnValue {
-    if (![[self selectedCell] isKindOfClass: [NSSliderCell class]])
-        return YES;
-    return [self methodForSelector: @selector(intrinsicContentSize)] !=
-           [NSSlider instanceMethodForSelector: @selector(intrinsicContentSize)];
 }
 
 - (double) minValue {
@@ -192,12 +96,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [[self selectedCell] isVertical];
 }
 
-- (void) setVertical: (BOOL) vertical {
-    [[self selectedCell] setVertical: vertical];
-    [self invalidateIntrinsicContentSize];
-    [self setNeedsDisplay: YES];
-}
-
 - (NSInteger) indexOfTickMarkAtPoint: (NSPoint) point {
     return [[self selectedCell] indexOfTickMarkAtPoint: point];
 }
@@ -216,6 +114,59 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
     return YES;
+}
+
+- (void) setVertical: (BOOL) vertical {
+    [[self selectedCell] setVertical: vertical];
+    [self setNeedsDisplay: YES];
+}
+
+- (id) titleCell {
+    return [[self selectedCell] titleCell];
+}
+
+- (void) setTitle: (NSString *) title {
+    [[self selectedCell] setTitle: title];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSString *) title {
+    return [[self selectedCell] title];
+}
+
+- (void) setTitleColor: (NSColor *) color {
+    [[self selectedCell] setTitleColor: color];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSColor *) titleColor {
+    return [[self selectedCell] titleColor];
+}
+
+- (void) setTitleFont: (NSFont *) font {
+    [[self selectedCell] setTitleFont: font];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSFont *) titleFont {
+    return [[self selectedCell] titleFont];
+}
+
+- (void) setTrackFillColor: (NSColor *) color {
+    if (_trackFillColor != color) {
+        [_trackFillColor release];
+        _trackFillColor = [color copy];
+        [self setNeedsDisplay: YES];
+    }
+}
+
+- (NSColor *) trackFillColor {
+    return _trackFillColor;
+}
+
+- (void) dealloc {
+    [_trackFillColor release];
+    [super dealloc];
 }
 
 - (void) keyDown: (NSEvent *) event {
@@ -250,28 +201,58 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSSliderAccessory
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+- (instancetype) init {
+    self = [super init];
+    if (self)
+        _enabled = YES;
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void) dealloc {
+    [_behavior release];
+    [super dealloc];
+}
+
+- (NSSliderAccessoryBehavior *) behavior {
+    return _behavior;
+}
+
+- (void) setBehavior: (NSSliderAccessoryBehavior *) behavior {
+    if (_behavior != behavior) {
+        [_behavior release];
+        _behavior = [behavior copy];
+    }
+}
+
+- (BOOL) isEnabled {
+    return _enabled;
+}
+
+- (void) setEnabled: (BOOL) enabled {
+    _enabled = enabled;
 }
 
 @end
 
 @implementation NSSliderAccessoryBehavior
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+- (instancetype) _initWithKind: (NSInteger) kind {
+    self = [super init];
+    if (self)
+        _kind = kind;
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
++ (NSSliderAccessoryBehavior *) valueStepBehavior {
+    return [[[self alloc] _initWithKind: 1] autorelease];
+}
+
++ (NSSliderAccessoryBehavior *) valueResetBehavior {
+    return [[[self alloc] _initWithKind: 2] autorelease];
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    return [[[self class] allocWithZone: zone] _initWithKind: _kind];
 }
 
 @end

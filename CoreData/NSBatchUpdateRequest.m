@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2026 Lubos Dolezel
+ Copyright (C) 2019 Lubos Dolezel
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -19,48 +19,42 @@
 
 #import <CoreData/NSBatchUpdateRequest.h>
 #import <CoreData/NSEntityDescription.h>
-#import <Foundation/NSDictionary.h>
-#import <Foundation/NSException.h>
-#import <Foundation/NSPredicate.h>
-#import <Foundation/NSString.h>
-#import "NSBatchRequests-Private.h"
 
 @implementation NSBatchUpdateRequest
-
-@synthesize entityName = _entityName;
-@synthesize predicate = _predicate;
-@synthesize propertiesToUpdate = _propertiesToUpdate;
-@synthesize resultType = _resultType;
-@synthesize includesSubentities = _includesSubentities;
 
 + (instancetype) batchUpdateRequestWithEntityName: (NSString *) entityName {
     return [[[self alloc] initWithEntityName: entityName] autorelease];
 }
 
 - (instancetype) initWithEntityName: (NSString *) entityName {
-    if ((self = [super init]) != nil) {
-        _entityName = [entityName copy];
+    if ((self = [super init])) {
+        _entity = [entityName copy];
+        _entityIsName = YES;
         _includesSubentities = YES;
+        _resultType = NSStatusOnlyResultType;
     }
     return self;
 }
 
 - (instancetype) initWithEntity: (NSEntityDescription *) entity {
-    if ((self = [self initWithEntityName: [entity name]]) != nil)
+    if ((self = [super init])) {
         _entity = [entity retain];
+        _entityIsName = NO;
+        _includesSubentities = YES;
+        _resultType = NSStatusOnlyResultType;
+    }
     return self;
 }
 
-// QUIRK: -entity on a request created from an entity name raises NSObjectInaccessibleException.
-// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
-// Test: tests/coredata-batch-requests.m (raised check)
-- (NSEntityDescription *) entity {
-    if (_entity == nil)
-        [NSException raise: @"NSObjectInaccessibleException"
-                    format: @"This batch update request was created with a string name (%@) and "
-                            "cannot respond to -entity until used by an NSManagedObjectContext",
-                            _entityName];
-    return _entity;
+- (instancetype) init {
+    return [self initWithEntityName: nil];
+}
+
+- (void) dealloc {
+    [_entity release];
+    [_predicate release];
+    [_propertiesToUpdate release];
+    [super dealloc];
 }
 
 - (NSPersistentStoreRequestType) requestType {
@@ -69,46 +63,65 @@
 
 - (id) copyWithZone: (NSZone *) zone {
     NSBatchUpdateRequest *copy = [super copyWithZone: zone];
-    copy->_entityName = [_entityName copy];
-    copy->_entity = [_entity retain];
-    copy->_predicate = [_predicate retain];
-    copy->_propertiesToUpdate = [_propertiesToUpdate copy];
-    copy->_resultType = _resultType;
+    copy->_entity = [_entity copy];
+    copy->_entityIsName = _entityIsName;
+    copy->_predicate = [_predicate copy];
     copy->_includesSubentities = _includesSubentities;
+    copy->_resultType = _resultType;
+    copy->_propertiesToUpdate = [_propertiesToUpdate copy];
     return copy;
 }
 
-- (void) dealloc {
-    [_entityName release];
-    [_entity release];
-    [_predicate release];
-    [_propertiesToUpdate release];
-    [super dealloc];
+- (NSString *) entityName {
+    if (_entityIsName) {
+        return _entity;
+    }
+    return [(NSEntityDescription *) _entity name];
 }
 
-// The execution path reads the entity without the exception raised for name-only requests.
-- (NSEntityDescription *) _entityIfKnown {
+- (NSEntityDescription *) entity {
+    if (_entityIsName) {
+        return nil;
+    }
     return _entity;
 }
 
-@end
-
-@implementation NSBatchUpdateResult
-
-@synthesize result = _result;
-@synthesize resultType = _resultType;
-
-- (instancetype) _initWithResult: (id) result type: (NSBatchUpdateRequestResultType) type {
-    if ((self = [super init]) != nil) {
-        _result = [result retain];
-        _resultType = type;
-    }
-    return self;
+- (NSPredicate *) predicate {
+    return _predicate;
 }
 
-- (void) dealloc {
-    [_result release];
-    [super dealloc];
+- (void) setPredicate: (NSPredicate *) predicate {
+    if (_predicate != predicate) {
+        [_predicate release];
+        _predicate = [predicate retain];
+    }
+}
+
+- (BOOL) includesSubentities {
+    return _includesSubentities;
+}
+
+- (void) setIncludesSubentities: (BOOL) includesSubentities {
+    _includesSubentities = includesSubentities;
+}
+
+- (NSBatchUpdateRequestResultType) resultType {
+    return _resultType;
+}
+
+- (void) setResultType: (NSBatchUpdateRequestResultType) resultType {
+    _resultType = resultType;
+}
+
+- (NSDictionary *) propertiesToUpdate {
+    return _propertiesToUpdate;
+}
+
+- (void) setPropertiesToUpdate: (NSDictionary *) propertiesToUpdate {
+    if (_propertiesToUpdate != propertiesToUpdate) {
+        [_propertiesToUpdate release];
+        _propertiesToUpdate = [propertiesToUpdate copy];
+    }
 }
 
 @end

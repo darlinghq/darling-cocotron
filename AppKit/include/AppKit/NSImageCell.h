@@ -19,7 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSCell.h>
 
-typedef NS_ENUM(NSUInteger, NSImageAlignment) {
+typedef enum {
     NSImageAlignCenter,
     NSImageAlignTop,
     NSImageAlignTopLeft,
@@ -29,15 +29,15 @@ typedef NS_ENUM(NSUInteger, NSImageAlignment) {
     NSImageAlignBottomLeft,
     NSImageAlignBottomRight,
     NSImageAlignRight
-};
+} NSImageAlignment;
 
-typedef NS_ENUM(NSUInteger, NSImageFrameStyle) {
+typedef enum {
     NSImageFrameNone,
     NSImageFramePhoto,
     NSImageFrameGrayBezel,
     NSImageFrameGroove,
     NSImageFrameButton
-};
+} NSImageFrameStyle;
 
 @interface NSImageCell : NSCell {
     BOOL _animates;

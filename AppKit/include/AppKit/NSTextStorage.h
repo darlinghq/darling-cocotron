@@ -18,58 +18,54 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
 @class NSLayoutManager, NSFont, NSColor;
 
-NS_ASSUME_NONNULL_BEGIN
-
-// NSUInteger-wide option set with the public values: attributes are bit 0 and
-// characters bit 1, so a mask built by an application matches ours.
-typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
-    NSTextStorageEditedAttributes = (1 << 0),
-    NSTextStorageEditedCharacters = (1 << 1),
+enum {
+    NSTextStorageEditedCharacters = 0x01,
+    NSTextStorageEditedAttributes = 0x02,
 };
 
 APPKIT_EXPORT NSString *const NSTextStorageWillProcessEditingNotification;
 APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x1c, Apple's; the ivars
-// before the extras sit in the same words on every ABI. Add new state to the
-// extra struct, never as an ivar.
 @interface NSTextStorage : NSMutableAttributedString <NSCoding> {
     id _delegate;
     NSMutableArray *_layoutManagers;
-    NSInteger _changeInLength;
-    NSUInteger _editedMask;
+    int _changeInLength;
+    unsigned _editedMask;
+    NSRange _editedRange;
     int _beginEditing;
-    NS_EXTRA_IVARS_BEGIN(NSTextStorage)
-        NSRange _editedRange;
-    NS_EXTRA_IVARS_END(NSTextStorage)
 }
 
-- (null_unspecified id) delegate;
-- (null_unspecified NSArray *) layoutManagers;
+- delegate;
+- (NSArray *) layoutManagers;
 
-- (NSInteger) changeInLength;
-- (NSTextStorageEditActions) editedMask;
+- (int) changeInLength;
+- (unsigned) editedMask;
 - (NSRange) editedRange;
 
-- (void) setDelegate: (null_unspecified id) delegate;
-- (void) addLayoutManager: (null_unspecified NSLayoutManager *) layoutManager;
-- (void) removeLayoutManager: (null_unspecified NSLayoutManager *) layoutManager;
+- (void) setDelegate: delegate;
+- (void) addLayoutManager: (NSLayoutManager *) layoutManager;
+- (void) removeLayoutManager: (NSLayoutManager *) layoutManager;
 
 - (void) processEditing;
 
-- (void) edited: (NSTextStorageEditActions) editedMask
+- (void) edited: (unsigned) editedMask
                  range: (NSRange) range
-        changeInLength: (NSInteger) delta;
+        changeInLength: (int) delta;
 
-// The first character's font and color (scripting properties); setting one
-// gives it to every character.
-@property(nullable, copy) NSFont *font;
-@property(nullable, copy) NSColor *foregroundColor;
+- (void) setFont: (NSFont *) font;
+- (NSFont *) font;
+- (NSColor *) foregroundColor;
+- (void) setForegroundColor: (NSColor *) color;
+- (NSArray *) attributeRuns;
+- (void) setAttributeRuns: (NSArray *) attributeRuns;
+- (NSArray *) characters;
+- (BOOL) fixesAttributesLazily;
+- (void) invalidateAttributesInRange: (NSRange) range;
+- (void) ensureAttributesAreFixedInRange: (NSRange) range;
 
 @end
 
@@ -77,5 +73,3 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 - (void) textStorageWillProcessEditing: (NSNotification *) note;
 - (void) textStorageDidProcessEditing: (NSNotification *) note;
 @end
-
-NS_ASSUME_NONNULL_END

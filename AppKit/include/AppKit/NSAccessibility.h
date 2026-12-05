@@ -1,57 +1,21 @@
 #import <AppKit/AppKitExport.h>
 #import <Foundation/NSString.h>
-#import <Foundation/NSGeometry.h>
-@class NSView;
 
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSAccessibilityProtocols.h>
 
-// Private: AppKit exports it but it is not in the public documentation. The declaration (element in, nullable
-// array of action names out) is from the open-source OpenSwiftUI shim for AppKit's private API. A call prints its
-// name and aborts.
-APPKIT_EXPORT NSArray *NSAccessibilityEntryPointActionNames(id element);
-
-// Namespace for the NSAccessibility.* names Swift nests (AppKit.apinotes); not instantiated. The protocol of
-// the same name lives in the separate protocol namespace.
-typedef struct NSAccessibility {
-    void *_reserved;
-} NSAccessibility;
-
 APPKIT_EXPORT void NSAccessibilityPostNotification(id element,
-                                                   NSAccessibilityNotificationName notification);
+                                                   NSString *notification);
 
-APPKIT_EXPORT NSRect NSAccessibilityFrameInView(NSView *parentView, NSRect frame);
-APPKIT_EXPORT NSPoint NSAccessibilityPointInView(NSView *parentView, NSPoint point);
-
-APPKIT_EXPORT NSString *NSAccessibilityRoleDescription(NSAccessibilityRole role,
-                                                       NSAccessibilitySubrole subrole);
-APPKIT_EXPORT NSString *NSAccessibilityRoleDescriptionForUIElement(id element);
-APPKIT_EXPORT void NSAccessibilityRaiseBadArgumentException(id element,
-                                                            NSAccessibilityAttributeName attribute,
-                                                            id value);
-
-APPKIT_EXPORT NSString *NSAccessibilityActionDescription(NSAccessibilityActionName action);
+APPKIT_EXPORT NSString *const NSAccessibilityRoleDescription(NSString *role,
+                                                             NSString *subrole);
 
 APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(id element);
 APPKIT_EXPORT id NSAccessibilityUnignoredDescendant(id element);
 APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildren);
 APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalChild);
 
-// The legacy attribute-based accessibility methods. NSView, NSWindow, NSCell, NSMenuItem
-// and NSApplication implement them on top of the NSAccessibility protocol's methods.
 @interface NSObject (NSAccessibility)
 - (NSArray *) accessibilityAttributeNames;
 - accessibilityAttributeValue: (NSString *) attribute;
-- (BOOL) accessibilityIsAttributeSettable: (NSString *) attribute;
-- (void) accessibilitySetValue: (id) value forAttribute: (NSString *) attribute;
-- (NSArray *) accessibilityParameterizedAttributeNames;
-- (NSArray *) accessibilityActionNames;
-- (NSString *) accessibilityActionDescription: (NSString *) action;
-- (void) accessibilityPerformAction: (NSString *) action;
-- (BOOL) accessibilityIsIgnored;
-@end
-
-// There is no accessibility server: overrides aren't kept.
-@interface NSObject (NSAccessibilityAdditions)
-- (BOOL) accessibilitySetOverrideValue: (id) value forAttribute: (NSString *) attribute;
 @end

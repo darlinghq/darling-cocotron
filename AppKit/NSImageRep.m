@@ -18,24 +18,14 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSBitmapImageRep.h>
-#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
-#import <AppKit/NSImage.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImageRep.h>
 #import <AppKit/NSPDFImageRep.h>
-#import <AppKit/NSPICTImageRep.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSRaise.h>
 
-// Decodes securely (as on macOS); a secure unarchiver only decodes classes that adopt NSSecureCoding.
-@interface NSImageRep () <NSSecureCoding>
-@end
-
 @implementation NSImageRep
-
-+ (BOOL) supportsSecureCoding {
-    return YES;
-}
 
 static NSMutableArray *_registeredClasses = nil;
 
@@ -43,8 +33,10 @@ static NSMutableArray *_registeredClasses = nil;
     if (self == [NSImageRep class]) {
         _registeredClasses = [NSMutableArray new];
         [_registeredClasses addObject: [NSBitmapImageRep class]];
-        [_registeredClasses addObject: [NSPDFImageRep class]];
-        [_registeredClasses addObject: [NSPICTImageRep class]];
+        /*
+         * // PDF is not ready for primetime
+         * [_registeredClasses addObject:[NSPDFImageRep class]];
+         */
     }
 }
 
@@ -58,6 +50,26 @@ static NSMutableArray *_registeredClasses = nil;
 
 + (void) unregisterImageRepClass: (Class) class {
     [_registeredClasses removeObjectIdenticalTo: class];
+}
+
++ (NSArray *) imageTypes {
+    NSMutableArray *result = [NSMutableArray array];
+
+    for (NSString *type in [self imageFileTypes])
+        if (![result containsObject: type])
+            [result addObject: type];
+    for (NSString *type in [self imagePasteboardTypes])
+        if (![result containsObject: type])
+            [result addObject: type];
+    return result;
+}
+
++ (Class) imageRepClassForType: (NSString *) type {
+    Class result = [self imageRepClassForFileType: type];
+
+    if (result == Nil)
+        result = [self imageRepClassForPasteboardType: type];
+    return result;
 }
 
 + (NSArray *) imageFileTypes {
@@ -75,45 +87,6 @@ static NSMutableArray *_registeredClasses = nil;
 
 + (NSArray *) imageUnfilteredFileTypes {
     return [NSArray array];
-}
-
-// There is no type database to consult, so this covers the extensions the
-// built-in image reps read.
-static NSArray *typesForFileTypes(NSArray *fileTypes) {
-    NSDictionary *utis = @{
-        @"png" : @"public.png",
-        @"tiff" : @"public.tiff",
-        @"tif" : @"public.tiff",
-        @"jpg" : @"public.jpeg",
-        @"jpeg" : @"public.jpeg",
-        @"jpe" : @"public.jpeg",
-        @"gif" : @"com.compuserve.gif",
-        @"bmp" : @"com.microsoft.bmp",
-        @"icns" : @"com.apple.icns",
-        @"pdf" : @"com.adobe.pdf",
-        @"pict" : @"com.apple.pict",
-        @"pct" : @"com.apple.pict",
-        @"pic" : @"com.apple.pict",
-    };
-    NSMutableArray *result = [NSMutableArray array];
-
-    for (NSString *fileType in fileTypes) {
-        NSString *uti = [utis objectForKey: [fileType lowercaseString]];
-        if (uti != nil && ![result containsObject: uti])
-            [result addObject: uti];
-    }
-    return result;
-}
-
-+ (NSArray *) imageTypes {
-    // +imageFileTypes merges every registered class, which only suits NSImageRep itself.
-    if (self != [NSImageRep class])
-        return typesForFileTypes([self imageUnfilteredFileTypes]);
-    return typesForFileTypes([self imageFileTypes]);
-}
-
-+ (NSArray *) imageUnfilteredTypes {
-    return typesForFileTypes([self imageUnfilteredFileTypes]);
 }
 
 + (NSArray *) imagePasteboardTypes {
@@ -295,42 +268,18 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     return nil;
 }
 
-// An NSArchiver archive holds the size, a byte for has-alpha, a byte for opaque, then the
-// pixel width and height, the bits per sample and the colour space name. Versions up to 16
-// are not read.
 - (instancetype) initWithCoder:(NSCoder *) coder
 {
-    if ([coder allowsKeyedCoding] || [coder versionForClassName: @"NSImageRep"] < 17) {
-        [NSException raise: NSInvalidArgumentException
-                        format: @"-[%@ %s] is not implemented for coder %@",
-                                [self class], sel_getName(_cmd), coder];
-        return nil;
-    }
-    if ((self = [super init]) == nil)
-        return nil;
-
-    float width, height;
-    char hasAlpha, opaque;
-    int pixelsWide, pixelsHigh, bitsPerSample;
-    NSString *colorSpaceName = nil;
-
-    [coder decodeValuesOfObjCTypes: "ff", &width, &height];
-    [coder decodeValuesOfObjCTypes: "c", &hasAlpha];
-    [coder decodeValuesOfObjCTypes: "c", &opaque];
-    [coder decodeValuesOfObjCTypes: "iii@", &pixelsWide, &pixelsHigh, &bitsPerSample, &colorSpaceName];
-    _size = NSMakeSize(width, height);
-    _hasAlpha = hasAlpha != 0;
-    _isOpaque = opaque != 0;
-    _pixelsWide = pixelsWide;
-    _pixelsHigh = pixelsHigh;
-    _bitsPerSample = bitsPerSample;
-    _colorSpaceName = colorSpaceName;
-    return self;
+    [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
+    return nil;
 }
 
 - copyWithZone: (NSZone *) zone {
     NSImageRep *result = NSCopyObject(self, 0, zone);
     result->_colorSpaceName = [_colorSpaceName copy];
+    result->_proposedCGImage = NULL;
     return result;
 }
 
@@ -402,46 +351,11 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     BOOL result;
 
     CGContextSaveGState(context);
-    @try {
-        CGContextTranslateCTM(context, point.x, point.y);
-        result = [self draw];
-    } @finally {
-        CGContextRestoreGState(context);
-    }
+    CGContextTranslateCTM(context, point.x, point.y);
+    result = [self draw];
+    CGContextRestoreGState(context);
 
     return result;
-}
-
-// An image of the representation drawn at the proposed size (its own size without a rect); NSBitmapImageRep
-// overrides this with the image it holds. The caller does not own the result.
-- (CGImageRef) CGImageForProposedRect: (NSRect *) proposedDestRect
-                              context: (NSGraphicsContext *) context
-                                hints: (NSDictionary<NSString *, id> *) hints
-{
-    NSSize size = proposedDestRect != NULL ? proposedDestRect->size : [self size];
-    if (!(size.width > 0 && size.height > 0 && isfinite(size.width) && isfinite(size.height)))
-        return NULL;
-    size_t width = ceil(size.width), height = ceil(size.height);
-
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    // An explicit byte order: Onyx2D stores the default order as ABGR, unlike Apple's RGBA.
-    CGContextRef bitmap = CGBitmapContextCreate(NULL, width, height, 8, width * 4, colorSpace,
-                                                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(colorSpace);
-    if (bitmap == NULL)
-        return NULL;
-    CGContextClearRect(bitmap, CGRectMake(0, 0, width, height));
-
-    // The thread dictionary may be the only owner of the current context.
-    NSGraphicsContext *previous = [[NSGraphicsContext currentContext] retain];
-    [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithGraphicsPort: bitmap flipped: NO]];
-    [self drawInRect: NSMakeRect(0, 0, width, height)];
-    [NSGraphicsContext setCurrentContext: previous];
-    [previous release];
-
-    CGImageRef image = CGBitmapContextCreateImage(bitmap);
-    CGContextRelease(bitmap);
-    return (CGImageRef) [(id) image autorelease];
 }
 
 - (BOOL) drawInRect: (NSRect) rect {
@@ -450,69 +364,99 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     BOOL result;
 
     CGContextSaveGState(context);
-    @try {
-        CGContextTranslateCTM(context, rect.origin.x, rect.origin.y);
+    CGContextTranslateCTM(context, rect.origin.x, rect.origin.y);
+    // (a representation without a size draws at the size of its image)
+    if (size.width > 0 && size.height > 0)
         CGContextScaleCTM(context, rect.size.width / size.width,
                           rect.size.height / size.height);
-        result = [self draw];
-    } @finally {
-        CGContextRestoreGState(context);
-    }
+    result = [self draw];
+    CGContextRestoreGState(context);
 
     return result;
 }
 
-// Draws the part of the representation given by fromRect (all of it for an empty rectangle) into
-// rect, scaled, with the given compositing operation and opacity. The NSImageHintInterpolation hint
-// selects the interpolation quality for this drawing only.
-- (BOOL) drawInRect: (NSRect) rect
-           fromRect: (NSRect) fromRect
-          operation: (NSCompositingOperation) operation
-           fraction: (CGFloat) fraction
-     respectFlipped: (BOOL) respectFlipped
-              hints: (NSDictionary<NSString *, id> *) hints
-{
-    NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
-    NSSize size = [self size];
-    if (graphicsContext == nil || !(size.width > 0 && size.height > 0))
-        return NO;
-    if (NSIsEmptyRect(fromRect))
-        fromRect = NSMakeRect(0, 0, size.width, size.height);
-    if (!(fromRect.size.width > 0 && fromRect.size.height > 0))
-        return NO;
-    // Observed on macOS 26.7.3: an empty destination draws nothing and still returns YES.
-    if (!(rect.size.width > 0 && rect.size.height > 0))
-        return YES;
+- (void) dealloc {
+    CGImageRelease(_proposedCGImage);
+    [super dealloc];
+}
 
-    CGContextRef context = [graphicsContext graphicsPort];
-    NSCompositingOperation previousOperation = [graphicsContext compositingOperation];
-    NSImageInterpolation previousInterpolation = [graphicsContext imageInterpolation];
+- (NSImageLayoutDirection) layoutDirection {
+    return _layoutDirection;
+}
+
+- (void) setLayoutDirection: (NSImageLayoutDirection) direction {
+    _layoutDirection = direction;
+}
+
+- (BOOL) drawInRect: (NSRect) dstRect
+              fromRect: (NSRect) srcRect
+             operation: (NSCompositingOperation) op
+              fraction: (CGFloat) alpha
+        respectFlipped: (BOOL) respectFlipped
+                 hints: (NSDictionary *) hints
+{
+    CGContextRef context = NSCurrentGraphicsPort();
+    NSSize size = [self size];
     BOOL result;
 
+    if (NSIsEmptyRect(srcRect))
+        srcRect = NSMakeRect(0, 0, size.width, size.height);
+
     CGContextSaveGState(context);
-    @try {
-        CGContextSetAlpha(context, fraction);
-        [graphicsContext setCompositingOperation: operation];
-        id interpolation = [hints objectForKey: NSImageHintInterpolation];
-        if ([interpolation respondsToSelector: @selector(unsignedIntegerValue)])
-            [graphicsContext setImageInterpolation: (NSImageInterpolation) [interpolation unsignedIntegerValue]];
-        CGContextClipToRect(context, NSRectToCGRect(rect));
-        if (respectFlipped && [graphicsContext isFlipped]) {
-            // Upright in a flipped context: mirror the destination about its own centre.
-            CGContextTranslateCTM(context, 0, NSMinY(rect) + NSMaxY(rect));
-            CGContextScaleCTM(context, 1, -1);
-        }
-        CGFloat scaleX = rect.size.width / fromRect.size.width;
-        CGFloat scaleY = rect.size.height / fromRect.size.height;
-        result = [self drawInRect: NSMakeRect(rect.origin.x - fromRect.origin.x * scaleX,
-                                              rect.origin.y - fromRect.origin.y * scaleY,
-                                              size.width * scaleX, size.height * scaleY)];
-    } @finally {
-        CGContextRestoreGState(context);
-        [graphicsContext setCompositingOperation: previousOperation];
-        [graphicsContext setImageInterpolation: previousInterpolation];
+    CGContextSetAlpha(context, alpha);
+    [[NSGraphicsContext currentContext] setCompositingOperation: op];
+    CGContextClipToRect(context, dstRect);
+    if (respectFlipped && [[NSGraphicsContext currentContext] isFlipped]) {
+        CGContextTranslateCTM(context, 0, dstRect.origin.y * 2 + dstRect.size.height);
+        CGContextScaleCTM(context, 1, -1);
     }
+    CGContextTranslateCTM(
+            context,
+            dstRect.origin.x - srcRect.origin.x * dstRect.size.width /
+                                       srcRect.size.width,
+            dstRect.origin.y - srcRect.origin.y * dstRect.size.height /
+                                       srcRect.size.height);
+    CGContextScaleCTM(context, dstRect.size.width / srcRect.size.width,
+                      dstRect.size.height / srcRect.size.height);
+    result = [self draw];
+    CGContextRestoreGState(context);
+
     return result;
+}
+
+- (CGImageRef) CGImageForProposedRect: (NSRect *) proposedDestRect
+                              context: (NSGraphicsContext *) context
+                                hints: (NSDictionary *) hints
+{
+    if ([self respondsToSelector: @selector(CGImage)])
+        return (CGImageRef) [self performSelector: @selector(CGImage)];
+
+    NSSize size = proposedDestRect != NULL ? proposedDestRect->size : [self size];
+    size_t width = (size_t) ceil(size.width), height = (size_t) ceil(size.height);
+
+    if (width == 0 || height == 0)
+        return NULL;
+
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap = CGBitmapContextCreate(
+            NULL, width, height, 8, 0, space,
+            kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (bitmap == NULL)
+        return NULL;
+
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:
+                               [NSGraphicsContext
+                                       graphicsContextWithGraphicsPort: bitmap
+                                                               flipped: NO]];
+    [self drawInRect: NSMakeRect(0, 0, width, height)];
+    [NSGraphicsContext restoreGraphicsState];
+
+    CGImageRelease(_proposedCGImage);
+    _proposedCGImage = CGBitmapContextCreateImage(bitmap);
+    CGContextRelease(bitmap);
+    return _proposedCGImage;
 }
 
 - (NSString *) description {

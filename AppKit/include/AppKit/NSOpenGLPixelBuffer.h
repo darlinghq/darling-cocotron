@@ -18,11 +18,14 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSObject.h>
-#import <AppKit/AppKitIvarLayout.h>
-#import <OpenGL/gltypes.h>
+#import <OpenGL/gl.h>
 
 @interface NSOpenGLPixelBuffer : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSOpenGLPixelBufferReserved, 12)
+    GLenum _textureTarget;
+    GLenum _textureInternalFormat;
+    GLint _textureMaxMipMapLevel;
+    GLsizei _pixelsWide;
+    GLsizei _pixelsHigh;
 }
 
 - (instancetype) initWithTextureTarget: (GLenum) textureTarget

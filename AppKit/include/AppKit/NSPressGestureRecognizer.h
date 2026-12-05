@@ -18,12 +18,26 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSGestureRecognizer.h>
 
 @interface NSPressGestureRecognizer : NSGestureRecognizer <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSPressGestureRecognizerReserved, 36)
+    NSTimeInterval _minimumPressDuration;
+    CGFloat _allowableMovement;
+    NSInteger _numberOfTouchesRequired;
+    NSUInteger _buttonMask;
+    BOOL _tracking;
+    NSPoint _downLocation;
 }
+
+- (NSUInteger) buttonMask;
+- (void) setButtonMask: (NSUInteger) mask;
+
+- (NSTimeInterval) minimumPressDuration;
+- (void) setMinimumPressDuration: (NSTimeInterval) value;
+- (CGFloat) allowableMovement;
+- (void) setAllowableMovement: (CGFloat) value;
+- (NSInteger) numberOfTouchesRequired;
+- (void) setNumberOfTouchesRequired: (NSInteger) value;
 
 @end

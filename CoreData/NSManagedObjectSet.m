@@ -24,8 +24,7 @@
 }
 
 - member: object {
-    NSManagedObjectID *objectID = [_set member:[object objectID]];
-    return objectID ? [_context objectWithID:objectID] : nil;
+    return [_set member: [object objectID]];
 }
 
 - (NSEnumerator *) objectEnumerator {

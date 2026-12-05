@@ -24,6 +24,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
 
+@interface NSObject (NSObjectControllerCoreDataForward)
++ (id) insertNewObjectForEntityForName: (NSString *) name
+                inManagedObjectContext: (id) context;
+- (NSArray *) executeFetchRequest: (id) request error: (NSError **) error;
+@end
+
 @interface NSObjectController (forward)
 - (void) _selectionWillChange;
 - (void) _selectionDidChange;
@@ -40,21 +46,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             triggerChangeNotificationsForDependentKey: @"canRemove"];
     [self setKeys: [NSArray arrayWithObjects: @"content", nil]
             triggerChangeNotificationsForDependentKey: @"contentObject"];
-}
-
-// QUIRK: the controller posts the changes of these keys itself, once per
-// actual change, and observing them leaves the controller's class alone
-// (+automaticallyNotifiesObserversForKey: is NO). Not documented. Evidence:
-// black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
-// Test: tests/appkit-arraycontroller-kvo.m
-+ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
-    static NSSet *manualKeys;
-    if (manualKeys == nil)
-        manualKeys = [[NSSet alloc] initWithObjects: @"content", @"objectClass", @"selectedObjects", @"selection",
-                                                     @"canAdd", @"canRemove", nil];
-    if ([manualKeys containsObject: key])
-        return NO;
-    return [super automaticallyNotifiesObserversForKey: key];
 }
 
 - (id) init {
@@ -81,34 +72,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - initWithCoder: (NSCoder *) coder {
-    if (![coder allowsKeyedCoding]) {
-        if ((self = [super initWithCoder: coder])) {
-            NSInteger version = [coder versionForClassName: @"NSObjectController"];
-
-            // Class name, the editable and automatically-prepares-content bytes; from
-            // version 1 an object (a Core Data proxy holder, not used here) and a byte of
-            // unknown meaning.
-            char editable = 1, automaticallyPreparesContent = 0;
-            id className = [[coder decodeObject] retain];
-            [coder decodeValuesOfObjCTypes: "cc", &editable, &automaticallyPreparesContent];
-            if (version >= 1) {
-                char unknownByte;
-                [coder decodeObject];
-                [coder decodeValuesOfObjCTypes: "c", &unknownByte];
-            }
-
-            _objectClassName = [className isKindOfClass: [NSString class]] ? [className copy] : nil;
-            [className release];
-            if (_objectClassName == nil)
-                _objectClassName = @"NSMutableDictionary";
-            _editable = editable != 0;
-            _automaticallyPreparesContent = automaticallyPreparesContent != 0;
-            _observedKeys = [[NSCountedSet alloc] init];
-            _selection = [[NSControllerSelectionProxy alloc] initWithController: self];
-        }
-        return self;
-    }
-
     if ((self = [super init])) {
 
         _objectClassName =
@@ -142,14 +105,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setContent: (id) value {
     if (value != _content) {
-        [self willChangeValueForKey: @"content"];
         [self _selectionWillChange];
 
         [_content release];
         _content = [value retain];
 
         [self _selectionDidChange];
-        [self didChangeValueForKey: @"content"];
     }
 }
 
@@ -161,7 +122,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSArray *) selectedObjects {
-    // No content means no selected objects.
     if (_content == nil)
         return [NSArray array];
     return [NSArray arrayWithObject: _content];
@@ -172,23 +132,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (id) _defaultNewObject {
-    return [[NSClassFromString(_objectClassName) alloc] init];
-}
-
-- (Class) objectClass {
-    return NSClassFromString(_objectClassName);
-}
-
-- (void) setObjectClass: (Class) objectClass {
-    if (objectClass == [self objectClass])
-        return;
-
-    NSString *name = objectClass != Nil ? [NSStringFromClass(objectClass) copy] : nil;
-
-    [self willChangeValueForKey: @"objectClass"];
-    [_objectClassName release];
-    _objectClassName = name;
-    [self didChangeValueForKey: @"objectClass"];
+    if (_entityName != nil && _managedObjectContext != nil) {
+        id description = NSClassFromString(@"NSEntityDescription");
+        if (description != nil) {
+            id object = [description
+                    insertNewObjectForEntityForName: _entityName
+                             inManagedObjectContext: _managedObjectContext];
+            return [object retain];
+        }
+    }
+    return [[[self objectClass] alloc] init];
 }
 
 - (id) newObject {
@@ -210,6 +163,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_objectClassName release];
     [_content release];
     [_observedKeys release];
+    [_managedObjectContext release];
+    [_entityName release];
+    [_fetchPredicate release];
     [super dealloc];
 }
 
@@ -235,6 +191,158 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setAutomaticallyPreparesContent: (BOOL) value {
     _automaticallyPreparesContent = value;
+}
+
+- (Class) objectClass {
+    Class result = _objectClassName ? NSClassFromString(_objectClassName) : Nil;
+    return result ? result : [NSMutableDictionary class];
+}
+
+- (void) setObjectClass: (Class) aClass {
+    NSString *name = aClass ? NSStringFromClass(aClass) : nil;
+    if (name == nil)
+        name = @"NSMutableDictionary";
+    [_objectClassName release];
+    _objectClassName = [name copy];
+}
+
+- (NSString *) entityName {
+    return _entityName;
+}
+
+- (void) setEntityName: (NSString *) name {
+    if (name != _entityName) {
+        [_entityName release];
+        _entityName = [name copy];
+    }
+}
+
+- (NSPredicate *) fetchPredicate {
+    return _fetchPredicate;
+}
+
+- (void) setFetchPredicate: (NSPredicate *) predicate {
+    if (predicate != _fetchPredicate) {
+        [_fetchPredicate release];
+        _fetchPredicate = [predicate retain];
+    }
+}
+
+- (NSManagedObjectContext *) managedObjectContext {
+    return _managedObjectContext;
+}
+
+- (void) setManagedObjectContext: (NSManagedObjectContext *) context {
+    if (context != _managedObjectContext) {
+        [_managedObjectContext release];
+        _managedObjectContext = [context retain];
+    }
+}
+
+- (BOOL) usesLazyFetching {
+    return _usesLazyFetching;
+}
+
+- (void) setUsesLazyFetching: (BOOL) flag {
+    _usesLazyFetching = flag;
+}
+
+- (void) addObject: (id) object {
+    [self setContent: object];
+}
+
+- (void) removeObject: (id) object {
+    if (object != nil && object == _content)
+        [self setContent: nil];
+}
+
+- (void) add: (id) sender {
+    if (![self canAdd])
+        return;
+    if (![self commitEditing])
+        return;
+
+    id object = [self newObject];
+    [self addObject: object];
+    [object release];
+}
+
+- (void) remove: (id) sender {
+    if (![self canRemove])
+        return;
+    if (![self commitEditing])
+        return;
+
+    NSArray *objects = [[[self selectedObjects] copy] autorelease];
+    for (id object in objects)
+        [self removeObject: object];
+}
+
+- (NSFetchRequest *) defaultFetchRequest {
+    if (_entityName == nil)
+        return nil;
+
+    id requestClass = NSClassFromString(@"NSFetchRequest");
+    if (requestClass == nil)
+        return nil;
+
+    id request = [[[requestClass alloc] init] autorelease];
+    [request setEntityName: _entityName];
+    if (_fetchPredicate != nil)
+        [request setPredicate: _fetchPredicate];
+    return request;
+}
+
+- (BOOL) fetchWithRequest: (NSFetchRequest *) fetchRequest
+                    merge: (BOOL) merge
+                    error: (NSError **) error
+{
+    if (fetchRequest == nil)
+        fetchRequest = [self defaultFetchRequest];
+
+    if (fetchRequest == nil || _managedObjectContext == nil) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain
+                                         code: 134060
+                                     userInfo: nil];
+        return NO;
+    }
+
+    id context = _managedObjectContext;
+    NSArray *results = [context executeFetchRequest: fetchRequest error: error];
+    if (results == nil)
+        return NO;
+
+    if ([self respondsToSelector: @selector(arrangedObjects)]) {
+        NSMutableArray *newContent = [NSMutableArray array];
+        if (merge && [_content isKindOfClass: [NSArray class]])
+            [newContent addObjectsFromArray: _content];
+        for (id object in results) {
+            if (![newContent containsObject: object])
+                [newContent addObject: object];
+        }
+        [self setContent: newContent];
+    } else if (!(merge && _content != nil) && [results count] > 0) {
+        [self setContent: [results objectAtIndex: 0]];
+    }
+    return YES;
+}
+
+- (void) fetch: (id) sender {
+    NSError *error = nil;
+    [self fetchWithRequest: nil merge: NO error: &error];
+}
+
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    SEL action = [item action];
+
+    if (action == @selector(add:))
+        return [self canAdd];
+    if (action == @selector(remove:))
+        return [self canRemove];
+    if (action == @selector(fetch:))
+        return _managedObjectContext != nil;
+    return [self respondsToSelector: action];
 }
 
 - (void) addObserver: (NSObject *) observer

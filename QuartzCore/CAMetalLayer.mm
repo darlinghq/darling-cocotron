@@ -19,28 +19,33 @@
 
 #define GL_GLEXT_PROTOTYPES 1
 #import "CAMetalLayerInternal.h"
-#import "CAMetalZeroCopy.h"
 #import "CAMetalDrawableInternal.h"
-#import "CAEDRMetadataInternal.h"
-#import <objc/runtime.h>
 #import <Foundation/NSRaise.h>
 #import <Metal/MTLDeviceInternal.h>
 #import <QuartzCore/CALayerContext.h>
-#import <CoreGraphics/CGColorSpace.h>
 #import <Metal/stubs.h>
 
-#import <Metal/MTLDeviceInternal.h>
-#import <QuartzCore/CAMetalLayerSurface.h>
-#import "CALayerPlane.h"
-
-#if DARLING_METAL_ENABLED
-#include <indium-kit/layer.hpp>
-#endif
-
 #include <algorithm>
-#include <mutex>
-#include <time.h>
-#include "CAMetalLogLimiter.h"
+#include <exception>
+#include <OpenGL/glext.h>
+#include "GLStringExtensions.h"
+
+static bool hasGLExtension(const char *expected) {
+	GLint extensionCount = 0;
+	glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
+	for (GLint i = 0; i < extensionCount; ++i) {
+		const GLubyte *extension = glGetStringi(GL_EXTENSIONS, (GLuint)i);
+		if (darlingGLExtensionNameMatches((const char *)extension, expected)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool hasMemoryObjectExtensions() {
+	return hasGLExtension("GL_EXT_memory_object") &&
+	       hasGLExtension("GL_EXT_memory_object_fd");
+}
 
 #import "CALayerInternal.h"
 
@@ -56,48 +61,14 @@ static void reportGLErrors(void) {
 
 @implementation CAMetalLayer
 
-// The device, drawables and the rest of the Metal state have no archived form.
-- (void)encodeWithCoder:(NSCoder *)coder
-{
-	[NSException raise: NSInvalidArchiveOperationException format: @"Cannot archive %@: Metal layers cannot be archived", self];
-}
-
-- (instancetype)initWithCoder:(NSCoder *)coder
-{
-	[self release];
-	[NSException raise: NSInvalidUnarchiveOperationException format: @"Metal layers cannot be unarchived"];
-	return nil;
-}
-
 #if DARLING_METAL_ENABLED
-
-static const char kCAMetalLayerInternalKey = 0;
-
-- (CAMetalLayerInternal *)_metalInternal
-{
-	if ([self isMemberOfClass:[CAMetalLayerInternal class]]) {
-		return (CAMetalLayerInternal *)self;
-	}
-	CAMetalLayerInternal *internal = (CAMetalLayerInternal *)objc_getAssociatedObject(self, &kCAMetalLayerInternalKey);
-	if (!internal) {
-		@synchronized(self) {
-			internal = (CAMetalLayerInternal *)objc_getAssociatedObject(self, &kCAMetalLayerInternalKey);
-			if (!internal) {
-				internal = [[CAMetalLayerInternal alloc] init];
-				if (NS_EXTRA(CALayer, self)->_context) {
-					[internal _setContext:NS_EXTRA(CALayer, self)->_context];
-				}
-				if (!CGSizeEqualToSize(NS_EXTRA(CALayer, self)->_bounds.size, CGSizeZero)) {
-					[internal setBounds:NS_EXTRA(CALayer, self)->_bounds];
-				}
-				objc_setAssociatedObject(self, &kCAMetalLayerInternalKey, internal, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-				[internal release];
-			}
-		}
-	}
-	return internal;
-}
-
+// FIXME: this breaks inheritance from CAMetalLayer.
+//        the problem is that we need some C++ ivars, but we can't put those in the public header
+//        and this code needs to compile on 32-bit (so it can't use non-fragile ivars).
+//        maybe we could keep the troublesome ivars in an associated object...
+//
+//        then again, maybe we could get away with stubbing the entire class when compiling for 32-bit
+//        since Metal is unavailable for 32-bit code.
 + (instancetype)allocWithZone: (NSZone*)zone
 {
 	if (self == [CAMetalLayer class]) {
@@ -106,358 +77,153 @@ static const char kCAMetalLayerInternalKey = 0;
 		return [super allocWithZone: zone];
 	}
 }
-
-- (void)setBounds:(CGRect)bounds
-{
-	[super setBounds:bounds];
-	if ([self class] != [CAMetalLayerInternal class]) {
-		CAMetalLayerInternal *internal = [self _metalInternal];
-		[internal setBounds:bounds];
-	}
-}
-
-- (void)_setContext:(CALayerContext *)context
-{
-	[super _setContext:context];
-	if ([self class] != [CAMetalLayerInternal class]) {
-		CAMetalLayerInternal *internal = [self _metalInternal];
-		if (CGSizeEqualToSize([internal drawableSize], CGSizeZero) && !CGSizeEqualToSize(NS_EXTRA(CALayer, self)->_bounds.size, CGSizeZero)) {
-			[internal setDrawableSize:NS_EXTRA(CALayer, self)->_bounds.size];
-		}
-		[internal _setContext:context];
-	}
-}
-
-- (void)removeFromSuperlayer
-{
-	if ([self class] != [CAMetalLayerInternal class]) {
-		[[self _metalInternal] removeFromSuperlayer];
-	}
-	[super removeFromSuperlayer];
-}
-
-- (void)prepareRender
-{
-	if ([self class] != [CAMetalLayerInternal class]) {
-		[[self _metalInternal] prepareRender];
-	}
-}
-
-- (BOOL)hasQueuedDrawables
-{
-	if ([self class] != [CAMetalLayerInternal class]) {
-		return [[self _metalInternal] hasQueuedDrawables];
-	}
-	return NO;
-}
-
-- (BOOL)_drawLayerContents:(CGRect)bounds opacity:(CGFloat)opacity
-{
-	if ([self class] != [CAMetalLayerInternal class]) {
-		return [[self _metalInternal] _drawLayerContents:bounds opacity:opacity];
-	}
-	return NO;
-}
-
-- (NSNumber *)_textureId
-{
-	if ([self class] != [CAMetalLayerInternal class]) {
-		return [[self _metalInternal] _textureId];
-	}
-	return nil;
-}
-
-- (void)display
-{
-	if ([self class] != [CAMetalLayerInternal class]) {
-		[[self _metalInternal] display];
-	} else {
-		[super display];
-	}
-}
+#endif
 
 - (id<MTLDevice>)device
 {
-	return [[self _metalInternal] device];
+	NSInvalidAbstractInvocation();
+	return nil;
 }
 
 - (void)setDevice: (id<MTLDevice>)device
 {
-	[[self _metalInternal] setDevice:device];
+	NSInvalidAbstractInvocation();
 }
 
 - (id<MTLDevice>)preferredDevice
 {
-	return [[self _metalInternal] preferredDevice];
+	NSInvalidAbstractInvocation();
+	return nil;
 }
 
 - (MTLPixelFormat)pixelFormat
 {
-	return [[self _metalInternal] pixelFormat];
+	NSInvalidAbstractInvocation();
+	return MTLPixelFormatInvalid;
 }
 
 - (void)setPixelFormat: (MTLPixelFormat)pixelFormat
 {
-	[[self _metalInternal] setPixelFormat:pixelFormat];
+	NSInvalidAbstractInvocation();
 }
 
 - (CGColorSpaceRef)colorspace
 {
-	return [[self _metalInternal] colorspace];
+	NSInvalidAbstractInvocation();
+	return NULL;
 }
 
 - (void)setColorspace: (CGColorSpaceRef)colorspace
 {
-	[[self _metalInternal] setColorspace:colorspace];
+	NSInvalidAbstractInvocation();
 }
 
 - (BOOL)framebufferOnly
 {
-	return [[self _metalInternal] framebufferOnly];
+	NSInvalidAbstractInvocation();
+	return YES;
 }
 
 - (void)setFramebufferOnly: (BOOL)framebufferOnly
 {
-	[[self _metalInternal] setFramebufferOnly:framebufferOnly];
+	NSInvalidAbstractInvocation();
 }
 
 - (CGSize)drawableSize
 {
-	return [[self _metalInternal] drawableSize];
+	NSInvalidAbstractInvocation();
+	return CGSizeZero;
 }
 
 - (void)setDrawableSize: (CGSize)drawableSize
 {
-	[[self _metalInternal] setDrawableSize:drawableSize];
+	NSInvalidAbstractInvocation();
 }
 
 - (BOOL)presentsWithTransaction
 {
-	return [[self _metalInternal] presentsWithTransaction];
+	NSInvalidAbstractInvocation();
+	return NO;
 }
 
 - (void)setPresentsWithTransaction: (BOOL)presentsWithTransaction
 {
-	[[self _metalInternal] setPresentsWithTransaction:presentsWithTransaction];
+	NSInvalidAbstractInvocation();
 }
 
 - (BOOL)displaySyncEnabled
 {
-	return [[self _metalInternal] displaySyncEnabled];
+	NSInvalidAbstractInvocation();
+	return NO;
 }
 
 - (void)setDisplaySyncEnabled: (BOOL)displaySyncEnabled
 {
-	[[self _metalInternal] setDisplaySyncEnabled:displaySyncEnabled];
+	NSInvalidAbstractInvocation();
 }
 
 - (BOOL)wantsExtendedDynamicRangeContent
 {
-	return [[self _metalInternal] wantsExtendedDynamicRangeContent];
+	NSInvalidAbstractInvocation();
+	return NO;
 }
 
 - (void)setWantsExtendedDynamicRangeContent: (BOOL)wantsExtendedDynamicRangeContent
 {
-	[[self _metalInternal] setWantsExtendedDynamicRangeContent:wantsExtendedDynamicRangeContent];
+	NSInvalidAbstractInvocation();
 }
 
 - (CAEDRMetadata*)EDRMetadata
 {
-	return [[self _metalInternal] EDRMetadata];
+	NSInvalidAbstractInvocation();
+	return nil;
 }
 
 - (void)setEDRMetadata: (CAEDRMetadata*)EDRMetadata
 {
-	[[self _metalInternal] setEDRMetadata:EDRMetadata];
+	NSInvalidAbstractInvocation();
 }
 
 - (NSUInteger)maximumDrawableCount
 {
-	return [[self _metalInternal] maximumDrawableCount];
+	NSInvalidAbstractInvocation();
+	return 0;
 }
 
 - (void)setMaximumDrawableCount: (NSUInteger)maximumDrawableCount
 {
-	[[self _metalInternal] setMaximumDrawableCount:maximumDrawableCount];
+	NSInvalidAbstractInvocation();
 }
 
 - (BOOL)allowsNextDrawableTimeout
 {
-	return [[self _metalInternal] allowsNextDrawableTimeout];
+	NSInvalidAbstractInvocation();
+	return NO;
 }
 
 - (void)setAllowsNextDrawableTimeout: (BOOL)allowsNextDrawableTimeout
 {
-	[[self _metalInternal] setAllowsNextDrawableTimeout:allowsNextDrawableTimeout];
+	NSInvalidAbstractInvocation();
 }
 
 - (NSDictionary*)developerHUDProperties
 {
-	return [[self _metalInternal] developerHUDProperties];
+	NSInvalidAbstractInvocation();
+	return nil;
 }
 
 - (void)setDeveloperHUDProperties: (NSDictionary*)developerHUDProperties
 {
-	[[self _metalInternal] setDeveloperHUDProperties:developerHUDProperties];
+	NSInvalidAbstractInvocation();
 }
 
 - (id<CAMetalDrawable>)nextDrawable
 {
-	return [[self _metalInternal] nextDrawable];
+	NSInvalidAbstractInvocation();
+	return nil;
 }
-
-#else
-
-// Without Metal the accessors are forwarded like every other method; leave
-// them to the runtime so that no instance variables are synthesized for them,
-// which would clash with those of CAMetalLayerInternal.
-@dynamic device, preferredDevice, pixelFormat, colorspace, framebufferOnly, drawableSize,
-	presentsWithTransaction, displaySyncEnabled, wantsExtendedDynamicRangeContent, EDRMetadata,
-	maximumDrawableCount, allowsNextDrawableTimeout, developerHUDProperties;
-
-MTL_UNSUPPORTED_CLASS
-
-#endif
 
 @end
-
-
-#if DARLING_METAL_ENABLED
-
-static Indium::PixelFormat indiumPixelFormat(MTLPixelFormat pixelFormat) {
-	switch (pixelFormat) {
-		case MTLPixelFormatBGRA8Unorm:      return Indium::PixelFormat::BGRA8Unorm;
-		case MTLPixelFormatBGRA8Unorm_sRGB: return Indium::PixelFormat::BGRA8Unorm_sRGB;
-		case MTLPixelFormatRGBA16Float:     return Indium::PixelFormat::RGBA16Float;
-		case MTLPixelFormatRGB10A2Unorm:    return Indium::PixelFormat::RGB10A2Unorm;
-		case MTLPixelFormatBGR10A2Unorm:    return Indium::PixelFormat::BGR10A2Unorm;
-		case MTLPixelFormatBGRA10_XR:       return Indium::PixelFormat::BGRA10_XR;
-		case MTLPixelFormatBGRA10_XR_sRGB:  return Indium::PixelFormat::BGRA10_XR_sRGB;
-		case MTLPixelFormatBGR10_XR:        return Indium::PixelFormat::BGR10_XR;
-		case MTLPixelFormatBGR10_XR_sRGB:   return Indium::PixelFormat::BGR10_XR_sRGB;
-		default:                            return Indium::PixelFormat::Invalid;
-	}
-};
-
-static IndiumKit::HdrTransferFunction hdrTransferFunctionForColorSpace(CGColorSpaceRef space) {
-	if (space == nullptr) {
-		return IndiumKit::HdrTransferFunction::None;
-	}
-	if (CGColorSpaceIsHLGBased(space)) {
-		return IndiumKit::HdrTransferFunction::HLG;
-	}
-	if (CGColorSpaceUsesITUR_2100TF(space)) {
-		return IndiumKit::HdrTransferFunction::PQ;
-	}
-	return IndiumKit::HdrTransferFunction::None;
-}
-
-// The color space of a layer's swapchain, from the layer's colorspace: the names that mean sRGB primaries or the
-// linear light of Display P3 or BT.2020 (with or without the extended range); anything else, and no colorspace,
-// is presented as sRGB, as before colorspaces were passed on. The gamut of a Display P3 or BT.2020 colorspace
-// that is not linear is not converted either.
-static IndiumKit::ColorSpace indiumColorSpace(CGColorSpaceRef space) {
-	if (space == nullptr) {
-		return IndiumKit::ColorSpace::SRGB;
-	}
-	CFStringRef name = CGColorSpaceCopyName(space);
-	IndiumKit::ColorSpace result = IndiumKit::ColorSpace::SRGB;
-	if (name != nullptr) {
-		auto is = [&](CFStringRef other) { return CFEqual(name, other); };
-		if (is(kCGColorSpaceExtendedSRGB)) {
-			result = IndiumKit::ColorSpace::ExtendedSRGB;
-		} else if (is(kCGColorSpaceExtendedLinearSRGB) || is(kCGColorSpaceLinearSRGB)) {
-			result = IndiumKit::ColorSpace::ExtendedLinearSRGB;
-		} else if (is(kCGColorSpaceExtendedLinearDisplayP3) || is(kCGColorSpaceLinearDisplayP3)) {
-			result = IndiumKit::ColorSpace::ExtendedLinearDisplayP3;
-		} else if (is(kCGColorSpaceExtendedLinearITUR_2020) || is(kCGColorSpaceLinearITUR_2020)) {
-			result = IndiumKit::ColorSpace::ExtendedLinearITUR2020;
-		}
-		CFRelease(name);
-	}
-	return result;
-}
-
-// Whether the values of a layer with this colorspace are linear light, which a composited 8-bit copy has to encode.
-static BOOL colorspaceIsLinearLight(CGColorSpaceRef space) {
-	IndiumKit::ColorSpace result = indiumColorSpace(space);
-	return result == IndiumKit::ColorSpace::ExtendedLinearSRGB || result == IndiumKit::ColorSpace::ExtendedLinearDisplayP3
-	    || result == IndiumKit::ColorSpace::ExtendedLinearITUR2020;
-}
-
-// Gives a swapchain the layer's pixel format and color space. Each is checked against the other's current value, so the
-// order that is valid for the swapchain's current settings is the one that works.
-static BOOL configureSwapchain(IndiumKit::Layer& swapchain, Indium::PixelFormat pixelFormat, IndiumKit::ColorSpace space, BOOL extendedDynamicRange) {
-	if (swapchain.setColorSpace(space, extendedDynamicRange) && swapchain.setPixelFormat(pixelFormat)) {
-		return YES;
-	}
-	return swapchain.setPixelFormat(pixelFormat) && swapchain.setColorSpace(space, extendedDynamicRange);
-}
-
-// The swapchain takes chromaticities as CIE xy and luminances in nits; CAEDRMetadata hands them over in
-// the units of CAEDRHDRDescription (xy times a million, minimum luminance times ten thousand).
-static IndiumKit::HdrMetadata indiumHdrMetadata(CAEDRMetadata* edrMetadata, CGColorSpaceRef colorspace) {
-	IndiumKit::HdrMetadata metadata;
-
-	if (edrMetadata == nil) {
-		// An HDR colorspace without EDR metadata still describes the transfer function of the pixels;
-		// the unknown metadata values are left as zero, which Vulkan treats as unknown as well.
-		metadata.transfer = hdrTransferFunctionForColorSpace(colorspace);
-		return metadata;
-	}
-
-	CAEDRHDRDescription hdr = {};
-	[edrMetadata copyHDRDescription: &hdr];
-	if (hdr.transfer == CAEDRTransferHDR10) {
-		metadata.transfer = IndiumKit::HdrTransferFunction::PQ;
-	} else if (hdr.transfer == CAEDRTransferHLG) {
-		// Vulkan's HdrMetadataEXT has no ambient viewing environment fields; the transfer function
-		// carried by the swapchain's color space is what matters for HLG presentation.
-		metadata.transfer = IndiumKit::HdrTransferFunction::HLG;
-	} else {
-		metadata.transfer = hdrTransferFunctionForColorSpace(colorspace);
-	}
-	if (hdr.hasMasteringDisplayPrimaries) {
-		const int32_t* p = hdr.masteringDisplayPrimaries;
-		metadata.displayPrimaryRed = { p[0] / 1e6f, p[1] / 1e6f };
-		metadata.displayPrimaryGreen = { p[2] / 1e6f, p[3] / 1e6f };
-		metadata.displayPrimaryBlue = { p[4] / 1e6f, p[5] / 1e6f };
-		metadata.whitePoint = { p[6] / 1e6f, p[7] / 1e6f };
-	}
-	if (hdr.hasMasteringLuminance) {
-		metadata.maxLuminance = float(hdr.masteringMaxLuminance);
-		metadata.minLuminance = hdr.masteringMinLuminance / 10000.0f;
-	}
-	if (hdr.hasMaxCLL) {
-		metadata.maxContentLightLevel = float(hdr.maxCLL);
-	}
-	if (hdr.hasMaxFALL) {
-		metadata.maxFrameAverageLightLevel = float(hdr.maxFALL);
-	}
-	return metadata;
-}
-
-// CAMetalLayerForceOpenGL makes every Metal layer present through the layer context's OpenGL
-// rendering even where it could present through a swapchain on its own native window. The
-// application's own value wins; otherwise the user's org.darlinghq.QuartzCore domain decides, so
-// it can be set for all applications. NO when unset. Read once per process.
-static BOOL forcesOpenGLPresentation(void) {
-	static BOOL value;
-	static dispatch_once_t once;
-
-	dispatch_once(&once, ^{
-		CFStringRef key = CFSTR("CAMetalLayerForceOpenGL");
-		Boolean valid = false;
-		Boolean flag = CFPreferencesGetAppBooleanValue(key, kCFPreferencesCurrentApplication, &valid);
-
-		if (!valid)
-			flag = CFPreferencesGetAppBooleanValue(key, CFSTR("org.darlinghq.QuartzCore"), &valid);
-		value = valid && flag;
-	});
-	return value;
-}
-
-#endif
 
 @implementation CAMetalLayerInternal
 
@@ -465,8 +231,9 @@ static BOOL forcesOpenGLPresentation(void) {
 
 @synthesize presentsWithTransaction = _presentsWithTransaction;
 @synthesize displaySyncEnabled = _displaySyncEnabled;
+@synthesize wantsExtendedDynamicRangeContent = _wantsExtendedDynamicRangeContent;
+@synthesize EDRMetadata = _EDRMetadata;
 @synthesize allowsNextDrawableTimeout = _allowsNextDrawableTimeout;
-
 @synthesize developerHUDProperties = _developerHUDProperties;
 
 // TODO: use CGL here instead of direct OpenGL calls
@@ -478,22 +245,20 @@ static BOOL forcesOpenGLPresentation(void) {
 	if (self != nil) {
 		_pixelFormat = MTLPixelFormatBGRA8Unorm;
 		_framebufferOnly = YES;
-		// Unlike other layers, Metal layers are opaque by default.
-		NS_EXTRA(CALayer, self)->_opaque = YES;
-		_drawableSize = NS_EXTRA(CALayer, self)->_bounds.size; // TODO: multiply by contentsScale, once we add that to CALayer
+		_drawableSize = _bounds.size; // TODO: multiply by contentsScale, once we add that to CALayer
 		_displaySyncEnabled = YES;
 		_maximumDrawableCount = 3;
 		_allowsNextDrawableTimeout = YES;
 		_developerHUDProperties = [NSDictionary new];
 
 		_drawableCondition = [NSCondition new];
+		_drawableCreationUnavailable = YES;
 	}
 	return self;
 }
 
 - (void)dealloc
 {
-	[self tearDownSwapchain];
 	[_device release];
 	if (_colorspace) {
 		CGColorSpaceRelease(_colorspace);
@@ -538,45 +303,9 @@ static BOOL forcesOpenGLPresentation(void) {
 	return _pixelFormat;
 }
 
-// The name of the colorspace setting a pixel format gives a layer, or NULL for a format that sets none.
-static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
-{
-	switch (pixelFormat) {
-		case MTLPixelFormatBGRA10_XR:
-		case MTLPixelFormatBGRA10_XR_sRGB:
-		case MTLPixelFormatBGR10_XR:
-		case MTLPixelFormatBGR10_XR_sRGB:
-			return kCGColorSpaceExtendedSRGB;
-		case MTLPixelFormatRGBA16Float:
-			return kCGColorSpaceExtendedLinearSRGB;
-		case MTLPixelFormatBGRA8Unorm:
-		case MTLPixelFormatRGB10A2Unorm:
-			return kCGColorSpaceSRGB;
-		default:
-			return NULL;
-	}
-}
-
 - (void)setPixelFormat: (MTLPixelFormat)pixelFormat
 {
 	_pixelFormat = pixelFormat;
-	// QUIRK: setting pixelFormat sets the layer's colorspace to the default of that format (ExtendedSRGB for the four extended-range
-	// formats, ExtendedLinearSRGB for RGBA16Float, SRGB for BGRA8Unorm and RGB10A2Unorm), also when it changes from one format to another,
-	// unless the application assigned a non-nil colorspace (even one equal to a default), which every later pixelFormat keeps, whether it
-	// was assigned before or after the first pixelFormat; assigning nil reads nil at once and the next pixelFormat applies the default
-	// again. A new layer has none, and wantsExtendedDynamicRangeContent never changes it. Not documented. Evidence: black-box
-	// observation on macOS 27.0.1 arm64 (tier 2). Test: tests/quartzcore-metal-layer-colorspace.m
-	CFStringRef name = defaultColorspaceName(pixelFormat);
-	@synchronized(self) {
-		if (name != NULL && !_colorspaceAssigned) {
-			CGColorSpaceRef space = CGColorSpaceCreateWithName(name);
-			if (space != NULL) {
-				CGColorSpaceRef old = _colorspace;
-				_colorspace = space;
-				if (old) CGColorSpaceRelease(old);
-			}
-		}
-	}
 	[self recreateDrawables];
 }
 
@@ -588,62 +317,10 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 - (void)setColorspace: (CGColorSpaceRef)colorspace
 {
-	BOOL changed = NO;
-	@synchronized(self) {
-		_colorspaceAssigned = colorspace != NULL;
-		BOOL equal = _colorspace == colorspace ||
-		             (_colorspace != NULL && colorspace != NULL && CFEqual(_colorspace, colorspace));
-		if (!equal) {
-			CGColorSpaceRef old = _colorspace;
-			_colorspace = CGColorSpaceRetain(colorspace);
-			if (old) CGColorSpaceRelease(old);
-			changed = YES;
-		}
-	}
-	if (changed) {
-		[self recreateDrawables];
-	}
-}
-
-- (BOOL)wantsExtendedDynamicRangeContent
-{
-	@synchronized(self) {
-		return _wantsExtendedDynamicRangeContent;
-	}
-}
-
-- (CAEDRMetadata *)EDRMetadata
-{
-	@synchronized(self) {
-		return [[_EDRMetadata retain] autorelease];
-	}
-}
-
-- (void)setWantsExtendedDynamicRangeContent: (BOOL)wants
-{
-	BOOL changed = NO;
-	@synchronized(self) {
-		if (_wantsExtendedDynamicRangeContent != wants) {
-			_wantsExtendedDynamicRangeContent = wants;
-			changed = YES;
-		}
-	}
-	if (changed) {
-		[self recreateDrawables];
-	}
-}
-
-- (void)setEDRMetadata: (CAEDRMetadata *)metadata
-{
-	CAEDRMetadata *old;
-	@synchronized(self) {
-		old = _EDRMetadata;
-		_EDRMetadata = [metadata retain];
-	}
-	BOOL changed = old != metadata && ![old isEqual: metadata];
-	[old release];
-	if (changed) {
-		[self recreateDrawables];
+	CGColorSpaceRef old = _colorspace;
+	_colorspace = CGColorSpaceRetain(colorspace);
+	if (old) {
+		CGColorSpaceRelease(old);
 	}
 }
 
@@ -665,10 +342,6 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 - (void)setDrawableSize: (CGSize)drawableSize
 {
-	if (CGSizeEqualToSize(_drawableSize, drawableSize)) {
-		return;
-	}
-	_drawableSizeExplicitlySet = YES;
 	_drawableSize = drawableSize;
 	[self recreateDrawables];
 }
@@ -691,20 +364,18 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // overridden properties
 //
 
+// it appears that the drawable size does NOT change after initially being set
+#if 0
 - (void)setBounds: (CGRect)value
 {
-	CGSize oldSize = NS_EXTRA(CALayer, self)->_bounds.size;
 	[super setBounds: value];
 
-	if (!_drawableSizeExplicitlySet) {
-		if (CGSizeEqualToSize(_drawableSize, CGSizeZero) || CGSizeEqualToSize(_drawableSize, oldSize)) {
-			if (!CGSizeEqualToSize(_drawableSize, value.size)) {
-				_drawableSize = value.size;
-				[self recreateDrawables];
-			}
-		}
-	}
+	CGSize drawableSize = value.size;
+	// TODO: multiply by contentsScale (CALayer doesn't currently have that property)
+
+	[self setDrawableSize: drawableSize];
 }
+#endif
 
 //
 // methods
@@ -712,72 +383,24 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 - (id<CAMetalDrawable>)nextDrawable
 {
-	if ([self presentsThroughSwapchain]) {
-		return [self nextSwapchainDrawable];
-	}
-
 	std::shared_ptr<CAMetalDrawableActual> drawable = nullptr;
 
 	[_drawableCondition lock];
 
 	NSDate* endTime = [NSDate dateWithTimeIntervalSinceNow: 1];
 
-	while (_usableDrawablesBitmap == 0) {
-		// A queued present is composited, and its drawable handed back, by a render
-		// pass of the layer context, and that pass runs on the main thread. A caller
-		// on the main thread would be waiting here for its own thread, so it runs the
-		// pass in place. Each pass takes one queued present, so if none was taken
-		// (no window to render into yet, or a pass already running) it falls through
-		// to waiting instead of looping.
-		// _context is not retained by the layer. Only the main thread tears a context
-		// down, so on the main thread it stays valid, and the retain covers the unlocked
-		// window while a presented handler runs. Other threads never read it.
-		if ([NSThread isMainThread] && _queuedDrawableCount > 0) {
-			CALayerContext* context = [NS_EXTRA(CALayer, self)->_context retain];
-			if (context != nil) {
-				NSUInteger queuedBefore = _queuedDrawableCount;
-				[_drawableCondition unlock];
-				BOOL rendered = [context renderPendingPresents];
-				[_drawableCondition lock];
-				[context release];
-				if (rendered && _queuedDrawableCount < queuedBefore) {
-					if (_usableDrawablesBitmap == 0) {
-						// The pass above made the drawable it took the layer's displayed one, and
-						// that one is only recycled when another present replaces it. This thread
-						// is the one that would have to render that present, so it hands the
-						// displayed drawable back itself: its content was copied into the layer's
-						// texture during the pass.
-						[_drawableCondition unlock];
-						[self releaseDisplayedDrawable];
-						[_drawableCondition lock];
-					}
-					continue;
-				}
-			}
-		}
-
-		// While this wait lasts, -queuePresent: wakes it, so that a present queued by another thread
-		// after the check above is rendered here too: the main thread cannot run the block that would do it.
-		BOOL isMainThread = [NSThread isMainThread];
-		BOOL timedOut = NO;
-		if (isMainThread) {
-			_mainThreadWaitingForDrawable = YES;
-		}
+	while (_usableDrawablesBitmap == 0 && !_drawableCreationUnavailable) {
 		if (_allowsNextDrawableTimeout) {
-			timedOut = ![_drawableCondition waitUntilDate: endTime];
+			if (![_drawableCondition waitUntilDate: endTime]) {
+				break;
+			}
 		} else {
 			[_drawableCondition wait];
 		}
-		if (isMainThread) {
-			_mainThreadWaitingForDrawable = NO;
-		}
-		if (timedOut) {
-			break;
-		}
 	}
 
-	if (_usableDrawablesBitmap == 0) {
-		// timeout reached
+	if (_usableDrawablesBitmap == 0 || _drawableCreationUnavailable) {
+		// no drawable is available
 		[_drawableCondition unlock];
 		return nil;
 	}
@@ -806,340 +429,18 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	return [[[CAMetalDrawableInternal alloc] initWithLayer: self drawable: drawable] autorelease];
 }
 
-
-//
-// presenting through a swapchain on a native window
-//
-
-// Where the layer is in its context's native window: points, origin at the lower left. Only used while
-// the layer may be on its own plane, which it is only when nothing between it and the root is transformed.
-- (CGRect)frameInContext
-{
-	return CALayerPlaneFrameInRoot(self, [NS_EXTRA(CALayer, self)->_context layer]);
-}
-
-- (BOOL)presentsThroughSwapchain
-{
-	@synchronized(self) {
-		return _swapchainLayer != nullptr;
-	}
-}
-
-// Drops the swapchain and the native surface it presented to.
-- (void)tearDownSwapchain
-{
-	std::shared_ptr<IndiumKit::Layer> swapchain;
-	id<CAMetalLayerSurfaceProvider> provider = nil;
-
-	@synchronized(self) {
-		swapchain = std::move(_swapchainLayer);
-		_swapchainLayer = nullptr;
-		provider = _surfaceProvider;
-		_surfaceProvider = nil;
-		_nativeSurface = (CANativeSurface) {};
-	}
-
-	// the swapchain goes before the window it presents to
-	swapchain.reset();
-	if (provider) {
-		[provider destroyMetalSurfaceForLayer: self];
-		[provider release];
-	}
-
-	[_drawableCondition lock];
-	_swapchainOutstanding = 0;
-	[_drawableCondition broadcast];
-	[_drawableCondition unlock];
-}
-
-// Moves the native surface to where the layer is now, when that changed.
-- (void)syncSurfaceFrame
-{
-	id<CAMetalLayerSurfaceProvider> provider;
-	CGRect frame = [self frameInContext];
-
-	@synchronized(self) {
-		if (!_swapchainLayer || CGRectEqualToRect(frame, _surfaceFrame)) {
-			return;
-		}
-		provider = [_surfaceProvider retain];
-	}
-
-	CANativeSurface surface = {};
-	BOOL updated = [provider updateMetalSurface: &surface forLayer: self frame: frame];
-	[provider release];
-
-	if (updated) {
-		@synchronized(self) {
-			_surfaceFrame = frame;
-			_nativeSurface = surface;
-		}
-	}
-}
-
-// Sets up, keeps in step with the layer's properties, or drops the swapchain, and says whether the layer
-// presents through one. Called without the drawable lock held. It presents through a swapchain when the
-// layer may be on a plane of its own (nothing is drawn over it, see -prepareRender), the context's native
-// window can give it a surface of its own, the device can present to that, and the drawables are the size
-// of that surface (a swapchain cannot give any other size).
-- (BOOL)updateSwapchain
-{
-	CALayerContext* context = NS_EXTRA(CALayer, self)->_context;
-	id subwindow = [context subwindow];
-	BOOL possible = !forcesOpenGLPresentation() && _planeAllowed && _device != nil && context != nil &&
-	                _drawableSize.width >= 1 && _drawableSize.height >= 1 &&
-	                [subwindow conformsToProtocol: @protocol(CAMetalLayerSurfaceProvider)];
-	Indium::PixelFormat pixelFormat = indiumPixelFormat(_pixelFormat);
-	IndiumKit::HdrMetadata hdrMetadata;
-	if (_wantsExtendedDynamicRangeContent) {
-		hdrMetadata = indiumHdrMetadata(_EDRMetadata, _colorspace);
-	}
-
-	if (possible && (pixelFormat == Indium::PixelFormat::Invalid || (subwindow == _refusedSubwindow && _device == _refusedDevice))) {
-		possible = NO;
-	}
-
-	std::shared_ptr<IndiumKit::Layer> swapchain;
-	id<CAMetalLayerSurfaceProvider> provider = nil;
-	@synchronized(self) {
-		swapchain = _swapchainLayer;
-		provider = _surfaceProvider;
-	}
-
-	// a different window or device than the swapchain was made for starts over
-	if (swapchain && (!possible || subwindow != provider)) {
-		swapchain.reset();
-		[self tearDownSwapchain];
-	}
-
-	if (!possible) {
-		return NO;
-	}
-
-	CGRect frame = [self frameInContext];
-
-	// A swapchain cannot give drawables of any other size than its window's, so a layer that asks for
-	// another (a drawableSize that differs from the view's size in pixels) is left to the OpenGL path.
-	CGSize pixelSize = [subwindow pixelSizeForMetalSurfaceFrame: frame];
-	if (fabs(pixelSize.width - _drawableSize.width) >= 1 || fabs(pixelSize.height - _drawableSize.height) >= 1) {
-		if (swapchain) {
-			swapchain.reset();
-			[self tearDownSwapchain];
-		}
-		return NO;
-	}
-
-	CANativeSurface surface = {};
-
-	const IndiumKit::ColorSpace colorSpace = indiumColorSpace(_colorspace);
-	if (swapchain) {
-		if (![subwindow updateMetalSurface: &surface forLayer: self frame: frame]) {
-			swapchain.reset();
-			[self tearDownSwapchain];
-			return NO;
-		}
-		// a pixel format or colorspace that changed since the swapchain was set up
-		if (swapchain->pixelFormat() != pixelFormat || _swapchainColorSpace != static_cast<uint8_t>(colorSpace) || _swapchainExtendedDynamicRange != _wantsExtendedDynamicRangeContent) {
-			if (!configureSwapchain(*swapchain, pixelFormat, colorSpace, _wantsExtendedDynamicRangeContent)) {
-				// the surface cannot present it that way: composite it, as for a first setup that fails
-				swapchain.reset();
-				[self tearDownSwapchain];
-				return NO;
-			}
-			_swapchainColorSpace = static_cast<uint8_t>(colorSpace);
-			_swapchainExtendedDynamicRange = _wantsExtendedDynamicRangeContent;
-		}
-	} else {
-		if (![subwindow createMetalSurface: &surface forLayer: self frame: frame]) {
-			_refusedSubwindow = subwindow;
-			_refusedDevice = _device;
-			return NO;
-		}
-
-		VkSurfaceKHR vulkanSurface = VK_NULL_HANDLE;
-		auto device = ((MTLDeviceInternal*)_device).device;
-
-		if (surface.kind == CANativeSurfaceKindXlib) {
-			vulkanSurface = IndiumKit::createXlibSurface(surface.display, surface.window);
-		} else if (surface.kind == CANativeSurfaceKindWayland) {
-			vulkanSurface = IndiumKit::createWaylandSurface(surface.display, surface.surface);
-		}
-
-		if (vulkanSurface != VK_NULL_HANDLE && !IndiumKit::canPresent(device, vulkanSurface)) {
-			IndiumKit::destroySurface(vulkanSurface);
-			vulkanSurface = VK_NULL_HANDLE;
-		}
-
-		if (vulkanSurface != VK_NULL_HANDLE) {
-			swapchain = IndiumKit::Layer::make(vulkanSurface, device, surface.pixelSize.width, surface.pixelSize.height);
-			if (!swapchain) {
-				// the layer takes the surface only when it succeeds
-				IndiumKit::destroySurface(vulkanSurface);
-			}
-		}
-
-		// Set the transfer function before the format: a surface may only offer an HDR pixel format
-		// together with its HDR color space.
-		if (swapchain) {
-			swapchain->setHdrMetadata(hdrMetadata);
-		}
-
-		if (swapchain && !configureSwapchain(*swapchain, pixelFormat, colorSpace, _wantsExtendedDynamicRangeContent)) {
-			swapchain.reset();
-		}
-		if (swapchain) {
-			_swapchainColorSpace = static_cast<uint8_t>(colorSpace);
-			_swapchainExtendedDynamicRange = _wantsExtendedDynamicRangeContent;
-		}
-
-		if (!swapchain) {
-			// this device cannot present to this window system, or not in this format: do not try again
-			// until the window or the device changes
-			_refusedSubwindow = subwindow;
-			_refusedDevice = _device;
-			[subwindow destroyMetalSurfaceForLayer: self];
-			return NO;
-		}
-
-		@synchronized(self) {
-			_swapchainLayer = swapchain;
-			_surfaceProvider = [subwindow retain];
-		}
-	}
-
-	swapchain->setFramebufferSize(surface.pixelSize.width, surface.pixelSize.height);
-	swapchain->setImageCount(_maximumDrawableCount);
-	swapchain->setFramebufferOnly(_framebufferOnly);
-	swapchain->setDisplaySyncEnabled(_displaySyncEnabled);
-	// Also covers a metadata-only change on a swapchain that was not recreated here.
-	swapchain->setHdrMetadata(hdrMetadata);
-
-	@synchronized(self) {
-		_surfaceFrame = frame;
-		_nativeSurface = surface;
-	}
-
-	return YES;
-}
-
-- (id<CAMetalDrawable>)nextSwapchainDrawable
-{
-	std::shared_ptr<IndiumKit::Layer> swapchain;
-	@synchronized(self) {
-		swapchain = _swapchainLayer;
-	}
-	if (!swapchain) {
-		return nil;
-	}
-
-	NSDate* endTime = [NSDate dateWithTimeIntervalSinceNow: 1];
-
-	// at most maximumDrawableCount drawables are out at once; the one that would be the next waits
-	// for a present of another
-	[_drawableCondition lock];
-	while (_swapchainOutstanding >= _maximumDrawableCount) {
-		if (_allowsNextDrawableTimeout) {
-			if (![_drawableCondition waitUntilDate: endTime]) {
-				[_drawableCondition unlock];
-				return nil;
-			}
-		} else {
-			[_drawableCondition wait];
-		}
-	}
-	++_swapchainOutstanding;
-	NSUInteger drawableID = _nextSwapchainDrawableID++;
-	[_drawableCondition unlock];
-
-	std::shared_ptr<IndiumKit::Drawable> drawable;
-
-	for (;;) {
-		NSTimeInterval remaining = [endTime timeIntervalSinceNow];
-		uint64_t timeout = remaining > 0 ? (uint64_t)(remaining * 1e9) : 0;
-		drawable = swapchain->nextDrawable(timeout);
-
-		if (drawable || _allowsNextDrawableTimeout) {
-			break;
-		}
-
-		// without a timeout the call waits for as long as the layer is on its swapchain
-		endTime = [NSDate dateWithTimeIntervalSinceNow: 1];
-		@synchronized(self) {
-			if (swapchain != _swapchainLayer) {
-				break;
-			}
-		}
-	}
-
-	if (!drawable) {
-		[self releaseSwapchainDrawable];
-		return nil;
-	}
-
-	auto wrapped = std::make_shared<CAMetalSwapchainDrawable>(self, drawable, drawableID);
-	return [[[CAMetalDrawableInternal alloc] initWithLayer: self drawable: wrapped] autorelease];
-}
-
-- (void)releaseSwapchainDrawable
-{
-	[_drawableCondition lock];
-	if (_swapchainOutstanding > 0) {
-		--_swapchainOutstanding;
-	}
-	[_drawableCondition broadcast];
-	[_drawableCondition unlock];
-}
-
 - (void)queuePresent: (NSUInteger)drawableID
 {
-	std::shared_ptr<CAMetalDrawableActual> overflowed;
-
 	[_drawableCondition lock];
-	// Every entry names a drawable that is still checked out, since -nextDrawable
-	// cleared its _usableDrawablesBitmap bit and -releaseDrawable: only sets it
-	// back after a -prepareRender already popped the entry. So the queue cannot
-	// outgrow the pool, but that bound lives in -nextDrawable and _queuedDrawables
-	// is a fixed array, so check it here rather than write blind.
-	if (_queuedDrawableCount < _drawables.size()) {
-		_queuedDrawables[_queuedDrawableCount] = drawableID;
-		++_queuedDrawableCount;
-		if (_mainThreadWaitingForDrawable) {
-			// Broadcast, because other threads may wait on the same condition.
-			[_drawableCondition broadcast];
-		}
-	} else {
-		overflowed = _drawables[drawableID];
-	}
+	_queuedDrawables[_queuedDrawableCount] = drawableID;
+	++_queuedDrawableCount;
 	[_drawableCondition unlock];
-
-	if (overflowed) {
-		// Report the present as dropped, which fires the drawable's presented
-		// handlers and recycles the slot. Outside the lock, because those handlers
-		// end in -releaseDrawable:, which relocks it.
-		overflowed->didDrop();
-	}
 
 	// we now need to schedule a render
 	//
 	// FIXME: once we fix up CALayer and make it more featureful, this needs to change to `self.needsDisplay = YES` or equivalently `[self setNeedsDisplay: YES]`
 	// right now, CALayer is missing all the needs-display logic (which is currently in NSView)
 	[self display];
-}
-
-// Reports the drawable shown by the last composited present as presented, which
-// recycles it. Called without the drawable lock held, since recycling takes it.
-- (void)releaseDisplayedDrawable
-{
-	std::shared_ptr<CAMetalDrawableActual> displayed;
-
-	@synchronized(self) {
-		displayed = std::move(_lastPresentedDrawable);
-		_lastPresentedDrawable = nullptr;
-	}
-
-	if (displayed) {
-		displayed->didPresent();
-	}
 }
 
 - (void)releaseDrawable: (NSUInteger)drawableID
@@ -1150,28 +451,10 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition unlock];
 }
 
-// Creates the texture the compositor draws the layer from, in the current GL
-// context.
-- (void)createRenderTexture
-{
-	reportGLErrors();
-	glCreateTextures(GL_TEXTURE_2D, 1, &_tex);
-	reportGLErrors();
-	glTextureStorage2D(_tex, 1, GL_RGBA8, _drawableSize.width, _drawableSize.height);
-	reportGLErrors();
-	glTextureParameteri(_tex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTextureParameteri(_tex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTextureParameteri(_tex, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTextureParameteri(_tex, GL_TEXTURE_WRAP_T, GL_REPEAT);
-	reportGLErrors();
-}
-
 - (void)recreateDrawables
 {
-	// decided before the drawable lock is taken, as dropping a swapchain takes it
-	BOOL swapchain = [self updateSwapchain];
-
 	[_drawableCondition lock];
+	_drawableCreationUnavailable = YES;
 
 	// drop all queued presentations
 	for (NSUInteger i = 0; i < _queuedDrawableCount; ++i) {
@@ -1194,51 +477,59 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 	_usableDrawablesBitmap = 0;
 
-	// A layer that can present to a native window through a swapchain has no use for the pool below.
-	if (swapchain) {
-		[_drawableCondition unlock];
-		return;
-	}
-
-	if (!_device || !NS_EXTRA(CALayer, self)->_context.glContext || _drawableSize.width == 0 || _drawableSize.height == 0) {
+	if (!_device || !_context || _drawableSize.width == 0 || _drawableSize.height == 0) {
 		// can't create new drawables
+		[_drawableCondition broadcast];
 		[_drawableCondition unlock];
 		return;
 	}
 
-	Indium::PixelFormat pixelFormat = indiumPixelFormat(_pixelFormat);
+	Indium::PixelFormat pixelFormat;
+
+	switch (_pixelFormat) {
+		case MTLPixelFormatBGRA8Unorm:      pixelFormat = Indium::PixelFormat::BGRA8Unorm;      break;
+		case MTLPixelFormatBGRA8Unorm_sRGB: pixelFormat = Indium::PixelFormat::BGRA8Unorm_sRGB; break;
+		case MTLPixelFormatRGBA16Float:     pixelFormat = Indium::PixelFormat::RGBA16Float;     break;
+		case MTLPixelFormatRGB10A2Unorm:    pixelFormat = Indium::PixelFormat::RGB10A2Unorm;    break;
+		case MTLPixelFormatBGR10A2Unorm:    pixelFormat = Indium::PixelFormat::BGR10A2Unorm;    break;
+		case MTLPixelFormatBGRA10_XR:       pixelFormat = Indium::PixelFormat::BGRA10_XR;       break;
+		case MTLPixelFormatBGRA10_XR_sRGB:  pixelFormat = Indium::PixelFormat::BGRA10_XR_sRGB;  break;
+		case MTLPixelFormatBGR10_XR:        pixelFormat = Indium::PixelFormat::BGR10_XR;        break;
+		case MTLPixelFormatBGR10_XR_sRGB:   pixelFormat = Indium::PixelFormat::BGR10_XR_sRGB;   break;
+		default:                            pixelFormat = Indium::PixelFormat::Invalid;         break;
+	}
 
 	CGLContextObj prev = CGLGetCurrentContext();
-	CGLSetCurrentContext(NS_EXTRA(CALayer, self)->_context.glContext);
-
-	CAMetalZeroCopyFlushDeferredGLObjects(NS_EXTRA(CALayer, self)->_context.glContext);
-
-	// ask the context once whether it can wait on the drawables' semaphores
-	if (_semaphoreProbeContext != NS_EXTRA(CALayer, self)->_context.glContext) {
-		_glImportsSemaphores = CAMetalDrawableGLImportsSemaphores();
-		_semaphoreProbeContext = NS_EXTRA(CALayer, self)->_context.glContext;
+	if (CGLSetCurrentContext(_context.glContext) != kCGLNoError ||
+	    !hasMemoryObjectExtensions()) {
+		CGLSetCurrentContext(prev);
+		[_drawableCondition broadcast];
+		[_drawableCondition unlock];
+		return;
 	}
 
 	// now let's start creating the new drawables
-	// A drawable the device cannot make is left out rather than ending the process:
-	// -nextDrawable then has fewer drawables to hand out, or none, and returns nil
-	// when it runs out, as it does when the layer has no device.
-	for (size_t i = 0; i < _maximumDrawableCount; ++i) {
-		try {
-			_drawables[i] = std::make_shared<CAMetalDrawableActual>(self, _drawableSize, i, pixelFormat, colorspaceIsLinearLight(_colorspace), ((MTLDeviceInternal*)self.device).device, NS_EXTRA(CALayer, self)->_context.glContext, _glImportsSemaphores);
-		} catch (const std::exception& e) {
-			NSLog(@"CAMetalLayer: cannot create a %gx%g drawable: %s", _drawableSize.width, _drawableSize.height, e.what());
-			break;
+	try {
+		for (size_t i = 0; i < _maximumDrawableCount; ++i) {
+			_drawables[i] = std::make_shared<CAMetalDrawableActual>(self, _drawableSize, i, pixelFormat, ((MTLDeviceInternal*)self.device).device, _context.glContext);
+			_usableDrawablesBitmap |= 1u << i;
 		}
-		_usableDrawablesBitmap |= 1u << i;
+	} catch (...) {
+		for (auto& drawable: _drawables) {
+			if (drawable) {
+				drawable->disown();
+			}
+			drawable = nullptr;
+		}
+		_usableDrawablesBitmap = 0;
+		CGLSetCurrentContext(prev);
+		[_drawableCondition broadcast];
+		[_drawableCondition unlock];
+		return;
 	}
+	_drawableCreationUnavailable = NO;
 
-	_drawablesUseDMABuf = _drawables[0] && _drawables[0]->texture()->usesDMABuf();
-
-	// now signal the right number of waiters
-	for (size_t i = 0; i < _maximumDrawableCount; ++i) {
-		[_drawableCondition signal];
-	}
+	[_drawableCondition broadcast];
 
 	[_drawableCondition unlock];
 
@@ -1247,66 +538,24 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		if (_tex != 0) {
 			reportGLErrors();
 			glDeleteTextures(1, &_tex);
-			[self createRenderTexture];
+			reportGLErrors();
+			glCreateTextures(GL_TEXTURE_2D, 1, &_tex);
+			reportGLErrors();
+			glTextureStorage2D(_tex, 1, GL_RGBA8, _drawableSize.width, _drawableSize.height);
+			reportGLErrors();
+			glTextureParameteri(_tex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glTextureParameteri(_tex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTextureParameteri(_tex, GL_TEXTURE_WRAP_S, GL_REPEAT);
+			glTextureParameteri(_tex, GL_TEXTURE_WRAP_T, GL_REPEAT);
+			reportGLErrors();
 		}
 	}
 
 	CGLSetCurrentContext(prev);
 }
 
-// Whether a present is queued that -prepareRender has not composited yet. The
-// render timer uses this to keep drawing between consecutive presents.
-- (BOOL)hasQueuedDrawables
-{
-	[_drawableCondition lock];
-	BOOL queued = _queuedDrawableCount > 0;
-	[_drawableCondition unlock];
-	return queued;
-}
-
 - (void)prepareRender
 {
-	// The native surface sits above everything the layer context composites, so the layer goes on it only
-	// while that looks the same as compositing it: nothing drawn over it, no transform, opacity or clip
-	// that a plane cannot show. Decided again every pass, as views move, hide and stack differently.
-	CALayerContext* context = NS_EXTRA(CALayer, self)->_context;
-	_planeAllowed = CALayerCanPresentOnOwnPlane(self, [context layer]);
-
-	if ([self presentsThroughSwapchain]) {
-		if (_planeAllowed) {
-			// A layer on a native window has no frame to composite, but it may have moved with its view.
-			[self syncSurfaceFrame];
-			return;
-		}
-		// Covered or changed in a way a plane cannot show: back to compositing, with the drawables
-		// it presents from now on.
-		_attemptedPlane = NO;
-		[self recreateDrawables];
-	} else {
-		// The layer's context gets its native window after the layer was configured, so the first render
-		// pass in a window is where a swapchain can be set up; it is tried again when the window or the
-		// device changes, or when the layer becomes uncovered.
-		id subwindow = [context subwindow];
-		if (subwindow != nil && _planeAllowed &&
-		    (subwindow != _attemptedSubwindow || _device != _attemptedDevice || !_attemptedPlane)) {
-			_attemptedSubwindow = subwindow;
-			_attemptedDevice = _device;
-			_attemptedPlane = YES;
-			[self recreateDrawables];
-			if ([self presentsThroughSwapchain]) {
-				return;
-			}
-		} else if (!_planeAllowed) {
-			_attemptedPlane = NO;
-		}
-	}
-
-	// The zero-copy path failed (and said why): the drawables made for it are made again for the CPU path.
-	if (_drawablesUseDMABuf && CAMetalZeroCopyFailed()) {
-		_drawablesUseDMABuf = NO;
-		[self recreateDrawables];
-	}
-
 	std::shared_ptr<CAMetalDrawableActual> drawable = nullptr;
 
 	[_drawableCondition lock];
@@ -1318,59 +567,13 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition unlock];
 
 	if (drawable) {
-		if (!drawable->texture()->usesDMABuf()) {
-			CAMetalDrawableWarnIfDisplayedOnAnotherDevice(std::dynamic_pointer_cast<Indium::PrivateDevice>(((MTLDeviceInternal*)_device).device));
-		}
-
 		// wait for the drawable to be fully rendered before copying it to the render texture
 		// (this is a GPU-side wait)
-		// A drawable that cannot be synchronized (the device was lost) is not copied: the frame is skipped,
-		// and the drawable still goes through the presented bookkeeping below so the queue does not stall.
-		try {
-			drawable->synchronizeRender();
+		drawable->synchronizeRender();
 
-			reportGLErrors();
-			const BOOL shared = drawable->texture()->usesDMABuf();
-			if (shared) {
-				// an imported image can be refused by the copy while it imports and reads back fine: look at the copy itself
-				CAMetalZeroCopyClearGLErrors();
-			}
-			glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
-			if (shared) {
-				std::string why;
-				if (CAMetalZeroCopyCopyFailed(why)) {
-					CAMetalZeroCopyFail(why);
-					throw CAMetalZeroCopyFallback();
-				}
-			}
-			reportGLErrors();
-			// The copy is the only read of the drawable's image: give it back to Vulkan.
-			drawable->handBack();
-			if (CAMetalZeroCopyVerifyEnabled()) {
-				[self sampleCompositedFrame];
-			}
-		} catch (const CAMetalZeroCopyFallback&) {
-			// CAMetalZeroCopyFail logged why; the frame is skipped and the drawables are made again for the CPU path.
-		} catch (const std::exception& e) {
-			// A device that is lost fails every frame after this one: say so, then once in a while.
-			static std::mutex limiterLock;
-			static CAMetalLogLimiter limiter = {};
-			uint64_t heldBack = 0;
-			bool report;
-			{
-				std::lock_guard<std::mutex> guard(limiterLock);
-				struct timespec now;
-				clock_gettime(CLOCK_MONOTONIC, &now);
-				report = CAMetalLogLimiterAllow(&limiter, now.tv_sec + now.tv_nsec / 1e9, 10.0, &heldBack);
-			}
-			if (report) {
-				if (heldBack > 0) {
-					NSLog(@"CAMetalLayer: skipping a frame: %s (%llu frames skipped since the last report)", e.what(), (unsigned long long)heldBack);
-				} else {
-					NSLog(@"CAMetalLayer: skipping a frame: %s", e.what());
-				}
-			}
-		}
+		reportGLErrors();
+		glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
+		reportGLErrors();
 	}
 
 	@synchronized(self) {
@@ -1384,96 +587,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 }
 
-// Reads the colours at the centres of the four quadrants of the layer's texture, for tests (see -copyCompositedSamples:).
-- (void)sampleCompositedFrame
-{
-	const GLsizei width = _drawableSize.width, height = _drawableSize.height;
-	if (_tex == 0 || width <= 0 || height <= 0) {
-		return;
-	}
-	uint32_t samples[4] = {};
-	for (int quadrant = 0; quadrant < 4; ++quadrant) {
-		const GLint x = (quadrant % 2 == 0 ? width / 4 : 3 * width / 4);
-		const GLint y = (quadrant / 2 == 0 ? height / 4 : 3 * height / 4);
-		glGetTextureSubImage(_tex, 0, MIN(x, width - 1), MIN(y, height - 1), 0, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, sizeof(samples[quadrant]), &samples[quadrant]);
-	}
-	reportGLErrors();
-	@synchronized(self) {
-		memcpy(_compositedSamples, samples, sizeof(samples));
-		++_compositedSampleCount;
-	}
-}
-
-- (BOOL)copyCompositedSamples: (uint32_t*)samples count: (uint64_t*)count
-{
-	@synchronized(self) {
-		if (_compositedSampleCount == 0) {
-			return NO;
-		}
-		memcpy(samples, _compositedSamples, sizeof(_compositedSamples));
-		*count = _compositedSampleCount;
-	}
-	return YES;
-}
-
 - (NSNumber*)_textureId
 {
 	return [NSNumber numberWithUnsignedInt: _tex];
-}
-
-// -prepareRender copies the queued drawable into _tex, so drawing the layer is
-// just binding that texture and emitting the quad. Its texture parameters were
-// set when it was created, and must be left alone: the contents path binds the
-// same texture (via -_textureId) and reallocates it with -glTexImage2D.
-- (BOOL)_drawLayerContents: (CGRect)bounds opacity: (CGFloat)opacity
-{
-	// The layer's native window shows the frames, over what the tree draws beneath it.
-	if ([self presentsThroughSwapchain])
-		return YES;
-
-	if (_tex == 0)
-		return NO;
-
-	reportGLErrors();
-
-	glEnable(GL_TEXTURE_2D);
-	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	glBindTexture(GL_TEXTURE_2D, _tex);
-
-	// An opaque layer's content has no transparency, whatever alpha the app
-	// rendered into its drawables. Sampling alpha as 1 keeps the compositor's
-	// blending and alpha test from making such pixels see-through or dropping
-	// them.
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, [self isOpaque] ? GL_ONE : GL_ALPHA);
-
-	// The texture is stored bottom-up like a CGBitmapContext, and the layer's
-	// origin is its bottom-left corner, so the quad is drawn the same way the
-	// contents path draws one.
-	const GLfloat textureVertices[4 * 2] = {0, 1, 1, 1, 0, 0, 1, 0};
-	const GLfloat vertices[4 * 2] = {0, 0, (GLfloat) bounds.size.width, 0,
-									 0, (GLfloat) bounds.size.height,
-									 (GLfloat) bounds.size.width,
-									 (GLfloat) bounds.size.height};
-
-	glTexCoordPointer(2, GL_FLOAT, 0, textureVertices);
-	glVertexPointer(2, GL_FLOAT, 0, vertices);
-	glColor4f(opacity, opacity, opacity, opacity);
-	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-
-	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-	glDisable(GL_TEXTURE_2D);
-
-	reportGLErrors();
-
-	return YES;
-}
-
-// A Metal layer's content is whatever the app last rendered through -nextDrawable,
-// so -drawInContext: has nothing to draw and rasterising it would only produce
-// a blank bitmap, which the contents path would then upload over _tex.
-- (void)display
-{
-	[self _startContextTimer];
 }
 
 //
@@ -1498,44 +614,26 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 - (void)_setContext: (CALayerContext*)context
 {
-	CALayerContext* previous = NS_EXTRA(CALayer, self)->_context;
-
 	[super _setContext: context];
 
-	// Sublayer changes set the same context again; keep the drawables then.
-	if (context == previous) {
-		return;
+	if (_tex == 0) {
+		// create our textures now using the context's CGLContext
+		CGLContextObj prev = CGLGetCurrentContext();
+		CGLSetCurrentContext(context.glContext);
+
+		reportGLErrors();
+		glCreateTextures(GL_TEXTURE_2D, 1, &_tex);
+		reportGLErrors();
+		glTextureStorage2D(_tex, 1, GL_RGBA8, _drawableSize.width, _drawableSize.height);
+		reportGLErrors();
+		glTextureParameteri(_tex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTextureParameteri(_tex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTextureParameteri(_tex, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTextureParameteri(_tex, GL_TEXTURE_WRAP_T, GL_REPEAT);
+		reportGLErrors();
+
+		CGLSetCurrentContext(prev);
 	}
-
-	// The render texture and the drawables' GL objects live in the previous
-	// context, so they cannot be used in the new one. Release them with that
-	// context current.
-	CGLContextObj prev = CGLGetCurrentContext();
-	if (previous.glContext) {
-		CGLSetCurrentContext(previous.glContext);
-		CAMetalZeroCopyFlushDeferredGLObjects(previous.glContext);
-		if (_tex != 0) {
-			glDeleteTextures(1, &_tex);
-		}
-	}
-	_tex = 0;
-	_semaphoreProbeContext = NULL;
-
-	// Drop the old drawables and, once there is a GL context, make new ones in
-	// it. A layer is usually configured (device, drawableSize) before it is put
-	// in a window, and then this is the first point where its drawables can
-	// exist.
-	[self recreateDrawables];
-	CGLSetCurrentContext(prev);
-
-	if (!context.glContext) {
-		return;
-	}
-
-	// create our textures now using the context's CGLContext
-	CGLSetCurrentContext(context.glContext);
-	[self createRenderTexture];
-	CGLSetCurrentContext(prev);
 }
 
 #else
@@ -1545,15 +643,3 @@ MTL_UNSUPPORTED_CLASS
 #endif
 
 @end
-
-#if DARLING_METAL_ENABLED
-
-// For tests (see CAMetalZeroCopy.h): the samples of the last frame that `layer` composited.
-extern "C" BOOL CAMetalLayerCopyCompositedSamples(CAMetalLayer* layer, uint32_t* samples, uint64_t* count) {
-	if (![layer respondsToSelector: @selector(copyCompositedSamples:count:)]) {
-		return NO;
-	}
-	return [(CAMetalLayerInternal*)layer copyCompositedSamples: samples count: count];
-}
-
-#endif

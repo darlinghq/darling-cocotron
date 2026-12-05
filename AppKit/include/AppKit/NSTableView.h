@@ -45,17 +45,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
  *    i.e. replace everything using the cache.
  */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSDragging.h>
 
-@protocol NSPasteboardWriting;
-
-@class NSTableHeaderView, NSTableColumn, NSNib, NSTableRowView;
-
-@class NSSortDescriptor;
-
-NS_ASSUME_NONNULL_BEGIN
+@class NSTableHeaderView, NSTableColumn, NSTableRowView, NSNib, NSImage;
 
 APPKIT_EXPORT NSString *const NSTableViewSelectionIsChangingNotification;
 APPKIT_EXPORT NSString *const NSTableViewSelectionDidChangeNotification;
@@ -64,17 +57,31 @@ APPKIT_EXPORT NSString *const NSTableViewColumnDidResizeNotification;
 
 APPKIT_EXPORT NSString *const NSTableViewRowViewKey;
 
-typedef NS_OPTIONS(NSUInteger, NSTableViewGridLineStyle) {
-    NSTableViewGridNone = 0,
-    NSTableViewSolidVerticalGridLineMask = 1 << 0,
-    NSTableViewSolidHorizontalGridLineMask = 1 << 1,
-    NSTableViewDashedHorizontalGridLineMask = 1 << 3,
+enum {
+    NSTableViewGridNone,
+    NSTableViewSolidVerticalGridLineMask,
+    NSTableViewSolidHorizontalGridLineMask
 };
 
-typedef NS_ENUM(NSInteger, NSTableViewSelectionHighlightStyle) {
+enum {
     NSTableViewSelectionHighlightStyleNone = -1,
     NSTableViewSelectionHighlightStyleRegular = 0,
     NSTableViewSelectionHighlightStyleSourceList = 1,
+};
+typedef NSInteger NSTableViewSelectionHighlightStyle;
+
+typedef enum {
+    NSTableViewDropOn,
+    NSTableViewDropAbove
+} NSTableViewDropOperation;
+
+typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
+    NSTableViewNoColumnAutoresizing = 0,
+    NSTableViewUniformColumnAutoresizingStyle,
+    NSTableViewSequentialColumnAutoresizingStyle,
+    NSTableViewReverseSequentialColumnAutoresizingStyle,
+    NSTableViewLastColumnOnlyAutoresizingStyle,
+    NSTableViewFirstColumnOnlyAutoresizingStyle,
 };
 
 typedef NS_ENUM(NSInteger, NSTableViewRowSizeStyle) {
@@ -85,21 +92,11 @@ typedef NS_ENUM(NSInteger, NSTableViewRowSizeStyle) {
     NSTableViewRowSizeStyleLarge = 3,
 };
 
-// Not in Apple's public headers: exported because applications import it. The
-// signature and result are placeholders, NEEDS-REAL-MAC.
-APPKIT_EXPORT NSTableViewRowSizeStyle NSTableViewCurrentRowSizeStyle(void);
-
-typedef NS_ENUM(NSInteger, NSTableViewStyle) {
-    NSTableViewStyleAutomatic = 0,
-    NSTableViewStyleFullWidth = 1,
-    NSTableViewStyleInset = 2,
-    NSTableViewStyleSourceList = 3,
-    NSTableViewStylePlain = 4,
-};
-
-typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) {
-    NSTableViewDropOn,
-    NSTableViewDropAbove
+typedef NS_ENUM(NSInteger, NSTableViewDraggingDestinationFeedbackStyle) {
+    NSTableViewDraggingDestinationFeedbackStyleNone = -1,
+    NSTableViewDraggingDestinationFeedbackStyleRegular = 0,
+    NSTableViewDraggingDestinationFeedbackStyleSourceList = 1,
+    NSTableViewDraggingDestinationFeedbackStyleGap = 2,
 };
 
 typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
@@ -112,173 +109,95 @@ typedef NS_OPTIONS(NSUInteger, NSTableViewAnimationOptions) {
     NSTableViewAnimationSlideRight = 0x40,
 };
 
-typedef NS_ENUM(NSUInteger, NSTableViewColumnAutoresizingStyle) {
-    NSTableViewNoColumnAutoresizing = 0,
-    NSTableViewUniformColumnAutoresizingStyle,
-    NSTableViewSequentialColumnAutoresizingStyle,
-    NSTableViewReverseSequentialColumnAutoresizingStyle,
-    NSTableViewLastColumnOnlyAutoresizingStyle,
-    NSTableViewFirstColumnOnlyAutoresizingStyle,
-};
+@interface NSTableView : NSControl {
+    id _target;
+    SEL _action;
+    SEL _doubleAction;
 
-typedef NS_ENUM(NSInteger, NSTableViewDraggingDestinationFeedbackStyle) {
-    NSTableViewDraggingDestinationFeedbackStyleNone = -1,
-    NSTableViewDraggingDestinationFeedbackStyleRegular = 0,
-    NSTableViewDraggingDestinationFeedbackStyleSourceList = 1,
-    NSTableViewDraggingDestinationFeedbackStyleGap = 2,
-};
+    id _delegate;
+    id _dataSource;
 
-typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
-    NSTableRowActionEdgeLeading,
-    NSTableRowActionEdgeTrailing,
-};
-
-// Legacy ObjC ABI (i386): instance size must stay 0xe4, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
-@interface NSTableView : NSControl <NSDraggingSource> {
     NSTableHeaderView *_headerView;
     NSView *_cornerView;
     NSMutableArray *_tableColumns;
-    id _editingCell;
-    id _delegate;
-    id _dataSource;
-    NSSize _intercellSpacing;
+
+    NSInteger _rowHeightsCount;
+    CGFloat *_rowHeights;
     CGFloat _standardRowHeight;
-    NS_LEGACY_IVAR_PAD(_NSTableViewReserved1, 8)
-    NSInteger _editedRow;
-    NSInteger _editedColumn;
-    NS_LEGACY_IVAR_PAD(_NSTableViewReserved2, 12)
     NSColor *_backgroundColor;
     NSColor *_gridColor;
-    NS_LEGACY_IVAR_PAD(_NSTableViewReserved3, 12)
-    SEL _doubleAction;
-    NS_LEGACY_IVAR_PAD(_NSTableViewReserved4, 44)
-    NS_EXTRA_IVARS_BEGIN(NSTableView)
-        id _target;
-        SEL _action;
+    BOOL _allowsColumnReordering;
+    BOOL _allowsColumnResizing;
+    BOOL _autoresizesAllColumnsToFit;
+    BOOL _allowsMultipleSelection;
+    BOOL _allowsEmptySelection;
+    BOOL _allowsColumnSelection;
+    NSSize _intercellSpacing;
 
+    BOOL _alternatingRowBackground;
+    unsigned int _gridStyleMask;
+    NSTableViewSelectionHighlightStyle _selectionHighlightStyle;
 
+    // temp ivars
+    NSMutableArray *_selectedColumns;
+    NSIndexSet *_selectedRowIndexes;
+    NSInteger _clickedColumn, _clickedRow;
+    NSInteger _editedColumn, _editedRow;
+    NSInteger _numberOfRows;
+    id _editingCell;
+    NSRect _editingFrame, _editingBorder;
+    NSArray *_sortDescriptors;
 
-        NSInteger _rowHeightsCount;
-        CGFloat *_rowHeights;
-        BOOL _allowsColumnReordering;
-        BOOL _allowsColumnResizing;
-        NSTableViewColumnAutoresizingStyle _columnAutoresizingStyle;
-        BOOL _allowsMultipleSelection;
-        BOOL _allowsEmptySelection;
-        BOOL _allowsColumnSelection;
-        BOOL _allowsTypeSelect;
+    NSInteger _draggingRow;
 
-        BOOL _alternatingRowBackground;
-        unsigned int _gridStyleMask;
-        NSTableViewSelectionHighlightStyle _selectionHighlightStyle;
-        BOOL _usesAutomaticRowHeights;
-        BOOL _floatsGroupRows;
-        NSTableViewRowSizeStyle _rowSizeStyle;
-        CGFloat _styledRowHeight;
-        NSTableViewStyle _style;
-
-        // temp ivars
-        NSMutableArray *_selectedColumns;
-        NSIndexSet *_selectedRowIndexes;
-        NSInteger _clickedColumn, _clickedRow;
-        NSInteger _numberOfRows;
-        NSInteger _updatesNestingCount;
-        NSRect _editingFrame, _editingBorder;
-        NSArray *_sortDescriptors;
-
-        // Drop target proposed by the table and retargeted by the data source; -1 with
-        // NSTableViewDropOn is the whole table.
-        NSInteger _draggingRow;
-        NSTableViewDropOperation _draggingOperation;
-        BOOL _draggingTargetKnown;  // validated by the data source, not yet dropped
-        BOOL _draggingTargetShown;  // drop feedback is visible
-        NSDragOperation _draggingSourceMaskLocal;
-        NSDragOperation _draggingSourceMaskNonLocal;
-        NSIndexSet *_draggedRows;           // the rows of the dragging session the table began
-
-        NSMutableDictionary *_registeredNibs;
-        NSMutableDictionary *_cellViews;    // views in the table, keyed by cell position
-        NSMutableDictionary *_reuseQueues;  // identifier -> views waiting for reuse
-        NSMutableDictionary *_rowViews;     // row -> NSTableRowView in the table
-        NSString *_typeSelectString;
-        NSString *_toolTipSignature;
-        NSTimeInterval _typeSelectTime;
-
-        NSTableColumn *_highlightedTableColumn; // not retained
-        NSMutableDictionary *_indicatorImages;
-        BOOL _verticalMotionCannotBeginDrag;
-        BOOL _rowActionsVisible;
-        BOOL _usesStaticContents;
-        NSTableViewDraggingDestinationFeedbackStyle _draggingDestinationFeedbackStyle;
-        // Decoded from a nib and not yet sent -awakeFromNib.
-        BOOL _awaitingAwakeFromNib;
-        // A data source set while loading from a nib is checked on the next -numberOfRows.
-        BOOL _dataSourceCheckPending;
-        NSString *_autosaveName;
-        BOOL _autosaveTableColumns;
-        // The columns were fitted to the clip view by an autoresize (see -resizeWithOldSuperviewSize:)
-        BOOL _columnsFitClip;
-    NS_EXTRA_IVARS_END(NSTableView)
+    NSInteger _updateCount;
+    BOOL _updatesNeedReload;
+    NSTableViewColumnAutoresizingStyle _columnAutoresizingStyle;
+    NSTableViewRowSizeStyle _rowSizeStyle;
+    NSTableViewDraggingDestinationFeedbackStyle _draggingDestinationFeedbackStyle;
+    BOOL _floatsGroupRows;
+    BOOL _usesAutomaticRowHeights;
+    NSString *_autosaveName;
+    BOOL _autosaveTableColumns;
+    NSMutableDictionary *_registeredNibs;
+    NSDragOperation _draggingSourceMaskLocal;
+    NSDragOperation _draggingSourceMaskRemote;
+    NSInteger _retargetedDropRow;
+    NSTableViewDropOperation _retargetedDropOperation;
 }
 
-- (nullable __kindof NSView *) makeViewWithIdentifier: (null_unspecified NSString *) identifier owner: (nullable id) owner;
-- (void) registerNib: (nullable NSNib *) nib forIdentifier: (null_unspecified NSString *) identifier;
-- (void) setIndicatorImage: (nullable NSImage *) image inTableColumn: (NSTableColumn *) tableColumn;
-- (nullable NSImage *) indicatorImageInTableColumn: (NSTableColumn *) tableColumn;
-- (NSInteger) rowForView: (NSView *) view;
-- (NSInteger) columnForView: (NSView *) view;
-- (nullable __kindof NSView *) viewAtColumn: (NSInteger) column row: (NSInteger) row makeIfNecessary: (BOOL) makeIfNecessary;
-- (nullable __kindof NSTableRowView *) rowViewAtRow: (NSInteger) row makeIfNecessary: (BOOL) makeIfNecessary;
-- (void) enumerateAvailableRowViewsUsingBlock: (void (NS_NOESCAPE ^)(__kindof NSTableRowView *rowView, NSInteger row)) handler;
+- (SEL) doubleAction;
 
-@property(nonatomic) SEL doubleAction;
+- (id) dataSource;
+- (id) delegate;
 
-@property(null_unspecified, nonatomic, assign) id dataSource;
-@property(null_unspecified, nonatomic, assign) id delegate;
+- (NSView *) headerView;
+- (NSView *) cornerView;
 
-@property(null_unspecified, nonatomic, retain) NSView *headerView;
-@property(nullable, nonatomic, retain) NSView *cornerView;
+- (CGFloat) rowHeight;
+- (NSSize) intercellSpacing;
+- (NSColor *) backgroundColor;
+- (NSColor *) gridColor;
+- (NSString *) autosaveName;
 
-@property(nonatomic) CGFloat rowHeight;
-@property(nonatomic) NSSize intercellSpacing;
-@property(nonatomic, retain) NSColor *backgroundColor;
-@property(nonatomic, retain) NSColor *gridColor;
-@property(null_unspecified, nonatomic, copy) NSString *autosaveName;
+- (BOOL) drawsGrid;
+- (BOOL) allowsColumnReordering;
+- (BOOL) allowsColumnResizing;
+- (BOOL) autoresizesAllColumnsToFit;
+- (BOOL) allowsMultipleSelection;
+- (BOOL) allowsEmptySelection;
+- (BOOL) allowsColumnSelection;
+- (BOOL) autosaveTableColumns;
 
-@property(nonatomic) BOOL drawsGrid;
-@property(nonatomic) BOOL allowsColumnReordering;
-@property(nonatomic) BOOL allowsColumnResizing;
-@property(nonatomic) BOOL autoresizesAllColumnsToFit;
-@property(nonatomic) NSTableViewColumnAutoresizingStyle columnAutoresizingStyle;
-@property(nullable, nonatomic, assign) NSTableColumn *highlightedTableColumn;
-@property(nonatomic) BOOL verticalMotionCanBeginDrag;
-@property(nonatomic) BOOL rowActionsVisible;
-@property(nonatomic) BOOL usesStaticContents;
-@property(nonatomic) NSTableViewDraggingDestinationFeedbackStyle draggingDestinationFeedbackStyle;
-@property(readonly) NSTableViewStyle effectiveStyle;
-@property(nonatomic) BOOL allowsMultipleSelection;
-@property(nonatomic) BOOL allowsEmptySelection;
-@property(nonatomic) BOOL allowsColumnSelection;
-@property(nonatomic) BOOL allowsTypeSelect;
-@property(nonatomic) BOOL autosaveTableColumns;
+- (BOOL) usesAlternatingRowBackgroundColors;
+- (unsigned int) gridStyleMask;
+- (NSTableViewSelectionHighlightStyle) selectionHighlightStyle;
 
-@property(nonatomic) BOOL usesAlternatingRowBackgroundColors;
-@property(nonatomic) NSTableViewGridLineStyle gridStyleMask;
-@property(nonatomic) NSTableViewSelectionHighlightStyle selectionHighlightStyle;
-@property(nonatomic) BOOL usesAutomaticRowHeights;
-// Floating applies to view-based tables only; Cocotron's tables are cell-based.
-@property(nonatomic) BOOL floatsGroupRows;
-@property(nonatomic) NSTableViewRowSizeStyle rowSizeStyle;
-@property(nonatomic, readonly) NSTableViewRowSizeStyle effectiveRowSizeStyle;
-@property(nonatomic) NSTableViewStyle style;
-
-@property(nonatomic, readonly) NSInteger numberOfRows;
-@property(nonatomic, readonly) NSUInteger numberOfColumns;
-@property(nonatomic, readonly) NSArray<NSTableColumn *> *tableColumns;
-- (NSInteger) columnWithIdentifier: (null_unspecified id) identifier;
-- (nullable NSTableColumn *) tableColumnWithIdentifier: (null_unspecified id) identifier;
+- (NSInteger) numberOfRows;
+- (NSUInteger) numberOfColumns;
+- (NSArray *) tableColumns;
+- (NSInteger) columnWithIdentifier: (id) identifier;
+- (NSTableColumn *) tableColumnWithIdentifier: identifier;
 
 - (NSRect) rectOfRow: (NSInteger) row;
 - (NSRect) rectOfColumn: (NSInteger) column;
@@ -288,65 +207,70 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 - (NSInteger) columnAtPoint: (NSPoint) point;
 - (NSRect) frameOfCellAtColumn: (NSInteger) column row: (NSInteger) row;
 
+- (void) setDoubleAction: (SEL) action;
 
+- (void) setDataSource: dataSource;
+- (void) setDelegate: delegate;
 
+- (void) setHeaderView: (NSTableHeaderView *) headerView;
+- (void) setCornerView: (NSView *) view;
 
+- (void) setRowHeight: (CGFloat) height;
+- (void) setIntercellSpacing: (NSSize) size;
+- (void) setBackgroundColor: (NSColor *) color;
+- (void) setGridColor: (NSColor *) color;
+- (void) setAutosaveName: (NSString *) name;
 
-- (void) setDraggingSourceOperationMask: (NSDragOperation) mask
-                               forLocal: (BOOL) isLocal;
-- (NSDragOperation) draggingSourceOperationMaskForLocal: (BOOL) isLocal;
-// In tableView:validateDrop:proposedRow:proposedDropOperation:, makes the drop go to another row or operation
-- (void) setDropRow: (NSInteger) row dropOperation: (NSTableViewDropOperation) dropOperation;
+- (void) setDrawsGrid: (BOOL) flag;
+- (void) setAllowsColumnReordering: (BOOL) flag;
+- (void) setAllowsColumnResizing: (BOOL) flag;
+- (void) setAutoresizesAllColumnsToFit: (BOOL) flag;
+- (void) setAllowsMultipleSelection: (BOOL) flag;
+- (void) setAllowsEmptySelection: (BOOL) flag;
+- (void) setAllowsColumnSelection: (BOOL) flag;
+- (void) setAutosaveTableColumns: (BOOL) flag;
 
+- (void) setUsesAlternatingRowBackgroundColors: (BOOL) flag;
+- (void) setGridStyleMask: (unsigned int) gridStyle;
+- (void) setSelectionHighlightStyle: (NSTableViewSelectionHighlightStyle) value;
 
 - (void) addTableColumn: (NSTableColumn *) column;
 - (void) removeTableColumn: (NSTableColumn *) column;
 - (void) moveColumn: (NSInteger) columnIndex toColumn: (NSInteger) newIndex;
 
-@property(nonatomic, readonly) NSInteger editedRow;
-@property(nonatomic, readonly) NSInteger editedColumn;
+- (NSInteger) editedRow;
+- (NSInteger) editedColumn;
 - (void) editColumn: (NSInteger) column
                 row: (NSInteger) row
-          withEvent: (nullable NSEvent *) event
+          withEvent: (NSEvent *) event
              select: (BOOL) select;
 
-@property(nonatomic, readonly) NSInteger clickedRow;
-@property(nonatomic, readonly) NSInteger clickedColumn;
-@property(nonatomic, readonly) NSInteger selectedRow;
-@property(nonatomic, readonly) NSInteger selectedColumn;
-@property(nonatomic, readonly) NSInteger numberOfSelectedRows;
-@property(nonatomic, readonly) NSInteger numberOfSelectedColumns;
+- (NSInteger) clickedRow;
+- (NSInteger) clickedColumn;
+- (NSInteger) selectedRow;
+- (NSInteger) selectedColumn;
+- (NSInteger) numberOfSelectedRows;
+- (NSInteger) numberOfSelectedColumns;
 - (BOOL) isColumnSelected: (NSInteger) row;
 - (BOOL) isRowSelected: (NSInteger) row;
 - (NSEnumerator *) selectedRowEnumerator;
 - (NSEnumerator *) selectedColumnEnumerator;
-@property(nonatomic, readonly) NSIndexSet *selectedColumnIndexes;
+- (NSIndexSet *) selectedColumnIndexes;
 
 - (void) selectRow: (NSInteger) row byExtendingSelection: (BOOL) extend;
 - (void) selectColumn: (NSInteger) column byExtendingSelection: (BOOL) extend;
 - (void) deselectRow: (NSInteger) row;
 - (void) deselectColumn: (NSInteger) column;
-- (void) selectColumnIndexes: (NSIndexSet *) indexes
-        byExtendingSelection: (BOOL) extend;
-- (NSIndexSet *) columnIndexesInRect: (NSRect) rect;
 
-- (void) selectAll: (nullable id) sender;
-- (void) deselectAll: (nullable id) sender;
+- (void) selectAll: sender;
+- (void) deselectAll: sender;
 
 - (void) scrollRowToVisible: (NSInteger) index;
 - (void) scrollColumnToVisible: (NSInteger) index;
 
-- (void) beginUpdates;
-- (void) endUpdates;
-- (void) insertRowsAtIndexes: (NSIndexSet *) indexes withAnimation: (NSTableViewAnimationOptions) animationOptions;
-- (void) removeRowsAtIndexes: (NSIndexSet *) indexes withAnimation: (NSTableViewAnimationOptions) animationOptions;
-- (void) moveRowAtIndex: (NSInteger) oldIndex toIndex: (NSInteger) newIndex;
-
 - (void) noteNumberOfRowsChanged;
 - (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet;
 - (void) reloadData;
-- (void) reloadDataForRowIndexes: (NSIndexSet *) rowIndexes
-                   columnIndexes: (NSIndexSet *) columnIndexes;
 - (void) tile;
 
 - (void) sizeLastColumnToFit;
@@ -356,97 +280,109 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 - (void) drawRow: (NSInteger) row clipRect: (NSRect) rect;
 - (void) drawBackgroundInClipRect: (NSRect) rect;
 - (void) drawGridInClipRect: (NSRect) rect;
-- (nullable NSCell *) preparedCellAtColumn: (NSInteger) columnNumber
+- (NSCell *) preparedCellAtColumn: (NSInteger) columnNumber
                               row: (NSInteger) row;
 
-@property(nonatomic, readonly) NSIndexSet *selectedRowIndexes;
+- (NSIndexSet *) selectedRowIndexes;
 - (void) selectRowIndexes: (NSIndexSet *) indexes
         byExtendingSelection: (BOOL) extend;
 
-@property(nonatomic, copy) NSArray<NSSortDescriptor *> *sortDescriptors;
+- (NSArray *) sortDescriptors;
+- (void) setSortDescriptors: (NSArray *) value;
+
+- (void) beginUpdates;
+- (void) endUpdates;
+- (void) insertRowsAtIndexes: (NSIndexSet *) indexes
+               withAnimation: (NSTableViewAnimationOptions) animationOptions;
+- (void) removeRowsAtIndexes: (NSIndexSet *) indexes
+               withAnimation: (NSTableViewAnimationOptions) animationOptions;
+- (void) moveRowAtIndex: (NSInteger) oldIndex toIndex: (NSInteger) newIndex;
+- (void) reloadDataForRowIndexes: (NSIndexSet *) rowIndexes
+                    columnIndexes: (NSIndexSet *) columnIndexes;
+- (NSIndexSet *) columnIndexesInRect: (NSRect) rect;
+
+- (NSTableViewColumnAutoresizingStyle) columnAutoresizingStyle;
+- (void) setColumnAutoresizingStyle: (NSTableViewColumnAutoresizingStyle) style;
+- (NSTableViewRowSizeStyle) rowSizeStyle;
+- (void) setRowSizeStyle: (NSTableViewRowSizeStyle) style;
+- (BOOL) floatsGroupRows;
+- (void) setFloatsGroupRows: (BOOL) flag;
+- (BOOL) usesAutomaticRowHeights;
+- (void) setUsesAutomaticRowHeights: (BOOL) flag;
+- (void) setDraggingDestinationFeedbackStyle:
+        (NSTableViewDraggingDestinationFeedbackStyle) style;
+- (void) setDraggingSourceOperationMask: (NSDragOperation) mask
+                               forLocal: (BOOL) isLocal;
+- (void) setDropRow: (NSInteger) row
+      dropOperation: (NSTableViewDropOperation) dropOperation;
+- (BOOL) canDragRowsWithIndexes: (NSIndexSet *) rowIndexes
+                        atPoint: (NSPoint) mouseDownPoint;
+- (NSImage *) dragImageForRowsWithIndexes: (NSIndexSet *) dragRows
+                             tableColumns: (NSArray *) tableColumns
+                                    event: (NSEvent *) dragEvent
+                                   offset: (NSPointPointer) dragImageOffset;
+
+- (NSInteger) rowForView: (NSView *) view;
+- (NSInteger) columnForView: (NSView *) view;
+- (id) makeViewWithIdentifier: (NSUserInterfaceItemIdentifier) identifier
+                        owner: (id) owner;
+- (NSTableRowView *) rowViewAtRow: (NSInteger) row
+                   makeIfNecessary: (BOOL) makeIfNecessary;
+- (void) enumerateAvailableRowViewsUsingBlock:
+        (void (^)(NSTableRowView *rowView, NSInteger row)) handler;
+- (void) registerNib: (NSNib *) nib
+       forIdentifier: (NSUserInterfaceItemIdentifier) identifier;
+- (NSDictionary *) registeredNibsByIdentifier;
+- (void) didAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
+- (void) didRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
+- (BOOL) textShouldBeginEditing: (NSText *) textObject;
+- (BOOL) textShouldEndEditing: (NSText *) textObject;
+
+// Internal autosave helpers.
+- (void) _writePersistentTableColumns;
+- (void) _readPersistentTableColumns;
 @end
 
 @protocol NSTableViewDataSource <NSObject>
-@optional
 - (NSInteger) numberOfRowsInTableView: (NSTableView *) tableView;
-- (nullable id) tableView: (NSTableView *) tableView
-        objectValueForTableColumn: (nullable NSTableColumn *) tableColumn
+- (id) tableView: (NSTableView *) tableView
+        objectValueForTableColumn: (NSTableColumn *) tableColumn
                               row: (NSInteger) row;
 - (void) tableView: (NSTableView *) tableView
-        setObjectValue: (nullable id) object
-        forTableColumn: (nullable NSTableColumn *) tableColumn
+        setObjectValue: object
+        forTableColumn: (NSTableColumn *) tableColumn
                    row: (NSInteger) row;
 - (BOOL) tableView: (NSTableView *) tableView
         writeRowsWithIndexes: (NSIndexSet *) indexes
                 toPasteboard: (NSPasteboard *) pasteboard;
 - (NSDragOperation) tableView: (NSTableView *) tableView
-                 validateDrop: (id <NSDraggingInfo>) draggingInfo
+                 validateDrop: (id<NSDraggingInfo>) draggingInfo
                   proposedRow: (NSInteger) proposedRow
         proposedDropOperation: (NSTableViewDropOperation) dropOperation;
 - (BOOL) tableView: (NSTableView *) tableView
-           acceptDrop: (id <NSDraggingInfo>) draggingInfo
+           acceptDrop: (id<NSDraggingInfo>) draggingInfo
                   row: (NSInteger) row
         dropOperation: (NSTableViewDropOperation) dropOperation;
-- (void) tableView: (NSTableView *) tableView
-        sortDescriptorsDidChange: (NSArray<NSSortDescriptor *> *) oldDescriptors;
-- (nullable id<NSPasteboardWriting>) tableView: (NSTableView *) tableView pasteboardWriterForRow: (NSInteger) row;
-- (void) tableView: (NSTableView *) tableView
-         draggingSession: (NSDraggingSession *) session
-        willBeginAtPoint: (NSPoint) screenPoint
-           forRowIndexes: (NSIndexSet *) rowIndexes;
-- (void) tableView: (NSTableView *) tableView
-        draggingSession: (NSDraggingSession *) session
-           endedAtPoint: (NSPoint) screenPoint
-              operation: (NSDragOperation) operation;
 @end
 
 @protocol NSTableViewDelegate <NSObject>
-@optional
 - (BOOL) tableView: (NSTableView *) tableView
-        shouldEditTableColumn: (nullable NSTableColumn *) tableColumn
+        shouldEditTableColumn: (NSTableColumn *) tableColumn
                           row: (NSInteger) row;
 - (BOOL) selectionShouldChangeInTableView: (NSTableView *) tableView;
 - (CGFloat) tableView: (NSTableView *) tableView heightOfRow: (NSInteger) row;
 - (BOOL) tableView: (NSTableView *) tableView shouldSelectRow: (NSInteger) row;
-- (BOOL) tableView: (NSTableView *) tableView isGroupRow: (NSInteger) row;
 - (BOOL) tableView: (NSTableView *) tableView
-        shouldSelectTableColumn: (nullable NSTableColumn *) tableColumn;
+        shouldSelectTableColumn: (NSTableColumn *) tableColumn;
 - (void) tableView: (NSTableView *) tableView
         mouseDownInHeaderOfTableColumn: (NSTableColumn *) tableColumn;
+- (NSCell *) tableView: (NSTableView *) tableView
+        dataCellForTableColumn: (NSTableColumn *) tableColumn
+                           row: (NSInteger) row;
 - (void) tableView: (NSTableView *) tableView
-        willDisplayCell: (id) cell
-         forTableColumn: (nullable NSTableColumn *) tableColumn
+        willDisplayCell: cell
+         forTableColumn: (NSTableColumn *) tableColumn
                     row: (NSInteger) row;
-- (nullable NSView *) tableView: (NSTableView *) tableView
-    viewForTableColumn: (nullable NSTableColumn *) tableColumn
-                   row: (NSInteger) row;
-- (nullable NSTableRowView *) tableView: (NSTableView *) tableView rowViewForRow: (NSInteger) row;
-- (void) tableView: (NSTableView *) tableView didAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
-- (void) tableView: (NSTableView *) tableView didRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
-- (NSIndexSet *) tableView: (NSTableView *) tableView
-        selectionIndexesForProposedSelection: (NSIndexSet *) proposedSelectionIndexes;
-- (void) tableView: (NSTableView *) tableView didClickTableColumn: (NSTableColumn *) tableColumn;
-- (BOOL) tableView: (NSTableView *) tableView shouldReorderColumn: (NSInteger) columnIndex toColumn: (NSInteger) newColumnIndex;
-- (CGFloat) tableView: (NSTableView *) tableView sizeToFitWidthOfColumn: (NSInteger) column;
-- (NSString *) tableView: (NSTableView *) tableView
-          toolTipForCell: (NSCell *) cell
-                    rect: (NSRectPointer) rect
-             tableColumn: (nullable NSTableColumn *) tableColumn
-                     row: (NSInteger) row
-           mouseLocation: (NSPoint) mouseLocation;
-- (BOOL) tableView: (NSTableView *) tableView shouldShowCellExpansionForTableColumn: (nullable NSTableColumn *) tableColumn row: (NSInteger) row;
-- (BOOL) tableView: (NSTableView *) tableView
-        shouldTrackCell: (NSCell *) cell
-         forTableColumn: (nullable NSTableColumn *) tableColumn
-                    row: (NSInteger) row;
-- (nullable NSString *) tableView: (NSTableView *) tableView typeSelectStringForTableColumn: (nullable NSTableColumn *) tableColumn row: (NSInteger) row;
-- (NSInteger) tableView: (NSTableView *) tableView
-        nextTypeSelectMatchFromRow: (NSInteger) startRow
-                             toRow: (NSInteger) endRow
-                         forString: (NSString *) searchString;
-- (BOOL) tableView: (NSTableView *) tableView
-        shouldTypeSelectForEvent: (NSEvent *) event
-         withCurrentSearchString: (nullable NSString *) searchString;
 @end
 
 @interface NSObject (NSTableView_notifications)
@@ -455,5 +391,3 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 - (void) tableViewColumnDidMove: (NSNotification *) note;
 - (void) tableViewColumnDidResize: (NSNotification *) note;
 @end
-
-NS_ASSUME_NONNULL_END

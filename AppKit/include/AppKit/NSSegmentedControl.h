@@ -18,18 +18,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSCell.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
+#import <AppKit/NSText.h>
 
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_ENUM(NSUInteger, NSSegmentSwitchTracking) {
-    NSSegmentSwitchTrackingSelectOne,
-    NSSegmentSwitchTrackingSelectAny,
-    NSSegmentSwitchTrackingMomentary
-};
-
-typedef NS_ENUM(NSInteger, NSSegmentStyle) {
+enum {
     NSSegmentStyleAutomatic = 0,
     NSSegmentStyleRounded = 1,
     NSSegmentStyleTexturedRounded = 2,
@@ -38,54 +30,73 @@ typedef NS_ENUM(NSInteger, NSSegmentStyle) {
     NSSegmentStyleCapsule = 5,
     NSSegmentStyleSmallSquare = 6,
 };
+typedef NSInteger NSSegmentStyle;
 
 typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
     NSSegmentDistributionFit = 0,
     NSSegmentDistributionFill,
     NSSegmentDistributionFillEqually,
-    NSSegmentDistributionFillProportionally,
+    NSSegmentDistributionFillProportionally
 };
 
-// Legacy ObjC ABI (i386): instance size must stay 0x6c, Apple's; an
-// application's subclass is laid out right after it. New state goes to a
-// side structure, never to a larger ivar block.
+@class NSColor;
+
 @interface NSSegmentedControl : NSControl {
-    NS_LEGACY_IVAR_PAD(_NSSegmentedControlReserved1, 16)
+    NSColor *_selectedSegmentBezelColor;
+    NSMutableDictionary *_segmentAlignments;
+    NSSegmentDistribution _segmentDistribution;
+    BOOL _springLoaded;
+    BOOL _segmentDistributionSet;
 }
 
-@property(nonatomic) NSInteger segmentCount;
-@property(nonatomic) NSSegmentStyle segmentStyle;
-@property(nonatomic) NSSegmentSwitchTracking trackingMode;
-@property(nonatomic) NSControlBorderShape borderShape API_AVAILABLE(macos(26.0));
+// trackingMode is an NSSegmentSwitchTracking (declared in NSSegmentedCell.h)
++ (instancetype) segmentedControlWithLabels: (NSArray *) labels
+                               trackingMode: (NSUInteger) trackingMode
+                                     target: (id) target
+                                     action: (SEL) action;
+
+- (NSUInteger) trackingMode;
+- (void) setTrackingMode: (NSUInteger) trackingMode;
+- (NSInteger) indexOfSelectedItem;
+- (BOOL) isSpringLoaded;
+- (void) setSpringLoaded: (BOOL) flag;
+- (NSSegmentDistribution) segmentDistribution;
+- (void) setSegmentDistribution: (NSSegmentDistribution) value;
+- (NSColor *) selectedSegmentBezelColor;
+- (void) setSelectedSegmentBezelColor: (NSColor *) color;
+- (NSTextAlignment) alignmentForSegment: (NSInteger) segment;
+- (void) setAlignment: (NSTextAlignment) alignment forSegment: (NSInteger) segment;
+
+- (NSInteger) segmentCount;
+- (NSSegmentStyle) segmentStyle;
 
 - (NSInteger) tagForSegment: (NSInteger) segment;
-- (nullable NSImage *) imageForSegment: (NSInteger) segment;
+- (NSImage *) imageForSegment: (NSInteger) segment;
 - (BOOL) isEnabledForSegment: (NSInteger) segment;
-- (nullable NSString *) labelForSegment: (NSInteger) segment;
-- (nullable NSMenu *) menuForSegment: (NSInteger) segment;
-- (BOOL) showsMenuIndicatorForSegment: (NSInteger) segment API_AVAILABLE(macos(10.13));
-- (nullable NSString *) toolTipForSegment: (NSInteger) segment;
+- (NSString *) labelForSegment: (NSInteger) segment;
+- (NSMenu *) menuForSegment: (NSInteger) segment;
+- (NSString *) toolTipForSegment: (NSInteger) segment;
 - (CGFloat) widthForSegment: (NSInteger) segment;
 - (NSImageScaling) imageScalingForSegment: (NSInteger) segment;
 
-@property(nonatomic) NSInteger selectedSegment;
+- (NSInteger) selectedSegment;
 - (BOOL) isSelectedForSegment: (NSInteger) segment;
 
+- (void) setSegmentCount: (NSInteger) count;
+- (void) setSegmentStyle: (NSSegmentStyle) value;
 
 - (void) setTag: (NSInteger) tag forSegment: (NSInteger) segment;
-- (void) setImage: (nullable NSImage *) image forSegment: (NSInteger) segment;
+- (void) setImage: (NSImage *) image forSegment: (NSInteger) segment;
 - (void) setEnabled: (BOOL) enabled forSegment: (NSInteger) segment;
 - (void) setLabel: (NSString *) label forSegment: (NSInteger) segment;
-- (void) setMenu: (nullable NSMenu *) menu forSegment: (NSInteger) segment;
-- (void) setShowsMenuIndicator: (BOOL) showsMenuIndicator forSegment: (NSInteger) segment API_AVAILABLE(macos(10.13));
-- (void) setToolTip: (nullable NSString *) string forSegment: (NSInteger) segment;
+- (void) setMenu: (NSMenu *) menu forSegment: (NSInteger) segment;
+- (void) setToolTip: (NSString *) string forSegment: (NSInteger) segment;
 - (void) setWidth: (CGFloat) width forSegment: (NSInteger) segment;
 - (void) setImageScaling: (NSImageScaling) value
               forSegment: (NSInteger) segment;
 
 - (BOOL) selectSegmentWithTag: (NSInteger) tag;
 - (void) setSelected: (BOOL) flag forSegment: (NSInteger) segment;
+- (void) setSelectedSegment: (NSInteger) segment;
 
 @end
-
-NS_ASSUME_NONNULL_END

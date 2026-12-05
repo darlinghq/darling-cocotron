@@ -51,18 +51,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _observers = [[NSMutableArray alloc] init];
         return self;
     } else {
-        // Three objects in every class version: an entity name, a fetch predicate and a third
-        // of unknown meaning, read and dropped.
-        id name = [coder decodeObject];
-        id predicate = [coder decodeObject];
-        [coder decodeObject];
-
-        _entityName = [name isKindOfClass: [NSString class]] ? [name copy] : nil;
-        _fetchRequest = [[NSFetchRequest alloc] init];
-        if ([predicate isKindOfClass: [NSPredicate class]])
-            [_fetchRequest setPredicate: predicate];
-        _observers = [[NSMutableArray alloc] init];
-        return self;
+        [NSException raise: NSInvalidArgumentException
+                    format: @"%@ can not initWithCoder:%@", [self class],
+                            [coder class]];
+        return nil;
     }
 }
 
@@ -149,8 +141,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                    context: (void *) context
 {
     NSLog(@"Proxy for %@ asked to observe by %@ for keypath %@ options "
-          @"0x%08lx\n",
-          _object, observer, keyPath, (unsigned long)options);
+          @"0x%08x\n",
+          _object, observer, keyPath, options);
     _NSManagedProxy_observerInfo *observerInfo =
             [[_NSManagedProxy_observerInfo alloc] init];
     [observerInfo setObserver: observer];

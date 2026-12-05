@@ -22,32 +22,68 @@
 
 @implementation NSGroupTouchBarItem
 
-@synthesize groupTouchBar = _groupTouchBar;
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
++ (instancetype)groupItemWithIdentifier:(NSTouchBarItemIdentifier)identifier items:(NSArray *)items
 {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+    NSGroupTouchBarItem *item = [[[self alloc] initWithIdentifier:identifier] autorelease];
+    NSTouchBar *bar = [[[NSTouchBar alloc] init] autorelease];
+    item->_groupItems = [items copy];
+    [item setGroupTouchBar:bar];
+    return item;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
+- (instancetype)initWithIdentifier:(NSTouchBarItemIdentifier)identifier
 {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
-
-// The alert style only affects Touch Bar layout, which nothing draws here.
-+ (instancetype) alertStyleGroupItemWithIdentifier: (NSTouchBarItemIdentifier) identifier {
-    return [[[self alloc] initWithIdentifier: identifier] autorelease];
-}
-
-- (instancetype) initWithIdentifier: (NSTouchBarItemIdentifier) identifier {
-    if ((self = [super initWithIdentifier: identifier]) != nil)
+    if ((self = [super initWithIdentifier:identifier])) {
+        _customizationLabel = [@"" copy];
+        _groupUserInterfaceLayoutDirection = NSUserInterfaceLayoutDirectionLeftToRight;
         _groupTouchBar = [[NSTouchBar alloc] init];
+    }
     return self;
 }
 
-- (void) dealloc {
+- (void)dealloc
+{
+    [_groupItems release];
     [_groupTouchBar release];
+    [_customizationLabel release];
     [super dealloc];
 }
+
+- (NSTouchBar *)groupTouchBar
+{
+    return _groupTouchBar;
+}
+
+- (void)setGroupTouchBar:(NSTouchBar *)groupTouchBar
+{
+    if (_groupTouchBar != groupTouchBar) {
+        [_groupTouchBar release];
+        _groupTouchBar = [groupTouchBar retain];
+    }
+}
+
+- (NSString *)customizationLabel
+{
+    return _customizationLabel;
+}
+
+- (void)setCustomizationLabel:(NSString *)label
+{
+    NSString *newLabel = [(label ? label : @"") copy];
+    [_customizationLabel release];
+    _customizationLabel = newLabel;
+}
+
+- (NSUserInterfaceLayoutDirection)groupUserInterfaceLayoutDirection
+{
+    return _groupUserInterfaceLayoutDirection;
+}
+
+- (void)setGroupUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)direction
+{
+    _groupUserInterfaceLayoutDirection = direction;
+}
+
 
 @end

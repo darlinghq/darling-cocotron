@@ -18,25 +18,49 @@
 */
 
 #import <Foundation/NSObject.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSSet.h>
 #import <AppKit/NSTouchBarItem.h>
 
+typedef NSString *NSTouchBarCustomizationIdentifier;
+
+@class NSTouchBar;
 @protocol NSTouchBarDelegate;
 
-@class NSMutableDictionary;
-
-@interface NSTouchBar : NSObject {
-    id<NSTouchBarDelegate> _delegate;
-    NSArray *_defaultItemIdentifiers;
-    NSMutableDictionary *_items;
-    NS_LEGACY_IVAR_PAD(_NSTouchBarReserved, 36)
+@interface NSTouchBar : NSObject <NSCoding> {
+    NSTouchBarCustomizationIdentifier _tbCustomizationIdentifier;
+    NSArray *_tbCustomizationAllowedItemIdentifiers;
+    NSArray *_tbCustomizationRequiredItemIdentifiers;
+    NSArray *_tbDefaultItemIdentifiers;
+    NSTouchBarItemIdentifier _tbPrincipalItemIdentifier;
+    NSTouchBarItemIdentifier _tbEscapeKeyReplacementItemIdentifier;
+    NSSet *_tbTemplateItems;
+    id _tbDelegate;
+    NSMutableDictionary *_tbItemCache;
 }
 
-@property(assign) id<NSTouchBarDelegate> delegate;
-@property(copy) NSArray *defaultItemIdentifiers;
-@property(readonly, copy) NSArray *itemIdentifiers;
+- (instancetype) init;
+- (instancetype) initWithCoder: (NSCoder *) coder;
 
+- (NSTouchBarCustomizationIdentifier) customizationIdentifier;
+- (void) setCustomizationIdentifier: (NSTouchBarCustomizationIdentifier) value;
+- (NSArray *) customizationAllowedItemIdentifiers;
+- (void) setCustomizationAllowedItemIdentifiers: (NSArray *) value;
+- (NSArray *) customizationRequiredItemIdentifiers;
+- (void) setCustomizationRequiredItemIdentifiers: (NSArray *) value;
+- (NSArray *) defaultItemIdentifiers;
+- (void) setDefaultItemIdentifiers: (NSArray *) value;
+- (NSArray *) itemIdentifiers;
+- (NSTouchBarItemIdentifier) principalItemIdentifier;
+- (void) setPrincipalItemIdentifier: (NSTouchBarItemIdentifier) value;
+- (NSTouchBarItemIdentifier) escapeKeyReplacementItemIdentifier;
+- (void) setEscapeKeyReplacementItemIdentifier: (NSTouchBarItemIdentifier) value;
+- (NSSet *) templateItems;
+- (void) setTemplateItems: (NSSet *) value;
+- (id<NSTouchBarDelegate>) delegate;
+- (void) setDelegate: (id<NSTouchBarDelegate>) value;
 - (NSTouchBarItem *) itemForIdentifier: (NSTouchBarItemIdentifier) identifier;
+- (BOOL) isVisible;
 
 @end
 

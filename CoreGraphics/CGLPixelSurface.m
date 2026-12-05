@@ -1,10 +1,8 @@
 #define GL_GLEXT_PROTOTYPES 1
 
 #import <CoreGraphics/CGLPixelSurface.h>
-#import <CoreGraphics/CGWindowPrivate.h>
+#import <CoreGraphics/CGWindow.h>
 #import <Onyx2D/O2Image.h>
-#import <OpenGL/gl.h>
-#import <OpenGL/glext.h>
 
 // this should be fixed upstream
 #ifndef DARLING

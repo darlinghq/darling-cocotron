@@ -19,203 +19,130 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
-#import <CoreGraphics/CGEventTypes.h>
+#import <AppKit/NSTouch.h>
+#import <ApplicationServices/ApplicationServices.h>
 
-@class NSEvent, NSWindow, NSGraphicsContext, NSTrackingArea, NSView, NSSet;
+@class NSWindow, NSGraphicsContext, NSTrackingArea, NSView;
 
-NS_ASSUME_NONNULL_BEGIN
+typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
+    NSEventPhaseNone = 0,
+    NSEventPhaseBegan = 0x1 << 0,
+    NSEventPhaseStationary = 0x1 << 1,
+    NSEventPhaseChanged = 0x1 << 2,
+    NSEventPhaseEnded = 0x1 << 3,
+    NSEventPhaseCancelled = 0x1 << 4,
+    NSEventPhaseMayBegin = 0x1 << 5,
+};
+
+typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
+    NSEventSwipeTrackingLockDirection = 0x1 << 0,
+    NSEventSwipeTrackingClampGestureAmount = 0x1 << 1
+};
+
+typedef NSUInteger NSEventButtonMask;
 
 typedef NS_ENUM(NSUInteger, NSEventType) {
     NSEventTypeLeftMouseDown = 1,
+    NSLeftMouseDown = 1,
 
     NSEventTypeLeftMouseUp = 2,
+    NSLeftMouseUp = 2,
 
     NSEventTypeRightMouseDown = 3,
+    NSRightMouseDown = 3,
 
     NSEventTypeRightMouseUp = 4,
+    NSRightMouseUp = 4,
 
     NSEventTypeMouseMoved = 5,
+    NSMouseMoved = 5,
 
     NSEventTypeLeftMouseDragged = 6,
+    NSLeftMouseDragged = 6,
 
     NSEventTypeRightMouseDragged = 7,
+    NSRightMouseDragged = 7,
 
     NSEventTypeMouseEntered = 8,
+    NSMouseEntered = 8,
 
     NSEventTypeMouseExited = 9,
+    NSMouseExited = 9,
 
     NSEventTypeKeyDown = 10,
+    NSKeyDown = 10,
 
     NSEventTypeKeyUp = 11,
+    NSKeyUp = 11,
 
     NSEventTypeFlagsChanged = 12,
+    NSFlagsChanged = 12,
 
     NSEventTypeAppKitDefined = 13,
+    NSAppKitDefined = 13,
 
     NSEventTypeSystemDefined = 14,
+    NSSystemDefined = 14,
 
     NSEventTypeApplicationDefined = 15,
+    NSApplicationDefined = 15,
 
     NSEventTypePeriodic = 16,
+    NSPeriodic = 16,
 
     NSEventTypeCursorUpdate = 17,
-
-    NSEventTypeRotate = 18,
-
-    NSEventTypeBeginGesture = 19,
-
-    NSEventTypeEndGesture = 20,
+    NSCursorUpdate = 17,
 
     NSEventTypeScrollWheel = 22,
-
-    // Graphics tablets: the CGEvent types of the same number. A pointer event carries the
-    // pressure, tilt, rotation and button state in the tablet accessors below; a proximity event
-    // describes the tool that entered or left the tablet.
-    NSEventTypeTabletPoint = 23,
-    NSEventTypeTabletProximity = 24,
+    NSScrollWheel = 22,
 
     NSEventTypeOtherMouseDown = 25,
+    NSOtherMouseDown = 25,
 
     NSEventTypeOtherMouseUp = 26,
-
-    NSEventTypeOtherMouseDragged = 27,
-
-    NSEventTypeGesture = 29,
-
-    NSEventTypeMagnify = 30,
-
-    NSEventTypeSwipe = 31,
-
-    NSEventTypeSmartMagnify = 32,
-
-    NSEventTypeQuickLook = 33,
-
-    // Force Touch trackpads (macOS 10.10.3); see -stage and -pressure.
-    NSEventTypePressure = 34,
-
-    // A touch screen; see NSTouch.h.
-    NSEventTypeDirectTouch = 37,
-};
-
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
-    NSLeftMouseDown = 1,
-    NSLeftMouseUp = 2,
-    NSRightMouseDown = 3,
-    NSRightMouseUp = 4,
-    NSMouseMoved = 5,
-    NSLeftMouseDragged = 6,
-    NSRightMouseDragged = 7,
-    NSMouseEntered = 8,
-    NSMouseExited = 9,
-    NSKeyDown = 10,
-    NSKeyUp = 11,
-    NSFlagsChanged = 12,
-    NSAppKitDefined = 13,
-    NSSystemDefined = 14,
-    NSApplicationDefined = 15,
-    NSPeriodic = 16,
-    NSCursorUpdate = 17,
-    NSScrollWheel = 22,
-    NSTabletPoint = 23,
-    NSTabletProximity = 24,
-    NSOtherMouseDown = 25,
     NSOtherMouseUp = 26,
-    NSOtherMouseDragged = 27,
 
-    // Cocotron-private; numbered where AppKit defines no event type.
     NSAppKitSystem = 100,
-    NSPlatformSpecific = 21,
-    NSPlatformSpecificDisplayEvent = 28,
+
+    NSPlatformSpecific = 29,
+    NSPlatformSpecificDisplayEvent = 30
 };
 
 typedef NS_OPTIONS(unsigned long long, NSEventMask) {
-    NSEventMaskLeftMouseDown = 1ULL << NSEventTypeLeftMouseDown,
-    NSEventMaskLeftMouseUp = 1ULL << NSEventTypeLeftMouseUp,
-    NSEventMaskRightMouseDown = 1ULL << NSEventTypeRightMouseDown,
-    NSEventMaskRightMouseUp = 1ULL << NSEventTypeRightMouseUp,
-    NSEventMaskMouseMoved = 1ULL << NSEventTypeMouseMoved,
-    NSEventMaskLeftMouseDragged = 1ULL << NSEventTypeLeftMouseDragged,
-    NSEventMaskRightMouseDragged = 1ULL << NSEventTypeRightMouseDragged,
-    NSEventMaskMouseEntered = 1ULL << NSEventTypeMouseEntered,
-    NSEventMaskMouseExited = 1ULL << NSEventTypeMouseExited,
-    NSEventMaskKeyDown = 1ULL << NSEventTypeKeyDown,
-    NSEventMaskKeyUp = 1ULL << NSEventTypeKeyUp,
-    NSEventMaskFlagsChanged = 1ULL << NSEventTypeFlagsChanged,
-    NSEventMaskPeriodic = 1ULL << NSEventTypePeriodic,
-    NSEventMaskCursorUpdate = 1ULL << NSEventTypeCursorUpdate,
-    NSEventMaskScrollWheel = 1ULL << NSEventTypeScrollWheel,
-    NSEventMaskTabletPoint = 1ULL << NSEventTypeTabletPoint,
-    NSEventMaskTabletProximity = 1ULL << NSEventTypeTabletProximity,
-    NSEventMaskApplicationDefined = 1ULL << NSEventTypeApplicationDefined,
-    NSEventMaskAppKitDefined = 1ULL << NSEventTypeAppKitDefined,
-    NSEventMaskOtherMouseDown = 1ULL << NSEventTypeOtherMouseDown,
-    NSEventMaskOtherMouseUp = 1ULL << NSEventTypeOtherMouseUp,
-    NSEventMaskOtherMouseDragged = 1ULL << NSEventTypeOtherMouseDragged,
-    NSEventMaskRotate = 1ULL << NSEventTypeRotate,
-    NSEventMaskBeginGesture = 1ULL << NSEventTypeBeginGesture,
-    NSEventMaskEndGesture = 1ULL << NSEventTypeEndGesture,
-    NSEventMaskGesture = 1ULL << NSEventTypeGesture,
-    NSEventMaskMagnify = 1ULL << NSEventTypeMagnify,
-    NSEventMaskSwipe = 1ULL << NSEventTypeSwipe,
-    NSEventMaskSmartMagnify = 1ULL << NSEventTypeSmartMagnify,
-    NSEventMaskPressure = 1ULL << NSEventTypePressure,
-    NSEventMaskDirectTouch = 1ULL << NSEventTypeDirectTouch,
-    NSEventMaskAny = NSUIntegerMax,
+    NSLeftMouseDownMask = 1 << NSLeftMouseDown,
+    NSLeftMouseUpMask = 1 << NSLeftMouseUp,
+    NSRightMouseDownMask = 1 << NSRightMouseDown,
+    NSRightMouseUpMask = 1 << NSRightMouseUp,
+    NSMouseMovedMask = 1 << NSMouseMoved,
+    NSLeftMouseDraggedMask = 1 << NSLeftMouseDragged,
+    NSRightMouseDraggedMask = 1 << NSRightMouseDragged,
+    NSMouseEnteredMask = 1 << NSMouseEntered,
+    NSMouseExitedMask = 1 << NSMouseExited,
+    NSKeyDownMask = 1 << NSKeyDown,
+    NSKeyUpMask = 1 << NSKeyUp,
+    NSFlagsChangedMask = 1 << NSFlagsChanged,
+    NSPeriodicMask = 1 << NSPeriodic,
+    NSCursorUpdateMask = 1 << NSCursorUpdate,
+    NSScrollWheelMask = 1 << NSScrollWheel,
+    NSApplicationDefinedMask = 1 << NSApplicationDefined,
+    NSAppKitDefinedMask = 1 << NSAppKitDefined,
+    NSAnyEventMask = 0xffffffff,
+
+    NSPlatformSpecificDisplayMask = 1 << NSPlatformSpecificDisplayEvent,
 };
 
-// Pre-10.12 spellings. NSAnyEventMask is AppKit's NSEventMaskAny.
-static const NSEventMask NSLeftMouseDownMask = NSEventMaskLeftMouseDown;
-static const NSEventMask NSLeftMouseUpMask = NSEventMaskLeftMouseUp;
-static const NSEventMask NSRightMouseDownMask = NSEventMaskRightMouseDown;
-static const NSEventMask NSRightMouseUpMask = NSEventMaskRightMouseUp;
-static const NSEventMask NSMouseMovedMask = NSEventMaskMouseMoved;
-static const NSEventMask NSLeftMouseDraggedMask = NSEventMaskLeftMouseDragged;
-static const NSEventMask NSRightMouseDraggedMask = NSEventMaskRightMouseDragged;
-static const NSEventMask NSMouseEnteredMask = NSEventMaskMouseEntered;
-static const NSEventMask NSMouseExitedMask = NSEventMaskMouseExited;
-static const NSEventMask NSKeyDownMask = NSEventMaskKeyDown;
-static const NSEventMask NSKeyUpMask = NSEventMaskKeyUp;
-static const NSEventMask NSFlagsChangedMask = NSEventMaskFlagsChanged;
-static const NSEventMask NSPeriodicMask = NSEventMaskPeriodic;
-static const NSEventMask NSCursorUpdateMask = NSEventMaskCursorUpdate;
-static const NSEventMask NSScrollWheelMask = NSEventMaskScrollWheel;
-static const NSEventMask NSTabletPointMask = NSEventMaskTabletPoint;
-static const NSEventMask NSTabletProximityMask = NSEventMaskTabletProximity;
-static const NSEventMask NSApplicationDefinedMask = NSEventMaskApplicationDefined;
-static const NSEventMask NSAppKitDefinedMask = NSEventMaskAppKitDefined;
-static const NSEventMask NSOtherMouseDownMask = NSEventMaskOtherMouseDown;
-static const NSEventMask NSOtherMouseUpMask = NSEventMaskOtherMouseUp;
-static const NSEventMask NSOtherMouseDraggedMask = NSEventMaskOtherMouseDragged;
-static const NSEventMask NSAnyEventMask = NSEventMaskAny;
-static const NSEventMask NSPlatformSpecificDisplayMask =
-        1ULL << NSPlatformSpecificDisplayEvent;
-
 typedef NS_OPTIONS(NSUInteger, NSEventModifierFlags) {
-    NSEventModifierFlagCapsLock = 1 << 16,
-    NSEventModifierFlagShift = 1 << 17,
-    NSEventModifierFlagControl = 1 << 18,
-    NSEventModifierFlagOption = 1 << 19,
-    NSEventModifierFlagCommand = 1 << 20,
-    NSEventModifierFlagNumericPad = 1 << 21,
-    NSEventModifierFlagHelp = 1 << 22,
-    NSEventModifierFlagFunction = 1 << 23,
-    NSEventModifierFlagDeviceIndependentFlagsMask = 0xffff0000UL
-} NS_SWIFT_NAME(NSEvent.ModifierFlags);
-
-// Pre-10.12 spellings.
-static const NSEventModifierFlags NSAlphaShiftKeyMask = NSEventModifierFlagCapsLock;
-static const NSEventModifierFlags NSShiftKeyMask = NSEventModifierFlagShift;
-static const NSEventModifierFlags NSControlKeyMask = NSEventModifierFlagControl;
-static const NSEventModifierFlags NSAlternateKeyMask = NSEventModifierFlagOption;
-static const NSEventModifierFlags NSCommandKeyMask = NSEventModifierFlagCommand;
-static const NSEventModifierFlags NSNumericPadKeyMask = NSEventModifierFlagNumericPad;
-static const NSEventModifierFlags NSHelpKeyMask = NSEventModifierFlagHelp;
-static const NSEventModifierFlags NSFunctionKeyMask = NSEventModifierFlagFunction;
-static const NSEventModifierFlags NSDeviceIndependentModifierFlagsMask =
-        NSEventModifierFlagDeviceIndependentFlagsMask;
+    NSAlphaShiftKeyMask = 1 << 16,
+    NSShiftKeyMask = 1 << 17,
+    NSControlKeyMask = 1 << 18,
+    NSAlternateKeyMask = 1 << 19,
+    NSCommandKeyMask = 1 << 20,
+    NSNumericPadKeyMask = 1 << 21,
+    NSHelpKeyMask = 1 << 22,
+    NSFunctionKeyMask = 1 << 23,
+    NSDeviceIndependentModifierFlagsMask = 0xffff0000UL
+};
 
 enum : unsigned int {
     NSUpArrowFunctionKey = 0xF700,
@@ -294,241 +221,142 @@ enum : unsigned int {
 
 enum { NSApplicationActivated = 0, NSApplicationDeactivated = 1 };
 
-typedef NS_ENUM(short, NSEventSubtype) {
-    NSEventSubtypeMouseEvent = 0,
-    NSEventSubtypeTabletPoint = 1,
-    NSEventSubtypeTabletProximity = 2,
-    NSEventSubtypeTouch = 3,
-};
-
-enum {
-    NSMouseEventSubtype = NSEventSubtypeMouseEvent,
-    NSTabletPointEventSubtype = NSEventSubtypeTabletPoint,
-    NSTabletProximityEventSubtype = NSEventSubtypeTabletProximity,
-    NSTouchEventSubtype = NSEventSubtypeTouch,
-};
-
-// How a Force Touch trackpad's pressure gesture behaves (see
-// NSPressureConfiguration).
-typedef NS_ENUM(NSInteger, NSPressureBehavior) {
-    NSPressureBehaviorUnknown = -1,
-    NSPressureBehaviorPrimaryDefault = 0,
-    NSPressureBehaviorPrimaryClick = 1,
-    NSPressureBehaviorPrimaryGeneric = 2,
-    NSPressureBehaviorPrimaryAccelerator = 3,
-    NSPressureBehaviorPrimaryDeepClick = 5,
-    NSPressureBehaviorPrimaryDeepDrag = 6,
-};
-
-typedef NS_OPTIONS(NSUInteger, NSEventPhase) {
-    NSEventPhaseNone = 0,
-    NSEventPhaseBegan = 0x1 << 0,
-    NSEventPhaseStationary = 0x1 << 1,
-    NSEventPhaseChanged = 0x1 << 2,
-    NSEventPhaseEnded = 0x1 << 3,
-    NSEventPhaseCancelled = 0x1 << 4,
-    NSEventPhaseMayBegin = 0x1 << 5,
-} NS_SWIFT_NAME(NSEvent.Phase);
-
-typedef NS_ENUM(NSUInteger, NSPointingDeviceType) {
-    NSPointingDeviceTypeUnknown = 0,
-    NSPointingDeviceTypePen = 1,
-    NSPointingDeviceTypeCursor = 2,
-    NSPointingDeviceTypeEraser = 3,
-};
-
-typedef NS_OPTIONS(NSUInteger, NSEventButtonMask) {
-    NSEventButtonMaskPenTip = 1,
-    NSEventButtonMaskPenLowerSide = 2,
-    NSEventButtonMaskPenUpperSide = 4,
-};
-
-typedef NS_ENUM(NSInteger, NSEventGestureAxis) {
-    NSEventGestureAxisNone = 0,
-    NSEventGestureAxisHorizontal,
-    NSEventGestureAxisVertical,
-};
-
-typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
-    NSEventSwipeTrackingLockDirection = 0x1 << 0,
-    NSEventSwipeTrackingClampGestureAmount = 0x1 << 1,
-};
-
-// Legacy ObjC ABI (i386): instance size must stay 0x3c, Apple's; an
-// application's subclass is laid out right after it. New state goes to a
-// side structure, never to a larger ivar block.
 @interface NSEvent : NSObject {
     NSEventType _type;
+    NSTimeInterval _timestamp;
     NSPoint _locationInWindow;
     NSEventModifierFlags _modifierFlags;
-    NS_LEGACY_IVAR_PAD(_NSEventReserved1, 4)
-    NSTimeInterval _timestamp;
     NSInteger _windowNumber;
-    NS_LEGACY_IVAR_PAD(_NSEventReserved2, 20)
-    NS_EXTRA_IVARS_BEGIN(NSEvent)
-        // The CGEvent and the Carbon event the event was made from or taken from the queue
-        // as, or NULL
-        CGEventRef _cgEvent;
-        void *_eventRef;
-    NS_EXTRA_IVARS_END(NSEvent)
 }
 
-@property(class, readonly) NSPoint mouseLocation;
-@property (class, readonly) NSEventModifierFlags modifierFlags;
-@property(class, readonly) NSUInteger pressedMouseButtons;
-@property(class, readonly) NSTimeInterval doubleClickInterval;
++ (NSPoint) mouseLocation;
++ (NSEventModifierFlags) modifierFlags;
 
-+ (nullable id) addLocalMonitorForEventsMatchingMask: (NSEventMask) mask
-                                    handler: (NSEvent *_Nullable (^)(NSEvent *_Nonnull event)) block;
-+ (nullable id) addGlobalMonitorForEventsMatchingMask: (NSEventMask) mask
-                                      handler: (void (^)(NSEvent *_Nonnull event)) block;
-+ (void) removeMonitor: (id) eventMonitor;
-+ (void) setMouseCoalescingEnabled: (BOOL) flag;
-+ (BOOL) isMouseCoalescingEnabled;
-- (NSSet *) touchesMatchingPhase: (NSUInteger) phase inView: (nullable NSView *) view;
-// Touch events only: the fingers down in the window, each in the phase this
-// event left it in, or those that went to a view or one of its subviews.
-- (NSSet *) allTouches;
-- (NSSet *) touchesForView: (NSView *) view;
-- (NSArray *) coalescedTouchesForTouch: (id) touch;
-
-- (null_unspecified instancetype) initWithType: (NSEventType) type
+- (instancetype) initWithType: (NSEventType) type
                      location: (NSPoint) location
                 modifierFlags: (NSEventModifierFlags) modifierFlags
-                       window: (null_unspecified NSWindow *) window;
+                       window: (NSWindow *) window;
 
 // FIXME: get rid of
-+ (null_unspecified NSEvent *) mouseEventWithType: (NSEventType) type
++ (NSEvent *) mouseEventWithType: (NSEventType) type
                         location: (NSPoint) location
                    modifierFlags: (NSEventModifierFlags) modifierFlags
-                          window: (null_unspecified NSWindow *) window
+                          window: (NSWindow *) window
                       clickCount: (NSInteger) clickCount
                           deltaX: (CGFloat) deltaX
                           deltaY: (CGFloat) deltaY;
 
 // FIXME: get rid of
-+ (null_unspecified NSEvent *) mouseEventWithType: (NSEventType) type
++ (NSEvent *) mouseEventWithType: (NSEventType) type
                         location: (NSPoint) location
                    modifierFlags: (NSEventModifierFlags) modifierFlags
-                          window: (null_unspecified NSWindow *) window
+                          window: (NSWindow *) window
                           deltaY: (CGFloat) deltaY;
 
-+ (nullable NSEvent *) enterExitEventWithType: (NSEventType) type
++ (NSEvent *) enterExitEventWithType: (NSEventType) type
                             location: (NSPoint) location
                        modifierFlags: (NSEventModifierFlags) flags
                            timestamp: (NSTimeInterval) timestamp
                         windowNumber: (NSInteger) windowNumber
-                             context: (null_unspecified NSGraphicsContext *) context
+                             context: (NSGraphicsContext *) context
                          eventNumber: (NSInteger) eventNumber
                       trackingNumber: (NSInteger) tracking
-                            userData: (nullable void *) userData;
+                            userData: (void *) userData;
 
-+ (nullable NSEvent *) mouseEventWithType: (NSEventType) type
++ (NSEvent *) mouseEventWithType: (NSEventType) type
                         location: (NSPoint) location
                    modifierFlags: (NSEventModifierFlags) flags
                        timestamp: (NSTimeInterval) timestamp
                     windowNumber: (NSInteger) windowNumber
-                         context: (null_unspecified NSGraphicsContext *) context
+                         context: (NSGraphicsContext *) context
                      eventNumber: (NSInteger) eventNumber
                       clickCount: (NSInteger) clickCount
                         pressure: (float) pressure;
 
-+ (nullable NSEvent *) keyEventWithType: (NSEventType) type
++ (NSEvent *) keyEventWithType: (NSEventType) type
                            location: (NSPoint) location
                       modifierFlags: (NSEventModifierFlags) modifierFlags
                           timestamp: (NSTimeInterval) timestamp
                        windowNumber: (NSInteger) windowNumber
-                            context: (null_unspecified NSGraphicsContext *) context
+                            context: (NSGraphicsContext *) context
                          characters: (NSString *) characters
         charactersIgnoringModifiers: (NSString *) charactersIgnoringModifiers
                           isARepeat: (BOOL) isARepeat
                             keyCode: (unsigned short) keyCode;
 
-+ (nullable NSEvent *) otherEventWithType: (NSEventType) type
++ (NSEvent *) otherEventWithType: (NSEventType) type
                         location: (NSPoint) location
                    modifierFlags: (NSEventModifierFlags) flags
                        timestamp: (NSTimeInterval) timestamp
                     windowNumber: (NSInteger) windowNum
-                         context: (null_unspecified NSGraphicsContext *) context
+                         context: (NSGraphicsContext *) context
                          subtype: (short) subtype
                            data1: (NSInteger) data1
                            data2: (NSInteger) data2;
 
-@property(nonatomic, readonly) NSEventType type;
-@property (readonly) NSTimeInterval timestamp;
-@property (readonly) NSPoint locationInWindow;
-@property (readonly) NSEventModifierFlags modifierFlags;
-@property (nullable, readonly, weak) NSWindow *window;
-@property(nonatomic, readonly) NSInteger windowNumber;
+- (NSEventType) type;
+- (NSTimeInterval) timestamp;
+- (NSPoint) locationInWindow;
+- (NSEventModifierFlags) modifierFlags;
+- (NSWindow *) window;
+- (NSInteger) windowNumber;
 
-@property (readonly) NSInteger clickCount;
-@property (readonly) NSInteger eventNumber;
-@property(nonatomic, readonly) CGFloat deltaX;
-@property(nonatomic, readonly) CGFloat deltaY;
-@property(nonatomic, readonly) CGFloat deltaZ;
+- (NSInteger) clickCount;
+- (CGFloat) deltaX;
+- (CGFloat) deltaY;
+- (CGFloat) deltaZ;
 
-// Set on magnify and rotate events and on precise scroll events; NSEventPhaseNone, 0 and 0 on every other event.
-@property(nonatomic, readonly) NSEventPhase phase;
-@property(nonatomic, readonly) NSEventPhase momentumPhase;
-@property(nonatomic, readonly) CGFloat magnification;
-@property(readonly) float pressure;
-@property(readonly) NSInteger stage;
-@property(readonly) CGFloat stageTransition;
-@property(nonatomic, readonly) float rotation;
-
-// Tablet accessors (NSEventTypeTabletPoint and NSEventTypeTabletProximity). Every other event
-// gives the documented neutral value. The absolute coordinates are in the tablet's coordinate
-// space, not the screen's; use -locationInWindow for where on screen the tool is.
-@property(readonly) NSInteger absoluteX;
-@property(readonly) NSInteger absoluteY;
-@property(readonly) NSInteger absoluteZ;
-@property(readonly) NSEventButtonMask buttonMask;
-@property(readonly) NSPoint tilt;
-@property(readonly) float tangentialPressure;
-@property(readonly) NSUInteger vendorID;
-@property(readonly) NSUInteger tabletID;
-@property(readonly) NSUInteger pointingDeviceID;
-@property(readonly) NSUInteger deviceID;
-@property(readonly) NSUInteger systemTabletID;
-@property(readonly) NSUInteger vendorPointingDeviceType;
-@property(readonly) NSUInteger pointingDeviceSerialNumber;
-@property(readonly) unsigned long long uniqueID;
-@property(readonly) NSUInteger capabilityMask;
-@property(readonly) NSPointingDeviceType pointingDeviceType;
-@property(getter=isEnteringProximity, readonly) BOOL enteringProximity;
-@property(nonatomic, readonly) BOOL hasPreciseScrollingDeltas;
-@property(nonatomic, readonly) CGFloat scrollingDeltaX;
-@property(nonatomic, readonly) CGFloat scrollingDeltaY;
-@property(nonatomic, getter=isDirectionInvertedFromDevice, readonly) BOOL directionInvertedFromDevice;
-+ (BOOL) isSwipeTrackingFromScrollEventsEnabled;
-
-- (nullable CGEventRef) CGEvent;
-+ (nullable NSEvent *) eventWithCGEvent: (CGEventRef) cgEvent;
-@property(readonly) const void *_Nullable eventRef;
-+ (nullable NSEvent *) eventWithEventRef: (const void *) eventRef;
-
-@property(nullable, nonatomic, readonly) NSString *characters;
-@property(nullable, readonly, copy) NSString *charactersIgnoringModifiers;
-@property(nonatomic, readonly) unsigned short keyCode;
+- (NSString *) characters;
+- (NSString *) charactersIgnoringModifiers;
+- (unsigned short) keyCode;
 
 + (void) startPeriodicEventsAfterDelay: (NSTimeInterval) delay
                             withPeriod: (NSTimeInterval) period;
 + (void) stopPeriodicEvents;
 
-@property(nonatomic, readonly) short subtype;
-@property(nonatomic, readonly) NSInteger data1;
-@property(nonatomic, readonly) NSInteger data2;
-@property(nonatomic, readonly) NSInteger trackingNumber;
-@property(nullable, nonatomic, readonly) NSTrackingArea *trackingArea;
-@property(nullable, nonatomic, readonly) void *userData;
+- (short) subtype;
+- (NSInteger) data1;
+- (NSInteger) data2;
+- (NSInteger) trackingNumber;
+- (NSTrackingArea *) trackingArea;
+- (void *) userData;
 
 @property(getter=isARepeat, readonly) BOOL ARepeat;
-@property(nonatomic, getter=isARepeat, readonly) BOOL aRepeat;
+- (BOOL) isARepeat;
 @property(readonly) NSInteger buttonNumber;
 - (NSInteger) buttonNumber;
+
++ (id) addGlobalMonitorForEventsMatchingMask: (NSEventMask) mask
+                                     handler: (void (^)(NSEvent *event)) block;
++ (NSTimeInterval) doubleClickInterval;
++ (BOOL) isSwipeTrackingFromScrollEventsEnabled;
++ (NSUInteger) pressedMouseButtons;
+
+- (CGEventRef) CGEvent;
+- (NSEventButtonMask) buttonMask;
+- (NSGraphicsContext *) context;
+- (NSUInteger) deviceID;
+- (NSInteger) eventNumber;
+- (BOOL) hasPreciseScrollingDeltas;
+- (BOOL) isDirectionInvertedFromDevice;
+- (CGFloat) magnification;
+- (NSEventPhase) momentumPhase;
+- (NSEventPhase) phase;
+- (float) pressure;
+- (float) rotation;
+- (CGFloat) scrollingDeltaX;
+- (CGFloat) scrollingDeltaY;
+- (NSInteger) stage;
+- (NSSet *) touchesMatchingPhase: (NSTouchPhase) phase inView: (NSView *) view;
+- (void) trackSwipeEventWithOptions: (NSEventSwipeTrackingOptions) options
+           dampenAmountThresholdMin: (CGFloat) minDampenThreshold
+                                max: (CGFloat) maxDampenThreshold
+                       usingHandler: (void (^)(CGFloat gestureAmount,
+                                               NSEventPhase phase,
+                                               BOOL isComplete,
+                                               BOOL *stop)) trackingHandler;
+- (unsigned long long) uniqueID;
 
 @end
 
 APPKIT_EXPORT NSEventMask NSEventMaskFromType(NSEventType type);
-
-NS_ASSUME_NONNULL_END

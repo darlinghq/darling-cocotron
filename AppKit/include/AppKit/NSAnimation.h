@@ -17,31 +17,27 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSDate.h>
 #import <Foundation/NSObject.h>
 
 @class NSMutableArray, NSArray, NSTimer;
 
-typedef NS_ENUM(NSUInteger, NSAnimationCurve) {
+typedef enum {
     NSAnimationEaseInOut,
     NSAnimationEaseIn,
     NSAnimationEaseOut,
     NSAnimationLinear,
-};
+} NSAnimationCurve;
 
-typedef NS_ENUM(NSUInteger, NSAnimationBlockingMode) {
+typedef enum {
     NSAnimationBlocking,
     NSAnimationNonblocking,
     NSAnimationNonblockingThreaded
-};
+} NSAnimationBlockingMode;
 
 typedef float NSAnimationProgress;
 
 APPKIT_EXPORT NSString *const NSAnimationProgressMarkNotification;
-// the key of the single entry in the notification's userInfo: an NSNumber
-// holding the mark that was reached
-APPKIT_EXPORT NSString *NSAnimationProgressMark;
 
 APPKIT_EXPORT NSString *NSAnimationTriggerOrderIn;
 APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
@@ -50,7 +46,7 @@ APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
 
 + defaultAnimationForKey: (NSString *) key;
 
-- (instancetype) animator;
+- animator;
 - (NSDictionary *) animations;
 
 - animationForKey: (NSString *) key;
@@ -59,8 +55,7 @@ APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
 
 @end
 
-#define _NS_SIDE_NSAnimation 0, 1,
-@interface NSAnimation : NSObject <NSCopying> {
+@interface NSAnimation : NSObject <NSCopying, NSCoding> {
     NSTimeInterval _duration;
     NSAnimationCurve _curve;
     float _frameRate;
@@ -73,22 +68,13 @@ APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
     BOOL _isAnimating;
     NSTimer *_timer;
     NSTimeInterval _startTime;
-    NS_LEGACY_IVAR_PAD(_NSAnimationReserved, 16)
-    NS_EXTRA_IVARS_BEGIN(NSAnimation)
-    // links between animations; none of these references is retained, the
-    // animations remove themselves from each other's links in -dealloc
-    NSAnimation *_startAnimation;
-    NSAnimation *_stopAnimation;
-    NSMutableArray *_linkedAnimations;
-    // the progress up to which the marks and links were reported in the running pass, and whether
-    // a mark exactly at it still counts
-    float _markLow;
-    BOOL _markLowInclusive;
-    NS_SIDE_IVARS_END(NSAnimation)
 }
 
 - initWithDuration: (NSTimeInterval) duration
         animationCurve: (NSAnimationCurve) curve;
+
+- initWithCoder: (NSCoder *) coder;
+- (void) encodeWithCoder: (NSCoder *) coder;
 
 - (NSTimeInterval) duration;
 - (NSAnimationCurve) animationCurve;

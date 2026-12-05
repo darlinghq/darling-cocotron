@@ -25,7 +25,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpButton.h> // for indexOfSelectedItem definition
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTabView.h>
-#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -37,77 +36,9 @@ id _NSTabViewFloatingCell = nil;
 - (void) setTabState: (NSTabState) tabState;
 @end
 
-// QUIRK: a tab view holds a tab position and a border type, and its tab view type follows them.
-// Not documented. Evidence: black-box observation of NSTabView on macOS 26.7.3 and Mac OS X 10.14.4
-// (x86_64, i386; identical, tier 2; probes tabview.m, tabview2.m, tabview3.m): the type fixes the other two
-// (the four tab types give their position and a bezel border; no tabs with a bezel, line or no border give
-// position none and that border) and decoding an archive of a type gives the same. -setTabPosition: with a
-// position sets the type with that position's tabs (the border type stays), with none it sets the type
-// without tabs that has the current border type; -setTabViewBorderType: sets the type without tabs that has
-// that border when the position is none and otherwise leaves the type alone. What is drawn depends on the
-// type alone. Test: appkit-tabview-border-type.
-static NSTabPosition NSTabViewDefaultPosition(NSTabViewType type) {
-    switch (type) {
-    case NSTopTabsBezelBorder:
-        return NSTabPositionTop;
-    case NSLeftTabsBezelBorder:
-        return NSTabPositionLeft;
-    case NSBottomTabsBezelBorder:
-        return NSTabPositionBottom;
-    case NSRightTabsBezelBorder:
-        return NSTabPositionRight;
-    default:
-        return NSTabPositionNone;
-    }
-}
-
-static NSTabViewBorderType NSTabViewDefaultBorderType(NSTabViewType type) {
-    switch (type) {
-    case NSNoTabsNoBorder:
-        return NSTabViewBorderTypeNone;
-    case NSNoTabsLineBorder:
-        return NSTabViewBorderTypeLine;
-    default:
-        return NSTabViewBorderTypeBezel;
-    }
-}
-
-static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NSTabPosition position,
-                                                       NSTabViewBorderType border) {
-    switch (position) {
-    case NSTabPositionTop:
-        return NSTopTabsBezelBorder;
-    case NSTabPositionLeft:
-        return NSLeftTabsBezelBorder;
-    case NSTabPositionBottom:
-        return NSBottomTabsBezelBorder;
-    case NSTabPositionRight:
-        return NSRightTabsBezelBorder;
-    case NSTabPositionNone:
-        switch (border) {
-        case NSTabViewBorderTypeNone:
-            return NSNoTabsNoBorder;
-        case NSTabViewBorderTypeLine:
-            return NSNoTabsLineBorder;
-        case NSTabViewBorderTypeBezel:
-            return NSNoTabsBezelBorder;
-        }
-    }
-    return current;
-}
-
 @implementation NSTabView
 
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
-}
-
 - initWithCoder: (NSCoder *) coder {
-    // The class version is asked before the superclass part is decoded.
-    NSInteger version = [coder allowsKeyedCoding] ? 0 : [coder versionForClassName: @"NSTabView"];
-
     [super initWithCoder: coder];
 
     if ([coder allowsKeyedCoding]) {
@@ -121,63 +52,79 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
                 [keyed decodeBoolForKey: @"NSAllowTruncatedLabels"];
         _drawsBackground = [keyed decodeBoolForKey: @"NSDrawsBackground"];
         _controlSize = (flags & 0x18000000) >> 27;
-        // QUIRK: the font is the archived one, with no default of its own: an archive without the
-        // font key gives a tab view whose font is nil, whatever the control size (macOS 10.14.4
-        // black-box observation of -font after decoding keyed archives with and without the key
-        // at the three control sizes; tier 2). The label drawing copes with a nil font.
-        // Test: appkit-tabview-archived-font.m
-        _font = [[keyed decodeObjectForKey: @"NSFont"] retain];
+        if (_font == nil)
+            _font = [[NSFont boldSystemFontOfSize: 13 - _controlSize * 2]
+                    retain];
         _type = (flags & 0x7);
-    } else {
-        // Layout per class version as recorded from Mac archives: the tab view items, the
-        // selected item and the font, the tab type, the allows-truncated-labels byte
-        // and, from version 2, the draws-background byte, then the delegate. Before
-        // version 2 the background is always drawn.
-        id items = nil, selectedItem = nil;
-        int type = 0;
-        char allowsTruncatedLabels = 0, drawsBackground = 1;
 
-        if (version >= 2) {
-            [coder decodeValuesOfObjCTypes: "@@@icc", &items, &selectedItem, &_font, &type, &allowsTruncatedLabels,
-                                            &drawsBackground];
-        } else {
-            [coder decodeValuesOfObjCTypes: "@@@ic", &items, &selectedItem, &_font, &type, &allowsTruncatedLabels];
+        switch (_type) {
+        case NSTopTabsBezelBorder:
+        case NSLeftTabsBezelBorder:
+        case NSBottomTabsBezelBorder:
+        case NSRightTabsBezelBorder: {
+            // adjust the layout rectangle
+            NSRect frame = [self frame];
+            frame.origin.x += 8;
+            frame.size.width -= 15;
+            switch (_controlSize) {
+            case NSRegularControlSize:
+                frame.origin.y += 12;
+                frame.size.height -= 16;
+                break;
+            case NSSmallControlSize:
+                frame.origin.y += 9;
+                frame.size.height -= 13;
+                break;
+            case NSMiniControlSize:
+                frame.origin.y += 8;
+                frame.size.height -= 12;
+                break;
+            }
+            [self setFrame: frame];
         }
-        _delegate = [coder decodeObject];
 
-        _items = [items isKindOfClass: [NSArray class]] ? [items mutableCopy] : [[NSMutableArray alloc] init];
-        [items release];
-        // The selected item's view is among the decoded subviews already.
-        _selectedItem = [_items containsObject: selectedItem] ? selectedItem : nil;
-        [selectedItem release];
-        for (NSTabViewItem *item in _items)
-            [item setTabState: item == _selectedItem ? NSSelectedTab : NSBackgroundTab];
-        _type = (NSTabViewType) type;
-        _allowsTruncatedLabels = allowsTruncatedLabels != 0;
-        _drawsBackground = drawsBackground != 0;
+        case NSNoTabsBezelBorder:
+        case NSNoTabsLineBorder:
+        case NSNoTabsNoBorder:
+        default:
+            break;
+        }
+    } else {
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
-
-    // The archive carries the tab view type only; the position and the border type follow from it.
-    _position = NSTabViewDefaultPosition(_type);
-    NS_EXTRA(NSTabView, self)->_borderType = NSTabViewDefaultBorderType(_type);
 
     return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+
+    if ([coder allowsKeyedCoding]) {
+        unsigned flags = ((unsigned) _type & 0x7) |
+                         (((unsigned) _controlSize << 27) & 0x18000000);
+        [coder encodeInt: (int) flags forKey: @"NSTvFlags"];
+        [coder encodeObject: _items forKey: @"NSTabViewItems"];
+        [coder encodeObject: _selectedItem forKey: @"NSSelectedTabViewItem"];
+        [coder encodeBool: _allowsTruncatedLabels
+                   forKey: @"NSAllowTruncatedLabels"];
+        [coder encodeBool: _drawsBackground forKey: @"NSDrawsBackground"];
+    } else {
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"Unkeyed encoding is not supported for %@",
+                            [self class]];
+    }
 }
 
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
     _items = [NSMutableArray new];
     _selectedItem = nil;
-    // QUIRK: tab labels are in the regular system font of the control size (macOS 10.14 draws them
-    // that way; evidence: black-box render, tier 2). Test: appkit-tabview-aqua.m
-    _font = [[NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: NSRegularControlSize]] retain];
+    // should probably be boldUserFont
+    _font = [[NSFont boldSystemFontOfSize: 0] retain];
     _type = NSTopTabsBezelBorder;
-    _position = NSTabViewDefaultPosition(_type);
-    NS_EXTRA(NSTabView, self)->_borderType = NSTabViewDefaultBorderType(_type);
+    _position = NSTabPositionTop;
     _allowsTruncatedLabels = NO;
     return self;
 }
@@ -191,20 +138,6 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
 
 - delegate {
     return _delegate;
-}
-
-- (NSControlSize) controlSize {
-    return _controlSize;
-}
-
-- (void) setControlSize: (NSControlSize) controlSize {
-    // a font that is still the default of the old size follows the new size
-    if ([_font isEqual: [NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: _controlSize]]]) {
-        [_font release];
-        _font = [[NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: controlSize]] retain];
-    }
-    _controlSize = controlSize;
-    [self setNeedsDisplay: YES];
 }
 
 - (NSSize) minimumSize {
@@ -239,103 +172,44 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
     return NSMakeSize(0, 0); // correct?
 }
 
-/* Distances from the view's edges to the content area (left, top, right, bottom), measured
-   on macOS for a flipped tab view. The tab strip adds to the side that carries the tabs. */
-typedef struct {
-    CGFloat left, top, right, bottom;
-} NSTabViewMargins;
-
-static NSTabViewMargins NSTabViewContentMargins(NSTabViewType type, NSControlSize size) {
-    static const NSTabViewMargins top[3] = {{10, 33, 10, 13}, {10, 25, 10, 13}, {10, 19, 10, 13}};
-    static const NSTabViewMargins left[3] = {{32, 7, 10, 13}, {30, 7, 10, 13}, {28, 7, 10, 13}};
-    static const NSTabViewMargins bottom[3] = {{10, 7, 10, 31}, {10, 7, 10, 29}, {10, 7, 10, 28}};
-    static const NSTabViewMargins right[3] = {{10, 7, 31, 13}, {10, 7, 29, 13}, {10, 7, 28, 13}};
-    int index = size == NSSmallControlSize ? 1 : (size == NSMiniControlSize ? 2 : 0);
-
-    switch (type) {
-    case NSTopTabsBezelBorder:
-        return top[index];
-    case NSLeftTabsBezelBorder:
-        return left[index];
-    case NSBottomTabsBezelBorder:
-        return bottom[index];
-    case NSRightTabsBezelBorder:
-        return right[index];
-    case NSNoTabsBezelBorder:
-        return (NSTabViewMargins){10, 7, 10, 13};
-    case NSNoTabsLineBorder:
-        return (NSTabViewMargins){1, 1, 1, 1};
-    case NSNoTabsNoBorder:
-    default:
-        return (NSTabViewMargins){0, 0, 0, 0};
-    }
-}
-
-/* Layout of the tab strip, measured on macOS 10.14 with black-box renders (tier 2; see the QUIRK in
-   NSGraphicsStyle (NSTabViewAqua)). The tabs form one segmented strip centred over the box; the strip
-   straddles the box's top edge. Per control size (regular, small, mini). */
-static const CGFloat NSTabViewStripHeight[3] = {20, 17, 14};
-static const CGFloat NSTabViewStripTop[3] = {6, 4, 2};
-static const CGFloat NSTabViewBoxTop[3] = {16, 12, 10};
-static const CGFloat NSTabViewTabPadding = 28; // added to the label text width, which is not size dependent
-static const CGFloat NSTabViewBoxSideInset = 7;
-static const CGFloat NSTabViewBoxBottomInset = 10;
-
-- (int) _sizeIndex {
-    return _controlSize == NSSmallControlSize ? 1 : (_controlSize == NSMiniControlSize ? 2 : 0);
-}
-
-- (CGFloat) _tabWidthAtIndex: (NSUInteger) index {
-    return [[_items objectAtIndex: index] sizeOfLabel: NO].width - 8 + NSTabViewTabPadding;
-}
-
-/* the strip in the view's coordinates */
-- (NSRect) _stripRect {
-    CGFloat total = 0;
-    NSUInteger i, count = [_items count];
-    NSRect bounds = [self bounds];
-    int z = [self _sizeIndex];
-
-    for (i = 0; i < count; i++)
-        total += [self _tabWidthAtIndex: i];
-
-    return NSMakeRect(round((bounds.size.width - total) / 2), NSTabViewStripTop[z], total, NSTabViewStripHeight[z]);
-}
-
-- (BOOL) isFlipped {
-    return YES;
-}
-
-- (NSRect) contentRect {
-    NSTabViewMargins m = NSTabViewContentMargins(_type, _controlSize);
-    NSRect bounds = [self bounds];
-
-    return NSMakeRect(m.left, m.top, bounds.size.width - m.left - m.right,
-                      bounds.size.height - m.top - m.bottom);
-}
-
-/* The bezel or pane drawn around the content. The tab strip sits above it. Only top tabs have a
-   drawn layout of their own: the other three tab positions draw like top tabs. */
 - (NSRect) rectForBorder {
+    NSRect result = [self bounds];
+
     switch (_type) {
     case NSTopTabsBezelBorder:
     case NSLeftTabsBezelBorder:
     case NSBottomTabsBezelBorder:
-    case NSRightTabsBezelBorder: {
-        NSRect bounds = [self bounds];
-        CGFloat top = NSTabViewBoxTop[[self _sizeIndex]];
-
-        return NSMakeRect(NSTabViewBoxSideInset, top, bounds.size.width - 2 * NSTabViewBoxSideInset,
-                          bounds.size.height - top - NSTabViewBoxBottomInset);
-    }
+    case NSRightTabsBezelBorder:
+        result.size.height -= 24;
+        break;
 
     case NSNoTabsBezelBorder:
-        return NSInsetRect([self contentRect], -2, -2);
-
     case NSNoTabsLineBorder:
     case NSNoTabsNoBorder:
     default:
-        return [self bounds];
+        break;
+    }
+
+    return result;
+}
+
+- (NSRect) contentRect {
+    NSRect result = [self rectForBorder];
+
+    switch (_type) {
+    case NSTopTabsBezelBorder:
+    case NSLeftTabsBezelBorder:
+    case NSBottomTabsBezelBorder:
+    case NSRightTabsBezelBorder:
+    case NSNoTabsBezelBorder:
+        return NSInsetRect(result, 2, 2);
+
+    case NSNoTabsLineBorder:
+        return NSInsetRect(result, 1, 1);
+
+    case NSNoTabsNoBorder:
+    default:
+        return result;
     }
 }
 
@@ -349,10 +223,6 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 - (NSTabPosition) tabPosition {
     return _position;
-}
-
-- (NSTabViewBorderType) tabViewBorderType {
-    return NS_EXTRA(NSTabView, self)->_borderType;
 }
 
 - (BOOL) drawsBackground {
@@ -375,21 +245,13 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 - (void) setTabViewType: (NSTabViewType) type {
     _type = type;
-    _position = NSTabViewDefaultPosition(type);
-    NS_EXTRA(NSTabView, self)->_borderType = NSTabViewDefaultBorderType(type);
     [self setNeedsDisplay: YES];
 }
 
 - (void) setTabPosition: (NSTabPosition) position {
+    // TODO: Implement
+    NSLog(@"-[NSTabView tabPosition] Is Currently Unimplemented");
     _position = position;
-    _type = NSTabViewTypeForPositionAndBorder(_type, position, NS_EXTRA(NSTabView, self)->_borderType);
-    [self setNeedsDisplay: YES];
-}
-
-- (void) setTabViewBorderType: (NSTabViewBorderType) borderType {
-    NS_EXTRA(NSTabView, self)->_borderType = borderType;
-    if (_position == NSTabPositionNone)
-        _type = NSTabViewTypeForPositionAndBorder(_type, _position, borderType);
     [self setNeedsDisplay: YES];
 }
 
@@ -416,12 +278,21 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 }
 
 - (NSRect) rectForItemLabelAtIndex: (NSUInteger) index {
-    NSRect tab = [self rectForItemBorderAtIndex: index];
-    NSSize size = [[_items objectAtIndex: index] sizeOfLabel: NO];
+    NSInteger i, count = [_items count];
+    NSPoint base = NSMakePoint(0, [self bounds].size.height - 22);
+    NSSize size;
 
-    // the item draws its text 2 points inside the rectangle and the size has 8 points of padding
-    return NSMakeRect(NSMidX(tab) - (size.width - 4) / 2, NSMidY(tab) - size.height / 2, size.width,
-                      size.height);
+    base.x += 6;
+    for (i = 0; i < count && i < index; i++) {
+        size = [[_items objectAtIndex: i] sizeOfLabel: NO];
+
+        base.x += size.width;
+        base.x += 8;
+    }
+
+    size = [[_items objectAtIndex: index] sizeOfLabel: NO];
+
+    return NSMakeRect(base.x, base.y, size.width, size.height);
 }
 
 - (NSTabViewItem *) tabViewItemAtPoint: (NSPoint) point {
@@ -429,7 +300,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
     for (i = 0; i < count; i++) {
         NSTabViewItem *item = [_items objectAtIndex: i];
-        NSRect rect = [self rectForItemBorderAtIndex: i];
+        NSRect rect = [self rectForItemLabelAtIndex: i];
 
         if (NSMouseInRect(point, rect, [self isFlipped]))
             return item;
@@ -455,9 +326,9 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 - (void) addTabViewItem: (NSTabViewItem *) item {
     [_items addObject: item];
-    [item setTabView: self];
     if (_selectedItem == nil)
         [self selectTabViewItem: item];
+    [item setTabView: self];
 
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
@@ -498,9 +369,9 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 - (void) insertTabViewItem: (NSTabViewItem *) item atIndex: (NSInteger) index {
     [_items insertObject: item atIndex: index];
-    [item setTabView: self];
     if (_selectedItem == nil)
         [self selectTabViewItem: item];
+    [item setTabView: self];
 
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
@@ -517,12 +388,29 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     /* A tab view will autoresize the selected view regardless of whether
        autoresizesSubviews is enabled We do it here because
        resizeSubviewsWithOldSize: won't be called if autoresizesSubviews is off.
-       -setFrame: goes through -setFrameSize: as well.
      */
 
     [super setFrameSize: size];
     if (_selectedItem != nil)
         [[_selectedItem view] setFrame: [self contentRect]];
+}
+
+- (NSControlSize) controlSize {
+    return _controlSize;
+}
+
+- (void) setControlSize: (NSControlSize) size {
+    _controlSize = size;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSControlTint) controlTint {
+    return _tabViewControlTint;
+}
+
+- (void) setControlTint: (NSControlTint) tint {
+    _tabViewControlTint = tint;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) _itemViewDidChange: (NSTabViewItem *) item {
@@ -601,14 +489,13 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 }
 
 - (NSRect) rectForItemBorderAtIndex: (unsigned) index {
-    NSRect strip = [self _stripRect];
-    NSUInteger i;
-    CGFloat x = strip.origin.x;
+    NSRect result = [self rectForItemLabelAtIndex: index];
 
-    for (i = 0; i < index && i < [_items count]; i++)
-        x += [self _tabWidthAtIndex: i];
+    result = NSInsetRect(result, -4, 0);
+    result.origin.y = [self bounds].size.height - 24 - _controlSize;
+    result.size.height = 24 - _controlSize;
 
-    return NSMakeRect(x, strip.origin.y, [self _tabWidthAtIndex: index], strip.size.height);
+    return result;
 }
 
 - (void) drawRect: (NSRect) rect {
@@ -620,32 +507,41 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     case NSBottomTabsBezelBorder:
     case NSRightTabsBezelBorder: {
         NSInteger i, count = [_items count];
-        NSRect strip = [self _stripRect];
-        BOOL active = [[self window] isKeyWindow];
 
-        [style drawTabViewBoxInRect: [self rectForBorder]];
-        if (count > 0) {
-            NSInteger selected = [_items indexOfObjectIdenticalTo: _selectedItem];
+        for (i = 0; i < count; i++) {
+            NSTabViewItem *item = [_items objectAtIndex: i];
 
-            [style drawTabStripInRect: strip];
-            if (selected != (NSInteger) NSNotFound)
-                [style drawSelectedTabInRect: [self rectForItemBorderAtIndex: selected]
-                                   stripRect: strip
-                                      active: active];
-            for (i = 1; i < count; i++) {
-                // no divider next to the selected tab
-                if (i == selected || i - 1 == selected)
-                    continue;
-                NSRect tab = [self rectForItemBorderAtIndex: i];
-                [style drawTabDividerInRect: NSMakeRect(NSMinX(tab), NSMinY(tab) + 1, 1, tab.size.height - 2)];
+            // defer selected item for overlap
+            if (item != _selectedItem) {
+                [style drawTabInRect: [self rectForItemBorderAtIndex: i]
+                            clipRect: rect
+                               color: [item color]
+                            selected: NO];
+                [item drawLabel: _allowsTruncatedLabels
+                         inRect: [self rectForItemLabelAtIndex: i]];
             }
-            for (i = 0; i < count; i++)
-                [[_items objectAtIndex: i] drawLabel: _allowsTruncatedLabels
-                                              inRect: [self rectForItemLabelAtIndex: i]];
         }
-        [[_selectedItem view] setNeedsDisplay: YES];
-        if ([[self window] firstResponder] == self && _selectedItem != nil)
-            NSDottedFrameRect(NSInsetRect([self rectForItemLabelAtIndex: [_items indexOfObjectIdenticalTo: _selectedItem]], -1, 0));
+
+        [style drawTabPaneInRect: [self rectForBorder]];
+
+        if ((i = [_items indexOfObjectIdenticalTo: _selectedItem]) !=
+            NSNotFound) {
+            // now do selected item
+            i = [_items indexOfObject: _selectedItem];
+            [style drawTabInRect: [self rectForItemBorderAtIndex: i]
+                        clipRect: rect
+                           color: [_selectedItem color]
+                        selected: YES];
+            [[_selectedItem view] setNeedsDisplay: YES];
+
+            NSRect labelRect = [self rectForItemLabelAtIndex: i];
+            labelRect.origin.y += 2;
+
+            [_selectedItem drawLabel: _allowsTruncatedLabels inRect: labelRect];
+
+            if ([[self window] firstResponder] == self)
+                NSDottedFrameRect(NSInsetRect(labelRect, -1, 0));
+        }
         break;
     }
 

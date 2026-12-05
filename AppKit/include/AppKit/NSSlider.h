@@ -20,26 +20,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSControl.h>
 #import <AppKit/NSSliderCell.h>
 
-NS_ASSUME_NONNULL_BEGIN
+@class NSColor, NSFont, NSSliderAccessoryBehavior;
 
-@interface NSSlider : NSControl
+@interface NSSlider : NSControl {
+    NSColor *_trackFillColor;
+}
 
-+ (instancetype) sliderWithValue: (double) value minValue: (double) minValue maxValue: (double) maxValue target: (nullable id) target action: (nullable SEL) action API_AVAILABLE(macos(10.12));
+- (double) minValue;
+- (double) maxValue;
+- (double) altIncrementValue;
 
-@property(nonatomic) double minValue;
-@property(nonatomic) double maxValue;
-@property(nonatomic) double altIncrementValue;
+- (NSInteger) numberOfTickMarks;
+- (NSTickMarkPosition) tickMarkPosition;
+- (BOOL) allowsTickMarkValuesOnly;
+- (CGFloat) knobThickness;
 
-@property(nonatomic) NSInteger numberOfTickMarks;
-@property(nonatomic) NSTickMarkPosition tickMarkPosition;
-@property(nonatomic) BOOL allowsTickMarkValuesOnly;
-@property(nonatomic) CGFloat knobThickness;
-@property(nonatomic) NSTintProminence tintProminence API_AVAILABLE(macos(26.0));
+- (void) setMinValue: (double) value;
+- (void) setMaxValue: (double) value;
+- (void) setAltIncrementValue: (double) value;
 
-
+- (void) setNumberOfTickMarks: (NSInteger) number;
+- (void) setTickMarkPosition: (NSTickMarkPosition) position;
+- (void) setAllowsTickMarkValuesOnly: (BOOL) valuesOnly;
+- (void) setKnobThickness: (CGFloat) thickness;
 
 - (NSInteger) isVertical;
-- (void) setVertical: (BOOL) vertical API_AVAILABLE(macos(10.12));
 
 - (NSInteger) indexOfTickMarkAtPoint: (NSPoint) point;
 
@@ -48,8 +53,38 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSRect) rectOfTickMarkAtIndex: (NSInteger) index;
 
-- (BOOL) acceptsFirstMouse: (nullable NSEvent *) event;
+- (BOOL) acceptsFirstMouse: (NSEvent *) event;
+
+- (void) setVertical: (BOOL) vertical;
+- (id) titleCell;
+- (void) setTitle: (NSString *) title;
+- (NSString *) title;
+- (void) setTitleColor: (NSColor *) color;
+- (NSColor *) titleColor;
+- (void) setTitleFont: (NSFont *) font;
+- (NSFont *) titleFont;
+- (void) setTrackFillColor: (NSColor *) color;
+- (NSColor *) trackFillColor;
 
 @end
 
-NS_ASSUME_NONNULL_END
+@interface NSSliderAccessory : NSObject {
+    NSSliderAccessoryBehavior *_behavior;
+    BOOL _enabled;
+}
+
+- (NSSliderAccessoryBehavior *) behavior;
+- (void) setBehavior: (NSSliderAccessoryBehavior *) behavior;
+- (BOOL) isEnabled;
+- (void) setEnabled: (BOOL) enabled;
+
+@end
+
+@interface NSSliderAccessoryBehavior : NSObject {
+    NSInteger _kind;
+}
+
++ (NSSliderAccessoryBehavior *) valueStepBehavior;
++ (NSSliderAccessoryBehavior *) valueResetBehavior;
+
+@end

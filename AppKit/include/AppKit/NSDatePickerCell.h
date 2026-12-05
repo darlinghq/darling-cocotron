@@ -18,53 +18,29 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSActionCell.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSDate.h>
 
 @class NSColor, NSCalendar, NSLocale, NSTimeZone;
 
-typedef NS_OPTIONS(NSUInteger, NSDatePickerElementFlags) {
-    NSDatePickerElementFlagHourMinute = 0x000c,
-    NSDatePickerElementFlagHourMinuteSecond = 0x000e,
-    NSDatePickerElementFlagTimeZone = 0x0010,
-    NSDatePickerElementFlagYearMonth = 0x00c0,
-    NSDatePickerElementFlagYearMonthDay = 0x00e0,
-    NSDatePickerElementFlagEra = 0x0100,
-};
-
-// Names used before the modern spellings; plain constants, so Swift does not see them.
 enum {
-    NSHourMinuteDatePickerElementFlag = NSDatePickerElementFlagHourMinute,
-    NSHourMinuteSecondDatePickerElementFlag = NSDatePickerElementFlagHourMinuteSecond,
-    NSTimeZoneDatePickerElementFlag = NSDatePickerElementFlagTimeZone,
-    NSYearMonthDatePickerElementFlag = NSDatePickerElementFlagYearMonth,
-    NSYearMonthDayDatePickerElementFlag = NSDatePickerElementFlagYearMonthDay,
-    NSEraDatePickerElementFlag = NSDatePickerElementFlagEra,
+    NSHourMinuteDatePickerElementFlag = 0x000c,
+    NSHourMinuteSecondDatePickerElementFlag = 0x000e,
+    NSTimeZoneDatePickerElementFlag = 0x0010,
+    NSYearMonthDatePickerElementFlag = 0x00c0,
+    NSYearMonthDayDatePickerElementFlag = 0x00e0,
+    NSEraDatePickerElementFlag = 0x0100,
 };
+typedef NSUInteger NSDatePickerElementFlags;
 
-typedef NS_ENUM(NSUInteger, NSDatePickerMode) {
-    NSDatePickerModeSingle = 0,
-    NSDatePickerModeRange = 1,
-};
+enum { NSSingleDateMode = 0, NSRangeDateMode = 1 };
+typedef NSUInteger NSDatePickerMode;
 
-// Names used before the modern spellings; plain constants, so Swift does not see them.
 enum {
-    NSSingleDateMode = NSDatePickerModeSingle,
-    NSRangeDateMode = NSDatePickerModeRange,
+    NSTextFieldAndStepperDatePickerStyle = 0,
+    NSClockAndCalendarDatePickerStyle = 1,
+    NSTextFieldDatePickerStyle = 2
 };
-
-typedef NS_ENUM(NSUInteger, NSDatePickerStyle) {
-    NSDatePickerStyleTextFieldAndStepper = 0,
-    NSDatePickerStyleClockAndCalendar = 1,
-    NSDatePickerStyleTextField = 2
-};
-
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
-    NSTextFieldAndStepperDatePickerStyle = NSDatePickerStyleTextFieldAndStepper,
-    NSClockAndCalendarDatePickerStyle = NSDatePickerStyleClockAndCalendar,
-    NSTextFieldDatePickerStyle = NSDatePickerStyleTextField,
-};
+typedef NSUInteger NSDatePickerStyle;
 
 @interface NSDatePickerCell : NSActionCell {
     id _delegate;
@@ -83,7 +59,6 @@ enum {
     NSUInteger _selectedUnit;
     BOOL _isUpHighlighted;
     BOOL _isDownHighlighted;
-    NS_LEGACY_IVAR_PAD(_NSDatePickerCellReserved, 4)
 }
 
 - delegate;

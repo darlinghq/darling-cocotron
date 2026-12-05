@@ -17,32 +17,26 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSWindow.h>
-
-NS_ASSUME_NONNULL_BEGIN
 
 enum {
     NSUtilityWindowMask = 0x10,
     NSDocModalWindowMask = 0x40,
 };
 
-#define _NS_SIDE_NSPanel 0, 1,
-// Legacy ObjC ABI (i386): instance size must stay 0x84, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
 @interface NSPanel : NSWindow {
-    NS_EXTRA_IVARS_BEGIN(NSPanel)
-        BOOL _worksWhenModal;
-        BOOL _becomesKeyOnlyIfNeeded;
-        BOOL _isFloatingPanel;
-    NS_SIDE_IVARS_END(NSPanel)
+    BOOL _worksWhenModal;
+    BOOL _becomesKeyOnlyIfNeeded;
+    BOOL _isFloatingPanel;
 }
 
-@property(nonatomic) BOOL worksWhenModal;
-@property(nonatomic) BOOL becomesKeyOnlyIfNeeded;
-@property(nonatomic, getter=isFloatingPanel) BOOL floatingPanel;
+- (BOOL) worksWhenModal;
+- (BOOL) becomesKeyOnlyIfNeeded;
+- (BOOL) isFloatingPanel;
 
+- (void) setWorksWhenModal: (BOOL) flag;
+- (void) setFloatingPanel: (BOOL) flag;
+- (void) setBecomesKeyOnlyIfNeeded: (BOOL) flag;
 
 @end
 
@@ -54,8 +48,6 @@ enum {
 };
 
 enum { NSCancelButton, NSOKButton };
-
-NS_ASSUME_NONNULL_END
 
 APPKIT_EXPORT NSInteger NSRunAlertPanel(NSString *title, NSString *message,
                                         NSString *defaultButton,
@@ -69,22 +61,6 @@ APPKIT_EXPORT NSInteger NSRunCriticalAlertPanel(NSString *title,
                                                 NSString *defaultButton,
                                                 NSString *alternateButton,
                                                 NSString *otherButton, ...);
-// Return an alert panel without running it; release it with NSReleaseAlertPanel().
-APPKIT_EXPORT id NSGetAlertPanel(NSString *title, NSString *msgFormat,
-                                 NSString *defaultButton,
-                                 NSString *alternateButton,
-                                 NSString *otherButton, ...);
-APPKIT_EXPORT id NSGetInformationalAlertPanel(NSString *title,
-                                              NSString *msgFormat,
-                                              NSString *defaultButton,
-                                              NSString *alternateButton,
-                                              NSString *otherButton, ...);
-APPKIT_EXPORT id NSGetCriticalAlertPanel(NSString *title, NSString *msgFormat,
-                                         NSString *defaultButton,
-                                         NSString *alternateButton,
-                                         NSString *otherButton, ...);
-APPKIT_EXPORT void NSReleaseAlertPanel(id panel);
-APPKIT_EXPORT void NSShowSystemInfoPanel(NSDictionary *options);
 APPKIT_EXPORT void NSBeginAlertSheet(NSString *title, NSString *defaultButton,
                                      NSString *alternateButton,
                                      NSString *otherButton,

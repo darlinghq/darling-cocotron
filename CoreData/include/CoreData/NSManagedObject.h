@@ -18,7 +18,6 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/CoreDataExports.h>
 #import <Foundation/NSObject.h>
-#import <CoreData/NSFetchRequest.h>
 
 @class NSManagedObjectID, NSEntityDescription, NSManagedObjectContext,
         NSPropertyDescription, NSMutableDictionary, NSDictionary, NSError,
@@ -29,9 +28,8 @@ COREDATA_EXPORT NSString *const NSValidationObjectErrorKey;
 COREDATA_EXPORT NSString *const NSValidationPredicateErrorKey;
 COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
 
-@interface NSManagedObject : NSObject <NSFetchRequestResult> {
+@interface NSManagedObject : NSObject {
     NSManagedObjectID *_objectID;
-    long long _storeVersion;
     NSManagedObjectContext *_context;
     BOOL _isInserted, _isUpdated, _isDeleted, _isFault;
     NSDictionary *_committedValues;
@@ -39,9 +37,13 @@ COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
     void *_observationInfo;
 }
 
-+ (NSEntityDescription *)entity;
-+ (NSFetchRequest *)fetchRequest;
-- (instancetype)initWithContext:(NSManagedObjectContext *)context;
++ (NSEntityDescription *) entity;
++ (NSFetchRequest *) fetchRequest;
+
+- (instancetype) initWithContext: (NSManagedObjectContext *) moc;
+
+- (NSUInteger) faultingState;
+- (BOOL) hasChanges;
 
 - initWithEntity: (NSEntityDescription *) entity
         insertIntoManagedObjectContext: (NSManagedObjectContext *) context;

@@ -17,70 +17,61 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSTextFieldCell.h>
 
-// Legacy ObjC ABI (i386): instance size must stay 0x64, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
-NS_ASSUME_NONNULL_BEGIN
-
 @interface NSTextField : NSControl {
     id _delegate;
-    NS_EXTRA_IVARS_BEGIN(NSTextField)
-        SEL _errorAction;
-        CGFloat _preferredMaxLayoutWidth;
-        BOOL _automaticTextCompletionEnabled;
-        CGFloat _layoutWidth;
-        BOOL _writingToolsDisallowed;   // allowsWritingTools is YES by default
-        BOOL _writingToolsAffordance;   // allowsWritingToolsAffordance is NO by default
-        BOOL _suppressesEditorFlush; // -validateEditing does nothing: the cell is being set while the editor is kept
-        BOOL _allowsDefaultTighteningForTruncation;
-    NS_EXTRA_IVARS_END(NSTextField)
+    SEL _errorAction;
+    CGFloat _preferredMaxLayoutWidth;
+    BOOL _darlingAllowsDefaultTightening;
+    BOOL _darlingAutomaticTextCompletion;
+    BOOL _darlingAllowsCharacterPicker;
 }
 
 @property CGFloat preferredMaxLayoutWidth;
-@property NSTextFieldBezelStyle bezelStyle;
-@property BOOL allowsDefaultTighteningForTruncation;
-@property(getter=isAutomaticTextCompletionEnabled) BOOL automaticTextCompletionEnabled;
-// macOS 15.2 and 15.4: stored only, no Writing Tools exist here. Defaults YES and NO, as the header documents.
-@property BOOL allowsWritingTools;
-@property BOOL allowsWritingToolsAffordance;
 
-- (null_unspecified id) delegate;
-- (void) setDelegate: (null_unspecified id) delegate;
+- delegate;
+- (void) setDelegate: delegate;
 
-@property(nullable, nonatomic, retain) NSColor *backgroundColor;
-@property(nullable, nonatomic, retain) NSColor *textColor;
-@property(nonatomic) BOOL drawsBackground;
+- (NSColor *) backgroundColor;
+- (NSColor *) textColor;
+- (BOOL) drawsBackground;
+
+- (void) setBackgroundColor: (NSColor *) color;
+- (void) setTextColor: (NSColor *) color;
+- (void) setDrawsBackground: (BOOL) flag;
+
+- (NSInteger) maximumNumberOfLines;
+- (NSString *) placeholderString;
+- (NSAttributedString *) placeholderAttributedString;
+
+- (void) selectText: sender;
+
+- previousText;
+- nextText;
+
+- (void) setPreviousText: text;
+- (void) setNextText: text;
+
+- (void) setTitleWithMnemonic: (NSString *) value;
+
++ (instancetype) labelWithString: (NSString *) stringValue;
++ (instancetype) wrappingLabelWithString: (NSString *) stringValue;
++ (instancetype) textFieldWithString: (NSString *) stringValue;
 
 - (NSTextFieldBezelStyle) bezelStyle;
 - (void) setBezelStyle: (NSTextFieldBezelStyle) style;
-
-@property(nonatomic) BOOL allowsEditingTextAttributes;
-
-@property NSInteger maximumNumberOfLines;
-@property(nullable, copy) NSString *placeholderString;
-@property(nullable, copy) NSAttributedString *placeholderAttributedString;
-
-- (void) selectText: (nullable id) sender;
-
-- (null_unspecified id) previousText;
-- (null_unspecified id) nextText;
-
-- (void) setPreviousText: (null_unspecified id) text;
-- (void) setNextText: (null_unspecified id) text;
-
-- (void) setTitleWithMnemonic: (null_unspecified NSString *) value;
-
-// Convenience constructor for a non-editable, borderless label (10.12)
-+ (instancetype) labelWithString: (NSString *) stringValue;
-// Convenience constructors (10.12): a label that wraps and an editable,
-// bezeled text field
-+ (instancetype) wrappingLabelWithString: (NSString *) stringValue;
-+ (instancetype) textFieldWithString: (NSString *) stringValue;
-+ (instancetype) labelWithAttributedString: (NSAttributedString *) attributedStringValue;
+- (BOOL) allowsDefaultTighteningForTruncation;
+- (void) setAllowsDefaultTighteningForTruncation: (BOOL) flag;
+- (BOOL) isAutomaticTextCompletionEnabled;
+- (void) setAutomaticTextCompletionEnabled: (BOOL) flag;
+- (BOOL) allowsCharacterPickerTouchBarItem;
+- (void) setAllowsCharacterPickerTouchBarItem: (BOOL) flag;
+- (BOOL) allowsEditingTextAttributes;
+- (void) setAllowsEditingTextAttributes: (BOOL) flag;
+- (BOOL) importsGraphics;
+- (void) setImportsGraphics: (BOOL) flag;
 
 @end
 
@@ -89,5 +80,3 @@ NS_ASSUME_NONNULL_BEGIN
 // TODO
 
 @end
-
-NS_ASSUME_NONNULL_END

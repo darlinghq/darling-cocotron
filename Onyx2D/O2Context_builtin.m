@@ -29,7 +29,6 @@
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2Paint_axialGradient.h>
-#import <Onyx2D/O2Paint_conicGradient.h>
 #import <Onyx2D/O2Paint_color.h>
 #import <Onyx2D/O2Paint_image.h>
 #import <Onyx2D/O2Paint_pattern.h>
@@ -40,24 +39,9 @@
 
 #define MAX_SAMPLES COVERAGE_MULTIPLIER
 
-// The most edges a context keeps allocated for the next paths once a path is
-// done: a path with more allocates the others again.
-#define EDGES_KEPT 1024
-
 void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
 
 @implementation O2Context_builtin
-
-// Frees the allocated edges from index start on.
-static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
-    int i;
-
-    for (i = start; i < self->_edgesAllocated; i++) {
-        NSZoneFree(NULL, self->_edges[i]->samples);
-        NSZoneFree(NULL, self->_edges[i]);
-    }
-    self->_edgesAllocated = MIN(self->_edgesAllocated, start);
-}
 
 + (BOOL) canInitBitmap {
     return YES;
@@ -81,8 +65,7 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 - initWithSurface: (O2Surface *) surface flipped: (BOOL) flipped {
     [super initWithSurface: surface flipped: flipped];
 
-    _clipMask = nil;
-    _clipMaskSpare = nil;
+    _clipContext = nil;
 
     O2PaintRef paint =
             [[O2Paint_color alloc] initWithGray: 0
@@ -96,20 +79,15 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     _vpwidth = self->_vpheight = 0;
 
     _edgeCount = 0;
-    _edgesAllocated = 0;
     _edgeCapacity = 256;
     _edges = NSZoneMalloc(NULL, self->_edgeCapacity * sizeof(Edge *));
-    _sortCache = NSZoneMalloc(NULL, self->_edgeCapacity * sizeof(Edge *));
-    _rowEdgeEnd = NULL;
-    _rowEdgeEndCount = 0;
+    _sortCache =
+            NSZoneMalloc(NULL, (self->_edgeCapacity / 2 + 1) * sizeof(Edge *));
 
     sampleSizeShift = 0;
     numSamples = 0;
     samplesWeight = 0;
     samplesX = NSZoneMalloc(NULL, MAX_SAMPLES * sizeof(O2Float));
-    samplesY = NSZoneMalloc(NULL, MAX_SAMPLES * sizeof(O2Float));
-    samplesHull = NSZoneMalloc(NULL, MAX_SAMPLES * sizeof(int));
-    samplesHullCount = 0;
 
     O2RasterizerSetViewport(self, 0, 0, O2ImageGetWidth(_surface),
                             O2ImageGetHeight(_surface));
@@ -118,30 +96,25 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 }
 
 - (void) dealloc {
-    [_clipMask release];
-    [_clipMaskSpare release];
+    [_clipContext release];
     [_paint release];
 
     if (_edges != NULL) {
-        O2RasterizerFreeEdgesFrom(self, 0);
+        int i;
+        for (i = 0; i < _edgeCount; i++)
+            NSZoneFree(NULL, _edges[i]);
+
         NSZoneFree(NULL, _edges);
     }
     if (_sortCache != NULL)
         NSZoneFree(NULL, _sortCache);
-    free(_rowEdgeEnd);
 
     if (_winding != NULL)
         free(_winding);
-    if (_windingCarry != NULL)
-        free(_windingCarry);
     if (_increase != NULL)
         free(_increase);
     if (samplesX != NULL)
         NSZoneFree(NULL, samplesX);
-    if (samplesY != NULL)
-        NSZoneFree(NULL, samplesY);
-    if (samplesHull != NULL)
-        NSZoneFree(NULL, samplesHull);
 
     [super dealloc];
 }
@@ -177,91 +150,31 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     return O2SizeMake(O2ImageGetWidth(_surface), O2ImageGetHeight(_surface));
 }
 
-- (O2ContextRef) createCompatibleContextWithSize: (O2Size) size
-                                          unused: (NSDictionary *) unused
-{
-    // A layer (a transparency layer, a CGLayer) holds content that is composited onto the context
-    // afterwards, so it needs an alpha channel even where the context's own surface has none.
-    O2BitmapInfo bitmapInfo = O2ImageGetBitmapInfo(_surface);
-    O2BitmapInfo alphaInfo = bitmapInfo & kO2BitmapAlphaInfoMask;
-
-    if (alphaInfo == kO2ImageAlphaNoneSkipFirst || alphaInfo == kO2ImageAlphaNone)
-        bitmapInfo = (bitmapInfo & ~kO2BitmapAlphaInfoMask) | kO2ImageAlphaPremultipliedFirst;
-    else if (alphaInfo == kO2ImageAlphaNoneSkipLast)
-        bitmapInfo = (bitmapInfo & ~kO2BitmapAlphaInfoMask) | kO2ImageAlphaPremultipliedLast;
-
-    O2Surface *surface = [[[self surfaceClass] alloc] initWithBytes: NULL
-                                                              width: ceil(size.width)
-                                                             height: ceil(size.height)
-                                                   bitsPerComponent: O2ImageGetBitsPerComponent(_surface)
-                                                        bytesPerRow: 0
-                                                         colorSpace: O2ImageGetColorSpace(_surface)
-                                                         bitmapInfo: bitmapInfo];
-    O2ContextRef result = [[[self class] alloc] initWithSurface: surface
-                                                        flipped: NO];
-    [surface release];
-    return result;
-}
-
+// Darling draws the contents of a transparency layer straight into the
+// context instead of compositing the group separately: the group's alpha
+// and shadow apply to each drawing operation in it.
 - (void) beginTransparencyLayerWithInfo: (NSDictionary *) unused {
-    O2LayerRef layer = O2LayerCreateWithContext(self, [self size], unused);
-
-    [self->_layerStack addObject: layer];
-    O2LayerRelease(layer);
     O2ContextSaveGState(self);
-
-    /**
-     * From Cocoa doc :
-     * graphics state parameters remain unchanged except for alpha (which is set
-     * to 1), shadow (which is turned off), blend mode (which is set to normal),
-     * and other parameters that affect the final composite.
-     */
-    O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
-    [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero
-                                             blur: 0.
-                                            color: nil];
-    O2GStateSetAlpha(O2ContextCurrentGState(self), 1.);
 }
 
 - (void) endTransparencyLayer {
-    O2LayerRef layer = O2LayerRetain([self->_layerStack lastObject]);
-
     O2ContextRestoreGState(self);
-    [self->_layerStack removeLastObject];
+}
 
-    O2Size size = [self size];
+// A context with a new surface of the given size, like this one's, for
+// layers (CGLayerCreateWithContext).
+- initWithSize: (O2Size) size context: (O2Context *) context {
+    size_t width = size.width > 1 ? (size_t) ceil(size.width) : 1;
+    size_t height = size.height > 1 ? (size_t) ceil(size.height) : 1;
+    O2Surface *surface = [context createSurfaceWithWidth: width height: height];
 
-    // The layer holds device pixels: composite it without the current user CTM.
-    O2GState *gState = O2ContextCurrentGState(self);
-    O2AffineTransform base = O2AffineTransformConcat(
-            O2AffineTransformInvert(gState->_userSpaceTransform),
-            gState->_deviceSpaceTransform);
-    O2ContextSaveGState(self);
-    O2GStateSetUserSpaceCTM(O2ContextCurrentGState(self),
-                            O2AffineTransformIdentity);
-    O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), base);
-
-    if (O2ContextCurrentGState(self)->_shadowKernel) {
-        O2Surface *shadow =
-                [self createSurfaceWithWidth: O2ImageGetWidth(_surface)
-                                      height: O2ImageGetHeight(_surface)];
-
-        O2SurfaceGaussianBlur(shadow, O2LayerGetSurface(layer),
-                              O2ContextCurrentGState(self)->_shadowKernel,
-                              O2ContextCurrentGState(self)->_shadowColor);
-        O2ContextDrawImage(
-                self,
-                O2RectMake(O2ContextCurrentGState(self)->_shadowOffset.width,
-                           O2ContextCurrentGState(self)->_shadowOffset.height,
-                           size.width, size.height),
-                shadow);
-        [shadow release];
+    if (surface == nil) {
+        [self release];
+        return nil;
     }
-
-    O2ContextDrawLayerInRect(self, O2RectMake(0, 0, size.width, size.height),
-                             layer);
-    O2ContextRestoreGState(self);
-    O2LayerRelease(layer);
+    self = [self initWithSurface: surface flipped: NO];
+    [surface release];
+    return self;
 }
 
 void O2ContextDeviceClipReset_builtin(O2Context_builtin *self) {
@@ -286,227 +199,17 @@ ONYX2D_STATIC void O2ContextClipViewportToPath(O2Context_builtin *self,
     self->_vpheight = viewport.size.height;
 }
 
-/* A clip to rectangles at whole pixels (the clips AppKit makes for a view that is
-   redrawn in several places: each view of the hierarchy clips to the list of its
-   dirty rectangles) needs no rasterizer: the mask keeps what is inside one of the
-   rectangles and loses the rest. Painting the rectangles with the rasterizer into a
-   surface, and multiplying the mask by it, took time in proportion to the area of the
-   rectangles' bounding box for each clip. Done when the path is nothing but a few
-   axis aligned rectangles whose edges are at whole pixels, which either all run the
-   same way round (their union is the fill with the non-zero rule), or do not overlap
-   (the union is the fill with either rule). Returns NO when the path is anything else. */
-ONYX2D_STATIC BOOL O2ContextClipMaskToPixelRectangles(O2Path *path, BOOL evenOdd, uint8_t *bytes,
-                                                      size_t bytesPerRow, long vx, long vy, long vw, long vh)
-{
-    enum { MaxRectangles = 16 };
-    O2Rect rects[MaxRectangles];
-    long x0[MaxRectangles], x1[MaxRectangles], y0[MaxRectangles], y1[MaxRectangles];
-    BOOL sameDirection;
-    NSUInteger count = O2PathGetRectangles(path, rects, MaxRectangles, &sameDirection), i, j;
-
-    if (count == 0)
-        return NO;
-    for (i = 0; i < count; i++) {
-        O2Rect r = rects[i];
-
-        if (r.origin.x != floor(r.origin.x) || r.origin.y != floor(r.origin.y) || r.size.width != floor(r.size.width) ||
-            r.size.height != floor(r.size.height))
-            return NO;
-        x0[i] = MAX(vx, (long) r.origin.x);
-        y0[i] = MAX(vy, (long) r.origin.y);
-        x1[i] = MIN(vx + vw, (long) (r.origin.x + r.size.width));
-        y1[i] = MIN(vy + vh, (long) (r.origin.y + r.size.height));
-    }
-    if (!sameDirection || evenOdd) {
-        for (i = 0; i < count; i++)
-            for (j = i + 1; j < count; j++)
-                if (rects[i].origin.x < rects[j].origin.x + rects[j].size.width &&
-                    rects[j].origin.x < rects[i].origin.x + rects[i].size.width &&
-                    rects[i].origin.y < rects[j].origin.y + rects[j].size.height &&
-                    rects[j].origin.y < rects[i].origin.y + rects[i].size.height)
-                    return NO;
-    }
-
-    // Only the viewport is read from the mask, so only the viewport is changed
-    for (long y = vy; y < vy + vh; y++) {
-        uint8_t *line = bytes + y * bytesPerRow;
-        long from[MaxRectangles], to[MaxRectangles];
-        NSUInteger spans = 0;
-
-        // The spans of the row inside a rectangle, in order of their start
-        for (i = 0; i < count; i++) {
-            if (y < y0[i] || y >= y1[i] || x1[i] <= x0[i])
-                continue;
-
-            NSUInteger at = spans++;
-
-            while (at > 0 && from[at - 1] > x0[i]) {
-                from[at] = from[at - 1];
-                to[at] = to[at - 1];
-                at--;
-            }
-            from[at] = x0[i];
-            to[at] = x1[i];
-        }
-
-        long done = vx;     // the pixels before this one are dealt with
-
-        for (i = 0; i < spans; i++) {
-            if (from[i] > done)
-                memset(line + done, 0, from[i] - done);
-            if (to[i] > done)
-                done = to[i];
-        }
-        if (vx + vw > done)
-            memset(line + done, 0, vx + vw - done);
-    }
-    return YES;
-}
-
-/* Clipping to a path keeps the area the path covers, with the coverage of its
-   edge pixels, in the per pixel clip mask that masks and earlier paths also
-   use. An axis aligned rectangle only narrows the viewport, as before, so
-   the common rectangular clips need no mask. The path is in device space. */
-ONYX2D_STATIC void O2ContextClipToPathShape(O2Context_builtin *self,
-                                            O2Path *path, BOOL evenOdd)
-{
-    O2Rect rect;
-
-    if (O2PathIsRect(path, &rect)) {
-        O2ContextClipViewportToPath(self, path);
-        return;
-    }
-    O2ContextClipViewportToPath(self, path);
-
-    size_t width = O2ImageGetWidth(self->_surface);
-    size_t height = O2ImageGetHeight(self->_surface);
-
-    if (width == 0 || height == 0)
-        return;
-
-    if (self->_clipMask == nil) {
-        // The mask of an earlier clip is reused when it is the surface's size; only the viewport is read from it
-        // (everything outside is clipped away before the mask is looked at), so only the viewport is set.
-        if (self->_clipMaskSpare != nil && O2ImageGetWidth(self->_clipMaskSpare) == width &&
-            O2ImageGetHeight(self->_clipMaskSpare) == height)
-        {
-            self->_clipMask = self->_clipMaskSpare;
-            self->_clipMaskSpare = nil;
-        } else {
-            O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
-
-            [self->_clipMaskSpare release];
-            self->_clipMaskSpare = nil;
-            self->_clipMask = [[O2Surface alloc] initWithBytes: NULL
-                                                         width: width
-                                                        height: height
-                                              bitsPerComponent: 8
-                                                   bytesPerRow: 0
-                                                    colorSpace: gray
-                                                    bitmapInfo: kO2ImageAlphaNone];
-            O2ColorSpaceRelease(gray);
-            if (self->_clipMask == nil)
-                return;
-        }
-        uint8_t *all = O2SurfaceGetPixelBytes(self->_clipMask);
-        size_t allBytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
-
-        for (long y = MAX(0, self->_vpy); y < MIN((long) height, self->_vpy + self->_vpheight); y++)
-            if (self->_vpwidth > 0 && self->_vpx >= 0)
-                memset(all + y * allBytesPerRow + self->_vpx, 0xFF, MIN((long) width - self->_vpx, self->_vpwidth));
-    }
-
-    uint8_t *bytes = O2SurfaceGetPixelBytes(self->_clipMask);
-    size_t bytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
-
-    if (self->_vpx >= 0 && self->_vpy >= 0 && self->_vpx + self->_vpwidth <= (long) width &&
-        self->_vpy + self->_vpheight <= (long) height &&
-        O2ContextClipMaskToPixelRectangles(path, evenOdd, bytes, bytesPerRow, self->_vpx, self->_vpy, self->_vpwidth,
-                                           self->_vpheight))
-        return;
-
-    // The area the path can cover, in whole pixels of the surface.
-    O2Rect box = O2PathGetBoundingBox(path);
-    long x0 = MAX(0, (long) floor(box.origin.x));
-    long y0 = MAX(0, (long) floor(box.origin.y));
-    long x1 = MIN((long) width, (long) ceil(box.origin.x + box.size.width));
-    long y1 = MIN((long) height, (long) ceil(box.origin.y + box.size.height));
-    long boxWidth = x1 - x0, boxHeight = y1 - y0;
-
-    // Everything outside the area is clipped away.
-    for (long y = 0; y < (long) height; y++) {
-        uint8_t *line = bytes + y * bytesPerRow;
-
-        if (y < y0 || y >= y1 || boxWidth <= 0) {
-            memset(line, 0, width);
-        } else {
-            memset(line, 0, x0);
-            memset(line + x1, 0, width - x1);
-        }
-    }
-    if (boxWidth <= 0 || boxHeight <= 0)
-        return;
-
-    // Coverage of the path, rendered white on black by the context's own
-    // anti-aliasing rasterizer into a surface of the area's size.
-    O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
-    O2Surface *coverage = [[O2Surface alloc] initWithBytes: NULL
-                                                     width: boxWidth
-                                                    height: boxHeight
-                                          bitsPerComponent: 8
-                                               bytesPerRow: 0
-                                                colorSpace: gray
-                                                bitmapInfo: kO2ImageAlphaNone];
-
-    O2ColorSpaceRelease(gray);
-    if (coverage == nil)
-        return;
-    memset(O2SurfaceGetPixelBytes(coverage), 0,
-           O2SurfaceGetBytesPerRow(coverage) * boxHeight);
-
-    // The path is in device space, which is what the coverage surface is in as
-    // well: its context must not flip it a second time.
-    O2Context_builtin *context = [[[self class] alloc] initWithSurface: coverage
-                                                               flipped: YES];
-    O2MutablePathRef moved = O2PathCreateMutableCopy(path);
-
-    O2PathApplyTransform(moved, O2AffineTransformMakeTranslation(-x0, -y0));
-    O2ContextAddPath(context, moved);
-    O2ContextSetGrayFillColor(context, 1, 1);
-    if (evenOdd)
-        O2ContextEOFillPath(context);
-    else
-        O2ContextFillPath(context);
-    O2PathRelease(moved);
-
-    uint8_t *source = O2SurfaceGetPixelBytes(coverage);
-    size_t sourceBytesPerRow = O2SurfaceGetBytesPerRow(coverage);
-
-    for (long y = 0; y < boxHeight; y++) {
-        uint8_t *line = bytes + (y0 + y) * bytesPerRow + x0;
-        uint8_t *from = source + y * sourceBytesPerRow;
-
-        for (long x = 0; x < boxWidth; x++)
-            line[x] = (line[x] * (unsigned) from[x] + 127) / 255;
-    }
-    O2ContextRelease(context);
-    [coverage release];
-}
-
 void O2ContextDeviceClipToNonZeroPath_builtin(O2Context_builtin *self,
                                               O2Path *path)
 {
-    O2ContextClipToPathShape(self, path, NO);
+    O2ContextClipViewportToPath(self, path);
 }
 
 void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self,
                                               O2Path *path)
 {
-    O2ContextClipToPathShape(self, path, YES);
+    O2ContextClipViewportToPath(self, path);
 }
-
-static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
-                                              O2ClipPhase *phase);
 
 - (void) clipToState: (O2ClipState *) clipState {
     O2GState *gState = O2ContextCurrentGState(self);
@@ -514,11 +217,6 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
     int i, count = [phases count];
 
     O2ContextDeviceClipReset_builtin(self);
-    if (_clipMask != nil) {
-        [_clipMaskSpare release];
-        _clipMaskSpare = _clipMask;
-        _clipMask = nil;
-    }
 
     for (i = 0; i < count; i++) {
         O2ClipPhase *phase = [phases objectAtIndex: i];
@@ -537,7 +235,6 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
             break;
 
         case O2ClipPhaseMask:
-            O2ContextDeviceClipToMask_builtin(self, phase);
             break;
         }
     }
@@ -548,25 +245,6 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
 {
     O2Paint *result = nil;
     O2PatternRef pattern = O2ColorGetPattern(color);
-
-    // A color of a profiled space is converted to the space of the surface.
-    O2ColorRef converted = NULL;
-    if (pattern == NULL) {
-        O2ColorSpaceRef surfaceSpace = O2ImageGetColorSpace(self->_surface);
-        O2ColorSpaceRef colorSpace = O2ColorGetColorSpace(color);
-        O2ColorProfile surfaceProfile, colorProfile;
-        CFStringRef surfaceName = O2ColorSpaceGetName(surfaceSpace);
-        CFStringRef colorName = O2ColorSpaceGetName(colorSpace);
-        if (surfaceName != NULL && colorName != NULL &&
-            !CFEqual(surfaceName, colorName) &&
-            O2ColorSpaceGetColorProfile(surfaceSpace, &surfaceProfile) &&
-            O2ColorSpaceGetColorProfile(colorSpace, &colorProfile)) {
-            converted = O2ColorCreateCopyByMatchingToColorSpace(surfaceSpace,
-                                                                color);
-            if (converted != NULL)
-                color = converted;
-        }
-    }
 
     if (pattern != NULL) {
         O2GState *gState = O2ContextCurrentGState(self);
@@ -588,28 +266,25 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
         O2ContextRelease(context);
         [surface release];
     } else {
-        O2GState *gState = O2ContextCurrentGState(self);
-        O2Float globalAlpha = gState->_alpha;
         size_t count = O2ColorGetNumberOfComponents(color);
         const O2Float *components = O2ColorGetComponents(color);
 
         if (count == 2)
             result = [[O2Paint_color alloc] initWithGray: components[0]
-                                                   alpha: components[1] * globalAlpha
+                                                   alpha: components[1]
                                  surfaceToPaintTransform: surfaceToPaintMatrix];
         else if (count == 4)
             result = [[O2Paint_color alloc] initWithRed: components[0]
                                                   green: components[1]
                                                    blue: components[2]
-                                                  alpha: components[3] * globalAlpha
+                                                  alpha: components[3]
                                 surfaceToPaintTransform: surfaceToPaintMatrix];
         else
             result = [[O2Paint_color alloc] initWithGray: 0
-                                                   alpha: globalAlpha
+                                                   alpha: 1
                                  surfaceToPaintTransform: surfaceToPaintMatrix];
     }
 
-    O2ColorRelease(converted);
     return result;
 }
 
@@ -707,86 +382,6 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
 #endif
 }
 
-// A coordinate as a whole device pixel, clamped far beyond any surface so that
-// a huge value cannot overflow; NO for NaN.
-static BOOL copyBitsPixel(O2Float value, long *pixel) {
-    if (isnan(value))
-        return NO;
-    *pixel = lround(MAX(MIN(value, (O2Float) 1e9), (O2Float) -1e9));
-    return YES;
-}
-
-// What NSCopyBits and so -[NSView scrollRect:by:] ask for: the pixels of rect
-// are copied to the rectangle of the same size at point, both in user space,
-// by whole device pixels (the offset is rounded to them). What would land off
-// the surface is left out; the clip is not consulted. The rectangle is taken in
-// the context's current state: Darling keeps no graphics state under the number
-// gState, so the documented source state cannot be looked up. A rotation other
-// than a quarter turn moves the device bounding box of rect.
-- (void) copyBitsInRect: (O2Rect) rect
-                toPoint: (O2Point) point
-                 gState: (int) gState
-{
-    O2Surface *surface = [_layerStack count] > 0
-            ? O2LayerGetSurface([_layerStack lastObject])
-            : _surface;
-    O2AffineTransform toDevice = O2ContextGetUserSpaceToDeviceSpaceTransform(self);
-    uint8_t *pixels = O2SurfaceGetPixelBytes(surface);
-    size_t bitsPerPixel = O2ImageGetBitsPerPixel((O2ImageRef) surface);
-
-    if (pixels == NULL || bitsPerPixel == 0 || bitsPerPixel % 8 != 0)
-        return;
-
-    size_t bytesPerPixel = bitsPerPixel / 8;
-    size_t bytesPerRow = O2SurfaceGetBytesPerRow(surface);
-    long width = (long) O2ImageGetWidth((O2ImageRef) surface);
-    long height = (long) O2ImageGetHeight((O2ImageRef) surface);
-
-    // the device box of rect, and the offset as the linear part of the
-    // transform makes it
-    O2Point corners[4] = {
-        O2PointApplyAffineTransform(O2PointMake(O2RectGetMinX(rect), O2RectGetMinY(rect)), toDevice),
-        O2PointApplyAffineTransform(O2PointMake(O2RectGetMaxX(rect), O2RectGetMinY(rect)), toDevice),
-        O2PointApplyAffineTransform(O2PointMake(O2RectGetMaxX(rect), O2RectGetMaxY(rect)), toDevice),
-        O2PointApplyAffineTransform(O2PointMake(O2RectGetMinX(rect), O2RectGetMaxY(rect)), toDevice),
-    };
-    O2Float minX = corners[0].x, maxX = corners[0].x;
-    O2Float minY = corners[0].y, maxY = corners[0].y;
-    for (int i = 1; i < 4; i++) {
-        minX = fmin(minX, corners[i].x);
-        maxX = fmax(maxX, corners[i].x);
-        minY = fmin(minY, corners[i].y);
-        maxY = fmax(maxY, corners[i].y);
-    }
-    O2Float offsetX = point.x - rect.origin.x, offsetY = point.y - rect.origin.y;
-    long left, right, top, bottom, dx, dy;
-
-    if (!copyBitsPixel(minX, &left) || !copyBitsPixel(maxX, &right) ||
-        !copyBitsPixel(minY, &top) || !copyBitsPixel(maxY, &bottom) ||
-        !copyBitsPixel(toDevice.a * offsetX + toDevice.c * offsetY, &dx) ||
-        !copyBitsPixel(toDevice.b * offsetX + toDevice.d * offsetY, &dy))
-        return;
-
-    if (dx == 0 && dy == 0)
-        return;
-
-    // the pixels of the box that exist and land on the surface
-    long fromLeft = MAX(MAX(left, 0L), -dx), fromRight = MIN(MIN(right, width), width - dx);
-    long fromTop = MAX(MAX(top, 0L), -dy), fromBottom = MIN(MIN(bottom, height), height - dy);
-
-    if (fromLeft >= fromRight || fromTop >= fromBottom)
-        return;
-
-    // rows are copied in the order that never reads one already written
-    for (long i = 0; i < fromBottom - fromTop; i++) {
-        long row = dy > 0 ? fromBottom - 1 - i : fromTop + i;
-
-        memmove(pixels + (row + dy) * bytesPerRow + (fromLeft + dx) * bytesPerPixel,
-                pixels + row * bytesPerRow + fromLeft * bytesPerPixel,
-                (fromRight - fromLeft) * bytesPerPixel);
-    }
-}
-
 - (void) drawShading: (O2Shading *) shading {
     O2GState *gState = O2ContextCurrentGState(self);
     O2ClipState *clipState = O2GStateClipState(gState);
@@ -795,14 +390,7 @@ static BOOL copyBitsPixel(O2Float value, long *pixel) {
     O2RasterizerSetShouldAntialias(self, gState->_shouldAntialias,
                                    gState->_antialiasingQuality);
 
-    if ([shading isConic]) {
-        paint = [[O2Paint_conicGradient alloc]
-                initWithShading: shading
-                deviceTransform: gState->_deviceSpaceTransform];
-        // a colour space the ramp cannot turn into colours draws nothing
-        if (paint == nil)
-            return;
-    } else if ([shading isAxial])
+    if ([shading isAxial])
         paint = [[O2Paint_axialGradient alloc]
                 initWithShading: shading
                 deviceTransform: gState->_deviceSpaceTransform];
@@ -821,8 +409,6 @@ static BOOL copyBitsPixel(O2Float value, long *pixel) {
         VGPath *vgPath =
                 [[VGPath alloc] initWithKGPath: O2ClipStateOnePath(clipState)];
         VGPathFill(vgPath, O2AffineTransformIdentity, self);
-        // the edges are copies, the path is not needed past the fill
-        [vgPath release];
         break;
 
     default:
@@ -865,367 +451,12 @@ createImageToSurfaceTransform(O2ImageRef image, O2Rect rect,
     return result;
 }
 
-/* An image drawn pixel for pixel (moved by whole pixels, perhaps flipped)
-   and clipped to a rectangle, as a GL frame or a window's contents are: its
-   rows are copied, not resampled and blended a pixel at a time. Images in
-   the surface's order (BGRA) are copied as they are, RGBA ones swapped. */
-ONYX2D_STATIC BOOL drawImagePixelForPixel(O2Context_builtin *self,
-                                          O2Image *image,
-                                          O2AffineTransform imageToSurface)
-{
-    O2GState *gState = O2ContextCurrentGState(self);
-    O2Surface *surface = self->_surface;
-    const O2Float epsilon = 1.0e-4;
-
-    if (O2ImageGetMask(image) != NULL || O2ImageIsMask(image) ||
-        O2ImageGetDecode(image) != NULL || self->_clipMask != nil ||
-        [self->_layerStack count] > 0 || gState->_alpha != 1 ||
-        (gState->_blendMode != kO2BlendModeNormal &&
-         gState->_blendMode != kO2BlendModeCopy))
-        return NO;
-    if (fabs(imageToSurface.a - 1) > epsilon || imageToSurface.b != 0 ||
-        imageToSurface.c != 0 || fabs(fabs(imageToSurface.d) - 1) > epsilon)
-        return NO;
-    int tx = (int) lround(imageToSurface.tx);
-    int ty = (int) lround(imageToSurface.ty);
-    if (fabs(imageToSurface.tx - tx) > epsilon ||
-        fabs(imageToSurface.ty - ty) > epsilon)
-        return NO;
-    BOOL flipped = imageToSurface.d < 0;
-
-    O2BitmapInfo surfaceInfo = O2ImageGetBitmapInfo(surface);
-    O2BitmapInfo surfaceAlpha = surfaceInfo & kO2BitmapAlphaInfoMask;
-    if (O2ImageGetBitsPerPixel(surface) != 32 ||
-        (surfaceInfo & kO2BitmapByteOrderMask) != kO2BitmapByteOrder32Little ||
-        (surfaceAlpha != kO2ImageAlphaPremultipliedFirst &&
-         surfaceAlpha != kO2ImageAlphaNoneSkipFirst))
-        return NO;
-
-    O2BitmapInfo info = O2ImageGetBitmapInfo(image);
-    O2BitmapInfo alpha = info & kO2BitmapAlphaInfoMask;
-    O2BitmapInfo order = info & kO2BitmapByteOrderMask;
-    BOOL swap, opaque;
-    if (O2ImageGetBitsPerComponent(image) != 8 ||
-        O2ImageGetBitsPerPixel(image) != 32 ||
-        O2ColorSpaceGetModel(O2ImageGetColorSpace(image)) !=
-                kO2ColorSpaceModelRGB)
-        return NO;
-    if (order == kO2BitmapByteOrder32Little &&
-        (alpha == kO2ImageAlphaPremultipliedFirst ||
-         alpha == kO2ImageAlphaNoneSkipFirst)) {
-        swap = NO;
-        opaque = alpha == kO2ImageAlphaNoneSkipFirst;
-    } else if ((order == kO2BitmapByteOrderDefault ||
-                order == kO2BitmapByteOrder32Big) &&
-               (alpha == kO2ImageAlphaPremultipliedLast ||
-                alpha == kO2ImageAlphaNoneSkipLast)) {
-        swap = YES;
-        opaque = alpha == kO2ImageAlphaNoneSkipLast;
-    } else
-        return NO;
-
-    int width = (int) O2ImageGetWidth(image);
-    int height = (int) O2ImageGetHeight(image);
-    size_t bytesPerRow = O2ImageGetBytesPerRow(image);
-    const uint8_t *bytes = [image directBytes];
-    if (bytes == NULL || [[image directData] length] < bytesPerRow * height)
-        return NO;
-
-    /* The image's pixels in the surface, within the clip. */
-    int top = flipped ? ty - height : ty;
-    int x0 = MAX(tx, MAX(self->_vpx, 0));
-    int x1 = MIN(tx + width,
-                 MIN(self->_vpx + self->_vpwidth, (int) O2ImageGetWidth(surface)));
-    int y0 = MAX(top, MAX(self->_vpy, 0));
-    int y1 = MIN(top + height, MIN(self->_vpy + self->_vpheight,
-                                   (int) O2ImageGetHeight(surface)));
-    if (x0 >= x1 || y0 >= y1)
-        return YES;
-
-    uint8_t *pixels = O2SurfaceGetPixelBytes(surface);
-    size_t surfaceBytesPerRow = O2ImageGetBytesPerRow(surface);
-    BOOL blend = !opaque && gState->_blendMode == kO2BlendModeNormal;
-    int count = x1 - x0;
-
-    for (int y = y0; y < y1; y++) {
-        int row = flipped ? ty - y - 1 : y - ty;
-        const uint32_t *from =
-                (const uint32_t *) (bytes + row * bytesPerRow) + (x0 - tx);
-        uint32_t *to = (uint32_t *) (pixels + y * surfaceBytesPerRow) + x0;
-
-        /* One plain loop per case, so the compiler can vectorize them. */
-        if (!swap && !opaque && !blend)
-            memcpy(to, from, count * 4);
-        else if (!swap && opaque)
-            for (int i = 0; i < count; i++)
-                to[i] = from[i] | 0xFF000000;
-        else if (opaque)
-            for (int i = 0; i < count; i++) {
-                uint32_t pixel = from[i];
-                to[i] = (pixel & 0x0000FF00) | ((pixel & 0xFF) << 16) |
-                        ((pixel >> 16) & 0xFF) | 0xFF000000;
-            }
-        else if (!blend)
-            for (int i = 0; i < count; i++) {
-                uint32_t pixel = from[i];
-                to[i] = (pixel & 0xFF00FF00) | ((pixel & 0xFF) << 16) |
-                        ((pixel >> 16) & 0xFF);
-            }
-        else
-            for (int i = 0; i < count; i++) {
-                uint32_t pixel = from[i];
-                if (swap)
-                    pixel = (pixel & 0xFF00FF00) | ((pixel & 0xFF) << 16) |
-                            ((pixel >> 16) & 0xFF);
-                uint32_t a = pixel >> 24;
-                if (a == 255) {
-                    to[i] = pixel;
-                    continue;
-                }
-                if (pixel == 0)
-                    continue;
-                /* Premultiplied source over: each channel s + d * (1 - a). */
-                uint32_t under = to[i], keep = 255 - a;
-                uint32_t rb = (under & 0x00FF00FF) * keep + 0x00800080;
-                rb = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
-                uint32_t ag = ((under >> 8) & 0x00FF00FF) * keep + 0x00800080;
-                ag = (ag + ((ag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
-                to[i] = pixel + rb + ag;
-            }
-    }
-    return YES;
-}
-
-// The coverage that a sample of a mask image gives to the pixels it covers:
-// the alpha of an image that has one, the value of a gray image, and the
-// inverse of an image mask (whose sample 0 marks the area to paint).
-static uint8_t O2ClipMaskCoverage(O2Image *image, O2argb8u pixel) {
-    if (O2ImageIsMask(image))
-        return 255 - pixel.r;
-
-    switch (O2ImageGetAlphaInfo(image)) {
-    case kO2ImageAlphaPremultipliedLast:
-    case kO2ImageAlphaPremultipliedFirst:
-    case kO2ImageAlphaLast:
-    case kO2ImageAlphaFirst:
-    case kO2ImageAlphaOnly:
-        return pixel.a;
-    default:
-        return (pixel.r + pixel.g + pixel.b) / 3;
-    }
-}
-
-// Clipping to a mask keeps only the area of the mask image, weighted by its
-// coverage, so the result is kept per device pixel and multiplied into what
-// earlier masks left. Where a pixel of the surface falls outside the image
-// nothing is painted.
-static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
-                                              O2ClipPhase *phase)
-{
-    O2Image *image = O2ClipPhaseObject(phase);
-    size_t imageWidth = O2ImageGetWidth(image);
-    size_t imageHeight = O2ImageGetHeight(image);
-    size_t width = O2ImageGetWidth(self->_surface);
-    size_t height = O2ImageGetHeight(self->_surface);
-    O2Rect rect = O2ClipPhaseRect(phase);
-
-    if (width == 0 || height == 0)
-        return;
-
-    if (self->_clipMask == nil) {
-        O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
-
-        self->_clipMask = [[O2Surface alloc] initWithBytes: NULL
-                                                     width: width
-                                                    height: height
-                                          bitsPerComponent: 8
-                                               bytesPerRow: 0
-                                                colorSpace: gray
-                                                bitmapInfo: kO2ImageAlphaNone];
-        O2ColorSpaceRelease(gray);
-        if (self->_clipMask == nil)
-            return;
-        memset(O2SurfaceGetPixelBytes(self->_clipMask), 0xFF,
-               O2SurfaceGetBytesPerRow(self->_clipMask) * height);
-    }
-
-    uint8_t *bytes = O2SurfaceGetPixelBytes(self->_clipMask);
-    size_t bytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
-    O2AffineTransform imageToSurface = createImageToSurfaceTransform(
-            image, rect, O2ClipPhaseTransform(phase));
-    O2AffineTransform surfaceToImage = O2AffineTransformInvert(imageToSurface);
-
-    BOOL degenerate = imageWidth == 0 || imageHeight == 0 ||
-                      rect.size.width == 0 || rect.size.height == 0;
-
-    // The area of the image on the surface, in whole pixels.
-    O2Point corners[4] = {
-        O2PointMake(0, 0), O2PointMake(imageWidth, 0),
-        O2PointMake(imageWidth, imageHeight), O2PointMake(0, imageHeight)};
-    O2Float minX = 0, maxX = 0, minY = 0, maxY = 0;
-    for (int i = 0; i < 4; i++) {
-        O2Point p = O2PointApplyAffineTransform(corners[i], imageToSurface);
-        if (i == 0 || p.x < minX)
-            minX = p.x;
-        if (i == 0 || p.x > maxX)
-            maxX = p.x;
-        if (i == 0 || p.y < minY)
-            minY = p.y;
-        if (i == 0 || p.y > maxY)
-            maxY = p.y;
-    }
-    long x0 = degenerate ? 0 : MAX(0, (long) floor(minX));
-    long x1 = degenerate ? 0 : MIN((long) width, (long) ceil(maxX));
-    long y0 = degenerate ? 0 : MAX(0, (long) floor(minY));
-    long y1 = degenerate ? 0 : MIN((long) height, (long) ceil(maxY));
-
-    O2argb8u *row = malloc(imageWidth * sizeof(O2argb8u));
-    long rowIndex = -1;
-
-    for (long y = 0; y < (long) height; y++) {
-        uint8_t *line = bytes + y * bytesPerRow;
-
-        if (y < y0 || y >= y1) {
-            memset(line, 0, width);
-            continue;
-        }
-        for (long x = 0; x < (long) width; x++) {
-            if (x < x0 || x >= x1) {
-                line[x] = 0;
-                continue;
-            }
-
-            O2Point p = O2PointApplyAffineTransform(
-                    O2PointMake(x + 0.5, y + 0.5), surfaceToImage);
-            long u = (long) floor(p.x);
-            long v = (long) floor(p.y);
-
-            if (u < 0 || v < 0 || u >= (long) imageWidth ||
-                v >= (long) imageHeight)
-            {
-                line[x] = 0;
-                continue;
-            }
-
-            if (v != rowIndex) {
-                O2argb8u *direct =
-                        O2Image_read_argb8u(image, 0, (int) v, row,
-                                            (int) imageWidth);
-                if (direct != NULL)
-                    memcpy(row, direct, imageWidth * sizeof(O2argb8u));
-                rowIndex = v;
-            }
-            line[x] = (line[x] * (unsigned) O2ClipMaskCoverage(image, row[u]) +
-                       127) / 255;
-        }
-    }
-    free(row);
-}
-
-ONYX2D_STATIC void releaseConvertedBytes(void *info, const void *data, size_t size) {
-    free(info);
-}
-
-/* The colour profile an image or surface is interpreted in: its own for the named spaces, sRGB for an unnamed RGB
-   (device) space. Spaces without a profile (device gray, CMYK, indexed ...) are not converted. */
-ONYX2D_STATIC BOOL profileForImageSpace(O2ColorSpaceRef space,
-                                        CFStringRef *name,
-                                        O2ColorProfile *profile)
-{
-    *name = O2ColorSpaceGetName(space);
-    if (*name != NULL)
-        return O2ColorSpaceGetColorProfile(space, profile);
-    if (O2ColorSpaceGetModel(space) != kO2ColorSpaceModelRGB)
-        return NO;
-    *name = CFSTR("kCGColorSpaceSRGB");
-    return O2ColorProfileForName("kCGColorSpaceSRGB", profile);
-}
-
-/* An image drawn into a surface of another profiled space is converted to the surface's space first, as a colour
-   is (see paintFromColor). Returns the converted copy, or NULL when the image can be drawn as it is. The copy is
-   8-bit premultiplied RGBA; for a gray surface every channel holds the converted gray value. */
-ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
-                                                   O2ImageRef image)
-{
-    O2ColorSpaceRef surfaceSpace = O2ImageGetColorSpace(self->_surface);
-    O2ColorSpaceRef imageSpace = O2ImageGetColorSpace(image);
-    CFStringRef surfaceName, imageName;
-    O2ColorProfile surfaceProfile, imageProfile;
-
-    if (imageSpace == NULL || surfaceSpace == NULL || O2ImageGetMask(image) != NULL)
-        return NULL;
-    if (!profileForImageSpace(surfaceSpace, &surfaceName, &surfaceProfile) ||
-        !profileForImageSpace(imageSpace, &imageName, &imageProfile) ||
-        CFEqual(surfaceName, imageName))
-        return NULL;
-
-    size_t width = O2ImageGetWidth(image), height = O2ImageGetHeight(image);
-    if (width == 0 || height == 0 || width > SIZE_MAX / 4 / height)
-        return NULL;
-
-    uint8_t *bytes = malloc(width * height * 4);
-    O2argb32f *span = malloc(width * sizeof(O2argb32f));
-    if (bytes == NULL || span == NULL) {
-        free(bytes);
-        free(span);
-        return NULL;
-    }
-
-    for (size_t y = 0; y < height; y++) {
-        O2argb32f *row = O2Image_read_argb32f(image, 0, (int) y, span, (int) width);
-        if (row == NULL)
-            row = span;
-        uint8_t *out = bytes + y * width * 4;
-
-        for (size_t x = 0; x < width; x++, out += 4) {
-            O2argb32f pixel = row[x];
-            double in[3] = {0, 0, 0}, result[3] = {0, 0, 0};
-
-            if (pixel.a > 0) {
-                in[0] = pixel.r / pixel.a;
-                in[1] = imageProfile.isGray ? 0 : pixel.g / pixel.a;
-                in[2] = imageProfile.isGray ? 0 : pixel.b / pixel.a;
-                O2ColorProfileConvert(&imageProfile, &surfaceProfile, in, result);
-            }
-            if (surfaceProfile.isGray)
-                result[1] = result[2] = result[0];
-            for (int i = 0; i < 3; i++)
-                out[i] = O2ByteFromFloat(RI_CLAMP(result[i], 0.0, 1.0) * pixel.a);
-            out[3] = O2ByteFromFloat(pixel.a);
-        }
-    }
-    free(span);
-
-    O2ColorSpaceRef resultSpace = surfaceProfile.isGray ? O2ColorSpaceCreateDeviceRGB()
-                                                        : O2ColorSpaceRetain(surfaceSpace);
-    O2DataProviderRef provider = O2DataProviderCreateWithData(bytes, bytes, width * height * 4, releaseConvertedBytes);
-    O2ImageRef converted = O2ImageCreate(width, height, 8, 32, width * 4, resultSpace, kO2ImageAlphaPremultipliedLast,
-                                         provider, NULL, O2ImageGetShouldInterpolate(image),
-                                         kO2RenderingIntentDefault);
-    O2DataProviderRelease(provider);
-    O2ColorSpaceRelease(resultSpace);
-    return converted;
-}
-
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
-    O2ImageRef converted = createImageInSurfaceSpace(self, image);
-
-    if (converted != NULL) {
-        [self drawImageAsIs: converted inRect: rect];
-        O2ImageRelease(converted);
-        return;
-    }
-    [self drawImageAsIs: image inRect: rect];
-}
-
-- (void) drawImageAsIs: (O2Image *) image inRect: (O2Rect) rect {
     O2GState *gState = O2ContextCurrentGState(self);
     O2ImageRef softMask = O2ImageGetMask(image);
 
     O2AffineTransform imageToSurface = createImageToSurfaceTransform(
             image, rect, gState->_deviceSpaceTransform);
-    if (drawImagePixelForPixel(self, image, imageToSurface))
-        return;
     O2AffineTransform maskToSurface;
 
     if (softMask == NULL)
@@ -1264,20 +495,14 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
     else
         iq = gState->_interpolationQuality;
 
-    O2SurfaceMode imageMode =
-            O2ImageIsMask(image) ? VG_DRAW_IMAGE_STENCIL : VG_DRAW_IMAGE_NORMAL;
     O2Paint *imagePaint = [[O2Paint_image allocWithZone: NULL]
                    initWithImage: image
                             mask: softMask
-                            mode: imageMode
+                            mode: VG_DRAW_IMAGE_NORMAL
                            paint: paint
             interpolationQuality: iq
                   surfaceToImage: O2AffineTransformInvert(imageToSurface)
                    surfaceToMask: O2AffineTransformInvert(maskToSurface)];
-
-    if (imageMode == VG_DRAW_IMAGE_NORMAL && [imagePaint isKindOfClass: [O2Paint_image class]]) {
-        [(O2Paint_image *)imagePaint setAlpha: gState->_alpha];
-    }
 
     O2ContextSetupPaintAndBlendMode(self, imagePaint, gState->_blendMode);
 
@@ -1312,17 +537,11 @@ void O2RasterizerSetViewport(O2Context_builtin *self, int x, int y, int width,
 }
 
 void O2RasterizerClear(O2Context_builtin *self) {
-    O2RasterizerFreeEdgesFrom(self, EDGES_KEPT);
-    self->_edgeCount = 0;
-}
+    int i;
+    for (i = 0; i < self->_edgeCount; i++)
+        NSZoneFree(NULL, self->_edges[i]);
 
-void O2DContextGetViewport(O2Context_builtin *self, int *x, int *y, int *width,
-                           int *height)
-{
-    *x = self->_vpx;
-    *y = self->_vpy;
-    *width = self->_vpwidth;
-    *height = self->_vpheight;
+    self->_edgeCount = 0;
 }
 
 void O2DContextAddEdge(O2Context_builtin *self, const O2Point v0,
@@ -1341,26 +560,16 @@ void O2DContextAddEdge(O2Context_builtin *self, const O2Point v0,
     if (v0.y >= MaxY && v1.y >= MaxY) // ignore above maxy
         return;
 
+    Edge *edge = NSZoneMalloc(NULL, sizeof(Edge));
     if (self->_edgeCount + 1 >= self->_edgeCapacity) {
         self->_edgeCapacity *= 2;
         self->_edges = NSZoneRealloc(NULL, self->_edges,
                                      self->_edgeCapacity * sizeof(Edge *));
         self->_sortCache =
                 NSZoneRealloc(NULL, self->_sortCache,
-                              self->_edgeCapacity * sizeof(Edge *));
+                              (self->_edgeCapacity / 2 + 1) * sizeof(Edge *));
     }
-
-    Edge *edge;
-
-    if (self->_edgeCount < self->_edgesAllocated)
-        edge = self->_edges[self->_edgeCount];
-    else {
-        edge = NSZoneMalloc(NULL, sizeof(Edge));
-        edge->samples = NULL;
-        edge->samplesCapacity = 0;
-        self->_edges[self->_edgeCount] = edge;
-        self->_edgesAllocated++;
-    }
+    self->_edges[self->_edgeCount] = edge;
     self->_edgeCount++;
 
     if (v0.y < v1.y) { // edge is going upward
@@ -1390,54 +599,6 @@ ONYX2D_STATIC double radicalInverseBase2(unsigned int i) {
         f *= ff;
     }
     return p;
-}
-
-static O2Float samplesCross(O2Context_builtin *self, int o, int a, int b) {
-    return (self->samplesX[a] - self->samplesX[o]) *
-                   (self->samplesY[b] - self->samplesY[o]) -
-           (self->samplesY[a] - self->samplesY[o]) *
-                   (self->samplesX[b] - self->samplesX[o]);
-}
-
-// Finds the samples at the vertices of the convex hull of the sample positions
-// (Andrew's monotone chain). The value an edge gives a sample is linear in the
-// sample's position, so the smallest is at one of them.
-static void O2RasterizerFindSamplesHull(O2Context_builtin *self) {
-    int n = self->numSamples, order[MAX_SAMPLES], hull[2 * MAX_SAMPLES];
-    int i, j, k = 0;
-
-    if (n < 3) {
-        for (i = 0; i < n; i++)
-            self->samplesHull[i] = i;
-        self->samplesHullCount = n;
-        return;
-    }
-    // by x, then y
-    for (i = 0; i < n; i++) {
-        for (j = i; j > 0; j--) {
-            int a = order[j - 1];
-            if (self->samplesX[a] < self->samplesX[i] ||
-                (self->samplesX[a] == self->samplesX[i] &&
-                 self->samplesY[a] <= self->samplesY[i]))
-                break;
-            order[j] = a;
-        }
-        order[j] = i;
-    }
-    for (i = 0; i < n; i++) {
-        while (k >= 2 && samplesCross(self, hull[k - 2], hull[k - 1], order[i]) <= 0)
-            k--;
-        hull[k++] = order[i];
-    }
-    for (i = n - 2, j = k + 1; i >= 0; i--) {
-        while (k >= j && samplesCross(self, hull[k - 2], hull[k - 1], order[i]) <= 0)
-            k--;
-        hull[k++] = order[i];
-    }
-    // the last is the first again
-    for (i = 0; i < k - 1; i++)
-        self->samplesHull[i] = hull[i];
-    self->samplesHullCount = k - 1;
 }
 
 void O2RasterizerSetShouldAntialias(O2Context_builtin *self, BOOL antialias,
@@ -1479,14 +640,10 @@ void O2RasterizerSetShouldAntialias(O2Context_builtin *self, BOOL antialias,
     self->samplesDeltaY = ((O2Float)(1.0f)) / (O2Float) numberOfSamples;
 
     int i;
-    O2Float sampleY = self->samplesInitialY;
-
-    for (i = 0; i < numberOfSamples; i++, sampleY += self->samplesDeltaY) {
+    for (i = 0; i < numberOfSamples; i++) {
         self->samplesX[i] = (O2Float) radicalInverseBase2(i);
-        self->samplesY[i] = sampleY;
         self->samplesWeight = MAX_SAMPLES / numberOfSamples;
     }
-    O2RasterizerFindSamplesHull(self);
 }
 
 ONYX2D_STATIC void O2ApplyCoverageAndMaskToSpan_largb32f_PRE(O2argb32f *dst,
@@ -1575,15 +732,6 @@ ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpan8888_Copy(
 
     if (direct != NULL)
         dst = direct;
-
-    O2argb8u solid;
-
-    if (O2PaintGetSolidColor_argb8u_PRE(paint, &solid)) {
-        O2argb8u_copy_solid_by_coverage(solid, dst, coverage, length);
-        if (direct == NULL)
-            O2SurfaceWriteSpan_argb8u_PRE(surface, x, y, dst, length);
-        return;
-    }
 
     O2argb8u *src = __builtin_alloca(length * sizeof(O2argb8u));
 
@@ -1708,23 +856,33 @@ O2RasterizeWriteCoverageSpanffff(O2Surface *surface, O2Surface *mask,
     }
 }
 
-// The row, counted from firstY, whose scan loads an edge whose lowest point is
-// at y: the first whose top is above y. Rows from ylimit on are never scanned.
-ONYX2D_STATIC_INLINE int edgeLoadRow(O2Float y, int firstY, int ylimit) {
-    if (!(y >= firstY + 1))
-        return 0;
-    if (y >= ylimit)
-        return ylimit - firstY;
-    return (int) floor(y) - firstY;
-}
+ONYX2D_STATIC_INLINE void sortEdgesByMinY(Edge **edges, int count, Edge **B) {
+    int h, i, j, k, l, m, n = count;
+    Edge *A;
 
-// The column of an edge's leftmost point on a scanline, at least the viewport's left edge. Coordinates beyond int's
-// range stop at a column right of every surface, so the edge is skipped there instead of overflowing to a column
-// left of the winding buffer.
-ONYX2D_STATIC_INLINE int edgeMinX(O2Float minx, int vpx) {
-    if (!(minx > vpx))
-        return vpx;
-    return minx < INT_MAX / 2 ? (int) minx : INT_MAX / 2;
+    for (h = 1; h < n; h += h) {
+        for (m = n - 1 - h; m >= 0; m -= h + h) {
+            l = m - h + 1;
+            if (l < 0)
+                l = 0;
+
+            for (i = 0, j = l; j <= m; i++, j++)
+                B[i] = edges[j];
+
+            for (i = 0, k = l; k < j && j <= m + h; k++) {
+                A = edges[j];
+                if (A->v0.y > B[i]->v0.y)
+                    edges[k] = B[i++];
+                else {
+                    edges[k] = A;
+                    j++;
+                }
+            }
+
+            while (k < j)
+                edges[k++] = B[i++];
+        }
+    }
 }
 
 ONYX2D_STATIC_INLINE void initEdgeForAET(O2Context_builtin *self, Edge *edge,
@@ -1755,48 +913,33 @@ ONYX2D_STATIC_INLINE void initEdgeForAET(O2Context_builtin *self, Edge *edge,
     O2Float autoex = RI_CLAMP(edge->exPre, edge->bminx, edge->bmaxx);
     O2Float minx = RI_MIN(autosx, autoex);
 
-    edge->minx = edgeMinX(minx, self->_vpx);
-
-    O2Float normalX = edge->v0.y - edge->v1.y;
-    O2Float normalY = edge->v0.x - edge->v1.x;
-    O2Float min = INFINITY;
-    int i;
-
-    for (i = 0; i < self->samplesHullCount; i++) {
-        int sample = self->samplesHull[i];
-        O2Float value = self->samplesY[sample] * normalY -
-                        self->samplesX[sample] * normalX;
-
-        min = MIN(min, value);
-    }
-    // less a margin far larger than the rounding of the values: a smaller
-    // bound only makes the fill look at a pixel's samples one by one more often
-    edge->minSample = min - (fabs(normalX) + fabs(normalY)) * 1e-5;
-    edge->samplesReady = NO;
-}
-
-// The value the edge gives each sample: a sample is right of the edge in a
-// pixel if this is at least the pixel's value (pcxnormal in the fill).
-ONYX2D_STATIC_INLINE BOOL edgeSetupSamples(O2Context_builtin *self, Edge *edge) {
-    int i, numberOfSamples = self->numSamples;
-
-    if (edge->samplesCapacity < numberOfSamples) {
-        NSZoneFree(NULL, edge->samples);
-        edge->samples = NSZoneMalloc(NULL, sizeof(O2Float) * numberOfSamples);
-        edge->samplesCapacity = edge->samples != NULL ? numberOfSamples : 0;
-        if (edge->samples == NULL)
-            return NO;
-    }
+    edge->minx = MAX(self->_vpx, minx);
+    edge->samples = NSZoneMalloc(NULL, sizeof(O2Float) * self->numSamples);
 
     O2Float *pre = edge->samples;
-    const O2Float *samplesX = self->samplesX, *samplesY = self->samplesY;
+    int i, numberOfSamples = self->numSamples;
+    O2Float sampleY = self->samplesInitialY;
+    O2Float deltaY = self->samplesDeltaY;
+    O2Float *samplesX = self->samplesX;
+
     O2Float normalX = edge->v0.y - edge->v1.y;
     O2Float normalY = edge->v0.x - edge->v1.x;
+    O2Float min = 0, max = 0;
 
-    for (i = 0; i < numberOfSamples; i++)
-        pre[i] = samplesY[i] * normalY - samplesX[i] * normalX;
-    edge->samplesReady = YES;
-    return YES;
+    for (i = 0; i < numberOfSamples; sampleY += deltaY, samplesX++, i++) {
+        O2Float value = sampleY * normalY - *samplesX * normalX;
+
+        *pre++ = value;
+
+        if (i == 0)
+            min = max = value;
+        else {
+            min = MIN(min, value);
+            max = MAX(max, value);
+        }
+    }
+    edge->minSample = min;
+    edge->maxSample = max;
 }
 
 ONYX2D_STATIC_INLINE void incrementEdgeForAET(Edge *edge, int vpx) {
@@ -1807,36 +950,11 @@ ONYX2D_STATIC_INLINE void incrementEdgeForAET(Edge *edge, int vpx) {
     O2Float autoex = RI_CLAMP(edge->exPre, edge->bminx, edge->bmaxx);
     O2Float minx = RI_MIN(autosx, autoex);
 
-    edge->minx = edgeMinX(minx, vpx);
+    edge->minx = MAX(vpx, minx);
 }
 
-// The number of samples of row scany whose position is below y. The samples
-// of a row are at scany + samplesY[k], in order: the positions that stepping by
-// samplesDeltaY from the first gives, as all are multiples of
-// 1 / (2 * numSamples), a power of two, which O2Float holds exactly while
-// scany * 2 * numSamples is below 2^53 (2^24 where O2Float is a float).
-// Finding the first at or above y from its estimate saves going through the
-// samples one by one for every edge in every row.
-ONYX2D_STATIC_INLINE int samplesBelow(O2Context_builtin *self, int scany,
-                                      O2Float y)
-{
-    const O2Float *samplesY = self->samplesY;
-    int n = self->numSamples;
-
-    if (!(scany + samplesY[0] < y))
-        return 0;
-    if (scany + samplesY[n - 1] < y)
-        return n;
-
-    O2Float estimate = (y - (scany + samplesY[0])) / self->samplesDeltaY;
-    int k = estimate < n ? (int) estimate + 1 : n - 1;
-
-    k = MIN(MAX(k, 1), n - 1);
-    while (k > 1 && !(scany + samplesY[k - 1] < y))
-        k--;
-    while (scany + samplesY[k] < y)
-        k++;
-    return k;
+ONYX2D_STATIC_INLINE void removeEdgeFromAET(Edge *edge) {
+    NSZoneFree(NULL, edge->samples);
 }
 
 typedef struct CoverageNode {
@@ -1856,115 +974,23 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
     CoverageNode *freeCoverage = NULL;
     CoverageNode *currentCoverage = NULL;
 
-    // The shortcuts for the usual blend modes paint a whole span with one
-    // coverage; with a mask clipping the context the span is blended pixel by
-    // pixel.
-    void (*writeCoverage)() = self->_writeCoverageFunction;
-    void (*blendFunction)() = self->_blendFunction;
-    if (mask != nil && self->_writeCoverage_argb8u_PRE != NULL &&
-        self->_blend_argb8u_PRE != NULL)
-    {
-        writeCoverage = O2RasterizeWriteCoverageSpan8888;
-        blendFunction = self->_blend_argb8u_PRE;
-    }
+    sortEdgesByMinY(edges, edgeCount, self->_sortCache);
 
     int ylimit = self->_vpy + self->_vpheight;
     int xlimit = self->_vpx + self->_vpwidth;
-    int firstY = self->_vpy;
-
-    // Only the rows and columns the edges reach can change. Scanning the whole
-    // viewport made the time to fill a small path grow with the size of the
-    // surface: the edges that cover part of a row add their winding to every
-    // pixel to the right of them up to the viewport's edge.
-    if (edgeCount > 0) {
-        O2Float minY = edges[0]->v0.y, maxY = edges[0]->v1.y, maxX = -INFINITY;
-        int i;
-
-        for (i = 0; i < edgeCount; i++) {
-            // QUIRK: a fill of a path with an infinite or NaN coordinate paints
-            // nothing. Not documented. Evidence: black-box observation of the
-            // result on macOS 10.14.4 and 26.7.3 (tier 2; the same on both).
-            // Test: tests/onyx2d-quirk-fill-non-finite-coordinate.c
-            // Without it the bounds below depend on the order of the edges, as
-            // NaN compares false in MIN and MAX, and the fill painted a large
-            // shape for such a path.
-            if (!isfinite(edges[i]->v0.x) || !isfinite(edges[i]->v0.y) ||
-                !isfinite(edges[i]->v1.x) || !isfinite(edges[i]->v1.y))
-                return;
-            minY = MIN(minY, MIN(edges[i]->v0.y, edges[i]->v1.y));
-            maxY = MAX(maxY, MAX(edges[i]->v0.y, edges[i]->v1.y));
-            maxX = MAX(maxX, MAX(edges[i]->v0.x, edges[i]->v1.x));
-        }
-        if (minY > firstY)
-            firstY = MAX(self->_vpy, (int) floor(minY));
-        if (maxY + 1 < ylimit)
-            ylimit = MAX(firstY, (int) ceil(maxY) + 1);
-        // one pixel more than the rightmost vertex for the pixel it lies in
-        if (maxX + 2 < xlimit)
-            xlimit = MAX(self->_vpx, (int) ceil(maxX) + 2);
-    }
-
-    // The edges in the order of the rows that load them, in any order within a
-    // row (the windings they add do not depend on it): sorting them by their
-    // lowest point took a good part of the time of filling the many small paths
-    // of strokes.
-    ylimit = MAX(ylimit, firstY);
-    int rows = ylimit - firstY;
-    if (rows + 2 > self->_rowEdgeEndCount) {
-        free(self->_rowEdgeEnd);
-        self->_rowEdgeEnd = malloc((rows + 2) * sizeof(int));
-        self->_rowEdgeEndCount = rows + 2;
-        if (self->_rowEdgeEnd == NULL) {
-            self->_rowEdgeEndCount = 0;
-            return;
-        }
-    }
-    int *rowEdgeEnd = self->_rowEdgeEnd;
-    {
-        Edge **sorted = self->_sortCache;
-        int i, row;
-
-        memset(rowEdgeEnd, 0, (rows + 2) * sizeof(int));
-        for (i = 0; i < edgeCount; i++)
-            rowEdgeEnd[edgeLoadRow(edges[i]->v0.y, firstY, ylimit) + 1]++;
-        for (row = 1; row < rows + 2; row++)
-            rowEdgeEnd[row] += rowEdgeEnd[row - 1];
-        // each row's start becomes its end
-        for (i = 0; i < edgeCount; i++)
-            sorted[rowEdgeEnd[edgeLoadRow(edges[i]->v0.y, firstY, ylimit)]++] =
-                    edges[i];
-        memcpy(edges, sorted, edgeCount * sizeof(Edge *));
-    }
 
     Edge *activeRoot = NULL;
     int nextAvailableEdge = 0;
 
     int scany;
 
-    // a value for every sample of every pixel up to the right of the viewport
-    size_t carryCount = (size_t) (self->_vpx + self->_vpwidth)
-                        << self->sampleSizeShift;
-    if (carryCount > self->_windingCarryCount) {
-        free(self->_windingCarry);
-        self->_windingCarry = calloc(carryCount, sizeof(int));
-        self->_windingCarryCount = carryCount;
-        if (self->_windingCarry == NULL) {
-            self->_windingCarryCount = 0;
-            return;
-        }
-    }
-
     int *winding = self->_winding;
-    int *windingCarry = self->_windingCarry;
-    // the winding carried to each sample of the pixel the accumulation of a row
-    // is at
-    int carried[MAX_SAMPLES];
     int numberOfSamples = self->numSamples;
     int shiftNumberOfSamples = self->sampleSizeShift;
     int totalActiveEdges = 0;
     int totalActiveVerticalEdgesFullCoverage = 0;
 
-    for (scany = firstY; scany < ylimit; scany++) {
+    for (scany = self->_vpy; scany < ylimit; scany++) {
         Edge *edge, *previous = NULL;
         int unchangedActiveEdges = 1;
 
@@ -1996,6 +1022,7 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                 if (edge->isVertical && edge->isFullCoverage)
                     totalActiveVerticalEdgesFullCoverage--;
 
+                removeEdgeFromAET(edge);
                 if (previous == NULL)
                     activeRoot = edge->next;
                 else
@@ -2004,9 +1031,12 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         }
 
         // load more available edges
-        for (; nextAvailableEdge < rowEdgeEnd[scany - firstY];
-             nextAvailableEdge++) {
+        for (; nextAvailableEdge < edgeCount; nextAvailableEdge++) {
             edge = edges[nextAvailableEdge];
+
+            if (edge->v0.y >= (scany + 1))
+                break;
+
             unchangedActiveEdges = 0;
             edge->next = activeRoot;
             activeRoot = edge;
@@ -2038,9 +1068,9 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         NSLog(@"xlimit=%d,ylimit=%d",xlimit,ylimit);
         }
 #endif
-                    writeCoverage(surface, mask, paint, node->scanx, scany,
-                                  node->coverage, node->length,
-                                  blendFunction);
+                    self->_writeCoverageFunction(
+                            surface, mask, paint, node->scanx, scany,
+                            node->coverage, node->length, self->_blendFunction);
                 }
                 continue;
             }
@@ -2048,7 +1078,6 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 
         int minx = xlimit, maxx = 0;
         int *increase = self->_increase;
-        int rowHasCarry = 0;
 
         for (edge = activeRoot; edge != NULL; edge = edge->next) {
             if (edge->minx >= xlimit) {
@@ -2056,15 +1085,30 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                 continue;
             }
 
-            // the samples of the row the edge spans
-            int belowY = samplesBelow(self, scany, edge->v0.y);
-            int aboveY = (scany + 1 < edge->v1.y)
-                                 ? numberOfSamples
-                                 : samplesBelow(self, scany, edge->v1.y);
+            O2Float deltaY = self->samplesDeltaY;
+            O2Float scanFloatY = scany + self->samplesInitialY;
+            O2Float v0y = edge->v0.y;
+            O2Float v1y = edge->v1.y;
+
+            int belowY = 0;
+            int aboveY;
+
+            for (; scanFloatY < v0y && belowY < numberOfSamples;
+                 scanFloatY += deltaY)
+                belowY++;
+
+            if (scany + 1 < v1y)
+                aboveY = numberOfSamples;
+            else {
+                aboveY = belowY;
+                for (; scanFloatY < v1y && aboveY < numberOfSamples;
+                     scanFloatY += deltaY)
+                    aboveY++;
+            }
 
             // it is possible for the edge to be inside the scanline a tiny bit
             // and below/above first/last sample, skip it
-            if (aboveY <= belowY)
+            if (aboveY - belowY == 0)
                 continue;
 
             int direction = edge->direction;
@@ -2079,43 +1123,47 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 
             int *windptr = winding + (scanx << shiftNumberOfSamples);
 
+            O2Float *pre = edge->samples;
+
             for (;; pcxnormal += normalX, windptr += numberOfSamples) {
+                /*
+                  Some edges do have pcxnormal>edge->maxSample when the normalX
+                  is less than zero we should be able to eliminate that
+                  condition prior to the loop to avoid an iteration.
+
+                  For now they just end up in the general loop
+                 */
 
                 if (increase[scanx] == INT_MAX)
                     increase[scanx] = 0;
 
                 if (pcxnormal <= edge->minSample) {
-                    // The edge is left of every sample of this pixel, and so of
-                    // every pixel to its right (pcxnormal only decreases): it
-                    // adds the same winding to all of them, which the
-                    // accumulation of the row carries. Writing it to each of
-                    // them made filling take time in proportion to the number
-                    // of edges times the width of the path, as the short edges
-                    // a curve is cut into mostly end within a row.
-                    if (belowY == 0 && aboveY == numberOfSamples)
+                    windptr[belowY] += direction;
+
+                    if (aboveY != numberOfSamples)
+                        windptr[aboveY] -= direction;
+                    else if (belowY == 0) {
                         increase[scanx] += direction;
-                    else {
-                        int *carry =
-                                windingCarry + (scanx << shiftNumberOfSamples);
-                        int idx;
-
-                        for (idx = belowY; idx < aboveY; idx++)
-                            carry[idx] += direction;
-                        rowHasCarry = 1;
-                    }
-                    break;
-                } else {
-                    if (!edge->samplesReady && !edgeSetupSamples(self, edge))
                         break;
+                    }
+                } else {
+                    int idx = belowY;
 
-                    // The samples right of the edge add its winding. Without a
-                    // branch, as the order of the samples alternates them left
-                    // and right of an edge.
-                    const O2Float *pre = edge->samples;
-                    int idx;
+                    while (idx < aboveY) {
+                        if (pcxnormal <= pre[idx]) {
+                            windptr[idx] += direction;
+                            windptr[idx + 1] -= direction;
+                        }
 
-                    for (idx = belowY; idx < aboveY; idx++)
-                        windptr[idx] += (pcxnormal <= pre[idx]) ? direction : 0;
+                        idx++;
+                    }
+
+                    if (aboveY == numberOfSamples) {
+                        // if we overwrote past the last value, undo it, this is
+                        // cheaper than not writing it
+                        if (pcxnormal <= pre[idx - 1])
+                            windptr[idx] += direction;
+                    }
                 }
 
                 scanx++;
@@ -2136,9 +1184,11 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                 break;
             }
 
-        // the winding of every sample from the pixels left of the one the
-        // accumulation is at
         int accum = 0;
+
+        int *windptr = winding +
+                       ((increase - self->_increase) << shiftNumberOfSamples);
+        int *windend = windptr + numberOfSamples;
 
         CoverageNode *node;
         for (node = currentCoverage; node != NULL;) {
@@ -2149,38 +1199,26 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         }
         currentCoverage = NULL;
 
-        if (rowHasCarry)
-            memset(carried, 0, numberOfSamples * sizeof(int));
-
-        // Each sample's winding is the sum of what the edges added to it, to
-        // its pixel and to the pixels left of it: no step depends on the
-        // sample before, so the loops can work on several samples at once.
         for (; increase < maxAdvance;) {
+            int total = accum;
             int coverage = 0;
-            int *windptr = winding +
-                           ((increase - self->_increase) << shiftNumberOfSamples);
-            int idx;
 
-            accum += *increase;
-            if (rowHasCarry) {
-                int *carry = windingCarry + (windptr - winding);
-
-                for (idx = 0; idx < numberOfSamples; idx++) {
-                    carried[idx] += carry[idx];
-                    carry[idx] = 0;
-                    windptr[idx] += carried[idx];
-                }
-            }
             if (fillRuleMask == 1) {
-                for (idx = 0; idx < numberOfSamples; idx++) {
-                    coverage += (accum + windptr[idx]) & 0x01;
-                    windptr[idx] = 0;
-                }
+                do {
+                    total += *windptr;
+
+                    coverage += (total & 0x01);
+
+                    *windptr++ = 0;
+                } while (windptr < windend);
             } else {
-                for (idx = 0; idx < numberOfSamples; idx++) {
-                    coverage += (accum + windptr[idx]) != 0;
-                    windptr[idx] = 0;
-                }
+                do {
+                    total += *windptr;
+
+                    coverage += total ? 1 : 0;
+
+                    *windptr++ = 0;
+                } while (windptr < windend);
             }
 
             int *advance = increase + 1;
@@ -2213,6 +1251,10 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                 node->length = (advance - increase);
             }
 
+            windend += (advance - increase) << shiftNumberOfSamples;
+            windptr = windend - numberOfSamples;
+
+            accum += *increase;
             *increase = INT_MAX;
             increase = advance;
         }
@@ -2226,10 +1268,14 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         NSLog(@"xlimit=%d,ylimit=%d",xlimit,ylimit);
         }
 #endif
-            writeCoverage(surface, mask, paint, node->scanx, scany,
-                          node->coverage, node->length, blendFunction);
+            self->_writeCoverageFunction(surface, mask, paint, node->scanx,
+                                         scany, node->coverage, node->length,
+                                         self->_blendFunction);
         }
     }
+
+    for (; activeRoot != NULL; activeRoot = activeRoot->next)
+        removeEdgeFromAET(activeRoot);
 
     CoverageNode *node, *next;
     for (node = freeCoverage; node != NULL; node = next) {
@@ -2243,7 +1289,8 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 }
 
 void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask) {
-    O2Image *mask = self->_clipMask;
+    O2Image *mask =
+            (self->_clipContext != nil) ? self->_clipContext->_surface : nil;
     O2Surface *surface;
 
     if ([self->_layerStack count] > 0)
@@ -2359,7 +1406,6 @@ void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self, O2PaintRef paint,
         break;
 
     case kO2BlendModeSourceAtop:
-        self->_blend_argb8u_PRE = O2BlendSpanSourceAtop_8888;
         self->_blend_argb32f_PRE = O2BlendSpanSourceAtop_ffff;
         break;
 

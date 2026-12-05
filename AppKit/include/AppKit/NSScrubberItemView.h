@@ -18,24 +18,31 @@
  */
 
 #import <AppKit/NSView.h>
-#import <AppKit/AppKitIvarLayout.h>
+
+@class NSScrubberLayoutAttributes, NSTextField;
 
 @interface NSScrubberArrangedView : NSView {
-    NS_LEGACY_IVAR_PAD(_NSScrubberArrangedViewReserved, 20)
+    BOOL _selected;
+    BOOL _highlighted;
 }
+
+- (BOOL) isSelected;
+- (void) setSelected: (BOOL) flag;
+- (BOOL) isHighlighted;
+- (void) setHighlighted: (BOOL) flag;
+- (void) applyLayoutAttributes: (NSScrubberLayoutAttributes *) layoutAttributes;
+
 @end
 
-@interface NSScrubberItemView : NSScrubberArrangedView {
-    NS_LEGACY_IVAR_PAD(_NSScrubberItemViewReserved, 32)
-}
+@interface NSScrubberItemView : NSScrubberArrangedView
 @end
 
 @interface NSScrubberTextItemView : NSScrubberItemView {
-    NS_LEGACY_IVAR_PAD(_NSScrubberTextItemViewReserved, 20)
+    NSTextField *_textField;
 }
-@end
 
-@interface NSScrubberImageItemView : NSScrubberItemView {
-    NS_LEGACY_IVAR_PAD(_NSScrubberImageItemViewReserved, 24)
-}
+- (NSTextField *) textField;
+- (NSString *) title;
+- (void) setTitle: (NSString *) title;
+
 @end

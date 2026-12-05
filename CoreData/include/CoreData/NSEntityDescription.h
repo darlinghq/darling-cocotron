@@ -18,22 +18,25 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/Foundation.h>
 
-@class NSManagedObject, NSManagedObjectContext, NSManagedObjectModel,
+@class NSExpression, NSManagedObject, NSManagedObjectContext, NSManagedObjectModel,
         NSPropertyDescription, NSAttributeDescription;
 
-@interface NSEntityDescription : NSObject <NSCoding, NSCopying> {
+@interface NSEntityDescription : NSObject {
     NSString *_className;
     NSString *_name;
     NSManagedObjectModel *_model;
     NSMutableDictionary *_properties;
     NSMutableDictionary *_subentities;
-    NSArray *_subentityOrder;
     NSEntityDescription *_superentity;
     NSDictionary *_userInfo;
     id _versionHashModifier;
     NSMutableDictionary *_selectorPropertyMap;
     BOOL _isAbstract;
     BOOL _hasBeenInstantiated;
+    NSArray *_darlingIndexes;
+    NSArray *_darlingCompoundIndexes;
+    NSArray *_darlingUniquenessConstraints;
+    NSExpression *_darlingCoreSpotlightDisplayNameExpression;
 }
 
 - (BOOL) _hasBeenInstantiated;
@@ -59,6 +62,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setProperties: (NSArray *) value;
 - (void) setSubentities: (NSArray *) value;
 - (void) setUserInfo: (NSDictionary *) value;
+
+- (NSString *) versionHashModifier;
+- (void) setVersionHashModifier: (NSString *) value;
+- (NSArray *) indexes;
+- (void) setIndexes: (NSArray *) value;
+- (NSArray *) compoundIndexes;
+- (void) setCompoundIndexes: (NSArray *) value;
+- (NSArray *) uniquenessConstraints;
+- (void) setUniquenessConstraints: (NSArray *) value;
+- (NSExpression *) coreSpotlightDisplayNameExpression;
+- (void) setCoreSpotlightDisplayNameExpression: (NSExpression *) value;
 
 - (NSEntityDescription *) superentity;
 - (NSDictionary *) subentitiesByName;

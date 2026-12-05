@@ -22,20 +22,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSRaise.h>
-#import <objc/runtime.h>
-
-// macOS instantiates the custom class of a nib object even when it is not a subclass of the
-// object's class, such as an NSView subclass set on an image view. The custom class is used
-// here as long as it descends from one of the original class's ancestors below the root
-// class, so a stub class that only descends from NSObject is still replaced by the original.
-static BOOL usableCustomClass(Class custom, Class original) {
-    if ([custom isSubclassOfClass: original])
-        return YES;
-    for (Class c = original; c != Nil && class_getSuperclass(c) != Nil; c = class_getSuperclass(c))
-        if ([custom isSubclassOfClass: c])
-            return YES;
-    return NO;
-}
 
 @implementation NSClassSwapper
 
@@ -50,31 +36,11 @@ static BOOL usableCustomClass(Class custom, Class original) {
 }
 
 - (id) initWithCoder: (NSCoder *) coder {
-    if ([coder allowsKeyedCoding]) {
-        _className = [[coder decodeObjectForKey: @"NSClassName"] retain];
-        _originalClassName =
-                [[coder decodeObjectForKey: @"NSOriginalClassName"] retain];
-    } else {
-        // NSArchiver (typedstream) nibs, as written by Interface Builder before
-        // keyed nibs: the custom class name as a string, then the class of the
-        // standard object it stands in for, then that object's own encoding.
-        NSString *className = nil;
-        Class originalClass = Nil;
-
-        [coder decodeValuesOfObjCTypes: "@#", &className, &originalClass];
-        _className = className;
-        _originalClassName = [NSStringFromClass(originalClass) retain];
-    }
+    _className = [[coder decodeObjectForKey: @"NSClassName"] retain];
+    _originalClassName =
+            [[coder decodeObjectForKey: @"NSOriginalClassName"] retain];
 
     Class class = NSClassFromString(_className);
-    Class original = NSClassFromString(_originalClassName);
-
-    if (original != Nil &&
-        (class == Nil || !usableCustomClass(class, original))) {
-        NSLog(@"NSClassSwapper: %@ is not a known %@ subclass, using %@",
-              _className, _originalClassName, _originalClassName);
-        class = original;
-    }
 
     if (class == Nil) {
         [NSException raise: NSInvalidArgumentException

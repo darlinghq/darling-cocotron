@@ -18,36 +18,38 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
-#import <AppKit/NSUserInterfaceItemIdentification.h>
+#import <Foundation/NSLayoutAnchor.h>
+#import <AppKit/NSLayoutConstraint.h>
 
-@class NSView, NSLayoutDimension, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor;
+@class NSView;
 
-@interface NSLayoutGuide : NSObject <NSCoding, NSUserInterfaceItemIdentification> {
-    NSRect _frame;
-    NSView *_owningView;
+@interface NSLayoutGuide : NSObject <NSCoding> {
     NSString *_identifier;
-    NS_LEGACY_IVAR_PAD(_NSLayoutGuideReserved, 68)
+    NSView *_owningView;
+    NSRect _frame;
 }
 
-- (instancetype) init;
-- (instancetype) initWithCoder: (NSCoder *) coder;
-- (void) encodeWithCoder: (NSCoder *) coder;
+- (NSView *) owningView;
+- (void) setOwningView: (NSView *) view;
+- (NSRect) frame;
 
-@property (assign) NSView *owningView;
-@property (copy) NSString *identifier;
-@property (readonly) NSRect frame;
+- (NSString *) identifier;
+- (void) setIdentifier: (NSString *) identifier;
 
-@property (readonly, retain) NSLayoutDimension *widthAnchor;
-@property (readonly, retain) NSLayoutDimension *heightAnchor;
-@property (readonly, retain) NSLayoutXAxisAnchor *leadingAnchor;
-@property (readonly, retain) NSLayoutXAxisAnchor *trailingAnchor;
-@property (readonly, retain) NSLayoutXAxisAnchor *leftAnchor;
-@property (readonly, retain) NSLayoutXAxisAnchor *rightAnchor;
-@property (readonly, retain) NSLayoutXAxisAnchor *centerXAnchor;
-@property (readonly, retain) NSLayoutYAxisAnchor *topAnchor;
-@property (readonly, retain) NSLayoutYAxisAnchor *bottomAnchor;
-@property (readonly, retain) NSLayoutYAxisAnchor *centerYAnchor;
+- (NSLayoutAnchor *) leadingAnchor;
+- (NSLayoutAnchor *) trailingAnchor;
+- (NSLayoutAnchor *) leftAnchor;
+- (NSLayoutAnchor *) rightAnchor;
+- (NSLayoutAnchor *) topAnchor;
+- (NSLayoutAnchor *) bottomAnchor;
+- (NSLayoutDimension *) widthAnchor;
+- (NSLayoutDimension *) heightAnchor;
+- (NSLayoutAnchor *) centerXAnchor;
+- (NSLayoutAnchor *) centerYAnchor;
+
+- (BOOL) hasAmbiguousLayout;
+- (NSArray *) constraintsAffectingLayoutForOrientation:
+        (NSLayoutConstraintOrientation) orientation;
 
 @end

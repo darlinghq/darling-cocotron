@@ -17,29 +17,21 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSCell.h>
 
-// Legacy ObjC ABI (i386): instance size must stay 0x24, Apple's; these ivars
-// sit at Apple's offsets. New state needs an extra ivars struct
-// (AppKitIvarLayout.h), never a new ivar.
-NS_ASSUME_NONNULL_BEGIN
-
 @interface NSActionCell : NSCell {
-    NSInteger _tag;
+    NSView *_controlView;
     id _target;
     SEL _action;
-    NSView *_controlView;
+    NSInteger _tag;
 }
 
-- (nullable id) target;
-- (nullable SEL) action;
+- target;
+- (SEL) action;
 - (NSInteger) tag;
 
-- (void) setTarget: (nullable id) target;
-- (void) setAction: (nullable SEL) action;
+- (void) setTarget: target;
+- (void) setAction: (SEL) action;
 - (void) setTag: (NSInteger) tag;
 
 @end
-
-NS_ASSUME_NONNULL_END

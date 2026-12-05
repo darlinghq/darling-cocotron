@@ -17,90 +17,75 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSScroller.h>
 #import <Foundation/NSString.h>
 
-@class NSClipView, NSScroller, NSColor, NSRulerView;
-
-NS_ASSUME_NONNULL_BEGIN
-
-APPKIT_EXPORT NSString *const NSScrollViewDidEndLiveScrollNotification;
-APPKIT_EXPORT NSString *const NSScrollViewWillStartLiveScrollNotification;
-APPKIT_EXPORT NSString *const NSScrollViewDidLiveScrollNotification;
-
 typedef NS_ENUM(NSInteger, NSScrollElasticity) {
     NSScrollElasticityAutomatic = 0,
     NSScrollElasticityNone = 1,
-    NSScrollElasticityAllowed = 2,
+    NSScrollElasticityAllowed = 2
 };
 
 typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
     NSScrollViewFindBarPositionAboveHorizontalRuler = 0,
     NSScrollViewFindBarPositionAboveContent = 1,
-    NSScrollViewFindBarPositionBelowContent = 2,
+    NSScrollViewFindBarPositionBelowContent = 2
 };
 
-// Legacy ObjC ABI (i386): instance size must stay 0x78, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
+@class NSClipView, NSScroller, NSColor, NSRulerView;
+
+APPKIT_EXPORT NSString *const NSScrollViewDidEndLiveScrollNotification;
+APPKIT_EXPORT NSString *const NSScrollViewWillStartLiveScrollNotification;
+APPKIT_EXPORT NSString *const NSScrollViewDidLiveScrollNotification;
+
 @interface NSScrollView : NSView {
-    NSScroller *_verticalScroller;
-    NSScroller *_horizontalScroller;
     NSClipView *_clipView;
     NSClipView *_headerClipView;
     NSView *_cornerView;
-    NS_LEGACY_IVAR_PAD(_NSScrollViewReserved1, 16)
-    NS_EXTRA_IVARS_BEGIN(NSScrollView)
-        NSRulerView *_horizontalRuler;
-        NSRulerView *_verticalRuler;
-        NSColor *_backgroundColor;
-        CGFloat _verticalLineScroll;
-        CGFloat _verticalPageScroll;
-        CGFloat _horizontalLineScroll;
-        CGFloat _horizontalPageScroll;
-        int _borderType;
-        BOOL _drawsBackground;
-        BOOL _hasVerticalScroller;
-        BOOL _hasHorizontalScroller;
-        BOOL _hasHorizontalRuler;
-        BOOL _hasVerticalRuler;
-        BOOL _rulersVisible;
-        BOOL _scrollsDynamically;
-        BOOL _autohidesScrollers;
-        NSCursor *_documentCursor;
-        BOOL _allowsMagnification;
-        CGFloat _magnification;
-        CGFloat _minMagnification;
-        CGFloat _maxMagnification;
-        NSScrollerKnobStyle _scrollerKnobStyle;
-        NSScrollElasticity _horizontalScrollElasticity;
-        NSScrollElasticity _verticalScrollElasticity;
-        NSScrollerStyle _scrollerStyle;
-        BOOL _usesPredominantAxisScrolling;
-        NSInteger _allowedPocketEdges;
-    NS_EXTRA_IVARS_END(NSScrollView)
+    NSScroller *_verticalScroller;
+    NSScroller *_horizontalScroller;
+    NSRulerView *_horizontalRuler;
+    NSRulerView *_verticalRuler;
+    NSColor *_backgroundColor;
+    CGFloat _verticalLineScroll;
+    CGFloat _verticalPageScroll;
+    CGFloat _horizontalLineScroll;
+    CGFloat _horizontalPageScroll;
+    int _borderType;
+    BOOL _drawsBackground;
+    BOOL _hasVerticalScroller;
+    BOOL _hasHorizontalScroller;
+    BOOL _hasHorizontalRuler;
+    BOOL _hasVerticalRuler;
+    BOOL _rulersVisible;
+    BOOL _scrollsDynamically;
+    BOOL _autohidesScrollers;
+    NSCursor *_documentCursor;
+    BOOL _allowsMagnification;
+    CGFloat _magnification;
+    CGFloat _minMagnification;
+    CGFloat _maxMagnification;
+    NSEdgeInsets _contentInsets;
+    NSEdgeInsets _scrollerInsets;
+    BOOL _automaticallyAdjustsContentInsets;
+    NSScrollerStyle _scrollerStyle;
+    NSScrollerKnobStyle _scrollerKnobStyle;
+    NSScrollElasticity _horizontalScrollElasticity;
+    NSScrollElasticity _verticalScrollElasticity;
+    BOOL _usesPredominantAxisScrolling;
+    NSScrollViewFindBarPosition _findBarPosition;
 }
-
-@property NSScrollerKnobStyle scrollerKnobStyle;
-@property NSScrollerStyle scrollerStyle;
-@property NSScrollElasticity horizontalScrollElasticity;
-@property NSScrollElasticity verticalScrollElasticity;
-@property BOOL automaticallyAdjustsContentInsets;
-// Stored only: a scroll wheel event scrolls along both of its axes either way.
-@property BOOL usesPredominantAxisScrolling;
-@property NSEdgeInsets contentInsets;
 
 + (NSSize) frameSizeForContentSize: (NSSize) contentSize
              hasHorizontalScroller: (BOOL) hasHorizontalScroller
                hasVerticalScroller: (BOOL) hasVerticalScroller
                         borderType: (NSBorderType) borderType;
 + (NSSize)frameSizeForContentSize: (NSSize)cSize 
-          horizontalScrollerClass: (nullable Class)horizontalScrollerClass 
-            verticalScrollerClass: (nullable Class)verticalScrollerClass 
+          horizontalScrollerClass: (Class)horizontalScrollerClass 
+            verticalScrollerClass: (Class)verticalScrollerClass 
                        borderType: (NSBorderType)type 
                       controlSize: (NSControlSize)controlSize 
                     scrollerStyle: (NSScrollerStyle)scrollerStyle;
@@ -109,76 +94,104 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
                hasVerticalScroller: (BOOL) hasVerticalScroller
                         borderType: (NSBorderType) borderType;
 + (NSSize)contentSizeForFrameSize: (NSSize)fSize 
-          horizontalScrollerClass: (nullable Class)horizontalScrollerClass 
-            verticalScrollerClass: (nullable Class)verticalScrollerClass 
+          horizontalScrollerClass: (Class)horizontalScrollerClass 
+            verticalScrollerClass: (Class)verticalScrollerClass 
                        borderType: (NSBorderType)type 
                       controlSize: (NSControlSize)controlSize 
                     scrollerStyle: (NSScrollerStyle)scrollerStyle;
 
-+ (void) setRulerViewClass: (nullable Class) aClass;
+- (void) encodeWithCoder: (NSCoder *) coder;
+
++ (void) setRulerViewClass: (Class) aClass;
 + (Class) rulerViewClass;
 
 - (NSSize) contentSize;
 
-- (null_unspecified id) documentView;
-@property(nonatomic, retain) NSClipView *contentView;
+- documentView;
+- (NSClipView *) contentView;
 - (NSRect) documentVisibleRect;
 
-@property(nonatomic) BOOL drawsBackground;
-@property(nonatomic, retain) NSColor *backgroundColor;
-@property(nonatomic) NSBorderType borderType;
-@property(nullable, nonatomic, retain) NSScroller *verticalScroller;
-@property(nullable, nonatomic, retain) NSScroller *horizontalScroller;
-@property(nullable, nonatomic, retain) NSRulerView *verticalRulerView;
-@property(nullable, nonatomic, retain) NSRulerView *horizontalRulerView;
-@property(nonatomic) BOOL hasVerticalScroller;
-@property(nonatomic) BOOL hasHorizontalScroller;
-@property(nonatomic) BOOL hasVerticalRuler;
-@property(nonatomic) BOOL hasHorizontalRuler;
-@property(nonatomic) BOOL rulersVisible;
-@property(nonatomic) CGFloat verticalLineScroll;
-@property(nonatomic) CGFloat horizontalLineScroll;
-@property(nonatomic) CGFloat verticalPageScroll;
-@property(nonatomic) CGFloat horizontalPageScroll;
-@property(nonatomic) CGFloat lineScroll;
-@property(nonatomic) CGFloat pageScroll;
-@property(nonatomic) BOOL scrollsDynamically;
-@property(nonatomic) BOOL autohidesScrollers;
+- (BOOL) drawsBackground;
+- (NSColor *) backgroundColor;
+- (NSBorderType) borderType;
+- (NSScroller *) verticalScroller;
+- (NSScroller *) horizontalScroller;
+- (void) setVerticalRulerView: (NSRulerView *) ruler;
+- (NSRulerView *) verticalRulerView;
+- (void) setHorizontalRulerView: (NSRulerView *) ruler;
+- (NSRulerView *) horizontalRulerView;
+- (BOOL) hasVerticalScroller;
+- (BOOL) hasHorizontalScroller;
+- (BOOL) hasVerticalRuler;
+- (BOOL) hasHorizontalRuler;
+- (BOOL) rulersVisible;
+- (CGFloat) verticalLineScroll;
+- (CGFloat) horizontalLineScroll;
+- (CGFloat) verticalPageScroll;
+- (CGFloat) horizontalPageScroll;
+- (CGFloat) lineScroll;
+- (CGFloat) pageScroll;
+- (BOOL) scrollsDynamically;
+- (BOOL) autohidesScrollers;
 
-- (NSScrollElasticity) horizontalScrollElasticity;
-- (NSScrollElasticity) verticalScrollElasticity;
-- (void) setHorizontalScrollElasticity: (NSScrollElasticity) elasticity;
-- (void) setVerticalScrollElasticity: (NSScrollElasticity) elasticity;
+- (NSCursor *) documentCursor;
+- (CGFloat) magnification;
+- (CGFloat) minMagnification;
+- (CGFloat) maxMagnification;
+- (BOOL) allowsMagnification;
 
-@property(nullable, nonatomic, retain) NSCursor *documentCursor;
-@property(nonatomic) CGFloat magnification;
-@property(nonatomic) CGFloat minMagnification;
-@property(nonatomic) CGFloat maxMagnification;
-@property(nonatomic) BOOL allowsMagnification;
+- (void) setDocumentView: (NSView *) view;
+- (void) setContentView: (NSClipView *) clipView;
+- (void) setDrawsBackground: (BOOL) value;
+- (void) setBackgroundColor: (NSColor *) color;
+- (void) setBorderType: (NSBorderType) borderType;
+- (void) setVerticalScroller: (NSScroller *) scroller;
+- (void) setHorizontalScroller: (NSScroller *) scroller;
+- (void) setHasVerticalScroller: (BOOL) flag;
+- (void) setHasHorizontalScroller: (BOOL) flag;
+- (void) setHasVerticalRuler: (BOOL) flag;
+- (void) setHasHorizontalRuler: (BOOL) flag;
+- (void) setRulersVisible: (BOOL) flag;
+- (void) setVerticalLineScroll: (CGFloat) value;
+- (void) setHorizontalLineScroll: (CGFloat) value;
+- (void) setVerticalPageScroll: (CGFloat) value;
+- (void) setHorizontalPageScroll: (CGFloat) value;
+- (void) setLineScroll: (CGFloat) value;
+- (void) setPageScroll: (CGFloat) value;
+- (void) setScrollsDynamically: (BOOL) flag;
+- (void) setDocumentCursor: (NSCursor *) cursor;
+- (void) setAutohidesScrollers: (BOOL) value;
+- (void) setMagnification: (CGFloat) value;
+- (void) setMinMagnification: (CGFloat) value;
+- (void) setMaxMagnification: (CGFloat) value;
+- (void) setAllowsMagnification: (BOOL) value;
 
-- (void) setMagnification: (CGFloat) magnification centeredAtPoint: (NSPoint) point;
-- (void) magnifyToFitRect: (NSRect) rect;
-
-- (void) setDocumentView: (nullable __kindof NSView *) view;
-- (NSScrollerKnobStyle) scrollerKnobStyle;
-- (void) setScrollerKnobStyle: (NSScrollerKnobStyle) knobStyle;
+- (NSEdgeInsets) contentInsets;
+- (void) setContentInsets: (NSEdgeInsets) insets;
+- (BOOL) automaticallyAdjustsContentInsets;
+- (void) setAutomaticallyAdjustsContentInsets: (BOOL) flag;
+- (NSEdgeInsets) scrollerInsets;
+- (void) setScrollerInsets: (NSEdgeInsets) insets;
 - (NSScrollerStyle) scrollerStyle;
-- (void) setScrollerStyle: (NSScrollerStyle) scrollerStyle;
-
-// Not in Apple's public documentation (GUESS, rung 6, NEEDS-REAL-MAC): the name comes
-// from the runtime log of Dictionary.app's nib, which sends -setAllowedPocketEdges: to
-// its scroll view subclass. The type is a guess and nothing draws the edges; the value
-// is only kept so that it reads back.
-- (void) setAllowedPocketEdges: (NSInteger) allowedPocketEdges;
-- (NSInteger) allowedPocketEdges;
+- (void) setScrollerStyle: (NSScrollerStyle) style;
+- (NSScrollerKnobStyle) scrollerKnobStyle;
+- (void) setScrollerKnobStyle: (NSScrollerKnobStyle) style;
+- (void) flashScrollers;
+- (NSScrollElasticity) horizontalScrollElasticity;
+- (void) setHorizontalScrollElasticity: (NSScrollElasticity) value;
+- (NSScrollElasticity) verticalScrollElasticity;
+- (void) setVerticalScrollElasticity: (NSScrollElasticity) value;
+- (BOOL) usesPredominantAxisScrolling;
+- (void) setUsesPredominantAxisScrolling: (BOOL) flag;
+- (NSScrollViewFindBarPosition) findBarPosition;
+- (void) setFindBarPosition: (NSScrollViewFindBarPosition) position;
+- (void) magnifyToFitRect: (NSRect) rect;
+- (void) setMagnification: (CGFloat) magnification
+          centeredAtPoint: (NSPoint) point;
+// axis is an NSEventGestureAxis
+- (void) addFloatingSubview: (NSView *) view forAxis: (NSInteger) axis;
 
 - (void) tile;
 - (void) reflectScrolledClipView: (NSClipView *) clipView;
-- (void) addFloatingSubview: (NSView *) view forAxis: (NSEventGestureAxis) axis API_AVAILABLE(macos(10.9));
 
 @end
-
-APPKIT_EXPORT NSNotificationName const NSScrollViewWillStartLiveMagnifyNotification;
-APPKIT_EXPORT NSNotificationName const NSScrollViewDidEndLiveMagnifyNotification;
-
-NS_ASSUME_NONNULL_END

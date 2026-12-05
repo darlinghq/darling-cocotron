@@ -40,9 +40,8 @@
         _textStorage = [_textStorage retain];
 
         _attributesArray = [[NSMutableArray alloc] init];
-        // A storage rejects an index past its end, so an empty range at the end has nothing to record.
-        NSUInteger location = range.location;
-        while (location < NSMaxRange(range) && location < [textStorage length]) {
+        int location = range.location;
+        do {
             NSRange effectiveRange;
             NSDictionary *attrs =
                     [textStorage attributesAtIndex: location
@@ -54,7 +53,7 @@
             [_attributesArray addObject: attributes];
 
             location = NSMaxRange(effectiveRange);
-        }
+        } while (location < NSMaxRange(range));
     }
     return self;
 }
@@ -150,12 +149,7 @@
                                layoutManager: layoutManager
                                  undoManager: undoManager])) {
         _replacementRange = replacementRange;
-        NSTextStorage *storage = layoutManager.textStorage;
-        if (affectedRange.location == NSNotFound || affectedRange.location > [storage length])
-            affectedRange = NSMakeRange([storage length], 0);
-        if (affectedRange.location + affectedRange.length > [storage length])
-            affectedRange.length = [storage length] - affectedRange.location;
-        _attributedString = [[storage
+        _attributedString = [[layoutManager.textStorage
                 attributedSubstringFromRange: affectedRange] mutableCopy];
     }
     return self;
@@ -171,9 +165,6 @@
                  selectedRange: (NSRange) selectedRange
                           text: (NSAttributedString *) string
 {
-    if (affectedRange.location == NSNotFound || replacementRange.location == NSNotFound || selectedRange.location == NSNotFound)
-        return NO;
-
     // - selection is at the end of the known replaced range and zero length and
     // the affected & replacement range location matches
     if ((selectedRange.length == 0) &&
@@ -193,26 +184,17 @@
                 // the original text - we must save it from being forgotten)
                 int delta = affectedRange.length - _replacementRange.length;
                 _replacementRange.length = 0;
-                if (_replacementRange.location >= delta)
-                    _replacementRange.location -= delta;
-                else
-                    _replacementRange.location = 0;
+                _replacementRange.location -= delta;
 
                 _affectedRange.length += delta;
-                if (_affectedRange.location >= delta)
-                    _affectedRange.location -= delta;
-                else
-                    _affectedRange.location = 0;
-
-                if (_affectedRange.location + delta <= [string length]) {
-                    NSAttributedString *killedString = [string
-                            attributedSubstringFromRange: NSMakeRange(
-                                                                  _affectedRange
-                                                                          .location,
-                                                                  delta)];
-                    [_attributedString insertAttributedString: killedString
-                                                      atIndex: 0];
-                }
+                _affectedRange.location -= delta;
+                NSAttributedString *killedString = [string
+                        attributedSubstringFromRange: NSMakeRange(
+                                                              _affectedRange
+                                                                      .location,
+                                                              delta)];
+                [_attributedString insertAttributedString: killedString
+                                                  atIndex: 0];
             }
             return YES;
         }
@@ -298,12 +280,7 @@
                                layoutManager: layoutManager
                                  undoManager: undoManager])) {
         _replacementRange = replacementRange;
-        NSTextStorage *storage = layoutManager.textStorage;
-        if (affectedRange.location == NSNotFound || affectedRange.location > [storage length])
-            affectedRange = NSMakeRange([storage length], 0);
-        if (affectedRange.location + affectedRange.length > [storage length])
-            affectedRange.length = [storage length] - affectedRange.location;
-        _attributedString = [[storage
+        _attributedString = [[layoutManager.textStorage
                 attributedSubstringFromRange: affectedRange] retain];
     }
     return self;

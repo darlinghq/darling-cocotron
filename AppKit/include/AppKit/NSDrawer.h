@@ -18,18 +18,17 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSResponder.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSGeometry.h>
 
 @class NSString, NSView, NSWindow;
 @class NSDrawerWindow;
 
-typedef NS_ENUM(NSUInteger, NSDrawerState) {
+typedef enum {
     NSDrawerClosedState,
     NSDrawerOpeningState,
     NSDrawerOpenState,
     NSDrawerClosingState
-};
+} NSDrawerState;
 
 APPKIT_EXPORT NSString *const NSDrawerWillOpenNotification;
 APPKIT_EXPORT NSString *const NSDrawerDidOpenNotification;
@@ -49,7 +48,6 @@ APPKIT_EXPORT NSString *const NSDrawerDidCloseNotification;
     id _delegate;
     NSSize _minContentSize;
     NSSize _maxContentSize;
-    NS_LEGACY_IVAR_PAD(_NSDrawerReserved, 32)
 }
 
 // Geometry methods. Not in Apple's AppKit.
@@ -78,7 +76,7 @@ APPKIT_EXPORT NSString *const NSDrawerDidCloseNotification;
 - (CGFloat) leadingOffset;
 - (CGFloat) trailingOffset;
 - (NSRectEdge) preferredEdge;
-- (NSInteger) state;
+- (int) state;
 - (NSRectEdge) edge;
 
 - (void) setDelegate: delegate;

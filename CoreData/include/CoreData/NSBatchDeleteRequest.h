@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2026 Lubos Dolezel
+ Copyright (C) 2025 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,38 +17,24 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <Foundation/Foundation.h>
 #import <CoreData/NSPersistentStoreRequest.h>
+#import <CoreData/NSPersistentStoreResult.h>
 
-@class NSArray, NSFetchRequest;
+@class NSFetchRequest;
+@class NSManagedObjectID;
 
-typedef NS_ENUM(NSUInteger, NSBatchDeleteRequestResultType) {
-    NSBatchDeleteResultTypeStatusOnly = 0,
-    NSBatchDeleteResultTypeObjectIDs = 1,
-    NSBatchDeleteResultTypeCount = 2,
-};
 
-// Describes the deletion of the objects a fetch request matches, or of the objects with the
-// given IDs.
 @interface NSBatchDeleteRequest : NSPersistentStoreRequest {
-    NSFetchRequest *_fetchRequest;
-    NSArray *_objectIDs;
     NSBatchDeleteRequestResultType _resultType;
+    NSFetchRequest *_deleteTarget;
 }
 
+- (instancetype) init NS_UNAVAILABLE;
 - (instancetype) initWithFetchRequest: (NSFetchRequest *) fetch;
 - (instancetype) initWithObjectIDs: (NSArray *) objects;
 
-@property(nonatomic) NSBatchDeleteRequestResultType resultType;
-@property(readonly, copy) NSFetchRequest *fetchRequest;
-
-@end
-
-@interface NSBatchDeleteResult : NSPersistentStoreResult {
-    id _result;
-    NSBatchDeleteRequestResultType _resultType;
-}
-
-@property(readonly, retain) id result;
-@property(readonly) NSBatchDeleteRequestResultType resultType;
+@property NSBatchDeleteRequestResultType resultType;
+@property (readonly, copy) NSFetchRequest *fetchRequest;
 
 @end

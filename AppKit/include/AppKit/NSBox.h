@@ -17,14 +17,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSView.h>
 
 @class NSFont;
 
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_ENUM(NSUInteger, NSTitlePosition) {
+typedef enum {
     NSNoTitle,
     NSAboveTop,
     NSAtTop,
@@ -32,58 +29,60 @@ typedef NS_ENUM(NSUInteger, NSTitlePosition) {
     NSAboveBottom,
     NSAtBottom,
     NSBelowBottom,
-};
+} NSTitlePosition;
 
-typedef NS_ENUM(NSUInteger, NSBoxType) {
+typedef enum {
     NSBoxPrimary,
     NSBoxSecondary,
     NSBoxSeparator,
     NSBoxOldStyle,
     NSBoxCustom
-};
+} NSBoxType;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x88, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
 @interface NSBox : NSView {
+    NSBoxType _boxType;
+    NSBorderType _borderType;
+    NSTitlePosition _titlePosition;
     id _titleCell;
-    NS_LEGACY_IVAR_PAD(_NSBoxReserved1, 4)
     NSSize _contentViewMargins;
-    NS_LEGACY_IVAR_PAD(_NSBoxReserved2, 36)
-    NS_EXTRA_IVARS_BEGIN(NSBox)
-        NSBoxType _boxType;
-        NSBorderType _borderType;
-        NSTitlePosition _titlePosition;
-        BOOL _isTransparent;
-        id _customData;
-    NS_EXTRA_IVARS_END(NSBox)
+    BOOL _isTransparent;
+    id _customData;
 }
 
-@property(nonatomic) NSBoxType boxType;
-@property(nonatomic) NSBorderType borderType;
-@property(nonatomic, copy) NSString *title;
-@property(nonatomic, retain) NSFont *titleFont;
-- (null_unspecified id) contentView;
-@property(nonatomic) NSSize contentViewMargins;
-@property(nonatomic) NSTitlePosition titlePosition;
-@property(nonatomic, getter=isTransparent) BOOL transparent;
+- (NSBoxType) boxType;
+- (NSBorderType) borderType;
+- (NSString *) title;
+- (NSFont *) titleFont;
+- contentView;
+- (NSSize) contentViewMargins;
+- (NSTitlePosition) titlePosition;
+- (BOOL) isTransparent;
 
-- (void) setContentView: (nullable __kindof NSView *) view;
-- (void) setTitleWithMnemonic: (null_unspecified NSString *) value;
+- (void) setBoxType: (NSBoxType) value;
+- (void) setBorderType: (NSBorderType) value;
+- (void) setTitle: (NSString *) title;
+- (void) setTitleFont: (NSFont *) font;
+- (void) setContentView: (NSView *) view;
+- (void) setContentViewMargins: (NSSize) value;
+- (void) setTitlePosition: (NSTitlePosition) value;
+- (void) setTransparent: (BOOL) value;
+- (void) setTitleWithMnemonic: (NSString *) value;
 
 - (NSRect) titleRect;
 - (NSRect) borderRect;
-- (id) titleCell;
+- titleCell;
 
 - (void) setFrameFromContentFrame: (NSRect) content;
 - (void) sizeToFit;
 
-@property(nonatomic) CGFloat borderWidth;
-@property(nonatomic) CGFloat cornerRadius;
-@property(nonatomic, retain) NSColor *borderColor;
-@property(nonatomic, retain) NSColor *fillColor;
+- (CGFloat) borderWidth;
+- (CGFloat) cornerRadius;
+- (NSColor *) borderColor;
+- (NSColor *) fillColor;
 
+- (void) setBorderWidth: (CGFloat) value;
+- (void) setCornerRadius: (CGFloat) value;
+- (void) setBorderColor: (NSColor *) value;
+- (void) setFillColor: (NSColor *) value;
 
 @end
-
-NS_ASSUME_NONNULL_END

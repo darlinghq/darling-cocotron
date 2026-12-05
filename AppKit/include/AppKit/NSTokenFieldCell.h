@@ -18,29 +18,18 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSTextFieldCell.h>
-#import <AppKit/AppKitIvarLayout.h>
 
-typedef NS_ENUM(NSUInteger, NSTokenStyle) {
-    NSTokenStyleDefault = 0,
-    NSTokenStyleNone = 1,
-    NSTokenStyleRounded = 2,
-    NSTokenStyleSquared = 3,
-    NSTokenStylePlainSquared = 4,
-};
-
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
-    NSDefaultTokenStyle = NSTokenStyleDefault,
-    NSPlainTextTokenStyle = NSTokenStyleNone,
-    NSRoundedTokenStyle = NSTokenStyleRounded,
-};
+typedef enum {
+    NSDefaultTokenStyle,
+    NSPlainTextTokenStyle,
+    NSRoundedTokenStyle,
+} NSTokenStyle;
 
 @interface NSTokenFieldCell : NSTextFieldCell {
     NSTokenStyle _style;
     NSCharacterSet *_set;
     NSTimeInterval _completionDelay;
     id _delegate;
-    NS_LEGACY_IVAR_PAD(_NSTokenFieldCellReserved, 60)
 }
 
 + (NSTimeInterval) defaultCompletionDelay;
@@ -60,9 +49,6 @@ enum {
 
 @protocol NSTokenFieldCellDelegate <NSObject>
 
-@optional
-// The string a token shows for a represented object; nil for none.
-- (NSString *) tokenFieldCell: (NSTokenFieldCell *) tokenFieldCell
-        displayStringForRepresentedObject: (id) representedObject;
+// TODO
 
 @end

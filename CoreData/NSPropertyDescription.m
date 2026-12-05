@@ -19,34 +19,47 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSPropertyDescription.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSRaise.h>
-#import "NSPropertyDescription-Private.h"
-#import "NSEntityDescription-Private.h"
+#import <objc/runtime.h>
+
+static BOOL *propertyDescriptionBoolIvar(NSPropertyDescription *property,
+                                         const char *name)
+{
+    Ivar ivar = class_getInstanceVariable([property class], name);
+    if (ivar == NULL)
+        return NULL;
+    return (BOOL *) ((char *) property + ivar_getOffset(ivar));
+}
 
 @implementation NSPropertyDescription
 
-- init {
-    if ([self class] == [NSPropertyDescription class]) {
-        NSInvalidAbstractInvocation();
-        return nil;
-    }
-    return [super init];
-}
-
-- (void)_setEntity:(NSEntityDescription *)entity {
-    _entity = entity;
-}
-
-- (void)_checkMutable {
-    if ([_entity _hasBeenInstantiated])
-        [NSException raise:NSInvalidArgumentException format:@"The managed object model is in use."];
-}
-
-- (void)dealloc {
-    [_propertyName release];
-    [_userInfo release];
-    [_validationPredicates release];
-    [_validationWarnings release];
+- (void) dealloc {
+    [_propertyVersionHashModifier release];
+    [_propertyUserInfo release];
+    [_propertyValidationPredicates release];
     [super dealloc];
+}
+
+- (BOOL) isIndexed {
+    return _propertyIndexed;
+}
+
+- (void) setIndexed: (BOOL) indexed {
+    _propertyIndexed = indexed;
+}
+
+- (NSString *) versionHashModifier {
+    return _propertyVersionHashModifier;
+}
+
+- (void) setVersionHashModifier: (NSString *) modifier {
+    modifier = [modifier copy];
+    [_propertyVersionHashModifier release];
+    _propertyVersionHashModifier = modifier;
+}
+
+- init {
+    NSInvalidAbstractInvocation();
+    return nil;
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -89,79 +102,65 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) isOptional {
-    return _optional;
+    BOOL *subclassValue = propertyDescriptionBoolIvar(self, "_optional");
+    return subclassValue != NULL ? *subclassValue : _propertyOptional;
 }
 
 - (BOOL) isTransient {
-    return _transient;
+    BOOL *subclassValue = propertyDescriptionBoolIvar(self, "_transient");
+    return subclassValue != NULL ? *subclassValue : _propertyTransient;
 }
 
-// Observed on macOS 10.14.4 and 26.7.3 (black-box, tier 2): a new property has an empty user info
-// dictionary and empty validation arrays (never nil), setting nil user info gives the empty
-// dictionary again, and the dictionary is copied. Test: coredata-property-description-accessors.
 - (NSDictionary *) userInfo {
-    return _userInfo ? _userInfo : [NSDictionary dictionary];
+    return _propertyUserInfo;
 }
 
 - (NSArray *) validationPredicates {
-    return _validationPredicates ? _validationPredicates : [NSArray array];
+    return _propertyValidationPredicates != nil
+                   ? _propertyValidationPredicates
+                   : [NSArray array];
 }
 
 - (NSArray *) validationWarnings {
-    return _validationWarnings ? _validationWarnings : [NSArray array];
+    NSUnimplementedMethod();
+    return nil;
 }
 
 - (void) setName: (NSString *) value {
-    [self _checkMutable];
-    if (![value length])
-        [NSException raise:NSInvalidArgumentException format:@"A property requires a nonempty name."];
-    NSString *name = [value copy];
-    @try {
-        [_entity _renameProperty:self from:_propertyName to:name];
-    } @catch (id exception) {
-        [name release];
-        @throw;
+    if (_propertyName != value) {
+        [_propertyName release];
+        _propertyName = [value copy];
     }
-    [_propertyName release];
-    _propertyName = name;
 }
 
 - (void) setOptional: (BOOL) value {
-    [self _checkMutable];
-    _optional = value;
+    BOOL *subclassValue = propertyDescriptionBoolIvar(self, "_optional");
+    if (subclassValue != NULL)
+        *subclassValue = value;
+    else
+        _propertyOptional = value;
 }
 
 - (void) setTransient: (BOOL) value {
-    [self _checkMutable];
-    _transient = value;
+    BOOL *subclassValue = propertyDescriptionBoolIvar(self, "_transient");
+    if (subclassValue != NULL)
+        *subclassValue = value;
+    else
+        _propertyTransient = value;
 }
 
-// Observed on macOS 10.14.4 and 26.7.3: the user info can still be changed after a persistent
-// store coordinator started using the model (no exception).
 - (void) setUserInfo: (NSDictionary *) value {
-    value = [value copy];
-    [_userInfo release];
-    _userInfo = value;
+    if (_propertyUserInfo != value) {
+        [value retain];
+        [_propertyUserInfo release];
+        _propertyUserInfo = value;
+    }
 }
 
-// Observed on macOS 10.14.4 and 26.7.3 (black-box, tier 2): arrays of different lengths (also nil
-// predicates with warnings) raise NSInvalidArgumentException, nil and nil clear both, the arrays
-// are copied, and once the model is in use the call raises NSInternalInconsistencyException.
-// Test: coredata-property-description-accessors.
 - (void) setValidationPredicates: (NSArray *) predicates
           withValidationWarnings: (NSArray *) warnings
 {
-    if ([_entity _hasBeenInstantiated])
-        [NSException raise:NSInternalInconsistencyException format:@"The managed object model is in use."];
-    if ([predicates count] != [warnings count])
-        [NSException raise:NSInvalidArgumentException
-                    format:@"The validation predicates and validation warnings must have the same number of elements."];
-    predicates = [predicates copy];
-    warnings = [warnings copy];
-    [_validationPredicates release];
-    [_validationWarnings release];
-    _validationPredicates = predicates;
-    _validationWarnings = warnings;
+    NSUnimplementedMethod();
 }
 
 @end

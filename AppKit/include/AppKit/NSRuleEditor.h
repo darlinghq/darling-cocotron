@@ -1,70 +1,107 @@
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
 #import <Foundation/NSString.h>
 
+@class NSIndexSet, NSPredicate, NSArray;
+@protocol NSRuleEditorDelegate;
+
 APPKIT_EXPORT NSString *const NSRuleEditorRowsDidChangeNotification;
+
+typedef NSString *NSRuleEditorPredicatePartKey;
+
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateLeftExpression;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateRightExpression;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateComparisonModifier;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateOptions;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateOperatorType;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCustomSelector;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType;
 
 typedef NS_ENUM(NSUInteger, NSRuleEditorNestingMode) {
     NSRuleEditorNestingModeSingle,
     NSRuleEditorNestingModeList,
     NSRuleEditorNestingModeCompound,
-    NSRuleEditorNestingModeSimple,
+    NSRuleEditorNestingModeSimple
 };
 
 typedef NS_ENUM(NSUInteger, NSRuleEditorRowType) {
     NSRuleEditorRowTypeSimple,
-    NSRuleEditorRowTypeCompound,
+    NSRuleEditorRowTypeCompound
 };
 
-@protocol NSRuleEditorDelegate;
-@class NSArray, NSIndexSet, NSMutableArray, NSPredicate;
-
 @interface NSRuleEditor : NSControl <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSRuleEditorReserved, 108)
-    NS_EXTRA_IVARS_BEGIN(NSRuleEditor)
-    NSMutableArray *_rows;
-    NSUInteger _nestingModePlusOne;
+    id _delegate;
+    NSString *_formattingStringsFilename;
+    NSRuleEditorNestingMode _nestingMode;
     CGFloat _rowHeight;
-    BOOL _notEditable;
-    BOOL _cannotRemoveAllRows;
-    id _ruleEditorDelegate;
+    BOOL _canRemoveAllRows;
+    NSMutableArray *_rows;
     NSIndexSet *_selectedRowIndexes;
-    NS_EXTRA_IVARS_END(NSRuleEditor)
 }
 
-- (id) delegate;
-- (void) setDelegate: (id) delegate;
+- (id<NSRuleEditorDelegate>) delegate;
+- (void) setDelegate: (id<NSRuleEditorDelegate>) delegate;
+
+- (NSString *) formattingStringsFilename;
+- (void) setFormattingStringsFilename: (NSString *) filename;
+
+- (void) reloadCriteria;
+
 - (NSRuleEditorNestingMode) nestingMode;
 - (void) setNestingMode: (NSRuleEditorNestingMode) mode;
+
 - (CGFloat) rowHeight;
 - (void) setRowHeight: (CGFloat) height;
-- (BOOL) isEditable;
-- (void) setEditable: (BOOL) editable;
+
 - (BOOL) canRemoveAllRows;
 - (void) setCanRemoveAllRows: (BOOL) flag;
 
+- (NSPredicate *) predicate;
+- (NSPredicate *) predicateForRow: (NSInteger) row;
+
 - (NSInteger) numberOfRows;
+- (NSIndexSet *) subrowIndexesForRow: (NSInteger) rowIndex;
+- (NSArray *) criteriaForRow: (NSInteger) row;
+- (NSArray *) displayValuesForRow: (NSInteger) row;
+- (NSRuleEditorRowType) rowTypeForRow: (NSInteger) rowIndex;
+
 - (void) addRow: (id) sender;
 - (void) insertRowAtIndex: (NSInteger) rowIndex
                  withType: (NSRuleEditorRowType) rowType
             asSubrowOfRow: (NSInteger) parentRow
                   animate: (BOOL) shouldAnimate;
+- (void) setCriteria: (NSArray *) criteria
+        andDisplayValues: (NSArray *) values
+           forRowAtIndex: (NSInteger) rowIndex;
 - (void) removeRowAtIndex: (NSInteger) rowIndex;
-- (void) removeRowsAtIndexes: (NSIndexSet *) rowIndexes includeSubrows: (BOOL) includeSubrows;
-- (NSRuleEditorRowType) rowTypeForRow: (NSInteger) rowIndex;
-- (NSInteger) parentRowForRow: (NSInteger) rowIndex;
-- (NSIndexSet *) subrowIndexesForRow: (NSInteger) rowIndex;
+- (void) removeRowsAtIndexes: (NSIndexSet *) rowIndexes
+              includeSubrows: (BOOL) includeSubrows;
+
 - (NSIndexSet *) selectedRowIndexes;
-- (void) selectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
-- (void) reloadPredicate;
-- (void) reloadCriteria;
-- (NSPredicate *) predicate;
+- (void) selectRowIndexes: (NSIndexSet *) indexes
+        byExtendingSelection: (BOOL) extend;
 
 @end
 
 @protocol NSRuleEditorDelegate <NSObject>
 
-// TODO
+@required
+- (NSInteger) ruleEditor: (NSRuleEditor *) editor
+        numberOfChildrenForCriterion: (id) criterion
+                         withRowType: (NSRuleEditorRowType) rowType;
+- (id) ruleEditor: (NSRuleEditor *) editor
+                    child: (NSInteger) index
+             forCriterion: (id) criterion
+              withRowType: (NSRuleEditorRowType) rowType;
+- (id) ruleEditor: (NSRuleEditor *) editor
+        displayValueForCriterion: (id) criterion
+                           inRow: (NSInteger) row;
+
+@optional
+- (NSDictionary *) ruleEditor: (NSRuleEditor *) editor
+        predicatePartsForCriterion: (id) criterion
+                  withDisplayValue: (id) value
+                             inRow: (NSInteger) row;
+- (void) ruleEditorRowsDidChange: (NSNotification *) notification;
 
 @end

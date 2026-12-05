@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2026 Lubos Dolezel
+ Copyright (C) 2025 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,30 +17,32 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <Foundation/NSObject.h>
-#import <AppKit/NSWindow.h>
+#import <Foundation/Foundation.h>
+#import <AppKit/AppKitExport.h>
 
-NS_ASSUME_NONNULL_BEGIN
+@class NSWindow;
 
-// The windows shown as tabs of one window (macOS 10.13). Window tabbing is not
-// implemented, so a group holds only the window it belongs to, its tab bar is
-// never visible, and adding or removing windows has no effect.
 @interface NSWindowTabGroup : NSObject {
-    NSWindow *_window;
-    NSWindowTabbingIdentifier _identifier;
+    NSString *_identifier;
+    NSMutableArray *_windows;
+    NSWindow *_selectedWindow;
     BOOL _overviewVisible;
 }
 
-@property(readonly, copy) NSWindowTabbingIdentifier identifier;
-@property(readonly, copy) NSArray<NSWindow *> *windows;
-@property(getter=isOverviewVisible) BOOL overviewVisible;
-@property(readonly, getter=isTabBarVisible) BOOL tabBarVisible;
-@property(nullable, assign) NSWindow *selectedWindow;
+@property(readonly, copy) NSString *identifier;
+@property(readonly, copy) NSArray *windows;
+@property(getter = isOverviewVisible) BOOL overviewVisible;
+@property(readonly, getter = isTabBarVisible) BOOL tabBarVisible;
+@property(assign) NSWindow *selectedWindow;
 
-- (void) addWindow: (NSWindow *) window;
-- (void) insertWindow: (NSWindow *) window atIndex: (NSInteger) index;
-- (void) removeWindow: (NSWindow *) window;
+- (instancetype)initWithIdentifier:(NSString *)identifier;
+
+- (NSString *)identifier;
+- (NSArray *)windows;
+- (NSWindow *)selectedWindow;
+- (void)setSelectedWindow:(NSWindow *)window;
+- (void)addWindow:(NSWindow *)window;
+- (void)insertWindow:(NSWindow *)window atIndex:(NSInteger)index;
+- (void)removeWindow:(NSWindow *)window;
 
 @end
-
-NS_ASSUME_NONNULL_END

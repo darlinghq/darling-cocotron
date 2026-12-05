@@ -1,29 +1,22 @@
 #import <Foundation/Foundation.h>
 
-// The flat list of one folder shown by the open and save panels: the folder's
-// entries, sorted by name. Which entries are enabled is decided by a block.
+@class NSSavePanel;
+
 @interface _NSFileSystemDataSource : NSObject {
+    NSMutableSet *_cachedPaths;
+    NSMutableDictionary *_childrenCache;
     NSFileManager *_fileManager;
-    NSURL *_rootURL;
-    NSMutableArray *_entries;
-    NSMutableArray *_directoryFlags;
-    NSMutableArray *_enabledFlags;
-    BOOL _showsHiddenFiles;
-    BOOL (^_enabledBlock)(NSURL *url, BOOL isDirectory);
+    NSSavePanel *_panel; // not retained, the panel owns the outline view
 }
 
-// The folder listed; nil lists "/".
-- (void) setRootURL: (NSURL *) url;
-- (NSURL *) rootURL;
-
-@property(nonatomic) BOOL showsHiddenFiles;
-// Called for every entry when the folder is read, to learn whether the user can select it.
-@property(nonatomic, copy) BOOL (^enabledBlock)(NSURL *url, BOOL isDirectory);
-
-// Reads the folder again.
-- (void) reload;
-- (NSArray *) entries;
-- (BOOL) isDirectoryEntry: (NSURL *) url;
-- (BOOL) isEnabledEntry: (NSURL *) url;
+- (void) setPanel: (NSSavePanel *) panel;
+// Drops cached directory listings, call when the panel's filters change.
+- (void) reset;
+// The canonical item (NSURL) the outline view uses for path.
+- (NSURL *) itemForPath: (NSString *) path;
+- (BOOL) isPackageItem: (NSURL *) url;
+- (BOOL) isDirectoryItem: (NSURL *) url;
+// Whether the user may choose url (allowed types, directories, delegate).
+- (BOOL) isEnabledItem: (NSURL *) url;
 
 @end

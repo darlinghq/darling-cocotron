@@ -1,14 +1,13 @@
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGlyphGenerator.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSLayoutManager.h>
 #import <AppKit/NSText.h>
 
 @class NSLayoutManager, NSParagraphStyle, NSTextTab;
 
-typedef NS_ENUM(NSInteger, NSTypesetterBehavior) {
+typedef enum {
     NSTypesetterLatestBehavior,
-};
+} NSTypesetterBehavior;
 
 typedef enum {
     NSTypesetterZeroAdvancementAction,
@@ -19,25 +18,20 @@ typedef enum {
     NSTypesetterContainerBreakAction,
 } NSTypesetterControlCharacterAction;
 
-// Tells the implementation (UIFoundation) that the instance variables are in
-// the extra-state structure, to be reached with NS_EXTRA.
-#define _NS_HAS_EXTRA_IVARS_NSTypesetter 1
-
 @interface NSTypesetter : NSObject <NSGlyphStorage> {
-    NS_LEGACY_IVAR_PAD(_NSTypesetterReserved, 4)
-    NS_EXTRA_IVARS_BEGIN(NSTypesetter)
     NSTypesetterBehavior _behavior;
     CGFloat _hyphenationFactor;
     CGFloat _lineFragmentPadding;
     BOOL _usesFontLeading;
     BOOL _bidiProcessingEnabled;
+
     NSLayoutManager *_layoutManager;
     NSArray *_textContainers;
     NSAttributedString *_attributedString;
     NSString *_string;
+
     NSTextContainer *_currentTextContainer;
     NSParagraphStyle *_currentParagraphStyle;
-    NS_EXTRA_IVARS_END(NSTypesetter)
 }
 
 + (NSTypesetterBehavior) defaultTypesetterBehavior;
@@ -53,13 +47,13 @@ typedef enum {
 + sharedSystemTypesetter;
 
 - (NSTypesetterBehavior) typesetterBehavior;
-- (float) hyphenationFactor;
+- (CGFloat) hyphenationFactor;
 - (CGFloat) lineFragmentPadding;
 - (BOOL) usesFontLeading;
 - (BOOL) bidiProcessingEnabled;
 
 - (void) setTypesetterBehavior: (NSTypesetterBehavior) behavior;
-- (void) setHyphenationFactor: (float) factor;
+- (void) setHyphenationFactor: (CGFloat) factor;
 - (void) setLineFragmentPadding: (CGFloat) padding;
 - (void) setUsesFontLeading: (BOOL) flag;
 - (void) setBidiProcessingEnabled: (BOOL) flag;
@@ -118,9 +112,9 @@ typedef enum {
 - (BOOL) shouldBreakLineByWordBeforeCharacterAtIndex:
         (NSUInteger) characterIndex;
 
-- (float) hyphenationFactorForGlyphAtIndex: (NSUInteger) glyphIndex;
+- (CGFloat) hyphenationFactorForGlyphAtIndex: (NSUInteger) glyphIndex;
 
-- (UTF32Char) hyphenCharacterForGlyphAtIndex: (NSUInteger) glyphIndex;
+- (unichar) hyphenCharacterForGlyphAtIndex: (NSUInteger) glyphIndex;
 
 - (NSRect) boundingBoxForControlGlyphAtIndex: (NSUInteger) glyphIndex
                             forTextContainer: (NSTextContainer *) textContainer

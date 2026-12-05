@@ -16,7 +16,6 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-#import <AppKit/NSLinkedOnOrAfter.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSFont.h>
@@ -29,7 +28,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow-Private.h>
-#import <Foundation/NSSet.h>
 
 NSSize _NSToolbarSizeRegular = {40, 40};
 NSSize _NSToolbarSizeSmall = {32, 32};
@@ -40,7 +38,6 @@ const NSNotificationName NSToolbarWillAddItemNotification =
         @"NSToolbarWillAddItemNotification";
 const NSNotificationName NSToolbarDidRemoveItemNotification =
         @"NSToolbarDidRemoveItemNotification";
-NSString *const NSToolbarItemKey = @"item";
 
 // Private inter-toolbar notification.
 const NSNotificationName NSToolbarChangeAppearanceNotification =
@@ -52,7 +49,6 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
 
 @interface NSToolbarItem (private)
 - (void) _setToolbar: (NSToolbar *) toolbar;
-- (NSView *) _enclosingView;
 @end
 
 @implementation NSToolbar
@@ -128,6 +124,7 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
     [[NSNotificationCenter defaultCenter] removeObserver: self];
 
     [_identifier release];
+    [_centeredItemIdentifierValue release];
     [_items release];
     [_allowedItems release];
     [_defaultItems release];
@@ -136,21 +133,22 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
     _window = nil;
     [_view release];
     _palette = nil;
-    if (NS_EXTRA_ALLOCATED(NSToolbar, self)) {
-        [NS_EXTRA(NSToolbar, self)->_centeredItemIdentifier release];
-        [NS_EXTRA(NSToolbar, self)->_centeredItemIdentifiers release];
-    }
-    NS_EXTRA_FREE(NSToolbar, self);
 
     [super dealloc];
 }
 
-- (NSToolbarView *) _view {
-    return _view;
+- (NSString *) centeredItemIdentifier {
+    return _centeredItemIdentifierValue;
 }
 
-// Private AppKit name for the view that draws the toolbar.
-- (NSToolbarView *) _toolbarView {
+- (void) setCenteredItemIdentifier: (NSString *) identifier {
+    if (identifier != _centeredItemIdentifierValue) {
+        [_centeredItemIdentifierValue release];
+        _centeredItemIdentifierValue = [identifier copy];
+    }
+}
+
+- (NSToolbarView *) _view {
     return _view;
 }
 
@@ -438,16 +436,6 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     [_view layoutViewsWithWidth: width setFrame: YES];
 }
 
-- (void) _itemViewIntrinsicSizeDidChange: (NSToolbarItem *) item {
-    // The layout resizes views, which must not start another layout.
-    static BOOL laidOut;
-    if (laidOut)
-        return;
-    laidOut = YES;
-    [_view layoutViews];
-    laidOut = NO;
-}
-
 - (void) itemSizeDidChange {
     [_window _toolbarSizeDidChangeFromOldHeight: [self visibleHeight]];
 }
@@ -469,6 +457,8 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
                                                             name: notes[i].name
                                                           object: self];
 
+    BOOL isNew = (delegate != nil && delegate != _delegate);
+
     _delegate = delegate;
 
     for (i = 0; notes[i].name != nil; i++)
@@ -478,30 +468,11 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
                                                          name: notes[i].name
                                                        object: self];
 
-    // The delegate is not asked for its items here: a toolbar loads its default items once, when it is
-    // attached to a window (or, from a nib, once the nib's connections are made), so the delegate may
-    // still be getting its own outlets. Evidence: black-box observation on macOS 10.14.4 and 26.7.3.
-    // Test: tests/appkit-toolbar-default-items.m
-}
-
-// Called by NSNib once every connection of the nib that contains this toolbar is made, before
-// any object of the nib gets -awakeFromNib: the default items are then the delegate's
-// (the items the nib marked as default when the delegate does not list any).
-- (void) _nibDidConnectObjects {
-    if (![_delegate respondsToSelector: @selector(toolbarDefaultItemIdentifiers:)])
-        return;
-
-    CGFloat oldHeight = [self visibleHeight];
-
-    // The nib's own default items have not been seen by anyone yet: they are put aside without
-    // posting NSToolbarDidRemoveItemNotification.
-    for (NSToolbarItem *item in _items)
-        [[item _enclosingView] removeFromSuperview];
-    [_items removeAllObjects];
-
-    _loadDefaultItems = YES;
-    [self loadDefaultItemsIfNeeded];
-    [_window _toolbarSizeDidChangeFromOldHeight: oldHeight];
+    if (isNew) { // allow the new delegate to reset the layout
+        _loadDefaultItems = YES;
+        [self loadDefaultItemsIfNeeded];
+        [_window _toolbarSizeDidChangeFromOldHeight: [self visibleHeight]];
+    }
 }
 
 - (void) didChangeAppearanceGlobal: (BOOL) global {
@@ -515,13 +486,9 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
                               object: self];
 }
 
-// A hidden toolbar takes no room: its view is hidden (the window leaves it out of its frame and content
-// computations), and the window's frame shrinks by its height, keeping the content's size
 - (void) setVisible: (BOOL) flag {
-    CGFloat oldHeight = [self visibleHeight];
     _visible = flag;
-    [_view setHidden: !flag];
-    [_window _toolbarSizeDidChangeFromOldHeight: oldHeight];
+    [self didChangeAppearanceGlobal: NO];
 }
 
 - (void) setSizeMode: (NSToolbarSizeMode) mode {
@@ -563,89 +530,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
 }
 
 - (void) setAllowsUserCustomization: (BOOL) flag {
-    if (!_allowsUserCustomization != !flag && !NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_15_0))
-        NS_EXTRA(NSToolbar, self)->_displayModeCustomizationSet = NO;
     _allowsUserCustomization = flag;
-}
-
-// The display mode flag is only stored. The documentation says it defaults to YES for apps linked on
-// macOS 15 and later.
-// QUIRK: for a program built against an older SDK the value follows allowsUserCustomization: that is the
-// default, and a change of allowsUserCustomization (not setting the value it already has) replaces a value set
-// before. Not documented. Evidence: black-box observation on macOS 26.7.3 of the same program built against an old
-// and against the current SDK (tier 2; the property is new in macOS 15, Mac OS X 10.14.4 has none; probes
-// toolbar.m and toolbar4.m). Test: appkit-toolbar-extension-and-display-mode-flags.
-// Nothing here keeps the user from changing the display mode, because the toolbar has no such control yet.
-- (BOOL) allowsDisplayModeCustomization {
-    if (NS_EXTRA(NSToolbar, self)->_displayModeCustomizationSet)
-        return NS_EXTRA(NSToolbar, self)->_displayModeCustomization;
-    if (NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_15_0))
-        return YES;
-    return [self allowsUserCustomization];
-}
-
-- (void) setAllowsDisplayModeCustomization: (BOOL) flag {
-    NS_EXTRA(NSToolbar, self)->_displayModeCustomizationSet = YES;
-    NS_EXTRA(NSToolbar, self)->_displayModeCustomization = flag;
-}
-
-// The flag is only stored: the configuration panel does not offer Action extension items.
-- (BOOL) allowsExtensionItems {
-    return NS_EXTRA(NSToolbar, self)->_extensionItemsAllowed;
-}
-
-- (void) setAllowsExtensionItems: (BOOL) flag {
-    NS_EXTRA(NSToolbar, self)->_extensionItemsAllowed = flag;
-}
-
-- (BOOL) _wantsToolbarContextMenu {
-    if (NS_EXTRA(NSToolbar, self)->_wantsToolbarContextMenuSet)
-        return NS_EXTRA(NSToolbar, self)->_wantsToolbarContextMenu;
-    return YES;
-}
-
-- (void) _setWantsToolbarContextMenu: (BOOL) flag {
-    NS_EXTRA(NSToolbar, self)->_wantsToolbarContextMenuSet = YES;
-    NS_EXTRA(NSToolbar, self)->_wantsToolbarContextMenu = flag;
-}
-
-- (CGFloat) preferredPrincipalItemWidthRatio {
-    return NS_EXTRA(NSToolbar, self)->_preferredPrincipalItemWidthRatio;
-}
-
-- (void) setPreferredPrincipalItemWidthRatio: (CGFloat) ratio {
-    NS_EXTRA(NSToolbar, self)->_preferredPrincipalItemWidthRatio = ratio;
-}
-
-- (NSToolbarItemIdentifier) centeredItemIdentifier {
-    return NS_EXTRA(NSToolbar, self)->_centeredItemIdentifier;
-}
-
-- (void) setCenteredItemIdentifier: (NSToolbarItemIdentifier) identifier {
-    identifier = [identifier copy];
-    [NS_EXTRA(NSToolbar, self)->_centeredItemIdentifier release];
-    NS_EXTRA(NSToolbar, self)->_centeredItemIdentifier = identifier;
-}
-
-- (NSSet<NSToolbarItemIdentifier> *) centeredItemIdentifiers {
-    NSSet *identifiers = NS_EXTRA(NSToolbar, self)->_centeredItemIdentifiers;
-    return identifiers != nil ? identifiers : [NSSet set];
-}
-
-- (void) setCenteredItemIdentifiers: (NSSet<NSToolbarItemIdentifier> *) identifiers {
-    identifiers = [identifiers copy];
-    [NS_EXTRA(NSToolbar, self)->_centeredItemIdentifiers release];
-    NS_EXTRA(NSToolbar, self)->_centeredItemIdentifiers = identifiers;
-}
-
-- (void) removeItemWithItemIdentifier: (NSToolbarItemIdentifier) identifier {
-    if (identifier == nil)
-        return;
-    for (NSInteger i = (NSInteger)[_items count] - 1; i >= 0; i--) {
-        if ([[[_items objectAtIndex: i] itemIdentifier] isEqualToString: identifier]) {
-            [self removeItemAtIndex: i];
-        }
-    }
 }
 
 - (void) setSelectedItemIdentifier: (NSString *) identifier {
@@ -708,36 +593,10 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     _window = window;
 }
 
-// Private (not in the public documentation or headers). An application subclass of NSToolbar reads the window that the toolbar is in through
-// the key-value coding key _logicalWindow while its toolbar creates its items, for instance to give a search field in the toolbar that window
-// as its delegate. Without the key the lookup raised NSUnknownKeyException. GUESS (the name is what applications ask for; not confirmed on a
-// Mac): the logical window is the window the toolbar was set on, and nil for a toolbar that is in no window.
-- (NSWindow *) _logicalWindow {
-    return _window;
-}
-
-- (NSWindow *) _window {
-    return _window;
-}
-
+// Private AppKit API: the window the toolbar is attached to (Xcode's
+// IDECustomToolbar calls it from -setVisible:).
 - (NSWindow *) _containingWindow {
     return _window;
-}
-
-- (BOOL) _fullScreenAutohidingEnabled {
-    return NS_EXTRA(NSToolbar, self)->_fullScreenAutohidingEnabled;
-}
-
-- (void) _setFullScreenAutohidingEnabled: (BOOL) enabled {
-    NS_EXTRA(NSToolbar, self)->_fullScreenAutohidingEnabled = enabled;
-}
-
-- (void) _disableFullScreenAutohiding {
-    [self _setFullScreenAutohidingEnabled: NO];
-}
-
-- (void) _enableFullScreenAutohiding {
-    [self _setFullScreenAutohidingEnabled: YES];
 }
 
 - (NSArray *) _allowedToolbarItems {
@@ -756,7 +615,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
 
 - initWithCoder: (NSCoder *) coder {
     if (![coder allowsKeyedCoding])
-        NSUnimplementedMethod();
+        return [self initWithIdentifier: @""];
     else {
         _identifier =
                 [[coder decodeObjectForKey: @"NSToolbarIdentifier"] retain];

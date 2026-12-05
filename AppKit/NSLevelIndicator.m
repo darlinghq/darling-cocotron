@@ -17,26 +17,66 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSColor.h>
+#import <AppKit/NSImage.h>
 #import <AppKit/NSLevelIndicator.h>
 #import <AppKit/NSLevelIndicatorCell.h>
-#import <AppKit/NSImage.h>
 
 @implementation NSLevelIndicator
-
-+ (Class) cellClass {
-    return [NSLevelIndicatorCell class];
-}
 
 - (NSLevelIndicatorCell *) _indicatorCell {
     return [self cell];
 }
 
-// The size of a level indicator comes from its style and its range (see -[NSLevelIndicatorCell cellSize]), not from its
-// value. A cell of another class or a subclass that works out its own size may use the value.
-- (BOOL) _intrinsicContentSizeDependsOnValue {
-    return ![[self selectedCell] isMemberOfClass: [NSLevelIndicatorCell class]] ||
-           [self methodForSelector: @selector(intrinsicContentSize)] !=
-                   [NSLevelIndicator instanceMethodForSelector: @selector(intrinsicContentSize)];
+- (void) dealloc {
+    [_ratingImage release];
+    [_ratingPlaceholderImage release];
+    [_warningFillColor release];
+    [super dealloc];
+}
+
+- (NSLevelIndicatorStyle) levelIndicatorStyle {
+    return [[self _indicatorCell] levelIndicatorStyle];
+}
+
+- (void) setLevelIndicatorStyle: (NSLevelIndicatorStyle) style {
+    [[self _indicatorCell] setLevelIndicatorStyle: style];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSImage *) ratingImage {
+    return _ratingImage;
+}
+
+- (void) setRatingImage: (NSImage *) image {
+    image = [image retain];
+    [_ratingImage release];
+    _ratingImage = image;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSImage *) ratingPlaceholderImage {
+    return _ratingPlaceholderImage;
+}
+
+- (void) setRatingPlaceholderImage: (NSImage *) image {
+    image = [image retain];
+    [_ratingPlaceholderImage release];
+    _ratingPlaceholderImage = image;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSColor *) warningFillColor {
+    // Null-resettable: the default is the system yellow used for warnings.
+    return _warningFillColor != nil ? _warningFillColor
+                                    : [NSColor yellowColor];
+}
+
+- (void) setWarningFillColor: (NSColor *) color {
+    color = [color copy];
+    [_warningFillColor release];
+    _warningFillColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 - (double) minValue {
@@ -100,59 +140,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setTickMarkPosition: (NSTickMarkPosition) position {
     [[self _indicatorCell] setTickMarkPosition: position];
     [self setNeedsDisplay: YES];
-}
-
-- (NSLevelIndicatorStyle) levelIndicatorStyle {
-    return [[self _indicatorCell] levelIndicatorStyle];
-}
-
-- (void) setLevelIndicatorStyle: (NSLevelIndicatorStyle) style {
-    [[self _indicatorCell] setLevelIndicatorStyle: style];
-    [self invalidateIntrinsicContentSize];
-    [self setNeedsDisplay: YES];
-}
-
-- (NSImage *) ratingImage {
-    return [[self _indicatorCell] ratingImage];
-}
-
-- (void) setRatingImage: (NSImage *) image {
-    [[self _indicatorCell] setRatingImage: image];
-    [self invalidateIntrinsicContentSize];
-    [self setNeedsDisplay: YES];
-}
-
-- (NSImage *) ratingPlaceholderImage {
-    return [[self _indicatorCell] ratingPlaceholderImage];
-}
-
-- (void) setRatingPlaceholderImage: (NSImage *) image {
-    [[self _indicatorCell] setRatingPlaceholderImage: image];
-    [self setNeedsDisplay: YES];
-}
-
-// An editable rating indicator takes the rating of the unit that is clicked or dragged over, and sends its action
-// whenever that changes (tracking as documented for controls; the unit mapping is the QUIRK in the cell).
-- (void) mouseDown: (NSEvent *) event {
-    NSLevelIndicatorCell *cell = [self _indicatorCell];
-
-    if (![self isEnabled] || ![self isEditable] || [cell levelIndicatorStyle] != NSRatingLevelIndicatorStyle) {
-        [super mouseDown: event];
-        return;
-    }
-    do {
-        double value = [cell _ratingValueAtPoint: [self convertPoint: [event locationInWindow] fromView: nil]
-                                          inRect: [self bounds]];
-
-        if (value != [cell doubleValue]) {
-            [cell setDoubleValue: value];
-            [self setNeedsDisplay: YES];
-            [self sendAction: [self action] to: [self target]];
-        }
-        if ([event type] == NSLeftMouseUp)
-            break;
-        event = [[self window] nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask];
-    } while (event != nil);
 }
 
 - (double) tickMarkValueAtIndex: (int) index {

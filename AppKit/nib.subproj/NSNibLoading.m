@@ -23,6 +23,7 @@
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSPathUtilities.h>
+#import <Foundation/NSPlatform.h>
 #import <Foundation/NSString.h>
 #import <dispatch/dispatch.h>
 
@@ -48,25 +49,6 @@ static NSMutableArray<NSString *> *_nibPaths(void) {
     return inst;
 }
 
-// The bundle that holds the nib at path: the one above the closest "Resources" directory (above
-// "Contents" too, for a bundle with a contents directory). A nib outside any bundle belongs to the
-// main bundle.
-static NSBundle *_bundleOfNibPath(NSString *path) {
-    NSString *directory = [path stringByDeletingLastPathComponent];
-
-    while ([directory length] > 1) {
-        if ([[directory lastPathComponent] isEqualToString: @"Resources"]) {
-            NSString *root = [directory stringByDeletingLastPathComponent];
-
-            if ([[root lastPathComponent] isEqualToString: @"Contents"])
-                root = [root stringByDeletingLastPathComponent];
-            return [NSBundle bundleWithPath: root] ?: [NSBundle mainBundle];
-        }
-        directory = [directory stringByDeletingLastPathComponent];
-    }
-    return [NSBundle mainBundle];
-}
-
 @implementation NSObject (NSNibLoading)
 
 - (void) awakeFromNib {
@@ -83,27 +65,16 @@ static NSBundle *_bundleOfNibPath(NSString *path) {
 
     NIBDEBUG(@"+ loadNibFile: '%@' externalNameTable: withZone:", path);
 
-    if (path == nil)
-        return NO;
-
     [NSBundle pushNibPath: path];
-    [NSBundle pushNibLoadingBundle: _bundleOfNibPath(path)];
 
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
-    BOOL result = NO;
+    NSNib *nib = [[[NSNib allocWithZone: zone] initWithContentsOfFile: path]
+            autorelease];
 
-    @try {
-        NSNib *nib = [[[NSNib allocWithZone: zone] initWithContentsOfFile: path]
-                autorelease];
-
-        result = [nib instantiateNibWithExternalNameTable: nameTable];
-    } @finally {
-        [NSBundle popNibPath];
-        [NSBundle popNibLoadingBundle];
-    }
-    // Not in the @finally: on an exception the pool stays, as before, since releasing it could free
-    // the exception in flight on the legacy runtime.
+    BOOL result = [nib instantiateNibWithExternalNameTable: nameTable];
     [pool release];
+
+    [NSBundle popNibPath];
 
     return result;
 }
@@ -123,34 +94,38 @@ static NSBundle *_bundleOfNibPath(NSString *path) {
         externalNameTable: (NSDictionary *) nameTable
                  withZone: (NSZone *) zone
 {
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+
     NIBDEBUG(@"- loadNibNamed: '%@' externalNameTable: withZone:", fileName);
 
-    if (fileName == nil)
-        return NO;
+    NSString *path = nil;
+    // Build a full path if it's not yet
+    if ([[fileName stringByDeletingLastPathComponent] length] == 0) {
+        NSString *name = [[fileName copy] autorelease];
+        name = [name stringByDeletingPathExtension];
+        NSBundle *bundle = self;
+        NSString *platformName = [name
+                stringByAppendingFormat: @"-%@", NSPlatformResourceNameSuffix];
 
-    // Like on macOS, the argument names a nib resource of the bundle, with or without its
-    // extension; a full path is not looked up as a file and names no nib.
-    NSString *name = [fileName stringByDeletingPathExtension];
+        path = [bundle pathForResource: platformName ofType: @"nib"];
+        if (path == nil)
+            path = [[NSBundle mainBundle] pathForResource: platformName
+                                                   ofType: @"nib"];
 
-    NSString *path = [self pathForResource: name ofType: @"nib"];
-    if (path == nil)
-        path = [[NSBundle mainBundle] pathForResource: name ofType: @"nib"];
+        if (path == nil)
+            path = [bundle pathForResource: name ofType: @"nib"];
 
-    return [self _loadNibAtPath: path externalNameTable: nameTable withZone: zone];
-}
-
-- (BOOL) _loadNibAtPath: (NSString *) path
-        externalNameTable: (NSDictionary *) nameTable
-                 withZone: (NSZone *) zone
-{
-    // A nib that cannot be found is a failed load, not a nil entry on the nib-path stack.
-    if (path == nil)
-        return NO;
+        if (path == nil)
+            path = [[NSBundle mainBundle] pathForResource: name ofType: @"nib"];
+    } else {
+        NSLog(@"warning: full path passed when only nib file name should be "
+              @"used");
+        path = fileName;
+    }
 
     [NSBundle pushNibPath: path];
     [NSBundle pushNibLoadingBundle: self];
 
-    NSAutoreleasePool *pool = [NSAutoreleasePool new];
     NSNib *nib = [[[NSNib allocWithZone: zone] initWithContentsOfFile: path]
             autorelease];
 
@@ -167,16 +142,12 @@ static NSBundle *_bundleOfNibPath(NSString *path) {
                   owner: (id) owner
         topLevelObjects: (NSArray **) topLevelObjects
 {
-    NSString *path = [self pathForResource: name ofType: @"nib"];
-    if (path == nil)
-        return NO;
-
-    [NSBundle pushNibPath: path];
+    [NSBundle pushNibPath: [self pathForResource: name ofType: @"nib"]];
     [NSBundle pushNibLoadingBundle: self];
 
     NSNib *nib = [[NSNib alloc] initWithNibNamed: name bundle: self];
-    BOOL res = [nib instantiateWithOwner: owner
-                         topLevelObjects: topLevelObjects];
+    BOOL res = [nib instantiateNibWithOwner: owner
+                            topLevelObjects: topLevelObjects];
     [nib release];
 
     [NSBundle popNibPath];

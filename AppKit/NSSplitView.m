@@ -23,7 +23,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
-#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSplitView.h>
@@ -31,57 +30,102 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSUserDefaults.h>
-#import <AppKit/NSLayoutConstraint.h>
-#import <objc/runtime.h>
 
 NSString *const NSSplitViewDidResizeSubviewsNotification =
         @"NSSplitViewDidResizeSubviewsNotification";
 NSString *const NSSplitViewWillResizeSubviewsNotification =
         @"NSSplitViewWillResizeSubviewsNotification";
 
-@implementation NSSplitView
+static BOOL NSSplitViewRestoreAutosavedLayout(NSSplitView *splitView,
+                                              NSString *autosaveName) {
+    NSArray *subviews = [splitView subviews];
+    if ([autosaveName length] == 0 || [subviews count] < 2)
+        return NO;
 
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-// The nib is loaded completely: the divider thickness the subviews were laid
-// out for may differ from ours, in which case they are fitted to the split view.
-- (void) awakeFromNib {
-    if ([[self _arrangedList] count] == 0)
-        return;
+    NSString *key = [NSString stringWithFormat:
+                              @"NSSplitView Subview Frames %@", autosaveName];
+    NSArray *savedSizes = [[NSUserDefaults standardUserDefaults]
+            arrayForKey: key];
+    if ([savedSizes count] != [subviews count])
+        return NO;
 
-    CGFloat used = 0;
-    NSUInteger visible = 0;
+    BOOL vertical = [splitView isVertical];
+    NSRect bounds = [splitView bounds];
+    CGFloat available = vertical ? NSWidth(bounds) : NSHeight(bounds);
+    available -= [splitView dividerThickness] * ([subviews count] - 1);
+    if (available < 0)
+        available = 0;
 
-    for (NSView *subview in [self _arrangedList]) {
-        if ([self isSubviewCollapsed: subview])
-            continue;
-        used += [self _lengthOfSubview: subview];
-        visible++;
+    CGFloat fractionSum = 0;
+    for (id value in savedSizes) {
+        if ([value respondsToSelector: @selector(doubleValue)]) {
+            double fraction = [value doubleValue];
+            if (fraction > 0)
+                fractionSum += fraction;
+        }
     }
-    if (visible > 1)
-        used += [self dividerThickness] * (visible - 1);
-    if (fabs(used - ([self isVertical] ? NSWidth([self bounds]) : NSHeight([self bounds]))) > 0.5)
-        [self adjustSubviews];
-}
+    if (fractionSum <= 0)
+        return NO;
 
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
+    CGFloat position = vertical ? NSMinX(bounds) : NSMinY(bounds);
+    CGFloat remaining = available;
+    NSUInteger count = [subviews count];
+    for (NSUInteger index = 0; index < count; index++) {
+        NSView *subview = [subviews objectAtIndex: index];
+        id savedValue = [savedSizes objectAtIndex: index];
+        double fraction = [savedValue respondsToSelector:
+                                                  @selector(doubleValue)]
+                                  ? [savedValue doubleValue]
+                                  : 0;
+        CGFloat extent = 0;
+        if (fraction > 0) {
+            extent = (index == count - 1)
+                             ? remaining
+                             : available * fraction / fractionSum;
+            if (extent > remaining)
+                extent = remaining;
+            remaining -= extent;
+        }
+
+        NSRect frame = [subview frame];
+        if (vertical) {
+            frame.origin.x = position;
+            frame.origin.y = NSMinY(bounds);
+            frame.size.width = extent;
+            frame.size.height = NSHeight(bounds);
+        } else {
+            frame.origin.x = NSMinX(bounds);
+            frame.origin.y = position;
+            frame.size.width = NSWidth(bounds);
+            frame.size.height = extent;
+        }
+        [subview setHidden: (fraction <= 0)];
+        [subview setFrame: frame];
+
+        position += extent + [splitView dividerThickness];
+    }
+    [splitView setNeedsDisplay: YES];
     return YES;
 }
+
+@implementation NSSplitView
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
 
-    if ([coder allowsKeyedCoding]) {
-        [coder encodeBool: NS_EXTRA(NSSplitView, self)->_isVertical forKey: @"NSIsVertical"];
-        [coder encodeInteger: NS_EXTRA(NSSplitView, self)->_dividerStyle forKey: @"NSDividerStyle"];
+    if (![coder allowsKeyedCoding]) {
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"TODO: support unkeyed encoding in NSSplitView"];
+        return;
     }
-}
 
-- (instancetype) initWithFrame: (NSRect) frame {
-    self = [super initWithFrame: frame];
-    if (self != nil)
-        NS_EXTRA(NSSplitView, self)->_dividerStyle = NSSplitViewDividerStyleThick;
-    return self;
+    [coder encodeBool: _isVertical forKey: @"NSIsVertical"];
+    [coder encodeInteger: _dividerStyle forKey: @"NSSplitViewDividerStyle"];
+    [coder encodeBool: _arrangesAllSubviews
+               forKey: @"NSArrangesAllSubviews"];
+    [coder encodeObject: _autosaveName forKey: @"NSSplitViewAutosaveName"];
+    [coder encodeObject: _holdingPriorities
+                 forKey: @"NSSplitViewHoldingPriorities"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -90,57 +134,34 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
 
-        NS_EXTRA(NSSplitView, self)->_isVertical = [keyed decodeBoolForKey: @"NSIsVertical"];
-        // Written for the thin and pane splitter styles; without it the
-        // divider is thick, the default.
-        if ([keyed containsValueForKey: @"NSDividerStyle"])
-            NS_EXTRA(NSSplitView, self)->_dividerStyle = [keyed decodeIntegerForKey: @"NSDividerStyle"];
-        else
-            NS_EXTRA(NSSplitView, self)->_dividerStyle = NSSplitViewDividerStyleThick;
-        // The subviews keep the frames they were archived with. They are not
-        // all complete yet when the archive reached one of them before the
-        // split view (the nib connects a subview first, and the split view is
-        // decoded from its superview reference): fitting them here would lay
-        // out a subview whose frame is still empty. -awakeFromNib fits them
-        // once the whole nib is loaded.
+        _isVertical = [keyed decodeBoolForKey: @"NSIsVertical"];
+        if ([keyed containsValueForKey: @"NSSplitViewDividerStyle"])
+            _dividerStyle = (NSSplitViewDividerStyle)
+                    [keyed decodeIntegerForKey: @"NSSplitViewDividerStyle"];
+        _arrangesAllSubviews =
+                [keyed decodeBoolForKey: @"NSArrangesAllSubviews"];
+        _holdingPriorities =
+                [[keyed decodeObjectForKey: @"NSSplitViewHoldingPriorities"]
+                        mutableCopy];
+        // The divider thickness in the nib may not be the same as ours
+        [self resizeSubviewsWithOldSize: [self bounds].size];
+        [self setAutosaveName:
+                      [keyed decodeObjectForKey: @"NSSplitViewAutosaveName"]];
     } else {
-        // The delegate (a one-object group up to version 16), and from version 348 a
-        // byte whose bit 0 is the vertical flag (its other bits do not change the
-        // divider style: that is not archived).
-        NSInteger version = [coder versionForClassName: @"NSSplitView"];
-        id delegate = nil;
-        char flags = 0;
-
-        if (version <= 16) {
-            [coder decodeValuesOfObjCTypes: "@", &delegate];
-            [delegate autorelease];
-        } else {
-            delegate = [coder decodeObject];
-        }
-        if (version >= 348) {
-            [coder decodeValueOfObjCType: @encode(char) at: &flags];
-        }
-        NS_EXTRA(NSSplitView, self)->_isVertical = (flags & 1) ? YES : NO;
-        NS_EXTRA(NSSplitView, self)->_dividerStyle = NSSplitViewDividerStyleThick;
-        [self setDelegate: delegate];
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
 
     return self;
 }
 
-- (void) dealloc {
-    [NS_EXTRA(NSSplitView, self)->_autosaveName release];
-    [NS_EXTRA(NSSplitView, self)->_explicitArranged release];
-    NS_EXTRA_FREE(NSSplitView, self);
-    [super dealloc];
-}
-
 - (id) delegate {
-    return NS_EXTRA(NSSplitView, self)->_delegate;
+    return _delegate;
 }
 
 - (BOOL) isVertical {
-    return NS_EXTRA(NSSplitView, self)->_isVertical;
+    return _isVertical;
 }
 
 - (void) _postNoteWillResize {
@@ -156,43 +177,133 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
 }
 
 - (void) setDelegate: (id) delegate {
-    if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector(splitViewDidResizeSubviews:)])
+    if ([_delegate respondsToSelector: @selector(splitViewDidResizeSubviews:)])
         [[NSNotificationCenter defaultCenter]
-                removeObserver: NS_EXTRA(NSSplitView, self)->_delegate
+                removeObserver: _delegate
                           name: NSSplitViewDidResizeSubviewsNotification
                         object: self];
-    if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector(splitViewWillResizeSubviews:)])
+    if ([_delegate respondsToSelector: @selector(splitViewWillResizeSubviews:)])
         [[NSNotificationCenter defaultCenter]
-                removeObserver: NS_EXTRA(NSSplitView, self)->_delegate
+                removeObserver: _delegate
                           name: NSSplitViewWillResizeSubviewsNotification
                         object: self];
 
-    NS_EXTRA(NSSplitView, self)->_delegate = delegate;
+    _delegate = delegate;
 
-    if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector(splitViewDidResizeSubviews:)])
+    if ([_delegate respondsToSelector: @selector(splitViewDidResizeSubviews:)])
         [[NSNotificationCenter defaultCenter]
-                addObserver: NS_EXTRA(NSSplitView, self)->_delegate
+                addObserver: _delegate
                    selector: @selector(splitViewDidResizeSubviews:)
                        name: NSSplitViewDidResizeSubviewsNotification
                      object: self];
-    if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector(splitViewWillResizeSubviews:)])
+    if ([_delegate respondsToSelector: @selector(splitViewWillResizeSubviews:)])
         [[NSNotificationCenter defaultCenter]
-                addObserver: NS_EXTRA(NSSplitView, self)->_delegate
+                addObserver: _delegate
                    selector: @selector(splitViewWillResizeSubviews:)
                        name: NSSplitViewWillResizeSubviewsNotification
                      object: self];
 }
 
 - (void) setVertical: (BOOL) flag {
-    if (NS_EXTRA(NSSplitView, self)->_isVertical == flag) {
+    if (_isVertical == flag) {
         // Don't do unneccessary work
         return;
     }
-    NS_EXTRA(NSSplitView, self)->_isVertical = flag;
-    [self setNeedsUpdateConstraints: YES];
+    _isVertical = flag;
 
     // Now get the split axis sorted
     [self adjustSubviews];
+}
+
+- (void) dealloc {
+    [_autosaveName release];
+    [_holdingPriorities release];
+    [super dealloc];
+}
+
+- (NSColor *) dividerColor {
+    return [NSColor gridColor];
+}
+
+- (NSString *) autosaveName {
+    return _autosaveName;
+}
+
+- (void) setAutosaveName: (NSString *) autosaveName {
+    if (autosaveName != _autosaveName) {
+        [_autosaveName release];
+        _autosaveName = [autosaveName copy];
+        _autosaveLayoutRestored = NO;
+    }
+
+    if (!_autosaveLayoutRestored && [_autosaveName length] > 0 &&
+        [_subviews count] >= 2) {
+        NSSplitViewRestoreAutosavedLayout(self, _autosaveName);
+        _autosaveLayoutRestored = YES;
+    }
+}
+
+/* Every subview of an NSSplitView is arranged (collapsed subviews stay in the
+   hierarchy but hidden), so the arranged views are the subviews. */
+- (NSArray *) arrangedSubviews {
+    return [NSArray arrayWithArray: [self subviews]];
+}
+
+- (void) addArrangedSubview: (NSView *) view {
+    if ([view superview] != self) {
+        [self addSubview: view];
+    }
+}
+
+- (void) insertArrangedSubview: (NSView *) view atIndex: (NSInteger) index {
+    NSArray *subviews = [self subviews];
+    if ([view superview] == self) {
+        return;
+    }
+    if (index < 0 || index >= (NSInteger)[subviews count]) {
+        [self addSubview: view];
+    } else {
+        [self addSubview: view
+              positioned: NSWindowBelow
+              relativeTo: [subviews objectAtIndex: index]];
+        [self adjustSubviews];
+    }
+}
+
+- (void) removeArrangedSubview: (NSView *) view {
+    if ([view superview] == self) {
+        [view removeFromSuperview];
+        [self adjustSubviews];
+    }
+}
+
+- (void) setArrangesAllSubviews: (BOOL) flag {
+    _arrangesAllSubviews = flag;
+}
+
+- (NSLayoutPriority) holdingPriorityForSubviewAtIndex: (NSInteger) subviewIndex
+{
+    if (subviewIndex >= 0 &&
+        subviewIndex < (NSInteger)[_holdingPriorities count]) {
+        return [[_holdingPriorities objectAtIndex: subviewIndex] floatValue];
+    }
+    return 250;
+}
+
+- (void) setHoldingPriority: (NSLayoutPriority) priority
+         forSubviewAtIndex: (NSInteger) subviewIndex
+{
+    if (subviewIndex < 0) {
+        return;
+    }
+    if (_holdingPriorities == nil) {
+        _holdingPriorities = [[NSMutableArray alloc] init];
+    }
+    while ((NSInteger)[_holdingPriorities count] <= subviewIndex) {
+        [_holdingPriorities addObject: [NSNumber numberWithFloat: 250]];
+    }
+    [_holdingPriorities replaceObjectAtIndex: subviewIndex
+                                  withObject: [NSNumber numberWithFloat: priority]];
 }
 
 - (BOOL) isFlipped {
@@ -211,296 +322,113 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
 }
 
 - (void) setDividerStyle: (NSSplitViewDividerStyle) style {
-    NS_EXTRA(NSSplitView, self)->_dividerStyle = style;
-    [self setNeedsUpdateConstraints: YES];
+    _dividerStyle = style;
     [self setNeedsDisplay: YES];
 }
 
 - (NSSplitViewDividerStyle) dividerStyle {
-    return NS_EXTRA(NSSplitView, self)->_dividerStyle;
+    return _dividerStyle;
 }
 
-// The autosaved layout is this implementation's own format; Apple does not
-// document its format and applications only name the layout. A defaults array
-// holds, for every divider, the leading subview's length as a fraction of the
-// space not taken by dividers.
-static NSString *autosaveKey(NSString *name) {
-    return [@"NSSplitView Divider Fractions " stringByAppendingString: name];
-}
+/** adjust all the non-collapsed subviews so that they are equally spaced
+ * horizontally within the splitview */
+- (void) _adjustSubviewWidths {
+    // Set all the subview heights to the bounds height of the split view
+    CGFloat height = NSHeight([self bounds]);
 
-- (CGFloat) _lengthOfSubview: (NSView *) view {
-    if ([self isSubviewCollapsed: view])
-        return 0;
-    return [self isVertical] ? NSWidth([view frame]) : NSHeight([view frame]);
-}
+    int i, count = [_subviews count], visible = 0;
 
-- (CGFloat) _spaceForSubviews {
-    NSSize size = [self bounds].size;
-    CGFloat length = [self isVertical] ? size.width : size.height;
-
-    return length - [self dividerThickness] * ([[self _arrangedList] count] - 1);
-}
-
-- (NSString *) autosaveName {
-    return NS_EXTRA(NSSplitView, self)->_autosaveName;
-}
-
-- (void) setAutosaveName: (NSString *) name {
-    if ([name length] == 0)
-        name = nil;
-    name = [name copy];
-    [NS_EXTRA(NSSplitView, self)->_autosaveName release];
-    NS_EXTRA(NSSplitView, self)->_autosaveName = name;
-    [self _restoreDividerPositions];
-}
-
-- (void) _restoreDividerPositions {
-    NSUInteger i, count = [[self _arrangedList] count];
-    CGFloat space = [self _spaceForSubviews], position = 0;
-    NSArray *saved;
-
-    if (NS_EXTRA(NSSplitView, self)->_autosaveName == nil || count < 2 || space <= 0)
-        return;
-    // Each setPosition: below saves the layout again, replacing this entry.
-    saved = [[[[NSUserDefaults standardUserDefaults]
-            arrayForKey: autosaveKey(NS_EXTRA(NSSplitView, self)->_autosaveName)] retain] autorelease];
-    if ([saved count] != count - 1)
-        return;
-    for (id fraction in saved)
-        if (![fraction isKindOfClass: [NSNumber class]])
-            return;
-
-    for (i = 0; i + 1 < count; i++) {
-        position += [[saved objectAtIndex: i] doubleValue] * space;
-        [self setPosition: position ofDividerAtIndex: i];
-        position += [self dividerThickness];
-    }
-}
-
-- (void) _autosaveSubviewLayoutIfNecessary {
-    NSUInteger i, count = [[self _arrangedList] count];
-    CGFloat space = [self _spaceForSubviews];
-    NSMutableArray *saved;
-
-    if (NS_EXTRA(NSSplitView, self)->_autosaveName == nil || count < 2 || space <= 0)
-        return;
-    saved = [NSMutableArray array];
-    for (i = 0; i + 1 < count; i++)
-        [saved addObject: [NSNumber numberWithDouble:
-                        [self _lengthOfSubview: [[self _arrangedList] objectAtIndex: i]] / space]];
-    [[NSUserDefaults standardUserDefaults] setObject: saved
-                                              forKey: autosaveKey(NS_EXTRA(NSSplitView, self)->_autosaveName)];
-}
-
-static const char holdingPriorityKey;
-static const char preferredLengthKey;
-
-// The length the constraint-based layout keeps for a subview: its length when it
-// was arranged, and after that the length the user (or the API) last gave it.
-- (CGFloat) _preferredLengthOfSubview: (NSView *) subview {
-    NSNumber *length = objc_getAssociatedObject(subview, &preferredLengthKey);
-
-    if (length != nil)
-        return [length doubleValue];
-    return [self isVertical] ? NSWidth([subview frame]) : NSHeight([subview frame]);
-}
-
-- (void) _recordPreferredLengthOfSubview: (NSView *) subview {
-    CGFloat length = [self isVertical] ? NSWidth([subview frame]) : NSHeight([subview frame]);
-
-    objc_setAssociatedObject(subview, &preferredLengthKey, [NSNumber numberWithDouble: length], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-- (void) _recordPreferredLengths {
-    NSView *subview;
-
-    for (subview in [self _arrangedList])
-        if (![self isSubviewCollapsed: subview])
-            [self _recordPreferredLengthOfSubview: subview];
-}
-
-- (NSLayoutPriority) _holdingPriorityOfSubview: (NSView *) subview {
-    NSNumber *priority = objc_getAssociatedObject(subview, &holdingPriorityKey);
-
-    return priority != nil ? [priority floatValue] : NSLayoutPriorityDefaultLow;
-}
-
-// When the split view changes size and the visible arranged subviews do not
-// all hold their size equally, the subviews with the lowest holding priority
-// absorb the change first (in proportion to their current lengths), up to the
-// point where they are empty; what is left over passes on to the next higher
-// priority (only for constraint-based layout, see below). Returns the new length of every visible arranged subview, or nil
-// when all of them have the same priority (then the proportional resize
-// applies).
-- (NSArray *) _lengthsByHoldingPriorityForTotal: (CGFloat) total {
-    NSMutableArray *visible = [NSMutableArray array];
-    NSView *subview;
-
-    for (subview in [self _arrangedList])
-        if (![self isSubviewCollapsed: subview])
-            [visible addObject: subview];
-
-    NSUInteger i, count = [visible count];
-    BOOL differs = NO;
-    BOOL constraintBased = ![self translatesAutoresizingMaskIntoConstraints];
-
-    // QUIRK: holding priorities only count when the split view and its
-    // subviews are laid out by constraints; a frame-based split view resizes
-    // its subviews proportionally whatever the priorities are. Evidence: black-box
-    // observation on macOS 26.7.3 (tier 2), recorded in the V605 section of
-    // MAC-EVIDENCE.md. Test: appkit-split-view-holding-priority.m
-    // (frame-based part and constraint-based part).
-    if (!constraintBased)
-        return nil;
-    constraintBased = NO;
-    for (i = 0; i < count; i++)
-        if (![[visible objectAtIndex: i] translatesAutoresizingMaskIntoConstraints])
-            constraintBased = YES;
-    if (!constraintBased)
-        return nil;
-
-    for (i = 1; i < count; i++)
-        if ([self _holdingPriorityOfSubview: [visible objectAtIndex: i]] !=
-            [self _holdingPriorityOfSubview: [visible objectAtIndex: 0]])
-            differs = YES;
-    if (!differs)
-        return nil;
-
-    CGFloat lengths[count], priorities[count], before = 0;
-    BOOL done[count];
+    CGFloat totalWidthBefore = 0.;
 
     for (i = 0; i < count; i++) {
-        NSRect frame = [[visible objectAtIndex: i] frame];
-
-        lengths[i] = [self isVertical] ? NSWidth(frame) : NSHeight(frame);
-        priorities[i] = [self _holdingPriorityOfSubview: [visible objectAtIndex: i]];
-        done[i] = NO;
-        before += lengths[i];
-    }
-
-    CGFloat remaining = total - before;
-
-    for (NSUInteger pass = 0; pass < count && fabs(remaining) >= 1; pass++) {
-        CGFloat lowest = 0, groupLength = 0;
-        BOOL found = NO;
-
-        for (i = 0; i < count; i++)
-            if (!done[i] && (!found || priorities[i] < lowest)) {
-                lowest = priorities[i];
-                found = YES;
-            }
-        for (i = 0; i < count; i++)
-            if (!done[i] && priorities[i] == lowest) {
-                groupLength += lengths[i];
-                done[i] = YES;
-            }
-        if (groupLength <= 0)
-            continue;
-
-        CGFloat newLength = MAX(0, groupLength + remaining), assigned = 0;
-        NSInteger last = -1;
-
-        for (i = 0; i < count; i++)
-            if (priorities[i] == lowest) {
-                lengths[i] = floor(lengths[i] * newLength / groupLength);
-                assigned += lengths[i];
-                last = i;
-            }
-        lengths[last] += newLength - assigned;
-        remaining -= newLength - groupLength;
-    }
-
-    NSMutableArray *result = [NSMutableArray arrayWithCapacity: count];
-
-    for (i = 0; i < count; i++)
-        [result addObject: [NSNumber numberWithDouble: lengths[i]]];
-    return result;
-}
-
-// Lays the arranged subviews out along the split axis (x for vertical split
-// views, y otherwise) so that they and the dividers fill the split view, and
-// sizes them across it to the split view's bounds.
-//
-// The visible subviews keep the proportions of their lengths, as AppKit
-// documents for adjustSubviews. Each subview ends where the running sum of
-// the lengths before it ends, scaled to the space and rounded to the nearest
-// point (half points up), so the rounding never builds up and the last subview
-// ends at the far edge. A divider follows every arranged subview but the last,
-// hidden (collapsed) ones included; a hidden subview takes no space and keeps
-// its frame. When no visible subview has a length, they share the space
-// equally. Constraint-based split views whose subviews hold their lengths at
-// different priorities use those priorities instead
-// (-_lengthsByHoldingPriorityForTotal:).
-//
-// QUIRK: the rounding to the nearest point of the running sum and the divider
-// kept for hidden subviews are not documented. Evidence: black-box observation
-// of adjustSubviews and of split view resizing on macOS 10.14.4 and 26.7.3
-// (tier 2; both agree), probes mac-probes/aqua-metric-followups.m and -2.m of
-// the research notes: two 40-point subviews in a 100-point split view become
-// 46 and 45 points with the thick divider, 50 and 49 with the thin one.
-// Test: appkit-split-view-proportional.m (test_quirk_rounding,
-// test_quirk_hidden_subviews)
-- (void) _adjustSubviewLengths {
-    BOOL vertical = [self isVertical];
-    NSArray *arranged = [self _arrangedList];
-    NSRect bounds = [self bounds];
-    CGFloat start = vertical ? NSMinX(bounds) : NSMinY(bounds);
-    CGFloat thickness = [self dividerThickness];
-    NSUInteger i, count = [arranged count], visibleCount = 0;
-    CGFloat total = 0;
-
-    for (i = 0; i < count; i++) {
-        NSView *subview = [arranged objectAtIndex: i];
-
-        if ([self isSubviewCollapsed: subview])
-            continue;
-        ++visibleCount;
-        total += MAX(0, vertical ? NSWidth([subview frame]) : NSHeight([subview frame]));
-    }
-    if (visibleCount == 0)
-        return;
-
-    CGFloat space = MAX(0, (vertical ? NSWidth(bounds) : NSHeight(bounds)) - thickness * (count - 1));
-    NSArray *held = total > 0 ? [self _lengthsByHoldingPriorityForTotal: space] : nil;
-    NSUInteger visibleIndex = 0;
-    CGFloat sum = 0, end = 0, position = start;
-
-    for (i = 0; i < count; i++) {
-        NSView *subview = [arranged objectAtIndex: i];
-
-        if (![self isSubviewCollapsed: subview]) {
-            CGFloat length;
-
-            ++visibleIndex;
-            if (held != nil) {
-                length = [[held objectAtIndex: visibleIndex - 1] doubleValue];
-            } else {
-                CGFloat newEnd;
-
-                sum += total > 0 ? MAX(0, vertical ? NSWidth([subview frame]) : NSHeight([subview frame])) : 1;
-                newEnd = visibleIndex == visibleCount
-                                 ? space
-                                 : floor(sum * space / (total > 0 ? total : visibleCount) + 0.5);
-                length = MAX(0, newEnd - end);
-                end = newEnd;
-            }
-            if (visibleIndex == visibleCount)
-                length = MAX(0, start + (vertical ? NSWidth(bounds) : NSHeight(bounds)) - position);
-
-            NSRect frame = bounds;
-
-            if (vertical) {
-                frame.origin.x = position;
-                frame.size.width = length;
-            } else {
-                frame.origin.y = position;
-                frame.size.height = length;
-            }
-            [subview setFrame: frame];
-            position += length;
+        NSView *subview = [_subviews objectAtIndex: i];
+        if ([self isSubviewCollapsed: subview] == NO) {
+            totalWidthBefore += NSWidth([subview frame]);
+            visible++;
         }
-        if (i + 1 < count)
-            position = MIN(start + (vertical ? NSWidth(bounds) : NSHeight(bounds)), position + thickness);
+    }
+
+    if (visible == 0)
+        return;
+
+    // The width available to the subviews
+    CGFloat totalWidthAfter =
+            [self bounds].size.width - [self dividerThickness] * (visible - 1);
+
+    int shown = visible;
+    NSRect frame = [self bounds];
+    for (i = 0; i < count; i++) {
+        NSView *subview = [_subviews objectAtIndex: i];
+        if ([self isSubviewCollapsed: subview] == NO) {
+            // (the last view gets what rounding leaves)
+            if (--visible == 0)
+                frame.size.width = NSMaxX([self bounds]) - frame.origin.x;
+            else if (totalWidthBefore > 0)
+                frame.size.width = floor(NSWidth([subview frame]) *
+                                         totalWidthAfter / totalWidthBefore);
+            else
+                frame.size.width = floor(totalWidthAfter / shown);
+            frame.size.height = height;
+
+            NSSize oldSize = [subview frame].size;
+
+            [subview setFrame: frame];
+
+            frame.origin.x += NSWidth(frame);
+            frame.origin.x += [self dividerThickness];
+        }
+    }
+}
+
+- (void) _adjustSubviewHeights {
+    // Set all the subview widths to the bounds width of the split view
+    CGFloat width = NSWidth([self bounds]);
+
+    int i, count = [_subviews count], visible = 0;
+
+    // We've got to figure out how much the delta is between the old and new
+    // heights and multiply all the heights to the new delta to get them to fit
+    // (or something like that...) Apple says They resize proportionally
+    CGFloat totalHeightBefore = 0.;
+
+    for (i = 0; i < count; i++) {
+        NSView *subview = [_subviews objectAtIndex: i];
+        if ([self isSubviewCollapsed: subview] == NO) {
+            NSRect subviewFrame = [subview frame];
+            totalHeightBefore += NSHeight(subviewFrame);
+            visible++;
+        }
+    }
+
+    if (visible == 0)
+        return;
+
+    // The height available to the subviews
+    CGFloat totalHeightAfter =
+            [self bounds].size.height - [self dividerThickness] * (visible - 1);
+
+    int shown = visible;
+    NSRect frame = [self bounds];
+    for (i = 0; i < count; i++) {
+        NSView *subview = [_subviews objectAtIndex: i];
+        if ([self isSubviewCollapsed: subview] == NO) {
+            // (the last view gets what rounding leaves)
+            if (--visible == 0)
+                frame.size.height = NSMaxY([self bounds]) - frame.origin.y;
+            else if (totalHeightBefore > 0)
+                frame.size.height = floor(NSHeight([subview frame]) *
+                                         totalHeightAfter / totalHeightBefore);
+            else
+                frame.size.height = floor(totalHeightAfter / shown);
+            frame.size.width = width;
+
+            NSSize oldSize = [subview frame].size;
+
+            [subview setFrame: frame];
+
+            frame.origin.y += NSHeight(frame);
+            frame.origin.y += [self dividerThickness];
+        }
     }
 }
 
@@ -515,301 +443,84 @@ static const char preferredLengthKey;
  */
 - (void) adjustSubviews {
 
-    if ([[self _arrangedList] count] == 0) {
+    if ([_subviews count] < 2) {
         return;
+    }
+
+    if (!_autosaveLayoutRestored && [_autosaveName length] > 0) {
+        NSSplitViewRestoreAutosavedLayout(self, _autosaveName);
+        _autosaveLayoutRestored = YES;
     }
 
     [self _postNoteWillResize];
 
-    [self _adjustSubviewLengths];
+    if ([self isVertical]) {
+        [self _adjustSubviewWidths];
+    } else {
+        [self _adjustSubviewHeights];
+    }
     [self setNeedsDisplay: YES];
     [self _postNoteDidResize];
+    [self _autosaveSubviewLayoutIfNecessary];
 }
 
-// The thicknesses of the divider styles, as macOS 10.14.4 and 26.7.3 report
-// them.
 - (CGFloat) dividerThickness {
-    switch (NS_EXTRA(NSSplitView, self)->_dividerStyle) {
-    case NSSplitViewDividerStyleThin:
-        return 1;
-    case NSSplitViewDividerStylePaneSplitter:
+    if (_dividerStyle == NSSplitViewDividerStyleThick) {
         return 10;
-    default:
-        return 9;
+    } else {
+        return 5;
     }
 }
 
-// Thin dividers are a faint line; thick and pane splitter dividers have a clear divider color, so a thick
-// divider shows only its dimple unless a subclass gives it a color. A pane splitter is drawn opaque,
-// whatever the divider color.
-// QUIRK: the divider color of thick and pane splitter dividers is not documented. Evidence: black-box
-// observation on macOS 10.14.4 (tier 2), probes mac-probes/aqua-scroller-divider.m and -mixed.m: dividerColor
-// is a clear color for both, and drawDividerInRect: fills a thick divider with an overridden red dividerColor
-// but not a pane splitter. Test: tests/appkit-split-view-divider-drawing.m
-- (NSColor *) dividerColor {
-    if (NS_EXTRA(NSSplitView, self)->_dividerStyle == NSSplitViewDividerStyleThin)
-        return [NSColor separatorColor];
-    return [NSColor clearColor];
-}
-
-// The dimple is a disc 6 points across in the middle of the divider, its position rounded down in window
-// coordinates.
-// QUIRK: same evidence as -dividerColor. Test: tests/appkit-split-view-divider-drawing.m (test_quirk_dimple)
-- (NSRect) _dimpleRectInDividerRect: (NSRect) rect {
-    const CGFloat size = 6;
-    NSRect dimple = NSMakeRect(NSMidX(rect) - size / 2, NSMidY(rect) - size / 2, size, size);
-    NSRect base = [self convertRect: dimple toView: nil];
-
-    base.origin.x = floor(base.origin.x + 0.001);
-    base.origin.y = floor(base.origin.y + 0.001);
-    base.size = NSMakeSize(size, size);
-    return [self convertRect: base fromView: nil];
+- (NSImage *) dimpleImage {
+    if ([self isVertical])
+        return [NSImage imageNamed: @"NSSplitViewVDimple"];
+    else
+        return [NSImage imageNamed: @"NSSplitViewHDimple"];
 }
 
 - (void) drawDividerInRect: (NSRect) rect {
-    NSSplitViewDividerStyle style = NS_EXTRA(NSSplitView, self)->_dividerStyle;
 
-    if (style == NSSplitViewDividerStylePaneSplitter) {
-        [[self graphicsStyle] drawSplitViewPaneSplitterInRect: rect
-                                                     vertical: [self isVertical]
-                                                      flipped: [self isFlipped]];
+    if (_dividerStyle != NSSplitViewDividerStylePaneSplitter) {
+        // Fill in the view - pane splitter means just draw the dimple
+        [[NSColor controlColor] setFill];
+        NSRectFill(rect);
+    }
+
+    NSImage *image = [self dimpleImage];
+    NSSize imageSize = [image size];
+
+    NSPoint point = rect.origin;
+
+    if ([self isVertical]) {
+        point.x += floor((NSWidth(rect) - imageSize.width) / 2);
+        point.y += floor((NSHeight(rect) - imageSize.height) / 2);
     } else {
-        [[self dividerColor] setFill];
-        NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
-        // A thin divider is a line, without the dimple.
-        if (style == NSSplitViewDividerStyleThin)
-            return;
+        point.x += floor((NSWidth(rect) - imageSize.width) / 2);
+        point.y += floor((NSHeight(rect) - imageSize.height) / 2);
     }
 
-    [[self graphicsStyle] drawSplitViewDimpleInRect: [self _dimpleRectInDividerRect: rect]
-                                            flipped: [self isFlipped]];
+    [image drawAtPoint: point
+              fromRect: NSZeroRect
+             operation: NSCompositeSourceOver
+              fraction: 1.0];
 }
 
-#pragma mark Arranged subviews
-
-// All the subviews are arranged unless -setArrangesAllSubviews: was given NO;
-// then only the views added through -addArrangedSubview: and
-// -insertArrangedSubview:atIndex: (and those that were arranged when the
-// flag was cleared) are laid out.
-- (NSArray *) _arrangedList {
-    if (NS_EXTRA(NSSplitView, self)->_arrangesOnlyExplicit) {
-        NSMutableArray *list = NS_EXTRA(NSSplitView, self)->_explicitArranged;
-        NSUInteger i = [list count];
-
-        while (i-- > 0)
-            if ([[list objectAtIndex: i] superview] != self)
-                [list removeObjectAtIndex: i];
-        return list;
-    }
-    return _subviews;
-}
-
-- (NSArray *) arrangedSubviews {
-    return [NSArray arrayWithArray: [self _arrangedList]];
-}
-
-- (BOOL) arrangesAllSubviews {
-    return !NS_EXTRA(NSSplitView, self)->_arrangesOnlyExplicit;
-}
-
-- (void) setArrangesAllSubviews: (BOOL) flag {
-    if (flag == [self arrangesAllSubviews])
-        return;
-    if (flag) {
-        NS_EXTRA(NSSplitView, self)->_arrangesOnlyExplicit = NO;
-        [NS_EXTRA(NSSplitView, self)->_explicitArranged release];
-        NS_EXTRA(NSSplitView, self)->_explicitArranged = nil;
-    } else {
-        NS_EXTRA(NSSplitView, self)->_explicitArranged = [[NSMutableArray alloc] initWithArray: _subviews];
-        NS_EXTRA(NSSplitView, self)->_arrangesOnlyExplicit = YES;
-    }
-}
-
-- (void) insertArrangedSubview: (NSView *) view atIndex: (NSInteger) index {
-    NSMutableArray *explicit = NS_EXTRA(NSSplitView, self)->_explicitArranged;
-    NSArray *arranged = [self _arrangedList];
-
-    if (index < 0 || (NSUInteger) index > [arranged count])
-        [NSException raise: NSRangeException
-                    format: @"Index %ld beyond the %lu arranged subviews",
-                            (long) index, (unsigned long) [arranged count]];
-
-    // The view goes in front of the subview currently at that index
-    NSView *before = (NSUInteger) index < [arranged count] ? [arranged objectAtIndex: index] : nil;
-
-    [self _recordPreferredLengthOfSubview: view];
-    if (explicit != nil)
-        [explicit removeObjectIdenticalTo: view];
-    if (before != nil)
-        [super addSubview: view positioned: NSWindowBelow relativeTo: before];
-    else
-        [super addSubview: view];
-    if (explicit != nil)
-        [explicit insertObject: view atIndex: MIN((NSUInteger) index, [explicit count])];
-    [self setNeedsUpdateConstraints: YES];
+- (void) addSubview: (NSView *) view {
+    [super addSubview: view];
     [self adjustSubviews];
 }
 
-- (void) addArrangedSubview: (NSView *) view {
-    [self insertArrangedSubview: view atIndex: [[self _arrangedList] count]];
-}
-
-// Removes the view from the arrangement. With all subviews arranged that
-// takes it out of the split view; otherwise it stays a (now unmanaged) subview.
-- (void) removeArrangedSubview: (NSView *) view {
-    if (![self arrangesAllSubviews]) {
-        [NS_EXTRA(NSSplitView, self)->_explicitArranged removeObjectIdenticalTo: view];
-        [self setNeedsUpdateConstraints: YES];
-        [self adjustSubviews];
-    } else if ([view superview] == self) {
-        [view removeFromSuperview];
-        [self setNeedsUpdateConstraints: YES];
-        [self adjustSubviews];
-    }
-}
-
-// An index outside the arranged subviews reads as the default priority and
-// is ignored when setting.
-- (NSLayoutPriority) holdingPriorityForSubviewAtIndex: (NSInteger) index {
-    NSArray *arranged = [self _arrangedList];
-
-    if (index < 0 || (NSUInteger) index >= [arranged count])
-        return NSLayoutPriorityDefaultLow;
-    return [self _holdingPriorityOfSubview: [arranged objectAtIndex: index]];
-}
-
-- (void) setHoldingPriority: (NSLayoutPriority) priority forSubviewAtIndex: (NSInteger) index {
-    NSArray *arranged = [self _arrangedList];
-
-    if (index < 0 || (NSUInteger) index >= [arranged count])
-        return;
-    objc_setAssociatedObject([arranged objectAtIndex: index], &holdingPriorityKey,
-                             [NSNumber numberWithFloat: priority],
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self _recordPreferredLengths];
-    [self setNeedsUpdateConstraints: YES];
-}
-
-// Adding a subview leaves the frames alone; adjustSubviews (or a resize of the
-// split view) lays the subviews out, as on macOS 10.14.4 and 26.7.3.
-- (void) addSubview: (NSView *) view {
-    [self _recordPreferredLengthOfSubview: view];
-    [super addSubview: view];
-    [self setNeedsUpdateConstraints: YES];
-}
-
-static const char arrangedConstraintsKey;
-
-// When every visible arranged subview is laid out by constraints, the split view
-// provides the constraints that arrange them: the subviews follow one another
-// along the split axis separated by the divider thickness, fill the split view
-// across it, and keep their current length at their holding priority. The
-// subviews with the lowest holding priority are tied to each other in proportion
-// to their current lengths and take up what the others do not hold. The tie stays
-// below the priority at which a window resists resizing: it shares out the room
-// the split view has, and must not make the window grow or shrink to the lengths
-// the panes had when they were added.
-- (void) updateConstraints {
-    NSArray *old = objc_getAssociatedObject(self, &arrangedConstraintsKey);
-
-    if (old != nil) {
-        [self removeConstraints: old];
-        objc_setAssociatedObject(self, &arrangedConstraintsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-
-    NSMutableArray *visible = [NSMutableArray array];
-    NSView *subview;
-    BOOL allConstrained = YES;
-
-    // The split view switches its arranged subviews to constraint-based layout when
-    // the split view or any of them takes part in Auto Layout: a subview that
-    // already opted out, or one that carries constraints of its own. Otherwise
-    // they stay frame-based.
-    BOOL constraintBased = ![self translatesAutoresizingMaskIntoConstraints];
-
-    for (subview in [self _arrangedList]) {
-        if ([self isSubviewCollapsed: subview])
-            continue;
-        [visible addObject: subview];
-        if (![subview translatesAutoresizingMaskIntoConstraints] || [[subview constraints] count] > 0)
-            constraintBased = YES;
-    }
-    if (constraintBased) {
-        for (subview in visible)
-            [subview setTranslatesAutoresizingMaskIntoConstraints: NO];
-    } else {
-        allConstrained = NO;
-    }
-
-    NSUInteger i, count = [visible count];
-
-    if (count > 0 && allConstrained) {
-        NSMutableArray *created = [NSMutableArray array];
-        BOOL vertical = [self isVertical];
-        NSLayoutAttribute startEdge = vertical ? NSLayoutAttributeLeft : NSLayoutAttributeTop;
-        NSLayoutAttribute endEdge = vertical ? NSLayoutAttributeRight : NSLayoutAttributeBottom;
-        NSLayoutAttribute crossStart = vertical ? NSLayoutAttributeTop : NSLayoutAttributeLeft;
-        NSLayoutAttribute crossEnd = vertical ? NSLayoutAttributeBottom : NSLayoutAttributeRight;
-        NSLayoutAttribute length = vertical ? NSLayoutAttributeWidth : NSLayoutAttributeHeight;
-        CGFloat thickness = [self dividerThickness];
-        NSLayoutPriority lowest = NSLayoutPriorityRequired;
-        NSLayoutPriority tiePriority = NSLayoutPriorityWindowSizeStayPut - 100;
-        NSView *tieAnchor = nil;
-        CGFloat tieAnchorLength = 0;
-
-        for (subview in visible) {
-            NSLayoutPriority priority = [self _holdingPriorityOfSubview: subview];
-
-            if (priority < lowest)
-                lowest = priority;
-        }
-
-        for (i = 0; i < count; ++i) {
-            subview = [visible objectAtIndex: i];
-            CGFloat subviewLength = [self _preferredLengthOfSubview: subview];
-            NSLayoutPriority priority = [self _holdingPriorityOfSubview: subview];
-
-            [created addObject: [NSLayoutConstraint constraintWithItem: subview attribute: startEdge relatedBy: NSLayoutRelationEqual
-                                                                toItem: i == 0 ? (id) self : [visible objectAtIndex: i - 1]
-                                                             attribute: i == 0 ? startEdge : endEdge
-                                                            multiplier: 1 constant: i == 0 ? 0 : thickness]];
-            [created addObject: [NSLayoutConstraint constraintWithItem: subview attribute: crossStart relatedBy: NSLayoutRelationEqual
-                                                                toItem: self attribute: crossStart multiplier: 1 constant: 0]];
-            [created addObject: [NSLayoutConstraint constraintWithItem: subview attribute: crossEnd relatedBy: NSLayoutRelationEqual
-                                                                toItem: self attribute: crossEnd multiplier: 1 constant: 0]];
-            if (i == count - 1)
-                [created addObject: [NSLayoutConstraint constraintWithItem: subview attribute: endEdge relatedBy: NSLayoutRelationEqual
-                                                                    toItem: self attribute: endEdge multiplier: 1 constant: 0]];
-
-            if (priority > lowest) {
-                NSLayoutConstraint *hold = [NSLayoutConstraint constraintWithItem: subview attribute: length relatedBy: NSLayoutRelationEqual
-                                                                           toItem: nil attribute: NSLayoutAttributeNotAnAttribute
-                                                                       multiplier: 1 constant: subviewLength];
-                [hold setPriority: priority];
-                [created addObject: hold];
-            } else if (tieAnchor == nil) {
-                tieAnchor = subview;
-                tieAnchorLength = subviewLength;
-            } else {
-                // equal shares when either has no length yet
-                CGFloat ratio = tieAnchorLength > 0 && subviewLength > 0 ? subviewLength / tieAnchorLength : 1;
-                NSLayoutConstraint *tie = [NSLayoutConstraint constraintWithItem: subview attribute: length relatedBy: NSLayoutRelationEqual
-                                                                          toItem: tieAnchor attribute: length
-                                                                      multiplier: ratio constant: 0];
-                [tie setPriority: tiePriority];
-                [created addObject: tie];
-            }
-        }
-        [self addConstraints: created];
-        objc_setAssociatedObject(self, &arrangedConstraintsKey, created, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [super updateConstraints];
-}
-
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
+    if (!_autosaveLayoutRestored && [_autosaveName length] > 0 &&
+        [_subviews count] >= 2) {
+        NSSplitViewRestoreAutosavedLayout(self, _autosaveName);
+        _autosaveLayoutRestored = YES;
+    }
+
     NSSize size = [self bounds].size;
     NSPoint origin = [self bounds].origin;
-    int i, count = [[self _arrangedList] count];
+    int i, count = [_subviews count];
 
     if (size.width < 1)
         size.width = 1;
@@ -820,18 +531,19 @@ static const char arrangedConstraintsKey;
     if (oldSize.height < 1)
         oldSize.height = 1;
 
-    if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector(splitView:
+    if ([_delegate respondsToSelector: @selector(splitView:
                                                resizeSubviewsWithOldSize:)]) {
-        [NS_EXTRA(NSSplitView, self)->_delegate splitView: self resizeSubviewsWithOldSize: oldSize];
+        [_delegate splitView: self resizeSubviewsWithOldSize: oldSize];
     } else {
 
         // Apple docs say just call adjustSubviews
         [self adjustSubviews];
     }
+    [self _autosaveSubviewLayoutIfNecessary];
 }
 
 - (NSRect) dividerRectAtIndex: (unsigned) index {
-    NSRect rect = [[[self _arrangedList] objectAtIndex: index] frame];
+    NSRect rect = [[_subviews objectAtIndex: index] frame];
 
     if ([self isVertical]) {
         rect.origin.x = rect.origin.x + rect.size.width;
@@ -845,7 +557,7 @@ static const char arrangedConstraintsKey;
 }
 
 - (void) drawRect: (NSRect) rect {
-    int i, count = [[self _arrangedList] count];
+    int i, count = [_subviews count];
 
     for (i = 0; i < count - 1; i++) {
         if ([self dividerThickness] > 0)
@@ -853,64 +565,17 @@ static const char arrangedConstraintsKey;
     }
 }
 
-// The rectangle in which a press grabs the divider: the divider as drawn, which a thin divider extends by two points
-// on both sides across its length; the delegate may change that (splitView:effectiveRect:forDrawnRect:ofDividerAtIndex:).
-// QUIRK: that the default grab zone of a thin divider is wider than the divider is not documented. Evidence:
-// black-box observation on macOS 10.14.4 and 26.7.3 (tier 2): presses 2 points beside a one point thin divider
-// drag it, in side by side and stacked split views, while thick and pane splitter dividers are grabbed on the
-// divider only (probe of mouse presses at offsets from a divider).
-// Test: tests/appkit-split-view-divider-grab.m (test_quirk_thin_divider_grab_zone)
-- (NSRect) _effectiveRectOfDividerAtIndex: (NSUInteger) index {
-    NSRect drawn = [self dividerRectAtIndex: index];
-    NSRect effective = drawn;
-
-    if (NS_EXTRA(NSSplitView, self)->_dividerStyle == NSSplitViewDividerStyleThin) {
-        if ([self isVertical]) {
-            effective.origin.x -= 2;
-            effective.size.width += 4;
-        } else {
-            effective.origin.y -= 2;
-            effective.size.height += 4;
-        }
-    }
-
-    id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
-
-    if ([delegate respondsToSelector: @selector(splitView:effectiveRect:forDrawnRect:ofDividerAtIndex:)])
-        effective = [delegate splitView: self effectiveRect: effective forDrawnRect: drawn ofDividerAtIndex: index];
-    return effective;
-}
-
 - (NSUInteger) dividerIndexAtPoint: (NSPoint) point {
-    int i, count = [[self _arrangedList] count];
-    id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
-    BOOL hasAdditional = [delegate respondsToSelector: @selector(splitView:additionalEffectiveRectOfDividerAtIndex:)];
+    int i, count = [[self subviews] count];
 
     for (i = 0; i < count - 1; i++) {
-        // A collapsed subview keeps its old frame, which does not say where its divider is
-        if ([self isSubviewCollapsed: [[self _arrangedList] objectAtIndex: i]])
-            continue;
-        if (NSMouseInRect(point, [self _effectiveRectOfDividerAtIndex: i], [self isFlipped]))
-            return i;
-        if (hasAdditional && NSMouseInRect(point, [delegate splitView: self additionalEffectiveRectOfDividerAtIndex: i],
-                                           [self isFlipped]))
+        NSRect rect = [self dividerRectAtIndex: i];
+
+        if (NSMouseInRect(point, rect, [self isFlipped]))
             return i;
     }
 
     return NSNotFound;
-}
-
-// The grab zone of a divider reaches over the edges of the subviews beside it, which would take the press
-- (NSView *) hitTest: (NSPoint) point {
-    NSView *superview = [self superview];
-
-    if (superview != nil && ![self isHidden]) {
-        NSPoint local = [self convertPoint: point fromView: superview];
-
-        if (NSMouseInRect(local, [self bounds], [self isFlipped]) && [self dividerIndexAtPoint: local] != NSNotFound)
-            return self;
-    }
-    return [super hitTest: point];
 }
 
 static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
@@ -965,7 +630,7 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     if ([self dividerThickness] <= 0)
         return;
 
-    int i, count = [[self _arrangedList] count];
+    int i, count = [_subviews count];
     NSCursor *cursor;
 
     if ([self isVertical])
@@ -973,285 +638,248 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     else
         cursor = [NSCursor resizeUpDownCursor];
 
-    id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
-
     for (i = 0; i < count - 1; i++) {
-        NSRect rect = [self _effectiveRectOfDividerAtIndex: i];
+        NSRect rect = [self dividerRectAtIndex: i];
 
-        // A divider the delegate made undraggable (an empty rectangle) shows no resize cursor either
-        if (!NSIsEmptyRect(rect)) {
-            // FIX
-            // The cursor is activated one pixel past NSMaxY(rect) if we don't do
-            // this, not sure where the problem is.
-            rect.origin.y -= 1.;
+        // FIX
+        // The cursor is activated one pixel past NSMaxY(rect) if we don't do
+        // this, not sure where the problem is.
+        rect.origin.y -= 1.;
 
-            [self addCursorRect: rect cursor: cursor];
-        }
-        if ([delegate respondsToSelector: @selector(splitView:additionalEffectiveRectOfDividerAtIndex:)]) {
-            rect = [delegate splitView: self additionalEffectiveRectOfDividerAtIndex: i];
-            if (!NSIsEmptyRect(rect))
-                [self addCursorRect: rect cursor: cursor];
-        }
+        [self addCursorRect: rect cursor: cursor];
     }
 }
 
-// Private: -positionOfDividerAtIndex: is in no public header or documentation, but exists on macOS (Mac OS X 10.14.4
-// and 26.7.3) and applications call it on their split views, so a missing selector aborts them.
-// QUIRK: the value is the leading edge of the divider after the subview at the index, along the split axis (its x
-// for a vertical divider, its y otherwise), and -1 for an index that has no divider after it (negative, or the
-// last subview or beyond). Evidence: black-box observation on Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe
-// cr1201c/probe1.m "split"). Test: appkit-splitview-position-of-divider.
-- (CGFloat) positionOfDividerAtIndex: (NSInteger) index {
-    if (index < 0 || index >= (NSInteger) [[self _arrangedList] count] - 1)
-        return -1;
+// The room the views on both sides of a divider share. A collapsed view takes
+// up none, so its neighbours tell where it would be.
+- (void) _getStart: (CGFloat *) start
+                       end: (CGFloat *) end
+    aroundDividerAtIndex: (int) index
+{
+    BOOL vertical = [self isVertical];
+    CGFloat thickness = [self dividerThickness];
+    int i, count = [_subviews count];
 
-    NSRect rect = [self dividerRectAtIndex: (unsigned) index];
+    *start = 0;
+    for (i = index; i >= 0; i--) {
+        NSView *view = [_subviews objectAtIndex: i];
+        if ([self isSubviewCollapsed: view])
+            continue;
+        NSRect frame = [view frame];
+        if (i == index)
+            *start = vertical ? NSMinX(frame) : NSMinY(frame);
+        else
+            *start = (vertical ? NSMaxX(frame) : NSMaxY(frame)) + thickness;
+        break;
+    }
 
-    return [self isVertical] ? NSMinX(rect) : NSMinY(rect);
+    NSSize size = [self bounds].size;
+    *end = vertical ? size.width : size.height;
+    for (i = index + 1; i < count; i++) {
+        NSView *view = [_subviews objectAtIndex: i];
+        if ([self isSubviewCollapsed: view])
+            continue;
+        NSRect frame = [view frame];
+        if (i == index + 1)
+            *end = vertical ? NSMaxX(frame) : NSMaxY(frame);
+        else
+            *end = (vertical ? NSMinX(frame) : NSMinY(frame)) - thickness;
+        break;
+    }
 }
 
-// The divider can move until the subview before it is empty (minimum) or the
-// subview after it is, leaving only the divider (maximum); a delegate may
-// narrow that range.
+// How far a divider can go, whatever limits the delegate sets.
 - (CGFloat) minPossiblePositionOfDividerAtIndex: (int) index {
-    NSArray *arranged = [self _arrangedList];
-
-    NSAssert(index >= 0 && index < (NSInteger) [arranged count] - 1,
+    NSAssert(index >= 0 && index < (int) [_subviews count] - 1,
              @"divider index out of range");
 
-    NSRect frame = [[arranged objectAtIndex: index] frame];
-    CGFloat min = [self isVertical] ? NSMinX(frame) : NSMinY(frame);
-
-    if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
-                   (splitView:constrainMinCoordinate:ofSubviewAt:)])
-        min = [NS_EXTRA(NSSplitView, self)->_delegate splitView: self
-                    constrainMinCoordinate: min
-                               ofSubviewAt: index];
-    return min;
+    CGFloat start, end;
+    [self _getStart: &start end: &end aroundDividerAtIndex: index];
+    return start;
 }
 
 - (CGFloat) maxPossiblePositionOfDividerAtIndex: (int) index {
-    NSArray *arranged = [self _arrangedList];
-
-    NSAssert(index >= 0 && index < (NSInteger) [arranged count] - 1,
+    NSAssert(index >= 0 && index < (int) [_subviews count] - 1,
              @"divider index out of range");
 
-    NSRect frame = [[arranged objectAtIndex: index + 1] frame];
-    CGFloat max = ([self isVertical] ? NSMaxX(frame) : NSMaxY(frame)) - [self dividerThickness];
-
-    if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
-                   (splitView:constrainMaxCoordinate:ofSubviewAt:)])
-        max = [NS_EXTRA(NSSplitView, self)->_delegate splitView: self
-                    constrainMaxCoordinate: max
-                               ofSubviewAt: index];
-    return max;
+    CGFloat start, end;
+    [self _getStart: &start end: &end aroundDividerAtIndex: index];
+    return MAX(end - [self dividerThickness], start);
 }
 
 /** adjusts the subviews on either side of the divider while
  * honoring the constraints imposed by the delegate (if any)
  */
 - (void) setPosition: (CGFloat) position ofDividerAtIndex: (int) index {
-    [self setNeedsUpdateConstraints: YES];
-    NSAssert(index >= 0 && index < [[self _arrangedList] count] - 1,
+    NSAssert(index >= 0 && index < (int) [_subviews count] - 1,
              @"divider index out of range");
 
-    NSView *subview0 = [[self _arrangedList] objectAtIndex: index];
-    NSView *subview1 = [[self _arrangedList] objectAtIndex: index + 1];
+    NSView *subview0 = [_subviews objectAtIndex: index];
+    NSView *subview1 = [_subviews objectAtIndex: index + 1];
+    BOOL collapsed0 = [self isSubviewCollapsed: subview0];
+    BOOL collapsed1 = [self isSubviewCollapsed: subview1];
+    CGFloat thickness = [self dividerThickness];
+    CGFloat start, end;
 
-    BOOL subview0Expanded = [self isSubviewCollapsed: subview0] == NO;
-    BOOL subview1Expanded = [self isSubviewCollapsed: subview1] == NO;
+    [self _getStart: &start end: &end aroundDividerAtIndex: index];
 
-    CGFloat minPosition = 0;
-    CGFloat maxPosition = 0;
-
-    NSRect frame0 = NSZeroRect;
-    NSRect frame1 = NSZeroRect;
-
-    if (subview0Expanded) {
-        frame0 = [subview0 frame];
-    }
-
-    if (subview1Expanded) {
-        frame1 = [subview1 frame];
-    }
-
-    // Determine the minimum position
-    if (subview0Expanded) {
-        if ([self isVertical]) {
-            minPosition = NSMinX(frame0);
-        } else {
-            minPosition = NSMinY(frame0);
-        }
-    } else {
-        NSAssert(subview1Expanded, @"both are collapsed??");
-        if ([self isVertical]) {
-            minPosition = NSMinX(frame1);
-        } else {
-            minPosition = NSMinY(frame1);
-        }
-    }
-
-    // Determine the maximum position
-    if (subview1Expanded) {
-        // the divider can reach the end of the next subview less its own thickness
-        if ([self isVertical]) {
-            maxPosition = NSMaxX(frame1) - [self dividerThickness];
-        } else {
-            maxPosition = NSMaxY(frame1) - [self dividerThickness];
-        }
-    } else {
-        NSAssert(subview0Expanded, @"both are collapsed??");
-        if ([self isVertical]) {
-            maxPosition = NSMaxX(frame0);
-        } else {
-            maxPosition = NSMaxY(frame0);
-        }
-    }
+    CGFloat lowest = start;
+    CGFloat highest = MAX(end - thickness, start);
+    CGFloat minPosition = lowest;
+    CGFloat maxPosition = highest;
 
     // Check in with the delegate and see if it wants to tweak the min and max
+    BOOL constrainsMin = [_delegate respondsToSelector: @selector
+                                    (splitView:
+                                            constrainMinCoordinate:ofSubviewAt:)];
+    BOOL constrainsMax = [_delegate respondsToSelector: @selector
+                                    (splitView:
+                                            constrainMaxCoordinate:ofSubviewAt:)];
 
-    if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
-                   (splitView:constrainMinCoordinate:ofSubviewAt:)] ||
-        [NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
-                   (splitView:constrainMaxCoordinate:ofSubviewAt:)]) {
+    if (constrainsMin || constrainsMax) {
         // Use the modern API
-        if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
-                       (splitView:constrainMinCoordinate:ofSubviewAt:)]) {
-            minPosition = [NS_EXTRA(NSSplitView, self)->_delegate splitView: self
+        if (constrainsMin)
+            minPosition = [_delegate splitView: self
                         constrainMinCoordinate: minPosition
                                    ofSubviewAt: index];
-        }
-        if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
-                       (splitView:constrainMaxCoordinate:ofSubviewAt:)]) {
-            maxPosition = [NS_EXTRA(NSSplitView, self)->_delegate splitView: self
+        if (constrainsMax)
+            maxPosition = [_delegate splitView: self
                         constrainMaxCoordinate: maxPosition
                                    ofSubviewAt: index];
-        }
-    } else if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
+    } else if ([_delegate respondsToSelector: @selector
                           (splitView:
                                   constrainMinCoordinate:maxCoordinate
                                                         :ofSubviewAt:)]) {
         // Use the deprecated API
 
-        [NS_EXTRA(NSSplitView, self)->_delegate splitView: self
+        [_delegate splitView: self
                 constrainMinCoordinate: &minPosition
                          maxCoordinate: &maxPosition
                            ofSubviewAt: index];
     }
 
     // And if it wants to constrain the divider position
-    BOOL delegateWantsTrackConstraining = [NS_EXTRA(NSSplitView, self)->_delegate
-            respondsToSelector: @selector(splitView:
-                                        constrainSplitPosition:ofSubviewAt:)];
-
-    if (delegateWantsTrackConstraining) {
-        position = [NS_EXTRA(NSSplitView, self)->_delegate splitView: self
+    if ([_delegate respondsToSelector: @selector(splitView:
+                                              constrainSplitPosition:
+                                                         ofSubviewAt:)]) {
+        position = [_delegate splitView: self
                  constrainSplitPosition: position
                             ofSubviewAt: index];
     }
 
-    // OK we're ready to figure out where the divider can be positioned
-    NSRect resize0 = frame0;
-    NSRect resize1 = frame1;
-
-    BOOL subviewsWereCollapsedOrExpanded = NO;
-    BOOL checkWithDelegateAboutCollapsingViews = [NS_EXTRA(NSSplitView, self)->_delegate
+    // A view collapses when the divider is dragged past the middle of the room
+    // it needs, and comes back when the divider leaves that part.
+    BOOL canCollapse = [_delegate
             respondsToSelector: @selector(splitView:canCollapseSubview:)];
+    BOOL inRoom0 = minPosition > lowest &&
+                   position < (lowest + minPosition) / 2;
+    BOOL inRoom1 = maxPosition < highest &&
+                   position > (highest + maxPosition) / 2;
+    BOOL collapse0, collapse1;
+
+    if (collapsed0)
+        collapse0 = inRoom0 || position <= lowest;
+    else
+        collapse0 = inRoom0 && canCollapse &&
+                    [_delegate splitView: self canCollapseSubview: subview0];
+    if (collapsed1)
+        collapse1 = inRoom1 || position >= highest;
+    else
+        collapse1 = inRoom1 && canCollapse && !collapse0 &&
+                    [_delegate splitView: self canCollapseSubview: subview1];
+
+    position = floor(MAX(MIN(position, MIN(maxPosition, highest)),
+                         MAX(minPosition, lowest)));
+
+    [self _postNoteWillResize];
+
+    if (collapse0 != collapsed0)
+        [subview0 setHidden: collapse0];
+    if (collapse1 != collapsed1)
+        [subview1 setHidden: collapse1];
+
+    NSRect frame0 = [self bounds];
+    NSRect frame1 = frame0;
+    CGFloat end0 = collapse1 ? end : position;
+    CGFloat start1 = collapse0 ? start : position + thickness;
+
     if ([self isVertical]) {
-
-        CGFloat lastPosition = NSMaxX(resize0);
-
-        // The divider goes to the requested position, but not outside what it may reach (the delegate may narrow that).
-        CGFloat delta = floor(constrainTo(position, minPosition, maxPosition) - lastPosition);
-
-        resize0.size.width += delta;
-
-        resize1.size.width -= delta;
-
-        if (checkWithDelegateAboutCollapsingViews) {
-            if (position < minPosition) {
-                if ([NS_EXTRA(NSSplitView, self)->_delegate splitView: self canCollapseSubview: subview0]) {
-                    [subview0 setHidden: YES];
-                    subviewsWereCollapsedOrExpanded = YES;
-                }
-            } else if (position > maxPosition) {
-                if ([NS_EXTRA(NSSplitView, self)->_delegate splitView: self canCollapseSubview: subview1]) {
-                    [subview1 setHidden: YES];
-                    subviewsWereCollapsedOrExpanded = YES;
-                }
-            }
-        }
-
-        // But make sure collapsed views can reappear
-        if (position > minPosition && [subview0 isHidden]) {
-            [subview0 setHidden: NO];
-            subviewsWereCollapsedOrExpanded = YES;
-        } else if (position < maxPosition && [subview1 isHidden]) {
-            [subview1 setHidden: NO];
-            subviewsWereCollapsedOrExpanded = YES;
-        }
-
-        // The next subview starts where the divider moved to and ends where it did.
-        resize1.origin.x = NSMinX(frame1) + delta;
+        frame0.origin.x = start;
+        frame0.size.width = MAX(end0 - start, 0);
+        frame1.origin.x = start1;
+        frame1.size.width = MAX(end - start1, 0);
     } else {
-
-        CGFloat lastPosition = NSMaxY(resize0);
-        CGFloat delta = floor(constrainTo(position, minPosition, maxPosition) - lastPosition);
-
-        resize0.size.height += delta;
-
-        resize1.size.height -= delta;
-
-        if (checkWithDelegateAboutCollapsingViews) {
-            if (position < minPosition) {
-                if ([NS_EXTRA(NSSplitView, self)->_delegate splitView: self canCollapseSubview: subview0]) {
-                    [subview0 setHidden: YES];
-                    subviewsWereCollapsedOrExpanded = YES;
-                }
-            } else if (position > maxPosition) {
-                if ([NS_EXTRA(NSSplitView, self)->_delegate splitView: self canCollapseSubview: subview1]) {
-                    [subview1 setHidden: YES];
-                    subviewsWereCollapsedOrExpanded = YES;
-                }
-            }
-        }
-
-        // But make sure collapsed views can reappear
-        if (position > minPosition && [subview0 isHidden]) {
-            [subview0 setHidden: NO];
-            subviewsWereCollapsedOrExpanded = YES;
-        } else if (position < maxPosition && [subview1 isHidden]) {
-            [subview1 setHidden: NO];
-            subviewsWereCollapsedOrExpanded = YES;
-        }
-
-        resize1.origin.y = NSMinY(frame1) + delta;
+        frame0.origin.y = start;
+        frame0.size.height = MAX(end0 - start, 0);
+        frame1.origin.y = start1;
+        frame1.size.height = MAX(end - start1, 0);
     }
 
-    if (subviewsWereCollapsedOrExpanded) {
-        // It doesn't really matter what happened with the divider because we
-        // need to get the views re-laid out - so fall back to adjustSubviews
-        // and bail
-        [self adjustSubviews];
-        return;
-    }
-
-    // Nothing special happened so just resize the subviews as expected
-    if ([subview0 isHidden] == NO) {
-        [subview0 setFrame: resize0];
+    if (!collapse0) {
+        [subview0 setFrame: frame0];
         // Tell the view to redisplay otherwise there are drawing artifacts
         [subview0 setNeedsDisplay: YES];
     }
-
-    if ([subview1 isHidden] == NO) {
-        [subview1 setFrame: resize1];
-        // Tell the view to redisplay otherwise there are drawing artifacts
+    if (!collapse1) {
+        [subview1 setFrame: frame1];
         [subview1 setNeedsDisplay: YES];
     }
 
-    [self _recordPreferredLengths];
     [self setNeedsDisplay: YES];
+    [self _postNoteDidResize];
     [self _autosaveSubviewLayoutIfNecessary];
+}
+
+- (void) _autosaveSubviewLayoutIfNecessary {
+    if ([_autosaveName length] == 0 || [_subviews count] < 2)
+        return;
+
+    if (!_autosaveLayoutRestored) {
+        NSSplitViewRestoreAutosavedLayout(self, _autosaveName);
+        _autosaveLayoutRestored = YES;
+    }
+
+    CGFloat total = 0;
+    for (NSView *subview in _subviews) {
+        if (![self isSubviewCollapsed: subview]) {
+            CGFloat extent = [self isVertical] ? NSWidth([subview frame])
+                                               : NSHeight([subview frame]);
+            if (extent > 0)
+                total += extent;
+        }
+    }
+    if (total <= 0)
+        return;
+
+    NSMutableArray *fractions = [NSMutableArray arrayWithCapacity:
+                                               [_subviews count]];
+    for (NSView *subview in _subviews) {
+        CGFloat extent = 0;
+        if (![self isSubviewCollapsed: subview])
+            extent = [self isVertical] ? NSWidth([subview frame])
+                                      : NSHeight([subview frame]);
+        double fraction = extent > 0 ? extent / total : 0;
+        [fractions addObject: [NSNumber numberWithDouble: fraction]];
+    }
+
+    NSString *key = [NSString stringWithFormat:
+                              @"NSSplitView Subview Frames %@", _autosaveName];
+    [[NSUserDefaults standardUserDefaults] setObject: fractions forKey: key];
+}
+
+- (BOOL) isOpaque {
+    if (_dividerStyle == NSSplitViewDividerStylePaneSplitter)
+        return NO;
+
+    BOOL hasVisibleSubview = NO;
+    for (NSView *subview in _subviews) {
+        if ([self isSubviewCollapsed: subview])
+            continue;
+        hasVisibleSubview = YES;
+        if (![subview isOpaque])
+            return NO;
+    }
+    return hasVisibleSubview;
 }
 
 @end

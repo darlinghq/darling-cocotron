@@ -20,16 +20,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSClipView.h>
-#import <AppKit/NSController.h>
-#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
-#import <AppKit/NSMatrix.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSFont.h>
-#import <AppKit/NSFontManager.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
@@ -39,6 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextView.h>
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSNumberFormatter.h>
+#import <objc/runtime.h>
 
 typedef NS_OPTIONS(unsigned int, NSCellAppleFlags) {
     NSCellAppleFlagOnState              = 1u << 31,
@@ -79,17 +77,17 @@ typedef NS_OPTIONS(unsigned int, NSCellAppleFlags2) {
     NSCellAppleFlag2WasSelectable         = 1u << 31,
     NSCellAppleFlag2RichText              = 1u << 30,
     NSCellAppleFlag2Reserved1             = 1u << 29,
+    //NSCellAppleFlag2ImportsGraph          = 1u << 28, // clearly wrong, since this would overlap with TextAlignmentMask
     NSCellAppleFlag2TextAlignmentShift    = 26,
     NSCellAppleFlag2TextAlignmentMask     = 0x07u << NSCellAppleFlag2TextAlignmentShift,
     NSCellAppleFlag2RefusesFirstResponder = 1u << 25,
     NSCellAppleFlag2AllowsMixedState      = 1u << 24,
     NSCellAppleFlag2InMixedState          = 1u << 23,
     NSCellAppleFlag2ActOnEditingEnd       = 1u << 22,
-    // The control tint and the control size as macOS 10.14.4 and 26.7.3 archive them.
-    NSCellAppleFlag2ControlTintShift      = 19,
-    NSCellAppleFlag2ControlTintMask       = 0x07u << NSCellAppleFlag2ControlTintShift,
+    NSCellAppleFlag2Reserved3             = 1u << 21,
+    NSCellAppleFlag2Reserved4             = 1u << 20,
     NSCellAppleFlag2ControlSizeShift      = 17,
-    NSCellAppleFlag2ControlSizeMask       = 0x03u << NSCellAppleFlag2ControlSizeShift,
+    NSCellAppleFlag2ControlSizeMask       = 0x07u << NSCellAppleFlag2ControlSizeShift,
     NSCellAppleFlag2Reserved5             = 1u << 16,
     NSCellAppleFlag2Reserved6             = 1u << 15,
     NSCellAppleFlag2Reserved7             = 1u << 14,
@@ -97,7 +95,7 @@ typedef NS_OPTIONS(unsigned int, NSCellAppleFlags2) {
     NSCellAppleFlag2Reserved9             = 1u << 12,
     NSCellAppleFlag2Reserved10            = 1u << 11,
     NSCellAppleFlag2LineBreakModeShift    = 9,
-    NSCellAppleFlag2LineBreakModeMask     = 0x07u << NSCellAppleFlag2LineBreakModeShift,
+    NSCellAppleFlag2LineBreakModeMask     = 0x03u << NSCellAppleFlag2LineBreakModeShift,
     NSCellAppleFlag2Reserved11            = 1u << 8,
     NSCellAppleFlag2Reserved12            = 1u << 7,
     NSCellAppleFlag2Reserved13            = 1u << 6,
@@ -111,47 +109,24 @@ typedef NS_OPTIONS(unsigned int, NSCellAppleFlags2) {
 
 NSNotificationName NSControlTintDidChangeNotification = @"NSControlTintDidChangeNotification";
 
-/* Nib cell flags keep the x86_64 alignment numbering (right 1, center 2) on
- * every architecture, because one compiled nib serves both slices of a
- * universal app. NSTextAlignment swaps the two where TARGET_ABI_USES_IOS_VALUES
- * is set, so convert at that boundary in both directions. */
-static NSTextAlignment NSCellAlignmentFromArchive(unsigned value) {
-#if TARGET_ABI_USES_IOS_VALUES
-    if (value == 1)
-        return NSTextAlignmentRight;
-    if (value == 2)
-        return NSTextAlignmentCenter;
-#endif
-    return (NSTextAlignment) value;
-}
-
-static unsigned NSCellAlignmentToArchive(NSTextAlignment alignment) {
-#if TARGET_ABI_USES_IOS_VALUES
-    if (alignment == NSTextAlignmentRight)
-        return 1;
-    if (alignment == NSTextAlignmentCenter)
-        return 2;
-#endif
-    return (unsigned) alignment;
-}
-
 @implementation NSCell
 
-NS_EXTRA_SYNTHESIZE_COPY(NSCell, identifier, _identifier, NSUserInterfaceItemIdentifier, identifier, setIdentifier:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, truncatesLastVisibleLine, _truncatesLastVisibleLine, BOOL, truncatesLastVisibleLine, setTruncatesLastVisibleLine:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, allowsUndo, _allowsUndo, BOOL, allowsUndo, setAllowsUndo:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, userInterfaceLayoutDirection, _userInterfaceLayoutDirection, NSUserInterfaceLayoutDirection, userInterfaceLayoutDirection, setUserInterfaceLayoutDirection:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, controlTint, setControlTint:)
-// SPI. The semantic context (see -[NSView _semanticContext]) the cell draws
-// for when its control view doesn't give one. New and unarchived cells have 1;
-// the value isn't archived, and a copy keeps it.
-- (NSInteger) _fallbackSemanticContext {
-    return NS_EXTRA(NSCell, self)->_fallbackSemanticContext;
+static const char NSCellSendActionMaskKey;
+
+// The event types that send the action; stored only (tracking still sends
+// on mouse up, the default).
+- (NSInteger) sendActionOn: (NSInteger) mask {
+    NSNumber *previous = objc_getAssociatedObject(self, &NSCellSendActionMaskKey);
+    objc_setAssociatedObject(self, &NSCellSendActionMaskKey,
+                             [NSNumber numberWithInteger: mask],
+                             OBJC_ASSOCIATION_RETAIN);
+    return previous != nil ? [previous integerValue] : NSLeftMouseUpMask;
 }
 
-- (void) _setFallbackSemanticContext: (NSInteger) context {
-    NS_EXTRA(NSCell, self)->_fallbackSemanticContext = context;
-}
+@synthesize identifier = _identifier;
+@synthesize truncatesLastVisibleLine = _truncatesLastVisibleLine;
+@synthesize allowsUndo = _allowsUndo;
+@synthesize userInterfaceLayoutDirection = _userInterfaceLayoutDirection;
 
 #pragma mark -
 #pragma mark Class Methods
@@ -173,32 +148,32 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 - (void) _applyAppleFlags: (unsigned int) flags flags2: (unsigned int) flags2 {
     // These flags are big endian so the first flag is over on the left of the
     // int
-    NS_EXTRA(NSCell, self)->_state = (flags & NSCellAppleFlagOnState) ? NSControlStateValueOn : NSControlStateValueOff;
-    NS_EXTRA(NSCell, self)->_isHighlighted = (flags & NSCellAppleFlagHighlighted) ? YES : NO;
-    NS_EXTRA(NSCell, self)->_isEnabled = (flags & NSCellAppleFlagDisabled) ? NO : YES; // "disabled" in Cocoa
-    NS_EXTRA(NSCell, self)->_isEditable = (flags & NSCellAppleFlagEditable) ? YES : NO;
-    NS_EXTRA(NSCell, self)->_cellType = (flags & NSCellAppleFlagTypeMask) >> NSCellAppleFlagTypeShift;
+    _state = (flags & NSCellAppleFlagOnState) ? NSControlStateValueOn : NSControlStateValueOff;
+    _isHighlighted = (flags & NSCellAppleFlagHighlighted) ? YES : NO;
+    _isEnabled = (flags & NSCellAppleFlagDisabled) ? NO : YES; // "disabled" in Cocoa
+    _isEditable = (flags & NSCellAppleFlagEditable) ? YES : NO;
+    _cellType = (flags & NSCellAppleFlagTypeMask) >> NSCellAppleFlagTypeShift;
 
     // vCentered     = (flags & 0x02000000)
     // hCentered     = (flags & 0x01000000)
 
-    NS_EXTRA(NSCell, self)->_isBordered = (flags & NSCellAppleFlagBordered) ? YES : NO;
-    NS_EXTRA(NSCell, self)->_isBezeled = (flags & NSCellAppleFlagBezeled) ? YES : NO;
-    NS_EXTRA(NSCell, self)->_isSelectable = (flags & NSCellAppleFlagSelectable) ? YES : NO;
-    NS_EXTRA(NSCell, self)->_isScrollable = (flags & NSCellAppleFlagScrollable) ? YES : NO;
+    _isBordered = (flags & NSCellAppleFlagBordered) ? YES : NO;
+    _isBezeled = (flags & NSCellAppleFlagBezeled) ? YES : NO;
+    _isSelectable = (flags & NSCellAppleFlagSelectable) ? YES : NO;
+    _isScrollable = (flags & NSCellAppleFlagScrollable) ? YES : NO;
     // _wraps        = (flags & 0x00100000) ? NO : YES; // ! scrollable, use
     // lineBreakMode ?
 
     // 0x00080000 = continuous
     // 0x00040000 = action on mouse down
     // 0x00000100 = action on mouse drag
-    NS_EXTRA(NSCell, self)->_isContinuous = (flags & (NSCellAppleFlagContinuous | NSCellAppleFlagActOnMouseDrag)) ? YES : NO;
+    _isContinuous = (flags & (NSCellAppleFlagContinuous | NSCellAppleFlagActOnMouseDrag)) ? YES : NO;
 
     // actOnMouseDown = (flags & 0x00040000)
     // isLeaf         = (flags & 0x00020000)
 
     // invObjectVal  = (flags & 0x00010000)
-    NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
+    _hasValidObjectValue = YES;
 
     // invalidFont   = (flags & 0x00008000)
     // cellReserved1 = (flags & 0x00001800)
@@ -211,7 +186,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
     // userKeyEquiv  = (flags & 0x00000008)
     // showsFirstResp= (flags & 0x00000004)
 
-    NS_EXTRA(NSCell, self)->_focusRingType = (flags & NSCellAppleFlagFocusRingTypeMask) >> NSCellAppleFlagFocusRingTypeShift;
+    _focusRingType = (flags & NSCellAppleFlagFocusRingTypeMask) >> NSCellAppleFlagFocusRingTypeShift;
 
     // Now for flags2 - the layout of these flags seems to be more
     // random. So the best way to find out which bit(s) you need is
@@ -220,102 +195,83 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
     // NSCellFlags2 value to hex
     // wasSelectable = (flags2 & 0x80000000)
 
-    NS_EXTRA(NSCell, self)->_isRichText = (flags2 & NSCellAppleFlag2RichText) ? YES : NO;
+    _isRichText = (flags2 & NSCellAppleFlag2RichText) ? YES : NO;
 
     // importsGraph  = (flags2 & 0x10000000)
 
-    NS_EXTRA(NSCell, self)->_textAlignment = NSCellAlignmentFromArchive((flags2 & NSCellAppleFlag2TextAlignmentMask) >> NSCellAppleFlag2TextAlignmentShift);
+    _textAlignment = (flags2 & NSCellAppleFlag2TextAlignmentMask) >> NSCellAppleFlag2TextAlignmentShift;
 
     // layoutDirRTL  = (flags2 & 0x01000000)
-    NS_EXTRA(NSCell, self)->_writingDirection = NSWritingDirectionNatural;
+    _writingDirection = NSWritingDirectionNatural;
 
     // backgrdStyle  = (flags2 & 0x00c00000) >> 21;
     // cellReserved  = (flags2 & 0x003c0000)
-    NS_EXTRA(NSCell, self)->_refusesFirstResponder = (flags2 & NSCellAppleFlag2RefusesFirstResponder) ? YES : NO;
-    NS_EXTRA(NSCell, self)->_allowsMixedState = (flags2 & NSCellAppleFlag2AllowsMixedState) ? YES : NO;
+    _refusesFirstResponder = (flags2 & NSCellAppleFlag2RefusesFirstResponder) ? YES : NO;
+    _allowsMixedState = (flags2 & NSCellAppleFlag2AllowsMixedState) ? YES : NO;
 
     // inMixedState  = (flags2 & 0x00800000)
 
-    NS_EXTRA(NSCell, self)->_sendsActionOnEndEditing = (flags2 & NSCellAppleFlag2ActOnEditingEnd) ? YES : NO;
+    _sendsActionOnEndEditing = (flags2 & NSCellAppleFlag2ActOnEditingEnd) ? YES : NO;
 
     // Odd this isn't in flags - it's near other items in flags in the Cocoa
     // struct from which these are derived.
-    NS_EXTRA(NSCell, self)->_lineBreakMode = (flags2 & NSCellAppleFlag2LineBreakModeMask) >> NSCellAppleFlag2LineBreakModeShift;
-    NS_EXTRA(NSCell, self)->_controlSize = (flags2 & NSCellAppleFlag2ControlSizeMask) >> NSCellAppleFlag2ControlSizeShift;
-    NS_EXTRA(NSCell, self)->_controlTint = (flags2 & NSCellAppleFlag2ControlTintMask) >> NSCellAppleFlag2ControlTintShift;
-}
-
-// The fields of the second flag word that NSArchiver data (non-keyed decoding) lays out
-// differently from what _applyAppleFlags:flags2: reads, as seen in archives written
-// on Mac OS X 10.14 and macOS 26: the mixed state in bit 23 (the on-state bit of
-// the first word is set too), focus ring type in bits 15-16, base writing
-// direction right-to-left in bit 14, truncation of the last visible line in
-// bit 8 and right-to-left layout direction in bit 7.
-- (void) _applyNonKeyedFlags2: (unsigned int) flags2 {
-    if (flags2 & (1u << 23))
-        NS_EXTRA(NSCell, self)->_state = NSControlStateValueMixed;
-    NS_EXTRA(NSCell, self)->_focusRingType = (flags2 >> 15) & 3;
-    if (flags2 & (1u << 14))
-        NS_EXTRA(NSCell, self)->_writingDirection = NSWritingDirectionRightToLeft;
-    NS_EXTRA(NSCell, self)->_truncatesLastVisibleLine = (flags2 & (1u << 8)) ? YES : NO;
-    NS_EXTRA(NSCell, self)->_userInterfaceLayoutDirection = (flags2 & (1u << 7)) ? NSUserInterfaceLayoutDirectionRightToLeft : NSUserInterfaceLayoutDirectionLeftToRight;
+    _lineBreakMode = (flags2 & NSCellAppleFlag2LineBreakModeMask) >> NSCellAppleFlag2LineBreakModeShift;
+    _controlSize = (flags2 & NSCellAppleFlag2ControlSizeMask) >> NSCellAppleFlag2ControlSizeShift;
 }
 
 - (void) _generateAppleFlags: (unsigned int *) flags flags2: (unsigned int *) flags2 {
     *flags = 0;
     *flags2 = 0;
 
-    if (NS_EXTRA(NSCell, self)->_state == NSControlStateValueOn)
+    if (_state == NSControlStateValueOn)
         *flags |= NSCellAppleFlagOnState;
-    else if (NS_EXTRA(NSCell, self)->_state == NSControlStateValueMixed)
+    else if (_state == NSControlStateValueMixed)
         *flags2 |= NSCellAppleFlag2InMixedState;
 
-    if (NS_EXTRA(NSCell, self)->_isHighlighted)
+    if (_isHighlighted)
         *flags |= NSCellAppleFlagHighlighted;
-    if (!NS_EXTRA(NSCell, self)->_isEnabled)
+    if (!_isEnabled)
         *flags |= NSCellAppleFlagDisabled;
-    if (NS_EXTRA(NSCell, self)->_isEditable)
+    if (_isEditable)
         *flags |= NSCellAppleFlagEditable;
 
-    *flags |= (NS_EXTRA(NSCell, self)->_cellType << NSCellAppleFlagTypeShift) & NSCellAppleFlagTypeMask;
+    *flags |= (_cellType << NSCellAppleFlagTypeShift) & NSCellAppleFlagTypeMask;
 
-    if (NS_EXTRA(NSCell, self)->_isBordered)
+    if (_isBordered)
         *flags |= NSCellAppleFlagBordered;
-    if (NS_EXTRA(NSCell, self)->_isBezeled)
+    if (_isBezeled)
         *flags |= NSCellAppleFlagBezeled;
-    if (NS_EXTRA(NSCell, self)->_isSelectable)
+    if (_isSelectable)
         *flags |= NSCellAppleFlagSelectable;
-    if (NS_EXTRA(NSCell, self)->_isScrollable)
+    if (_isScrollable)
         *flags |= NSCellAppleFlagScrollable;
 
     // we don't really store whether it's continuous or mouse drag, so assume it's continuous
-    if (NS_EXTRA(NSCell, self)->_isContinuous)
+    if (_isContinuous)
         *flags |= NSCellAppleFlagContinuous;
 
-    *flags |= (NS_EXTRA(NSCell, self)->_focusRingType << NSCellAppleFlagFocusRingTypeShift) & NSCellAppleFlagFocusRingTypeMask;
+    *flags |= (_focusRingType << NSCellAppleFlagFocusRingTypeShift) & NSCellAppleFlagFocusRingTypeMask;
 
-    if (NS_EXTRA(NSCell, self)->_isRichText)
+    if (_isRichText)
         *flags2 |= NSCellAppleFlag2RichText;
 
-    *flags2 |= (NSCellAlignmentToArchive(NS_EXTRA(NSCell, self)->_textAlignment) << NSCellAppleFlag2TextAlignmentShift) & NSCellAppleFlag2TextAlignmentMask;
+    *flags2 |= (_textAlignment << NSCellAppleFlag2TextAlignmentShift) & NSCellAppleFlag2TextAlignmentMask;
 
-    if (NS_EXTRA(NSCell, self)->_refusesFirstResponder)
+    if (_refusesFirstResponder)
         *flags2 |= NSCellAppleFlag2RefusesFirstResponder;
 
-    if (NS_EXTRA(NSCell, self)->_allowsMixedState)
+    if (_allowsMixedState)
         *flags2 |= NSCellAppleFlag2AllowsMixedState;
 
-    if (NS_EXTRA(NSCell, self)->_sendsActionOnEndEditing)
+    if (_sendsActionOnEndEditing)
         *flags2 |= NSCellAppleFlag2ActOnEditingEnd;
 
-    *flags2 |= (NS_EXTRA(NSCell, self)->_lineBreakMode << NSCellAppleFlag2LineBreakModeShift) & NSCellAppleFlag2LineBreakModeMask;
-    *flags2 |= (NS_EXTRA(NSCell, self)->_controlSize << NSCellAppleFlag2ControlSizeShift) & NSCellAppleFlag2ControlSizeMask;
-    *flags2 |= (NS_EXTRA(NSCell, self)->_controlTint << NSCellAppleFlag2ControlTintShift) & NSCellAppleFlag2ControlTintMask;
+    *flags2 |= (_lineBreakMode << NSCellAppleFlag2LineBreakModeShift) & NSCellAppleFlag2LineBreakModeMask;
+    *flags2 |= (_controlSize << NSCellAppleFlag2ControlSizeShift) & NSCellAppleFlag2ControlSizeMask;
 }
 
 - initWithCoder: (NSCoder *) coder {
     unsigned int flags = 0, flags2 = 0;
-    NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
         flags = [keyed decodeIntForKey: @"NSCellFlags"];
@@ -324,28 +280,29 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 
         [self _applyAppleFlags: flags flags2: flags2];
 
-        NS_EXTRA(NSCell, self)->_objectValue = [[keyed decodeObjectForKey: @"NSContents"] retain];
+        _objectValue = [[keyed decodeObjectForKey: @"NSContents"] retain];
         check = [keyed decodeObjectForKey: @"NSNormalImage"];
         if ([check isKindOfClass: [NSImage class]])
-            NS_EXTRA(NSCell, self)->_image = [check retain];
+            _image = [check retain];
         else if ([check isKindOfClass: [NSFont class]])
-            NS_EXTRA(NSCell, self)->_font = [check retain];
+            _font = [check retain];
 
         check = [keyed decodeObjectForKey: @"NSSupport"];
         if ([check isKindOfClass: [NSFont class]])
-            NS_EXTRA(NSCell, self)->_font = [check retain];
+            _font = [check retain];
 
         [self setFormatter: [keyed decodeObjectForKey: @"NSFormatter"]];
 
-        if (NS_EXTRA(NSCell, self)->_font == nil)
-            NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
+        if (_font == nil)
+            _font = [[NSFont userFontOfSize: 13 - _controlSize * 2] retain];
     } else {
         NSInteger version = [coder versionForClassName: @"NSCell"];
-        if (version < 55)
-            [NSException raise: NSInternalInconsistencyException
-                        format: @"Cannot decode very old archived cells.  Archived cell is version %ld.",
-                                (long) version];
+        if (version < 54)
+            [NSException raise: NSInvalidArgumentException
+                        format: @"%@ can not initWithCoder:%@ for version %ld",
+                                [self class], [coder class], (long) version];
 
+        NSLog(@"NSCell version is %ld\n", (long) version);
         [coder decodeValuesOfObjCTypes: "ii", &flags, &flags2];
 
         /*
@@ -376,29 +333,25 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         */
 
         [self _applyAppleFlags: flags flags2: flags2];
-        [self _applyNonKeyedFlags2: flags2];
 
         id o1, o2, o3;
-        [coder decodeValuesOfObjCTypes: "@@@@", &NS_EXTRA(NSCell, self)->_objectValue, &o1, &o2, &o3];
-        // The second object of a classic archive is the font of a text cell and the image of an image cell.
-        if ([o1 isKindOfClass: [NSImage class]])
-            NS_EXTRA(NSCell, self)->_image = [o1 retain];
-        else if ([o1 isKindOfClass: [NSFont class]])
-            NS_EXTRA(NSCell, self)->_font = [o1 retain];
+        [coder decodeValuesOfObjCTypes: "@@@@", &_objectValue, &o1, &o2, &o3];
+        NSLog(@"out: %p %p %p %p\n", _objectValue, o1, o2, o3);
+        NSLog(@"out &: %p %p %p %p\n", &_objectValue, &o1, &o2, &o3);
+        if (o1) {
+            if ([o1 isKindOfClass: [NSImage class]])
+                _image = o1;
+            else if ([o1 isKindOfClass: [NSFont class]])
+                _font = o1;
+        }
 
         [self setFormatter: o2];
         [self setRepresentedObject: o3];
 
-        if (NS_EXTRA(NSCell, self)->_font == nil)
-            NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
+        // Is this correct?
+        _font = [[NSFont userFontOfSize: 13 - _controlSize * 2] retain];
     }
     return self;
-}
-
-// What a keyed archive stores as the cell's contents; subclasses whose
-// contents are not the object value override it.
-- (id) _archivedContents {
-    return NS_EXTRA(NSCell, self)->_objectValue;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -410,14 +363,14 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
     if (coder.allowsKeyedCoding) {
         [coder encodeInt: flags forKey: @"NSCellFlags"];
         [coder encodeInt: flags2 forKey: @"NSCellFlags2"];
-        [coder encodeObject: [self _archivedContents] forKey: @"NSContents"];
-        if (NS_EXTRA(NSCell, self)->_image != nil) {
-            [coder encodeObject: NS_EXTRA(NSCell, self)->_image forKey: @"NSNormalImage"];
-            if (NS_EXTRA(NSCell, self)->_font != nil)
-                [coder encodeObject: NS_EXTRA(NSCell, self)->_font forKey: @"NSSupport"];
-        } else if (NS_EXTRA(NSCell, self)->_font != nil)
-            [coder encodeObject: NS_EXTRA(NSCell, self)->_font forKey: @"NSNormalImage"];
-        [coder encodeObject: NS_EXTRA(NSCell, self)->_formatter forKey: @"NSFormatter"];
+        [coder encodeObject: _objectValue forKey: @"NSContents"];
+        if (_image != nil) {
+            [coder encodeObject: _image forKey: @"NSNormalImage"];
+            if (_font != nil)
+                [coder encodeObject: _font forKey: @"NSSupport"];
+        } else if (_font != nil)
+            [coder encodeObject: _font forKey: @"NSNormalImage"];
+        [coder encodeObject: _formatter forKey: @"NSFormatter"];
     } else {
         [NSException raise: NSInvalidArchiveOperationException
                     format: @"TODO: support unkeyed encoding in NSCell"];
@@ -425,92 +378,69 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 }
 
 - initTextCell: (NSString *) string {
-    NS_EXTRA(NSCell, self)->_focusRingType = [[self class] defaultFocusRingType];
-    NS_EXTRA(NSCell, self)->_state = NSControlStateValueOff;
-    NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: 0] retain];
-    NS_EXTRA(NSCell, self)->_objectValue = [string copy];
-    NS_EXTRA(NSCell, self)->_image = nil;
-    NS_EXTRA(NSCell, self)->_cellType = NSTextCellType;
-    NS_EXTRA(NSCell, self)->_isEnabled = YES;
-    NS_EXTRA(NSCell, self)->_isEditable = NO;
-    NS_EXTRA(NSCell, self)->_isSelectable = NO;
-    NS_EXTRA(NSCell, self)->_isBordered = NO;
-    NS_EXTRA(NSCell, self)->_isBezeled = NO;
-    NS_EXTRA(NSCell, self)->_isHighlighted = NO;
-    NS_EXTRA(NSCell, self)->_refusesFirstResponder = NO;
-    NS_EXTRA(NSCell, self)->_lineBreakMode = NSLineBreakByWordWrapping;
-    NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
-    NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
+    _focusRingType = [[self class] defaultFocusRingType];
+    _state = NSControlStateValueOff;
+    _font = [[NSFont userFontOfSize: 0] retain];
+    _objectValue = [string copy];
+    _image = nil;
+    _cellType = NSTextCellType;
+    _isEnabled = YES;
+    _isEditable = NO;
+    _isSelectable = NO;
+    _isBordered = NO;
+    _isBezeled = NO;
+    _isHighlighted = NO;
+    _refusesFirstResponder = NO;
+    _lineBreakMode = NSLineBreakByWordWrapping;
+    _hasValidObjectValue = YES;
     return self;
 }
 
-// The state of a new image cell. -init uses it directly: on macOS -[NSCell init] does not send
-// -initImageCell: or -initTextCell:, so a subclass overriding those is not entered from -init.
-static void initImageCellState(NSCell *self, NSImage *image) {
-    NS_EXTRA(NSCell, self)->_focusRingType = [[self class] defaultFocusRingType];
-    NS_EXTRA(NSCell, self)->_state = NSControlStateValueOff;
-    NS_EXTRA(NSCell, self)->_font = nil;
-    NS_EXTRA(NSCell, self)->_objectValue = nil;
-    NS_EXTRA(NSCell, self)->_image = [image retain];
-    NS_EXTRA(NSCell, self)->_cellType = NSImageCellType;
-    NS_EXTRA(NSCell, self)->_isEnabled = YES;
-    NS_EXTRA(NSCell, self)->_isEditable = NO;
-    NS_EXTRA(NSCell, self)->_isSelectable = NO;
-    NS_EXTRA(NSCell, self)->_isBordered = NO;
-    NS_EXTRA(NSCell, self)->_isBezeled = NO;
-    NS_EXTRA(NSCell, self)->_isHighlighted = NO;
-    NS_EXTRA(NSCell, self)->_refusesFirstResponder = NO;
-    NS_EXTRA(NSCell, self)->_lineBreakMode = NSLineBreakByWordWrapping;
-    NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
-    NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
-}
-
 - initImageCell: (NSImage *) image {
-    initImageCellState(self, image);
+    _focusRingType = [[self class] defaultFocusRingType];
+    _state = NSControlStateValueOff;
+    _font = nil;
+    _objectValue = nil;
+    _image = [image retain];
+    _cellType = NSImageCellType;
+    _isEnabled = YES;
+    _isEditable = NO;
+    _isSelectable = NO;
+    _isBordered = NO;
+    _isBezeled = NO;
+    _isHighlighted = NO;
+    _refusesFirstResponder = NO;
+    _lineBreakMode = NSLineBreakByWordWrapping;
+    _hasValidObjectValue = YES;
     return self;
 }
 
 - init {
-    initImageCellState(self, nil);
-    return self;
+    return [self initImageCell: nil];
 }
 
 - (void) dealloc {
-    [NS_EXTRA(NSCell, self)->_font release];
-    [NS_EXTRA(NSCell, self)->_objectValue release];
-    [NS_EXTRA(NSCell, self)->_image release];
-    [NS_EXTRA(NSCell, self)->_formatter release];
-    [NS_EXTRA(NSCell, self)->_representedObject release];
-    [NS_EXTRA(NSCell, self)->_identifier release];
-    [NS_EXTRA(NSCell, self)->_cellMenu release];
-    NS_EXTRA_FREE(NSCell, self);
+    [_font release];
+    [_objectValue release];
+    [_image release];
+    [_formatter release];
+    [_representedObject release];
+    [_identifier release];
+    [_cellMenu release];
     [super dealloc];
 }
 
 - copyWithZone: (NSZone *) zone {
     NSCell *copy = NSCopyObject(self, 0, zone);
-    NS_EXTRA_COPY(NSCell, copy, self);
-    NS_EXTRA(NSCell, copy)->_identifier =
-        [NS_EXTRA(NSCell, self)->_identifier copyWithZone: zone];
 
-    NS_EXTRA(NSCell, copy)->_font = [NS_EXTRA(NSCell, self)->_font retain];
-    NS_EXTRA(NSCell, copy)->_objectValue = [NS_EXTRA(NSCell, self)->_objectValue copy];
-    NS_EXTRA(NSCell, copy)->_image = [NS_EXTRA(NSCell, self)->_image retain];
-    NS_EXTRA(NSCell, copy)->_formatter = [NS_EXTRA(NSCell, self)->_formatter retain];
-    NS_EXTRA(NSCell, copy)->_representedObject = [NS_EXTRA(NSCell, self)->_representedObject retain];
-    NS_EXTRA(NSCell, copy)->_cellMenu = [NS_EXTRA(NSCell, self)->_cellMenu retain];
+    copy->_font = [_font retain];
+    copy->_objectValue = [_objectValue copy];
+    copy->_image = [_image retain];
+    copy->_formatter = [_formatter retain];
+    copy->_representedObject = [_representedObject retain];
+    copy->_cellMenu = [_cellMenu retain];
 
     return copy;
-}
-
-- (NSMenu *) menu {
-    return NS_EXTRA(NSCell, self)->_cellMenu;
-}
-
-- (void) setMenu: (NSMenu *) menu {
-    menu = [menu retain];
-    [NS_EXTRA(NSCell, self)->_cellMenu release];
-    NS_EXTRA(NSCell, self)->_cellMenu = menu;
 }
 
 - (NSView *) controlView {
@@ -518,19 +448,19 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (NSCellType) type {
-    return NS_EXTRA(NSCell, self)->_cellType;
+    return _cellType;
 }
 
 - (NSControlStateValue) state {
-    if (NS_EXTRA(NSCell, self)->_allowsMixedState) {
-        if (NS_EXTRA(NSCell, self)->_state < 0)
+    if (_allowsMixedState) {
+        if (_state < 0)
             return -1;
-        else if (NS_EXTRA(NSCell, self)->_state > 0)
+        else if (_state > 0)
             return 1;
         else
             return 0;
     } else
-        return (ABS(NS_EXTRA(NSCell, self)->_state) > 0) ? 1 : 0;
+        return (ABS(_state) > 0) ? 1 : 0;
 }
 
 - target {
@@ -541,51 +471,45 @@ static void initImageCellState(NSCell *self, NSImage *image) {
     return NULL;
 }
 
-- (NSInteger) sendActionOn: (NSInteger) mask {
-    NSInteger old = NS_EXTRA(NSCell, self)->_sendActionOnMask;
-    NS_EXTRA(NSCell, self)->_sendActionOnMask = mask;
-    return old;
-}
-
 - (NSInteger) tag {
     return -1;
 }
 
 - (NSInteger) entryType {
-    return NS_EXTRA(NSCell, self)->_entryType;
+    return _entryType;
 }
 
 - (id) formatter {
-    return NS_EXTRA(NSCell, self)->_formatter;
+    return _formatter;
 }
 
 - (NSFont *) font {
-    return NS_EXTRA(NSCell, self)->_font;
+    return _font;
 }
 
 - (NSImage *) image {
-    return NS_EXTRA(NSCell, self)->_image;
+    return _image;
 }
 
 - (NSTextAlignment) alignment {
-    return NS_EXTRA(NSCell, self)->_textAlignment;
+    return _textAlignment;
 }
 
 - (NSLineBreakMode) lineBreakMode {
-    return NS_EXTRA(NSCell, self)->_lineBreakMode;
+    return _lineBreakMode;
 }
 
 - (BOOL) usesSingleLineMode {
-    return NS_EXTRA(NSCell, self)->_usesSingleLineMode;
+    return _usesSingleLineMode;
 }
 
 - (NSWritingDirection) baseWritingDirection {
-    return NS_EXTRA(NSCell, self)->_writingDirection;
+    return _writingDirection;
 }
 
 - (BOOL) wraps {
-    return (NS_EXTRA(NSCell, self)->_lineBreakMode == NSLineBreakByWordWrapping ||
-            NS_EXTRA(NSCell, self)->_lineBreakMode == NSLineBreakByCharWrapping)
+    return (_lineBreakMode == NSLineBreakByWordWrapping ||
+            _lineBreakMode == NSLineBreakByCharWrapping)
                    ? YES
                    : NO;
 }
@@ -595,81 +519,47 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (BOOL) isEnabled {
-    return NS_EXTRA(NSCell, self)->_isEnabled;
+    return _isEnabled;
 }
 
 - (BOOL) isEditable {
-    return NS_EXTRA(NSCell, self)->_isEditable;
+    return _isEditable;
 }
 
 - (BOOL) isSelectable {
-    return NS_EXTRA(NSCell, self)->_isSelectable;
+    return _isSelectable;
 }
 
 - (BOOL) isScrollable {
-    return NS_EXTRA(NSCell, self)->_isScrollable;
+    return _isScrollable;
 }
 
 - (BOOL) isBordered {
-    return NS_EXTRA(NSCell, self)->_isBordered;
+    return _isBordered;
 }
 
 - (BOOL) isBezeled {
-    return NS_EXTRA(NSCell, self)->_isBezeled;
+    return _isBezeled;
 }
 
 - (BOOL) isContinuous {
-    return NS_EXTRA(NSCell, self)->_isContinuous;
+    return _isContinuous;
 }
 
 - (BOOL) showsFirstResponder {
-    return NS_EXTRA(NSCell, self)->_showsFirstResponder;
-}
-
-// A cell has no mask of its own by default, so the focus ring of a control is the one its view draws, or the control
-// asks a cell with a look of its own for the shape of the ring (see _focusRingPathWithFrame:inView:).
-- (NSRect) focusRingMaskBoundsForFrame: (NSRect) cellFrame inView: (NSView *) controlView {
-    return NSZeroRect;
-}
-
-- (void) drawFocusRingMaskWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
-}
-
-- (BOOL) _hasKeyboardFocusInView: (NSView *) controlView {
-    NSWindow *window = [controlView window];
-
-    if (window == nil || ![window isKeyWindow] || [window firstResponder] != controlView)
-        return NO;
-    if ([controlView isKindOfClass: [NSMatrix class]]) {
-        if ([(NSMatrix *) controlView keyCell] != self)
-            return NO;
-    } else if ([controlView isKindOfClass: [NSControl class]]) {
-        if ([(NSControl *) controlView selectedCell] != self)
-            return NO;
-    } else
-        return NO;
-
-    NSFocusRingType viewType = [controlView focusRingType];
-
-    if (viewType == NSFocusRingTypeDefault)
-        viewType = [[controlView class] defaultFocusRingType];
-    return viewType != NSFocusRingTypeNone && NS_EXTRA(NSCell, self)->_focusRingType != NSFocusRingTypeNone;
-}
-
-- (NSBezierPath *) _focusRingPathWithFrame: (NSRect) frame inView: (NSView *) controlView {
-    return nil;
+    return _showsFirstResponder;
 }
 
 - (BOOL) refusesFirstResponder {
-    return NS_EXTRA(NSCell, self)->_refusesFirstResponder;
+    return _refusesFirstResponder;
 }
 
 - (BOOL) isHighlighted {
-    return NS_EXTRA(NSCell, self)->_isHighlighted;
+    return _isHighlighted;
 }
 
 - (BOOL) hasValidObjectValue {
-    return NS_EXTRA(NSCell, self)->_hasValidObjectValue;
+    return _hasValidObjectValue;
 }
 
 /*
@@ -677,8 +567,8 @@ static void initImageCellState(NSCell *self, NSImage *image) {
  associated with the receiver."
  */
 - objectValue {
-    if (NS_EXTRA(NSCell, self)->_hasValidObjectValue) {
-        return NS_EXTRA(NSCell, self)->_objectValue;
+    if (_hasValidObjectValue) {
+        return _objectValue;
     } else {
         return nil;
     }
@@ -686,90 +576,90 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 
 - (NSString *) stringValue {
     NSString *formatted;
-    if (NS_EXTRA(NSCell, self)->_formatter != nil)
-        if ((formatted = [NS_EXTRA(NSCell, self)->_formatter stringForObjectValue: NS_EXTRA(NSCell, self)->_objectValue]) !=
+    if (_formatter != nil)
+        if ((formatted = [_formatter stringForObjectValue: _objectValue]) !=
             nil)
             return formatted;
-    if ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSAttributedString class]])
-        return [NS_EXTRA(NSCell, self)->_objectValue string];
-    else if ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSString class]])
-        return NS_EXTRA(NSCell, self)->_objectValue;
+    if ([_objectValue isKindOfClass: [NSAttributedString class]])
+        return [_objectValue string];
+    else if ([_objectValue isKindOfClass: [NSString class]])
+        return _objectValue;
 
-    if ([NS_EXTRA(NSCell, self)->_objectValue respondsToSelector: @selector(descriptionWithLocale:)])
-        return [NS_EXTRA(NSCell, self)->_objectValue descriptionWithLocale: [NSLocale currentLocale]];
-    else if ([NS_EXTRA(NSCell, self)->_objectValue respondsToSelector: @selector(description)])
-        return [NS_EXTRA(NSCell, self)->_objectValue description];
+    if ([_objectValue respondsToSelector: @selector(descriptionWithLocale:)])
+        return [_objectValue descriptionWithLocale: [NSLocale currentLocale]];
+    else if ([_objectValue respondsToSelector: @selector(description)])
+        return [_objectValue description];
     else
         return @"";
 }
 
 - (int) intValue {
     NSString *objString =
-            ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSAttributedString class]])
-                    ? [NS_EXTRA(NSCell, self)->_objectValue string]
-                    : (NSString *) NS_EXTRA(NSCell, self)->_objectValue;
+            ([_objectValue isKindOfClass: [NSAttributedString class]])
+                    ? [_objectValue string]
+                    : (NSString *) _objectValue;
     if ([objString isKindOfClass: [NSString class]]) {
         int i = 0;
         [[NSScanner localizedScannerWithString: objString] scanInt: &i];
         return i;
     } else
-        return [NS_EXTRA(NSCell, self)->_objectValue intValue];
+        return [_objectValue intValue];
 }
 
 - (float) floatValue {
-    if (NS_EXTRA(NSCell, self)->_objectValue == nil) {
+    if (_objectValue == nil) {
         // [nil someFloatMethod] doesn't return 0.f on Cocotron - tmp fix until
         // the runtime is fixed
         return 0.f;
     }
     NSString *objString =
-            ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSAttributedString class]])
-                    ? [NS_EXTRA(NSCell, self)->_objectValue string]
-                    : (NSString *) NS_EXTRA(NSCell, self)->_objectValue;
+            ([_objectValue isKindOfClass: [NSAttributedString class]])
+                    ? [_objectValue string]
+                    : (NSString *) _objectValue;
     if ([objString isKindOfClass: [NSString class]]) {
         float f = 0.0;
         [[NSScanner localizedScannerWithString: objString] scanFloat: &f];
         return f;
     } else {
-        return [NS_EXTRA(NSCell, self)->_objectValue floatValue];
+        return [_objectValue floatValue];
     }
 }
 
 - (double) doubleValue {
-    if (NS_EXTRA(NSCell, self)->_objectValue == nil) {
+    if (_objectValue == nil) {
         // [nil someDoubleMethod] doesn't return 0. on Cocotron - tmp fix until
         // the runtime is fixed
         return 0.;
     }
 
     NSString *objString =
-            ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSAttributedString class]])
-                    ? [NS_EXTRA(NSCell, self)->_objectValue string]
-                    : (NSString *) NS_EXTRA(NSCell, self)->_objectValue;
+            ([_objectValue isKindOfClass: [NSAttributedString class]])
+                    ? [_objectValue string]
+                    : (NSString *) _objectValue;
     if ([objString isKindOfClass: [NSString class]]) {
         double d = 0.0;
         [[NSScanner localizedScannerWithString: objString] scanDouble: &d];
         return d;
     } else
-        return [NS_EXTRA(NSCell, self)->_objectValue doubleValue];
+        return [_objectValue doubleValue];
 }
 
 - (NSInteger) integerValue {
     NSString *objString =
-            ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSAttributedString class]])
-                    ? [NS_EXTRA(NSCell, self)->_objectValue string]
-                    : (NSString *) NS_EXTRA(NSCell, self)->_objectValue;
+            ([_objectValue isKindOfClass: [NSAttributedString class]])
+                    ? [_objectValue string]
+                    : (NSString *) _objectValue;
     if ([objString isKindOfClass: [NSString class]]) {
         NSInteger i = 0;
         [[NSScanner localizedScannerWithString: objString] scanInteger: &i];
         return i;
     } else
-        return [NS_EXTRA(NSCell, self)->_objectValue integerValue];
+        return [_objectValue integerValue];
 }
 
 - (NSAttributedString *) attributedStringValue {
-    if ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSAttributedString class]])
-        return NS_EXTRA(NSCell, self)->_objectValue;
+    if ([_objectValue isKindOfClass: [NSAttributedString class]])
+        return _objectValue;
     else {
         NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
         NSMutableParagraphStyle *paraStyle =
@@ -792,8 +682,8 @@ static void initImageCellState(NSCell *self, NSImage *image) {
                            forKey: NSForegroundColorAttributeName];
         }
 
-        [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
-        [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+        [paraStyle setLineBreakMode: _lineBreakMode];
+        [paraStyle setAlignment: _textAlignment];
         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
         return [[[NSAttributedString alloc] initWithString: [self stringValue]
@@ -803,23 +693,19 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (id) representedObject {
-    return NS_EXTRA(NSCell, self)->_representedObject;
+    return _representedObject;
 }
 
 - (NSControlSize) controlSize {
-    return NS_EXTRA(NSCell, self)->_controlSize;
+    return _controlSize;
 }
 
 - (NSFocusRingType) focusRingType {
-    return NS_EXTRA(NSCell, self)->_focusRingType;
+    return _focusRingType;
 }
 
 - (NSBackgroundStyle) backgroundStyle {
-    return NS_EXTRA(NSCell, self)->_backgroundStyle;
-}
-
-- (NSBackgroundStyle) interiorBackgroundStyle {
-    return NS_EXTRA(NSCell, self)->_backgroundStyle;
+    return _backgroundStyle;
 }
 
 - (void) setControlView: (NSView *) view {
@@ -827,8 +713,8 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (void) setType: (NSCellType) type {
-    if (NS_EXTRA(NSCell, self)->_cellType != type) {
-        NS_EXTRA(NSCell, self)->_cellType = type;
+    if (_cellType != type) {
+        _cellType = type;
         if (type == NSTextCellType) {
             // FIX, localization
             [self setTitle: @"Cell"]; // mostly clarified in setEntryType dox
@@ -840,19 +726,19 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (void) setState: (NSControlStateValue) value {
-    if (NS_EXTRA(NSCell, self)->_allowsMixedState) {
+    if (_allowsMixedState) {
         if (value < 0)
-            NS_EXTRA(NSCell, self)->_state = -1;
+            _state = -1;
         else if (value > 0)
-            NS_EXTRA(NSCell, self)->_state = 1;
+            _state = 1;
         else
-            NS_EXTRA(NSCell, self)->_state = 0;
+            _state = 0;
     } else
-        NS_EXTRA(NSCell, self)->_state = (ABS(value) > 0) ? 1 : 0;
+        _state = (ABS(value) > 0) ? 1 : 0;
 }
 
 - (NSControlStateValue) nextState {
-    if (NS_EXTRA(NSCell, self)->_allowsMixedState) {
+    if (_allowsMixedState) {
         NSControlStateValue value = [self state];
         return value - ((value == -1) ? -2 : 1);
     } else
@@ -860,23 +746,23 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (void) setNextState {
-    NS_EXTRA(NSCell, self)->_state = [self nextState];
+    _state = [self nextState];
 }
 
 - (BOOL) allowsMixedState; {
-    return NS_EXTRA(NSCell, self)->_allowsMixedState;
+    return _allowsMixedState;
 }
 
 - (void) setAllowsMixedState: (BOOL) allow {
-    NS_EXTRA(NSCell, self)->_allowsMixedState = allow;
+    _allowsMixedState = allow;
 }
 
 - (BOOL) allowsEditingTextAttributes {
-    return NS_EXTRA(NSCell, self)->_allowsEditingTextAttributes;
+    return _allowsEditingTextAttributes;
 }
 
 - (void) setAllowsEditingTextAttributes: (BOOL) allow {
-    NS_EXTRA(NSCell, self)->_allowsEditingTextAttributes = allow;
+    _allowsEditingTextAttributes = allow;
 }
 
 - (void) setTarget: target {
@@ -898,89 +784,20 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (void) setEntryType: (NSInteger) type {
-    NS_EXTRA(NSCell, self)->_entryType = type;
+    _entryType = type;
     [self setType: NSTextCellType];
 }
 
 - (void) setFormatter: (NSFormatter *) formatter {
     formatter = [formatter retain];
-    [NS_EXTRA(NSCell, self)->_formatter release];
-    NS_EXTRA(NSCell, self)->_formatter = formatter;
+    [_formatter release];
+    _formatter = formatter;
 }
 
 - (void) setFont: (NSFont *) font {
     font = [font retain];
-    [NS_EXTRA(NSCell, self)->_font release];
-    NS_EXTRA(NSCell, self)->_font = font;
-}
-
-// KVC accessors for the fontBold and fontItalic bindings (NSFontBoldBinding, NSFontItalicBinding), which
-// a table column applies to its data cell; without them the binding raises for an undefined key. They are not
-// public NSCell API, so they are left out of the header.
-- (BOOL) _fontHasTrait: (NSFontTraitMask) trait {
-    NSFont *font = [self font];
-
-    return font != nil && ([[NSFontManager sharedFontManager] traitsOfFont: font] & trait) != 0;
-}
-
-// GUESS: a value of NO takes the trait off the font again (the documentation says only that YES adds it).
-// The data cell of a column serves every row, so a row that is not bold must not keep the bold of the row before.
-- (void) _setFont: (NSFont *) font trait: (NSFontTraitMask) trait present: (BOOL) present {
-    NSFontManager *manager = [NSFontManager sharedFontManager];
-    NSFont *converted = present ? [manager convertFont: font toHaveTrait: trait]
-                                : [manager convertFont: font toNotHaveTrait: trait];
-
-    // GUESS: a cell without a font has nothing to change
-    if (converted != nil && converted != font)
-        [self setFont: converted];
-}
-
-// An NSNumber that is true asks for the trait, and so does a string that reads as true (see below); a row
-// without the key (nil) and the controller markers ask for none. Taking an id keeps key-value coding from
-// raising for nil, which a BOOL parameter would. NSNull raises, as the BOOL setter of key-value coding
-// does on macOS 26.7.3 (black-box observation: NSInternalInconsistencyException, "Cannot create BOOL
-// from object null of class NSNull"; it is not known whether 10.14.4 differs).
-// QUIRK: a string asks for the trait the way -boolValue reads it, except that a string starting with "t" or
-// "T" ("true", "T") does not: the bindings are documented as Booleans and say nothing about strings.
-// Evidence: black-box observation of a table column bound to fontBold and fontItalic (tier 2), macOS 26.7.3
-// and 10.14.4 (x86_64 and i386; mac-probes p792): "YES", "yes", "Y", "1", "2" and "-1" give the trait,
-// "NO", "0", "true", "T", "hello" and "" do not, although -boolValue reads "true" and "T" as YES. The
-// controller markers give neither trait; they are checked by identity, not by what they read as, because
-// Darling's markers are strings.
-// Test: appkit-cell-font-bold-italic.m, test_string_values
-static BOOL stringAsksForTrait(NSString *string) {
-    NSString *trimmed = [string stringByTrimmingCharactersInSet: [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-
-    if ([trimmed hasPrefix: @"t"] || [trimmed hasPrefix: @"T"])
-        return NO;
-    return [string boolValue];
-}
-
-static BOOL bindingValueIsTrue(id value) {
-    if ([value isKindOfClass: [NSNull class]])
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"Cannot create BOOL from object %@ of class %@", value, [value class]];
-    if (NSIsControllerMarker(value))
-        return NO;
-    if ([value isKindOfClass: [NSString class]])
-        return stringAsksForTrait(value);
-    return [value isKindOfClass: [NSNumber class]] && [value boolValue];
-}
-
-- (id) fontBold {
-    return [NSNumber numberWithBool: [self _fontHasTrait: NSBoldFontMask]];
-}
-
-- (void) setFontBold: (id) value {
-    [self _setFont: [self font] trait: NSBoldFontMask present: bindingValueIsTrue(value)];
-}
-
-- (id) fontItalic {
-    return [NSNumber numberWithBool: [self _fontHasTrait: NSItalicFontMask]];
-}
-
-- (void) setFontItalic: (id) value {
-    [self _setFont: [self font] trait: NSItalicFontMask present: bindingValueIsTrue(value)];
+    [_font release];
+    _font = font;
 }
 
 - (void) setImage: (NSImage *) image {
@@ -988,8 +805,8 @@ static BOOL bindingValueIsTrue(id value) {
         [self setType: NSImageCellType];
 
     image = [image retain];
-    [NS_EXTRA(NSCell, self)->_image release];
-    NS_EXTRA(NSCell, self)->_image = image;
+    [_image release];
+    _image = image;
     if ([[self controlView] respondsToSelector: @selector(updateCell:)]) {
         [[self controlView] performSelector: @selector(updateCell:)
                                  withObject: self];
@@ -999,23 +816,23 @@ static BOOL bindingValueIsTrue(id value) {
 }
 
 - (void) setAlignment: (NSTextAlignment) alignment {
-    NS_EXTRA(NSCell, self)->_textAlignment = alignment;
+    _textAlignment = alignment;
 }
 
 - (void) setLineBreakMode: (NSLineBreakMode) value {
-    NS_EXTRA(NSCell, self)->_lineBreakMode = value;
+    _lineBreakMode = value;
 }
 
 - (void) setUsesSingleLineMode: (BOOL) flag {
-    NS_EXTRA(NSCell, self)->_usesSingleLineMode = flag;
+    _usesSingleLineMode = flag;
 }
 
 - (void) setBaseWritingDirection: (NSWritingDirection) value {
-    NS_EXTRA(NSCell, self)->_writingDirection = value;
+    _writingDirection = value;
 }
 
 - (void) setWraps: (BOOL) wraps {
-    NS_EXTRA(NSCell, self)->_lineBreakMode = wraps ? NSLineBreakByWordWrapping : NSLineBreakByClipping;
+    _lineBreakMode = wraps ? NSLineBreakByWordWrapping : NSLineBreakByClipping;
 }
 
 - (void) setTitle: (NSString *) title {
@@ -1023,62 +840,56 @@ static BOOL bindingValueIsTrue(id value) {
 }
 
 - (void) setEnabled: (BOOL) flag {
-    if (NS_EXTRA(NSCell, self)->_isEnabled != flag) {
-        NS_EXTRA(NSCell, self)->_isEnabled = flag;
+    if (_isEnabled != flag) {
+        _isEnabled = flag;
         [[[self controlView] window]
                 invalidateCursorRectsForView: [self controlView]];
     }
 }
 
-// An editable cell is selectable, and one that isn't selectable isn't editable, as the NSCell reference says
-// (also observed on macOS 10.14.4 and 26.7.3; test: appkit-cell-editable-selectable.m)
 - (void) setEditable: (BOOL) flag {
-    BOOL changed = NS_EXTRA(NSCell, self)->_isEditable != flag || (flag && !NS_EXTRA(NSCell, self)->_isSelectable);
-    NS_EXTRA(NSCell, self)->_isEditable = flag;
-    if (flag)
-        NS_EXTRA(NSCell, self)->_isSelectable = YES;
-    if (changed)
+    if (_isEditable != flag) {
+        _isEditable = flag;
         [[[self controlView] window]
                 invalidateCursorRectsForView: [self controlView]];
+    }
 }
 
 - (void) setSelectable: (BOOL) flag {
-    BOOL changed = NS_EXTRA(NSCell, self)->_isSelectable != flag || (!flag && NS_EXTRA(NSCell, self)->_isEditable);
-    NS_EXTRA(NSCell, self)->_isSelectable = flag;
-    if (!flag)
-        NS_EXTRA(NSCell, self)->_isEditable = NO;
-    if (changed)
+    if (_isSelectable != flag) {
+        _isSelectable = flag;
         [[[self controlView] window]
                 invalidateCursorRectsForView: [self controlView]];
+    }
 }
 
 - (void) setScrollable: (BOOL) flag {
-    NS_EXTRA(NSCell, self)->_isScrollable = flag;
+    _isScrollable = flag;
 }
 
 - (void) setBordered: (BOOL) flag {
-    NS_EXTRA(NSCell, self)->_isBordered = flag;
-    NS_EXTRA(NSCell, self)->_isBezeled = NO;
+    _isBordered = flag;
+    _isBezeled = NO;
 }
 
 - (void) setBezeled: (BOOL) flag {
-    NS_EXTRA(NSCell, self)->_isBezeled = flag;
+    _isBezeled = flag;
 }
 
 - (void) setContinuous: (BOOL) flag {
-    NS_EXTRA(NSCell, self)->_isContinuous = flag;
+    _isContinuous = flag;
 }
 
 - (void) setShowsFirstResponder: (BOOL) value {
-    NS_EXTRA(NSCell, self)->_showsFirstResponder = value;
+    _showsFirstResponder = value;
 }
 
 - (void) setRefusesFirstResponder: (BOOL) flag {
-    NS_EXTRA(NSCell, self)->_refusesFirstResponder = flag;
+    _refusesFirstResponder = flag;
 }
 
 - (void) setHighlighted: (BOOL) flag {
-    NS_EXTRA(NSCell, self)->_isHighlighted = flag;
+    _isHighlighted = flag;
 }
 
 // the problem with this method is that the dox specify that if autorange is
@@ -1102,16 +913,16 @@ static BOOL bindingValueIsTrue(id value) {
         while (right--)
             [format appendString: @"0"];
     }
-    [(NSNumberFormatter *) NS_EXTRA(NSCell, self)->_formatter setFormat: format];
+    [_formatter performSelector: @selector(setFormat:) withObject: format];
 }
 
 - (void) setObjectValue: (id<NSCopying>) value {
     value = [value copyWithZone: NULL];
 
     [[self controlView] willChangeValueForKey: @"objectValue"];
-    [NS_EXTRA(NSCell, self)->_objectValue release];
-    NS_EXTRA(NSCell, self)->_objectValue = value;
-    NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
+    [_objectValue release];
+    _objectValue = value;
+    _hasValidObjectValue = YES;
     [[self controlView] didChangeValueForKey: @"objectValue"];
 
     if ([[self controlView] respondsToSelector: @selector(updateCell:)]) {
@@ -1132,15 +943,15 @@ static BOOL bindingValueIsTrue(id value) {
 
     [self setType: NSTextCellType];
 
-    if (NS_EXTRA(NSCell, self)->_formatter != nil) {
+    if (_formatter != nil) {
         id formattedValue = nil;
-        if ([NS_EXTRA(NSCell, self)->_formatter getObjectValue: &formattedValue
+        if ([_formatter getObjectValue: &formattedValue
                              forString: value
                       errorDescription: NULL]) {
             value = formattedValue;
         } else {
             // Invalid format
-            NS_EXTRA(NSCell, self)->_hasValidObjectValue = NO;
+            _hasValidObjectValue = NO;
             return;
         }
     }
@@ -1169,16 +980,14 @@ static BOOL bindingValueIsTrue(id value) {
 
 - (void) setRepresentedObject: (id) object {
     object = [object retain];
-    [NS_EXTRA(NSCell, self)->_representedObject release];
-    NS_EXTRA(NSCell, self)->_representedObject = object;
+    [_representedObject release];
+    _representedObject = object;
 }
 
-// Changing the control size leaves the font alone, in every cell class: the
-// font for a control size is chosen separately (systemFontSizeForControlSize:
-// gives its size). macOS 10.14.4 and 26.7.3 keep the font of every cell class
-// across control sizes.
 - (void) setControlSize: (NSControlSize) size {
-    NS_EXTRA(NSCell, self)->_controlSize = size;
+    _controlSize = size;
+    [_font release];
+    _font = [[NSFont userFontOfSize: 13 - _controlSize * 2] retain];
     if ([[self controlView] respondsToSelector: @selector(updateCell:)]) {
         [[self controlView] performSelector: @selector(updateCell:)
                                  withObject: self];
@@ -1188,11 +997,11 @@ static BOOL bindingValueIsTrue(id value) {
 }
 
 - (void) setFocusRingType: (NSFocusRingType) focusRingType {
-    NS_EXTRA(NSCell, self)->_focusRingType = focusRingType;
+    _focusRingType = focusRingType;
 }
 
 - (void) setBackgroundStyle: (NSBackgroundStyle) value {
-    NS_EXTRA(NSCell, self)->_backgroundStyle = value;
+    _backgroundStyle = value;
 }
 
 - (void) takeObjectValueFrom: sender {
@@ -1260,8 +1069,8 @@ static BOOL bindingValueIsTrue(id value) {
          withFrame: (NSRect) frame
             inView: (NSView *) view
 {
-    if (NS_EXTRA(NSCell, self)->_isHighlighted != highlight) {
-        NS_EXTRA(NSCell, self)->_isHighlighted = highlight;
+    if (_isHighlighted != highlight) {
+        _isHighlighted = highlight;
     }
 }
 
@@ -1356,14 +1165,14 @@ static BOOL bindingValueIsTrue(id value) {
     [editor setEditable: [self isEditable]];
     [editor setSelectable: [self isSelectable]];
     NSString *strValue = nil;
-    if (NS_EXTRA(NSCell, self)->_formatter) {
+    if (_formatter) {
         // Prioritize the editing string value over everything else
-        strValue = [NS_EXTRA(NSCell, self)->_formatter editingStringForObjectValue: [self objectValue]];
+        strValue = [_formatter editingStringForObjectValue: [self objectValue]];
     }
     if (strValue == nil) {
         strValue = [self stringValue];
     }
-    [editor setRichText: NS_EXTRA(NSCell, self)->_isRichText];
+    [editor setRichText: _isRichText];
     [editor setString: strValue];
     [editor setFont: [self font]];
     [editor setAlignment: [self alignment]];
@@ -1437,7 +1246,7 @@ static BOOL bindingValueIsTrue(id value) {
         return;
 
     if (view == nil || editor == nil || [self font] == nil ||
-        NS_EXTRA(NSCell, self)->_cellType != NSTextCellType)
+        _cellType != NSTextCellType)
         return;
 
     [self _setupFieldEditorWithFrame: frame
@@ -1458,7 +1267,7 @@ static BOOL bindingValueIsTrue(id value) {
         return;
 
     if (view == nil || editor == nil || [self font] == nil ||
-        NS_EXTRA(NSCell, self)->_cellType != NSTextCellType)
+        _cellType != NSTextCellType)
         return;
 
     [self _setupFieldEditorWithFrame: frame
@@ -1488,11 +1297,11 @@ static BOOL bindingValueIsTrue(id value) {
 }
 
 - (void) setSendsActionOnEndEditing: (BOOL) flag {
-    NS_EXTRA(NSCell, self)->_sendsActionOnEndEditing = flag;
+    _sendsActionOnEndEditing = flag;
 }
 
 - (BOOL) sendsActionOnEndEditing {
-    return NS_EXTRA(NSCell, self)->_sendsActionOnEndEditing;
+    return _sendsActionOnEndEditing;
 }
 
 static NSString *NSStringFromCellType(NSCellType type) {
@@ -1513,8 +1322,173 @@ static NSString *NSStringFromCellType(NSCellType type) {
     return [NSString
             stringWithFormat: @"%@\n\ttype: %@\n\tfont: %@\n\tobjectValue: %@",
                               [super description],
-                              NSStringFromCellType(NS_EXTRA(NSCell, self)->_cellType), NS_EXTRA(NSCell, self)->_font,
-                              NS_EXTRA(NSCell, self)->_objectValue];
+                              NSStringFromCellType(_cellType), _font,
+                              _objectValue];
+}
+
+- (BOOL) acceptsFirstResponder {
+    return _isEnabled && !_refusesFirstResponder;
+}
+
+- (NSInteger) cellAttribute: (NSCellAttribute) parameter {
+    switch (parameter) {
+    case NSCellDisabled:
+        return _isEnabled ? 0 : 1;
+    case 1: // NSCellState
+        return [self state];
+    case NSCellEditable:
+        return _isEditable ? 1 : 0;
+    case NSCellHighlighted:
+        return _isHighlighted ? 1 : 0;
+    case NSCellIsBordered:
+        return _isBordered ? 1 : 0;
+    case NSCellAllowsMixedState:
+        return _allowsMixedState ? 1 : 0;
+    default:
+        return 0;
+    }
+}
+
+- (void) setCellAttribute: (NSCellAttribute) parameter to: (NSInteger) value {
+    switch (parameter) {
+    case NSCellDisabled:
+        [self setEnabled: value == 0];
+        break;
+    case 1: // NSCellState
+        [self setState: (NSControlStateValue) value];
+        break;
+    case NSCellEditable:
+        [self setEditable: value != 0];
+        break;
+    case NSCellHighlighted:
+        [self setHighlighted: value != 0];
+        break;
+    case NSCellIsBordered:
+        [self setBordered: value != 0];
+        break;
+    case NSCellAllowsMixedState:
+        [self setAllowsMixedState: value != 0];
+        break;
+    default:
+        break;
+    }
+}
+
+- (NSComparisonResult) compare: (id) otherCell {
+    if (![otherCell isKindOfClass: [NSCell class]]) {
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] other object is not an NSCell",
+                            [self class], sel_getName(_cmd)];
+    }
+    if (_cellType == NSTextCellType &&
+        [(NSCell *) otherCell type] == NSTextCellType) {
+        return [[self stringValue] compare: [otherCell stringValue]];
+    }
+    id left = [self objectValue];
+    id right = [otherCell objectValue];
+    if ([left respondsToSelector: @selector(compare:)] && right != nil)
+        return [left compare: right];
+    return [[self stringValue] compare: [otherCell stringValue]];
+}
+
+- (NSControlTint) controlTint {
+    return _controlTint;
+}
+
+- (void) setControlTint: (NSControlTint) tint {
+    _controlTint = tint;
+}
+
+- (void) drawFocusRingMaskWithFrame: (NSRect) cellFrame
+                             inView: (NSView *) controlView {
+    NSRectFill(cellFrame);
+}
+
+- (void) drawWithExpansionFrame: (NSRect) cellFrame inView: (NSView *) view {
+    [self drawInteriorWithFrame: cellFrame inView: view];
+}
+
+- (NSRect) expansionFrameWithFrame: (NSRect) cellFrame inView: (NSView *) view {
+    // Empty rect means the cell content is not truncated and needs no
+    // expansion tool tip.
+    return NSZeroRect;
+}
+
+- (NSTextView *) fieldEditorForView: (NSView *) controlView {
+    // nil selects the window's default field editor.
+    return nil;
+}
+
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event
+                             inRect: (NSRect) cellFrame
+                             ofView: (NSView *) controlView {
+    NSPoint point = [controlView convertPoint: [event locationInWindow]
+                                     fromView: nil];
+    if (!NSMouseInRect(point, cellFrame, [controlView isFlipped]))
+        return NSCellHitNone;
+
+    NSCellHitResult result = NSCellHitContentArea;
+    if (_cellType == NSTextCellType && (_isEditable || _isSelectable))
+        result |= NSCellHitEditableTextArea;
+    else if (_isEnabled && [self action] != NULL)
+        result |= NSCellHitTrackableArea;
+    return result;
+}
+
+- (BOOL) importsGraphics {
+    return _importsGraphics;
+}
+
+- (void) setImportsGraphics: (BOOL) flag {
+    _importsGraphics = flag;
+    if (flag)
+        _allowsEditingTextAttributes = YES;
+}
+
+- (NSBackgroundStyle) interiorBackgroundStyle {
+    return _backgroundStyle;
+}
+
+- (BOOL) isOpaque {
+    return NO;
+}
+
+- (NSString *) keyEquivalent {
+    return @"";
+}
+
+- (NSMenu *) menu {
+    return _cellMenu != nil ? _cellMenu : [[self class] defaultMenu];
+}
+
+- (void) setMenu: (NSMenu *) menu {
+    menu = [menu retain];
+    [_cellMenu release];
+    _cellMenu = menu;
+}
+
+- (NSString *) mnemonic {
+    return @"";
+}
+
+- (void) performClick: (id) sender {
+    NSView *view = [self controlView];
+
+    if (![self isEnabled] || view == nil)
+        return;
+
+    [view lockFocus];
+    [self highlight: YES withFrame: [view bounds] inView: view];
+    [view unlockFocus];
+    [[view window] flushWindow];
+
+    if ([view isKindOfClass: [NSControl class]])
+        [(NSControl *) view sendAction: [self action] to: [self target]];
+
+    [view lockFocus];
+    [self highlight: NO withFrame: [view bounds] inView: view];
+    [view unlockFocus];
+    [[view window] flushWindow];
 }
 
 - (void) _validateEditing: (id)unknown
@@ -1522,21 +1496,112 @@ static NSString *NSStringFromCellType(NSCellType type) {
     // required by ibtool
 }
 
-- (NSMenu *) menuForEvent: (NSEvent *) event
-                   inRect: (NSRect) rect
-                   ofView: (NSView *) view
+@end
+
+static void NSCellDrawImageInRect(NSImage *image, NSRect rect,
+                                  NSCompositingOperation operation,
+                                  CGFloat alpha)
 {
-    return [self menu];
+    if (image == nil || NSIsEmptyRect(rect))
+        return;
+
+    [image drawInRect: rect
+             fromRect: NSZeroRect
+            operation: operation
+             fraction: alpha];
 }
 
-@end
+static void NSCellTileImage(NSImage *image, NSRect rect,
+                            NSCompositingOperation operation, CGFloat alpha,
+                            CGFloat tileWidth, CGFloat tileHeight, BOOL flipped)
+{
+    CGFloat x, y;
+
+    if (image == nil || NSIsEmptyRect(rect) || tileWidth <= 0.0 ||
+        tileHeight <= 0.0)
+        return;
+
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(rect);
+    if (flipped) {
+        for (y = NSMinY(rect); y < NSMaxY(rect); y += tileHeight) {
+            for (x = NSMinX(rect); x < NSMaxX(rect); x += tileWidth)
+                NSCellDrawImageInRect(image,
+                        NSMakeRect(x, y, tileWidth, tileHeight), operation,
+                        alpha);
+        }
+    } else {
+        for (y = NSMaxY(rect) - tileHeight;
+             y > NSMinY(rect) - tileHeight; y -= tileHeight) {
+            for (x = NSMinX(rect); x < NSMaxX(rect); x += tileWidth)
+                NSCellDrawImageInRect(image,
+                        NSMakeRect(x, y, tileWidth, tileHeight), operation,
+                        alpha);
+        }
+    }
+    [NSGraphicsContext restoreGraphicsState];
+}
 
 void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
                           NSImage *endCap, BOOL vertical,
                           NSCompositingOperation operation, CGFloat alpha,
                           BOOL flipped)
 {
-    NSUnimplementedFunction();
+    NSSize startSize = [startCap size];
+    NSSize endSize = [endCap size];
+    NSSize fillSize = [centerFill size];
+    NSRect startRect = frame, fillRect = frame, endRect = frame;
+    CGFloat startLength = 0.0, endLength = 0.0;
+
+    if (NSIsEmptyRect(frame))
+        return;
+
+    if (vertical) {
+        if (startCap != nil && startSize.width > 0.0)
+            startLength = startSize.height * frame.size.width / startSize.width;
+        if (endCap != nil && endSize.width > 0.0)
+            endLength = endSize.height * frame.size.width / endSize.width;
+
+        startRect.size.height = startLength;
+        endRect.size.height = endLength;
+        if (flipped) {
+            startRect.origin.y = NSMinY(frame);
+            endRect.origin.y = NSMaxY(frame) - endLength;
+            fillRect.origin.y = NSMinY(frame) + startLength;
+        } else {
+            startRect.origin.y = NSMaxY(frame) - startLength;
+            endRect.origin.y = NSMinY(frame);
+            fillRect.origin.y = NSMinY(frame) + endLength;
+        }
+        fillRect.size.height = MAX(0.0, frame.size.height - startLength - endLength);
+        if (fillSize.width > 0.0)
+            NSCellTileImage(centerFill, fillRect, operation, alpha,
+                    frame.size.width,
+                    fillSize.height * frame.size.width / fillSize.width,
+                    flipped);
+    } else {
+        if (startCap != nil && startSize.height > 0.0)
+            startLength = startSize.width * frame.size.height / startSize.height;
+        if (endCap != nil && endSize.height > 0.0)
+            endLength = endSize.width * frame.size.height / endSize.height;
+
+        startRect.size.width = startLength;
+        endRect.size.width = endLength;
+        startRect.origin.x = NSMinX(frame);
+        endRect.origin.x = NSMaxX(frame) - endLength;
+        fillRect.origin.x = NSMinX(frame) + startLength;
+        fillRect.size.width = MAX(0.0, frame.size.width - startLength - endLength);
+        if (fillSize.height > 0.0)
+            NSCellTileImage(centerFill, fillRect, operation, alpha,
+                    fillSize.width * frame.size.height / fillSize.height,
+                    frame.size.height, flipped);
+    }
+
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(frame);
+    NSCellDrawImageInRect(startCap, startRect, operation, alpha);
+    NSCellDrawImageInRect(endCap, endRect, operation, alpha);
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 void NSDrawNinePartImage(NSRect frame, NSImage* topLeftCorner,
@@ -1547,5 +1612,94 @@ void NSDrawNinePartImage(NSRect frame, NSImage* topLeftCorner,
                           NSCompositingOperation operation, CGFloat alpha,
                           BOOL flipped)
 {
-    NSUnimplementedFunction();
+    NSSize topLeftSize = [topLeftCorner size];
+    NSSize topRightSize = [topRightCorner size];
+    NSSize bottomLeftSize = [bottomLeftCorner size];
+    NSSize bottomRightSize = [bottomRightCorner size];
+    CGFloat leftWidth = MAX(topLeftSize.width, bottomLeftSize.width);
+    CGFloat rightWidth = MAX(topRightSize.width, bottomRightSize.width);
+    CGFloat topHeight = MAX(topLeftSize.height, topRightSize.height);
+    CGFloat bottomHeight = MAX(bottomLeftSize.height, bottomRightSize.height);
+    CGFloat middleWidth, middleHeight, middleY, topY, bottomY;
+    NSRect middle, topEdge, bottomEdge, leftEdge, rightEdge;
+
+    if (NSIsEmptyRect(frame))
+        return;
+
+    middleWidth = MAX(0.0, frame.size.width - leftWidth - rightWidth);
+    middleHeight = MAX(0.0, frame.size.height - topHeight - bottomHeight);
+    if (flipped) {
+        topY = NSMinY(frame);
+        bottomY = NSMaxY(frame) - bottomHeight;
+        middleY = NSMinY(frame) + topHeight;
+    } else {
+        topY = NSMaxY(frame) - topHeight;
+        bottomY = NSMinY(frame);
+        middleY = NSMinY(frame) + bottomHeight;
+    }
+
+    middle = NSMakeRect(NSMinX(frame) + leftWidth, middleY,
+                        middleWidth, middleHeight);
+    topEdge = NSMakeRect(NSMinX(frame) + leftWidth, topY,
+                         middleWidth, topHeight);
+    bottomEdge = NSMakeRect(NSMinX(frame) + leftWidth, bottomY,
+                            middleWidth, bottomHeight);
+    leftEdge = NSMakeRect(NSMinX(frame), middleY, leftWidth, middleHeight);
+    rightEdge = NSMakeRect(NSMaxX(frame) - rightWidth, middleY,
+                           rightWidth, middleHeight);
+
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(frame);
+    NSCellDrawImageInRect(topLeftCorner,
+            NSMakeRect(NSMinX(frame), topY, topLeftSize.width,
+                       topLeftSize.height), operation, alpha);
+    NSCellDrawImageInRect(topRightCorner,
+            NSMakeRect(NSMaxX(frame) - topRightSize.width, topY,
+                       topRightSize.width, topRightSize.height), operation,
+            alpha);
+    NSCellDrawImageInRect(bottomLeftCorner,
+            NSMakeRect(NSMinX(frame), bottomY, bottomLeftSize.width,
+                       bottomLeftSize.height), operation, alpha);
+    NSCellDrawImageInRect(bottomRightCorner,
+            NSMakeRect(NSMaxX(frame) - bottomRightSize.width, bottomY,
+                       bottomRightSize.width, bottomRightSize.height),
+            operation, alpha);
+
+    NSCellTileImage(topEdgeFill, topEdge, operation, alpha,
+                    [topEdgeFill size].width, [topEdgeFill size].height,
+                    flipped);
+    NSCellTileImage(bottomEdgeFill, bottomEdge, operation, alpha,
+                    [bottomEdgeFill size].width, [bottomEdgeFill size].height,
+                    flipped);
+    NSCellTileImage(leftEdgeFill, leftEdge, operation, alpha,
+                    [leftEdgeFill size].width, [leftEdgeFill size].height,
+                    flipped);
+    NSCellTileImage(rightEdgeFill, rightEdge, operation, alpha,
+                    [rightEdgeFill size].width, [rightEdgeFill size].height,
+                    flipped);
+    NSCellTileImage(centerFill, middle, operation, alpha,
+                    [centerFill size].width, [centerFill size].height,
+                    flipped);
+    [NSGraphicsContext restoreGraphicsState];
 };
+
+// Private AppKit API: the size AppKit computes for the cell. Subclasses
+// override -cellSize and call this (Xcode's IDEVariablesViewPopUpButtonCell),
+// so it uses the -cellSize of the nearest AppKit class instead of sending
+// -cellSize again.
+@implementation NSCell (XcodePrivate)
+
+- (NSSize) _autolayout_cellSize {
+    const char *appKitImage = class_getImageName([NSCell class]);
+    for (Class cls = [self class]; cls != Nil; cls = class_getSuperclass(cls)) {
+        const char *image = class_getImageName(cls);
+        if (image != NULL && appKitImage != NULL && strcmp(image, appKitImage) == 0) {
+            NSSize (*cellSize)(id, SEL) = (NSSize (*)(id, SEL))
+                    class_getMethodImplementation(cls, @selector(cellSize));
+            return cellSize(self, @selector(cellSize));
+        }
+    }
+    return NSZeroSize;
+}
+
+@end

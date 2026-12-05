@@ -17,7 +17,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSParagraphStyle.h>
@@ -25,11 +24,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 #import <AppKit/NSApplication.h>
 #import <Foundation/NSNotification.h>
-#import <AppKit/NSAccessibilityProtocols.h>
 
-@class NSBezierPath, NSFont, NSImage, NSView;
-
-NS_ASSUME_NONNULL_BEGIN
+@class NSFont, NSImage, NSView, NSMenu, NSTextView;
 
 typedef NS_ENUM(NSUInteger, NSCellType) {
     NSNullCellType,
@@ -64,53 +60,59 @@ typedef NS_ENUM(NSUInteger, NSImageScaling) {
     NSImageScaleProportionallyUpOrDown = 3,
 
     // deprecated
-};
-
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
     NSScaleProportionally = NSImageScaleProportionallyDown,
     NSScaleToFit = NSImageScaleAxesIndependently,
     NSScaleNone = NSImageScaleNone,
 };
 
-// An extensible typed enum like the SDK's: the old names are constants of the
-// same type, so they compare and convert without an enum-to-enum cast.
-typedef NSInteger NSControlStateValue NS_TYPED_EXTENSIBLE_ENUM;
-static const NSControlStateValue NSControlStateValueMixed = -1;
-static const NSControlStateValue NSControlStateValueOff = 0;
-static const NSControlStateValue NSControlStateValueOn = 1;
+typedef NS_ENUM(NSInteger, NSControlStateValue) {
+    NSControlStateValueMixed = -1,
+    NSControlStateValueOff = 0,
+    NSControlStateValueOn = 1,
+};
 
-typedef NSControlStateValue NSCellStateValue;
-static const NSControlStateValue NSMixedState = NSControlStateValueMixed;
-static const NSControlStateValue NSOffState = NSControlStateValueOff;
-static const NSControlStateValue NSOnState = NSControlStateValueOn;
+typedef enum {
+    NSMixedState = -1,
+    NSOffState = 0,
+    NSOnState = 1,
+} NSCellState;
 
 typedef NS_ENUM(NSUInteger, NSControlSize) {
-    NSControlSizeRegular = 0,
-    NSControlSizeSmall = 1,
-    NSControlSizeMini = 2,
-    NSControlSizeLarge = 3,
-    NSControlSizeExtraLarge = 4
-} NS_SWIFT_NAME(NSControl.ControlSize);
-
-// Macros rather than constants so they still work as case labels.
-#define NSRegularControlSize NSControlSizeRegular
-#define NSSmallControlSize NSControlSizeSmall
-#define NSMiniControlSize NSControlSizeMini
+    NSRegularControlSize,
+    NSSmallControlSize,
+    NSMiniControlSize
+};
 
 typedef NSUInteger NSControlTint;
 
-typedef NS_ENUM(NSInteger, NSBackgroundStyle) {
-    NSBackgroundStyleNormal = 0,
-    NSBackgroundStyleEmphasized = 1,
-    NSBackgroundStyleRaised = 2,
-    NSBackgroundStyleLowered = 3,
+typedef NSUInteger NSCellHitResult;
+
+typedef NS_ENUM(NSUInteger, NSCellAttribute) {
+    NSCellDisabled = 0,
+    // NSCellState = 1 is not declared: the name is taken by the NSCellState
+    // typedef above.
+    NSPushInCell = 2,
+    NSCellEditable = 3,
+    NSChangeGrayCell = 4,
+    NSCellHighlighted = 5,
+    NSCellLightsByContents = 6,
+    NSCellLightsByGray = 7,
+    NSChangeBackgroundCell = 8,
+    NSCellLightsByBackground = 9,
+    NSCellIsBordered = 10,
+    NSCellHasOverlappingImage = 11,
+    NSCellHasImageHorizontal = 12,
+    NSCellHasImageOnLeftOrBottom = 13,
+    NSCellChangesContents = 14,
+    NSCellIsInsetButton = 15,
+    NSCellAllowsMixedState = 16
 };
 
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
-    NSBackgroundStyleLight = NSBackgroundStyleNormal,
-    NSBackgroundStyleDark = NSBackgroundStyleEmphasized,
+typedef NS_ENUM(NSInteger, NSBackgroundStyle) {
+    NSBackgroundStyleLight = 0,
+    NSBackgroundStyleDark = 1,
+    NSBackgroundStyleRaised = 2,
+    NSBackgroundStyleLowered = 3,
 };
 
 enum {
@@ -122,153 +124,165 @@ enum {
 
 APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x14, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
 @interface NSCell : NSObject <NSCopying, NSCoding, NSUserInterfaceItemIdentification> {
-    NS_LEGACY_IVAR_PAD(_NSCellReserved1, 12)
-    NS_EXTRA_IVARS_BEGIN(NSCell)
-        NSControlStateValue _state;
-        NSFont *_font;
-        NSInteger _entryType;
-        id _objectValue;
-        NSImage *_image;
-        int _textAlignment;
-        NSWritingDirection _writingDirection;
-        NSCellType _cellType;
-        NSFormatter *_formatter;
-        id _titleOrAttributedTitle;
-        id _representedObject;
-        NSControlSize _controlSize;
-        NSFocusRingType _focusRingType;
-        NSLineBreakMode _lineBreakMode;
-        NSBackgroundStyle _backgroundStyle;
-        NSUInteger _cFlags; // required for Xcode
-        NSUserInterfaceItemIdentifier _identifier;
+    NSControlStateValue _state;
+    NSFont *_font;
+    NSInteger _entryType;
+    id _objectValue;
+    NSImage *_image;
+    int _textAlignment;
+    NSWritingDirection _writingDirection;
+    NSCellType _cellType;
+    NSFormatter *_formatter;
+    id _titleOrAttributedTitle;
+    id _representedObject;
+    NSControlSize _controlSize;
+    NSFocusRingType _focusRingType;
+    NSLineBreakMode _lineBreakMode;
+    NSBackgroundStyle _backgroundStyle;
+    NSUInteger _cFlags; // required for Xcode
+    NSUserInterfaceItemIdentifier _identifier;
 
-        BOOL _isEnabled;
-        BOOL _isEditable;
-        BOOL _isRichText;
-        BOOL _isSelectable;
-        BOOL _isScrollable;
-        BOOL _isBordered;
-        BOOL _isBezeled;
-        BOOL _isHighlighted;
-        BOOL _showsFirstResponder;
-        BOOL _refusesFirstResponder;
-        BOOL _isContinuous;
-        BOOL _allowsMixedState;
-        BOOL _allowsEditingTextAttributes;
-        BOOL _sendsActionOnEndEditing;
-        BOOL _hasValidObjectValue;
-        BOOL _usesSingleLineMode;
-        NSInteger _sendActionOnMask;
-        BOOL _truncatesLastVisibleLine;
-        BOOL _allowsUndo;
-        NSUserInterfaceLayoutDirection _userInterfaceLayoutDirection;
-        NSMenu *_cellMenu;
-        NSControlTint _controlTint;
-        // Set by -_setFallbackSemanticContext:; 1 in a new cell.
-        NSInteger _fallbackSemanticContext;
-    NS_EXTRA_IVARS_END(NSCell)
+    BOOL _isEnabled;
+    BOOL _isEditable;
+    BOOL _isRichText;
+    BOOL _isSelectable;
+    BOOL _isScrollable;
+    BOOL _isBordered;
+    BOOL _isBezeled;
+    BOOL _isHighlighted;
+    BOOL _showsFirstResponder;
+    BOOL _refusesFirstResponder;
+    BOOL _isContinuous;
+    BOOL _allowsMixedState;
+    BOOL _allowsEditingTextAttributes;
+    BOOL _sendsActionOnEndEditing;
+    BOOL _hasValidObjectValue;
+    BOOL _usesSingleLineMode;
+    BOOL _truncatesLastVisibleLine;
+    BOOL _allowsUndo;
+    NSUserInterfaceLayoutDirection _userInterfaceLayoutDirection;
+    NSMenu *_cellMenu;
+    NSControlTint _controlTint;
+    BOOL _importsGraphics;
 }
 
 @property BOOL truncatesLastVisibleLine;
 @property BOOL allowsUndo;
 @property NSUserInterfaceLayoutDirection userInterfaceLayoutDirection;
 
-// The cell's contextual menu.
-@property(nullable, nonatomic, retain) NSMenu *menu;
-
 #pragma mark -
 #pragma mark Class Methods
 
 + (NSFocusRingType) defaultFocusRingType;
-+ (nullable NSMenu *) defaultMenu;
++ (NSMenu *) defaultMenu;
 + (BOOL) prefersTrackingUntilMouseUp;
 
 #pragma mark -
 
-- (instancetype) initTextCell: (NSString *) string;
-- (instancetype) initImageCell: (nullable NSImage *) image;
+- initTextCell: (NSString *) string;
+- initImageCell: (NSImage *) image;
 
-@property(nullable, nonatomic, retain) NSView *controlView;
-@property(nonatomic) NSCellType type;
-@property NSControlStateValue state;
+- (NSView *) controlView;
+- (NSCellType) type;
+- (NSControlStateValue) state;
 
-- (nullable id) target;
-@property(nullable, nonatomic) SEL action;
-@property(nonatomic) NSInteger tag;
-@property(nonatomic) NSInteger entryType;
-@property(null_unspecified, nonatomic, retain) id formatter;
-@property (nullable, retain) NSFont *font;
-@property(nullable, nonatomic, retain) NSImage *image;
-@property(nonatomic) NSTextAlignment alignment;
-@property NSLineBreakMode lineBreakMode;
-@property(nonatomic) BOOL usesSingleLineMode;
-@property NSWritingDirection baseWritingDirection;
-@property(nonatomic) BOOL wraps;
-@property(nonatomic, copy) NSString *title;
-- (NSInteger) sendActionOn: (NSInteger) mask;
+- target;
+- (SEL) action;
+- (NSInteger) tag;
+- (NSInteger) entryType;
+- (id) formatter;
+- (NSFont *) font;
+- (NSImage *) image;
+- (NSTextAlignment) alignment;
+- (NSLineBreakMode) lineBreakMode;
+- (BOOL) usesSingleLineMode;
+- (NSWritingDirection) baseWritingDirection;
+- (BOOL) wraps;
+- (NSString *) title;
 
-@property(nonatomic, getter=isEnabled) BOOL enabled;
-@property(nonatomic, getter=isEditable) BOOL editable;
-@property(nonatomic, getter=isSelectable) BOOL selectable;
-@property(nonatomic, getter=isScrollable) BOOL scrollable;
-@property(nonatomic, getter=isBordered) BOOL bordered;
-@property(nonatomic, getter=isBezeled) BOOL bezeled;
-@property(nonatomic, getter=isContinuous) BOOL continuous;
-@property(nonatomic) BOOL showsFirstResponder;
-@property(nonatomic) BOOL refusesFirstResponder;
-@property(nonatomic, getter=isHighlighted) BOOL highlighted;
+- (BOOL) isEnabled;
+- (BOOL) isEditable;
+- (BOOL) isSelectable;
+- (BOOL) isScrollable;
+- (BOOL) isBordered;
+- (BOOL) isBezeled;
+- (BOOL) isContinuous;
+- (BOOL) showsFirstResponder;
+- (BOOL) refusesFirstResponder;
+- (BOOL) isHighlighted;
 
 - (BOOL) hasValidObjectValue;
-- (nullable id) objectValue;
-@property(nonatomic, copy) NSString *stringValue;
-@property(nonatomic) int intValue;
-@property(nonatomic) float floatValue;
-@property double doubleValue;
-@property(nonatomic) NSInteger integerValue;
-@property(nonatomic, copy) NSAttributedString *attributedStringValue;
-@property(nullable, nonatomic, assign) id representedObject;
-@property NSControlSize controlSize;
-@property NSControlTint controlTint;
-@property(nonatomic) NSFocusRingType focusRingType;
+- objectValue;
+- (NSString *) stringValue;
+- (int) intValue;
+- (float) floatValue;
+- (double) doubleValue;
+- (NSInteger) integerValue;
+- (NSAttributedString *) attributedStringValue;
+- (id) representedObject;
+- (NSControlSize) controlSize;
+- (NSFocusRingType) focusRingType;
+- (NSBackgroundStyle) backgroundStyle;
 
-- (NSRect) focusRingMaskBoundsForFrame: (NSRect) cellFrame inView: (NSView *) controlView;
-- (void) drawFocusRingMaskWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+- (void) setControlView: (NSView *) view;
+- (void) setType: (NSCellType) type;
 
-// Private: whether the cell is the one of the control that has the keyboard focus in a key window.
-- (BOOL) _hasKeyboardFocusInView: (null_unspecified NSView *) controlView;
-// Private: the shape of the ring the control draws for the cell's keyboard focus when the cell has the focus, in
-// the coordinates of the control; nil for a cell that has no shape of its own.
-- (null_unspecified NSBezierPath *) _focusRingPathWithFrame: (NSRect) frame inView: (null_unspecified NSView *) controlView;
-@property(nonatomic) NSBackgroundStyle backgroundStyle;
-
-// The background style the cell draws its interior for (read-only).
-- (NSBackgroundStyle) interiorBackgroundStyle;
-
-
+- (void) setState: (NSControlStateValue) value;
 - (NSControlStateValue) nextState;
 - (void) setNextState;
-@property(nonatomic) BOOL allowsMixedState;
-@property(nonatomic) BOOL allowsEditingTextAttributes;
+- (BOOL) allowsMixedState;
+- (void) setAllowsMixedState: (BOOL) allow;
+- (BOOL) allowsEditingTextAttributes;
+- (void) setAllowsEditingTextAttributes: (BOOL) allow;
 
-- (void) setTarget: (nullable id) target;
+- (void) setTarget: target;
+- (void) setAction: (SEL) action;
+- (void) setTag: (NSInteger) tag;
+- (void) setEntryType: (NSInteger) type;
+- (void) setFormatter: (NSFormatter *) formatter;
+- (void) setFont: (NSFont *) font;
+- (void) setImage: (NSImage *) image;
+- (void) setAlignment: (NSTextAlignment) alignment;
+- (void) setLineBreakMode: (NSLineBreakMode) value;
+- (void) setUsesSingleLineMode: (BOOL) flag;
+- (void) setBaseWritingDirection: (NSWritingDirection) value;
+- (void) setWraps: (BOOL) wraps;
+- (void) setTitle: (NSString *) title;
 
+- (void) setEnabled: (BOOL) flag;
+- (void) setEditable: (BOOL) flag;
+- (void) setSelectable: (BOOL) flag;
+- (void) setScrollable: (BOOL) flag;
+- (void) setBordered: (BOOL) flag;
+- (void) setBezeled: (BOOL) flag;
+- (void) setContinuous: (BOOL) flag;
+- (void) setShowsFirstResponder: (BOOL) value;
+- (void) setRefusesFirstResponder: (BOOL) flag;
+- (void) setHighlighted: (BOOL) flag;
 
 - (void) setFloatingPointFormat: (BOOL) fpp
                            left: (NSUInteger) left
                           right: (NSUInteger) right;
 
-- (void) setObjectValue: (null_unspecified id<NSCopying>) value;
+- (void) setObjectValue: (id<NSCopying>) value;
+- (void) setStringValue: (NSString *) value;
+- (void) setIntValue: (int) value;
+- (void) setFloatValue: (float) value;
+- (void) setDoubleValue: (double) value;
+- (void) setIntegerValue: (NSInteger) value;
+- (void) setAttributedStringValue: (NSAttributedString *) value;
+- (void) setRepresentedObject: (id) object;
+- (void) setControlSize: (NSControlSize) size;
+- (void) setFocusRingType: (NSFocusRingType) focusRingType;
+- (void) setBackgroundStyle: (NSBackgroundStyle) value;
 
-- (void) takeObjectValueFrom: (nullable id) sender;
-- (void) takeStringValueFrom: (nullable id) sender;
-- (void) takeIntValueFrom: (nullable id) sender;
-- (void) takeFloatValueFrom: (nullable id) sender;
-- (void) takeDoubleValueFrom: (nullable id) sender;
-- (void) takeIntegerValueFrom: (nullable id) sender;
+- (void) takeObjectValueFrom: (id) sender;
+- (void) takeStringValueFrom: (id) sender;
+- (void) takeIntValueFrom: (id) sender;
+- (void) takeFloatValueFrom: (id) sender;
+- (void) takeDoubleValueFrom: (id) sender;
+- (void) takeIntegerValueFrom: (id) sender;
 
 - (NSSize) cellSize;
 - (NSSize) cellSizeForBounds: (NSRect) rect;
@@ -302,33 +316,49 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 - (void) editWithFrame: (NSRect) frame
                 inView: (NSView *) view
                 editor: (NSText *) editor
-              delegate: (nullable id) delegate
-                 event: (nullable NSEvent *) event;
+              delegate: (id) delegate
+                 event: (NSEvent *) event;
 - (void) selectWithFrame: (NSRect) frame
                   inView: (NSView *) view
                   editor: (NSText *) editor
-                delegate: (nullable id) delegate
+                delegate: (id) delegate
                    start: (NSInteger) location
                   length: (NSInteger) length;
 - (void) endEditing: (NSText *) editor;
 
 - (void) resetCursorRect: (NSRect) rect inView: (NSView *) view;
 
-@property(nonatomic) BOOL sendsActionOnEndEditing;
+- (void) setSendsActionOnEndEditing: (BOOL) flag;
+- (BOOL) sendsActionOnEndEditing;
 
-// The cell's menu, whatever the event and position.
-- (nullable NSMenu *) menuForEvent: (NSEvent *) event
-                   inRect: (NSRect) rect
-                   ofView: (NSView *) view;
+- (BOOL) acceptsFirstResponder;
+- (NSInteger) cellAttribute: (NSCellAttribute) parameter;
+- (void) setCellAttribute: (NSCellAttribute) parameter to: (NSInteger) value;
+- (NSComparisonResult) compare: (id) otherCell;
+- (NSControlTint) controlTint;
+- (void) setControlTint: (NSControlTint) tint;
+- (void) drawFocusRingMaskWithFrame: (NSRect) cellFrame
+                             inView: (NSView *) controlView;
+- (void) drawWithExpansionFrame: (NSRect) cellFrame inView: (NSView *) view;
+- (NSRect) expansionFrameWithFrame: (NSRect) cellFrame inView: (NSView *) view;
+- (NSTextView *) fieldEditorForView: (NSView *) controlView;
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event
+                             inRect: (NSRect) cellFrame
+                             ofView: (NSView *) controlView;
+- (BOOL) importsGraphics;
+- (void) setImportsGraphics: (BOOL) flag;
+- (NSBackgroundStyle) interiorBackgroundStyle;
+- (BOOL) isOpaque;
+- (NSString *) keyEquivalent;
+- (NSMenu *) menu;
+- (void) setMenu: (NSMenu *) menu;
+- (NSString *) mnemonic;
+- (void) performClick: (id) sender;
 
-@end
-
-@interface NSCell (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
+- (NSInteger) sendActionOn: (NSInteger) mask;
 @end
 
 void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
                           NSImage *endCap, BOOL vertical,
                           NSCompositingOperation operation, CGFloat alpha,
                           BOOL flipped);
-
-NS_ASSUME_NONNULL_END

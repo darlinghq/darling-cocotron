@@ -17,45 +17,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-#import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent_mouse.h>
-#import <AppKit/NSTrackingArea.h>
-#import <AppKit/NSWindow.h>
-#import <AppKit/NSScreen.h>
-#import <CoreGraphics/CGEvent.h>
-
-// A mouse is not pressure-sensitive: AppKit documents pressure as 0 or 1 for
-// such devices, so it is 1 while a button is held and 0 otherwise.
-static float defaultPressure(NSEventType type) {
-    switch (type) {
-    case NSLeftMouseDown:
-    case NSLeftMouseDragged:
-    case NSRightMouseDown:
-    case NSRightMouseDragged:
-    case NSOtherMouseDown:
-    case NSOtherMouseDragged:
-        return 1;
-    default:
-        return 0;
-    }
-}
-
-// The button an event of this type is about, until a backend sets the
-// actual one: 0 is the left button, 1 the right one and 2 the middle one.
-static NSInteger defaultButtonNumber(NSEventType type) {
-    switch (type) {
-    case NSRightMouseDown:
-    case NSRightMouseUp:
-    case NSRightMouseDragged:
-        return 1;
-    case NSOtherMouseDown:
-    case NSOtherMouseUp:
-    case NSOtherMouseDragged:
-        return 2;
-    default:
-        return 0;
-    }
-}
 
 @implementation NSEvent_mouse
 
@@ -72,8 +34,6 @@ static NSInteger defaultButtonNumber(NSEventType type) {
             modifierFlags: modifierFlags
                    window: window];
 
-    _buttonNumber = defaultButtonNumber(type);
-    _pressure = defaultPressure(type);
     _clickCount = clickCount;
     _deltaX = deltaX;
     _deltaY = deltaY;
@@ -83,14 +43,6 @@ static NSInteger defaultButtonNumber(NSEventType type) {
 
 - (NSInteger) clickCount {
     return _clickCount;
-}
-
-- (short) subtype {
-    return NSEventSubtypeMouseEvent;
-}
-
-- (NSInteger) eventNumber {
-    return _eventNumber;
 }
 
 - (instancetype) initWithType: (NSEventType) type
@@ -122,10 +74,8 @@ static NSInteger defaultButtonNumber(NSEventType type) {
     self = [super initWithType: type
                       location: location
                  modifierFlags: modifierFlags
-                        window: [NSApp windowWithWindowNumber: windowNumber]];
+                        window: (id) windowNumber];
     if (self != nil) {
-        _timestamp = timestamp;
-        _eventNumber = eventNumber;
         _trackingNumber = tracking;
         _userData = userData;
     }
@@ -145,21 +95,13 @@ static NSInteger defaultButtonNumber(NSEventType type) {
     [super initWithType: type
                  location: location
             modifierFlags: modifierFlags
-                   window: [NSApp windowWithWindowNumber: windowNumber]];
-    _timestamp = timestamp;
-    _buttonNumber = defaultButtonNumber(type);
-    _pressure = pressure;
+                   window: (id) windowNumber];
     _clickCount = clickCount;
-    _eventNumber = eventNumber;
     return self;
 }
 
 - (CGFloat) deltaX {
     return _deltaX;
-}
-
-- (float) pressure {
-    return _pressure;
 }
 
 - (CGFloat) deltaY {
@@ -181,22 +123,8 @@ static NSInteger defaultButtonNumber(NSEventType type) {
 //
 // Accordingly, it's unclear wether there's a difference between -trackingArea
 // and -trackingNumber at all (as of 10.6 docs). Let's assume they are the same.
-// Only the events of areas made with NSTrackingArea have one; the number of the
-// others is the tag returned by -addTrackingRect:owner:userData:assumeInside:.
 - (NSTrackingArea *) trackingArea {
-    return [_trackingArea _isFromTagAPI] ? nil : _trackingArea;
-}
-
-- (void) _setTrackingArea: (NSTrackingArea *) area {
-    if (_trackingArea != area) {
-        [_trackingArea release];
-        _trackingArea = [area retain];
-    }
-}
-
-- (void) dealloc {
-    [_trackingArea release];
-    [super dealloc];
+    return (NSTrackingArea *) _trackingNumber;
 }
 
 - (NSInteger) trackingNumber {
@@ -206,8 +134,8 @@ static NSInteger defaultButtonNumber(NSEventType type) {
 - (void *) userData {
     if (_type != NSMouseEntered && _type != NSMouseExited) {
         [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ userData] not valid for type %lu",
-                            [self class], (unsigned long)_type];
+                    format: @"-[%@ userData] not valid for type %d",
+                            [self class], _type];
         return NULL;
     }
 
@@ -220,58 +148,6 @@ static NSInteger defaultButtonNumber(NSEventType type) {
 
 - (void) _setButtonNumber: (NSInteger) num {
     _buttonNumber = num;
-}
-
-- (void) _setDeltaX: (CGFloat) deltaX deltaY: (CGFloat) deltaY {
-    _deltaX = deltaX;
-    _deltaY = deltaY;
-}
-
-- (void) _setPreciseScrollingDeltaX: (CGFloat) deltaX deltaY: (CGFloat) deltaY phase: (NSEventPhase) phase {
-    if (_type != NSScrollWheel)
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"-[%@ %s] needs a scroll wheel event, not type %d",
-                            [self class], sel_getName(_cmd), (int) _type];
-
-    _hasPreciseScrollingDeltas = YES;
-    _scrollingDeltaX = deltaX;
-    _scrollingDeltaY = deltaY;
-    // QUIRK: the legacy deltaX and deltaY of a precise scroll event are a tenth of the scrolling deltas (the
-    // deltas are in points, the legacy ones in lines of ten points). Not documented. Evidence: black-box
-    // observation on macOS 26.7.3 and 10.14.4 (tier 2), scroll events made with CGEventCreateScrollWheelEvent2 in
-    // pixel units: 10 points gave deltaY 1, 25 gave deltaX 2.5.
-    // Test: appkit-precise-scroll-events (test_quirk_precise_legacy_deltas_are_a_tenth)
-    _deltaX = deltaX / 10;
-    _deltaY = deltaY / 10;
-    _scrollPhase = phase;
-}
-
-- (BOOL) hasPreciseScrollingDeltas {
-    return _hasPreciseScrollingDeltas;
-}
-
-- (CGFloat) scrollingDeltaX {
-    return _hasPreciseScrollingDeltas ? _scrollingDeltaX : [super scrollingDeltaX];
-}
-
-- (CGFloat) scrollingDeltaY {
-    return _hasPreciseScrollingDeltas ? _scrollingDeltaY : [super scrollingDeltaY];
-}
-
-- (NSEventPhase) phase {
-    return _hasPreciseScrollingDeltas ? _scrollPhase : [super phase];
-}
-
-- (void) _setWindowWasKeyOnArrival: (BOOL) key {
-    _keyStateOnArrival = key ? 1 : 2;
-}
-
-- (BOOL) _hasWindowKeyStateOnArrival {
-    return _keyStateOnArrival != 0;
-}
-
-- (BOOL) _windowWasKeyOnArrival {
-    return _keyStateOnArrival == 1;
 }
 
 @end

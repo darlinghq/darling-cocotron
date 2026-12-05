@@ -131,62 +131,7 @@ static void *NSBinderChangeContext;
     return [transformer reverseTransformedValue: object];
 }
 
-// displayPatternValue1..N / displayPatternTitle1..N fill one display pattern;
-// the bindings are read-only (Cocoa Bindings Reference).
-- (BOOL) isDisplayPatternBinding {
-    return [_binding hasPrefix: @"displayPatternValue"] ||
-           [_binding hasPrefix: @"displayPatternTitle"];
-}
-
-static BOOL isIndexedBinding(NSString *binding, NSString *base) {
-    if (![binding hasPrefix: base])
-        return NO;
-    NSUInteger len = [binding length];
-    for (NSUInteger i = [base length]; i < len; i++) {
-        unichar c = [binding characterAtIndex: i];
-        if (c < '0' || c > '9')
-            return NO;
-    }
-    return YES;
-}
-
-// One-way (model -> view) bindings per Cocoa Bindings Reference: mutating the
-// view property programmatically must never push back into a read-only model
-// key path (e.g. a button's enabled binding to a read-only model property).
-static BOOL isReadOnlyBinding(NSString *binding, id source) {
-    if (binding == nil)
-        return NO;
-    if (isIndexedBinding(binding, @"enabled") || isIndexedBinding(binding, @"hidden") ||
-        isIndexedBinding(binding, @"editable") ||
-        isIndexedBinding(binding, @"displayPatternValue") ||
-        isIndexedBinding(binding, @"displayPatternTitle"))
-        return YES;
-    static NSSet *readOnly = nil;
-    static NSSet *viewOnlyContent = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        readOnly = [[NSSet alloc] initWithObjects:
-            @"title", @"alternateTitle", @"attributedTitle", @"toolTip", @"label",
-            @"font", @"fontBold", @"fontItalic", @"fontName", @"fontSize", @"fontFamilyName",
-            @"textColor", @"backgroundColor", @"image", @"alternateImage",
-            @"minValue", @"maxValue", @"warningValue", @"criticalValue", @"animate",
-            nil];
-        viewOnlyContent = [[NSSet alloc] initWithObjects:
-            @"content", @"contentObjects", @"contentValues", @"contentArray", @"contentSet",
-            nil];
-    });
-    if ([readOnly containsObject: binding])
-        return YES;
-    // content* bindings are two-way on NSController subclasses and one-way on views.
-    if ([viewOnlyContent containsObject: binding] && ![source isKindOfClass: [NSController class]])
-        return YES;
-    return NO;
-}
-
 - (BOOL) allowsReverseTransformation {
-    if (isReadOnlyBinding(_binding, _source))
-        return NO;
-
     NSValueTransformer *transformer = [self valueTransformer];
 
     if (transformer == nil)
@@ -276,8 +221,41 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
     }
 }
 
+// Bindings that only carry values from the model to the view, as on macOS:
+// when the app changes the view's property itself (Xcode calls -setEnabled:
+// on a button whose enabled binding is a read-only property), nothing is
+// written back to the model. Numbered bindings (enabled2) count too.
+static BOOL NSBindingIsModelToViewOnly(NSString *binding) {
+    static NSSet *names = nil;
+    NSUInteger length = [binding length];
+
+    if (names == nil)
+        names = [[NSSet alloc] initWithObjects:
+                @"enabled", @"hidden", @"editable", @"visible", @"toolTip",
+                @"textColor", @"backgroundColor", @"font", @"fontName",
+                @"fontFamilyName", @"fontSize", @"fontBold", @"fontItalic",
+                @"title", @"displayPatternTitle", @"displayPatternValue",
+                @"alternateTitle", @"image", @"alternateImage",
+                @"onStateImage", @"offStateImage", @"mixedStateImage",
+                @"label", @"paletteLabel", @"headerTitle", @"maxValue",
+                @"minValue", @"maxWidth", @"minWidth", @"rowHeight",
+                @"animate", @"animationDelay", @"isIndeterminate",
+                @"content", @"contentValues", @"contentObjects", @"argument",
+                @"target", @"doubleClickArgument", @"doubleClickTarget", nil];
+    while (length > 0 &&
+           [binding characterAtIndex: length - 1] >= '0' &&
+           [binding characterAtIndex: length - 1] <= '9')
+        length--;
+    return [names containsObject: [binding substringToIndex: length]];
+}
+
+- (BOOL) _writesViewChangesToModel {
+    return [self allowsReverseTransformation] &&
+           !NSBindingIsModelToViewOnly(_binding);
+}
+
 - (void) startObservingChanges {
-    if ([self allowsReverseTransformation])
+    if ([self _writesViewChangesToModel])
         [_source addObserver: self
                   forKeyPath: _bindingPath
                      options: 0
@@ -285,16 +263,8 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
 }
 
 - (void) stopObservingChanges {
-    if ([self allowsReverseTransformation])
+    if ([self _writesViewChangesToModel])
         [_source removeObserver: self forKeyPath: _bindingPath];
-}
-
-- (void) suspendSourceObservation {
-    [self stopObservingChanges];
-}
-
-- (void) resumeSourceObservation {
-    [self startObservingChanges];
 }
 
 - (void) observeValueForKeyPath: (NSString *) kp
@@ -307,7 +277,7 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
             kNSBindingDebugLogLevel1,
             @"keyPath: %@\n   object: %@\n   change: %@\n    context: %p", kp,
             object, change, context);
-    if ([self allowsReverseTransformation]) {
+    if ([self _writesViewChangesToModel]) {
 
         if (context == &NSBinderChangeContext) {
             [self stopObservingChanges];
@@ -362,20 +332,6 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
     // there is only one binder and it's self
     if ([allUsedBinders count] == 1)
         return allUsedBinders;
-
-    // Every displayPatternValueN of the source fills the same pattern. The
-    // fake-path test below cannot tell them apart, since each one's path is
-    // the real objectValue.
-    if ([self isDisplayPatternBinding]) {
-        NSString *family = [_binding hasPrefix: @"displayPatternTitle"] ? @"displayPatternTitle"
-                                                                       : @"displayPatternValue";
-        NSMutableArray *patternBinders = [NSMutableArray array];
-        for (_NSBinder *check in allUsedBinders) {
-            if ([[check binding] hasPrefix: family])
-                [patternBinders addObject: check];
-        }
-        return patternBinders;
-    }
 
     // FIXME: total hack. assume only one digit at end, 1-9
 

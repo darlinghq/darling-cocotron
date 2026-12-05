@@ -1,81 +1,70 @@
-/*
- This file is part of Darling.
-
- Copyright (C) 2026 Darling Team
-
- Darling is free software: you can redistribute it and/or modify
- it under the terms of the GNU General Public License as published by
- the Free Software Foundation, either version 3 of the License, or
- (at your option) any later version.
-
- Darling is distributed in the hope that it will be useful,
- but WITHOUT ANY WARRANTY; without even the implied warranty of
- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- GNU General Public License for more details.
-
- You should have received a copy of the GNU General Public License
- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
-*/
-
-#import <AppKit/AppKitExport.h>
+#import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSGeometry.h>
+#import <Foundation/NSDate.h>
 
-@class NSView, NSWindow;
+@class NSView;
 
-typedef NS_OPTIONS(NSUInteger, NSTouchPhase) {
+enum {
     NSTouchPhaseBegan = 1U << 0,
     NSTouchPhaseMoved = 1U << 1,
     NSTouchPhaseStationary = 1U << 2,
     NSTouchPhaseEnded = 1U << 3,
     NSTouchPhaseCancelled = 1U << 4,
-
     NSTouchPhaseTouching = NSTouchPhaseBegan | NSTouchPhaseMoved | NSTouchPhaseStationary,
     NSTouchPhaseAny = NSUIntegerMax
 };
+typedef NSUInteger NSTouchPhase;
 
-typedef NS_ENUM(NSInteger, NSTouchType) {
+enum {
     NSTouchTypeDirect,
-    NSTouchTypeIndirect
+    NSTouchTypeIndirect,
 };
+typedef NSInteger NSTouchType;
 
-typedef NS_OPTIONS(NSUInteger, NSTouchTypeMask) {
-    NSTouchTypeMaskDirect = 1U << NSTouchTypeDirect,
-    NSTouchTypeMaskIndirect = 1U << NSTouchTypeIndirect
+enum {
+    NSTouchTypeMaskDirect = (1 << NSTouchTypeDirect),
+    NSTouchTypeMaskIndirect = (1 << NSTouchTypeIndirect),
 };
+typedef NSUInteger NSTouchTypeMask;
 
-/*
- * A finger on a touch screen. Darling's windowing backends report touch
- * screens as direct touches (NSEventTypeDirectTouch), sent to a view whose
- * allowedTouchTypes include NSTouchTypeMaskDirect and whose class implements
- * touchesBeganWithEvent:. A finger that lands on any other view moves the
- * mouse instead, as it would without touch support.
- */
-@interface NSTouch : NSObject <NSCopying> {
-@private
-    id<NSObject, NSCopying> _identity;
-    NSTouchPhase _phase;
-    NSPoint _location;
-    NSPoint _previousLocation;
-    NSPoint _normalizedPosition;
-    NSSize _deviceSize;
-    NSView *_view;
-    NSWindow *_window;
-@public
-    BOOL _movesMouse;
-    NSInteger _clickCount;
+static inline NSTouchTypeMask NSTouchTypeMaskFromType(NSTouchType type) {
+    return (1 << type);
 }
 
-@property (readonly, retain) id<NSObject, NSCopying> identity;
-@property (readonly) NSTouchPhase phase;
-@property (readonly) NSTouchType type;
-@property (readonly) BOOL isResting;
-// Where the finger is on its device, when the source of the touch says (otherwise zero).
-@property (readonly) NSPoint normalizedPosition;
-@property (readonly) NSSize deviceSize;
-@property (readonly, assign) id device;
+@interface NSTouch : NSObject <NSCopying> {
+    id _identity;
+    NSTouchPhase _phase;
+    NSPoint _normalizedPosition;
+    NSPoint _locationInWindow;
+    NSPoint _previousLocationInWindow;
+    BOOL _resting;
+    NSTouchType _type;
+    NSView *_view;
+    id _device;
+    NSSize _deviceSize;
+}
 
-- (NSPoint) locationInView: (NSView *) view;
-- (NSPoint) previousLocationInView: (NSView *) view;
+@property(readonly, retain) id identity;
+@property(readonly) NSTouchPhase phase;
+@property(readonly) NSPoint normalizedPosition;
+@property(readonly, getter=isResting) BOOL resting;
+@property(readonly, retain) id device;
+@property(readonly) NSSize deviceSize;
+@property(readonly) NSTouchType type;
+
+- (instancetype)initWithIdentity:(id)identity
+                           phase:(NSTouchPhase)phase
+              normalizedPosition:(NSPoint)normalizedPosition
+                         resting:(BOOL)resting
+                          device:(id)device
+                      deviceSize:(NSSize)deviceSize
+                            type:(NSTouchType)type
+                  locationInView:(NSPoint)locationInWindow
+          previousLocationInView:(NSPoint)previousLocationInWindow
+                            view:(NSView *)view;
+
+- (NSPoint)locationInView:(NSView *)view;
+- (NSPoint)previousLocationInView:(NSView *)view;
 
 @end

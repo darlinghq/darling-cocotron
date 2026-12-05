@@ -20,15 +20,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSRelationshipDescription.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 
-#import "NSPropertyDescription-Private.h"
-
 @implementation NSRelationshipDescription
 
-- init {
-    self = [super init];
-    if (self)
-        _deleteRule = NSNullifyDeleteRule;
-    return self;
+- (BOOL) isOrdered {
+    return _relationshipOrdered;
+}
+
+- (void) setOrdered: (BOOL) ordered {
+    if ([_entity _hasBeenInstantiated]) {
+        NSLog(@"Attempt to modify entity after instantiating it.");
+        return;
+    }
+
+    _relationshipOrdered = ordered;
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -47,17 +51,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _minCount = [coder decodeIntForKey: @"NSMinCount"];
 
     _destinationEntityName =
-            [[coder decodeObjectForKey: @"_NSDestinationEntityName"] copy];
+            [coder decodeObjectForKey: @"_NSDestinationEntityName"];
     _inverseRelationshipName =
-            [[coder decodeObjectForKey: @"_NSInverseRelationshipName"] copy];
+            [coder decodeObjectForKey: @"_NSInverseRelationshipName"];
+    _relationshipOrdered = [coder containsValueForKey: @"NSIsOrdered"] &&
+                           [coder decodeBoolForKey: @"NSIsOrdered"];
 
     return self;
-}
-
-- (void)dealloc {
-    [_destinationEntityName release];
-    [_inverseRelationshipName release];
-    [super dealloc];
 }
 
 - (NSString *) description {
@@ -66,14 +66,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) isToMany {
-    return _maxCount != 1;
+    return (_minCount == 1 && _maxCount == 1) ? NO : YES;
 }
 
-- (NSUInteger) maxCount {
+- (int) maxCount {
     return _maxCount;
 }
 
-- (NSUInteger) minCount {
+- (int) minCount {
     return _minCount;
 }
 
@@ -89,45 +89,51 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _inverseRelationship;
 }
 
-- (void) setMaxCount: (NSUInteger) value {
-    [self _checkMutable];
+- (void) setMaxCount: (int) value {
+    if ([_entity _hasBeenInstantiated]) {
+        NSLog(@"Attempt to modify entity after instantiating it.");
+        return;
+    }
 
-    /*
-     * QUIRK: the cardinality is kept as a 32-bit value; a larger NSUInteger is
-     * truncated on assignment (0xFFFFFFFF + 7 reads back as 6).
-     * Evidence: black-box observation on macOS 10.14.4 (x86_64, i386) and
-     * macOS 26.7.3 (tier 2).
-     * Test: coredata-container-contract (relationship cardinality is 32 bits).
-     */
-    _maxCount = (uint32_t)value;
+    _maxCount = value;
 }
 
-- (void) setMinCount: (NSUInteger) value {
-    [self _checkMutable];
+- (void) setMinCount: (int) value {
+    if ([_entity _hasBeenInstantiated]) {
+        NSLog(@"Attempt to modify entity after instantiating it.");
+        return;
+    }
 
-    _minCount = (uint32_t)value; /* 32-bit, see the QUIRK in -setMaxCount: */
+    _minCount = value;
 }
 
 - (void) setDeleteRule: (NSDeleteRule) value {
-    [self _checkMutable];
+    if ([_entity _hasBeenInstantiated]) {
+        NSLog(@"Attempt to modify entity after instantiating it.");
+        return;
+    }
 
     _deleteRule = value;
 }
 
 - (void) setDestinationEntity: (NSEntityDescription *) value {
-    [self _checkMutable];
+    if ([_entity _hasBeenInstantiated]) {
+        NSLog(@"Attempt to modify entity after instantiating it.");
+        return;
+    }
 
     _destinationEntity = value;
-    [_destinationEntityName release];
-    _destinationEntityName = [[value name] copy];
+    _destinationEntityName = [value name];
 }
 
 - (void) setInverseRelationship: (NSRelationshipDescription *) value {
-    [self _checkMutable];
+    if ([_entity _hasBeenInstantiated]) {
+        NSLog(@"Attempt to modify entity after instantiating it.");
+        return;
+    }
 
     _inverseRelationship = value;
-    [_inverseRelationshipName release];
-    _inverseRelationshipName = [[value name] copy];
+    _inverseRelationshipName = [value name];
 }
 
 @end
