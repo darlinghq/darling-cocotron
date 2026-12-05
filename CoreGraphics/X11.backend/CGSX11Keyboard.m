@@ -180,6 +180,12 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
         return;
     if (type == kCGEventFlagsChanged)
         CGEventSetType(event, type);
+    // The numeric pad flag belongs to the key, not to the keyboard's modifier state: macOS sets it on the
+    // events of the numeric keypad's keys and of the arrow keys (NSEventModifierFlagNumericPad), so that a
+    // keypad key can be told from the key of the main block with the same character.
+    // CGEventCreateKeyboardEvent() gives it to those key codes; the state's flags must not drop it.
+    if (type != kCGEventFlagsChanged)
+        flags |= CGEventGetFlags(event) & kCGEventFlagMaskNumericPad;
     CGEventSetFlags(event, (CGEventFlags) flags);
     CGEventSetLocation(event, [_connection _cgPointFromRoot: root]);
 
