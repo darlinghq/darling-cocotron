@@ -81,6 +81,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    // -[NSWindow setWindowController:] cannot find this controller through its weak reference any more.
+    if ([_window nextResponder] == self) {
+        [_window setNextResponder: [self nextResponder]];
+        [self setNextResponder: nil];
+    }
     [_window setWindowController: nil];
     [_window release];
     _window = nil;

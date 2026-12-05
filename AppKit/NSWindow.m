@@ -2030,7 +2030,17 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setWindowController: (NSWindowController *) value {
+    NSWindowController *previous = objc_loadWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController);
     objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, value);
+    // The window controller is the window's next responder, and whatever followed the window follows the controller.
+    if (previous != nil && previous != value && [self nextResponder] == previous) {
+        [self setNextResponder: [previous nextResponder]];
+        [previous setNextResponder: nil];
+    }
+    if (value != nil && [self nextResponder] != value) {
+        [value setNextResponder: [self nextResponder]];
+        [self setNextResponder: value];
+    }
     /*
       Cocoa does not setReleasedWhenClosed: NO when setWindowController: is
       called. The NSWindowController class does setReleasedWhenClosed: NO in
@@ -4703,9 +4713,14 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     if ([self performKeyEquivalent: event])
         return;
     // A window that is its own first responder passes a key it does not handle along the responder chain
-    // (an application can put its own responder after the window).
-    if ([self nextResponder] != nil)
-        [[self nextResponder] keyDown: event];
+    // (an application can put its own responder after the window). The window controller that follows the window
+    // is not such a responder: a window with a controller keeps interpreting the key itself (Return, Tab) as it did
+    // before the controller became the window's next responder.
+    NSResponder *next = [self nextResponder];
+    if (next != nil && next == (NSResponder *) [self windowController])
+        next = [next nextResponder];
+    if (next != nil)
+        [next keyDown: event];
     else
         [self interpretKeyEvents: [NSArray arrayWithObject: event]];
 }

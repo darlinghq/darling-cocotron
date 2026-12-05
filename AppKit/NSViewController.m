@@ -12,8 +12,18 @@
 // bookkeeping has nothing to look for and skips walking view hierarchies.
 static NSUInteger linkedViewCount;
 
+// A view's controller is its next responder, and the controller's next responder is what followed the view before
+// (normally its superview; -[NSView _setSuperview:] keeps that up to date).
+static void removeFromResponderChain(NSViewController *controller, NSView *view) {
+    if ([view nextResponder] == controller) {
+        [view setNextResponder: [controller nextResponder]];
+        [controller setNextResponder: nil];
+    }
+}
+
 static void unlinkView(NSViewController *controller, NSView *view) {
     if (view != nil && [view _viewController] == controller) {
+        removeFromResponderChain(controller, view);
         [view _setViewController: nil];
         linkedViewCount--;
     }
@@ -170,9 +180,16 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     [_view release];
     _view = value;
     if (_view != nil) {
-        if ([_view _viewController] == nil)
+        NSViewController *previous = [_view _viewController];
+        if (previous == nil)
             linkedViewCount++;
+        else if (previous != self)
+            removeFromResponderChain(previous, _view);
         [_view _setViewController: self];
+        if ([_view nextResponder] != self) {
+            [self setNextResponder: [_view nextResponder]];
+            [_view setNextResponder: self];
+        }
     }
 }
 

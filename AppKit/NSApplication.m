@@ -2186,7 +2186,10 @@ static BOOL responderChainContains(id start, id obj) {
         if (needle != nil && target == needle && sawOut != NULL)
             *sawOut = YES;
 
-        id match = targetOrSupplemental(target, action, sender);
+        // The window controller follows its window in the chain, but its supplemental targets are not consulted
+        // (see the QUIRK at directTarget).
+        id match = [target isKindOfClass: [NSWindowController class]] ? directTarget(target, action)
+                                                                      : targetOrSupplemental(target, action, sender);
         if (match != nil) {
             result = match;
             break;
@@ -2238,23 +2241,16 @@ static BOOL responderChainContains(id start, id obj) {
     // visits the window's delegate and then the controller's document. Not documented. Evidence: black-box
     // observation on macOS 26.7.3 and 10.14.4 (tier 2): with the default next responder the order is window, window
     // controller, delegate, document; a window whose next responder was replaced reaches the delegate before the
-    // controller. A window here has no next responder until one is set, which stands for its controller.
+    // controller. By default -[NSWindow setWindowController:] makes the controller the window's next responder, so
+    // the controller is found by the chain walk above; one that is not in the chain is asked after the delegate.
     // Test: tests/appkit-target-for-action.m
     id delegate = [window delegate];
     NSWindowController *wc = [window windowController];
-    BOOL controllerIsNextResponder = wc != nil && [window nextResponder] == nil;
-    if (controllerIsNextResponder) {
-        check = directTarget(wc, action);
-        if (check != nil)
-            return check;
-    }
-
     check = directTarget(delegate, action);
     if (check != nil)
         return check;
 
-    if (wc != nil && !controllerIsNextResponder &&
-        !responderChainContains([window firstResponder], wc) && !responderChainContains(window, wc)) {
+    if (wc != nil && !responderChainContains([window firstResponder], wc) && !responderChainContains(window, wc)) {
         check = directTarget(wc, action);
         if (check != nil)
             return check;
