@@ -131,7 +131,23 @@ int main(void) {
 			return 3;
 		}
 
+		// Leave no texture bound: a layer's contents are uploaded to the bound
+		// texture, which here would be the render target itself.
+		glBindTexture(GL_TEXTURE_2D, 0);
+
 		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+
+		// The target starts uninitialised, the context has no drawable to size
+		// the viewport from, and CARenderer draws through the caller's
+		// projection, so set all of them explicitly.
+		glViewport(0, 0, kWidth, kHeight);
+		glMatrixMode(GL_PROJECTION);
+		glLoadIdentity();
+		glOrtho(0, kWidth, 0, kHeight, -1, 1);
+		glMatrixMode(GL_MODELVIEW);
+		glLoadIdentity();
+		glClearColor(0, 0, 0, 1);
+		glClear(GL_COLOR_BUFFER_BIT);
 
 		// A self-drawing layer, nested under a half-opaque parent so the
 		// accumulated opacity can be checked too.
@@ -173,18 +189,24 @@ int main(void) {
 
 		GLenum glError = glGetError();
 
-		[selfDrawing release];
-		if (green != NULL)
-			CGImageRelease(green);
-		[root release];
-
 		expect(glError == GL_NO_ERROR, "rendering left a GL error");
 		expect(selfDrawing.drawCount == 1, "the overriding layer's hook ran exactly once");
 		expect(selfDrawing.lastOpacity == 0.5, "the hook got the accumulated opacity");
 		expect(selfDrawing.contents == nil, "the overriding layer has no contents");
-		expect(pixelIs(drawn, 0, 0, 255), "the overriding layer drew, despite contents == NULL");
+		// Blue at the accumulated opacity of 0.5 over the opaque black clear,
+		// within rounding.
+		expect(drawn[0] == 0 && drawn[1] == 0 && drawn[2] >= 126 && drawn[2] <= 128
+					   && drawn[3] == 255,
+			   "the overriding layer drew, despite contents == NULL");
 		expect(pixelIs(skipped, 0, 0, 0), "a non-overriding layer with no contents still draws nothing");
 		expect(pixelIs(uploaded, 0, 255, 0), "a non-overriding layer still uploads its contents");
+
+		// root, parent, empty and image are autoreleased (+layer), and the tree
+		// retains selfDrawing, so only the objects this function owns are
+		// released, and only after the checks that read them.
+		[selfDrawing release];
+		if (green != NULL)
+			CGImageRelease(green);
 
 		CGLSetCurrentContext(NULL);
 		CGLDestroyContext(context);
