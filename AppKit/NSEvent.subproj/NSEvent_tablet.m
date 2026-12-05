@@ -43,9 +43,10 @@ static int64_t fieldOr(CGEventRef event, CGEventField first, CGEventField fallba
 {
     (void) context;
     if (type != NSEventTypeTabletPoint && type != NSEventTypeTabletProximity) {
+        Class cls = [self class];
         [self release];
         [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %s]: not a tablet event type: %lu", [self class],
+                    format: @"-[%@ %s]: not a tablet event type: %lu", cls,
                             sel_getName(_cmd), (unsigned long) type];
     }
     self = [super initWithType: type

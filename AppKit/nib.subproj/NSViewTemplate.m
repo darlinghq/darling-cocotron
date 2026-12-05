@@ -41,9 +41,10 @@ static void decodeSize(NSCoder *coder, NSSize *size)
         return nil;
 
     if ([coder allowsKeyedCoding]) {
+        Class cls = [self class];
         [self release];
         [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %s] is not implemented for coder %@", [self class], sel_getName(_cmd), coder];
+                    format: @"-[%@ %s] is not implemented for coder %@", cls, sel_getName(_cmd), coder];
     }
 
     // After the view: the name of the class of the real view.
