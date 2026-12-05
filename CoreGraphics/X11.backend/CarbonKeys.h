@@ -85,6 +85,7 @@ static const uint8_t x11ToCarbon[256] = {
     [79] = kVK_ANSI_Keypad7,
     [80] = kVK_ANSI_Keypad8,
     [81] = kVK_ANSI_Keypad9,
+    [125] = kVK_ANSI_KeypadEquals,
     [36] = kVK_Return,
     [23] = kVK_Tab,
     [65] = kVK_Space,

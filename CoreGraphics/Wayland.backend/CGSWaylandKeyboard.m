@@ -351,6 +351,11 @@ static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
         CGEventSetTimestamp(event, _pendingTimestamp);
         _hasPendingTimestamp = NO;
     }
+    // The numeric pad flag belongs to the key, not to the keyboard's modifier state: macOS sets it on the
+    // events of the numeric keypad's keys and of the arrow keys (NSEventModifierFlagNumericPad).
+    // CGEventCreateKeyboardEvent() gives it to those key codes; the state's flags must not drop it.
+    if (type != kCGEventFlagsChanged)
+        flags |= CGEventGetFlags(event) & kCGEventFlagMaskNumericPad;
     CGEventSetFlags(event, (CGEventFlags) flags);
 
     NSUInteger length = [characters length];
