@@ -79,6 +79,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDraggingSession.h>
 #import <AppKit/NSFilePromiseProvider.h>
 #import <AppKit/NSFilePromiseReceiver.h>
+#import <AppKit/NSMediaLibraryBrowserController.h>
 #import <AppKit/NSDrawer.h>
 #import <AppKit/NSEPSImageRep.h>
 #import <AppKit/NSEvent.h>
