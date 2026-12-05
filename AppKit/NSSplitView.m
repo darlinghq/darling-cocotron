@@ -1061,6 +1061,12 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     BOOL subview0Expanded = [self isSubviewCollapsed: subview0] == NO;
     BOOL subview1Expanded = [self isSubviewCollapsed: subview1] == NO;
 
+    // Both neighbours collapsed (hidden by the client) leaves the divider no space to move in: the request has nothing to
+    // constrain it against, and it must not raise, because clients hide neighbouring panes independently, for example while
+    // they restore a saved layout. The subviews stay as they are.
+    if (!subview0Expanded && !subview1Expanded)
+        return;
+
     CGFloat minPosition = 0;
     CGFloat maxPosition = 0;
 
@@ -1083,7 +1089,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
             minPosition = NSMinY(frame0);
         }
     } else {
-        NSAssert(subview1Expanded, @"both are collapsed??");
         if ([self isVertical]) {
             minPosition = NSMinX(frame1);
         } else {
@@ -1100,7 +1105,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
             maxPosition = NSMaxY(frame1) - [self dividerThickness];
         }
     } else {
-        NSAssert(subview0Expanded, @"both are collapsed??");
         if ([self isVertical]) {
             maxPosition = NSMaxX(frame0);
         } else {
