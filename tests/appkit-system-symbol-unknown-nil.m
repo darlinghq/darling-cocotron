@@ -25,6 +25,8 @@ int main(void) {
 
     NSImage *globe = [NSImage imageWithSystemSymbolName: @"globe" accessibilityDescription: @"globe"];
     CHECK(globe != nil);
+    // "questionmark.diamond" is in the public SF Symbols catalog (not part of the macOS 26.7.3 observation above)
+    CHECK([NSImage imageWithSystemSymbolName: @"questionmark.diamond" accessibilityDescription: nil] != nil);
     if (globe != nil) {
         NSImage *large = [globe imageWithSymbolConfiguration:
                 [NSImageSymbolConfiguration configurationWithScale: NSImageSymbolScaleLarge]];
