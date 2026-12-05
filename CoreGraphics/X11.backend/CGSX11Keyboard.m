@@ -437,6 +437,15 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
         if (_heldKeyCode[code] >= 0)
             flags |= CGSModifierDeviceMask(_heldKeyCode[code]);
     }
+
+    // macOS flags the keypad keys with NSNumericPadKeyMask (kCGEventFlagMaskNumericPad): without it a
+    // program cannot tell a key of the keypad from the key of the main block that has the same character
+    // (Chromium reports keypad events only with the flag, and its Ctrl+Keypad-Plus/Minus zoom needs it).
+    // The keysyms are those of X11's keypad block, XK_KP_Space through XK_KP_9.
+    KeySym keySymOfEvent = keySym != NoSymbol ? keySym : shortcutKeySym;
+    if (keySymOfEvent >= XK_KP_Space && keySymOfEvent <= XK_KP_9)
+        flags |= kCGEventFlagMaskNumericPad;
+
     [self postEventOfType: pressed ? kCGEventKeyDown : kCGEventKeyUp
                   keyCode: keyCode
                     flags: flags
