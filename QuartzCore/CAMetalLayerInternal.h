@@ -20,28 +20,18 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 #import <OpenGL/gl.h>
-#import <OpenGL/CGLTypes.h>
-
-#import <QuartzCore/CAMetalLayerSurface.h>
 
 #include <memory>
 #include <array>
 
 class CAMetalDrawableActual;
 
-namespace IndiumKit {
-	class Layer;
-};
-
 @interface CAMetalLayerInternal : CAMetalLayer {
 	id<MTLDevice> _device;
 	MTLPixelFormat _pixelFormat;
 	CGColorSpaceRef _colorspace;
-	// whether the application assigned the colorspace, which a later pixelFormat then leaves alone
-	BOOL _colorspaceAssigned;
 	BOOL _framebufferOnly;
 	CGSize _drawableSize;
-	BOOL _drawableSizeExplicitlySet;
 	BOOL _presentsWithTransaction;
 	BOOL _displaySyncEnabled;
 	BOOL _wantsExtendedDynamicRangeContent;
@@ -54,71 +44,16 @@ namespace IndiumKit {
 	std::array<NSUInteger, 3> _queuedDrawables;
 	NSUInteger _queuedDrawableCount;
 	uint8_t _usableDrawablesBitmap;
+	BOOL _drawableCreationUnavailable;
 	NSCondition* _drawableCondition;
-	// YES while the main thread waits for a drawable in -nextDrawable; guarded by _drawableCondition.
-	BOOL _mainThreadWaitingForDrawable;
 	std::shared_ptr<CAMetalDrawableActual> _lastPresentedDrawable;
 
 	GLuint _tex;
-
-	// Whether the drawables share their images with GL as DMA-BUFs (CAMetalZeroCopy.h): when the path is turned off, the
-	// next render pass makes them again for the CPU path.
-	BOOL _drawablesUseDMABuf;
-	// The colours at the quadrant centres of the last composited frame, and how many frames were sampled; only filled
-	// with the CAMetalLayerZeroCopyTestVerify default (a test default: honoured with the zero-copy flag off too, as it only samples). Guarded by @synchronized(self).
-	uint32_t _compositedSamples[4];
-	uint64_t _compositedSampleCount;
-
-	// the GL context _glImportsSemaphores was found for
-	CGLContextObj _semaphoreProbeContext;
-	BOOL _glImportsSemaphores;
-
-	// Presenting through a Vulkan swapchain on a native window instead of through the layer context's
-	// OpenGL rendering: the swapchain's layer (null in the OpenGL mode), the provider of the native
-	// surface it presents to, that surface, and where it was last placed. Guarded by @synchronized(self).
-	std::shared_ptr<IndiumKit::Layer> _swapchainLayer;
-	// the colorspace and extended dynamic range setting the swapchain was last given
-	uint8_t _swapchainColorSpace; // an IndiumKit::ColorSpace
-	BOOL _swapchainExtendedDynamicRange;
-	id<CAMetalLayerSurfaceProvider> _surfaceProvider;
-	CANativeSurface _nativeSurface;
-	CGRect _surfaceFrame;
-	// Drawables handed out and not presented yet, and the next drawable ID; guarded by _drawableCondition.
-	NSUInteger _swapchainOutstanding;
-	NSUInteger _nextSwapchainDrawableID;
-	// The window and device a swapchain could not be made for; not tried again until either changes.
-	id _refusedSubwindow;
-	id _refusedDevice;
-	// The window and device the last render pass looked for a swapchain with, and whether the layer
-	// could be shown on its own plane then.
-	id _attemptedSubwindow;
-	id _attemptedDevice;
-	BOOL _attemptedPlane;
-	// Whether the layer, where it is in its tree, may be shown on a native surface of its own above the
-	// composited tree (CALayerCanPresentOnOwnPlane). Decided by every render pass, on the main thread.
-	BOOL _planeAllowed;
 }
 
 - (void)queuePresent: (NSUInteger)drawableID;
 - (void)releaseDrawable: (NSUInteger)drawableID;
-- (void)releaseDisplayedDrawable;
-// A drawable from the swapchain is no longer in use.
-- (void)releaseSwapchainDrawable;
-// Whether the layer presents through a swapchain on a native window.
-- (BOOL)presentsThroughSwapchain;
-
-- (BOOL)hasQueuedDrawables;
 
 - (void)prepareRender;
 
-// For tests: the RGBA bytes (red in the low byte) of the layer's last composited frame at the centres of its four
-// quadrants (top left, top right, bottom left, bottom right) and the number of frames sampled, or NO when there is none
-// (CAMetalLayerZeroCopyTestVerify is not set or nothing was composited yet).
-- (BOOL)copyCompositedSamples: (uint32_t*)samples count: (uint64_t*)count;
-
-@end
-
-@interface CAMetalLayer (DARLING_INTERNAL)
-- (void)prepareRender;
-- (BOOL)hasQueuedDrawables;
 @end

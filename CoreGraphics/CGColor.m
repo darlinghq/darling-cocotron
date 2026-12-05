@@ -21,19 +21,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Color.h>
 #import <Onyx2D/O2ColorSpace.h>
 
-// CGColorRef is an O2Color; give it CGColor's type ID for CFGetTypeID.
-@implementation O2Color (CGColorTypeID)
-
-- (CFTypeID) _cfTypeID {
-    return CGColorGetTypeID();
-}
-
-@end
-
-CFTypeID CGColorGetTypeID(void) {
-    return (CFTypeID) [O2Color self];
-}
-
 CGColorRef CGColorRetain(CGColorRef self) {
     return (CGColorRef)O2ColorRetain((O2ColorRef)self);
 }
@@ -55,17 +42,6 @@ CGColorRef CGColorCreateGenericRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     return (CGColorRef)O2ColorCreateGenericRGB(r, g, b, a);
 }
 
-CGColorRef CGColorCreateSRGB(CGFloat red, CGFloat green, CGFloat blue,
-                            CGFloat alpha) {
-    const CGFloat components[] = { red, green, blue, alpha };
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    if (space == NULL)
-        return NULL;
-    CGColorRef color = CGColorCreate(space, components);
-    CGColorSpaceRelease(space);
-    return color;
-}
-
 CGColorRef CGColorCreateGenericCMYK(CGFloat c, CGFloat m, CGFloat y, CGFloat k,
                                     CGFloat a)
 {
@@ -77,15 +53,6 @@ CGColorRef CGColorCreateWithPattern(CGColorSpaceRef colorSpace,
                                     const CGFloat *components)
 {
     return (CGColorRef)O2ColorCreateWithPattern((O2ColorSpaceRef)colorSpace, (O2PatternRef)pattern, components);
-}
-
-CGColorRef CGColorCreateCopyByMatchingToColorSpace(CGColorSpaceRef colorSpace,
-                                                   CGColorRenderingIntent intent,
-                                                   CGColorRef color,
-                                                   CFDictionaryRef options)
-{
-    return (CGColorRef)O2ColorCreateCopyByMatchingToColorSpace(
-            (O2ColorSpaceRef)colorSpace, (O2ColorRef)color);
 }
 
 CGColorRef CGColorCreateCopy(CGColorRef self) {

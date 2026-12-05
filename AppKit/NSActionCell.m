@@ -25,11 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
-    // the keys -initWithCoder: reads
-    [coder encodeInt: (int) _tag forKey: @"NSTag"];
-    if (_action != NULL)
-        [coder encodeObject: NSStringFromSelector(_action) forKey: @"NSAction"];
-    [coder encodeConditionalObject: [self target] forKey: @"NSTarget"];
+    [coder encodeInt: _tag forKey: @"NSActionCell tag"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -45,23 +41,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSInteger version = [coder versionForClassName: @"NSActionCell"];
 
         if (version <= 16) {
-            int tag = 0;
-
             [self setTarget: [coder decodeObject]];
-            [coder decodeValuesOfObjCTypes: "i:", &tag, &_action];
-            _tag = tag;
+            [coder decodeValuesOfObjCTypes: "i:", &_tag, &_action];
         } else {
-            int tag = 0;
-            id other = nil;
-
-            [coder decodeValuesOfObjCTypes: "i:", &tag, &_action];
-            _tag = tag;
+            [coder decodeValuesOfObjCTypes: "i:", &_tag, &_action];
             [self setTarget: [coder decodeObject]];
-            // A second object follows the target. It does not come back as
-            // the cell's control view on macOS (that stays nil), so it is read
-            // and dropped.
-            other = [coder decodeObject];
-            (void) other;
+            [self setControlView: [coder decodeObject]];
         }
     }
     return self;

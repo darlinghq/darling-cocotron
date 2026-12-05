@@ -31,6 +31,24 @@ __attribute__((constructor)) static void initme(void) {
     verbose = getenv("STUB_VERBOSE") != NULL;
 }
 
+boolean_t CGCursorIsVisible(void) {
+    if(verbose)
+        puts("STUB: CGCursorIsVisible called");
+    return false;
+}
+
+CGOpenGLDisplayMask CGDisplayIDToOpenGLDisplayMask(CGDirectDisplayID a) {
+    if(verbose)
+        puts("STUB: CGDisplayIDToOpenGLDisplayMask called");
+    return 0;
+}
+
+CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID a, CGPoint b) {
+    if(verbose)
+        puts("STUB: CGDisplayMoveCursorToPoint called");
+    return (CGError)0;
+}
+
 void CGDisplayRestoreColorSyncSettings(void) {
     if(verbose)
         puts("STUB: CGDisplayRestoreColorSyncSettings called");
@@ -48,6 +66,11 @@ CGError CGGetDisplayTransferByTable(CGDirectDisplayID a, uint32_t b, CGGammaValu
     return (CGError)0;
 }
 
+void CGGetLastMouseDelta(int32_t *a, int32_t *b) {
+    if(verbose)
+        puts("STUB: CGGetLastMouseDelta called");
+}
+
 CGError CGSetDisplayTransferByFormula(CGDirectDisplayID a, CGGammaValue b, CGGammaValue c, CGGammaValue d, CGGammaValue e, CGGammaValue f, CGGammaValue g, CGGammaValue h, CGGammaValue i, CGGammaValue j) {
     if(verbose)
         puts("STUB: CGSetDisplayTransferByFormula called");
@@ -57,6 +80,12 @@ CGError CGSetDisplayTransferByFormula(CGDirectDisplayID a, CGGammaValue b, CGGam
 CGError CGSetDisplayTransferByTable(CGDirectDisplayID a, uint32_t b, const CGGammaValue *c, const CGGammaValue *d, const CGGammaValue *e) {
     if(verbose)
         puts("STUB: CGSetDisplayTransferByTable called");
+    return (CGError)0;
+}
+
+CGError CGSetLocalEventsSuppressionInterval(CFTimeInterval a) {
+    if(verbose)
+        puts("STUB: CGSetLocalEventsSuppressionInterval called");
     return (CGError)0;
 }
 

@@ -49,7 +49,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSString *) description {
-    return [NSString stringWithFormat: @"<%@ %ld>", [self class], (long)_value];
+    return [NSString stringWithFormat: @"<%@ %d>", [self class], _value];
 }
 
 - (void) encodeWithPDFContext: (O2PDFContext *) encoder {

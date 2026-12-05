@@ -22,21 +22,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 #import <AppKit/NSWindow.h>
 
-@class NSView;
+@class NSView, NSAppearance;
 
 typedef NS_OPTIONS(uint32_t, NSWindowTemplateFlags) {
     NSWindowTemplateFlagRestorable = 1u << 9,
     NSWindowTemplateFlagDoesNotShowToolbarButton = 1u << 10,
     NSWindowTemplateFlagAutorecalculatesKeyViewLoop = 1u << 11,
-    NSWindowTemplateFlagAutoSetMiniaturizableMask = 1u << 14,
-    NSWindowTemplateFlagSavePosition = 1u << 18,
     NSWindowTemplateFlagNoShadow = 1u << 12,
     NSWindowTemplateFlagAllowsToolTipsWhenApplicationIsInactive = 1u << 13,
     NSWindowTemplateFlagAutoPositionShift = 19,
     NSWindowTemplateFlagAutoPositionMask = 0x3fu << NSWindowTemplateFlagAutoPositionShift,
     NSWindowTemplateFlagHasDynamicDepthLimit = 1u << 25,
     NSWindowTemplateFlagWantsToBeColor = 1u << 26,
-    NSWindowTemplateFlagVisibleAtLaunch = 1u << 27,
     NSWindowTemplateFlagOneShot = 1u << 28,
     NSWindowTemplateFlagDeferred = 1u << 29,
     NSWindowTemplateFlagNotReleasedWhenClosed = 1u << 30,
@@ -66,9 +63,6 @@ typedef NS_OPTIONS(uint32_t, NSWindowTemplateFlags) {
     NSView *windowView;
     NSString *_windowAutosave;
     NSUserInterfaceItemIdentifier _identifier;
-    // Whether the archive has the Restorable flag, and its value.
-    BOOL _hasRestorableFlag;
-    BOOL _windowIsRestorable;
     NSWindowCollectionBehavior _collectionBehavior;
     NSUInteger _animationBehavior;
     NSSize _minFullScreenContentSize;
@@ -116,6 +110,8 @@ typedef NS_OPTIONS(uint32_t, NSWindowTemplateFlags) {
 @property NSSize minSize;
 @property NSSize maxSize;
 @property(copy) NSString *className;
+
+- (NSAppearance *) appearance;
 
 - (BOOL) autorecalculatesContentBorderThicknessForEdge: (NSRectEdge) edge;
 - (void) setAutorecalculatesContentBorderThickness: (BOOL) autorecalculatesContentBorderThickness

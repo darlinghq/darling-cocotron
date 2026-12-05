@@ -18,84 +18,46 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSString.h>
 #import <AppKit/NSCollectionViewLayout.h>
-#import <AppKit/NSCollectionViewLayoutInvalidationContext.h>
 
 APPKIT_EXPORT NSString *const NSCollectionElementKindSectionHeader;
 APPKIT_EXPORT NSString *const NSCollectionElementKindSectionFooter;
-// Private: in no public header.
-APPKIT_EXPORT NSString *const NSFlowLayoutCommonRowHorizontalAlignmentKey;
-APPKIT_EXPORT NSString *const NSFlowLayoutLastRowHorizontalAlignmentKey;
-APPKIT_EXPORT NSString *const NSFlowLayoutRowVerticalAlignmentKey;
 
 typedef NS_ENUM(NSInteger, NSCollectionViewScrollDirection) {
     NSCollectionViewScrollDirectionVertical,
-    NSCollectionViewScrollDirectionHorizontal,
+    NSCollectionViewScrollDirectionHorizontal
 };
 
-@protocol NSCollectionViewDelegateFlowLayout <NSCollectionViewDelegate>
-@optional
-- (NSSize) collectionView: (NSCollectionView *) collectionView
-                   layout: (NSCollectionViewLayout *) collectionViewLayout
-   sizeForItemAtIndexPath: (NSIndexPath *) indexPath;
-- (NSEdgeInsets) collectionView: (NSCollectionView *) collectionView
-                         layout: (NSCollectionViewLayout *) collectionViewLayout
-         insetForSectionAtIndex: (NSInteger) section;
-- (CGFloat) collectionView: (NSCollectionView *) collectionView
-                                 layout: (NSCollectionViewLayout *) collectionViewLayout
-    minimumLineSpacingForSectionAtIndex: (NSInteger) section;
-- (CGFloat) collectionView: (NSCollectionView *) collectionView
-                                      layout: (NSCollectionViewLayout *) collectionViewLayout
-    minimumInteritemSpacingForSectionAtIndex: (NSInteger) section;
-- (NSSize) collectionView: (NSCollectionView *) collectionView
-                             layout: (NSCollectionViewLayout *) collectionViewLayout
-    referenceSizeForHeaderInSection: (NSInteger) section;
-- (NSSize) collectionView: (NSCollectionView *) collectionView
-                             layout: (NSCollectionViewLayout *) collectionViewLayout
-    referenceSizeForFooterInSection: (NSInteger) section;
-@end
-
-// The instance variables fill 80 of the 124 bytes Apple's legacy (i386) layout has
-@interface NSCollectionViewFlowLayout : NSCollectionViewLayout
-{
-    NSSize _itemSize;
-    NSEdgeInsets _sectionInset;
+@interface NSCollectionViewFlowLayout : NSCollectionViewLayout {
     CGFloat _minimumLineSpacing;
     CGFloat _minimumInteritemSpacing;
+    NSSize _itemSize;
     NSCollectionViewScrollDirection _scrollDirection;
-    NSSize _estimatedItemSize;
     NSSize _headerReferenceSize;
     NSSize _footerReferenceSize;
-    NSMutableArray *_sectionItems; // per section, the attributes of its items; nil until prepared
-    NSMutableArray *_sectionLines; // per section, the rect (an NSValue) of each item's row or column
-    NSMutableArray *_sectionStarts; // per section, where its first line begins (an NSNumber, along the flow)
-    NSSize _contentSize;
-    NS_LEGACY_IVAR_PAD(_NSCollectionViewFlowLayoutReserved, 44)
+    NSEdgeInsets _sectionInset;
+    BOOL _sectionHeadersPinToVisibleBounds;
+    BOOL _sectionFootersPinToVisibleBounds;
 }
 
-@property NSSize itemSize;
-@property NSSize estimatedItemSize;
-@property NSEdgeInsets sectionInset;
-@property CGFloat minimumLineSpacing;
-@property CGFloat minimumInteritemSpacing;
-@property NSCollectionViewScrollDirection scrollDirection;
-@property NSSize headerReferenceSize;
-@property NSSize footerReferenceSize;
-@property BOOL sectionHeadersPinToVisibleBounds;
-@property BOOL sectionFootersPinToVisibleBounds;
-
-@end
-
-@interface NSCollectionViewFlowLayoutInvalidationContext : NSCollectionViewLayoutInvalidationContext
-{
-    BOOL _invalidateFlowLayoutDelegateMetrics;
-    BOOL _invalidateFlowLayoutAttributes;
-    NS_LEGACY_IVAR_PAD(_NSCollectionViewFlowLayoutInvalidationContextReserved, 2)
-}
-
-@property BOOL invalidateFlowLayoutDelegateMetrics;
-@property BOOL invalidateFlowLayoutAttributes;
+- (CGFloat) minimumLineSpacing;
+- (void) setMinimumLineSpacing: (CGFloat) value;
+- (CGFloat) minimumInteritemSpacing;
+- (void) setMinimumInteritemSpacing: (CGFloat) value;
+- (NSSize) itemSize;
+- (void) setItemSize: (NSSize) value;
+- (NSCollectionViewScrollDirection) scrollDirection;
+- (void) setScrollDirection: (NSCollectionViewScrollDirection) value;
+- (NSSize) headerReferenceSize;
+- (void) setHeaderReferenceSize: (NSSize) value;
+- (NSSize) footerReferenceSize;
+- (void) setFooterReferenceSize: (NSSize) value;
+- (NSEdgeInsets) sectionInset;
+- (void) setSectionInset: (NSEdgeInsets) value;
+- (BOOL) sectionHeadersPinToVisibleBounds;
+- (void) setSectionHeadersPinToVisibleBounds: (BOOL) value;
+- (BOOL) sectionFootersPinToVisibleBounds;
+- (void) setSectionFootersPinToVisibleBounds: (BOOL) value;
 
 @end

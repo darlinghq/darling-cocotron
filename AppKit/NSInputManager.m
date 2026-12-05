@@ -1,25 +1,26 @@
 #import <AppKit/NSInputManager.h>
+#import <AppKit/NSImage.h>
+#import <Foundation/NSString.h>
 
 @implementation NSInputManager
 
-// Cocotron has no input method plug-ins.
-+ (NSInputManager *) currentInputManager {
-    return nil;
+- (void) dealloc {
+    [_server release];
+    [_language release];
+    [_image release];
+    [super dealloc];
 }
 
-- (void) markedTextAbandoned: (id) client {
+- (NSString *) language {
+    return _language;
 }
 
-- (void) markedTextSelectionChanged: (NSRange) newSelection client: (id) client {
+- (NSImage *) image {
+    return _image;
 }
 
-// Without an input method there is none to give mouse events to.
-- (BOOL) wantsToHandleMouseEvents {
-    return NO;
-}
-
-- (BOOL) handleMouseEvent: (NSEvent *) event {
-    return NO;
+- (id) server {
+    return _server;
 }
 
 @end

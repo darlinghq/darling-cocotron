@@ -20,9 +20,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSArray.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSDictionary.h>
-#import <Foundation/NSException.h>
-#include <math.h>
-#include <string.h>
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Onyx2D/O2ClipPhase.h>
@@ -39,7 +36,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFContext.h>
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFObject_Name.h>
-#import <Onyx2D/O2PDFObject_const.h>
 #import <Onyx2D/O2PDFObject_R.h>
 #import <Onyx2D/O2PDFPage.h>
 #import <Onyx2D/O2PDFStream.h>
@@ -49,32 +45,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Shading+PDF.h>
 
 const NSString *kO2PDFContextTitle = @"kO2PDFContextTitle";
-const NSString *kO2PDFContextAuthor = @"kO2PDFContextAuthor";
-const NSString *kO2PDFContextCreator = @"kO2PDFContextCreator";
-
-static const char *O2PDFBoxNames[] = {
-    "MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox"};
-
-static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
-    for (NSUInteger i = 0; i < 5; i++) {
-        id value = [info objectForKey:
-            [NSString stringWithUTF8String:O2PDFBoxNames[i]]];
-        if (value == nil)
-            continue;
-        if (![value isKindOfClass:[NSData class]] ||
-            [value length] != sizeof(O2Rect))
-            return NO;
-        [value getBytes:&boxes[i] length:sizeof(O2Rect)];
-        O2Rect box = boxes[i];
-        if (!isfinite(box.origin.x) || !isfinite(box.origin.y) ||
-            !isfinite(box.size.width) || !isfinite(box.size.height) ||
-            !isfinite(box.origin.x + box.size.width) ||
-            !isfinite(box.origin.y + box.size.height))
-            return NO;
-        present[i] = YES;
-    }
-    return YES;
-}
 
 @implementation O2PDFContext
 
@@ -87,17 +57,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 {
     [super init];
 
-    _defaultBoxes[0] = mediaBox ? *mediaBox : O2RectMake(0, 0, 612, 792);
-    _defaultBoxPresent[0] = YES;
-    if (!O2PDFReadBoxes(auxiliaryInfo, _defaultBoxes, _defaultBoxPresent)) {
-        [self release];
-        return nil;
-    }
-
     _dataConsumer = [consumer retain];
-    // keyed by the font itself, as fonts made from data have no name.
-    _fontCache = NSCreateMapTable(NSObjectMapKeyCallBacks,
-                                  NSObjectMapValueCallBacks, 0);
+    _fontCache = [NSMutableDictionary new];
     _objectToRef = NSCreateMapTable(NSObjectMapKeyCallBacks,
                                     NSObjectMapValueCallBacks, 0);
     _indirectObjects = [NSMutableArray new];
@@ -109,16 +70,14 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     [self appendCString: "%PDF-1.3\n"];
 
     _info = [[O2PDFDictionary pdfDictionary] retain];
-    NSString *author = [auxiliaryInfo objectForKey: kO2PDFContextAuthor];
-    NSString *creator = [auxiliaryInfo objectForKey: kO2PDFContextCreator];
-    if (author == nil)
-        author = NSFullUserName();
-    if (creator == nil)
-        creator = [[NSProcessInfo processInfo] processName];
     [_info setObjectForKey: "Author"
-                     value: [O2PDFString pdfObjectWithString: author]];
+                     value: [O2PDFString
+                                    pdfObjectWithString: NSFullUserName()]];
     [_info setObjectForKey: "Creator"
-                     value: [O2PDFString pdfObjectWithString: creator]];
+                     value: [O2PDFString
+                                    pdfObjectWithString: [[NSProcessInfo
+                                                                 processInfo]
+                                                                 processName]]];
     [_info setObjectForKey: "Producer"
                      value: [O2PDFString pdfObjectWithCString:
                                                  "THE COCOTRON "
@@ -157,20 +116,9 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 }
 
 - (void) dealloc {
-    // Releasing a PDF context finishes its document, as CGPDFContextClose() does: a context that is released with
-    // the document not closed still has the trailer written (and an open page ended)
-    if (_dataConsumer != nil) {
-        if (_page != nil)
-            [self endPage];
-        [self close];
-    }
     [_dataConsumer release];
-    [_outline release];
-    if (_fontCache != NULL)
-        NSFreeMapTable(_fontCache);
-    [_destinations release];
-    if (_objectToRef != NULL)
-        NSFreeMapTable(_objectToRef);
+    [_fontCache release];
+    NSFreeMapTable(_objectToRef);
     [_indirectObjects release];
     [_indirectEntries release];
     [_xref release];
@@ -344,20 +292,22 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
                                             mutableData]];
 }
 
-- (O2PDFObject *) referenceForFont: (O2Font *) font size: (O2Float) size {
-    return [(NSDictionary *) NSMapGet(_fontCache, font)
+- (O2PDFObject *) referenceForFontWithName: (NSString *) name
+                                      size: (O2Float) size
+{
+    return [(NSDictionary *) [_fontCache objectForKey: name]
             objectForKey: [NSNumber numberWithFloat: size]];
 }
 
 - (void) setReference: (O2PDFObject *) reference
-              forFont: (O2Font *) font
-                 size: (O2Float) size
+        forFontWithName: (NSString *) name
+                   size: (O2Float) size
 {
-    NSMutableDictionary *sizes = NSMapGet(_fontCache, font);
+    NSMutableDictionary *sizes = [_fontCache objectForKey: name];
 
     if (sizes == nil) {
         sizes = [NSMutableDictionary dictionary];
-        NSMapInsert(_fontCache, font, sizes);
+        [_fontCache setObject: sizes forKey: name];
     }
 
     [sizes setObject: reference forKey: [NSNumber numberWithFloat: size]];
@@ -409,14 +359,14 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
             O2Point point = O2PointApplyAffineTransform(
                     points[pi++], invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%f %f m ", point.x, point.y];
+            [self contentWithFormat: @"%g %g m ", point.x, point.y];
         } break;
 
         case kO2PathElementAddLineToPoint: {
             O2Point point = O2PointApplyAffineTransform(
                     points[pi++], invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%f %f l ", point.x, point.y];
+            [self contentWithFormat: @"%g %g l ", point.x, point.y];
         } break;
 
         case kO2PathElementAddQuadCurveToPoint: {
@@ -425,7 +375,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
             O2Point end = O2PointApplyAffineTransform(points[pi++],
                                                       invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%f %f %f %f v ", c1.x, c1.y, end.x,
+            [self contentWithFormat: @"%g %g %g %g v ", c1.x, c1.y, end.x,
                                      end.y];
         } break;
 
@@ -437,7 +387,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
             O2Point end = O2PointApplyAffineTransform(points[pi++],
                                                       invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%f %f %f %f %f %f c ", c1.x, c1.y, c2.x,
+            [self contentWithFormat: @"%g %g %g %g %g %g c ", c1.x, c1.y, c2.x,
                                      c2.y, end.x, end.y];
         } break;
 
@@ -514,39 +464,18 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
         }
     }
 
-    // The opacity of the fill and the stroke is not part of the colour
-    // operators, it is the /ca and /CA entries of a graphics state parameter
-    // dictionary, which the page resources hold.
-    {
-        O2Float globalAlpha = O2GStateAlpha(gState);
-        O2Float fillAlpha = O2ColorGetAlpha(gState->_fillColor) * globalAlpha;
-        O2Float strokeAlpha =
-                O2ColorGetAlpha(gState->_strokeColor) * globalAlpha;
-
-        if (fillAlpha < 1. || strokeAlpha < 1.) {
-            O2PDFDictionary *opacity = [O2PDFDictionary pdfDictionary];
-
-            [opacity setNameForKey: "Type" value: "ExtGState"];
-            [opacity setNumberForKey: "ca" value: fillAlpha];
-            [opacity setNumberForKey: "CA" value: strokeAlpha];
-            [self contentWithFormat: @"%@ gs ",
-                                     [self nameForResource: opacity
-                                                inCategory: "ExtGState"]];
-        }
-    }
-
-    [self contentWithFormat: @"%f Tc ", gState->_characterSpacing];
-    [self contentWithFormat: @"%f w ", gState->_lineWidth];
+    [self contentWithFormat: @"%g Tc ", gState->_characterSpacing];
+    [self contentWithFormat: @"%g w ", gState->_lineWidth];
     [self contentWithFormat: @"%d J ", gState->_lineCap];
     [self contentWithFormat: @"%d j ", gState->_lineJoin];
-    [self contentWithFormat: @"%f M ", gState->_miterLimit];
+    [self contentWithFormat: @"%g M ", gState->_miterLimit];
     O2PDFArray *array = [O2PDFArray pdfArray];
     int i, count = gState->_dashLengthsCount;
 
     for (i = 0; i < count; i++)
         [array addNumber: gState->_dashLengths[i]];
 
-    [self contentWithFormat: @"%@ %f d ", array, gState->_dashPhase];
+    [self contentWithFormat: @"%@ %g d ", array, gState->_dashPhase];
 
     const char *name;
 
@@ -571,10 +500,10 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     }
     [self contentWithFormat: @"/%s ri ", name];
 
-    [self contentWithFormat: @"%f i ", gState->_flatness];
+    [self contentWithFormat: @"%g i ", gState->_flatness];
 
     O2AffineTransform matrix = gState->_userSpaceTransform;
-    [self contentWithFormat: @"%f %f %f %f %f %f cm ", matrix.a, matrix.b,
+    [self contentWithFormat: @"%g %g %g %g %g %g cm ", matrix.a, matrix.b,
                              matrix.c, matrix.d, matrix.tx, matrix.ty];
 
     NSArray *clipPhases = [O2GStateClipState(gState) clipPhases];
@@ -661,11 +590,11 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
                                   size: O2GStatePointSize(state)];
     O2PDFObject *name = [self nameForResource: pdfObject inCategory: "Font"];
 
-    [self contentWithFormat: @"%@ %f Tf ", name,
+    [self contentWithFormat: @"%@ %g Tf ", name,
                              O2GStatePointSize(O2ContextCurrentGState(self))];
 
     O2AffineTransform matrix = O2ContextGetTextMatrix(self);
-    [self contentWithFormat: @"%f %f %f %f %f %f Tm ", matrix.a, matrix.b,
+    [self contentWithFormat: @"%g %g %g %g %g %g Tm ", matrix.a, matrix.b,
                              matrix.c, matrix.d, matrix.tx, matrix.ty];
 
     unsigned char text[count];
@@ -682,9 +611,6 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 }
 
 - (void) drawShading: (O2Shading *) shading {
-    // PDF has no conic shading type; a conic shading is not written.
-    if ([shading isConic])
-        return;
     [self emitSaveGState];
     [self emitCurrentGState];
     O2PDFObject *pdfObject = [shading encodeReferenceWithContext: self];
@@ -713,41 +639,14 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 - (void) drawLayer: (O2LayerRef) layer inRect: (O2Rect) rect {
 }
 
-- (void) beginPDFPage: (NSDictionary *) pageInfo {
-    [self beginPageWithInfo:pageInfo mediaBox:NULL];
-}
-
 - (void) beginPage: (const O2Rect *) mediaBox {
-    [self beginPageWithInfo:nil mediaBox:mediaBox];
-}
-
-- (void) beginPageWithInfo: (NSDictionary *) pageInfo
-                mediaBox: (const O2Rect *) mediaBox
-{
-    O2Rect boxes[5];
-    BOOL present[5];
-    for (NSUInteger i = 0; i < 5; i++) {
-        boxes[i] = _defaultBoxes[i];
-        present[i] = _defaultBoxPresent[i];
-    }
-    if (mediaBox != NULL)
-        boxes[0] = *mediaBox;
-    if (!O2PDFReadBoxes(pageInfo, boxes, present))
-        [NSException raise:NSInvalidArgumentException
-                    format:@"PDF page boxes must contain finite CGRect data"];
-    if (!present[1])
-        boxes[1] = boxes[0];
-    for (NSUInteger i = 2; i < 5; i++)
-        if (!present[i])
-            boxes[i] = boxes[1];
     O2PDFObject *stream;
 
     _page = [[O2PDFDictionary pdfDictionary] retain];
 
     [_page setNameForKey: "Type" value: "Page"];
-    for (NSUInteger i = 0; i < 5; i++)
-        [_page setObjectForKey:O2PDFBoxNames[i]
-                        value:[O2PDFArray pdfArrayWithRect:boxes[i]]];
+    [_page setObjectForKey: "MediaBox"
+                     value: [O2PDFArray pdfArrayWithRect: *mediaBox]];
 
     stream = [O2PDFStream pdfStream];
     [_page setObjectForKey: "Contents" value: stream];
@@ -833,169 +732,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     // _pages, _catalog, nil]];
 }
 
-// the rect in default page space that covers rect in user space
-- (O2Rect) pageRectForUserRect: (O2Rect) rect {
-    O2AffineTransform ctm = O2ContextGetCTM(self);
-    O2Point corners[4] = {
-        O2PointMake(O2RectGetMinX(rect), O2RectGetMinY(rect)),
-        O2PointMake(O2RectGetMaxX(rect), O2RectGetMinY(rect)),
-        O2PointMake(O2RectGetMinX(rect), O2RectGetMaxY(rect)),
-        O2PointMake(O2RectGetMaxX(rect), O2RectGetMaxY(rect)),
-    };
-    O2Float minX = INFINITY, minY = INFINITY, maxX = -INFINITY, maxY = -INFINITY;
-    for (int i = 0; i < 4; i++) {
-        O2Point p = O2PointApplyAffineTransform(corners[i], ctm);
-        minX = MIN(minX, p.x);
-        minY = MIN(minY, p.y);
-        maxX = MAX(maxX, p.x);
-        maxY = MAX(maxY, p.y);
-    }
-    return O2RectMake(minX, minY, maxX - minX, maxY - minY);
-}
-
-// a link annotation on the current page that covers rect and does nothing
-// yet; the caller sets what activating it does
-- (O2PDFDictionary *) addLinkForRect: (O2Rect) rect {
-    O2PDFArray *annotations = nil;
-    if (![_page getArrayForKey: "Annots" value: &annotations]) {
-        annotations = [O2PDFArray pdfArray];
-        [_page setObjectForKey: "Annots" value: annotations];
-    }
-    O2PDFDictionary *link = [O2PDFDictionary pdfDictionary];
-    [link setNameForKey: "Type" value: "Annot"];
-    [link setNameForKey: "Subtype" value: "Link"];
-    [link setObjectForKey: "Rect"
-                    value: [O2PDFArray pdfArrayWithRect: [self pageRectForUserRect: rect]]];
-    // no visible border, as the link only marks an area of the page
-    O2PDFInteger noBorder[3] = {0, 0, 0};
-    [link setObjectForKey: "Border" value: [O2PDFArray pdfArrayWithIntegers: noBorder count: 3]];
-    [annotations addObject: [self referenceForObject: link]];
-    return link;
-}
-
-- (void) setURL: (NSURL *) url forRect: (O2Rect) rect {
-    if (_page == nil || url == nil)
-        return;
-    O2PDFDictionary *action = [O2PDFDictionary pdfDictionary];
-    [action setNameForKey: "S" value: "URI"];
-    [action setObjectForKey: "URI"
-                      value: [O2PDFString pdfObjectWithString: [url absoluteString]]];
-    [[self addLinkForRect: rect] setObjectForKey: "A" value: action];
-}
-
-- (void) addDestinationWithName: (NSString *) name atPoint: (O2Point) point {
-    if (_page == nil || name == nil)
-        return;
-    O2Point onPage = O2PointApplyAffineTransform(point, O2ContextGetCTM(self));
-    // the page scrolled so that the point is at its top left, at the zoom the
-    // reader already uses (null)
-    O2PDFArray *destination = [O2PDFArray pdfArray];
-    [destination addObject: [self referenceForObject: _page]];
-    [destination addObject: [O2PDFObject_Name pdfObjectWithCString: "XYZ"]];
-    [destination addNumber: onPage.x];
-    [destination addNumber: onPage.y];
-    [destination addObject: [O2PDFObject_const pdfObjectWithNull]];
-    if (_destinations == nil)
-        _destinations = [NSMutableDictionary new];
-    [_destinations setObject: destination forKey: name];
-}
-
-- (void) setDestinationWithName: (NSString *) name forRect: (O2Rect) rect {
-    if (_page == nil || name == nil)
-        return;
-    [[self addLinkForRect: rect] setObjectForKey: "Dest"
-                                           value: [O2PDFString pdfObjectWithString: name]];
-}
-
-// the named destinations, as the name tree of the catalog's Names dictionary,
-// whose keys must be in byte order
-- (void) encodeDestinations {
-    if ([_destinations count] == 0)
-        return;
-    NSArray *names = [[_destinations allKeys] sortedArrayUsingComparator: ^NSComparisonResult(NSString *a, NSString *b) {
-        NSData *x = [a dataUsingEncoding: NSUTF8StringEncoding];
-        NSData *y = [b dataUsingEncoding: NSUTF8StringEncoding];
-        int order = memcmp([x bytes], [y bytes], MIN([x length], [y length]));
-        if (order == 0)
-            return [x length] < [y length] ? NSOrderedAscending : ([x length] > [y length] ? NSOrderedDescending : NSOrderedSame);
-        return order < 0 ? NSOrderedAscending : NSOrderedDescending;
-    }];
-    O2PDFArray *pairs = [O2PDFArray pdfArray];
-    for (NSString *name in names) {
-        [pairs addObject: [O2PDFString pdfObjectWithString: name]];
-        [pairs addObject: [_destinations objectForKey: name]];
-    }
-    O2PDFDictionary *tree = [O2PDFDictionary pdfDictionary];
-    [tree setObjectForKey: "Names" value: pairs];
-    O2PDFDictionary *catalogNames = [O2PDFDictionary pdfDictionary];
-    [catalogNames setObjectForKey: "Dests" value: tree];
-    [_catalog setObjectForKey: "Names" value: catalogNames];
-}
-
-- (void) setOutline: (NSDictionary *) outline {
-    [_outline autorelease];
-    _outline = [outline copy];
-}
-
-// Writes the children of an outline item as indirect items linked with /Parent, /First, /Last, /Next and
-// /Prev (PDF 32000-1 12.3.3); returns the item count of the level. `parent` is the reference of the parent
-// item or of the outline root.
-- (void) writeOutlineChildren: (NSArray *) children
-                       parent: (O2PDFDictionary *) parent
-                    parentRef: (O2PDFObject *) parentRef
-{
-    NSMutableArray *items = [NSMutableArray array];
-
-    for (id child in children) {
-        if (![child isKindOfClass: [NSDictionary class]])
-            continue;
-        O2PDFDictionary *item = [O2PDFDictionary pdfDictionary];
-        NSString *title = [child objectForKey: @"Title"];
-
-        [item setObjectForKey: "Title"
-                        value: [O2PDFString pdfObjectWithString: [title isKindOfClass: [NSString class]] ? title : @""]];
-        [item setObjectForKey: "Parent" value: parentRef];
-        [items addObject: item];
-    }
-    if ([items count] == 0)
-        return;
-
-    NSUInteger i = 0;
-
-    for (id child in children) {
-        if (![child isKindOfClass: [NSDictionary class]])
-            continue;
-        O2PDFDictionary *item = [items objectAtIndex: i];
-
-        if (i > 0)
-            [item setObjectForKey: "Prev" value: [self referenceForObject: [items objectAtIndex: i - 1]]];
-        if (i + 1 < [items count])
-            [item setObjectForKey: "Next" value: [self referenceForObject: [items objectAtIndex: i + 1]]];
-
-        NSArray *grandchildren = [child objectForKey: @"Children"];
-
-        if ([grandchildren isKindOfClass: [NSArray class]])
-            [self writeOutlineChildren: grandchildren parent: item parentRef: [self referenceForObject: item]];
-        i++;
-    }
-    [parent setObjectForKey: "First" value: [self referenceForObject: [items objectAtIndex: 0]]];
-    [parent setObjectForKey: "Last" value: [self referenceForObject: [items lastObject]]];
-    [parent setIntegerForKey: "Count" value: [items count]];
-}
-
 - (void) close {
-    [self encodeDestinations];
-    if (_outline != nil) {
-        O2PDFDictionary *root = [O2PDFDictionary pdfDictionary];
-        NSArray *children = [_outline objectForKey: @"Children"];
-
-        [root setNameForKey: "Type" value: "Outlines"];
-        if ([children isKindOfClass: [NSArray class]])
-            [self writeOutlineChildren: children parent: root parentRef: [self referenceForObject: root]];
-        [_catalog setObjectForKey: "Outlines" value: [self referenceForObject: root]];
-        [_outline release];
-        _outline = nil;
-    }
     // Encode the remaining references
     [self internIndirectObjects];
     [self encodePDFObject: (id) _xref];

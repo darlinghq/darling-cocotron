@@ -16,21 +16,10 @@ enum {
 
 @implementation NSCoder (AppKit)
 
-// Private: one value of type "c" as an unsigned byte. The method and its signature are observed on macOS 26.7.3 and Mac OS X 10.14.4
-// (AppKit adds it to NSCoder, the unarchivers of legacy typedstreams are its users); it decodes through the coder as any other value.
-// Test: appkit-coder-decode-byte
-- (unsigned char) _decodeByte {
-    char value = 0;
-    [self decodeValueOfObjCType: @encode(char) at: &value];
-    return (unsigned char) value;
-}
-
 - (NSColor *) decodeNXColor {
     uint8_t type;
 
-    // The type byte and the single shorts are separate decode calls; the three
-    // components are one call, as the archiver wrote them.
-    [self decodeValueOfObjCType: @encode(char) at: &type];
+    [self decodeValuesOfObjCTypes: "c", &type];
     if ((type & kColorTypeFlags) == 2 || (type & 0x10)) {
         return nil;
     }
@@ -38,7 +27,7 @@ enum {
     // RGB or CMY components
     uint16_t component1, component2, component3;
     if ((type & kColorTypeFlags) == kColorSingleChannel) {
-        [self decodeValueOfObjCType: @encode(short) at: &component1];
+        [self decodeValuesOfObjCTypes: "s", &component1];
         component3 = component2 = component1;
     } else {
         [self decodeValuesOfObjCTypes: "sss", &component1, &component2,
@@ -47,10 +36,10 @@ enum {
 
     uint16_t componentK = 0, componentAlpha;
     if (!(type & kColorIsRGB))
-        [self decodeValueOfObjCType: @encode(short) at: &componentK];
+        [self decodeValuesOfObjCTypes: "s", &componentK];
 
     if (!(type & kColorOpaque))
-        [self decodeValueOfObjCType: @encode(short) at: &componentAlpha];
+        [self decodeValuesOfObjCTypes: "s", &componentAlpha];
     else
         componentAlpha = 65534; // opaque
 
@@ -58,7 +47,7 @@ enum {
         NSString *colorName = nil;
 
         const char *atom;
-        [self decodeValueOfObjCType: "%" at: &atom];
+        [self decodeValuesOfObjCTypes: "%", &atom];
 
         const char *name = atom;
         while (*name) {

@@ -20,70 +20,63 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/NSView.h>
 
-@class NSTimer, NSFont;
+@class NSTimer;
 
-NS_ASSUME_NONNULL_BEGIN
+typedef enum {
+    NSProgressIndicatorBarStyle = 0,
+    NSProgressIndicatorSpinningStyle = 1,
+} NSProgressIndicatorStyle;
 
-typedef NS_ENUM(NSUInteger, NSProgressIndicatorStyle) {
-    NSProgressIndicatorStyleBar = 0,
-    NSProgressIndicatorStyleSpinning = 1
-} NS_SWIFT_NAME(NSProgressIndicator.Style);
-
-#define NSProgressIndicatorBarStyle NSProgressIndicatorStyleBar
-#define NSProgressIndicatorSpinningStyle NSProgressIndicatorStyleSpinning
-
-typedef NS_ENUM(NSUInteger, NSProgressIndicatorThickness) {
-    NSProgressIndicatorPreferredThickness = 14,
-    NSProgressIndicatorPreferredSmallThickness = 10,
-    NSProgressIndicatorPreferredLargeThickness = 18,
-    NSProgressIndicatorPreferredAquaThickness = 12,
-};
-
-// Legacy ObjC ABI (i386): instance size is 0x90, Apple's, with the flags and
-// the three doubles where Apple has them.
 @interface NSProgressIndicator : NSView {
-    BOOL _isBezeled;
-    BOOL _isIndeterminate;
-    BOOL _usesThreadedAnimation;
-    BOOL _displayWhenStopped;
     double _minValue;
     double _maxValue;
     double _value;
-    NSTimer *_animationTimer;
     NSTimeInterval _animationDelay;
+    NSTimer *_animationTimer;
     double _animationValue;
     NSProgressIndicatorStyle _style;
     NSControlSize _size;
     NSControlTint _tint;
+    BOOL _displayWhenStopped;
+    BOOL _isBezeled;
+    BOOL _isIndeterminate;
+    BOOL _usesThreadedAnimation;
     BOOL _endThreadedAnimation;
 }
 
-@property NSProgressIndicatorStyle style;
-@property NSControlSize controlSize;
-@property(nonatomic) NSControlTint controlTint;
-@property(nonatomic, getter=isDisplayedWhenStopped) BOOL displayedWhenStopped;
-@property(nonatomic) BOOL usesThreadedAnimation;
+- (NSProgressIndicatorStyle) style;
+- (NSControlSize) controlSize;
+- (NSControlTint) controlTint;
+- (BOOL) isDisplayedWhenStopped;
+- (BOOL) usesThreadedAnimation;
 
-@property double minValue;
-@property double maxValue;
-@property double doubleValue;
+- (double) minValue;
+- (double) maxValue;
+- (double) doubleValue;
 
-@property(nonatomic) NSTimeInterval animationDelay;
-@property (getter=isIndeterminate) BOOL indeterminate;
-@property(nonatomic, getter=isBezeled) BOOL bezeled;
-// Compatibility property (not in Apple's public SDK header); stored via associated objects to keep the 0x90 i386 layout.
-@property(nullable, nonatomic, retain) NSFont *font;
+- (NSTimeInterval) animationDelay;
+- (BOOL) isIndeterminate;
+- (BOOL) isBezeled;
 
+- (void) setStyle: (NSProgressIndicatorStyle) value;
+- (void) setControlSize: (NSControlSize) value;
+- (void) setControlTint: (NSControlTint) value;
+- (void) setDisplayedWhenStopped: (BOOL) value;
+- (void) setUsesThreadedAnimation: (BOOL) value;
 
+- (void) setMinValue: (double) value;
+- (void) setMaxValue: (double) value;
+- (void) setDoubleValue: (double) value;
+- (void) setAnimationDelay: (double) value;
+- (void) setIndeterminate: (BOOL) value;
+- (void) setBezeled: (BOOL) value;
 
 - (void) incrementBy: (double) value;
 
 - (void) sizeToFit;
 
-- (void) startAnimation: (nullable id) sender;
-- (void) stopAnimation: (nullable id) sender;
-- (void) animate: (nullable id) sender;
+- (void) startAnimation: sender;
+- (void) stopAnimation: sender;
+- (void) animate: sender;
 
 @end
-
-NS_ASSUME_NONNULL_END

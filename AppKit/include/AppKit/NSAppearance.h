@@ -18,74 +18,48 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 
-NS_ASSUME_NONNULL_BEGIN
+typedef NSString* NSAppearanceName;
 
-typedef NSString* NSAppearanceName NS_EXTENSIBLE_STRING_ENUM;
+APPKIT_EXPORT NSString *const NSAppearanceNameAqua;
+APPKIT_EXPORT NSString *const NSAppearanceNameDarkAqua;
+APPKIT_EXPORT NSString *const NSAppearanceNameLightContent;
+APPKIT_EXPORT NSString *const NSAppearanceNameVibrantDark;
+APPKIT_EXPORT NSString *const NSAppearanceNameVibrantLight;
+APPKIT_EXPORT NSString *const NSAppearanceNameAccessibilityHighContrastAqua;
+APPKIT_EXPORT NSString *const NSAppearanceNameAccessibilityHighContrastDarkAqua;
+APPKIT_EXPORT NSString
+        *const NSAppearanceNameAccessibilityHighContrastVibrantLight;
+APPKIT_EXPORT NSString
+        *const NSAppearanceNameAccessibilityHighContrastVibrantDark;
 
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameAqua;
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameDarkAqua;
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameLightContent;
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameVibrantDark;
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameVibrantLight;
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameAccessibilityHighContrastAqua;
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameAccessibilityHighContrastDarkAqua;
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameAccessibilityHighContrastVibrantLight;
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameAccessibilityHighContrastVibrantDark;
+APPKIT_EXPORT NSString *const NSAppearanceNameControlStrip; // Undocumented
 
-APPKIT_EXPORT const NSAppearanceName NSAppearanceNameControlStrip; // Undocumented
-
-// Undocumented: whether the macOS 26 system design is in use.
-APPKIT_EXPORT BOOL NSSolariumEnabled(void);
-
-@class NSColor;
-
-// Legacy ABI instance size: Apple's 28 bytes (see AppKitIvarLayout.h).
 @interface NSAppearance : NSObject <NSSecureCoding> {
     NSAppearanceName _name;
-    NS_LEGACY_IVAR_PAD(_NSAppearanceReserved, 24 - sizeof(void *))
-    NS_EXTRA_IVARS_BEGIN(NSAppearance)
-        BOOL _hasTintColor;
-        NSColor *_tintColor;
-    NS_EXTRA_IVARS_END(NSAppearance)
 }
 
-// One shared appearance per known name; nil for any other name.
-+ (nullable NSAppearance *) appearanceNamed: (NSAppearanceName) name;
-
-@property(readonly, copy) NSAppearanceName name;
-// YES for the two vibrant appearances (NSAppearanceNameVibrantLight and ...VibrantDark), NO for the others.
-@property(readonly) BOOL allowsVibrancy;
-- (nullable NSAppearanceName) bestMatchFromAppearancesWithNames:
-        (NSArray<NSAppearanceName> *) appearances;
-
-// The appearance AppKit draws with on the calling thread: the one
-// -performAsCurrentDrawingAppearance: or +setCurrentAppearance: installed,
-// else the application's effective appearance.
-+ (NSAppearance *) currentDrawingAppearance;
-- (void) performAsCurrentDrawingAppearance: (void (NS_NOESCAPE ^)(void)) block;
 + (NSAppearance *) currentAppearance;
-+ (void) setCurrentAppearance: (nullable NSAppearance *) appearance;
++ (void) setCurrentAppearance: (NSAppearance *) appearance;
++ (NSAppearance *) currentDrawingAppearance;
 
-@end
++ (NSAppearance *) appearanceNamed: (NSAppearanceName) name;
 
-@class NSColor;
+- (NSAppearanceName) name;
+- (void) performAsCurrentDrawingAppearance: (void (^)(void))block;
+- (BOOL) allowsVibrancy;
+- (NSAppearanceName) bestMatchFromAppearancesWithNames:
+        (NSArray *) appearances;
 
-@interface NSAppearance (NSAppearanceColorAdjustment)
-// Private AppKit: the color blended a fixed fraction towards black (darker)
-// or white.
-+ (null_unspecified NSColor *) colorByAdjustingLightnessOfColor: (null_unspecified NSColor *) color darker: (BOOL) darker;
 @end
 
 @protocol NSAppearanceCustomization <NSObject>
 
 @required
-@property (strong, nullable) NSAppearance *appearance;
-@property (readonly, strong, nonnull) NSAppearance *effectiveAppearance;
+@property (strong) NSAppearance *appearance;
 
 @end
-
-NS_ASSUME_NONNULL_END

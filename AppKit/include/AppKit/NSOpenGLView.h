@@ -17,38 +17,27 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSView.h>
 
 @class NSOpenGLPixelFormat, NSOpenGLContext;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x64, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
-NS_ASSUME_NONNULL_BEGIN
-
 @interface NSOpenGLView : NSView {
   @private
-    NSOpenGLContext *_context;
     NSOpenGLPixelFormat *_pixelFormat;
-    NS_LEGACY_IVAR_PAD(_NSOpenGLViewReserved1, 8)
-    NS_EXTRA_IVARS_BEGIN(NSOpenGLView)
-        BOOL _needsReshape;
-        NSSize _lastDrawablePixelSize;
-        NSMutableArray *_focusContexts;
-    NS_EXTRA_IVARS_END(NSOpenGLView)
+    NSOpenGLContext *_context;
+    BOOL _needsReshape;
 }
 
-+ (NSOpenGLPixelFormat*) defaultPixelFormat;
++ (NSOpenGLPixelFormat *) defaultPixelFormat;
 
-- (nullable instancetype) initWithFrame: (NSRect) frame
-         pixelFormat: (nullable NSOpenGLPixelFormat*) pixelFormat;
+- (id) initWithFrame: (NSRect) frame
+         pixelFormat: (NSOpenGLPixelFormat *) pixelFormat;
 
-- (nullable NSOpenGLPixelFormat *) pixelFormat;
-- (nullable NSOpenGLContext *) openGLContext;
+- (NSOpenGLPixelFormat *) pixelFormat;
+- (NSOpenGLContext *) openGLContext;
 
-- (void) setPixelFormat: (nullable NSOpenGLPixelFormat *) pixelFormat;
-- (void) setOpenGLContext: (nullable NSOpenGLContext *) context;
+- (void) setPixelFormat: (NSOpenGLPixelFormat *) pixelFormat;
+- (void) setOpenGLContext: (NSOpenGLContext *) context;
 
 - (void) update;
 - (void) reshape;
@@ -57,5 +46,3 @@ NS_ASSUME_NONNULL_BEGIN
 - (void) clearGLContext;
 
 @end
-
-NS_ASSUME_NONNULL_END

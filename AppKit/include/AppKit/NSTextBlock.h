@@ -18,46 +18,39 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSGeometry.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSRange.h>
 
 @class NSColor, NSMutableArray, NSTextContainer, NSView, NSLayoutManager;
 
-typedef NS_ENUM(NSUInteger, NSTextBlockVerticalAlignment) {
+typedef enum {
     NSTextBlockTopAlignment,
     NSTextBlockMiddleAlignment,
     NSTextBlockBottomAlignment,
     NSTextBlockBaselineAlignment
-};
+} NSTextBlockVerticalAlignment;
 
-typedef NS_ENUM(NSUInteger, NSTextBlockValueType) {
+typedef enum {
     NSTextBlockAbsoluteValueType,
     NSTextBlockPercentageValueType,
-};
+} NSTextBlockValueType;
 
-typedef NS_ENUM(NSUInteger, NSTextBlockDimension) {
+typedef enum {
     NSTextBlockWidth,
     NSTextBlockMinimumWidth,
     NSTextBlockMaximumWidth,
     NSTextBlockHeight,
     NSTextBlockMinimumHeight,
     NSTextBlockMaximumHeight,
-};
+} NSTextBlockDimension;
 
-typedef NS_ENUM(NSUInteger, NSTextBlockLayer) {
+typedef enum {
     NSTextBlockPadding,
     NSTextBlockBorder,
     NSTextBlockMargin,
-};
-
-// Tells the implementation (UIFoundation) that the instance variables are in
-// the extra-state structure, to be reached with NS_EXTRA.
-#define _NS_HAS_EXTRA_IVARS_NSTextBlock 1
+} NSTextBlockLayer;
 
 @interface NSTextBlock : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSTextBlockReserved, 24)
-    NS_EXTRA_IVARS_BEGIN(NSTextBlock)
     NSColor *_backgroundColor;
     NSMutableArray *_borderColors;
     NSTextBlockVerticalAlignment _verticalAlignment;
@@ -67,7 +60,6 @@ typedef NS_ENUM(NSUInteger, NSTextBlockLayer) {
     CGFloat _dimensionValueTypes[NSTextBlockMaximumHeight + 1];
     CGFloat _layerWidths[NSTextBlockMargin + 1][NSMaxYEdge + 1];
     CGFloat _layerValueTypes[NSTextBlockMargin + 1][NSMaxYEdge + 1];
-    NS_EXTRA_IVARS_END(NSTextBlock)
 }
 
 - init;

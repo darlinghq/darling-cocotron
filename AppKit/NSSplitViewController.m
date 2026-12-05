@@ -17,245 +17,173 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewController.h>
+
+#import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewItem.h>
-#import <objc/runtime.h>
+#import <AppKit/NSView.h>
 
 @implementation NSSplitViewController
 
-// Key names follow GNUstep's NSSplitViewController (libs-gui, LGPL-2.1+).
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) == nil)
-        return nil;
-
-    if ([coder allowsKeyedCoding]) {
-        [self setSplitView: [coder decodeObjectForKey: @"NSSplitView"]];
-        [self setSplitViewItems: [coder decodeObjectForKey: @"NSSplitViewItems"]];
-    }
-    return self;
-}
-
 - (void) dealloc {
-    if ([_splitView delegate] == self)
-        [_splitView setDelegate: nil];
-    [_splitView release];
     [_splitViewItems release];
+    [_splitView setDelegate: nil];
+    [_splitView release];
     [super dealloc];
 }
 
 - (NSSplitView *) splitView {
     if (_splitView == nil) {
-        _splitView = [[NSSplitView alloc] initWithFrame: NSZeroRect];
-        // The split view a controller makes for itself has vertical dividers (items side by side): observed on
-        // Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe cr1201c/probe1.m "split"), whether the split view is asked
-        // for before or after the view loads. Test: appkit-splitviewcontroller-default-orientation.
-        [_splitView setVertical: YES];
-        [_splitView setDelegate: self];
+        NSSplitView *splitView = [[NSSplitView alloc] initWithFrame: NSMakeRect(0, 0, 400, 400)];
+        [splitView setVertical: YES];
+        [splitView setDelegate: self];
+        _splitView = splitView;
     }
     return _splitView;
 }
 
-// The controller is the delegate of its split view (also of one that was set with -setSplitView:, whose delegate it replaces; observed
-// on macOS 26.7.3 and Mac OS X 10.14.4), and applies the limits of the items:
-// the divider after an item cannot move so that the item or its neighbour is thinner than its minimum or thicker than its
-// maximum thickness. A limit that is NSSplitViewItemUnspecifiedDimension (-1) is no limit.
-- (NSSplitViewItem *) _itemOfSubview: (NSView *) view {
-    for (NSSplitViewItem *item in _splitViewItems)
-        if ([[[item viewController] view] isEqual: view])
-            return item;
-    return nil;
-}
-
-- (CGFloat) splitView: (NSSplitView *) splitView
-        constrainMinCoordinate: (CGFloat) proposed
-                   ofSubviewAt: (NSInteger) index {
-    NSArray *subviews = [splitView subviews];
-    BOOL vertical = [splitView isVertical];
-
-    if (index < 0 || index + 1 >= (NSInteger) [subviews count])
-        return proposed;
-
-    NSView *view = [subviews objectAtIndex: index], *next = [subviews objectAtIndex: index + 1];
-    NSSplitViewItem *item = [self _itemOfSubview: view], *nextItem = [self _itemOfSubview: next];
-    CGFloat start = vertical ? NSMinX([view frame]) : NSMinY([view frame]);
-    CGFloat nextEnd = vertical ? NSMaxX([next frame]) : NSMaxY([next frame]);
-    CGFloat result = proposed;
-
-    if (item != nil && ![item isCollapsed] && [item minimumThickness] >= 0)
-        result = MAX(result, start + [item minimumThickness]);
-    if (nextItem != nil && ![nextItem isCollapsed] && [nextItem maximumThickness] >= 0)
-        result = MAX(result, nextEnd - [splitView dividerThickness] - [nextItem maximumThickness]);
-    return result;
-}
-
-- (CGFloat) splitView: (NSSplitView *) splitView
-        constrainMaxCoordinate: (CGFloat) proposed
-                   ofSubviewAt: (NSInteger) index {
-    NSArray *subviews = [splitView subviews];
-    BOOL vertical = [splitView isVertical];
-
-    if (index < 0 || index + 1 >= (NSInteger) [subviews count])
-        return proposed;
-
-    NSView *view = [subviews objectAtIndex: index], *next = [subviews objectAtIndex: index + 1];
-    NSSplitViewItem *item = [self _itemOfSubview: view], *nextItem = [self _itemOfSubview: next];
-    CGFloat start = vertical ? NSMinX([view frame]) : NSMinY([view frame]);
-    CGFloat nextEnd = vertical ? NSMaxX([next frame]) : NSMaxY([next frame]);
-    CGFloat result = proposed;
-
-    if (item != nil && ![item isCollapsed] && [item maximumThickness] >= 0)
-        result = MIN(result, start + [item maximumThickness]);
-    if (nextItem != nil && ![nextItem isCollapsed] && [nextItem minimumThickness] >= 0)
-        result = MIN(result, nextEnd - [splitView dividerThickness] - [nextItem minimumThickness]);
-    return result;
-}
-
-// The split view asks its delegate for an additional grabbable rectangle of a divider; the controller has none. Defined so that the
-// catch-all stub forwarding at the end of this file does not answer (and log) it.
-- (NSRect) splitView: (NSSplitView *) splitView additionalEffectiveRectOfDividerAtIndex: (NSInteger) index {
-    return NSZeroRect;
-}
-
-static const char applyingLimitsKey;
-
-// A layout pass (a resize of the window, adding an item) splits the space between the items without looking at their limits, so
-// once it is done every divider is put back where it is: setPosition:ofDividerAtIndex: clamps it to the limits above. The divider
-// positions of items that are within their limits do not change. Twice, because moving a divider moves the space of its neighbour.
-// On macOS the limits hold through resizes and divider moves (observed on macOS 26.7.3 and Mac OS X 10.14.4); layout there is
-// constraint based, here it is done by the split view, so the controller reapplies the limits after each layout pass.
-- (void) splitViewDidResizeSubviews: (NSNotification *) note {
-    NSSplitView *splitView = [note object];
-
-    if (splitView == nil || splitView != _splitView || [objc_getAssociatedObject(self, &applyingLimitsKey) boolValue])
-        return;
-
-    NSArray *subviews = [splitView subviews];
-    BOOL vertical = [splitView isVertical];
-    NSInteger pass, i;
-
-    objc_setAssociatedObject(self, &applyingLimitsKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    for (pass = 0; pass < 2; pass++)
-        for (i = 0; i + 1 < (NSInteger) [subviews count]; i++) {
-            NSRect frame = [[subviews objectAtIndex: i] frame];
-
-            [splitView setPosition: vertical ? NSMaxX(frame) : NSMaxY(frame) ofDividerAtIndex: (int) i];
-            subviews = [splitView subviews];
-        }
-    objc_setAssociatedObject(self, &applyingLimitsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 - (void) setSplitView: (NSSplitView *) splitView {
-    splitView = [splitView retain];
-    if ([_splitView delegate] == self)
-        [_splitView setDelegate: nil];
+    if (splitView == _splitView) {
+        return;
+    }
+    [_splitView setDelegate: nil];
+    [splitView retain];
     [_splitView release];
     _splitView = splitView;
     [_splitView setDelegate: self];
 }
 
 - (NSArray *) splitViewItems {
-    return _splitViewItems ? [[_splitViewItems copy] autorelease]
-                           : [NSArray array];
+    if (_splitViewItems == nil) {
+        _splitViewItems = [[NSMutableArray alloc] init];
+    }
+    return [NSArray arrayWithArray: _splitViewItems];
 }
 
-- (void) setSplitViewItems: (NSArray *) items {
-    items = [items copy];
-    while ([_splitViewItems count] > 0)
-        [self removeSplitViewItem: [_splitViewItems lastObject]];
-    for (NSSplitViewItem *item in items)
+- (void) setSplitViewItems: (NSArray *) splitViewItems {
+    for (NSSplitViewItem *item in [self splitViewItems]) {
+        [self removeSplitViewItem: item];
+    }
+    for (NSSplitViewItem *item in splitViewItems) {
         [self addSplitViewItem: item];
-    [items release];
+    }
 }
 
-- (void) addSplitViewItem: (NSSplitViewItem *) item {
-    [self insertSplitViewItem: item atIndex: [_splitViewItems count]];
+- (void) addSplitViewItem: (NSSplitViewItem *) splitViewItem {
+    [self insertSplitViewItem: splitViewItem
+                      atIndex: [[self splitViewItems] count]];
 }
 
-- (void) _addViewOfItemAtIndex: (NSUInteger) index {
-    NSSplitView *splitView = [self splitView];
-    NSView *view = [[[_splitViewItems objectAtIndex: index] viewController] view];
-    NSView *previous = index == 0 ? nil
-            : [[[_splitViewItems objectAtIndex: index - 1] viewController] view];
-
-    if (view == nil)
-        return;
-    [view removeFromSuperview];
-    [splitView addSubview: view
-               positioned: previous ? NSWindowAbove : NSWindowBelow
-               relativeTo: previous];
-    [splitView adjustSubviews];
-}
-
-- (void) insertSplitViewItem: (NSSplitViewItem *) item
+- (void) insertSplitViewItem: (NSSplitViewItem *) splitViewItem
                      atIndex: (NSInteger) index
 {
-    NSViewController *viewController = [item viewController];
-
-    if (viewController == nil || index < 0 ||
-        index > (NSInteger) [_splitViewItems count])
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] invalid item %@ or index %ld",
-                            [self class], NSStringFromSelector(_cmd), item,
-                            (long) index];
-
-    [item retain];
-    // Detach from a previous parent first, which may shift our own indices.
-    if ([viewController parentViewController] != nil)
-        [viewController removeFromParentViewController];
-    if (index > (NSInteger) [_splitViewItems count])
-        index = [_splitViewItems count];
-
-    if (_splitViewItems == nil)
-        _splitViewItems = [[NSMutableArray alloc] init];
-    [_splitViewItems insertObject: item atIndex: index];
-    [super insertChildViewController: viewController atIndex: index];
-    if (_view != nil)
-        [self _addViewOfItemAtIndex: index];
-    [item release];
-}
-
-- (void) removeSplitViewItem: (NSSplitViewItem *) item {
-    NSUInteger index = [_splitViewItems indexOfObjectIdenticalTo: item];
-
-    if (index == NSNotFound)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] %@ is not an item of this controller",
-                            [self class], NSStringFromSelector(_cmd), item];
-
-    [item retain];
-    if (_view != nil) {
-        [[[item viewController] view] removeFromSuperview];
-        [[self splitView] adjustSubviews];
+    if (splitViewItem == nil) {
+        return;
     }
-    [_splitViewItems removeObjectAtIndex: index];
-    [super removeChildViewControllerAtIndex: index];
-    [item release];
+    [self splitViewItems]; // ensure the array exists
+    if (index < 0 || index > (NSInteger)[_splitViewItems count]) {
+        index = [_splitViewItems count];
+    }
+    [_splitViewItems insertObject: splitViewItem atIndex: index];
+    NSView *view = [[splitViewItem viewController] view];
+    if (view != nil) {
+        [[self splitView] insertArrangedSubview: view atIndex: index];
+        [view setHidden: [splitViewItem isCollapsed]];
+    }
 }
 
-- (void) insertChildViewController: (NSViewController *) child
-                           atIndex: (NSInteger) index
-{
-    [self insertSplitViewItem:
-                  [NSSplitViewItem splitViewItemWithViewController: child]
-                      atIndex: index];
+- (void) removeSplitViewItem: (NSSplitViewItem *) splitViewItem {
+    if (splitViewItem == nil || ![_splitViewItems containsObject: splitViewItem])
+    {
+        return;
+    }
+    NSView *view = [[splitViewItem viewController] view];
+    if (view != nil) {
+        [[self splitView] removeArrangedSubview: view];
+        [view removeFromSuperview];
+    }
+    [_splitViewItems removeObject: splitViewItem];
 }
 
-- (void) removeChildViewControllerAtIndex: (NSInteger) index {
-    [self removeSplitViewItem: [_splitViewItems objectAtIndex: index]];
-}
-
-- (NSSplitViewItem *) splitViewItemForViewController: (NSViewController *) viewController {
-    for (NSSplitViewItem *item in _splitViewItems)
-        if ([item viewController] == viewController)
-            return item;
-    return nil;
+- (void) viewDidLoad {
+    /* The split view is the controller's view; item views are added to it as
+       items are inserted. */
 }
 
 - (void) loadView {
-    [self setView: [self splitView]];
-    for (NSUInteger i = 0; i < [_splitViewItems count]; i++)
-        [self _addViewOfItemAtIndex: i];
+    if ([self nibName] != nil) {
+        [super loadView];
+    } else {
+        [self setView: [self splitView]];
+    }
+}
+
+- (NSSplitViewItem *) _itemForSubview: (NSView *) subview {
+    for (NSSplitViewItem *item in _splitViewItems) {
+        if ([[item viewController] view] == subview) {
+            return item;
+        }
+    }
+    return nil;
+}
+
+- (BOOL) splitView: (NSSplitView *) splitView
+        canCollapseSubview: (NSView *) subview
+{
+    return [[self _itemForSubview: subview] canCollapse];
+}
+
+- (BOOL) splitView: (NSSplitView *) splitView
+                 shouldCollapseSubview: (NSView *) subview
+        forDoubleClickOnDividerAtIndex: (NSInteger) index
+{
+    NSSplitViewItem *item = [self _itemForSubview: subview];
+    return [item canCollapse] &&
+           [item behavior] == NSSplitViewItemBehaviorSidebar;
+}
+
+- (BOOL) splitView: (NSSplitView *) splitView
+        shouldHideDividerAtIndex: (NSInteger) index
+{
+    return NO;
+}
+
+- (NSRect) splitView: (NSSplitView *) splitView
+           effectiveRect: (NSRect) proposedEffectiveRect
+            forDrawnRect: (NSRect) drawnRect
+        ofDividerAtIndex: (NSInteger) index
+{
+    return proposedEffectiveRect;
+}
+
+- (NSRect) splitView: (NSSplitView *) splitView
+        additionalEffectiveRectOfDividerAtIndex: (NSInteger) index
+{
+    return NSZeroRect;
+}
+
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    if ([item action] == @selector(toggleSidebar:)) {
+        for (NSSplitViewItem *splitItem in _splitViewItems) {
+            if ([splitItem behavior] == NSSplitViewItemBehaviorSidebar &&
+                [splitItem canCollapse]) {
+                return YES;
+            }
+        }
+        return NO;
+    }
+    return [super respondsToSelector: [item action]];
+}
+
+- (void) toggleSidebar: (id) sender {
+    for (NSSplitViewItem *splitItem in _splitViewItems) {
+        if ([splitItem behavior] == NSSplitViewItemBehaviorSidebar &&
+            [splitItem canCollapse]) {
+            [splitItem setCollapsed: ![splitItem isCollapsed]];
+            [[self splitView] adjustSubviews];
+            return;
+        }
+    }
 }
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector

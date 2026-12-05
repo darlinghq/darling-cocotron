@@ -19,42 +19,44 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSSavePanel.h>
 
-NS_ASSUME_NONNULL_BEGIN
-
 @interface NSOpenPanel : NSSavePanel {
     NSArray *_filenames;
     BOOL _allowsMultipleSelection;
     BOOL _canChooseDirectories;
     BOOL _canChooseFiles;
     BOOL _resolvesAliases;
+    BOOL _accessoryViewDisclosed;
 }
 
 + (NSOpenPanel *) openPanel;
 
 - (NSArray *) filenames;
-- (NSArray<NSURL *> *) URLs;
+- (NSArray *) URLs;
 
-- (NSInteger) runModalForDirectory: (nullable NSString *) directory
-                              file: (nullable NSString *) file
-                             types: (nullable NSArray *) types;
-- (NSModalResponse) runModalForTypes: (nullable NSArray *) types;
+- (NSInteger) runModalForDirectory: (NSString *) directory
+                              file: (NSString *) file
+                             types: (NSArray *) types;
+- (NSInteger) runModalForTypes: (NSArray *) types;
 
-@property(nonatomic) BOOL allowsMultipleSelection;
-@property(nonatomic) BOOL canChooseDirectories;
-@property(nonatomic) BOOL canChooseFiles;
-@property(nonatomic) BOOL resolvesAliases;
-// Whether the open panel shows its accessory view; NO until the user presses the panel's Options button or this is set.
-@property(getter=isAccessoryViewDisclosed) BOOL accessoryViewDisclosed API_AVAILABLE(macos(10.11));
+- (BOOL) allowsMultipleSelection;
+- (BOOL) canChooseDirectories;
+- (BOOL) canChooseFiles;
+- (BOOL) resolvesAliases;
 
+- (void) setAllowsMultipleSelection: (BOOL) flag;
+- (void) setCanChooseDirectories: (BOOL) flag;
+- (void) setCanChooseFiles: (BOOL) flag;
+- (void) setResolvesAliases: (BOOL) value;
 
-- (void) beginSheetForDirectory: (nullable NSString *) path
-                           file: (nullable NSString *) name
-                          types: (nullable NSArray *) fileTypes
-                 modalForWindow: (nullable NSWindow *) docWindow
-                  modalDelegate: (nullable id) modalDelegate
-                 didEndSelector: (nullable SEL) didEndSelector
-                    contextInfo: (nullable void *) contextInfo;
+- (BOOL) isAccessoryViewDisclosed;
+- (void) setAccessoryViewDisclosed: (BOOL) flag;
+
+- (void) beginSheetForDirectory: (NSString *) path
+                           file: (NSString *) name
+                          types: (NSArray *) fileTypes
+                 modalForWindow: (NSWindow *) docWindow
+                  modalDelegate: (id) modalDelegate
+                 didEndSelector: (SEL) didEndSelector
+                    contextInfo: (void *) contextInfo;
 
 @end
-
-NS_ASSUME_NONNULL_END

@@ -1,949 +1,1014 @@
-/*
- * Copyright (C) 2026 Darling Developers
- */
-#import "NSAssetCatalog.h"
-#import "NSSVGRenderer.h"
+#import <AppKit/NSAssetCatalog.h>
+
 #import <AppKit/NSBitmapImageRep.h>
-#import <AppKit/NSCustomImageRep.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSImage.h>
-#import <AppKit/NSPDFImageRep.h>
-#include <compression.h>
-#include <math.h>
-#include <stdio.h>
+
+#include <lzfse.h>
+#include <zlib.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-// A compiled asset catalog is a BOM store: a big-endian header, a block index,
-// named variables and B-trees. In it, FACETKEYS maps asset names to attribute
-// lists (attribute 17 is the rendition identifier), KEYFORMAT lists the
-// attribute order of rendition keys, APPEARANCEKEYS names appearance values,
-// and RENDITIONS maps keys to "CTSI" renditions. A color rendition (layout
-// 1009) carries a "COLR" record: a tag, a version, the color space (the low
-// byte of the third word), the component count and the components as
-// little-endian doubles.
-// Layout reference: the BSD-licensed libbom/libcar format headers of xcbuild;
-// the color space numbers and component layout were checked against catalogs
-// compiled from our own inputs.
-//
-// Image renditions, as found in catalogs that actool compiled from our own
-// images (tests/fixtures/assetcatalog):
-//  - The rendition header gives flags (bits 3-4: 1 for a template image), the
-//    pixel size, the scale times 100 and the pixel format: "ARGB" (premultiplied
-//    BGRA bytes), "GA8 " (premultiplied gray and alpha bytes) or "PDF ".
-//  - A bitmap rendition's data is a "MLEC" record: a version, the compression
-//    and a length (or, when the data is in "KCBC" chunks, their count). Chunks
-//    have a 20 byte header ending in the row count and the compressed length.
-//    The pixels are rows of a stride that is the decoded length over the height.
-//  - Compression 4 is LZFSE. Compression 1 is a run-length encoding: three
-//    words (a format code, the width, the height), the offset of each row's
-//    runs, and the runs: a word count, with the top bit set for a run of one
-//    pixel value repeated, clear for that many pixel values.
-//  - Small images are packed into shared "ZZZZPackedAsset" renditions (layout
-//    1004); an image's own rendition (layout 1003) then has a link record
-//    (TLV 1010, starting with the bytes "KLNI") with the frame within the
-//    packed image (bottom-left origin) and the attribute/value pairs of the
-//    packed rendition's key.
-//  - A PDF rendition (layout 9) holds the PDF in a "DWAR" record after a flags
-//    word and a length.
-
 enum {
-    AttributeAppearance = 7,
-    AttributeScale = 12,
-    AttributeIdentifier = 17,
-    AttributeDisplayGamut = 24,
-    AttributeGlyphWeight = 26,
-    AttributeGlyphSize = 27,
-    RenditionLayoutPDF = 9,
-    RenditionLayoutInternalLink = 1003,
-    RenditionLayoutPackedImage = 1004,
-    RenditionLayoutColor = 1009,
-    TLVInternalLink = 1010,
-    CompressionNone = 0,
-    CompressionRunLength = 1,
-    CompressionLZFSE = 4,
-    CompressionDeepmap2 = 11,
-    PixelFormatARGB = 0x41524742,
-    PixelFormatGA8 = 0x47413820,
-    PixelFormatPDF = 0x50444620,
-    PixelFormatSVG = 0x53564720,
-    PixelFormatJPEG = 0x4a504547,
-    MaxImageSide = 16384,
-    RenditionHeaderSize = 184,
-    MaxTreeDepth = 32,
+    NSAssetCatalogCSIHeaderSize = 184,
+    NSAssetCatalogAttributeAppearance = 7,
+    NSAssetCatalogLayoutInternalLink = 1003,
+    NSAssetCatalogLayoutColor = 1009,
+    NSAssetCatalogTLVInternalLink = 0x3f2,
+    NSAssetCatalogCompressionRaw = 0,
+    NSAssetCatalogCompressionRLE = 1,
+    NSAssetCatalogCompressionZIP = 2,
+    NSAssetCatalogCompressionLZVN = 3,
+    NSAssetCatalogCompressionLZFSE = 4
 };
 
-typedef struct {
-    const uint8_t *bytes;
-    size_t length;
-} Span;
-
-typedef struct {
-    Span file;
-    Span index;
-    uint32_t blockCount;
-} BOMStore;
-
-static uint32_t be32(const uint8_t *p) {
-    return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | p[3];
+static BOOL NSAssetCatalogHasRange(NSData *data, NSUInteger offset,
+                                  NSUInteger length) {
+    return offset <= [data length] && length <= [data length] - offset;
 }
 
-static uint16_t le16(const uint8_t *p) {
-    return (uint16_t) (p[0] | (p[1] << 8));
+static uint16_t NSAssetCatalogReadBE16(const uint8_t *bytes) {
+    return ((uint16_t)bytes[0] << 8) | (uint16_t)bytes[1];
 }
 
-static uint32_t le32(const uint8_t *p) {
-    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+static uint32_t NSAssetCatalogReadBE32(const uint8_t *bytes) {
+    return ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
+           ((uint32_t)bytes[2] << 8) | (uint32_t)bytes[3];
 }
 
-static double leDouble(const uint8_t *p) {
-    uint64_t bits = 0;
-    for (int i = 7; i >= 0; i--)
-        bits = (bits << 8) | p[i];
-    double value;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
+static uint16_t NSAssetCatalogReadLE16(const uint8_t *bytes) {
+    return ((uint16_t)bytes[1] << 8) | (uint16_t)bytes[0];
 }
 
-static BOOL spanWithin(Span outer, size_t offset, size_t length, Span *out) {
-    if (offset > outer.length || length > outer.length - offset)
+static uint32_t NSAssetCatalogReadLE32(const uint8_t *bytes) {
+    return ((uint32_t)bytes[3] << 24) | ((uint32_t)bytes[2] << 16) |
+           ((uint32_t)bytes[1] << 8) | (uint32_t)bytes[0];
+}
+
+static void NSAssetCatalogWriteLE16(uint8_t *bytes, uint16_t value) {
+    bytes[0] = (uint8_t)(value & 0xff);
+    bytes[1] = (uint8_t)(value >> 8);
+}
+
+// CSI pixel formats are four-character codes stored as little-endian integers
+// ("GA8 " is " 8AG" in the file); accept either byte order.
+static BOOL NSAssetCatalogPixelFormatIs(const uint8_t *bytes,
+                                        const char *fourcc) {
+    if (memcmp(bytes, fourcc, 4) == 0)
+        return YES;
+    return bytes[0] == (uint8_t)fourcc[3] && bytes[1] == (uint8_t)fourcc[2] &&
+           bytes[2] == (uint8_t)fourcc[1] && bytes[3] == (uint8_t)fourcc[0];
+}
+
+static BOOL NSAssetCatalogSizeForPixels(NSUInteger width, NSUInteger height,
+                                        NSUInteger bytesPerPixel,
+                                        NSUInteger *sizeOut) {
+    if (width == 0 || height == 0 || bytesPerPixel == 0 ||
+        width > NSUIntegerMax / bytesPerPixel)
         return NO;
-    out->bytes = outer.bytes + offset;
-    out->length = length;
+    NSUInteger rowBytes = width * bytesPerPixel;
+    if (height > NSUIntegerMax / rowBytes)
+        return NO;
+    if (sizeOut != NULL)
+        *sizeOut = rowBytes * height;
     return YES;
 }
 
-static BOOL spanFrom(Span outer, size_t offset, Span *out) {
-    return offset <= outer.length && spanWithin(outer, offset, outer.length - offset, out);
-}
-
-static BOOL bomOpen(Span file, BOMStore *bom) {
-    Span index;
-    if (file.length < 32 || memcmp(file.bytes, "BOMStore", 8) != 0)
-        return NO;
-    if (!spanWithin(file, be32(file.bytes + 16), be32(file.bytes + 20), &index) || index.length < 4)
-        return NO;
-    bom->file = file;
-    bom->index = index;
-    bom->blockCount = be32(index.bytes);
-    if (bom->blockCount > (index.length - 4) / 8)
-        bom->blockCount = (uint32_t) ((index.length - 4) / 8);
-    return YES;
-}
-
-static BOOL bomBlock(const BOMStore *bom, uint32_t number, Span *out) {
-    if (number >= bom->blockCount)
-        return NO;
-    const uint8_t *entry = bom->index.bytes + 4 + 8 * (size_t) number;
-    return spanWithin(bom->file, be32(entry), be32(entry + 4), out);
-}
-
-static BOOL bomVariable(const BOMStore *bom, const char *name, Span *out) {
-    Span vars;
-    if (!spanFrom(bom->file, be32(bom->file.bytes + 24), &vars) || vars.length < 4)
-        return NO;
-    uint32_t count = be32(vars.bytes);
-    size_t position = 4, nameLength = strlen(name);
-    for (uint32_t i = 0; i < count && position + 5 <= vars.length; i++) {
-        uint32_t block = be32(vars.bytes + position);
-        size_t length = vars.bytes[position + 4];
-        if (position + 5 + length > vars.length)
-            return NO;
-        if (length == nameLength && memcmp(vars.bytes + position + 5, name, length) == 0)
-            return bomBlock(bom, block, out);
-        position += 5 + length;
-    }
-    return NO;
-}
-
-typedef void (^LeafHandler)(Span key, Span value);
-
-// Calls the handler for every entry of a tree's leaves, in order: down the first child of each inner node to
-// the first leaf, then along the leaves' forward links. An inner node's own count is not used. A chain that loops
-// or runs through overlapping blocks is cut off: a walk makes at most as many leaf visits as the store has blocks,
-// and reads at most one entry per 8 bytes of the file, which a well-formed tree stays under.
-static void bomWalk(const BOMStore *bom, uint32_t node, LeafHandler handler) {
-    Span n;
-    for (int depth = 0;; depth++) {
-        if (depth > MaxTreeDepth || !bomBlock(bom, node, &n) || n.length < 12)
-            return;
-        if ((n.bytes[0] << 8 | n.bytes[1]) != 0)
-            break;
-        if (n.length < 20)
-            return;
-        node = be32(n.bytes + 12);
-    }
-    size_t budget = bom->file.length / 8;
-    for (uint32_t visits = 0; visits < bom->blockCount && budget > 0; visits++) {
-        size_t count = n.bytes[2] << 8 | n.bytes[3];
-        if (count > (n.length - 12) / 8)
-            count = (n.length - 12) / 8;
-        if (count > budget)
-            count = budget;
-        budget -= count;
-        for (size_t i = 0; i < count; i++) {
-            const uint8_t *entry = n.bytes + 12 + 8 * i;
-            Span key, value;
-            if (bomBlock(bom, be32(entry + 4), &key) && bomBlock(bom, be32(entry), &value))
-                handler(key, value);
-        }
-        uint32_t forward = be32(n.bytes + 4);
-        if (forward == 0 || !bomBlock(bom, forward, &n) || n.length < 12 || (n.bytes[0] << 8 | n.bytes[1]) == 0)
-            return;
-    }
-}
-
-static BOOL bomTree(const BOMStore *bom, const char *name, LeafHandler handler) {
-    Span tree;
-    if (!bomVariable(bom, name, &tree) || tree.length < 12 || memcmp(tree.bytes, "tree", 4) != 0)
-        return NO;
-    bomWalk(bom, be32(tree.bytes + 8), handler);
-    return YES;
-}
-
-
-@implementation NSAssetCatalogColor
+@interface NSAssetCatalog (Private)
+- (id)initWithData:(NSData *)data;
+- (NSData *)_blockForIndex:(NSUInteger)index;
+- (NSArray *)_treeRowsNamed:(NSString *)name;
+- (NSData *)_renditionForAttributes:(NSDictionary *)attributes
+                              scale:(CGFloat)scale;
+- (NSData *)_renditionForTokenBytes:(const uint8_t *)bytes
+                             length:(NSUInteger)length;
+- (NSData *)_decodedPixelsForRendition:(NSData *)rendition
+                                 depth:(NSUInteger)depth
+                                 width:(NSUInteger *)widthOut
+                                height:(NSUInteger *)heightOut
+                                flags:(uint32_t *)flagsOut;
+- (NSArray *)_renditionsForAttributes:(NSDictionary *)attributes
+                                scale:(CGFloat)scale;
+- (NSBitmapImageRep *)_bitmapImageRepForRendition:(NSData *)rendition
+                                            scale:(CGFloat)scale
+                                            flags:(uint32_t *)flagsOut;
+- (NSBitmapImageRep *)_bitmapImageRepForName:(NSString *)name
+                                       scale:(CGFloat)scale
+                                       flags:(uint32_t *)flagsOut;
 @end
-
-static NSAssetCatalogColor *colorFromRecord(Span record, BOOL dark) {
-    if (record.length < 16 || memcmp(record.bytes, "RLOC", 4) != 0)
-        return nil;
-    uint32_t space = le32(record.bytes + 8) & 0xff;
-    uint32_t count = le32(record.bytes + 12);
-    if (count == 0 || count > 4 || count > (record.length - 16) / 8)
-        return nil;
-    if (space != NSAssetCatalogColorSpaceSRGB && space != NSAssetCatalogColorSpaceGrayGamma22 &&
-        space != NSAssetCatalogColorSpaceDisplayP3)
-        return nil;
-    if (space == NSAssetCatalogColorSpaceGrayGamma22 ? count != 2 : count != 4)
-        return nil;
-
-    NSAssetCatalogColor *color = [[[NSAssetCatalogColor alloc] init] autorelease];
-    color->colorSpace = space;
-    color->dark = dark;
-    color->componentCount = count;
-    for (uint32_t i = 0; i < count; i++)
-        color->components[i] = leDouble(record.bytes + 16 + 8 * i);
-    return color;
-}
-
-// name -> NSArray of NSAssetCatalogColor (empty if the file isn't a readable catalog).
-static NSDictionary *parseCatalogColors(NSData *data) {
-    BOMStore bom;
-    NSMutableDictionary *colors = [NSMutableDictionary dictionary];
-    if (!bomOpen((Span) { [data bytes], [data length] }, &bom))
-        return colors;
-
-    Span keyFormat;
-    if (!bomVariable(&bom, "KEYFORMAT", &keyFormat) || keyFormat.length < 12 || memcmp(keyFormat.bytes, "tmfk", 4) != 0)
-        return colors;
-    uint32_t attributeCount = le32(keyFormat.bytes + 8);
-    if (attributeCount > (keyFormat.length - 12) / 4)
-        return colors;
-    long appearanceSlot = -1, identifierSlot = -1, gamutSlot = -1;
-    for (uint32_t i = 0; i < attributeCount; i++) {
-        uint32_t attribute = le32(keyFormat.bytes + 12 + 4 * i);
-        if (attribute == AttributeAppearance) appearanceSlot = i;
-        if (attribute == AttributeIdentifier) identifierSlot = i;
-        if (attribute == AttributeDisplayGamut) gamutSlot = i;
-    }
-    if (identifierSlot < 0)
-        return colors;
-
-    NSMutableSet *darkAppearances = [NSMutableSet set];
-    bomTree(&bom, "APPEARANCEKEYS", ^(Span key, Span value) {
-        if (value.length >= 2 && key.length >= 4 && memmem(key.bytes, key.length, "Dark", 4) != NULL)
-            [darkAppearances addObject: [NSNumber numberWithUnsignedShort: le16(value.bytes)]];
-    });
-
-    // identifier -> [default appearance value, dark value]; where a catalog has several gamut variants of
-    // one appearance the standard gamut wins.
-    NSMutableDictionary *byIdentifier = [NSMutableDictionary dictionary];
-    NSMutableDictionary *gamuts = [NSMutableDictionary dictionary];
-    bomTree(&bom, "RENDITIONS", ^(Span key, Span value) {
-        size_t slots = key.length / 2;
-        if ((size_t) identifierSlot >= slots || value.length < RenditionHeaderSize || memcmp(value.bytes, "ISTC", 4) != 0 ||
-            le16(value.bytes + 36) != RenditionLayoutColor)
-            return;
-        Span record;
-        if (!spanFrom(value, RenditionHeaderSize + (size_t) le32(value.bytes + 168), &record))
-            return;
-        BOOL dark = appearanceSlot >= 0 && (size_t) appearanceSlot < slots &&
-                    [darkAppearances containsObject: [NSNumber numberWithUnsignedShort: le16(key.bytes + 2 * appearanceSlot)]];
-        NSAssetCatalogColor *color = colorFromRecord(record, dark);
-        if (color == nil)
-            return;
-        uint16_t gamut = (gamutSlot >= 0 && (size_t) gamutSlot < slots) ? le16(key.bytes + 2 * gamutSlot) : 0;
-        NSNumber *identifier = [NSNumber numberWithUnsignedShort: le16(key.bytes + 2 * identifierSlot)];
-        NSMutableArray *values = [byIdentifier objectForKey: identifier];
-        if (values == nil) {
-            values = [NSMutableArray array];
-            [byIdentifier setObject: values forKey: identifier];
-        }
-        NSNumber *variant = [NSNumber numberWithUnsignedLong: (unsigned long) [identifier unsignedShortValue] * 2 + dark];
-        for (NSUInteger i = 0; i < [values count]; i++) {
-            if (((NSAssetCatalogColor *) [values objectAtIndex: i])->dark != dark)
-                continue;
-            if (gamut < [[gamuts objectForKey: variant] unsignedShortValue]) {
-                [values replaceObjectAtIndex: i withObject: color];
-                [gamuts setObject: [NSNumber numberWithUnsignedShort: gamut] forKey: variant];
-            }
-            return;
-        }
-        [values addObject: color];
-        [gamuts setObject: [NSNumber numberWithUnsignedShort: gamut] forKey: variant];
-    });
-
-    bomTree(&bom, "FACETKEYS", ^(Span key, Span value) {
-        if (value.length < 6)
-            return;
-        size_t count = le16(value.bytes + 4);
-        if (count > (value.length - 6) / 4)
-            return;
-        for (size_t i = 0; i < count; i++) {
-            const uint8_t *pair = value.bytes + 6 + 4 * i;
-            if (le16(pair) != AttributeIdentifier)
-                continue;
-            NSArray *values = [byIdentifier objectForKey: [NSNumber numberWithUnsignedShort: le16(pair + 2)]];
-            NSString *name = [[[NSString alloc] initWithBytes: key.bytes length: key.length encoding: NSUTF8StringEncoding] autorelease];
-            if ([values count] == 0 || name == nil)
-                continue;
-            // The default appearance's value first.
-            NSArray *sorted = [values sortedArrayUsingComparator: ^NSComparisonResult(NSAssetCatalogColor *a, NSAssetCatalogColor *b) {
-                return a->dark == b->dark ? NSOrderedSame : (a->dark ? NSOrderedDescending : NSOrderedAscending);
-            }];
-            [colors setObject: sorted forKey: name];
-        }
-    });
-    return colors;
-}
-
-// The SVG document of a vector rendition's payload: plain text, or LZFSE compressed ("bvx").
-static NSData *svgDocument(Span payload) {
-    if (payload.length >= 4 && memcmp(payload.bytes, "bvx", 3) == 0) {
-        size_t expected = payload.length >= 8 ? le32(payload.bytes + 4) : 0;
-        if (expected == 0 || expected > 16 * 1024 * 1024)
-            expected = 65536;
-        NSMutableData *decoded = [NSMutableData dataWithLength: expected];
-        size_t produced = compression_decode_buffer([decoded mutableBytes], expected,
-                                                    payload.bytes, payload.length, NULL, COMPRESSION_LZFSE);
-        if (produced == 0)
-            return nil;
-        [decoded setLength: produced];
-        return decoded;
-    }
-    return [NSData dataWithBytes: payload.bytes length: payload.length];
-}
-
-// One rendition of an image: its key (attribute values in KEYFORMAT order) and value.
-@interface NSAssetCatalogRendition : NSObject {
-@public
-    Span key;
-    Span value;
-}
-@end
-
-@implementation NSAssetCatalogRendition
-@end
-
-typedef struct {
-    long slots[32]; // attribute -> key slot, -1 if absent
-} KeyFormat;
-
-static BOOL readKeyFormat(const BOMStore *bom, KeyFormat *format) {
-    Span keyFormat;
-    for (int i = 0; i < 32; i++)
-        format->slots[i] = -1;
-    if (!bomVariable(bom, "KEYFORMAT", &keyFormat) || keyFormat.length < 12 || memcmp(keyFormat.bytes, "tmfk", 4) != 0)
-        return NO;
-    uint32_t count = le32(keyFormat.bytes + 8);
-    if (count > (keyFormat.length - 12) / 4)
-        return NO;
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t attribute = le32(keyFormat.bytes + 12 + 4 * i);
-        if (attribute < 32)
-            format->slots[attribute] = i;
-    }
-    return YES;
-}
-
-static uint16_t keyAttribute(const KeyFormat *format, Span key, unsigned attribute) {
-    long slot = attribute < 32 ? format->slots[attribute] : -1;
-    if (slot < 0 || (size_t) slot >= key.length / 2)
-        return 0;
-    return le16(key.bytes + 2 * slot);
-}
-
-// The TLV entry of the given tag in a rendition, between the header and the data.
-static BOOL renditionTLV(Span rendition, uint32_t tag, Span *out) {
-    Span tlv;
-    if (!spanWithin(rendition, RenditionHeaderSize, le32(rendition.bytes + 168), &tlv))
-        return NO;
-    size_t position = 0;
-    while (position + 8 <= tlv.length) {
-        uint32_t entryTag = le32(tlv.bytes + position), length = le32(tlv.bytes + position + 4);
-        if (length > tlv.length - position - 8)
-            return NO;
-        if (entryTag == tag)
-            return spanWithin(tlv, position + 8, length, out);
-        position += 8 + length;
-    }
-    return NO;
-}
-
-static BOOL renditionData(Span rendition, Span *out) {
-    return spanFrom(rendition, RenditionHeaderSize + (size_t) le32(rendition.bytes + 168), out);
-}
-
-static size_t bytesPerPixel(uint32_t pixelFormat) {
-    return pixelFormat == PixelFormatARGB ? 4 : pixelFormat == PixelFormatGA8 ? 2 : 0;
-}
-
-// Run-length encoded rows into rows of width * pixelSize bytes.
-static NSMutableData *decodeRunLength(Span data, size_t pixelSize, uint32_t width, uint32_t height) {
-    if (data.length < 12 || le32(data.bytes + 4) != width || le32(data.bytes + 8) != height ||
-        (size_t) height > (data.length - 12) / 4)
-        return nil;
-    size_t stride = (size_t) width * pixelSize;
-    NSMutableData *result = [NSMutableData dataWithLength: stride * height];
-    uint8_t *pixels = [result mutableBytes];
-    for (uint32_t row = 0; row < height; row++) {
-        size_t position = le32(data.bytes + 12 + 4 * (size_t) row);
-        uint8_t *out = pixels + stride * row;
-        size_t filled = 0;
-        while (filled < width) {
-            if (position + 4 > data.length)
-                return nil;
-            uint32_t word = le32(data.bytes + position);
-            size_t count = word & 0x7fffffff;
-            BOOL repeat = (word & 0x80000000) != 0;
-            position += 4;
-            if (count == 0 || count > width - filled)
-                return nil;
-            size_t length = repeat ? pixelSize : count * pixelSize;
-            if (position + length > data.length)
-                return nil;
-            if (repeat) {
-                for (size_t i = 0; i < count; i++)
-                    memcpy(out + (filled + i) * pixelSize, data.bytes + position, pixelSize);
-            } else {
-                memcpy(out + filled * pixelSize, data.bytes + position, length);
-            }
-            position += length;
-            filled += count;
-        }
-    }
-    return result;
-}
-
-static BOOL appendLZFSE(NSMutableData *output, Span input, size_t expected) {
-    if (expected == 0 || expected > (size_t) MaxImageSide * MaxImageSide * 4)
-        return NO;
-    size_t start = [output length];
-    [output setLength: start + expected];
-    size_t produced = compression_decode_buffer((uint8_t *) [output mutableBytes] + start, expected, input.bytes, input.length,
-                                                NULL, COMPRESSION_LZFSE);
-    [output setLength: start + produced];
-    return produced > 0;
-}
-
-// The pixels of a bitmap rendition, rows top first, and their stride; nil if
-// the rendition is not a bitmap this reader understands.
-static NSData *decodeBitmapPixels(Span rendition, size_t *strideOut) {
-    uint32_t width = le32(rendition.bytes + 12), height = le32(rendition.bytes + 16);
-    size_t pixelSize = bytesPerPixel(le32(rendition.bytes + 24));
-    Span data;
-    if (pixelSize == 0 || width == 0 || height == 0 || width > MaxImageSide || height > MaxImageSide ||
-        !renditionData(rendition, &data) || data.length < 16 || memcmp(data.bytes, "MLEC", 4) != 0)
-        return nil;
-    uint32_t compression = le32(data.bytes + 8), lengthOrCount = le32(data.bytes + 12);
-    Span body;
-    spanFrom(data, 16, &body);
-    // Generous room for row padding: a stride rounded up to 64 bytes.
-    size_t bound = ((size_t) width * pixelSize + 63) / 64 * 64 * height;
-
-    NSMutableData *pixels = nil;
-    if (compression == CompressionRunLength) {
-        pixels = decodeRunLength(body, pixelSize, width, height);
-    } else if (compression == CompressionLZFSE || compression == CompressionNone) {
-        pixels = [NSMutableData data];
-        if (body.length >= 4 && memcmp(body.bytes, "KCBC", 4) == 0) {
-            size_t position = 0;
-            for (uint32_t i = 0; i < lengthOrCount; i++) {
-                Span chunk;
-                if (!spanWithin(body, position, 20, &chunk) || memcmp(chunk.bytes, "KCBC", 4) != 0)
-                    return nil;
-                uint32_t length = le32(chunk.bytes + 16);
-                if (!spanWithin(body, position + 20, length, &chunk))
-                    return nil;
-                if (compression == CompressionNone)
-                    [pixels appendBytes: chunk.bytes length: chunk.length];
-                else if (!appendLZFSE(pixels, chunk, bound - [pixels length]))
-                    return nil;
-                position += 20 + length;
-            }
-        } else {
-            Span stream;
-            if (!spanWithin(body, 0, MIN((size_t) lengthOrCount, body.length), &stream))
-                return nil;
-            if (compression == CompressionNone)
-                [pixels appendBytes: stream.bytes length: stream.length];
-            else if (!appendLZFSE(pixels, stream, bound))
-                return nil;
-        }
-    } else if (compression == CompressionDeepmap2) {
-        if (body.length < 32 || memcmp(body.bytes + 16, "dmp2", 4) != 0)
-            return nil;
-        uint32_t payloadLen = le32(body.bytes + 28);
-        Span stream;
-        if (!spanWithin(body, 32, payloadLen, &stream))
-            return nil;
-        if (body.bytes[20] == 2 && pixelSize == 2) {
-            size_t planeBound = (size_t) width * height * 4 + height + 4096;
-            NSMutableData *raw = [NSMutableData data];
-            if (!appendLZFSE(raw, stream, planeBound) || [raw length] < (size_t) width * height)
-                return nil;
-            // Only the alpha plane, the first, is read. The planes after it hold the grey of the pixels, which
-            // are all zero for black images (the template images this form is used for); a catalog with grey
-            // that varies is not decoded rather than shown with the wrong pixels.
-            const uint8_t *rawBytes = [raw bytes];
-            for (size_t i = (size_t) width * height; i < [raw length]; i++)
-                if (rawBytes[i] != 0)
-                    return nil;
-            pixels = [NSMutableData dataWithLength: (size_t) width * height * 2];
-            const uint8_t *alpha = [raw bytes];
-            uint8_t *out = [pixels mutableBytes];
-            for (size_t i = 0; i < (size_t) width * height; i++) {
-                out[i * 2] = 0;
-                out[i * 2 + 1] = alpha[i];
-            }
-        } else {
-            pixels = [NSMutableData data];
-            if (!appendLZFSE(pixels, stream, bound))
-                return nil;
-        }
-    }
-    if (pixels == nil || [pixels length] % height != 0 || [pixels length] / height < (size_t) width * pixelSize)
-        return nil;
-    *strideOut = [pixels length] / height;
-    return pixels;
-}
-
-// An NSBitmapImageRep of the given region of the pixels, converted to RGBA.
-static NSBitmapImageRep *bitmapFromPixels(NSData *pixels, size_t stride, uint32_t pixelFormat, uint32_t x, uint32_t y,
-                                          uint32_t width, uint32_t height, CGFloat scale) {
-    size_t pixelSize = bytesPerPixel(pixelFormat);
-    if (pixelSize == 0 || width == 0 || height == 0 || x + (size_t) width > stride / pixelSize ||
-        (size_t) (y + height) * stride > [pixels length])
-        return nil;
-    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
-                                                                     pixelsWide: width
-                                                                     pixelsHigh: height
-                                                                  bitsPerSample: 8
-                                                                samplesPerPixel: 4
-                                                                       hasAlpha: YES
-                                                                       isPlanar: NO
-                                                                 colorSpaceName: NSDeviceRGBColorSpace
-                                                                    bytesPerRow: width * 4
-                                                                   bitsPerPixel: 32] autorelease];
-    uint8_t *out = [rep bitmapData];
-    const uint8_t *in = [pixels bytes];
-    for (uint32_t row = 0; row < height; row++) {
-        const uint8_t *source = in + (size_t) (y + row) * stride + (size_t) x * pixelSize;
-        uint8_t *target = out + (size_t) row * width * 4;
-        for (uint32_t column = 0; column < width; column++, source += pixelSize, target += 4) {
-            if (pixelFormat == PixelFormatARGB) {
-                target[0] = source[2];
-                target[1] = source[1];
-                target[2] = source[0];
-                target[3] = source[3];
-            } else {
-                target[0] = target[1] = target[2] = source[0];
-                target[3] = source[1];
-            }
-        }
-    }
-    [rep setSize: NSMakeSize(width / scale, height / scale)];
-    return rep;
-}
 
 @implementation NSAssetCatalog
 
-- (void) _indexImages {
-    if (_renditions != nil)
-        return;
-    NSMutableDictionary *identifiers = [NSMutableDictionary dictionary];
-    NSMutableDictionary *renditions = [NSMutableDictionary dictionary];
-    BOMStore bom;
-    KeyFormat format;
-    if (_data != nil && bomOpen((Span) { [_data bytes], [_data length] }, &bom) && readKeyFormat(&bom, &format)) {
-        bomTree(&bom, "FACETKEYS", ^(Span key, Span value) {
-            if (value.length < 6)
-                return;
-            size_t count = le16(value.bytes + 4);
-            if (count > (value.length - 6) / 4)
-                return;
-            for (size_t i = 0; i < count; i++) {
-                const uint8_t *pair = value.bytes + 6 + 4 * i;
-                if (le16(pair) != AttributeIdentifier)
-                    continue;
-                NSString *name = [[[NSString alloc] initWithBytes: key.bytes length: key.length encoding: NSUTF8StringEncoding] autorelease];
-                if (name != nil)
-                    [identifiers setObject: [NSNumber numberWithUnsignedShort: le16(pair + 2)] forKey: name];
-            }
-        });
-        bomTree(&bom, "RENDITIONS", ^(Span key, Span value) {
-            if (value.length < RenditionHeaderSize || memcmp(value.bytes, "ISTC", 4) != 0)
-                return;
-            NSAssetCatalogRendition *rendition = [[[NSAssetCatalogRendition alloc] init] autorelease];
-            rendition->key = key;
-            rendition->value = value;
-            NSNumber *identifier = [NSNumber numberWithUnsignedShort: keyAttribute(&format, key, AttributeIdentifier)];
-            uint16_t layout = le16(value.bytes + 36);
-            if (layout == RenditionLayoutPackedImage)
-                identifier = [NSNumber numberWithInt: -1];
-            NSMutableArray *list = [renditions objectForKey: identifier];
-            if (list == nil) {
-                list = [NSMutableArray array];
-                [renditions setObject: list forKey: identifier];
-            }
-            [list addObject: rendition];
-        });
+// The bundle's Assets.car, read once per path; nil when it has none.
++ (NSAssetCatalog *)_catalogForBundle:(NSBundle *)bundle {
+    static NSMutableDictionary *cache = nil;
+    NSString *path = [bundle pathForResource: @"Assets" ofType: @"car"];
+
+    if (path == nil)
+        return nil;
+    @synchronized([NSAssetCatalog class]) {
+        if (cache == nil)
+            cache = [[NSMutableDictionary alloc] init];
+        id catalog = [cache objectForKey: path];
+        if (catalog == nil) {
+            catalog = [NSAssetCatalog catalogWithPath: path];
+            [cache setObject: (catalog != nil ? catalog : [NSNull null]) forKey: path];
+        }
+        return catalog == [NSNull null] ? nil : catalog;
     }
-    _identifiers = [identifiers copy];
-    _renditions = [renditions copy];
-    _packedImages = [[NSMutableDictionary alloc] init];
 }
 
-- (BOOL) _keyFormat: (KeyFormat *) format {
-    BOMStore bom;
-    return _data != nil && bomOpen((Span) { [_data bytes], [_data length] }, &bom) && readKeyFormat(&bom, format);
++ (NSImage *)imageNamed:(NSString *)name inBundles:(NSArray *)bundles {
+    if (name == nil)
+        return nil;
+    for (NSBundle *bundle in bundles) {
+        NSImage *result = [[self _catalogForBundle: bundle] imageNamed: name];
+        if (result != nil)
+            return result;
+    }
+    return nil;
 }
 
-// The bitmap of an internal link: the frame of the packed rendition whose key
-// has the attribute values the link lists.
-- (NSBitmapImageRep *) _linkedBitmap: (Span) rendition format: (const KeyFormat *) format scale: (CGFloat) scale {
-    Span link;
-    if (!renditionTLV(rendition, TLVInternalLink, &link) || link.length < 30 || memcmp(link.bytes, "KLNI", 4) != 0)
++ (NSColor *)colorNamed:(NSString *)name inBundles:(NSArray *)bundles {
+    if (name == nil)
         return nil;
-    uint32_t x = le32(link.bytes + 8), y = le32(link.bytes + 12), width = le32(link.bytes + 16), height = le32(link.bytes + 20);
-    uint32_t keyLength = le32(link.bytes + 26);
-    Span pairs;
-    if (!spanWithin(link, 30, keyLength, &pairs))
+    for (NSBundle *bundle in bundles) {
+        NSColor *result = [[self _catalogForBundle: bundle] colorNamed: name];
+        if (result != nil)
+            return result;
+    }
+    return nil;
+}
+
++ (NSAssetCatalog *)catalogWithPath:(NSString *)carPath {
+    if (carPath == nil)
         return nil;
 
-    uint32_t expectedFormat = le32(rendition.bytes + 24);
-    NSAssetCatalogRendition *packed = nil;
-    for (NSAssetCatalogRendition *candidate in [_renditions objectForKey: [NSNumber numberWithInt: -1]]) {
-        if (le32(candidate->value.bytes + 24) != expectedFormat)
+    NSData *data = [NSData dataWithContentsOfFile:carPath];
+    if (data == nil)
+        return nil;
+
+    return [[[self alloc] initWithData:data] autorelease];
+}
+
+- (id)initWithData:(NSData *)data {
+    self = [super init];
+    if (self == nil)
+        return nil;
+
+    if (data == nil || [data length] < 32 ||
+        memcmp([data bytes], "BOMStore", 8) != 0) {
+        [self release];
+        return nil;
+    }
+
+    const uint8_t *bytes = [data bytes];
+    NSUInteger fileLength = [data length];
+    uint32_t version = NSAssetCatalogReadBE32(bytes + 8);
+    uint32_t indexOffset = NSAssetCatalogReadBE32(bytes + 16);
+    uint32_t indexLength = NSAssetCatalogReadBE32(bytes + 20);
+    uint32_t variablesOffset = NSAssetCatalogReadBE32(bytes + 24);
+    uint32_t trailerLength = NSAssetCatalogReadBE32(bytes + 28);
+
+    if (version != 1 || !NSAssetCatalogHasRange(data, indexOffset, 4) ||
+        !NSAssetCatalogHasRange(data, indexOffset, indexLength) ||
+        !NSAssetCatalogHasRange(data, variablesOffset, trailerLength) ||
+        trailerLength < 4) {
+        [self release];
+        return nil;
+    }
+
+    uint32_t indexCount = NSAssetCatalogReadBE32(bytes + indexOffset);
+    if (indexCount > (indexLength - 4) / 8 ||
+        4 + (NSUInteger)indexCount * 8 > indexLength) {
+        [self release];
+        return nil;
+    }
+
+    _fileData = [data copy];
+    NSMutableArray *ranges = [[NSMutableArray alloc] initWithCapacity:indexCount];
+    NSUInteger tableOffset = (NSUInteger)indexOffset + 4;
+    for (uint32_t index = 0; index < indexCount; index++) {
+        uint32_t blockOffset = NSAssetCatalogReadBE32(bytes + tableOffset + index * 8);
+        uint32_t blockLength = NSAssetCatalogReadBE32(bytes + tableOffset + index * 8 + 4);
+        if (blockOffset <= fileLength && blockLength <= fileLength - blockOffset)
+            [ranges addObject:[NSValue valueWithRange:NSMakeRange(blockOffset, blockLength)]];
+        else
+            [ranges addObject:[NSNull null]];
+    }
+    _blockRanges = ranges;
+
+    uint32_t variableCount = NSAssetCatalogReadBE32(bytes + variablesOffset);
+    NSUInteger variableCursor = (NSUInteger)variablesOffset + 4;
+    NSUInteger variablesEnd = (NSUInteger)variablesOffset + trailerLength;
+    NSMutableDictionary *namedIndices = [[NSMutableDictionary alloc] init];
+    for (uint32_t variable = 0; variable < variableCount; variable++) {
+        if (variableCursor > variablesEnd || variablesEnd - variableCursor < 5) {
+            [namedIndices release];
+            [self release];
+            return nil;
+        }
+        uint32_t blockIndex = NSAssetCatalogReadBE32(bytes + variableCursor);
+        uint8_t nameLength = bytes[variableCursor + 4];
+        variableCursor += 5;
+        if (nameLength > variablesEnd - variableCursor || blockIndex >= indexCount) {
+            [namedIndices release];
+            [self release];
+            return nil;
+        }
+        NSString *blockName = [[[NSString alloc]
+                initWithBytes:bytes + variableCursor
+                       length:nameLength
+                     encoding:NSUTF8StringEncoding] autorelease];
+        if (blockName != nil)
+            [namedIndices setObject:[NSNumber numberWithUnsignedInt:blockIndex]
+                             forKey:blockName];
+        variableCursor += nameLength;
+    }
+    _namedBlockIndices = namedIndices;
+
+    NSData *carHeader = [self _blockForIndex:[[_namedBlockIndices
+            objectForKey:@"CARHEADER"] unsignedIntegerValue]];
+    NSData *keyFormat = [self _blockForIndex:[[_namedBlockIndices
+            objectForKey:@"KEYFORMAT"] unsignedIntegerValue]];
+    NSData *renditionTree = [self _blockForIndex:[[_namedBlockIndices
+            objectForKey:@"RENDITIONS"] unsignedIntegerValue]];
+    NSData *facetTree = [self _blockForIndex:[[_namedBlockIndices
+            objectForKey:@"FACETKEYS"] unsignedIntegerValue]];
+
+    if ([carHeader length] < 4 || memcmp([carHeader bytes], "RATC", 4) != 0 ||
+        [keyFormat length] < 12 || [renditionTree length] < 21 ||
+        [facetTree length] < 21) {
+        [self release];
+        return nil;
+    }
+
+    const uint8_t *formatBytes = [keyFormat bytes];
+    uint32_t keyFormatCount = NSAssetCatalogReadLE32(formatBytes + 8);
+    if (keyFormatCount == 0 || keyFormatCount > 128 ||
+        [keyFormat length] < 12 + (NSUInteger)keyFormatCount * 4) {
+        [self release];
+        return nil;
+    }
+    NSMutableArray *keyFormatIDs = [[NSMutableArray alloc]
+            initWithCapacity:keyFormatCount];
+    for (uint32_t index = 0; index < keyFormatCount; index++) {
+        [keyFormatIDs addObject:[NSNumber numberWithUnsignedInt:
+                NSAssetCatalogReadLE32(formatBytes + 12 + index * 4)]];
+    }
+    _keyFormat = keyFormatIDs;
+
+    NSMutableDictionary *facets = [[NSMutableDictionary alloc] init];
+    for (NSArray *row in [self _treeRowsNamed:@"FACETKEYS"]) {
+        NSUInteger keyIndex = [[row objectAtIndex:0] unsignedIntegerValue];
+        NSUInteger valueIndex = [[row objectAtIndex:1] unsignedIntegerValue];
+        NSData *keyData = [self _blockForIndex:keyIndex];
+        NSData *valueData = [self _blockForIndex:valueIndex];
+        if (keyData == nil || valueData == nil || [valueData length] < 6)
             continue;
+
+        const uint8_t *keyBytes = [keyData bytes];
+        NSUInteger nameLength = [keyData length];
+        const uint8_t *terminator = memchr(keyBytes, 0, nameLength);
+        if (terminator != NULL)
+            nameLength = (NSUInteger)(terminator - keyBytes);
+        NSString *facetName = [[[NSString alloc]
+                initWithBytes:keyBytes
+                       length:nameLength
+                     encoding:NSUTF8StringEncoding] autorelease];
+        if (facetName == nil)
+            continue;
+
+        const uint8_t *attributeBytes = [valueData bytes];
+        uint16_t attributeCount = NSAssetCatalogReadLE16(attributeBytes + 4);
+        if ([valueData length] < 6 + (NSUInteger)attributeCount * 4)
+            continue;
+        NSMutableDictionary *attributes = [[NSMutableDictionary alloc] init];
+        for (uint16_t attribute = 0; attribute < attributeCount; attribute++) {
+            const uint8_t *entry = attributeBytes + 6 + attribute * 4;
+            NSNumber *attributeID = [NSNumber numberWithUnsignedInt:
+                    NSAssetCatalogReadLE16(entry)];
+            NSNumber *attributeValue = [NSNumber numberWithUnsignedInt:
+                    NSAssetCatalogReadLE16(entry + 2)];
+            [attributes setObject:attributeValue forKey:attributeID];
+        }
+        [facets setObject:attributes forKey:facetName];
+        [attributes release];
+    }
+    _facets = facets;
+
+    NSMutableDictionary *renditions = [[NSMutableDictionary alloc] init];
+    for (NSArray *row in [self _treeRowsNamed:@"RENDITIONS"]) {
+        NSUInteger keyIndex = [[row objectAtIndex:0] unsignedIntegerValue];
+        NSUInteger valueIndex = [[row objectAtIndex:1] unsignedIntegerValue];
+        NSData *keyData = [self _blockForIndex:keyIndex];
+        NSData *valueData = [self _blockForIndex:valueIndex];
+        if (keyData == nil || valueData == nil ||
+            [keyData length] < keyFormatCount * 2 ||
+            [valueData length] < NSAssetCatalogCSIHeaderSize)
+            continue;
+        [renditions setObject:valueData forKey:keyData];
+    }
+    _renditions = renditions;
+
+    if ([_facets count] == 0 || [_renditions count] == 0) {
+        [self release];
+        return nil;
+    }
+    return self;
+}
+
+- (NSData *)_blockForIndex:(NSUInteger)index {
+    if (index >= [_blockRanges count])
+        return nil;
+    id value = [_blockRanges objectAtIndex:index];
+    if (value == [NSNull null])
+        return nil;
+    NSRange range = [value rangeValue];
+    if (!NSAssetCatalogHasRange(_fileData, range.location, range.length))
+        return nil;
+    return [_fileData subdataWithRange:range];
+}
+
+- (NSArray *)_treeRowsNamed:(NSString *)name {
+    NSNumber *treeIndexNumber = [_namedBlockIndices objectForKey:name];
+    if (treeIndexNumber == nil)
+        return [NSArray array];
+    NSData *tree = [self _blockForIndex:[treeIndexNumber unsignedIntegerValue]];
+    if ([tree length] < 21 || memcmp([tree bytes], "tree", 4) != 0)
+        return [NSArray array];
+
+    uint32_t rootIndex = NSAssetCatalogReadBE32((const uint8_t *)[tree bytes] + 8);
+    NSMutableArray *pending = [[NSMutableArray alloc] initWithObjects:
+            [NSNumber numberWithUnsignedInt:rootIndex], nil];
+    NSMutableSet *visited = [[NSMutableSet alloc] init];
+    NSMutableArray *rows = [[NSMutableArray alloc] init];
+
+    while ([pending count] != 0 && [visited count] < 65536) {
+        NSNumber *nodeIndexNumber = [[pending lastObject] retain];
+        [pending removeLastObject];
+        if ([visited containsObject:nodeIndexNumber]) {
+            [nodeIndexNumber release];
+            continue;
+        }
+        [visited addObject:nodeIndexNumber];
+        NSData *node = [self _blockForIndex:[nodeIndexNumber unsignedIntegerValue]];
+        [nodeIndexNumber release];
+        if ([node length] < 12)
+            continue;
+
+        const uint8_t *nodeBytes = [node bytes];
+        uint16_t isLeaf = NSAssetCatalogReadBE16(nodeBytes);
+        uint16_t entryCount = NSAssetCatalogReadBE16(nodeBytes + 2);
+        if ([node length] < 12 + (NSUInteger)entryCount * 8)
+            continue;
+
+        for (uint16_t entry = 0; entry < entryCount; entry++) {
+            const uint8_t *entryBytes = nodeBytes + 12 + entry * 8;
+            uint32_t valueIndex = NSAssetCatalogReadBE32(entryBytes);
+            uint32_t keyIndex = NSAssetCatalogReadBE32(entryBytes + 4);
+            if (isLeaf) {
+                [rows addObject:[NSArray arrayWithObjects:
+                        [NSNumber numberWithUnsignedInt:keyIndex],
+                        [NSNumber numberWithUnsignedInt:valueIndex], nil]];
+            } else {
+                [pending addObject:[NSNumber numberWithUnsignedInt:valueIndex]];
+            }
+        }
+
+        if (isLeaf) {
+            uint32_t forwardIndex = NSAssetCatalogReadBE32(nodeBytes + 4);
+            if (forwardIndex != 0)
+                [pending addObject:[NSNumber numberWithUnsignedInt:forwardIndex]];
+        }
+    }
+
+    [pending release];
+    [visited release];
+    return [rows autorelease];
+}
+
+- (NSData *)_renditionForAttributes:(NSDictionary *)attributes
+                              scale:(CGFloat)scale {
+    return [[self _renditionsForAttributes:attributes
+                                     scale:scale] firstObject];
+}
+
+// One name can stand for several sizes of an icon: the result holds every
+// rendition that fits the scale best.
+- (NSArray *)_renditionsForAttributes:(NSDictionary *)attributes
+                                scale:(CGFloat)scale {
+    NSArray *keys = [_renditions allKeys];
+    NSMutableArray *exact = [NSMutableArray array];
+    NSData *fallback = nil;
+    NSData *otherAppearance = nil;
+    uint32_t wantedScale = scale > 0.0 ? (uint32_t)(scale * 100.0 + 0.5) : 0;
+
+    for (NSData *key in keys) {
+        if ([key length] < [_keyFormat count] * 2)
+            continue;
+        const uint8_t *keyBytes = [key bytes];
         BOOL matches = YES;
-        size_t pairCount = 0;
-        for (size_t i = 0; i + 4 <= pairs.length && matches; i += 4) {
-            uint16_t attribute = le16(pairs.bytes + i), value = le16(pairs.bytes + i + 2);
-            if (attribute != 0) {
-                pairCount++;
-                if (keyAttribute(format, candidate->key, attribute) != value)
-                    matches = NO;
+        for (NSNumber *attributeID in attributes) {
+            NSUInteger attributeValue = [[attributes objectForKey:attributeID]
+                    unsignedIntegerValue];
+            BOOL foundPosition = NO;
+            BOOL foundValue = NO;
+            for (NSUInteger position = 0; position < [_keyFormat count]; position++) {
+                if ([[_keyFormat objectAtIndex:position] unsignedIntegerValue] ==
+                    [attributeID unsignedIntegerValue]) {
+                    foundPosition = YES;
+                    if (NSAssetCatalogReadLE16(keyBytes + position * 2) ==
+                        attributeValue)
+                        foundValue = YES;
+                }
+            }
+            if (foundPosition && !foundValue) {
+                matches = NO;
+                break;
             }
         }
         if (!matches)
             continue;
-        size_t nonZero = 0;
-        for (size_t i = 0; i + 2 <= candidate->key.length; i += 2)
-            if (le16(candidate->key.bytes + i) != 0)
-                nonZero++;
-        if (nonZero == pairCount) {
-            packed = candidate;
-            break;
-        }
-        if (packed == nil)
-            packed = candidate;
-    }
-    if (packed == nil)
-        return nil;
 
-    NSValue *cacheKey = [NSValue valueWithPointer: packed->value.bytes];
-    NSArray *decoded = [_packedImages objectForKey: cacheKey];
-    if (decoded == nil) {
-        size_t stride = 0;
-        NSData *pixels = decodeBitmapPixels(packed->value, &stride);
-        if (pixels == nil)
-            return nil;
-        decoded = [NSArray arrayWithObjects: pixels, [NSNumber numberWithUnsignedLong: stride], nil];
-        [_packedImages setObject: decoded forKey: cacheKey];
-    }
-    uint32_t packedHeight = le32(packed->value.bytes + 16);
-    if (y > packedHeight || height > packedHeight - y)
-        return nil;
-    uint32_t topY = packedHeight - y - height;
-    return bitmapFromPixels([decoded objectAtIndex: 0], [[decoded objectAtIndex: 1] unsignedLongValue],
-                            le32(packed->value.bytes + 24), x, topY, width, height, scale);
-}
-
-- (NSImageRep *) _representation: (NSAssetCatalogRendition *) rendition format: (const KeyFormat *) format {
-    Span value = rendition->value;
-    uint16_t layout = le16(value.bytes + 36);
-    uint32_t pixelFormat = le32(value.bytes + 24);
-    CGFloat scale = le32(value.bytes + 20) / 100.0;
-    if (scale <= 0)
-        scale = 1;
-
-    if (pixelFormat == PixelFormatPDF || pixelFormat == PixelFormatSVG || pixelFormat == PixelFormatJPEG) {
-        Span data;
-        if (!renditionData(value, &data) || data.length < 12 || memcmp(data.bytes, "DWAR", 4) != 0)
-            return nil;
-        Span payload;
-        if (!spanWithin(data, 12, le32(data.bytes + 8), &payload))
-            return nil;
-        if (pixelFormat == PixelFormatPDF)
-            return [NSPDFImageRep imageRepWithData: [NSData dataWithBytes: payload.bytes length: payload.length]];
-        if (pixelFormat == PixelFormatJPEG) {
-            // The payload is the JPEG file as it was given to actool, with the same wrapper as a PDF.
-            NSBitmapImageRep *jpeg = [NSBitmapImageRep imageRepWithData: [NSData dataWithBytes: payload.bytes
-                                                                                         length: payload.length]];
-            if (jpeg != nil && scale > 1)
-                [jpeg setSize: NSMakeSize([jpeg pixelsWide] / scale, [jpeg pixelsHigh] / scale)];
-            return jpeg;
-        }
-
-        NSData *svgData = svgDocument(payload);
-        NSSize pointSize = NSMakeSize(le32(value.bytes + 12) / scale, le32(value.bytes + 16) / scale);
-        return NSRenderSVGData(svgData, pointSize, scale);
-    }
-    if (layout == RenditionLayoutInternalLink)
-        return [self _linkedBitmap: value format: format scale: scale];
-    size_t stride = 0;
-    NSData *pixels = decodeBitmapPixels(value, &stride);
-    if (pixels == nil)
-        return nil;
-    return bitmapFromPixels(pixels, stride, pixelFormat, 0, 0, le32(value.bytes + 12), le32(value.bytes + 16), scale);
-}
-
-// A custom symbol is an image set of vector glyph renditions: one SVG per glyph weight (1 ultralight to 9
-// black) and glyph size (1 small, 2 medium, 3 large). Each SVG is normalized to a nominal point size of 13: its
-// viewBox is the size in points of the symbol's content at 13 points, which is how a symbol's own metrics are
-// stored in the catalog.
-// Observed on macOS 26.7.3 with catalogs that actool compiled from custom symbol sets (black-box, through
-// +imageNamed: and -imageWithSymbolConfiguration:): the image of such a set is a template whose size depends on
-// the configuration, 13 points, the regular weight and the medium scale when there is none.
-//  - The content is the viewBox of the weight and scale's rendition, scaled by the point size over 13.
-//  - Each side of the image adds one point of padding for every 14.6 points of point size, rounded to the
-//    nearest whole number, so the padding is 2 at 13 points and 4 at 22; the content is centred. The content
-//    size is rounded up to whole points before the padding is added. (Fit to 612 measurements of integral
-//    point sizes from 4 to 96; three of them are one point larger on macOS than this gives.)
-//  - The weight is the glyph weight nearest to the requested one (compared as doubles, an exact tie going to the
-//    heavier); the scale picks
-//    the glyph size, small, medium or large, and a symbol without that size uses the nearest one it has.
-//  - A custom symbol is a template whatever the set's rendering intent.
-// Not modelled: a symbol that has margin guides gets no horizontal padding on macOS, which is not visible in
-// the catalog's renditions, and the alignment rect.
-// Test: tests/appkit-nsimage-symbol-name-catalog-actool.m
-static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
-    const char *at = memmem([svg bytes], [svg length], "viewBox=\"", 9);
-    if (at == NULL)
-        return NO;
-    at += 9;
-    size_t room = [svg length] - (size_t) (at - (const char *) [svg bytes]);
-    char text[96];
-    size_t length = room < sizeof(text) - 1 ? room : sizeof(text) - 1;
-    memcpy(text, at, length);
-    text[length] = 0;
-    double x, y, w, h;
-    if (sscanf(text, "%lf %lf %lf %lf", &x, &y, &w, &h) != 4 || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0)
-        return NO;
-    *size = NSMakeSize(w, h);
-    return YES;
-}
-
-- (NSImage *) symbolImageNamed: (NSString *) name pointSize: (CGFloat) pointSize weight: (CGFloat) weight
-                         scale: (NSInteger) symbolScale {
-    static const double weights[9] = { -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62 };
-    KeyFormat format;
-    if (name == nil || ![self _keyFormat: &format] || format.slots[AttributeGlyphWeight] < 0 ||
-        format.slots[AttributeGlyphSize] < 0)
-        return nil;
-
-    NSAssetCatalogRendition *glyphs[10][4] = { { nil } };
-    unsigned ranks[10][4];
-    @synchronized(self) {
-        [self _indexImages];
-        NSNumber *identifier = [_identifiers objectForKey: name];
-        for (NSAssetCatalogRendition *rendition in identifier ? [_renditions objectForKey: identifier] : nil) {
-            unsigned glyphWeight = keyAttribute(&format, rendition->key, AttributeGlyphWeight);
-            unsigned glyphSize = keyAttribute(&format, rendition->key, AttributeGlyphSize);
-            if (le32(rendition->value.bytes + 24) != PixelFormatSVG || glyphWeight < 1 || glyphWeight > 9 ||
-                glyphSize < 1 || glyphSize > 3)
-                continue;
-            unsigned rank = keyAttribute(&format, rendition->key, AttributeAppearance) * 2 +
-                            (keyAttribute(&format, rendition->key, AttributeDisplayGamut) != 0);
-            if (glyphs[glyphWeight][glyphSize] == nil || rank < ranks[glyphWeight][glyphSize]) {
-                glyphs[glyphWeight][glyphSize] = rendition;
-                ranks[glyphWeight][glyphSize] = rank;
-            }
-        }
-    }
-
-    int chosenWeight = 0;
-    volatile double nearest = 0;
-    for (int w = 1; w <= 9; w++) {
-        if (glyphs[w][1] == nil && glyphs[w][2] == nil && glyphs[w][3] == nil)
+        NSData *rendition = [_renditions objectForKey:key];
+        if (rendition == nil || [rendition length] < NSAssetCatalogCSIHeaderSize)
             continue;
-        // Stored to a double so that the comparison does not depend on the extended precision of the i386 FPU.
-        volatile double distance = fabs(weights[w - 1] - (isfinite(weight) ? (double) weight : 0));
-        if (chosenWeight == 0 || distance <= nearest) {
-            chosenWeight = w;
-            nearest = distance;
+        const uint8_t *renditionBytes = [rendition bytes];
+        uint32_t renditionScale = NSAssetCatalogReadLE32(renditionBytes + 20);
+        if (wantedScale != 0 && renditionScale != 0 && renditionScale != wantedScale)
+            continue;
+        if (wantedScale != 0 && renditionScale == 0) {
+            NSUInteger keyScale = 0;
+            for (NSUInteger position = 0; position < [_keyFormat count]; position++) {
+                if ([[_keyFormat objectAtIndex:position] unsignedIntegerValue] == 12) {
+                    keyScale = NSAssetCatalogReadLE16(keyBytes + position * 2);
+                    break;
+                }
+            }
+            if (keyScale != 0 && keyScale != (NSUInteger)(scale + 0.5))
+                continue;
         }
+        if (wantedScale == 0 && renditionScale != 0 && renditionScale != 100)
+            continue;
+        // Catalogs built for macOS 10.14 carry dark variants too: use the
+        // default (light) appearance unless the name has nothing else.
+        BOOL defaultAppearance = YES;
+        for (NSUInteger position = 0; position < [_keyFormat count]; position++) {
+            if ([[_keyFormat objectAtIndex:position] unsignedIntegerValue] ==
+                NSAssetCatalogAttributeAppearance) {
+                defaultAppearance = NSAssetCatalogReadLE16(keyBytes + position * 2) == 0;
+                break;
+            }
+        }
+        if (!defaultAppearance) {
+            if (otherAppearance == nil)
+                otherAppearance = rendition;
+            continue;
+        }
+        if (fallback == nil)
+            fallback = rendition;
+        if (wantedScale == 0 || renditionScale == wantedScale)
+            [exact addObject:rendition];
     }
-    if (chosenWeight == 0)
-        return nil;
-    int wanted = symbolScale >= 1 && symbolScale <= 3 ? (int) symbolScale : 2;
-    int chosenSize = 0;
-    for (int distance = 0; distance <= 2 && chosenSize == 0; distance++) {
-        if (wanted - distance >= 1 && glyphs[chosenWeight][wanted - distance] != nil)
-            chosenSize = wanted - distance;
-        else if (wanted + distance <= 3 && glyphs[chosenWeight][wanted + distance] != nil)
-            chosenSize = wanted + distance;
-    }
-
-    Span data, payload;
-    Span value = glyphs[chosenWeight][chosenSize]->value;
-    NSSize nominal;
-    if (!renditionData(value, &data) || data.length < 12 || memcmp(data.bytes, "DWAR", 4) != 0 ||
-        !spanWithin(data, 12, le32(data.bytes + 8), &payload))
-        return nil;
-    NSData *svg = svgDocument(payload);
-    if (svg == nil || !svgViewBoxSize(svg, &nominal))
-        return nil;
-
-    CGFloat points = isfinite(pointSize) && pointSize > 0 ? pointSize : 13;
-    CGFloat contentWidth = nominal.width * points / 13, contentHeight = nominal.height * points / 13;
-    CGFloat padding = 2 * floor(points / 14.61 + 0.5);
-    NSSize size = NSMakeSize(ceil(contentWidth - 1e-6) + padding, ceil(contentHeight - 1e-6) + padding);
-    if (size.width > MaxImageSide || size.height > MaxImageSide)
-        return nil;
-    NSBitmapImageRep *content = NSRenderSVGData(svg, NSMakeSize(contentWidth, contentHeight), 2.0);
-    if (content == nil)
-        return nil;
-
-    NSRect inside = NSMakeRect((size.width - contentWidth) / 2, (size.height - contentHeight) / 2, contentWidth, contentHeight);
-    NSCustomImageRep *rep = [[[NSCustomImageRep alloc] initWithSize: size flipped: NO
-                                                     drawingHandler: ^BOOL(NSRect rect) {
-        [content drawInRect: NSMakeRect(rect.origin.x + inside.origin.x * rect.size.width / size.width,
-                                        rect.origin.y + inside.origin.y * rect.size.height / size.height,
-                                        inside.size.width * rect.size.width / size.width,
-                                        inside.size.height * rect.size.height / size.height)];
-        return YES;
-    }] autorelease];
-    NSImage *image = [[[NSImage alloc] initWithSize: size] autorelease];
-    [image addRepresentation: rep];
-    [image setTemplate: YES];
-    [image _setCatalogSymbolSource: self name: name];
-    return image;
+    if ([exact count] > 0)
+        return exact;
+    if (fallback == nil)
+        fallback = otherAppearance;
+    return fallback != nil ? [NSArray arrayWithObject:fallback] : nil;
 }
 
-- (NSImage *) imageNamed: (NSString *) name {
-    KeyFormat format;
-    if (name == nil || ![self _keyFormat: &format])
+- (NSData *)_renditionForTokenBytes:(const uint8_t *)bytes
+                             length:(NSUInteger)length {
+    if (bytes == NULL || (length & 3) != 0 || [_keyFormat count] == 0)
         return nil;
-    NSImage *symbol = [self symbolImageNamed: name pointSize: 0 weight: 0 scale: 0];
-    if (symbol != nil)
-        return symbol;
-    @synchronized(self) {
-        [self _indexImages];
-        NSNumber *identifier = [_identifiers objectForKey: name];
-        NSArray *renditions = identifier ? [_renditions objectForKey: identifier] : nil;
-
-        // For each variant (the key without the appearance and the display
-        // gamut), the rendition of the default appearance and the standard
-        // gamut if there is one.
-        NSMutableDictionary *chosen = [NSMutableDictionary dictionary];
-        for (NSAssetCatalogRendition *rendition in renditions) {
-            uint32_t pixelFormat = le32(rendition->value.bytes + 24);
-            uint16_t layout = le16(rendition->value.bytes + 36);
-            if (layout == RenditionLayoutColor ||
-                (bytesPerPixel(pixelFormat) == 0 && pixelFormat != PixelFormatPDF && pixelFormat != PixelFormatSVG &&
-                 pixelFormat != PixelFormatJPEG))
-                continue;
-            NSMutableData *variant = [NSMutableData dataWithBytes: rendition->key.bytes length: rendition->key.length];
-            uint16_t zero = 0;
-            for (unsigned attribute = 0; attribute < 32; attribute++) {
-                long slot = format.slots[attribute];
-                if ((attribute == AttributeAppearance || attribute == AttributeDisplayGamut) && slot >= 0 &&
-                    (size_t) slot < [variant length] / 2)
-                    [variant replaceBytesInRange: NSMakeRange(2 * slot, 2) withBytes: &zero];
-            }
-            [variant appendBytes: &pixelFormat length: sizeof(pixelFormat)];
-            NSAssetCatalogRendition *previous = [chosen objectForKey: variant];
-            unsigned rank = keyAttribute(&format, rendition->key, AttributeAppearance) * 2 +
-                            (keyAttribute(&format, rendition->key, AttributeDisplayGamut) != 0);
-            if (previous == nil ||
-                rank < keyAttribute(&format, previous->key, AttributeAppearance) * 2 +
-                               (keyAttribute(&format, previous->key, AttributeDisplayGamut) != 0))
-                [chosen setObject: rendition forKey: variant];
+    NSMutableData *key = [NSMutableData dataWithLength:[_keyFormat count] * 2];
+    uint8_t *keyBytes = [key mutableBytes];
+    NSUInteger tokenCount = length / 4;
+    for (NSUInteger token = 0; token < tokenCount; token++) {
+        const uint8_t *entry = bytes + token * 4;
+        uint16_t attributeID = NSAssetCatalogReadLE16(entry);
+        uint16_t attributeValue = NSAssetCatalogReadLE16(entry + 2);
+        if (attributeID == 0 && attributeValue == 0)
+            break;
+        for (NSUInteger position = 0; position < [_keyFormat count]; position++) {
+            if ([[_keyFormat objectAtIndex:position] unsignedIntegerValue] == attributeID)
+                NSAssetCatalogWriteLE16(keyBytes + position * 2, attributeValue);
         }
+    }
+    return [_renditions objectForKey:key];
+}
 
-        NSMutableArray *ordered = [NSMutableArray arrayWithArray: [chosen allValues]];
-        [ordered sortUsingComparator: ^NSComparisonResult(NSAssetCatalogRendition *a, NSAssetCatalogRendition *b) {
-            uint32_t sa = le32(a->value.bytes + 20), sb = le32(b->value.bytes + 20);
-            return sa < sb ? NSOrderedAscending : sa > sb ? NSOrderedDescending : NSOrderedSame;
-        }];
+- (NSData *)_decodedPixelsForRendition:(NSData *)rendition
+                                 depth:(NSUInteger)depth
+                                 width:(NSUInteger *)widthOut
+                                height:(NSUInteger *)heightOut
+                                 flags:(uint32_t *)flagsOut {
+    if (depth > 8 || [rendition length] < NSAssetCatalogCSIHeaderSize)
+        return nil;
+    const uint8_t *bytes = [rendition bytes];
+    NSUInteger length = [rendition length];
+    if (memcmp(bytes, "ISTC", 4) != 0 && memcmp(bytes, "CTSI", 4) != 0)
+        return nil;
 
-        NSImage *image = nil;
-        BOOL template = NO;
-        for (NSAssetCatalogRendition *rendition in ordered) {
-            NSImageRep *rep = [self _representation: rendition format: &format];
+    uint32_t flags = NSAssetCatalogReadLE32(bytes + 8);
+    NSUInteger width = NSAssetCatalogReadLE32(bytes + 12);
+    NSUInteger height = NSAssetCatalogReadLE32(bytes + 16);
+    uint16_t layout = NSAssetCatalogReadLE16(bytes + 36);
+    uint32_t tlvLength = NSAssetCatalogReadLE32(bytes + 168);
+    uint32_t bitmapCount = NSAssetCatalogReadLE32(bytes + 172);
+
+    if (flagsOut != NULL)
+        *flagsOut = flags;
+    if (width == 0 || height == 0 ||
+        tlvLength > length - NSAssetCatalogCSIHeaderSize)
+        return nil;
+
+    NSUInteger dataOffset = NSAssetCatalogCSIHeaderSize + tlvLength;
+    if (layout == NSAssetCatalogLayoutInternalLink) {
+        NSUInteger cursor = NSAssetCatalogCSIHeaderSize;
+        NSUInteger end = cursor + tlvLength;
+        while (cursor + 8 <= end) {
+            uint32_t type = NSAssetCatalogReadLE32(bytes + cursor);
+            uint32_t valueLength = NSAssetCatalogReadLE32(bytes + cursor + 4);
+            if (valueLength > end - cursor - 8)
+                return nil;
+            const uint8_t *value = bytes + cursor + 8;
+            if (type == NSAssetCatalogTLVInternalLink && valueLength >= 38) {
+                uint32_t keyLength = NSAssetCatalogReadLE32(value + 26);
+                if (keyLength > valueLength - 30 || (keyLength & 3) != 0)
+                    return nil;
+                NSUInteger cropX = NSAssetCatalogReadLE32(value + 8);
+                NSUInteger cropY = NSAssetCatalogReadLE32(value + 12);
+                NSUInteger cropWidth = NSAssetCatalogReadLE32(value + 16);
+                NSUInteger cropHeight = NSAssetCatalogReadLE32(value + 20);
+                NSData *target = [self _renditionForTokenBytes:value + 30
+                                                        length:keyLength];
+                if (target == nil)
+                    return nil;
+                NSUInteger targetWidth = 0, targetHeight = 0;
+                uint32_t targetFlags = 0;
+                NSData *targetPixels = [self _decodedPixelsForRendition:target
+                                                                 depth:depth + 1
+                                                                 width:&targetWidth
+                                                                height:&targetHeight
+                                                                 flags:&targetFlags];
+                if (targetPixels == nil || cropWidth == 0 || cropHeight == 0 ||
+                    cropX > targetWidth || cropY > targetHeight ||
+                    cropWidth > targetWidth - cropX ||
+                    cropHeight > targetHeight - cropY)
+                    return nil;
+                NSUInteger targetLength = 0;
+                if (!NSAssetCatalogSizeForPixels(targetWidth, targetHeight, 4,
+                                                 &targetLength) ||
+                    [targetPixels length] < targetLength)
+                    return nil;
+                NSUInteger cropLength = 0;
+                if (!NSAssetCatalogSizeForPixels(cropWidth, cropHeight, 4,
+                                                 &cropLength))
+                    return nil;
+                NSMutableData *cropped = [NSMutableData dataWithLength:cropLength];
+                const uint8_t *source = [targetPixels bytes];
+                uint8_t *destination = [cropped mutableBytes];
+                NSUInteger sourceRowBytes = targetWidth * 4;
+                NSUInteger cropRowBytes = cropWidth * 4;
+                // (the place in the shared image counts from its bottom)
+                NSUInteger firstRow = targetHeight - cropY - cropHeight;
+                for (NSUInteger row = 0; row < cropHeight; row++) {
+                    memcpy(destination + row * cropRowBytes,
+                           source + (firstRow + row) * sourceRowBytes + cropX * 4,
+                           cropRowBytes);
+                }
+                if (widthOut != NULL)
+                    *widthOut = cropWidth;
+                if (heightOut != NULL)
+                    *heightOut = cropHeight;
+                if (flagsOut != NULL)
+                    *flagsOut = flags | targetFlags;
+                return cropped;
+            }
+            cursor += 8 + valueLength;
+        }
+        return nil;
+    }
+
+    if (bitmapCount == 0 ||
+        (NSUInteger)bitmapCount > (length - 176) / 4)
+        return nil;
+    NSUInteger bitmapOffset = NSAssetCatalogReadLE32(bytes + 176);
+    NSUInteger renditionLengthOffset = 176 + (NSUInteger)bitmapCount * 4;
+    if (!NSAssetCatalogHasRange(rendition, renditionLengthOffset, 4))
+        return nil;
+    uint32_t renditionLength = NSAssetCatalogReadLE32(bytes + renditionLengthOffset);
+    if (renditionLength > length - NSAssetCatalogCSIHeaderSize - tlvLength)
+        return nil;
+    if (bitmapOffset > renditionLength)
+        return nil;
+    NSUInteger payloadOffset = dataOffset + bitmapOffset;
+    NSUInteger renditionEnd = dataOffset + renditionLength;
+    if (payloadOffset > renditionEnd || renditionEnd > length ||
+        renditionEnd - payloadOffset < 4)
+        return nil;
+
+    const uint8_t *payload = bytes + payloadOffset;
+    NSUInteger payloadLength = renditionEnd - payloadOffset;
+    BOOL isCELM = memcmp(payload, "CELM", 4) == 0;
+    BOOL isMLEC = memcmp(payload, "MLEC", 4) == 0;
+    if (!isCELM && !isMLEC)
+        return nil;
+    if (payloadLength < 16)
+        return nil;
+
+    uint32_t compressionType = NSAssetCatalogReadLE32(payload + 8);
+    const uint8_t *compressedBytes = payload + 16;
+    NSUInteger compressedLength = payloadLength - 16;
+    NSUInteger sourceBytesPerPixel = 0;
+    BOOL grayAlpha = NO;
+    BOOL grayAlpha16 = NO;
+    BOOL rgb555 = NO;
+    if (NSAssetCatalogPixelFormatIs(bytes + 24, "ARGB") ||
+        NSAssetCatalogPixelFormatIs(bytes + 24, "RGBW")) {
+        sourceBytesPerPixel = 4;
+    } else if (NSAssetCatalogPixelFormatIs(bytes + 24, "GA8 ")) {
+        sourceBytesPerPixel = 2;
+        grayAlpha = YES;
+    } else if (NSAssetCatalogPixelFormatIs(bytes + 24, "GA16")) {
+        sourceBytesPerPixel = 4;
+        grayAlpha16 = YES;
+    } else if (NSAssetCatalogPixelFormatIs(bytes + 24, "RGB5")) {
+        sourceBytesPerPixel = 2;
+        rgb555 = YES;
+    } else {
+        return nil;
+    }
+
+    NSUInteger sourceSize = 0;
+    if (!NSAssetCatalogSizeForPixels(width, height, sourceBytesPerPixel,
+                                     &sourceSize))
+        return nil;
+    NSMutableData *sourcePixels = [NSMutableData dataWithLength:sourceSize];
+    uint8_t *sourceDestination = [sourcePixels mutableBytes];
+    BOOL decoded = NO;
+
+    if (compressionType == NSAssetCatalogCompressionRaw) {
+        if (compressedLength >= sourceSize) {
+            memcpy(sourceDestination, compressedBytes, sourceSize);
+            decoded = YES;
+        }
+    } else if (compressionType == NSAssetCatalogCompressionZIP) {
+        uLongf outputLength = (uLongf)sourceSize;
+        if (uncompress(sourceDestination, &outputLength, compressedBytes,
+                       (uLong)compressedLength) == Z_OK && outputLength == sourceSize)
+            decoded = YES;
+    } else if (compressionType == NSAssetCatalogCompressionRLE) {
+        NSUInteger offsetTableBytes = (height + 3) * 4;
+        if (height <= (NSUIntegerMax / 4) - 3 && compressedLength >= offsetTableBytes) {
+            decoded = YES;
+            NSUInteger sourceRowBytes = width * sourceBytesPerPixel;
+            for (NSUInteger row = 0; row < height && decoded; row++) {
+                const uint8_t *offsetBytes = compressedBytes + (3 + row) * 4;
+                NSUInteger rowOffset = isCELM
+                        ? NSAssetCatalogReadBE32(offsetBytes)
+                        : NSAssetCatalogReadLE32(offsetBytes);
+                if (rowOffset >= compressedLength) {
+                    decoded = NO;
+                    break;
+                }
+                NSUInteger cursor = rowOffset;
+                NSUInteger x = 0;
+                while (x < width) {
+                    if (cursor > compressedLength || compressedLength - cursor < 4) {
+                        decoded = NO;
+                        break;
+                    }
+                    uint32_t run = isCELM
+                            ? NSAssetCatalogReadBE32(compressedBytes + cursor)
+                            : NSAssetCatalogReadLE32(compressedBytes + cursor);
+                    cursor += 4;
+                    NSUInteger count = run & 0x00ffffff;
+                    if (count == 0 || count > width - x) {
+                        decoded = NO;
+                        break;
+                    }
+                    uint8_t *rowDestination = sourceDestination + row * sourceRowBytes;
+                    if ((run >> 24) == 0x80) {
+                        if (sourceBytesPerPixel > compressedLength - cursor) {
+                            decoded = NO;
+                            break;
+                        }
+                        for (NSUInteger pixel = 0; pixel < count; pixel++)
+                            memcpy(rowDestination + (x + pixel) * sourceBytesPerPixel,
+                                   compressedBytes + cursor, sourceBytesPerPixel);
+                        cursor += sourceBytesPerPixel;
+                    } else {
+                        NSUInteger runBytes = count * sourceBytesPerPixel;
+                        if (runBytes > compressedLength - cursor) {
+                            decoded = NO;
+                            break;
+                        }
+                        memcpy(rowDestination + x * sourceBytesPerPixel,
+                               compressedBytes + cursor, runBytes);
+                        cursor += runBytes;
+                    }
+                    x += count;
+                }
+            }
+        }
+    } else if (compressionType == NSAssetCatalogCompressionLZFSE ||
+               compressionType == NSAssetCatalogCompressionLZVN) {
+        if (compressedLength >= 20 && memcmp(compressedBytes, "KCBC", 4) == 0) {
+            NSUInteger cursor = 0;
+            NSUInteger outputY = 0;
+            decoded = YES;
+            NSUInteger rowBytes = width * sourceBytesPerPixel;
+            while (cursor + 20 <= compressedLength && outputY < height) {
+                const uint8_t *chunk = compressedBytes + cursor;
+                if (memcmp(chunk, "KCBC", 4) != 0) {
+                    decoded = NO;
+                    break;
+                }
+                NSUInteger chunkHeight = NSAssetCatalogReadLE32(chunk + 12);
+                NSUInteger chunkLength = NSAssetCatalogReadLE32(chunk + 16);
+                if (chunkHeight == 0 || chunkHeight > height - outputY ||
+                    chunkLength > compressedLength - cursor - 20) {
+                    decoded = NO;
+                    break;
+                }
+                if (rowBytes > NSUIntegerMax - 256 ||
+                    chunkHeight > NSUIntegerMax / (rowBytes + 256)) {
+                    decoded = NO;
+                    break;
+                }
+                NSUInteger chunkCapacity = chunkHeight * (rowBytes + 256);
+                NSMutableData *chunkPixels = [NSMutableData dataWithLength:chunkCapacity];
+                size_t decodedLength = lzfse_decode_buffer(
+                        [chunkPixels mutableBytes], chunkCapacity,
+                        chunk + 20, chunkLength, NULL);
+                if (decodedLength < rowBytes * chunkHeight ||
+                    decodedLength % chunkHeight != 0) {
+                    decoded = NO;
+                    break;
+                }
+                NSUInteger decodedRowBytes = decodedLength / chunkHeight;
+                if (decodedRowBytes < rowBytes) {
+                    decoded = NO;
+                    break;
+                }
+                const uint8_t *chunkSource = [chunkPixels bytes];
+                for (NSUInteger row = 0; row < chunkHeight; row++) {
+                    memcpy(sourceDestination + (outputY + row) * rowBytes,
+                           chunkSource + row * decodedRowBytes, rowBytes);
+                }
+                outputY += chunkHeight;
+                cursor += 20 + chunkLength;
+            }
+            if (outputY != height)
+                decoded = NO;
+        } else {
+            if (height <= (NSUIntegerMax / 256) &&
+                sourceSize <= NSUIntegerMax - height * 256) {
+                NSUInteger capacity = sourceSize + height * 256;
+                NSMutableData *decodedBuffer = [NSMutableData dataWithLength:capacity];
+                size_t decodedLength = lzfse_decode_buffer(
+                        [decodedBuffer mutableBytes], capacity,
+                        compressedBytes, compressedLength, NULL);
+                NSUInteger rowBytes = width * sourceBytesPerPixel;
+                if (decodedLength >= sourceSize && decodedLength % height == 0 &&
+                    decodedLength / height >= rowBytes) {
+                    NSUInteger decodedRowBytes = decodedLength / height;
+                    const uint8_t *decodedBytes = [decodedBuffer bytes];
+                    for (NSUInteger row = 0; row < height; row++)
+                        memcpy(sourceDestination + row * rowBytes,
+                               decodedBytes + row * decodedRowBytes, rowBytes);
+                    decoded = YES;
+                }
+            }
+        }
+    }
+
+    if (!decoded)
+        return nil;
+
+    NSUInteger outputSize = 0;
+    if (!NSAssetCatalogSizeForPixels(width, height, 4, &outputSize))
+        return nil;
+    NSMutableData *pixels = [NSMutableData dataWithLength:outputSize];
+    const uint8_t *source = [sourcePixels bytes];
+    uint8_t *destination = [pixels mutableBytes];
+    NSUInteger pixelCount = width * height;
+    if (sourceBytesPerPixel == 4 && !grayAlpha16 && !rgb555) {
+        memcpy(destination, source, outputSize);
+    } else if (grayAlpha) {
+        for (NSUInteger pixel = 0; pixel < pixelCount; pixel++) {
+            uint8_t gray = source[pixel * 2];
+            uint8_t alpha = source[pixel * 2 + 1];
+            destination[pixel * 4] = gray;
+            destination[pixel * 4 + 1] = gray;
+            destination[pixel * 4 + 2] = gray;
+            destination[pixel * 4 + 3] = alpha;
+        }
+    } else if (grayAlpha16) {
+        for (NSUInteger pixel = 0; pixel < pixelCount; pixel++) {
+            uint8_t gray = source[pixel * 4 + 1];
+            uint8_t alpha = source[pixel * 4 + 3];
+            destination[pixel * 4] = gray;
+            destination[pixel * 4 + 1] = gray;
+            destination[pixel * 4 + 2] = gray;
+            destination[pixel * 4 + 3] = alpha;
+        }
+    } else if (rgb555) {
+        for (NSUInteger pixel = 0; pixel < pixelCount; pixel++) {
+            uint16_t value = NSAssetCatalogReadLE16(source + pixel * 2);
+            uint8_t red = (uint8_t)(((value >> 11) & 0x1f) * 255 / 31);
+            uint8_t green = (uint8_t)(((value >> 6) & 0x1f) * 255 / 31);
+            uint8_t blue = (uint8_t)(((value >> 1) & 0x1f) * 255 / 31);
+            destination[pixel * 4] = blue;
+            destination[pixel * 4 + 1] = green;
+            destination[pixel * 4 + 2] = red;
+            destination[pixel * 4 + 3] = (value & 1) ? 255 : 0;
+        }
+    }
+
+    if (widthOut != NULL)
+        *widthOut = width;
+    if (heightOut != NULL)
+        *heightOut = height;
+    return pixels;
+}
+
+- (NSBitmapImageRep *)_bitmapImageRepForName:(NSString *)name
+                                       scale:(CGFloat)scale
+                                       flags:(uint32_t *)flagsOut {
+    NSDictionary *attributes = [_facets objectForKey:name];
+    if (attributes == nil)
+        return nil;
+    return [self _bitmapImageRepForRendition:[self _renditionForAttributes:attributes
+                                                                     scale:scale]
+                                       scale:scale
+                                       flags:flagsOut];
+}
+
+- (NSBitmapImageRep *)_bitmapImageRepForRendition:(NSData *)rendition
+                                            scale:(CGFloat)scale
+                                            flags:(uint32_t *)flagsOut {
+    if (rendition == nil)
+        return nil;
+    NSUInteger width = 0, height = 0;
+    uint32_t flags = 0;
+    NSData *pixels = [self _decodedPixelsForRendition:rendition
+                                                depth:0
+                                                width:&width
+                                               height:&height
+                                                flags:&flags];
+    if (pixels == nil || width > INT_MAX || height > INT_MAX || width > INT_MAX / 4)
+        return nil;
+
+    unsigned char *planes[1] = {NULL};
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+            initWithBitmapDataPlanes:planes
+                          pixelsWide:(int)width
+                          pixelsHigh:(int)height
+                       bitsPerSample:8
+                     samplesPerPixel:4
+                            hasAlpha:YES
+                            isPlanar:NO
+                      colorSpaceName:NSDeviceRGBColorSpace
+                         bitmapFormat:NSAlphaFirstBitmapFormat
+                          bytesPerRow:(int)(width * 4)
+                         bitsPerPixel:32];
+    if (rep == nil)
+        return nil;
+    memcpy([rep bitmapData], [pixels bytes], [pixels length]);
+    CGFloat representationScale = scale > 0.0 ? scale : 1.0;
+    [rep setSize:NSMakeSize(width / representationScale,
+                            height / representationScale)];
+    if (flagsOut != NULL)
+        *flagsOut = flags;
+    return rep;
+}
+
+- (NSData *)imageDataForName:(NSString *)name scale:(CGFloat)scale {
+    if (name == nil)
+        return nil;
+    NSBitmapImageRep *rep = [self _bitmapImageRepForName:name scale:scale flags:NULL];
+    if (rep == nil)
+        return nil;
+    NSData *imageData = [rep representationUsingType:NSPNGFileType properties:nil];
+    [rep release];
+    return imageData;
+}
+
+- (NSImage *)imageNamed:(NSString *)name {
+    if (name == nil)
+        return nil;
+    NSDictionary *attributes = [_facets objectForKey:name];
+    if (attributes == nil)
+        return nil;
+    NSImage *image = nil;
+    uint32_t imageFlags = 0;
+    CGFloat scales[] = {1.0, 2.0};
+    for (NSUInteger index = 0; index < sizeof(scales) / sizeof(scales[0]); index++) {
+        NSArray *renditions = [self _renditionsForAttributes:attributes
+                                                       scale:scales[index]];
+        // Icons come in many sizes, smallest first here. The large ones take
+        // long to decode, and there is always a smaller one to draw instead.
+        BOOL isIcon = [renditions count] > 1;
+        if (isIcon && image != nil)
+            break;
+        renditions = [renditions sortedArrayUsingComparator:
+                ^NSComparisonResult(id first, id second) {
+                    uint32_t a = NSAssetCatalogReadLE32((const uint8_t *)[first bytes] + 12);
+                    uint32_t b = NSAssetCatalogReadLE32((const uint8_t *)[second bytes] + 12);
+                    return a < b ? NSOrderedAscending
+                                 : (a > b ? NSOrderedDescending : NSOrderedSame);
+                }];
+        uint32_t previousWidth = 0;
+        for (NSData *rendition in renditions) {
+            uint32_t width = NSAssetCatalogReadLE32((const uint8_t *)[rendition bytes] + 12);
+            if (isIcon && (width == previousWidth || (width > 256 && image != nil)))
+                continue;
+            uint32_t renditionFlags = 0;
+            NSBitmapImageRep *rep = [self _bitmapImageRepForRendition:rendition
+                                                                scale:scales[index]
+                                                                flags:&renditionFlags];
             if (rep == nil)
                 continue;
-            if (image == nil)
-                image = [[[NSImage alloc] initWithSize: [rep size]] autorelease];
-            [image addRepresentation: rep];
-            uint32_t pixelFormat = le32(rendition->value.bytes + 24);
-            if ((bytesPerPixel(pixelFormat) != 0 || pixelFormat == PixelFormatSVG) &&
-                ((le32(rendition->value.bytes + 8) >> 3) & 3) == 1)
-                template = YES;
+            previousWidth = width;
+            if (image == nil) {
+                image = [[NSImage alloc] initWithSize:[rep size]];
+                imageFlags = renditionFlags;
+            } else if (isIcon && [rep size].width == 32) {
+                [image setSize:[rep size]];
+            }
+            [image addRepresentation:rep];
+            [rep release];
         }
-        [image setTemplate: template];
-        return image;
     }
+
+    if (image == nil)
+        return nil;
+    [image setTemplate:(imageFlags & 0x08) != 0];
+    return [image autorelease];
 }
 
-- initWithData: (NSData *) data {
-    _colors = [parseCatalogColors(data) retain];
-    _data = [data retain];
-    return self;
-}
-
-- (void) dealloc {
-    [_colors release];
-    [_data release];
-    [_identifiers release];
-    [_renditions release];
-    [_packedImages release];
-    [super dealloc];
-}
-
-+ (NSAssetCatalog *) catalogForBundle: (NSBundle *) bundle {
-    static NSMutableDictionary *catalogs = nil;
-    NSString *path = [(bundle ? bundle : [NSBundle mainBundle]) pathForResource: @"Assets" ofType: @"car"];
-    if (path == nil)
+// Color renditions hold a 'COLR' record after the TLVs: version, color space
+// ID, component count, then the components as doubles.
+- (NSColor *)colorNamed:(NSString *)name {
+    NSDictionary *attributes = name != nil ? [_facets objectForKey:name] : nil;
+    if (attributes == nil)
+        return nil;
+    NSData *rendition = [self _renditionForAttributes:attributes scale:0.0];
+    if (rendition == nil)
         return nil;
 
-    @synchronized([NSAssetCatalog class]) {
-        if (catalogs == nil)
-            catalogs = [[NSMutableDictionary alloc] init];
-        NSAssetCatalog *catalog = [catalogs objectForKey: path];
-        if (catalog == nil) {
-            NSData *data = [NSData dataWithContentsOfFile: path options: NSDataReadingMappedIfSafe error: NULL];
-            catalog = [[[self alloc] initWithData: data ? data : [NSData data]] autorelease];
-            [catalogs setObject: catalog forKey: path];
-        }
-        return catalog;
+    const uint8_t *bytes = [rendition bytes];
+    if (NSAssetCatalogReadLE16(bytes + 36) != NSAssetCatalogLayoutColor)
+        return nil;
+    NSUInteger offset = NSAssetCatalogCSIHeaderSize +
+                        (NSUInteger)NSAssetCatalogReadLE32(bytes + 168);
+    if (!NSAssetCatalogHasRange(rendition, offset, 16) ||
+        !NSAssetCatalogPixelFormatIs(bytes + offset, "COLR"))
+        return nil;
+    uint32_t count = NSAssetCatalogReadLE32(bytes + offset + 12);
+    if (count == 0 || count > 8 ||
+        !NSAssetCatalogHasRange(rendition, offset + 16, (NSUInteger)count * 8))
+        return nil;
+
+    CGFloat components[8];
+    for (uint32_t index = 0; index < count; index++) {
+        double value;
+        memcpy(&value, bytes + offset + 16 + index * 8, sizeof(value));
+        // Extended-range values are clamped to what can be drawn.
+        components[index] = value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
+    }
+
+    switch (count) {
+    case 1:
+        return [NSColor colorWithGenericGamma22White:components[0] alpha:1.0];
+    case 2:
+        return [NSColor colorWithGenericGamma22White:components[0]
+                                               alpha:components[1]];
+    case 3:
+        return [NSColor colorWithSRGBRed:components[0] green:components[1]
+                                    blue:components[2] alpha:1.0];
+    default:
+        // The color space ID (offset 8) tells sRGB, Display P3 and the
+        // extended sRGB spaces apart; they are all drawn as sRGB.
+        return [NSColor colorWithSRGBRed:components[0] green:components[1]
+                                    blue:components[2] alpha:components[3]];
     }
 }
 
-- (NSArray *) colorsNamed: (NSString *) name {
-    return name == nil ? nil : [_colors objectForKey: name];
+- (void)dealloc {
+    [_fileData release];
+    [_blockRanges release];
+    [_namedBlockIndices release];
+    [_keyFormat release];
+    [_facets release];
+    [_renditions release];
+    [super dealloc];
 }
 
 @end

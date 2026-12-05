@@ -284,7 +284,7 @@ NSString *const NSDrawerDidCloseNotification = @"NSDrawerDidCloseNotification";
     return _preferredEdge;
 }
 
-- (NSInteger) state {
+- (int) state {
     return _state;
 }
 

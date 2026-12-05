@@ -57,6 +57,14 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
 
 @implementation NSToolbarView
 
+// NSToolbarView defines its own -hitTest: as in AppKit: Xcode replaces the
+// implementation of NSToolbarView's -hitTest: (IDERunPauseContinueToolbarButton),
+// and with an inherited method that replaced NSView's for every view, which
+// then recursed forever.
+- (NSView *) hitTest: (NSPoint) point {
+    return [super hitTest: point];
+}
+
 - (instancetype) initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
     [self setAutoresizesSubviews: YES];
@@ -133,19 +141,15 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
 
     for (NSUInteger i = 0; i < count; i++) {
         NSToolbarItem *item = items[i];
-        visible[i] = NO;
-        isFlexible[i] = NO;
-        notSpace[i] = NO;
-        if ([item isHidden]) {
-            frames[i] = NSZeroRect;
-            continue;
-        }
         NSToolbarItemIdentifier identifier = [item itemIdentifier];
         NSSize size = [item constrainedSize];
 
         frames[i].origin = NSZeroPoint;
         frames[i].size = size;
         resultHeight = MAX(resultHeight, size.height);
+        visible[i] = NO;
+        isFlexible[i] = NO;
+        notSpace[i] = NO;
 
         if ([identifier
                     isEqualToString: NSToolbarFlexibleSpaceItemIdentifier]) {
@@ -159,26 +163,24 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         }
     }
 
-    // Space goes to the items of the highest visibilityPriority first (any value is a priority,
-    // not only the named ones); items of equal priority are served left to right, so the ones
-    // nearest the trailing edge are the first to overflow. An insertion sort is stable.
+    // Consume available space based on priority, which can be any number. Of
+    // items with the same priority, the first ones go first.
     NSUInteger order[count];
     for (NSUInteger i = 0; i < count; i++) {
-        NSUInteger at = i;
-        while (at > 0 &&
-               [items[order[at - 1]] visibilityPriority] < [items[i] visibilityPriority]) {
-            order[at] = order[at - 1];
-            at--;
+        NSInteger priority = [(NSToolbarItem *) items[i] visibilityPriority];
+        NSUInteger position = i;
+
+        while (position > 0 &&
+               [(NSToolbarItem *) items[order[position - 1]]
+                       visibilityPriority] < priority) {
+            order[position] = order[position - 1];
+            position--;
         }
-        order[at] = i;
+        order[position] = i;
     }
 
-    // Consume available space based on priority.
     for (NSUInteger k = 0; k < count; k++) {
         NSUInteger i = order[k];
-        NSToolbarItem *item = items[i];
-        if ([item isHidden])
-            continue;
         CGFloat availableWidth = desiredWidth - consumedWidth;
 
         // If there are still items which can go in the overflow menu we
@@ -187,7 +189,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
             availableWidth -= overflowSize.width;
 
         if (frames[i].size.width < availableWidth) {
-            [_visibleItems addObject: item];
+            [_visibleItems addObject: items[i]];
             visible[i] = YES;
             totalVisible++;
             consumedWidth += frames[i].size.width;
@@ -242,17 +244,63 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
                                    resultHeight)];
     }
 
+    // One item can ask for the middle of the toolbar. The flexible spaces on
+    // both sides then make up for the difference.
+    NSUInteger centered = NSNotFound;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (visible[i] && [(NSToolbarItem *) items[i] wantsToBeCentered])
+            centered = i;
+    }
+
+    CGFloat centeredX = 0;
+    if (centered != NSNotFound) {
+        CGFloat before = leftMargin, after = rightMargin;
+        NSUInteger flexibleBefore = 0, flexibleAfter = 0;
+
+        if (_overflow)
+            after += overflowSize.width;
+        for (NSUInteger i = 0; i < count; i++) {
+            if (!visible[i] || i == centered)
+                continue;
+            CGFloat width = isFlexible[i] ? 0 : frames[i].size.width;
+            if (i < centered) {
+                before += width;
+                flexibleBefore += isFlexible[i];
+            } else {
+                after += width;
+                flexibleAfter += isFlexible[i];
+            }
+        }
+
+        centeredX = floor((desiredWidth - frames[centered].size.width) / 2);
+        CGFloat spareBefore = centeredX - before;
+        CGFloat spareAfter = desiredWidth - after - centeredX -
+                             frames[centered].size.width;
+
+        if (spareBefore < 0 || spareAfter < 0) {
+            centered = NSNotFound;
+        } else {
+            for (NSUInteger i = 0; i < count; i++) {
+                if (isFlexible[i])
+                    frames[i].size.width =
+                            floor(i < centered ? spareBefore / flexibleBefore
+                                               : spareAfter / flexibleAfter);
+            }
+        }
+    }
+
     CGFloat x = leftMargin;
-    CGFloat barHeight = setFrame ? resultHeight : NSHeight([self bounds]);
 
     for (NSUInteger i = 0; i < count; i++) {
         NSToolbarItem *item = items[i];
         if (!visible[i]) {
             [[item _enclosingView] removeFromSuperview];
         } else {
+            if (i == centered)
+                x = centeredX;
             frames[i].origin.x = x;
-            // Items lower than the toolbar are centred vertically in it, like their views.
-            frames[i].origin.y = floor((barHeight - frames[i].size.height) / 2);
+            frames[i].origin.y =
+                    floor((resultHeight - frames[i].size.height) / 2);
             [item _setItemViewFrame: frames[i]];
             if ([item _enclosingView] != self) {
                 [self addSubview: [item _enclosingView]];

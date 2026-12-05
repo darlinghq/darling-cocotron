@@ -21,19 +21,103 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSData.h>
 #import <OpenGL/OpenGL.h>
+#import <string.h>
 
 @implementation NSOpenGLPixelFormat
+
+// Attributes that are followed by an argument in the attribute list.
+static BOOL attributeTakesArgument(NSOpenGLPixelFormatAttribute attribute) {
+    switch (attribute) {
+    case NSOpenGLPFAAuxBuffers:
+    case NSOpenGLPFAColorSize:
+    case NSOpenGLPFAAlphaSize:
+    case NSOpenGLPFADepthSize:
+    case NSOpenGLPFAStencilSize:
+    case NSOpenGLPFAAccumSize:
+    case NSOpenGLPFASampleBuffers:
+    case NSOpenGLPFASamples:
+    case NSOpenGLPFARendererID:
+    case NSOpenGLPFAScreenMask:
+    case NSOpenGLPFAVirtualScreenCount:
+        return YES;
+    default:
+        return NO;
+    }
+}
+
+// Copies the zero terminated attribute list, including the terminator.
+static NSData *dataForAttributes(const NSOpenGLPixelFormatAttribute *attributes) {
+    NSUInteger count = 0;
+
+    if (attributes != NULL) {
+        while (attributes[count] != 0) {
+            BOOL hasArgument = attributeTakesArgument(attributes[count]);
+
+            count++;
+            if (hasArgument)
+                count++;
+        }
+    }
+
+    NSMutableData *data = [NSMutableData
+            dataWithLength: (count + 1) * sizeof(NSOpenGLPixelFormatAttribute)];
+    if (count > 0)
+        memcpy([data mutableBytes], attributes,
+               count * sizeof(NSOpenGLPixelFormatAttribute));
+    return data;
+}
+
+- (void) _chooseWithAttributes: (const NSOpenGLPixelFormatAttribute *) attributes
+{
+    if (_cglPixelFormat != NULL) {
+        CGLReleasePixelFormat(_cglPixelFormat);
+        _cglPixelFormat = NULL;
+    }
+    _numberOfVirtualScreens = 0;
+    CGLChoosePixelFormat(attributes, (CGLPixelFormatObj *) &_cglPixelFormat,
+                         &_numberOfVirtualScreens);
+}
 
 - (instancetype) initWithAttributes:
         (const NSOpenGLPixelFormatAttribute *) attributes
 {
-    CGLChoosePixelFormat(attributes, (CGLPixelFormatObj *) &_cglPixelFormat,
-                         &_numberOfVirtualScreens);
+    [_attributes release];
+    _attributes = [dataForAttributes(attributes) copy];
+    [self _chooseWithAttributes: [_attributes bytes]];
     return self;
+}
+
+// The data may lack the terminating zero, so pad it before walking it.
+static NSData *terminatedAttributeData(NSData *data) {
+    NSMutableData *padded = [NSMutableData
+            dataWithLength: [data length] + 2 * sizeof(NSOpenGLPixelFormatAttribute)];
+    if ([data length] > 0)
+        memcpy([padded mutableBytes], [data bytes], [data length]);
+    return padded;
+}
+
+- (instancetype) initWithData: (NSData *) attribs {
+    return [self initWithAttributes: (const NSOpenGLPixelFormatAttribute *)
+                                             [terminatedAttributeData(attribs)
+                                                     bytes]];
+}
+
+- (NSData *) attributes {
+    return _attributes;
+}
+
+- (void) setAttributes: (NSData *) attribs {
+    NSData *copy = [dataForAttributes((const NSOpenGLPixelFormatAttribute *)
+                                              [terminatedAttributeData(attribs)
+                                                      bytes]) copy];
+    [_attributes release];
+    _attributes = copy;
+    [self _chooseWithAttributes: [_attributes bytes]];
 }
 
 - (void) dealloc {
     CGLReleasePixelFormat(_cglPixelFormat);
+    [_attributes release];
     [super dealloc];
 }
 
@@ -66,32 +150,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
         return [self initWithAttributes: attributes];
     } else {
-        // NSArchiver (typedstream): the attribute words as big-endian bytes inside an NSData
-        // (as in the keyed archive), then three integers (zero in every archive seen). A format
-        // that was not created from attribute data is archived with a nil NSData and decodes
-        // as the format of an empty attribute list. Layout established by archiving pixel
-        // formats with NSArchiver on macOS 10.14.4 (black-box,
-        // tests/src/typedstream_appkit.m).
-        NSData *data = nil;
-        int reserved[3];
-
-        [coder decodeValuesOfObjCTypes: "@iii", &data, &reserved[0], &reserved[1], &reserved[2]];
-        unsigned length = [data length];
-        const unsigned char *bytes = [data bytes];
-
-        if (length % 4 > 0) {
-            NSLog(@"pixel attributes are not a multiple of 4, length=%d", length);
-            return nil;
-        }
-
-        NSOpenGLPixelFormatAttribute attributes[length / 4 + 1];
-        unsigned a = 0;
-
-        for (unsigned i = 0; i < length; i += 4)
-            attributes[a++] = ((unsigned) bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3];
-        attributes[a] = 0;
-
-        return [self initWithAttributes: attributes];
+        NSData *data = [coder decodeObject];
+        return [self initWithData: data];
     }
 
     return self;
@@ -105,9 +165,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _numberOfVirtualScreens;
 }
 
-- (void) getValues: (GLint *) values
+- (void) getValues: (long *) values
             forAttribute: (NSOpenGLPixelFormatAttribute) attribute
-        forVirtualScreen: (GLint) screen
+        forVirtualScreen: (int) screen
 {
     GLint glValue = 0;
 

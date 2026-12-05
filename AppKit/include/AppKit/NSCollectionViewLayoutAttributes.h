@@ -18,36 +18,45 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
-#import <AppKit/NSCollectionViewLayout.h>
 
-// The instance variables fill 37 of the 252 bytes Apple's legacy (i386) layout has
+typedef NS_ENUM(NSInteger, NSCollectionElementCategory) {
+    NSCollectionElementCategoryItem,
+    NSCollectionElementCategorySupplementaryView,
+    NSCollectionElementCategoryDecorationView,
+    NSCollectionElementCategoryInterItemGap,
+};
+
 @interface NSCollectionViewLayoutAttributes : NSObject <NSCopying> {
     NSRect _frame;
     CGFloat _alpha;
     NSInteger _zIndex;
-    NSIndexPath *_indexPath;
-    NSString *_representedElementKind;
-    NSCollectionElementCategory _representedElementCategory;
     BOOL _hidden;
-    NS_LEGACY_IVAR_PAD(_NSCollectionViewLayoutAttributesReserved, 215)
+    NSIndexPath *_indexPath;
+    NSCollectionElementCategory _representedElementCategory;
+    NSString *_representedElementKind;
 }
 
 + (instancetype) layoutAttributesForItemWithIndexPath: (NSIndexPath *) indexPath;
 + (instancetype) layoutAttributesForInterItemGapBeforeIndexPath: (NSIndexPath *) indexPath;
-+ (instancetype) layoutAttributesForSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) elementKind
++ (instancetype) layoutAttributesForSupplementaryViewOfKind: (NSString *) elementKind
                                               withIndexPath: (NSIndexPath *) indexPath;
-+ (instancetype) layoutAttributesForDecorationViewOfKind: (NSCollectionViewDecorationElementKind) decorationViewKind
-                                           withIndexPath: (NSIndexPath *) indexPath;
++ (instancetype) layoutAttributesForDecorationViewOfKind: (NSString *) decorationViewKind
+                                            withIndexPath: (NSIndexPath *) indexPath;
 
-@property NSRect frame;
-@property NSSize size;
-@property CGFloat alpha;
-@property NSInteger zIndex;
-@property(getter=isHidden) BOOL hidden;
-@property(strong) NSIndexPath *indexPath;
-@property(readonly) NSCollectionElementCategory representedElementCategory;
-@property(readonly) NSString *representedElementKind;
+- (NSRect) frame;
+- (void) setFrame: (NSRect) value;
+- (NSSize) size;
+- (void) setSize: (NSSize) value;
+- (CGFloat) alpha;
+- (void) setAlpha: (CGFloat) value;
+- (NSInteger) zIndex;
+- (void) setZIndex: (NSInteger) value;
+- (BOOL) isHidden;
+- (void) setHidden: (BOOL) value;
+- (NSIndexPath *) indexPath;
+- (void) setIndexPath: (NSIndexPath *) value;
+- (NSCollectionElementCategory) representedElementCategory;
+- (NSString *) representedElementKind;
 
 @end

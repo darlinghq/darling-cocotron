@@ -18,21 +18,14 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
-#import <AppKit/NSEvent.h>
 #import <Foundation/Foundation.h>
 
-// Darling has no Force Touch input, so a configuration only records its
-// behavior.
 @interface NSPressureConfiguration : NSObject {
-    NSPressureBehavior _pressureBehavior;
-    NS_LEGACY_IVAR_PAD(_NSPressureConfigurationReserved, 4)
+    NSInteger _pressureBehavior;
 }
 
-@property(readonly) NSPressureBehavior pressureBehavior;
-
-- (instancetype) initWithPressureBehavior: (NSPressureBehavior) pressureBehavior NS_DESIGNATED_INITIALIZER;
-
+- (NSInteger) pressureBehavior;
+- (instancetype) initWithPressureBehavior: (NSInteger) pressureBehavior;
 - (void) set;
 
 @end

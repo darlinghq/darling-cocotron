@@ -1,329 +1,41 @@
 #import "MacWorkspace.h"
 #import <AppKit/NSApplication.h>
-#import <AppKit/NSImage.h>
 #import <AppKit/NSRunningApplication.h>
-#import <AppKit/NSWorkspace+Private.h>
 #import <AppKit/NSRaise.h>
-#import "NSWorkspaceVolumeEvents.h"
 #include <LaunchServices/LaunchServices.h>
-#include <LaunchServices/LaunchServicesPriv.h>
-#include <DiskArbitration/DiskArbitration.h>
-#include <CarbonCore/MacErrors.h>
+#include <sys/mount.h>
 #include <stdlib.h>
-#include <dispatch/dispatch.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#include <string.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <errno.h>
-#include <sys/xattr.h>
-#include <unistd.h>
 
-@interface NSRunningApplication (LaunchLookup)
-+ (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL;
-@end
+static NSArray *MacWorkspaceMountedVolumePaths(unsigned long requiredFlags) {
+    int count = getfsstat(NULL, 0, MNT_NOWAIT);
+    if (count <= 0)
+        return [NSArray array];
 
-static NSCache *_workspaceIconCache;
+    struct statfs *filesystems = calloc((size_t) count, sizeof(struct statfs));
+    if (filesystems == NULL)
+        return [NSArray array];
 
-static NSCache *WorkspaceIconCache(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        _workspaceIconCache = [[NSCache alloc] init];
-    });
-    return _workspaceIconCache;
-}
+    int mountedCount = getfsstat(filesystems,
+                                 count * (int) sizeof(struct statfs),
+                                 MNT_NOWAIT);
+    if (mountedCount < 0)
+        mountedCount = 0;
+    if (mountedCount > count)
+        mountedCount = count;
 
-static NSImage *ImageFromIconFile(NSString *file) {
-    NSImage *icon = nil;
-    @try {
-        icon = [[[NSImage alloc] initWithContentsOfFile: file] autorelease];
-    } @catch (NSException *exception) {
-        icon = nil;
-    }
-    if (icon != nil && (icon.size.width <= 0.0 || icon.size.height <= 0.0))
-        icon = nil;
-    return icon;
-}
-
-static NSImage *ImageFromIcnsData(NSData *data) {
-    if (data == nil)
-        return nil;
-
-    const unsigned char *bytes = (const unsigned char *)[data bytes];
-    NSUInteger length = [data length];
-    uint32_t declaredLength = (length >= 8)
-            ? (((uint32_t)bytes[4] << 24) | ((uint32_t)bytes[5] << 16) |
-               ((uint32_t)bytes[6] << 8) | bytes[7])
-            : 0;
-
-    if (length < 8 || memcmp(bytes, "icns", 4) != 0 ||
-        declaredLength < 8 || declaredLength > length)
-        return nil;
-
-    NSImage *best = nil;
-    CGFloat bestArea = 0.0;
-    NSUInteger offset = 8;
-    while (offset + 8 <= declaredLength) {
-        uint32_t chunkLength = ((uint32_t)bytes[offset + 4] << 24) |
-                ((uint32_t)bytes[offset + 5] << 16) |
-                ((uint32_t)bytes[offset + 6] << 8) | bytes[offset + 7];
-        if (chunkLength < 8 || chunkLength > declaredLength - offset)
-            break;
-
-        BOOL pngChunk = (memcmp(bytes + offset, "ic13", 4) == 0 ||
-                         memcmp(bytes + offset, "ic12", 4) == 0 ||
-                         memcmp(bytes + offset, "ic11", 4) == 0 ||
-                         memcmp(bytes + offset, "ic10", 4) == 0 ||
-                         memcmp(bytes + offset, "ic09", 4) == 0 ||
-                         memcmp(bytes + offset, "ic08", 4) == 0 ||
-                         memcmp(bytes + offset, "ic07", 4) == 0);
-        if (pngChunk && chunkLength > 8) {
-            NSData *payload =
-                    [data subdataWithRange: NSMakeRange(offset + 8, chunkLength - 8)];
-            if (payload.length >= 8 &&
-                memcmp([payload bytes], "\x89PNG\r\n\x1a\n", 8) == 0) {
-                NSImage *candidate = nil;
-                @try {
-                    candidate = [[[NSImage alloc] initWithData: payload] autorelease];
-                } @catch (NSException *exception) {
-                    candidate = nil;
-                }
-                CGFloat area = (candidate != nil)
-                        ? candidate.size.width * candidate.size.height : 0.0;
-                if (candidate != nil && area > bestArea) {
-                    best = candidate;
-                    bestArea = area;
-                }
-            }
-        }
-        offset += chunkLength;
-    }
-    return best;
-}
-
-static NSImage *ImageFromIcnsFile(NSString *file) {
-    return ImageFromIcnsData([NSData dataWithContentsOfFile: file]);
-}
-
-// Custom icons. An item's custom icon is an 'icns' resource (ID -16455) in its resource fork, and the
-// Finder flag kHasCustomIcon is set in its FinderInfo. A folder cannot hold a resource fork of its own, so
-// the resource fork is on an invisible file named "Icon\r" inside it, and only the flag is on the folder.
-static NSString *const kFinderInfoName = @"com.apple.FinderInfo";
-static NSString *const kResourceForkName = @"com.apple.ResourceFork";
-static const uint16_t kHasCustomIconFlag = 0x0400;
-static const uint16_t kIsInvisibleFlag = 0x4000;
-static const int16_t kCustomIconResourceID = -16455;
-static const NSUInteger kFinderInfoLength = 32;
-static const NSUInteger kResourceForkHeaderLength = 256;
-static const NSUInteger kResourceMapLength = 50;
-
-static NSString *CustomIconFilePath(NSString *folder) {
-    return [folder stringByAppendingPathComponent: @"Icon\r"];
-}
-
-static NSData *CopyXattr(NSString *path, NSString *name) {
-    const char *fsPath = [path fileSystemRepresentation];
-    ssize_t length = getxattr(fsPath, [name UTF8String], NULL, 0, 0, 0);
-    if (length < 0)
-        return nil;
-    NSMutableData *data = [NSMutableData dataWithLength: (NSUInteger)length];
-    if (length > 0 && getxattr(fsPath, [name UTF8String], [data mutableBytes], (size_t)length, 0, 0) != length)
-        return nil;
-    return data;
-}
-
-static BOOL SetXattr(NSString *path, NSString *name, NSData *data) {
-    return setxattr([path fileSystemRepresentation], [name UTF8String], [data bytes], [data length], 0, 0) == 0;
-}
-
-static BOOL RemoveXattr(NSString *path, NSString *name) {
-    return removexattr([path fileSystemRepresentation], [name UTF8String], 0) == 0 || errno == ENOATTR;
-}
-
-static uint32_t ReadBE32(const unsigned char *p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
-}
-
-static void WriteBE32(unsigned char *p, uint32_t v) {
-    p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v;
-}
-
-static uint16_t FinderFlags(NSData *finderInfo) {
-    if ([finderInfo length] < kFinderInfoLength)
-        return 0;
-    const unsigned char *b = [finderInfo bytes];
-    return (uint16_t)((b[8] << 8) | b[9]);
-}
-
-// Returns FinderInfo with the Finder flags changed; the other bytes are kept. Nil when nothing is left set.
-static NSData *FinderInfoWithFlags(NSData *finderInfo, uint16_t set, uint16_t clear) {
-    NSMutableData *info = [NSMutableData dataWithLength: kFinderInfoLength];
-    if ([finderInfo length] == kFinderInfoLength)
-        [info setData: finderInfo];
-    unsigned char *b = [info mutableBytes];
-    uint16_t flags = (uint16_t)(((b[8] << 8) | b[9]) & ~clear) | set;
-    b[8] = flags >> 8;
-    b[9] = flags & 0xff;
-    for (NSUInteger i = 0; i < kFinderInfoLength; i++)
-        if (b[i] != 0)
-            return info;
-    return nil;
-}
-
-// A resource fork that holds just the custom icon: the 256 byte header area, the length-prefixed icns data,
-// and a resource map with one 'icns' resource.
-static NSData *ResourceForkForIcns(NSData *icns) {
-    uint32_t dataLength = (uint32_t)([icns length] + 4);
-    uint32_t mapOffset = (uint32_t)kResourceForkHeaderLength + dataLength;
-    NSMutableData *fork = [NSMutableData dataWithLength: mapOffset + kResourceMapLength];
-    unsigned char *b = [fork mutableBytes];
-
-    WriteBE32(b, (uint32_t)kResourceForkHeaderLength);
-    WriteBE32(b + 4, mapOffset);
-    WriteBE32(b + 8, dataLength);
-    WriteBE32(b + 12, (uint32_t)kResourceMapLength);
-    WriteBE32(b + kResourceForkHeaderLength, (uint32_t)[icns length]);
-    memcpy(b + kResourceForkHeaderLength + 4, [icns bytes], [icns length]);
-
-    unsigned char *map = b + mapOffset;
-    memcpy(map, b, 16);
-    map[24] = 0; map[25] = 28;           // offset of the type list
-    map[26] = 0; map[27] = 50;           // offset of the name list
-    unsigned char *types = map + 28;
-    types[0] = 0; types[1] = 0;          // one type
-    memcpy(types + 2, "icns", 4);
-    types[6] = 0; types[7] = 0;          // one resource of that type
-    types[8] = 0; types[9] = 10;         // offset of its reference list
-    types[10] = (unsigned char)((uint16_t)kCustomIconResourceID >> 8);
-    types[11] = (unsigned char)((uint16_t)kCustomIconResourceID & 0xff);
-    types[12] = 0xff; types[13] = 0xff;  // no name
-    return fork;
-}
-
-// The 'icns' resource of a resource fork, preferring the custom icon ID. Nil if there is none.
-static NSData *IcnsFromResourceFork(NSData *fork) {
-    const unsigned char *b = [fork bytes];
-    NSUInteger length = [fork length];
-    if (length < kResourceForkHeaderLength + 30)
-        return nil;
-
-    uint32_t dataOffset = ReadBE32(b), mapOffset = ReadBE32(b + 4), dataLength = ReadBE32(b + 8), mapLength = ReadBE32(b + 12);
-    if ((uint64_t)mapOffset + mapLength > length || (uint64_t)dataOffset + dataLength > length || mapLength < 30)
-        return nil;
-
-    const unsigned char *map = b + mapOffset;
-    uint32_t typeListOffset = (map[24] << 8) | map[25];
-    if (typeListOffset + 2 > mapLength)
-        return nil;
-    const unsigned char *types = map + typeListOffset;
-    uint32_t typeCount = (uint32_t)(((types[0] << 8) | types[1]) + 1) & 0xffff;
-
-    NSData *found = nil;
-    for (uint32_t t = 0; t < typeCount; t++) {
-        if (typeListOffset + 2 + (t + 1) * 8 > mapLength)
-            return found;
-        const unsigned char *type = types + 2 + t * 8;
-        if (memcmp(type, "icns", 4) != 0)
+    NSMutableArray *paths = [NSMutableArray arrayWithCapacity: mountedCount];
+    for (int index = 0; index < mountedCount; index++) {
+        if ((filesystems[index].f_flags & requiredFlags) != requiredFlags)
             continue;
-        uint32_t count = (uint32_t)(((type[4] << 8) | type[5]) + 1) & 0xffff;
-        uint32_t refOffset = typeListOffset + ((type[6] << 8) | type[7]);
-        for (uint32_t r = 0; r < count; r++) {
-            if (refOffset + (r + 1) * 12 > mapLength)
-                break;
-            const unsigned char *ref = map + refOffset + r * 12;
-            int16_t resourceID = (int16_t)((ref[0] << 8) | ref[1]);
-            uint32_t offset = ((uint32_t)ref[5] << 16) | ((uint32_t)ref[6] << 8) | ref[7];
-            if ((uint64_t)offset + 4 > dataLength)
-                continue;
-            uint32_t size = ReadBE32(b + dataOffset + offset);
-            if ((uint64_t)offset + 4 + size > dataLength)
-                continue;
-            found = [NSData dataWithBytes: b + dataOffset + offset + 4 length: size];
-            if (resourceID == kCustomIconResourceID)
-                return found;
-        }
+
+        NSString *path = [NSString stringWithUTF8String:
+                                  filesystems[index].f_mntonname];
+        if (path != nil)
+            [paths addObject: path];
     }
-    return found;
-}
 
-static NSImage *CustomIconForPath(NSString *path, BOOL isDirectory) {
-    if ((FinderFlags(CopyXattr(path, kFinderInfoName)) & kHasCustomIconFlag) == 0)
-        return nil;
-    NSData *fork = CopyXattr(isDirectory ? CustomIconFilePath(path) : path, kResourceForkName);
-    NSData *icns = fork != nil ? IcnsFromResourceFork(fork) : nil;
-    if (icns == nil)
-        return nil;
-    NSImage *icon = ImageFromIcnsData(icns);
-    return icon;
-}
-
-// The PNG elements of an icns file for the image, smallest first. Each element is scaled to fit its
-// pixel size.
-static NSArray *IcnsElementsForImage(NSImage *image) {
-    static const struct { const char *type; NSInteger pixels; } elements[] = {
-        { "ic11", 32 }, { "ic12", 64 }, { "ic07", 128 }, { "ic08", 256 }, { "ic09", 512 },
-    };
-    NSMutableArray *result = [NSMutableArray array];
-
-    for (size_t i = 0; i < sizeof(elements) / sizeof(elements[0]); i++) {
-        NSInteger pixels = elements[i].pixels;
-        NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
-                initWithBitmapDataPlanes: NULL pixelsWide: pixels pixelsHigh: pixels bitsPerSample: 8
-                         samplesPerPixel: 4 hasAlpha: YES isPlanar: NO colorSpaceName: NSDeviceRGBColorSpace
-                             bytesPerRow: 0 bitsPerPixel: 32] autorelease];
-        NSGraphicsContext *context = rep != nil ? [NSGraphicsContext graphicsContextWithBitmapImageRep: rep] : nil;
-        if (context == nil)
-            return nil;
-
-        NSSize size = [image size];
-        CGFloat scale = MIN((CGFloat)pixels / size.width, (CGFloat)pixels / size.height);
-        NSRect target = NSMakeRect(((CGFloat)pixels - size.width * scale) / 2.0, ((CGFloat)pixels - size.height * scale) / 2.0,
-                size.width * scale, size.height * scale);
-
-        [NSGraphicsContext saveGraphicsState];
-        [NSGraphicsContext setCurrentContext: context];
-        [image drawInRect: target fromRect: NSZeroRect operation: NSCompositingOperationSourceOver fraction: 1.0];
-        [context flushGraphics];
-        [NSGraphicsContext restoreGraphicsState];
-
-        NSData *png = [rep representationUsingType: NSPNGFileType properties: @{}];
-        if ([png length] == 0)
-            return nil;
-        NSMutableData *element = [NSMutableData dataWithCapacity: [png length] + 8];
-        unsigned char header[8];
-        memcpy(header, elements[i].type, 4);
-        WriteBE32(header + 4, (uint32_t)([png length] + 8));
-        [element appendBytes: header length: 8];
-        [element appendData: png];
-        [result addObject: element];
-    }
-    return result;
-}
-
-static NSData *IcnsDataFromElements(NSArray *elements, NSUInteger count) {
-    NSMutableData *icns = [NSMutableData data];
-    unsigned char header[8] = { 'i', 'c', 'n', 's' };
-    NSUInteger total = 8;
-
-    for (NSUInteger i = 0; i < count; i++)
-        total += [[elements objectAtIndex: i] length];
-    WriteBE32(header + 4, (uint32_t)total);
-    [icns appendBytes: header length: 8];
-    for (NSUInteger i = 0; i < count; i++)
-        [icns appendData: [elements objectAtIndex: i]];
-    return icns;
-}
-
-// Stores the icns data as the resource fork of path. The filesystem limits the size of an extended
-// attribute, so when the fork does not fit, the largest elements are left out until it does.
-static BOOL SetIcnsResourceFork(NSString *path, NSArray *elements) {
-    for (NSUInteger count = [elements count]; count > 0; count--) {
-        if (SetXattr(path, kResourceForkName, ResourceForkForIcns(IcnsDataFromElements(elements, count))))
-            return YES;
-        if (errno != ENOSPC && errno != E2BIG && errno != ERANGE)
-            return NO;
-    }
-    return NO;
+    free(filesystems);
+    return paths;
 }
 
 @implementation NSWorkspace (macos)
@@ -336,242 +48,113 @@ static BOOL SetIcnsResourceFork(NSString *path, NSArray *elements) {
 
 @implementation MacWorkspace
 
-static NSImage *ImageForGenericIcon(NSString *name);
-
-// The icon of a mount point (one for removable volumes, one for the others), or nil for any other directory.
-static NSImage *VolumeIconForPath(NSString *path) {
-    NSDictionary *volume = [[NSURL fileURLWithPath: path isDirectory: YES]
-        resourceValuesForKeys: @[NSURLIsVolumeKey, NSURLVolumeIsRemovableKey] error: NULL];
-    if (![volume[NSURLIsVolumeKey] boolValue])
-        return nil;
-    return ImageForGenericIcon([volume[NSURLVolumeIsRemovableKey] boolValue] ? @"NSVolumeRemovable" : @"NSVolumeInternal");
-}
-
-// The icon of a file that has no icon of its own: the one for its type, which comes from the filename
-// extension. A path that is empty or does not exist still gets one, as on macOS.
-- (NSImage *) _iconByTypeForPath: (NSString *) path isDirectory: (BOOL) isDirectory {
-    NSString *extension = [path pathExtension];
-
-    if (isDirectory)
-        return [self iconForFileType: [extension isEqualToString: @"app"] ? @"app" : @"public.folder"];
-
-    return [self iconForFileType: [extension length] > 0 ? extension : @"public.data"];
-}
-
 - (NSImage *) iconForFile: (NSString *) path {
-    if (path == nil || [path length] == 0)
-        return [self _iconByTypeForPath: @"" isDirectory: NO];
-
-    NSImage *cached = [WorkspaceIconCache() objectForKey: path];
-    if (cached != nil)
-        return cached;
-
-    BOOL isDirectory = NO;
-    if (![[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &isDirectory])
-        return [self _iconByTypeForPath: path isDirectory: NO];
-
-    NSImage *custom = CustomIconForPath(path, isDirectory);
-    if (custom != nil) {
-        [WorkspaceIconCache() setObject: custom forKey: path];
-        return custom;
-    }
-    if (!isDirectory)
-        return [self _iconByTypeForPath: path isDirectory: NO];
-
-    NSImage *volumeIcon = VolumeIconForPath(path);
-    if (volumeIcon != nil)
-        return volumeIcon;
-
-    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
-            [path stringByAppendingPathComponent: @"Contents/Info.plist"]];
-    if (info == nil)
-        return [self _iconByTypeForPath: path isDirectory: YES];
-
-    NSMutableArray *names = [NSMutableArray array];
-    id value = [info objectForKey: @"CFBundleIconName"];
-    if ([value isKindOfClass: [NSString class]])
-        [names addObject: value];
-    value = [info objectForKey: @"CFBundleIconFile"];
-    if ([value isKindOfClass: [NSString class]] && ![names containsObject: value])
-        [names addObject: value];
-    value = [info objectForKey: @"CFBundleIconFiles"];
-    if ([value isKindOfClass: [NSArray class]])
-        for (id item in value)
-            if ([item isKindOfClass: [NSString class]])
-                [names addObject: item];
-
-    NSString *resources =
-            [path stringByAppendingPathComponent: @"Contents/Resources"];
-    for (NSString *name in names) {
-        NSString *candidate = ([name pathExtension].length > 0)
-                ? name : [name stringByAppendingPathExtension: @"icns"];
-        NSString *file = [resources stringByAppendingPathComponent: candidate];
-        NSImage *icon = ImageFromIconFile(file);
-        if (icon == nil)
-            icon = ImageFromIcnsFile(file);
-        if (icon != nil) {
-            [WorkspaceIconCache() setObject: icon forKey: path];
-            return icon;
-        }
-    }
-
-    return [self _iconByTypeForPath: path isDirectory: YES];
+    // TODO: call GetIconRefFromFileInfo().  Returning nil is handled by the
+    // callers (they simply show no icon); logging on every call just floods
+    // Xcode's console while it builds its UI.
+    return nil;
 }
 
-// No files have no icon, one file its own, and several the multiple documents image (as on macOS 26).
 - (NSImage *) iconForFiles: (NSArray *) array {
-    if ([array count] == 0)
-        return nil;
-    if ([array count] == 1)
-        return [self iconForFile: [array objectAtIndex: 0]];
-    return [NSImage imageNamed: NSImageNameMultipleDocuments];
-}
-
-// A file type is a UTI, a filename extension, or an HFS type code in quotes.
-static UTType *TypeForFileType(NSString *type) {
-    if ([type length] == 6 && [type hasPrefix: @"'"] && [type hasSuffix: @"'"])
-        return [UTType typeWithTag: [type substringWithRange: NSMakeRange(1, 4)]
-                          tagClass: @"com.apple.ostype"
-                  conformingToType: nil];
-
-    UTType *uti = [UTType typeWithIdentifier: type];
-    return uti ? uti : [UTType typeWithFilenameExtension: type];
-}
-
-static NSImage *ImageForGenericIcon(NSString *name) {
-    NSString *path = [[NSBundle bundleForClass: [NSWorkspace class]]
-            pathForResource: name ofType: @"png"];
-    return path ? [[[NSImage alloc] initWithContentsOfFile: path] autorelease] : nil;
-}
-
-// The icon the applications declare for a type, which LaunchServices locates; nil when none does.
-static NSImage *DeclaredIconForType(UTType *uti) {
-    if ([uti identifier] == nil)
-        return nil;
-
-    NSURL *url = (NSURL *) _LSCopyIconURLForContentType((CFStringRef) [uti identifier]);
-    if (url == nil)
-        return nil;
-
-    NSString *file = [url path];
-    NSImage *icon = ImageFromIconFile(file);
-    if (icon == nil)
-        icon = ImageFromIcnsFile(file);
-    [url release];
-    // Like the generic icons, the icon starts out at 32x32 points; the larger representations stay.
-    [icon setSize: NSMakeSize(32, 32)];
-    return icon;
+    return nil;
 }
 
 - (NSImage *) iconForFileType: (NSString *) type {
-    if (type == nil)
-        return nil;
-
-    NSString *cacheKey = [@"type:" stringByAppendingString: type];
-    NSImage *icon = [WorkspaceIconCache() objectForKey: cacheKey];
-    if (icon != nil)
-        return icon;
-
-    UTType *uti = TypeForFileType(type);
-    // applications and volumes are directories too
-    if ([uti conformsToType: UTTypeVolume])
-        icon = ImageForGenericIcon(@"NSVolumeInternal");
-    else if ([uti conformsToType: UTTypeApplication])
-        icon = ImageForGenericIcon(@"application-x-executable");
-    else if ([uti conformsToType: UTTypeDirectory])
-        icon = [NSImage imageNamed: NSImageNameFolder];
-    else if ([uti conformsToType: UTTypeDiskImage])
-        icon = ImageForGenericIcon(@"NSDiskImage");
-    else {
-        icon = DeclaredIconForType(uti);
-        if (icon == nil) {
-            NSArray *generic = @[
-                @[ UTTypeApplication, @"application-x-executable" ],
-                @[ UTTypeImage, @"image-x-generic" ],
-                @[ UTTypeAudio, @"audio-x-generic" ],
-                @[ UTTypeMovie, @"video-x-generic" ],
-                @[ UTTypeText, @"text-x-generic" ],
-                @[ UTTypeArchive, @"package-x-generic" ],
-            ];
-            NSString *name = @"application-x-generic";
-            for (NSArray *entry in generic)
-                if ([uti conformsToType: entry[0]]) {
-                    name = entry[1];
-                    break;
-                }
-            icon = ImageForGenericIcon(name);
-        }
-    }
-
-    if (icon == nil)
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"AppKit's file type icons are not installed"];
-    [WorkspaceIconCache() setObject: icon forKey: cacheKey];
-    return icon;
+    // TODO: call GetIconRefFromTypeInfo()
+    return nil;
 }
 
 - (NSString *) localizedDescriptionForType: (NSString *) type {
-    if (type == nil)
-        return nil;
-    return [(NSString *) UTTypeCopyDescription((CFStringRef) type) autorelease];
+    // TODO: call UTTypeCopyDescription()
+    if (type != nil) {
+        CFStringRef description = UTTypeCopyDescription((CFStringRef) type);
+        if (description != NULL)
+            return [(NSString *) description autorelease];
+    }
+    return NULL;
 }
 
 - (BOOL) filenameExtension: (NSString *) extension
             isValidForType: (NSString *) type
 {
-    if (extension == nil || type == nil || [extension length] == 0)
+    // TODO: call UTTypeCreateAllIdentifiersForTag
+    if (extension == nil || type == nil)
         return NO;
 
-    // The types declared for the extension, any case. Dynamic identifiers
-    // stand in for undeclared extensions and do not make an extension valid.
-    NSArray *identifiers = [(NSArray *) UTTypeCreateAllIdentifiersForTag(
-        kUTTagClassFilenameExtension, (CFStringRef) extension, NULL) autorelease];
-    for (NSString *identifier in identifiers) {
-        if ([identifier hasPrefix: @"dyn."])
-            continue;
-        if (UTTypeConformsTo((CFStringRef) identifier, (CFStringRef) type))
-            return YES;
+    CFArrayRef identifiers = UTTypeCreateAllIdentifiersForTag(
+            kUTTagClassFilenameExtension, (CFStringRef) [extension lowercaseString],
+            NULL);
+    if (identifiers == NULL)
+        return NO;
+
+    BOOL valid = NO;
+    CFIndex count = CFArrayGetCount(identifiers);
+    for (CFIndex index = 0; index < count; index++) {
+        CFStringRef identifier = CFArrayGetValueAtIndex(identifiers, index);
+        if ([self type: (NSString *) identifier conformsToType: type]) {
+            valid = YES;
+            break;
+        }
     }
+    CFRelease(identifiers);
+    if (valid)
+        return YES;
     return NO;
 }
 
 - (NSString *) preferredFilenameExtensionForType: (NSString *) type {
-    if (type == nil)
-        return nil;
-    return [(NSString *) UTTypeCopyPreferredTagWithClass(
-        (CFStringRef) type, kUTTagClassFilenameExtension) autorelease];
+    // TODO: call UTTypeCopyPreferredTagWithClass(kUTTagClassFilenameExtension)
+    if (type != nil) {
+        CFStringRef extension = UTTypeCopyPreferredTagWithClass(
+                (CFStringRef) type, kUTTagClassFilenameExtension);
+        if (extension != NULL)
+            return [(NSString *) extension autorelease];
+    }
+    return NULL;
 }
 
 - (BOOL) type: (NSString *) type conformsToType: (NSString *) conformsToType {
     if (type == nil || conformsToType == nil)
         return NO;
-    return UTTypeConformsTo((CFStringRef) type, (CFStringRef) conformsToType);
+
+    return [type isEqualToString: conformsToType] ||
+           UTTypeConformsTo((CFStringRef) type,
+                            (CFStringRef) conformsToType);
 }
 
 - (NSString *) typeOfFile: (NSString *) path error: (NSError **) error {
-    // The type is the file's content type as NSURL reports it, so it is the
-    // same one LaunchServices gives for the item. A missing item is a
-    // read error, as it is for the file manager.
-    NSString *type = nil;
-    NSInteger code = NSFileReadUnknownError;
+    if (error != NULL)
+        *error = nil;
 
-    if ([path length] > 0) {
-        struct stat st;
-        if (lstat([path fileSystemRepresentation], &st) != 0) {
-            if (errno == ENOENT)
-                code = NSFileReadNoSuchFileError;
-        } else {
-            NSURL *url = [NSURL fileURLWithPath: path];
-            id value = nil;
-            if ([url getResourceValue: &value forKey: NSURLTypeIdentifierKey error: NULL] &&
-                [value isKindOfClass: [NSString class]])
-                type = value;
-        }
+    if (path == nil) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain
+                                         code: NSFileNoSuchFileError
+                                     userInfo: nil];
+        return nil;
     }
 
-    if (type == nil && error != NULL)
-        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: nil];
-    return type;
+    BOOL isDirectory = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath: path
+                                               isDirectory: &isDirectory]) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain
+                                         code: NSFileNoSuchFileError
+                                     userInfo: nil];
+        return nil;
+    }
+
+    NSString *extension = [path pathExtension];
+    CFStringRef type = NULL;
+    if ([extension length] > 0)
+        type = UTTypeCreatePreferredIdentifierForTag(
+                kUTTagClassFilenameExtension, (CFStringRef) extension, NULL);
+
+    if (type == NULL)
+        return isDirectory ? (NSString *) kUTTypeFolder
+                           : (NSString *) kUTTypeData;
+
+    return [(NSString *) type autorelease];
 }
 
 - (BOOL) openFile: (NSString *) path {
@@ -593,7 +176,7 @@ static NSImage *DeclaredIconForType(UTType *uti) {
                at: (NSPoint) point
            inView: (NSView *) view
 {
-    NSUnimplementedMethod();
+    return [self openFile: path];
     return NO;
 }
 
@@ -601,262 +184,73 @@ static NSImage *DeclaredIconForType(UTType *uti) {
         withApplication: (NSString *) application
           andDeactivate: (BOOL) deactivate
 {
-    return [self _openFile: path
-            withApplication: application
-              andDeactivate: deactivate];
-}
-
-// Shared by -openFile:withApplication:andDeactivate: and the
-// -launchApplication: family, which launch an application without a file.
-- (BOOL) _openFile: (nullable NSString *) path
-        withApplication: (NSString *) application
-          andDeactivate: (BOOL) deactivate
-{
-    // TODO: Implement handling `deactivate` flag
-    // TODO: Implement handling race-condition between inter-application (when target app is terminating)
-
-    // On macOS, a nil path with a valid application simply launches the
-    // application (and returns YES), so the file URL is only added when a
-    // path was given.
-    NSURL *url = nil;
-    NSURL *appURL = nil;
-
-    if (path != nil) {
-        url = [NSURL fileURLWithPath:path];
-    }
-
+    // TODO: call LSOpenFromURLSpec()
+    NSURL *applicationURL = nil;
     if (application != nil) {
-        appURL = [NSURL fileURLWithPath:application];
+        NSString *applicationPath = [self fullPathForApplication: application];
+        if (applicationPath == nil)
+            return NO;
+        applicationURL = [NSURL fileURLWithPath: applicationPath
+                                    isDirectory: YES];
     }
 
-    LSLaunchURLSpec spec;
-    memset(&spec, 0, sizeof(spec));
+    NSUInteger launchOptions = deactivate ? 0 : 0x00000200;
+    if (path == nil) {
+        return applicationURL != nil &&
+               [self launchApplicationAtURL: applicationURL
+                                    options: launchOptions
+                              configuration: nil
+                                      error: NULL] != nil;
+    }
 
-    NSArray *urlArray = (url != nil) ? [NSArray arrayWithObject:url] : nil;
-    spec.itemURLs = (CFArrayRef)urlArray;
-    spec.appURL = (CFURLRef)appURL;
-    spec.launchFlags = kLSLaunchDefaults;
+    NSURL *fileURL = [NSURL fileURLWithPath: path];
+    if (applicationURL == nil &&
+        [[[path pathExtension] lowercaseString] isEqualToString: @"app"])
+        return [self openURL: fileURL];
+    if (applicationURL == nil)
+        applicationURL = [self URLForApplicationToOpenURL: fileURL];
+    if (applicationURL == nil)
+        return NO;
 
-    OSStatus status = LSOpenFromURLSpec(&spec, NULL);
-
-    return (status == noErr);
+    return [self openURLs: [NSArray arrayWithObject: fileURL]
+       withApplicationAtURL: applicationURL
+                    options: launchOptions
+              configuration: nil
+                      error: NULL] != nil;
+    return NO;
 }
 
 - (BOOL) openURL: (NSURL *) url {
-    if (url == nil) {
-        return NO;
-    }
-
-    LSLaunchURLSpec spec;
-    memset(&spec, 0, sizeof(spec));
-
-    NSArray *urlArray = [NSArray arrayWithObject:url];
-    spec.itemURLs = (CFArrayRef)urlArray;
-    spec.launchFlags = kLSLaunchDefaults;
-
-    OSStatus status = LSOpenFromURLSpec(&spec, NULL);
-
-    return (status == noErr);
-}
-
-// Opens urls with LaunchServices; appURL nil means each URL's default
-// application.
-static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
-                                  LSLaunchFlags flags) {
-    LSLaunchURLSpec spec;
-    memset(&spec, 0, sizeof(spec));
-    spec.appURL = (CFURLRef) appURL;
-    spec.itemURLs = (CFArrayRef) urls;
-    spec.launchFlags = flags;
-    return LSOpenFromURLSpec(&spec, NULL);
-}
-
-static LSLaunchFlags launchFlagsForConfiguration(
-        NSWorkspaceOpenConfiguration *configuration) {
-    LSLaunchFlags flags = kLSLaunchDefaults;
-    if (configuration == nil)
-        return flags;
-    if (![configuration activates])
-        flags |= kLSLaunchDontSwitch;
-    if ([configuration hides])
-        flags |= kLSLaunchAndHide;
-    if ([configuration hidesOthers])
-        flags |= kLSLaunchAndHideOthers;
-    if ([configuration createsNewApplicationInstance])
-        flags |= kLSLaunchNewInstance;
-    if (![configuration addsToRecentItems])
-        flags |= kLSLaunchDontAddToRecents;
-    if ([configuration isForPrinting])
-        flags |= kLSLaunchAndPrint;
-
-    // QUIRK: _additionalLSOpenOptions carries a _kLSOpenOptionBackgroundLaunchKey whose truthy value keeps
-    // the launched application in the background. Not documented. Evidence: Chromium's BSD-licensed
-    // launch_application.mm and WebKit's BSD-licensed LaunchServicesSPI.h declare and set it (tier 3,
-    // public source of independent Cocoa clients). No OS-version dependence is known. The public equivalent
-    // used here is kLSLaunchDontSwitch; only a true NSNumber counts.
-    // https://chromium.googlesource.com/chromium/src/+/731fa51dac6814748b0943d8e4a61698fbe099c5/base/mac/launch_services_spi.h
-    // https://github.com/WebKit/WebKit/blob/main/Source/WebCore/PAL/pal/spi/cocoa/LaunchServicesSPI.h
-    // Test: appkit-launchservices-background-option
-    NSDictionary<NSString *, id> *options = [configuration _additionalLSOpenOptions];
-    id background = [options objectForKey: (NSString *) _kLSOpenOptionBackgroundLaunchKey];
-    if ([background isKindOfClass: [NSNumber class]] && [background boolValue])
-        flags |= kLSLaunchDontSwitch;
-    return flags;
-}
-
-// The handler runs asynchronously, on a concurrent queue, as documented.
-// Which application took the URL is not known here, so it gets nil.
-- (void) openURL: (NSURL *) url
-        configuration: (NSWorkspaceOpenConfiguration *) configuration
-    completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
-{
-    LSLaunchFlags flags = launchFlagsForConfiguration(configuration);
-    [url retain];
-    void (^handler)(NSRunningApplication *, NSError *) = [completionHandler copy];
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        OSStatus status = url == nil
-                ? paramErr
-                : openURLsWithFlags([NSArray arrayWithObject: url], nil, flags);
-        if (handler != nil) {
-            NSError *error = nil;
-            if (status != noErr)
-                error = [NSError errorWithDomain: NSOSStatusErrorDomain
-                                            code: status
-                                        userInfo: nil];
-            handler(nil, error);
-        }
-        [handler release];
-        [url release];
-    });
-}
-
-- (BOOL) openURLs: (NSArray<NSURL *> *) urls
-           withAppBundleIdentifier: (NSString *) bundleIdentifier
-                           options: (NSWorkspaceLaunchOptions) options
-    additionalEventParamDescriptor: (NSAppleEventDescriptor *) descriptor
-                 launchIdentifiers: (NSArray<NSNumber *> * _Nullable * _Nullable) identifiers
-{
-    if (identifiers != NULL)
-        *identifiers = nil;
-    if ([urls count] == 0)
+    if (url == nil)
         return NO;
 
-    NSURL *appURL = nil;
-    if (bundleIdentifier != nil) {
-        appURL = [self URLForApplicationWithBundleIdentifier: bundleIdentifier];
-        if (appURL == nil)
-            return NO;
-    }
-
-    // The launch options share their values with LaunchServices' launch flags.
-    LSLaunchFlags flags = kLSLaunchDefaults |
-            (options & (NSWorkspaceLaunchAndPrint |
-                        NSWorkspaceLaunchWithoutAddingToRecents |
-                        NSWorkspaceLaunchWithoutActivation |
-                        NSWorkspaceLaunchAsync |
-                        NSWorkspaceLaunchNewInstance |
-                        NSWorkspaceLaunchAndHide |
-                        NSWorkspaceLaunchAndHideOthers));
-    return openURLsWithFlags(urls, appURL, flags) == noErr;
+    NSArray *urls = [NSArray arrayWithObject: url];
+    return LSOpenURLsWithRole((CFArrayRef) urls, kLSRolesAll, NULL, NULL,
+                              NULL, 0) == noErr;
 }
 
-// Private LaunchServices: shows a file in the host desktop's file manager (not in older LaunchServices).
-extern OSStatus _LSOpenFileOnHost(CFURLRef fileURL, Boolean reveal) __attribute__((weak_import));
-
-// The file viewer is the application named by NSFileViewer in the global defaults (a bundle identifier), or the
-// Finder. It is asked to show items by the events that open them (observed on macOS 26.7.3, tier 2): an open-documents
-// event listing the items as bookmark data (file URLs where no bookmark can be made), or a reopen event for no items,
-// both with the boolean parameter 'aapd' set to true, which tells a reveal from an open.
-
-static NSAppleEventDescriptor *makeRevealEvent(NSString *bundleIdentifier, NSArray<NSURL *> *urls) {
-    NSAppleEventDescriptor *target = [NSAppleEventDescriptor
-            descriptorWithDescriptorType: typeApplicationBundleID
-                                    data: [bundleIdentifier dataUsingEncoding: NSUTF8StringEncoding]];
-    NSAppleEventDescriptor *event = [NSAppleEventDescriptor
-            appleEventWithEventClass: kCoreEventClass
-                             eventID: [urls count] > 0 ? kAEOpenDocuments : kAEReopenApplication
-                    targetDescriptor: target
-                            returnID: kAutoGenerateReturnID
-                       transactionID: kAnyTransactionID];
-    if ([urls count] > 0) {
-        NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
-        for (NSURL *url in urls) {
-            NSData *bookmark = [url bookmarkDataWithOptions: 0
-                             includingResourceValuesForKeys: nil
-                                              relativeToURL: nil
-                                                      error: NULL];
-            NSAppleEventDescriptor *item = bookmark != nil
-                    ? [NSAppleEventDescriptor descriptorWithDescriptorType: 'bmrk' data: bookmark]
-                    : [NSAppleEventDescriptor descriptorWithDescriptorType: typeFileURL
-                                                                      data: [[url absoluteString]
-                                                                                dataUsingEncoding: NSUTF8StringEncoding]];
-            [list insertDescriptor: item atIndex: 0];
-        }
-        [event setParamDescriptor: list forKeyword: keyDirectObject];
-    }
-    [event setParamDescriptor: [NSAppleEventDescriptor descriptorWithBoolean: YES] forKeyword: 'aapd'];
-    return event;
-}
-
-// Sends the event to the file viewer, launching it when it is not running. A launched viewer gets the event as the
-// launch's initial event, so it receives only that event and no open-application event (as on macOS 26.7.3: the reveal
-// is the first and only event a file viewer started by it gets).
-static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event) {
-    OSStatus status = AESendMessage([event aeDesc], NULL, kAENoReply, 5 * 60);
-    FSRef viewer;
-    if (status != procNotFound || !CFURLGetFSRef((CFURLRef) viewerURL, &viewer))
-        return status;
-    LSApplicationParameters parameters = {
-        .version = 0,
-        .flags = kLSLaunchDefaults,
-        .application = &viewer,
-        .initialEvent = (AppleEvent *) [event aeDesc],
-    };
-    return LSOpenApplication(&parameters, NULL);
-}
-
-- (void) _revealURLs: (NSArray<NSURL *> *) urls {
-    NSString *viewerID = [[NSUserDefaults standardUserDefaults] stringForKey: @"NSFileViewer"];
-    if ([viewerID length] == 0)
-        viewerID = @"com.apple.finder";
-
-    NSURL *viewerURL = [self URLForApplicationWithBundleIdentifier: viewerID];
-    if (viewerURL != nil) {
-        if (sendRevealEvent(viewerURL, makeRevealEvent(viewerID, urls)) == noErr)
-            return;
-    }
-
-    // No usable viewer (a prefix may have no Finder): the host's file manager shows the items, selected in their
-    // folders. Items that it cannot show have their folders opened instead.
-    NSMutableSet *folders = [NSMutableSet set];
-    for (NSURL *url in urls) {
-        if (![url isFileURL])
-            continue;
-        if (_LSOpenFileOnHost != NULL && _LSOpenFileOnHost((CFURLRef) url, true) == noErr)
-            continue;
-        NSString *path = [[url path] stringByDeletingLastPathComponent];
-        if ([path length] > 0 && [folders member: path] == nil) {
-            [folders addObject: path];
-            [self openFile: path];
-        }
-    }
-}
-
-// Documented to return YES when the file was selected; the viewer is asked and not waited for, and a viewer that
-// cannot be found is not an error (observed on macOS 26.7.3, tier 2: YES in every case, the root path is not sent).
 - (BOOL) selectFile: (NSString *) path
         inFileViewerRootedAtPath: (NSString *) rootedAtPath
 {
-    if ([path length] > 0) {
-        [self _revealURLs: [NSArray arrayWithObject: [NSURL fileURLWithPath: path]]];
-        return YES;
+    if (path == nil || ![[NSFileManager defaultManager] fileExistsAtPath: path])
+        return NO;
+
+    NSString *directory = rootedAtPath;
+    if (directory != nil && [directory length] > 0) {
+        NSString *root = [directory stringByStandardizingPath];
+        NSString *file = [path stringByStandardizingPath];
+        NSString *prefix = [root hasSuffix: @"/"] ? root
+                                                    : [root stringByAppendingString: @"/"];
+        if (![file isEqualToString: root] &&
+            ![file hasPrefix: prefix])
+            return NO;
+    } else {
+        directory = [path stringByDeletingLastPathComponent];
     }
-    // no file: the viewer is only brought to the front
-    if ([rootedAtPath length] > 0) {
-        [self _revealURLs: [NSArray array]];
-        return YES;
-    }
-    return NO;
+
+    if (directory == nil || [directory length] == 0)
+        directory = @"/";
+    return [self openURL: [NSURL fileURLWithPath: directory]];
 }
 
 - (void) slideImage: (NSImage *) image from: (NSPoint) from to: (NSPoint) to {
@@ -868,7 +262,54 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
                         files: (NSArray *) files
                           tag: (NSInteger *) tag
 {
-    NSUnimplementedMethod();
+    if (tag != NULL)
+        *tag = 0;
+    if (operation == nil || source == nil || files == nil)
+        return NO;
+
+    BOOL copy = [operation isEqualToString: @"NSWorkspaceCopyOperation"];
+    BOOL move = [operation isEqualToString: @"NSWorkspaceMoveOperation"];
+    BOOL link = [operation isEqualToString: @"NSWorkspaceLinkOperation"];
+    BOOL destroy = [operation isEqualToString: @"NSWorkspaceDestroyOperation"];
+    BOOL recycle = [operation isEqualToString: NSWorkspaceRecycleOperation];
+    if ((!copy && !move && !link && !destroy && !recycle) ||
+        ((!destroy && !recycle) && destination == nil))
+        return NO;
+
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    for (NSString *file in files) {
+        if (![file isKindOfClass: [NSString class]])
+            return NO;
+
+        NSString *sourcePath = [source stringByAppendingPathComponent: file];
+        NSString *destinationPath =
+                [destination stringByAppendingPathComponent: file];
+        NSError *error = nil;
+        BOOL succeeded;
+        if (copy)
+            succeeded = [fileManager copyItemAtPath: sourcePath
+                                             toPath: destinationPath
+                                              error: &error];
+        else if (move)
+            succeeded = [fileManager moveItemAtPath: sourcePath
+                                             toPath: destinationPath
+                                              error: &error];
+        else if (link)
+            succeeded = [fileManager linkItemAtPath: sourcePath
+                                             toPath: destinationPath
+                                              error: &error];
+        else if (destroy)
+            succeeded = [fileManager removeItemAtPath: sourcePath error: &error];
+        else
+            succeeded = [fileManager trashItemAtURL:
+                                         [NSURL fileURLWithPath: sourcePath]
+                                    resultingItemURL: NULL
+                                                error: &error];
+
+        if (!succeeded)
+            return NO;
+    }
+    return YES;
 }
 
 - (BOOL) getFileSystemInfoForPath: (NSString *) path
@@ -878,28 +319,35 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
                       description: (NSString **) description
                              type: (NSString **) type
 {
+    // TODO: call statfs() to get filesystem information
+    // Use DiskArbitration for the rest.
+    if (isRemovable != NULL)
+        *isRemovable = NO;
+    if (isWritable != NULL)
+        *isWritable = NO;
+    if (isUnmountable != NULL)
+        *isUnmountable = NO;
+    if (description != NULL)
+        *description = nil;
+    if (type != NULL)
+        *type = nil;
     if (!path)
         return NO;
 
-    NSDictionary *values = [[NSURL fileURLWithPath: path]
-        resourceValuesForKeys: @[NSURLVolumeURLKey, NSURLVolumeIsRemovableKey, NSURLVolumeIsReadOnlyKey,
-                                 NSURLVolumeTypeNameKey]
-                        error: NULL];
-    if (values[NSURLVolumeURLKey] == nil)
+    struct statfs filesystem;
+    if (statfs([path fileSystemRepresentation], &filesystem) != 0)
         return NO;
 
-    BOOL removable = [values[NSURLVolumeIsRemovableKey] boolValue];
-    if (isRemovable)
-        *isRemovable = removable;
-    if (isWritable)
-        *isWritable = ![values[NSURLVolumeIsReadOnlyKey] boolValue];
-    // A removable volume (a disk image) is the one kind that can be unmounted and ejected.
-    if (isUnmountable)
-        *isUnmountable = removable;
-    if (description)
-        *description = values[NSURLVolumeTypeNameKey];
-    if (type)
-        *type = values[NSURLVolumeTypeNameKey];
+    if (isRemovable != NULL)
+        *isRemovable = (filesystem.f_flags & MNT_REMOVABLE) != 0;
+    if (isWritable != NULL)
+        *isWritable = (filesystem.f_flags & MNT_RDONLY) == 0;
+    NSString *filesystemType = [NSString stringWithUTF8String:
+                                        filesystem.f_fstypename];
+    if (description != NULL)
+        *description = filesystemType;
+    if (type != NULL)
+        *type = filesystemType;
     return YES;
 }
 
@@ -907,9 +355,24 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
             application: (NSString **) application
                    type: (NSString **) type
 {
-    // TODO: call LSGetApplicationForURL()
-    NSUnimplementedMethod();
-    return NO;
+    if (application != NULL)
+        *application = nil;
+    if (type != NULL)
+        *type = nil;
+
+    NSError *error = nil;
+    NSString *fileType = [self typeOfFile: path error: &error];
+    if (fileType == nil)
+        return NO;
+
+    NSURL *url = [NSURL fileURLWithPath: path];
+    NSURL *applicationURL = [self URLForApplicationToOpenURL: url];
+    if (application != NULL && applicationURL != nil)
+        *application = [applicationURL path];
+    if (type != NULL)
+        *type = fileType;
+
+    return applicationURL != nil;
 }
 
 - (void) checkForRemovableMedia {
@@ -920,160 +383,24 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
 }
 
 - (NSArray *) mountedRemovableMedia {
-    NSArray *volumes = [[NSFileManager defaultManager]
-        mountedVolumeURLsIncludingResourceValuesForKeys: @[NSURLVolumeIsRemovableKey] options: 0];
-    NSMutableArray *paths = [NSMutableArray array];
-    for (NSURL *volume in volumes) {
-        NSNumber *removable = nil;
-        [volume getResourceValue: &removable forKey: NSURLVolumeIsRemovableKey error: NULL];
-        if ([removable boolValue])
-            [paths addObject: [volume path]];
-    }
-    return paths;
+    // TODO: call [[NSFileManager defaultManager]
+    // mountedVolumeURLsIncludingResourceValuesForKeys:@[NSURLVolumeIsRemovableKey]
+    // options:NSVolumeEnumerationSkipHiddenVolumes]
+    return MacWorkspaceMountedVolumePaths(MNT_REMOVABLE);
+    return @[];
 }
 
 - (NSArray *) mountedLocalVolumePaths {
-    // Every volume, hidden ones included (macOS lists even its automounted ones here).
-    NSArray *volumes = [[NSFileManager defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys: nil options: 0];
-    NSMutableArray *paths = [NSMutableArray arrayWithCapacity: [volumes count]];
-    for (NSURL *volume in volumes)
-        [paths addObject: [volume path]];
-    return paths;
-}
-
-// QUIRK: the failures of a recycle are listed under the userInfo key "NSUnderlyingErrors", not under the documented
-// NSMultipleUnderlyingErrorsKey (whose value is a different string). Not documented. Evidence: black-box observation
-// on macOS 26.7.3 (tier 2): a recycle of a file and a missing file gives an error whose userInfo has exactly
-// NSLocalizedDescription and NSUnderlyingErrors. Test: nsworkspace-recycle.m.
-static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
-
-- (void) recycleURLs: (NSArray<NSURL *> *) URLs
-   completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler {
-    NSArray *items = [[URLs copy] autorelease];
-    void (^completion)(NSDictionary *, NSError *) = [[handler copy] autorelease];
-
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        @autoreleasepool {
-            NSFileManager *fileManager = [[[NSFileManager alloc] init] autorelease];
-            NSMutableDictionary *moved = [NSMutableDictionary dictionary];
-            NSMutableArray *failures = [NSMutableArray array];
-            NSURL *firstFailed = nil;
-
-            for (NSURL *item in items) {
-                NSURL *result = nil;
-                NSError *error = nil;
-                if ([fileManager trashItemAtURL: item resultingItemURL: &result error: &error] && result != nil)
-                    moved[item] = result;
-                else {
-                    if (firstFailed == nil)
-                        firstFailed = item;
-                    [failures addObject: error ?: [NSError errorWithDomain: NSCocoaErrorDomain
-                                                                      code: NSFileWriteUnknownError
-                                                                  userInfo: nil]];
-                }
-            }
-
-            NSError *error = nil;
-            if ([failures count] > 0) {
-                NSString *description = [NSString stringWithFormat:
-                    @"The file \u201C%@\u201D could not be moved to the trash.", [firstFailed lastPathComponent]];
-                error = [NSError errorWithDomain: NSCocoaErrorDomain
-                                            code: [[failures objectAtIndex: 0] code]
-                                        userInfo: @{
-                                            NSLocalizedDescriptionKey: description,
-                                            RecycleUnderlyingErrorsKey: failures,
-                                        }];
-            }
-
-            if (completion != nil) {
-                NSDictionary *newURLs = [[moved copy] autorelease];
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    completion(newURLs, error);
-                });
-            }
-        }
-    });
+    // TODO: call [[NSFileManager defaultManager]
+    // mountedVolumeURLsIncludingResourceValuesForKeys:@[]
+    // options:NSVolumeEnumerationSkipHiddenVolumes]
+    return MacWorkspaceMountedVolumePaths(MNT_LOCAL);
+    return @[];
 }
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path {
-    if (!path)
-        return NO;
-    return [self unmountAndEjectDeviceAtURL: [NSURL fileURLWithPath: path] error: NULL];
-}
-
-// The run loop mode an eject waits in: only its own DiskArbitration session, and the one that posts the mount
-// notifications (NSWorkspaceVolumeEvents.h), are scheduled in it.
-static NSString *const NSWorkspaceEjectRunLoopMode = @"NSWorkspaceEjectRunLoopMode";
-
-struct eject_request {
-    BOOL done;
-    BOOL dissented;
-};
-
-static void eject_request_completed(DADiskRef disk, DADissenterRef dissenter, void *context) {
-    struct eject_request *request = context;
-    request->dissented = dissenter != NULL;
-    request->done = YES;
-}
-
-// Waits for a DiskArbitration request; a request always completes (diskarbitrationd answers within its approval
-// timeout), but the wait is bounded so that a daemon that has gone away cannot hang the caller.
-static BOOL eject_request_wait(struct eject_request *request) {
-    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow: 60];
-    while (!request->done && [limit timeIntervalSinceNow] > 0)
-        CFRunLoopRunInMode((CFStringRef) NSWorkspaceEjectRunLoopMode, 0.25, true);
-    return request->done && !request->dissented;
-}
-
-- (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error {
-    char resolved[PATH_MAX];
-    if (error)
-        *error = nil;
-    if (![url isFileURL] || realpath([url fileSystemRepresentation], resolved) == NULL) {
-        if (error)
-            *error = [NSError errorWithDomain: NSOSStatusErrorDomain code: ioErr userInfo: nil];
-        return NO;
-    }
-
-    NSURL *volume = nil;
-    [[NSURL fileURLWithPath: [[NSFileManager defaultManager] stringWithFileSystemRepresentation: resolved
-                                                                                       length: strlen(resolved)]]
-        getResourceValue: &volume forKey: NSURLVolumeURLKey error: NULL];
-
-    BOOL ejected = NO;
-    DASessionRef session = DASessionCreate(kCFAllocatorDefault);
-    DADiskRef disk = (session && volume) ? DADiskCreateFromVolumePath(kCFAllocatorDefault, session, (CFURLRef) volume) : NULL;
-    DADiskRef whole = disk ? DADiskCopyWholeDisk(disk) : NULL;
-    if (whole) {
-        CFRunLoopRef runLoop = CFRunLoopGetCurrent();
-        struct eject_request unmount = { NO, NO }, eject = { NO, NO };
-
-        DASessionScheduleWithRunLoop(session, runLoop, (CFStringRef) NSWorkspaceEjectRunLoopMode);
-        // On the main thread, the process's own notification session must answer the unmount approval (and post
-        // the notifications) while the eject waits, or the request would wait for its approval timeout.
-        BOOL onMain = runLoop == CFRunLoopGetMain();
-        if (onMain)
-            NSWorkspaceVolumeEventsSchedule((CFStringRef) NSWorkspaceEjectRunLoopMode, YES);
-        DADiskUnmount(whole, kDADiskUnmountOptionWhole, eject_request_completed, &unmount);
-        if (eject_request_wait(&unmount)) {
-            DADiskEject(whole, kDADiskEjectOptionDefault, eject_request_completed, &eject);
-            ejected = eject_request_wait(&eject);
-        }
-        // A request that timed out can no longer call back: its session is unscheduled and released here.
-        if (onMain)
-            NSWorkspaceVolumeEventsSchedule((CFStringRef) NSWorkspaceEjectRunLoopMode, NO);
-        DASessionUnscheduleFromRunLoop(session, runLoop, (CFStringRef) NSWorkspaceEjectRunLoopMode);
-    }
-    if (whole)
-        CFRelease(whole);
-    if (disk)
-        CFRelease(disk);
-    if (session)
-        CFRelease(session);
-
-    if (!ejected && error)
-        *error = [NSError errorWithDomain: NSOSStatusErrorDomain code: fBsyErr userInfo: nil];
-    return ejected;
+    // TODO: call FSEjectVolumeSync()
+    return NO;
 }
 
 - (BOOL) fileSystemChanged {
@@ -1090,43 +417,43 @@ static BOOL eject_request_wait(struct eject_request *request) {
 
 - (void) noteFileSystemChanged: (NSString *) path {
     // TODO: call FNNotifyByPath()
-    NSUnimplementedMethod();
 }
 
 - (void) noteUserDefaultsChanged {
 }
 
-// A package is a folder that is presented as one file. This is the same answer
-// as NSURLIsPackageKey, which LaunchServices gives from the type registry and the
-// running program's own type declarations; an item that cannot be read, and a symbolic
-// link, are not packages. Trailing slashes in the path do not matter.
 - (BOOL) isFilePackageAtPath: (NSString *) path {
-    if ([path length] == 0)
+    BOOL isDirectory = NO;
+    if (path == nil ||
+        ![[NSFileManager defaultManager] fileExistsAtPath: path
+                                               isDirectory: &isDirectory] ||
+        !isDirectory)
         return NO;
 
-    NSString *trimmed = path;
-    while ([trimmed length] > 1 && [trimmed hasSuffix: @"/"])
-        trimmed = [trimmed substringToIndex: [trimmed length] - 1];
+    NSString *type = [self typeOfFile: path error: NULL];
+    if (type != nil && UTTypeConformsTo((CFStringRef) type, kUTTypePackage))
+        return YES;
 
-    char fsPath[PATH_MAX];
-    struct stat st;
-    if (![trimmed getFileSystemRepresentation: fsPath maxLength: sizeof(fsPath)] ||
-        lstat(fsPath, &st) != 0 || !S_ISDIR(st.st_mode))
-        return NO;
+    NSString *extension = [[path pathExtension] lowercaseString];
+    NSSet *packageExtensions = [NSSet setWithObjects:
+            @"app", @"bundle", @"framework", @"plugin", @"kext",
+            @"xcodeproj", @"playground", @"rtfd", @"pages", @"numbers",
+            @"key", nil];
+    if ([packageExtensions containsObject: extension])
+        return YES;
 
-    NSNumber *isPackage = nil;
-    NSURL *url = [NSURL fileURLWithPath: trimmed isDirectory: YES];
-    if (![url getResourceValue: &isPackage
-                        forKey: NSURLIsPackageKey
-                         error: NULL])
-        return NO;
-    return [isPackage boolValue];
+    NSString *infoPath = [path stringByAppendingPathComponent:
+            @"Contents/Info.plist"];
+    return [[NSFileManager defaultManager] fileExistsAtPath: infoPath];
 }
 
 - (NSString *) absolutePathForAppBundleWithIdentifier: (NSString *) identifier {
     // TODO: call LSFindApplicationForInfo() /
     // LSCopyApplicationURLsForBundleIdentifier()
-    NSUnimplementedMethod();
+    NSURL *applicationURL = [self URLForApplicationWithBundleIdentifier:
+                                      identifier];
+    if (applicationURL != nil)
+        return [applicationURL path];
     return NULL;
 }
 
@@ -1137,28 +464,23 @@ static BOOL eject_request_wait(struct eject_request *request) {
 
 - (NSArray *) launchedApplications {
     // TODO: call _LSCopyRunningApplicationArray()
-    NSUnimplementedMethod();
     return @[];
 }
 
 - (NSArray *) runningApplications {
-    NSUnimplementedMethod();
-    return @[];
+    NSRunningApplication *current = [NSRunningApplication currentApplication];
+    return current != nil ? [NSArray arrayWithObject: current] : [NSArray array];
 }
 
 - (BOOL) launchApplication: (NSString *) application {
-    return [self _openFile: nil
-            withApplication: application
-              andDeactivate: YES];
+    return [self openFile: nil withApplication: application andDeactivate: YES];
 }
 
 - (BOOL) launchApplication: (NSString *) application
                   showIcon: (BOOL) showIcon
                 autolaunch: (BOOL) autolaunch
 {
-    return [self _openFile: nil
-            withApplication: application
-              andDeactivate: YES];
+    return [self openFile: nil withApplication: application andDeactivate: YES];
 }
 
 - (void) findApplications {
@@ -1166,7 +488,6 @@ static BOOL eject_request_wait(struct eject_request *request) {
 
 - (NSDictionary *) activeApplication {
     // TODO: call _LSCopyFrontApplication() and _LSCopyApplicationInformation()
-    NSUnimplementedMethod();
     return NULL;
 }
 
@@ -1182,345 +503,16 @@ static BOOL eject_request_wait(struct eject_request *request) {
          forFile: (NSString *) fullPath
          options: (NSWorkspaceIconCreationOptions) options
 {
-    // The icon is written as PNG elements only, so neither the 10.4 nor the QuickDraw elements
-    // are ever included and the options need no handling.
-    if (fullPath == nil || [fullPath length] == 0)
-        return NO;
-
-    BOOL isDirectory = NO;
-    if (![[NSFileManager defaultManager] fileExistsAtPath: fullPath isDirectory: &isDirectory])
-        return NO;
-
-    [WorkspaceIconCache() removeObjectForKey: fullPath];
-    NSData *finderInfo = CopyXattr(fullPath, kFinderInfoName);
-    NSString *forkPath = isDirectory ? CustomIconFilePath(fullPath) : fullPath;
-
-    if (image == nil) {
-        if ((FinderFlags(finderInfo) & kHasCustomIconFlag) == 0)
-            return YES;
-        // The fork of a file may hold other resources, so only a fork that is exactly the icon is removed.
-        NSData *fork = CopyXattr(forkPath, kResourceForkName);
-        NSData *icns = fork != nil ? IcnsFromResourceFork(fork) : nil;
-        if (isDirectory) {
-            if (unlink([forkPath fileSystemRepresentation]) != 0 && errno != ENOENT)
-                return NO;
-        } else if (icns != nil && [fork isEqualToData: ResourceForkForIcns(icns)] && !RemoveXattr(fullPath, kResourceForkName))
-            return NO;
-
-        NSData *remaining = FinderInfoWithFlags(finderInfo, 0, kHasCustomIconFlag);
-        return remaining != nil ? SetXattr(fullPath, kFinderInfoName, remaining) : RemoveXattr(fullPath, kFinderInfoName);
-    }
-
-    NSSize size = [image size];
-    NSArray *elements = (size.width > 0.0 && size.height > 0.0) ? IcnsElementsForImage(image) : nil;
-    if ([elements count] == 0)
-        return NO;
-
-    if (isDirectory) {
-        // The file is invisible both through its Finder flags and the hidden file flag.
-        int fd = open([forkPath fileSystemRepresentation], O_WRONLY | O_CREAT, 0644);
-        if (fd < 0)
-            return NO;
-        close(fd);
-        chflags([forkPath fileSystemRepresentation], UF_HIDDEN);
-        if (!SetXattr(forkPath, kFinderInfoName, FinderInfoWithFlags(nil, kIsInvisibleFlag, 0)))
-            return NO;
-    }
-    if (!SetIcnsResourceFork(forkPath, elements))
-        return NO;
-    return SetXattr(fullPath, kFinderInfoName, FinderInfoWithFlags(finderInfo, kHasCustomIconFlag, 0));
+    // For directories, we would call the NSFileManager to create a file named
+    // "Icon\r" with icon data. For files, we would call
+    // FSCreateResFile/FSOpenResFile, FSSetCatalogInfo and other historical
+    // functions. But none of these would have effect when viewed from Linux
+    // desktop environments...
+    return NO;
 }
 
 - (void) activateFileViewerSelectingURLs: (NSArray<NSURL *> *) fileURLs {
-    // one event for all the URLs, in order, even across folders (observed on macOS 26.7.3, tier 2)
-    [self _revealURLs: fileURLs != nil ? fileURLs : [NSArray array]];
-}
-
-#pragma mark - Opening applications and items with an application
-
-// An application URL that names nothing gets the error of a missing file, as the calls report it on
-// macOS (observed on macOS 26.7.3: NSCocoaErrorDomain, NSFileReadNoSuchFileError).
-static NSError *errorForMissingApplication(NSURL *applicationURL) {
-    return [NSError errorWithDomain: NSCocoaErrorDomain
-                               code: NSFileReadNoSuchFileError
-                           userInfo: applicationURL != nil ? @{NSURLErrorKey : applicationURL} : nil];
-}
-
-static BOOL applicationExists(NSURL *applicationURL) {
-    return [applicationURL isFileURL] &&
-           [[NSFileManager defaultManager] fileExistsAtPath: [applicationURL path]];
-}
-
-// The application that was launched, once it is known to the registry of running applications: the
-// launch itself does not report a process, so the registry is polled for a short while.
-static NSRunningApplication *waitForApplicationAtURL(NSURL *applicationURL) {
-    for (int attempt = 0; attempt < 50; attempt++) {
-        NSRunningApplication *application =
-                [[NSRunningApplication _runningApplicationsWithBundleURL: applicationURL] firstObject];
-
-        if (application != nil)
-            return application;
-        usleep(100 * 1000);
-    }
-    return nil;
-}
-
-// Opens the items (none: just launches) with the application. Returns the application's running
-// application when it is one, and sets the error when the request failed.
-static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, NSURL *applicationURL,
-                                                      LSLaunchFlags flags, NSError **error) {
-    if (!applicationExists(applicationURL)) {
-        if (error != NULL)
-            *error = errorForMissingApplication(applicationURL);
-        return nil;
-    }
-
-    OSStatus status = openURLsWithFlags([items count] > 0 ? items : nil, applicationURL, flags);
-
-    if (status != noErr) {
-        if (error != NULL)
-            *error = [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
-        return nil;
-    }
-    if (error != NULL)
-        *error = nil;
-    return waitForApplicationAtURL(applicationURL);
-}
-
-static void runOnConcurrentQueue(dispatch_block_t block) {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), block);
-}
-
-- (void) openApplicationAtURL: (NSURL *) applicationURL
-                configuration: (NSWorkspaceOpenConfiguration *) configuration
-            completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
-{
-    [self openURLs: nil
-            withApplicationAtURL: applicationURL
-                   configuration: configuration
-               completionHandler: completionHandler];
-}
-
-- (void) openURLs: (NSArray<NSURL *> *) urls
-        withApplicationAtURL: (NSURL *) applicationURL
-               configuration: (NSWorkspaceOpenConfiguration *) configuration
-           completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
-{
-    LSLaunchFlags flags = launchFlagsForConfiguration(configuration);
-    NSArray *items = [urls copy];
-    NSURL *application = [applicationURL retain];
-    void (^handler)(NSRunningApplication *, NSError *) = [completionHandler copy];
-
-    runOnConcurrentQueue(^{
-        NSError *error = nil;
-        NSRunningApplication *running = openItemsWithApplication(items, application, flags, &error);
-
-        if (handler != nil)
-            handler(running, error);
-        [handler release];
-        [application release];
-        [items release];
-    });
-}
-
-static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, NSArray<NSURL *> *items,
-        NSWorkspaceLaunchOptions options, NSDictionary<NSString *, id> *configuration, NSError **error) {
-    // The launch options share their values with LaunchServices' launch flags, as for
-    // -openURLs:withAppBundleIdentifier:options:additionalEventParamDescriptor:launchIdentifiers:.
-    LSLaunchFlags flags = kLSLaunchDefaults |
-            (options & (NSWorkspaceLaunchAndPrint |
-                        NSWorkspaceLaunchWithoutAddingToRecents |
-                        NSWorkspaceLaunchWithoutActivation |
-                        NSWorkspaceLaunchAsync |
-                        NSWorkspaceLaunchNewInstance |
-                        NSWorkspaceLaunchAndHide |
-                        NSWorkspaceLaunchAndHideOthers));
-    LSLaunchURLSpec spec = {
-        .appURL = (CFURLRef) applicationURL,
-        .itemURLs = (CFArrayRef) items,
-        .launchFlags = flags,
-    };
-    pid_t applicationPID = 0;
-    OSStatus status = _LSOpenFromURLSpecWithParameters(&spec,
-            (CFArrayRef) configuration[NSWorkspaceLaunchConfigurationArguments],
-            (CFDictionaryRef) configuration[NSWorkspaceLaunchConfigurationEnvironment], NULL, &applicationPID);
-    if (error != NULL)
-        *error = status == noErr ? nil : [NSError errorWithDomain: NSOSStatusErrorDomain
-                                                            code: status
-                                                        userInfo: nil];
-    if (status != noErr || applicationPID <= 0)
-        return nil;
-
-    // Wait for this process to connect to the window system, even when another instance is already registered.
-    for (int attempt = 0; attempt < 50; attempt++) {
-        NSRunningApplication *application = [NSRunningApplication runningApplicationWithProcessIdentifier: applicationPID];
-
-        if (application != nil)
-            return application;
-        usleep(100 * 1000);
-    }
-    return nil;
-}
-
-- (NSRunningApplication *) openURL: (NSURL *) url
-                            options: (NSWorkspaceLaunchOptions) options
-                      configuration: (NSDictionary<NSString *, id> *) configuration
-                              error: (NSError **) error
-{
-    // A file URL that names nothing gets the error of a missing file (observed on macOS 26.7.3:
-    // NSCocoaErrorDomain, NSFileReadNoSuchFileError), as for a missing application.
-    if ([url isFileURL] && !applicationExists(url)) {
-        if (error != NULL)
-            *error = errorForMissingApplication(url);
-        return nil;
-    }
-    return openWithLaunchConfiguration(nil, url != nil ? @[url] : nil, options, configuration, error);
-}
-
-- (NSRunningApplication *) openURLs: (NSArray<NSURL *> *) urls
-               withApplicationAtURL: (NSURL *) applicationURL
-                            options: (NSUInteger) options
-                      configuration: (NSDictionary *) configuration
-                              error: (NSError **) error
-{
-    if (applicationURL != nil && !applicationExists(applicationURL)) {
-        if (error != NULL)
-            *error = errorForMissingApplication(applicationURL);
-        return nil;
-    }
-    return openWithLaunchConfiguration(applicationURL, urls, options, configuration, error);
-}
-
-- (NSRunningApplication *) launchApplicationAtURL: (NSURL *) url
-                                          options: (NSWorkspaceLaunchOptions) options
-                                    configuration: (NSDictionary<NSString *, id> *) configuration
-                                            error: (NSError **) error
-{
-    if (!applicationExists(url)) {
-        if (error != NULL)
-            *error = errorForMissingApplication(url);
-        return nil;
-    }
-    return openWithLaunchConfiguration(url, nil, options, configuration, error);
-}
-
-#pragma mark - Applications for items and the default application
-
-- (NSArray<NSURL *> *) URLsForApplicationsToOpenURL: (NSURL *) url {
-    CFArrayRef apps = url != nil ? LSCopyApplicationURLsForURL((CFURLRef) url, kLSRolesAll) : NULL;
-
-    return apps != NULL ? [(NSArray *) apps autorelease] : @[];
-}
-
-- (NSArray<NSURL *> *) URLsForApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier {
-    CFArrayRef apps = bundleIdentifier != nil
-            ? LSCopyApplicationURLsForBundleIdentifier((CFStringRef) bundleIdentifier, NULL)
-            : NULL;
-
-    return apps != NULL ? [(NSArray *) apps autorelease] : @[];
-}
-
-- (NSImage *) iconForContentType: (UTType *) contentType {
-    return contentType != nil ? [self iconForFileType: [contentType identifier]] : nil;
-}
-
-// The default handler is stored under the application's bundle identifier. An application that is
-// not there, or has no identifier, cannot be made the default.
-static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bundleIdentifier) {
-    if (!applicationExists(applicationURL))
-        return errorForMissingApplication(applicationURL);
-    *bundleIdentifier = [[NSBundle bundleWithURL: applicationURL] bundleIdentifier];
-    if (*bundleIdentifier == nil)
-        return [NSError errorWithDomain: NSOSStatusErrorDomain code: kLSApplicationNotFoundErr userInfo: nil];
-    return nil;
-}
-
-- (void) _setDefaultApplicationAtURL: (NSURL *) applicationURL
-                           forScheme: (NSString *) scheme
-                         contentType: (NSString *) contentType
-                   completionHandler: (void (^)(NSError *error)) completionHandler
-{
-    NSURL *application = [applicationURL retain];
-    NSString *schemeCopy = [scheme copy];
-    NSString *typeCopy = [contentType copy];
-    void (^handler)(NSError *) = [completionHandler copy];
-
-    runOnConcurrentQueue(^{
-        NSString *bundleIdentifier = nil;
-        NSError *error = errorForDefaultApplication(application, &bundleIdentifier);
-
-        if (error == nil) {
-            OSStatus status = schemeCopy != nil
-                    ? LSSetDefaultHandlerForURLScheme((CFStringRef) schemeCopy, (CFStringRef) bundleIdentifier)
-                    : LSSetDefaultRoleHandlerForContentType((CFStringRef) typeCopy, kLSRolesAll,
-                                                            (CFStringRef) bundleIdentifier);
-            if (status != noErr)
-                error = [NSError errorWithDomain: NSOSStatusErrorDomain code: status userInfo: nil];
-        }
-        if (handler != nil)
-            handler(error);
-        [handler release];
-        [typeCopy release];
-        [schemeCopy release];
-        [application release];
-    });
-}
-
-- (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
-               toOpenURLsWithScheme: (NSString *) urlScheme
-                  completionHandler: (void (^)(NSError *error)) completionHandler
-{
-    [self _setDefaultApplicationAtURL: applicationURL
-                            forScheme: urlScheme
-                          contentType: nil
-                    completionHandler: completionHandler];
-}
-
-- (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
-                  toOpenContentType: (UTType *) contentType
-                  completionHandler: (void (^)(NSError *error)) completionHandler
-{
-    [self _setDefaultApplicationAtURL: applicationURL
-                            forScheme: nil
-                          contentType: [contentType identifier]
-                    completionHandler: completionHandler];
-}
-
-// The content type of the file is the one its name extension stands for.
-- (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
-                    toOpenFileAtURL: (NSURL *) url
-                  completionHandler: (void (^)(NSError *error)) completionHandler
-{
-    UTType *type = [[url pathExtension] length] > 0
-            ? [UTType typeWithFilenameExtension: [url pathExtension]]
-            : nil;
-
-    if (type == nil) {
-        NSError *error = [NSError errorWithDomain: NSCocoaErrorDomain
-                                             code: NSFileReadUnknownError
-                                         userInfo: url != nil ? @{NSURLErrorKey : url} : nil];
-        void (^handler)(NSError *) = [completionHandler copy];
-
-        runOnConcurrentQueue(^{
-            if (handler != nil)
-                handler(error);
-            [handler release];
-        });
-        return;
-    }
-    [self setDefaultApplicationAtURL: applicationURL toOpenContentType: type completionHandler: completionHandler];
-}
-
-- (NSURL *) URLForApplicationToOpenURL: (NSURL *) url {
-    if (url == nil)
-        return nil;
-    CFErrorRef error = NULL;
-    CFURLRef appURL = LSCopyDefaultApplicationURLForURL((CFURLRef) url, kLSRolesAll, &error);
-    if (error != NULL)
-        CFRelease(error);
-    if (appURL != NULL)
-        return [(NSURL *) appURL autorelease];
-    return nil;
+    [super activateFileViewerSelectingURLs: fileURLs];
 }
 
 - (NSURL *) URLForApplicationWithBundleIdentifier: (NSString *) bundleIdentifier
@@ -1558,10 +550,4 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     return path;
 }
 
-@end
-
-@implementation NSWorkspaceOpenConfiguration (NSLaunchServicesOptions)
-- (LSLaunchFlags) _launchFlags {
-    return launchFlagsForConfiguration(self);
-}
 @end

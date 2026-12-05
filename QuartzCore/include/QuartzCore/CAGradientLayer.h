@@ -18,30 +18,15 @@
 */
 
 #import <QuartzCore/CALayer.h>
-#import <QuartzCore/LegacyIvarLayout.h>
 
-typedef NSString *CAGradientLayerType NS_TYPED_ENUM;
+CA_EXPORT NSString *const kCAGradientLayerAxial;
+CA_EXPORT NSString *const kCAGradientLayerRadial;
+CA_EXPORT NSString *const kCAGradientLayerConic;
 
-CA_EXPORT CAGradientLayerType const kCAGradientLayerAxial;
-CA_EXPORT CAGradientLayerType const kCAGradientLayerRadial;
-CA_EXPORT CAGradientLayerType const kCAGradientLayerConic;
-
-// Draws a color gradient into the layer's contents.
-#define _NS_SIDE_CAGradientLayer 0, 1,
-@interface CAGradientLayer : CALayer {
-    NS_EXTRA_IVARS_BEGIN(CAGradientLayer)
-        NSArray *_colors;
-        NSArray *_locations;
-        CGPoint _startPoint;
-        CGPoint _endPoint;
-        CAGradientLayerType _type;
-    NS_SIDE_IVARS_END(CAGradientLayer)
-}
-
-@property(copy) NSArray *colors;                 // CGColorRefs; default nil (nothing is drawn)
-@property(copy) NSArray<NSNumber *> *locations;  // optional; the colors are evenly spaced when nil
-@property CGPoint startPoint;                    // unit coordinates of the layer, default (0.5, 0)
-@property CGPoint endPoint;                      // default (0.5, 1)
-@property(copy) CAGradientLayerType type;        // kCAGradientLayerAxial (default)
-
+@interface CAGradientLayer : CALayer
+@property(copy) NSArray *colors;
+@property(copy) NSArray *locations;
+@property CGPoint startPoint;
+@property CGPoint endPoint;
+@property(copy) NSString *type;
 @end

@@ -18,23 +18,20 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSImageRep.h>
-#import <AppKit/AppKitIvarLayout.h>
 
 @interface NSCustomImageRep : NSImageRep {
-    NS_LEGACY_IVAR_PAD(_NSCustomImageRepReserved, 8)
-    NS_EXTRA_IVARS_BEGIN(NSCustomImageRep)
     SEL _drawSelector;
     id _delegate;
-    BOOL (^_drawingHandler)(NSRect);
-    BOOL _drawingHandlerFlipped;
-    NS_EXTRA_IVARS_END(NSCustomImageRep)
+    BOOL (^_drawingHandler)(NSRect dstRect);
+    BOOL _flipped;
 }
 
-- initWithDrawSelector: (SEL) selector delegate: delegate;
 - (instancetype) initWithSize: (NSSize) size
-                     flipped: (BOOL) flipped
-              drawingHandler: (BOOL (^)(NSRect destinationRect)) handler;
-- (BOOL (^)(NSRect destinationRect)) drawingHandler;
+                      flipped: (BOOL) drawingHandlerShouldBeCalledWithFlippedContext
+               drawingHandler: (BOOL (^)(NSRect dstRect)) drawingHandler;
+- (BOOL (^)(NSRect)) drawingHandler;
+
+- initWithDrawSelector: (SEL) selector delegate: delegate;
 
 - (SEL) drawSelector;
 - delegate;

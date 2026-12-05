@@ -22,12 +22,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/Foundation.h>
 
 @class NSFont, NSColor, NSParagraphStyle, NSTextAttachment, NSFileWrapper,
-        NSTextList, NSTextBlock, NSTextTable, NSStringDrawingContext, NSPasteboard;
+        NSTextList, NSTextBlock, NSTextTable;
 
-typedef NSString *NSAttributedStringDocumentReadingOptionKey NS_STRING_ENUM;
-typedef NSString *NSAttributedStringDocumentAttributeKey NS_STRING_ENUM;
-typedef NSString *NSAttributedStringDocumentType NS_STRING_ENUM;
-typedef NSString *NSTextLayoutSectionKey NS_STRING_ENUM;
+typedef NSString *NSAttributedStringDocumentReadingOptionKey;
+typedef NSString *NSAttributedStringDocumentAttributeKey;
+typedef NSString *NSAttributedStringDocumentType;
+typedef NSString *NSTextLayoutSectionKey;
 typedef NSString *NSAttributedStringKey;
 
 // The following constants are *not* declared as `const` in Apple's AppKit (they are located in __data)
@@ -53,15 +53,9 @@ APPKIT_EXPORT NSAttributedStringKey NSExpansionAttributeName;
 APPKIT_EXPORT NSAttributedStringKey NSCursorAttributeName;
 APPKIT_EXPORT NSAttributedStringKey NSMarkedClauseSegmentAttributeName;
 APPKIT_EXPORT NSAttributedStringKey NSToolTipAttributeName;
-APPKIT_EXPORT NSAttributedStringKey NSGlyphInfoAttributeName;
-APPKIT_EXPORT NSAttributedStringKey NSVerticalGlyphFormAttributeName;
-APPKIT_EXPORT NSAttributedStringKey NSTextAlternativesAttributeName;
 
 // The following constant is *not* declared as `const` in Apple's AppKit (they are located in __data)
 APPKIT_EXPORT NSAttributedStringKey NSSpellingStateAttributeName;
-
-// TextKit 2 era reading option (macOS 13): list marker format compatible with TextKit 1.
-APPKIT_EXPORT NSAttributedStringDocumentReadingOptionKey const NSTextKit1ListMarkerFormatDocumentOption;
 
 // The following constants are *not* declared as `const` in Apple's AppKit (they are located in __data)
 APPKIT_EXPORT NSAttributedStringDocumentAttributeKey NSDocumentTypeDocumentAttribute;
@@ -166,16 +160,6 @@ enum {
     NSUnderlinePatternDashDotDot = 0x400,
 };
 
-typedef NS_ENUM(NSInteger, NSWritingDirectionFormatType) {
-    NSWritingDirectionEmbedding = (0 << 1),
-    NSWritingDirectionOverride = (1 << 1),
-};
-
-typedef NS_ENUM(NSInteger, NSTextScalingType) {
-    NSTextScalingStandard = 0,
-    NSTextScalingiOS,
-};
-
 @interface NSAttributedString (NSAttributedString_AppKit)
 
 #pragma mark -
@@ -219,7 +203,6 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 #pragma mark Retrieving Font Attribute Information
 
 - (BOOL) containsAttachments;
-- (BOOL) containsAttachmentsInRange: (NSRange) range;
 - (NSDictionary *) fontAttributesInRange: (NSRange) range;
 - (NSDictionary *) rulerAttributesInRange: (NSRange) range;
 
@@ -232,9 +215,6 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 - (NSUInteger) lineBreakByHyphenatingBeforeIndex: (NSUInteger) index
                                      withinRange: (NSRange) range;
 - (NSUInteger) nextWordFromIndex: (NSUInteger) index forward: (BOOL) forward;
-// Deprecated by Apple in 10.11 (data detectors replace it).
-- (NSURL *) URLAtIndex: (NSUInteger) location
-        effectiveRange: (NSRangePointer) effectiveRange;
 
 #pragma mark -
 #pragma mark Calculating Ranges
@@ -268,10 +248,14 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 
 - (void) drawAtPoint: (NSPoint) point;
 - (void) drawInRect: (NSRect) rect;
+- (void) drawWithRect: (NSRect) rect options: (NSStringDrawingOptions) options;
 - (NSSize) size;
 
 #pragma mark -
 #pragma mark Getting the Bounding Rectangle of Rendered Strings
+
+- (NSRect) boundingRectWithSize: (NSSize) size
+                        options: (NSStringDrawingOptions) options;
 
 #pragma mark -
 #pragma mark Getting Attribute Data
@@ -294,12 +278,6 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 
 + (NSArray *) textUnfilteredFileTypes;
 + (NSArray *) textUnfilteredPasteboardTypes;
-
-#pragma mark -
-#pragma mark NSPasteboardReading
-
-// RTFD, RTF and plain string types.
-+ (NSArray *) readableTypesForPasteboard: (NSPasteboard *) pasteboard;
 
 @end
 

@@ -19,7 +19,6 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/NSParagraphStyle.h>
 #import <Foundation/Foundation.h>
 
 @class NSTextStorage, NSLayoutManager, NSTextContainer;
@@ -31,7 +30,6 @@ APPKIT_EXPORT const CGFloat NSStringDrawerLargeDimension;
     NSLayoutManager *_layoutManager;
     NSTextContainer *_textContainer;
     NSCache *_cache;
-    NSCache *_drawCache;
 }
 
 + (NSStringDrawer *) sharedStringDrawer;
@@ -59,38 +57,7 @@ APPKIT_EXPORT const CGFloat NSStringDrawerLargeDimension;
                       atPoint: (NSPoint) point
                        inSize: (NSSize) maxSize;
 
-// Wraps the string to maxSize.width and keeps only the lines that fit
-// completely in maxSize.height (always at least the first one). Returns the
-// size of those lines; trailing white space of a wrapped line is not counted.
-// *lastLine is the character range of the last kept line and *hasHiddenText
-// says whether text follows it. Either may be NULL.
-- (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
-                    fittingInSize: (NSSize) maxSize
-                     lastLineRange: (NSRange *) lastLine
-                    hasHiddenText: (BOOL *) hasHiddenText;
-
-// The same, keeping at most maximumNumberOfLines lines (0 keeps as many as fit).
-- (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
-                    fittingInSize: (NSSize) maxSize
-             maximumNumberOfLines: (NSUInteger) maximumNumberOfLines
-                     lastLineRange: (NSRange *) lastLine
-                    hasHiddenText: (BOOL *) hasHiddenText;
-// The same, also returning the number of lines kept (NULL if not wanted).
-- (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
-                    fittingInSize: (NSSize) maxSize
-             maximumNumberOfLines: (NSUInteger) maximumNumberOfLines
-                    lastLineRange: (NSRange *) lastLine
-                    hasHiddenText: (BOOL *) hasHiddenText
-                    numberOfLines: (NSUInteger *) numberOfLines;
-
 @end
-
-// The string reduced to one line that fits width, with an ellipsis where characters were removed:
-// at the end (NSLineBreakByTruncatingTail), the start (NSLineBreakByTruncatingHead) or the middle
-// (NSLineBreakByTruncatingMiddle). The result always has an ellipsis, so the caller decides whether
-// the string needs one. Any other mode returns the string unchanged.
-__attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsizedString(
-        NSAttributedString *string, CGFloat width, NSLineBreakMode lineBreakMode);
 
 // strange we need this frequently yet nothing like it is public
 @interface NSString (NSStringDrawer_private)
@@ -105,9 +72,6 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
 @end
 
 @interface NSAttributedString (NSStringDrawer_private)
-
-- (void) _clipAndDrawInRect: (NSRect) rect
-             lineBreakMode: (NSLineBreakMode) lineBreakMode;
 
 - (void) _clipAndDrawInRect: (NSRect) rect truncatingTail: (BOOL) truncateTail;
 

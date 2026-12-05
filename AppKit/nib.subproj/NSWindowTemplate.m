@@ -26,7 +26,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSWindow (private)
 + (BOOL) hasMainMenuForStyleMask: (NSUInteger) styleMask;
-+ (BOOL) _reservesMenuStripForStyleMask: (NSUInteger) styleMask;
 @end
 
 @implementation NSWindowTemplate
@@ -50,33 +49,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @synthesize maxSize = _maxSize;
 @synthesize className = _windowClass;
 
-// Reads a flags byte followed by the sizes it announces: bit 0 selects a
-// minimum size, bit 1 a maximum size. A size is only stored in the archive when
-// its bit is set, and only the bits this call asks for (a non-NULL pointer) are
-// acted on; the other bit is ignored without consuming a size.
 - (int) _NXReadWindowSizeLimits:(NSCoder *) coder sizeOne: (CGSize *) sizeOne sizeTwo: (CGSize *) sizeTwo {
-    uint8_t byte = 0;
-    [coder decodeValueOfObjCType:"c" at:&byte];
+    uint8_t byte;
+    [coder decodeValuesOfObjCTypes:"c", &byte];
 
     if (sizeOne) {
-        sizeOne->width = 0;
-        sizeOne->height = 0;
-        if ((byte & 0x1) != 0x0) {
-            float width = 0, height = 0;
-            [coder decodeValuesOfObjCTypes:"ff", &width, &height];
-            sizeOne->width = width;
-            sizeOne->height = height;
+        if ((byte & 0x1) == 0x0) {
+            sizeOne->width = 0;
+            sizeOne->height = 0;
+        } else {
+            *sizeOne = [coder decodeSize];
         }
     }
 
     if (sizeTwo) {
-        sizeTwo->width = FLT_MAX;
-        sizeTwo->height = FLT_MAX;
-        if ((byte & 0x2) != 0x0) {
-            float width = 0, height = 0;
-            [coder decodeValuesOfObjCTypes:"ff", &width, &height];
-            sizeTwo->width = width;
-            sizeTwo->height = height;
+        if ((byte & 0x2) == 0x0) {
+            sizeTwo->width = FLT_MAX;
+            sizeTwo->height = FLT_MAX;
+        } else {
+            *sizeTwo = [coder decodeSize];
         }
     }
 
@@ -117,9 +108,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         windowView = [[keyed decodeObjectForKey: @"NSWindowView"] retain];
         _windowAutosave =
                 [[keyed decodeObjectForKey: @"NSFrameAutosaveName"] retain];
-        _identifier = [[keyed decodeObjectForKey: @"NSUserInterfaceItemIdentifier"] copy];
-        _hasRestorableFlag = [keyed containsValueForKey: @"NSWindowIsRestorable"];
-        _windowIsRestorable = [keyed decodeBoolForKey: @"NSWindowIsRestorable"];
         _collectionBehavior =
                 [keyed decodeIntegerForKey: @"NSWindowCollectionBehavior"];
         _animationBehavior =
@@ -159,59 +147,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     } else {
         NSInteger version = [coder versionForClassName: @"NSWindowTemplate"];
 
-        if (version >= 17 && version <= 40) {
-            // Older layout: the window flags are stored one byte each, and
-            // there are no screen rectangle or size limits.
-            float windowRectX = 0, windowRectY = 0, windowRectWidth = 0, windowRectHeight = 0;
-            uint8_t flagBytes[11] = {0};
-
-            [coder decodeValuesOfObjCTypes:"ii", &_windowStyleMask, &_windowBacking];
-            [coder decodeValuesOfObjCTypes:"ffff", &windowRectX, &windowRectY, &windowRectWidth, &windowRectHeight];
-            windowRect = CGRectMake(windowRectX, windowRectY, windowRectWidth, windowRectHeight);
-
-            for (int i = 0; i < 10; i++) {
-                [coder decodeValuesOfObjCTypes:"c", &flagBytes[i]];
-            }
-            [coder decodeValueOfObjCType:"c" at:&flagBytes[10]];
-
-            // Byte meanings were established by setting one byte at a time
-            // and reading the template's flag word back (MC-NSCODER-3). The
-            // last two bytes have no effect on the flag word and are ignored.
-            // Archives in this layout also set the flag that lets the window
-            // set its miniaturizable style automatically.
-            _wtFlags = NSWindowTemplateFlagAutoSetMiniaturizableMask;
-            if (flagBytes[0] != 0) _wtFlags |= NSWindowTemplateFlagHidesOnDeactivate;
-            if (flagBytes[1] != 0) _wtFlags |= NSWindowTemplateFlagNotReleasedWhenClosed;
-            if (flagBytes[2] != 0) _wtFlags |= NSWindowTemplateFlagDeferred;
-            if (flagBytes[3] != 0) _wtFlags |= NSWindowTemplateFlagOneShot;
-            if (flagBytes[4] != 0) _wtFlags |= NSWindowTemplateFlagVisibleAtLaunch;
-            if (flagBytes[5] != 0) _wtFlags |= NSWindowTemplateFlagWantsToBeColor;
-            if (flagBytes[6] != 0) _wtFlags |= NSWindowTemplateFlagHasDynamicDepthLimit;
-            _wtFlags |= ((uint32_t) (flagBytes[7] & 0x3f)) << NSWindowTemplateFlagAutoPositionShift;
-            if (flagBytes[8] != 0) _wtFlags |= NSWindowTemplateFlagSavePosition;
-
-            _windowTitle = [[coder decodeObject] retain];
-            _windowClass = [[coder decodeObject] retain];
-            _viewClass = [[coder decodeObject] retain];
-            windowView = [[coder decodeObject] retain];
-            _extension = [[coder decodeObject] retain];
-        } else if (version > 40) {
+        if (version > 40) {
 
             float windowRectX, windowRectY, windowRectWidth, windowRectHeight;
-            uint8_t hasScreenRect = 0;   // nonzero when a screen rectangle follows
+            uint8 isEqualToDefaultScreenRect;   // 0x1 or 0x0 if screen rect is equal to _NXDefaultScreenRecet
 
-            [coder decodeValuesOfObjCTypes:"iiffffi@@@@@c", &_windowStyleMask, &_windowBacking, &windowRectX, &windowRectY, &windowRectWidth, &windowRectHeight, &_wtFlags, &_windowTitle, &_windowClass, &_viewClass, &windowView, &_extension, &hasScreenRect];
+            [coder decodeValuesOfObjCTypes:"iiffffi@@@@@c", &_windowStyleMask, &_windowBacking, &windowRectX, &windowRectY, &windowRectWidth, &windowRectHeight, &_wtFlags, &_windowTitle, &_windowClass, &_viewClass, &windowView, &_extension, &isEqualToDefaultScreenRect];
+
 
             windowRect = CGRectMake(windowRectX, windowRectY, windowRectWidth, windowRectHeight);
-
-            if (hasScreenRect != 0) {
-                float screenX = 0, screenY = 0, screenWidth = 0, screenHeight = 0;
-                [coder decodeValuesOfObjCTypes:"ffff", &screenX, &screenY, &screenWidth, &screenHeight];
-                screenRect = CGRectMake(screenX, screenY, screenWidth, screenHeight);
-            } else if ([NSScreen mainScreen] != nil) {
-                // No rectangle is stored: the window was laid out on the default screen.
-                screenRect = [[NSScreen mainScreen] frame];
-            }
+            screenRect = [coder decodeRect];
 
             [self _NXReadWindowSizeLimits: coder sizeOne: &_minSize sizeTwo: nil];
 
@@ -238,7 +183,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         windowRect.origin.y -= screenRect.size.height -
                                 [[NSScreen mainScreen] frame].size.height;
     if ([NSClassFromString(_windowClass)
-                _reservesMenuStripForStyleMask: _windowStyleMask])
+                hasMainMenuForStyleMask: _windowStyleMask])
         windowRect.origin.y -= [NSMainMenuView
                 menuHeight]; // compensation for the additional menu bar
 
@@ -273,9 +218,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [coder encodeObject: _windowTitle forKey: @"NSWindowTitle"];
         [coder encodeObject: windowView forKey: @"NSWindowView"];
         [coder encodeObject: _windowAutosave forKey: @"NSFrameAutosaveName"];
-        [coder encodeObject: _identifier forKey: @"NSUserInterfaceItemIdentifier"];
-        if (_hasRestorableFlag)
-            [coder encodeBool: _windowIsRestorable forKey: @"NSWindowIsRestorable"];
         [coder encodeInteger: _collectionBehavior
                       forKey: @"NSWindowCollectionBehavior"];
         [coder encodeInteger: _animationBehavior
@@ -335,8 +277,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [result setHidesOnDeactivate: self.hidesOnDeactivate];
     [result setTitle: _windowTitle];
     [result setIdentifier: _identifier];
-    if (_hasRestorableFlag)
-        [result setRestorable: _windowIsRestorable];
     [result setToolbar: _toolbar];
 
     [result setContentView: windowView];
@@ -363,8 +303,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return nil;
 }
 
-- (id) appearance {
-    NSUnimplementedMethod();
+- (NSAppearance *) appearance {
+    // No per-window appearance is stored in a nib template here. A nil
+    // appearance lets the instantiated window inherit from the application.
     return nil;
 }
 
@@ -440,17 +381,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
-// ibtool writes the Restorable flag as NSWindowIsRestorable; the flag word
-// bit is used for templates without that key.
 - (BOOL) isRestorable {
-    if (_hasRestorableFlag)
-        return _windowIsRestorable;
     return (_wtFlags & NSWindowTemplateFlagRestorable) != 0;
 }
 
 - (void) setRestorable: (BOOL) restorable {
-    _hasRestorableFlag = YES;
-    _windowIsRestorable = restorable;
     if (restorable) {
         _wtFlags |= NSWindowTemplateFlagRestorable;
     } else {

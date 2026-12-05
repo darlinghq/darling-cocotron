@@ -18,62 +18,59 @@
 */
 
 #import <AppKit/NSTableCellView.h>
-#import <AppKit/NSControl.h>
-#import <AppKit/NSTableView.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSImageView.h>
 
 @implementation NSTableCellView
 
-@synthesize textField = _textField;
-@synthesize imageView = _imageView;
-@synthesize objectValue = _objectValue;
-@synthesize rowSizeStyle = _rowSizeStyle;
-
-- (NSBackgroundStyle) backgroundStyle {
-    return _backgroundStyle;
-}
-
-// The controls in the view draw for the background the cell view says it is on (their text turns light on a
-// dark one). The search stops at the cell views and tables nested in it, which have their own.
-- (void) _applyBackgroundStyle: (NSBackgroundStyle) style toViewTree: (NSView *) view {
-    if (view != self && ([view isKindOfClass: [NSTableCellView class]] || [view isKindOfClass: [NSTableView class]]))
-        return;
-    if ([view isKindOfClass: [NSControl class]])
-        [[(NSControl *) view cell] setBackgroundStyle: style];
-    for (NSView *subview in [view subviews])
-        [self _applyBackgroundStyle: style toViewTree: subview];
-}
-
-- (void) setBackgroundStyle: (NSBackgroundStyle) style {
-    if (_backgroundStyle == style)
-        return;
-    _backgroundStyle = style;
-    [self _applyBackgroundStyle: style toViewTree: self];
-    [self setNeedsDisplay: YES];
-}
-
-- (void) didAddSubview: (NSView *) subview {
-    [super didAddSubview: subview];
-    [self _applyBackgroundStyle: _backgroundStyle toViewTree: subview];
-}
-
-- (void) setTextField: (NSTextField *) textField {
-    _textField = textField;
-    [[_textField cell] setBackgroundStyle: _backgroundStyle];
-}
-
 - (void) dealloc {
-    [_objectValue release];
+    [_cellObjectValue release];
     [super dealloc];
 }
 
-- (NSView *) hitTest: (NSPoint) aPoint {
-    NSView *hit = [super hitTest: aPoint];
-    if (hit == self || [hit isKindOfClass: [NSTextField class]] || [hit isKindOfClass: [NSImageView class]]) {
-        return nil;
-    }
-    return hit;
+- (id) objectValue {
+    return _cellObjectValue;
+}
+
+- (void) setObjectValue: (id) value {
+    value = [value retain];
+    [_cellObjectValue release];
+    _cellObjectValue = value;
+}
+
+// text field and image view are weak (assign) references
+- (NSTextField *) textField {
+    return _cellTextField;
+}
+
+- (void) setTextField: (NSTextField *) textField {
+    _cellTextField = textField;
+}
+
+- (NSImageView *) imageView {
+    return _cellImageView;
+}
+
+- (void) setImageView: (NSImageView *) imageView {
+    _cellImageView = imageView;
+}
+
+- (NSBackgroundStyle) backgroundStyle {
+    return _cellBackgroundStyle;
+}
+
+- (void) setBackgroundStyle: (NSBackgroundStyle) style {
+    _cellBackgroundStyle = style;
+    [[_cellTextField cell] setBackgroundStyle: style];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSTableViewRowSizeStyle) rowSizeStyle {
+    return _cellRowSizeStyle;
+}
+
+- (void) setRowSizeStyle: (NSTableViewRowSizeStyle) style {
+    _cellRowSizeStyle = style;
 }
 
 @end

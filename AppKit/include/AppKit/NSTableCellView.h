@@ -18,25 +18,26 @@
 */
 
 #import <AppKit/NSView.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSTableView.h>
 
 @class NSTextField, NSImageView;
 
 @interface NSTableCellView : NSView {
-    NSTextField *_textField;
-    NSImageView *_imageView;
-    id _objectValue;
-    NSBackgroundStyle _backgroundStyle;
-    NSTableViewRowSizeStyle _rowSizeStyle;
-    NS_LEGACY_IVAR_PAD(_NSTableCellViewReserved, 4)
+    id _cellObjectValue;
+    NSTextField *_cellTextField;
+    NSImageView *_cellImageView;
+    NSBackgroundStyle _cellBackgroundStyle;
+    NSTableViewRowSizeStyle _cellRowSizeStyle;
 }
-
-@property (assign) IBOutlet NSTextField *textField;
-@property (assign) IBOutlet NSImageView *imageView;
-@property (retain) id objectValue;
-@property NSBackgroundStyle backgroundStyle;
-@property NSTableViewRowSizeStyle rowSizeStyle;
-
+- (id) objectValue;
+- (void) setObjectValue: (id) value;
+- (NSTextField *) textField;
+- (void) setTextField: (NSTextField *) textField;
+- (NSImageView *) imageView;
+- (void) setImageView: (NSImageView *) imageView;
+- (NSBackgroundStyle) backgroundStyle;
+- (void) setBackgroundStyle: (NSBackgroundStyle) style;
+- (NSTableViewRowSizeStyle) rowSizeStyle;
+- (void) setRowSizeStyle: (NSTableViewRowSizeStyle) style;
 @end

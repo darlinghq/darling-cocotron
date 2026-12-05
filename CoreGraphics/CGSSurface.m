@@ -28,28 +28,11 @@
 {
     _window = window;
     _surfaceId = surfaceID;
-    _bounds = CGRectNull;
     return self;
 }
 
 - (CGError) setBounds: (CGRect) rect {
     NSInvalidAbstractInvocation();
-}
-
-- (CGError) getBounds: (CGRect *) outBounds {
-    if (outBounds == NULL)
-        return kCGErrorIllegalArgument;
-    *outBounds = _bounds;
-    return kCGErrorSuccess;
-}
-
-- (void) _boundsDidChange: (CGRect) rect {
-    _bounds = rect;
-}
-
-- (CGError) setVisible: (BOOL) visible {
-    // A surface that is the window's own drawing is shown with the window
-    return kCGSErrorSuccess;
 }
 
 - (void *) nativeWindow {

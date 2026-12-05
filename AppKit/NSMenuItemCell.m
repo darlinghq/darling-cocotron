@@ -17,42 +17,27 @@
  * along with Darling.  If not, see <http://www.gnu.org/licenses/>.
  */
 
- #import <AppKit/NSMenuItemCell.h>
- #import <AppKit/NSAttributedString.h>
- #import <AppKit/NSFont.h>
- #import <AppKit/NSImage.h>
- #import <AppKit/NSMenuItem.h>
- #import <AppKit/NSStringDrawing.h>
+#import <AppKit/NSMenuItemCell.h>
+#import <AppKit/NSMenuItemCell+XcodeAdditions.h>
 
  @implementation NSMenuItemCell
 
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsSizing, _needsSizing, BOOL, needsSizing, setNeedsSizing:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsDisplay, _needsDisplay, BOOL, needsDisplay, setNeedsDisplay:)
-
-// A new cell has to be sized before it is drawn, and has nothing to redraw yet (both as on macOS 26.7.3 and 10.14.4).
-static void initMenuItemCellState(NSMenuItemCell *self) {
-    NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
-    NS_EXTRA(NSMenuItemCell, self)->_needsDisplay = NO;
+- (NSMenuItem *) menuItem {
+    return _menuItem;
 }
 
-- (instancetype) initTextCell: (NSString *) string {
-    self = [super initTextCell: string];
-    if (self != nil)
-        initMenuItemCellState(self);
-    return self;
-}
-
-- (instancetype) initImageCell: (NSImage *) image {
-    self = [super initImageCell: image];
-    if (self != nil)
-        initMenuItemCellState(self);
-    return self;
+- (void) setMenuItem: (NSMenuItem *) menuItem {
+    if (_menuItem == menuItem)
+        return;
+    [menuItem retain];
+    [_menuItem release];
+    _menuItem = menuItem;
+    [self setNeedsSizing: YES];
+    [self setNeedsDisplay: YES];
 }
 
  - initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
-    if (self == nil)
-        return nil;
 
     if ([coder allowsKeyedCoding]) {
         _menuItem = [[coder decodeObjectForKey:@"NSMenuItem"] retain];
@@ -74,129 +59,12 @@ static void initMenuItemCellState(NSMenuItemCell *self) {
         }
     }
 
-    initMenuItemCellState(self);
     return self;
  }
 
-- (id) copyWithZone: (NSZone *) zone {
-    NSMenuItemCell *copy = [super copyWithZone: zone];
-    NS_EXTRA_COPY(NSMenuItemCell, copy, self);
-    // A copy has to be sized again, but keeps the redraw state of the original (macOS 26.7.3 and 10.14.4).
-    NS_EXTRA(NSMenuItemCell, copy)->_needsSizing = YES;
-    copy->_menuItem = [_menuItem retain];
-    return copy;
-}
-
  - (void) dealloc {
     [_menuItem release];
-    NS_EXTRA_FREE(NSMenuItemCell, self);
     [super dealloc];
-}
-
-- (NSMenuItem *) menuItem {
-    NSMenuItem *item;
-    @synchronized(self) {
-        item = [_menuItem retain];
-    }
-    return [item autorelease];
-}
-
-- (void) setMenuItem: (NSMenuItem *) menuItem {
-    NSMenuItem *owned = [menuItem retain];
-    NSMenuItem *old;
-    @synchronized(self) {
-        old = _menuItem;
-        _menuItem = owned;
-        NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
-    }
-    [old release];
-}
-
-- (void) setFont: (NSFont *) font {
-    [super setFont: font];
-    NS_EXTRA(NSMenuItemCell, self)->_needsSizing = YES;
-}
-
-- (void) calcSize {
-    NS_EXTRA(NSMenuItemCell, self)->_needsSizing = NO;
-}
-
-// QUIRK: -cellSize, like -calcSize, leaves the cell sized: needsSizing is NO afterwards and needsDisplay is
-// not changed. Not documented. Evidence: black-box observation of the public properties on macOS 26.7.3 and
-// 10.14.4, identical (tier 2), for NSMenuItemCell and NSPopUpButtonCell.
-// Test: tests/appkit-menuitemcell-sizing.m (test_quirk_cellsize_clears_needs_sizing)
-- (NSSize) cellSize {
-    NSSize size = [super cellSize];
-
-    NS_EXTRA(NSMenuItemCell, self)->_needsSizing = NO;
-    return size;
-}
-
-// The widths of the parts of a menu item as the cell lays them out: state
-// column, image, title and key equivalent. A cell without a menu item has
-// none of them. The values follow what macOS 26.7.3 reports for cells not
-// drawn by a menu view.
-
-// The state column takes 18 points whatever the font, or the width of the
-// widest state image the item has, if that is more.
-- (CGFloat) stateImageWidth {
-    NSMenuItem *item = [self menuItem];
-    if (item == nil)
-        return 0;
-    CGFloat width = 18;
-    width = MAX(width, [[item onStateImage] size].width);
-    width = MAX(width, [[item offStateImage] size].width);
-    width = MAX(width, [[item mixedStateImage] size].width);
-    return width;
-}
-
-- (CGFloat) imageWidth {
-    NSImage *image = [[self menuItem] image];
-    return image != nil ? [image size].width : 0;
-}
-
-// The width of the title in the cell's font, with 2 points of margin on
-// each side.
-- (CGFloat) titleWidth {
-    NSMenuItem *item = [self menuItem];
-    if (item == nil)
-        return 0;
-    NSAttributedString *attributed = [item attributedTitle];
-    if (attributed != nil)
-        return [attributed size].width + 4;
-    NSString *title = [item title];
-    NSFont *font = [self font];
-    NSDictionary *attributes = font != nil ? [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName] : nil;
-    return [title sizeWithAttributes: attributes].width + 4;
-}
-
-// Key equivalents are shown only in menus, which draw their items
-// themselves; a cell on its own leaves no room for one.
-- (CGFloat) keyEquivalentWidth {
-    return 0;
-}
-
-// QUIRK: whole-cell drawing is the border and background step and then the interior; the border and background of
-// a plain menu item cell is empty (the highlight of a menu item is not drawn here, menus draw their items
-// themselves), and the step does not go through -drawBezelWithFrame:inView:, so a bordered menu item cell has no
-// bezel. A subclass sees the call order border, interior. Not documented beyond the step existing, ahead of the
-// others, on this class (and on NSPopUpButtonCell, which has its own, see there) and not on NSButtonCell or NSCell.
-// Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (x86_64 and i386), probe p767.m of batch 12a in
-// mac-probes/cristim (tier 2): the method is found on NSMenuItemCell and NSPopUpButtonCell and not on NSButtonCell,
-// NSCell or NSActionCell; a menu item cell subclass is called border and then interior by -drawWithFrame:inView:
-// and draws no pixels in either step, whether or not it is bordered and has a menu item.
-// Test: appkit-menuitemcell-draw-border-background (test_quirk_menu_item_cell_border_is_empty)
-- (void) drawBorderAndBackgroundWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
-}
-
-- (void) drawWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
-    _controlView = controlView;
-
-    if ([self isTransparent])
-        return;
-
-    [self drawBorderAndBackgroundWithFrame: cellFrame inView: controlView];
-    [self drawInteriorWithFrame: cellFrame inView: controlView];
 }
 
  @end

@@ -1,8 +1,16 @@
-#import <Foundation/NSObject.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/Foundation.h>
 
-@interface NSDataAsset : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSDataAssetReserved, 4)
+@interface NSDataAsset : NSObject <NSCopying> {
+    NSString *_name;
+    NSData *_data;
+    NSString *_typeIdentifier;
 }
+
+- (instancetype) initWithName: (NSString *) name;
+- (instancetype) initWithName: (NSString *) name bundle: (NSBundle *) bundle;
+
+- (NSString *) name;
+- (NSData *) data;
+- (NSString *) typeIdentifier;
 
 @end

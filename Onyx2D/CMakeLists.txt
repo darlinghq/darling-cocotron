@@ -48,8 +48,6 @@ set(Onyx2D_sources
 	O2ClipPhase.m
 	O2ClipState.m
 	O2Color.m
-	O2ColorConversion.m
-	O2ColorICC.m
 	O2ColorSpace.m
 	O2ColorSpace+PDF.m
 	O2Context_builtin.m
@@ -59,10 +57,7 @@ set(Onyx2D_sources
 	O2DataConsumer.m
 	O2DataProvider.m
 	O2Decoder_TIFF.m
-	O2Encoder_BMP.m
-	O2Encoder_GIF.m
 	O2Encoder_JPG.m
-	O2EncoderPixels.m
 	O2Encoder_PNG.m
 	O2Encoder_TIFF.m
 	O2Encoding.m
@@ -88,21 +83,18 @@ set(Onyx2D_sources
 	O2ImageSource_JPEG.m
 	O2ImageSource.m
 	O2ImageSource_PNG.m
-	O2ImageSource_PSD.m
 	O2ImageSource_TIFF.m
 	O2Layer.m
 	O2LZW.m
 	O2MutablePath.m
 	O2Paint_axialGradient.m
 	O2Paint_color.m
-	O2Paint_conicGradient.m
 	O2Paint_image.m
 	O2Paint.m
 	O2Paint_pattern.m
 	O2Paint_radialGradient.m
 	O2Paint_ramp.m
 	O2Path.m
-	O2PathDashing.m
 	O2Pattern.m
 	O2PDFArray.m
 	O2PDFBlock.m
@@ -164,7 +156,6 @@ add_framework(Onyx2D
 		system
 		CoreFoundation
 		Foundation
-		ColorSync
 		z
 		# native libraries
 		FreeType

@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSDrawer.h>
 #import <AppKit/NSDrawerWindow.h>
-#import <CoreGraphics/CGWindowPrivate.h>
+#import <CoreGraphics/CGWindow.h>
 
 @implementation NSDrawerWindow
 

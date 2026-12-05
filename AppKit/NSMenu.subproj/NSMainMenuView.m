@@ -18,50 +18,40 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - Christopher Lloyd <cjwl@objc.net>
-#import <AppKit/NSAppearance.h>
 #import <AppKit/NSFont.h>
-#import <AppKit/NSFontManager.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSMainMenuView.h>
 #import <AppKit/NSMenuWindow.h>
 #import <AppKit/NSSubmenuView.h>
-#import <AppKit/NSWindow.h>
-#import "NSWindow-Private.h"
 
 /*
    - implement raised border on mouse over
    - use system menu font
  */
 
-// Each title has 11 points on both sides, the first title's border starts 10 points from the left edge, and
-// the selected title is highlighted over the bar's full height. The first two are measured on macOS 10.14.4
-// from the application menu's title and the Apple menu's mark in the menu bar's window image (black-box, tier
-// 2); the highlighted title's extent is an estimate (never captured: it needs a held pointer).
-#define TITLE_PADDING 11
-#define BAR_LEADING_INSET 10
-
 @implementation NSMainMenuView
 
 + (NSFont *) menuFont {
-    return [NSFont menuBarFontOfSize: 0];
+    return [NSFont menuFontOfSize: 0];
 }
 
-// The menu bar is part of the system's look and follows no menu's or application's appearance; only the light
-// appearance of the bar was measured (macOS 10.14.4, black-box), so it is always drawn in it.
-- (NSAppearance *) effectiveAppearance {
-    return [NSAppearance appearanceNamed: NSAppearanceNameAqua];
-}
-
-// The menu bar is 22 points high on macOS 10.14.4 (-[NSMenu menuBarHeight], the thickness of the status bar and
-// the window of the screen's menu bar, black-box, tier 2).
 + (CGFloat) menuHeight {
-    return 22;
+    NSDictionary *attributes = [NSDictionary
+            dictionaryWithObjectsAndKeys: [self menuFont], NSFontAttributeName,
+                                          nil];
+    CGFloat result = [@"Menu" sizeWithAttributes: attributes].height;
+
+    result += 3; // border top/bottom margin
+    result += 4; // border
+    result += 1; // sunken title baseline
+
+    return result;
 }
 
 - initWithFrame: (NSRect) frame menu: (NSMenu *) menu {
     [super initWithFrame: frame];
 
-    NS_EXTRA(NSView, self)->_menu = [menu retain];
+    _menu = [menu retain];
     _font = [[[self class] menuFont] retain];
     _selectedItemIndex = NSNotFound;
     [self sizeToFit];
@@ -72,7 +62,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     // [_menu release]; NSView does this for us
     [_font release];
-    [_applicationName release];
     [super dealloc];
 }
 
@@ -85,7 +74,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSMenu *) menu {
-    return NS_EXTRA(NSView, self)->_menu;
+    return _menu;
 }
 
 - (void) setMenu: (NSMenu *) menu {
@@ -93,68 +82,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self sizeToFit];
 }
 
-// The menu bar names the first menu after the application and draws it in
-// bold, whatever title the item has.
-// A snapshot, because -visibleItemArray rebuilds one shared array on each call.
-- (NSArray *) visibleItems {
-    return [NSArray arrayWithArray: [self visibleItemArray]];
-}
-
-- (NSString *) applicationName {
-    return _applicationName;
-}
-
-- (void) setApplicationName: (NSString *) name {
-    if (name != _applicationName) {
-        [_applicationName release];
-        _applicationName = [name copy];
-        [self setNeedsDisplay: YES];
-    }
-}
-
-- (BOOL) isApplicationMenuItem: (NSMenuItem *) item {
-    return _applicationName != nil && item == [[self visibleItems] firstObject];
-}
-
-- (NSString *) displayTitleForItem: (NSMenuItem *) item {
-    return [self isApplicationMenuItem: item] ? _applicationName : [item _mainMenuTitle];
-}
-
-- (NSDictionary *) boldTitleAttributesSelected: (BOOL) selected {
-    NSFont *font = [[NSFontManager sharedFontManager]
-            convertFont: _font
-            toHaveTrait: NSBoldFontMask];
-
-    return @{
-        NSFontAttributeName : font,
-        NSForegroundColorAttributeName : selected
-                ? [NSColor selectedMenuItemTextColor]
-                : [NSColor menuItemTextColor]
-    };
-}
-
-- (NSSize) textSizeForItem: (NSMenuItem *) item {
-    NSString *title = [self displayTitleForItem: item];
-    NSSize size = [[self graphicsStyle] menuItemTextSize: title];
-
-    if ([self isApplicationMenuItem: item]) {
-        NSSize normal = [title sizeWithAttributes: @{NSFontAttributeName : _font}];
-        NSSize bold = [title sizeWithAttributes:
-                                     [self boldTitleAttributesSelected: NO]];
-
-        size.width += bold.width - normal.width;
-    }
-    return size;
-}
-
 - (NSRect) titleRectForItem: (NSMenuItem *) item
          previousBorderRect: (NSRect) previousBorderRect
 {
     NSRect result;
-    NSSize titleSize = [self textSizeForItem: item];
+    NSSize titleSize = [[self graphicsStyle] menuItemTextSize: [item title]];
 
     result.origin = NSMakePoint(
-            NSMaxX(previousBorderRect) + TITLE_PADDING,
+            NSMaxX(previousBorderRect) + 6,
             floor(([self bounds].size.height - titleSize.height) / 2));
     result.size = titleSize;
 
@@ -162,11 +97,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSRect) borderRectFromTitleRect: (NSRect) titleRect {
-    NSRect result = NSInsetRect(titleRect, -TITLE_PADDING, 0);
+    NSRect result = NSInsetRect(titleRect, -6, 0);
 
-    // The titles span the whole height of the bar: no strip of the bar is on no
-    // title, and a menu opens at the bar's real bottom edge.
-    result.size.height = [self bounds].size.height;
+    result.size.height = [self bounds].size.height - 2;
     result.origin.y = 0;
 
     return result;
@@ -177,7 +110,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setFrameSize: NSMakeSize([self frame].size.width,
                                    [[self class] menuHeight])];
 #else
-    NSArray *items = [self visibleItems];
+    NSArray *items = [[self menu] itemArray];
     int i, count = [items count];
     CGFloat height = 0;
 
@@ -188,7 +121,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     for (i = 0; i < count; i++) {
         NSMenuItem *item = [items objectAtIndex: i];
-        NSString *title = [item _mainMenuTitle];
+        NSString *title = [item title];
         NSSize size = [title sizeWithAttributes: [self titleAttributes]];
 
         height = MAX(height, size.height);
@@ -246,9 +179,9 @@ static void drawSunkenBorder(NSRect rect) {
 
 - (void) drawRect: (NSRect) rect {
     NSRect bounds = [self bounds];
-    NSArray *items = [self visibleItems];
+    NSArray *items = [[self menu] itemArray];
     NSUInteger i, count = [items count];
-    NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
+    NSRect previousBorderRect = NSMakeRect(0, 0, 0, 0);
     BOOL overflow = NO;
     NSPoint mouseLoc = [[NSApp currentEvent] locationInWindow];
 
@@ -258,7 +191,7 @@ static void drawSunkenBorder(NSRect rect) {
 
     for (i = 0; i < count; i++) {
         NSMenuItem *item = [items objectAtIndex: i];
-        NSString *title = [self displayTitleForItem: item];
+        NSString *title = [item title];
         NSRect titleRect = [self titleRectForItem: item
                                previousBorderRect: previousBorderRect];
         NSRect borderRect = [self borderRectFromTitleRect: titleRect];
@@ -274,15 +207,10 @@ static void drawSunkenBorder(NSRect rect) {
         titleRect.origin.y = borderRect.origin.y +
                              (NSHeight(borderRect) - NSHeight(titleRect)) / 2;
 
-        if ([self isApplicationMenuItem: item])
-            [title drawInRect: titleRect
-                    withAttributes: [self boldTitleAttributesSelected:
-                                                  (i == _selectedItemIndex)]];
-        else
-            [[self graphicsStyle] drawMenuItemText: title
-                                            inRect: titleRect
-                                           enabled: YES
-                                          selected: (i == _selectedItemIndex)];
+        [[self graphicsStyle] drawMenuItemText: title
+                                        inRect: titleRect
+                                       enabled: YES
+                                      selected: (i == _selectedItemIndex)];
 
         previousBorderRect = borderRect;
 
@@ -316,9 +244,9 @@ static void drawSunkenBorder(NSRect rect) {
 
 - (NSUInteger) overflowIndex {
     NSRect bounds = [self bounds];
-    NSArray *items = [self visibleItems];
+    NSArray *items = [[self menu] itemArray];
     NSUInteger i, count = [items count];
-    NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
+    NSRect previousBorderRect = NSMakeRect(0, 0, 0, 0);
 
     for (i = 0; i < count; i++) {
         NSMenuItem *item = [items objectAtIndex: i];
@@ -335,25 +263,12 @@ static void drawSunkenBorder(NSRect rect) {
     return NSNotFound;
 }
 
-// A press on the strip where no menu title is drags a window that is movable by
-// its background. Anything else tracks the menu as usual.
-- (void) mouseDown: (NSEvent *) event {
-    NSWindow *window = [self window];
-    NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
-
-    if (window != nil && [window isMovableByWindowBackground] && [self itemIndexAtPoint: point] == NSNotFound) {
-        [window performWindowDragWithEvent: event];
-        return;
-    }
-    [super mouseDown: event];
-}
-
 - (NSUInteger) itemIndexAtPoint: (NSPoint) point {
     NSUInteger result = NSNotFound;
     NSRect bounds = [self bounds];
-    NSArray *items = [self visibleItems];
+    NSArray *items = [[self menu] itemArray];
     NSUInteger i, count = [items count];
-    NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
+    NSRect previousBorderRect = NSMakeRect(0, 0, 0, 0);
     BOOL overflow = NO;
 
     for (i = 0; i < count; i++) {
@@ -382,9 +297,9 @@ static void drawSunkenBorder(NSRect rect) {
 - (NSUInteger) itemIndexAtPoint: (NSPoint) point rect: (NSRect*) rect {
     NSUInteger result = NSNotFound;
     NSRect bounds = [self bounds];
-    NSArray *items = [self visibleItems];
+    NSArray *items = [[self menu] itemArray];
     NSUInteger i, count = [items count];
-    NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
+    NSRect previousBorderRect = NSMakeRect(0, 0, 0, 0);
     BOOL overflow = NO;
 
     for (i = 0; i < count; i++) {
@@ -419,9 +334,9 @@ static void drawSunkenBorder(NSRect rect) {
 {
     NSRect branchFrame = [branch frame];
     NSRect screenVisible = [screen visibleFrame];
-    NSArray *items = [self visibleItems];
+    NSArray *items = [[self menu] itemArray];
     NSUInteger i, count = [items count];
-    NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
+    NSRect previousBorderRect = NSMakeRect(0, 0, 0, 0);
     NSRect itemRect = NSZeroRect;
     NSPoint topLeft = NSZeroPoint;
 
@@ -462,11 +377,15 @@ static void drawSunkenBorder(NSRect rect) {
     if (topLeft.x < NSMinX(screenVisible))
         topLeft.x = NSMinX(screenVisible);
 
+    // A menu taller than the screen starts at its top; see -scrollBranch:by:.
+    if (topLeft.y > NSMaxY(screenVisible))
+        topLeft.y = NSMaxY(screenVisible);
+
     [branch setFrameTopLeftPoint: topLeft];
 }
 
 - (NSMenuView *) viewAtSelectedIndexPositionOnScreen: (NSScreen *) screen {
-    NSArray *items = [self visibleItems];
+    NSArray *items = [self visibleItemArray];
 
     if (_selectedItemIndex == [items count]) {
         NSMenuWindow *branch =
@@ -483,7 +402,6 @@ static void drawSunkenBorder(NSRect rect) {
         NSMenuItem *item = [items objectAtIndex: _selectedItemIndex];
 
         if ([item hasSubmenu]) {
-            [[item submenu] _updateWithoutSubmenus];
             if ([[[item submenu] itemArray] count] > 0) {
                 NSMenuWindow *branch =
                         [[NSMenuWindow alloc] initWithMenu: [item submenu]];

@@ -23,14 +23,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSManagedObjectSet.h"
 #import "NSManagedObjectSetEnumerator.h"
 #import <CoreData/NSAtomicStoreCacheNode.h>
-#import <CoreData/CoreDataErrors.h>
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSManagedObject.h>
+#import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectModel.h>
-#import <CoreData/NSPersistentStoreCoordinator.h>
 #import <CoreData/NSFetchRequest.h>
-#import "NSManagedObjectModel-Private.h"
-#import "NSSQLitePersistentStore.h"
+#import <CoreData/NSPersistentStoreCoordinator.h>
+#import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
 #import <Foundation/NSRaise.h>
 
@@ -39,180 +38,59 @@ NSString *const NSValidationObjectErrorKey = @"NSValidationErrorObject";
 NSString *const NSValidationPredicateErrorKey = @"NSValidationErrorPredicate";
 NSString *const NSValidationValueErrorKey = @"NSValidationErrorValue";
 
-// The text of the validation errors: the descriptions macOS gives each code (observed on macOS 10.14.4
-// and 26.7.3, which agree), with the property placeholder left in the text as there.
-static NSString *DarlingValidationDescription(NSInteger code) {
-    switch (code) {
-    case NSValidationMissingMandatoryPropertyError:
-        return @"%{PROPERTY}@ is a required value.";
-    case NSValidationRelationshipLacksMinimumCountError:
-        return @"Too few items in %{PROPERTY}@.";
-    case NSValidationRelationshipExceedsMaximumCountError:
-        return @"Too many items in %{PROPERTY}@.";
-    case NSValidationRelationshipDeniedDeleteError:
-        return @"Items cannot be deleted from %{PROPERTY}@.";
-    case NSValidationMultipleErrorsError:
-        return @"Multiple validation errors occurred.";
-    default:
-        return nil;
-    }
-}
-
-// An error of a validation failure of one property: the key, the object and, when there is one, the
-// offending value, as macOS puts them in the user info.
-static NSError *DarlingValidationError(NSInteger code, NSManagedObject *object, NSString *key, id value) {
-    NSMutableDictionary *info = [NSMutableDictionary dictionary];
-    NSString *description = DarlingValidationDescription(code);
-
-    if (description != nil)
-        [info setObject: description forKey: NSLocalizedDescriptionKey];
-    [info setObject: object forKey: NSValidationObjectErrorKey];
-    if (key != nil)
-        [info setObject: key forKey: NSValidationKeyErrorKey];
-    if (value != nil && value != [NSNull null])
-        [info setObject: value forKey: NSValidationValueErrorKey];
-    return [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: info];
-}
-
-// One failure is returned as it is; several are collected under NSDetailedErrorsKey in an error of
-// the "multiple errors" code (observed on both Macs, also for a validate<Key>:error: failure that
-// comes together with a failed model check). A NULL error output asks the callers' loops to stop
-// at the first failure, which they do themselves.
-static BOOL DarlingReportErrors(NSArray *errors, NSError **error) {
-    if ([errors count] == 0)
-        return YES;
-    if (error != NULL) {
-        if ([errors count] == 1)
-            *error = [errors objectAtIndex: 0];
-        else
-            *error = [NSError errorWithDomain: NSCocoaErrorDomain
-                                         code: NSValidationMultipleErrorsError
-                                     userInfo: [NSDictionary dictionaryWithObjectsAndKeys:
-                                                                     errors, NSDetailedErrorsKey,
-                                                                     DarlingValidationDescription(NSValidationMultipleErrorsError),
-                                                                     NSLocalizedDescriptionKey, nil]];
-    }
-    return NO;
-}
-
-// The checks the property description itself settles: a missing value for a non-optional property
-// (attribute, to-one or to-many relationship) and the count limits of a to-many relationship.
-// Returns nil when the value is acceptable. macOS does not check the class of an attribute value
-// here: a string for a number attribute passes and stays a string (observed on both Macs).
-static NSError *DarlingModelConstraintFailure(NSManagedObject *object, NSPropertyDescription *property, id value) {
-    NSString *key = [property name];
-
-    if ([property isKindOfClass: [NSAttributeDescription class]]) {
-        if ((value == nil || value == [NSNull null]) && ![property isOptional])
-            return DarlingValidationError(NSValidationMissingMandatoryPropertyError, object, key, nil);
-        return nil;
-    }
-
-    if ([property isKindOfClass: [NSRelationshipDescription class]]) {
-        NSRelationshipDescription *relationship = (NSRelationshipDescription *) property;
-
-        if (![relationship isToMany])
-            return (value == nil && ![relationship isOptional])
-                    ? DarlingValidationError(NSValidationMissingMandatoryPropertyError, object, key, nil)
-                    : nil;
-
-        NSUInteger count = [value respondsToSelector: @selector(count)] ? [value count] : 0;
-
-        // An optional relationship that is empty skips the limits; a non-optional one is checked,
-        // and a missing set counts as empty (macOS gives the same results for min and max counts).
-        if (count == 0 && [relationship isOptional])
-            return nil;
-        if (count < [relationship minCount])
-            return DarlingValidationError(NSValidationRelationshipLacksMinimumCountError, object, key, value);
-        if ([relationship maxCount] > 0 && count > [relationship maxCount])
-            return DarlingValidationError(NSValidationRelationshipExceedsMaximumCountError, object, key, value);
-    }
-    return nil;
-}
-
-// The checks of the property description for a value: the model constraints (a missing mandatory value,
-// the count limits), and otherwise the validation predicates of an attribute or relationship, each with the
-// warning at the same index as its message. The predicates are evaluated with the value being validated as
-// their subject (SELF; the related object of a to-one relationship, the set of a to-many one), which is how
-// a predicate such as "length > 2" or "SELF MATCHES ..." reads; a nil value skips them. Every failing
-// predicate is an error with the code NSManagedObjectValidationError, the warning as its text and the
-// predicate under NSValidationPredicateErrorKey; several failures of one value are collected by the caller
-// under the "multiple errors" code. The public headers and the documentation word the predicates as
-// evaluated against the managed objects; this is what the Macs do. Evidence: black-box observation on macOS
-// 26.7.3 and 10.14.4 (tier 2, x86_64 and i386, mac-probes p797): "SELF.length > 2" and
-// "SELF MATCHES ..." on a string attribute, "SELF > 5" on a number, "SELF.@count >= 2" on a to-many
-// relationship and a FALSEPREDICATE on a to-one relationship are applied to the value, a key-path predicate
-// "k.length > 2" raises for an undefined key, a value failing two predicates gives a multiple-errors error
-// (code 1560) with both, and nil passes. Test: coredata-validation-predicates.
-static NSArray *DarlingBasicValidationFailures(NSManagedObject *object, NSPropertyDescription *property, id value) {
-    NSError *failure = DarlingModelConstraintFailure(object, property, value);
-
-    if (failure != nil)
-        return [NSArray arrayWithObject: failure];
-    if (value == nil)
-        return [NSArray array];
-
-    NSArray *predicates = [property validationPredicates];
-    NSArray *warnings = [property validationWarnings];
-    NSMutableArray *failures = [NSMutableArray array];
-
-    for (NSUInteger index = 0; index < [predicates count]; index++) {
-        NSPredicate *predicate = [predicates objectAtIndex: index];
-
-        if (![predicate evaluateWithObject: value]) {
-            NSError *base = DarlingValidationError(NSManagedObjectValidationError, object, [property name], value);
-            NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary: [base userInfo]];
-
-            [info setObject: predicate forKey: NSValidationPredicateErrorKey];
-            [info setObject: [warnings objectAtIndex: index] forKey: NSLocalizedDescriptionKey];
-            [failures addObject: [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectValidationError userInfo: info]];
-        }
-    }
-    return failures;
-}
-
-// validateForInsert: and validateForUpdate: validate every property through the object's own
-// validateValue:forKey:error:, so overrides take part (macOS gives the same results for both).
-static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **error) {
-    NSMutableArray *errors = [NSMutableArray array];
-    NSDictionary *properties = [[object entity] propertiesByName];
-
-    for (NSString *key in [[properties allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
-        id value = [object valueForKey: key];
-        NSError *failure = nil;
-
-        if (![object validateValue: &value forKey: key error: &failure]) {
-            [errors addObject: failure != nil ? failure
-                                              : DarlingValidationError(NSManagedObjectValidationError, object, key, value)];
-            if (error == NULL)
-                break;
-        }
-    }
-    return DarlingReportErrors(errors, error);
-}
-
 @implementation NSManagedObject
 
-+ (NSEntityDescription *)entity {
-    return [NSManagedObjectModel _entityForManagedClass:self];
+static NSString *const NSManagedObjectContextThreadKey =
+        @"NSManagedObjectContextCurrentContext";
+
++ (NSEntityDescription *) entity {
+    NSValue *current = [[[NSThread currentThread] threadDictionary]
+            objectForKey: NSManagedObjectContextThreadKey];
+    NSManagedObjectContext *context = [current nonretainedObjectValue];
+    NSManagedObjectModel *model =
+            [[context persistentStoreCoordinator] managedObjectModel];
+    NSString *className = NSStringFromClass(self);
+
+    for (NSEntityDescription *entity in [model entities]) {
+        if ([[entity managedObjectClassName] isEqualToString: className])
+            return entity;
+    }
+
+    return [[model entitiesByName] objectForKey: className];
 }
 
-+ (NSFetchRequest *)fetchRequest {
++ (NSFetchRequest *) fetchRequest {
     NSFetchRequest *request = [[[NSFetchRequest alloc] init] autorelease];
-    [request setEntity:[self entity]];
+    NSEntityDescription *entity = [self entity];
+
+    if (entity != nil)
+        [request setEntity: entity];
+    else
+        [request setEntityName: NSStringFromClass(self)];
     return request;
 }
 
-- (instancetype)initWithContext:(NSManagedObjectContext *)context {
-    NSEntityDescription *match = nil;
-    for (NSEntityDescription *entity in [[[context persistentStoreCoordinator] managedObjectModel] entities]) {
-        if (NSClassFromString([entity managedObjectClassName]) == [self class]) {
-            if (match) [NSException raise:NSInvalidArgumentException format:@"Multiple entities represent this managed class."];
-            match = entity;
-        }
+- (instancetype) initWithContext: (NSManagedObjectContext *) moc {
+    NSEntityDescription *entity = [[self class] entity];
+
+    if (entity == nil) {
+        [self release];
+        [NSException raise: NSInvalidArgumentException
+                    format: @"+entity for class %@ not found",
+                            NSStringFromClass([self class])];
+        return nil;
     }
-    if (!match) [NSException raise:NSInvalidArgumentException format:@"No entity represents this managed class in the context."];
-    return [self initWithEntity:match insertIntoManagedObjectContext:context];
+
+    return [self initWithEntity: entity insertIntoManagedObjectContext: moc];
+}
+
+- (NSUInteger) faultingState {
+    return _isFault ? 1 : 0;
+}
+
+- (BOOL) hasChanges {
+    return _isInserted || _isUpdated || _isDeleted ||
+           [_changedValues count] > 0;
 }
 
 - init {
@@ -224,7 +102,6 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         managedObjectContext: (NSManagedObjectContext *) context
 {
     NSEntityDescription *entity = [objectID entity];
-    [entity _prepareAccessors];
     NSString *className = [entity managedObjectClassName];
     Class class = NSClassFromString(className);
 
@@ -244,11 +121,6 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     _committedValues = nil;
     _changedValues = [[NSMutableDictionary alloc] init];
     _isFault = YES;
-    if (![objectID isTemporaryID]) {
-        [self _committedValues];
-        if ([[objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-            _storeVersion = [(NSSQLitePersistentStore *)[objectID persistentStore] _versionForObjectID:objectID];
-    }
     return self;
 }
 
@@ -284,7 +156,6 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 
     [_objectID release];
     [_changedValues release];
-    [_committedValues release];
     [super dealloc];
 }
 
@@ -351,28 +222,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 }
 
 - (NSDictionary *) _committedValues {
-    NSManagedObjectContext *parent = [_context parentContext];
 
-    if (parent != nil) {
-        // A child context starts from the values its parent has for the object (including the
-        // parent's unsaved changes); an object inserted in the child itself has none.
-        if (_committedValues == nil && !_isInserted) {
-            NSDictionary *snapshot = [parent _snapshotForObjectID: [self objectID]];
-
-            if (snapshot != nil) {
-                NSMutableDictionary *values = [[NSMutableDictionary alloc] init];
-
-                for (NSString *key in snapshot) {
-                    id value = [snapshot objectForKey: key];
-
-                    [values setObject: ([value isKindOfClass: [NSSet class]] ? [[value copy] autorelease] : value)
-                               forKey: key];
-                }
-                _committedValues = values;
-            }
-        }
-        return _committedValues;
-    }
     if ([[self objectID] isTemporaryID])
         return nil;
 
@@ -441,71 +291,6 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     }
 }
 
-- (void)_setInserted:(BOOL)inserted updated:(BOOL)updated deleted:(BOOL)deleted {
-    _isInserted = inserted; _isUpdated = updated; _isDeleted = deleted;
-}
-
-- (long long)_storeVersion { return _storeVersion; }
-
-// An unsaved inserted object that is refreshed without merging: its values and its insertion go.
-- (void)_discardInsertedValues {
-    NSArray *keys = [[[self entity] propertiesByName] allKeys];
-    for (NSString *key in keys) [self willChangeValueForKey:key];
-    [_changedValues removeAllObjects];
-    _isInserted = _isUpdated = _isDeleted = NO;
-    for (NSString *key in keys) [self didChangeValueForKey:key];
-}
-
-- (void)_mergeCommittedValues {
-    [self _reloadCommittedValuesDiscardingChanges:NO];
-}
-
-// Reloads the committed values from the store's cache, optionally dropping the object's own
-// changes (and its updated and deleted state) in the same observed step.
-- (void)_reloadCommittedValuesDiscardingChanges:(BOOL)discard {
-    NSArray *keys = [[[self entity] propertiesByName] allKeys];
-    for (NSString *key in keys) [self willChangeValueForKey:key];
-    if (discard) {
-        [_changedValues removeAllObjects];
-        _isUpdated = _isDeleted = NO;
-    }
-    [_committedValues release]; _committedValues = nil;
-    [self _committedValues];
-    if ([[_objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-        _storeVersion = [(NSSQLitePersistentStore *)[_objectID persistentStore] _versionForObjectID:_objectID];
-    for (NSString *key in keys) [self didChangeValueForKey:key];
-}
-
-// A value that an undo set back to the committed one is no change any more.
-- (void)_dropChangedValuesEqualToCommitted {
-    NSDictionary *committed = [self _committedValues];
-
-    for (NSString *key in [_changedValues allKeys]) {
-        id changed = [_changedValues objectForKey:key];
-        id stored = [committed objectForKey:key];
-
-        if (changed == stored || (stored != nil && [changed isEqual:stored]) || (stored == nil && changed == [NSNull null]))
-            [_changedValues removeObjectForKey:key];
-    }
-}
-
-- (void)_discardPendingValues {
-    [_changedValues removeAllObjects];
-    _isInserted = _isUpdated = _isDeleted = NO;
-}
-
-- (void)_didCommit {
-    [_changedValues removeAllObjects];
-    [_committedValues release];
-    _committedValues = nil;
-    [self _committedValues];
-    if ([[_objectID persistentStore] isKindOfClass:[NSSQLitePersistentStore class]])
-        _storeVersion = [(NSSQLitePersistentStore *)[_objectID persistentStore] _versionForObjectID:_objectID];
-    _isInserted = _isUpdated = NO;
-    _isFault = NO;
-    [self didSave];
-}
-
 - (void) didSave {
 }
 
@@ -544,8 +329,6 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 
         id result = [self primitiveValueForKey: propertyName];
 
-        if ([relationship isToMany] && !result)
-            result = [NSSet set];
         if (result != nil) {
             if ([relationship isToMany])
                 result = [[[NSManagedObjectSet alloc]
@@ -574,49 +357,82 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         [self didChangeValueForKey: propertyName];
         return;
     } else if ([property isKindOfClass: [NSRelationshipDescription class]]) {
-        NSRelationshipDescription *relationship = (NSRelationshipDescription *)property;
+        NSRelationshipDescription *relationship =
+                (NSRelationshipDescription *) property;
         NSRelationshipDescription *inverse = [relationship inverseRelationship];
-        NSMutableSet *newIDs = [NSMutableSet set];
-        NSSet *newObjects = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
-        for (NSManagedObject *target in newObjects) {
-            if (![target isKindOfClass:[NSManagedObject class]] || [target managedObjectContext] != _context || [target entity] != [relationship destinationEntity])
-                [NSException raise:NSInvalidArgumentException format:@"A relationship requires objects in this context with the declared entity."];
-            [newIDs addObject:[target objectID]];
+        NSString *inverseName = [inverse name];
+        id valueByID;
+
+        if ([relationship isToMany]) {
+            NSMutableSet *set = [NSMutableSet set];
+
+            for (NSManagedObject *object in value)
+                [set addObject: [object objectID]];
+
+            valueByID = set;
+        } else {
+            valueByID = [value objectID];
         }
-        id previous = [self primitiveValueForKey:propertyName];
-        NSSet *oldIDs = [relationship isToMany] ? (previous ?: [NSSet set]) : (previous ? [NSSet setWithObject:previous] : [NSSet set]);
-        oldIDs = [[oldIDs copy] autorelease];
-        [self willChangeValueForKey:propertyName];
-        [self setPrimitiveValue:([relationship isToMany] ? (id)newIDs : [newIDs anyObject]) forKey:propertyName];
-        [self didChangeValueForKey:propertyName];
-        if (inverse) {
-            NSString *inverseName = [inverse name];
-            NSMutableSet *allIDs = [NSMutableSet setWithSet:oldIDs];
-            [allIDs unionSet:newIDs];
-            for (NSManagedObjectID *targetID in allIDs) {
-                BOOL added = [newIDs containsObject:targetID];
-                NSManagedObject *target = [_context objectWithID:targetID];
-                id oldInverse = [target primitiveValueForKey:inverseName];
-                if (added && ![inverse isToMany] && oldInverse && oldInverse != [self objectID]) {
-                    NSManagedObject *oldOwner = [_context objectWithID:oldInverse];
-                    id oldOwnerValue = [oldOwner primitiveValueForKey:propertyName];
-                    [oldOwner willChangeValueForKey:propertyName];
-                    if ([relationship isToMany]) {
-                        NSMutableSet *remaining = [NSMutableSet setWithSet:oldOwnerValue ?: [NSSet set]];
-                        [remaining removeObject:targetID];
-                        [oldOwner setPrimitiveValue:remaining forKey:propertyName];
-                    } else [oldOwner setPrimitiveValue:nil forKey:propertyName];
-                    [oldOwner didChangeValueForKey:propertyName];
+
+        if (inverse != nil) {
+            id primitivePrevious = [self primitiveValueForKey: key];
+
+            if (primitivePrevious != nil) {
+                NSSet *allPrevious =
+                        [relationship isToMany]
+                                ? primitivePrevious
+                                : [NSSet setWithObject: primitivePrevious];
+
+                for (NSManagedObjectID *previousID in allPrevious) {
+                    NSManagedObject *previous =
+                            [_context objectWithID: previousID];
+
+                    // FIXME: should be using set mutation notifications for to
+                    // many
+                    [previous willChangeValueForKey: inverseName];
+
+                    if ([inverse isToMany])
+                        [[previous primitiveValueForKey: inverseName]
+                                removeObject: [self objectID]];
+                    else
+                        [previous setPrimitiveValue: nil forKey: inverseName];
+
+                    [previous didChangeValueForKey: inverseName];
                 }
-                [target willChangeValueForKey:inverseName];
+            }
+        }
+
+        [self willChangeValueForKey: propertyName];
+        [self setPrimitiveValue: valueByID forKey: propertyName];
+        [self didChangeValueForKey: propertyName];
+
+        if (inverse != nil) {
+            NSSet *allValues = [relationship isToMany]
+                                       ? valueByID
+                                       : [NSSet setWithObject: valueByID];
+
+            for (NSManagedObjectID *valueID in allValues) {
+                NSManagedObject *value = [_context objectWithID: valueID];
+
+                // FIXME: should be using set mutation notifications for to many
+                [value willChangeValueForKey: inverseName];
+
                 if ([inverse isToMany]) {
-                    NSMutableSet *set = [NSMutableSet setWithSet:oldInverse ?: [NSSet set]];
-                    if (added) [set addObject:[self objectID]]; else [set removeObject:[self objectID]];
-                    [target setPrimitiveValue:set forKey:inverseName];
-                } else if (added || oldInverse == [self objectID]) {
-                    [target setPrimitiveValue:(added ? [self objectID] : nil) forKey:inverseName];
+                    NSMutableSet *set =
+                            [value primitiveValueForKey: inverseName];
+
+                    if (set == nil) {
+                        set = [NSMutableSet set];
+                        [value setPrimitiveValue: set forKey: inverseName];
+                    }
+
+                    [set addObject: [self objectID]];
+                } else {
+                    [value setPrimitiveValue: [self objectID]
+                                      forKey: inverseName];
                 }
-                [target didChangeValueForKey:inverseName];
+
+                [value didChangeValueForKey: inverseName];
             }
         }
         return;
@@ -637,83 +453,51 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     if (result == nil)
         result = [[self _committedValues] objectForKey: key];
 
-    return result == [NSNull null] ? nil : result;
+    return result;
 }
 
 - (void) setPrimitiveValue: value forKey: (NSString *) key {
-    [_changedValues setObject:(value ?: [NSNull null]) forKey:key];
+    if (value == nil)
+        [_changedValues removeObjectForKey: key];
+    else {
+        [_changedValues setObject: value forKey: key];
+    }
 }
 
 - (BOOL) validateValue: (id *) value
                 forKey: (NSString *) key
                  error: (NSError **) error
 {
-    NSMutableArray *errors = [NSMutableArray array];
+    if ([key length] == 0)
+        return YES;
 
-    // The documented hook: a method validate<Key>:error: of the object is invoked when there is one.
-    // It is invoked first and always, whatever the model says (also for nil), and may replace the
-    // value; the model checks then see that value, and a failure of both is reported as several
-    // errors (observed on macOS 10.14.4 and 26.7.3).
-    if ([key length] > 0) {
-        SEL hook = NSSelectorFromString([NSString stringWithFormat: @"validate%@%@:error:",
-                                                  [[key substringToIndex: 1] uppercaseString],
-                                                  [key substringFromIndex: 1]]);
+    NSString *head = [[key substringToIndex: 1] uppercaseString];
+    NSString *selectorName = [NSString
+            stringWithFormat: @"validate%@%@:error:", head,
+                             [key substringFromIndex: 1]];
+    SEL validator = NSSelectorFromString(selectorName);
+    if (![self respondsToSelector: validator])
+        return YES;
 
-        if ([self respondsToSelector: hook]) {
-            BOOL (*validator)(id, SEL, id *, NSError **) = (BOOL (*)(id, SEL, id *, NSError **)) [self methodForSelector: hook];
-            NSError *hookError = nil;
+    BOOL (*sendValidator)(id, SEL, id *, NSError **) =
+            (BOOL (*)(id, SEL, id *, NSError **))
+                    [self methodForSelector: validator];
+    return sendValidator(self, validator, value, error);
+}
 
-            if (!validator(self, hook, value, &hookError))
-                [errors addObject: hookError != nil ? hookError
-                                                    : DarlingValidationError(NSManagedObjectValidationError, self, key, *value)];
-        }
-    }
-
-    NSPropertyDescription *property = [[[self entity] propertiesByName] objectForKey: key];
-
-    if (property != nil) {
-        [errors addObjectsFromArray: DarlingBasicValidationFailures(self, property, *value)];
-    }
-    return DarlingReportErrors(errors, error);
+- (BOOL) validateForDelete: (NSError **) error {
+    NSUnimplementedMethod();
+    return YES;
 }
 
 - (BOOL) validateForInsert: (NSError **) error {
-    return DarlingValidateAllProperties(self, error);
+    NSUnimplementedMethod();
+    return YES;
 }
 
 - (BOOL) validateForUpdate: (NSError **) error {
-    return DarlingValidateAllProperties(self, error);
-}
-
-// QUIRK: every relationship whose delete rule is not "no action" and that has a destination object
-// fails the check, with NSValidationRelationshipDeniedDeleteError, not just deny rules: on macOS a
-// direct call of validateForDelete: on an object with a nullify, cascade or deny relationship that
-// is not empty fails alike, with a to-one or to-many relationship, with or without an inverse; only
-// the no-action rule passes. The documentation speaks of the deny rule only. Evidence: black-box
-// observation on macOS 10.14.4 and 26.7.3 (tier 2), probes val2.m and val3.m of batch11b. Test:
-// tests/coredata-managed-object-validation.m, "delete rules (QUIRK)".
-- (BOOL) validateForDelete: (NSError **) error {
-    NSMutableArray *errors = [NSMutableArray array];
-
-    NSDictionary *relationships = [[self entity] relationshipsByName];
-
-    for (NSString *name in [[relationships allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
-        NSRelationshipDescription *relationship = [relationships objectForKey: name];
-
-        if ([relationship deleteRule] == NSNoActionDeleteRule)
-            continue;
-
-        id value = [self primitiveValueForKey: [relationship name]];
-        BOOL hasDestination = [relationship isToMany] ? [value count] > 0 : value != nil;
-
-        if (hasDestination) {
-            [errors addObject: DarlingValidationError(NSValidationRelationshipDeniedDeleteError, self,
-                                                      [relationship name], value)];
-            if (error == NULL)
-                break;
-        }
-    }
-    return DarlingReportErrors(errors, error);
+    NSUnimplementedMethod();
+    return YES;
 }
 
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {

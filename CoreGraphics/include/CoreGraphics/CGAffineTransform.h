@@ -1,6 +1,3 @@
-#ifndef CGAFFINETRANSFORM_H
-#define CGAFFINETRANSFORM_H
-
 /* Copyright (c) 2006-2007 Christopher J. W. Lloyd
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -23,24 +20,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CoreGraphicsExport.h>
 
-// named as in macOS's SDK, so that the struct can be forward-declared
-struct CGAffineTransform {
+typedef struct {
     CGFloat a;
     CGFloat b;
     CGFloat c;
     CGFloat d;
     CGFloat tx;
     CGFloat ty;
-};
-typedef struct CGAffineTransform CGAffineTransform;
+} CGAffineTransform;
 
 COREGRAPHICS_EXPORT const CGAffineTransform CGAffineTransformIdentity;
 
 COREGRAPHICS_EXPORT bool CGAffineTransformIsIdentity(CGAffineTransform xform);
-COREGRAPHICS_EXPORT bool CGAffineTransformEqualToTransform(CGAffineTransform t1,
-                                                           CGAffineTransform t2);
 
-static inline CGAffineTransform __CGAffineTransformMake(CGFloat a, CGFloat b, CGFloat c,
+static CGAffineTransform __CGAffineTransformMake(CGFloat a, CGFloat b, CGFloat c,
                                         CGFloat d, CGFloat tx, CGFloat ty)
 {
     CGAffineTransform xform = {a, b, c, d, tx, ty};
@@ -67,7 +60,7 @@ CGAffineTransformScale(CGAffineTransform xform, CGFloat scalex, CGFloat scaley);
 COREGRAPHICS_EXPORT CGAffineTransform
 CGAffineTransformTranslate(CGAffineTransform xform, CGFloat tx, CGFloat ty);
 
-static inline CGPoint __CGPointApplyAffineTransform(CGPoint point, CGAffineTransform xform) {
+static CGPoint __CGPointApplyAffineTransform(CGPoint point, CGAffineTransform xform) {
     CGPoint p;
 
     p.x = xform.a * point.x + xform.c * point.y + xform.tx;
@@ -77,7 +70,7 @@ static inline CGPoint __CGPointApplyAffineTransform(CGPoint point, CGAffineTrans
 }
 #define CGPointApplyAffineTransform __CGPointApplyAffineTransform
 
-static inline CGSize __CGSizeApplyAffineTransform(CGSize size, CGAffineTransform xform) {
+static CGSize __CGSizeApplyAffineTransform(CGSize size, CGAffineTransform xform) {
     CGSize s;
 
     s.width = xform.a * size.width + xform.c * size.height;
@@ -89,5 +82,3 @@ static inline CGSize __CGSizeApplyAffineTransform(CGSize size, CGAffineTransform
 
 COREGRAPHICS_EXPORT CGRect CGRectApplyAffineTransform(CGRect rect,
                                                       CGAffineTransform t);
-
-#endif /* CGAFFINETRANSFORM_H */

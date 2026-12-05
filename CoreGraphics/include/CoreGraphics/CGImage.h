@@ -1,6 +1,3 @@
-#ifndef CGIMAGE_H
-#define CGIMAGE_H
-
 /* Copyright(c) 2006 Christopher J. W. Lloyd
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -27,7 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #define kCGBitmapAlphaInfoMask 0x1F
 
-typedef CF_ENUM(uint32_t, CGImageAlphaInfo) {
+typedef enum {
     kCGImageAlphaNone,
     kCGImageAlphaPremultipliedLast,
     kCGImageAlphaPremultipliedFirst,
@@ -35,9 +32,8 @@ typedef CF_ENUM(uint32_t, CGImageAlphaInfo) {
     kCGImageAlphaFirst,
     kCGImageAlphaNoneSkipLast,
     kCGImageAlphaNoneSkipFirst,
-    // Prefix stripping alone would name this case .only; Apple's Swift spelling is .alphaOnly.
-    kCGImageAlphaOnly CF_SWIFT_NAME(alphaOnly),
-};
+    kCGImageAlphaOnly,
+} CGImageAlphaInfo;
 
 enum {
     kCGBitmapFloatComponents = 0x100,
@@ -65,40 +61,7 @@ enum {
 
 typedef unsigned CGBitmapInfo;
 
-// the byte order and pixel format parts of a CGBitmapInfo (macOS 10.12, 10.14)
-typedef CF_ENUM(uint32_t, CGImageByteOrderInfo) {
-    kCGImageByteOrderMask = 0x7000,
-    kCGImageByteOrderDefault = (0 << 12),
-    kCGImageByteOrder16Little = (1 << 12),
-    kCGImageByteOrder32Little = (2 << 12),
-    kCGImageByteOrder16Big = (3 << 12),
-    kCGImageByteOrder32Big = (4 << 12),
-};
-
-#ifdef __BIG_ENDIAN__
-#define kCGImageByteOrder16Host kCGImageByteOrder16Big
-#define kCGImageByteOrder32Host kCGImageByteOrder32Big
-#else
-#define kCGImageByteOrder16Host kCGImageByteOrder16Little
-#define kCGImageByteOrder32Host kCGImageByteOrder32Little
-#endif
-
-typedef CF_ENUM(uint32_t, CGImagePixelFormatInfo) {
-    kCGImagePixelFormatMask = 0xF0000,
-    kCGImagePixelFormatPacked = (0 << 16),
-    kCGImagePixelFormatRGB555 = (1 << 16),
-    kCGImagePixelFormatRGB565 = (2 << 16),
-    kCGImagePixelFormatRGB101010 = (3 << 16),
-    kCGImagePixelFormatRGBCIF10 = (4 << 16),
-};
-
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
 typedef struct CF_BRIDGED_TYPE(id) O2Image *CGImageRef;
-#else
-typedef struct CF_BRIDGED_TYPE(id) CGImage *CGImageRef;
-#endif
 
 CF_IMPLICIT_BRIDGING_ENABLED
 
@@ -123,21 +86,6 @@ CGImageCreateCopyWithColorSpace(CGImageRef self, CGColorSpaceRef colorSpace);
 COREGRAPHICS_EXPORT CGImageRef CGImageCreateWithImageInRect(CGImageRef self,
                                                             CGRect rect);
 
-// Content headroom is the peak brightness of the image content as a multiple
-// of SDR white. It must be zero (unknown) or at least one, and can only be
-// set on images in an extended range, PQ or HLG colour space.
-COREGRAPHICS_EXPORT float kCGDefaultHDRImageContentHeadroom;
-COREGRAPHICS_EXPORT CGImageRef CGImageCreateWithContentHeadroom(
-        float headroom, size_t width, size_t height, size_t bitsPerComponent,
-        size_t bitsPerPixel, size_t bytesPerRow, CGColorSpaceRef colorSpace,
-        CGBitmapInfo bitmapInfo, CGDataProviderRef dataProvider,
-        const CGFloat *decode, bool interpolate,
-        CGColorRenderingIntent renderingIntent);
-COREGRAPHICS_EXPORT CGImageRef
-CGImageCreateCopyWithContentHeadroom(float headroom, CGImageRef image);
-COREGRAPHICS_EXPORT float CGImageGetContentHeadroom(CGImageRef image);
-COREGRAPHICS_EXPORT float CGImageCalculateContentHeadroom(CGImageRef image);
-
 COREGRAPHICS_EXPORT CGImageRef CGImageCreateWithJPEGDataProvider(
         CGDataProviderRef jpegProvider, const CGFloat *decode, bool interpolate,
         CGColorRenderingIntent renderingIntent);
@@ -150,7 +98,6 @@ COREGRAPHICS_EXPORT CGImageRef CGImageCreateWithMask(CGImageRef self,
 COREGRAPHICS_EXPORT CGImageRef
 CGImageCreateWithMaskingColors(CGImageRef self, const CGFloat *components);
 
-COREGRAPHICS_EXPORT CFTypeID CGImageGetTypeID(void);
 COREGRAPHICS_EXPORT size_t CGImageGetWidth(CGImageRef self);
 COREGRAPHICS_EXPORT size_t CGImageGetHeight(CGImageRef self);
 COREGRAPHICS_EXPORT size_t CGImageGetBitsPerComponent(CGImageRef self);
@@ -166,11 +113,5 @@ CGImageGetRenderingIntent(CGImageRef self);
 
 COREGRAPHICS_EXPORT bool CGImageIsMask(CGImageRef self);
 COREGRAPHICS_EXPORT CGImageAlphaInfo CGImageGetAlphaInfo(CGImageRef self);
-COREGRAPHICS_EXPORT CGImageByteOrderInfo CGImageGetByteOrderInfo(CGImageRef self);
-COREGRAPHICS_EXPORT CGImagePixelFormatInfo CGImageGetPixelFormatInfo(CGImageRef self);
-COREGRAPHICS_EXPORT CFStringRef CGImageGetUTType(CGImageRef self);
-COREGRAPHICS_EXPORT float CGImageGetContentAverageLightLevel(CGImageRef self);
 
 CF_IMPLICIT_BRIDGING_DISABLED
-
-#endif /* CGIMAGE_H */

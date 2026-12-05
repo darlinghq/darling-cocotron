@@ -17,12 +17,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
+#import <AppKit/NSDragging.h>
+#import <Foundation/NSIndexPath.h>
 
 @class NSMatrix, NSScroller;
-
-APPKIT_EXPORT NSString *const NSBrowserColumnConfigurationDidChangeNotification;
 
 typedef NS_ENUM(NSUInteger, NSBrowserColumnResizingType) {
     NSBrowserNoColumnResizing = 0,
@@ -30,78 +29,71 @@ typedef NS_ENUM(NSUInteger, NSBrowserColumnResizingType) {
     NSBrowserUserColumnResizing = 2,
 };
 
-typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
-    NSBrowserDropOn,
-    NSBrowserDropAbove,
-};
-
-// Legacy ObjC ABI (i386): instance size must stay 0xa0, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
 @interface NSBrowser : NSControl {
-    NS_LEGACY_IVAR_PAD(_NSBrowserReserved1, 8)
-    id _delegate;
+    id _target;
+    SEL _action;
     SEL _doubleAction;
-    Class _matrixClass;
-    id _cellPrototype;
-    NS_LEGACY_IVAR_PAD(_NSBrowserReserved2, 16)
+
+    id _delegate;
+
+    NSMutableArray *_explicitTitles;
     NSMutableArray *_titles;
-    NS_LEGACY_IVAR_PAD(_NSBrowserReserved3, 20)
-    NS_EXTRA_IVARS_BEGIN(NSBrowser)
-        id _target;
-        SEL _action;
+    NSMutableArray *_matrices;
+    NSMutableArray *_scrollViews;
+    NSScroller *_horizontalScroller;
+    NSColor *_backgroundColor;
 
-        NSMutableArray *_explicitTitles;
-        NSMutableArray *_matrices;
-        NSMutableArray *_scrollViews;
-        NSScroller *_horizontalScroller;
-        NSColor *_backgroundColor;
-        NSString *_columnsAutosaveName;
-        NSMutableArray *_columnItems;
+    Class _matrixClass;
+    Class _cellClass;
+    id _cellPrototype;
+    int _numberOfVisibleColumns;
+    int _minColumnWidth;
+    int _firstVisibleColumn;
+    int _maxVisibleColumns;
+    int _selectedColumn;
+    BOOL _reusesColumns;
+    BOOL _hasHorizontalScroller;
+    BOOL _separatesColumns;
+    BOOL _isTitled;
+    BOOL _allowsMultipleSelection;
+    BOOL _allowsBranchSelection;
+    BOOL _allowsEmptySelection;
+    BOOL _takesTitleFromPreviousColumn;
+    BOOL _acceptsArrowKeys;
+    BOOL _sendsActionOnArrowKeys;
 
-        Class _cellClass;
-        int _numberOfVisibleColumns;
-        int _minColumnWidth;
-        int _firstVisibleColumn;
-        int _maxVisibleColumns;
-        int _selectedColumn;
-        int _clickedColumn;
-        int _clickedRow;
-        CGFloat _defaultColumnWidth;
-        CGFloat _rowHeight;
-        NSBrowserColumnResizingType _columnResizingType;
-        BOOL _autohidesScroller;
-        BOOL _prefersAllColumnUserResizing;
-        BOOL _reusesColumns;
-        BOOL _hasHorizontalScroller;
-        BOOL _separatesColumns;
-        BOOL _isTitled;
-        BOOL _allowsMultipleSelection;
-        BOOL _allowsBranchSelection;
-        BOOL _allowsEmptySelection;
-        BOOL _takesTitleFromPreviousColumn;
-        BOOL _acceptsArrowKeys;
-        BOOL _sendsActionOnArrowKeys;
-    NS_EXTRA_IVARS_END(NSBrowser)
+    NSString *_pathSeparator;
+    NSInteger _clickedColumn;
+    NSInteger _clickedRow;
+    NSBrowserColumnResizingType _columnResizingType;
+    BOOL _prefersAllColumnUserResizing;
+    CGFloat _defaultColumnWidth;
+    NSMutableDictionary *_columnWidths;
+    CGFloat _rowHeight;
+    NSString *_columnsAutosaveName;
+    NSDragOperation _draggingSourceMaskLocal;
+    NSDragOperation _draggingSourceMaskRemote;
 }
 
-- delegate;
-@property(nonatomic, retain) NSColor *backgroundColor;
-@property(nonatomic) SEL doubleAction;
-@property(nonatomic) Class matrixClass;
-@property(nonatomic) NSInteger maxVisibleColumns;
-@property(nonatomic) BOOL hasHorizontalScroller;
-@property(nonatomic) BOOL separatesColumns;
-@property(nonatomic, getter=isTitled) BOOL titled;
-@property(nonatomic) BOOL takesTitleFromPreviousColumn;
-@property(nonatomic) BOOL allowsMultipleSelection;
-@property(nonatomic) BOOL allowsBranchSelection;
-@property(nonatomic) BOOL allowsEmptySelection;
-@property(nonatomic) BOOL acceptsArrowKeys;
-@property(nonatomic) BOOL sendsActionOnArrowKeys;
-@property(nonatomic) BOOL reusesColumns;
+- (void) encodeWithCoder: (NSCoder *) coder;
 
-@property(nonatomic) NSInteger lastColumn;
+- delegate;
+- (NSColor *) backgroundColor;
+- (SEL) doubleAction;
+- (Class) matrixClass;
+- (NSInteger) maxVisibleColumns;
+- (BOOL) hasHorizontalScroller;
+- (BOOL) separatesColumns;
+- (BOOL) isTitled;
+- (BOOL) takesTitleFromPreviousColumn;
+- (BOOL) allowsMultipleSelection;
+- (BOOL) allowsBranchSelection;
+- (BOOL) allowsEmptySelection;
+- (BOOL) acceptsArrowKeys;
+- (BOOL) sendsActionOnArrowKeys;
+- (BOOL) reusesColumns;
+
+- (NSInteger) lastColumn;
 - (NSInteger) lastVisibleColumn;
 - (NSInteger) firstVisibleColumn;
 
@@ -114,20 +106,6 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
 - selectedCellInColumn: (NSInteger) column;
 - (NSInteger) selectedColumn;
 - (NSInteger) selectedRowInColumn: (NSInteger) column;
-- (NSInteger) clickedColumn;
-- (NSInteger) clickedRow;
-- (CGFloat) minColumnWidth;
-- (void) setMinColumnWidth: (CGFloat) columnWidth;
-- (CGFloat) defaultColumnWidth;
-- (void) setDefaultColumnWidth: (CGFloat) columnWidth;
-@property(nonatomic) BOOL autohidesScroller;
-@property(nonatomic) BOOL prefersAllColumnUserResizing;
-@property(nonatomic) CGFloat rowHeight;
-@property(nullable, nonatomic, copy) NSString *columnsAutosaveName;
-@property(nonatomic) NSBrowserColumnResizingType columnResizingType;
-
-- (nullable id) itemAtRow: (NSInteger) row inColumn: (NSInteger) column;
-- (nullable id) parentForItemsInColumn: (NSInteger) column;
 
 - (CGFloat) titleHeight;
 - (NSRect) titleFrameOfColumn: (NSInteger) column;
@@ -135,15 +113,58 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
 - (NSRect) frameOfInsideOfColumn: (NSInteger) column;
 
 - (void) setDelegate: delegate;
+- (void) setBackgroundColor: (NSColor *) color;
+- (void) setDoubleAction: (SEL) action;
+- (void) setMatrixClass: (Class) aClass;
 - (void) setCellClass: (Class) aClass;
-@property(nonatomic, retain) id cellPrototype;
+- (void) setMaxVisibleColumns: (NSInteger) count;
+- (void) setHasHorizontalScroller: (BOOL) flag;
+- (void) setSeparatesColumns: (BOOL) flag;
+- (void) setTitled: (BOOL) flag;
+- (void) setTakesTitleFromPreviousColumn: (BOOL) flag;
+- (void) setAllowsMultipleSelection: (BOOL) flag;
+- (void) setAllowsBranchSelection: (BOOL) flag;
+- (void) setAllowsEmptySelection: (BOOL) flag;
+- (void) setAcceptsArrowKeys: (BOOL) flag;
+- (void) setSendsActionOnArrowKeys: (BOOL) flag;
+- (void) setReusesColumns: (BOOL) flag;
 
 - (void) setTitle: (NSString *) title ofColumn: (NSInteger) column;
 
 - (void) selectRow: (NSInteger) row inColumn: (NSInteger) column;
-- (NSIndexSet *) selectedRowIndexesInColumn: (NSInteger) column API_AVAILABLE(macos(10.6));
-- (void) selectRowIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column API_AVAILABLE(macos(10.6));
-- (void) setPath: (NSString *) path;
+- (BOOL) setPath: (NSString *) path;
+- (NSString *) path;
+- (NSString *) pathSeparator;
+- (void) setPathSeparator: (NSString *) separator;
+
+- (BOOL) isLoaded;
+- (NSInteger) clickedColumn;
+- (NSInteger) clickedRow;
+- (BOOL) getRow: (NSInteger *) row
+          column: (NSInteger *) column
+        forPoint: (NSPoint) point;
+
+- (id) itemAtIndexPath: (NSIndexPath *) indexPath;
+- (NSIndexPath *) selectionIndexPath;
+- (void) setSelectionIndexPath: (NSIndexPath *) indexPath;
+- (NSArray *) selectionIndexPaths;
+- (void) setSelectionIndexPaths: (NSArray *) indexPaths;
+- (void) selectAll: (id) sender;
+
+- (CGFloat) minColumnWidth;
+- (void) setMinColumnWidth: (CGFloat) width;
+- (NSBrowserColumnResizingType) columnResizingType;
+- (void) setColumnResizingType: (NSBrowserColumnResizingType) type;
+- (BOOL) prefersAllColumnUserResizing;
+- (void) setPrefersAllColumnUserResizing: (BOOL) flag;
+- (void) setWidth: (CGFloat) width ofColumn: (NSInteger) column;
+- (CGFloat) widthOfColumn: (NSInteger) column;
+- (CGFloat) rowHeight;
+- (void) setRowHeight: (CGFloat) height;
+- (NSString *) columnsAutosaveName;
+- (void) setColumnsAutosaveName: (NSString *) name;
+- (void) setDraggingSourceOperationMask: (NSDragOperation) mask
+                               forLocal: (BOOL) isLocal;
 
 - (BOOL) sendAction;
 - (void) doClick: sender;
@@ -152,6 +173,7 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
 - (void) loadColumnZero;
 - (void) reloadColumn: (NSInteger) column;
 - (void) addColumn;
+- (void) setLastColumn: (NSInteger) column;
 - (void) validateVisibleColumns;
 
 - (void) scrollColumnsLeftBy: (NSInteger) delta;
@@ -187,22 +209,9 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
 - (void) browserWillScroll: (NSBrowser *) browser;
 - (void) browserDidScroll: (NSBrowser *) browser;
 
-- (void) browserColumnConfigurationDidChange: (NSNotification *) notification;
-
 - (void) browser: (NSBrowser *) browser
         willDisplayCell: cell
                   atRow: (NSInteger) row
                  column: (NSInteger) column;
-
-@optional
-- (nullable id) rootItemForBrowser: (NSBrowser *) browser;
-- (NSInteger) browser: (NSBrowser *) browser
-        numberOfChildrenOfItem: (nullable id) item;
-- (id) browser: (NSBrowser *) browser
-         child: (NSInteger) index
-        ofItem: (nullable id) item;
-- (BOOL) browser: (NSBrowser *) browser isLeafItem: (id) item;
-- (nullable id) browser: (NSBrowser *) browser
-        objectValueForItem: (id) item;
 
 @end

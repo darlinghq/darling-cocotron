@@ -16,7 +16,6 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-#import "NSDelegateNotifications.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSBrowser.h>
 #import <AppKit/NSBrowserCell.h>
@@ -36,8 +35,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSRect) frameOfScroller;
 @end
 
-NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserColumnConfigurationDidChangeNotification";
-
 @implementation NSBrowser
 
 + (Class) cellClass {
@@ -45,7 +42,30 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] requires a keyed coder", [self class],
+                            sel_getName(_cmd)];
+        return;
+    }
+
+    [super encodeWithCoder: coder];
+
+    unsigned flags = 0;
+    flags |= _allowsMultipleSelection ? 0x80000000 : 0;
+    flags |= _allowsEmptySelection ? 0 : 0x00020000;
+    flags |= _allowsBranchSelection ? 0x40000000 : 0;
+    flags |= _separatesColumns ? 0x04000000 : 0;
+    flags |= _isTitled ? 0x10000000 : 0;
+    flags |= _hasHorizontalScroller ? 0x00010000 : 0;
+    flags |= _acceptsArrowKeys ? 0x00100000 : 0;
+    flags |= _sendsActionOnArrowKeys ? 0x00040000 : 0;
+
+    [coder encodeInt: (int) flags forKey: @"NSBrFlags"];
+    [coder encodeObject: [_explicitTitles firstObject]
+                 forKey: @"NSFirstColumnTitle"];
+    [coder encodeInt: _numberOfVisibleColumns
+              forKey: @"NSNumberOfVisibleColumns"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -57,103 +77,43 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         NSString *firstTitle =
                 [keyed decodeObjectForKey: @"NSFirstColumnTitle"];
 
-        NS_EXTRA(NSBrowser, self)->_explicitTitles = [NSMutableArray new];
+        _explicitTitles = [NSMutableArray new];
         if (firstTitle != nil)
-            [NS_EXTRA(NSBrowser, self)->_explicitTitles addObject: firstTitle];
+            [_explicitTitles addObject: firstTitle];
         _titles = [NSMutableArray new];
 
-        NS_EXTRA(NSBrowser, self)->_matrices = [NSMutableArray new];
-        NS_EXTRA(NSBrowser, self)->_scrollViews = [NSMutableArray new];
+        _matrices = [NSMutableArray new];
+        _scrollViews = [NSMutableArray new];
 
-        NS_EXTRA(NSBrowser, self)->_backgroundColor = [[NSColor whiteColor] copy];
+        _backgroundColor = [[NSColor whiteColor] copy];
 
         _matrixClass = [NSMatrix class];
-        NS_EXTRA(NSBrowser, self)->_cellClass = [[self class] cellClass];
+        _cellClass = [[self class] cellClass];
         _cellPrototype = nil;
 
-        NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns =
+        _numberOfVisibleColumns =
                 [keyed decodeIntForKey: @"NSNumberOfVisibleColumns"];
-        NS_EXTRA(NSBrowser, self)->_selectedColumn = -1;
-        NS_EXTRA(NSBrowser, self)->_clickedColumn = -1;
-        NS_EXTRA(NSBrowser, self)->_clickedRow = -1;
+        _selectedColumn = -1;
 
-        NS_EXTRA(NSBrowser, self)->_allowsMultipleSelection = (flags & 0x80000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_allowsEmptySelection = (flags & 0x00020000) ? NO : YES;
-        NS_EXTRA(NSBrowser, self)->_allowsBranchSelection = (flags & 0x40000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_separatesColumns = (flags & 0x04000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_isTitled = (flags & 0x10000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_hasHorizontalScroller = (flags & 0x00010000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_horizontalScroller = nil; // not stored
-        [self setHasHorizontalScroller: NS_EXTRA(NSBrowser, self)->_hasHorizontalScroller];
-        NS_EXTRA(NSBrowser, self)->_acceptsArrowKeys = (flags & 0x00100000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_sendsActionOnArrowKeys = (flags & 0x00040000) ? YES : NO;
+        _allowsMultipleSelection = (flags & 0x80000000) ? YES : NO;
+        _allowsEmptySelection = (flags & 0x00020000) ? NO : YES;
+        _allowsBranchSelection = (flags & 0x40000000) ? YES : NO;
+        _separatesColumns = (flags & 0x04000000) ? YES : NO;
+        _isTitled = (flags & 0x10000000) ? YES : NO;
+        _hasHorizontalScroller = (flags & 0x00010000) ? YES : NO;
+        _horizontalScroller = nil; // not stored
+        [self setHasHorizontalScroller: _hasHorizontalScroller];
+        _acceptsArrowKeys = (flags & 0x00100000) ? YES : NO;
+        _sendsActionOnArrowKeys = (flags & 0x00040000) ? YES : NO;
 
-        NS_EXTRA(NSBrowser, self)->_takesTitleFromPreviousColumn = YES;
+        _takesTitleFromPreviousColumn = YES;
+        [self _setBrowserDefaults];
 
         [self tile];
     } else {
-        NSInteger version = [coder versionForClassName: @"NSBrowser"];
-
-        if (version < 60)
-            [NSException raise: NSInvalidArgumentException
-                        format: @"NSBrowser cannot decode class version %ld", (long) version];
-
-        // Two objects (not mapped), then the cell prototype, the path separator, one more
-        // object (not mapped), the action and double action, the matrix class, three
-        // shorts (the last is the maximum number of visible columns; the others change when
-        // the minimum column width is set, meaning not mapped) and the flag word: bit 29
-        // reuses columns, 28 titled, 27 takes the title from the previous column, 17 does not
-        // allow an empty selection, the others as in a keyed archive.
-        id prototype = nil, separator = nil, unknownObject = nil;
-        SEL action = NULL, doubleAction = NULL;
-        Class matrixClass = Nil;
-        short unknownShorts[2], maxVisibleColumns;
-        int flags;
-
-        [coder decodeObject];
-        [coder decodeObject];
-        [coder decodeValuesOfObjCTypes: "@@@::#sssi", &prototype, &separator, &unknownObject, &action,
-                                        &doubleAction, &matrixClass, &unknownShorts[0], &unknownShorts[1],
-                                        &maxVisibleColumns, &flags];
-        [separator release];
-        [unknownObject release];
-
-        NS_EXTRA(NSBrowser, self)->_explicitTitles = [NSMutableArray new];
-        [NS_EXTRA(NSBrowser, self)->_explicitTitles addObject: @"Browser"];
-        _titles = [NSMutableArray new];
-        NS_EXTRA(NSBrowser, self)->_matrices = [NSMutableArray new];
-        NS_EXTRA(NSBrowser, self)->_scrollViews = [NSMutableArray new];
-        NS_EXTRA(NSBrowser, self)->_backgroundColor = [[NSColor whiteColor] copy];
-
-        _matrixClass = matrixClass != Nil ? matrixClass : [NSMatrix class];
-        if ([prototype isKindOfClass: [NSCell class]]) {
-            _cellPrototype = prototype;
-            NS_EXTRA(NSBrowser, self)->_cellClass = [prototype class];
-        } else {
-            [prototype release];
-            NS_EXTRA(NSBrowser, self)->_cellClass = [[self class] cellClass];
-        }
-        [self setAction: action];
-        [self setDoubleAction: doubleAction];
-        NS_EXTRA(NSBrowser, self)->_maxVisibleColumns = maxVisibleColumns;
-        NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns = 1;
-        NS_EXTRA(NSBrowser, self)->_selectedColumn = -1;
-        NS_EXTRA(NSBrowser, self)->_clickedColumn = -1;
-        NS_EXTRA(NSBrowser, self)->_clickedRow = -1;
-
-        NS_EXTRA(NSBrowser, self)->_allowsMultipleSelection = (flags & 0x80000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_allowsBranchSelection = (flags & 0x40000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_reusesColumns = (flags & 0x20000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_isTitled = (flags & 0x10000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_takesTitleFromPreviousColumn = (flags & 0x08000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_separatesColumns = (flags & 0x04000000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_acceptsArrowKeys = (flags & 0x00100000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_sendsActionOnArrowKeys = (flags & 0x00040000) ? YES : NO;
-        NS_EXTRA(NSBrowser, self)->_allowsEmptySelection = (flags & 0x00020000) ? NO : YES;
-        NS_EXTRA(NSBrowser, self)->_hasHorizontalScroller = (flags & 0x00010000) ? YES : NO;
-        [self setHasHorizontalScroller: NS_EXTRA(NSBrowser, self)->_hasHorizontalScroller];
-
-        [self tile];
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
     return self;
 }
@@ -161,77 +121,75 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
 
-    NS_EXTRA(NSBrowser, self)->_explicitTitles = [NSMutableArray new];
-    [NS_EXTRA(NSBrowser, self)->_explicitTitles addObject: @"Browser"];
+    _explicitTitles = [NSMutableArray new];
+    [_explicitTitles addObject: @"Browser"];
     _titles = [NSMutableArray new];
 
-    NS_EXTRA(NSBrowser, self)->_matrices = [NSMutableArray new];
-    NS_EXTRA(NSBrowser, self)->_scrollViews = [NSMutableArray new];
+    _matrices = [NSMutableArray new];
+    _scrollViews = [NSMutableArray new];
 
-    NS_EXTRA(NSBrowser, self)->_horizontalScroller = nil;
-    NS_EXTRA(NSBrowser, self)->_backgroundColor = [[NSColor whiteColor] copy];
+    _horizontalScroller = nil;
+    _backgroundColor = [[NSColor whiteColor] copy];
     _matrixClass = [NSMatrix class];
-    NS_EXTRA(NSBrowser, self)->_cellClass = [[self class] cellClass];
+    _cellClass = [[self class] cellClass];
     _cellPrototype = nil;
 
-    NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns = 1;
-    NS_EXTRA(NSBrowser, self)->_clickedColumn = -1;
-    NS_EXTRA(NSBrowser, self)->_clickedRow = -1;
-    NS_EXTRA(NSBrowser, self)->_allowsMultipleSelection = NO;
-    NS_EXTRA(NSBrowser, self)->_allowsEmptySelection = NO;
-    NS_EXTRA(NSBrowser, self)->_allowsBranchSelection = NO;
-    NS_EXTRA(NSBrowser, self)->_separatesColumns = NO;
-    NS_EXTRA(NSBrowser, self)->_isTitled = YES;
-    NS_EXTRA(NSBrowser, self)->_hasHorizontalScroller = NO;
+    _numberOfVisibleColumns = 1;
+    _allowsMultipleSelection = NO;
+    _allowsEmptySelection = NO;
+    _allowsBranchSelection = NO;
+    _separatesColumns = NO;
+    _isTitled = YES;
+    _hasHorizontalScroller = NO;
 
-    NS_EXTRA(NSBrowser, self)->_takesTitleFromPreviousColumn = YES;
+    _takesTitleFromPreviousColumn = YES;
+    [self _setBrowserDefaults];
 
     return self;
 }
 
+- (void) _setBrowserDefaults {
+    _pathSeparator = [@"/" copy];
+    _clickedColumn = -1;
+    _clickedRow = -1;
+    _columnResizingType = NSBrowserAutoColumnResizing;
+    _minColumnWidth = 100;
+    _defaultColumnWidth = 100;
+    _rowHeight = 17;
+    _draggingSourceMaskLocal = NSDragOperationEvery;
+    _draggingSourceMaskRemote = NSDragOperationNone;
+}
+
 - (void) dealloc {
-    [_cellPrototype release];
-    [NS_EXTRA(NSBrowser, self)->_explicitTitles release];
+    [_pathSeparator release];
+    [_columnWidths release];
+    [_columnsAutosaveName release];
+    [_explicitTitles release];
     [_titles release];
-    [NS_EXTRA(NSBrowser, self)->_matrices release];
-    [NS_EXTRA(NSBrowser, self)->_scrollViews release];
-    [NS_EXTRA(NSBrowser, self)->_horizontalScroller release];
-    [NS_EXTRA(NSBrowser, self)->_columnsAutosaveName release];
-    [NS_EXTRA(NSBrowser, self)->_columnItems release];
-    NS_EXTRA_FREE(NSBrowser, self);
+    [_matrices release];
+    [_scrollViews release];
+    [_horizontalScroller release];
     [super dealloc];
 }
 
 - (Class) cellClass {
-    return NS_EXTRA(NSBrowser, self)->_cellClass;
-}
-
-- (id) cellPrototype {
-    return _cellPrototype;
-}
-
-- (void) setCellPrototype: (NSCell *) cell {
-    [cell retain];
-    [_cellPrototype release];
-    _cellPrototype = cell;
-    if (cell != nil)
-        NS_EXTRA(NSBrowser, self)->_cellClass = [cell class];
+    return _cellClass;
 }
 
 - target {
-    return NS_EXTRA(NSBrowser, self)->_target;
+    return _target;
 }
 
 - (SEL) action {
-    return NS_EXTRA(NSBrowser, self)->_action;
+    return _action;
 }
 
 - (void) setTarget: target {
-    NS_EXTRA(NSBrowser, self)->_target = target;
+    _target = target;
 }
 
 - (void) setAction: (SEL) action {
-    NS_EXTRA(NSBrowser, self)->_action = action;
+    _action = action;
 }
 
 - delegate {
@@ -239,7 +197,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (NSColor *) backgroundColor {
-    return NS_EXTRA(NSBrowser, self)->_backgroundColor;
+    return _backgroundColor;
 }
 
 - (SEL) doubleAction {
@@ -251,70 +209,70 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (NSInteger) maxVisibleColumns {
-    return NS_EXTRA(NSBrowser, self)->_maxVisibleColumns;
+    return _maxVisibleColumns;
 }
 
 - (BOOL) hasHorizontalScroller {
-    return NS_EXTRA(NSBrowser, self)->_hasHorizontalScroller;
+    return _hasHorizontalScroller;
 }
 
 - (BOOL) separatesColumns {
-    return NS_EXTRA(NSBrowser, self)->_separatesColumns;
+    return _separatesColumns;
 }
 
 - (BOOL) isTitled {
-    return NS_EXTRA(NSBrowser, self)->_isTitled;
+    return _isTitled;
 }
 
 - (BOOL) takesTitleFromPreviousColumn {
-    return NS_EXTRA(NSBrowser, self)->_takesTitleFromPreviousColumn;
+    return _takesTitleFromPreviousColumn;
 }
 
 - (BOOL) allowsMultipleSelection {
-    return NS_EXTRA(NSBrowser, self)->_allowsMultipleSelection;
+    return _allowsMultipleSelection;
 }
 
 - (BOOL) allowsBranchSelection {
-    return NS_EXTRA(NSBrowser, self)->_allowsBranchSelection;
+    return _allowsBranchSelection;
 }
 
 - (BOOL) allowsEmptySelection {
-    return NS_EXTRA(NSBrowser, self)->_allowsEmptySelection;
+    return _allowsEmptySelection;
 }
 
 - (BOOL) acceptsArrowKeys {
-    return NS_EXTRA(NSBrowser, self)->_acceptsArrowKeys;
+    return _acceptsArrowKeys;
 }
 
 - (BOOL) sendsActionOnArrowKeys {
-    return NS_EXTRA(NSBrowser, self)->_sendsActionOnArrowKeys;
+    return _sendsActionOnArrowKeys;
 }
 
 - (BOOL) reusesColumns {
-    return NS_EXTRA(NSBrowser, self)->_reusesColumns;
+    return _reusesColumns;
 }
 
 - (NSInteger) lastColumn {
-    return [NS_EXTRA(NSBrowser, self)->_matrices count] - 1;
+    return [_matrices count] - 1;
 }
 
 - (NSInteger) lastVisibleColumn {
-    return [self firstVisibleColumn] + (NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns - 1);
+    return [self firstVisibleColumn] + (_numberOfVisibleColumns - 1);
 }
 
 - (NSInteger) firstVisibleColumn {
-    return NS_EXTRA(NSBrowser, self)->_firstVisibleColumn;
+    return _firstVisibleColumn;
 }
 
 - (NSMatrix *) matrixInColumn: (NSInteger) column {
-    if (column < [NS_EXTRA(NSBrowser, self)->_matrices count])
-        return [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: column];
+    if (column < [_matrices count])
+        return [_matrices objectAtIndex: column];
 
     return nil;
 }
 
 - (NSInteger) columnOfMatrix: (NSMatrix *) matrix {
-    return [NS_EXTRA(NSBrowser, self)->_matrices indexOfObjectIdenticalTo: matrix];
+    return [_matrices indexOfObjectIdenticalTo: matrix];
 }
 
 - (NSString *) titleOfColumn: (NSInteger) column {
@@ -326,8 +284,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         result = [_titles objectAtIndex: column];
 
         if (result == [NSNull null]) {
-            if (column < [NS_EXTRA(NSBrowser, self)->_explicitTitles count])
-                result = [NS_EXTRA(NSBrowser, self)->_explicitTitles objectAtIndex: column];
+            if (column < [_explicitTitles count])
+                result = [_explicitTitles objectAtIndex: column];
             else
                 result = @"";
         }
@@ -337,11 +295,11 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (NSArray *) selectedCells {
-    return [[self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn] selectedCells];
+    return [[self matrixInColumn: _selectedColumn] selectedCells];
 }
 
 - selectedCell {
-    return [self selectedCellInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
+    return [self selectedCellInColumn: _selectedColumn];
 }
 
 - selectedCellInColumn: (NSInteger) column {
@@ -349,12 +307,12 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 // This needs to be computed, manipulating individual cell state bypasses
-// NS_EXTRA(NSBrowser, self)->_selectedColumn We should get rid of NS_EXTRA(NSBrowser, self)->_selectedColumn eventually
+// _selectedColumn We should get rid of _selectedColumn eventually
 - (NSInteger) selectedColumn {
-    NSInteger i, count = [NS_EXTRA(NSBrowser, self)->_matrices count];
+    NSInteger i, count = [_matrices count];
 
     for (i = 0; i < count; i++) {
-        NSMatrix *matrix = [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: i];
+        NSMatrix *matrix = [_matrices objectAtIndex: i];
 
         if ([matrix selectedCell] == nil)
             break;
@@ -363,182 +321,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     return i - 1;
 }
 
-// The rows whose cells are selected in a column: an empty set when none is, nil for a column that is not loaded (observed on
-// macOS 26.7.3 and Mac OS X 10.14.4; test: appkit-browser-selected-row-indexes).
-- (NSIndexSet *) selectedRowIndexesInColumn: (NSInteger) column {
-    NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
-
-    if (matrix == nil)
-        return nil;
-
-    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
-
-    for (NSCell *cell in [matrix selectedCells]) {
-        NSInteger row, matrixColumn;
-
-        if ([matrix getRow: &row column: &matrixColumn ofCell: cell])
-            [indexes addIndex: row];
-    }
-    return indexes;
-}
-
-// Observed on macOS 26.7.3 and Mac OS X 10.14.4: an empty set clears the selection; a column that is not loaded is ignored; a
-// browser that does not allow multiple selection selects the first row of the set only; one that does raises NSRangeException
-// when a row is beyond the column's rows.
-- (void) selectRowIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column {
-    NSMatrix *matrix = column >= 0 ? [self matrixInColumn: column] : nil;
-
-    if (matrix == nil)
-        return;
-    if ([indexes count] == 0) {
-        // a radio-mode matrix that does not allow an empty selection ignores deselectAllCells, which is not what the caller asked for;
-        // the cells stay highlighted otherwise, which is what selectedCells reports
-        BOOL allowedEmpty = [matrix allowsEmptySelection];
-
-        [matrix setAllowsEmptySelection: YES];
-        [matrix deselectAllCells];
-        [matrix setAllowsEmptySelection: allowedEmpty];
-        for (NSCell *cell in [matrix cells])
-            [cell setHighlighted: NO];
-        [matrix setNeedsDisplay: YES];
-        [self _reloadSelectionInColumn: column];
-        return;
-    }
-
-    if (![self allowsMultipleSelection]) {
-        [self selectRow: [indexes firstIndex] inColumn: column];
-        return;
-    }
-
-    if ([indexes lastIndex] >= (NSUInteger) [matrix numberOfRows])
-        [NSException raise: NSRangeException
-                    format: @"*** -[NSBrowser selectRowIndexes:inColumn:]: index %lu beyond bounds [0 .. %ld]",
-                            (unsigned long) [indexes lastIndex], (long) [matrix numberOfRows] - 1];
-
-    [self selectRow: [indexes firstIndex] inColumn: column];
-
-    NSUInteger row = [indexes indexGreaterThanIndex: [indexes firstIndex]];
-
-    for (; row != NSNotFound; row = [indexes indexGreaterThanIndex: row])
-        [[matrix cellAtRow: row column: 0] setHighlighted: YES];
-    [matrix setNeedsDisplay: YES];
-}
-
-// Two NSBrowser methods that are not in the public headers, with the behaviour observed on macOS 26.7.3 and Mac OS X 10.14.4 (the
-// same on both): the first records the column and row that clickedColumn and clickedRow then answer (-1 and -1 when there is no
-// click), the second answers the view of a loaded column (the column's matrix) and nil for a column that is not loaded, also
-// a negative one. Test: appkit-browser-private-column-selectors.
-- (void) _setClickedColumn: (NSInteger) column clickedRow: (NSInteger) row {
-    NS_EXTRA(NSBrowser, self)->_clickedColumn = (int) column;
-    NS_EXTRA(NSBrowser, self)->_clickedRow = (int) row;
-}
-
-- (NSView *) _viewInColumn: (NSInteger) column {
-    return column >= 0 ? [self matrixInColumn: column] : nil;
-}
-
 - (NSInteger) selectedRowInColumn: (NSInteger) column {
     return [[self matrixInColumn: column] selectedRow];
-}
-
-- (NSInteger) clickedColumn {
-    return NS_EXTRA(NSBrowser, self)->_clickedColumn;
-}
-
-- (NSInteger) clickedRow {
-    return NS_EXTRA(NSBrowser, self)->_clickedRow;
-}
-
-- (CGFloat) minColumnWidth {
-    return (CGFloat) NS_EXTRA(NSBrowser, self)->_minColumnWidth;
-}
-
-- (void) setMinColumnWidth: (CGFloat) columnWidth {
-    NS_EXTRA(NSBrowser, self)->_minColumnWidth = (int) MAX(0, columnWidth);
-    [self tile];
-}
-
-- (CGFloat) defaultColumnWidth {
-    return NS_EXTRA(NSBrowser, self)->_defaultColumnWidth;
-}
-
-- (void) setDefaultColumnWidth: (CGFloat) columnWidth {
-    NS_EXTRA(NSBrowser, self)->_defaultColumnWidth = MAX(0, columnWidth);
-    [self tile];
-}
-
-- (BOOL) autohidesScroller {
-    return NS_EXTRA(NSBrowser, self)->_autohidesScroller;
-}
-
-- (void) setAutohidesScroller: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_autohidesScroller = flag;
-    for (NSScrollView *scrollView in NS_EXTRA(NSBrowser, self)->_scrollViews)
-        [scrollView setAutohidesScrollers: flag];
-}
-
-- (BOOL) prefersAllColumnUserResizing {
-    return NS_EXTRA(NSBrowser, self)->_prefersAllColumnUserResizing;
-}
-
-- (void) setPrefersAllColumnUserResizing: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_prefersAllColumnUserResizing = flag;
-}
-
-- (CGFloat) rowHeight {
-    return NS_EXTRA(NSBrowser, self)->_rowHeight;
-}
-
-- (void) setRowHeight: (CGFloat) rowHeight {
-    NS_EXTRA(NSBrowser, self)->_rowHeight = MAX(0, rowHeight);
-    if (rowHeight > 0) {
-        for (NSMatrix *matrix in NS_EXTRA(NSBrowser, self)->_matrices) {
-            NSSize cellSize = [matrix cellSize];
-            cellSize.height = rowHeight;
-            [matrix setCellSize: cellSize];
-        }
-    }
-}
-
-- (NSString *) columnsAutosaveName {
-    return NS_EXTRA(NSBrowser, self)->_columnsAutosaveName;
-}
-
-- (void) setColumnsAutosaveName: (NSString *) name {
-    name = [name copy];
-    [NS_EXTRA(NSBrowser, self)->_columnsAutosaveName release];
-    NS_EXTRA(NSBrowser, self)->_columnsAutosaveName = name;
-}
-
-- (NSBrowserColumnResizingType) columnResizingType {
-    return NS_EXTRA(NSBrowser, self)->_columnResizingType;
-}
-
-- (void) setColumnResizingType: (NSBrowserColumnResizingType) type {
-    NS_EXTRA(NSBrowser, self)->_columnResizingType = type;
-}
-
-- (nullable id) parentForItemsInColumn: (NSInteger) column {
-    if (column == 0) {
-        if ([_delegate respondsToSelector: @selector(rootItemForBrowser:)])
-            return [_delegate rootItemForBrowser: self];
-        return nil;
-    }
-    NSInteger selectedRow = [[self matrixInColumn: column - 1] selectedRow];
-    if (selectedRow < 0)
-        return nil;
-    return [self itemAtRow: selectedRow inColumn: column - 1];
-}
-
-- (nullable id) itemAtRow: (NSInteger) row inColumn: (NSInteger) column {
-    NSMutableArray *columnItems = NS_EXTRA(NSBrowser, self)->_columnItems;
-    if (column < 0 || column >= [columnItems count])
-        return nil;
-    NSArray *items = [columnItems objectAtIndex: column];
-    if (row < 0 || row >= [items count])
-        return nil;
-    id item = [items objectAtIndex: row];
-    return item == [NSNull null] ? nil : item;
 }
 
 - (CGFloat) seperatorWidth {
@@ -549,28 +333,15 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     return 20;
 }
 
-- (NSInteger) _effectiveVisibleColumns {
-    NSInteger visibleCols = MAX(1, NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns);
-    CGFloat minWidth = MAX((CGFloat) NS_EXTRA(NSBrowser, self)->_minColumnWidth,
-                           NS_EXTRA(NSBrowser, self)->_defaultColumnWidth);
-    if (minWidth > 0 && [self bounds].size.width > 0) {
-        NSInteger fitCols = MAX(1, (NSInteger) ([self bounds].size.width / minWidth));
-        if (fitCols < visibleCols)
-            visibleCols = fitCols;
-    }
-    return visibleCols;
-}
-
 - (NSRect) titleFrameOfColumn: (NSInteger) column {
     NSRect result;
-    CGFloat columnGap = NS_EXTRA(NSBrowser, self)->_separatesColumns ? [self seperatorWidth] : 0;
-    NSInteger visibleCols = [self _effectiveVisibleColumns];
+    CGFloat columnGap = _separatesColumns ? [self seperatorWidth] : 0;
 
     column -= [self firstVisibleColumn];
 
     result.size.width = ([self bounds].size.width -
-                         (visibleCols - 1) * columnGap) /
-                        visibleCols;
+                         (_numberOfVisibleColumns - 1) * columnGap) /
+                        _numberOfVisibleColumns;
     result.size.height = [self titleHeight];
     result.origin.x = column * (result.size.width + columnGap);
     result.origin.y = [self bounds].size.height - result.size.height;
@@ -614,18 +385,16 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (NSRect) frameOfInsideOfColumn: (NSInteger) column {
-    // The scroll views exist once the browser has been tiled; loading a column before that makes them.
-    NSScrollView *scrollView = [self createScrollViewAtIndex: 0];
+    NSScrollView *scrollView = [_scrollViews objectAtIndex: 0];
     NSSize size = [scrollView contentSize];
 
     return NSMakeRect(0, 0, size.width, size.height);
 }
 
 - (void) setDelegate: delegate {
-    // check delegate validity; no delegate is valid
-    if (delegate != nil &&
-        ![delegate respondsToSelector: @selector(browser:createRowsForColumn:inMatrix:)] &&
-        ![delegate respondsToSelector: @selector(browser:numberOfChildrenOfItem:)])
+    // check delegate validity
+    if (![delegate respondsToSelector: @selector(browser:
+                                               createRowsForColumn:inMatrix:)])
         if (![delegate respondsToSelector: @selector(browser:
                                                    numberOfRowsInColumn:)] &&
             ![delegate respondsToSelector: @selector
@@ -634,20 +403,13 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
                         format: @"-[NSBrowser setDelegate:] doesn't implement "
                                 @"delegate methods"];
 
-    // The delegate is an observer of the browser's notification.
-    NSDelegateNotification notes[] = {
-        {NSBrowserColumnConfigurationDidChangeNotification, @selector(browserColumnConfigurationDidChange:)},
-        {nil, NULL}};
-
-    NSDelegateNotificationsRemove(_delegate, self, notes);
     _delegate = delegate;
-    NSDelegateNotificationsAdd(_delegate, self, notes);
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     color = [color retain];
-    [NS_EXTRA(NSBrowser, self)->_backgroundColor release];
-    NS_EXTRA(NSBrowser, self)->_backgroundColor = color;
+    [_backgroundColor release];
+    _backgroundColor = color;
 }
 
 - (void) setDoubleAction: (SEL) action {
@@ -659,87 +421,85 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) setCellClass: (Class) class {
-    NS_EXTRA(NSBrowser, self)->_cellClass = class;
-    [_cellPrototype release];
-    _cellPrototype = nil;
+    _cellClass = class;
 }
 
 - (void) setMaxVisibleColumns: (NSInteger) count {
-    NS_EXTRA(NSBrowser, self)->_maxVisibleColumns = count;
-    NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns = count;
+    _maxVisibleColumns = count;
+    _numberOfVisibleColumns = count;
     [self tile];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setHasHorizontalScroller: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_hasHorizontalScroller = flag;
+    _hasHorizontalScroller = flag;
     if (flag) {
-        if (NS_EXTRA(NSBrowser, self)->_horizontalScroller == nil) {
-            NS_EXTRA(NSBrowser, self)->_horizontalScroller =
+        if (_horizontalScroller == nil) {
+            _horizontalScroller =
                     [[NSScroller alloc] initWithFrame: [self frameOfScroller]];
-            [NS_EXTRA(NSBrowser, self)->_horizontalScroller setTarget: self];
-            [NS_EXTRA(NSBrowser, self)->_horizontalScroller setAction: @selector(scrollViaScroller:)];
+            [_horizontalScroller setTarget: self];
+            [_horizontalScroller setAction: @selector(scrollViaScroller:)];
         }
     } else {
-        [NS_EXTRA(NSBrowser, self)->_horizontalScroller release];
-        NS_EXTRA(NSBrowser, self)->_horizontalScroller = nil;
+        [_horizontalScroller release];
+        _horizontalScroller = nil;
     }
 }
 
 - (void) setSeparatesColumns: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_separatesColumns = flag;
+    _separatesColumns = flag;
     [self tile];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setTitled: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_isTitled = flag;
+    _isTitled = flag;
     [self tile];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setTakesTitleFromPreviousColumn: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_takesTitleFromPreviousColumn = flag;
+    _takesTitleFromPreviousColumn = flag;
 }
 
 - (void) setAllowsMultipleSelection: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_allowsMultipleSelection = flag;
+    _allowsMultipleSelection = flag;
 }
 
 - (void) setAllowsBranchSelection: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_allowsBranchSelection = flag;
+    _allowsBranchSelection = flag;
 }
 
 - (void) setAllowsEmptySelection: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_allowsEmptySelection = flag;
+    _allowsEmptySelection = flag;
 }
 
 - (void) setAcceptsArrowKeys: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_acceptsArrowKeys = flag;
+    _acceptsArrowKeys = flag;
 }
 
 - (void) setSendsActionOnArrowKeys: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_sendsActionOnArrowKeys = flag;
+    _sendsActionOnArrowKeys = flag;
 }
 
 - (void) setReusesColumns: (BOOL) flag {
-    NS_EXTRA(NSBrowser, self)->_reusesColumns = flag ? YES : NO;
+    _reusesColumns = flag ? YES : NO;
 }
 
 - (void) setTitle: (NSString *) title ofColumn: (NSInteger) column {
-    while ([NS_EXTRA(NSBrowser, self)->_explicitTitles count] <= column)
-        [NS_EXTRA(NSBrowser, self)->_explicitTitles addObject: @""];
+    while ([_explicitTitles count] <= column)
+        [_explicitTitles addObject: @""];
 
-    [NS_EXTRA(NSBrowser, self)->_explicitTitles replaceObjectAtIndex: column withObject: title];
+    [_explicitTitles replaceObjectAtIndex: column withObject: title];
     [self setNeedsDisplay: YES];
 }
 
 - (void) _unloadAfterColumn: (NSInteger) column {
-    while ([NS_EXTRA(NSBrowser, self)->_matrices count] > column + 1) {
-        NSMatrix *matrix = [NS_EXTRA(NSBrowser, self)->_matrices lastObject];
+    while ([_matrices count] > column + 1) {
+        NSMatrix *matrix = [_matrices lastObject];
 
         [matrix removeFromSuperview];
-        [NS_EXTRA(NSBrowser, self)->_matrices removeLastObject];
+        [_matrices removeLastObject];
         [_titles removeLastObject];
     }
 
@@ -753,28 +513,28 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 
     [_cell autorelease];
     _cell = [[matrix selectedCell] retain];
-    NS_EXTRA(NSBrowser, self)->_selectedColumn = column;
+    _selectedColumn = column;
 
     // if multiple cells are selected, the display of that branch is invalid and
     // must be unloaded.
     if ([selectedCells count] > 1)
-        [self _unloadAfterColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
+        [self _unloadAfterColumn: _selectedColumn];
     else if (_cell != nil && ![_cell isLeaf]) {
-        [self reloadColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn + 1];
-        [self _unloadAfterColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn + 1];
+        [self reloadColumn: _selectedColumn + 1];
+        [self _unloadAfterColumn: _selectedColumn + 1];
 
-        if (NS_EXTRA(NSBrowser, self)->_selectedColumn == [self lastVisibleColumn])
+        if (_selectedColumn == [self lastVisibleColumn])
             [self scrollColumnsRightBy: 1];
     } else if (_cell != nil) // valid cell, no following branch
-        [self _unloadAfterColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
+        [self _unloadAfterColumn: _selectedColumn];
 
-    [self scrollColumnToVisible: NS_EXTRA(NSBrowser, self)->_selectedColumn];
+    [self scrollColumnToVisible: _selectedColumn];
 }
 
 - (void) selectRow: (NSInteger) row inColumn: (NSInteger) column {
-    NS_EXTRA(NSBrowser, self)->_selectedColumn = column;
+    _selectedColumn = column;
 
-    if (column < [NS_EXTRA(NSBrowser, self)->_matrices count]) {
+    if (column < [_matrices count]) {
         NSMatrix *matrix = [self matrixInColumn: column];
 
 #if 0
@@ -797,8 +557,325 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     }
 }
 
-- (void) setPath: (NSString *) path {
-    NSUnimplementedMethod();
+- (NSString *) pathSeparator {
+    return _pathSeparator != nil ? _pathSeparator : @"/";
+}
+
+- (void) setPathSeparator: (NSString *) separator {
+    if (separator != _pathSeparator) {
+        [_pathSeparator release];
+        _pathSeparator = [separator copy];
+    }
+}
+
+- (NSString *) pathToColumn: (NSInteger) column {
+    NSMutableString *result = [NSMutableString string];
+    NSInteger i, last = [self selectedColumn];
+
+    if (column < last + 1)
+        last = column - 1;
+
+    for (i = 0; i <= last; i++) {
+        [result appendString: [self pathSeparator]];
+        [result appendString: [[[self matrixInColumn: i] selectedCell]
+                                      stringValue]];
+    }
+
+    if (last < 0)
+        [result appendString: [self pathSeparator]];
+
+    return result;
+}
+
+- (NSString *) path {
+    return [self pathToColumn: [self selectedColumn] + 1];
+}
+
+- (BOOL) setPath: (NSString *) path {
+    NSString *separator = [self pathSeparator];
+    NSArray *components = [path componentsSeparatedByString: separator];
+    NSInteger column = 0;
+    BOOL result = YES;
+
+    if ([_matrices count] == 0)
+        [self loadColumnZero];
+
+    for (NSString *component in components) {
+        if ([component length] == 0)
+            continue;
+
+        NSMatrix *matrix = [self matrixInColumn: column];
+        NSInteger row, rows = [matrix numberOfRows];
+
+        for (row = 0; row < rows; row++) {
+            if ([[[matrix cellAtRow: row column: 0] stringValue]
+                        isEqualToString: component])
+                break;
+        }
+
+        if (row >= rows) {
+            result = NO;
+            break;
+        }
+
+        [self selectRow: row inColumn: column];
+        column++;
+    }
+
+    return result;
+}
+
+- (BOOL) isLoaded {
+    return [_matrices count] > 0;
+}
+
+- (NSInteger) clickedColumn {
+    return _clickedColumn;
+}
+
+- (NSInteger) clickedRow {
+    return _clickedRow;
+}
+
+- (BOOL) getRow: (NSInteger *) row
+          column: (NSInteger *) column
+        forPoint: (NSPoint) point
+{
+    NSInteger i;
+
+    for (i = [self firstVisibleColumn]; i <= [self lastVisibleColumn] &&
+                                        i < [_matrices count];
+         i++) {
+        if (!NSPointInRect(point, [self frameOfColumn: i]))
+            continue;
+
+        NSMatrix *matrix = [self matrixInColumn: i];
+        NSInteger r = -1, c = -1;
+        NSPoint local = [matrix convertPoint: point fromView: self];
+
+        if ([matrix getRow: &r column: &c forPoint: local]) {
+            if (row != NULL)
+                *row = r;
+            if (column != NULL)
+                *column = i;
+            return YES;
+        }
+        break;
+    }
+
+    if (row != NULL)
+        *row = -1;
+    if (column != NULL)
+        *column = -1;
+    return NO;
+}
+
+// Matrix based browsers have no items; the cell at the index path stands in
+// for the item.
+- (id) itemAtIndexPath: (NSIndexPath *) indexPath {
+    NSUInteger i, length = [indexPath length];
+    id cell = nil;
+
+    for (i = 0; i < length; i++) {
+        NSMatrix *matrix = [self matrixInColumn: i];
+        NSUInteger row = [indexPath indexAtPosition: i];
+
+        if (matrix == nil || row >= [matrix numberOfRows])
+            return nil;
+        cell = [matrix cellAtRow: row column: 0];
+    }
+    return cell;
+}
+
+- (NSIndexPath *) selectionIndexPath {
+    NSInteger i, last = [self selectedColumn];
+
+    if (last < 0)
+        return nil;
+
+    NSUInteger *indexes = malloc(sizeof(NSUInteger) * (last + 1));
+
+    for (i = 0; i <= last; i++)
+        indexes[i] = [[self matrixInColumn: i] selectedRow];
+
+    NSIndexPath *result = [NSIndexPath indexPathWithIndexes: indexes
+                                                     length: last + 1];
+
+    free(indexes);
+    return result;
+}
+
+- (void) setSelectionIndexPath: (NSIndexPath *) indexPath {
+    NSUInteger i, length = [indexPath length];
+
+    if ([_matrices count] == 0)
+        [self loadColumnZero];
+
+    if (length == 0) {
+        [[self matrixInColumn: 0] deselectAllCells];
+        _selectedColumn = -1;
+        [self _unloadAfterColumn: 0];
+        return;
+    }
+
+    for (i = 0; i < length; i++) {
+        NSUInteger row = [indexPath indexAtPosition: i];
+        NSMatrix *matrix = [self matrixInColumn: i];
+
+        if (matrix == nil || row >= [matrix numberOfRows])
+            break;
+        [self selectRow: row inColumn: i];
+    }
+}
+
+- (NSArray *) selectionIndexPaths {
+    NSIndexPath *single = [self selectionIndexPath];
+    NSInteger last = [self selectedColumn];
+    NSMutableArray *result = [NSMutableArray array];
+
+    if (single == nil)
+        return result;
+
+    NSMatrix *matrix = [self matrixInColumn: last];
+    NSIndexPath *parent = [single indexPathByRemovingLastIndex];
+
+    for (NSInteger row = 0; row < [matrix numberOfRows]; row++) {
+        if ([[matrix cellAtRow: row column: 0] state] != 0)
+            [result addObject: [parent indexPathByAddingIndex: row]];
+    }
+
+    if ([result count] == 0)
+        [result addObject: single];
+    return result;
+}
+
+- (void) setSelectionIndexPaths: (NSArray *) indexPaths {
+    NSIndexPath *first = [indexPaths firstObject];
+
+    [self setSelectionIndexPath: first];
+
+    if ([indexPaths count] < 2 || ![self allowsMultipleSelection])
+        return;
+
+    NSInteger column = [first length] - 1;
+    NSMatrix *matrix = [self matrixInColumn: column];
+
+    for (NSIndexPath *path in indexPaths) {
+        if ([path length] != [first length])
+            continue;
+        NSInteger row = [path indexAtPosition: column];
+
+        if (row < [matrix numberOfRows])
+            [matrix setSelectionFrom: row to: row anchor: row highlight: YES];
+    }
+    [self _reloadSelectionInColumn: column];
+}
+
+- (void) selectAll: (id) sender {
+    if (![self allowsMultipleSelection])
+        return;
+
+    NSInteger column = [self selectedColumn];
+
+    if (column < 0)
+        column = [self lastColumn];
+    if (column < 0)
+        return;
+
+    [[self matrixInColumn: column] selectAll: sender];
+    [self _reloadSelectionInColumn: column];
+}
+
+- (CGFloat) minColumnWidth {
+    return _minColumnWidth;
+}
+
+- (void) setMinColumnWidth: (CGFloat) width {
+    _minColumnWidth = width;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSBrowserColumnResizingType) columnResizingType {
+    return _columnResizingType;
+}
+
+- (void) setColumnResizingType: (NSBrowserColumnResizingType) type {
+    _columnResizingType = type;
+    [self tile];
+}
+
+- (BOOL) prefersAllColumnUserResizing {
+    return _prefersAllColumnUserResizing;
+}
+
+- (void) setPrefersAllColumnUserResizing: (BOOL) flag {
+    _prefersAllColumnUserResizing = flag;
+}
+
+- (void) setWidth: (CGFloat) width ofColumn: (NSInteger) column {
+    if (column < 0) {
+        _defaultColumnWidth = width;
+        return;
+    }
+
+    if (_columnResizingType == NSBrowserAutoColumnResizing)
+        return;
+
+    if (_columnWidths == nil)
+        _columnWidths = [[NSMutableDictionary alloc] init];
+    [_columnWidths setObject: [NSNumber numberWithDouble: width]
+                      forKey: [NSNumber numberWithInteger: column]];
+    [self setNeedsDisplay: YES];
+}
+
+- (CGFloat) widthOfColumn: (NSInteger) column {
+    if (_columnResizingType == NSBrowserAutoColumnResizing)
+        return [self frameOfColumn: column].size.width;
+
+    NSNumber *width = [_columnWidths
+            objectForKey: [NSNumber numberWithInteger: column]];
+
+    return width != nil ? [width doubleValue] : _defaultColumnWidth;
+}
+
+- (CGFloat) rowHeight {
+    return _rowHeight > 0 ? _rowHeight : 17;
+}
+
+- (void) setRowHeight: (CGFloat) height {
+    if (height <= 0)
+        return;
+
+    _rowHeight = floor(height + 0.5);
+
+    for (NSMatrix *matrix in _matrices) {
+        NSSize size = [matrix cellSize];
+
+        size.height = _rowHeight;
+        [matrix setCellSize: size];
+        [matrix sizeToFit];
+    }
+    [self setNeedsDisplay: YES];
+}
+
+- (NSString *) columnsAutosaveName {
+    return _columnsAutosaveName;
+}
+
+- (void) setColumnsAutosaveName: (NSString *) name {
+    if (name != _columnsAutosaveName) {
+        [_columnsAutosaveName release];
+        _columnsAutosaveName = [name copy];
+    }
+}
+
+- (void) setDraggingSourceOperationMask: (NSDragOperation) mask
+                               forLocal: (BOOL) isLocal
+{
+    if (isLocal)
+        _draggingSourceMaskLocal = mask;
+    else
+        _draggingSourceMaskRemote = mask;
 }
 
 - (BOOL) sendAction {
@@ -806,34 +883,33 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) doClick: sender {
-    NSInteger col = [self columnOfMatrix: sender];
-    NS_EXTRA(NSBrowser, self)->_clickedColumn = (int) col;
-    NS_EXTRA(NSBrowser, self)->_clickedRow = (int) [sender selectedRow];
-    [self _reloadSelectionInColumn: col];
+    _clickedColumn = [self columnOfMatrix: sender];
+    _clickedRow = [(NSMatrix *) sender selectedRow];
+    [self _reloadSelectionInColumn: [self columnOfMatrix: sender]];
 
     if ([[[self window] currentEvent] type] != NSKeyDown ||
-        NS_EXTRA(NSBrowser, self)->_sendsActionOnArrowKeys == YES)
+        _sendsActionOnArrowKeys == YES)
         [self sendAction];
 }
 
 - (void) doDoubleClick: sender {
-    NS_EXTRA(NSBrowser, self)->_clickedColumn = (int) [self columnOfMatrix: sender];
-    NS_EXTRA(NSBrowser, self)->_clickedRow = (int) [sender selectedRow];
+    _clickedColumn = [self columnOfMatrix: sender];
+    _clickedRow = [(NSMatrix *) sender selectedRow];
     [self sendAction: [self doubleAction] to: [self target]];
 }
 
 - (void) unloadLastColumn {
-    NSMatrix *matrix = [NS_EXTRA(NSBrowser, self)->_matrices lastObject];
+    NSMatrix *matrix = [_matrices lastObject];
 
     [(NSClipView *) [matrix superview] setDocumentView: nil];
-    [NS_EXTRA(NSBrowser, self)->_matrices removeLastObject];
+    [_matrices removeLastObject];
     [_titles removeLastObject];
     [self setNeedsDisplay: YES];
     [self updateScroller];
 }
 
 - (void) loadColumnZero {
-    while ([NS_EXTRA(NSBrowser, self)->_matrices count] > 1)
+    while ([_matrices count] > 1)
         [self unloadLastColumn];
 
     [self reloadColumn: 0];
@@ -842,8 +918,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 - (void) viewWillDraw {
     // This should be a flag really
 
-    if ([NS_EXTRA(NSBrowser, self)->_matrices count] == 0 ||
-        [[NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: 0] numberOfRows] == 0) {
+    if ([_matrices count] == 0 ||
+        [[_matrices objectAtIndex: 0] numberOfRows] == 0) {
         [self loadColumnZero];
     }
 
@@ -851,7 +927,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (NSMatrix *) createMatrixInColumn: (NSInteger) column {
-    while ([NS_EXTRA(NSBrowser, self)->_matrices count] <= column) {
+    while ([_matrices count] <= column) {
         NSRect frame = [self frameOfInsideOfColumn: column];
         NSMatrix *matrix =
                 [[[_matrixClass alloc] initWithFrame: frame] autorelease];
@@ -860,12 +936,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [matrix setAction: @selector(doClick:)];
         [matrix setDoubleAction: @selector(doDoubleClick:)];
 
-        if (_cellPrototype != nil)
-            [matrix setPrototype: _cellPrototype];
-        else
-            [matrix setCellClass: [self cellClass]];
-        CGFloat rowHeight = NS_EXTRA(NSBrowser, self)->_rowHeight;
-        [matrix setCellSize: NSMakeSize(frame.size.width, rowHeight > 0 ? rowHeight : 16)];
+        [matrix setCellClass: [self cellClass]];
+        [matrix setCellSize: NSMakeSize(frame.size.width, [self rowHeight])];
         [matrix setAutoresizingMask: NSViewWidthSizable];
         [matrix setAutosizesCells: YES];
         [matrix setAllowsEmptySelection: [self allowsEmptySelection]];
@@ -877,32 +949,30 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 
 #if 0
     if(column>=[self firstVisibleColumn] && column<=[self lastVisibleColumn]){
-     NSScrollView *scrollView=[NS_EXTRA(NSBrowser, self)->_scrollViews objectAtIndex:column-[self firstVisibleColumn]];
+     NSScrollView *scrollView=[_scrollViews objectAtIndex:column-[self firstVisibleColumn]];
 
      [scrollView setDocumentView:matrix];
     }
 #endif
 
         [_titles addObject: [NSNull null]];
-        [NS_EXTRA(NSBrowser, self)->_matrices addObject: matrix];
+        [_matrices addObject: matrix];
     }
 
-    // -lastVisibleColumn counts the columns that were asked for, -tile makes only as many scroll views as fit the width
     if (column >= [self firstVisibleColumn] &&
-        column <= [self lastVisibleColumn] &&
-        column - [self firstVisibleColumn] < [NS_EXTRA(NSBrowser, self)->_scrollViews count]) {
-        NSScrollView *scrollView = [NS_EXTRA(NSBrowser, self)->_scrollViews
+        column <= [self lastVisibleColumn]) {
+        NSScrollView *scrollView = [_scrollViews
                 objectAtIndex: column - [self firstVisibleColumn]];
 
-        [scrollView setDocumentView: [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: column]];
-        [scrollView setLineScroll: [[NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: column] cellSize]
+        [scrollView setDocumentView: [_matrices objectAtIndex: column]];
+        [scrollView setLineScroll: [[_matrices objectAtIndex: column] cellSize]
                                            .height];
         [scrollView
                 setPageScroll: [[scrollView contentView] frame].size.height];
     }
 
     [self updateScroller];
-    return [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: column];
+    return [_matrices objectAtIndex: column];
 }
 
 - (NSMatrix *) _reloadColumn: (NSInteger) column
@@ -916,42 +986,9 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     [matrix renewRows: 0 columns: 1];
 
     if ([_delegate respondsToSelector: @selector(browser:
-                                               createRowsForColumn:inMatrix:)]) {
+                                               createRowsForColumn:inMatrix:)])
         [_delegate browser: self createRowsForColumn: column inMatrix: matrix];
-    } else if ([_delegate respondsToSelector: @selector(browser:numberOfChildrenOfItem:)]) {
-        id parentItem = [self parentForItemsInColumn: column];
-        NSInteger nrows = 0;
-        if (column == 0 || parentItem != nil)
-            nrows = [_delegate browser: self numberOfChildrenOfItem: parentItem];
-
-        if (NS_EXTRA(NSBrowser, self)->_columnItems == nil)
-            NS_EXTRA(NSBrowser, self)->_columnItems = [NSMutableArray new];
-        NSMutableArray *allColumnItems = NS_EXTRA(NSBrowser, self)->_columnItems;
-        while ([allColumnItems count] <= (NSUInteger) column)
-            [allColumnItems addObject: [NSMutableArray array]];
-        NSMutableArray *items = [allColumnItems objectAtIndex: column];
-        [items removeAllObjects];
-
-        [matrix renewRows: nrows columns: 1];
-        BOOL hasChild = [_delegate respondsToSelector: @selector(browser:child:ofItem:)];
-        BOOL hasIsLeaf = [_delegate respondsToSelector: @selector(browser:isLeafItem:)];
-        BOOL hasObjectValue = [_delegate respondsToSelector: @selector(browser:objectValueForItem:)];
-        BOOL hasWillDisplay = [_delegate respondsToSelector: @selector(browser:willDisplayCell:atRow:column:)];
-
-        for (NSInteger i = 0; i < nrows; i++) {
-            id item = hasChild ? [_delegate browser: self child: i ofItem: parentItem] : nil;
-            [items addObject: item ?: [NSNull null]];
-            id cell = [matrix cellAtRow: i column: 0];
-            if (item != nil) {
-                if ([cell respondsToSelector: @selector(setLeaf:)])
-                    [cell setLeaf: hasIsLeaf ? [_delegate browser: self isLeafItem: item] : YES];
-                if (hasObjectValue)
-                    [cell setObjectValue: [_delegate browser: self objectValueForItem: item]];
-            }
-            if (hasWillDisplay)
-                [_delegate browser: self willDisplayCell: cell atRow: i column: column];
-        }
-    } else {
+    else {
         NSInteger nrows = [_delegate browser: self
                         numberOfRowsInColumn: column];
         NSInteger i;
@@ -977,7 +1014,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 
     if ([_delegate respondsToSelector: @selector(browser:titleOfColumn:)])
         title = [_delegate browser: self titleOfColumn: column];
-    else if (NS_EXTRA(NSBrowser, self)->_takesTitleFromPreviousColumn) {
+    else if (_takesTitleFromPreviousColumn) {
         if (column > 0) {
             title = [[[self matrixInColumn: column - 1] selectedCell]
                     stringValue];
@@ -994,14 +1031,15 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) addColumn {
-    NSUnimplementedMethod();
+    [self setLastColumn: [self lastColumn] + 1];
+    [self tile];
 }
 
 - (void) setLastColumn: (NSInteger) column {
     [self _reloadColumn: column preserveSelection: YES];
 
-    while ([NS_EXTRA(NSBrowser, self)->_matrices count] > column + 1)
-        [NS_EXTRA(NSBrowser, self)->_matrices removeLastObject];
+    while ([_matrices count] > column + 1)
+        [_matrices removeLastObject];
 
     [self tile];
 }
@@ -1029,20 +1067,20 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 - (void) scrollColumnsLeftBy: (NSInteger) offset {
     NSInteger i, scrollViewIndex = 0;
 
-    if (NS_EXTRA(NSBrowser, self)->_firstVisibleColumn - offset < 0)
-        offset = NS_EXTRA(NSBrowser, self)->_firstVisibleColumn;
+    if (_firstVisibleColumn - offset < 0)
+        offset = _firstVisibleColumn;
 
     if (offset < 1)
         return;
 
-    NS_EXTRA(NSBrowser, self)->_firstVisibleColumn -= offset;
+    _firstVisibleColumn -= offset;
 
-    for (i = NS_EXTRA(NSBrowser, self)->_firstVisibleColumn;
-         i <= [self lastVisibleColumn] && i < [NS_EXTRA(NSBrowser, self)->_matrices count]; i++) {
+    for (i = _firstVisibleColumn;
+         i <= [self lastVisibleColumn] && i < [_matrices count]; i++) {
         NSView *matrix =
-                (i < [NS_EXTRA(NSBrowser, self)->_matrices count]) ? [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: i] : nil;
+                (i < [_matrices count]) ? [_matrices objectAtIndex: i] : nil;
 
-        [[NS_EXTRA(NSBrowser, self)->_scrollViews objectAtIndex: scrollViewIndex++]
+        [[_scrollViews objectAtIndex: scrollViewIndex++]
                 setDocumentView: matrix];
     }
 
@@ -1052,20 +1090,20 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 - (void) scrollColumnsRightBy: (NSInteger) offset {
     NSInteger i, scrollViewIndex = 0;
 
-    if ([self lastVisibleColumn] + offset >= [NS_EXTRA(NSBrowser, self)->_matrices count])
-        offset = [NS_EXTRA(NSBrowser, self)->_matrices count] - [self lastVisibleColumn] - 1;
+    if ([self lastVisibleColumn] + offset >= [_matrices count])
+        offset = [_matrices count] - [self lastVisibleColumn] - 1;
 
     if (offset < 1)
         return;
 
-    NS_EXTRA(NSBrowser, self)->_firstVisibleColumn += offset;
+    _firstVisibleColumn += offset;
 
     // NB here we swap in reverse, since a view doesn't display properly if it
     // is the docView of two scrollViews at once. bug or feature?
-    scrollViewIndex = [NS_EXTRA(NSBrowser, self)->_scrollViews count] - 1;
-    for (i = [self lastVisibleColumn]; i >= NS_EXTRA(NSBrowser, self)->_firstVisibleColumn; --i) {
-        [[NS_EXTRA(NSBrowser, self)->_scrollViews objectAtIndex: scrollViewIndex--]
-                setDocumentView: [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: i]];
+    scrollViewIndex = [_scrollViews count] - 1;
+    for (i = [self lastVisibleColumn]; i >= _firstVisibleColumn; --i) {
+        [[_scrollViews objectAtIndex: scrollViewIndex--]
+                setDocumentView: [_matrices objectAtIndex: i]];
     }
 
     [self updateScroller];
@@ -1076,8 +1114,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         column <= [self lastVisibleColumn])
         return; // already visible
 
-    if (column < NS_EXTRA(NSBrowser, self)->_firstVisibleColumn)
-        [self scrollColumnsLeftBy: NS_EXTRA(NSBrowser, self)->_firstVisibleColumn - column];
+    if (column < _firstVisibleColumn)
+        [self scrollColumnsLeftBy: _firstVisibleColumn - column];
     else
         [self scrollColumnsRightBy: column - [self lastVisibleColumn]];
 }
@@ -1096,7 +1134,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 
     case NSScrollerKnob:
     case NSScrollerKnobSlot:
-        [self scrollColumnToVisible: [sender floatValue] * [NS_EXTRA(NSBrowser, self)->_matrices count]];
+        [self scrollColumnToVisible: [sender floatValue] * [_matrices count]];
         break;
 
     default:
@@ -1107,37 +1145,41 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) updateScroller {
-    if (NS_EXTRA(NSBrowser, self)->_firstVisibleColumn + NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns > [NS_EXTRA(NSBrowser, self)->_matrices count])
+    if (_firstVisibleColumn + _numberOfVisibleColumns > [_matrices count])
         [self scrollColumnsLeftBy: 1];
 
-    if ([NS_EXTRA(NSBrowser, self)->_matrices count] == 0 ||
-        [NS_EXTRA(NSBrowser, self)->_matrices count] <= NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns) {
-        [NS_EXTRA(NSBrowser, self)->_horizontalScroller setFloatValue: 0.0 knobProportion: 1.0];
-        [NS_EXTRA(NSBrowser, self)->_horizontalScroller setEnabled: NO];
+    if ([_matrices count] == 0 ||
+        [_matrices count] <= _numberOfVisibleColumns) {
+        [_horizontalScroller setFloatValue: 0.0 knobProportion: 1.0];
+        [_horizontalScroller setEnabled: NO];
     } else {
-        CGFloat val = (CGFloat) NS_EXTRA(NSBrowser, self)->_firstVisibleColumn /
-                      (CGFloat)([NS_EXTRA(NSBrowser, self)->_matrices count] - NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns);
+        CGFloat val = (CGFloat) _firstVisibleColumn /
+                      (CGFloat)([_matrices count] - _numberOfVisibleColumns);
         CGFloat knobP =
-                (CGFloat) NS_EXTRA(NSBrowser, self)->_numberOfVisibleColumns / (CGFloat)[NS_EXTRA(NSBrowser, self)->_matrices count];
+                (CGFloat) _numberOfVisibleColumns / (CGFloat)[_matrices count];
 
-        [NS_EXTRA(NSBrowser, self)->_horizontalScroller setFloatValue: val knobProportion: knobP];
-        [NS_EXTRA(NSBrowser, self)->_horizontalScroller setEnabled: YES];
+        [_horizontalScroller setFloatValue: val knobProportion: knobP];
+        [_horizontalScroller setEnabled: YES];
     }
 
-    [NS_EXTRA(NSBrowser, self)->_horizontalScroller setNeedsDisplay: YES];
+    [_horizontalScroller setNeedsDisplay: YES];
 }
 
-// QUIRK: the title is not drawn: on macOS 10.14 a titled browser keeps the title area (-titleFrameOfColumn:) but
-// draws nothing in it. Evidence: black-box renders on macOS 10.14.4 (tier 2): -drawTitleOfColumn:inRect: called
-// directly for a column with the title "Title" draws no pixels, and the title area of a titled browser stays
-// transparent in -cacheDisplayInRect:toBitmapImageRep:. Subclasses can still draw titles by overriding this method.
-// Test: appkit-browser-title-drawing.m
 - (void) drawTitleOfColumn: (NSInteger) column inRect: (NSRect) rect {
+    NSString *title = [self titleOfColumn: column];
+    NSSize titleSize = [title sizeWithAttributes: nil];
+    NSRect titleFrame = NSInsetRect(rect, 2, 0);
+
+    titleFrame.size.height = titleSize.height;
+    titleFrame.origin.y += floor((rect.size.height - titleSize.height) / 2);
+
+    [[self titleOfColumn: column] _clipAndDrawInRect: titleFrame
+                                      withAttributes: nil];
 }
 
 - (NSScrollView *) createScrollViewAtIndex: (NSInteger) index {
-    while ([NS_EXTRA(NSBrowser, self)->_scrollViews count] <= index) {
-        NSInteger column = NS_EXTRA(NSBrowser, self)->_firstVisibleColumn + [NS_EXTRA(NSBrowser, self)->_scrollViews count];
+    while ([_scrollViews count] <= index) {
+        NSInteger column = _firstVisibleColumn + [_scrollViews count];
         NSRect frame = [self frameOfColumn: column];
         NSScrollView *view =
                 [[[NSScrollView alloc] initWithFrame: frame] autorelease];
@@ -1145,41 +1187,39 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [view setBorderType: NSBezelBorder];
         [view setHasVerticalScroller: YES];
         [view setHasHorizontalScroller: NO];
-        [view setAutohidesScrollers: NS_EXTRA(NSBrowser, self)->_autohidesScroller];
         [view setAutoresizesSubviews: YES];
 
-        [NS_EXTRA(NSBrowser, self)->_scrollViews addObject: view];
+        [_scrollViews addObject: view];
         [self addSubview: view];
     }
 
-    return [NS_EXTRA(NSBrowser, self)->_scrollViews objectAtIndex: index];
+    return [_scrollViews objectAtIndex: index];
 }
 
 - (void) tile {
     NSInteger i;
-    NSInteger visibleCols = [self _effectiveVisibleColumns];
 
-    for (i = 0; i < visibleCols; i++) {
-        NSInteger column = NS_EXTRA(NSBrowser, self)->_firstVisibleColumn + i;
+    for (i = 0; i < _numberOfVisibleColumns; i++) {
+        NSInteger column = _firstVisibleColumn + i;
         NSRect frame = [self frameOfColumn: column];
         NSView *scrollView = [self createScrollViewAtIndex: i];
 
         [scrollView setFrame: frame];
     }
 
-    while ([NS_EXTRA(NSBrowser, self)->_scrollViews count] > NS_EXTRA(NSBrowser, self)->_firstVisibleColumn + i) {
-        [[NS_EXTRA(NSBrowser, self)->_scrollViews lastObject] removeFromSuperview];
-        [NS_EXTRA(NSBrowser, self)->_scrollViews removeLastObject];
+    while ([_scrollViews count] > _firstVisibleColumn + i) {
+        [[_scrollViews lastObject] removeFromSuperview];
+        [_scrollViews removeLastObject];
     }
 
-    [NS_EXTRA(NSBrowser, self)->_horizontalScroller setFrame: [self frameOfScroller]];
+    [_horizontalScroller setFrame: [self frameOfScroller]];
 }
 
 - (void) setEnabled: (BOOL) enabled {
-    NSInteger count = [NS_EXTRA(NSBrowser, self)->_matrices count];
+    NSInteger count = [_matrices count];
 
     while (--count >= 0) {
-        [[NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: count] setEnabled: enabled];
+        [[_matrices objectAtIndex: count] setEnabled: enabled];
     }
     [self setNeedsDisplay: YES];
 }
@@ -1187,7 +1227,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 - (void) drawRect: (NSRect) rect {
     NSInteger i;
 
-    [NS_EXTRA(NSBrowser, self)->_backgroundColor setFill];
+    [_backgroundColor setFill];
     NSRectFill(rect);
 
     if ([self isTitled]) {
@@ -1218,32 +1258,32 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) keyDown: (NSEvent *) event {
-    if (NS_EXTRA(NSBrowser, self)->_acceptsArrowKeys == YES)
+    if (_acceptsArrowKeys == YES)
         [self interpretKeyEvents: [NSArray arrayWithObject: event]];
 }
 
 //  up arrow
 - (void) moveBackward: sender {
-    NSInteger selectedRow = [self selectedRowInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
+    NSInteger selectedRow = [self selectedRowInColumn: _selectedColumn];
 
     if (selectedRow > 0) {
         if (!([[[self window] currentEvent] modifierFlags] & NSShiftKeyMask))
-            [[self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn] deselectAllCells];
+            [[self matrixInColumn: _selectedColumn] deselectAllCells];
 
-        [self selectRow: selectedRow - 1 inColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
-        [self doClick: [self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn]];
+        [self selectRow: selectedRow - 1 inColumn: _selectedColumn];
+        [self doClick: [self matrixInColumn: _selectedColumn]];
     }
 }
 
 - (void) moveForward: sender {
-    NSInteger selectedRow = [self selectedRowInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
+    NSInteger selectedRow = [self selectedRowInColumn: _selectedColumn];
     if (selectedRow <
-        [[self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn] numberOfRows] - 1) {
+        [[self matrixInColumn: _selectedColumn] numberOfRows] - 1) {
         if (!([[[self window] currentEvent] modifierFlags] & NSShiftKeyMask))
-            [[self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn] deselectAllCells];
+            [[self matrixInColumn: _selectedColumn] deselectAllCells];
 
-        [self selectRow: selectedRow + 1 inColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
-        [self doClick: [self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn]];
+        [self selectRow: selectedRow + 1 inColumn: _selectedColumn];
+        [self doClick: [self matrixInColumn: _selectedColumn]];
     }
 }
 
@@ -1256,26 +1296,26 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) moveLeft: sender {
-    if (NS_EXTRA(NSBrowser, self)->_selectedColumn > 0) {
+    if (_selectedColumn > 0) {
         if (![[self selectedCell] isLeaf])
-            [self _unloadAfterColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
+            [self _unloadAfterColumn: _selectedColumn];
         if ([self allowsEmptySelection] == YES)
-            [[self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn] deselectAllCells];
+            [[self matrixInColumn: _selectedColumn] deselectAllCells];
 
-        //        [self selectRow:0 inColumn:NS_EXTRA(NSBrowser, self)->_selectedColumn - 1];
-        NS_EXTRA(NSBrowser, self)->_selectedColumn--;
+        //        [self selectRow:0 inColumn:_selectedColumn - 1];
+        _selectedColumn--;
         // NSLog(@"selectedColumn %d count %d", _selectedColumn, [_matrices
         // count]);
-        [self doClick: [self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn]];
+        [self doClick: [self matrixInColumn: _selectedColumn]];
     }
 }
 
 - (void) moveRight: sender {
     if (![[self selectedCell] isLeaf]) {
         [self selectRow: 0
-                inColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn +
-                          1]; // nb this changes NS_EXTRA(NSBrowser, self)->_selectedColumn
-        [self doClick: [self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn]];
+                inColumn: _selectedColumn +
+                          1]; // nb this changes _selectedColumn
+        [self doClick: [self matrixInColumn: _selectedColumn]];
     }
 }
 

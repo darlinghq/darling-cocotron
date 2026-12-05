@@ -18,7 +18,6 @@
 */
 
 #import <Foundation/Foundation.h>
-#import <QuartzCore/LegacyIvarLayout.h>
 #import <QuartzCore/CABase.h>
 #import <QuartzCore/CALayer.h>
 
@@ -33,27 +32,13 @@ CA_EXPORT NSString *const kCATruncationStart;
 CA_EXPORT NSString *const kCATruncationEnd;
 CA_EXPORT NSString *const kCATruncationMiddle;
 
-// Draws a plain string into the layer's contents.
-@interface CATextLayer : CALayer {
-    NS_EXTRA_IVARS_BEGIN(CATextLayer)
-        id _string;
-        CFTypeRef _font;
-        CGFloat _fontSize;
-        CGColorRef _foregroundColor;
-        BOOL _wrapped;
-        NSString *_alignmentMode;
-        NSString *_truncationMode;
-        BOOL _allowsFontSubpixelQuantization;
-    NS_EXTRA_IVARS_END(CATextLayer)
-}
-
-@property(copy) id string;          // NSString or NSAttributedString (drawn as plain text)
-@property CFTypeRef font;           // font name (NSString), NSFont, CTFontRef or CGFontRef; default Helvetica
-@property CGFloat fontSize;         // default 36
-@property CGColorRef foregroundColor; // default opaque white
+@interface CATextLayer : CALayer
+@property(copy) id string;
+@property CFTypeRef font;
+@property CGFloat fontSize;
+@property CGColorRef foregroundColor;
 @property(getter=isWrapped) BOOL wrapped;
-@property(copy) NSString *alignmentMode;  // kCAAlignmentNatural (default), Left, Right, Center, Justified
-@property(copy) NSString *truncationMode; // kCATruncationNone (default), Start, End, Middle; cuts a line too wide for an unwrapped layer
+@property(copy) NSString *truncationMode;
+@property(copy) NSString *alignmentMode;
 @property BOOL allowsFontSubpixelQuantization;
-
 @end

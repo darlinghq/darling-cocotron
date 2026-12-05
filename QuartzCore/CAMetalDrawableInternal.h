@@ -26,25 +26,8 @@
 #if DARLING_METAL_ENABLED
 
 #include <indium/indium.private.hpp>
-#include <indium/dmabuf-export.private.hpp>
-#include <indium-kit/layer.hpp>
-#include "CAMetalZeroCopy.h"
-
-#include <atomic>
-#include <functional>
-#include <memory>
 
 @class CAMetalLayerInternal;
-
-// Whether the current GL context can import Vulkan semaphores (GL_EXT_semaphore_fd).
-// Without it, the compositor waits on the CPU for a drawable's rendering to finish.
-bool CAMetalDrawableGLImportsSemaphores();
-
-// Whether the current GL context runs on the same GPU as the Metal device.
-bool CAMetalDrawableGLMatchesDevice(const std::shared_ptr<Indium::PrivateDevice>& device);
-
-// Logs once if the current GL context runs on another GPU than the Metal device.
-void CAMetalDrawableWarnIfDisplayedOnAnotherDevice(const std::shared_ptr<Indium::PrivateDevice>& device);
 
 class CAMetalDrawableTexture: public Indium::PrivateTexture {
 	CGSize _size;
@@ -52,45 +35,17 @@ class CAMetalDrawableTexture: public Indium::PrivateTexture {
 	VkDeviceMemory _memory = VK_NULL_HANDLE;
 	VkImageView _imageView = VK_NULL_HANDLE;
 	GLuint _textureID = 0;
-	// the context that was current when the images were made, which the GL objects belong to (retained)
-	CGLContextObj _glContext = nullptr;
 	GLuint _memoryObject = 0;
 	Indium::PixelFormat _pixelFormat;
 	VkImage _internalImage = VK_NULL_HANDLE;
 	VkDeviceMemory _internalMemory = VK_NULL_HANDLE;
 	bool _framebufferOnly = false;
-	bool _exportsSemaphore = true;
-	// the values are linear light (the colorspace of the layer says so), which the 8-bit internal image encodes
-	bool _linearLight = false;
-	// OpenGL runs on another GPU than the Metal device, so the image cannot be shared: the internal image is host
-	// visible, and its pixels are uploaded to the GL texture when the drawable is composited
-	bool _usesCPUUpload = false;
-	// The internal image is a DMA-BUF that GL imports as an EGLImage, with explicit sync files both ways (CAMetalZeroCopy.h)
-	bool _usesDMABuf = false;
-	const CAMetalZeroCopyEGL* _egl = nullptr;
-	std::unique_ptr<Indium::DMABufImage> _dmabuf;
-	CAMetalZeroCopyGLImage _glImage;
-	void* _mappedInternal = nullptr;
-	VkDeviceSize _internalOffset = 0;
-	VkDeviceSize _internalRowPitch = 0;
-
-	void destroyVulkanObjects();
-	void destroyGLObjects();
-	void build();
 
 public:
-	CAMetalDrawableTexture(CGSize size, Indium::PixelFormat pixelFormat, bool linearLight, bool framebufferOnly, bool exportsSemaphore, std::shared_ptr<Indium::PrivateDevice> privateDevice);
+	CAMetalDrawableTexture(CGSize size, Indium::PixelFormat pixelFormat, bool framebufferOnly, std::shared_ptr<Indium::PrivateDevice> privateDevice);
 	virtual ~CAMetalDrawableTexture();
 
 	GLuint glTexture() const;
-	bool usesCPUUpload() const;
-	bool usesDMABuf() const;
-	const CAMetalZeroCopyEGL* egl() const { return _egl; }
-	void uploadToGL();
-
-	// Blocks until all GPU work submitted so far that uses this texture has completed.
-	// Returns false if the wait failed.
-	bool waitForRendering();
 
 	virtual VkImageView imageView() override;
 	virtual VkImage image() override;
@@ -104,42 +59,17 @@ public:
 	virtual size_t arrayLength() const override;
 	virtual size_t sampleCount() const override;
 	virtual bool framebufferOnly() const override;
-	virtual Indium::TextureUsage usage() const override;
 	virtual bool allowGPUOptimizedContents() const override;
 	virtual bool shareable() const override;
 	virtual Indium::TextureSwizzleChannels swizzle() const override;
 	virtual void replaceRegion(Indium::Region region, size_t mipmapLevel, const void* bytes, size_t bytesPerRow) override;
 	virtual void replaceRegion(Indium::Region region, size_t mipmapLevel, size_t slice, const void* bytes, size_t bytesPerRow, size_t bytesPerImage) override;
-	virtual void getBytes(Indium::Region region, size_t mipmapLevel, void* bytes, size_t bytesPerRow) override;
-	virtual void getBytes(Indium::Region region, size_t mipmapLevel, size_t slice, void* bytes, size_t bytesPerRow, size_t bytesPerImage) override;
 
 	virtual void precommit(std::shared_ptr<Indium::PrivateCommandBuffer> cmdbuf) override;
 	virtual bool needsExportablePresentationSemaphore() const override;
-	virtual Indium::SemaphoreExportKind presentationSemaphoreExport() const override;
 };
 
-// What -[CAMetalDrawableInternal] needs of the object behind a drawable, whichever way the
-// layer presents: through its own images that the compositor copies from (CAMetalDrawableActual),
-// or straight to a window through a swapchain (CAMetalSwapchainDrawable).
-class CAMetalDrawableBase: public Indium::Drawable, public std::enable_shared_from_this<CAMetalDrawableBase> {
-public:
-	virtual ~CAMetalDrawableBase() {};
-
-	virtual std::shared_ptr<Indium::Texture> indiumTexture() = 0;
-	virtual NSUInteger drawableID() const = 0;
-	virtual CFTimeInterval presentedTime() const = 0;
-
-	// Called once, when present() is, before anything is presented.
-	virtual void setWantsToPresentCallback(std::function<void()> wantsToPresentCallback) = 0;
-	// Called once, after the drawable was shown or dropped.
-	virtual void setDidPresentCallback(std::function<void()> didPresentCallback) = 0;
-
-	// Marks the drawable as unused again (this has nothing to do with memory management).
-	virtual void release() = 0;
-	virtual void reset() = 0;
-};
-
-class CAMetalDrawableActual: public CAMetalDrawableBase {
+class CAMetalDrawableActual: public Indium::Drawable {
 private:
 	std::shared_ptr<CAMetalDrawableTexture> _texture = nullptr;
 	CAMetalLayerInternal* _layer = nil;
@@ -151,67 +81,29 @@ private:
 	CFTimeInterval _presentedTime = 0;
 	bool _queued = false;
 	CGLContextObj _glContext = nullptr;
-	bool _glImportsSemaphores = false;
-
-	bool waitForRenderingOnCPU();
-	void synchronizeDMABuf();
-	void runDidPresentCallback();
 
 public:
-	CAMetalDrawableActual(CAMetalLayerInternal* layer, CGSize size, NSUInteger drawableID, Indium::PixelFormat pixelFormat, bool linearLight, std::shared_ptr<Indium::Device> device, CGLContextObj _glContext, bool glImportsSemaphores);
+	CAMetalDrawableActual(CAMetalLayerInternal* layer, CGSize size, NSUInteger drawableID, Indium::PixelFormat pixelFormat, std::shared_ptr<Indium::Device> device, CGLContextObj _glContext);
 	virtual ~CAMetalDrawableActual();
 
 	virtual void present() override;
 
 	std::shared_ptr<CAMetalDrawableTexture> texture();
-	virtual std::shared_ptr<Indium::Texture> indiumTexture() override;
-	virtual NSUInteger drawableID() const override;
-	virtual CFTimeInterval presentedTime() const override;
+	NSUInteger drawableID() const;
+	CFTimeInterval presentedTime() const;
 
-	virtual void setWantsToPresentCallback(std::function<void()> wantsToPresentCallback) override;
-	virtual void setDidPresentCallback(std::function<void()> didPresentCallback) override;
+	void setWantsToPresentCallback(std::function<void()> wantsToPresentCallback);
+	void setDidPresentCallback(std::function<void()> didPresentCallback);
 
 	void disown();
 
 	void synchronizeRender();
-	// After the compositor's GL commands that read the drawable were issued (see the definition).
-	void handBack();
 
 	void didPresent();
 	void didDrop();
 	// this has nothing to do with memory management; this indicates that the drawable is no longer in use and can be recycled
-	virtual void release() override;
-	virtual void reset() override;
-};
-
-// A drawable of a layer that presents to its window through a Vulkan swapchain: the image
-// belongs to the swapchain and presenting hands it to the presentation engine.
-class CAMetalSwapchainDrawable: public CAMetalDrawableBase {
-private:
-	std::shared_ptr<IndiumKit::Drawable> _drawable;
-	CAMetalLayerInternal* _layer = nil;
-	NSUInteger _drawableID;
-	std::atomic<CFTimeInterval> _presentedTime { 0 };
-	std::function<void()> _wantsToPresentCallback = nullptr;
-	std::function<void()> _didPresentCallback = nullptr;
-	std::atomic<bool> _presentRequested { false };
-	std::atomic<bool> _released { false };
-
-public:
-	CAMetalSwapchainDrawable(CAMetalLayerInternal* layer, std::shared_ptr<IndiumKit::Drawable> drawable, NSUInteger drawableID);
-	virtual ~CAMetalSwapchainDrawable();
-
-	virtual void present() override;
-
-	virtual std::shared_ptr<Indium::Texture> indiumTexture() override;
-	virtual NSUInteger drawableID() const override;
-	virtual CFTimeInterval presentedTime() const override;
-
-	virtual void setWantsToPresentCallback(std::function<void()> wantsToPresentCallback) override;
-	virtual void setDidPresentCallback(std::function<void()> didPresentCallback) override;
-
-	virtual void release() override;
-	virtual void reset() override;
+	void release();
+	void reset();
 };
 #endif
 
@@ -221,14 +113,14 @@ public:
 {
 	NSUInteger _drawableID;
 	CFTimeInterval _presentedTime;
-	std::shared_ptr<CAMetalDrawableBase> _drawable;
+	std::shared_ptr<CAMetalDrawableActual> _drawable;
 	MTLTextureInternal* _texture;
 	CAMetalLayer* _layer;
 	NSMutableArray<MTLDrawablePresentedHandler>* _presentedHandlers;
 }
 
 - (instancetype)initWithLayer: (CAMetalLayer*)layer
-                     drawable: (std::shared_ptr<CAMetalDrawableBase>)drawable;
+                     drawable: (std::shared_ptr<CAMetalDrawableActual>)drawable;
 #endif
 
 @end

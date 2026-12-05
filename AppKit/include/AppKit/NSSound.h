@@ -18,50 +18,51 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSBundle.h>
-#import <AppKit/AppKitIvarLayout.h>
 
+@class NSPasteboard;
 @protocol NSSoundDelegate;
 
-typedef NSString *NSSoundName;
-typedef NSString *NSSoundPlaybackDeviceIdentifier;
-
-@interface NSSound : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSSoundReserved, 36)
+@interface NSSound : NSObject <NSCoding, NSCopying> {
+    NSString *_name;
+    NSData *_data;
+    id<NSSoundDelegate> _delegate;
+    NSTimeInterval _currentTime;
+    float _volume;
+    BOOL _loops;
+    BOOL _playing;
+    BOOL _paused;
 }
 
-// The delegate is notified when playback finishes. It is not retained.
-@property(nonatomic, assign) id<NSSoundDelegate> delegate;
-
 + (NSArray *) soundUnfilteredFileTypes;
-// Uniform Type Identifiers of the audio the class can play
-+ (NSArray<NSString *> *) soundUnfilteredTypes;
++ (NSArray *) soundUnfilteredTypes;
++ (BOOL) canInitWithPasteboard: (NSPasteboard *) pasteboard;
 
-// The sound registered under the name (see -setName:), or else the sound file of that name found in the main
-// bundle, ~/Library/Sounds, /Library/Sounds, /Network/Library/Sounds and /System/Library/Sounds, in that order.
-+ (NSSound *) soundNamed: (NSSoundName) name;
++ (NSSound *) soundNamed: (NSString *) name;
 
 - (id) initWithContentsOfFile: (NSString *) path
                   byReference: (BOOL) byReference;
 - (id) initWithContentsOfURL: (NSURL *) url byReference: (BOOL) byReference;
 - (id) initWithData: (NSData *) data;
-- (BOOL) setName: (NSSoundName) name;
-- (NSSoundName) name;
+- (id) initWithPasteboard: (NSPasteboard *) pasteboard;
+- (void) writeToPasteboard: (NSPasteboard *) pasteboard;
+
+- (BOOL) setName: (NSString *) name;
+- (NSString *) name;
+- (id<NSSoundDelegate>) delegate;
+- (void) setDelegate: (id<NSSoundDelegate>) delegate;
+- (BOOL) isPlaying;
+- (BOOL) loops;
+- (void) setLoops: (BOOL) loops;
+- (float) volume;
+- (void) setVolume: (float) volume;
+- (NSTimeInterval) currentTime;
+- (void) setCurrentTime: (NSTimeInterval) currentTime;
+- (NSTimeInterval) duration;
 
 - (BOOL) play;
 - (BOOL) pause;
 - (BOOL) resume;
 - (BOOL) stop;
-- (BOOL) isPlaying;
-
-// Seconds
-@property(readonly) NSTimeInterval duration;
-// 0 to 1, for this sound only
-@property float volume;
-@property NSTimeInterval currentTime;
-// A looping sound does not tell its delegate that it has finished, unless it is stopped.
-@property BOOL loops;
-// The UID of the audio device to play on; nil follows the default output device
-@property(copy) NSSoundPlaybackDeviceIdentifier playbackDeviceIdentifier;
 
 @end
 
@@ -70,8 +71,7 @@ typedef NSString *NSSoundPlaybackDeviceIdentifier;
 @end
 
 @protocol NSSoundDelegate <NSObject>
-
 @optional
-- (void) sound: (NSSound *) sound didFinishPlaying: (BOOL) successfully;
+- (void) sound: (NSSound *) sound didFinishPlaying: (BOOL) flag;
 
 @end

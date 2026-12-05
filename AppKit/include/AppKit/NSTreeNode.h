@@ -18,29 +18,27 @@
 */
 
 #import <Foundation/NSObject.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/NSArray.h>
 
-@class NSArray, NSMutableArray, NSIndexPath;
+@class NSIndexPath, NSSortDescriptor;
 
 @interface NSTreeNode : NSObject {
-    id _representedObject;
-    NSTreeNode *_parentNode;
-    NSMutableArray *_childNodes;
-    NS_LEGACY_IVAR_PAD(_NSTreeNodeReserved, 16)
+    id _tnRepresentedObject;
+    NSMutableArray *_tnChildNodes;
+    NSMutableArray *_tnChildNodesProxy;
+    NSTreeNode *_tnParentNode;
 }
 
 + (instancetype) treeNodeWithRepresentedObject: (id) modelObject;
 - (instancetype) initWithRepresentedObject: (id) modelObject;
-
 - (id) representedObject;
-- (NSTreeNode *) parentNode;
-- (NSArray *) childNodes;
-// A proxy for changing the children: a node inserted through it gets the receiver as its parent
-// and leaves its previous parent; a removed node has no parent.
-- (NSMutableArray *) mutableChildNodes;
-- (void) sortWithSortDescriptors: (NSArray *) sortDescriptors recursively: (BOOL) recursively;
-- (BOOL) isLeaf;
 - (NSIndexPath *) indexPath;
+- (BOOL) isLeaf;
+- (NSArray *) childNodes;
+- (NSMutableArray *) mutableChildNodes;
 - (NSTreeNode *) descendantNodeAtIndexPath: (NSIndexPath *) indexPath;
+- (NSTreeNode *) parentNode;
+- (void) sortWithSortDescriptors: (NSArray *) sortDescriptors
+                     recursively: (BOOL) recursively;
 
 @end

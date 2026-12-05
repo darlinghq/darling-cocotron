@@ -19,7 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAlertPanel.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSPanel.h>
-#import <CoreGraphics/CGWindowPrivate.h>
+#import <CoreGraphics/CGWindow.h>
 
 @implementation NSPanel
 
@@ -44,7 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     } else {
         _level = NSNormalWindowLevel;
     }
-    NS_EXTRA(NSWindow, self)->_releaseWhenClosed = NO;
+    _releaseWhenClosed = NO;
     return self;
 }
 
@@ -58,27 +58,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) worksWhenModal {
-    return NS_EXTRA(NSPanel, self)->_worksWhenModal;
+    return _worksWhenModal;
 }
 
 - (BOOL) becomesKeyOnlyIfNeeded {
-    return NS_EXTRA(NSPanel, self)->_becomesKeyOnlyIfNeeded;
+    return _becomesKeyOnlyIfNeeded;
 }
 
 - (BOOL) isFloatingPanel {
-    return NS_EXTRA(NSPanel, self)->_isFloatingPanel;
+    return _isFloatingPanel;
 }
 
 - (void) setWorksWhenModal: (BOOL) flag {
-    NS_EXTRA(NSPanel, self)->_worksWhenModal = flag;
+    _worksWhenModal = flag;
 }
 
 - (void) setBecomesKeyOnlyIfNeeded: (BOOL) flag {
-    NS_EXTRA(NSPanel, self)->_becomesKeyOnlyIfNeeded = flag;
+    _becomesKeyOnlyIfNeeded = flag;
 }
 
 - (void) setFloatingPanel: (BOOL) flag {
-    NS_EXTRA(NSPanel, self)->_isFloatingPanel = flag;
+    _isFloatingPanel = flag;
 }
 
 @end
@@ -135,72 +135,6 @@ NSInteger NSRunCriticalAlertPanel(NSString *title, NSString *format,
     // FIXME: Should have a different icon.
     return NSRunAlertPanel(title, @"%@", defaultButton, alternateButton,
                            otherButton, message);
-}
-
-static id newAlertPanel(NSString *title, NSString *format,
-                        NSString *defaultButton, NSString *alternateButton,
-                        NSString *otherButton, va_list arguments)
-{
-    NSString *message =
-            [[[NSString alloc] initWithFormat: format
-                                    arguments: arguments] autorelease];
-
-    return [[NSAlertPanel alloc] initWithTitle: title
-                                       message: message
-                                 defaultButton: defaultButton
-                               alternateButton: alternateButton
-                                   otherButton: otherButton
-                                         sheet: NO];
-}
-
-id NSGetAlertPanel(NSString *title, NSString *format, NSString *defaultButton,
-                   NSString *alternateButton, NSString *otherButton, ...)
-{
-    va_list arguments;
-    va_start(arguments, otherButton);
-    id panel = newAlertPanel(title, format, defaultButton, alternateButton,
-                             otherButton, arguments);
-    va_end(arguments);
-    return panel;
-}
-
-id NSGetInformationalAlertPanel(NSString *title, NSString *format,
-                                NSString *defaultButton,
-                                NSString *alternateButton,
-                                NSString *otherButton, ...)
-{
-    va_list arguments;
-    va_start(arguments, otherButton);
-    // Same panel as NSGetAlertPanel: alert panels here have no per-style icon.
-    id panel = newAlertPanel(title, format, defaultButton, alternateButton,
-                             otherButton, arguments);
-    va_end(arguments);
-    return panel;
-}
-
-id NSGetCriticalAlertPanel(NSString *title, NSString *format,
-                           NSString *defaultButton, NSString *alternateButton,
-                           NSString *otherButton, ...)
-{
-    va_list arguments;
-    va_start(arguments, otherButton);
-    // Same panel as NSGetAlertPanel: alert panels here have no per-style icon.
-    id panel = newAlertPanel(title, format, defaultButton, alternateButton,
-                             otherButton, arguments);
-    va_end(arguments);
-    return panel;
-}
-
-void NSReleaseAlertPanel(id panel)
-{
-    [panel release];
-}
-
-void NSShowSystemInfoPanel(NSDictionary *options)
-{
-    // This implementation has no separate system information panel, so the
-    // standard About panel stands in for it.
-    [NSApp orderFrontStandardAboutPanelWithOptions: options];
 }
 
 void NSBeginAlertSheet(NSString *title, NSString *defaultButton,

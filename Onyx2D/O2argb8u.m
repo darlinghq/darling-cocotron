@@ -219,45 +219,6 @@ void O2argb8u_copy_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
     }
 }
 
-// O2argb8u_copy_by_coverage for a span whose source is one colour: what depends on the source alone is worked out once.
-void O2argb8u_copy_solid_by_coverage(O2argb8u source, O2argb8u *dst, unsigned coverage, int length) {
-    int i;
-
-    if (coverage == 256) {
-        for (i = 0; i < length; i++)
-            dst[i] = source;
-        return;
-    }
-
-    uint32_t oneMinusCoverage = inverseCoverage(coverage);
-    uint32_t srb = *(uint32_t *) &source;
-    uint32_t sag = srb >> 8;
-
-    srb &= 0x00FF00FF;
-    sag &= 0x00FF00FF;
-    sag = ((sag * coverage) >> 8) & 0x00FF00FF;
-    srb = ((srb * coverage) >> 8) & 0x00FF00FF;
-
-    for (i = 0; i < length; i++, dst++) {
-        uint32_t drb = *(uint32_t *) dst;
-        uint32_t dag = drb >> 8;
-        O2argb8u r;
-
-        drb &= 0x00FF00FF;
-        dag &= 0x00FF00FF;
-
-        dag = ((dag * oneMinusCoverage) >> 8) & 0x00FF00FF;
-        drb = ((drb * oneMinusCoverage) >> 8) & 0x00FF00FF;
-
-        r.a = RI_UINT32_MIN(sag + dag, 0x00FF0000) >> 16;
-        r.g = RI_UINT32_MIN((sag + dag) & 0xFFFF, 255);
-        r.r = RI_UINT32_MIN(srb + drb, 0x00FF0000) >> 16;
-        r.b = RI_UINT32_MIN((srb + drb) & 0xFFFF, 255);
-
-        *dst = r;
-    }
-}
-
 void O2BlendSpanNormal_8888(O2argb8u *src, O2argb8u *dst, int length) {
 #if 1
     // Passes Visual Test
@@ -345,32 +306,6 @@ void O2BlendSpanSourceIn_8888(O2argb8u *src, O2argb8u *dst, int length) {
         r.g = O2Image_8u_mul_8u_div_255(s.g, d.a);
         r.b = O2Image_8u_mul_8u_div_255(s.b, d.a);
         r.a = O2Image_8u_mul_8u_div_255(s.a, d.a);
-
-        src[i] = r;
-    }
-}
-void O2BlendSpanSourceAtop_8888(O2argb8u *src, O2argb8u *dst, int length) {
-    int i;
-
-    for (i = 0; i < length; i++) {
-        O2argb8u s = src[i];
-        O2argb8u d = dst[i];
-        O2argb8u r;
-        unsigned invSa = 255 - (unsigned) s.a;
-
-        r.r = RI_INT_MIN(((unsigned) s.r * (unsigned) d.a +
-                          (unsigned) d.r * invSa + 127) /
-                                 255,
-                         255);
-        r.g = RI_INT_MIN(((unsigned) s.g * (unsigned) d.a +
-                          (unsigned) d.g * invSa + 127) /
-                                 255,
-                         255);
-        r.b = RI_INT_MIN(((unsigned) s.b * (unsigned) d.a +
-                          (unsigned) d.b * invSa + 127) /
-                                 255,
-                         255);
-        r.a = d.a;
 
         src[i] = r;
     }

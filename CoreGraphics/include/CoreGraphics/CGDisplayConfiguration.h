@@ -1,6 +1,3 @@
-#ifndef CGDISPLAYCONFIGURATION_H
-#define CGDISPLAYCONFIGURATION_H
-
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CGDirectDisplay.h>
 #import <CoreGraphics/CGGeometry.h>
@@ -21,11 +18,5 @@ typedef CF_OPTIONS(uint32_t, CGDisplayChangeSummaryFlags) {
 
 typedef void (*CGDisplayReconfigurationCallBack)(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void *userInfo);
 
-CF_EXTERN_C_BEGIN
-
 extern CGError CGDisplayRegisterReconfigurationCallback(CGDisplayReconfigurationCallBack callback, void *userInfo);
 extern CGError CGDisplayRemoveReconfigurationCallback(CGDisplayReconfigurationCallBack callback, void *userInfo);
-
-CF_EXTERN_C_END
-
-#endif /* CGDISPLAYCONFIGURATION_H */

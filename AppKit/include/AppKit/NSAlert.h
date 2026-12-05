@@ -18,37 +18,22 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSObject.h>
-#import <AppKit/AppKitIvarLayout.h>
 
 @class NSButton, NSImage, NSArray, NSWindow, NSError, NSView, NSMutableArray;
 
-// NSApplication.h imports this header, so the modal response type is declared here.
-NS_ASSUME_NONNULL_BEGIN
+typedef enum {
+    NSWarningAlertStyle,
+    NSInformationalAlertStyle,
+    NSCriticalAlertStyle,
+} NSAlertStyle;
 
-typedef NSInteger NSModalResponse NS_TYPED_EXTENSIBLE_ENUM;
-
-static const NSModalResponse NSModalResponseOK = 1;
-static const NSModalResponse NSModalResponseCancel = 0;
-static const NSModalResponse NSModalResponseStop = -1000;
-static const NSModalResponse NSModalResponseAbort = -1001;
-static const NSModalResponse NSModalResponseContinue = -1002;
-
-typedef NS_ENUM(NSUInteger, NSAlertStyle) {
-    NSAlertStyleWarning = 0,
-    NSAlertStyleInformational = 1,
-    NSAlertStyleCritical = 2,
-};
-
-// Names used before the modern spellings; plain constants, so Swift does not see them.
 enum {
-    NSWarningAlertStyle = NSAlertStyleWarning,
-    NSInformationalAlertStyle = NSAlertStyleInformational,
-    NSCriticalAlertStyle = NSAlertStyleCritical,
+    NSAlertFirstButtonReturn = 1000,
+    NSAlertSecondButtonReturn = 1001,
+    NSAlertThirdButtonReturn = 1002,
 };
 
-static const NSModalResponse NSAlertFirstButtonReturn = 1000;
-static const NSModalResponse NSAlertSecondButtonReturn = 1001;
-static const NSModalResponse NSAlertThirdButtonReturn = 1002;
+typedef NSInteger NSModalResponse;
 
 @interface NSAlert : NSObject {
     id _delegate;
@@ -67,48 +52,53 @@ static const NSModalResponse NSAlertThirdButtonReturn = 1002;
     BOOL _needsLayout;
     id _sheetDelegate;
     SEL _sheetDidEnd;
-    NS_LEGACY_IVAR_PAD(_NSAlertReserved, 60)
 }
 
 + (NSAlert *) alertWithError: (NSError *) error;
-+ (NSAlert *) alertWithMessageText: (nullable NSString *) messageText
-                     defaultButton: (nullable NSString *) defaultTitle
-                   alternateButton: (nullable NSString *) alternateTitle
-                       otherButton: (nullable NSString *) otherTitle
++ (NSAlert *) alertWithMessageText: (NSString *) messageText
+                     defaultButton: (NSString *) defaultTitle
+                   alternateButton: (NSString *) alternateTitle
+                       otherButton: (NSString *) otherTitle
          informativeTextWithFormat: (NSString *) format, ...;
 
-- (null_unspecified id) delegate;
-@property(nonatomic) NSAlertStyle alertStyle;
-@property(null_resettable, nonatomic, retain) NSImage *icon;
-@property(nonatomic, copy) NSString *messageText;
-@property(nonatomic, copy) NSString *informativeText;
-@property(nullable, nonatomic, retain) NSView *accessoryView;
-@property(nonatomic) BOOL showsHelp;
-@property(nonatomic) BOOL showsSuppressionButton;
-@property(null_unspecified, nonatomic, copy) NSString *helpAnchor;
-@property(nonatomic, readonly) NSArray<NSButton *> *buttons;
-@property(nullable, nonatomic, readonly) NSButton *suppressionButton;
-@property (readonly, strong, null_unspecified) NSWindow *window;
+- delegate;
+- (NSAlertStyle) alertStyle;
+- (NSImage *) icon;
+- (NSString *) messageText;
+- (NSString *) informativeText;
+- (NSView *) accessoryView;
+- (BOOL) showsHelp;
+- (BOOL) showsSuppressionButton;
+- (NSString *) helpAnchor;
+- (NSArray *) buttons;
+- (NSButton *) suppressionButton;
+- window;
 
-- (void) setDelegate: (null_unspecified id) delegate;
+- (void) setDelegate: delegate;
+- (void) setAlertStyle: (NSAlertStyle) value;
+- (void) setIcon: (NSImage *) value;
+- (void) setMessageText: (NSString *) value;
+- (void) setInformativeText: (NSString *) value;
+- (void) setAccessoryView: (NSView *) value;
+- (void) setShowsHelp: (BOOL) value;
+- (void) setShowsSuppressionButton: (BOOL) value;
+- (void) setHelpAnchor: (NSString *) value;
 
 - (NSButton *) addButtonWithTitle: (NSString *) title;
 
 - (void) layout;
 
 - (void) beginSheetModalForWindow: (NSWindow *) window
-                    modalDelegate: (nullable id) delegate
-                   didEndSelector: (nullable SEL) selector
-                      contextInfo: (nullable void *) info;
+                    modalDelegate: delegate
+                   didEndSelector: (SEL) selector
+                      contextInfo: (void *) info;
 - (void) beginSheetModalForWindow: (NSWindow *) sheetWindow
                 completionHandler:
-                        (void (^ _Nullable)(NSModalResponse returnCode)) handler;
-- (NSModalResponse) runModal;
+                        (void (^)(NSModalResponse returnCode)) handler;
+- (NSInteger) runModal;
 
 @end
 
 @protocol NSAlertDelegate <NSObject>
 - (BOOL) alertShowHelp: (NSAlert *) alert;
 @end
-
-NS_ASSUME_NONNULL_END

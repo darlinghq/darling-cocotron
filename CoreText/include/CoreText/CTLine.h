@@ -3,16 +3,9 @@
 
 CF_IMPLICIT_BRIDGING_ENABLED
 
-// DARLING: SDK consumers get the type macOS's SDK has, a pointer to const,
-// which code that declares the type itself relies on; Darling's own build
-// keeps its own.
-#ifdef DARLING
 typedef struct __CTLine* CTLineRef;
-#else
-typedef const struct CF_BRIDGED_TYPE(id) __CTLine * CTLineRef;
-#endif
 
-typedef CF_OPTIONS(CFOptionFlags, CTLineBoundsOptions)
+typedef NS_ENUM(CFOptionFlags, CTLineBoundsOptions)
 {
     kCTLineBoundsExcludeTypographicLeading  = 1 << 0,
     kCTLineBoundsExcludeTypographicShifts   = 1 << 1,
@@ -22,7 +15,7 @@ typedef CF_OPTIONS(CFOptionFlags, CTLineBoundsOptions)
     kCTLineBoundsIncludeLanguageExtents     = 1 << 5,
 };
 
-typedef CF_ENUM(uint32_t, CTLineTruncationType)
+typedef NS_ENUM(uint32_t, CTLineTruncationType)
 {
     kCTLineTruncationStart  = 0,
     kCTLineTruncationEnd    = 1,
@@ -53,9 +46,5 @@ CORETEXT_EXPORT CGRect CTLineGetImageBounds(CTLineRef line, CGContextRef context
 
 CORETEXT_EXPORT CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position);
 CORETEXT_EXPORT CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex, CGFloat *secondaryOffset);
-
-// Calls block for the leading and then the trailing edge of every character cluster, in visual order. offset is the
-// distance from the line origin, charIndex the string index of the cluster. Setting *stop ends the enumeration.
-CORETEXT_EXPORT void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CFIndex charIndex, bool leadingEdge, bool *stop));
 
 CF_IMPLICIT_BRIDGING_DISABLED

@@ -18,7 +18,6 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSMainMenuView.h>
-#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuWindow.h>
 #import <AppKit/NSRaise.h>
@@ -32,90 +31,103 @@ enum {
     kNSMenuKeyboardNavigationLetter
 };
 
-// The tracking sessions that are running, for -[NSMenu cancelTracking]. Each
-// is identified by the menu it tracks (the menu that was popped up, or the menu
-// bar); cancelling is a request that the session's event loop looks at after
-// every event, and a private event wakes the loop up when it is waiting.
-enum { _NSMenuTrackingCancelSubtype = 0x4d43 };
-
-@interface _NSMenuTrackingSession : NSObject {
-@public
-    NSMenu *menu; // not retained: the session ends before the menu can go
-    volatile BOOL cancelRequested;
-}
+@interface NSMenu (NSMenuView_private)
+- (void) _setHighlightedItem: (NSMenuItem *) item;
+- (void) _setTrackingView: (id) view;
+- (BOOL) _cancelTrackingRequested;
 @end
-
-@implementation _NSMenuTrackingSession
-@end
-
-static NSLock *trackingSessionsLock;
-static NSMutableArray *trackingSessions;
-
-static void _NSMenuTrackingInit(void) {
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-        trackingSessionsLock = [[NSLock alloc] init];
-        trackingSessions = [[NSMutableArray alloc] init];
-    });
-}
-
-// Also used by -[NSMenu popUpMenuPositioningItem:atLocation:inView:], which begins its session before
-// the menu is updated and shown.
-_NSMenuTrackingSession *_NSMenuTrackingBegin(NSMenu *menu) {
-    _NSMenuTrackingSession *session = [[_NSMenuTrackingSession alloc] init];
-
-    _NSMenuTrackingInit();
-    session->menu = menu;
-    [trackingSessionsLock lock];
-    [trackingSessions addObject: session];
-    [trackingSessionsLock unlock];
-    return session;
-}
-
-void _NSMenuTrackingEnd(_NSMenuTrackingSession *session) {
-    [trackingSessionsLock lock];
-    [trackingSessions removeObjectIdenticalTo: session];
-    [trackingSessionsLock unlock];
-    [session release];
-}
-
-BOOL _NSMenuTrackingCancelRequested(_NSMenuTrackingSession *session) {
-    return session->cancelRequested;
-}
-
-// Ends the tracking of `menu`, if it is being tracked; callable from any
-// thread. Nothing happens for a menu that is not being tracked.
-void _NSMenuCancelTracking(NSMenu *menu) {
-    BOOL found = NO;
-
-    _NSMenuTrackingInit();
-    [trackingSessionsLock lock];
-    for (_NSMenuTrackingSession *session in trackingSessions) {
-        if (session->menu == menu) {
-            session->cancelRequested = YES;
-            found = YES;
-        }
-    }
-    [trackingSessionsLock unlock];
-    if (!found)
-        return;
-
-    NSEvent *wake = [NSEvent otherEventWithType: NSAppKitDefined
-                                       location: NSZeroPoint
-                                  modifierFlags: 0
-                                      timestamp: [[NSProcessInfo processInfo] systemUptime]
-                                   windowNumber: 0
-                                        context: nil
-                                        subtype: _NSMenuTrackingCancelSubtype
-                                          data1: 0
-                                          data2: 0];
-    [NSApp postEvent: wake atStart: YES];
-}
 
 @implementation NSMenuView
 
++ (CGFloat) menuBarHeight {
+    return [NSMainMenuView menuHeight];
+}
+
+- (NSFont *) font {
+    if (_menuViewFont == nil)
+        return [[self menu] font];
+
+    return _menuViewFont;
+}
+
+- (void) setFont: (NSFont *) font {
+    font = [font retain];
+    [_menuViewFont release];
+    _menuViewFont = font;
+    [self setNeedsSizing: YES];
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) isHorizontal {
+    return [self isKindOfClass: [NSMainMenuView class]];
+}
+
+- (NSRect) rectOfItemAtIndex: (NSInteger) index {
+    NSRect bounds = [self bounds];
+    BOOL horizontal = [self isHorizontal];
+    CGFloat position = horizontal ? NSMinX(bounds) : NSMinY(bounds);
+    CGFloat limit = horizontal ? NSMaxX(bounds) : NSMaxY(bounds);
+
+    if (index < 0)
+        return NSZeroRect;
+
+    // Items are laid out one after the other, so walk along the view asking
+    // which item (and rect) lives at each position.
+    while (position < limit) {
+        NSPoint point = horizontal
+                                ? NSMakePoint(position + 0.5, NSMidY(bounds))
+                                : NSMakePoint(NSMidX(bounds), position + 0.5);
+        NSRect rect = NSZeroRect;
+        NSUInteger found = [self itemIndexAtPoint: point rect: &rect];
+
+        if (found == NSNotFound) {
+            // gap (border); move on a little
+            position += 1;
+            continue;
+        }
+
+        if (found == (NSUInteger) index)
+            return rect;
+
+        CGFloat next = horizontal ? NSMaxX(rect) : NSMaxY(rect);
+        if (next <= position)
+            next = position + 1;
+        position = next;
+    }
+
+    return NSZeroRect;
+}
+
+- (void) setNeedsSizing: (BOOL) flag {
+    _needsSizing = flag;
+}
+
+- (void) sizeToFit {
+    _needsSizing = NO;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) update {
+    [[self menu] update];
+
+    if (_needsSizing)
+        [self sizeToFit];
+
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) trackWithEvent: (NSEvent *) event {
+    NSMenuItem *item = [self trackForEvent: event];
+
+    if (item == nil)
+        return NO;
+
+    [NSApp sendAction: [item action] to: [item target] from: item];
+    return YES;
+}
+
 - (void) dealloc {
+    [_menuViewFont release];
     [_visibleArray release];
     [super dealloc];
 }
@@ -134,48 +146,34 @@ void _NSMenuCancelTracking(NSMenu *menu) {
     return _selectedItemIndex;
 }
 
-// Tells the menu's delegate which item is about to be highlighted, nil for none. The index counts the items
-// shown. The method is optional.
-// https://developer.apple.com/documentation/appkit/nsmenudelegate/menu(_:willhighlight:)
-// Shape of the call (delegate lookup, item or nil by index) taken after the SiliconForest cocoa patches, MIT,
-// see THIRD-PARTY-NOTICES.md.
-- (void) _delegateWillHighlightItemAtIndex: (NSUInteger) itemIndex {
-    id delegate = [[self menu] delegate];
-
-    if ([delegate respondsToSelector: @selector(menu:willHighlightItem:)]) {
-        NSArray *items = [self visibleItemArray];
-        [delegate menu: [self menu]
-                willHighlightItem: itemIndex < [items count] ? [items objectAtIndex: itemIndex] : nil];
-    }
-}
-
 - (void) setSelectedItemIndex: (NSUInteger) itemIndex {
     if (_selectedItemIndex != itemIndex) {
-        // The delegate hears of the change before it happens, for the menu bar as for any menu.
-        [self _delegateWillHighlightItemAtIndex: itemIndex];
         _selectedItemIndex = itemIndex;
+        [[self menu] _setHighlightedItem: [self itemAtSelectedIndex]];
         [self setNeedsDisplay: YES];
-        [self displayIfNeeded];
     }
 }
 
-// The items as shown, in the order of the selected item index.
 - (NSArray *) itemArray {
-    return [NSArray arrayWithArray: [self visibleItemArray]];
+    return [[self menu] itemArray];
 }
 
-// The menu is drawn in its own appearance, else the nearest one up its supermenus, else the application's.
-- (NSAppearance *) effectiveAppearance {
-    return _NSMenuDrawingAppearance([self menu]);
-}
-
-// The items shown: not hidden, and of an item and its alternates only the one
-// for the modifier keys held now.
 - (NSArray *) visibleItemArray {
+    NSArray *items = [[self menu] itemArray];
+
+    // Construct a new array of just the visible items
     if (_visibleArray == NULL)
         _visibleArray = [[NSMutableArray alloc] init];
 
-    [_visibleArray setArray: [[self menu] _shownItemsWithModifierFlags: [NSEvent modifierFlags]]];
+    [_visibleArray removeAllObjects];
+
+    int i;
+    for (i = 0; i < [items count]; i++) {
+        NSMenuItem *item = [items objectAtIndex: i];
+        if (![item isHidden])
+            [_visibleArray addObject: item];
+    }
+
     return _visibleArray;
 }
 
@@ -227,102 +225,30 @@ void _NSMenuCancelTracking(NSMenu *menu) {
 const NSTimeInterval kMenuInitialClickThreshold = .3f;
 const NSTimeInterval kMouseMovementThreshold = .001f;
 
-// The index of the item of this view under the point of a mouse event, or
-// NSNotFound if the event is not over this view.
-- (NSUInteger) _itemIndexAtEvent: (NSEvent *) event {
-    NSPoint point = [[event window] convertBaseToScreen: [event locationInWindow]];
-    point = [self convertPoint: [[self window] convertScreenToBase: point]
-                      fromView: nil];
+// Moves a menu that does not fit on the screen by some items, to show more of its
+// end (positive) or beginning.
+- (BOOL) scrollBranch: (NSMenuView *) view
+                   by: (CGFloat) items
+             onScreen: (NSScreen *) screen
+{
+    NSRect visible = [screen visibleFrame];
+    NSRect frame = [[view window] frame];
+    CGFloat distance = items * 22;
 
-    NSRect rect;
-
-    if (!NSMouseInRect(point, [self bounds], [self isFlipped]))
-        return NSNotFound;
-    return [self itemIndexAtPoint: point rect: &rect];
-}
-
-// The menu delegate and notification calls of a tracking session: the menu
-// tracking started in this view gets NSMenuDidBeginTrackingNotification and
-// NSMenuDidEndTrackingNotification; each menu shown, other than the menu bar
-// itself, gets -menuWillOpen: and -menuDidClose: on its delegate.
-- (BOOL) _isMenuBar {
-    return [self isKindOfClass: [NSMainMenuView class]];
-}
-
-// The calls that start a tracking session, in the order macOS makes them:
-// the begin notification, then -menuNeedsUpdate: (only for the menu itself:
-// a submenu is updated when it opens), then -menuWillOpen:.
-- (void) _willBeginTracking {
-    NSMenu *menu = [self menu];
-
-    [[NSNotificationCenter defaultCenter]
-            postNotificationName: NSMenuDidBeginTrackingNotification
-                          object: menu];
-    [menu _updateWithoutSubmenus];
-    if (![self _isMenuBar] &&
-        [[menu delegate] respondsToSelector: @selector(menuWillOpen:)])
-        [[menu delegate] menuWillOpen: menu];
-}
-
-- (void) _didEndTracking {
-    NSMenu *menu = [self menu];
-
-    if (![self _isMenuBar] &&
-        [[menu delegate] respondsToSelector: @selector(menuDidClose:)])
-        [[menu delegate] menuDidClose: menu];
-    [[NSNotificationCenter defaultCenter]
-            postNotificationName: NSMenuDidEndTrackingNotification
-                          object: menu];
-}
-
-- (void) _pushBranch: (NSMenuView *) branch onto: (NSMutableArray *) stack {
-    NSMenu *menu = [branch menu];
-
-    [stack addObject: branch];
-    if ([[menu delegate] respondsToSelector: @selector(menuWillOpen:)])
-        [[menu delegate] menuWillOpen: menu];
-}
-
-- (void) _popBranch: (NSMutableArray *) stack {
-    NSMenuView *branch = [stack lastObject];
-    NSMenu *menu = [branch menu];
-
-    [[branch window] close];
-    [stack removeLastObject];
-    if ([[menu delegate] respondsToSelector: @selector(menuDidClose:)])
-        [[menu delegate] menuDidClose: menu];
-}
-
-// Left or Right in the menu opened from a title of the bar closes it and
-// opens the menu of the next title that way, wrapping around. NO when that
-// title has no menu: the caller then ends the tracking, as a bar tracking with
-// no menu open would take the next click.
-- (BOOL) _openAdjacentBarMenu: (NSInteger) step
-                   onto: (NSMutableArray *) stack
-                 screen: (NSScreen *) screen {
-    NSUInteger count = [[self itemArray] count];
-
-    [self _popBranch: stack];
-    if (count == 0)
+    if (view == self || screen == nil || NSHeight(frame) <= NSHeight(visible))
         return NO;
-    NSUInteger index = [self selectedItemIndex];
-    index = index == NSNotFound ? 0 : (index + count + step) % count;
-    [self setSelectedItemIndex: index];
-
-    NSMenuView *branch = [self viewAtSelectedIndexPositionOnScreen: screen];
-    if (branch == nil)
+    if (distance > 0)
+        distance = MIN(distance, MAX(NSMinY(visible) - NSMinY(frame), 0));
+    else
+        distance = MAX(distance, MIN(NSMaxY(visible) - NSMaxY(frame), 0));
+    if (distance == 0)
         return NO;
-    [self _pushBranch: branch onto: stack];
+    frame.origin.y += distance;
+    [[view window] setFrameOrigin: frame.origin];
     return YES;
 }
 
 - (NSMenuItem *) trackForEvent: (NSEvent *) event {
-    return [self _trackForEvent: event session: nil];
-}
-
-// With a session, the caller has already begun tracking (begin notification,
-// update, -menuWillOpen:) and made it cancellable; this ends it.
-- (NSMenuItem *) _trackForEvent: (NSEvent *) event session: (_NSMenuTrackingSession *) session {
     NSMenuItem *item = nil;
 
     enum {
@@ -346,10 +272,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     // But while we're dealing with menus we want to track the mouse...
     [[self window] setAcceptsMouseMovedEvents: YES];
 
-    if (session == nil) {
-        session = _NSMenuTrackingBegin([self menu]);
-        [self _willBeginTracking];
-    }
+    // Make sure the menu contents are up to date
+    [[self menu] update];
+    [[self menu] _setTrackingView: self];
 
     // And we, of course, are first on the stack
     [viewStack addObject: self];
@@ -359,14 +284,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     int keyboardNavigationAction = kNSMenuKeyboardNavigationNone;
 
     BOOL cancelled = NO;
-    // Set when a press lands on the title of the item whose menu is open
-    // while the menu is sticky; the release over the same title closes the
-    // menu.
-    NSUInteger titlePressedIndex = NSNotFound;
     NSTimer* delaySubmenu = nil;
     NSRect lastRect = NSMakeRect(0,0,0,0);
-    // The view whose coordinate space lastRect is expressed in.
-    NSMenuView *lastRectView = nil;
 
     MENUDEBUG(@"entering outer loop");
 
@@ -408,32 +327,31 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 
                     MENUDEBUG(@"found a menu: %@", checkView);
 
-                    // Performance optimization - break if we're still in the same
-                    // menu item rect as last time. lastRect is expressed in the
-                    // coordinate space of the view that produced it, so it says
-                    // nothing about a view we have not measured: without the
-                    // check, moving from the menu bar into a submenu keeps
-                    // hitting the stale bar rect and breaks out before
-                    // itemIndexAtPoint: runs, leaving the submenu with no
-                    // selected item.
-                    if (checkView == lastRectView &&
-                        NSMouseInRect(checkPoint, lastRect, [checkView isFlipped]))
+                    // At the edge of the screen the rest of the menu comes in.
+                    if ([event type] != NSScrollWheel) {
+                        NSRect visible = [screen visibleFrame];
+                        CGFloat items = point.y < NSMinY(visible) + 16
+                                ? 1
+                                : point.y > NSMaxY(visible) - 16 ? -1 : 0;
+                        if (items != 0 &&
+                            [self scrollBranch: checkView by: items onScreen: screen]) {
+                            lastRect = NSMakeRect(0, 0, 0, 0);
+                            checkPoint = [checkView
+                                    convertPoint: [[checkView window]
+                                                          convertScreenToBase: point]
+                                        fromView: nil];
+                        }
+                    }
+
+                    // Performance optimization - break if we're still in the same menu item rect as last time
+                    if (NSMouseInRect(checkPoint, lastRect, [self isFlipped]))
                         break;
 
                     // Which item is the cursor on top of?
                     NSUInteger itemIndex =
                             [checkView itemIndexAtPoint: checkPoint rect: &lastRect];
-                    // A miss can leave lastRect unchanged. Only cache a view
-                    // when its hit test actually supplied an item's rectangle.
-                    lastRectView = itemIndex == NSNotFound ? nil : checkView;
 
                     MENUDEBUG(@"found an item index: %u", itemIndex);
-
-                    // The menu bar keeps its open menu while the pointer is over a part of
-                    // the bar that has no title: only another title switches menus.
-                    if (itemIndex == NSNotFound && [checkView _isMenuBar] &&
-                        [checkView selectedItemIndex] != NSNotFound)
-                        break;
 
                     // If it's not the currently selected item
                     if (itemIndex != [checkView selectedItemIndex]) {
@@ -444,7 +362,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                         while (count + 1 < [viewStack count]) {
                             NSView *view = [viewStack lastObject];
                             MENUDEBUG(@"popping cascading view: %@", view);
-                            [self _popBranch: viewStack];
+                            [[view window] close];
+                            [viewStack removeLastObject];
                         }
 
                         // And now select the new item
@@ -469,7 +388,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                                                 screen]) != nil) {
                                 MENUDEBUG(@"adding a new cascading view: %@",
                                         branch);
-                                [self _pushBranch: branch onto: viewStack];
+                                [viewStack addObject: branch];
                             }
                         }] retain];
                         [[NSRunLoop currentRunLoop] addTimer: delaySubmenu
@@ -485,7 +404,6 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     }
 
                     lastRect = NSMakeRect(0,0,0,0);
-                    lastRectView = nil;
                     
                     // We've wandered off the menu so don't show anything
                     // selected if it's the deepest visible view
@@ -507,34 +425,18 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 
         [event release];
 
-        // Let's take a look at what's come in on the event queue.
-        // NSLeftMouseDown has to be in the mask: clicking an item in an
-        // already-open menu without moving the pointer produces no motion event,
-        // so without the press the hit test never re-runs at the item's
-        // coordinates. The state machine below already handles a mouse down.
+        // Let's take a look at what's come in on the event queue
         event = [[self window]
                 nextEventMatchingMask: NSLeftMouseUpMask | NSMouseMovedMask |
                                        NSLeftMouseDraggedMask | NSKeyDownMask |
-                                       NSLeftMouseDownMask | NSAppKitDefinedMask |
-                                       NSFlagsChangedMask];
+                                       NSScrollWheelMask | NSAppKitDefinedMask];
         [event retain];
 
-        // -[NSMenu cancelTracking] was called; it also posted an event, so
-        // this is reached even while the loop was waiting.
-        if (session->cancelRequested) {
-            cancelled = YES;
-            [pool release];
-            break;
-        }
-
-        // The modifier keys held choose which of an item and its alternates
-        // is shown. The pointer stays where it was: keep the hit test working
-        // from its position in the event's window.
-        if ([event type] == NSFlagsChanged) {
-            point = [event locationInWindow];
-            for (NSMenuView *view in viewStack)
-                [view setNeedsDisplay: YES];
-        }
+        if ([event type] == NSScrollWheel &&
+            [self scrollBranch: [viewStack lastObject]
+                            by: -3 * [event deltaY]
+                      onScreen: screen])
+            lastRect = NSMakeRect(0, 0, 0, 0);
 
         if (keyboardNavigationAction != kNSMenuKeyboardNavigationNone) {
             // We didn't enter the mouse handling loop that predecrements count
@@ -566,22 +468,15 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 
             case '\r': // Return = select the current item and exit the loop
                 MENUDEBUG(@"Selecting current item and exit");
-                // The item remembered so far is the one under the pointer
-                // before its latest move; the highlighted item of the
-                // deepest open menu, picked after the loop, is the one meant.
-                item = nil;
                 state = STATE_EXIT;
                 break;
             case 27: // Escape = pop unless we're done then it's cancel
             {
-                // A bar left tracking with no menu open would take the next
-                // click: the menu of its title is the outermost one.
-                NSUInteger outermost = [self _isMenuBar] ? 2 : 1;
-
-                if ([viewStack count] > outermost) {
+                if ([viewStack count] > 1) {
                     NSView *view = [viewStack lastObject];
                     MENUDEBUG(@"popping cascading view: %@", view);
-                    [self _popBranch: viewStack];
+                    [[view window] close];
+                    [viewStack removeLastObject];
                 } else {
                     MENUDEBUG(@"Cancelling");
                     cancelled = YES;
@@ -695,13 +590,11 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
             } break;
             case kNSMenuKeyboardNavigationLeft:
                 MENUDEBUG(@"Left...");
-                if ([self _isMenuBar] && [viewStack count] == 2) {
-                    if (![self _openAdjacentBarMenu: -1 onto: viewStack screen: screen])
-                        cancelled = YES;
-                } else if ([viewStack count] > 1) {
+                if ([viewStack count] > 1) {
                     NSView *view = [viewStack lastObject];
                     MENUDEBUG(@"popping cascading view: %@", view);
-                    [self _popBranch: viewStack];
+                    [[view window] close];
+                    [viewStack removeLastObject];
                 }
                 break;
             case kNSMenuKeyboardNavigationRight: {
@@ -712,17 +605,15 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                              viewAtSelectedIndexPositionOnScreen: screen]) !=
                     nil) {
                     MENUDEBUG(@"adding a new cascading view: %@", branch);
-                    [self _pushBranch: branch onto: viewStack];
-                } else if ([self _isMenuBar] && [viewStack count] == 2) {
-                    if (![self _openAdjacentBarMenu: 1 onto: viewStack screen: screen])
-                        cancelled = YES;
+                    [viewStack addObject: branch];
                 } else {
                     // We'll pop it - they're trying to navigate to the next
                     // menu most likely
                     if ([viewStack count] > 1) {
                         NSView *view = [viewStack lastObject];
                         MENUDEBUG(@"popping cascading view: %@", view);
-                        [self _popBranch: viewStack];
+                        [[view window] close];
+                        [viewStack removeLastObject];
                     }
                 }
             } break;
@@ -776,17 +667,19 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         // the app deactivation - it *has* to be passed through the event
         // system, unfortunately
         if ([event type] == NSAppKitDefined) {
-            // An event from before the focus last arrived in a window of the application is a leftover of
-            // an earlier resign, not the end of this tracking.
-            if ([event subtype] == NSApplicationDeactivated &&
-                [event timestamp] >= [NSApp _lastActivationTime]) {
+            if ([event subtype] == NSApplicationDeactivated) {
                 MENUDEBUG(@"NSApplicationDeactivated");
                 cancelled = YES;
             }
         }
 
+        // -[NSMenu cancelTracking]
+        if ([[self menu] _cancelTrackingRequested]) {
+            cancelled = YES;
+        }
+
         if (cancelled == NO && [event type] != NSAppKitDefined &&
-            [event type] != NSKeyDown && [event type] != NSFlagsChanged) {
+            [event type] != NSKeyDown) {
 
             // looks like we can keep rolling
 
@@ -836,53 +729,15 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 
             default:
                 item = [activeView itemAtSelectedIndex];
-                if ([event type] == NSLeftMouseDown) {
-                    // Pressing the title of the open menu again, once the menu
-                    // is sticky, closes the menu when the button is released
-                    // over that title. A press on another title, or inside
-                    // the menu, behaves as before.
-                    NSUInteger pressed = [self _itemIndexAtEvent: event];
-                    titlePressedIndex = NSNotFound;
-                    if (state == STATE_MOUSEUP && pressed != NSNotFound &&
-                        pressed == [self selectedItemIndex] &&
-                        [viewStack count] > 1 &&
-                        [[self itemAtSelectedIndex] hasSubmenu])
-                        titlePressedIndex = pressed;
-                } else if ([event type] == NSLeftMouseUp &&
-                           titlePressedIndex != NSNotFound) {
-                    NSUInteger released = [self _itemIndexAtEvent: event];
-                    BOOL closes = (released == titlePressedIndex);
-
-                    titlePressedIndex = NSNotFound;
-                    if (closes) {
-                        MENUDEBUG(@"title of the open menu clicked - closing");
-                        cancelled = YES;
-                        break;
-                    }
-                }
                 if ([event type] == NSLeftMouseUp) {
                     MENUDEBUG(@"mouseUp on item: %@", item);
-                    if (item == nil) {
-                        BOOL insideAnyMenu = NO;
-                        for (NSMenuView *v in viewStack) {
-                            NSPoint p = [[v window] convertScreenToBase: point];
-                            p = [v convertPoint: p fromView: nil];
-                            if (NSMouseInRect(p, [v bounds], [v isFlipped])) {
-                                insideAnyMenu = YES;
-                                break;
-                            }
-                        }
-                        if (!insideAnyMenu) {
-                            state = STATE_EXIT;
-                        } else {
-                            state = STATE_MOUSEUP;
-                        }
-                    } else if ([item hasSubmenu]) {
-                        state = STATE_MOUSEUP;
-                    } else if ([item isEnabled] && ![item isSeparatorItem]) {
+                    if (item == nil || ([viewStack count] <= 2) ||
+                        [item isEnabled]) {
+                        MENUDEBUG(@"mouse up - exiting because of many "
+                                  @"possible reasons...");
                         state = STATE_EXIT;
                     } else {
-                        // Clicking a disabled (grayed out) item or separator does not dismiss the menu
+                        MENUDEBUG(@"mouse up");
                         state = STATE_MOUSEUP;
                     }
                 }
@@ -902,7 +757,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     MENUDEBUG(@"done with the event loop");
 
     // If we've got a menu still visible
-    if (item == nil && [viewStack count] > 0) {
+    if (!cancelled && item == nil && [viewStack count] > 0) {
         // Get the selected item
         item = [[viewStack lastObject] itemAtSelectedIndex];
         MENUDEBUG(@"got the selected item at the top most menu view: %@", item);
@@ -910,24 +765,18 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 
     MENUDEBUG(@"removing the visible menu views");
     while ([viewStack count] > 1) {
-        [self _popBranch: viewStack];
+        [[(NSView *) [viewStack lastObject] window] close];
+        [viewStack removeLastObject];
     }
     [viewStack removeLastObject];
-    _NSMenuTrackingEnd(session);
-    // QUIRK: when tracking ends with an item highlighted, the delegate is sent -menu:willHighlightItem: with nil
-    // after the submenus have closed and before -menuDidClose:. Not documented. Evidence: black-box observation
-    // on macOS 26.7.3 (tier 2), a pop-up menu positioned on an item, with and without an open submenu. Whether a
-    // call is made when nothing was highlighted was not observed, so none is.
-    // Test: appkit-menu-will-highlight-item (test_quirk_highlight_cleared_before_did_close)
-    if (_selectedItemIndex != NSNotFound)
-        [self _delegateWillHighlightItemAtIndex: NSNotFound];
-    [self _didEndTracking];
 
+    [[self menu] _setTrackingView: nil];
     _selectedItemIndex = NSNotFound;
+    [[self menu] _setHighlightedItem: nil];
     [[self window] setAcceptsMouseMovedEvents: oldAcceptsMouseMovedEvents];
     [self setNeedsDisplay: YES];
 
-    return (!cancelled && [item isEnabled]) ? item : (NSMenuItem *) nil;
+    return ([item isEnabled]) ? item : (NSMenuItem *) nil;
 }
 
 - (void) mouseDown: (NSEvent *) event {
@@ -938,15 +787,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     item = [self trackForEvent: event];
     [[self window] setAcceptsMouseMovedEvents: didAccept];
 
-    if (item != nil) {
-        NSMenu *menu = [item menu];
-        NSInteger index = [menu indexOfItem: item];
-
-        if (menu != nil && index != NSNotFound)
-            [menu performActionForItemAtIndex: index];
-        else
-            [NSApp sendAction: [item action] to: [item target] from: item];
-    }
+    if (item != nil)
+        [NSApp sendAction: [item action] to: [item target] from: item];
 }
 
 @end

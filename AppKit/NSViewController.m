@@ -1,39 +1,30 @@
-#import <objc/message.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
-#import <AppKit/NSStoryboard-Private.h>
 #import <AppKit/NSViewController.h>
-#import <AppKit/NSViewController-Private.h>
-#import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#import <AppKit/NSView.h>
 
-// How many views have a controller. While it is zero the appearance
-// bookkeeping has nothing to look for and skips walking view hierarchies.
-static NSUInteger linkedViewCount;
+// Private hooks used by the container/presentation bookkeeping below.
+@interface NSViewController (VCXPrivate)
+- (void) _vcxClearParent;
+- (void) _vcxClearPresenter;
+@end
 
-static void unlinkView(NSViewController *controller, NSView *view) {
-    if (view != nil && [view _viewController] == controller) {
-        [view _setViewController: nil];
-        linkedViewCount--;
-    }
-}
-
-@interface NSBundle (NSNibLoadingPath)
-- (BOOL) _loadNibAtPath: (NSString *) path
-        externalNameTable: (NSDictionary *) nameTable
-                 withZone: (NSZone *) zone;
+// The parts of NSPopover that presentation uses; the class is private to
+// NSPopover.m so it is looked up by name.
+@interface NSObject (VCXPopover)
+- (void) setContentViewController: (NSViewController *) controller;
+- (void) setBehavior: (NSInteger) behavior;
+- (void) showRelativeToRect: (NSRect) rect
+                     ofView: (NSView *) view
+              preferredEdge: (NSRectEdge) edge;
+- (void) close;
 @end
 
 @implementation NSViewController
 
-NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterfaceItemIdentifier, identifier, setIdentifier:)
-
-// -init is initWithNibName:bundle: with no nib, so subclasses that set
-// defaults in the designated initializer get them from a plain -init too.
-- init {
-    return [self initWithNibName: nil bundle: nil];
-}
+@synthesize identifier = _identifier;
 
 - initWithNibName: (NSString *) name bundle: (NSBundle *) bundle {
     _nibName = [name copy];
@@ -49,49 +40,21 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
                 [coder decodeObjectForKey: @"NSNibBundleIdentifier"];
         if (bundleIdentifier != nil)
             _nibBundle = [NSBundle bundleWithIdentifier: bundleIdentifier];
-        NS_EXTRA(NSViewController, self)->_storyboard = [[NSStoryboard _instantiatingStoryboard] retain];
-
-        // The objects the view's nib asks its loader for; a storyboard scene archives them with the
-        // controller. The controller itself is usually one of them: it is stored as NSNull so that
-        // the table does not retain its owner.
-        NSDictionary *external = [coder decodeObjectForKey: @"NSExternalObjectsTableForViewLoading"];
-        if ([external isKindOfClass: [NSDictionary class]]) {
-            NSMutableDictionary *table = [NSMutableDictionary dictionaryWithCapacity: [external count]];
-
-            for (id key in external) {
-                id object = [external objectForKey: key];
-                [table setObject: object == self ? (id) [NSNull null] : object forKey: key];
-            }
-            NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading = [table retain];
-        }
     }
 
     return self;
 }
 
 - (void) dealloc {
-    unlinkView(self, _view);
-    if (NS_EXTRA_ALLOCATED(NSViewController, self)) {
-        [NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading release];
-        [NS_EXTRA(NSViewController, self)->_identifier release];
-        for (NSViewController *child in NS_EXTRA(NSViewController, self)->_childViewControllers)
-            NS_EXTRA(NSViewController, child)->_parentViewController = nil;
-        [NS_EXTRA(NSViewController, self)->_childViewControllers release];
-        [NS_EXTRA(NSViewController, self)->_storyboard release];
-        [NS_EXTRA(NSViewController, self)->_editors release];
-        [NS_EXTRA(NSViewController, self)->_autounbinder release];
-    }
+    [_identifier release];
+    [_editors release];
+    [_vcxChildViewControllers makeObjectsPerformSelector: @selector(_vcxClearParent)];
+    [_vcxChildViewControllers release];
+    [_vcxPresentedViewControllers makeObjectsPerformSelector: @selector(_vcxClearPresenter)];
+    [_vcxPresentedViewControllers release];
+    [_vcxPresentationObject release];
 
-    NS_EXTRA_FREE(NSViewController, self);
     [super dealloc];
-}
-
-- (NSSize) preferredContentSize {
-    return NS_EXTRA(NSViewController, self)->_preferredContentSize;
-}
-
-- (void) setPreferredContentSize: (NSSize) size {
-    NS_EXTRA(NSViewController, self)->_preferredContentSize = size;
 }
 
 - (NSString *) nibName {
@@ -102,46 +65,16 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     return _nibBundle;
 }
 
-- (NSStoryboard *) storyboard {
-    return NS_EXTRA(NSViewController, self)->_storyboard;
-}
-
 - (NSView *) view {
     if (_view == nil) {
         [self loadView];
-        if (_view != nil)
+        if (_view != nil && !_vcxDidLoadView) {
+            _vcxDidLoadView = YES;
             [self viewDidLoad];
+        }
     }
 
     return _view;
-}
-
-- (void) viewDidLoad {
-}
-
-- (void) viewWillAppear {
-}
-
-- (void) viewDidAppear {
-}
-
-- (void) viewWillDisappear {
-}
-
-- (void) viewDidDisappear {
-}
-
-// GUESS (not in the public documentation, not observed): the base implementation does nothing. A subclass that
-// overrides it calls super, and GoPro Player's export options view calls it on a child controller it embeds.
-- (void) updateViewConstraints {
-}
-
-- (BOOL) isViewLoaded {
-    return _view != nil;
-}
-
-- (void) loadViewIfNeeded {
-    (void)[self view];
 }
 
 - (NSString *) title {
@@ -166,279 +99,316 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 
 - (void) setView: (NSView *) value {
     value = [value retain];
-    unlinkView(self, _view);
     [_view release];
     _view = value;
-    if (_view != nil) {
-        if ([_view _viewController] == nil)
-            linkedViewCount++;
-        [_view _setViewController: self];
-    }
-}
-
-- (NSArray *) childViewControllers {
-    return NS_EXTRA(NSViewController, self)->_childViewControllers ? [[NS_EXTRA(NSViewController, self)->_childViewControllers copy] autorelease]
-                                 : [NSArray array];
-}
-
-- (void) setChildViewControllers: (NSArray *) children {
-    while ([NS_EXTRA(NSViewController, self)->_childViewControllers count] > 0)
-        [self removeChildViewControllerAtIndex:
-                      [NS_EXTRA(NSViewController, self)->_childViewControllers count] - 1];
-    for (NSViewController *child in children)
-        [self addChildViewController: child];
-}
-
-- (NSViewController *) parentViewController {
-    return NS_EXTRA(NSViewController, self)->_parentViewController;
-}
-
-- (void) addChildViewController: (NSViewController *) child {
-    [self insertChildViewController: child
-                            atIndex: [NS_EXTRA(NSViewController, self)->_childViewControllers count]];
-}
-
-- (void) insertChildViewController: (NSViewController *) child
-                           atIndex: (NSInteger) index
-{
-    if (child == nil || index < 0 ||
-        index > (NSInteger) [NS_EXTRA(NSViewController, self)->_childViewControllers count])
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] invalid child %@ or index %ld",
-                            [self class], NSStringFromSelector(_cmd), child,
-                            (long) index];
-
-    [child retain];
-    if ([child parentViewController] != nil)
-        [child removeFromParentViewController];
-    if (NS_EXTRA(NSViewController, self)->_childViewControllers == nil)
-        NS_EXTRA(NSViewController, self)->_childViewControllers = [[NSMutableArray alloc] init];
-    [NS_EXTRA(NSViewController, self)->_childViewControllers insertObject: child atIndex: index];
-    NS_EXTRA(NSViewController, child)->_parentViewController = self;
-    [child release];
-}
-
-- (void) removeChildViewControllerAtIndex: (NSInteger) index {
-    if (index < 0 || index >= (NSInteger) [NS_EXTRA(NSViewController, self)->_childViewControllers count])
-        [NSException raise: NSRangeException
-                    format: @"-[%@ %@] index %ld out of bounds", [self class],
-                            NSStringFromSelector(_cmd), (long) index];
-
-    NSViewController *child = [NS_EXTRA(NSViewController, self)->_childViewControllers objectAtIndex: index];
-    NS_EXTRA(NSViewController, child)->_parentViewController = nil;
-    [NS_EXTRA(NSViewController, self)->_childViewControllers removeObjectAtIndex: index];
-}
-
-- (void) removeFromParentViewController {
-    NSViewController *parent = NS_EXTRA(NSViewController, self)->_parentViewController;
-    if (parent == nil)
-        return;
-    NSUInteger index = [NS_EXTRA(NSViewController, parent)->_childViewControllers indexOfObjectIdenticalTo: self];
-    if (index != NSNotFound)
-        [parent removeChildViewControllerAtIndex: index];
 }
 
 - (void) loadView {
     NSString *name = [self nibName];
     NSBundle *bundle = [self nibBundle];
+    NSString *path = nil;
+
+    if (name == nil) {
+        // As in AppKit (10.10 and later), a controller without a nib name
+        // loads the nib named after its class (without a Swift module
+        // prefix), from its nib bundle or else the bundle of its class.
+        NSString *className = NSStringFromClass([self class]);
+        NSRange dot = [className rangeOfString: @"." options: NSBackwardsSearch];
+        if (dot.location != NSNotFound)
+            className = [className substringFromIndex: NSMaxRange(dot)];
+        NSArray *bundles = [NSArray arrayWithObjects:
+                bundle != nil ? bundle : [NSBundle bundleForClass: [self class]],
+                [NSBundle bundleForClass: [self class]], [NSBundle mainBundle], nil];
+        for (NSBundle *candidate in bundles) {
+            path = [candidate pathForResource: className ofType: @"nib"];
+            if (path != nil) {
+                bundle = candidate;
+                break;
+            }
+        }
+        if (path == nil) {
+            [NSException raise: NSInvalidArgumentException
+                        format: @"-[%@ %s] nibName is nil and there is no nib named %@",
+                                [self class], sel_getName(_cmd), className];
+            return;
+        }
+        name = className;
+    }
 
     if (bundle == nil)
         bundle = [NSBundle mainBundle];
 
-    // Since OS X 10.10 a nil nibName means the nib named after the class.
-    BOOL named = name != nil;
-    if (!named)
-        name = NSStringFromClass([self class]);
-
-    // A storyboard scene's view is archived in its own nib inside the storyboard.
-    NSString *path = [NS_EXTRA(NSViewController, self)->_storyboard _pathForNibNamed: name];
     if (path == nil)
         path = [bundle pathForResource: name ofType: @"nib"];
-    if (path == nil && !named)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] nibName is nil and %@ has no nib named %@",
-                            [self class], NSStringFromSelector(_cmd), bundle, name];
-
-    NSMutableDictionary *nameTable = [NSMutableDictionary dictionaryWithObject: self forKey: NSNibOwner];
-    NSDictionary *external = NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading;
-
-    for (id key in external) {
-        id object = [external objectForKey: key];
-        [nameTable setObject: object == [NSNull null] ? self : object forKey: key];
-    }
+    NSDictionary *nameTable = [NSDictionary dictionaryWithObject: self
+                                                          forKey: NSNibOwner];
 
     if (path == nil)
         NSLog(@"NSViewController unable to find nib named %@, bundle=%@", name,
               bundle);
 
-    // The path is resolved already; the bundle still supplies the nib's resources.
-    [bundle _loadNibAtPath: path externalNameTable: nameTable withZone: NULL];
-}
-
-// The editors are the objects that announced uncommitted changes with -objectDidBeginEditing:, normally the
-// controls bound to the view controller's content. An editor takes itself off the list with
-// -objectDidEndEditing: once it has committed or discarded.
-- (void) objectDidBeginEditing: (id) editor {
-    if (editor == nil)
-        return;
-    if (NS_EXTRA(NSViewController, self)->_editors == nil)
-        NS_EXTRA(NSViewController, self)->_editors = [[NSMutableArray alloc] init];
-    [NS_EXTRA(NSViewController, self)->_editors addObject: editor];
-}
-
-- (void) objectDidEndEditing: (id) editor {
-    NSMutableArray *editors = NS_EXTRA(NSViewController, self)->_editors;
-    NSUInteger index = [editors indexOfObjectIdenticalTo: editor];
-    if (index != NSNotFound)
-        [editors removeObjectAtIndex: index];
+    [bundle loadNibFile: path externalNameTable: nameTable withZone: NULL];
 }
 
 - (void) discardEditing {
-    // An editor may remove itself while it discards, so walk a snapshot.
-    for (id editor in [[NS_EXTRA(NSViewController, self)->_editors copy] autorelease])
-        [editor discardEditing];
+    NSArray *editors = [[_editors copy] autorelease];
+    for (id editor in editors) {
+        if ([editor respondsToSelector: @selector(discardEditing)])
+            [editor discardEditing];
+    }
 }
 
-// QUIRK: the editors are asked to commit most recently registered first, and the first one that refuses
-// stops the pass (the editors not asked yet keep their uncommitted changes). Not documented. Evidence: black-box
-// observation on macOS 26.7.3, x86_64 (tier 2): with a refusing editor registered after a committing one only the
-// refusing one was asked and -commitEditing returned NO; registered the other way round both were asked.
-// Test: viewcontroller-commit-editing.m (test_quirk_commit_order). YES when nothing is being edited.
 - (BOOL) commitEditing {
-    for (id editor in [[[NS_EXTRA(NSViewController, self)->_editors copy] autorelease] reverseObjectEnumerator]) {
-        if (![editor commitEditing])
+    NSArray *editors = [[_editors copy] autorelease];
+    for (id editor in editors) {
+        if ([editor respondsToSelector: @selector(commitEditing)] &&
+            ![editor commitEditing])
             return NO;
     }
     return YES;
+}
+
+- (void) objectDidBeginEditing: (id) editor {
+    if (editor == nil)
+        return;
+    if (_editors == nil)
+        _editors = [[NSMutableArray alloc] init];
+    if (![_editors containsObject: editor])
+        [_editors addObject: editor];
+}
+
+- (void) objectDidEndEditing: (id) editor {
+    if (editor != nil)
+        [_editors removeObject: editor];
 }
 
 - (void) commitEditingWithDelegate: delegate
                  didCommitSelector: (SEL) didCommitSelector
                        contextInfo: (void *) contextInfo
 {
-    BOOL committed = [self commitEditing];
+    BOOL success = [self commitEditing];
 
     if (delegate != nil && didCommitSelector != NULL) {
-        // The selector has the form -editor:didCommit:contextInfo:.
-        void (*send)(id, SEL, id, BOOL, void *) = (void (*)(id, SEL, id, BOOL, void *)) objc_msgSend;
-        send(delegate, didCommitSelector, self, committed, contextInfo);
-    }
-}
-
-// Like -commitEditing (same order, stops at the first refusal), asking each editor for its error where it can
-// give one.
-- (BOOL) commitEditingAndReturnError: (NSError **) error {
-    for (id editor in [[[NS_EXTRA(NSViewController, self)->_editors copy] autorelease] reverseObjectEnumerator]) {
-        BOOL committed = [editor respondsToSelector: @selector(commitEditingAndReturnError:)]
-                ? [editor commitEditingAndReturnError: error]
-                : [editor commitEditing];
-        if (!committed)
-            return NO;
-    }
-    return YES;
-}
-
-- (void) prepareForSegue: (NSStoryboardSegue *) segue sender: (id) sender {
-}
-
-// The segue templates of a storyboard are not loaded, so there is never a segue to perform. A controller without a
-// matching segue returns without raising on macOS 10.14.4 and 26.7.3, whether or not it came from a storyboard.
-- (void) performSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
-}
-
-- (BOOL) shouldPerformSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier sender: (id) sender {
-    return YES;
-}
-
-@end
-
-static BOOL hiddenInHierarchy(NSView *view, NSView *root, NSView *rootSuperview,
-                              BOOL useRootHidden, BOOL rootHidden) {
-    for (NSView *v = view; v != nil;) {
-        if (v == root) {
-            if (useRootHidden ? rootHidden : [v isHidden])
-                return YES;
-            v = rootSuperview;
-        } else {
-            if ([v isHidden])
-                return YES;
-            v = [v superview];
+        NSMethodSignature *signature =
+                [delegate methodSignatureForSelector: didCommitSelector];
+        if (signature != nil) {
+            NSInvocation *invocation =
+                    [NSInvocation invocationWithMethodSignature: signature];
+            id editor = self;
+            [invocation setSelector: didCommitSelector];
+            [invocation setArgument: &editor atIndex: 2];
+            [invocation setArgument: &success atIndex: 3];
+            [invocation setArgument: &contextInfo atIndex: 4];
+            [invocation invokeWithTarget: delegate];
         }
     }
-    return NO;
 }
 
-static void collectTransitions(NSView *view, NSView *root, NSWindow *window, BOOL visible,
-                               NSView *rootSuperview, BOOL useRootHidden, BOOL rootHidden,
-                               NSMutableArray **list) {
-    NSViewController *controller = [view _viewController];
-    if (controller != nil) {
-        BOOL target = visible && window != nil &&
-                      !hiddenInHierarchy(view, root, rootSuperview, useRootHidden, rootHidden);
-        if (target != [controller _appeared]) {
-            if (*list == nil)
-                *list = [NSMutableArray array];
-            [*list addObject: controller];
-            [*list addObject: [NSNumber numberWithBool: target]];
-        }
+- (BOOL) isViewLoaded {
+    return _view != nil;
+}
+
+- (void) viewDidLoad {
+}
+
+- (void) viewWillAppear {
+}
+
+- (void) viewDidAppear {
+}
+
+- (void) viewWillDisappear {
+}
+
+- (void) viewDidDisappear {
+}
+
+- (NSSize) preferredContentSize {
+    return _vcxPreferredContentSize;
+}
+
+- (void) setPreferredContentSize: (NSSize) value {
+    _vcxPreferredContentSize = value;
+    [_vcxParentViewController
+            preferredContentSizeDidChangeForViewController: self];
+}
+
+- (void) preferredContentSizeDidChangeForViewController: (NSViewController *) viewController {
+}
+
+- (void) updateViewConstraints {
+}
+
+- (void) viewWillLayout {
+}
+
+- (void) viewDidLayout {
+}
+
+- (NSViewController *) parentViewController {
+    return _vcxParentViewController;
+}
+
+- (void) _vcxClearParent {
+    _vcxParentViewController = nil;
+}
+
+- (void) _vcxClearPresenter {
+    _vcxPresentingViewController = nil;
+}
+
+- (NSArray *) childViewControllers {
+    return _vcxChildViewControllers != nil
+                   ? [NSArray arrayWithArray: _vcxChildViewControllers]
+                   : [NSArray array];
+}
+
+- (void) addChildViewController: (NSViewController *) childViewController {
+    if (childViewController == nil || childViewController == self)
+        return;
+    if (childViewController->_vcxParentViewController == self &&
+        [_vcxChildViewControllers indexOfObjectIdenticalTo: childViewController] != NSNotFound)
+        return;
+
+    [childViewController removeFromParentViewController];
+
+    if (_vcxChildViewControllers == nil)
+        _vcxChildViewControllers = [[NSMutableArray alloc] init];
+    [_vcxChildViewControllers addObject: childViewController];
+    childViewController->_vcxParentViewController = self;
+}
+
+- (void) removeFromParentViewController {
+    NSViewController *parent = _vcxParentViewController;
+
+    if (parent == nil)
+        return;
+
+    _vcxParentViewController = nil;
+    [self retain];
+    [parent->_vcxChildViewControllers removeObjectIdenticalTo: self];
+    [self release];
+}
+
+- (void) setChildViewControllers: (NSArray *) value {
+    NSArray *old = [NSArray arrayWithArray: _vcxChildViewControllers];
+    NSArray *new = [[value copy] autorelease];
+
+    for (NSViewController *controller in old)
+        [controller removeFromParentViewController];
+    for (NSViewController *controller in new)
+        [self addChildViewController: controller];
+}
+
+- (void) insertChildViewController: (NSViewController *) childViewController
+                           atIndex: (NSInteger) index {
+    if (childViewController == nil)
+        return;
+    [self addChildViewController: childViewController];
+    NSUInteger current =
+            [_vcxChildViewControllers indexOfObjectIdenticalTo: childViewController];
+    if (current != NSNotFound && (NSUInteger) index < current) {
+        [childViewController retain];
+        [_vcxChildViewControllers removeObjectAtIndex: current];
+        [_vcxChildViewControllers insertObject: childViewController atIndex: index];
+        [childViewController release];
     }
-    for (NSView *subview in [view subviews])
-        collectTransitions(subview, root, window, visible, rootSuperview, useRootHidden,
-                           rootHidden, list);
 }
 
-@implementation NSViewController (NSViewController_appearance)
-
-- (BOOL) _appeared {
-    return NS_EXTRA(NSViewController, self)->_appeared;
+- (void) removeChildViewControllerAtIndex: (NSInteger) index {
+    [[_vcxChildViewControllers objectAtIndex: index] removeFromParentViewController];
 }
 
-- (void) _setAppeared: (BOOL) appeared {
-    NS_EXTRA(NSViewController, self)->_appeared = appeared;
+- (NSArray *) presentedViewControllers {
+    return [_vcxPresentedViewControllers count] > 0
+                   ? [NSArray arrayWithArray: _vcxPresentedViewControllers]
+                   : nil;
 }
 
-+ (NSArray *) _appearanceTransitionsUnder: (NSView *) root
-                                   window: (NSWindow *) window
-                            windowVisible: (BOOL) visible
-                            rootSuperview: (NSView *) rootSuperview
-                            useRootHidden: (BOOL) useRootHidden
-                                rootHidden: (BOOL) rootHidden
-{
-    if (linkedViewCount == 0 || root == nil)
-        return nil;
-    NSMutableArray *list = nil;
-    collectTransitions(root, root, window, visible, rootSuperview, useRootHidden, rootHidden,
-                       &list);
-    return list;
+- (NSViewController *) presentingViewController {
+    return _vcxPresentingViewController;
 }
 
-// The list alternates controller, target state. The state is recorded before the
-// first callback so that anything the callbacks trigger sees the new one.
-+ (void) _willPerformAppearanceTransitions: (NSArray *) transitions {
-    NSUInteger count = [transitions count];
-    for (NSUInteger i = 0; i < count; i += 2) {
-        NSViewController *controller = [transitions objectAtIndex: i];
-        BOOL target = [[transitions objectAtIndex: i + 1] boolValue];
-        [controller _setAppeared: target];
-    }
-    for (NSUInteger i = 0; i < count; i += 2) {
-        NSViewController *controller = [transitions objectAtIndex: i];
-        if ([[transitions objectAtIndex: i + 1] boolValue])
-            [controller viewWillAppear];
-        else
-            [controller viewWillDisappear];
-    }
+- (void) _vcxRecordPresented: (NSViewController *) viewController
+                      object: (id) object {
+    if (_vcxPresentedViewControllers == nil)
+        _vcxPresentedViewControllers = [[NSMutableArray alloc] init];
+    [_vcxPresentedViewControllers addObject: viewController];
+    viewController->_vcxPresentingViewController = self;
+    [viewController->_vcxPresentationObject release];
+    viewController->_vcxPresentationObject = [object retain];
 }
 
-+ (void) _didPerformAppearanceTransitions: (NSArray *) transitions {
-    NSUInteger count = [transitions count];
-    for (NSUInteger i = 0; i < count; i += 2) {
-        NSViewController *controller = [transitions objectAtIndex: i];
-        if ([[transitions objectAtIndex: i + 1] boolValue])
-            [controller viewDidAppear];
-        else
-            [controller viewDidDisappear];
-    }
+- (void) presentViewControllerAsSheet: (NSViewController *) viewController {
+    NSWindow *parentWindow = [[self view] window];
+    NSView *content = [viewController view];
+    NSRect frame = NSMakeRect(0, 0, NSWidth([content frame]), NSHeight([content frame]));
+    NSWindow *sheet = [[[NSWindow alloc]
+            initWithContentRect: frame
+                      styleMask: NSTitledWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: YES] autorelease];
+
+    [sheet setReleasedWhenClosed: NO];
+    [sheet setContentView: content];
+    [self _vcxRecordPresented: viewController object: sheet];
+    [viewController viewWillAppear];
+    if (parentWindow != nil)
+        [parentWindow beginSheet: sheet completionHandler: nil];
+    [viewController viewDidAppear];
+}
+
+- (void) presentViewController: (NSViewController *) viewController
+        asPopoverRelativeToRect: (NSRect) positioningRect
+                         ofView: (NSView *) positioningView
+                  preferredEdge: (NSRectEdge) preferredEdge
+                       behavior: (NSInteger) behavior {
+    id popover = [[[NSClassFromString(@"NSPopover") alloc] init] autorelease];
+
+    [popover setContentViewController: viewController];
+    [popover setBehavior: behavior];
+    [self _vcxRecordPresented: viewController object: popover];
+    [viewController viewWillAppear];
+    [popover showRelativeToRect: positioningRect
+                         ofView: positioningView
+                  preferredEdge: preferredEdge];
+    [viewController viewDidAppear];
+}
+
+- (void) dismissViewController: (NSViewController *) viewController {
+    if (viewController == nil ||
+        [_vcxPresentedViewControllers indexOfObjectIdenticalTo: viewController] == NSNotFound)
+        return;
+
+    id object = [viewController->_vcxPresentationObject retain];
+
+    [viewController viewWillDisappear];
+    if ([object isKindOfClass: [NSWindow class]]) {
+        NSWindow *parentWindow = [(NSWindow *) object sheetParent];
+        [parentWindow endSheet: object];
+        [object orderOut: nil];
+    } else if ([object respondsToSelector: @selector(close)])
+        [object close];
+    [viewController viewDidDisappear];
+
+    [viewController retain];
+    [_vcxPresentedViewControllers removeObjectIdenticalTo: viewController];
+    viewController->_vcxPresentingViewController = nil;
+    [viewController->_vcxPresentationObject release];
+    viewController->_vcxPresentationObject = nil;
+    [viewController release];
+    [object release];
+}
+
+- (IBAction) dismissController: (id) sender {
+    if (_vcxPresentingViewController != nil)
+        [_vcxPresentingViewController dismissViewController: self];
+}
+
+// Storyboards are not supported, so no controller is ever instantiated from
+// one.
+- (NSStoryboard *) storyboard {
+    return nil;
 }
 
 @end

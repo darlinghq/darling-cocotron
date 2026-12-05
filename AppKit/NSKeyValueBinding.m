@@ -24,12 +24,7 @@ NSBindingInfoKey NSObservedKeyPathKey = @"NSObservedKeyPath";
 NSBindingInfoKey NSOptionsKey = @"NSOptions";
 
 NSBindingName NSAnimateBinding = @"animate";
-NSBindingName NSArgumentBinding = @"argument";
 NSBindingName NSContentArrayBinding = @"contentArray";
-// QUIRK: the value follows the naming of the sibling binding names (the name without NS and Binding, first letter
-// lowercase); the header does not give it. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2).
-// Test: tests/appkit-text-content-type-constants.m
-NSBindingName NSContentArrayForMultipleSelectionBinding = @"contentArrayForMultipleSelection";
 NSBindingName NSContentBinding = @"content";
 NSBindingName NSContentObjectBinding = @"contentObject";
 NSBindingName NSContentObjectsBinding = @"contentObjects";
@@ -48,29 +43,24 @@ NSBindingName NSSelectedObjectsBinding = @"selectedObjects";
 NSBindingName NSSelectedTagBinding = @"selectedTag";
 NSBindingName NSSelectedValueBinding = @"selectedValue";
 NSBindingName NSSelectionIndexesBinding = @"selectionIndexes";
-NSBindingName NSTargetBinding = @"target";
-NSBindingName NSTextColorBinding = @"textColor";
 NSBindingName NSTitleBinding = @"title";
 NSBindingName NSToolTipBinding = @"toolTip";
 NSBindingName NSValueBinding = @"value";
 NSBindingName NSVisibleBinding = @"visible";
 
 NSBindingOption NSAllowsEditingMultipleValuesSelectionBindingOption = @"NSAllowsEditingMultipleValuesSelection";
-NSBindingOption NSAllowsNullArgumentBindingOption = @"NSAllowsNullArgument";
 NSBindingOption NSConditionallySetsEnabledBindingOption = @"NSConditionallySetsEnabled";
 NSBindingOption NSConditionallySetsEditableBindingOption = @"NSConditionallySetsEditable";
 NSBindingOption NSContinuouslyUpdatesValueBindingOption = @"NSContinuouslyUpdatesValue";
 NSBindingOption NSCreatesSortDescriptorBindingOption = @"NSCreatesSortDescriptor";
 NSBindingOption NSDisplayPatternBindingOption = @"NSDisplayPattern";
 NSBindingOption NSInsertsNullPlaceholderBindingOption = @"NSInsertsNullPlaceholder";
-NSBindingOption NSInvokesSeparatelyWithArrayObjectsBindingOption = @"NSInvokesSeparatelyWithArrayObjects";
 NSBindingOption NSMultipleValuesPlaceholderBindingOption = @"NSMultipleValuesPlaceholder";
 NSBindingOption NSNoSelectionPlaceholderBindingOption = @"NSNoSelectionPlaceholder";
 NSBindingOption NSNotApplicablePlaceholderBindingOption = @"NSNotApplicablePlaceholder";
 NSBindingOption NSNullPlaceholderBindingOption = @"NSNullPlaceholder";
 NSBindingOption NSPredicateFormatBindingOption = @"NSPredicateFormat";
 NSBindingOption NSRaisesForNotApplicableKeysBindingOption = @"NSRaisesForNotApplicableKeys";
-NSBindingOption NSSelectorNameBindingOption = @"NSSelectorName";
 NSBindingOption NSValidatesImmediatelyBindingOption = @"NSValidatesImmediately";
 NSBindingOption NSValueTransformerBindingOption = @"NSValueTransformer";
 NSBindingOption NSValueTransformerNameBindingOption = @"NSValueTransformerName";

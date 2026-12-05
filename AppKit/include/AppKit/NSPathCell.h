@@ -1,14 +1,14 @@
 #import <AppKit/NSActionCell.h>
 #import <AppKit/NSSavePanel.h>
-#import <AppKit/AppKitIvarLayout.h>
 
 @class NSPathComponentCell, NSURL, NSColor;
 
-typedef NS_ENUM(NSInteger, NSPathStyle) {
+enum {
     NSPathStyleStandard,
     NSPathStyleNavigationBar,
     NSPathStylePopUp,
 };
+typedef NSInteger NSPathStyle;
 
 @interface NSPathCell : NSActionCell /* < NSOpenSavePanelDelegate > */ {
     NSURL *_URL;
@@ -19,8 +19,7 @@ typedef NS_ENUM(NSInteger, NSPathStyle) {
     id _delegate;
     NSColor *_backgroundColor;
     NSArray *_allowedTypes;
-    id _placeholder;
-    NS_LEGACY_IVAR_PAD(_NSPathCellReserved, 32)
+    NSAttributedString *_placeholder;
 }
 
 - (void) mouseEntered: (NSEvent *) event

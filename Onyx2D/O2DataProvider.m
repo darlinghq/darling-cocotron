@@ -28,9 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation O2DataProvider
 
 - initWithData: (NSData *) data {
-    // Owned outright: a convenience constructor would also leave the stream (and the data or
-    // file it holds) in the autorelease pool until the pool drains, after the provider is gone.
-    _inputStream = [[NSInputStream alloc] initWithData: data];
+    _inputStream = [[NSInputStream inputStreamWithData: data] retain];
     [_inputStream open];
     _data = [data retain];
     _isDirectAccess = YES;
@@ -40,12 +38,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - initWithBytes: (const void *) bytes length: (size_t) length {
-    NSData *data = [[NSData alloc] initWithBytesNoCopy: (void *) bytes
+    NSData *data = [NSData dataWithBytesNoCopy: (void *) bytes
                                         length: length
                                   freeWhenDone: NO];
-    id result = [self initWithData: data];
-    [data release];
-    return result;
+    return [self initWithData: data];
 }
 
 - initWithFilename: (const char *) pathCString {
@@ -54,12 +50,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _path = [[[NSFileManager defaultManager]
             stringWithFileSystemRepresentation: pathCString
                                         length: len] copy];
-    if (![[NSFileManager defaultManager] isReadableFileAtPath: _path]) {
-        // A file that cannot be opened for reading gives no provider.
-        [self release];
-        return nil;
-    }
-    _inputStream = [[NSInputStream alloc] initWithFileAtPath: _path];
+    _inputStream = [[NSInputStream inputStreamWithFileAtPath: _path] retain];
     [_inputStream open];
     _data = nil;
     _isDirectAccess = NO;
@@ -69,14 +60,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - initWithURL: (NSURL *) url {
-    NSData *data = (url != nil) ? [[NSData alloc] initWithContentsOfURL: url] : nil;
-
-    if (data == nil) {
-        // Unreadable or missing file: CGDataProviderCreateWithURL returns NULL.
-        [self release];
-        return nil;
-    }
-
+    NSData *data = [[NSData alloc] initWithContentsOfURL: url];
     id result = [self initWithData: data];
 
     [data release];
@@ -88,55 +72,7 @@ O2DataProviderRef
 O2DataProviderCreateWithData(void *info, const void *data, size_t size,
                              O2DataProviderReleaseDataCallback releaseCallback)
 {
-    O2DataProvider *provider = [[O2DataProvider alloc] initWithBytes: data length: size];
-    if (provider != nil) {
-        provider->_releaseInfo = info;
-        provider->_releaseData = data;
-        provider->_releaseSize = size;
-        provider->_releaseCallback = releaseCallback;
-    }
-    return provider;
-}
-
-O2DataProviderRef O2DataProviderCreateSequential(void *info, const O2DataProviderSequentialCallbacks *callbacks) {
-    if (callbacks == NULL || callbacks->version != 0 || callbacks->getBytes == NULL)
-        return NULL;
-    O2DataProvider *provider = [[O2DataProvider alloc] init];
-    provider->_sequential = YES;
-    provider->_sequentialInfo = info;
-    provider->_sequentialCallbacks = *callbacks;
-    return provider;
-}
-
-// Reads the whole content through the callbacks: rewind, read until a call gives no bytes, rewind again.
-- (NSData *) _copySequentialContent {
-    if (_sequentialCallbacks.rewind != NULL)
-        _sequentialCallbacks.rewind(_sequentialInfo);
-    NSMutableData *content = [[NSMutableData alloc] init];
-    unsigned char buffer[8192];
-    for (;;) {
-        size_t count = _sequentialCallbacks.getBytes(_sequentialInfo, buffer, sizeof(buffer));
-        if (count == 0)
-            break;
-        if (count > sizeof(buffer))
-            count = sizeof(buffer);
-        [content appendBytes: buffer length: count];
-    }
-    if (_sequentialCallbacks.rewind != NULL)
-        _sequentialCallbacks.rewind(_sequentialInfo);
-    return content;
-}
-
-// Direct access to the content of a sequential provider: it is read once, on first use.
-- (void) _materialize {
-    if (!_sequential || _data != nil)
-        return;
-    _data = [self _copySequentialContent];
-    _inputStream = [[NSInputStream alloc] initWithData: _data];
-    [_inputStream open];
-    _isDirectAccess = YES;
-    _bytes = [_data bytes];
-    _length = [_data length];
+    return [[O2DataProvider alloc] initWithBytes: data length: size];
 }
 
 O2DataProviderRef O2DataProviderCreateWithCFData(CFDataRef data) {
@@ -161,15 +97,8 @@ void O2DataProviderRelease(O2DataProviderRef self) {
 }
 
 CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
-    // CGDataProviderCopyData returns NULL for a NULL provider.
-    if (self == NULL)
-        return NULL;
-    // Every copy of a sequential provider's data is a fresh pass over the callbacks.
-    if (self->_sequential)
-        return (CFDataRef) [self _copySequentialContent];
     if (self->_data != nil)
-        return (CFDataRef) [[NSData alloc] initWithBytes: [self->_data bytes]
-                                                length: [self->_data length]];
+        return (CFDataRef)[self->_data copy];
     else
         return (CFDataRef) [[NSData alloc] initWithContentsOfFile: self->_path];
 }
@@ -179,10 +108,6 @@ CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
     [_inputStream release];
     [_data release];
     [_path release];
-    if (_releaseCallback != NULL)
-        _releaseCallback(_releaseInfo, _releaseData, _releaseSize);
-    if (_sequential && _sequentialCallbacks.releaseInfo != NULL)
-        _sequentialCallbacks.releaseInfo(_sequentialInfo);
     [super dealloc];
 }
 
@@ -191,32 +116,26 @@ CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
 }
 
 - (NSInputStream *) inputStream {
-    [self _materialize];
     return _inputStream;
 }
 
 - (BOOL) isDirectAccess {
-    [self _materialize];
     return _isDirectAccess;
 }
 
 - (NSData *) data {
-    [self _materialize];
     return _data;
 }
 
 - (const void *) bytes {
-    [self _materialize];
     return _bytes;
 }
 
 - (size_t) length {
-    [self _materialize];
     return _length;
 }
 
 - (void) rewind {
-    [self _materialize];
     NSNumber *number = [[NSNumber alloc] initWithInt: 0];
 
     [_inputStream setProperty: number forKey: NSStreamFileCurrentOffsetKey];
@@ -225,7 +144,6 @@ CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
 }
 
 - (NSInteger) getBytes: (void *) bytes range: (NSRange) range {
-    [self _materialize];
     if (_data != nil) {
         NSUInteger length = [_data length];
 

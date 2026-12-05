@@ -18,25 +18,38 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSClipView.h>
-#import "NSCoder+AppKit.h"
 #import <AppKit/NSColor.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSScrollView.h>
-#import <AppKit/NSScroller.h>
 #import <Foundation/NSKeyedArchiver.h>
-
-@interface NSView (NSClipViewInvalidRects)
-- (BOOL) _hasOnlyPartialInvalidRects;
-- (void) _clipInvalidRectsToRect: (NSRect) clipRect;
-@end
 
 @implementation NSClipView
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+
+    if (![coder allowsKeyedCoding]) {
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"TODO: support unkeyed encoding in NSClipView"];
+        return;
+    }
+
+    unsigned flags = _drawsBackground ? 0x04 : 0;
+    [coder encodeInt: (int) flags forKey: @"NScvFlags"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBGColor"];
+    [coder encodeObject: _docView forKey: @"NSDocView"];
+    [coder encodeObject: _documentCursor forKey: @"NSDocumentCursor"];
+    [coder encodeBool: _copiesOnScroll forKey: @"NSCopiesOnScroll"];
+    [coder encodeBool: _automaticallyAdjustsContentInsets
+               forKey: @"NSAutomaticallyAdjustsContentInsets"];
+    [coder encodeDouble: _contentInsets.top forKey: @"NSContentInsetTop"];
+    [coder encodeDouble: _contentInsets.left forKey: @"NSContentInsetLeft"];
+    [coder encodeDouble: _contentInsets.bottom
+                 forKey: @"NSContentInsetBottom"];
+    [coder encodeDouble: _contentInsets.right forKey: @"NSContentInsetRight"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -46,13 +59,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
         unsigned flags = [keyed decodeIntForKey: @"NScvFlags"];
 
-        NS_EXTRA(NSClipView, self)->_drawsBackground = (flags & 0x04) ? YES : NO;
+        _drawsBackground = (flags & 0x04) ? YES : NO;
         _backgroundColor = [[keyed decodeObjectForKey: @"NSBGColor"] retain];
         _docView = [[keyed decodeObjectForKey: @"NSDocView"] retain];
-        NS_EXTRA(NSClipView, self)->_automaticallyAdjustsContentInsets =
+        _documentCursor =
+                [[keyed decodeObjectForKey: @"NSDocumentCursor"] retain];
+        _copiesOnScroll = [keyed decodeBoolForKey: @"NSCopiesOnScroll"];
+        _automaticallyAdjustsContentInsets =
                 [keyed containsValueForKey: @"NSAutomaticallyAdjustsContentInsets"]
-                        ? [keyed decodeBoolForKey: @"NSAutomaticallyAdjustsContentInsets"]
+                        ? [keyed decodeBoolForKey:
+                                      @"NSAutomaticallyAdjustsContentInsets"]
                         : YES;
+        _contentInsets.top = [keyed decodeDoubleForKey: @"NSContentInsetTop"];
+        _contentInsets.left =
+                [keyed decodeDoubleForKey: @"NSContentInsetLeft"];
+        _contentInsets.bottom =
+                [keyed decodeDoubleForKey: @"NSContentInsetBottom"];
+        _contentInsets.right =
+                [keyed decodeDoubleForKey: @"NSContentInsetRight"];
 
         if (_docView != nil)
             [[NSNotificationCenter defaultCenter]
@@ -66,85 +90,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                        name: NSViewBoundsDidChangeNotification
                      object: _docView];
     } else {
-        // Layouts per class version as recorded from Mac archives, with the same grouping
-        // of the decode calls. From version 17 the document view, background colour and
-        // document cursor come first (as one object, then a group of two from 41, as
-        // three objects before), then bytes: one of unknown meaning, one that is set when
-        // the view does not copy on scroll and, from 18, one that is set when the view
-        // draws its background (always drawn at 17). Versions 4 to 16 have a group of
-        // document view, background colour, a short and the cursor; versions 0 to 3 are
-        // read and kept only in their sequence (their values are not interpreted).
-        NSInteger version = [coder versionForClassName: @"NSClipView"];
-        id docView = nil, background = nil, cursor = nil;
-        char unknownByte = 0, noCopy = 0, drawsBackground = 1;
-
-        [self setAutoresizesSubviews: YES];
-
-        if (version >= 41) {
-            docView = [[coder decodeObject] retain];
-            [coder decodeValuesOfObjCTypes: "@@ccc", &background, &cursor, &unknownByte, &noCopy, &drawsBackground];
-        } else if (version >= 17) {
-            docView = [[coder decodeObject] retain];
-            background = [[coder decodeObject] retain];
-            cursor = [[coder decodeObject] retain];
-            [coder decodeValuesOfObjCTypes: "c", &unknownByte];
-            [coder decodeValuesOfObjCTypes: "c", &noCopy];
-            if (version >= 18) {
-                [coder decodeValuesOfObjCTypes: "c", &drawsBackground];
-            }
-        } else if (version >= 4) {
-            short unknownShort = 0;
-            [coder decodeValuesOfObjCTypes: "@@s@", &docView, &background, &unknownShort, &cursor];
-        } else {
-            // Values of unknown meaning.
-            float unknownFloat = 0;
-            short unknownShort = 0;
-            char unknownChar = 0;
-            id unknownObject = nil;
-            if (version == 0) {
-                [coder decodeValuesOfObjCTypes: "fc", &unknownFloat, &unknownChar];
-            } else {
-                [coder decodeValuesOfObjCTypes: "@fs", &unknownObject, &unknownFloat, &unknownShort];
-                [unknownObject release];
-                if (version >= 2) {
-                    [coder decodeNXColor];
-                }
-                if (version >= 3) {
-                    unknownObject = nil;
-                    [coder decodeValuesOfObjCTypes: "@", &unknownObject];
-                    [unknownObject release];
-                }
-            }
-        }
-
-        if ([background isKindOfClass: [NSColor class]]) {
-            _backgroundColor = background;
-        } else {
-            [background release];
-            _backgroundColor = [[NSColor controlBackgroundColor] retain];
-        }
-        if ([cursor isKindOfClass: [NSCursor class]]) {
-            _documentCursor = cursor;
-        } else {
-            [cursor release];
-        }
-        NS_EXTRA(NSClipView, self)->_copiesOnScroll = noCopy ? NO : YES;
-        NS_EXTRA(NSClipView, self)->_drawsBackground = drawsBackground ? YES : NO;
-
-        // The document view is already a subview from NSView decoding.
-        if ([docView isKindOfClass: [NSView class]]) {
-            _docView = docView;
-            [[NSNotificationCenter defaultCenter] addObserver: self
-                                                     selector: @selector(viewFrameChanged:)
-                                                         name: NSViewFrameDidChangeNotification
-                                                       object: _docView];
-            [[NSNotificationCenter defaultCenter] addObserver: self
-                                                     selector: @selector(viewBoundsChanged:)
-                                                         name: NSViewBoundsDidChangeNotification
-                                                       object: _docView];
-        } else {
-            [docView release];
-        }
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
     return self;
 }
@@ -152,43 +100,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
     _backgroundColor = [[NSColor controlBackgroundColor] retain];
-    NS_EXTRA(NSClipView, self)->_copiesOnScroll = YES;
-    NS_EXTRA(NSClipView, self)->_drawsBackground = YES;
-    NS_EXTRA(NSClipView, self)->_automaticallyAdjustsContentInsets = YES;
+    _drawsBackground = YES;
+    _automaticallyAdjustsContentInsets = YES;
     return self;
 }
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_backgroundColor release];
+    [_documentCursor release];
     [_docView release];
-    NS_EXTRA_FREE(NSClipView, self);
     [super dealloc];
 }
 
 - (BOOL) drawsBackground {
-    return NS_EXTRA(NSClipView, self)->_drawsBackground;
-}
-
-// Stored only: document view layout doesn't apply content insets yet.
-- (BOOL) automaticallyAdjustsContentInsets {
-    return NS_EXTRA(NSClipView, self)->_automaticallyAdjustsContentInsets;
-}
-
-- (void) setAutomaticallyAdjustsContentInsets: (BOOL) value {
-    NS_EXTRA(NSClipView, self)->_automaticallyAdjustsContentInsets = value;
-}
-
-- (NSEdgeInsets) contentInsets {
-    return NS_EXTRA(NSClipView, self)->_contentInsets;
-}
-
-- (void) setContentInsets: (NSEdgeInsets) insets {
-    NS_EXTRA(NSClipView, self)->_contentInsets = insets;
+    return _drawsBackground;
 }
 
 - (BOOL) copiesOnScroll {
-    return NS_EXTRA(NSClipView, self)->_copiesOnScroll;
+    return _copiesOnScroll;
 }
 
 - (NSColor *) backgroundColor {
@@ -204,12 +134,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setDrawsBackground: (BOOL) value {
-    NS_EXTRA(NSClipView, self)->_drawsBackground = value;
+    _drawsBackground = value;
     [self setNeedsDisplay: YES];
 }
 
 - (void) setCopiesOnScroll: (BOOL) value {
-    NS_EXTRA(NSClipView, self)->_copiesOnScroll = value;
+    _copiesOnScroll = value;
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
@@ -222,7 +152,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     value = [value retain];
     [_documentCursor release];
     _documentCursor = value;
-    NSUnimplementedMethod();
+    [self discardCursorRects];
+    if (_documentCursor != nil)
+        [self addCursorRect: [self bounds] cursor: _documentCursor];
 }
 
 - (void) setDocumentView: (NSView *) view {
@@ -259,86 +191,112 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
-// The document view's frame, with a side that is shorter than the clip view's bounds made as long as
-// that side; a scroll view measures its knobs against this and the clip view's bounds.
 - (NSRect) documentRect {
-    // GUESS: with no document view there is no frame to adjust, so the rectangle is empty.
-    if (_docView == nil)
-        return NSZeroRect;
-
-    NSRect result = [_docView frame];
-    NSSize size = [self bounds].size;
-
-    result.size.width = MAX(result.size.width, size.width);
-    result.size.height = MAX(result.size.height, size.height);
-    return result;
+    return _docView != nil ? [_docView frame] : NSZeroRect;
 }
 
 - (NSRect) documentVisibleRect {
     return [self convertRect: [self bounds] toView: _docView];
 }
 
-// One axis of -constrainScrollPoint:. The content insets extend the document on both sides: the
-// clip view scrolls until the document's edge is the inset away from its own, so with a leading
-// inset the bounds origin goes below the document's.
-// Test: tests/appkit-clipview-content-insets-scroll-range.m
-static CGFloat constrainedScrollOrigin(CGFloat origin, CGFloat length, CGFloat documentMin, CGFloat documentMax,
-                                       CGFloat insetBefore, CGFloat insetAfter) {
-    CGFloat lowest = documentMin - insetBefore;
-    CGFloat highest = documentMax + insetAfter - length;
-
-    if (highest < lowest || origin < lowest)
-        return lowest;
-    return MIN(origin, highest);
-}
-
 - (NSPoint) constrainScrollPoint: (NSPoint) point {
     NSRect bounds = [self bounds];
     NSRect docFrame = [[self documentView] frame];
-    NSEdgeInsets insets = NS_EXTRA(NSClipView, self)->_contentInsets;
-    BOOL flipped = [self isFlipped];
 
-    point.x = constrainedScrollOrigin(point.x, bounds.size.width, NSMinX(docFrame), NSMaxX(docFrame), insets.left,
-                                      insets.right);
-    point.y = constrainedScrollOrigin(point.y, bounds.size.height, NSMinY(docFrame), NSMaxY(docFrame),
-                                      flipped ? insets.top : insets.bottom, flipped ? insets.bottom : insets.top);
+    if (point.y < docFrame.origin.y)
+        point.y = docFrame.origin.y;
+
+    if (point.x < docFrame.origin.x)
+        point.x = docFrame.origin.x;
+
+    if (docFrame.size.height < bounds.size.height)
+        point.y = docFrame.origin.y;
+    else if (point.y + bounds.size.height > NSMaxY(docFrame))
+        point.y = NSMaxY(docFrame) - bounds.size.height;
+
+    if (docFrame.size.width < bounds.size.width)
+        point.x = docFrame.origin.x;
+    else if (point.x + bounds.size.width > NSMaxX(docFrame))
+        point.x = NSMaxX(docFrame) - bounds.size.width;
+
     return point;
 }
 
 - (NSRect) constrainBoundsRect: (NSRect) proposedBounds {
-    proposedBounds.origin = [self constrainScrollPoint: proposedBounds.origin];
+    NSRect bounds = [self bounds];
+
+    // Constrain the origin as -constrainScrollPoint: does, keeping the
+    // proposed size; the origin is clamped against the document frame for the
+    // proposed size.
+    NSRect docFrame = [[self documentView] frame];
+    NSPoint point = proposedBounds.origin;
+
+    if (docFrame.size.height < proposedBounds.size.height)
+        point.y = docFrame.origin.y;
+    else {
+        if (point.y < docFrame.origin.y)
+            point.y = docFrame.origin.y;
+        if (point.y + proposedBounds.size.height > NSMaxY(docFrame))
+            point.y = NSMaxY(docFrame) - proposedBounds.size.height;
+    }
+
+    if (docFrame.size.width < proposedBounds.size.width)
+        point.x = docFrame.origin.x;
+    else {
+        if (point.x < docFrame.origin.x)
+            point.x = docFrame.origin.x;
+        if (point.x + proposedBounds.size.width > NSMaxX(docFrame))
+            point.x = NSMaxX(docFrame) - proposedBounds.size.width;
+    }
+
+    if (_docView == nil)
+        return bounds;
+
+    proposedBounds.origin = point;
     return proposedBounds;
+}
+
+- (NSEdgeInsets) contentInsets {
+    return _contentInsets;
+}
+
+- (void) setContentInsets: (NSEdgeInsets) insets {
+    _contentInsets = insets;
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) automaticallyAdjustsContentInsets {
+    return _automaticallyAdjustsContentInsets;
+}
+
+- (void) setAutomaticallyAdjustsContentInsets: (BOOL) value {
+    _automaticallyAdjustsContentInsets = value;
 }
 
 - (NSPoint) _scrollPoint {
     return [self bounds].origin;
 }
 
-static void _syncScrollView(NSClipView *self) {
-    NSScrollView *sv = [[self superview] isKindOfClass: [NSScrollView class]]
-            ? (NSScrollView *) [self superview]
-            : nil;
-    BOOL vHiddenBefore = sv != nil ? [[sv verticalScroller] isHidden] : NO;
-    BOOL hHiddenBefore = sv != nil ? [[sv horizontalScroller] isHidden] : NO;
-
+- (void) viewBoundsChanged: (NSNotification *) note {
     [self scrollToPoint: [self _scrollPoint]];
 
-    if (sv == nil)
-        return;
-
-    [sv reflectScrolledClipView: self];
-    if ([sv autohidesScrollers] &&
-        ([[sv verticalScroller] isHidden] != vHiddenBefore ||
-         [[sv horizontalScroller] isHidden] != hHiddenBefore))
-        [sv tile];
-}
-
-- (void) viewBoundsChanged: (NSNotification *) note {
-    _syncScrollView(self);
+    // Be sure our scrollbars are in sync with the new docview bounds
+    if ([[self superview] isKindOfClass: [NSScrollView class]]) {
+        NSScrollView *sv = (NSScrollView *) [self superview];
+        [sv tile]; // tiling might be needed if autohide scrollers is enabled
+        [sv reflectScrolledClipView: self];
+    }
 }
 
 - (void) viewFrameChanged: (NSNotification *) note {
-    _syncScrollView(self);
+    [self scrollToPoint: [self _scrollPoint]];
+
+    // Be sure our scrollbars are in sync with the new docview frame
+    if ([[self superview] isKindOfClass: [NSScrollView class]]) {
+        NSScrollView *sv = (NSScrollView *) [self superview];
+        [sv tile]; // tiling might be needed if autohide scrollers is enabled
+        [sv reflectScrolledClipView: self];
+    }
 
     // if the docview doesn't completely fill the clip view, we need a redraw
     // because some of our content has been revealed
@@ -349,30 +307,8 @@ static void _syncScrollView(NSClipView *self) {
     }
 }
 
-static BOOL hasOverlappingSiblingAbove(NSView *view) {
-    NSRect visible = [view visibleRect];
-    for (NSView *v = view; [v superview] != nil; v = [v superview]) {
-        NSView *superview = [v superview];
-        NSArray *siblings = [superview subviews];
-        NSUInteger idx = [siblings indexOfObjectIdenticalTo: v];
-        if (idx == NSNotFound)
-            continue;
-        NSRect rectInSuper = [view convertRect: visible toView: superview];
-        for (NSUInteger i = idx + 1; i < [siblings count]; i++) {
-            NSView *sib = [siblings objectAtIndex: i];
-            if (![sib isHidden] && NSIntersectsRect(rectInSuper, [sib frame]))
-                return YES;
-        }
-    }
-    return NO;
-}
-
 - (BOOL) isOpaque {
-    if (!NS_EXTRA(NSClipView, self)->_drawsBackground || _backgroundColor == nil)
-        return NO;
-    NSColor *resolved = [(id)_backgroundColor _resolvedColor];
-    return resolved != nil && [resolved type] != NSColorTypePattern &&
-           [resolved alphaComponent] >= 1.;
+    return _drawsBackground && [_backgroundColor alphaComponent] >= 1.;
 }
 
 - (BOOL) isFlipped {
@@ -389,9 +325,9 @@ static BOOL hasOverlappingSiblingAbove(NSView *view) {
             return;
     }
 
-    if ([self drawsBackground] && _backgroundColor != nil) {
+    if ([self drawsBackground]) {
         [_backgroundColor setFill];
-        NSRectFillUsingOperation(rect, NSCompositeSourceOver);
+        NSRectFill(rect);
     }
 }
 
@@ -444,60 +380,41 @@ static BOOL hasOverlappingSiblingAbove(NSView *view) {
     point = [self constrainScrollPoint: point];
     // Not need for more work and a full redislay if we don't really scroll
     if (!NSEqualPoints(point, _bounds.origin)) {
-        NSRect oldBounds = _bounds;
-        NSRect oldVisible = [self visibleRect];
-        CGFloat dx = oldBounds.origin.x - point.x;
-        CGFloat dy = oldBounds.origin.y - point.y;
-        NSRect newBounds = NSMakeRect(point.x, point.y, oldBounds.size.width, oldBounds.size.height);
-        NSRect newVisible = NSMakeRect(oldVisible.origin.x - dx, oldVisible.origin.y - dy,
-                                       oldVisible.size.width, oldVisible.size.height);
-        NSRect overlap = NSIntersectionRect(oldVisible, newVisible);
-        BOOL didCopy = NO;
-
-        BOOL canReusePartial = ![self needsDisplay] || ([self isOpaque] && [self _hasOnlyPartialInvalidRects]);
-        if (NS_EXTRA(NSClipView, self)->_copiesOnScroll &&
-            _layer == nil &&
-            !NSIsEmptyRect(overlap) &&
-            canReusePartial &&
-            dx == floor(dx) && dy == floor(dy) &&
-            NSEqualSizes(oldBounds.size, _frame.size) &&
-            ([self isOpaque] || ([[self documentView] isOpaque] && NSContainsRect([_docView frame], overlap))) &&
-            !hasOverlappingSiblingAbove(self) &&
-            [self canDraw]) {
-            [self scrollRect: overlap by: NSMakeSize(dx, dy)];
-            didCopy = YES;
-        }
-
         [self setBoundsOrigin: point];
-
-        if (didCopy) {
-            if ([self needsDisplay])
-                [self _clipInvalidRectsToRect: newVisible];
-            if (point.y > oldBounds.origin.y) {
-                NSRect strip = NSMakeRect(newVisible.origin.x, NSMaxY(oldVisible),
-                                          newVisible.size.width, point.y - oldBounds.origin.y);
-                [self setNeedsDisplayInRect: NSIntersectionRect(strip, newVisible)];
-            } else if (point.y < oldBounds.origin.y) {
-                NSRect strip = NSMakeRect(newVisible.origin.x, newVisible.origin.y,
-                                          newVisible.size.width, oldBounds.origin.y - point.y);
-                [self setNeedsDisplayInRect: NSIntersectionRect(strip, newVisible)];
-            }
-            if (point.x > oldBounds.origin.x) {
-                NSRect strip = NSMakeRect(NSMaxX(oldVisible), newVisible.origin.y,
-                                          point.x - oldBounds.origin.x, newVisible.size.height);
-                [self setNeedsDisplayInRect: NSIntersectionRect(strip, newVisible)];
-            } else if (point.x < oldBounds.origin.x) {
-                NSRect strip = NSMakeRect(newVisible.origin.x, newVisible.origin.y,
-                                          oldBounds.origin.x - point.x, newVisible.size.height);
-                [self setNeedsDisplayInRect: NSIntersectionRect(strip, newVisible)];
-            }
-        } else {
-            [self setNeedsDisplay: YES];
-        }
+        [self setNeedsDisplay: YES];
 
         if ([[self superview] isKindOfClass: [NSScrollView class]])
             [[self superview] reflectScrolledClipView: self];
     }
+}
+
+@end
+
+// Private AppKit API that Xcode's source editor calls. Darling scrolls
+// without animation, so a scroll is never in flight.
+@implementation NSClipView (XcodePrivate)
+
+- (BOOL) _isAnimatingScroll {
+    return NO;
+}
+
+- (NSPoint) _animatingScrollTargetOrigin {
+    return [self bounds].origin;
+}
+
+- (void) _scrollTo: (NSPoint) point
+         animateScroll: (BOOL) animate
+    flashScrollerKnobs: (BOOL) flash
+{
+    [self scrollToPoint: point];
+    [[self enclosingScrollView] reflectScrolledClipView: self];
+}
+
+// Scroll points are always constrained to the document.
+- (void) _setDontConstrainScroll: (BOOL) dontConstrain {
+}
+
+- (void) _setCanAnimateScrolls: (BOOL) canAnimate {
 }
 
 @end

@@ -17,74 +17,65 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
-#import <AppKit/NSNib.h>
 #import <AppKit/NSResponder.h>
-#import <AppKit/NSStoryboardSegue.h>
 
-@class NSWindow, NSDocument, NSStoryboard, NSViewController;
+@class NSWindow, NSDocument, NSViewController, NSStoryboard;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x28, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
-NS_ASSUME_NONNULL_BEGIN
-
-@interface NSWindowController : NSResponder <NSSeguePerforming> {
+@interface NSWindowController : NSResponder {
+    // AppKit keeps rarely used state, such as the nib-binding unbinder
+    // ("autounbinder"), in an object here. Darling has none (nil); Xcode's
+    // DVTKit reads the ivar through the runtime and asserts that it exists.
+    id _moreVars;
     NSWindow *_window;
     NSString *_nibName;
-    NSDocument *_document;
-    NSArray *_topLevelObjects;
+    NSString *_nibPath;
     id _owner;
-    NS_LEGACY_IVAR_PAD(_NSWindowControllerReserved1, 4)
+    NSDocument *_document;
+    BOOL _shouldCloseDocument;
+    BOOL _shouldCascadeWindows;
     NSString *_windowFrameAutosaveName;
-    NS_EXTRA_IVARS_BEGIN(NSWindowController)
-        id _moreVars; // opaque runtime slot; not owned or released by -dealloc
-        NSString *_nibPath;
-        BOOL _shouldCloseDocument;
-        BOOL _shouldCascadeWindows;
-        NSStoryboard *_storyboard;
-        BOOL _loadingWindowLifecycle;
-        BOOL _loadingWindowNib;
-    NS_EXTRA_IVARS_END(NSWindowController)
+    NSArray *_topLevelObjects;
+    NSViewController *_darlingContentViewController;
 }
 
-- (instancetype) initWithWindow: (nullable NSWindow *) window;
-- (instancetype) initWithWindowNibName: (NSNibName) nibName;
-- (instancetype) initWithWindowNibName: (NSNibName) nibName owner: (id) owner;
-- (instancetype) initWithWindowNibPath: (NSString *) nibPath owner: (id) owner;
+- initWithWindow: (NSWindow *) window;
+- initWithWindowNibName: (NSString *) nibName;
+- initWithWindowNibName: (NSString *) nibName owner: owner;
+- initWithWindowNibPath: (NSString *) nibPath owner: owner;
 
-@property(nullable, readonly, strong) NSStoryboard *storyboard;
-
-// Loads the window first if it isn't loaded and a nib name is set, as
-// subclasses that build the window in -loadWindow rely on.
-@property(nullable, nonatomic, retain) NSWindow *window;
-@property (nullable, retain) NSViewController *contentViewController;
+- (NSWindow *) window;
+- (void) setWindow: (NSWindow *) window;
 
 - (BOOL) isWindowLoaded;
 - (void) loadWindow;
 - (void) windowWillLoad;
 - (void) windowDidLoad;
 
-- (void) showWindow: (nullable id) sender;
+- (void) showWindow: sender;
 
-- (void) setDocument: (null_unspecified NSDocument *) document;
-- (nullable id) document;
+- (void) setDocument: (NSDocument *) document;
+- document;
 - (void) setDocumentEdited: (BOOL) flag;
 
 - (void) close;
-@property(nonatomic) BOOL shouldCloseDocument;
+- (BOOL) shouldCloseDocument;
+- (void) setShouldCloseDocument: (BOOL) flag;
 
-- (id) owner;
-@property (nullable, readonly, copy) NSNibName windowNibName;
-- (nullable NSString *) windowNibPath;
+- owner;
+- (NSString *) windowNibName;
+- (NSString *) windowNibPath;
 
-@property(nonatomic) BOOL shouldCascadeWindows;
+- (void) setShouldCascadeWindows: (BOOL) flag;
+- (BOOL) shouldCascadeWindows;
 
-@property(null_unspecified, nonatomic, copy) NSString *windowFrameAutosaveName;
+- (void) setWindowFrameAutosaveName: (NSString *) name;
+- (NSString *) windowFrameAutosaveName;
 
 - (void) synchronizeWindowTitleWithDocumentName;
 - (NSString *) windowTitleForDocumentDisplayName: (NSString *) displayName;
 
-@end
+- (NSViewController *) contentViewController;
+- (void) setContentViewController: (NSViewController *) viewController;
+- (NSStoryboard *) storyboard;
 
-NS_ASSUME_NONNULL_END
+@end

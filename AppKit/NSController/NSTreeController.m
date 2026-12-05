@@ -18,127 +18,50 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTreeController.h>
-#import <AppKit/NSTreeNode.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSIndexPath.h>
+#import <Foundation/NSKeyValueCoding.h>
 #import <Foundation/NSKeyValueObserving.h>
+#import <Foundation/NSSet.h>
 #import <Foundation/NSSortDescriptor.h>
-
-@interface NSObjectController (private)
-- (void) _selectionWillChange;
-- (void) _selectionDidChange;
-@end
-
-@interface NSTreeController (private)
-- (NSArray *) _childNodesOfNode: (NSTreeNode *) node;
-- (BOOL) _isLeafNode: (NSTreeNode *) node;
-- (NSIndexPath *) _indexPathOfObject: (id) object below: (NSTreeNode *) node;
-@end
-
-// Builds its children from the controller's key paths the first time they are asked for.
-@interface _NSTreeControllerNode : NSTreeNode {
-    NSTreeController *_controller;
-    BOOL _childNodesLoaded;
-}
-- (instancetype) initWithRepresentedObject: (id) object
-                                controller: (NSTreeController *) controller;
-- (void) _detachController;
-@end
-
-@implementation _NSTreeControllerNode
-
-- (instancetype) initWithRepresentedObject: (id) object
-                                controller: (NSTreeController *) controller
-{
-    if ((self = [super initWithRepresentedObject: object]))
-        _controller = controller;
-    return self;
-}
-
-- (NSArray *) childNodes {
-    if (!_childNodesLoaded && _controller != nil) {
-        _childNodesLoaded = YES;
-        _childNodes = [[_controller _childNodesOfNode: self] mutableCopy];
-        for (_NSTreeControllerNode *child in _childNodes)
-            child->_parentNode = self;
-    }
-    return [super childNodes];
-}
-
-- (BOOL) isLeaf {
-    return _controller ? [_controller _isLeafNode: self] : [super isLeaf];
-}
-
-// Views can keep nodes alive after their controller is gone.
-- (void) _detachController {
-    _controller = nil;
-    for (_NSTreeControllerNode *child in _childNodes)
-        [child _detachController];
-}
-
-@end
+#import <Foundation/NSString.h>
 
 @implementation NSTreeController
 
-+ (void) initialize {
-    [self setKeys: [NSArray arrayWithObjects: @"content", nil]
-            triggerChangeNotificationsForDependentKey: @"contentArray"];
-    NSArray *selectionKeys = [NSArray
-            arrayWithObjects: @"content", @"selectionIndexPaths", nil];
-    [self setKeys: selectionKeys
-            triggerChangeNotificationsForDependentKey: @"selectionIndexPath"];
-    [self setKeys: selectionKeys
-            triggerChangeNotificationsForDependentKey: @"selectedObjects"];
-    [self setKeys: selectionKeys
-            triggerChangeNotificationsForDependentKey: @"selectedNodes"];
+- (void) _treeControllerDefaults {
+    _avoidsEmptySelection = YES;
+    if (_sortDescriptors == nil)
+        _sortDescriptors = [[NSArray alloc] init];
+    if (_selectionIndexPaths == nil)
+        _selectionIndexPaths = [[NSArray alloc] init];
 }
 
-- (id) init {
-    return [self initWithContent: nil];
+- init {
+    if ((self = [super init])) {
+        [self _treeControllerDefaults];
+    }
+    return self;
 }
 
 - (id) initWithContent: (id) content {
     if ((self = [super initWithContent: content])) {
-        _avoidsEmptySelection = YES;
-        _preservesSelection = YES;
-        _selectsInsertedObjects = YES;
-        _selectionIndexPaths = [[NSArray alloc] init];
-        [self setContent: content];
+        [self _treeControllerDefaults];
     }
     return self;
 }
 
-- (id) initWithCoder: (NSCoder *) coder {
-    if (![coder allowsKeyedCoding]) {
-        // Nothing follows the object controller part in NSArchiver data.
-        if ((self = [super initWithCoder: coder]))
-            _selectionIndexPaths = [[NSArray alloc] init];
-        return self;
-    }
+- initWithCoder: (NSCoder *) coder {
     if ((self = [super initWithCoder: coder])) {
-        _childrenKeyPath =
-                [[coder decodeObjectForKey: @"NSTreeContentChildrenKey"] copy];
-        _countKeyPath =
-                [[coder decodeObjectForKey: @"NSTreeContentCountKey"] copy];
-        _leafKeyPath = [[coder decodeObjectForKey: @"NSTreeContentLeafKey"] copy];
-        _avoidsEmptySelection =
-                [coder decodeBoolForKey: @"NSAvoidsEmptySelection"];
-        _preservesSelection = [coder decodeBoolForKey: @"NSPreservesSelection"];
-        _selectsInsertedObjects =
-                [coder decodeBoolForKey: @"NSSelectsInsertedObjects"];
-        _alwaysUsesMultipleValuesMarker =
-                [coder decodeBoolForKey: @"NSAlwaysUsesMultipleValuesMarker"];
-        _selectionIndexPaths = [[NSArray alloc] init];
-        [self rearrangeObjects];
+        [self _treeControllerDefaults];
     }
     return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
 }
 
 - copyWithZone: (NSZone *) zone {
-    NSUnimplementedMethod();
     return [self retain];
 }
 
@@ -147,21 +70,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_countKeyPath release];
     [_leafKeyPath release];
     [_sortDescriptors release];
+    [_arrangedObjects release];
     [_selectionIndexPaths release];
-    [(_NSTreeControllerNode *) _arrangedRoot _detachController];
-    [_arrangedRoot release];
     [super dealloc];
 }
 
-#pragma mark Key paths and flags
+#pragma mark Key paths
 
 - (NSString *) childrenKeyPath {
     return _childrenKeyPath;
 }
 
-- (void) setChildrenKeyPath: (NSString *) keyPath {
-    [_childrenKeyPath autorelease];
-    _childrenKeyPath = [keyPath copy];
+- (void) setChildrenKeyPath: (NSString *) path {
+    path = [path copy];
+    [_childrenKeyPath release];
+    _childrenKeyPath = path;
     [self rearrangeObjects];
 }
 
@@ -169,29 +92,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _countKeyPath;
 }
 
-- (void) setCountKeyPath: (NSString *) keyPath {
-    [_countKeyPath autorelease];
-    _countKeyPath = [keyPath copy];
-    [self rearrangeObjects];
-}
-
 - (NSString *) leafKeyPath {
     return _leafKeyPath;
 }
 
-- (void) setLeafKeyPath: (NSString *) keyPath {
-    [_leafKeyPath autorelease];
-    _leafKeyPath = [keyPath copy];
-    [self rearrangeObjects];
-}
+#pragma mark Sorting
 
 - (NSArray *) sortDescriptors {
     return _sortDescriptors;
 }
 
 - (void) setSortDescriptors: (NSArray *) descriptors {
-    [_sortDescriptors autorelease];
-    _sortDescriptors = [descriptors copy];
+    descriptors = [descriptors copy];
+    [self willChangeValueForKey: @"sortDescriptors"];
+    [_sortDescriptors release];
+    _sortDescriptors = descriptors != nil ? descriptors : [[NSArray alloc] init];
+    [self didChangeValueForKey: @"sortDescriptors"];
     [self rearrangeObjects];
 }
 
@@ -203,205 +119,230 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _avoidsEmptySelection = flag;
 }
 
-- (BOOL) preservesSelection {
-    return _preservesSelection;
+#pragma mark Tree access
+
+- (NSArray *) _arrange: (NSArray *) objects {
+    if (objects == nil)
+        return [NSArray array];
+    if ([_sortDescriptors count] > 0)
+        return [objects sortedArrayUsingDescriptors: _sortDescriptors];
+    return objects;
 }
 
-- (void) setPreservesSelection: (BOOL) flag {
-    _preservesSelection = flag;
+- (NSArray *) _rootObjects {
+    id content = [self content];
+    if (content == nil)
+        return [NSArray array];
+    if ([content isKindOfClass: [NSArray class]])
+        return content;
+    return [NSArray arrayWithObject: content];
 }
 
-- (BOOL) selectsInsertedObjects {
-    return _selectsInsertedObjects;
+- (NSArray *) _childrenOfObject: (id) object {
+    if (_childrenKeyPath == nil || object == nil)
+        return [NSArray array];
+    id children = nil;
+    @try {
+        children = [object valueForKeyPath: _childrenKeyPath];
+    } @catch (NSException *e) {
+        children = nil;
+    }
+    if ([children isKindOfClass: [NSArray class]])
+        return children;
+    if ([children isKindOfClass: [NSSet class]])
+        return [children allObjects];
+    return [NSArray array];
 }
 
-- (void) setSelectsInsertedObjects: (BOOL) flag {
-    _selectsInsertedObjects = flag;
+- (id) _objectAtIndexPath: (NSIndexPath *) path {
+    NSUInteger i, count = [path length];
+    NSArray *level = [self _arrange: [self _rootObjects]];
+    id object = nil;
+
+    if (count == 0)
+        return nil;
+    for (i = 0; i < count; i++) {
+        NSUInteger index = [path indexAtPosition: i];
+        if (index >= [level count])
+            return nil;
+        object = [level objectAtIndex: index];
+        level = [self _arrange: [self _childrenOfObject: object]];
+    }
+    return object;
 }
 
-- (BOOL) alwaysUsesMultipleValuesMarker {
-    return _alwaysUsesMultipleValuesMarker;
-}
-
-- (void) setAlwaysUsesMultipleValuesMarker: (BOOL) flag {
-    _alwaysUsesMultipleValuesMarker = flag;
-}
-
-#pragma mark Content
-
-- (void) setContent: (id) content {
-    [super setContent: content];
-    [self rearrangeObjects];
-}
-
-// Target of the "contentArray" binding.
-- (void) _setContentArray: (id) content {
-    [self setContent: content];
-}
-
-- (id) _contentArray {
-    return [self content];
+- (NSMutableArray *) _mutableSiblingsForParentPath: (NSIndexPath *) parent {
+    // Returns a mutable proxy to the array that holds the objects at the
+    // level below parent (parent == nil or empty means the root level).
+    if ([parent length] == 0) {
+        id content = [self content];
+        if ([content isKindOfClass: [NSMutableArray class]])
+            return content;
+        NSMutableArray *roots =
+                [NSMutableArray arrayWithArray: [self _rootObjects]];
+        [self setContent: roots];
+        return roots;
+    }
+    id parentObject = [self _objectAtIndexPath: parent];
+    if (parentObject == nil || _childrenKeyPath == nil)
+        return nil;
+    return [parentObject mutableArrayValueForKeyPath: _childrenKeyPath];
 }
 
 - (id) arrangedObjects {
-    return [[_arrangedRoot retain] autorelease];
+    if (_arrangedObjects == nil)
+        _arrangedObjects = [[self _arrange: [self _rootObjects]] copy];
+    return _arrangedObjects;
 }
 
 - (void) rearrangeObjects {
-    NSMutableArray *oldPaths = [NSMutableArray array];
-    NSMutableArray *oldObjects = [NSMutableArray array];
-    if (_preservesSelection) {
-        for (NSIndexPath *path in _selectionIndexPaths) {
-            id object = [[_arrangedRoot descendantNodeAtIndexPath: path]
-                    representedObject];
-            if (object != nil) {
-                [oldPaths addObject: path];
-                [oldObjects addObject: object];
-            }
-        }
-    }
-    _NSTreeControllerNode *oldRoot = (_NSTreeControllerNode *) _arrangedRoot;
-
-    [self _selectionWillChange];
     [self willChangeValueForKey: @"arrangedObjects"];
-    _arrangedRoot = [[_NSTreeControllerNode alloc] initWithRepresentedObject: nil
-                                                                  controller: self];
+    [_arrangedObjects release];
+    _arrangedObjects = nil;
     [self didChangeValueForKey: @"arrangedObjects"];
-    [oldRoot _detachController];
-    [oldRoot autorelease];
-
-    NSMutableArray *paths = [NSMutableArray array];
-    NSUInteger i;
-    for (i = 0; i < [oldObjects count]; i++) {
-        id object = [oldObjects objectAtIndex: i];
-        NSIndexPath *path = [oldPaths objectAtIndex: i];
-        if ([[_arrangedRoot descendantNodeAtIndexPath: path] representedObject] !=
-            object)
-            path = [self _indexPathOfObject: object below: _arrangedRoot];
-        if (path != nil)
-            [paths addObject: path];
-    }
-    [self setSelectionIndexPaths: paths];
-    [self _selectionDidChange];
-}
-
-// Depth-first search by identity; used to keep the selected objects selected.
-- (NSIndexPath *) _indexPathOfObject: (id) object below: (NSTreeNode *) node {
-    for (NSTreeNode *child in [node childNodes]) {
-        if ([child representedObject] == object)
-            return [child indexPath];
-        NSIndexPath *path = [self _indexPathOfObject: object below: child];
-        if (path != nil)
-            return path;
-    }
-    return nil;
-}
-
-- (NSArray *) _childNodesOfNode: (NSTreeNode *) node {
-    NSArray *objects;
-
-    if (node == _arrangedRoot) {
-        id content = [self content];
-        if (content == nil)
-            objects = [NSArray array];
-        else if ([content isKindOfClass: [NSArray class]])
-            objects = content;
-        else
-            objects = [NSArray arrayWithObject: content];
-    } else if (_childrenKeyPath == nil ||
-               ((_leafKeyPath != nil || _countKeyPath != nil) &&
-                [self _isLeafNode: node])) {
-        return [NSArray array];
-    } else {
-        objects = [[node representedObject] valueForKeyPath: _childrenKeyPath];
-    }
-
-    if ([_sortDescriptors count] > 0)
-        objects = [objects sortedArrayUsingDescriptors: _sortDescriptors];
-
-    NSMutableArray *nodes = [NSMutableArray arrayWithCapacity: [objects count]];
-    for (id object in objects) {
-        _NSTreeControllerNode *child =
-                [[_NSTreeControllerNode alloc] initWithRepresentedObject: object
-                                                              controller: self];
-        [nodes addObject: child];
-        [child release];
-    }
-    return nodes;
-}
-
-- (BOOL) _isLeafNode: (NSTreeNode *) node {
-    if (node == _arrangedRoot)
-        return NO;
-    id object = [node representedObject];
-    if (_leafKeyPath != nil)
-        return [[object valueForKeyPath: _leafKeyPath] boolValue];
-    if (_countKeyPath != nil)
-        return [[object valueForKeyPath: _countKeyPath] integerValue] == 0;
-    return [[node childNodes] count] == 0;
 }
 
 #pragma mark Selection
 
+- (NSIndexPath *) selectionIndexPath {
+    return [_selectionIndexPaths count] > 0
+                   ? [_selectionIndexPaths objectAtIndex: 0]
+                   : nil;
+}
+
 - (NSArray *) selectionIndexPaths {
-    return [[_selectionIndexPaths retain] autorelease];
+    return _selectionIndexPaths != nil ? _selectionIndexPaths : [NSArray array];
 }
 
 - (BOOL) setSelectionIndexPaths: (NSArray *) indexPaths {
     if (indexPaths == nil)
         indexPaths = [NSArray array];
     if ([indexPaths count] == 0 && _avoidsEmptySelection &&
-        [[_arrangedRoot childNodes] count] > 0)
+        [[self _rootObjects] count] > 0) {
         indexPaths = [NSArray arrayWithObject: [NSIndexPath indexPathWithIndex: 0]];
-
-    if ([_selectionIndexPaths isEqualToArray: indexPaths])
+    }
+    if ([indexPaths isEqual: _selectionIndexPaths])
         return NO;
 
     [self willChangeValueForKey: @"selectionIndexPaths"];
-    [self _selectionWillChange];
+    [self willChangeValueForKey: @"selectionIndexPath"];
+    [self willChangeValueForKey: @"selectedObjects"];
     [_selectionIndexPaths release];
     _selectionIndexPaths = [indexPaths copy];
-    [self _selectionDidChange];
+    [self didChangeValueForKey: @"selectedObjects"];
+    [self didChangeValueForKey: @"selectionIndexPath"];
     [self didChangeValueForKey: @"selectionIndexPaths"];
     return YES;
 }
 
-- (NSIndexPath *) selectionIndexPath {
-    return [_selectionIndexPaths count] ? [_selectionIndexPaths objectAtIndex: 0]
-                                        : nil;
-}
-
 - (BOOL) setSelectionIndexPath: (NSIndexPath *) indexPath {
-    return [self setSelectionIndexPaths: indexPath ? [NSArray arrayWithObject: indexPath]
-                                                   : nil];
-}
-
-- (BOOL) addSelectionIndexPaths: (NSArray *) indexPaths {
-    NSMutableArray *paths = [[_selectionIndexPaths mutableCopy] autorelease];
-    for (NSIndexPath *path in indexPaths)
-        if (![paths containsObject: path])
-            [paths addObject: path];
-    return [self setSelectionIndexPaths: paths];
-}
-
-- (BOOL) removeSelectionIndexPaths: (NSArray *) indexPaths {
-    NSMutableArray *paths = [[_selectionIndexPaths mutableCopy] autorelease];
-    [paths removeObjectsInArray: indexPaths];
-    return [self setSelectionIndexPaths: paths];
-}
-
-- (NSArray *) selectedNodes {
-    NSMutableArray *nodes = [NSMutableArray array];
-    for (NSIndexPath *path in _selectionIndexPaths) {
-        NSTreeNode *node = [_arrangedRoot descendantNodeAtIndexPath: path];
-        if (node != nil)
-            [nodes addObject: node];
-    }
-    return nodes;
+    return [self setSelectionIndexPaths: indexPath != nil
+                                                ? [NSArray arrayWithObject: indexPath]
+                                                : [NSArray array]];
 }
 
 - (NSArray *) selectedObjects {
-    return [[self selectedNodes] valueForKey: @"representedObject"];
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSIndexPath *path in _selectionIndexPaths) {
+        id object = [self _objectAtIndexPath: path];
+        if (object != nil)
+            [result addObject: object];
+    }
+    return result;
+}
+
+- (NSArray *) selectedNodes {
+    // NSTreeNode proxies are not provided, so there are no node objects to
+    // report.
+    return [NSArray array];
+}
+
+#pragma mark Editing
+
+- (BOOL) canInsert {
+    return [self isEditable];
+}
+
+- (void) insertObject: (id) object
+        atArrangedObjectIndexPath: (NSIndexPath *) indexPath
+{
+    if (object == nil || indexPath == nil || [indexPath length] == 0)
+        return;
+
+    NSMutableArray *siblings = [self _mutableSiblingsForParentPath:
+                                             [indexPath indexPathByRemovingLastIndex]];
+    if (siblings == nil)
+        return;
+
+    NSUInteger index = [indexPath indexAtPosition: [indexPath length] - 1];
+    if (index > [siblings count])
+        index = [siblings count];
+    [siblings insertObject: object atIndex: index];
+    [self rearrangeObjects];
+    [self setSelectionIndexPath: indexPath];
+}
+
+- (void) add: (id) sender {
+    if (![self canInsert])
+        return;
+    NSIndexPath *selected = [self selectionIndexPath];
+    NSIndexPath *parent = selected != nil ? [selected indexPathByRemovingLastIndex]
+                                          : nil;
+    NSArray *siblings = parent != nil && [parent length] > 0
+                                ? [self _childrenOfObject: [self _objectAtIndexPath: parent]]
+                                : [self _rootObjects];
+    id object = [self newObject];
+    NSIndexPath *path = [parent length] > 0
+                                ? [parent indexPathByAddingIndex: [siblings count]]
+                                : [NSIndexPath indexPathWithIndex: [siblings count]];
+    [self insertObject: object atArrangedObjectIndexPath: path];
+    [object release];
+}
+
+- (void) addChild: (id) sender {
+    NSIndexPath *selected = [self selectionIndexPath];
+    if (![self canInsert] || selected == nil || _childrenKeyPath == nil)
+        return;
+    id parent = [self _objectAtIndexPath: selected];
+    NSUInteger count = [[self _childrenOfObject: parent] count];
+    id object = [self newObject];
+    [self insertObject: object
+            atArrangedObjectIndexPath: [selected indexPathByAddingIndex: count]];
+    [object release];
+}
+
+- (void) insert: (id) sender {
+    if (![self canInsert])
+        return;
+    NSIndexPath *selected = [self selectionIndexPath];
+    id object = [self newObject];
+    NSIndexPath *path = selected != nil ? selected
+                                        : [NSIndexPath indexPathWithIndex: 0];
+    [self insertObject: object atArrangedObjectIndexPath: path];
+    [object release];
+}
+
+- (void) remove: (id) sender {
+    if (![self isEditable])
+        return;
+    NSArray *paths = [[self selectionIndexPaths]
+            sortedArrayUsingSelector: @selector(compare:)];
+    NSInteger i;
+    // Remove from the end so earlier index paths stay valid.
+    for (i = (NSInteger) [paths count] - 1; i >= 0; i--) {
+        NSIndexPath *path = [paths objectAtIndex: i];
+        if ([path length] == 0)
+            continue;
+        NSMutableArray *siblings = [self _mutableSiblingsForParentPath:
+                                                 [path indexPathByRemovingLastIndex]];
+        NSUInteger index = [path indexAtPosition: [path length] - 1];
+        if (siblings != nil && index < [siblings count])
+            [siblings removeObjectAtIndex: index];
+    }
+    [_selectionIndexPaths release];
+    _selectionIndexPaths = [[NSArray alloc] init];
+    [self rearrangeObjects];
+    [self setSelectionIndexPaths: [NSArray array]];
 }
 
 @end

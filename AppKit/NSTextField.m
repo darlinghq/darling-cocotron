@@ -20,23 +20,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSKeyValueBinding/NSTextFieldBinder.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSCursor.h>
-#import <AppKit/NSAttributedString.h>
-#import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSPasteboard.h>
-#import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
-#import "NSViewLayoutInternal.h"
-#import <AppKit/NSLinkedOnOrAfter.h>
-#import <objc/runtime.h>
-
-@interface NSTextView (TypingAttributesPrivate)
-- (void) _updateTypingAttributes;
-@end
 
 @interface NSTextFieldCell (Private)
 
@@ -47,107 +37,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @end
 
-@interface NSTextFieldCell (NSTextFieldInset)
-- (NSSize) _textInsetSize;
-- (NSInteger) _maximumNumberOfLines;
-- (void) _setMaximumNumberOfLines: (NSInteger) value;
-@end
-
 @implementation NSTextField
 
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
-}
-
-- (CGFloat) preferredMaxLayoutWidth {
-    return NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth;
-}
-
-// The width wrapped text is laid out in is part of the intrinsic size, so a change invalidates it.
-- (void) setPreferredMaxLayoutWidth: (CGFloat) width {
-    if (NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth == width)
-        return;
-    NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth = width;
-    [self invalidateIntrinsicContentSize];
-}
-
-- (void) dealloc {
-    // A weak slot has to be unregistered before the memory holding it goes.
-    objc_storeWeak(&_delegate, nil);
-    NS_EXTRA_FREE(NSTextField, self);
-    [super dealloc];
-}
-
-// A non-editable, non-selectable, borderless field without background that shows
-// the attributed text, sized to fit it. The line break mode comes from the
-// string's paragraph style; without one the cell's default (word wrapping)
-// stays, as observed on macOS.
-+ (instancetype) labelWithAttributedString: (NSAttributedString *) attributedStringValue {
-    NSTextField *label = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
-    [label setAttributedStringValue: attributedStringValue];
-    [label setBezeled: NO];
-    [label setBordered: NO];
-    [label setDrawsBackground: NO];
-    [label setEditable: NO];
-    [label setSelectable: NO];
-    if ([attributedStringValue length] > 0) {
-        NSParagraphStyle *style = [attributedStringValue attribute: NSParagraphStyleAttributeName
-                                                           atIndex: 0
-                                                    effectiveRange: NULL];
-        // QUIRK: the field's lineBreakMode follows the paragraph style of the text. Not
-        // documented beyond the header saying the mode is "determined by" the style.
-        // Evidence: black-box observation on macOS 10.14.4 (tier 2; macOS 26.7.3 reports
-        // word wrapping for every style, the wider older behaviour is followed).
-        // Test: tests/appkit-text-field-label-attributed.m
-        if (style != nil)
-            [label setLineBreakMode: [style lineBreakMode]];
-    }
-    [label sizeToFit];
-    return label;
-}
+@synthesize preferredMaxLayoutWidth = _preferredMaxLayoutWidth;
 
 + (Class) cellClass {
     return [NSTextFieldCell class];
-}
-
-+ (instancetype) labelWithString: (NSString *) stringValue {
-    NSTextField *label = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
-    [label setStringValue: (stringValue != nil) ? stringValue : @""];
-    [label setBezeled: NO];
-    [label setDrawsBackground: NO];
-    [label setEditable: NO];
-    [label setSelectable: NO];
-    [label setFont: [NSFont systemFontOfSize: [NSFont systemFontSize]]];
-    // A label stays on one line: it clips rather than wraps.
-    [label setLineBreakMode: NSLineBreakByClipping];
-    [label sizeToFit];
-    return label;
-}
-
-+ (instancetype) wrappingLabelWithString: (NSString *) stringValue {
-    NSTextField *label = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
-    [label setStringValue: (stringValue != nil) ? stringValue : @""];
-    [label setBezeled: NO];
-    [label setDrawsBackground: NO];
-    [label setEditable: NO];
-    [label setSelectable: YES];
-    [label setFont: [NSFont systemFontOfSize: [NSFont systemFontSize]]];
-    [label setLineBreakMode: NSLineBreakByWordWrapping];
-    return label;
-}
-
-+ (instancetype) textFieldWithString: (NSString *) stringValue {
-    NSTextField *field = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
-    [field setStringValue: (stringValue != nil) ? stringValue : @""];
-    [field setBezeled: YES];
-    [field setDrawsBackground: YES];
-    [field setEditable: YES];
-    [field setSelectable: YES];
-    [field setFont: [NSFont systemFontOfSize: [NSFont systemFontSize]]];
-    [field sizeToFit];
-    return field;
 }
 
 + (Class) _binderClassForBinding: (id) binding {
@@ -158,19 +53,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - initWithCoder: (NSCoder *) coder {
+    NSLog(@"NSTextField initWithCoder");
     [super initWithCoder: coder];
     [self registerForDraggedTypes:
                     [NSArray arrayWithObject: NSStringPboardType]];
-    NS_EXTRA(NSTextField, self)->_automaticTextCompletionEnabled = YES;
 
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
 
         [self setDelegate: [keyed decodeObjectForKey: @"NSDelegate"]];
-        NS_EXTRA(NSTextField, self)->_errorAction = NSSelectorFromString(
+        _errorAction = NSSelectorFromString(
                 [keyed decodeObjectForKey: @"NSErrorAction"]);
 
-        NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth =
+        _preferredMaxLayoutWidth =
                 [keyed decodeDoubleForKey: @"NSPreferredMaxLayoutWidth"];
         // TODO
     } else {
@@ -182,7 +77,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
 
         [self setDelegate: [coder decodeObject]];
-        [coder decodeValuesOfObjCTypes: ":", &NS_EXTRA(NSTextField, self)->_errorAction];
+        [coder decodeValuesOfObjCTypes: ":", &_errorAction];
     }
     return self;
 }
@@ -191,10 +86,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super encodeWithCoder: coder];
 
     if (coder.allowsKeyedCoding) {
-        [coder encodeObject: objc_loadWeak(&_delegate) forKey: @"NSDelegate"];
-        [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSTextField, self)->_errorAction)
+        [coder encodeObject: _delegate forKey: @"NSDelegate"];
+        [coder encodeObject: NSStringFromSelector(_errorAction)
                      forKey: @"NSErrorAction"];
-        [coder encodeDouble: NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth
+        [coder encodeDouble: _preferredMaxLayoutWidth
                      forKey: @"NSPreferredMaxLayoutWidth"];
         // TODO
     } else {
@@ -203,144 +98,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
-// With a preferred maximum width, the cell's text wraps at that width: the intrinsic height is
-// that of the wrapped lines and the width that of the widest of them. An editable field has no
-// intrinsic width, and its height is that of a single line whatever width it wraps at (black-box
-// observation on macOS 10.14.4 and 26.7.3, tests/appkit-toolbar-item-view-no-compound-resize.m).
-- (NSSize) intrinsicContentSize {
-    CGFloat maxWidth = NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth;
-    NSCell *cell = [self cell];
-
-    if ([self isEditable]) {
-        NSSize size = [super intrinsicContentSize];
-        size.width = NSViewNoIntrinsicMetric;
-        return size;
-    }
-    if (maxWidth > 0 && [cell wraps]) {
-        NSSize size = [cell cellSizeForBounds: NSMakeRect(0, 0, maxWidth, NSStringDrawerLargeDimension)];
-        NSSize inset = [(NSTextFieldCell *) cell _textInsetSize];
-
-        return NSMakeSize(ceil(size.width - inset.width), size.height);
-    }
-    return [super intrinsicContentSize];
-}
-
-// QUIRK: a wrapping text field without a preferredMaxLayoutWidth that is laid out with constraints,
-// in a program built against the 10.11 SDK or later, has the height of its text wrapped at the width
-// layout gave it, while -intrinsicContentSize keeps answering the unwrapped single-paragraph size.
-// With older SDKs the height stays that of the unwrapped text. Not documented. Evidence: black-box
-// observation on macOS 10.14.4 and 26.7.3 (tier 2): a label of two paragraphs, 356 points wide by
-// constraints, ends up 119 points high when the program records SDK 10.11 or later and 34 points
-// (two lines) when it records 10.10 or earlier, with intrinsicContentSize {1602, 34} either way.
-// Test: tests/appkit-wrapping-label-automatic-width.m
-- (BOOL) _wrapsAtLayoutWidth {
-    return NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth <= 0 && [[self cell] wraps] &&
-           NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_11);
-}
-
-- (NSSize) _intrinsicContentSizeForLayout {
-    NSSize size = [self intrinsicContentSize];
-
-    if (![self _wrapsAtLayoutWidth] || size.height == NSViewNoIntrinsicMetric)
-        return size;
-
-    CGFloat width = [self frame].size.width;
-    NS_EXTRA(NSTextField, self)->_layoutWidth = width;
-    if (width <= 0)
-        return size;
-
-    NSSize wrapped = [[self cell] cellSizeForBounds: NSMakeRect(0, 0, width, NSStringDrawerLargeDimension)];
-    size.height = wrapped.height;
-    return size;
-}
-
-// The wrapped height depends on the width the solver produced, so a new width asks for another pass.
-- (void) layout {
-    [super layout];
-    if ([self _wrapsAtLayoutWidth] && [self frame].size.width != NS_EXTRA(NSTextField, self)->_layoutWidth)
-        [self invalidateIntrinsicContentSize];
-}
-
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
     // Default for a NSTextFieldCell is NOT the same as NSTextField
     [_cell setEditable: YES];
     [_cell setSelectable: YES];
     [_cell setBezeled: YES];
-    // QUIRK: a new text field draws its background, in textBackgroundColor,
-    // and has controlTextColor as its text colour. Not documented. Evidence:
-    // black-box observation on macOS 10.14.4 and 26.7.3 (tier 2), probe
-    // mac-probes/aqua-metric-followups.m of the research notes.
-    // Test: appkit-text-field-defaults.m (test_quirk_field_defaults)
-    [self _setDefaultBackground];
-    [_cell setTextColor: [NSColor controlTextColor]];
-    NS_EXTRA(NSTextField, self)->_automaticTextCompletionEnabled = YES;
     [self registerForDraggedTypes:
                     [NSArray arrayWithObject: NSStringPboardType]];
     return self;
-}
-
-// The background a new field of this class draws; see -initWithFrame:.
-- (void) _setDefaultBackground {
-    [_cell setDrawsBackground: YES];
-    [_cell setBackgroundColor: [NSColor textBackgroundColor]];
 }
 
 - (BOOL) isFlipped {
     return YES;
 }
 
-// Stored only: there are no Writing Tools here.
-- (BOOL) allowsWritingTools {
-    return !NS_EXTRA(NSTextField, self)->_writingToolsDisallowed;
-}
-
-- (void) setAllowsWritingTools: (BOOL) value {
-    NS_EXTRA(NSTextField, self)->_writingToolsDisallowed = !value;
-}
-
-- (BOOL) allowsWritingToolsAffordance {
-    return NS_EXTRA(NSTextField, self)->_writingToolsAffordance;
-}
-
-- (void) setAllowsWritingToolsAffordance: (BOOL) value {
-    NS_EXTRA(NSTextField, self)->_writingToolsAffordance = value;
-}
-
-// Stored only: field editing offers no completions yet.
-- (BOOL) isAutomaticTextCompletionEnabled {
-    return NS_EXTRA(NSTextField, self)->_automaticTextCompletionEnabled;
-}
-
-- (void) setAutomaticTextCompletionEnabled: (BOOL) value {
-    NS_EXTRA(NSTextField, self)->_automaticTextCompletionEnabled = value;
-}
-
-// A text field does not claim to cover its frame whatever it draws: a bezel with transparent corners or a
-// clear background leaves part of it to the views behind (observed on macOS 26.7.3 for every combination of
-// bezel, background drawing and background colour; test: appkit-text-field-opaque).
 - (BOOL) isOpaque {
-    return NO;
-}
-
-// See the QUIRK in NSControl: a label lets a mouse down move the window and a bezeled, editable field
-// does not (a field that draws its background or a bezel counts as editable here, as it always did;
-// this is not derived from -isOpaque, which is NO for every field).
-- (BOOL) mouseDownCanMoveWindow {
-    return ![_cell drawsBackground] && ![_cell isBezeled];
+    return [_cell drawsBackground] || [_cell isBezeled];
 }
 
 - (void) resetCursorRects {
     [_cell resetCursorRect: [self bounds] inView: self];
 }
 
-// QUIRK: the delegate is a zeroing weak reference: it reads nil once the delegate is deallocated and the field never
-// messages it then (ending an edit after the delegate's pane died). Evidence: the public documentation declares the
-// delegate property weak (tier 1); a third-party app that releases the delegate of an edited field crashed here
-// (runtime observation under Darling, tier 3).
-// Test: tests/appkit-textfield-weak-delegate.m
 - delegate {
-    return objc_loadWeak(&_delegate);
+    return _delegate;
 }
 
 - (void) setDelegate: delegate {
@@ -357,18 +139,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                  {NULL, nil}};
     int i;
 
-    // The slot's raw value is only an identity here, never messaged: while the old delegate is deallocating (a
-    // -dealloc that calls -setDelegate: nil) the weak load already reads nil but its registrations must still go.
-    id oldDelegate = _delegate;
-    if (oldDelegate != nil)
+    if (_delegate != nil)
         for (i = 0; notes[i].selector != NULL; i++)
-            [center removeObserver: oldDelegate name: notes[i].name object: self];
+            [center removeObserver: _delegate name: notes[i].name object: self];
 
-    objc_storeWeak(&_delegate, delegate);
+    _delegate = delegate;
 
     for (i = 0; notes[i].selector != NULL; i++)
-        if ([delegate respondsToSelector: notes[i].selector])
-            [center addObserver: delegate
+        if ([_delegate respondsToSelector: notes[i].selector])
+            [center addObserver: _delegate
                        selector: notes[i].selector
                            name: notes[i].name
                          object: self];
@@ -401,30 +180,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setNeedsDisplay: YES];
 }
 
-- (NSTextFieldBezelStyle) bezelStyle {
-    return [_cell bezelStyle];
-}
-
-- (void) setBezelStyle: (NSTextFieldBezelStyle) style {
-    [_cell setBezelStyle: style];
-    [self setNeedsDisplay: YES];
-}
-
-- (BOOL) allowsEditingTextAttributes {
-    return [_cell allowsEditingTextAttributes];
-}
-
-- (void) setAllowsEditingTextAttributes: (BOOL) flag {
-    [_cell setAllowsEditingTextAttributes: flag];
-}
-
 - (NSString *) placeholderString {
     return [_cell placeholderString];
 }
 
 - (void) setPlaceholderString: (NSString *) placeholderString {
     [_cell setPlaceholderString: placeholderString];
-    [self setNeedsDisplay: YES];
 }
 
 - (NSAttributedString *) placeholderAttributedString {
@@ -435,31 +196,106 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         (NSAttributedString *) placeholderAttributedString
 {
     [_cell setPlaceholderAttributedString: placeholderAttributedString];
-    [self setNeedsDisplay: YES];
+}
+
++ (instancetype) labelWithString: (NSString *) stringValue {
+    NSTextField *field = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+
+    [field setEditable: NO];
+    [field setSelectable: NO];
+    [field setBezeled: NO];
+    [field setBordered: NO];
+    [field setDrawsBackground: NO];
+    [field setStringValue: stringValue ? stringValue : @""];
+    [field sizeToFit];
+    return field;
+}
+
++ (instancetype) wrappingLabelWithString: (NSString *) stringValue {
+    NSTextField *field = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+
+    [field setEditable: NO];
+    [field setSelectable: YES];
+    [field setBezeled: NO];
+    [field setBordered: NO];
+    [field setDrawsBackground: NO];
+    [field setLineBreakMode: NSLineBreakByWordWrapping];
+    [field setStringValue: stringValue ? stringValue : @""];
+    return field;
+}
+
++ (instancetype) textFieldWithString: (NSString *) stringValue {
+    NSTextField *field = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+
+    [field setEditable: YES];
+    [field setSelectable: YES];
+    [field setBezeled: YES];
+    [field setBezelStyle: NSTextFieldSquareBezel];
+    [field setDrawsBackground: YES];
+    [field setStringValue: stringValue ? stringValue : @""];
+    [field sizeToFit];
+    return field;
+}
+
+- (NSTextFieldBezelStyle) bezelStyle {
+    return [_cell bezelStyle];
+}
+
+- (void) setBezelStyle: (NSTextFieldBezelStyle) style {
+    [_cell setBezelStyle: style];
+}
+
+- (BOOL) allowsDefaultTighteningForTruncation {
+    return _darlingAllowsDefaultTightening;
+}
+
+- (void) setAllowsDefaultTighteningForTruncation: (BOOL) flag {
+    _darlingAllowsDefaultTightening = flag;
+}
+
+- (BOOL) isAutomaticTextCompletionEnabled {
+    return _darlingAutomaticTextCompletion;
+}
+
+- (void) setAutomaticTextCompletionEnabled: (BOOL) flag {
+    _darlingAutomaticTextCompletion = flag;
+}
+
+- (BOOL) allowsCharacterPickerTouchBarItem {
+    return _darlingAllowsCharacterPicker;
+}
+
+- (void) setAllowsCharacterPickerTouchBarItem: (BOOL) flag {
+    _darlingAllowsCharacterPicker = flag;
+}
+
+- (BOOL) allowsEditingTextAttributes {
+    return [_cell allowsEditingTextAttributes];
+}
+
+- (void) setAllowsEditingTextAttributes: (BOOL) flag {
+    [_cell setAllowsEditingTextAttributes: flag];
+}
+
+- (BOOL) importsGraphics {
+    return [_cell importsGraphics];
+}
+
+- (void) setImportsGraphics: (BOOL) flag {
+    [_cell setImportsGraphics: flag];
 }
 
 - (NSInteger) maximumNumberOfLines {
-    return [_cell respondsToSelector: @selector(_maximumNumberOfLines)]
-            ? [(NSTextFieldCell *) _cell _maximumNumberOfLines]
-            : 0;
+    // TODO
+    return 0;
 }
 
-// The cap changes how many lines the cell draws and measures, so the size and the drawing are stale.
 - (void) setMaximumNumberOfLines: (NSInteger) maximumNumberOfLines {
-    if (![_cell respondsToSelector: @selector(_setMaximumNumberOfLines:)])
-        return;
-    // A negative cap is kept as given and lays the text out without a limit (the cell only limits for a cap
-    // above zero). Observed by black-box test on macOS 26.7.3 and 10.14.4: the getter returns what was set.
-    // Test: appkit-text-field-maximum-number-of-lines.m
-    [(NSTextFieldCell *) _cell _setMaximumNumberOfLines: maximumNumberOfLines];
-    [self invalidateIntrinsicContentSize];
-    [self setNeedsDisplay: YES];
+    // TODO
 }
 
-// Only an editable field accepts the keys; a selectable one takes them when pressed (macOS 10.14.4 and 26.7.3; test:
-// appkit-textfield-label-mouse-down.m)
 - (BOOL) acceptsFirstResponder {
-    return [self isEditable];
+    return YES;
 }
 
 - (BOOL) canBecomeKeyView {
@@ -471,15 +307,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) needsPanelToBecomeKey {
     return YES;
-}
-
-// The ring of a text field is drawn around its bounds while it is being edited (its field editor has the focus).
-- (NSRect) focusRingMaskBounds {
-    return [self currentEditor] != nil ? [self bounds] : NSZeroRect;
-}
-
-- (void) drawFocusRingMask {
-    NSRectFill([self bounds]);
 }
 
 - (BOOL) becomeFirstResponder {
@@ -494,17 +321,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return;
 
     if ([cell isEditable] || [cell isSelectable]) {
-        if (NS_EXTRA(NSControl, self)->_currentEditor == nil) {
+        if (_currentEditor == nil) {
             NSText *editor = [[self window] fieldEditor: YES forObject: self];
-            NS_EXTRA(NSControl, self)->_currentEditor = [[cell setUpFieldEditorAttributes: editor] retain];
-            [NS_EXTRA(NSControl, self)->_currentEditor setDelegate: self];
-            [NS_EXTRA(NSControl, self)->_currentEditor registerForDraggedTypes: [self _draggedTypes]];
-            [NS_EXTRA(NSControl, self)->_currentEditor becomeFirstResponder];
+            _currentEditor = [[cell setUpFieldEditorAttributes: editor] retain];
+            [_currentEditor setDelegate: self];
+            [_currentEditor registerForDraggedTypes: [self _draggedTypes]];
+            [_currentEditor becomeFirstResponder];
         }
 
         [cell selectWithFrame: [self bounds]
                        inView: self
-                       editor: NS_EXTRA(NSControl, self)->_currentEditor
+                       editor: _currentEditor
                      delegate: self
                         start: range.location
                        length: range.length];
@@ -532,27 +359,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [self nextKeyView];
 }
 
-// Copies the text of the field editor into the cell. The cell's setters tell the key-value observers of the
-// field about the change, and an observer's read of the old value goes back through -[NSActionCell objectValue]
-// into -validateEditing. The flush is therefore off while it runs, or that read would start another one without
-// end. Text the cell already shows is not stored again, so the read of a value that does not change takes no
-// part in redisplay and observers see no change.
 - (void) validateEditing {
-    if (NS_EXTRA(NSTextField, self)->_suppressesEditorFlush)
-        return;
-    if (NS_EXTRA(NSControl, self)->_currentEditor) {
-        NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = YES;
-        @try {
-            [self _flushCurrentEditor];
-        } @finally {
-            NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = NO;
-        }
-    }
-}
-
-- (void) _flushCurrentEditor {
-    if (NS_EXTRA(NSControl, self)->_currentEditor) {
-        NSString *string = [NS_EXTRA(NSControl, self)->_currentEditor string];
+    if (_currentEditor) {
+        NSString *string = [_currentEditor string];
         BOOL acceptsString = YES;
         NSFormatter *formatter = [self formatter];
         if (formatter) {
@@ -568,27 +377,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 // Ask the delegate what to do
                 SEL sel = @selector(control:
                         didFailToFormatString:errorDescription:);
-                id delegate = objc_loadWeak(&_delegate);
-                if ([delegate respondsToSelector: sel]) {
-                    acceptsString = [delegate control: self
+                if ([_delegate respondsToSelector: sel]) {
+                    acceptsString = [_delegate control: self
                                  didFailToFormatString: string
                                       errorDescription: error];
                 }
             }
         }
         if (acceptsString) {
-            if ([NS_EXTRA(NSControl, self)->_currentEditor isRichText]) {
-                if ([NS_EXTRA(NSControl, self)->_currentEditor isKindOfClass: [NSTextView class]]) {
-                    NSTextView *textview = (NSTextView *) NS_EXTRA(NSControl, self)->_currentEditor;
+            if ([_currentEditor isRichText]) {
+                if ([_currentEditor isKindOfClass: [NSTextView class]]) {
+                    NSTextView *textview = (NSTextView *) _currentEditor;
                     NSAttributedString *text = [textview textStorage];
-                    NSAttributedString *attrStr = [[[NSAttributedString alloc]
+                    NSAttributedString *string = [[[NSAttributedString alloc]
                             initWithAttributedString: text] autorelease];
-                    if (![attrStr isEqual: [[self selectedCell] objectValue]])
-                        [[self selectedCell] setAttributedStringValue: attrStr];
+                    [[self selectedCell] setAttributedStringValue: string];
                 } else {
                     [[self selectedCell] setStringValue: string];
                 }
-            } else if (![[[self selectedCell] stringValue] isEqualToString: string]) {
+            } else {
                 [[self selectedCell] setStringValue: string];
             }
         }
@@ -615,8 +422,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) mouseDown: (NSEvent *) event {
     NSTextFieldCell *cell = [self selectedCell];
 
-    // A label takes no press: it goes up the responder chain, as on macOS (10.14.4 and 26.7.3; test:
-    // appkit-textfield-label-mouse-down.m), so a click on a label in a table's cell reaches the table
+    // As on macOS, a label (neither editable nor selectable) does not take
+    // the click or become first responder: the click goes on to the view
+    // behind it. Xcode's welcome window buttons have their titles in labels.
     if (![self isEditable] && ![self isSelectable]) {
         [[self nextResponder] mouseDown: event];
         return;
@@ -635,19 +443,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     // In case we get the mouse down because we hadn't an editor yet, propagate
     // the mouse event to the editor
-    if (NS_EXTRA(NSControl, self)->_currentEditor &&
+    if (_currentEditor &&
         NSMouseInRect(point, editingFrame, [self isFlipped])) {
-        [NS_EXTRA(NSControl, self)->_currentEditor mouseDown: event];
+        [_currentEditor mouseDown: event];
     } else {
         [super mouseDown: event];
     }
 }
 
 - (BOOL) textShouldBeginEditing: (NSText *) text {
-    id delegate = objc_loadWeak(&_delegate);
-    if ([delegate respondsToSelector: @selector(control:
+    if ([_delegate respondsToSelector: @selector(control:
                                                textShouldBeginEditing:)])
-        if ([delegate control: self textShouldBeginEditing: text] == NO) {
+        if ([_delegate control: self textShouldBeginEditing: text] == NO) {
             NSBeep();
             return NO;
         }
@@ -655,10 +462,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) textShouldEndEditing: (NSText *) text {
-    id delegate = objc_loadWeak(&_delegate);
-    if ([delegate respondsToSelector: @selector(control:
+    if ([_delegate respondsToSelector: @selector(control:
                                                textShouldEndEditing:)])
-        if ([delegate control: self textShouldEndEditing: text] == NO) {
+        if ([_delegate control: self textShouldEndEditing: text] == NO) {
             NSBeep();
             return NO;
         }
@@ -711,165 +517,55 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setEditable: (BOOL) flag {
-    BOOL wasEditable = [self isEditable];
     [super setEditable: flag];
-    [NS_EXTRA(NSControl, self)->_currentEditor setEditable: [self isEditable]];
-    if (wasEditable != [self isEditable])
-        [self invalidateIntrinsicContentSize];
+    [_currentEditor setEditable: [self isEditable]];
 }
 
 - (void) setSelectable: (BOOL) flag {
     [super setSelectable: flag];
-    [NS_EXTRA(NSControl, self)->_currentEditor setSelectable: [self isSelectable]];
-}
-
-// Gives every run of text that has no value for the attribute the value.
-static void addAttributeWhereMissing(NSMutableAttributedString *text, NSString *name, id value) {
-    NSUInteger index = 0;
-    while (index < [text length]) {
-        NSRange run = NSMakeRange(0, 0);
-        if ([text attribute: name atIndex: index effectiveRange: &run] == nil)
-            [text addAttribute: name value: value range: run];
-        if (run.length == 0)
-            break;
-        index = NSMaxRange(run);
-    }
-}
-
-// What the field editor shows for the cell's value: the formatter's editing string, else the string value
-// (as -[NSCell setUpFieldEditorAttributes:] does).
-- (NSString *) _editorStringForCellValue {
-    NSCell *cell = [self selectedCell];
-    NSString *editing = nil;
-    if ([cell formatter] != nil)
-        editing = [[cell formatter] editingStringForObjectValue: [cell objectValue]];
-    return editing ?: [cell stringValue];
-}
-
-// Shows the cell's value in the field editor, with the field's alignment, line break mode, font and color.
-- (void) _syncCurrentEditorSelectingEntireString: (BOOL) isEntireString previousRange: (NSRange) selectedRange {
-    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
-    if (editor == nil)
-        return;
-    id value = [[self selectedCell] objectValue];
-    NSAttributedString *attrValue =
-            [value isKindOfClass: [NSAttributedString class]] && [value length] > 0 ? value : nil;
-    if ([editor isKindOfClass: [NSTextView class]]) {
-        NSMutableParagraphStyle *paraStyle = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
-        [paraStyle setAlignment: [self alignment]];
-        [paraStyle setLineBreakMode: [self lineBreakMode]];
-        NSFont *defaultFont = [self font] ?: [editor font];
-        NSMutableAttributedString *text;
-        if (attrValue != nil) {
-            text = [[attrValue mutableCopy] autorelease];
-            if (defaultFont != nil)
-                addAttributeWhereMissing(text, NSFontAttributeName, defaultFont);
-            addAttributeWhereMissing(text, NSParagraphStyleAttributeName, paraStyle);
-        } else {
-            NSMutableDictionary *attrs =
-                    [NSMutableDictionary dictionaryWithObject: paraStyle forKey: NSParagraphStyleAttributeName];
-            if (defaultFont != nil)
-                [attrs setObject: defaultFont forKey: NSFontAttributeName];
-            NSColor *color = [self textColor] ?: [editor textColor];
-            if (color != nil)
-                [attrs setObject: color forKey: NSForegroundColorAttributeName];
-            text = [[[NSMutableAttributedString alloc] initWithString: [self _editorStringForCellValue]
-                                                           attributes: attrs] autorelease];
-        }
-        [[(NSTextView *) editor textStorage] setAttributedString: text];
-    } else {
-        [editor setString: [self _editorStringForCellValue]];
-    }
-
-    NSRange entireString = NSMakeRange(0, [[editor string] length]);
-    if (isEntireString) {
-        // NSTextField will re-select entire string on a setString: if the
-        // previous value is completely selected
-        [editor setSelectedRange: entireString];
-    } else {
-        // otherwise it will re-select what it can
-        if (selectedRange.location > entireString.length)
-            selectedRange = NSMakeRange(entireString.length, 0);
-        else if (NSMaxRange(selectedRange) > entireString.length)
-            selectedRange.length = entireString.length - selectedRange.location;
-        [editor setSelectedRange: selectedRange];
-    }
-    if ([editor isKindOfClass: [NSTextView class]])
-        [(NSTextView *) editor _updateTypingAttributes];
-    [self invalidateIntrinsicContentSize];
-    [self setNeedsDisplay: YES];
-}
-
-// Stores a new value in the cell and shows it in the active field editor without ending editing (NSControl's
-// setters abort editing first). Does nothing and returns NO when there is no editor, and the caller takes the
-// NSControl path. -validateEditing is off while the cell is set: the cell's KVO old-value read goes through
-// -[NSActionCell objectValue], which would flush the editor's previous text into the cell before the new
-// value is stored and write it over the new value.
-- (BOOL) _storeValueKeepingEditor: (void (^)(NSCell *cell)) store {
-    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
-    if (editor == nil)
-        return NO;
-    NSRange selectedRange = [editor selectedRange];
-    BOOL isEntireString = NSEqualRanges(selectedRange, NSMakeRange(0, [[editor string] length]));
-    BOOL wasSuppressing = NS_EXTRA(NSTextField, self)->_suppressesEditorFlush;
-    NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = YES;
-    @try {
-        store([self selectedCell]);
-        [self _syncCurrentEditorSelectingEntireString: isEntireString previousRange: selectedRange];
-    } @finally {
-        NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = wasSuppressing;
-    }
-    return YES;
-}
-
-// The value setters keep an active field editor and show the new value in it. The -take...ValueFrom: methods
-// stay NSControl's and end editing first.
-- (void) setObjectValue: (id<NSCopying>) object {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setObjectValue: object]; }])
-        [super setObjectValue: object];
+    [_currentEditor setSelectable: [self isSelectable]];
 }
 
 - (void) setStringValue: (NSString *) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setStringValue: value]; }])
+    if (!_currentEditor)
         [super setStringValue: value];
-}
+    else {
+        NSRange selectedRange = [_currentEditor selectedRange];
+        BOOL isEntireString =
+                NSEqualRanges(selectedRange,
+                              NSMakeRange(0, [[_currentEditor string] length]));
 
-- (void) setAttributedStringValue: (NSAttributedString *) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setAttributedStringValue: value]; }])
-        [super setAttributedStringValue: value];
-}
+        [super setStringValue: value];
+        [_currentEditor setString: [self stringValue]];
+        NSRange entireString = NSMakeRange(0, [[_currentEditor string] length]);
 
-- (void) setIntValue: (int) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setIntValue: value]; }])
-        [super setIntValue: value];
-}
+        if (isEntireString) {
+            // NSTextField will re-select entire string on a setString: if the
+            // previous value is completely selected
+            [_currentEditor setSelectedRange: entireString];
+        } else {
+            // otherwise it will re-select what it can
+            selectedRange = NSIntersectionRange(selectedRange, entireString);
 
-- (void) setFloatValue: (float) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setFloatValue: value]; }])
-        [super setFloatValue: value];
-}
-
-- (void) setDoubleValue: (double) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setDoubleValue: value]; }])
-        [super setDoubleValue: value];
-}
-
-- (void) setIntegerValue: (NSInteger) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setIntegerValue: value]; }])
-        [super setIntegerValue: value];
+            if (selectedRange.length == 0) // 0 on intersection is undefined
+                                           // location, so we have to set it
+                selectedRange.location = 0;
+            [_currentEditor setSelectedRange: entireString];
+        }
+    }
 }
 
 - (void) setFont: (NSFont *) font {
     // Don't do extra work if we don't need to...
     if (font != [self font]) {
         [super setFont: font];
-        [NS_EXTRA(NSControl, self)->_currentEditor setFont: [self font]];
+        [_currentEditor setFont: [self font]];
     }
 }
 
 - (void) setAlignment: (NSTextAlignment) alignment {
     [super setAlignment: alignment];
-    [NS_EXTRA(NSControl, self)->_currentEditor setAlignment: [self alignment]];
+    [_currentEditor setAlignment: [self alignment]];
 }
 
 - (void) setRefusesFirstResponder: (BOOL) flag {
@@ -878,12 +574,11 @@ static void addAttributeWhereMissing(NSMutableAttributedString *text, NSString *
 
 - (void) doCommandBySelector: (SEL) selector {
     BOOL didSelector = NO;
-    id delegate = objc_loadWeak(&_delegate);
 
-    if ([delegate respondsToSelector: @selector(control:
+    if ([_delegate respondsToSelector: @selector(control:
                                                 textView:doCommandBySelector:)])
-        didSelector = [delegate control: self
-                                textView: (NSTextView *) NS_EXTRA(NSControl, self)->_currentEditor
+        didSelector = [_delegate control: self
+                                textView: (NSTextView *) _currentEditor
                      doCommandBySelector: selector];
 
     if (!didSelector)
@@ -892,15 +587,6 @@ static void addAttributeWhereMissing(NSMutableAttributedString *text, NSString *
 
 - (void) setTitleWithMnemonic: (NSString *) value {
     [self setStringValue: value];
-}
-
-// Stored only: truncation tightening is not applied during layout.
-- (BOOL) allowsDefaultTighteningForTruncation {
-    return NS_EXTRA(NSTextField, self)->_allowsDefaultTighteningForTruncation;
-}
-
-- (void) setAllowsDefaultTighteningForTruncation: (BOOL) flag {
-    NS_EXTRA(NSTextField, self)->_allowsDefaultTighteningForTruncation = flag;
 }
 
 @end

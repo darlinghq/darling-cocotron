@@ -17,12 +17,10 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import "NSViewLayoutInternal.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorPanel.h>
 #import <AppKit/NSColorWell.h>
-#import "NSCoder+AppKit.h"
 #import <AppKit/NSController.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSEvent.h>
@@ -35,18 +33,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 
 @implementation NSColorWell
-
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
-}
-
-// A color well hugs like a plain view (observed on macOS 10.14.4 and 26.7.3).
-- (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {
-    return NSLayoutPriorityDefaultLow;
-}
-
 
 + (void) initialize {
     // FIXME: need [NSObject setKeys:triggerChangeNotificationsForDependentKey:]
@@ -66,7 +52,18 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
         @"_NSColorWellDidBecomeExclusiveNotification";
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeBool: _isEnabled forKey: @"NSEnabled"];
+        [coder encodeBool: !_isContinuous forKey: @"NSIsNotContinuous"];
+        [coder encodeBool: _isBordered forKey: @"NSIsBordered"];
+        [coder encodeObject: _color forKey: @"NSColor"];
+    } else {
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"%@ does not support unkeyed encoding",
+                            [self class]];
+    }
 }
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
@@ -79,33 +76,10 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
         _isContinuous = ![keyed decodeBoolForKey: @"NSIsNotContinuous"];
         _isBordered = [keyed decodeBoolForKey: @"NSIsBordered"];
         _color = [[keyed decodeObjectForKey: @"NSColor"] retain];
-        // written by macOS 26.7.3 only when the style is not the default (probe p770.m of batch 12a in
-        // mac-probes/cristim)
-        if ([keyed containsValueForKey: @"NSColorWellStyle"])
-            NS_EXTRA(NSColorWell, self)->_colorWellStyle = (NSColorWellStyle) [keyed decodeIntegerForKey: @"NSColorWellStyle"];
     } else {
-        NSInteger version = [coder versionForClassName: @"NSColorWell"];
-        char bordered = 0, notContinuous = 0, unknown = 0;
-        id color = nil;
-
-        // Layouts per class version as recorded from Mac archives. Bytes whose meaning is
-        // unknown are read and dropped; enabled state is not archived here.
-        if (version >= 17) {
-            [coder decodeValuesOfObjCTypes: "c", &unknown];
-            [coder decodeValuesOfObjCTypes: "c", &bordered];
-            [coder decodeValuesOfObjCTypes: "c", &notContinuous];
-            color = [[coder decodeObject] retain];
-        } else if (version >= 1) {
-            [coder decodeValuesOfObjCTypes: "@cc", &color, &bordered, &unknown];
-        } else {
-            color = [[coder decodeNXColor] retain];
-            [coder decodeValuesOfObjCTypes: "cc", &bordered, &unknown];
-        }
-
-        _isEnabled = YES;
-        _isContinuous = !notContinuous;
-        _isBordered = bordered != 0;
-        _color = color != nil ? color : [[NSColor whiteColor] copy];
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
     return self;
 }
@@ -148,20 +122,7 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
     [self registerForDraggedTypes: @[ NSColorPboardType ]];
 }
 
-// The property starts as NSColorWellStyleDefault (the side storage starts zeroed) and any value is stored, one that
-// is not a case included, as on macOS 26.7.3 (probe p770.m of batch 12a in mac-probes/cristim). The well is not
-// yet drawn or driven differently for the minimal or expanded style.
-- (NSColorWellStyle) colorWellStyle {
-    return NS_EXTRA(NSColorWell, self)->_colorWellStyle;
-}
-
-- (void) setColorWellStyle: (NSColorWellStyle) style {
-    NS_EXTRA(NSColorWell, self)->_colorWellStyle = style;
-}
-
 - (void) dealloc {
-    if (exclusiveColorPanelOwner == self)
-        exclusiveColorPanelOwner = nil;
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_color release];
     [super dealloc];
@@ -175,14 +136,6 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
 - (void) colorPanelWillClose: (NSNotification *) note {
     if ([self isActive])
         [self deactivate];
-}
-
-- (BOOL) isContinuous {
-    return _isContinuous;
-}
-
-- (void) setContinuous: (BOOL) flag {
-    _isContinuous = flag;
 }
 
 - (id) target {
@@ -247,31 +200,6 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
     _isBordered = flag;
 }
 
-- (BOOL) supportsAlpha {
-    return !_doesNotSupportAlpha;
-}
-
-- (void) setSupportsAlpha: (BOOL) supportsAlpha {
-    _doesNotSupportAlpha = !supportsAlpha;
-    if (_isActive)
-        [[NSColorPanel sharedColorPanel] setShowsAlpha: supportsAlpha];
-}
-
-static NSColorWell *exclusiveColorPanelOwner;
-
-// The active popover-style well that has the color panel to itself, or nil. Wells that show the
-// color panel directly are not recorded (observed on macOS 26.7.3).
-// Test: tests/appkit-popover-color-well.m.
-+ (NSColorWell *) _exclusiveColorPanelOwner {
-    return exclusiveColorPanelOwner;
-}
-
-// Whether activating the well orders the color panel front; a popover-style well shows its
-// popover instead.
-- (BOOL) _activationShowsColorPanel {
-    return YES;
-}
-
 - (void) activate: (BOOL) exclusive {
     if (_isActive == YES) {
         return;
@@ -295,13 +223,9 @@ static NSColorWell *exclusiveColorPanelOwner;
                  object: [NSColorPanel sharedColorPanel]];
 
     // Update the color panel with our color.
-    [[NSColorPanel sharedColorPanel] setShowsAlpha: [self supportsAlpha]];
     [[NSColorPanel sharedColorPanel] setColor: [self color]];
 
-    if ([self _activationShowsColorPanel])
-        [NSApp orderFrontColorPanel: self];
-    else if (exclusive)
-        exclusiveColorPanelOwner = self;
+    [NSApp orderFrontColorPanel: self];
     _isActive = YES;
     [self setNeedsDisplay: YES];
 }
@@ -311,8 +235,6 @@ static NSColorWell *exclusiveColorPanelOwner;
         return;
 
     _isActive = NO;
-    if (exclusiveColorPanelOwner == self)
-        exclusiveColorPanelOwner = nil;
     [[NSNotificationCenter defaultCenter]
             removeObserver: self
                       name: NSColorPanelColorDidChangeNotification

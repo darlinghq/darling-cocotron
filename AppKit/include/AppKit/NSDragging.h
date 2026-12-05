@@ -19,9 +19,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
 
-@class NSPasteboard, NSWindow, NSImage, NSView, NSDraggingItem, NSDraggingSession, NSDictionary, NSArray, NSURL;
+@class NSPasteboard, NSWindow, NSImage;
 
-typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
+typedef NSUInteger NSDragOperation;
+
+enum {
     NSDragOperationNone = 0x00,
     NSDragOperationCopy = 0x01,
     NSDragOperationLink = 0x02,
@@ -29,41 +31,10 @@ typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
     NSDragOperationPrivate = 0x08,
     NSDragOperationMove = 0x10,
     NSDragOperationDelete = 0x20,
-    NSDragOperationEvery = NSUIntegerMax,
+    NSDragOperationEvery = UINT_MAX
 };
 
-typedef NS_ENUM(NSInteger, NSDraggingFormation) {
-    NSDraggingFormationDefault = 0,
-    NSDraggingFormationNone,
-    NSDraggingFormationPile,
-    NSDraggingFormationList,
-    NSDraggingFormationStack,
-};
-
-typedef NS_ENUM(NSInteger, NSDraggingContext) {
-    NSDraggingContextOutsideApplication = 0,
-    NSDraggingContextWithinApplication,
-};
-
-typedef NS_OPTIONS(NSUInteger, NSDraggingItemEnumerationOptions) {
-    NSDraggingItemEnumerationConcurrent = 1,
-    NSDraggingItemEnumerationClearNonenumeratedImages = (1UL << 16),
-};
-
-typedef NS_ENUM(NSInteger, NSSpringLoadingHighlight) {
-    NSSpringLoadingHighlightNone = 0,
-    NSSpringLoadingHighlightStandard,
-    NSSpringLoadingHighlightEmphasized,
-};
-
-typedef NS_OPTIONS(NSUInteger, NSSpringLoadingOptions) {
-    NSSpringLoadingDisabled = 0,
-    NSSpringLoadingEnabled = 1UL << 0,
-    NSSpringLoadingContinuousActivation = 1UL << 1,
-    NSSpringLoadingNoHover = 1UL << 3,
-};
-
-@protocol NSDraggingInfo <NSObject>
+@protocol NSDraggingInfo
 - (NSPasteboard *) draggingPasteboard;
 - (NSDragOperation) draggingSourceOperationMask;
 - (NSPoint) draggingLocation;
@@ -72,24 +43,11 @@ typedef NS_OPTIONS(NSUInteger, NSSpringLoadingOptions) {
 - (NSWindow *) draggingDestinationWindow;
 - (id) draggingSource;
 - (void) slideDraggedImageTo: (NSPoint) point;
-- (NSInteger) draggingSequenceNumber;
+- (int) draggingSequenceNumber;
 - (NSArray *) namesOfPromisedFilesDroppedAtDestination: (NSURL *) destination;
-
-// What a destination sees of the items, and may change for the rest of the drag
-@property NSDraggingFormation draggingFormation;
-@property BOOL animatesToDestination;
-@property NSInteger numberOfValidItemsForDrop;
-- (void) enumerateDraggingItemsWithOptions: (NSDraggingItemEnumerationOptions) enumOpts
-                                   forView: (NSView *) view
-                                   classes: (NSArray<Class> *) classArray
-                             searchOptions: (NSDictionary *) searchOptions
-                                usingBlock: (void (^)(NSDraggingItem *draggingItem, NSInteger idx, BOOL *stop)) block;
-@property(readonly) NSSpringLoadingHighlight springLoadingHighlight;
-- (void) resetSpringLoading;
 @end
 
 @protocol NSDraggingDestination <NSObject>
-@optional
 - (BOOL) prepareForDragOperation: (id<NSDraggingInfo>) sender;
 - (BOOL) performDragOperation: (id<NSDraggingInfo>) sender;
 - (void) concludeDragOperation: (id<NSDraggingInfo>) sender;
@@ -97,26 +55,11 @@ typedef NS_OPTIONS(NSUInteger, NSSpringLoadingOptions) {
 - (NSDragOperation) draggingEntered: (id<NSDraggingInfo>) sender;
 - (void) draggingExited: (id<NSDraggingInfo>) sender;
 - (NSDragOperation) draggingUpdated: (id<NSDraggingInfo>) sender;
-- (void) draggingEnded: (id<NSDraggingInfo>) sender;
 
 - (BOOL) wantsPeriodicDraggingUpdates;
 @end
 
 @protocol NSDraggingSource <NSObject>
-- (NSDragOperation) draggingSession: (NSDraggingSession *) session
-    sourceOperationMaskForDraggingContext: (NSDraggingContext) context;
-@optional
-- (void) draggingSession: (NSDraggingSession *) session willBeginAtPoint: (NSPoint) screenPoint;
-- (void) draggingSession: (NSDraggingSession *) session movedToPoint: (NSPoint) screenPoint;
-- (void) draggingSession: (NSDraggingSession *) session
-            endedAtPoint: (NSPoint) screenPoint
-               operation: (NSDragOperation) operation;
-- (BOOL) ignoreModifierKeysForDraggingSession: (NSDraggingSession *) session;
-@end
-
-// The source methods of -dragImage:at:offset:event:pasteboard:source:slideBack:, which came before
-// dragging sessions
-@interface NSObject (NSDraggingSourceDeprecated)
 - (BOOL) ignoreModifierKeysWhileDragging;
 - (NSDragOperation) draggingSourceOperationMaskForLocal: (BOOL) flag;
 - (void) draggedImage: (NSImage *) image beganAt: (NSPoint) point;

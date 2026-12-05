@@ -18,8 +18,6 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpView.h>
 #import <AppKit/NSPopUpWindow.h>
-#import <AppKit/NSGraphicsStyle.h>
-#import <AppKit/NSMenu+Private.h>
 
 @implementation NSPopUpWindow
 
@@ -29,11 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                       backing: NSBackingStoreBuffered
                         defer: NO];
     [self setLevel: NSPopUpMenuWindowLevel];
-    NS_EXTRA(NSWindow, self)->_releaseWhenClosed = YES;
-    // Rounded corners and a shadow, as for a menu window (see NSMenuWindow).
-    [self setOpaque: NO];
-    [self setBackgroundColor: [NSColor clearColor]];
-    [self setHasShadow: YES];
+    _releaseWhenClosed = YES;
 
     _view = [[NSPopUpView alloc]
             initWithFrame: NSMakeRect(0, 0, frame.size.width,
@@ -43,19 +37,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
-// The window takes the appearance its menu is drawn in (see NSMenuWindow).
-- (NSAppearance *) effectiveAppearance {
-    return [_view menu] != nil ? _NSMenuDrawingAppearance([_view menu]) : [super effectiveAppearance];
-}
-
 - (void) dealloc {
     [_view release];
     [super dealloc];
-}
-
-// The radius of the corners the backends cut when they cannot show the window's transparency.
-- (CGFloat) _shapedCornerRadius {
-    return [[_view graphicsStyle] menuWindowCornerRadius];
 }
 
 - (void) setMenu: (NSMenu *) menu {
@@ -80,9 +64,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSRect frame;
 
     frame = [self frame];
-    // The window was created with the control's size: the menu is never narrower than the control it drops from,
-    // as pop-up buttons look on macOS.
-    size.width = MAX(size.width, frame.size.width);
     frame.size = size;
     frame.origin.y -=
             (size.height - selectedRect.origin.y) - selectedRect.size.height;

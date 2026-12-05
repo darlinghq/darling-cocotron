@@ -58,34 +58,16 @@ BOOL NSIsControllerMarker(id object) {
 }
 
 - initWithCoder: (NSCoder *) coder {
-    // (not -init: subclasses override it and decode their own state)
-    if ((self = [super init]) == nil)
-        return nil;
-    _editors = [[NSMutableArray alloc] init];
-
-    if (![coder allowsKeyedCoding]) {
-        NSInteger version = [coder versionForClassName: @"NSController"];
-
-        // A double, two objects and, from version 1, two bytes: all of unknown meaning
-        // (the objects are dictionary-like tables of the bindings machinery). They are
-        // read to stay in step with the archive and dropped.
-        double unknownDouble;
-        id unknown1 = nil, unknown2 = nil;
-        char unknownBytes[2];
-
-        [coder decodeValuesOfObjCTypes: "d", &unknownDouble];
-        unknown1 = [[coder decodeObject] retain];
-        unknown2 = [[coder decodeObject] retain];
-        [unknown1 release];
-        [unknown2 release];
-        if (version >= 1)
-            [coder decodeValuesOfObjCTypes: "cc", &unknownBytes[0], &unknownBytes[1]];
+    if ((self = [super init])) {
+        _editors = [[NSMutableArray alloc] init];
     }
     return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    // NSController's registered editors are transient UI state and are not
+    // part of an archive. The class has no other persistent instance state.
+    (void) coder;
 }
 
 - (BOOL) commitEditing {
@@ -99,6 +81,28 @@ BOOL NSIsControllerMarker(id object) {
             return NO;
 
     return YES;
+}
+
+- (void) commitEditingWithDelegate: (id) delegate
+                 didCommitSelector: (SEL) didCommitSelector
+                       contextInfo: (void *) contextInfo
+{
+    BOOL success = [self commitEditing];
+
+    if (delegate != nil && didCommitSelector != NULL) {
+        NSMethodSignature *signature =
+                [delegate methodSignatureForSelector: didCommitSelector];
+        if (signature != nil) {
+            NSInvocation *invocation =
+                    [NSInvocation invocationWithMethodSignature: signature];
+            id editor = self;
+            [invocation setSelector: didCommitSelector];
+            [invocation setArgument: &editor atIndex: 2];
+            [invocation setArgument: &success atIndex: 3];
+            [invocation setArgument: &contextInfo atIndex: 4];
+            [invocation invokeWithTarget: delegate];
+        }
+    }
 }
 
 - (void) discardEditing {

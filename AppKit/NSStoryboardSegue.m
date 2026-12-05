@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2026 Darling Developers
+ Copyright (C) 2025 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -21,30 +21,18 @@
 
 @implementation NSStoryboardSegue
 
-@synthesize identifier = _identifier;
 @synthesize sourceController = _sourceController;
 @synthesize destinationController = _destinationController;
 
-+ (instancetype) segueWithIdentifier: (NSStoryboardSegueIdentifier) identifier
-                              source: (id) sourceController
-                         destination: (id) destinationController
-                      performHandler: (void (^)(void)) performHandler
++ (instancetype)segueWithIdentifier:(NSString *)identifier source:(id)sourceController destination:(id)destinationController performHandler:(void (^)(void))performHandler
 {
-    NSParameterAssert(performHandler != NULL);
-    NSStoryboardSegue *segue = [[[self alloc] initWithIdentifier: identifier
-                                                          source: sourceController
-                                                     destination: destinationController] autorelease];
-    if (segue != nil)
-        segue->_performHandler = [performHandler copy];
+    NSStoryboardSegue *segue = [[[self alloc] initWithIdentifier:identifier source:sourceController destination:destinationController] autorelease];
+    segue->_performHandler = [performHandler copy];
     return segue;
 }
 
-- (instancetype) initWithIdentifier: (NSStoryboardSegueIdentifier) identifier
-                             source: (id) sourceController
-                        destination: (id) destinationController
+- (instancetype)initWithIdentifier:(NSString *)identifier source:(id)sourceController destination:(id)destinationController
 {
-    NSParameterAssert(sourceController);
-    NSParameterAssert(destinationController);
     if ((self = [super init]) != nil) {
         _identifier = [identifier copy];
         _sourceController = [sourceController retain];
@@ -53,28 +41,30 @@
     return self;
 }
 
-- (void) dealloc {
+- (instancetype)init
+{
+    return [self initWithIdentifier:nil source:nil destination:nil];
+}
+
+- (void)dealloc
+{
+    [_performHandler release];
+    [_prepareHandler release];
     [_identifier release];
     [_sourceController release];
     [_destinationController release];
-    [_performHandler release];
-    [_prepareHandler release];
     [super dealloc];
 }
 
-// QUIRK: -perform of a segue that has no perform handler raises NSInternalInconsistencyException (a subclass is
-// expected to override it). The header does not say what the base class does. Evidence: black-box observation on
-// macOS 10.14.4 and 26.7.3 (tier 2); likewise the init and factory methods assert that the source and destination
-// controllers (and the handler of the factory) are not nil.
-// Test: tests/appkit-wc-progress-textcontent-segue.m
-- (void) perform {
-    if (_performHandler == NULL) {
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"Could not perform segue with identifier '%@'. A segue must either have a performHandler or it must override -perform.",
-                            _identifier];
-    }
-    [[self retain] autorelease];
-    _performHandler();
+- (NSString *)identifier
+{
+    return _identifier;
+}
+
+- (void)perform
+{
+    if (_performHandler != nil)
+        _performHandler();
 }
 
 @end

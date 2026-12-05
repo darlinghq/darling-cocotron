@@ -1,55 +1,38 @@
 #import <AppKit/NSTitlebarAccessoryViewController.h>
-#import <AppKit/NSScrollEdgeEffectStyle.h>
-#import <AppKit/NSView.h>
-
-// Private AppKit titlebar container views queried by class name (e.g.
-// NSClassFromString(@"NSTitlebarContainerView")).
-__attribute__((visibility("default")))
-@interface NSTitlebarContainerView : NSView
-@end
-
-@implementation NSTitlebarContainerView
-@end
-
-__attribute__((visibility("default")))
-@interface NSTitlebarView : NSView
-@end
-
-@implementation NSTitlebarView
-@end
 
 @implementation NSTitlebarAccessoryViewController
 
-@synthesize preferredScrollEdgeEffectStyle = _preferredScrollEdgeEffectStyle;
-@synthesize automaticallyAdjustsSize = _automaticallyAdjustsSize;
-@synthesize hidden = _hidden;
-@synthesize fullScreenMinHeight = _fullScreenMinHeight;
-@synthesize layoutAttribute = _layoutAttribute;
-
-- (void) dealloc {
-    [_preferredScrollEdgeEffectStyle release];
-    [super dealloc];
+- (NSInteger) layoutAttribute {
+    return _tavcLayoutAttribute;
 }
 
-- (instancetype) initWithNibName: (NSString *) name bundle: (NSBundle *) bundle {
-    if ((self = [super initWithNibName: name bundle: bundle])) {
-        _automaticallyAdjustsSize = YES;
-        _hidden = NO;
-        _fullScreenMinHeight = 0;
-        _layoutAttribute = NSLayoutAttributeBottom;
-    }
-    return self;
+- (void) setLayoutAttribute: (NSInteger) layoutAttribute {
+    _tavcLayoutAttribute = layoutAttribute;
 }
 
-// The archived properties aren't decoded: the defaults apply.
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder])) {
-        _automaticallyAdjustsSize = YES;
-        _hidden = NO;
-        _fullScreenMinHeight = 0;
-        _layoutAttribute = NSLayoutAttributeBottom;
-    }
-    return self;
+- (CGFloat) fullScreenMinHeight {
+    return _tavcFullScreenMinHeight;
+}
+
+- (void) setFullScreenMinHeight: (CGFloat) height {
+    _tavcFullScreenMinHeight = height;
+}
+
+- (BOOL) isHidden {
+    return _tavcHidden;
+}
+
+- (void) setHidden: (BOOL) hidden {
+    _tavcHidden = hidden;
+}
+
+- (void) viewWillAppear {
+}
+
+- (void) viewDidAppear {
+}
+
+- (void) viewDidDisappear {
 }
 
 @end

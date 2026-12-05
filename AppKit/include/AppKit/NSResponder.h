@@ -17,102 +17,93 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSInterfaceStyle.h>
 #import <Foundation/Foundation.h>
 
-@class NSMenu, NSUndoManager, NSTouchBar;
+@class NSMenu, NSUndoManager, NSTouchBar, NSWindow;
 
-@class NSEvent;
-
-NS_ASSUME_NONNULL_BEGIN
-
-#define _NS_SIDE_NSResponder 0, 1,
-// Legacy ObjC ABI (i386): instance size must stay 0x8, Apple's (only
-// _nextResponder, at 0x4). Add new state to the extra struct, never as an ivar.
 @interface NSResponder : NSObject <NSCoding> {
     id _nextResponder;
-    NS_EXTRA_IVARS_BEGIN(NSResponder)
-        NSTouchBar *_touchBar;
-        NSUserActivity *_userActivity;
-    NS_SIDE_IVARS_END(NSResponder)
+    NSInterfaceStyle _interfaceStyle;
 }
 
-@property (nullable, weak) NSResponder *nextResponder;
+- (NSResponder *) nextResponder;
 
-@property(nullable, retain) NSTouchBar *touchBar;
-- (nullable NSTouchBar *) makeTouchBar;
+- (NSMenu *) menu;
+- (NSUndoManager *) undoManager;
 
-@property(nullable, nonatomic, retain) NSMenu *menu;
-- (nullable NSUndoManager *) undoManager;
+- (void) setNextResponder: (NSResponder *) responder;
+- (void) setMenu: (NSMenu *) menu;
 
+- validRequestorForSendType: (NSString *) sendType
+                 returnType: (NSString *) returnType;
 
-- (nullable id) validRequestorForSendType: (null_unspecified NSString *) sendType
-                 returnType: (null_unspecified NSString *) returnType;
-
-- (void) interpretKeyEvents: (NSArray<NSEvent *> *) events;
+- (void) interpretKeyEvents: (NSArray *) events;
 - (BOOL) performKeyEquivalent: (NSEvent *) event;
-- (BOOL) tryToPerform: (SEL) action with: (nullable id) object;
-- (nullable id) supplementalTargetForAction: (SEL) action sender: (nullable id) sender;
+- (BOOL) tryToPerform: (SEL) action with: object;
 - (void) noResponderFor: (SEL) action;
 
 - (BOOL) acceptsFirstResponder;
 - (BOOL) becomeFirstResponder;
 - (BOOL) resignFirstResponder;
 
-- (void) flagsChanged: (NSEvent *) event NS_SWIFT_NAME(flagsChanged(with:));
+- (void) flagsChanged: (NSEvent *) event;
 
 - (NSError *) willPresentError: (NSError *) error;
 - (BOOL) presentError: (NSError *) error;
 - (void) presentError: (NSError *) error
             modalForWindow: (NSWindow *) window
-                  delegate: (nullable id) delegate
-        didPresentSelector: (nullable SEL) selector
-               contextInfo: (nullable void *) info;
+                  delegate: delegate
+        didPresentSelector: (SEL) selector
+               contextInfo: (void *) info;
 
-- (void) keyUp: (NSEvent *) event NS_SWIFT_NAME(keyUp(with:));
-- (void) keyDown: (NSEvent *) event NS_SWIFT_NAME(keyDown(with:));
+- (void) keyUp: (NSEvent *) event;
+- (void) keyDown: (NSEvent *) event;
 
-- (void) cursorUpdate: (NSEvent *) event NS_SWIFT_NAME(cursorUpdate(with:));
-- (void) scrollWheel: (NSEvent *) event NS_SWIFT_NAME(scrollWheel(with:));
-- (void) magnifyWithEvent: (NSEvent *) event NS_SWIFT_NAME(magnify(with:));
-- (void) rotateWithEvent: (NSEvent *) event NS_SWIFT_NAME(rotate(with:));
-- (void) swipeWithEvent: (NSEvent *) event NS_SWIFT_NAME(swipe(with:));
-- (void) beginGestureWithEvent: (NSEvent *) event NS_SWIFT_NAME(beginGesture(with:));
-- (void) endGestureWithEvent: (NSEvent *) event NS_SWIFT_NAME(endGesture(with:));
-- (void) pressureChangeWithEvent: (NSEvent *) event NS_SWIFT_NAME(pressureChange(with:));
-- (void) tabletPoint: (NSEvent *) event NS_SWIFT_NAME(tabletPoint(with:));
-- (void) tabletProximity: (NSEvent *) event NS_SWIFT_NAME(tabletProximity(with:));
+- (void) cursorUpdate: (NSEvent *) event;
+- (void) scrollWheel: (NSEvent *) event;
+
+- (void) mouseUp: (NSEvent *) event;
+- (void) mouseDown: (NSEvent *) event;
+- (void) mouseMoved: (NSEvent *) event;
+- (void) mouseEntered: (NSEvent *) event;
+- (void) mouseExited: (NSEvent *) event;
+- (void) mouseDragged: (NSEvent *) event;
+
+- (void) rightMouseUp: (NSEvent *) event;
+- (void) rightMouseDown: (NSEvent *) event;
+- (void) rightMouseDragged: (NSEvent *) event;
+
+- (void) beginGestureWithEvent: (NSEvent *) event;
+- (void) endGestureWithEvent: (NSEvent *) event;
+- (void) magnifyWithEvent: (NSEvent *) event;
+- (void) pressureChangeWithEvent: (NSEvent *) event;
+- (void) quickLookWithEvent: (NSEvent *) event;
+- (void) rotateWithEvent: (NSEvent *) event;
+- (void) smartMagnifyWithEvent: (NSEvent *) event;
+- (void) swipeWithEvent: (NSEvent *) event;
 - (void) touchesBeganWithEvent: (NSEvent *) event;
-- (void) touchesMovedWithEvent: (NSEvent *) event;
-- (void) touchesEndedWithEvent: (NSEvent *) event;
 - (void) touchesCancelledWithEvent: (NSEvent *) event;
-
-- (void) mouseUp: (NSEvent *) event NS_SWIFT_NAME(mouseUp(with:));
-- (void) mouseDown: (NSEvent *) event NS_SWIFT_NAME(mouseDown(with:));
-- (void) mouseMoved: (NSEvent *) event NS_SWIFT_NAME(mouseMoved(with:));
-- (void) mouseEntered: (NSEvent *) event NS_SWIFT_NAME(mouseEntered(with:));
-- (void) mouseExited: (NSEvent *) event NS_SWIFT_NAME(mouseExited(with:));
-- (void) mouseDragged: (NSEvent *) event NS_SWIFT_NAME(mouseDragged(with:));
-
-- (void) rightMouseUp: (NSEvent *) event NS_SWIFT_NAME(rightMouseUp(with:));
-- (void) rightMouseDown: (NSEvent *) event NS_SWIFT_NAME(rightMouseDown(with:));
-- (void) rightMouseDragged: (NSEvent *) event NS_SWIFT_NAME(rightMouseDragged(with:));
-- (void) otherMouseUp: (NSEvent *) event NS_SWIFT_NAME(otherMouseUp(with:));
-- (void) otherMouseDown: (NSEvent *) event NS_SWIFT_NAME(otherMouseDown(with:));
-- (void) otherMouseDragged: (NSEvent *) event NS_SWIFT_NAME(otherMouseDragged(with:));
-
-// State restoration hooks. AppKit itself declares no restorable key paths, and the
-// base implementations encode and restore nothing.
-@property(class, readonly, copy) NSArray<NSString *> *restorableStateKeyPaths;
+- (void) touchesEndedWithEvent: (NSEvent *) event;
+- (void) touchesMovedWithEvent: (NSEvent *) event;
+- (void) otherMouseDown: (NSEvent *) event;
+- (void) otherMouseDragged: (NSEvent *) event;
+- (void) otherMouseUp: (NSEvent *) event;
+- (void) tabletPoint: (NSEvent *) event;
+- (void) tabletProximity: (NSEvent *) event;
+- (BOOL) wantsScrollEventsForSwipeTrackingOnAxis: (NSInteger) axis;
+- (id) supplementalTargetForAction: (SEL) action sender: (id) sender;
+- (BOOL) validateProposedFirstResponder: (NSResponder *) responder
+                               forEvent: (NSEvent *) event;
+- (NSTouchBar *) makeTouchBar;
+- (void) performTextFinderAction: (id) sender;
+- (void) newWindowForTab: (id) sender;
+- (NSInterfaceStyle) interfaceStyle;
+- (void) setInterfaceStyle: (NSInterfaceStyle) style;
 - (void) encodeRestorableStateWithCoder: (NSCoder *) coder;
-- (void) encodeRestorableStateWithCoder: (NSCoder *) coder backgroundQueue: (NSOperationQueue *) queue;
 - (void) restoreStateWithCoder: (NSCoder *) coder;
 - (void) invalidateRestorableState;
-// Stored only: this AppKit does not make it current or update it.
-@property(nullable, retain) NSUserActivity *userActivity;
-- (void) updateUserActivityState: (NSUserActivity *) userActivity;
-- (void) restoreUserActivityState: (NSUserActivity *) userActivity;
 
 @end
 
@@ -120,98 +111,96 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void) doCommandBySelector: (SEL) selector;
 
-- (void) insertText: (null_unspecified NSString *) text;
-- (void) insertNewline: (nullable id) sender;
-- (void) insertNewlineIgnoringFieldEditor: (nullable id) sender;
-- (void) insertTab: (nullable id) sender;
-- (void) insertTabIgnoringFieldEditor: (nullable id) sender;
-- (void) insertBacktab: (nullable id) sender;
-- (void) insertParagraphSeparator: (nullable id) sender;
+- (void) insertText: (NSString *) text;
+- (void) insertNewline: sender;
+- (void) insertNewlineIgnoringFieldEditor: sender;
+- (void) insertTab: sender;
+- (void) insertTabIgnoringFieldEditor: sender;
+- (void) insertBacktab: sender;
+- (void) insertParagraphSeparator: sender;
 
-- (void) deleteForward: (nullable id) sender;
-- (void) deleteBackward: (nullable id) sender;
-- (void) deleteWordForward: (nullable id) sender;
-- (void) deleteWordBackward: (nullable id) sender;
-- (void) deleteToBeginningOfLine: (nullable id) sender;
-- (void) deleteToEndOfLine: (nullable id) sender;
-- (void) deleteToBeginningOfParagraph: (nullable id) sender;
-- (void) deleteToEndOfParagraph: (nullable id) sender;
+- (void) deleteForward: sender;
+- (void) deleteBackward: sender;
+- (void) deleteWordForward: sender;
+- (void) deleteWordBackward: sender;
+- (void) deleteToBeginningOfLine: sender;
+- (void) deleteToEndOfLine: sender;
+- (void) deleteToBeginningOfParagraph: sender;
+- (void) deleteToEndOfParagraph: sender;
 
-- (void) transpose: (nullable id) sender;
-- (void) transposeWords: (nullable id) sender;
+- (void) transpose: sender;
+- (void) transposeWords: sender;
 
-- (void) indent: (nullable id) sender;
-- (void) complete: (nullable id) sender;
-- (void) yank: (nullable id) sender;
+- (void) indent: sender;
+- (void) complete: sender;
+- (void) yank: sender;
 
-- (void) cancelOperation: (nullable id) sender;
-- (void) uppercaseWord: (nullable id) sender;
-- (void) lowercaseWord: (nullable id) sender;
-- (void) capitalizeWord: (nullable id) sender;
-- (void) changeCaseOfLetter: (nullable id) sender;
+- (void) cancelOperation: (id) sender;
+- (void) uppercaseWord: sender;
+- (void) lowercaseWord: sender;
+- (void) capitalizeWord: sender;
+- (void) changeCaseOfLetter: sender;
 
-- (void) setMark: (nullable id) sender;
-- (void) deleteToMark: (nullable id) sender;
-- (void) selectToMark: (nullable id) sender;
-- (void) swapWithMark: (nullable id) sender;
+- (void) setMark: sender;
+- (void) deleteToMark: sender;
+- (void) selectToMark: sender;
+- (void) swapWithMark: sender;
 
-- (void) selectWord: (nullable id) sender;
-- (void) selectLine: (nullable id) sender;
-- (void) selectParagraph: (nullable id) sender;
-- (void) selectAll: (null_unspecified id) sender;
-- (void) centerSelectionInVisibleArea: (nullable id) sender;
+- (void) selectWord: sender;
+- (void) selectLine: sender;
+- (void) selectParagraph: sender;
+- (void) selectAll: sender;
+- (void) centerSelectionInVisibleArea: sender;
 
-- (void) moveUpAndModifySelection: (nullable id) sender;
-- (void) moveDownAndModifySelection: (nullable id) sender;
+- (void) moveUpAndModifySelection: sender;
+- (void) moveDownAndModifySelection: sender;
 
-- (void) moveForwardAndModifySelection: (nullable id) sender;
-- (void) moveBackwardAndModifySelection: (nullable id) sender;
-- (void) moveRightAndModifySelection: (nullable id) sender;
-- (void) moveLeftAndModifySelection: (nullable id) sender;
+- (void) moveForwardAndModifySelection: sender;
+- (void) moveBackwardAndModifySelection: sender;
+- (void) moveRightAndModifySelection: sender;
+- (void) moveLeftAndModifySelection: sender;
 
-- (void) moveWordForwardAndModifySelection: (nullable id) sender;
-- (void) moveWordBackwardAndModifySelection: (nullable id) sender;
-- (void) moveWordRightAndModifySelection: (nullable id) sender;
-- (void) moveWordLeftAndModifySelection: (nullable id) sender;
+- (void) moveWordForwardAndModifySelection: sender;
+- (void) moveWordBackwardAndModifySelection: sender;
+- (void) moveWordRightAndModifySelection: sender;
+- (void) moveWordLeftAndModifySelection: sender;
 
-- (void) moveUp: (nullable id) sender;
-- (void) moveDown: (nullable id) sender;
-- (void) moveLeft: (nullable id) sender;
-- (void) moveRight: (nullable id) sender;
-- (void) moveForward: (nullable id) sender;
-- (void) moveBackward: (nullable id) sender;
+- (void) moveUp: sender;
+- (void) moveDown: sender;
+- (void) moveLeft: sender;
+- (void) moveRight: sender;
+- (void) moveForward: sender;
+- (void) moveBackward: sender;
 
-- (void) moveWordForward: (nullable id) sender;
-- (void) moveWordBackward: (nullable id) sender;
-- (void) moveWordRight: (nullable id) sender;
-- (void) moveWordLeft: (nullable id) sender;
+- (void) moveWordForward: sender;
+- (void) moveWordBackward: sender;
+- (void) moveWordRight: sender;
+- (void) moveWordLeft: sender;
 
-- (void) moveToBeginningOfLine: (nullable id) sender;
-- (void) moveToEndOfLine: (nullable id) sender;
+- (void) moveToBeginningOfLine: sender;
+- (void) moveToEndOfLine: sender;
 
-- (void) moveToBeginningOfParagraph: (nullable id) sender;
-- (void) moveToEndOfParagraph: (nullable id) sender;
+- (void) moveToBeginningOfParagraph: sender;
+- (void) moveToEndOfParagraph: sender;
 
-- (void) moveToBeginningOfDocument: (nullable id) sender;
-- (void) moveToEndOfDocument: (nullable id) sender;
+- (void) moveToBeginningOfDocument: sender;
+- (void) moveToEndOfDocument: sender;
 
-- (void) pageUp: (nullable id) sender;
-- (void) pageDown: (nullable id) sender;
+- (void) pageUp: sender;
+- (void) pageDown: sender;
 
-- (void) scrollPageUp: (nullable id) sender;
-- (void) scrollPageDown: (nullable id) sender;
-- (void) scrollLineUp: (nullable id) sender;
-- (void) scrollLineDown: (nullable id) sender;
+- (void) scrollPageUp: sender;
+- (void) scrollPageDown: sender;
+- (void) scrollLineUp: sender;
+- (void) scrollLineDown: sender;
 
-- (void) scrollToBeginningOfDocument: (nullable id) sender;
-- (void) scrollToEndOfDocument: (nullable id) sender;
+- (void) scrollToBeginningOfDocument: (id) sender;
+- (void) scrollToEndOfDocument: (id) sender;
 
-- (void) noop: (null_unspecified id) sender;
+- (void) noop: sender;
 
-- (void) moveToEndOfDocumentAndModifySelection: (nullable id) sender; // n.b.:
+- (void) moveToEndOfDocumentAndModifySelection: sender; // n.b.:
 - (void) moveToBeginningOfDocumentAndModifySelection:
-        (nullable id) sender; // these aren't in OSX (can't hurt)
+        sender; // these aren't in OSX (can't hurt)
 
 @end
-
-NS_ASSUME_NONNULL_END

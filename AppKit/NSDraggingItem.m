@@ -18,66 +18,122 @@
 */
 
 #import <AppKit/NSDraggingItem.h>
-#import <Foundation/NSArray.h>
-#import <Foundation/NSString.h>
+#import <Foundation/Foundation.h>
 
 NSDraggingImageComponentKey const NSDraggingImageComponentIconKey = @"icon";
 NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey = @"label";
 
 @implementation NSDraggingImageComponent
 
-@synthesize key = _key, contents = _contents, frame = _frame;
 
-+ (instancetype) draggingImageComponentWithKey: (NSDraggingImageComponentKey) key {
-    return [[[self alloc] initWithKey: key] autorelease];
-}
-
-- (instancetype) initWithKey: (NSDraggingImageComponentKey) key {
-    if ((self = [super init]))
+- (instancetype)initWithKey:(NSDraggingImageComponentKey)key
+{
+    if ((self = [super init])) {
         _key = [key copy];
+    }
     return self;
 }
 
-- (void) dealloc {
+- (void)dealloc
+{
     [_key release];
     [_contents release];
     [super dealloc];
 }
 
+- (NSDraggingImageComponentKey)key
+{
+    return _key;
+}
+
+- (void)setKey:(NSDraggingImageComponentKey)key
+{
+    if (_key != key) {
+        [_key release];
+        _key = [key copy];
+    }
+}
+
+- (id)contents
+{
+    return _contents;
+}
+
+- (void)setContents:(id)contents
+{
+    if (_contents != contents) {
+        [_contents release];
+        _contents = [contents retain];
+    }
+}
+
+- (NSRect)frame
+{
+    return _frame;
+}
+
+- (void)setFrame:(NSRect)frame
+{
+    _frame = frame;
+}
+
+
 @end
 
 @implementation NSDraggingItem
 
-@synthesize item = _item, draggingFrame = _draggingFrame, imageComponentsProvider = _imageComponentsProvider;
 
-- (instancetype) initWithPasteboardWriter: (id<NSPasteboardWriting>) pasteboardWriter {
-    if ((self = [super init]))
-        _item = [(id) pasteboardWriter retain];
+- (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter
+{
+    if ((self = [super init])) {
+        _item = [(id)pasteboardWriter retain];
+        _draggingFrame = NSZeroRect;
+    }
     return self;
 }
 
-- (void) dealloc {
+- (void)dealloc
+{
     [_item release];
+    [_imageComponents release];
     [_imageComponentsProvider release];
     [super dealloc];
 }
 
-- (NSArray<NSDraggingImageComponent *> *) imageComponents {
-    return _imageComponentsProvider != nil ? _imageComponentsProvider() : nil;
+- (id)item
+{
+    return _item;
 }
 
-- (void) setDraggingFrame: (NSRect) frame contents: (id) contents {
-    [self setDraggingFrame: frame];
-    // The component fills the frame; the provider keeps it, so it is the same
-    // one each time it is asked for (observed on macOS 26.7.3).
-    NSDraggingImageComponent *icon = [NSDraggingImageComponent draggingImageComponentWithKey:
-                                                                   NSDraggingImageComponentIconKey];
-    [icon setContents: contents];
-    [icon setFrame: NSMakeRect(0, 0, frame.size.width, frame.size.height)];
-    NSArray *components = [NSArray arrayWithObject: icon];
-    [self setImageComponentsProvider: ^NSArray * {
-        return components;
-    }];
+- (NSRect)draggingFrame
+{
+    return _draggingFrame;
 }
+
+- (void)setDraggingFrame:(NSRect)frame
+{
+    _draggingFrame = frame;
+}
+
+- (void)setDraggingFrame:(NSRect)frame contents:(id)contents
+{
+    _draggingFrame = frame;
+
+    NSDraggingImageComponent *component = [[NSDraggingImageComponent alloc]
+        initWithKey:NSDraggingImageComponentIconKey];
+    [component setContents:contents];
+    [component setFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)];
+    [_imageComponents release];
+    _imageComponents = [[NSArray alloc] initWithObjects:component, nil];
+    [component release];
+}
+
+- (NSArray *)imageComponents
+{
+    if (_imageComponents == nil && _imageComponentsProvider != nil)
+        return _imageComponentsProvider();
+    return _imageComponents;
+}
+
 
 @end

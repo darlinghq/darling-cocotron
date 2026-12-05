@@ -18,71 +18,18 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSColorList.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
-#import <Foundation/NSArchiver.h>
-#import <AppKit/NSColor.h>
-#include <string.h>
 
 NSString *const NSColorListDidChangeNotification =
         @"NSColorListDidChangeNotification";
-
-// The .clr file layout is a typedstream: a format version int (1), an object and a count of
-// entries, then a color and its key for each entry.
-// QUIRK: macOS writes a typedstream, not a keyed archive, for a color list file. Not documented.
-// Evidence: black-box observation on macOS 26.7.3 (tier 2, MAC-EVIDENCE MC26.11,
-// mac-fixtures/typedstream/mac26-colorlist.clr). Test: tests/appkit-colorlist-typedstream.m
-static BOOL NSColorListLoadTypedstream(NSData *data, NSMutableArray *keys, NSMutableArray *colors) {
-    static const char magic[] = "\x04\x0bstreamtyped";
-    if ([data length] < sizeof(magic) - 1 || memcmp([data bytes], magic, sizeof(magic) - 1) != 0)
-        return NO;
-
-    NSUnarchiver *unarchiver = [[[NSUnarchiver alloc] initForReadingWithData: data] autorelease];
-    int version = 0, count = 0;
-    id header = nil;
-    [unarchiver decodeValueOfObjCType: "i" at: &version];
-    [unarchiver decodeValuesOfObjCTypes: "@i", &header, &count];
-    if (version != 1 || count < 0)
-        return YES;
-
-    NSMutableArray *newKeys = [NSMutableArray array];
-    NSMutableArray *newColors = [NSMutableArray array];
-    for (int i = 0; i < count; i++) {
-        id color = nil, key = nil;
-        [unarchiver decodeValuesOfObjCTypes: "@@", &color, &key];
-        if (![color isKindOfClass: [NSColor class]] || ![key isKindOfClass: [NSString class]])
-            return YES;
-        [newColors addObject: color];
-        [newKeys addObject: key];
-    }
-    [keys addObjectsFromArray: newKeys];
-    [colors addObjectsFromArray: newColors];
-    return YES;
-}
-
-// Files written by earlier versions of this implementation are keyed archives.
-static void NSColorListLoadKeyedArchive(NSData *data, NSMutableArray *keys, NSMutableArray *colors) {
-    NSKeyedUnarchiver *unarchiver = [[[NSKeyedUnarchiver alloc] initForReadingWithData: data] autorelease];
-    NSArray *k = [unarchiver decodeObjectForKey: @"NSKeys"];
-    NSArray *c = [unarchiver decodeObjectForKey: @"NSColors"];
-    [unarchiver finishDecoding];
-    if (k && c && [k count] == [c count]) {
-        [keys addObjectsFromArray: k];
-        [colors addObjectsFromArray: c];
-    }
-}
-
 
 @implementation NSColorList
 
 static NSMutableDictionary *_namedColorLists = nil;
 
 + (void) _createDefaultColorLists {
-    if (_namedColorLists != nil)
-        return;
-
-    _namedColorLists = [[NSMutableDictionary alloc] init];
-
     static struct WebColor {
         NSString *name;
         unsigned value;
@@ -235,10 +182,6 @@ static NSMutableDictionary *_namedColorLists = nil;
             [[[NSColorList alloc] initWithName: @"System"] autorelease];
     NSColorList *webColorList =
             [[[NSColorList alloc] initWithName: @"Web"] autorelease];
-
-    [_namedColorLists setObject: basicColorList forKey: @"Basic"];
-    [_namedColorLists setObject: systemColorList forKey: @"System"];
-    [_namedColorLists setObject: webColorList forKey: @"Web"];
     int i;
 
     for (i = 0; webColors[i].name != nil; i++) {
@@ -329,6 +272,11 @@ static NSMutableDictionary *_namedColorLists = nil;
     [systemColorList
             setColor: [NSColor unemphasizedSelectedContentBackgroundColor]
               forKey: @"unemphasizedSelectedContentBackgroundColor"];
+
+    _namedColorLists = [[NSMutableDictionary alloc] init];
+    [_namedColorLists setObject: basicColorList forKey: @"Basic"];
+    [_namedColorLists setObject: systemColorList forKey: @"System"];
+    [_namedColorLists setObject: webColorList forKey: @"Web"];
 }
 
 + (NSArray *) availableColorLists {
@@ -345,18 +293,8 @@ static NSMutableDictionary *_namedColorLists = nil;
     _path = [path copy];
 
     if (_path != nil) {
-        NSData *data = [NSData dataWithContentsOfFile: _path];
-        if (data != nil) {
-            // A file that is neither a typedstream nor a keyed archive of keys and
-            // colors leaves the list empty.
-            @try {
-                if (!NSColorListLoadTypedstream(data, _keys, _colors))
-                    NSColorListLoadKeyedArchive(data, _keys, _colors);
-            } @catch (NSException *ex) {
-                [_keys removeAllObjects];
-                [_colors removeAllObjects];
-            }
-        }
+        // FIX, file loading doesnt work for NSColorList
+        // DYFIX: load list
     }
 
     return self;
@@ -383,8 +321,7 @@ static NSMutableDictionary *_namedColorLists = nil;
 }
 
 - (BOOL) isEditable {
-    NSUnimplementedMethod();
-    return NO;
+    return _path == nil;
 }
 
 - (NSString *) name {
@@ -417,9 +354,6 @@ static NSMutableDictionary *_namedColorLists = nil;
 }
 
 - (void) setColor: (NSColor *) color forKey: (NSString *) key {
-    if (color == nil || key == nil)
-        return;
-
     unsigned index;
 
     // if we already have a color with this key, replace it...
@@ -461,45 +395,59 @@ static NSMutableDictionary *_namedColorLists = nil;
                           object: self];
 }
 
-- (BOOL) writeToFile: (NSString *) path {
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    NSString *fileName = [_name stringByAppendingPathExtension: @"clr"];
-
-    if (path == nil) {
-        NSArray *libraries = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
-        if ([libraries count] == 0)
-            return NO;
-        NSString *directory = [[libraries objectAtIndex: 0] stringByAppendingPathComponent: @"Colors"];
-        [fileManager createDirectoryAtPath: directory withIntermediateDirectories: YES attributes: nil error: NULL];
-        path = [directory stringByAppendingPathComponent: fileName];
-    } else {
-        BOOL isDirectory = NO;
-        if ([fileManager fileExistsAtPath: path isDirectory: &isDirectory] && isDirectory)
-            path = [path stringByAppendingPathComponent: fileName];
+- (BOOL) writeToURL: (NSURL *) url error: (NSError **) errPtr {
+    NSURL *destination = url;
+    if (destination == nil) {
+        // Default to the user's color list directory, like writeToFile:nil
+        NSArray *libraries = NSSearchPathForDirectoriesInDomains(
+                NSLibraryDirectory, NSUserDomainMask, YES);
+        NSString *library = [libraries count] > 0
+                                    ? [libraries objectAtIndex: 0]
+                                    : NSHomeDirectory();
+        NSString *directory = [library stringByAppendingPathComponent: @"Colors"];
+        [[NSFileManager defaultManager] createDirectoryAtPath: directory
+                                   withIntermediateDirectories: YES
+                                                    attributes: nil
+                                                         error: NULL];
+        NSString *fileName =
+                [[_name ? _name : @"" stringByDeletingPathExtension]
+                        stringByAppendingPathExtension: @"clr"];
+        destination = [NSURL
+                fileURLWithPath: [directory stringByAppendingPathComponent: fileName]];
     }
 
-    int version = 1;
-    int count = (int) [_keys count];
-    id header = nil;
-    NSMutableData *data = [NSMutableData data];
-    NSArchiver *archiver = [[[NSArchiver alloc] initForWritingWithMutableData: data] autorelease];
-    [archiver encodeValueOfObjCType: "i" at: &version];
-    [archiver encodeValuesOfObjCTypes: "@i", &header, &count];
-    for (int i = 0; i < count; i++) {
-        id color = [_colors objectAtIndex: i];
-        id key = [_keys objectAtIndex: i];
-        [archiver encodeValuesOfObjCTypes: "@@", &color, &key];
-    }
-
-    if (![data writeToFile: path atomically: YES])
+    NSDictionary *plist = [NSDictionary
+            dictionaryWithObjectsAndKeys: _name ? _name : @"", @"name",
+                                          _keys, @"keys", _colors, @"colors",
+                                          nil];
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject: plist];
+    if (data == nil) {
+        if (errPtr != NULL)
+            *errPtr = [NSError errorWithDomain: NSCocoaErrorDomain
+                                          code: NSFileWriteUnknownError
+                                      userInfo: nil];
         return NO;
-    [_path release];
-    _path = [path copy];
+    }
+
+    if (![data writeToURL: destination
+                  options: NSDataWritingAtomic
+                    error: errPtr])
+        return NO;
+
+    if ([destination isFileURL]) {
+        [_path release];
+        _path = [[destination path] copy];
+    }
     return YES;
 }
 
+- (void) writeToFile: (NSString *) path {
+    NSURL *url = path != nil ? [NSURL fileURLWithPath: path] : nil;
+    [self writeToURL: url error: NULL];
+}
+
 - (void) removeFile {
-    [[NSFileManager defaultManager] removeFileAtPath: _path handler: nil];
+    [[NSFileManager defaultManager] removeItemAtPath: _path error: NULL];
 }
 
 @end

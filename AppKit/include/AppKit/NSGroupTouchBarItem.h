@@ -18,14 +18,21 @@
 */
 
 #import <AppKit/NSTouchBarItem.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSApplication.h>
 
 @class NSTouchBar;
 
 @interface NSGroupTouchBarItem : NSTouchBarItem {
+    NSArray *_groupItems;
     NSTouchBar *_groupTouchBar;
-    NS_LEGACY_IVAR_PAD(_NSGroupTouchBarItemReserved, 20)
+    NSString *_customizationLabel;
+    NSUserInterfaceLayoutDirection _groupUserInterfaceLayoutDirection;
 }
-+ (instancetype) alertStyleGroupItemWithIdentifier: (NSTouchBarItemIdentifier) identifier;
-@property(retain) NSTouchBar *groupTouchBar;
++ (instancetype)groupItemWithIdentifier:(NSTouchBarItemIdentifier)identifier items:(NSArray *)items;
+- (NSTouchBar *)groupTouchBar;
+- (void)setGroupTouchBar:(NSTouchBar *)groupTouchBar;
+- (NSString *)customizationLabel;
+- (void)setCustomizationLabel:(NSString *)label;
+- (NSUserInterfaceLayoutDirection)groupUserInterfaceLayoutDirection;
+- (void)setGroupUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)direction;
 @end

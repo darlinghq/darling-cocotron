@@ -60,30 +60,6 @@ static NSArray *_preferredFontNames = nil;
     [super dealloc];
 }
 
-- (NSString *) copyPostScriptName {
-    return [_name copy];
-}
-
-- (NSString *) copyFamilyName {
-    return [_name copy];
-}
-
-- (NSString *) copyStyleName {
-    return nil;
-}
-
-- (NSString *) copyFullName {
-    return [_name copy];
-}
-
-- (O2Rect) boundingRectForGlyph: (O2Glyph) glyph {
-    return _bbox;
-}
-
-- (CFArrayRef) copyTableTags {
-    return NULL;
-}
-
 - (NSData *) copyTableForTag: (uint32_t) tag {
     O2InvalidAbstractInvocation();
     return nil;
@@ -101,10 +77,6 @@ static NSArray *_preferredFontNames = nil;
 
 - (void) fetchAdvances {
     O2InvalidAbstractInvocation();
-}
-
-- (int) verticalAdvanceForGlyph: (O2Glyph) glyph {
-    return 0;
 }
 
 - (NSCharacterSet *) coveredCharacterSet {
@@ -460,19 +432,7 @@ O2FontPlatformType O2FontGetPlatformType(O2Font *self) {
 }
 
 CFStringRef O2FontCopyFullName(O2FontRef self) {
-    return (CFStringRef)[self copyFullName];
-}
-
-CFStringRef O2FontCopyPostScriptName(O2FontRef self) {
-    return (CFStringRef)[self copyPostScriptName];
-}
-
-CFStringRef O2FontCopyFamilyName(O2FontRef self) {
-    return (CFStringRef)[self copyFamilyName];
-}
-
-CFStringRef O2FontCopyStyleName(O2FontRef self) {
-    return (CFStringRef)[self copyStyleName];
+    return (CFStringRef)[self->_name copy];
 }
 
 int O2FontGetUnitsPerEm(O2FontRef self) {
@@ -540,25 +500,12 @@ BOOL O2FontGetGlyphAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
     return YES;
 }
 
-BOOL O2FontGetGlyphVerticalAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
-                                    int *advances)
-{
-    for (size_t i = 0; i < count; i++)
-        advances[i] = glyphs[i] < self->_numberOfGlyphs
-                ? [self verticalAdvanceForGlyph: glyphs[i]] : 0;
-    return YES;
-}
-
 O2Glyph O2FontGetGlyphWithGlyphName(O2FontRef self, CFStringRef name) {
     return [self glyphWithGlyphName: (NSString *) name];
 }
 
 NSString *O2FontCopyGlyphNameForGlyph(O2FontRef self, O2Glyph glyph) {
     return [self copyGlyphNameForGlyph: glyph];
-}
-
-CFArrayRef O2FontCopyTableTags(O2FontRef self) {
-    return [self copyTableTags];
 }
 
 NSData *O2FontCopyTableForTag(O2FontRef self, uint32_t tag) {

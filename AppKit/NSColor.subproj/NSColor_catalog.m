@@ -24,20 +24,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSColor (NSAppKitPrivate)
 - (CGColorRef) CGColorRef;
-- (NSColor *) _resolvedColor;
 @end
 
 void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName,
                             NSColor *color);
 NSColor *NSColorGetCatalogColor(NSColorListName catalogName,
                                 NSColorName colorName);
-void NSColorInitializeDynamicSystemColors(void);
 
 @implementation NSColor_catalog
-
-- (NSColorType) type {
-    return NSColorTypeCatalog;
-}
 
 - initWithCatalogName: (NSColorListName) catalogName
             colorName: (NSColorName) colorName
@@ -81,16 +75,10 @@ void NSColorInitializeDynamicSystemColors(void);
 + (NSColor *) colorWithCatalogName: (NSColorListName) catalogName
                          colorName: (NSColorName) colorName
 {
-    NSColorInitializeDynamicSystemColors();
-
-    // The display's own colors come first, then the ones registered through
-    // +colorWithCatalogName:colorName:color:. A name in neither has no color.
+    // Resolve through the display only. Looking the name up in the color list
+    // here recurses: +[NSColorList _createDefaultColorLists] builds the
+    // "System" list from [NSColor xxxColor], which lands back in this method.
     NSColor *color = [[NSDisplay currentDisplay] colorWithName: colorName];
-
-    if (color == nil)
-        color = NSColorGetCatalogColor(catalogName, colorName);
-    if (color == nil)
-        return nil;
 
     return [[[self alloc] initWithCatalogName: catalogName
                                     colorName: colorName
@@ -109,32 +97,8 @@ void NSColorInitializeDynamicSystemColors(void);
                                         color: color] autorelease];
 }
 
-+ (NSColor *) colorWithArchivedCatalogName: (NSColorListName) catalogName
-                                 colorName: (NSColorName) colorName
-                             fallbackColor: (NSColor *) fallback
-{
-    NSColorInitializeDynamicSystemColors();
-    NSColor *named = NSColorGetCatalogColor(catalogName, colorName);
-
-    return [[[self alloc] initWithCatalogName: catalogName
-                                    colorName: colorName
-                                        color: named ? named : fallback]
-            autorelease];
-}
-
 - (NSColorSpaceName) colorSpaceName {
     return NSNamedColorSpace;
-}
-
-- (NSColorSpace *) colorSpace {
-    // QUIRK: a catalog color has no color space of its own; asking for it raises
-    // NSInvalidArgumentException (convert the color to a color space first). Not documented.
-    // Evidence: black-box observation on macOS 26.7.3 (tier 2, MAC-EVIDENCE MC26.5).
-    // Test: tests/appkit-api-batch.m (catalog color colorSpace raises)
-    [NSException raise: NSInvalidArgumentException
-                format: @"-[%@ colorSpace]: catalog colors have no color space; convert the color first",
-                        NSStringFromClass([self class])];
-    return nil;
 }
 
 - (NSColorListName) catalogNameComponent {
@@ -156,10 +120,6 @@ void NSColorInitializeDynamicSystemColors(void);
     return nil;
 }
 
-- (NSColor *) colorUsingColorSpace: (NSColorSpace *) space {
-    return [[self _resolvedColor] colorUsingColorSpace: space];
-}
-
 - (NSColor *) colorUsingColorSpaceName: (NSColorSpaceName) colorSpace {
     return [self colorUsingColorSpaceName: colorSpace device: nil];
 }
@@ -167,13 +127,83 @@ void NSColorInitializeDynamicSystemColors(void);
 - (NSColor *) colorUsingColorSpaceName: (NSColorSpaceName) colorSpace
                                 device: (NSDictionary *) device
 {
-    if ([colorSpace isEqualToString: [self colorSpaceName]])
+    if (colorSpace == nil || [colorSpace isEqualToString: [self colorSpaceName]])
         return self;
 
-    // Return the converted color without replacing _color: the result is
-    // autoreleased, so storing it would leave this color with a dangling
-    // backing color once the pool drains.
     return [_color colorUsingColorSpaceName: colorSpace device: device];
+}
+
+- (NSInteger) numberOfComponents {
+    return [_color numberOfComponents];
+}
+
+- (void) getComponents: (CGFloat *) components {
+    [_color getComponents: components];
+}
+
+- (CGFloat) alphaComponent {
+    return [_color alphaComponent];
+}
+
+- (NSColor *) colorWithAlphaComponent: (CGFloat) alpha {
+    return [_color colorWithAlphaComponent: alpha];
+}
+
+- (void) getWhite: (CGFloat *) white alpha: (CGFloat *) alpha {
+    [[_color colorUsingColorSpaceName: NSCalibratedWhiteColorSpace]
+            getWhite: white
+               alpha: alpha];
+}
+
+- (void) getRed: (CGFloat *) red
+          green: (CGFloat *) green
+           blue: (CGFloat *) blue
+          alpha: (CGFloat *) alpha
+{
+    [[_color colorUsingColorSpaceName: NSCalibratedRGBColorSpace] getRed: red
+                                                                   green: green
+                                                                    blue: blue
+                                                                   alpha: alpha];
+}
+
+- (void) getHue: (CGFloat *) hue
+        saturation: (CGFloat *) saturation
+        brightness: (CGFloat *) brightness
+             alpha: (CGFloat *) alpha
+{
+    [[_color colorUsingColorSpaceName: NSCalibratedRGBColorSpace]
+            getHue: hue
+        saturation: saturation
+        brightness: brightness
+             alpha: alpha];
+}
+
+- (void) getCyan: (CGFloat *) cyan
+         magenta: (CGFloat *) magenta
+          yellow: (CGFloat *) yellow
+           black: (CGFloat *) black
+           alpha: (CGFloat *) alpha
+{
+    [[_color colorUsingColorSpaceName: NSDeviceCMYKColorSpace]
+            getCyan: cyan
+            magenta: magenta
+             yellow: yellow
+              black: black
+              alpha: alpha];
+}
+
+- (NSColor *) blendedColorWithFraction: (CGFloat) fraction
+                               ofColor: (NSColor *) color
+{
+    return [_color blendedColorWithFraction: fraction ofColor: color];
+}
+
+- (NSColor *) highlightWithLevel: (CGFloat) level {
+    return [_color highlightWithLevel: level];
+}
+
+- (NSColor *) shadowWithLevel: (CGFloat) level {
+    return [_color shadowWithLevel: level];
 }
 
 - (CGColorRef) CGColorRef {
@@ -186,21 +216,6 @@ void NSColorInitializeDynamicSystemColors(void);
 
 - (void) setStroke {
     [_color setStroke];
-}
-
-// The color the catalog entry stands for now (a dynamic one resolves for the current appearance).
-- (NSColor *) _resolvedColor {
-    return [_color _resolvedColor];
-}
-
-- (CGFloat) alphaComponent {
-    return [[self _resolvedColor] alphaComponent];
-}
-
-// A catalog color has no alpha of its own: the color it stands for now with the given alpha, as macOS answers (the
-// base class has no color to give the alpha to, and answers nil).
-- (NSColor *) colorWithAlphaComponent: (CGFloat) alpha {
-    return [[self _resolvedColor] colorWithAlphaComponent: alpha];
 }
 
 @end

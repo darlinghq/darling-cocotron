@@ -19,45 +19,35 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSMenuItemCell.h>
 
-#import <AppKit/AppKitIvarLayout.h>
-@class NSMenuItem;
+@class NSMenuItem, NSCoder;
 
-APPKIT_EXPORT NSNotificationName NSPopUpButtonCellWillPopUpNotification;
-
-typedef NS_ENUM(NSUInteger, NSPopUpArrowPosition) {
+typedef enum {
     NSPopUpNoArrow = 0,
     NSPopUpArrowAtCenter = 1,
     NSPopUpArrowAtBottom = 2
-};
+} NSPopUpArrowPosition;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x80, Apple's; an
-// application's subclass is laid out right after it. New state goes to a
-// side structure, never to a larger ivar block.
 @interface NSPopUpButtonCell : NSMenuItemCell {
-    NSMenu *_menu;
+    NSMenu *_popUpMenu;
     NSInteger _selectedIndex;
-    NS_EXTRA_IVARS_BEGIN(NSPopUpButtonCell)
-        BOOL _pullsDown;
-        BOOL _autoenablesItems;
-        BOOL _usesItemFromMenu;
-        NSPopUpArrowPosition _arrowPosition;
-        NSRectEdge _preferredEdge;
-        BOOL _syncTitleNeeded;
-        BOOL _altersStateOfSelectedItem;
-        id _delegate;
-    NS_EXTRA_IVARS_END(NSPopUpButtonCell)
+    BOOL _pullsDown;
+    BOOL _autoenablesItems;
+    BOOL _usesItemFromMenu;
+    BOOL _altersStateOfSelectedItem;
+    NSPopUpArrowPosition _arrowPosition;
+    NSRectEdge _preferredEdge;
+    BOOL _syncTitleNeeded;
 }
 
 - initTextCell: (NSString *) string pullsDown: (BOOL) pullDown;
+
+- (void) encodeWithCoder: (NSCoder *) coder;
 
 - (NSPopUpArrowPosition) arrowPosition;
 - (BOOL) pullsDown;
 - (NSMenu *) menu;
 - (BOOL) autoenablesItems;
 - (NSRectEdge) preferredEdge;
-- (BOOL) usesItemFromMenu;
-// Whether the selected item of a pop-up (not pull-down) menu is the one with the on state.
-@property BOOL altersStateOfSelectedItem;
 
 - (NSArray *) itemArray;
 - (NSInteger) numberOfItems;
@@ -81,7 +71,6 @@ typedef NS_ENUM(NSUInteger, NSPopUpArrowPosition) {
 - (void) setMenu: (NSMenu *) menu;
 - (void) setAutoenablesItems: (BOOL) value;
 - (void) setPreferredEdge: (NSRectEdge) edge;
-- (void) setUsesItemFromMenu: (BOOL) flag;
 
 - (void) addItemWithTitle: (NSString *) title;
 - (void) addItemsWithTitles: (NSArray *) titles;
@@ -101,5 +90,13 @@ typedef NS_ENUM(NSUInteger, NSPopUpArrowPosition) {
 - (NSArray *) itemTitles;
 
 - (void) synchronizeTitleAndSelectedItem;
+
+- (BOOL) usesItemFromMenu;
+- (void) setUsesItemFromMenu: (BOOL) flag;
+- (BOOL) altersStateOfSelectedItem;
+- (void) setAltersStateOfSelectedItem: (BOOL) flag;
+
+- (void) attachPopUpWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+- (void) performClickWithFrame: (NSRect) frame inView: (NSView *) controlView;
 
 @end

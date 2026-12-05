@@ -18,30 +18,28 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSViewController.h>
 
-@class NSSplitView, NSSplitViewItem;
+#import <AppKit/NSSplitView.h>
+#import <AppKit/NSUserInterfaceValidation.h>
 
-@interface NSSplitViewController : NSViewController {
+@class NSSplitViewItem;
+
+@interface NSSplitViewController : NSViewController <NSSplitViewDelegate> {
     NSSplitView *_splitView;
     NSMutableArray *_splitViewItems;
-    NS_LEGACY_IVAR_PAD(_NSSplitViewControllerReserved, 4)
 }
 
-// The controller's view; a new NSSplitView unless one was set before the view
-// loaded.
-@property(retain) NSSplitView *splitView;
-// Each item's view controller view becomes a subview of splitView once the
-// controller's view is loaded. Item view controllers are the controller's
-// childViewControllers, in the same order.
-@property(copy) NSArray<NSSplitViewItem *> *splitViewItems;
-
+- (NSSplitView *) splitView;
+- (void) setSplitView: (NSSplitView *) splitView;
+- (NSArray *) splitViewItems;
+- (void) setSplitViewItems: (NSArray *) splitViewItems;
 - (void) addSplitViewItem: (NSSplitViewItem *) splitViewItem;
 - (void) insertSplitViewItem: (NSSplitViewItem *) splitViewItem
                      atIndex: (NSInteger) index;
 - (void) removeSplitViewItem: (NSSplitViewItem *) splitViewItem;
-- (NSSplitViewItem *) splitViewItemForViewController: (NSViewController *) viewController;
+- (void) viewDidLoad;
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item;
 
 @end

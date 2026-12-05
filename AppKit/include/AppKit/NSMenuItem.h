@@ -17,111 +17,105 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSCell.h>
 #import <AppKit/NSUserInterfaceValidation.h>
 #import <Foundation/NSObject.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 
-@class NSMenu, NSImage, NSAttributedString, NSView, NSMenuItemBadge;
-
-// Legacy ObjC ABI (i386): instance size must stay 0x40, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
-NS_ASSUME_NONNULL_BEGIN
+@class NSMenu, NSImage, NSAttributedString, NSView;
 
 @interface NSMenuItem : NSObject <NSCopying, NSValidatedUserInterfaceItem, NSUserInterfaceItemIdentification> {
     NSMenu *_menu;
     NSString *_title;
-    NS_LEGACY_IVAR_PAD(_NSMenuItemReserved1, 48)
-    NS_EXTRA_IVARS_BEGIN(NSMenuItem)
-        NSAttributedString *_atitle;
-        id _target;
-        SEL _action;
-        NSString *_keyEquivalent;
-        unsigned _keyEquivalentModifierMask;
-        NSString *_mnemonic;
-        unsigned _mnemonicLocation;
-        NSMenu *_submenu;
-        NSInteger _tag;
-        NSInteger _indentationLevel;
-        BOOL _enabled;
-        BOOL _hidden;
-        NSControlStateValue _state;
-        id _representedObject;
-        NSImage *_image;
-        NSImage *_onStateImage;
-        NSImage *_offStateImage;
-        NSImage *_mixedStateImage;
-        BOOL _alternate;
-        BOOL _allowsKeyEquivalentWhenHidden;
-        NSUserInterfaceItemIdentifier _identifier;
-        NSView *_view;
-        NSString *_toolTip;
-        NSMenuItemBadge *_badge;
-        BOOL _isSectionHeader;
-        NSImage *_actionImage;
-        NSString *_keyEquivalentDisplayOverride;
-    NS_EXTRA_IVARS_END(NSMenuItem)
+    NSAttributedString *_atitle;
+    id _target;
+    SEL _action;
+    NSString *_keyEquivalent;
+    unsigned _keyEquivalentModifierMask;
+    NSString *_mnemonic;
+    unsigned _mnemonicLocation;
+    NSMenu *_submenu;
+    NSInteger _tag;
+    NSInteger _indentationLevel;
+    BOOL _enabled;
+    BOOL _hidden;
+    NSControlStateValue _state;
+    id _representedObject;
+    NSImage *_image;
+    NSImage *_onStateImage;
+    NSImage *_offStateImage;
+    NSImage *_mixedStateImage;
+    BOOL _alternate;
+    BOOL _allowsKeyEquivalentWhenHidden;
+    NSUserInterfaceItemIdentifier _identifier;
+    NSString *_toolTip;
+    NSView *_view;
 }
-
-@property(nullable, copy) NSString *toolTip;
 
 @property(getter=isAlternate) BOOL alternate;
 @property BOOL allowsKeyEquivalentWhenHidden;
-@property BOOL allowsAutomaticKeyEquivalentLocalization API_AVAILABLE(macos(12.0));
-@property BOOL allowsAutomaticKeyEquivalentMirroring API_AVAILABLE(macos(12.0));
-@property(nullable, retain) NSView *view;
-@property(nullable, retain) NSMenuItemBadge *badge;
 
 + (NSMenuItem *) separatorItem;
-// macOS 14: a non-selectable item that titles the items after it.
-+ (null_unspecified NSMenuItem *) sectionHeaderWithTitle: (NSString *) title;
 
 - (instancetype) initWithTitle: (NSString *) title
-                        action: (nullable SEL) action
+                        action: (SEL) action
                  keyEquivalent: (NSString *) keyEquivalent;
 
-- (nullable NSMenu *) menu;
-// The item whose submenu holds this item, nil for an item of a top-level menu.
-@property(nullable, readonly, nonatomic) NSMenuItem *parentItem;
-@property(nonatomic, copy) NSString *title;
-@property(nullable, nonatomic, copy) NSString *subtitle API_AVAILABLE(macos(14.4));
-@property(nullable, nonatomic, copy) NSAttributedString *attributedTitle;
-- (null_unspecified NSString *) mnemonic;
-@property(nonatomic) unsigned mnemonicLocation;
-@property(nullable, weak) id target;
-@property(nonatomic) SEL action;
-@property(nonatomic) NSInteger indentationLevel;
-@property(nonatomic) NSInteger tag;
-@property(nonatomic) NSControlStateValue state;
-@property(nonatomic, copy) NSString *keyEquivalent;
-@property(nonatomic) unsigned keyEquivalentModifierMask;
-@property(nullable, nonatomic, retain) NSImage *image;
-@property(null_resettable, nonatomic, retain) NSImage *onStateImage;
-@property(nullable, nonatomic, retain) NSImage *offStateImage;
-@property(null_resettable, nonatomic, retain) NSImage *mixedStateImage;
+- (NSMenu *) menu;
+- (NSString *) title;
+- (NSAttributedString *) attributedTitle;
+- (NSString *) mnemonic;
+- (unsigned) mnemonicLocation;
+- (id) target;
+- (SEL) action;
+- (NSInteger) indentationLevel;
+- (NSInteger) tag;
+- (NSControlStateValue) state;
+- (NSString *) keyEquivalent;
+- (unsigned) keyEquivalentModifierMask;
+- (NSImage *) image;
+- (NSImage *) onStateImage;
+- (NSImage *) offStateImage;
+- (NSImage *) mixedStateImage;
 
-- (nullable id) representedObject;
+- representedObject;
 
-@property(nonatomic, readonly) BOOL hasSubmenu;
-@property(nullable, nonatomic, retain) NSMenu *submenu;
+- (BOOL) hasSubmenu;
+- (NSMenu *) submenu;
 
-@property(nonatomic, getter=isSeparatorItem, readonly) BOOL separatorItem;
-- (BOOL) isSectionHeader;
-@property(nonatomic, getter=isEnabled) BOOL enabled;
-@property(nonatomic, getter=isHidden) BOOL hidden;
+- (BOOL) isSeparatorItem;
+- (BOOL) isEnabled;
+- (BOOL) isHidden;
 
+- (void) setTitle: (NSString *) title;
+- (void) setAttributedTitle: (NSAttributedString *) title;
 - (void) setTitleWithMnemonic: (NSString *) mnemonic;
-- (void) setRepresentedObject: (nullable id) object;
+- (void) setMnemonicLocation: (unsigned) location;
+- (void) setTarget: target;
+- (void) setAction: (SEL) action;
+- (void) setIndentationLevel: (NSInteger) indentationLevel;
+- (void) setTag: (NSInteger) tag;
+- (void) setState: (NSControlStateValue) state;
+- (void) setKeyEquivalent: (NSString *) keyEquivalent;
+- (void) setKeyEquivalentModifierMask: (unsigned) mask;
+- (void) setImage: (NSImage *) image;
+- (void) setOnStateImage: (NSImage *) image;
+- (void) setOffStateImage: (NSImage *) image;
+- (void) setMixedStateImage: (NSImage *) image;
+- (void) setRepresentedObject: object;
+- (void) setSubmenu: (NSMenu *) submenu;
+- (void) setEnabled: (BOOL) flag;
+- (void) setHidden: (BOOL) flag;
 
-- (null_unspecified NSString *) _keyEquivalentDescription;
+- (void) setMenu: (NSMenu *) menu;
+- (NSMenuItem *) parentItem;
+- (BOOL) isHighlighted;
+- (BOOL) isHiddenOrHasHiddenAncestor;
+- (NSString *) toolTip;
+- (void) setToolTip: (NSString *) toolTip;
+- (NSView *) view;
+- (void) setView: (NSView *) view;
 
-- (null_unspecified NSString *) _mainMenuTitle;
+- (NSString *) _keyEquivalentDescription;
 
 @end
-
-@interface NSMenuItem (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
-@end
-
-NS_ASSUME_NONNULL_END

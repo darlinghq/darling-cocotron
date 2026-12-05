@@ -35,7 +35,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @synthesize identifier = _identifier;
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"%@ only supports keyed coding", [self class]];
+        return;
+    }
+
+    [coder encodeObject: _identifier forKey: @"NSIdentifier"];
+    [coder encodeObject: _headerCell forKey: @"NSHeaderCell"];
+    [coder encodeObject: _dataCell forKey: @"NSDataCell"];
+    [coder encodeFloat: (float) _width forKey: @"NSWidth"];
+    [coder encodeFloat: (float) _minWidth forKey: @"NSMinWidth"];
+    [coder encodeFloat: (float) _maxWidth forKey: @"NSMaxWidth"];
+    [coder encodeBool: _isResizable forKey: @"NSIsResizeable"];
+    [coder encodeBool: _isEditable forKey: @"NSIsEditable"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -43,30 +56,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
 
         _identifier = [[keyed decodeObjectForKey: @"NSIdentifier"] retain];
-        NS_EXTRA(NSTableColumn, self)->_headerCell = [[keyed decodeObjectForKey: @"NSHeaderCell"] retain];
-        NS_EXTRA(NSTableColumn, self)->_dataCell = [[keyed decodeObjectForKey: @"NSDataCell"] retain];
-        NS_EXTRA(NSTableColumn, self)->_width = [keyed decodeFloatForKey: @"NSWidth"];
-        NS_EXTRA(NSTableColumn, self)->_minWidth = [keyed decodeFloatForKey: @"NSMinWidth"];
-        NS_EXTRA(NSTableColumn, self)->_maxWidth = [keyed decodeFloatForKey: @"NSMaxWidth"];
-        [self setResizable: [keyed decodeBoolForKey: @"NSIsResizeable"]];
-        NS_EXTRA(NSTableColumn, self)->_isEditable = [keyed decodeBoolForKey: @"NSIsEditable"];
+        _headerCell = [[keyed decodeObjectForKey: @"NSHeaderCell"] retain];
+        _dataCell = [[keyed decodeObjectForKey: @"NSDataCell"] retain];
+        _width = [keyed decodeFloatForKey: @"NSWidth"];
+        _minWidth = [keyed decodeFloatForKey: @"NSMinWidth"];
+        _maxWidth = [keyed decodeFloatForKey: @"NSMaxWidth"];
+        _isResizable = [keyed decodeBoolForKey: @"NSIsResizeable"];
+        _isEditable = [keyed decodeBoolForKey: @"NSIsEditable"];
     } else {
-        // One layout in every class version, as recorded from Mac archives: identifier,
-        // width, minimum width, maximum width, header cell, data cell, resizable byte,
-        // editable byte, then the table view (a back-reference, not retained).
-        float width = 0, minWidth = 0, maxWidth = 0;
-        char resizable = 0, editable = 0;
-        id tableView = nil;
-
-        [coder decodeValuesOfObjCTypes: "@fff@@cc", &_identifier, &width, &minWidth, &maxWidth, &NS_EXTRA(NSTableColumn, self)->_headerCell, &NS_EXTRA(NSTableColumn, self)->_dataCell,
-                                        &resizable, &editable];
-        tableView = [coder decodeObject];
-        NS_EXTRA(NSTableColumn, self)->_width = width;
-        NS_EXTRA(NSTableColumn, self)->_minWidth = minWidth;
-        NS_EXTRA(NSTableColumn, self)->_maxWidth = maxWidth;
-        [self setResizable: resizable != 0];
-        NS_EXTRA(NSTableColumn, self)->_isEditable = editable != 0;
-        NS_EXTRA(NSTableColumn, self)->_tableView = tableView;
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
 
     return self;
@@ -77,28 +77,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // prototypes weren't initialized at all...
 - (instancetype) initWithIdentifier: (NSUserInterfaceItemIdentifier) identifier {
     _identifier = [identifier retain];
-    NS_EXTRA(NSTableColumn, self)->_width = 100.0;
-    NS_EXTRA(NSTableColumn, self)->_minWidth = 10.0;
-    NS_EXTRA(NSTableColumn, self)->_maxWidth = FLT_MAX; // Doc.s say MAXFLOAT, mingw doesnt have MAXFLOAT yet
-    // A new column resizes with the table and by the user (macOS 26.7.3: resizingMask 3)
-    [self setResizable: YES];
+    _width = 100.0;
+    _minWidth = 10.0;
+    _maxWidth = FLT_MAX; // Doc.s say MAXFLOAT, mingw doesnt have MAXFLOAT yet
 
-    NS_EXTRA(NSTableColumn, self)->_headerCell = [[NSTableHeaderCell alloc] initTextCell: @""];
-    NS_EXTRA(NSTableColumn, self)->_dataCell = [[NSTextFieldCell alloc] initTextCell: @""];
-    // A new column and its data cell are editable (macOS 10.14.4 and 26.7.3; test: appkit-tableview-edit-column.m)
-    [self setEditable: YES];
+    _headerCell = [[NSTableHeaderCell alloc] initTextCell: @""];
+    _dataCell = [[NSTextFieldCell alloc] initTextCell: @""];
 
     return self;
 }
 
 - (void) dealloc {
     [_identifier release];
-    [NS_EXTRA(NSTableColumn, self)->_headerCell release];
-    [NS_EXTRA(NSTableColumn, self)->_dataCell release];
-    [NS_EXTRA(NSTableColumn, self)->_headerToolTip release];
-    [NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype release];
+    [_headerCell release];
+    [_dataCell release];
+    [_headerToolTip release];
+    [_sortDescriptorPrototype release];
 
-    NS_EXTRA_FREE(NSTableColumn, self);
     [super dealloc];
 }
 
@@ -107,150 +102,100 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             stringWithFormat:
                     @"<%@ 0x%08lx identifier: \"%@\" headerCell: %@ "
                     @"dataCell: %@ width: %f minWidth: %f maxWidth: %f>",
-                    [self class], self, _identifier, NS_EXTRA(NSTableColumn, self)->_headerCell, NS_EXTRA(NSTableColumn, self)->_dataCell,
-                    NS_EXTRA(NSTableColumn, self)->_width, NS_EXTRA(NSTableColumn, self)->_minWidth, NS_EXTRA(NSTableColumn, self)->_maxWidth];
+                    [self class], self, _identifier, _headerCell, _dataCell,
+                    _width, _minWidth, _maxWidth];
 }
 
 - (NSTableView *) tableView {
-    return NS_EXTRA(NSTableColumn, self)->_tableView;
-}
-
-- (NSString *) title {
-    return [NS_EXTRA(NSTableColumn, self)->_headerCell stringValue];
+    return _tableView;
 }
 
 - (id) headerCell {
-    return NS_EXTRA(NSTableColumn, self)->_headerCell;
+    return _headerCell;
 }
 
 - (id) dataCell {
-    return NS_EXTRA(NSTableColumn, self)->_dataCell;
+    return _dataCell;
 }
 
 - (NSString *) headerToolTip {
-    return NS_EXTRA(NSTableColumn, self)->_headerToolTip;
+    return _headerToolTip;
 }
 
 - (CGFloat) width {
-    return NS_EXTRA(NSTableColumn, self)->_width;
+    return _width;
 }
 
 - (CGFloat) minWidth {
-    return NS_EXTRA(NSTableColumn, self)->_minWidth;
+    return _minWidth;
 }
 
 - (CGFloat) maxWidth {
-    return NS_EXTRA(NSTableColumn, self)->_maxWidth;
+    return _maxWidth;
 }
 
 - (BOOL) isResizable {
-    return (NS_EXTRA(NSTableColumn, self)->_resizingMask & NSTableColumnUserResizingMask) != 0;
+    return _isResizable;
 }
 
 - (BOOL) isEditable {
-    return NS_EXTRA(NSTableColumn, self)->_isEditable;
+    return _isEditable;
 }
 
 - (NSUInteger) resizingMask {
-    return NS_EXTRA(NSTableColumn, self)->_resizingMask;
+    return _resizingMask;
 }
 
 - (void) setTableView: (NSTableView *) tableView {
-    NS_EXTRA(NSTableColumn, self)->_tableView = tableView;
-}
-
-- (void) setTitle: (NSString *) title {
-    [NS_EXTRA(NSTableColumn, self)->_headerCell setStringValue: title ?: @""];
+    _tableView = tableView;
 }
 
 - (void) setHeaderCell: (NSCell *) cell {
     cell = [cell retain];
-    [NS_EXTRA(NSTableColumn, self)->_headerCell release];
-    NS_EXTRA(NSTableColumn, self)->_headerCell = cell;
+    [_headerCell release];
+    _headerCell = cell;
 }
 
 - (void) setDataCell: (NSCell *) cell {
     cell = [cell retain];
-    [NS_EXTRA(NSTableColumn, self)->_dataCell release];
-    NS_EXTRA(NSTableColumn, self)->_dataCell = cell;
+    [_dataCell release];
+    _dataCell = cell;
 }
 
 - (void) setHeaderToolTip: (NSString *) value {
     value = [value copy];
-    [NS_EXTRA(NSTableColumn, self)->_headerToolTip release];
-    NS_EXTRA(NSTableColumn, self)->_headerToolTip = value;
+    [_headerToolTip release];
+    _headerToolTip = value;
 }
 
 - (void) setWidth: (CGFloat) width {
-    if (width > NS_EXTRA(NSTableColumn, self)->_maxWidth)
-        width = NS_EXTRA(NSTableColumn, self)->_maxWidth;
-    else if (width < NS_EXTRA(NSTableColumn, self)->_minWidth)
-        width = NS_EXTRA(NSTableColumn, self)->_minWidth;
+    if (width > _maxWidth)
+        width = _maxWidth;
+    else if (width < _minWidth)
+        width = _minWidth;
 
-    NS_EXTRA(NSTableColumn, self)->_width = width;
-}
-
-// A hidden column is still in tableColumns and in the count; only the layout of the table and of its header
-// leaves it out. Changing the flag lays the table out again.
-- (BOOL) isHidden {
-    return NS_EXTRA(NSTableColumn, self)->_hidden;
-}
-
-- (void) setHidden: (BOOL) hidden {
-    if (hidden == NS_EXTRA(NSTableColumn, self)->_hidden)
-        return;
-    NS_EXTRA(NSTableColumn, self)->_hidden = hidden;
-    [NS_EXTRA(NSTableColumn, self)->_tableView tile];
+    _width = width;
 }
 
 - (void) setMinWidth: (CGFloat) width {
-    NS_EXTRA(NSTableColumn, self)->_minWidth = width;
+    _minWidth = width;
 }
 
 - (void) setMaxWidth: (CGFloat) width {
-    NS_EXTRA(NSTableColumn, self)->_maxWidth = width;
+    _maxWidth = width;
 }
 
 - (void) setResizable: (BOOL) flag {
-    // macOS 26.7.3: setResizable:YES sets the mask to auto plus user resizing, NO clears it
-    NS_EXTRA(NSTableColumn, self)->_resizingMask = flag ? (NSTableColumnAutoresizingMask | NSTableColumnUserResizingMask) : NSTableColumnNoResizing;
-    NS_EXTRA(NSTableColumn, self)->_isResizable = flag;
+    _isResizable = flag;
 }
 
 - (void) setEditable: (BOOL) flag {
-    NS_EXTRA(NSTableColumn, self)->_isEditable = flag;
-    [NS_EXTRA(NSTableColumn, self)->_dataCell setEditable: flag];
+    _isEditable = flag;
+    [_dataCell setEditable: flag];
 }
 
 - (void) setResizingMask: (NSUInteger) value {
-    NS_EXTRA(NSTableColumn, self)->_resizingMask = value;
-}
-
-// The documentation gives the contract: the width becomes that of the header cell, widening a maximum that is
-// narrower and narrowing a minimum that is wider, so the width never has to be clamped, and the table view
-// is marked as needing display when the width changes.
-// Observed on macOS 26.7.3 and Mac OS X 10.14.4 (black-box, x86_64 and i386, identical; probe sizetofit.m):
-// the header cell's width is that of -cellSize, unrounded; the limits and the width are changed through
-// -setMaxWidth:, -setMinWidth: and -setWidth: (a subclass's overrides are called, the limit first); the cell is
-// the stored header cell, not what an override of -headerCell returns; the table view is marked as needing
-// display when the width changes (26.7.3). A column cannot have no header cell on macOS (-setHeaderCell: raises
-// for nil); the nil check below only guards what this implementation lets through.
-- (void) sizeToFit {
-    NSCell *headerCell = NS_EXTRA(NSTableColumn, self)->_headerCell;
-    if (headerCell == nil)
-        return;
-
-    CGFloat headerWidth = [headerCell cellSize].width;
-    CGFloat oldWidth = [self width];
-
-    if ([self maxWidth] < headerWidth)
-        [self setMaxWidth: headerWidth];
-    if ([self minWidth] > headerWidth)
-        [self setMinWidth: headerWidth];
-    [self setWidth: headerWidth];
-
-    if ([self width] != oldWidth)
-        [[self tableView] setNeedsDisplay: YES];
+    _resizingMask = value;
 }
 
 - (NSCell *) dataCellForRow: (NSInteger) row {
@@ -277,13 +222,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSSortDescriptor *) sortDescriptorPrototype {
-    return [[NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype retain] autorelease];
+    return [[_sortDescriptorPrototype retain] autorelease];
 }
 
 - (void) setSortDescriptorPrototype: (NSSortDescriptor *) value {
-    if (NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype != value) {
-        [NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype release];
-        NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype = [value copy];
+    if (_sortDescriptorPrototype != value) {
+        [_sortDescriptorPrototype release];
+        _sortDescriptorPrototype = [value copy];
     }
 }
 
@@ -292,7 +237,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (!newDescriptor)
         return;
 
-    id allDescs = [[[NS_EXTRA(NSTableColumn, self)->_tableView sortDescriptors] mutableCopy] autorelease];
+    id allDescs = [[[_tableView sortDescriptors] mutableCopy] autorelease];
     NSInteger i;
 
     for (i = 0; i < [allDescs count]; i++) {
@@ -301,17 +246,54 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             if (i == 0)
                 newDescriptor = [desc reversedSortDescriptor];
 
-            // Removed by position, before the insert: removeObject: takes every element that isEqual: the
-            // old descriptor, and that includes the new one when both are the column's own prototype.
-            [allDescs removeObjectAtIndex: i];
             [allDescs insertObject: newDescriptor atIndex: 0];
-            [NS_EXTRA(NSTableColumn, self)->_tableView setSortDescriptors: allDescs];
+            [allDescs removeObject: desc];
+            [_tableView setSortDescriptors: allDescs];
             return;
         }
     }
 
     [allDescs insertObject: newDescriptor atIndex: 0];
-    [NS_EXTRA(NSTableColumn, self)->_tableView setSortDescriptors: allDescs];
+    [_tableView setSortDescriptors: allDescs];
+}
+
+- (BOOL) isHidden {
+    return _columnIsHidden;
+}
+
+- (void) setHidden: (BOOL) flag {
+    if (_columnIsHidden == flag)
+        return;
+    _columnIsHidden = flag;
+    [_tableView tile];
+    [_tableView setNeedsDisplay: YES];
+}
+
+- (NSString *) title {
+    return [_headerCell title];
+}
+
+- (void) setTitle: (NSString *) title {
+    [_headerCell setTitle: title];
+    [[_tableView headerView] setNeedsDisplay: YES];
+}
+
+- (void) sizeToFit {
+    CGFloat fit = [_headerCell cellSize].width;
+    NSInteger i, rows = [_tableView numberOfRows];
+
+    for (i = 0; i < rows; i++) {
+        NSCell *cell = [self dataCellForRow: i];
+        [self prepareCell: cell inRow: i];
+        CGFloat w = [cell cellSize].width;
+        if (w > fit)
+            fit = w;
+    }
+    if (fit < _minWidth)
+        fit = _minWidth;
+    if (_maxWidth > 0 && fit > _maxWidth)
+        fit = _maxWidth;
+    [self setWidth: fit];
 }
 
 @end
@@ -326,10 +308,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSString *) _headerTitle {
-    return [NS_EXTRA(NSTableColumn, self)->_headerCell title];
+    return [_headerCell title];
 }
 - (void) _setHeaderTitle: (NSString *) title {
-    return [NS_EXTRA(NSTableColumn, self)->_headerCell setTitle: title];
+    return [_headerCell setTitle: title];
 }
 
 @end

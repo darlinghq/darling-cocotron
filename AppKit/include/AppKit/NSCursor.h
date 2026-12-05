@@ -18,87 +18,53 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSGeometry.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 
-@class NSImage, NSColor, NSEvent;
-
-// macOS 15: the edge or corner of a rectangular frame a resize cursor is for, and the directions the frame can
-// resize in. The documentation names the cases and gives no raw values. GUESS (not in the public documentation, not
-// observed): the raw values follow the order of the documentation's table of cursors (top, bottom, left, right, topLeft,
-// topRight, bottomLeft, bottomRight; an earlier draft used top, left, bottom, right) and the bits are inward 1,
-// outward 2. The Swift name is the documented NSCursor.FrameResizePosition (Journal imports Swift symbols that name it).
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_ENUM(NSUInteger, NSCursorFrameResizePosition) {
-    NSCursorFrameResizePositionTop,
-    NSCursorFrameResizePositionBottom,
-    NSCursorFrameResizePositionLeft,
-    NSCursorFrameResizePositionRight,
-    NSCursorFrameResizePositionTopLeft,
-    NSCursorFrameResizePositionTopRight,
-    NSCursorFrameResizePositionBottomLeft,
-    NSCursorFrameResizePositionBottomRight,
-} NS_SWIFT_NAME(NSCursor.FrameResizePosition);
-
-typedef NS_OPTIONS(NSUInteger, NSCursorFrameResizeDirections) {
-    NSCursorFrameResizeDirectionsInward = 1 << 0,
-    NSCursorFrameResizeDirectionsOutward = 1 << 1,
-    NSCursorFrameResizeDirectionsAll = NSCursorFrameResizeDirectionsInward | NSCursorFrameResizeDirectionsOutward,
-};
+@class NSImage, NSColor, NSEvent, NSString;
 
 @interface NSCursor : NSObject <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSCursorReserved, 12)
-    NS_EXTRA_IVARS_BEGIN(NSCursor)
     NSImage *_image;
     NSPoint _hotSpot;
+    NSString *_name;
     BOOL _isSetOnMouseEntered;
     BOOL _isSetOnMouseExited;
     id _platformCursor;
-    NS_EXTRA_IVARS_END(NSCursor)
 }
 
-@property(class, readonly, retain, nonnull) NSCursor *currentCursor;
-@property(nullable, class, readonly, retain) NSCursor *currentSystemCursor;
++ (NSCursor *) currentCursor;
++ (NSCursor *) currentSystemCursor;
 
-@property(class, readonly, retain, nonnull) NSCursor *arrowCursor;
-@property(class, readonly, retain, nonnull) NSCursor *closedHandCursor;
-@property(class, readonly, retain, nonnull) NSCursor *contextualMenuCursor;
-@property(class, readonly, retain, nonnull) NSCursor *crosshairCursor;
-@property(class, readonly, retain, nonnull) NSCursor *disappearingItemCursor;
-@property(class, readonly, retain, nonnull) NSCursor *IBeamCursor;
-@property(class, readonly, retain, nonnull) NSCursor *IBeamCursorForVerticalLayout;
-@property(class, readonly, retain, nonnull) NSCursor *zoomInCursor;
-@property(class, readonly, retain, nonnull) NSCursor *zoomOutCursor;
-@property(class, readonly, retain, nonnull) NSCursor *openHandCursor;
-@property(class, readonly, retain, nonnull) NSCursor *pointingHandCursor;
-@property(class, readonly, retain, nonnull) NSCursor *resizeDownCursor;
-@property(class, readonly, retain, nonnull) NSCursor *resizeLeftCursor;
-@property(class, readonly, retain, nonnull) NSCursor *resizeLeftRightCursor;
-@property(class, readonly, retain, nonnull) NSCursor *resizeRightCursor;
-@property(class, readonly, retain, nonnull) NSCursor *resizeUpCursor;
-@property(class, readonly, retain, nonnull) NSCursor *resizeUpDownCursor;
++ (NSCursor *) arrowCursor;
++ (NSCursor *) closedHandCursor;
++ (NSCursor *) contextualMenuCursor;
++ (NSCursor *) crosshairCursor;
++ (NSCursor *) disappearingItemCursor;
++ (NSCursor *) IBeamCursor;
++ (NSCursor *) openHandCursor;
++ (NSCursor *) pointingHandCursor;
++ (NSCursor *) resizeDownCursor;
++ (NSCursor *) resizeLeftCursor;
++ (NSCursor *) resizeLeftRightCursor;
++ (NSCursor *) resizeRightCursor;
++ (NSCursor *) resizeUpCursor;
++ (NSCursor *) resizeUpDownCursor;
 
-// The cursor for resizing a frame from an edge or corner; directions must not be empty.
-+ (NSCursor *) frameResizeCursorFromPosition: (NSCursorFrameResizePosition) position
-                                 inDirections: (NSCursorFrameResizeDirections) directions;
-
-@property(class, readonly, retain, nonnull) NSCursor *dragCopyCursor;
-@property(class, readonly, retain, nonnull) NSCursor *dragLinkCursor;
-@property(class, readonly, retain, nonnull) NSCursor *operationNotAllowedCursor;
++ (NSCursor *) dragCopyCursor;
++ (NSCursor *) dragLinkCursor;
++ (NSCursor *) operationNotAllowedCursor;
 
 + (void) hide;
 + (void) unhide;
 
 + (void) setHiddenUntilMouseMoves: (BOOL) flag;
 
-- (instancetype) initWithImage: (NSImage *) image
-        foregroundColorHint: (nullable NSColor *) foregroundHint
-        backgroundColorHint: (nullable NSColor *) backgroundHint
+- initWithImage: (NSImage *) image
+        foregroundColorHint: (NSColor *) foregroundHint
+        backgroundColorHint: (NSColor *) backgroundHint
                     hotSpot: (NSPoint) hotSpot;
-- (instancetype) initWithImage: (null_unspecified NSImage *) image hotSpot: (NSPoint) hotSpot;
+- initWithImage: (NSImage *) image hotSpot: (NSPoint) hotSpot;
 
-- (null_unspecified NSImage *) image;
+- (NSImage *) image;
 - (NSPoint) hotSpot;
 
 - (BOOL) isSetOnMouseEntered;
@@ -118,5 +84,3 @@ typedef NS_OPTIONS(NSUInteger, NSCursorFrameResizeDirections) {
 + (void) pop;
 
 @end
-
-NS_ASSUME_NONNULL_END

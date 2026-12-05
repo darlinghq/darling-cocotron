@@ -17,75 +17,73 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 
 @class NSTableView, NSCell;
 
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_OPTIONS(NSUInteger, NSTableColumnResizingOptions) {
+enum {
     NSTableColumnNoResizing = 0x00,
     NSTableColumnAutoresizingMask = 0x01,
     NSTableColumnUserResizingMask = 0x02,
 };
 
-// Legacy ObjC ABI (i386): instance size must stay 0x28, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
 @interface NSTableColumn : NSObject <NSUserInterfaceItemIdentification> {
     NSUserInterfaceItemIdentifier _identifier;
-    NS_LEGACY_IVAR_PAD(_NSTableColumnReserved1, 28)
-    NS_EXTRA_IVARS_BEGIN(NSTableColumn)
-        NSTableView *_tableView;
-        NSCell *_headerCell;
-        NSCell *_dataCell;
-        NSString *_headerToolTip;
-        CGFloat _width;
-        CGFloat _minWidth;
-        CGFloat _maxWidth;
-        BOOL _isResizable;
-        BOOL _isEditable;
-        NSUInteger _resizingMask;
-        BOOL _hidden;
-        NSSortDescriptor *_sortDescriptorPrototype;
-    NS_EXTRA_IVARS_END(NSTableColumn)
+    NSTableView *_tableView;
+    NSCell *_headerCell;
+    NSCell *_dataCell;
+    NSString *_headerToolTip;
+    CGFloat _width;
+    CGFloat _minWidth;
+    CGFloat _maxWidth;
+    BOOL _isResizable;
+    BOOL _isEditable;
+    NSUInteger _resizingMask;
+    NSSortDescriptor *_sortDescriptorPrototype;
+    BOOL _columnIsHidden;
 }
 
 - (instancetype) initWithIdentifier: (NSUserInterfaceItemIdentifier) identifier;
+- (void) encodeWithCoder: (NSCoder *) coder;
 
-@property(copy) NSString *title;
+- (NSTableView *) tableView;
+- (id) headerCell;
+- (id) dataCell;
+- (NSString *) headerToolTip;
 
-@property(nullable, nonatomic, retain) NSTableView *tableView;
+- (CGFloat) width;
+- (CGFloat) minWidth;
+- (CGFloat) maxWidth;
+- (BOOL) isResizable;
+- (BOOL) isEditable;
+- (NSUInteger) resizingMask;
+
+- (void) setTableView: (NSTableView *) tableView;
+- (void) setHeaderCell: (NSCell *) cell;
+- (void) setDataCell: (NSCell *) cell;
+- (void) setHeaderToolTip: (NSString *) value;
+
+- (void) setWidth: (CGFloat) width;
+- (void) setMinWidth: (CGFloat) width;
+- (void) setMaxWidth: (CGFloat) width;
+- (void) setResizable: (BOOL) flag;
+- (void) setEditable: (BOOL) flag;
+- (void) setResizingMask: (NSUInteger) value;
+
+- (BOOL) isHidden;
+- (void) setHidden: (BOOL) flag;
 - (NSString *) title;
-@property(null_unspecified, nonatomic, retain) id headerCell;
-@property(nonatomic, retain) id dataCell;
-@property(nullable, nonatomic, copy) NSString *headerToolTip;
-
-@property(nonatomic, getter=isHidden) BOOL hidden;
-@property(nonatomic) CGFloat width;
-@property(nonatomic) CGFloat minWidth;
-@property(nonatomic) CGFloat maxWidth;
-@property(nonatomic, getter=isResizable) BOOL resizable;
-@property(nonatomic, getter=isEditable) BOOL editable;
-@property(nonatomic) NSUInteger resizingMask;
-
 - (void) setTitle: (NSString *) title;
-
-// Resizes the column to the width of its header cell. A maximum width below that is raised to it and a
-// minimum width above that is lowered to it. A change of the width marks the table view as needing display.
 - (void) sizeToFit;
+- (NSCell *) dataCellForRow: (NSInteger) row;
 
-- (null_unspecified NSCell *) dataCellForRow: (NSInteger) row;
-
-@property(nullable, nonatomic, retain) NSSortDescriptor *sortDescriptorPrototype;
+- (NSSortDescriptor *) sortDescriptorPrototype;
+- (void) setSortDescriptorPrototype: (NSSortDescriptor *) value;
 
 // internal
-- (void) prepareCell: (null_unspecified id) cell inRow: (NSInteger) row;
+- (void) prepareCell: (id) cell inRow: (NSInteger) row;
 - (void) _boundValuesChanged;
 - (void) _sort;
 
 @end
-
-NS_ASSUME_NONNULL_END

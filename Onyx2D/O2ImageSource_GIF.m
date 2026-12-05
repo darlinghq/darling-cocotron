@@ -79,16 +79,8 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
 - (CFDictionaryRef) copyPropertiesAtIndex: (NSUInteger) index
                                   options: (CFDictionaryRef) options
 {
-    if (index >= _gif->ImageCount)
-        return NULL;
-
-    // The pixel size is that of the image createImageAtIndex: makes for this
-    // frame.
-    GifImageDesc *desc = &_gif->SavedImages[index].ImageDesc;
     return (CFDictionaryRef)[@{
-        kO2ImagePropertyPixelWidth : @(desc->Width),
-        kO2ImagePropertyPixelHeight : @(desc->Height),
-        kO2ImagePropertyDPIWidth : @(72),
+        kO2ImagePropertyDPIHeight : @(72),
         kO2ImagePropertyDPIHeight : @(72)
     } retain];
 }
@@ -104,6 +96,7 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     ColorMapObject *colorMap = _gif->SColorMap;
     if (colorMap == NULL)
         colorMap = gifImage->ImageDesc.ColorMap;
+    int bgColorIndex = (_gif->SColorMap == NULL) ? -1 : _gif->SBackGroundColor;
     int colorCount = colorMap->ColorCount;
     GifColorType *colorLUT = colorMap->Colors;
     unsigned char *gifRaster = gifImage->RasterBits;
@@ -132,10 +125,12 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
         for (c = 0; c < width; c++) {
             unsigned char colorIndex = *gifRaster;
 
-            // The logical screen's background color index is only a hint for
-            // compositing; pixels of that index keep their color and are
-            // transparent only through the transparency index.
-            if (colorIndex < colorCount) {
+            if (colorIndex == bgColorIndex) {
+                scanline->a = 0;
+                scanline->r = 0;
+                scanline->g = 0;
+                scanline->b = 0;
+            } else if (colorIndex < colorCount) {
                 GifColorType *gifColor = colorLUT + colorIndex;
 
                 scanline->a = 255;

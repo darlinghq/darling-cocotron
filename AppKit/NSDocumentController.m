@@ -18,8 +18,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import "NSDocumentTypeName.h"
-#import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSDocumentController.h>
@@ -28,20 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSOpenPanel.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindowController.h>
-#import <AppKit/NSWorkspace.h>
-#import <dispatch/dispatch.h>
+#import <Foundation/NSUserDefaults.h>
 #import <objc/runtime.h>
-
-// UTType, when the application has loaded UniformTypeIdentifiers.
-@interface NSObject (NSDocumentControllerContentTypes)
-+ (id) typeWithIdentifier: (NSString *) identifier;
-+ (id) typeWithFilenameExtension: (NSString *) extension;
-+ (NSArray *) typesWithTag: (NSString *) tag
-                  tagClass: (NSString *) tagClass
-          conformingToType: (id) supertype;
-- (NSString *) identifier;
-- (NSString *) preferredFilenameExtension;
-@end
 
 @interface _NSUnsupportedDocument : NSObject
 
@@ -111,131 +97,83 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 static NSDocumentController *shared = nil;
 
 + sharedDocumentController {
-    @synchronized([NSDocumentController class]) {
-        if (shared == nil) {
-            // NOTE: it is important that this is `self` and not `NSDocumentController` directly;
-            //       Xcode subclasses NSDocumentController and invokes this class method on said subclass,
-            //       expecting the shared controller to be allocated as that subclass instead of `NSDocumentController`.
-            [[[self alloc] init] release]; // init makes it the shared controller
-            [shared _updateRecentDocumentsMenu];
-        }
+    if (shared == nil) {
+        // NOTE: it is important that this is `self` and not `NSDocumentController` directly;
+        //       Xcode subclasses NSDocumentController and invokes this class method on said subclass,
+        //       expecting the shared controller to be allocated as that subclass instead of `NSDocumentController`.
+        shared = [[self alloc] init];
+        [shared _updateRecentDocumentsMenu];
     }
 
     return shared;
 }
 
 - init {
-    // The first controller made becomes the shared one, however it was made
-    // (an application can make its own subclass instance early, and releases
-    // it), so the shared controller owns itself.
     if (shared == nil)
-        shared = [self retain];
+        shared = self;
 
     _documents = [NSMutableArray new];
-    id docTypes = [[[NSBundle mainBundle] infoDictionary]
-            objectForKey: @"CFBundleDocumentTypes"];
-    _fileTypes = [docTypes isKindOfClass: [NSArray class]]
-                         ? [docTypes retain]
-                         : nil;
+    _fileTypes = [[[[NSBundle mainBundle] infoDictionary]
+            objectForKey: @"CFBundleDocumentTypes"] retain];
     _autosavingDelay = 0;
-
-    // A controller made before the main menu was set (by the main nib, say)
-    // could not list the recent documents yet; list them once launched.
-    [[NSNotificationCenter defaultCenter]
-            addObserver: self
-               selector: @selector(_applicationDidFinishLaunching:)
-                   name: NSApplicationDidFinishLaunchingNotification
-                 object: nil];
     return self;
 }
 
-- (void) _applicationDidFinishLaunching: (NSNotification *) note {
-    [self _updateRecentDocumentsMenu];
-}
-
 - (void) dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_documents release];
     [_fileTypes release];
     [super dealloc];
 }
 
 - initWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
-    return nil;
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"%@ requires a keyed coder",
+                            [self class]];
+
+    self = [self init];
+    if (self != nil) {
+        NSArray *documents = [coder decodeObjectForKey: @"NSDocuments"];
+        NSArray *fileTypes = [coder decodeObjectForKey: @"NSFileTypes"];
+        if (documents != nil) {
+            [_documents release];
+            _documents = [documents mutableCopy];
+        }
+        if (fileTypes != nil) {
+            [_fileTypes release];
+            _fileTypes = [fileTypes copy];
+        }
+        _autosavingDelay = [coder decodeDoubleForKey: @"NSAutosavingDelay"];
+    }
+    return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
-}
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"%@ requires a keyed coder",
+                            [self class]];
 
-static NSString *MatchingUTICaseInsensitive(id contentTypes, NSString *uti);
-
-static NSString *SafeDocumentTypeNameForInfo(NSDictionary *info) {
-    id contentTypes = [info objectForKey: @"LSItemContentTypes"];
-    if ([contentTypes isKindOfClass: [NSArray class]] && [contentTypes count] > 0) {
-        for (id item in contentTypes) {
-            if ([item isKindOfClass: [NSString class]] && [item length] > 0)
-                return item;
-        }
-        return nil;
-    }
-    id name = [info objectForKey: @"CFBundleTypeName"];
-    return [name isKindOfClass: [NSString class]] ? name : nil;
-}
-
-static BOOL SafeDocumentInfoHasTypeName(NSDictionary *info, NSString *type) {
-    if ([type length] == 0)
-        return NO;
-    id contentTypes = [info objectForKey: @"LSItemContentTypes"];
-    if ([contentTypes isKindOfClass: [NSArray class]] && [contentTypes count] > 0)
-        return MatchingUTICaseInsensitive(contentTypes, type) != nil;
-    id name = [info objectForKey: @"CFBundleTypeName"];
-    return [name isKindOfClass: [NSString class]] && [name isEqual: type];
-}
-
-static NSString *MatchingUTICaseInsensitive(id contentTypes, NSString *uti) {
-    if (![contentTypes isKindOfClass: [NSArray class]] || [uti length] == 0)
-        return nil;
-    for (id item in contentTypes) {
-        if ([item isKindOfClass: [NSString class]] &&
-            [item caseInsensitiveCompare: uti] == NSOrderedSame)
-            return item;
-    }
-    return nil;
+    [coder encodeObject: _documents forKey: @"NSDocuments"];
+    [coder encodeObject: _fileTypes forKey: @"NSFileTypes"];
+    [coder encodeDouble: _autosavingDelay forKey: @"NSAutosavingDelay"];
 }
 
 - (NSString *) defaultType {
-    // The type new documents are made of is the first one the application can edit; an application
-    // that declares none has no default.
-    if (![_fileTypes isKindOfClass: [NSArray class]])
+    if ([_fileTypes count] == 0)
         return nil;
-    for (id fileType in _fileTypes) {
-        if (![fileType isKindOfClass: [NSDictionary class]])
-            continue;
-        // GUESS: an Editor entry that has neither a content type nor a name cannot be the default
-        // (there is no type name to return), so the search goes on to the next Editor entry.
-        NSString *name = SafeDocumentTypeNameForInfo(fileType);
-        if (name != nil && [[fileType objectForKey: @"CFBundleTypeRole"] isEqual: @"Editor"])
-            return name;
-    }
 
-    return nil;
+    return [(NSDictionary *) [_fileTypes objectAtIndex: 0]
+            objectForKey: @"CFBundleTypeName"];
 }
 
 - (NSArray *) documentClassNames {
     NSMutableSet *result = [NSMutableSet set];
+    int i, count = [_fileTypes count];
 
-    if ([_fileTypes isKindOfClass: [NSArray class]]) {
-        for (id fileType in _fileTypes) {
-            if (![fileType isKindOfClass: [NSDictionary class]])
-                continue;
-            // An entry that declares no document class has no name to list.
-            id className = [fileType objectForKey: @"NSDocumentClass"];
-            if ([className isKindOfClass: [NSString class]])
-                [result addObject: className];
-        }
-    }
+    for (i = 0; i < count; i++)
+        [result addObject: [(NSDictionary *) [_fileTypes objectAtIndex: i]
+                                   objectForKey: @"NSDocumentClass"]];
 
     return [result allObjects];
 }
@@ -244,14 +182,14 @@ static NSString *MatchingUTICaseInsensitive(id contentTypes, NSString *uti) {
     return _autosavingDelay;
 }
 
-// The CFBundleDocumentTypes entry for a type name: one of its LSItemContentTypes, or its
-// CFBundleTypeName when it declares none.
 - (NSDictionary *) _infoForType: (NSString *) type {
-    if (type == nil || ![_fileTypes isKindOfClass: [NSArray class]])
-        return nil;
-    for (id check in _fileTypes) {
-        if ([check isKindOfClass: [NSDictionary class]] &&
-            SafeDocumentInfoHasTypeName(check, type))
+    int i, count = [_fileTypes count];
+
+    for (i = 0; i < count; i++) {
+        NSDictionary *check = [_fileTypes objectAtIndex: i];
+        NSString *name = [check objectForKey: @"CFBundleTypeName"];
+
+        if ([name isEqualToString: type])
             return check;
     }
     return nil;
@@ -259,114 +197,27 @@ static NSString *MatchingUTICaseInsensitive(id contentTypes, NSString *uti) {
 
 - (NSString *) displayNameForType: (NSString *) type {
     NSDictionary *info = [self _infoForType: type];
-    id result = [info objectForKey: @"CFBundleTypeName"];
+    NSString *result = [info objectForKey: @"CFBundleTypeName"];
 
-    return [result isKindOfClass: [NSString class]] ? result : type;
+    return (result == nil) ? type : result;
 }
 
 - (Class) documentClassForType: (NSString *) type {
-    id result = [[self _infoForType: type] objectForKey: @"NSDocumentClass"];
-
-    return [result isKindOfClass: [NSString class]]
-                   ? NSClassFromString(result)
-                   : nil;
-}
-
-static void EnumerateMainBundleUTIDeclarations(
-        void (^block)(NSString *uti, NSArray *extensions)) {
-    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
-    if (![info isKindOfClass: [NSDictionary class]])
-        return;
-    for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) {
-        id decls = [info objectForKey: key];
-        if (![decls isKindOfClass: [NSArray class]])
-            continue;
-        for (id decl in decls) {
-            if (![decl isKindOfClass: [NSDictionary class]])
-                continue;
-            id uti = [decl objectForKey: @"UTTypeIdentifier"];
-            id tags = [decl objectForKey: @"UTTypeTagSpecification"];
-            if (![uti isKindOfClass: [NSString class]] || [uti length] == 0 ||
-                ![tags isKindOfClass: [NSDictionary class]])
-                continue;
-            id rawExts = [tags objectForKey: @"public.filename-extension"];
-            NSMutableArray *exts = [NSMutableArray array];
-            if ([rawExts isKindOfClass: [NSString class]] && [rawExts length] > 0) {
-                [exts addObject: rawExts];
-            } else if ([rawExts isKindOfClass: [NSArray class]]) {
-                for (id ext in rawExts) {
-                    if ([ext isKindOfClass: [NSString class]] && [ext length] > 0)
-                        [exts addObject: ext];
-                }
-            }
-            if ([exts count] > 0)
-                block(uti, exts);
+    NSString *result = nil;
+    for (NSDictionary *fileType in _fileTypes) {
+        if ([type isEqualToString: [fileType objectForKey: @"CFBundleTypeName"]]) {
+            result = [fileType objectForKey: @"NSDocumentClass"];
+            break;
         }
     }
-}
 
-static NSArray *BundleDeclaredUTIsForExtension(NSString *extension) {
-    if ([extension length] == 0)
-        return nil;
-    NSMutableArray *matches = [NSMutableArray array];
-    EnumerateMainBundleUTIDeclarations(^(NSString *uti, NSArray *exts) {
-        for (NSString *ext in exts) {
-            if ([ext caseInsensitiveCompare: extension] == NSOrderedSame) {
-                if (![matches containsObject: uti])
-                    [matches addObject: uti];
-                break;
-            }
-        }
-    });
-    return [matches count] > 0 ? matches : nil;
-}
-
-static NSArray *BundleDeclaredExtensionsForUTI(NSString *identifier) {
-    if ([identifier length] == 0)
-        return nil;
-    NSMutableArray *matches = [NSMutableArray array];
-    EnumerateMainBundleUTIDeclarations(^(NSString *uti, NSArray *exts) {
-        if ([uti caseInsensitiveCompare: identifier] == NSOrderedSame) {
-            for (NSString *ext in exts) {
-                if (![matches containsObject: ext])
-                    [matches addObject: ext];
-            }
-        }
-    });
-    return [matches count] > 0 ? matches : nil;
+    return (result == nil) ? nil : NSClassFromString(result);
 }
 
 - (NSArray *) fileExtensionsFromType: (NSString *) type {
     NSDictionary *info = [self _infoForType: type];
-    id extensions = [info objectForKey: @"CFBundleTypeExtensions"];
-    if ([extensions isKindOfClass: [NSArray class]] && [extensions count] > 0)
-        return extensions;
 
-    // Types named only by content type identifiers list no extensions; UTType knows them,
-    // or the main bundle's type declarations do when LaunchServices has not indexed them.
-    id identifiers = [info objectForKey: @"LSItemContentTypes"];
-    if (![identifiers isKindOfClass: [NSArray class]] && type != nil)
-        identifiers = [NSArray arrayWithObject: type];
-    if (![identifiers isKindOfClass: [NSArray class]])
-        return nil;
-    Class contentType = NSClassFromString(@"UTType");
-    NSMutableArray *result = [NSMutableArray array];
-    for (id identifier in identifiers) {
-        if (![identifier isKindOfClass: [NSString class]])
-            continue;
-        NSString *extension = [[contentType typeWithIdentifier: identifier]
-                preferredFilenameExtension];
-        if ([extension length] > 0) {
-            if (![result containsObject: extension])
-                [result addObject: extension];
-        } else {
-            for (NSString *declared in BundleDeclaredExtensionsForUTI(identifier)) {
-                if (![result containsObject: declared])
-                    [result addObject: declared];
-            }
-        }
-    }
-    return [result count] > 0 ? result : nil;
+    return [info objectForKey: @"CFBundleTypeExtensions"];
 }
 
 - (NSArray *) _allFileExtensions {
@@ -382,68 +233,19 @@ static NSArray *BundleDeclaredExtensionsForUTI(NSString *identifier) {
     return [set allObjects];
 }
 
-- (NSString *) _matchingDeclaredContentType: (NSString *) identifier {
-    if (![_fileTypes isKindOfClass: [NSArray class]] || [identifier length] == 0)
-        return nil;
-    for (id fileType in _fileTypes) {
-        if (![fileType isKindOfClass: [NSDictionary class]])
-            continue;
-        NSString *matched = MatchingUTICaseInsensitive(
-                [fileType objectForKey: @"LSItemContentTypes"], identifier);
-        if (matched != nil)
-            return matched;
-    }
-    return nil;
-}
-
 - (NSString *) typeFromFileExtension: (NSString *) extension {
     extension = [extension lowercaseString];
-    if (![_fileTypes isKindOfClass: [NSArray class]])
-        return nil;
-    for (id fileType in _fileTypes) {
-        if (![fileType isKindOfClass: [NSDictionary class]])
-            continue;
-        id extensions = [fileType objectForKey: @"CFBundleTypeExtensions"];
-        if (![extensions isKindOfClass: [NSArray class]])
-            continue;
-        for (id name in extensions) {
-            if ([name isKindOfClass: [NSString class]] &&
-                ([[name lowercaseString] isEqual: extension] ||
-                 [name isEqual: @"*"]))
-                return SafeDocumentTypeNameForInfo(fileType);
+    for (NSDictionary *fileType in _fileTypes)
+        for (NSString *name in
+             [fileType objectForKey: @"CFBundleTypeExtensions"]) {
+            if ([[name lowercaseString] isEqual: extension] ||
+                [name isEqual: @"*"])
+                return [fileType objectForKey: @"CFBundleTypeName"];
         }
-    }
 
-    // Modern bundles may declare only LSItemContentTypes. Keep explicit
-    // extensions (including the legacy wildcard) ahead of registry lookup.
-    if ([extension length] == 0)
-        return nil;
-    Class contentType = NSClassFromString(@"UTType");
-    if ([contentType respondsToSelector: @selector(typesWithTag:tagClass:conformingToType:)]) {
-        NSArray *utTypes = [contentType typesWithTag: extension
-                                            tagClass: @"public.filename-extension"
-                                    conformingToType: nil];
-        for (id utType in utTypes) {
-            NSString *matched = [self _matchingDeclaredContentType: [utType identifier]];
-            if (matched != nil)
-                return matched;
-        }
-    }
-    if ([contentType respondsToSelector: @selector(typeWithFilenameExtension:)]) {
-        NSString *identifier = [[contentType typeWithFilenameExtension: extension] identifier];
-        NSString *matched = [self _matchingDeclaredContentType: identifier];
-        if (matched != nil)
-            return matched;
-    }
-    for (NSString *declared in BundleDeclaredUTIsForExtension(extension)) {
-        NSString *matched = [self _matchingDeclaredContentType: declared];
-        if (matched != nil)
-            return matched;
-    }
     return nil;
 }
 
-// Documents that autosave in place are autosaved this long after an edit (see -[NSDocument updateChangeCount:]).
 - (void) setAutosavingDelay: (NSTimeInterval) value {
     _autosavingDelay = value;
 }
@@ -472,11 +274,6 @@ static NSArray *BundleDeclaredExtensionsForUTI(NSString *identifier) {
     }
 
     return nil;
-}
-
-- (id) documentForFileName: (NSString *) fileName {
-    if (fileName == nil) return nil;
-    return [self documentForURL: [NSURL fileURLWithPath: fileName]];
 }
 
 - currentDocument {
@@ -519,65 +316,29 @@ static NSArray *BundleDeclaredExtensionsForUTI(NSString *identifier) {
     return [[window windowController] document];
 }
 
-// A URL that is not a file URL has no contents to look at here: nil with an error. The error code is
-// not observed (GUESS: NSFileReadUnknownError, the one this controller uses for a file that cannot be
-// read); the only observed failure is a missing file, which NSFileReadNoSuchFileError describes.
-static NSError *TypeLookupError(NSURL *url, NSInteger code) {
-    return [NSError errorWithDomain: NSCocoaErrorDomain
-                               code: code
-                           userInfo: url != nil ? @{NSURLErrorKey : url} : nil];
-}
-
 - (NSString *) typeForContentsOfURL: (NSURL *) url error: (NSError **) error {
-    if (![url isFileURL]) {
-        if (error != NULL)
-            *error = TypeLookupError(url, NSFileReadUnknownError);
+    if (![url isFileURL])
         return nil;
-    }
-
-    // Observed on macOS 26.7.3 and 10.14.4 (black-box test): a file that exists always has a type,
-    // whether or not the application declares it (a type identifier derived from the extension, or
-    // public.data without one, public.folder for a directory), and only a missing file gives
-    // nil, with NSCocoaErrorDomain code 260 (NSFileReadNoSuchFileError).
-    // Test: appkit-document-controller-type-for-contents.m
-    BOOL isDirectory = NO;
-    if (![[NSFileManager defaultManager] fileExistsAtPath: [url path] isDirectory: &isDirectory]) {
-        if (error != NULL)
-            *error = TypeLookupError(url, NSFileReadNoSuchFileError);
-        return nil;
-    }
 
     NSString *extension = [[url path] pathExtension];
+    if (extension == nil)
+        return nil;
 
-    NSString *UTI = nil;
-    NSError *resourceError = nil;
+    NSString *UTI;
 
     BOOL success = [url getResourceValue: &UTI
                                   forKey: NSURLTypeIdentifierKey
-                                   error: &resourceError];
-    if (!success && resourceError != nil) {
-        if (error != NULL)
-            *error = resourceError;
+                                   error: error];
+    if (!success) {
         return nil;
     }
 
-    if (error != NULL)
-        *error = nil;
-    if (success && UTI != nil) {
-        NSString *matched = [self _matchingDeclaredContentType: UTI];
-        if (matched != nil)
-            return matched;
+    for(NSDictionary *fileType in _fileTypes) {
+        if ([[fileType objectForKey: @"LSItemContentTypes"] containsObject: UTI]) {
+            return [fileType objectForKey: @"CFBundleTypeName"];
+        }
     }
-    BOOL isPackage = isDirectory &&
-                     [[NSWorkspace sharedWorkspace] isFilePackageAtPath: [url path]];
-    NSString *type = (!isDirectory || isPackage) ? [self typeFromFileExtension: extension] : nil;
-    if (type == nil && (!isDirectory || isPackage))
-        type = [BundleDeclaredUTIsForExtension(extension) firstObject];
-    if (type == nil)
-        type = UTI;
-    if (type == nil)
-        type = isDirectory ? @"public.folder" : @"public.data";
-    return type;
+    return nil;
 }
 
 - makeDocumentWithContentsOfFile: (NSString *) path ofType: (NSString *) type {
@@ -590,53 +351,15 @@ static NSError *TypeLookupError(NSURL *url, NSInteger code) {
     return result;
 }
 
-// The error shown to the user for a document that could not be opened although its class reported none.
-// The same construction (Cocoa domain, NSFileReadUnknownError, the URL under NSURLErrorKey) is what
-// siliconforest patch 0351 uses for the error of its type lookup. NSFileReadUnknownError (256) is what
-// macOS 26.7.3 reports in the completion handler of -openDocumentWithContentsOfURL:display:completionHandler:
-// when the class returned nil without an error (black-box observation).
-static NSError *DocumentOpenFailureError(NSURL *url) {
-    return [NSError errorWithDomain: NSCocoaErrorDomain
-                               code: NSFileReadUnknownError
-                           userInfo: url != nil ? @{NSURLErrorKey : url} : nil];
-}
-
-// A type with no document class gives nil with the generic error, unlike a class that returns nil without one
-// (see -makeDocumentWithContentsOfURL:ofType:error:). The documentation says an error is returned whenever the
-// document cannot be made, and a missing class is the same case for documentClassForType: whether the type has no
-// NSDocumentClass entry or names a class that does not exist; only the latter was observed.
-// QUIRK: observed on macOS 26.7.3 and Mac OS X 10.14.4 (docclass.m, identical, tier 2) and on 26.1 (arm64), probe 669.make: "NoClass makeDocumentWithContentsOfURL:ofType:error:
-// -> doc=nil ; error=NSCocoaErrorDomain/256 ... ; calls=[(none)]" and the same for
-// makeDocumentForURL:withContentsOfURL:ofType:error:, for a type whose NSDocumentClass names a class that does
-// not exist (documentClassForType: is nil there). The documentation does not give the domain or code. Only the
-// domain and the code were observed, not the userInfo.
-// Test: tests/appkit-document-controller-make-document-errors.m
-static BOOL ReportMissingDocumentClass(Class class, NSURL *url, NSError **error) {
-    if (class != Nil)
-        return NO;
-    if (error != NULL)
-        *error = DocumentOpenFailureError(url);
-    return YES;
-}
-
 - makeDocumentWithContentsOfURL: (NSURL *) url
                          ofType: (NSString *) type
                           error: (NSError **) error
 {
+    id result;
     Class class = [self documentClassForType: type];
 
-    if (ReportMissingDocumentClass(class, url, error))
-        return nil;
-    NSError *initError = nil;
-    id result = [[[class alloc] initWithContentsOfURL: url
-                                               ofType: type
-                                                error: &initError] autorelease];
-
-    // The error is what the initialiser reported. When it returns nil without one, the error stays nil:
-    // observed on macOS 26.7.3 and 10.14.4 (black-box test, class reading nil with no error) and pinned by
-    // appkit-document-controller-make-document-errors.m.
-    if (result == nil && error != NULL)
-        *error = initError;
+    result = [[[class alloc] initWithContentsOfURL: url
+                                            ofType: type] autorelease];
     return result;
 }
 
@@ -648,21 +371,12 @@ static BOOL ReportMissingDocumentClass(Class class, NSURL *url, NSError **error)
     id result = nil;
     Class class = [self documentClassForType: type];
 
-    if (ReportMissingDocumentClass(class, contentsURL, error))
-        return nil;
     result = [[[class alloc] initForURL: url
                       withContentsOfURL: contentsURL
                                  ofType: type
                                   error: error] autorelease];
 
     return result;
-}
-
-// A type with no document class gives nil with NSCocoaErrorDomain NSFileReadUnknownError (256, empty userInfo),
-// also for a nil, empty or unknown type, and an error already in the caller's variable is replaced. Observed by
-// black-box test on macOS 26.7.3 and 10.14.4 (identical); pinned by appkit-document-controller-make-untitled-error.m.
-static NSError *UntitledDocumentError(void) {
-    return [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileReadUnknownError userInfo: nil];
 }
 
 - (id) makeUntitledDocumentOfType: (NSString *) type {
@@ -675,7 +389,7 @@ static NSError *UntitledDocumentError(void) {
     if (result)
         [result _setUntitledNumber: nextUntitledNumber++];
     else
-        [self presentError: error != nil ? error : UntitledDocumentError()];
+        [self presentError: error];
 
     return result;
 }
@@ -706,9 +420,6 @@ static NSError *UntitledDocumentError(void) {
     if (result)
         [result _setUntitledNumber: nextUntitledNumber++];
     else {
-        // A type with no document class has no initialiser to report anything.
-        if (error == nil)
-            error = UntitledDocumentError();
         if (outError)
             *outError = error;
         else
@@ -792,61 +503,138 @@ static NSError *UntitledDocumentError(void) {
     if ([url isFileURL] && mine != theirs)
         return [self openDocumentWithContentsOfFile: [url path]
                                             display: display];
-    else {
-        NSDocument *result = [self documentForURL: url];
+    else
+        return [self _openDocumentWithContentsOfURL: url
+                                            display: display
+                                              error: error];
+}
 
-        if (result == nil) {
-            NSError *type_error = nil;
-            NSString *type = [self typeForContentsOfURL: url
-                                                  error: &type_error];
+// Opens the document the way -openDocumentWithContentsOfURL:display:
+// completionHandler: does, without the deprecated synchronous methods that
+// subclasses may override (Xcode's IDEDocumentController asserts that
+// -openDocumentWithContentsOfURL:display:error: is never called).
+- (NSDocument *) _openDocumentWithContentsOfURL: (NSURL *) url
+                                        display: (BOOL) display
+                                          error: (NSError **) error
+{
+    NSDocument *result = [self documentForURL: url];
 
-            if (type_error) {
-                if (error) {
-                    *error = type_error;
-                }
-                return result;
+    if (result == nil) {
+        NSError *type_error = nil;
+        NSString *type = [self typeForContentsOfURL: url
+                                              error: &type_error];
+
+        if (type == nil || type_error != nil) {
+            if (error) {
+                *error = type_error;
             }
-
-            result = [self makeDocumentWithContentsOfURL: url
-                                                  ofType: type
-                                                   error: error];
-            if (result != nil) {
-                [self addDocument: result];
-                [result makeWindowControllers];
-                [self noteNewRecentDocument: result];
-            }
+            return nil;
         }
-        if (display)
-            [result showWindows];
 
-        return result;
+        result = [self makeDocumentWithContentsOfURL: url
+                                              ofType: type
+                                               error: error];
+        if (result != nil) {
+            [self addDocument: result];
+            [result makeWindowControllers];
+            [self noteNewRecentDocument: result];
+        }
     }
+    if (display)
+        [result showWindows];
+
+    return result;
 }
 
 - (void) openDocumentWithContentsOfURL: (NSURL *) url
-                               display: (BOOL) display
-                     completionHandler: (void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error)) completionHandler
+                               display: (BOOL) displayDocument
+                     completionHandler: (void (^)(NSDocument *document,
+                                                  BOOL documentWasAlreadyOpen,
+                                                  NSError *error)) completionHandler
 {
-    BOOL wasAlreadyOpen = url != nil && [self documentForURL: url] != nil;
+    BOOL alreadyOpen = [self documentForURL: url] != nil;
     NSError *error = nil;
-    NSDocument *document = [self openDocumentWithContentsOfURL: url
-                                                       display: display
-                                                         error: &error];
-    if (document == nil && error == nil)
-        error = [NSError errorWithDomain: NSCocoaErrorDomain
-                                    code: NSFileReadUnknownError
-                                userInfo: nil];
-    if (completionHandler)
-        completionHandler(document, document != nil && wasAlreadyOpen,
-                          document != nil ? nil : error);
+    NSDocument *document = [self _openDocumentWithContentsOfURL: url
+                                                        display: displayDocument
+                                                          error: &error];
+
+    if (completionHandler != nil)
+        completionHandler(document, alreadyOpen, document == nil ? error : nil);
+}
+
+- openDocumentWithContentsOfURL: (NSURL *) url display: (BOOL) display {
+    NSError *error = nil;
+
+    return [self openDocumentWithContentsOfURL: url
+                                       display: display
+                                         error: &error];
+}
+
+- (void) beginOpenPanelWithCompletionHandler: (void (^)(NSArray *urls)) handler {
+    NSArray *urls = [self URLsFromRunningOpenPanel];
+
+    if (handler != nil)
+        handler([urls count] > 0 ? urls : nil);
 }
 
 - (BOOL) reopenDocumentForURL: (NSURL *) url
             withContentsOfURL: (NSURL *) contentsUL
                         error: (NSError **) error
 {
-    NSUnimplementedMethod();
-    return 0;
+    if (contentsUL == nil) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain
+                                          code: NSFeatureUnsupportedError
+                                      userInfo: [NSDictionary dictionaryWithObject:
+                                              @"A contents URL is required to reopen a document."
+                                                                 forKey:
+                                              NSLocalizedDescriptionKey]];
+        return NO;
+    }
+
+    NSError *typeError = nil;
+    NSString *type = nil;
+    if (url != nil)
+        type = [self typeForContentsOfURL: url error: &typeError];
+    if (type == nil)
+        type = [self typeForContentsOfURL: contentsUL error: &typeError];
+    if (type == nil)
+        type = [self typeFromFileExtension: [[(url != nil ? url : contentsUL) path]
+                                                      pathExtension]];
+    if (type == nil && url == nil)
+        type = [self defaultType];
+    if (type == nil) {
+        if (error != NULL)
+            *error = typeError != nil ? typeError :
+                    [NSError errorWithDomain: NSCocoaErrorDomain
+                                         code: NSFeatureUnsupportedError
+                                     userInfo: nil];
+        return NO;
+    }
+
+    NSDocument *document = (url != nil) ? [self documentForURL: url] : nil;
+    if (document != nil) {
+        if (![document revertToContentsOfURL: contentsUL
+                                      ofType: type
+                                       error: error])
+            return NO;
+    } else {
+        document = [self makeDocumentForURL: url
+                          withContentsOfURL: contentsUL
+                                     ofType: type
+                                      error: error];
+        if (document == nil)
+            return NO;
+        [self addDocument: document];
+        [document makeWindowControllers];
+    }
+
+    [document setFileType: type];
+    [document setAutosavedContentsFileURL: contentsUL];
+    if (url == nil || ![url isEqual: contentsUL])
+        [document updateChangeCount: NSChangeReadOtherContents];
+    [document showWindows];
+    return YES;
 }
 
 - (void) _closeDocumentsStartingWith: (NSDocument *) document
@@ -899,13 +687,86 @@ static NSError *UntitledDocumentError(void) {
                       closeAllContext: closeAllContext];
 }
 
+- (void) _reviewNextUnsavedDocument: (NSDocument *) document
+                       shouldClose: (BOOL) shouldClose
+                           context: (NSMutableDictionary *) context
+{
+    // Recursive callback: start it with a nil document.
+    NSMutableArray *pending = [context objectForKey: @"pending"];
+    BOOL finished = NO;
+    BOOL reviewedAll = YES;
+
+    if (document != nil && !shouldClose) {
+        finished = YES;
+        reviewedAll = NO;
+    }
+
+    while (!finished) {
+        NSDocument *next = nil;
+
+        while ([pending count] > 0) {
+            NSDocument *candidate = [[pending objectAtIndex: 0] retain];
+            [pending removeObjectAtIndex: 0];
+            if ([_documents containsObject: candidate] &&
+                [candidate isDocumentEdited])
+                next = [candidate autorelease];
+            else
+                [candidate release];
+            if (next != nil)
+                break;
+        }
+        if (next == nil) {
+            finished = YES;
+            break;
+        }
+        [next canCloseDocumentWithDelegate: self
+                       shouldCloseSelector: @selector
+                       (_reviewNextUnsavedDocument:shouldClose:context:)
+                               contextInfo: context];
+        return;
+    }
+
+    id delegate = [context objectForKey: @"delegate"];
+    SEL selector = NSSelectorFromString([context objectForKey: @"selector"]);
+    void *info = [[context objectForKey: @"contextInfo"] pointerValue];
+    [context retain];
+    [context release];
+    if (delegate != nil && [delegate respondsToSelector: selector]) {
+        void (*delegateMethod)(id, SEL, id, BOOL, void *);
+        delegateMethod =
+                (void (*)(id, SEL, id, BOOL,
+                          void *)) [delegate methodForSelector: selector];
+        delegateMethod(delegate, selector, self, reviewedAll, info);
+    }
+}
+
 - (void) reviewUnsavedDocumentsWithAlertTitle: (NSString *) title
                                   cancellable: (BOOL) cancellable
                                      delegate: delegate
                          didReviewAllSelector: (SEL) selector
-                                         info: (void *) info
+                                  contextInfo: (void *) info
 {
-    NSUnimplementedMethod();
+    NSMutableArray *pending = [NSMutableArray array];
+    NSDocument *document;
+
+    for (document in _documents) {
+        if ([document isDocumentEdited])
+            [pending addObject: document];
+    }
+
+    NSMutableDictionary *context = [NSMutableDictionary dictionary];
+    [context setObject: pending forKey: @"pending"];
+    if (delegate != nil)
+        [context setObject: delegate forKey: @"delegate"];
+    if (selector != NULL)
+        [context setObject: NSStringFromSelector(selector) forKey: @"selector"];
+    [context setObject: [NSValue valueWithPointer: info] forKey: @"contextInfo"];
+    [context setObject: [NSNumber numberWithBool: cancellable]
+                forKey: @"cancellable"];
+    if (title != nil)
+        [context setObject: title forKey: @"title"];
+
+    [self _reviewNextUnsavedDocument: nil shouldClose: YES context: context];
 }
 
 - (NSError *) willPresentError: (NSError *) error {
@@ -943,13 +804,21 @@ static NSError *UntitledDocumentError(void) {
     return result;
 }
 
-- (NSOpenPanel *) _runOpenPanel {
+// Private AppKit hook: subclasses (Xcode's IDEDocumentController) override it,
+// call super and customise the panel (e.g. setCanChooseDirectories:YES).
+- (NSOpenPanel *) _setupOpenPanel {
     NSOpenPanel *openPanel = [NSOpenPanel openPanel];
 
+    [openPanel setCanChooseFiles: YES];
     [openPanel setAllowsMultipleSelection: YES];
+    return openPanel;
+}
+
+- (NSOpenPanel *) _runOpenPanel {
+    NSOpenPanel *openPanel = [self _setupOpenPanel];
 
     if ([self runModalOpenPanel: openPanel
-                       forTypes: [self _allOpenableTypes]]) {
+                       forTypes: [self _allFileExtensions]]) {
         return openPanel;
     }
 
@@ -962,81 +831,6 @@ static NSError *UntitledDocumentError(void) {
 
 - (NSArray *) URLsFromRunningOpenPanel {
     return [[self _runOpenPanel] URLs];
-}
-
-// The types an open panel offers: the content type identifiers and extensions of every document
-// type, or nil (all files) when a type accepts any extension.
-- (NSArray *) _allOpenableTypes {
-    if (![_fileTypes isKindOfClass: [NSArray class]])
-        return nil;
-    NSMutableArray *types = [NSMutableArray array];
-
-    for (id fileType in _fileTypes) {
-        if (![fileType isKindOfClass: [NSDictionary class]])
-            continue;
-        for (NSString *key in [NSArray arrayWithObjects: @"LSItemContentTypes", @"CFBundleTypeExtensions", nil]) {
-            id list = [fileType objectForKey: key];
-            if (![list isKindOfClass: [NSArray class]])
-                continue;
-            for (id type in list) {
-                if (![type isKindOfClass: [NSString class]])
-                    continue;
-                if ([type isEqual: @"*"])
-                    return nil;
-                if (![types containsObject: type])
-                    [types addObject: type];
-            }
-        }
-    }
-
-    // An application that declares no types offers every file.
-    return [types count] > 0 ? types : nil;
-}
-
-- (void) beginOpenPanel: (NSOpenPanel *) openPanel
-               forTypes: (NSArray *) types
-      completionHandler: (void (^)(NSInteger result)) completionHandler
-{
-    NSString *directory = [self currentDirectory];
-    if (directory != nil)
-        [openPanel setDirectoryURL: [NSURL fileURLWithPath: directory isDirectory: YES]];
-    if (types != nil)
-        [openPanel setAllowedFileTypes: types];
-
-    [openPanel beginWithCompletionHandler: ^(NSModalResponse result) {
-      if (result == NSModalResponseOK)
-          [[NSUserDefaults standardUserDefaults] setObject: [[openPanel directoryURL] path]
-                                                    forKey: @"NSNavLastRootDirectory"];
-      if (completionHandler != nil)
-          completionHandler(result);
-    }];
-}
-
-- (void) beginOpenPanelWithCompletionHandler: (void (^)(NSArray<NSURL *> *urls)) completionHandler {
-    NSOpenPanel *openPanel = [NSOpenPanel openPanel];
-    [openPanel setAllowsMultipleSelection: YES];
-    NSArray *types = [self _allOpenableTypes];
-
-    IMP begin = [NSDocumentController instanceMethodForSelector: @selector(beginOpenPanel:forTypes:completionHandler:)];
-    IMP modal = [NSDocumentController instanceMethodForSelector: @selector(runModalOpenPanel:forTypes:)];
-    BOOL beginOverridden = [self methodForSelector: @selector(beginOpenPanel:forTypes:completionHandler:)] != begin;
-    BOOL modalOverridden = [self methodForSelector: @selector(runModalOpenPanel:forTypes:)] != modal;
-
-    // Documented compatibility rule: a subclass that overrides only the application-modal
-    // method has that method used.
-    if (modalOverridden && !beginOverridden) {
-        NSInteger result = [self runModalOpenPanel: openPanel forTypes: types];
-        if (completionHandler != nil)
-            completionHandler(result == NSModalResponseOK ? [openPanel URLs] : nil);
-        return;
-    }
-
-    [self beginOpenPanel: openPanel
-                forTypes: types
-       completionHandler: ^(NSInteger result) {
-         if (completionHandler != nil)
-             completionHandler(result == NSModalResponseOK ? [openPanel URLs] : nil);
-       }];
 }
 
 - (NSMutableArray *) _recentDocumentPaths {
@@ -1056,19 +850,6 @@ static NSError *UntitledDocumentError(void) {
                    forKey: @"NSRecentDocumentPaths"];
 
     return paths;
-}
-
-// Tells the user why a document could not be opened. GUESS: the documentation says nothing about who
-// presents a failure to open (the legacy initialiser used to show an alert itself). An error that says
-// the user cancelled is not presented; that is this method's own rule (Darling's -presentError: does
-// not skip such errors).
-- (void) _presentOpenError: (NSError *) error forURL: (NSURL *) url {
-    // A failure that reported no error is still told to the user, with the generic error.
-    if (error == nil)
-        error = DocumentOpenFailureError(url);
-    if ([[error domain] isEqual: NSCocoaErrorDomain] && [error code] == NSUserCancelledError)
-        return;
-    [self presentError: error];
 }
 
 - (void) _openRecentDocument: sender {
@@ -1094,8 +875,6 @@ static NSError *UntitledDocumentError(void) {
                 } else if ([appDelegate respondsToSelector: @selector
                                         (application:openFile:)]) {
                     [appDelegate application: NSApp openFile: [url path]];
-                } else {
-                    [self _presentOpenError: error forURL: url];
                 }
             }
         }
@@ -1115,12 +894,7 @@ static NSError *UntitledDocumentError(void) {
 }
 
 - (void) _updateRecentDocumentsMenu {
-    NSMenu *mainMenu = [NSApp mainMenu];
-    if (mainMenu == nil)
-        return;
-    NSMenu *menu = [mainMenu _menuWithName: @"_NSRecentDocumentsMenu"];
-    if (menu == nil)
-        return;
+    NSMenu *menu = [[NSApp mainMenu] _menuWithName: @"_NSRecentDocumentsMenu"];
     NSArray *array = [self _recentDocumentPaths];
     int i, j, count = [array count];
     NSMutableArray *lastPathArray = [[NSMutableArray alloc] init];
@@ -1159,7 +933,7 @@ static NSError *UntitledDocumentError(void) {
         NSMenuItem *item = [[[NSMenuItem alloc]
                 initWithTitle: path
                        action: @selector(_openRecentDocument:)
-                keyEquivalent: @""] autorelease];
+                keyEquivalent: nil] autorelease];
 
         [item setTag: count];
         [menu insertItem: item atIndex: 0];
@@ -1178,80 +952,65 @@ static NSError *UntitledDocumentError(void) {
     return result;
 }
 
-- (NSArray *) _recentDocumentURLsForKey: (NSString *) key {
-    if (key == nil) key = @"NSRecentDocumentPaths";
-
-    NSArray *paths = [[NSUserDefaults standardUserDefaults] arrayForKey: key];
-    if (paths == nil)
-        paths = [self _recentDocumentPaths];
-
-    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [paths count]];
-    for (id item in paths) {
-        if ([item isKindOfClass: [NSURL class]])
-            [result addObject: item];
-        else if ([item isKindOfClass: [NSString class]])
-            [result addObject: [NSURL fileURLWithPath: item]];
+// Private per-key recent document lists that Xcode's IDEDocumentController uses
+// (one list for editor documents, one for workspaces). Kept in memory; there is
+// no sharedfilelist backend to persist or resolve them.
+static NSMutableDictionary *_NSRecentDocumentLists(void) {
+    static NSMutableDictionary *lists = nil;
+    @synchronized([NSDocumentController class]) {
+        if (lists == nil)
+            lists = [[NSMutableDictionary alloc] init];
     }
-    return result;
+    return lists;
 }
 
-// QUIRK: private AppKit SPI that resolves the recent document URLs of a defaults key and hands them to the updater
-// block. The updater is not called before the method returns: it runs later, on the main queue, with an array of
-// URLs. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): the block had not run
-// when the call returned and ran once the main run loop ran. Test: tests/appkit-keybinding-alert-doc.m
-- (void) _resolveRecentDocumentsForKey: (NSString *) key
-                   asynchronousUpdater: (void (^)(NSArray *)) updater
-{
-    if (updater == nil)
+- (NSArray *) _recentDocumentURLsForKey: (NSString *) key {
+    NSMutableDictionary *lists = _NSRecentDocumentLists();
+
+    @synchronized(lists) {
+        NSArray *urls = [lists objectForKey: key];
+
+        return (urls == nil) ? [NSArray array] : [[urls copy] autorelease];
+    }
+}
+
+- (void) _noteNewRecentDocumentURL: (NSURL *) url forKey: (NSString *) key {
+    NSMutableDictionary *lists = _NSRecentDocumentLists();
+
+    if (url == nil || key == nil)
         return;
-    NSArray *urls = [self _recentDocumentURLsForKey: key];
-    void (^block)(NSArray *) = [updater copy];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        block(urls);
-        [block release];
-    });
+
+    @synchronized(lists) {
+        NSMutableArray *urls = [lists objectForKey: key];
+
+        if (urls == nil) {
+            urls = [NSMutableArray array];
+            [lists setObject: urls forKey: key];
+        }
+        [urls removeObject: url];
+        [urls insertObject: url atIndex: 0];
+        while ([urls count] > [self maximumRecentDocumentCount])
+            [urls removeLastObject];
+    }
+}
+
+- (NSArray *) _resolveRecentDocumentsForKey: (NSString *) key
+                        asynchronousUpdater: (void (^)(NSArray *)) updater {
+    // The records AppKit hands back are resolved from sandbox bookmarks, which do
+    // not exist here: report no recent documents and never call the updater.
+    return [NSArray array];
 }
 
 - (unsigned) maximumRecentDocumentCount {
     NSString *value = [[NSUserDefaults standardUserDefaults]
             stringForKey: @"NSRecentDocumentMaximum"];
 
-    if (value != nil)
-        return [value intValue];
-
-    // QUIRK: the "Recent items" setting of System Preferences is the MaxAmount of the Documents
-    // dictionary of the com.apple.recentitems preferences domain (0 keeps none).
-    // Evidence: the domain and the MaxAmount key are reported by several independent public scripts for the
-    // Applications list (`defaults write com.apple.recentitems Applications -dict MaxAmount 0`, with 0, 5, 10,
-    // 15, 20, 30 and 50 as the values the pane offers; tier 4:
-    // https://gist.github.com/kipyegonmark/5e9fc40b1b76712b6521, https://gist.github.com/midore/9271077).
-    // That the Documents list is kept the same way is an inference from that sibling list and from the pane
-    // having one popup for applications, documents and servers (tier 5, no public source names the Documents
-    // key); it needs maintainer approval. The pane offers the count in System Preferences > General.
-    // Test: tests/appkit-recent-documents-limit.m (test_quirk_recentitems_max_amount)
-    CFPreferencesAppSynchronize(CFSTR("com.apple.recentitems"));
-    CFPropertyListRef documents = CFPreferencesCopyAppValue(CFSTR("Documents"), CFSTR("com.apple.recentitems"));
-    unsigned count = 10;
-    if (documents != NULL) {
-        if (CFGetTypeID(documents) == CFDictionaryGetTypeID()) {
-            CFTypeRef amount = CFDictionaryGetValue((CFDictionaryRef) documents, CFSTR("MaxAmount"));
-            int number;
-            if (amount != NULL && CFGetTypeID(amount) == CFNumberGetTypeID() && CFNumberGetValue(amount, kCFNumberIntType, &number) && number >= 0)
-                count = number;
-        }
-        CFRelease(documents);
-    }
-    return count;
+    return (value == nil) ? 10 : [value intValue];
 }
 
-- (void) _noteNewRecentDocumentURL: (NSURL *) url forKey: (NSString *) key {
-    if (url == nil) return;
-    if (key == nil) key = @"NSRecentDocumentPaths";
+- (void) noteNewRecentDocumentURL: (NSURL *) url {
     NSString *path = [url path];
-    if (path == nil) return;
-
-    NSArray *existing = [[NSUserDefaults standardUserDefaults] arrayForKey: key];
-    NSMutableArray *array = existing ? [[existing mutableCopy] autorelease] : [NSMutableArray array];
+    NSMutableArray *array = [self _recentDocumentPaths];
 
     [array removeObject: path];
     [array insertObject: path atIndex: 0];
@@ -1259,13 +1018,9 @@ static NSError *UntitledDocumentError(void) {
     while ([array count] > [self maximumRecentDocumentCount])
         [array removeLastObject];
 
-    [[NSUserDefaults standardUserDefaults] setObject: array forKey: key];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    [[NSUserDefaults standardUserDefaults] setObject: array
+                                              forKey: @"NSRecentDocumentPaths"];
     [self _updateRecentDocumentsMenu];
-}
-
-- (void) noteNewRecentDocumentURL: (NSURL *) url {
-    [self _noteNewRecentDocumentURL: url forKey: @"NSRecentDocumentPaths"];
 }
 
 - (void) noteNewRecentDocument: (NSDocument *) document {
@@ -1280,7 +1035,6 @@ static NSError *UntitledDocumentError(void) {
 
     [[NSUserDefaults standardUserDefaults] setObject: array
                                               forKey: @"NSRecentDocumentPaths"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
     [self _updateRecentDocumentsMenu];
 }
 
@@ -1289,28 +1043,15 @@ static NSError *UntitledDocumentError(void) {
 }
 
 - (void) openDocument: sender {
-    IMP legacy = [self methodForSelector: @selector(fileNamesFromRunningOpenPanel)];
-    if (legacy != [NSDocumentController instanceMethodForSelector: @selector(fileNamesFromRunningOpenPanel)]) {
-        // Documented compatibility rule: an override of the Mac OS 10.3 method is used instead.
-        NSArray *files = [self fileNamesFromRunningOpenPanel];
-        for (NSString *file in files) {
-            NSError *error = nil;
-            NSURL *url = [NSURL fileURLWithPath: file];
+    NSArray *files = [self fileNamesFromRunningOpenPanel];
+    int i, count = [files count];
 
-            if ([self openDocumentWithContentsOfURL: url display: YES error: &error] == nil)
-                [self _presentOpenError: error forURL: url];
-        }
-        return;
+    for (i = 0; i < count; i++) {
+        NSError *error = nil;
+        NSURL *url = [NSURL fileURLWithPath: [files objectAtIndex: i]];
+
+        [self openDocumentWithContentsOfURL: url display: YES error: &error];
     }
-
-    [self beginOpenPanelWithCompletionHandler: ^(NSArray<NSURL *> *urls) {
-      for (NSURL *url in urls) {
-          NSError *error = nil;
-
-          if ([self openDocumentWithContentsOfURL: url display: YES error: &error] == nil)
-              [self _presentOpenError: error forURL: url];
-      }
-    }];
 }
 
 - (void) saveAllDocuments: sender {
@@ -1356,91 +1097,22 @@ static BOOL actionIsDocumentController(SEL selector) {
                                                        display: YES
                                                          error: &error];
 
-    if (document == nil)
-        [self _presentOpenError: error forURL: url];
     return (document != nil) ? YES : NO;
 }
 
 - (BOOL) closeAllDocuments {
-    NSUnimplementedMethod();
-    return NO;
+    [self closeAllDocumentsWithDelegate: nil
+                    didCloseAllSelector: NULL
+                            contextInfo: NULL];
+    return [_documents count] == 0;
 }
 
 - (BOOL) reviewUnsavedDocumentsWithAlertTitle: (NSString *) title
                                   cancellable: (BOOL) cancellable
 {
-    NSUnimplementedMethod();
-    return 0;
-}
-
-// Private AppKit class method that Print Center calls. Apple documents nothing
-// about it. The public side of "modern documents" is the 10.7 document model
-// (autosaving in place, Versions), which an app opts into per NSDocument
-// subclass, not through the controller. The controller has no mode of its own
-// to switch here, so the call is accepted and changes nothing: no document is
-// saved, moved or autosaved by it.
-+ (void) _setUsingModernDocuments: (BOOL) flag {
-}
-
-+ (BOOL) shouldCreateUI {
-    return YES;
-}
-
-- (BOOL) shouldCreateUI {
-    return YES;
-}
-
-@end
-
-@implementation NSDocumentController (NSDocumentDuplication)
-
-- (id) duplicateDocumentWithContentsOfURL: (NSURL *) url
-                                  copying: (BOOL) duplicateByCopying
-                              displayName: (NSString *) displayNameOrNil
-                                    error: (NSError **) error
-{
-    NSString *type = [self typeForContentsOfURL: url error: error];
-    NSDocument *document = nil;
-    if (type != nil)
-        document = [self makeDocumentForURL: nil
-                          withContentsOfURL: url
-                                     ofType: type
-                                      error: error];
-    if (document == nil) {
-        if (error != NULL && *error == nil)
-            *error = [NSError errorWithDomain: NSCocoaErrorDomain
-                                         code: NSFileReadUnknownError
-                                     userInfo: nil];
-        return nil;
-    }
-    if (displayNameOrNil != nil)
-        [document setDisplayName: [self _copyNameForDisplayName: displayNameOrNil]];
-    // A duplicate is an unsaved document that already has changes to save.
-    [document setDraft: YES];
-    [document updateChangeCount: NSChangeDone];
-    [self addDocument: document];
-    [document makeWindowControllers];
-    [document showWindows];
-    return document;
-}
-
-// "name copy", or "name copy 2", "name copy 3" ... when the name is taken by an open document.
-- (NSString *) _copyNameForDisplayName: (NSString *) name {
-    NSBundle *bundle = [NSBundle bundleForClass: [NSDocumentController class]];
-    NSString *candidate = [NSString stringWithFormat: NSLocalizedStringFromTableInBundle(@"%@ copy", nil, bundle, @"Name of a duplicated document"), name];
-
-    for (NSInteger number = 2;; number++) {
-        BOOL taken = NO;
-        for (NSDocument *document in _documents) {
-            if ([[document displayName] isEqualToString: candidate]) {
-                taken = YES;
-                break;
-            }
-        }
-        if (!taken)
-            return candidate;
-        candidate = [NSString stringWithFormat: NSLocalizedStringFromTableInBundle(@"%@ copy %ld", nil, bundle, @"Name of another duplicated document"), name, (long) number];
-    }
+    (void) title;
+    (void) cancellable;
+    return [self closeAllDocuments];
 }
 
 @end

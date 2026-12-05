@@ -18,28 +18,25 @@
 */
 
 #import <AppKit/NSView.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSLayoutConstraint.h>
-#include <float.h>
-
-@class NSMutableArray;
-@protocol NSStackViewDelegate;
-
-@class NSView;
-
-NS_ASSUME_NONNULL_BEGIN
+#import <Foundation/NSGeometry.h>
 
 typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutOrientation) {
     NSUserInterfaceLayoutOrientationHorizontal = 0,
-    NSUserInterfaceLayoutOrientationVertical = 1,
+    NSUserInterfaceLayoutOrientationVertical = 1
 };
+
+typedef float NSStackViewVisibilityPriority;
+static const NSStackViewVisibilityPriority NSStackViewVisibilityPriorityMustHold = 1000.0f;
+static const NSStackViewVisibilityPriority NSStackViewVisibilityPriorityDetachOnlyIfNecessary = 900.0f;
+static const NSStackViewVisibilityPriority NSStackViewVisibilityPriorityNotVisible = 0.0f;
 
 typedef NS_ENUM(NSInteger, NSStackViewGravity) {
     NSStackViewGravityTop = 1,
     NSStackViewGravityLeading = 1,
     NSStackViewGravityCenter = 2,
     NSStackViewGravityBottom = 3,
-    NSStackViewGravityTrailing = 3,
+    NSStackViewGravityTrailing = 3
 };
 
 typedef NS_ENUM(NSInteger, NSStackViewDistribution) {
@@ -48,80 +45,57 @@ typedef NS_ENUM(NSInteger, NSStackViewDistribution) {
     NSStackViewDistributionFillEqually,
     NSStackViewDistributionFillProportionally,
     NSStackViewDistributionEqualSpacing,
-    NSStackViewDistributionEqualCentering,
+    NSStackViewDistributionEqualCentering
 };
 
-typedef float NSStackViewVisibilityPriority NS_TYPED_EXTENSIBLE_ENUM;
+#define NSStackViewSpacingUseDefault FLT_MAX
 
-static const NSStackViewVisibilityPriority NSStackViewVisibilityPriorityMustHold = 1000;
-static const NSStackViewVisibilityPriority NSStackViewVisibilityPriorityDetachOnlyIfNecessary = 900;
-static const NSStackViewVisibilityPriority NSStackViewVisibilityPriorityNotVisible = 0;
-
-static const CGFloat NSStackViewSpacingUseDefault = FLT_MAX;
-
-// The stack view sets its views' frames itself whenever its contents, settings
-// or size change, unless an arranged view takes part in Auto Layout (it has
-// constraints of its own); then the stack view arranges all its views with
-// constraints.
 @interface NSStackView : NSView {
-    id<NSStackViewDelegate> _delegate;
-    NSUserInterfaceLayoutOrientation _orientation;
-    NSLayoutAttribute _alignment;
-    NSStackViewDistribution _distribution;
-    CGFloat _spacing;
+    NSInteger _orientation;
+    NSInteger _alignment;
     NSEdgeInsets _edgeInsets;
+    NSInteger _distribution;
+    CGFloat _spacing;
+    NSLayoutPriority _clippingResistance[2];
+    NSLayoutPriority _hugging[2];
     BOOL _detachesHiddenViews;
-    BOOL _changingViews;
-    BOOL _keepsDecodedFrames;
-    NSMutableArray *_entries;
-    NS_LEGACY_IVAR_PAD(_NSStackViewReserved, 24)
+    NSMutableArray *_gravityViews[3];
+    NSMutableDictionary *_customSpacing;
 }
 
-+ (instancetype) stackViewWithViews: (NSArray<NSView *> *) views;
++ (instancetype)stackViewWithViews:(NSArray *)views;
 
-@property(nullable, assign) id<NSStackViewDelegate> delegate;
-@property NSUserInterfaceLayoutOrientation orientation;
-@property NSLayoutAttribute alignment;
-@property NSStackViewDistribution distribution;
-@property CGFloat spacing;
-@property NSEdgeInsets edgeInsets;
-@property BOOL detachesHiddenViews;
-@property(readonly, copy) NSArray<__kindof NSView *> *views;
-@property(readonly, copy) NSArray<__kindof NSView *> *arrangedSubviews;
-@property(readonly, copy) NSArray<__kindof NSView *> *detachedViews;
+- (NSUserInterfaceLayoutOrientation)orientation;
+- (void)setOrientation:(NSUserInterfaceLayoutOrientation)orientation;
+- (NSInteger)alignment;
+- (void)setAlignment:(NSInteger)alignment;
+- (NSEdgeInsets)edgeInsets;
+- (void)setEdgeInsets:(NSEdgeInsets)edgeInsets;
+- (NSStackViewDistribution)distribution;
+- (void)setDistribution:(NSStackViewDistribution)distribution;
+- (CGFloat)spacing;
+- (void)setSpacing:(CGFloat)spacing;
+- (void)setCustomSpacing:(CGFloat)spacing afterView:(NSView *)view;
+- (CGFloat)customSpacingAfterView:(NSView *)view;
+- (BOOL)detachesHiddenViews;
+- (void)setDetachesHiddenViews:(BOOL)flag;
+- (NSArray *)arrangedSubviews;
+- (void)addArrangedSubview:(NSView *)view;
+- (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index;
+- (void)removeArrangedSubview:(NSView *)view;
+- (NSArray *)detachedViews;
+- (NSLayoutPriority)clippingResistancePriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
+- (void)setClippingResistancePriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
+- (NSLayoutPriority)huggingPriorityForOrientation:(NSLayoutConstraintOrientation)orientation;
+- (void)setHuggingPriority:(NSLayoutPriority)priority forOrientation:(NSLayoutConstraintOrientation)orientation;
 
-- (void) addView: (NSView *) view inGravity: (NSStackViewGravity) gravity;
-- (void) insertView: (NSView *) view
-            atIndex: (NSUInteger) index
-          inGravity: (NSStackViewGravity) gravity;
-- (void) removeView: (NSView *) view;
-- (NSArray<__kindof NSView *> *) viewsInGravity: (NSStackViewGravity) gravity;
-- (void) setViews: (NSArray<NSView *> *) views inGravity: (NSStackViewGravity) gravity;
-
-- (void) addArrangedSubview: (NSView *) view;
-- (void) insertArrangedSubview: (NSView *) view atIndex: (NSInteger) index;
-- (void) removeArrangedSubview: (NSView *) view;
-
-- (NSLayoutPriority) huggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation;
-- (void) setHuggingPriority: (NSLayoutPriority) priority
-             forOrientation: (NSLayoutConstraintOrientation) orientation;
-- (NSLayoutPriority) clippingResistancePriorityForOrientation: (NSLayoutConstraintOrientation) orientation;
-- (void) setClippingResistancePriority: (NSLayoutPriority) priority
-                        forOrientation: (NSLayoutConstraintOrientation) orientation;
-
-- (void) setCustomSpacing: (CGFloat) spacing afterView: (NSView *) view;
-- (CGFloat) customSpacingAfterView: (NSView *) view;
-
-- (void) setVisibilityPriority: (NSStackViewVisibilityPriority) priority
-                       forView: (NSView *) view;
-- (NSStackViewVisibilityPriority) visibilityPriorityForView: (NSView *) view;
+- (void)setVisibilityPriority:(NSStackViewVisibilityPriority)priority forView:(NSView *)view;
+- (NSStackViewVisibilityPriority)visibilityPriorityForView:(NSView *)view;
+- (void)addView:(NSView *)view inGravity:(NSStackViewGravity)gravity;
+- (void)insertView:(NSView *)view atIndex:(NSUInteger)index inGravity:(NSStackViewGravity)gravity;
+- (void)removeView:(NSView *)view;
+- (NSArray *)viewsInGravity:(NSStackViewGravity)gravity;
+- (void)setViews:(NSArray *)views inGravity:(NSStackViewGravity)gravity;
+- (NSArray *)views;
 
 @end
-
-@protocol NSStackViewDelegate <NSObject>
-@optional
-- (void) stackView: (NSStackView *) stackView willDetachViews: (NSArray<NSView *> *) views;
-- (void) stackView: (NSStackView *) stackView didReattachViews: (NSArray<NSView *> *) views;
-@end
-
-NS_ASSUME_NONNULL_END

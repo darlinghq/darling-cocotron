@@ -1,5 +1,5 @@
 #import <AppKit/NSImageRep.h>
-#import <QuartzCore/CoreImage.h>
+#import <QuartzCore/CIImage.h>
 
 @class NSBitmapImageRep;
 

@@ -1,10 +1,9 @@
 #import <AppKit/AppKitExport.h>
 #import <Foundation/NSObject.h>
-#import <AppKit/AppKitIvarLayout.h>
 
-@class NSArray, NSMutableArray, NSMutableDictionary, NSViewController, NSPrintInfo, NSWindow;
+@class NSMutableDictionary, NSMutableArray, NSView, NSViewController, NSPrintInfo;
 
-typedef NS_OPTIONS(NSInteger, NSPrintPanelOptions) {
+enum {
 
     NSPrintPanelShowsCopies = 1 << 0,
     NSPrintPanelShowsPageRange = 1 << 1,
@@ -16,16 +15,14 @@ typedef NS_OPTIONS(NSInteger, NSPrintPanelOptions) {
     NSPrintPanelShowsPreview = 1 << 17
 };
 
-typedef NS_ENUM(NSInteger, NSPrintPanelResult) {
-    NSPrintPanelResultCancelled = 0,
-    NSPrintPanelResultPrinted,
-};
+typedef NSInteger NSPrintPanelOptions;
 
 @interface NSPrintPanel : NSObject {
     NSMutableDictionary *_attributes;
     NSInteger _options;
     NSMutableArray *_accessoryControllers;
-    NS_LEGACY_IVAR_PAD(_NSPrintPanelReserved, 232)
+    NSString *_defaultButtonTitle;
+    NSView *_accessoryView;
 }
 
 + (NSPrintPanel *) printPanel;
@@ -34,20 +31,16 @@ typedef NS_ENUM(NSInteger, NSPrintPanelResult) {
 - (NSPrintPanelOptions) options;
 
 - (int) runModal;
-- (int) runModalWithPrintInfo: (NSPrintInfo *) printInfo;
-- (void) beginSheetWithPrintInfo: (NSPrintInfo *) printInfo
-                  modalForWindow: (NSWindow *) docWindow
-                        delegate: (id) delegate
-                  didEndSelector: (SEL) didEndSelector
-                     contextInfo: (void *) contextInfo;
+
+- (void) setAccessoryView: (NSView *) view;
+- (NSView *) accessoryView;
+- (void) addAccessoryController: (NSViewController *) accessoryController;
+- (NSPrintInfo *) printInfo;
+- (void) setDefaultButtonTitle: (NSString *) title;
+- (NSString *) defaultButtonTitle;
 
 - (void) updateFromPrintInfo;
 - (void) finalWritePrintInfo;
-
-// Stored only: the print panel doesn't show accessory views.
-- (NSArray *) accessoryControllers;
-- (void) addAccessoryController: (NSViewController *) controller;
-- (void) removeAccessoryController: (NSViewController *) controller;
 
 @end
 

@@ -18,40 +18,57 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 
-typedef NSString *NSVoiceGenderName NS_STRING_ENUM;
+typedef NSString *NSVoiceGenderName;
 
 APPKIT_EXPORT NSVoiceGenderName const NSVoiceGenderFemale;
 APPKIT_EXPORT NSVoiceGenderName const NSVoiceGenderMale;
 
-typedef NSString *NSVoiceAttributeKey NS_STRING_ENUM;
+typedef NSString *NSVoiceAttributeKey;
 
 APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceName;
 APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceGender;
-APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceDemoText;
 APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceLocaleIdentifier;
 
-typedef NSString *NSSpeechPropertyKey NS_STRING_ENUM;
+typedef NSString *NSSpeechPropertyKey;
 
 APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechRateProperty;
 APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechPitchBaseProperty;
 APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechVolumeProperty;
 
-@class NSArray, NSDictionary;
+typedef NSString *NSSpeechSynthesizerVoiceName;
+
+@protocol NSSpeechSynthesizerDelegate;
 
 @interface NSSpeechSynthesizer : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSSpeechSynthesizerReserved, 4)
+    id<NSSpeechSynthesizerDelegate> _delegate;
+    NSSpeechSynthesizerVoiceName _voice;
+    float _rate;
+    float _volume;
 }
-+ (NSArray<NSString *> *) availableVoices;
-+ (NSString *) defaultVoice;
-+ (NSDictionary<NSVoiceAttributeKey, id> *) attributesForVoice: (NSString *) voice;
+
++ (NSArray *) availableVoices;
++ (NSSpeechSynthesizerVoiceName) defaultVoice;
++ (NSDictionary *) attributesForVoice: (NSSpeechSynthesizerVoiceName) voice;
+
+- (instancetype) initWithVoice: (NSSpeechSynthesizerVoiceName) voice;
+- (id<NSSpeechSynthesizerDelegate>) delegate;
+- (void) setDelegate: (id<NSSpeechSynthesizerDelegate>) delegate;
+- (float) rate;
+- (void) setRate: (float) rate;
+- (float) volume;
+- (void) setVolume: (float) volume;
+- (NSSpeechSynthesizerVoiceName) voice;
+- (BOOL) setVoice: (NSSpeechSynthesizerVoiceName) voice;
+- (BOOL) startSpeakingString: (NSString *) text;
+- (void) stopSpeaking;
+
 @end
 
 @protocol NSSpeechSynthesizerDelegate <NSObject>
-
-// TODO
-
+@optional
+- (void) speechSynthesizer: (NSSpeechSynthesizer *) sender
+         didFinishSpeaking: (BOOL) finishedSpeaking;
 @end

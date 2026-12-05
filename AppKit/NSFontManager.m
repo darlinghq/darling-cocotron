@@ -17,7 +17,6 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <objc/runtime.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSFont.h>
@@ -29,13 +28,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSNibLoading.h>
 #import <AppKit/NSRaise.h>
-#import <Onyx2D/O2Font_freetype.h>
-#import <AppKit/AKThreadShared.h>
+#import <objc/runtime.h>
 
 @implementation NSFontManager
 
 static Class _fontManagerFactory;
 static Class _fontPanelFactory;
+static char _fontManagerCollectionsKey;
+
+static NSMutableDictionary *fontCollectionsForManager(NSFontManager *manager,
+                                                       BOOL create)
+{
+    NSMutableDictionary *collections =
+            objc_getAssociatedObject(manager, &_fontManagerCollectionsKey);
+    if (collections == nil && create) {
+        collections = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(manager, &_fontManagerCollectionsKey,
+                                 collections,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return collections;
+}
 
 + (NSFontManager *) sharedFontManager {
     NSString *name = @"NSFontManager";
@@ -43,7 +56,7 @@ static Class _fontPanelFactory;
     if (_fontManagerFactory != Nil)
         name = NSStringFromClass(_fontManagerFactory);
 
-    return AKThreadSharedInstance(name);
+    return NSThreadSharedInstance(name);
 }
 
 + (void) setFontManagerFactory: (Class) value {
@@ -57,6 +70,7 @@ static Class _fontPanelFactory;
 - init {
     _panel = nil;
     _action = @selector(changeFont:);
+    _isEnabled = YES;
     _selectedFont = [[NSFont userFontOfSize: 0] retain];
     _isMultiple = NO;
     return self;
@@ -66,20 +80,12 @@ static Class _fontPanelFactory;
     return _delegate;
 }
 
-- target {
-    return _target;
-}
-
 - (SEL) action {
     return _action;
 }
 
 - (void) setDelegate: delegate {
     _delegate = delegate;
-}
-
-- (void) setTarget: target {
-    _target = target;
 }
 
 - (void) setAction: (SEL) value {
@@ -91,29 +97,65 @@ static Class _fontPanelFactory;
 }
 
 - (NSArray *) collectionNames {
-    NSUnimplementedMethod();
-    return nil;
+    @synchronized(self) {
+        NSArray *names = [[fontCollectionsForManager(self, NO) allKeys]
+                sortedArrayUsingSelector: @selector(compare:)];
+        return (names == nil) ? [NSArray array] : names;
+    }
 }
 
 - (BOOL) addCollection: (NSString *) name options: (int) options {
-    NSUnimplementedMethod();
-    return 0;
+    if (name == nil || [name length] == 0)
+        return NO;
+
+    @synchronized(self) {
+        NSMutableDictionary *collections = fontCollectionsForManager(self, YES);
+        if ([collections objectForKey: name] != nil)
+            return NO;
+        [collections setObject: [NSMutableArray array] forKey: name];
+        return YES;
+    }
 }
 
 - (void) addFontDescriptors: (NSArray *) descriptors
                toCollection: (NSString *) name
 {
-    NSUnimplementedMethod();
+    if (name == nil || descriptors == nil)
+        return;
+
+    @synchronized(self) {
+        NSMutableDictionary *collections = fontCollectionsForManager(self, YES);
+        NSMutableArray *stored = [collections objectForKey: name];
+        if (stored == nil) {
+            stored = [NSMutableArray array];
+            [collections setObject: stored forKey: name];
+        }
+        for (id descriptor in descriptors)
+            if (![stored containsObject: descriptor])
+                [stored addObject: descriptor];
+    }
 }
 
 - (BOOL) removeCollection: (NSString *) name {
-    NSUnimplementedMethod();
-    return 0;
+    if (name == nil)
+        return NO;
+    @synchronized(self) {
+        NSMutableDictionary *collections = fontCollectionsForManager(self, NO);
+        if ([collections objectForKey: name] == nil)
+            return NO;
+        [collections removeObjectForKey: name];
+        return YES;
+    }
 }
 
 - (NSArray *) fontDescriptorsInCollection: (NSString *) name {
-    NSUnimplementedMethod();
-    return nil;
+    if (name == nil)
+        return nil;
+    @synchronized(self) {
+        NSArray *descriptors = [fontCollectionsForManager(self, NO)
+                objectForKey: name];
+        return [[descriptors copy] autorelease];
+    }
 }
 
 - (NSArray *) availableFonts {
@@ -140,20 +182,6 @@ static Class _fontPanelFactory;
 
 - (NSArray *) availableFontFamilies {
     NSArray *families = [NSFontFamily allFontFamilyNames];
-
-    // The families every macOS provides are listed when an installed family stands in for them, as
-    // -availableMembersOfFontFamily: answers for them. Code that looks a family up by scanning this
-    // list (the common way, because NSFontManager wants exact names) must find them.
-    NSArray *standIns = O2FontCopyStandardFamilyNamesWithStandIn();
-    if ([standIns count] > 0) {
-        NSMutableArray *merged = [NSMutableArray arrayWithArray: families];
-        for (NSString *name in standIns) {
-            if (![merged containsObject: name])
-                [merged addObject: name];
-        }
-        families = [merged sortedArrayUsingSelector: @selector(localizedStandardCompare:)];
-    }
-    [standIns release];
 
     if (![_delegate respondsToSelector: @selector(fontManager:
                                                 willIncludeFont:)])
@@ -186,18 +214,6 @@ static Class _fontPanelFactory;
 
 - (NSArray *) availableMembersOfFontFamily: (NSString *) familyName {
     NSMutableArray *result = [NSMutableArray array];
-    if (familyName == nil)
-        return result;
-    // -fontFamilyWithName: pretends to have any family, which would list the
-    // fallback font's faces for a name that is not installed.
-    if (![[NSFontFamily allFontFamilyNames] containsObject: familyName]) {
-        // The families every macOS provides (Times, Helvetica, ...) have members
-        // when an installed family stands in for them.
-        NSString *installed = O2FontCopyInstalledFamilyForStandardFamily(familyName);
-        if (installed == nil)
-            return result;
-        familyName = [installed autorelease];
-    }
     NSFontFamily *family = [NSFontFamily fontFamilyWithName: familyName];
     NSArray *typefaces = [family typefaces];
     int i, count = [typefaces count];
@@ -206,22 +222,13 @@ static Class _fontPanelFactory;
         NSFontTypeface *typeface = [typefaces objectAtIndex: i];
         NSString *name = [typeface name];
         NSString *traitName = [typeface traitName];
-        NSFontTraitMask traits = [typeface traits];
-        // The weight scale runs from 0 to 15, 5 being the normal weight and 9
-        // bold.
-        int weight = (traits & NSBoldFontMask) ? 9 : 5;
-
-        if (name == nil)
-            name = familyName;
-        if (traitName == nil)
-            traitName = @"Regular";
 
         // Callers expect an array of four objects
         [result addObject: [NSArray arrayWithObjects: name, traitName,
                                                       [NSNumber
-                                                              numberWithInt: weight],
+                                                              numberWithInt: 0],
                                                       [NSNumber
-                                                              numberWithUnsignedInteger: traits],
+                                                              numberWithInt: 0],
                                                       nil]];
     }
 
@@ -231,33 +238,39 @@ static Class _fontPanelFactory;
 - (NSArray *) availableFontNamesMatchingFontDescriptor:
         (NSFontDescriptor *) descriptor
 {
-    NSUnimplementedMethod();
-    return nil;
+    if (descriptor == nil)
+        return [self availableFonts];
+
+    NSMutableArray *result = [NSMutableArray array];
+    NSArray *matches = [descriptor matchingFontDescriptorsWithMandatoryKeys:
+                                         nil];
+    for (NSFontDescriptor *match in matches) {
+        NSString *name = [match objectForKey: NSFontNameAttribute];
+        if (name != nil)
+            [result addObject: name];
+    }
+    return result;
 }
 
 - (NSArray *) availableFontNamesWithTraits: (NSFontTraitMask) traits {
     NSMutableArray *result = [NSMutableArray array];
+    NSFontTraitMask requiredTraits =
+            traits & ~(NSUnboldFontMask | NSUnitalicFontMask);
 
-    // QUIRK: the answer is every face whose traits (as -availableMembersOfFontFamily: lists them)
-    // contain all the bits of the mask, so NSItalicFontMask also lists bold italic faces, and a
-    // mask of 0 (or one with NSUnitalicFontMask / NSUnboldFontMask, which no face reports) lists
-    // nothing. The documentation says "exactly" the traits and says 0 means neither italic nor
-    // bold; macOS does not do that. Evidence: black-box observation on macOS 10.14.4 (x86_64,
-    // i386) and 26.7.3 (tier 2): masks 0, unitalic, unbold, unitalic|unbold, bold|unitalic give
-    // an empty array; italic, bold, italic|bold, expanded, condensed and fixed pitch equal the
-    // faces of the member table with those bits set. The order is unspecified (not sorted).
-    // Test: appkit-nsfontmanager-font-names-with-traits (quirk_ lines).
-    if (traits == 0)
-        return result;
+    for (NSString *name in [self availableFonts]) {
+        NSFont *font = [NSFont fontWithName: name size: 12.0];
+        if (font == nil)
+            continue;
 
-    for (NSString *familyName in [NSFontFamily allFontFamilyNames]) {
-        NSFontFamily *family = [NSFontFamily fontFamilyWithName: familyName];
-
-        for (NSFontTypeface *typeface in [family typefaces])
-            if (([typeface traits] & traits) == traits)
-                [result addObject: [typeface name]];
+        NSFontTraitMask fontTraits = [self traitsOfFont: font];
+        if ((traits & NSUnboldFontMask) && (fontTraits & NSBoldFontMask))
+            continue;
+        if ((traits & NSUnitalicFontMask) && (fontTraits & NSItalicFontMask))
+            continue;
+        if ((fontTraits & requiredTraits) != requiredTraits)
+            continue;
+        [result addObject: name];
     }
-
     return result;
 }
 
@@ -350,44 +363,44 @@ static Class _fontPanelFactory;
     return _panel;
 }
 
-- (void) dealloc {
-    [NS_EXTRA(NSFontManager, self)->_fontMenu release];
-    NS_EXTRA_FREE(NSFontManager, self);
-    [super dealloc];
-}
-
-- (void) setFontMenu: (NSMenu *) newMenu {
-    newMenu = [newMenu retain];
-    [NS_EXTRA(NSFontManager, self)->_fontMenu release];
-    NS_EXTRA(NSFontManager, self)->_fontMenu = newMenu;
-}
-
-- (NSMenu *) fontMenu: (BOOL) create {
-    // GUESS: the documentation says create == YES builds the menu when there is none; Darling
-    // has no default Font menu, so this answers nil then, as it does for create == NO.
-    return NS_EXTRA(NSFontManager, self)->_fontMenu;
-}
-
 - (BOOL) sendAction {
     return [NSApp sendAction: _action
                           to: _target
-                        from: self];
+                        from: [NSFontManager sharedFontManager]];
 }
 
-// YES unless set otherwise (observed on macOS 26.7.3 and Mac OS X 10.14.4: the font manager starts enabled, and there is one font manager,
-// so the flag of the shared one is the flag of every instance made with alloc/init). An associated object, not an instance variable: a
-// subclass compiled against the macOS class keeps its ivar layout. Nothing else in Darling reads the flag; -validateMenuItem: answers the
-// same whether it is set or not on both Macs (probed with and without a selected font).
-static const char NSFontManagerEnabledKey;
-
 - (BOOL) isEnabled {
-    NSNumber *flag = objc_getAssociatedObject(self, &NSFontManagerEnabledKey);
-    return flag == nil ? YES : [flag boolValue];
+    return _isEnabled;
 }
 
 - (void) setEnabled: (BOOL) flag {
-    objc_setAssociatedObject(self, &NSFontManagerEnabledKey, [NSNumber numberWithBool: flag],
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _isEnabled = flag;
+}
+
+- (id) target {
+    return _target;
+}
+
+- (void) setTarget: (id) target {
+    _target = target;
+}
+
+- (NSFontTraitMask) convertFontTraits: (NSFontTraitMask) traits {
+    switch (_currentFontAction) {
+    case NSAddTraitFontAction:
+        traits |= (NSFontTraitMask) _currentTrait;
+        if (_currentTrait & NSBoldFontMask)
+            traits &= ~NSUnboldFontMask;
+        if (_currentTrait & NSItalicFontMask)
+            traits &= ~NSUnitalicFontMask;
+        break;
+    case NSRemoveTraitFontAction:
+        traits &= ~(NSFontTraitMask) _currentTrait;
+        break;
+    default:
+        break;
+    }
+    return traits;
 }
 
 - (BOOL) isMultiple {
@@ -463,12 +476,6 @@ static const char NSFontManagerEnabledKey;
     [self _configureMenu: [NSApp mainMenu] forFont: font];
 }
 
-- (void) setSelectedAttributes: (NSDictionary *) attributes isMultiple: (BOOL) flag {
-    NSFont *font = [attributes objectForKey: NSFontAttributeName];
-    if (font != nil)
-        [self setSelectedFont: font isMultiple: flag];
-}
-
 - (void) _udpdateSelectedFont {
     if (_selectedFont) {
         NSFont *font = [self convertFont: _selectedFont];
@@ -535,7 +542,7 @@ static const char NSFontManagerEnabledKey;
              toHaveTrait: (NSFontTraitMask) addTraits
 {
     NSFontFamily *family =
-            [NSFontFamily fontFamilyForFontName: [font fontName]];
+            [NSFontFamily fontFamilyWithTypefaceName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
     NSFontTraitMask traits = [typeface traits];
 
@@ -567,7 +574,7 @@ static const char NSFontManagerEnabledKey;
     }
 
     NSFontFamily *family =
-            [NSFontFamily fontFamilyForFontName: [font fontName]];
+            [NSFontFamily fontFamilyWithTypefaceName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
     NSFontTraitMask traits = [typeface traits];
     NSFontTypeface *newface;
@@ -581,18 +588,30 @@ static const char NSFontManagerEnabledKey;
     if (addTraits & NSUnitalicFontMask)
         traits &= ~NSItalicFontMask;
 
-    // A font that already has the requested traits is returned as it is: the
-    // face found for the trait mask can be another face of the family, with a
-    // different name.
-    if (traits == [typeface traits] && typeface != nil)
-        return font;
-
     newface = [family typefaceWithTraits: traits];
 
     if (newface != nil) {
         return [NSFont fontWithName: [newface name] size: [font pointSize]];
     }
-    NSLog(@"%s failed, %@ %d", sel_getName(_cmd), [font fontName], addTraits);
+
+    // The font has no typeface table entry (e.g. system fonts): try the usual style
+    // suffixes before giving up and keeping the original font.
+    NSMutableArray *suffixes = [NSMutableArray array];
+    if (addTraits & NSBoldFontMask) {
+        [suffixes addObject: @" Bold"];
+        [suffixes addObject: @"-Bold"];
+    }
+    if (addTraits & NSItalicFontMask) {
+        [suffixes addObject: @" Italic"];
+        [suffixes addObject: @"-Italic"];
+        [suffixes addObject: @"-Oblique"];
+    }
+    for (NSString *suffix in suffixes) {
+        NSFont *candidate = [NSFont fontWithName: [[font fontName] stringByAppendingString: suffix]
+                                            size: [font pointSize]];
+        if (candidate != nil)
+            return candidate;
+    }
     return font;
 }
 
@@ -606,8 +625,6 @@ static const char NSFontManagerEnabledKey;
     NSFontFamily *family = [NSFontFamily fontFamilyWithName: [font familyName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
     NSFontTraitMask traits = [typeface traits];
-    if ((traits & trait) == 0)
-        return font; // it has none of these traits already
     traits &= ~trait; // remove the traits
     NSFontTypeface *newface;
 
@@ -661,8 +678,15 @@ static const char NSFontManagerEnabledKey;
 }
 
 - (NSDictionary *) convertAttributes: (NSDictionary *) attributes {
-    NSUnimplementedMethod();
-    return nil;
+    NSFont *font = [attributes objectForKey: NSFontAttributeName];
+    if (font == nil)
+        return nil;
+
+    NSFont *convertedFont = [self convertFont: font];
+    if (convertedFont == nil || convertedFont == font)
+        return nil;
+    return [NSDictionary dictionaryWithObject: convertedFont
+                                       forKey: NSFontAttributeName];
 }
 
 - (void) addFontTrait: sender {
@@ -704,7 +728,6 @@ static const char NSFontManagerEnabledKey;
 }
 
 - (void) orderFrontStylesPanel: sender {
-    NSUnimplementedMethod();
 }
 
 #pragma mark -

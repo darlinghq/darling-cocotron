@@ -1,6 +1,3 @@
-#ifndef COREGRAPHICS_H
-#define COREGRAPHICS_H
-
 /* Copyright (c) 2006-2007 Christopher J. W. Lloyd
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -18,7 +15,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGDataConsumer.h>
 #import <CoreGraphics/CGDataProvider.h>
 #import <CoreGraphics/CGDirectDisplay.h>
-#import <CoreGraphics/CGDirectPalette.h>
 #import <CoreGraphics/CGDisplayFade.h>
 #import <CoreGraphics/CGDisplayConfiguration.h>
 #import <CoreGraphics/CGDisplayStream.h>
@@ -27,17 +23,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGImage.h>
 #import <CoreGraphics/CGLayer.h>
-#import <CoreGraphics/CGPDFArray.h>
-#import <CoreGraphics/CGPDFContentStream.h>
 #import <CoreGraphics/CGPDFContext.h>
 #import <CoreGraphics/CGPDFDictionary.h>
 #import <CoreGraphics/CGPDFDocument.h>
 #import <CoreGraphics/CGPDFObject.h>
-#import <CoreGraphics/CGPDFOperatorTable.h>
 #import <CoreGraphics/CGPDFPage.h>
-#import <CoreGraphics/CGPDFScanner.h>
-#import <CoreGraphics/CGPDFStream.h>
-#import <CoreGraphics/CGPDFString.h>
 #import <CoreGraphics/CGPath.h>
 #import <CoreGraphics/CGPattern.h>
 #import <CoreGraphics/CGPSConverter.h>
@@ -47,7 +37,4 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGRemoteOperation.h>
 
 #include <CoreGraphics/CGEvent.h>
-#include <CoreGraphics/CGEventSource.h>
 #include <CoreGraphics/CGPDFContext.h>
-
-#endif /* COREGRAPHICS_H */

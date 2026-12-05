@@ -220,7 +220,7 @@
                                                 calculator: [stream data]];
     }
 
-    NSLog(@"Unknown function type in stream=%ld", (long)type);
+    NSLog(@"Unknown function type in stream=%d", type);
     return nil;
 }
 

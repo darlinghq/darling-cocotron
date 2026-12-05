@@ -16,7 +16,6 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-#import "NSViewLayoutInternal.h"
 #import <AppKit/NSImage.h>
 #import <AppKit/NSStepper.h>
 #import <AppKit/NSStepperCell.h>
@@ -29,30 +28,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSStepper
 
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
-}
-
-// A stepper also resists growing wider (observed on macOS 10.14.4 and 26.7.3).
-- (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {
-    return NSLayoutPriorityDefaultHigh;
-}
-
-
 + (Class) cellClass {
     return [NSStepperCell class];
-}
-
-// An NSArchiver archive of a stepper has four more ints after the control part (unused).
-- initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) != nil && ![coder allowsKeyedCoding]) {
-        int unused[4];
-
-        [coder decodeValuesOfObjCTypes: "iiii", &unused[0], &unused[1], &unused[2], &unused[3]];
-    }
-    return self;
 }
 
 - (double) minValue {
@@ -95,31 +72,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_cell setValueWraps: flag];
 }
 
-// The size of a stepper's two arrows, by control size.
-// QUIRK: a stepper has an intrinsic size of its own, 19x27, 15x22 and 13x15 points at the regular,
-// small and mini control sizes. Not documented. Evidence: black-box observation on macOS 10.14.4
-// (tier 2) of the intrinsic size and alignment insets; 26.7.3 differs and is not followed.
-// Test: tests/appkit-popup-stepper-intrinsic-size.m (test_quirk_stepper_intrinsic_size)
-- (NSSize) intrinsicContentSize {
-    switch ([[self cell] controlSize]) {
-    case NSSmallControlSize:
-        return NSMakeSize(15, 22);
-    case NSMiniControlSize:
-        return NSMakeSize(13, 15);
-    default:
-        return NSMakeSize(19, 27);
-    }
-}
-
-// The size above is the same whatever the stepper's value, unless a subclass works out its own size (it may use the value).
-- (BOOL) _intrinsicContentSizeDependsOnValue {
-    return [self methodForSelector: @selector(intrinsicContentSize)] !=
-           [NSStepper instanceMethodForSelector: @selector(intrinsicContentSize)];
-}
-
 - (void) sizeToFit {
-    // the stepper's own size (it used to ask for two images that do not exist, which raised an exception)
-    [self setFrameSize: [self intrinsicContentSize]];
+    NSSize size = _bounds.size;
+    NSSize size1 = [[_cell _stepUpImage] size];
+    NSSize size2 = [[_cell _stepDownImage] size];
+
+    size.width = MAX(size1.width, size2.width);
+    size.width += 12;
+    size.height = size1.height + size.height;
+    size.height += 4;
+    [self setBoundsSize: size];
 }
 
 - (void) mouseDown: (NSEvent *) event {

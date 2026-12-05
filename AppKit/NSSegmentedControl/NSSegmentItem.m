@@ -32,19 +32,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (id) initWithCoder: (NSCoder *) decoder {
-    if (![decoder allowsKeyedCoding]) {
-        // The width, the image, label, menu and tool tip, the tag, a flag word (bit 31
-        // selected, bit 30 disabled) and two unused ints.
-        int flags, unused[2];
-        float width;  // archived as a float, narrower than a CGFloat
-
-        [decoder decodeValuesOfObjCTypes: "f@@@@iiii", &width, &_image, &_label, &_menu, &_toolTip, &_tag,
-                                          &flags, &unused[0], &unused[1]];
-        _width = width;
-        _isEnabled = ((unsigned) flags & 0x40000000u) == 0;
-        _isSelected = ((unsigned) flags & 0x80000000u) != 0;
-        return self;
-    }
     _label = [[decoder decodeObjectForKey: @"NSSegmentItemLabel"] retain];
     _image = [[decoder decodeObjectForKey: @"NSSegmentItemImage"] retain];
     _isEnabled = ![decoder decodeBoolForKey: @"NSSegmentItemDisabled"];
@@ -52,9 +39,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _isSelected = [decoder decodeBoolForKey: @"NSSegmentItemSelected"];
     _tag = [decoder decodeIntForKey: @"NSSegmentItemTag"];
     _width = [decoder decodeFloatForKey: @"NSSegmentItemWidth"];
-    // the key an archive carries on macOS 26.7.3 and 10.14.4 for a segment whose indicator is on (probe p769.m of
-    // batch 12a in mac-probes/cristim)
-    _showsMenuIndicator = [decoder decodeBoolForKey: @"NSSegmentItemShowMenuIndicator"];
     return self;
 }
 
@@ -100,10 +84,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _menu;
 }
 
-- (BOOL) showsMenuIndicator {
-    return _showsMenuIndicator;
-}
-
 - (NSString *) toolTip {
     return _toolTip;
 }
@@ -134,10 +114,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     label = [label copy];
     [_label release];
     _label = label;
-}
-
-- (void) setShowsMenuIndicator: (BOOL) flag {
-    _showsMenuIndicator = flag;
 }
 
 - (void) setMenu: (NSMenu *) menu {

@@ -29,7 +29,6 @@
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Surface.h>
-#include <stdint.h>
 
 @implementation O2Surface
 
@@ -87,36 +86,8 @@ static O2Float invgamma(O2Float c)
 }
 
 #endif
-// An RGB pixel stored in a gray surface becomes the gray of the same luminance: the components are
-// decoded with the sRGB curve, weighted with the luminance row of the sRGB primaries adapted to D50, and the
-// result is encoded with the sRGB curve again. Plain gray pixels keep their value.
-// QUIRK: macOS stores 130 for sRGB red and 145 for (0.2, 0.6, 0.9) in an 8-bit gray bitmap context, which is
-// this conversion; weighting the encoded components (0.2126, 0.7152, 0.0722) would give 54 and 119. Evidence:
-// black-box observation on macOS 26.7.3 (tier 2), mac-probes/v470-bitmap-context-formats.c.
-// Test: gray8-bitmap-context.c (rgb fill into the gray context).
-static O2Float grayFromEncodedRGB(O2Float r, O2Float g, O2Float b) {
-    if (r == g && g == b)
-        return r;
-
-    O2Float linear[3] = {r, g, b};
-    int i;
-    for (i = 0; i < 3; i++) {
-        O2Float c = linear[i] < 0 ? 0 : (linear[i] > 1 ? 1 : linear[i]);
-        linear[i] = (c <= 0.04045f) ? c / 12.92f
-                                    : powf((c + 0.055f) / 1.055f, 2.4f);
-    }
-    O2Float y = 0.2225f * linear[0] + 0.7169f * linear[1] + 0.0606f * linear[2];
-    return (y <= 0.0031308f) ? y * 12.92f
-                             : 1.055f * powf(y, 1.0f / 2.4f) - 0.055f;
-}
-
-// Premultiplied input: the gray is taken from the color without the alpha and multiplied by it again.
-static O2Float premultipliedGray(O2Float r, O2Float g, O2Float b, O2Float a) {
-    if (a <= 0)
-        return 0;
-    if (a >= 1)
-        return grayFromEncodedRGB(r, g, b);
-    return grayFromEncodedRGB(r / a, g / a, b / a) * a;
+static O2Float lRGBtoL(O2Float r, O2Float g, O2Float b) {
+    return 0.2126f * r + 0.7152f * g + 0.0722f * b;
 }
 
 static void colorToBytesLittle(O2Float32 color, uint8_t *scanline) {
@@ -219,26 +190,8 @@ static void O2SurfaceWrite_argb32f_to_GA88(O2Surface *self, int x, int y,
     for (i = 0; i < length; i++) {
         O2argb32f rgba = *span++;
 
-        *scanline++ = O2ByteFromFloat(
-                premultipliedGray(rgba.r, rgba.g, rgba.b, rgba.a));
+        *scanline++ = O2ByteFromFloat(rgba.r);
         *scanline++ = O2ByteFromFloat(rgba.a);
-    }
-}
-
-static void O2SurfaceWrite_argb8u_to_GA88(O2Surface *self, int x, int y,
-                                          O2argb8u *span, int length)
-{
-    uint8_t *scanline = self->_pixelBytes + y * self->_bytesPerRow;
-    int i;
-
-    scanline += x * 2;
-    for (i = 0; i < length; i++) {
-        O2argb8u rgba = *span++;
-
-        *scanline++ = O2ByteFromFloat(
-                premultipliedGray(rgba.r / 255.0f, rgba.g / 255.0f,
-                                  rgba.b / 255.0f, rgba.a / 255.0f));
-        *scanline++ = rgba.a;
     }
 }
 
@@ -252,27 +205,7 @@ static void O2SurfaceWrite_argb32f_to_G8(O2Surface *self, int x, int y,
     for (i = 0; i < length; i++) {
         O2argb32f rgba = *span++;
 
-        // The surface has no alpha: the pixel is the blended, opaque result.
-        *scanline++ = O2ByteFromFloat(
-                grayFromEncodedRGB(rgba.r, rgba.g, rgba.b));
-    }
-}
-
-static void O2SurfaceWrite_argb8u_to_G8(O2Surface *self, int x, int y,
-                                        O2argb8u *span, int length)
-{
-    uint8_t *scanline = self->_pixelBytes + y * self->_bytesPerRow;
-    int i;
-
-    scanline += x;
-    for (i = 0; i < length; i++) {
-        O2argb8u rgba = *span++;
-
-        if (rgba.r == rgba.g && rgba.g == rgba.b)
-            *scanline++ = rgba.r;
-        else
-            *scanline++ = O2ByteFromFloat(grayFromEncodedRGB(
-                    rgba.r / 255.0f, rgba.g / 255.0f, rgba.b / 255.0f));
+        *scanline++ = O2ByteFromFloat(lRGBtoL(rgba.r, rgba.g, rgba.b));
     }
 }
 
@@ -358,35 +291,6 @@ static void O2SurfaceWrite_argb8u_to_BGRA8888(O2Surface *self, int x, int y,
         *scanline++ = rgba.g;
         *scanline++ = rgba.r;
         *scanline++ = rgba.a;
-    }
-}
-
-static void O2SurfaceWrite_argb8u_to_XRGB8888(O2Surface *self, int x, int y,
-                                              O2argb8u *span, int length)
-{
-    uint8_t *scanline = self->_pixelBytes + y * self->_bytesPerRow + x * 4;
-    for (int i = 0; i < length; ++i) {
-        *scanline++ = 255;
-        *scanline++ = span[i].r;
-        *scanline++ = span[i].g;
-        *scanline++ = span[i].b;
-    }
-}
-
-static void O2SurfaceWrite_argb8u_to_ARGB8888(O2Surface *self, int x, int y,
-                                              O2argb8u *span, int length)
-{
-    uint8_t *scanline = self->_pixelBytes + y * self->_bytesPerRow;
-    int i;
-
-    scanline += x * 4;
-    for (i = 0; i < length; i++) {
-        O2argb8u rgba = *span++;
-
-        *scanline++ = rgba.a;
-        *scanline++ = rgba.r;
-        *scanline++ = rgba.g;
-        *scanline++ = rgba.b;
     }
 }
 
@@ -504,12 +408,10 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
 
         case 8:
             self->_writeargb32f = O2SurfaceWrite_argb32f_to_G8;
-            self->_writeargb8u = O2SurfaceWrite_argb8u_to_G8;
             return YES;
 
         case 16:
             self->_writeargb32f = O2SurfaceWrite_argb32f_to_GA88;
-            self->_writeargb8u = O2SurfaceWrite_argb8u_to_GA88;
             return YES;
 
         case 24:
@@ -522,10 +424,10 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
                 case kO2ImageAlphaNone:
                     break;
 
-                case kO2ImageAlphaNoneSkipLast:
                 case kO2ImageAlphaLast:
                 case kO2ImageAlphaPremultipliedLast:
                     switch (bitmapInfo & kO2BitmapByteOrderMask) {
+                    case kO2BitmapByteOrderDefault:
                     case kO2BitmapByteOrder16Little:
                     case kO2BitmapByteOrder32Little:
                         self->_writeargb32f =
@@ -533,8 +435,6 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
                         self->_writeargb8u = O2SurfaceWrite_argb8u_to_ABGR8888;
                         return YES;
 
-                    // With the alpha last, the default byte order is R, G, B, A in memory
-                    case kO2BitmapByteOrderDefault:
                     case kO2BitmapByteOrder16Big:
                     case kO2BitmapByteOrder32Big:
                         self->_writeargb32f = O2SurfaceWrite_argb32f_to_argb8u;
@@ -546,16 +446,10 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
 
                 case kO2ImageAlphaPremultipliedFirst:
                     switch (bitmapInfo & kO2BitmapByteOrderMask) {
+                    case kO2BitmapByteOrderDefault:
                     case kO2BitmapByteOrder16Little:
                     case kO2BitmapByteOrder32Little:
                         self->_writeargb8u = O2SurfaceWrite_argb8u_to_BGRA8888;
-                        return YES;
-
-                    // With the alpha first, the default byte order is A, R, G, B in memory
-                    case kO2BitmapByteOrderDefault:
-                    case kO2BitmapByteOrder16Big:
-                    case kO2BitmapByteOrder32Big:
-                        self->_writeargb8u = O2SurfaceWrite_argb8u_to_ARGB8888;
                         return YES;
                     }
                     break;
@@ -563,18 +457,10 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
                 case kO2ImageAlphaFirst:
                     break;
 
+                case kO2ImageAlphaNoneSkipLast:
+                    break;
+
                 case kO2ImageAlphaNoneSkipFirst:
-                    switch (bitmapInfo & kO2BitmapByteOrderMask) {
-                    case kO2BitmapByteOrder16Little:
-                    case kO2BitmapByteOrder32Little:
-                        self->_writeargb8u = O2SurfaceWrite_argb8u_to_BGRA8888;
-                        return YES;
-                    case kO2BitmapByteOrderDefault:
-                    case kO2BitmapByteOrder16Big:
-                    case kO2BitmapByteOrder32Big:
-                        self->_writeargb8u = O2SurfaceWrite_argb8u_to_XRGB8888;
-                        return YES;
-                    }
                     break;
                 }
             } else if ([colorSpace type] == kO2ColorSpaceModelCMYK) {
@@ -642,25 +528,6 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
     return NO;
 }
 
-// The size of a pixel of a surface. Most formats are 32 bits per pixel; 8-bit gray surfaces are 8 bits per
-// pixel, or 16 with an alpha channel (premultiplied last, or skipped last).
-static int bitsPerPixelForParameters(size_t bitsPerComponent,
-                                     O2ColorSpaceRef colorSpace,
-                                     O2BitmapInfo bitmapInfo)
-{
-    if (colorSpace != NULL && bitsPerComponent == 8 &&
-        [colorSpace type] == kO2ColorSpaceModelMonochrome) {
-        switch (bitmapInfo & kO2BitmapAlphaInfoMask) {
-        case kO2ImageAlphaNone:
-            return 8;
-        case kO2ImageAlphaPremultipliedLast:
-        case kO2ImageAlphaNoneSkipLast:
-            return 16;
-        }
-    }
-    return 32;
-}
-
 - initWithBytes: (void *) bytes
                    width: (size_t) width
                   height: (size_t) height
@@ -670,31 +537,12 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
               bitmapInfo: (O2BitmapInfo) bitmapInfo
 {
     O2DataProvider *provider;
-    int bitsPerPixel =
-            bitsPerPixelForParameters(bitsPerComponent, colorSpace, bitmapInfo);
-
-    // Both local rejection and superclass initialization failure call dealloc.
-    // Establish the mutex before either path can destroy it.
-    pthread_mutex_init(&_lock, NULL);
-    if (width > SIZE_MAX / (size_t)bitsPerPixel) {
-        [self release];
-        return nil;
-    }
-    size_t minimumRowBytes = width * (size_t)bitsPerPixel / 8;
-    size_t effectiveRowBytes = bytesPerRow;
-    if (bytes == NULL && effectiveRowBytes < minimumRowBytes)
-        effectiveRowBytes = minimumRowBytes;
-    if ((bytes != NULL && bytesPerRow < minimumRowBytes) ||
-        (effectiveRowBytes != 0 && height > SIZE_MAX / effectiveRowBytes)) {
-        [self release];
-        return nil;
-    }
+    int bitsPerPixel = 32;
 
     if (bytes != NULL) {
-        // Released explicitly below, not autoreleased: a program that makes
-        // bitmap contexts without an autorelease pool would never free it.
-        provider = [[O2DataProvider alloc] initWithBytes: bytes
-                                                  length: bytesPerRow * height];
+        provider = [[[O2DataProvider alloc] initWithBytes: bytes
+                                                   length: bytesPerRow * height]
+                autorelease];
         m_ownsData = NO;
     } else {
         if (bytesPerRow > 0 && bytesPerRow < (width * bitsPerPixel) / 8) {
@@ -705,13 +553,12 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
         if (bytesPerRow == 0)
             bytesPerRow = (width * bitsPerPixel) / 8;
 
-        // Zeroed; owned by the provider and released explicitly (see above):
-        // the pixels of a context made with no data of the caller's are this
-        // buffer, and it must go with the context.
-        NSMutableData *data = [[NSMutableData alloc]
-                initWithLength: bytesPerRow * height * sizeof(uint8_t)];
-        provider = O2DataProviderCreateWithCFData((CFDataRef) data);
-        [data release];
+        NSMutableData *data = [NSMutableData
+                dataWithLength: bytesPerRow * height *
+                                sizeof(uint8_t)]; // this will also zero the
+                                                  // bytes
+        provider =
+                [O2DataProviderCreateWithCFData((CFDataRef) data) autorelease];
         m_ownsData = YES;
     }
 
@@ -726,20 +573,18 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
                         provider: provider
                           decode: NULL
                      interpolate: YES
-                 renderingIntent: kO2RenderingIntentDefault] == nil) {
-        [provider release];
+                 renderingIntent: kO2RenderingIntentDefault] == nil)
         return nil;
-    }
 
     if ([provider isDirectAccess])
         _pixelBytes = (void *) [provider bytes];
-    [provider release]; // the image keeps it
 
     if (!initFunctionsForParameters(self, bitsPerComponent, _bitsPerPixel,
                                     colorSpace, bitmapInfo))
         NSLog(@"O2Surface -init error, return");
 
     _clampExternalPixels = NO; // only set to yes if premultiplied
+    pthread_mutex_init(&_lock, NULL);
     return self;
 }
 
@@ -752,14 +597,10 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
 }
 
 void O2SurfaceLock(O2Surface *surface) {
-    if (surface == NULL)
-        return;
     pthread_mutex_lock(&(surface->_lock));
 }
 
 void O2SurfaceUnlock(O2Surface *surface) {
-    if (surface == NULL)
-        return;
     pthread_mutex_unlock(&(surface->_lock));
 }
 
@@ -775,20 +616,9 @@ void O2SurfaceUnlock(O2Surface *surface) {
     if (!m_ownsData)
         return;
 
-    // Validate before changing dimensions or releasing the existing backing.
-    // Otherwise a wrapped allocation size leaves a large surface over a small
-    // buffer, and subsequent drawing can write beyond that buffer.
-    if (_bitsPerPixel <= 0 || width > SIZE_MAX / (size_t)_bitsPerPixel)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"O2Surface resize row size overflow"];
-    size_t bytesPerRow = width * (size_t)_bitsPerPixel / 8;
-    if (bytesPerRow != 0 && height > SIZE_MAX / bytesPerRow)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"O2Surface resize allocation size overflow"];
-
     _width = width;
     _height = height;
-    _bytesPerRow = bytesPerRow;
+    _bytesPerRow = width * _bitsPerPixel / 8;
 
     NSUInteger size = _bytesPerRow * height * sizeof(uint8_t);
     NSUInteger allocateSize = [[_provider data] length];
@@ -796,11 +626,9 @@ void O2SurfaceUnlock(O2Surface *surface) {
     if ((size > allocateSize) || (!roir && size != allocateSize)) {
         [_provider release];
 
-        // Not autoreleased (see -initWithBytes:...): the provider owns it.
-        NSMutableData *data = [[NSMutableData alloc] initWithLength: size];
+        NSMutableData *data = [NSMutableData dataWithLength: size];
         _provider = O2DataProviderCreateWithCFData((CFDataRef) data);
         _pixelBytes = [data mutableBytes];
-        [data release];
     }
 }
 

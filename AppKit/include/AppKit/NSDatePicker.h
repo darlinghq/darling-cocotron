@@ -19,53 +19,53 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSControl.h>
 #import <AppKit/NSDatePickerCell.h>
-#import <AppKit/AppKitIvarLayout.h>
 
 @class NSCalendar;
 
-NS_ASSUME_NONNULL_BEGIN
+@interface NSDatePicker : NSControl
 
-#define _NS_SIDE_NSDatePicker 0, 1,
-// Legacy ObjC ABI (i386): Apple's NSDatePicker adds no instance variable to NSControl and an application's
-// subclass sits right after it. New state goes to the side struct, never to an ivar of its own.
-@interface NSDatePicker : NSControl {
-    NS_EXTRA_IVARS_BEGIN(NSDatePicker)
-        BOOL _presentsCalendarOverlay;
-    NS_SIDE_IVARS_END(NSDatePicker)
-}
+- (BOOL) isBezeled;
+- (BOOL) isBordered;
 
-@property(nonatomic, getter=isBezeled) BOOL bezeled;
-@property(nonatomic, getter=isBordered) BOOL bordered;
+- delegate;
 
-- (null_unspecified id) delegate;
+- (NSDatePickerElementFlags) datePickerElements;
+- (NSDatePickerMode) datePickerMode;
+- (NSDatePickerStyle) datePickerStyle;
 
-@property(nonatomic) NSDatePickerElementFlags datePickerElements;
-@property(nonatomic) NSDatePickerMode datePickerMode;
-@property(nonatomic) NSDatePickerStyle datePickerStyle;
-// Switch for a pop-up calendar that can appear while a text-field style picker's calendar part is being
-// edited (macOS 10.15.4); stored only, no pop-up exists here. Documented to start as NO.
-@property(nonatomic) BOOL presentsCalendarOverlay API_AVAILABLE(macos(10.15.4));
+- (NSCalendar *) calendar;
+- (NSLocale *) locale;
+- (NSDate *) minDate;
+- (NSDate *) maxDate;
 
-@property(nullable, nonatomic, retain) NSCalendar *calendar;
-@property(nullable, nonatomic, retain) NSLocale *locale;
-@property(nullable, nonatomic, retain) NSDate *minDate;
-@property(nullable, nonatomic, retain) NSDate *maxDate;
+- (NSDate *) dateValue;
+- (NSTimeInterval) timeInterval;
+- (NSTimeZone *) timeZone;
 
-@property(nonatomic, retain) NSDate *dateValue;
-@property(nonatomic) NSTimeInterval timeInterval;
-@property(nullable, nonatomic, retain) NSTimeZone *timeZone;
+- (BOOL) drawsBackground;
+- (NSColor *) backgroundColor;
+- (NSColor *) textColor;
 
-@property(nonatomic) BOOL drawsBackground;
-@property(nonatomic, retain) NSColor *backgroundColor;
-@property(nonatomic, retain) NSColor *textColor;
+- (void) setBezeled: (BOOL) flag;
+- (void) setBordered: (BOOL) flag;
 
+- (void) setDelegate: delegate;
 
-- (void) setDelegate: (null_unspecified id) delegate;
+- (void) setDatePickerElements: (NSDatePickerElementFlags) elements;
+- (void) setDatePickerMode: (NSDatePickerMode) mode;
+- (void) setDatePickerStyle: (NSDatePickerStyle) style;
 
+- (void) setCalendar: (NSCalendar *) calendar;
+- (void) setLocale: (NSLocale *) locale;
+- (void) setMinDate: (NSDate *) date;
+- (void) setMaxDate: (NSDate *) date;
 
+- (void) setDateValue: (NSDate *) date;
+- (void) setTimeInterval: (NSTimeInterval) interval;
+- (void) setTimeZone: (NSTimeZone *) timeZone;
 
-
+- (void) setDrawsBackground: (BOOL) flag;
+- (void) setBackgroundColor: (NSColor *) color;
+- (void) setTextColor: (NSColor *) color;
 
 @end
-
-NS_ASSUME_NONNULL_END

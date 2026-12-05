@@ -18,15 +18,8 @@ AN ACTION OF CONTRACT,TORT OR OTHERWISE,ARISING FROM,OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "CGConversions.h"
-#import "CGGradientPrivate.h"
-#import "CGContextInternal.h"
 #import <CoreGraphics/CGContext.h>
-#import <CoreGraphics/CGFunction.h>
-#import <CoreGraphics/CGGradient.h>
-#import <CoreGraphics/CGShading.h>
-#import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <Onyx2D/O2Context.h>
-#import <Onyx2D/O2GraphicsState.h>
 #import <Onyx2D/O2MutablePath.h>
 
 CGContextRef CGContextRetain(CGContextRef context) {
@@ -41,25 +34,10 @@ void CGContextSetAllowsAntialiasing(CGContextRef context, bool yesOrNo) {
     O2ContextSetAllowsAntialiasing((O2ContextRef)context, yesOrNo);
 }
 
-bool CGContextGetAllowsAntialiasing(CGContextRef context) {
-    return O2ContextGetAllowsAntialiasing((O2ContextRef)context);
-}
-
 void CGContextBeginTransparencyLayer(CGContextRef context,
                                      CFDictionaryRef unused)
 {
     O2ContextBeginTransparencyLayer((O2ContextRef)context, (NSDictionary *) unused);
-}
-
-// The rectangle only bounds the layer, a hint to the renderer, so the layer's
-// contents do not depend on it; it is not used to clip.
-void CGContextBeginTransparencyLayerWithRect(CGContextRef context, CGRect rect,
-                                             CFDictionaryRef auxiliaryInfo)
-{
-    // a context delegate is told the rectangle
-    if (_CGContextDelegateBeginLayer(context, rect, auxiliaryInfo))
-        return;
-    CGContextBeginTransparencyLayer(context, auxiliaryInfo);
 }
 
 void CGContextEndTransparencyLayer(CGContextRef context) {
@@ -192,7 +170,7 @@ CGAffineTransform CGContextGetTextMatrix(CGContextRef context) {
 }
 
 CGInterpolationQuality CGContextGetInterpolationQuality(CGContextRef context) {
-    return (CGInterpolationQuality)O2ContextGetInterpolationQuality((O2ContextRef)context);
+    return O2ContextGetInterpolationQuality((O2ContextRef)context);
 }
 
 CGPoint CGContextGetTextPosition(CGContextRef context) {
@@ -269,24 +247,12 @@ void CGContextClipToRects(CGContextRef context, const CGRect *rects,
 void CGContextSetStrokeColorSpace(CGContextRef context,
                                   CGColorSpaceRef colorSpace)
 {
-    // QUIRK: a NULL colour space does not crash: the colour becomes black, the initial colour of a colour space.
-    // Not documented. Evidence: black-box observation on macOS 10.14.4 x86_64 (tier 2).
-    // Test: tests/src/coregraphics_null_colorspace.c (test_quirk_null_colorspace_black)
-    if (colorSpace == NULL) {
-        CGContextSetGrayStrokeColor(context, 0, 1);
-        return;
-    }
     O2ContextSetStrokeColorSpace((O2ContextRef)context, (O2ColorSpaceRef)colorSpace);
 }
 
 void CGContextSetFillColorSpace(CGContextRef context,
                                 CGColorSpaceRef colorSpace)
 {
-    // QUIRK: see CGContextSetStrokeColorSpace
-    if (colorSpace == NULL) {
-        CGContextSetGrayFillColor(context, 0, 1);
-        return;
-    }
     O2ContextSetFillColorSpace((O2ContextRef)context, (O2ColorSpaceRef)colorSpace);
 }
 
@@ -377,7 +343,7 @@ void CGContextSetCharacterSpacing(CGContextRef context, CGFloat spacing) {
 void CGContextSetTextDrawingMode(CGContextRef context,
                                  CGTextDrawingMode textMode)
 {
-    O2ContextSetTextDrawingMode((O2ContextRef)context, (O2TextDrawingMode)textMode);
+    O2ContextSetTextDrawingMode((O2ContextRef)context, textMode);
 }
 
 void CGContextSetFont(CGContextRef context, CGFontRef font) {
@@ -391,15 +357,11 @@ void CGContextSetFontSize(CGContextRef context, CGFloat size) {
 void CGContextSelectFont(CGContextRef context, const char *name, CGFloat size,
                          CGTextEncoding encoding)
 {
-    O2ContextSelectFont((O2ContextRef)context, name, size, (O2TextEncoding)encoding);
+    O2ContextSelectFont((O2ContextRef)context, name, size, encoding);
 }
 
 void CGContextSetShouldSmoothFonts(CGContextRef context, bool yesOrNo) {
     O2ContextSetShouldSmoothFonts((O2ContextRef)context, yesOrNo);
-}
-
-bool CGContextGetShouldSmoothFonts(CGContextRef context) {
-    return O2ContextGetShouldSmoothFonts((O2ContextRef)context);
 }
 
 void CGContextSetLineWidth(CGContextRef context, CGFloat width) {
@@ -407,11 +369,11 @@ void CGContextSetLineWidth(CGContextRef context, CGFloat width) {
 }
 
 void CGContextSetLineCap(CGContextRef context, CGLineCap lineCap) {
-    O2ContextSetLineCap((O2ContextRef)context, (O2LineCap)lineCap);
+    O2ContextSetLineCap((O2ContextRef)context, lineCap);
 }
 
 void CGContextSetLineJoin(CGContextRef context, CGLineJoin lineJoin) {
-    O2ContextSetLineJoin((O2ContextRef)context, (O2LineJoin)lineJoin);
+    O2ContextSetLineJoin((O2ContextRef)context, lineJoin);
 }
 
 void CGContextSetMiterLimit(CGContextRef context, CGFloat miterLimit) {
@@ -424,92 +386,14 @@ void CGContextSetLineDash(CGContextRef context, CGFloat phase,
     O2ContextSetLineDash((O2ContextRef)context, phase, lengths, count);
 }
 
-// Private. Number of dash lengths in the current dash pattern, 0 for none.
-size_t CGContextGetLineDashCount(CGContextRef context) {
-    if (context == NULL)
-        return 0;
-    O2GState *state = O2ContextCurrentGState((O2ContextRef)context);
-    return state->_dashLengths != NULL ? state->_dashLengthsCount : 0;
-}
-
-// Private. Writes the dash phase to *phase and up to `capacity` dash lengths
-// to `lengths`.
-// QUIRK: the dash phase is written even when capacity is 0, and a context with
-// no dash gets phase 0 and no lengths. The macOS function also returns a value
-// whose meaning is unknown (not the count), so none is declared here.
-// Evidence: black-box calls on macOS 26.7.3 with capacities 0, 1, 2, 3 and 10
-// against a phase 2, lengths {3,5,7} dash (tier 2).
-// Test: coregraphics-private-context-functions.c
-void CGContextGetLineDashPattern(CGContextRef context, CGFloat *phase,
-                                 CGFloat *lengths, size_t capacity)
-{
-    if (context == NULL)
-        return;
-    O2GState *state = O2ContextCurrentGState((O2ContextRef)context);
-    if (phase != NULL)
-        *phase = state->_dashLengths != NULL ? state->_dashPhase : 0;
-    if (lengths != NULL && state->_dashLengths != NULL) {
-        size_t count = state->_dashLengthsCount;
-        for (size_t i = 0; i < count && i < capacity; i++)
-            lengths[i] = state->_dashLengths[i];
-    }
-}
-
-// Private. The "composite operation" is the context's blend mode seen through
-// a renumbering: operation 2 is the default (normal), 13..27 are the blend modes
-// Multiply..Luminosity (CGBlendMode 1..15) and 0, 1 and 3..12 are Clear, Copy,
-// SourceIn ... PlusLighter (CGBlendMode 16..27).
-// QUIRK: the numbering is undocumented. Evidence: black-box calls on macOS 26.7.3
-// (tier 2): the getter's value after CGContextSetBlendMode(m) for every public
-// mode m, and the pixel drawn after the setter for every operation 0..27.
-// On the Mac the getter reports 2 for a blend mode outside the public range. The
-// setter's result for an operation outside 0..27 is undefined (it crashed in
-// some observations); here such operations are ignored.
-// Test: coregraphics-private-context-functions.c
-static const int8_t compositeOperationForBlendMode[28] = {
-    2, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
-    0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-};
-
-int _CGCompositeOperationForO2BlendMode(int mode) {
-    return (unsigned) mode < 28 ? compositeOperationForBlendMode[mode] : 2;
-}
-
-int CGContextGetCompositeOperation(CGContextRef context) {
-    if (context == NULL)
-        return 2;
-    return _CGCompositeOperationForO2BlendMode(
-            (int) O2GStateBlendMode(O2ContextCurrentGState((O2ContextRef) context)));
-}
-
-void CGContextSetCompositeOperation(CGContextRef context, int operation) {
-    if (context == NULL)
-        return;
-    for (int mode = 0; mode < 28; mode++) {
-        if (compositeOperationForBlendMode[mode] == operation) {
-            CGContextSetBlendMode(context, (CGBlendMode)mode);
-            return;
-        }
-    }
-}
-
-// Attributes the memory behind a context to the task the token names. Darling
-// does not account memory per task, so there is nothing to record; the call
-// accepts any token and leaves the context unchanged, as observed on macOS
-// 26.7.3 (test cg-context-set-owner-identity.c).
-void CGContextSetOwnerIdentity(CGContextRef context, task_id_token_t owner) {
-    (void) context;
-    (void) owner;
-}
-
 void CGContextSetRenderingIntent(CGContextRef context,
                                  CGColorRenderingIntent renderingIntent)
 {
-    O2ContextSetRenderingIntent((O2ContextRef)context, (O2ColorRenderingIntent)renderingIntent);
+    O2ContextSetRenderingIntent((O2ContextRef)context, renderingIntent);
 }
 
 void CGContextSetBlendMode(CGContextRef context, CGBlendMode blendMode) {
-    O2ContextSetBlendMode((O2ContextRef)context, (O2BlendMode)blendMode);
+    O2ContextSetBlendMode((O2ContextRef)context, blendMode);
 }
 
 void CGContextSetFlatness(CGContextRef context, CGFloat flatness) {
@@ -519,7 +403,7 @@ void CGContextSetFlatness(CGContextRef context, CGFloat flatness) {
 void CGContextSetInterpolationQuality(CGContextRef context,
                                       CGInterpolationQuality quality)
 {
-    O2ContextSetInterpolationQuality((O2ContextRef)context, (O2InterpolationQuality)quality);
+    O2ContextSetInterpolationQuality((O2ContextRef)context, quality);
 }
 
 void CGContextSetShadowWithColor(CGContextRef context, CGSize offset,
@@ -571,7 +455,7 @@ void CGContextFillEllipseInRect(CGContextRef context, CGRect rect) {
 }
 
 void CGContextDrawPath(CGContextRef context, CGPathDrawingMode pathMode) {
-    O2ContextDrawPath((O2ContextRef)context, (O2PathDrawingMode)pathMode);
+    O2ContextDrawPath((O2ContextRef)context, pathMode);
 }
 
 void CGContextStrokePath(CGContextRef context) {
@@ -643,13 +527,6 @@ void CGContextDrawPDFPage(CGContextRef context, CGPDFPageRef page) {
     O2ContextDrawPDFPage((O2ContextRef)context, (O2PDFPageRef)page);
 }
 
-// Onyx2D draws a page's content stream only, not the appearance of its
-// annotations, so there is no annotation to ask the callback about.
-void CGContextDrawPDFPageWithAnnotations(CGContextRef context, CGPDFPageRef page, CGPDFAnnotationDrawCallbackType callback) {
-    (void) callback;
-    CGContextDrawPDFPage(context, page);
-}
-
 void CGContextFlush(CGContextRef context) {
     O2ContextFlush((O2ContextRef)context);
 }
@@ -689,27 +566,6 @@ void CGContextSetAllowsFontSmoothing(CGContextRef context,
                                     allowsFontSmoothing);
 }
 
-bool CGContextGetAllowsFontSmoothing(CGContextRef context) {
-    return O2ContextGetAllowsFontSmoothing((O2ContextRef) context);
-}
-
-void CGContextSetFontSmoothingStyle(CGContextRef context, uint32_t style) {
-    O2ContextSetFontSmoothingStyle((O2ContextRef) context, style);
-}
-
-uint32_t CGContextGetFontSmoothingStyle(CGContextRef context) {
-    return O2ContextGetFontSmoothingStyle((O2ContextRef) context);
-}
-
-// Private. Calendar imports it. The prototype, void (CGContextRef, CGColorRef), is the one Mozilla's
-// gfx/2d/CGTextDrawing.h:21 (gecko-dev revision 137940f2af78) calls through dlsym; its use there: the color is the
-// background that font smoothing assumes the text is drawn on. A real Mac returns for a color and for a NULL color
-// (macOS 26.1, probe 11 section 5, darling_probe11.txt lines 68-70). The call is accepted and has no effect: Onyx2D
-// has no subpixel text antialiasing that would use the color, and no public getter can observe it. Not observed,
-// GUESS: a NULL context is tolerated (other CoreGraphics context functions crash on one).
-void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color) {
-}
-
 void CGContextSetAllowsFontSubpixelQuantization(
         CGContextRef context, bool allowsFontSubpixelQuantization)
 {
@@ -738,100 +594,18 @@ void CGContextSetShouldSubpixelPositionFonts(CGContextRef context,
                                             shouldSubpixelPositionFonts);
 }
 
-/* The shading samples the stops through a CGFunction of position. */
-static void CGGradientEvaluate(void *info, const CGFloat *in, CGFloat *out) {
-    CGGradientColorAtLocation((CGGradientRef)info, in[0], out);
-}
-
-/* The colour function of a gradient, from location 0 to 1. */
-static CGFunctionRef CGGradientCreateFunction(CGGradientRef gradient) {
-    CGFloat domain[] = { 0.0, 1.0 };
-    CGFloat range[2 * CGGradientMaximumComponents];
-    CGFunctionCallbacks callbacks;
-    size_t i, numberOfComponents = gradient->numberOfComponents;
-
-    /* One 0...1 range pair per output component, as CGFunctionCreate expects. */
-    for (i = 0; i < numberOfComponents; i++) {
-        range[2 * i] = 0.0;
-        range[2 * i + 1] = 1.0;
-    }
-
-    memset(&callbacks, 0, sizeof(callbacks));
-    callbacks.evaluate = CGGradientEvaluate;
-
-    return CGFunctionCreate((void *)gradient, 1, domain, numberOfComponents,
-                            range, &callbacks);
-}
-
-static CGShadingRef CGGradientCreateShading(CGGradientRef gradient,
-                                             CGPoint startPoint,
-                                             CGFloat startRadius,
-                                             CGPoint endPoint,
-                                             CGFloat endRadius,
-                                             bool isRadial,
-                                             CGGradientDrawingOptions options) {
-    CGFunctionRef function;
-    CGShadingRef shading;
-
-    function = CGGradientCreateFunction(gradient);
-    if (function == NULL) {
-        NSLog(@"CGContextDraw%sGradient, could not create the colour function",
-              isRadial ? "Radial" : "Linear");
-        return NULL;
-    }
-
-    if (isRadial)
-        shading = CGShadingCreateRadial(
-                gradient->colorSpace, startPoint, startRadius, endPoint,
-                endRadius, function,
-                (options & kCGGradientDrawsBeforeStartLocation) != 0,
-                (options & kCGGradientDrawsAfterEndLocation) != 0);
-    else
-        shading = CGShadingCreateAxial(
-                gradient->colorSpace, startPoint, endPoint, function,
-                (options & kCGGradientDrawsBeforeStartLocation) != 0,
-                (options & kCGGradientDrawsAfterEndLocation) != 0);
-
-    /* The function keeps the gradient pointer unretained (O2FunctionInit), so a
-     * deferred shading must not outlive the gradient; both callers release it before returning. */
-    CGFunctionRelease(function);
-    return shading;
-}
-
 void CGContextDrawLinearGradient(CGContextRef c,
                                  CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint,
                                  CGGradientDrawingOptions options)
 {
-    CGShadingRef shading;
-
-    if (c == NULL || gradient == NULL)
-        return;
-
-    shading = CGGradientCreateShading(gradient, startPoint, 0.0, endPoint, 0.0,
-                                      false, options);
-    if (shading == NULL)
-        return;
-
-    CGContextDrawShading(c, shading);
-    CGShadingRelease(shading);
+    printf("STUB %s\n", __PRETTY_FUNCTION__);
 }
 
 void CGContextDrawRadialGradient(CGContextRef c,
                                  CGGradientRef gradient, CGPoint startCenter, CGFloat startRadius,
                                  CGPoint endCenter, CGFloat endRadius, CGGradientDrawingOptions options)
 {
-    CGShadingRef shading;
-
-    if (c == NULL || gradient == NULL)
-        return;
-
-    shading = CGGradientCreateShading(gradient, startCenter, startRadius,
-                                      endCenter, endRadius, true, options);
-    if (shading == NULL)
-        return;
-
-    CGContextDrawShading(c, shading);
-    CGShadingRelease(shading);
+    printf("STUB %s\n", __PRETTY_FUNCTION__);
 }
 
 void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
@@ -840,97 +614,8 @@ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
 }
 
 void CGContextShowGlyphsAtPositions(CGContextRef c,
-                                    const CGGlyph *glyphs, const CGPoint *positions,
+                                    const CGGlyph * glyphs, const CGPoint * Lpositions,
                                     size_t count)
 {
-    if (c == NULL || glyphs == NULL || positions == NULL)
-        return;
-    // A context delegate gets the run as it is, with the text matrix.
-    if (_CGContextDelegateShowGlyphsAtPositions(c, glyphs, positions, count))
-        return;
-    // Each position is in text space: the text matrix is applied to it to
-    // find where the glyph origin lands (a shear or translation in the text
-    // matrix moves the glyph). The text matrix and text position are left as
-    // they were.
-    CGAffineTransform matrix = CGContextGetTextMatrix(c);
-    CGPoint saved = CGContextGetTextPosition(c);
-    for (size_t i = 0; i < count; i++) {
-        CGPoint origin = CGPointApplyAffineTransform(positions[i], matrix);
-        CGContextShowGlyphsAtPoint(c, origin.x, origin.y, glyphs + i, 1);
-    }
-    CGContextSetTextMatrix(c, matrix);
-    CGContextSetTextPosition(c, saved.x, saved.y);
-}
-
-CGAffineTransform CGContextGetBaseCTM(CGContextRef context) {
-    return CGAffineTransformFromO2(O2ContextGetBaseCTM((O2ContextRef)context));
-}
-
-void CGContextSetBaseCTM(CGContextRef context, CGAffineTransform transform) {
-    O2ContextSetBaseCTM((O2ContextRef)context, O2AffineTransformFromCG(transform));
-}
-
-CGColorRef CGContextGetFillColorAsColor(CGContextRef context) {
-    if (context == NULL)
-        return NULL;
-    return (CGColorRef)O2ContextFillColor((O2ContextRef)context);
-}
-
-CGColorRef CGContextGetStrokeColorAsColor(CGContextRef context) {
-    if (context == NULL)
-        return NULL;
-    return (CGColorRef)O2ContextStrokeColor((O2ContextRef)context);
-}
-
-bool CGContextGetShouldAntialias(CGContextRef context) {
-    return O2ContextGetShouldAntialias((O2ContextRef)context);
-}
-
-void CGContextSetShouldAntialiasFonts(CGContextRef context, bool shouldAntialiasFonts) {
-    O2ContextSetShouldAntialiasFonts((O2ContextRef)context, shouldAntialiasFonts);
-}
-
-bool CGContextGetShouldAntialiasFonts(CGContextRef context) {
-    return O2ContextGetShouldAntialiasFonts((O2ContextRef)context);
-}
-
-// A bitmap context's destination is its bitmap; the others (PDF, delegate
-// contexts) have no colour space of their own and report the device RGB space.
-CGColorSpaceRef CGContextCopyDeviceColorSpace(CGContextRef context) {
-    if (context == NULL)
-        return NULL;
-    CGContextType type = CGContextGetType(context);
-    if (type == kCGContextTypeBitmap || type == kCGContextTypeIOSurface) {
-        CGColorSpaceRef space = CGBitmapContextGetColorSpace(context);
-        if (space != NULL)
-            return CGColorSpaceRetain(space);
-    }
-    return CGColorSpaceCreateDeviceRGB();
-}
-
-void CGContextDrawPathDirect(CGContextRef context, CGPathDrawingMode mode,
-                             CGPathRef path, const CGRect *boundingBox)
-{
-    (void) boundingBox;
-    O2ContextDrawPathDirect((O2ContextRef)context, (O2PathDrawingMode)mode, (O2PathRef)path);
-}
-
-void CGContextDrawConicGradient(CGContextRef context, CGGradientRef gradient,
-                                CGPoint center, CGFloat angle)
-{
-    if (context == NULL || gradient == NULL)
-        return;
-
-    CGFunctionRef function = CGGradientCreateFunction(gradient);
-    if (function == NULL)
-        return;
-    CGShadingRef shading = CGShadingCreateConic(gradient->colorSpace, center, angle, function);
-    CGFunctionRelease(function);
-    if (shading == NULL)
-        return;
-
-    /* The function keeps the gradient pointer unretained; the shading is
-     * released before returning. */
-    CGContextDrawShading(context, shading);
-    CGShadingRelease(shading);
+    printf("STUB %s\n", __PRETTY_FUNCTION__);
 }

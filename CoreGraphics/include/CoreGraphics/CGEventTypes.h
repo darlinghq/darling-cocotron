@@ -107,10 +107,6 @@ enum {
   kCGEventTapDisabledByUserInput = 0xFFFFFFFF
 };
 
-// Any input event, for CGEventSourceSecondsSinceLastEventType and
-// CGEventSourceCounterForEventType.
-#define kCGAnyInputEventType ((CGEventType) (~0))
-
 typedef uint64_t CGEventTimestamp;
 typedef uint32_t CGEventField;
 enum {
@@ -173,12 +169,7 @@ enum {
   kCGMouseEventWindowUnderMousePointer = 91,
   kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent = 92,
   kCGEventUnacceleratedPointerMovementX = 170,
-  kCGEventUnacceleratedPointerMovementY = 171,
-  kCGScrollWheelEventMomentumOptionPhase = 173,
-  kCGScrollWheelEventAcceleratedDeltaAxis1 = 176,
-  kCGScrollWheelEventAcceleratedDeltaAxis2 = 175,
-  kCGScrollWheelEventRawDeltaAxis1 = 178,
-  kCGScrollWheelEventRawDeltaAxis2 = 177
+  kCGEventUnacceleratedPointerMovementY = 171
 };
 
 
@@ -243,12 +234,5 @@ enum {
 typedef uint32_t CGEventSourceKeyboardType;
 
 #define CGEventMaskBit(eventType) ((CGEventMask) 1 << (eventType))
-
-// An event mask that represents all event types.
-#define kCGEventMaskForAllEvents (~(CGEventMask) 0)
-
-// Posted when an event tap is made or removed (see notify(3)).
-#define kCGNotifyEventTapAdded "com.apple.coregraphics.eventTapAdded"
-#define kCGNotifyEventTapRemoved "com.apple.coregraphics.eventTapRemoved"
 
 #endif

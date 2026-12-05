@@ -18,48 +18,47 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSTextField.h>
-#import <AppKit/AppKitIvarLayout.h>
-
-NS_ASSUME_NONNULL_BEGIN
 
 APPKIT_EXPORT NSString *const NSComboBoxSelectionDidChangeNotification;
 APPKIT_EXPORT NSString *const NSComboBoxSelectionIsChangingNotification;
 APPKIT_EXPORT NSString *const NSComboBoxWillDismissNotification;
 APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x68, Apple's; an
-// application's subclass is laid out right after it. New state goes to a
-// side structure, never to a larger ivar block.
-@interface NSComboBox : NSTextField {
-    NS_LEGACY_IVAR_PAD(_NSComboBoxReserved1, 4)
-}
+@interface NSComboBox : NSTextField
 
-- (null_unspecified id) dataSource;
-@property(nonatomic) BOOL usesDataSource;
-@property(nonatomic, getter=isButtonBordered) BOOL buttonBordered;
-@property(nonatomic) CGFloat itemHeight;
-@property(nonatomic) BOOL hasVerticalScroller;
-@property(nonatomic) NSSize intercellSpacing;
-@property(nonatomic) BOOL completes;
-@property(nonatomic) NSInteger numberOfVisibleItems;
+- dataSource;
+- (BOOL) usesDataSource;
+- (BOOL) isButtonBordered;
+- (CGFloat) itemHeight;
+- (BOOL) hasVerticalScroller;
+- (NSSize) intercellSpacing;
+- (BOOL) completes;
+- (NSInteger) numberOfVisibleItems;
 
-- (void) setDataSource: (null_unspecified id) value;
+- (void) setDataSource: value;
+- (void) setUsesDataSource: (BOOL) value;
+- (void) setButtonBordered: (BOOL) value;
+- (void) setItemHeight: (CGFloat) value;
+- (void) setHasVerticalScroller: (BOOL) value;
+- (void) setIntercellSpacing: (NSSize) value;
+- (void) setCompletes: (BOOL) completes;
+- (void) setNumberOfVisibleItems: (NSInteger) value;
 
 - (NSInteger) numberOfItems;
 - (NSArray *) objectValues;
-- (id) itemObjectValueAtIndex: (NSInteger) index;
-- (NSInteger) indexOfItemWithObjectValue: (id) object;
-- (void) addItemWithObjectValue: (id) object;
+- itemObjectValueAtIndex: (NSInteger) index;
+- (NSInteger) indexOfItemWithObjectValue: object;
+- (void) addItemWithObjectValue: object;
 - (void) addItemsWithObjectValues: (NSArray *) objects;
 - (void) removeAllItems;
 - (void) removeItemAtIndex: (NSInteger) index;
-- (void) removeItemWithObjectValue: (id) value;
-- (void) insertItemWithObjectValue: (id) value atIndex: (NSInteger) index;
+- (void) removeItemWithObjectValue: value;
+- (void) insertItemWithObjectValue: value atIndex: (NSInteger) index;
 
 - (NSInteger) indexOfSelectedItem;
-- (nullable id) objectValueOfSelectedItem;
+- objectValueOfSelectedItem;
 - (void) selectItemAtIndex: (NSInteger) index;
-- (void) selectItemWithObjectValue: (nullable id) value;
+- (void) selectItemWithObjectValue: value;
 - (void) deselectItemAtIndex: (NSInteger) index;
 
 - (void) scrollItemAtIndexToTop: (NSInteger) index;
@@ -82,5 +81,3 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 // TODO
 
 @end
-
-NS_ASSUME_NONNULL_END

@@ -215,19 +215,14 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
         STATE_MOUSEUP,
         STATE_EXIT
     } state = STATE_FIRSTMOUSEDOWN;
-    NSPoint firstLocation = [NSEvent mouseLocation];
-    NSTimeInterval firstTimestamp = [event timestamp];
-    BOOL mouseMoved = NO;
+    NSPoint firstLocation, point = [event locationInWindow];
     NSInteger initialSelectedIndex = _selectedIndex;
 
-    BOOL oldAcceptsMouseMovedEvents = [[self window] acceptsMouseMovedEvents];
-    [[self window] setAcceptsMouseMovedEvents: YES];
-
     // point comes in on controls window
-    NSPoint point = [event locationInWindow];
     point = [[event window] convertBaseToScreen: point];
     point = [[self window] convertScreenToBase: point];
     point = [self convertPoint: point fromView: nil];
+    firstLocation = point;
 
     [self lockFocus];
     [self drawRect: [self bounds]];
@@ -256,8 +251,7 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
 
         event = [[self window]
                 nextEventMatchingMask: NSLeftMouseDownMask | NSLeftMouseUpMask |
-                                       NSLeftMouseDraggedMask |
-                                       NSMouseMovedMask | NSKeyDownMask];
+                                       NSLeftMouseDraggedMask | NSKeyDownMask];
         if ([event type] == NSKeyDown) {
             [self interpretKeyEvents: [NSArray arrayWithObject: event]];
             switch (_keyboardUIState) {
@@ -278,18 +272,10 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
             _keyboardUIState = KEYBOARD_INACTIVE;
 
         if ([event type] == NSAppKitDefined) {
-            if ([event subtype] == NSApplicationDeactivated &&
-                [event timestamp] >= [NSApp _lastActivationTime]) {
+            if ([event subtype] == NSApplicationDeactivated) {
                 cancelled = YES;
             }
         }
-
-        NSPoint mouseLoc = [NSEvent mouseLocation];
-        if (!mouseMoved) {
-            mouseMoved = ABS(mouseLoc.x - firstLocation.x) > 2.0 ||
-                         ABS(mouseLoc.y - firstLocation.y) > 2.0;
-        }
-
         point = [event locationInWindow];
         point = [[event window] convertBaseToScreen: point];
         screenVisible =
@@ -313,41 +299,26 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
                 [[self window] setFrameOrigin: origin];
         }
 
-        point = [event locationInWindow];
-        point = [[event window] convertBaseToScreen: point];
-        point = [[self window] convertScreenToBase: point];
-        point = [self convertPoint: point fromView: nil];
+        point = [self convertPoint: [event locationInWindow] fromView: nil];
 
         switch (state) {
         case STATE_FIRSTMOUSEDOWN:
-            if ([event type] == NSLeftMouseUp) {
-                if (mouseMoved && ([event timestamp] - firstTimestamp > 0.3)) {
-                    state = STATE_EXIT;
-                } else {
+            if (NSEqualPoints(firstLocation, point)) {
+                if ([event type] == NSLeftMouseUp)
                     state = STATE_MOUSEUP;
-                }
-            } else if (mouseMoved) {
+            } else
                 state = STATE_MOUSEDOWN;
-            }
             break;
 
         default:
-            if ([event type] == NSLeftMouseUp) {
-                NSPoint winPoint = [event locationInWindow];
-                winPoint = [[event window] convertBaseToScreen: winPoint];
-                if (!NSPointInRect(winPoint, [[self window] frame])) {
-                    _selectedIndex = initialSelectedIndex;
-                }
+            if ([event type] == NSLeftMouseUp)
                 state = STATE_EXIT;
-            }
             break;
         }
 
     } while (cancelled == NO && state != STATE_EXIT);
 
     [self unlockFocus];
-
-    [[self window] setAcceptsMouseMovedEvents: oldAcceptsMouseMovedEvents];
 
     _keyboardUIState = KEYBOARD_INACTIVE;
 
@@ -386,10 +357,6 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
 
 - (void) cancel: (id) sender {
     _keyboardUIState = KEYBOARD_CANCEL;
-}
-
-- (void) cancelOperation: (id) sender {
-    [self cancel: sender];
 }
 
 - (void) insertNewline: (id) sender {

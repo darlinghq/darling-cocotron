@@ -17,411 +17,257 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/NSEvent.h>
-#import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSGestureRecognizer.h>
 #import <AppKit/NSView.h>
-#import "NSGestureRecognizer-Private.h"
+#import <AppKit/NSEvent.h>
 
-// Private. Darling has no force touch input, so the recognizer never fires.
+/*
+ * Not part of the public API on macOS 10.10 but present in every later AppKit.
+ * Xcode 10 links against it unconditionally, and a missing class symbol is a hard
+ * dlopen() failure (it's a non-lazy reference), so it has to exist here as well.
+ */
 @interface NSImmediateActionGestureRecognizer : NSGestureRecognizer {
     id _animationController;
 }
-@end
-
-@implementation NSImmediateActionGestureRecognizer
-
-+ (unsigned int) _defaultDelayedEvents {
-    return _NSGestureRecognizerDelaysPrimaryMouseButtonEvents;
-}
-
-- (void) dealloc {
-    [_animationController release];
-    [super dealloc];
-}
-
-// SPI. The object that animates the immediate action (a preview, for one);
-// retained, nil unless set, and not archived.
-- (id) animationController {
-    return _animationController;
-}
-
-- (void) setAnimationController: (id) controller {
-    [controller retain];
-    [_animationController release];
-    _animationController = controller;
-}
-
-// SPI. How far the immediate action's animation has gone. Darling doesn't
-// recognize the force click that drives it, so it stays at its start.
-- (CGFloat) animationProgress {
-    return 0;
-}
-
-@end
-
-@interface NSMagnificationGestureRecognizer : NSGestureRecognizer {
-    NS_LEGACY_IVAR_PAD(_NSMagnificationGestureRecognizerReserved, 32)
-}
-@end
-
-@interface NSRotationGestureRecognizer : NSGestureRecognizer {
-    NS_LEGACY_IVAR_PAD(_NSRotationGestureRecognizerReserved, 32)
-}
+@property(assign) id animationController;
 @end
 
 @implementation NSGestureRecognizer
-#if __OBJC2__
+
+- (void) setRecognizesOnMouseDown: (BOOL) flag {
+    // The X11 backend recognizes clicks when the button goes up.
+}
+
+- (instancetype)initWithTarget:(id)target action:(SEL)action
 {
-    _NSGESTURERECOGNIZER_IVARS
-}
-#endif
-
-// Archive keys of the delays properties; each is written only when set.
-static const struct {
-    unsigned int flag;
-    NSString *key;
-} delayKeys[] = {
-    { _NSGestureRecognizerDelaysPrimaryMouseButtonEvents, @"NSGestureRecognizer.delaysPrimaryMouseButtonEvents" },
-    { _NSGestureRecognizerDelaysSecondaryMouseButtonEvents, @"NSGestureRecognizer.delaysSecondaryMouseButtonEvents" },
-    { _NSGestureRecognizerDelaysOtherMouseButtonEvents, @"NSGestureRecognizer.delaysOtherMouseButtonEvents" },
-    { _NSGestureRecognizerDelaysKeyEvents, @"NSGestureRecognizer.delaysKeyEvents" },
-    { _NSGestureRecognizerDelaysMagnificationEvents, @"NSGestureRecognizer.delaysMagnificationEvents" },
-    { _NSGestureRecognizerDelaysRotationEvents, @"NSGestureRecognizer.delaysRotationEvents" },
-};
-
-+ (unsigned int) _defaultDelayedEvents {
-    return 0;
-}
-
-- (instancetype) initWithTarget: (id) target action: (SEL) action {
-    if ((self = [super init])) {
+    if ((self = [super init]) != nil) {
         _target = target;
         _action = action;
         _enabled = YES;
-        _delayedEvents = [[self class] _defaultDelayedEvents];
+        _state = NSGestureRecognizerStatePossible;
     }
     return self;
 }
 
-- (instancetype) init {
-    return [self initWithTarget: nil action: NULL];
+- (instancetype)init
+{
+    return [self initWithTarget:nil action:NULL];
 }
 
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    if (![coder allowsKeyedCoding])
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %s]: only keyed archiving is supported", [self class], sel_getName(_cmd)];
-    NSString *action = [coder decodeObjectOfClass: [NSString class] forKey: @"NSGestureRecognizer.action"];
-    self = [self initWithTarget: [coder decodeObjectForKey: @"NSGestureRecognizer.target"]
-                         action: action ? NSSelectorFromString(action) : NULL];
-    if (self) {
-        _enabled = ![coder decodeBoolForKey: @"NSGestureRecognizer.disabled"];
-        // An archive lists every kind of event it delays, whatever the class's
-        // defaults are.
-        _delayedEvents = 0;
-        for (size_t i = 0; i < sizeof(delayKeys) / sizeof(delayKeys[0]); i++)
-            if ([coder decodeBoolForKey: delayKeys[i].key])
-                _delayedEvents |= delayKeys[i].flag;
-        _allowedTouchTypes = [coder decodeIntegerForKey: @"NSGestureRecognizer.allowedTouchTypes"];
+- (instancetype)initWithCoder:(NSCoder *)coder
+{
+    if ((self = [self initWithTarget:nil action:NULL]) != nil) {
+        if ([coder allowsKeyedCoding]) {
+            if ([coder containsValueForKey:@"NSGestureRecognizerEnabled"])
+                _enabled = [coder decodeBoolForKey:@"NSGestureRecognizerEnabled"];
+            _delaysPrimaryMouseButtonEvents = [coder decodeBoolForKey:@"NSGestureRecognizerDelaysPrimaryMouseButtonEvents"];
+            _delaysSecondaryMouseButtonEvents = [coder decodeBoolForKey:@"NSGestureRecognizerDelaysSecondaryMouseButtonEvents"];
+            _delaysOtherMouseButtonEvents = [coder decodeBoolForKey:@"NSGestureRecognizerDelaysOtherMouseButtonEvents"];
+            _delaysKeyEvents = [coder decodeBoolForKey:@"NSGestureRecognizerDelaysKeyEvents"];
+            _delaysMagnificationEvents = [coder decodeBoolForKey:@"NSGestureRecognizerDelaysMagnificationEvents"];
+            _delaysRotationEvents = [coder decodeBoolForKey:@"NSGestureRecognizerDelaysRotationEvents"];
+            _allowedTouchTypes = [coder decodeIntegerForKey:@"NSGestureRecognizerAllowedTouchTypes"];
+        }
     }
     return self;
 }
 
-- (void) encodeWithCoder: (NSCoder *) coder {
-    if (![coder allowsKeyedCoding])
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %s]: only keyed archiving is supported", [self class], sel_getName(_cmd)];
-    // The name and the pressure configuration aren't archived.
-    if (_target != nil)
-        [coder encodeConditionalObject: _target forKey: @"NSGestureRecognizer.target"];
-    if (_action != NULL)
-        [coder encodeObject: NSStringFromSelector(_action) forKey: @"NSGestureRecognizer.action"];
-    if (!_enabled)
-        [coder encodeBool: YES forKey: @"NSGestureRecognizer.disabled"];
-    for (size_t i = 0; i < sizeof(delayKeys) / sizeof(delayKeys[0]); i++)
-        if (_delayedEvents & delayKeys[i].flag)
-            [coder encodeBool: YES forKey: delayKeys[i].key];
-    if (_allowedTouchTypes != 0)
-        [coder encodeInteger: _allowedTouchTypes forKey: @"NSGestureRecognizer.allowedTouchTypes"];
+- (void)encodeWithCoder:(NSCoder *)coder
+{
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeBool:_enabled forKey:@"NSGestureRecognizerEnabled"];
+        [coder encodeBool:_delaysPrimaryMouseButtonEvents forKey:@"NSGestureRecognizerDelaysPrimaryMouseButtonEvents"];
+        [coder encodeBool:_delaysSecondaryMouseButtonEvents forKey:@"NSGestureRecognizerDelaysSecondaryMouseButtonEvents"];
+        [coder encodeBool:_delaysOtherMouseButtonEvents forKey:@"NSGestureRecognizerDelaysOtherMouseButtonEvents"];
+        [coder encodeBool:_delaysKeyEvents forKey:@"NSGestureRecognizerDelaysKeyEvents"];
+        [coder encodeBool:_delaysMagnificationEvents forKey:@"NSGestureRecognizerDelaysMagnificationEvents"];
+        [coder encodeBool:_delaysRotationEvents forKey:@"NSGestureRecognizerDelaysRotationEvents"];
+        [coder encodeInteger:_allowedTouchTypes forKey:@"NSGestureRecognizerAllowedTouchTypes"];
+    }
 }
 
-- (void) dealloc {
+- (void)dealloc
+{
     [_lastEvent release];
-    [_pressureConfiguration release];
-    [_name release];
     [super dealloc];
 }
 
-- (id) target {
-    return _target;
-}
-
-- (void) setTarget: (id) target {
-    _target = target;
-}
-
-- (SEL) action {
-    return _action;
-}
-
-- (void) setAction: (SEL) action {
-    _action = action;
-}
-
-- (id<NSGestureRecognizerDelegate>) delegate {
-    return _delegate;
-}
-
-- (void) setDelegate: (id<NSGestureRecognizerDelegate>) delegate {
-    _delegate = delegate;
-}
-
-- (NSView *) view {
-    return _view;
-}
-
-- (void) _setView: (NSView *) view {
-    _view = view;
-}
-
-- (BOOL) isEnabled {
-    return _enabled;
-}
-
-- (void) setEnabled: (BOOL) enabled {
-    _enabled = enabled;
-    if (!enabled && (_state == NSGestureRecognizerStateBegan || _state == NSGestureRecognizerStateChanged))
-        [self setState: NSGestureRecognizerStateCancelled];
-    if (!enabled)
-        [self _resetIfFinished];
-}
-
-- (NSGestureRecognizerState) state {
-    return _state;
-}
-
-- (void) setState: (NSGestureRecognizerState) state {
-    BOOL starting = _state == NSGestureRecognizerStatePossible &&
-                    (state == NSGestureRecognizerStateBegan || state == NSGestureRecognizerStateEnded);
-    if (starting && [_delegate respondsToSelector: @selector(gestureRecognizerShouldBegin:)] &&
-        ![_delegate gestureRecognizerShouldBegin: self])
-        state = NSGestureRecognizerStateFailed;
+- (id)target { return _target; }
+- (void)setTarget:(id)target { _target = target; }
+- (SEL)action { return _action; }
+- (void)setAction:(SEL)action { _action = action; }
+- (NSGestureRecognizerState)state { return _state; }
+- (void)setState:(NSGestureRecognizerState)state
+{
+    NSGestureRecognizerState previous = _state;
+    if (state == NSGestureRecognizerStateBegan || (state == NSGestureRecognizerStateEnded &&
+                                                   previous == NSGestureRecognizerStatePossible)) {
+        // Transition out of Possible: give the delegate a chance to veto.
+        if (previous == NSGestureRecognizerStatePossible && [_delegate respondsToSelector:@selector(gestureRecognizerShouldBegin:)] &&
+            ![_delegate gestureRecognizerShouldBegin:self]) {
+            _state = NSGestureRecognizerStateFailed;
+            return;
+        }
+    }
     _state = state;
-    if (state != NSGestureRecognizerStatePossible && state != NSGestureRecognizerStateFailed && _action != NULL)
-        [_target performSelector: _action withObject: self];
+    if ((state == NSGestureRecognizerStateBegan || state == NSGestureRecognizerStateChanged ||
+         state == NSGestureRecognizerStateEnded) && _action != NULL && _target != nil &&
+        [_target respondsToSelector:_action])
+        [_target performSelector:_action withObject:self];
 }
+- (id<NSGestureRecognizerDelegate>)delegate { return _delegate; }
+- (void)setDelegate:(id<NSGestureRecognizerDelegate>)delegate { _delegate = delegate; }
+- (BOOL)isEnabled { return _enabled; }
 
-- (void) reset {
-}
-
-- (void) _resetIfFinished {
-    if (_state == NSGestureRecognizerStateEnded || _state == NSGestureRecognizerStateCancelled ||
-        _state == NSGestureRecognizerStateFailed) {
-        _state = NSGestureRecognizerStatePossible;
+- (void)setEnabled:(BOOL)enabled
+{
+    if (_enabled == enabled)
+        return;
+    _enabled = enabled;
+    if (!enabled) {
+        // A disabled recognizer is cancelled if it is in the middle of a gesture.
+        if (_state == NSGestureRecognizerStateBegan || _state == NSGestureRecognizerStateChanged)
+            _state = NSGestureRecognizerStateCancelled;
         [self reset];
     }
 }
 
-- (NSPressureConfiguration *) pressureConfiguration {
-    return _pressureConfiguration;
+- (NSView *)view { return _view; }
+- (void)_setView:(NSView *)view { _view = view; }
+
+- (BOOL)delaysPrimaryMouseButtonEvents { return _delaysPrimaryMouseButtonEvents; }
+- (void)setDelaysPrimaryMouseButtonEvents:(BOOL)value { _delaysPrimaryMouseButtonEvents = value; }
+- (BOOL)delaysSecondaryMouseButtonEvents { return _delaysSecondaryMouseButtonEvents; }
+- (void)setDelaysSecondaryMouseButtonEvents:(BOOL)value { _delaysSecondaryMouseButtonEvents = value; }
+- (BOOL)delaysOtherMouseButtonEvents { return _delaysOtherMouseButtonEvents; }
+- (void)setDelaysOtherMouseButtonEvents:(BOOL)value { _delaysOtherMouseButtonEvents = value; }
+- (BOOL)delaysKeyEvents { return _delaysKeyEvents; }
+- (void)setDelaysKeyEvents:(BOOL)value { _delaysKeyEvents = value; }
+- (BOOL)delaysMagnificationEvents { return _delaysMagnificationEvents; }
+- (void)setDelaysMagnificationEvents:(BOOL)value { _delaysMagnificationEvents = value; }
+- (BOOL)delaysRotationEvents { return _delaysRotationEvents; }
+- (void)setDelaysRotationEvents:(BOOL)value { _delaysRotationEvents = value; }
+- (NSUInteger)allowedTouchTypes { return _allowedTouchTypes; }
+- (void)setAllowedTouchTypes:(NSUInteger)value { _allowedTouchTypes = value; }
+
+/* Whether a recognizer that has just recognized an event of the given button
+   (0 primary, 1 secondary, other) keeps it from the view. */
+- (BOOL)_delaysEventsForButton:(NSInteger)button
+{
+    if (button == 0)
+        return [self delaysPrimaryMouseButtonEvents];
+    if (button == 1)
+        return [self delaysSecondaryMouseButtonEvents];
+    return [self delaysOtherMouseButtonEvents];
 }
 
-- (void) setPressureConfiguration: (NSPressureConfiguration *) configuration {
-    [configuration retain];
-    [_pressureConfiguration release];
-    _pressureConfiguration = configuration;
-}
-
-- (BOOL) _delays: (unsigned int) flag {
-    return (_delayedEvents & flag) != 0;
-}
-
-- (void) _setDelays: (unsigned int) flag to: (BOOL) delays {
-    if (delays)
-        _delayedEvents |= flag;
-    else
-        _delayedEvents &= ~flag;
-}
-
-- (BOOL) delaysPrimaryMouseButtonEvents {
-    return [self _delays: _NSGestureRecognizerDelaysPrimaryMouseButtonEvents];
-}
-
-- (void) setDelaysPrimaryMouseButtonEvents: (BOOL) delays {
-    [self _setDelays: _NSGestureRecognizerDelaysPrimaryMouseButtonEvents to: delays];
-}
-
-- (BOOL) delaysSecondaryMouseButtonEvents {
-    return [self _delays: _NSGestureRecognizerDelaysSecondaryMouseButtonEvents];
-}
-
-- (void) setDelaysSecondaryMouseButtonEvents: (BOOL) delays {
-    [self _setDelays: _NSGestureRecognizerDelaysSecondaryMouseButtonEvents to: delays];
-}
-
-- (BOOL) delaysOtherMouseButtonEvents {
-    return [self _delays: _NSGestureRecognizerDelaysOtherMouseButtonEvents];
-}
-
-- (void) setDelaysOtherMouseButtonEvents: (BOOL) delays {
-    [self _setDelays: _NSGestureRecognizerDelaysOtherMouseButtonEvents to: delays];
-}
-
-- (BOOL) delaysKeyEvents {
-    return [self _delays: _NSGestureRecognizerDelaysKeyEvents];
-}
-
-- (void) setDelaysKeyEvents: (BOOL) delays {
-    [self _setDelays: _NSGestureRecognizerDelaysKeyEvents to: delays];
-}
-
-- (BOOL) delaysMagnificationEvents {
-    return [self _delays: _NSGestureRecognizerDelaysMagnificationEvents];
-}
-
-- (void) setDelaysMagnificationEvents: (BOOL) delays {
-    [self _setDelays: _NSGestureRecognizerDelaysMagnificationEvents to: delays];
-}
-
-- (BOOL) delaysRotationEvents {
-    return [self _delays: _NSGestureRecognizerDelaysRotationEvents];
-}
-
-- (void) setDelaysRotationEvents: (BOOL) delays {
-    [self _setDelays: _NSGestureRecognizerDelaysRotationEvents to: delays];
-}
-
-- (NSString *) name {
-    return _name;
-}
-
-- (void) setName: (NSString *) name {
-    name = [name copy];
-    [_name release];
-    _name = name;
-}
-
-- (NSEventModifierFlags) modifierFlags {
-    return [_lastEvent modifierFlags];
-}
-
-- (NSTouchTypeMask) allowedTouchTypes {
-    return _allowedTouchTypes;
-}
-
-- (void) setAllowedTouchTypes: (NSTouchTypeMask) types {
-    _allowedTouchTypes = types;
-}
-
-// Without failure requirements, any two recognizers may prevent each other
-// and none waits for another to fail.
-- (BOOL) canPreventGestureRecognizer: (NSGestureRecognizer *) preventedGestureRecognizer {
-    return YES;
-}
-
-- (BOOL) canBePreventedByGestureRecognizer: (NSGestureRecognizer *) preventingGestureRecognizer {
-    return YES;
-}
-
-- (BOOL) shouldRequireFailureOfGestureRecognizer: (NSGestureRecognizer *) otherGestureRecognizer {
-    return NO;
-}
-
-- (BOOL) shouldBeRequiredToFailByGestureRecognizer: (NSGestureRecognizer *) otherGestureRecognizer {
-    return NO;
-}
-
-- (NSPoint) locationInView: (NSView *) view {
-    NSPoint location = [_lastEvent locationInWindow];
-    return view ? [view convertPoint: location fromView: nil] : location;
-}
-
-// Called by NSWindow: returns NO when the recognizer does not take the event.
-- (BOOL) _receiveEvent: (NSEvent *) event {
-    if (!_enabled || _state == NSGestureRecognizerStateFailed)
-        return NO;
-    if ([_delegate respondsToSelector: @selector(gestureRecognizer:shouldAttemptToRecognizeWithEvent:)] &&
-        ![_delegate gestureRecognizer: self shouldAttemptToRecognizeWithEvent: event])
-        return NO;
-    [event retain];
-    [_lastEvent release];
-    _lastEvent = event;
-
-    switch ([event type]) {
-    case NSEventTypeLeftMouseDown: [self mouseDown: event]; break;
-    case NSEventTypeRightMouseDown: [self rightMouseDown: event]; break;
-    case NSEventTypeOtherMouseDown: [self otherMouseDown: event]; break;
-    case NSEventTypeLeftMouseUp: [self mouseUp: event]; break;
-    case NSEventTypeRightMouseUp: [self rightMouseUp: event]; break;
-    case NSEventTypeOtherMouseUp: [self otherMouseUp: event]; break;
-    case NSEventTypeLeftMouseDragged: [self mouseDragged: event]; break;
-    case NSEventTypeRightMouseDragged: [self rightMouseDragged: event]; break;
-    case NSEventTypeOtherMouseDragged: [self otherMouseDragged: event]; break;
-    case NSEventTypeMagnify: [self magnifyWithEvent: event]; break;
-    case NSEventTypeRotate: [self rotateWithEvent: event]; break;
-    case NSEventTypeTabletPoint: [self tabletPoint: event]; break;
-    default: return NO;
+- (void)_noteEvent:(NSEvent *)event
+{
+    if (event != _lastEvent) {
+        [_lastEvent release];
+        _lastEvent = [event retain];
     }
-    return YES;
 }
 
-// Subclasses override the ones they recognize.
-- (void) mouseDown: (NSEvent *) event {}
-- (void) rightMouseDown: (NSEvent *) event {}
-- (void) otherMouseDown: (NSEvent *) event {}
-- (void) mouseUp: (NSEvent *) event {}
-- (void) rightMouseUp: (NSEvent *) event {}
-- (void) otherMouseUp: (NSEvent *) event {}
-- (void) mouseDragged: (NSEvent *) event {}
-- (void) rightMouseDragged: (NSEvent *) event {}
-- (void) otherMouseDragged: (NSEvent *) event {}
-- (void) magnifyWithEvent: (NSEvent *) event {}
-- (void) rotateWithEvent: (NSEvent *) event {}
-- (void) mouseCancelled: (NSEvent *) event {}
-- (void) keyDown: (NSEvent *) event {}
-- (void) keyUp: (NSEvent *) event {}
-- (void) flagsChanged: (NSEvent *) event {}
-- (void) tabletPoint: (NSEvent *) event {}
-- (void) pressureChangeWithEvent: (NSEvent *) event {}
-- (void) touchesBeganWithEvent: (NSEvent *) event {}
-- (void) touchesMovedWithEvent: (NSEvent *) event {}
-- (void) touchesEndedWithEvent: (NSEvent *) event {}
-- (void) touchesCancelledWithEvent: (NSEvent *) event {}
+- (NSPoint)locationInView:(NSView *)view
+{
+    NSPoint location = _lastEvent ? [_lastEvent locationInWindow] : NSZeroPoint;
+    if (view != nil)
+        return [view convertPoint:location fromView:nil];
+    return location;
+}
+
+- (void)reset
+{
+    _state = NSGestureRecognizerStatePossible;
+    [_lastEvent release];
+    _lastEvent = nil;
+}
+
+- (void)mouseDown:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)rightMouseDown:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)otherMouseDown:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)mouseUp:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)rightMouseUp:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)otherMouseUp:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)mouseDragged:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)rightMouseDragged:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)otherMouseDragged:(NSEvent *)event { [self _noteEvent:event]; }
+- (void)keyDown:(NSEvent *)event { }
+- (void)keyUp:(NSEvent *)event { }
+- (void)flagsChanged:(NSEvent *)event { }
+- (void)tabletPoint:(NSEvent *)event { }
+- (void)magnifyWithEvent:(NSEvent *)event { }
+- (void)rotateWithEvent:(NSEvent *)event { }
+- (void)pressureChangeWithEvent:(NSEvent *)event { }
+- (void)touchesBeganWithEvent:(NSEvent *)event { }
+- (void)touchesMovedWithEvent:(NSEvent *)event { }
+- (void)touchesEndedWithEvent:(NSEvent *)event { }
+- (void)touchesCancelledWithEvent:(NSEvent *)event { }
 
 @end
 
 @implementation NSRotationGestureRecognizer
 
-+ (unsigned int) _defaultDelayedEvents {
-    return _NSGestureRecognizerDelaysRotationEvents;
+- (CGFloat)rotation { return _rotation; }
+- (void)setRotation:(CGFloat)rotation { _rotation = rotation; }
+- (CGFloat)rotationInDegrees { return _rotation * 180.0 / M_PI; }
+- (void)setRotationInDegrees:(CGFloat)degrees { _rotation = degrees * M_PI / 180.0; }
+
+- (void)reset
+{
+    _rotation = 0;
+    [super reset];
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
+- (void)rotateWithEvent:(NSEvent *)event
 {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+    // NSEvent.rotation is in degrees; accumulate it while the gesture is in progress.
+    if ([event respondsToSelector:@selector(rotation)])
+        _rotation += [(id)event rotation] * M_PI / 180.0;
 }
 
 @end
 
 @implementation NSMagnificationGestureRecognizer
 
-+ (unsigned int) _defaultDelayedEvents {
-    return _NSGestureRecognizerDelaysMagnificationEvents;
-}
+- (CGFloat)magnification { return _magnification; }
+- (void)setMagnification:(CGFloat)magnification { _magnification = magnification; }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
+- (void)reset
 {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+    _magnification = 0;
+    [super reset];
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
+- (BOOL)_delaysEventsForButton:(NSInteger)button
 {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+    return [self delaysMagnificationEvents];
 }
 
+- (void)magnifyWithEvent:(NSEvent *)event
+{
+    [self _noteEvent:event];
+    if (_state == NSGestureRecognizerStateFailed)
+        return;
+    NSEventPhase phase = [event phase];
+    _magnification += [event magnification];
+    if (phase & NSEventPhaseBegan || (phase == NSEventPhaseNone && _state == NSGestureRecognizerStatePossible))
+        [self setState:NSGestureRecognizerStateBegan];
+    else if (phase & NSEventPhaseEnded)
+        [self setState:_state == NSGestureRecognizerStatePossible ? NSGestureRecognizerStateFailed
+                                                                   : NSGestureRecognizerStateEnded];
+    else if (phase & NSEventPhaseCancelled)
+        [self setState:NSGestureRecognizerStateCancelled];
+    else if (_state == NSGestureRecognizerStatePossible)
+        [self setState:NSGestureRecognizerStateBegan];
+    else
+        [self setState:NSGestureRecognizerStateChanged];
+}
+
+@end
+
+// Force clicks never come from an X11 pointer, so the action never starts.
+@implementation NSImmediateActionGestureRecognizer
+@synthesize animationController = _animationController;
 @end

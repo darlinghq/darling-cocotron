@@ -1,10 +1,8 @@
 #import <Foundation/NSObject.h>
 
-NS_ASSUME_NONNULL_BEGIN
-
 @protocol NSValidatedUserInterfaceItem
 - (NSInteger) tag;
-- (nullable SEL) action;
+- (SEL) action;
 @end
 
 @protocol NSUserInterfaceValidations
@@ -12,5 +10,3 @@ NS_ASSUME_NONNULL_BEGIN
 // TODO
 
 @end
-
-NS_ASSUME_NONNULL_END

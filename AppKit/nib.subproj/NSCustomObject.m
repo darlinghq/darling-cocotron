@@ -21,7 +21,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSCustomObject.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSFontManager.h>
-#import <AppKit/AKThreadShared.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSString.h>
@@ -62,10 +61,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [coder decodeValuesOfObjCTypes: "@@", &_className,
                                             &self->extension];
         } else {
-            // Versions 17 to 40 store the same two objects (class name, then
-            // extension) as separate plain objects.
             _className = [[coder decodeObject] retain];
-            self->extension = [[coder decodeObject] retain];
         }
     }
 
@@ -95,9 +91,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (class == Nil)
         NSLog(@"NSCustomObject unknown class %@", _className);
 
-    if ([_className isEqualToString: @"NSApplication"] ||
-        (class != Nil && [class isSubclassOfClass: [NSApplication class]])) {
-        ret = [[class ?: [NSApplication class] sharedApplication] retain];
+    if ([_className isEqualToString: @"NSApplication"]) {
+        ret = [[NSApplication sharedApplication] retain];
 
     } else if ([_className isEqualToString: @"NSFontManager"]) {
         ret = [[NSFontManager sharedFontManager] retain];
@@ -109,8 +104,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         // like NSApplication and NSFontManager above... Perhaps that's more
         // explicit and it prevents the race condition - but seems quite high
         // maintenance
-    } else if (AKThreadSharedInstanceIfExists(_className) != nil) {
-        ret = [AKThreadSharedInstanceIfExists(_className) retain];
+    } else if (NSThreadSharedInstanceDoNotCreate(_className) != nil) {
+        ret = [NSThreadSharedInstanceDoNotCreate(_className) retain];
     } else {
         ret = [[class alloc] init];
     }

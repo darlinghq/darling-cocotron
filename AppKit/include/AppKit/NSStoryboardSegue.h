@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2026 Darling Developers
+ Copyright (C) 2025 Darling Developers
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,52 +17,33 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/AppKitExport.h>
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKitExport.h>
 
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NSString *NSStoryboardSegueIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
-
-API_AVAILABLE(macos(10.10))
-// The instance layout (five pointers after isa) is the one macOS has, since segue subclasses compiled for the legacy
-// 32-bit runtime fix their own instance variables behind it.
 @interface NSStoryboardSegue : NSObject {
     void (^_performHandler)(void);
-    NSStoryboardSegueIdentifier _identifier;
+    NSString *_identifier;
     id _sourceController;
     id _destinationController;
-    void (^_prepareHandler)(void); // unused: reserves the macOS layout
+    void (^_prepareHandler)(void);
 }
 
-+ (instancetype) segueWithIdentifier: (NSStoryboardSegueIdentifier) identifier
-                              source: (id) sourceController
-                         destination: (id) destinationController
-                      performHandler: (void (^)(void)) performHandler;
++ (instancetype)segueWithIdentifier:(NSString *)identifier source:(id)sourceController destination:(id)destinationController performHandler:(void (^)(void))performHandler;
 
-- (instancetype) initWithIdentifier: (NSStoryboardSegueIdentifier) identifier
-                             source: (id) sourceController
-                        destination: (id) destinationController NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithIdentifier:(NSString *)identifier source:(id)sourceController destination:(id)destinationController;
 
-@property(nullable, readonly, copy) NSStoryboardSegueIdentifier identifier;
+@property(readonly, copy) NSString *identifier;
 @property(readonly, strong) id sourceController;
 @property(readonly, strong) id destinationController;
 
-- (void) perform;
+- (NSString *)identifier;
+- (void)perform;
 
 @end
 
 @protocol NSSeguePerforming <NSObject>
-
 @optional
-
-- (void) prepareForSegue: (NSStoryboardSegue *) segue
-                  sender: (nullable id) sender NS_SWIFT_UI_ACTOR API_AVAILABLE(macos(10.10));
-- (void) performSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier
-                             sender: (nullable id) sender NS_SWIFT_UI_ACTOR API_AVAILABLE(macos(10.10));
-- (BOOL) shouldPerformSegueWithIdentifier: (NSStoryboardSegueIdentifier) identifier
-                                   sender: (nullable id) sender NS_SWIFT_UI_ACTOR API_AVAILABLE(macos(10.10));
-
+- (void)prepareForSegue:(NSStoryboardSegue *)segue sender:(id)sender;
+- (void)performSegueWithIdentifier:(NSString *)identifier sender:(id)sender;
+- (BOOL)shouldPerformSegueWithIdentifier:(NSString *)identifier sender:(id)sender;
 @end
-
-NS_ASSUME_NONNULL_END

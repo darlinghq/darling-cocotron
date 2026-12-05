@@ -18,41 +18,30 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
-#import "DarlingPortalFileChooser.h"
 #import <AppKit/NSOpenPanel.h>
 #import <Foundation/NSURL.h>
-#import "_NSSavePanelNavigation.h"
 
 @interface NSSavePanel (Private)
++ (id) _newPanelWithFileBrowser;
 - (void) _setFilename: (NSString *) filename;
-- (NSArray *) _selectedPaths;
-- (void) _setAcceptedPaths: (NSArray *) paths;
+- (void) _setSelectedURLs: (NSArray *) urls;
+- (void) _prepareOutline;
 @end
 
 @implementation NSOpenPanel
 
-// QUIRK: an open panel's title is hidden although the window has one, its prompt is "Open", its message is
-// empty and its style mask is 0x8109: titled and resizable with two bits that have no public name. Not
-// documented. Evidence: black-box observation of -title, -prompt, -message, -styleMask and
-// -titleVisibility of a new open panel on macOS 10.14.4 (tier 2). Test: appkit-panel-default-values.m
 - (id) resetToDefaultValues {
     self = [super resetToDefaultValues];
     _filenames = [NSArray new];
-    NSString *open = NSLocalizedStringFromTableInBundle(
+    [_dialogTitle release];
+    _dialogTitle = [NSLocalizedStringFromTableInBundle(
             @"Open", nil, [NSBundle bundleForClass: [NSOpenPanel class]],
-            @"The title of the open panel");
-    [self setStyleMask: 0x8109];
-    [self setTitleVisibility: NSWindowTitleHidden];
-    [self setTitle: open];
-    [self setPrompt: open];
+            @"The title of the open panel") copy];
     _allowsMultipleSelection = NO;
     _canChooseDirectories = NO;
     _canChooseFiles = YES;
     _resolvesAliases = YES;
-    // QUIRK: unlike a save panel, a new open panel does not allow making folders
-    // (canCreateDirectories is NO). Not documented. Evidence: black-box observation on macOS
-    // 10.14.4 and 26.7.3 (tier 2). Test: appkit-panel-create-directories.m
-    _canCreateDirectories = NO;
+    _accessoryViewDisclosed = NO;
     return self;
 }
 
@@ -70,8 +59,7 @@ static NSOpenPanel *_newPanel = nil;
                             backing: NSBackingStoreBuffered
                               defer: YES];
     } else {
-        [NSBundle loadNibNamed: @"NSOpenPanel" owner: self];
-        [_newPanel _installNavigation];
+        _newPanel = [self _newPanelWithFileBrowser];
     }
     // FIXME: release it?
     return [_newPanel resetToDefaultValues];
@@ -100,72 +88,44 @@ static NSOpenPanel *_newPanel = nil;
     NSMutableArray *result = [NSMutableArray arrayWithCapacity: [paths count]];
     int i, count = [paths count];
 
-    for (i = 0; i < count; i++)
-        [result addObject: [NSURL fileURLWithPath: [paths objectAtIndex: i]]];
+    for (i = 0; i < count; i++) {
+        NSString *path = [paths objectAtIndex: i];
+        BOOL isDirectory = NO;
+        [[NSFileManager defaultManager] fileExistsAtPath: path
+                                             isDirectory: &isDirectory];
+        [result addObject: [NSURL fileURLWithPath: path
+                                      isDirectory: isDirectory]];
+    }
 
     return result;
 }
 
 - (void) _setFilename: (NSString *) filename {
-    [self _setAcceptedPaths: [filename length] > 0 ? @[ filename ] : @[]];
-}
-
-- (void) _setAcceptedPaths: (NSArray *) paths {
-    if (!_allowsMultipleSelection && [paths count] > 1)
-        paths = @[ [paths firstObject] ];
+    [super _setFilename: filename];
     @synchronized(self) {
-        NSArray *copy = [paths copy];
         [_filenames release];
-        _filenames = copy;
+        _filenames = [([filename length] > 0 ? @[ filename ] : @[]) retain];
     }
-    [super _setFilename: [paths firstObject]];
 }
 
-- (BOOL) _canChooseURL: (NSURL *) url isDirectory: (BOOL) isDirectory {
-    BOOL package = isDirectory && [self _packageAtURL: url];
-    if (isDirectory && !package)
-        return _canChooseDirectories;
-    BOOL fileAllowed = _canChooseFiles && [self _fileURLMatchesAllowedTypes: url];
-    return package ? (fileAllowed || _canChooseDirectories) : fileAllowed;
+- (void) _setSelectedURLs: (NSArray *) urls {
+    NSMutableArray *paths = [NSMutableArray arrayWithCapacity: [urls count]];
+    for (NSURL *url in urls)
+        [paths addObject: [url path]];
+    [super _setFilename: [paths objectAtIndex: 0]];
+    @synchronized(self) {
+        [_filenames release];
+        _filenames = [paths copy];
+    }
 }
 
-// What the file list lets the user select: folders can always be entered;
-// files need canChooseFiles and a matching allowed type; a package counts as
-// a file, or as a folder when folders may be chosen.
-- (BOOL) _canSelectURL: (NSURL *) url isDirectory: (BOOL) isDirectory {
-    if (isDirectory && ![self _packageAtURL: url])
-        return YES;
-    return [self _canChooseURL: url isDirectory: isDirectory];
-}
-
-// Open accepts only what the panel may choose. With nothing selected, a
-// panel that may choose directories accepts the directory it shows.
-- (NSArray *) _acceptablePaths {
-    NSFileManager *manager = [NSFileManager defaultManager];
-    NSArray *selected = [self _selectedPaths];
-    NSMutableArray *result = [NSMutableArray array];
-    id delegate = [self delegate];
-    BOOL checksEnable = [delegate respondsToSelector: @selector(panel:shouldEnableURL:)];
-    for (NSString *path in selected) {
-        BOOL isDirectory = NO;
-        if (![manager fileExistsAtPath: path isDirectory: &isDirectory])
-            continue;
-        NSURL *url = [NSURL fileURLWithPath: path isDirectory: isDirectory];
-        if (![self _canChooseURL: url isDirectory: isDirectory])
-            continue;
-        if (checksEnable && ![delegate panel: self shouldEnableURL: url])
-            continue;
-        [result addObject: path];
+- (void) _prepareOutline {
+    // A new run starts without the previous run's selection.
+    @synchronized(self) {
+        [_filenames release];
+        _filenames = [NSArray new];
     }
-    if ([selected count] == 0 && _canChooseDirectories &&
-        [[self directory] length] > 0) {
-        NSString *dir = [self directory];
-        NSURL *dirURL = [NSURL fileURLWithPath: dir isDirectory: YES];
-        if ([self _canChooseURL: dirURL isDirectory: YES] &&
-            (!checksEnable || [delegate panel: self shouldEnableURL: dirURL]))
-            [result addObject: dir];
-    }
-    return result;
+    [super _prepareOutline];
 }
 
 - (NSInteger) runModalForDirectory: (NSString *) directory
@@ -199,16 +159,20 @@ static NSOpenPanel *_newPanel = nil;
                                runModalForDirectory: [self directory]
                                                file: [self filename]
                                               types: [self allowedFileTypes]];
-    } else if (DarlingPortalRunModal(self, &res)) {
-        // The desktop's file chooser ran it.
     } else {
-        [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
-        // Like macOS, show the panel centered rather than at the (screen-clamped) origin saved in its nib.
-        [self center];
+        [self _prepareOutline];
         res = [NSApp runModalForWindow: self];
         [self close];
     }
     return res;
+}
+
+- (BOOL) isAccessoryViewDisclosed {
+    return _accessoryViewDisclosed;
+}
+
+- (void) setAccessoryViewDisclosed: (BOOL) flag {
+    _accessoryViewDisclosed = flag;
 }
 
 - (BOOL) allowsMultipleSelection {
@@ -221,14 +185,6 @@ static NSOpenPanel *_newPanel = nil;
 
 - (BOOL) canChooseFiles {
     return _canChooseFiles;
-}
-
-- (BOOL) isAccessoryViewDisclosed {
-    return [[_NSSavePanelNavigation navigationForPanel: self] accessoryViewDisclosed];
-}
-
-- (void) setAccessoryViewDisclosed: (BOOL) disclosed {
-    [[_NSSavePanelNavigation navigationForPanel: self] setAccessoryViewDisclosed: disclosed];
 }
 
 - (BOOL) resolvesAliases {

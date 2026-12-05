@@ -24,21 +24,68 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSMatrix.h>
-#import <AppKit/NSBrowser.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 
 @implementation NSMatrix
 
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
-}
-
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+    if (![coder allowsKeyedCoding]) {
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"%@ only supports keyed coding", [self class]];
+        return;
+    }
+
+    unsigned int flags = 0;
+    if (_tabKeyTraversesCells)
+        flags |= 0x00200000;
+    if (_autosizesCells)
+        flags |= 0x00800000;
+    if (_drawsBackground)
+        flags |= 0x01000000;
+    if (_drawsCellBackground)
+        flags |= 0x02000000;
+    if (_selectionByRect)
+        flags |= 0x04000000;
+    if (_isAutoscroll)
+        flags |= 0x08000000;
+    if (_allowsEmptySelection)
+        flags |= 0x10000000;
+
+    switch (_mode) {
+    case NSListModeMatrix:
+        flags |= 0x20000000;
+        break;
+    case NSRadioModeMatrix:
+        flags |= 0x40000000;
+        break;
+    case NSHighlightModeMatrix:
+        flags |= 0x80000000;
+        break;
+    case NSTrackModeMatrix:
+        break;
+    }
+
+    id selectedCell = nil;
+    if (_selectedIndex >= 0 && _selectedIndex < (NSInteger) [_cells count])
+        selectedCell = [_cells objectAtIndex: (NSUInteger) _selectedIndex];
+
+    [coder encodeInt: (int) flags forKey: @"NSMatrixFlags"];
+    [coder encodeInt: (int) _numberOfRows forKey: @"NSNumRows"];
+    [coder encodeInt: (int) _numberOfColumns forKey: @"NSNumCols"];
+    [coder encodeSize: _cellSize forKey: @"NSCellSize"];
+    [coder encodeSize: _intercellSpacing forKey: @"NSIntercellSpacing"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: _cellBackgroundColor forKey: @"NSCellBackgroundColor"];
+    [coder encodeObject: NSStringFromClass(_cellClass != Nil
+                                                   ? _cellClass
+                                                   : [NSCell class])
+                 forKey: @"NSCellClass"];
+    [coder encodeObject: _protoCell forKey: @"NSProtoCell"];
+    [coder encodeObject: _cells forKey: @"NSCells"];
+    [coder encodeObject: selectedCell forKey: @"NSSelectedCell"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -58,7 +105,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _intercellSpacing = [keyed decodeSizeForKey: @"NSIntercellSpacing"];
         _backgroundColor =
                 [[keyed decodeObjectForKey: @"NSBackgroundColor"] retain];
-        NS_EXTRA(NSMatrix, self)->_cellBackgroundColor =
+        _cellBackgroundColor =
                 [[keyed decodeObjectForKey: @"NSCellBackgroundColor"] retain];
         name = [keyed decodeObjectForKey: @"NSCellClass"];
         if ((_cellClass = NSClassFromString(name)) == Nil) {
@@ -84,13 +131,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             float cellWidth, cellHeight;
             float cellSpacingWidth, cellSpacingHeight;
 
-            [coder decodeValuesOfObjCTypes:"#iiii:::ffffi@@@@@", &_cellClass, &selectedRow, &selectedColumn, &_numberOfRows, &_numberOfColumns, &NS_EXTRA(NSMatrix, self)->_action, &_doubleAction, &errorAction, &cellWidth, &cellHeight, &cellSpacingWidth, &cellSpacingHeight, &flags, &_cells, &_backgroundColor, &NS_EXTRA(NSMatrix, self)->_cellBackgroundColor, &_font, &_protoCell];
+            [coder decodeValuesOfObjCTypes:"#iiii:::ffffi@@@@@", &_cellClass, &selectedRow, &selectedColumn, &_numberOfRows, &_numberOfColumns, &_action, &_doubleAction, &errorAction, &cellWidth, &cellHeight, &cellSpacingWidth, &cellSpacingHeight, &flags, &_cells, &_backgroundColor, &_cellBackgroundColor, &_font, &_protoCell];
 
             _cellSize = CGSizeMake(cellWidth, cellHeight);
             _intercellSpacing = CGSizeMake(cellSpacingWidth, cellSpacingHeight);
 
             _delegate = [coder decodeObject];
-            NS_EXTRA(NSMatrix, self)->_target = [coder decodeObject];
+            _target = [coder decodeObject];
             selectedCell = [coder decodeObject];
         } else {
             [NSException raise: NSInvalidArgumentException
@@ -98,49 +145,47 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                 [self class], sel_getName(_cmd), coder];
         }
 
-        NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = (flags & 0x00200000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_autosizesCells = (flags & 0x00800000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_drawsBackground = (flags & 0x01000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_drawsCellBackground = (flags & 0x02000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_selectionByRect = (flags & 0x04000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_isAutoscroll = (flags & 0x08000000) ? YES : NO;
-        NS_EXTRA(NSMatrix, self)->_allowsEmptySelection = (flags & 0x10000000) ? YES : NO;
+        _tabKeyTraversesCells = (flags & 0x00200000) ? YES : NO;
+        _autosizesCells = (flags & 0x00800000) ? YES : NO;
+        _drawsBackground = (flags & 0x01000000) ? YES : NO;
+        _drawsCellBackground = (flags & 0x02000000) ? YES : NO;
+        _selectionByRect = (flags & 0x04000000) ? YES : NO;
+        _isAutoscroll = (flags & 0x08000000) ? YES : NO;
+        _allowsEmptySelection = (flags & 0x10000000) ? YES : NO;
 
-        NS_EXTRA(NSMatrix, self)->_mode = NSTrackModeMatrix;
+        _mode = NSTrackModeMatrix;
         if (flags & 0x20000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSListModeMatrix;
+            _mode = NSListModeMatrix;
         if (flags & 0x40000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSRadioModeMatrix;
+            _mode = NSRadioModeMatrix;
         if (flags & 0x80000000)
-            NS_EXTRA(NSMatrix, self)->_mode = NSHighlightModeMatrix;
+            _mode = NSHighlightModeMatrix;
 
-        if ((NS_EXTRA(NSMatrix, self)->_selectedIndex = [_cells indexOfObjectIdenticalTo: selectedCell]) != NSNotFound)
+        if ((_selectedIndex = [_cells indexOfObjectIdenticalTo: selectedCell]) != NSNotFound)
             [self selectCell: selectedCell];
         else
-            NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
+            _selectedIndex = -1;
     }
     return self;
 }
 
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
-    NS_EXTRA(NSMatrix, self)->_target = nil;
-    NS_EXTRA(NSMatrix, self)->_action = NULL;
+    _target = nil;
+    _action = NULL;
     _doubleAction = NULL;
     _font = [[NSFont userFontOfSize: 0] retain];
     _cells = [NSMutableArray new];
     _numberOfRows = 0;
     _numberOfColumns = 1;
-    NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
-    NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
+    _selectedIndex = -1;
+    _keyCellIndex = -1;
     _cellSize = NSMakeSize(frame.size.width, 20);
     _intercellSpacing = NSMakeSize(0, 0);
     _protoCell = nil;
     _cellClass = [NSCell class];
-    NS_EXTRA(NSMatrix, self)->_mode = NSListModeMatrix;
-    NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = YES;
-    // A matrix selects by rectangle unless told otherwise (isSelectionByRect is documented as YES by default).
-    NS_EXTRA(NSMatrix, self)->_selectionByRect = YES;
+    _mode = NSListModeMatrix;
+    _tabKeyTraversesCells = YES;
 
     return self;
 }
@@ -155,7 +200,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     [self initWithFrame: frame];
 
-    NS_EXTRA(NSMatrix, self)->_mode = mode;
+    _mode = mode;
     _protoCell = [prototype copy];
     _numberOfRows = rows;
     _numberOfColumns = columns;
@@ -175,7 +220,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     [self initWithFrame: frame];
 
-    NS_EXTRA(NSMatrix, self)->_mode = mode;
+    _mode = mode;
     _cellClass = cls;
     _numberOfRows = rows;
     _numberOfColumns = columns;
@@ -188,10 +233,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     [_font release];
     [_backgroundColor release];
-    [NS_EXTRA(NSMatrix, self)->_cellBackgroundColor release];
+    [_cellBackgroundColor release];
     [_cells release];
     [_protoCell release];
-    NS_EXTRA_FREE(NSMatrix, self);
     [super dealloc];
 }
 
@@ -201,20 +245,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setRefusesFirstResponder: (BOOL) flag {
-    NS_EXTRA(NSMatrix, self)->_refusesFirstResponder = flag;
+    _refusesFirstResponder = flag;
 }
 
 - (BOOL) refusesFirstResponder {
-    return NS_EXTRA(NSMatrix, self)->_refusesFirstResponder;
+    return _refusesFirstResponder;
 }
 
 - (void) resizeWithOldSuperviewSize: (NSSize) oldSize {
     [super resizeWithOldSuperviewSize: oldSize];
 
-    if (NS_EXTRA(NSMatrix, self)->_autosizesCells) {
+    if (_autosizesCells) {
         NSRect frame = [self frame];
 
-        if (NS_EXTRA(NSView, self)->_autoresizingMask & NSViewWidthSizable) {
+        if (_autoresizingMask & NSViewWidthSizable) {
             if (_numberOfColumns == 0)
                 _cellSize.width = frame.size.width;
             else
@@ -224,7 +268,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                         _numberOfColumns;
         }
 
-        if (NS_EXTRA(NSView, self)->_autoresizingMask & NSViewHeightSizable) {
+        if (_autoresizingMask & NSViewHeightSizable) {
             if (_numberOfRows == 0)
                 _cellSize.height = frame.size.height;
             else
@@ -278,11 +322,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - target {
-    return NS_EXTRA(NSMatrix, self)->_target;
+    return _target;
 }
 
 - (SEL) action {
-    return NS_EXTRA(NSMatrix, self)->_action;
+    return _action;
 }
 
 - delegate {
@@ -393,31 +437,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSString *) toolTipForCell: (NSCell *) cell {
-    NSUnimplementedMethod();
     return nil;
 }
 
 - keyCell {
-    if (NS_EXTRA(NSMatrix, self)->_keyCellIndex == -1)
+    if (_keyCellIndex == -1)
         return nil;
 
-    return [_cells objectAtIndex: NS_EXTRA(NSMatrix, self)->_keyCellIndex];
+    return [_cells objectAtIndex: _keyCellIndex];
 }
 
 - (NSMatrixMode) mode {
-    return NS_EXTRA(NSMatrix, self)->_mode;
+    return _mode;
 }
 
 - (BOOL) allowsEmptySelection {
-    return NS_EXTRA(NSMatrix, self)->_allowsEmptySelection;
+    return _allowsEmptySelection;
 }
 
 - (BOOL) tabKeyTraversesCells {
-    return NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells;
+    return _tabKeyTraversesCells;
 }
 
 - (BOOL) autosizesCells {
-    return NS_EXTRA(NSMatrix, self)->_autosizesCells;
+    return _autosizesCells;
 }
 
 - (NSSize) cellSize {
@@ -429,7 +472,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) drawsBackground {
-    return NS_EXTRA(NSMatrix, self)->_drawsBackground;
+    return _drawsBackground;
 }
 
 - (NSColor *) backgroundColor {
@@ -437,40 +480,40 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) drawsCellBackground {
-    return NS_EXTRA(NSMatrix, self)->_drawsCellBackground;
+    return _drawsCellBackground;
 }
 
 - (NSColor *) cellBackgroundColor {
-    return NS_EXTRA(NSMatrix, self)->_cellBackgroundColor;
+    return _cellBackgroundColor;
 }
 
 - (BOOL) isAutoscroll {
-    return NS_EXTRA(NSMatrix, self)->_isAutoscroll;
+    return _isAutoscroll;
 }
 
 - (NSInteger) selectedRow {
-    if (NS_EXTRA(NSMatrix, self)->_selectedIndex < 0 || _numberOfRows == 0 || _numberOfColumns == 0)
+    if (_selectedIndex < 0 || _numberOfRows == 0 || _numberOfColumns == 0)
         return -1;
 
-    return NS_EXTRA(NSMatrix, self)->_selectedIndex / _numberOfColumns;
+    return _selectedIndex / _numberOfColumns;
 }
 
 - (NSInteger) selectedColumn {
-    if (NS_EXTRA(NSMatrix, self)->_selectedIndex < 0 || _numberOfRows == 0 || _numberOfColumns == 0)
+    if (_selectedIndex < 0 || _numberOfRows == 0 || _numberOfColumns == 0)
         return -1;
 
-    return NS_EXTRA(NSMatrix, self)->_selectedIndex % _numberOfColumns;
+    return _selectedIndex % _numberOfColumns;
 }
 
 - selectedCell {
-    if (NS_EXTRA(NSMatrix, self)->_selectedIndex < 0)
+    if (_selectedIndex < 0)
         return nil;
 
     // FIX shouldn't need this check if _selectedIndex is kept in sync
-    if (NS_EXTRA(NSMatrix, self)->_selectedIndex >= [_cells count])
+    if (_selectedIndex >= [_cells count])
         return nil;
 
-    return [_cells objectAtIndex: NS_EXTRA(NSMatrix, self)->_selectedIndex];
+    return [_cells objectAtIndex: _selectedIndex];
 }
 
 - (NSArray *) selectedCells {
@@ -519,11 +562,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setTarget: target {
-    NS_EXTRA(NSMatrix, self)->_target = target;
+    _target = target;
 }
 
 - (void) setAction: (SEL) action {
-    NS_EXTRA(NSMatrix, self)->_action = action;
+    _action = action;
 }
 
 - (void) setDoubleAction: (SEL) action {
@@ -543,8 +586,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _deselectAllCells {
     NSUInteger i, count = [_cells count];
 
-    NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
-    NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
+    _selectedIndex = -1;
+    _keyCellIndex = -1;
 
     for (i = 0; i < count; i++)
         [[_cells objectAtIndex: i] setState: NSOffState];
@@ -632,6 +675,93 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _numberOfColumns++;
 }
 
+- (void) insertColumn: (NSInteger) column {
+    NSInteger i;
+
+    if (column < 0)
+        column = 0;
+    if (column > _numberOfColumns)
+        column = _numberOfColumns;
+
+    for (i = _numberOfRows - 1; i >= 0; i--) {
+        NSCell *cell = [self makeCellAtRow: i column: column];
+
+        [_cells insertObject: cell atIndex: i * _numberOfColumns + column];
+    }
+
+    _numberOfColumns++;
+}
+
+- (BOOL) autorecalculatesCellSize {
+    return _autorecalculatesCellSize;
+}
+
+- (void) setAutorecalculatesCellSize: (BOOL) flag {
+    _autorecalculatesCellSize = flag;
+}
+
+- (BOOL) isSelectionByRect {
+    return _selectionByRect;
+}
+
+- (void) setSelectionByRect: (BOOL) flag {
+    _selectionByRect = flag;
+}
+
+- (void) selectText: (id) sender {
+    NSCell *cell = [self keyCell];
+
+    if (cell == nil || ![cell isEditable]) {
+        NSInteger i, count = [_cells count];
+
+        cell = nil;
+        for (i = 0; i < count; i++) {
+            NSCell *check = [_cells objectAtIndex: i];
+
+            if ([check isEditable]) {
+                cell = check;
+                break;
+            }
+        }
+    }
+
+    if (cell != nil) {
+        _keyCellIndex = [_cells indexOfObjectIdenticalTo: cell];
+        [self _selectTextCell: cell];
+    }
+}
+
+- (void) sortUsingSelector: (SEL) comparator {
+    NSCell *selected = _selectedIndex >= 0 && _selectedIndex < [_cells count]
+                               ? [_cells objectAtIndex: _selectedIndex]
+                               : nil;
+    NSCell *key = _keyCellIndex >= 0 && _keyCellIndex < [_cells count]
+                          ? [_cells objectAtIndex: _keyCellIndex]
+                          : nil;
+    NSArray *sorted = [_cells sortedArrayUsingSelector: comparator];
+
+    [_cells setArray: sorted];
+    if (selected != nil)
+        _selectedIndex = [_cells indexOfObjectIdenticalTo: selected];
+    if (key != nil)
+        _keyCellIndex = [_cells indexOfObjectIdenticalTo: key];
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) textShouldBeginEditing: (NSText *) textObject {
+    if ([_delegate respondsToSelector: @selector(control:
+                                                 textShouldBeginEditing:)])
+        return [_delegate control: self textShouldBeginEditing: textObject];
+    return YES;
+}
+
+- (BOOL) textShouldEndEditing: (NSText *) textObject {
+    if ([_delegate respondsToSelector: @selector(control:
+                                                 textShouldEndEditing:)])
+        return [_delegate control: self textShouldEndEditing: textObject];
+    return YES;
+}
+
 - (void) removeColumn: (NSInteger) col {
     NSInteger i;
 
@@ -645,31 +775,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setKeyCell: cell {
-    NS_EXTRA(NSMatrix, self)->_keyCellIndex = [_cells indexOfObjectIdenticalTo: cell];
+    _keyCellIndex = [_cells indexOfObjectIdenticalTo: cell];
 }
 
 - (void) setMode: (NSMatrixMode) mode {
-    NS_EXTRA(NSMatrix, self)->_mode = mode;
+    _mode = mode;
 }
 
 - (void) setAllowsEmptySelection: (BOOL) flag {
-    NS_EXTRA(NSMatrix, self)->_allowsEmptySelection = flag;
-}
-
-- (BOOL) isSelectionByRect {
-    return NS_EXTRA(NSMatrix, self)->_selectionByRect;
-}
-
-- (void) setSelectionByRect: (BOOL) flag {
-    NS_EXTRA(NSMatrix, self)->_selectionByRect = flag;
+    _allowsEmptySelection = flag;
 }
 
 - (void) setTabKeyTraversesCells: (BOOL) flag {
-    NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells = flag;
+    _tabKeyTraversesCells = flag;
 }
 
 - (void) setAutosizesCells: (BOOL) flag {
-    NS_EXTRA(NSMatrix, self)->_autosizesCells = flag;
+    _autosizesCells = flag;
 }
 
 - (void) setCellSize: (NSSize) size {
@@ -681,7 +803,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setDrawsBackground: (BOOL) flag {
-    NS_EXTRA(NSMatrix, self)->_drawsBackground = flag;
+    _drawsBackground = flag;
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
@@ -692,18 +814,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setDrawsCellBackground: (BOOL) flag {
-    NS_EXTRA(NSMatrix, self)->_drawsCellBackground = flag;
+    _drawsCellBackground = flag;
 }
 
 - (void) setCellBackgroundColor: (NSColor *) color {
     color = [color retain];
-    [NS_EXTRA(NSMatrix, self)->_cellBackgroundColor release];
-    NS_EXTRA(NSMatrix, self)->_cellBackgroundColor = color;
+    [_cellBackgroundColor release];
+    _cellBackgroundColor = color;
     [self setNeedsDisplay: YES];
 }
 
 - (void) setAutoscroll: (BOOL) flag {
-    NS_EXTRA(NSMatrix, self)->_isAutoscroll = flag;
+    _isAutoscroll = flag;
 }
 
 - (void) selectCellAtRow: (NSInteger) row column: (NSInteger) column {
@@ -723,11 +845,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self willChangeValueForKey: @"selectedTag"];
     [self willChangeValueForKey: @"selectedIndex"];
     if (select == nil)
-        NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
+        _selectedIndex = -1;
     else
-        NS_EXTRA(NSMatrix, self)->_selectedIndex = [_cells indexOfObjectIdenticalTo: select];
+        _selectedIndex = [_cells indexOfObjectIdenticalTo: select];
 
-    NS_EXTRA(NSMatrix, self)->_keyCellIndex = NS_EXTRA(NSMatrix, self)->_selectedIndex;
+    _keyCellIndex = _selectedIndex;
     [self didChangeValueForKey: @"selectedIndex"];
     [self didChangeValueForKey: @"selectedTag"];
 }
@@ -815,8 +937,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self unlockFocus];
     [[self window] flushWindow];
 
-    NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
-    NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
+    _selectedIndex = -1;
+    _keyCellIndex = -1;
 }
 
 - (void) deselectSelectedCell {
@@ -832,21 +954,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [cell setState: NSOffState];
             [self drawCellAtRow: row column: column];
         }
-    NS_EXTRA(NSMatrix, self)->_selectedIndex = -1;
-    NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
-}
-
-// The intrinsic size of a matrix is that of its cells and the spacing between them, and none for a
-// matrix without cells.
-// QUIRK: not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2) of
-// a three-row radio matrix: intrinsic size = cell width x (rows x cell height + (rows - 1) x
-// spacing), and 0x0 for an empty matrix. Test: tests/appkit-matrix-intrinsic-size.m
-// (test_quirk_matrix_intrinsic_size)
-- (NSSize) intrinsicContentSize {
-    if (_numberOfRows <= 0 || _numberOfColumns <= 0)
-        return NSZeroSize;
-    return NSMakeSize(_numberOfColumns * _cellSize.width + (_numberOfColumns - 1) * _intercellSpacing.width,
-                      _numberOfRows * _cellSize.height + (_numberOfRows - 1) * _intercellSpacing.height);
+    _selectedIndex = -1;
+    _keyCellIndex = -1;
 }
 
 - (void) sizeToCells {
@@ -999,7 +1108,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self selectCell: cell];
 
     NSText *editor = [[self window] fieldEditor: YES forObject: self];
-    NS_EXTRA(NSControl, self)->_currentEditor = [[cell setUpFieldEditorAttributes: editor] retain];
+    _currentEditor = [[cell setUpFieldEditorAttributes: editor] retain];
 }
 
 - (void) _selectTextCell: (NSCell *) cell {
@@ -1015,7 +1124,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self _fieldEditCell: cell row: row column: column];
     [cell selectWithFrame: cellFrame
                    inView: self
-                   editor: NS_EXTRA(NSControl, self)->_currentEditor
+                   editor: _currentEditor
                  delegate: self
                     start: 0
                    length: [[cell stringValue] length]];
@@ -1031,7 +1140,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self _fieldEditCell: cell row: row column: column];
     [cell editWithFrame: cellFrame
                  inView: self
-                 editor: NS_EXTRA(NSControl, self)->_currentEditor
+                 editor: _currentEditor
                delegate: self
                   event: event];
 }
@@ -1119,8 +1228,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                               inRect: cellFrame
                               ofView: self
                         untilMouseUp: NO]) {
-                NS_EXTRA(NSMatrix, self)->_selectedIndex = [_cells indexOfObjectIdenticalTo: cell];
-                NS_EXTRA(NSMatrix, self)->_keyCellIndex = NS_EXTRA(NSMatrix, self)->_selectedIndex;
+                _selectedIndex = [_cells indexOfObjectIdenticalTo: cell];
+                _keyCellIndex = _selectedIndex;
                 [cell highlight: NO withFrame: cellFrame inView: self];
                 [self unlockFocus];
                 break;
@@ -1253,8 +1362,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInteger row, column;
     BOOL sendAction = NO;
 
-    // In list mode a click selects cells and does not start editing one, even if it is editable.
-    if ([self mode] != NSListModeMatrix && [self getRow: &row column: &column forPoint: point]) {
+    if ([self getRow: &row column: &column forPoint: point]) {
         NSCell *cell = [self cellAtRow: row column: column];
 
         if ([cell isEditable]) {
@@ -1299,9 +1407,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL selectNextKeyView = YES;
 
     if ([self tabKeyTraversesCells] && [self mode] != NSRadioModeMatrix) {
-        NS_EXTRA(NSMatrix, self)->_keyCellIndex++;
-        if (NS_EXTRA(NSMatrix, self)->_keyCellIndex >= [_cells count])
-            NS_EXTRA(NSMatrix, self)->_keyCellIndex = [_cells count] - 1;
+        _keyCellIndex++;
+        if (_keyCellIndex >= [_cells count])
+            _keyCellIndex = [_cells count] - 1;
         else
             selectNextKeyView = NO;
 
@@ -1316,9 +1424,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL selectPreviousKeyView = YES;
 
     if ([self tabKeyTraversesCells] && [self mode] != NSRadioModeMatrix) {
-        NS_EXTRA(NSMatrix, self)->_keyCellIndex--;
-        if (NS_EXTRA(NSMatrix, self)->_keyCellIndex < 0)
-            NS_EXTRA(NSMatrix, self)->_keyCellIndex = 0;
+        _keyCellIndex--;
+        if (_keyCellIndex < 0)
+            _keyCellIndex = 0;
         else
             selectPreviousKeyView = NO;
 
@@ -1459,19 +1567,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     if (movement == NSTabTextMovement) {
 
-        NS_EXTRA(NSMatrix, self)->_keyCellIndex++;
-        if (NS_EXTRA(NSMatrix, self)->_keyCellIndex >= [_cells count]) {
+        _keyCellIndex++;
+        if (_keyCellIndex >= [_cells count]) {
             NSView *next = [self nextValidKeyView];
 
-            NS_EXTRA(NSMatrix, self)->_keyCellIndex = 0;
+            _keyCellIndex = 0;
 
             if (next != nil) {
                 [[self window] makeFirstResponder: next];
                 return;
             }
         }
-        if (NS_EXTRA(NSMatrix, self)->_keyCellIndex >= [_cells count])
-            NS_EXTRA(NSMatrix, self)->_keyCellIndex = -1;
+        if (_keyCellIndex >= [_cells count])
+            _keyCellIndex = -1;
 
         [self _selectTextCell: [self keyCell]];
     }
@@ -1482,11 +1590,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation NSMatrix (Bindings)
 
 - (NSInteger) _selectedIndex {
-    return NS_EXTRA(NSMatrix, self)->_selectedIndex;
+    return _selectedIndex;
 }
 
 - (void) _setSelectedIndex: (NSInteger) index {
-    if (NS_EXTRA(NSMatrix, self)->_selectedIndex != index) {
+    if (_selectedIndex != index) {
         if (index < [_cells count]) {
             NSCell *cell = [_cells objectAtIndex: index];
             [self selectCell: cell];
@@ -1499,21 +1607,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 - (void) _setSelectedTag: (NSInteger) selectedTag {
     [self selectCellWithTag: selectedTag];
-}
-
-// QUIRK: private selector, not in the public NSMatrix or NSBrowser headers. On macOS the view that shows a browser column answers -browser
-// with the NSBrowser it belongs to (observed: NSBrowserTableView, the column view of an item based browser, on macOS 26.7.3 and Mac OS X
-// 10.14.4; the matrix of a matrix based browser does not answer it there). Here the column of a browser is an NSMatrix, so the matrix
-// answers it: the nearest NSBrowser up the superview chain, or nil for a matrix that is not in a browser. Applications that drive the
-// columns of a browser send it to every column view. Evidence tier 2 (black-box runtime lookup of the selector on both Macs).
-// Test: appkit-matrix-browser
-- (NSBrowser *) browser {
-    NSView *view;
-
-    for (view = [self superview]; view != nil; view = [view superview])
-        if ([view isKindOfClass: [NSBrowser class]])
-            return (NSBrowser *) view;
-    return nil;
 }
 
 @end

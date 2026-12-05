@@ -18,13 +18,12 @@ NSString *const kCAValueFunctionRotateZ = @"kCAValueFunctionRotateZ";
 @implementation CAValueFunction
 
 - initWithName: (NSString *) name {
-    NS_EXTRA(CAValueFunction, self)->_name = [name copy];
+    _name = [name copy];
     return self;
 }
 
 - (void) dealloc {
-    [NS_EXTRA(CAValueFunction, self)->_name release];
-    NS_EXTRA_FREE(CAValueFunction, self);
+    [_name release];
     [super dealloc];
 }
 
@@ -33,7 +32,7 @@ NSString *const kCAValueFunctionRotateZ = @"kCAValueFunctionRotateZ";
 }
 
 - (NSString *) name {
-    return NS_EXTRA(CAValueFunction, self)->_name;
+    return _name;
 }
 
 @end

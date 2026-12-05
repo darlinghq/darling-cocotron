@@ -29,22 +29,13 @@ void CGPDFPageRelease(CGPDFPageRef self) {
     [self release];
 }
 
-size_t CGPDFPageGetPageNumber(CGPDFPageRef self) {
-    return self ? (size_t)[self pageNumber] + 1 : 0;
-}
-
 CGRect CGPDFPageGetBoxRect(CGPDFPageRef self, CGPDFBox box) {
     CGRect result;
 
-    if (![self getRect: &result forBox: (O2PDFBox)box])
+    if (![self getRect: &result forBox: box])
         result = CGRectZero;
 
     return result;
-}
-
-// The page's own dictionary, not retained for the caller; NULL for a NULL page.
-CGPDFDictionaryRef CGPDFPageGetDictionary(CGPDFPageRef page) {
-    return (CGPDFDictionaryRef)[(O2PDFPage *)page dictionary];
 }
 
 CGAffineTransform CGPDFPageGetDrawingTransform(CGPDFPageRef self, CGPDFBox box,
@@ -53,9 +44,5 @@ CGAffineTransform CGPDFPageGetDrawingTransform(CGPDFPageRef self, CGPDFBox box,
                                                bool preserveAspectRatio)
 {
     return CGAffineTransformFromO2(O2PDFPageGetDrawingTransform(
-            (O2PDFPageRef)self, (O2PDFBox)box, rect, clockwiseDegrees, preserveAspectRatio));
-}
-
-int CGPDFPageGetRotationAngle(CGPDFPageRef self) {
-    return [(O2PDFPage *)self rotationAngle];
+            (O2PDFPageRef)self, box, rect, clockwiseDegrees, preserveAspectRatio));
 }

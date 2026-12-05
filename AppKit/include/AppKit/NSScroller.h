@@ -17,34 +17,31 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
 
-NS_ASSUME_NONNULL_BEGIN
-
-typedef NS_ENUM(NSUInteger, NSScrollerPart) {
+typedef enum {
     NSScrollerNoPart = 0,
-    NSScrollerDecrementPage = 1,
-    NSScrollerKnob = 2,
-    NSScrollerIncrementPage = 3,
-    NSScrollerDecrementLine = 4,
-    NSScrollerIncrementLine = 5,
-    NSScrollerKnobSlot = 6,
-};
+    NSScrollerIncrementLine,
+    NSScrollerDecrementLine,
+    NSScrollerIncrementPage,
+    NSScrollerDecrementPage,
+    NSScrollerKnob,
+    NSScrollerKnobSlot
+} NSScrollerPart;
 
-typedef NS_ENUM(NSUInteger, NSScrollerArrow) {
+typedef enum {
     NSScrollerIncrementArrow,
     NSScrollerDecrementArrow
-};
+} NSScrollerArrow;
 
-typedef NS_ENUM(NSUInteger, NSScrollArrowPosition) {
+typedef enum {
     NSScrollerArrowsMaxEnd = 0,
     NSScrollerArrowsMinEnd = 1,
     NSScrollerArrowsNone = 2,
     NSScrollerArrowsDefaultSetting = NSScrollerArrowsMaxEnd,
-};
+} NSScrollArrowPosition;
 
-typedef NS_ENUM(NSUInteger, NSUsableScrollerParts) {
+enum {
     NSNoScrollerParts = 0,
     NSOnlyScrollerArrows = 1,
     NSAllScrollerParts = 2,
@@ -55,52 +52,45 @@ typedef NS_ENUM(NSInteger, NSScrollerStyle) {
     NSScrollerStyleOverlay,
 };
 
+typedef NSUInteger NSUsableScrollerParts;
+
 typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
     NSScrollerKnobStyleDefault = 0,
     NSScrollerKnobStyleDark = 1,
-    NSScrollerKnobStyleLight = 2,
+    NSScrollerKnobStyleLight = 2
 };
 
-// Legacy ObjC ABI (i386): instance size must stay 0x78, Apple's; the ivars
-// before the extras sit at Apple's offsets. Add new state to the extra
-// struct, never as an ivar.
 @interface NSScroller : NSControl {
+    id _target;
+    SEL _action;
+    struct {
+        unsigned isHoriz : 1;
+        NSUsableScrollerParts partsUsable : 2;
+    } sFlags;
+
     float _floatValue;
     CGFloat _knobProportion;
-    NS_LEGACY_IVAR_PAD(_NSScrollerReserved1, 16)
-    NS_EXTRA_IVARS_BEGIN(NSScroller)
-        id _target;
-        SEL _action;
-        struct {
-            unsigned isHoriz : 1;
-            NSUsableScrollerParts partsUsable : 2;
-        } sFlags;
+    NSScrollArrowPosition _arrowsPosition;
+    NSControlSize _controlSize;
 
-        NSScrollArrowPosition _arrowsPosition;
-        NSControlSize _controlSize;
+    NSScrollerPart _hitPart;
+    BOOL _isEnabled;
+    BOOL _isHighlighted;
 
-        NSScrollerPart _hitPart;
-        BOOL _isEnabled;
-        BOOL _isHighlighted;
-
-        NSScrollerStyle _scrollerStyle;
-        NSScrollerKnobStyle _knobStyle;
-        NSControlTint _controlTint;
-    NS_EXTRA_IVARS_END(NSScroller)
+    NSScrollerStyle _scrollerStyle;
+    NSScrollerKnobStyle _knobStyle;
+    NSControlTint _controlTint;
 }
 
 + (CGFloat) scrollerWidth;
 + (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize
                           scrollerStyle: (NSScrollerStyle) scrollerStyle;
++ (BOOL) isCompatibleWithOverlayScrollers;
 
-- (NSControlTint) controlTint;
-- (void) setControlTint: (NSControlTint) tint;
 - (CGFloat) knobProportion;
-- (void) setKnobProportion: (CGFloat) proportion;
 - (NSScrollArrowPosition) arrowsPosition;
 - (NSControlSize) controlSize;
 - (NSScrollerStyle) scrollerStyle;
-- (NSScrollerKnobStyle) knobStyle;
 + (NSScrollerStyle) preferredScrollerStyle;
 
 - (void) setFloatValue: (float) zeroToOneValue
@@ -108,7 +98,11 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 - (void) setArrowsPosition: (NSScrollArrowPosition) position;
 - (void) setControlSize: (NSControlSize) value;
 - (void) setScrollerStyle: (NSScrollerStyle) style;
+- (void) setKnobProportion: (CGFloat) proportion;
+- (NSScrollerKnobStyle) knobStyle;
 - (void) setKnobStyle: (NSScrollerKnobStyle) style;
+- (NSControlTint) controlTint;
+- (void) setControlTint: (NSControlTint) tint;
 
 - (NSRect) rectForPart: (NSScrollerPart) part;
 - (void) checkSpaceForParts;
@@ -127,7 +121,3 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 - (void) trackScrollButtons: (NSEvent *) event;
 
 @end
-
-APPKIT_EXPORT NSNotificationName const NSPreferredScrollerStyleDidChangeNotification;
-
-NS_ASSUME_NONNULL_END

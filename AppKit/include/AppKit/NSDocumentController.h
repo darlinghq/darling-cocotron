@@ -18,23 +18,17 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSUserInterfaceValidation.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
 @class NSDocument, NSOpenPanel, NSWindow, NSMenuItem;
 
-// Legacy ObjC ABI (i386): instance size must stay 0x18, Apple's; an
-// application's subclass is laid out right after it. New state goes to a
-// side structure, never to a larger ivar block.
 @interface NSDocumentController : NSObject <NSCoding> {
     NSMutableArray *_documents;
     NSArray *_fileTypes;
     NSTimeInterval _autosavingDelay;
-    NS_LEGACY_IVAR_PAD(_NSDocumentControllerReserved1, 4)
 }
 
 + sharedDocumentController;
-+ (BOOL) shouldCreateUI;
 
 - init;
 
@@ -53,7 +47,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) addDocument: (NSDocument *) document;
 - (void) removeDocument: (NSDocument *) document;
 - documentForURL: (NSURL *) url;
-- (id) documentForFileName: (NSString *) fileName;
 
 - currentDocument;
 - (NSString *) currentDirectory;
@@ -78,10 +71,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - openDocumentWithContentsOfURL: (NSURL *) url
                         display: (BOOL) display
                           error: (NSError **) error;
-// Opens synchronously, then calls the handler.
+
 - (void) openDocumentWithContentsOfURL: (NSURL *) url
-                               display: (BOOL) display
-                     completionHandler: (void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error)) completionHandler;
+                               display: (BOOL) displayDocument
+                     completionHandler: (void (^)(NSDocument *document,
+                                                  BOOL documentWasAlreadyOpen,
+                                                  NSError *error)) completionHandler;
+- openDocumentWithContentsOfURL: (NSURL *) url display: (BOOL) display;
+- (void) beginOpenPanelWithCompletionHandler: (void (^)(NSArray *urls)) handler;
 
 - (BOOL) reopenDocumentForURL: (NSURL *) url
             withContentsOfURL: (NSURL *) contentsUL
@@ -95,7 +92,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                   cancellable: (BOOL) cancellable
                                      delegate: delegate
                          didReviewAllSelector: (SEL) selector
-                                         info: (void *) info;
+                                  contextInfo: (void *) info;
 
 - (NSError *) willPresentError: (NSError *) error;
 - (BOOL) presentError: (NSError *) error;
@@ -109,20 +106,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                  forTypes: (NSArray *) extensions;
 - (NSArray *) fileNamesFromRunningOpenPanel;
 - (NSArray *) URLsFromRunningOpenPanel;
-// Presents an open panel for the types of the document types and calls the handler with the
-// chosen URLs, or nil. Runs -runModalOpenPanel:forTypes: when only that is overridden.
-- (void) beginOpenPanelWithCompletionHandler: (void (^)(NSArray<NSURL *> *_Nullable urls)) completionHandler;
-// Shows the (non-modal) panel for the types, which can be content type identifiers or
-// extensions, and calls the handler with how it was dismissed. Override to customize the panel.
-- (void) beginOpenPanel: (NSOpenPanel *) openPanel
-               forTypes: (nullable NSArray<NSString *> *) types
-      completionHandler: (void (^)(NSInteger result)) completionHandler;
 
 - (NSArray *) recentDocumentURLs;
-- (NSArray *) _recentDocumentURLsForKey: (NSString *) key;
 - (unsigned) maximumRecentDocumentCount;
 - (void) noteNewRecentDocumentURL: (NSURL *) url;
-- (void) _noteNewRecentDocumentURL: (NSURL *) url forKey: (NSString *) key;
 - (void) noteNewRecentDocument: (NSDocument *) document;
 - (void) clearRecentDocuments: sender;
 
@@ -132,21 +119,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) validateMenuItem: (NSMenuItem *) item;
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item;
-- (BOOL) shouldCreateUI;
 
 // deprecated
 - (BOOL) closeAllDocuments;
 - (BOOL) reviewUnsavedDocumentsWithAlertTitle: (NSString *) title
                                   cancellable: (BOOL) cancellable;
 
-@end
-
-@interface NSDocumentController (NSDocumentDuplication)
-// Opens the contents as a new untitled document (added and shown), or returns
-// nil with an error. The contents are read into memory, so copying makes no
-// difference, and the display name isn't used.
-- (id) duplicateDocumentWithContentsOfURL: (NSURL *) url
-                                  copying: (BOOL) duplicateByCopying
-                              displayName: (NSString *) displayNameOrNil
-                                    error: (NSError **) error;
 @end

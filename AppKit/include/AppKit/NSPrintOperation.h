@@ -18,25 +18,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
-#import <AppKit/AppKitIvarLayout.h>
 
-@class NSPrintInfo, NSPrintPanel, NSView, NSGraphicsContext;
+@class NSPrintInfo, NSPrintPanel, NSView, NSGraphicsContext, NSWindow;
 
-typedef NS_ENUM(NSInteger, NSPrintingPageOrder) {
-    NSDescendingPageOrder = -1,
-    NSSpecialPageOrder = 0,
-    NSAscendingPageOrder = 1,
-    NSUnknownPageOrder = 2,
-};
-
-typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
-    NSPrintRenderingQualityBest,
-    NSPrintRenderingQualityResponsive,
-};
-
-#define _NS_SIDE_NSPrintOperation 0, 1,
 @interface NSPrintOperation : NSObject {
-    NS_EXTRA_IVARS_BEGIN(NSPrintOperation)
     NSView *_view;
     NSPrintInfo *_printInfo;
     NSView *_accessoryView;
@@ -46,16 +31,12 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
     NSGraphicsContext *_context;
     NSRect _insideRect;
     NSMutableData *_mutableData;
-    NSString *_path;
     int _type;
     BOOL _showsPrintProgressPanel;
     NSString *_jobTitle;
-    BOOL _printCorePageOpen;
-    NS_SIDE_IVARS_END(NSPrintOperation)
 }
 
-// The operation running on the calling thread.
-@property(class, retain) NSPrintOperation *currentOperation;
++ (NSPrintOperation *) currentOperation;
 
 + (NSPrintOperation *) printOperationWithView: (NSView *) view;
 + (NSPrintOperation *) printOperationWithView: (NSView *) view
@@ -66,10 +47,6 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
 + (NSPrintOperation *) PDFOperationWithView: (NSView *) view
                                  insideRect: (NSRect) rect
                                      toData: (NSMutableData *) data
-                                  printInfo: (NSPrintInfo *) printInfo;
-+ (NSPrintOperation *) PDFOperationWithView: (NSView *) view
-                                 insideRect: (NSRect) rect
-                                     toPath: (NSString *) path
                                   printInfo: (NSPrintInfo *) printInfo;
 + (NSPrintOperation *) EPSOperationWithView: (NSView *) view
                                  insideRect: (NSRect) rect
@@ -82,6 +59,15 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
 - (BOOL) isCopyingOperation;
 
 - (void) setAccessoryView: (NSView *) view;
+- (NSView *) accessoryView;
+
+- (NSString *) jobTitle;
+- (void) setJobTitle: (NSString *) title;
+- (void) setPrintInfo: (NSPrintInfo *) printInfo;
+- (void) runOperationModalForWindow: (NSWindow *) window
+                           delegate: (id) delegate
+                     didRunSelector: (SEL) didRunSelector
+                        contextInfo: (void *) contextInfo;
 
 - (NSView *) view;
 - (NSPrintInfo *) printInfo;
@@ -100,24 +86,4 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
 
 - (BOOL) runOperation;
 
-@end
-
-@interface NSPrintOperation (NSJobTitle)
-// Title of the print job (stored; the printing backend doesn't use it).
-- (NSString *) jobTitle;
-- (void) setJobTitle: (NSString *) title;
-@end
-
-@class NSWindow;
-
-@interface NSPrintOperation (NSPrintOperationModal)
-// Deprecated: sets both showsPrintPanel and showsProgressPanel.
-- (void) setShowPanels: (BOOL) flag;
-- (BOOL) showPanels;
-// Runs the operation modally (not as a sheet), then sends didRunSelector
-// (printOperationDidRun:success:contextInfo:) to the delegate.
-- (void) runOperationModalForWindow: (NSWindow *) docWindow
-                           delegate: (id) delegate
-                     didRunSelector: (SEL) didRunSelector
-                        contextInfo: (void *) contextInfo;
 @end

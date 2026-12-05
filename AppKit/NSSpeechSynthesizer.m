@@ -18,34 +18,114 @@
 */
 
 #import <AppKit/NSSpeechSynthesizer.h>
-#import <Foundation/NSArray.h>
 
 NSVoiceGenderName const NSVoiceGenderFemale = @"VoiceGenderFemale";
 NSVoiceGenderName const NSVoiceGenderMale = @"VoiceGenderMale";
 
 NSVoiceAttributeKey const NSVoiceName = @"VoiceName";
 NSVoiceAttributeKey const NSVoiceGender = @"VoiceGender";
-NSVoiceAttributeKey const NSVoiceDemoText = @"VoiceDemoText";
 NSVoiceAttributeKey const NSVoiceLocaleIdentifier = @"VoiceLocaleIdentifier";
 
 NSSpeechPropertyKey const NSSpeechRateProperty = @"rate";
 NSSpeechPropertyKey const NSSpeechPitchBaseProperty = @"pbas";
 NSSpeechPropertyKey const NSSpeechVolumeProperty = @"volm";
 
+static NSString *const NSSpeechVoiceIdentifierPrefix =
+        @"com.apple.speech.synthesis.voice.";
+
 @implementation NSSpeechSynthesizer
 
-// There is no speech synthesizer, so there are no voices.
-
-+ (NSArray<NSString *> *) availableVoices {
-    return [NSArray array];
++ (NSArray *) availableVoices {
+    return [NSArray arrayWithObject: [self defaultVoice]];
 }
 
-+ (NSString *) defaultVoice {
-    return nil;
++ (NSSpeechSynthesizerVoiceName) defaultVoice {
+    return [NSSpeechVoiceIdentifierPrefix stringByAppendingString: @"Alex"];
 }
 
-+ (NSDictionary<NSVoiceAttributeKey, id> *) attributesForVoice: (NSString *) voice {
-    return nil;
++ (NSDictionary *) attributesForVoice: (NSSpeechSynthesizerVoiceName) voice {
+    if (voice == nil || ![[self availableVoices] containsObject: voice]) {
+        return nil;
+    }
+    NSString *name = [voice hasPrefix: NSSpeechVoiceIdentifierPrefix]
+                             ? [voice substringFromIndex:
+                                              [NSSpeechVoiceIdentifierPrefix
+                                                      length]]
+                             : voice;
+    return [NSDictionary
+            dictionaryWithObjectsAndKeys: name, NSVoiceName,
+                                          NSVoiceGenderMale, NSVoiceGender,
+                                          @"en_US", NSVoiceLocaleIdentifier,
+                                          voice, @"VoiceIdentifier", nil];
+}
+
+- (instancetype) init {
+    return [self initWithVoice: nil];
+}
+
+- (instancetype) initWithVoice: (NSSpeechSynthesizerVoiceName) voice {
+    if ((self = [super init])) {
+        _voice = [(voice != nil ? voice : [[self class] defaultVoice]) copy];
+        _rate = 175.0f;
+        _volume = 1.0f;
+    }
+    return self;
+}
+
+- (void) dealloc {
+    [_voice release];
+    [super dealloc];
+}
+
+- (id<NSSpeechSynthesizerDelegate>) delegate {
+    return _delegate;
+}
+
+- (void) setDelegate: (id<NSSpeechSynthesizerDelegate>) delegate {
+    _delegate = delegate;
+}
+
+- (float) rate {
+    return _rate;
+}
+
+- (void) setRate: (float) rate {
+    _rate = rate;
+}
+
+- (float) volume {
+    return _volume;
+}
+
+- (void) setVolume: (float) volume {
+    _volume = MIN(MAX(volume, 0.0f), 1.0f);
+}
+
+- (NSSpeechSynthesizerVoiceName) voice {
+    return _voice;
+}
+
+- (BOOL) setVoice: (NSSpeechSynthesizerVoiceName) voice {
+    if (voice == nil) {
+        voice = [[self class] defaultVoice];
+    }
+    if (![[[self class] availableVoices] containsObject: voice]) {
+        return NO;
+    }
+    if (voice != _voice) {
+        [_voice release];
+        _voice = [voice copy];
+    }
+    return YES;
+}
+
+/* Darling has no speech engine: nothing can be spoken, so report that
+   speaking did not start. */
+- (BOOL) startSpeakingString: (NSString *) text {
+    return NO;
+}
+
+- (void) stopSpeaking {
 }
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector

@@ -18,10 +18,14 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
+#import <Foundation/NSGeometry.h>
+#import <Foundation/NSArray.h>
 
-typedef NSString *NSSharingServiceName NS_EXTENSIBLE_STRING_ENUM;
+@class NSImage, NSView;
+@protocol NSSharingServiceDelegate, NSSharingServicePickerDelegate;
+
+typedef NSString *NSSharingServiceName;
 
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameAddToIPhoto;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameAddToSafariReadingList;
@@ -31,86 +35,62 @@ APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameComposeMessage;
 /* Deprecated */
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNamePostOnFacebook;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNamePostOnLinkedIn;
-APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameSendViaAirDrop;
-APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameCloudSharing;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNamePostOnSinaWeibo;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNamePostOnTencentWeibo;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNamePostOnTwitter;
 
-@class NSImage, NSArray, NSMenu, NSView;
-@protocol NSSharingServiceDelegate, NSSharingServicePickerDelegate;
-
-typedef NS_ENUM(NSInteger, NSSharingContentScope) {
-    NSSharingContentScopeItem,
-    NSSharingContentScopePartial,
-    NSSharingContentScopeFull,
-};
-
 @interface NSSharingService : NSObject {
-    NS_EXTRA_IVARS_BEGIN(NSSharingService)
+    id<NSSharingServiceDelegate> _delegate;
     NSString *_title;
+    NSString *_subject;
+    NSString *_accountName;
     NSImage *_image;
     NSImage *_alternateImage;
-    NSString *_menuItemTitle;
-    id <NSSharingServiceDelegate> _delegate;
-    void (^_handler)(void);
-    NS_EXTRA_IVARS_END(NSSharingService)
 }
 
-@property (readonly, copy) NSString *title;
-@property (readonly, retain) NSImage *image;
-@property (readonly, retain) NSImage *alternateImage;
-@property (copy) NSString *menuItemTitle;
-@property (assign) id <NSSharingServiceDelegate> delegate;
++ (NSArray *) sharingServicesForItems: (NSArray *) items;
 
-+ (NSArray<NSSharingService *> *) sharingServicesForItems: (NSArray *) items;
-+ (NSSharingService *) sharingServiceNamed: (NSSharingServiceName) serviceName;
-
-- (instancetype) initWithTitle: (NSString *) title image: (NSImage *) image alternateImage: (NSImage *) alternateImage handler: (void (^)(void)) block;
-- (BOOL) canPerformWithItems: (NSArray *) items;
+- (id<NSSharingServiceDelegate>) delegate;
+- (void) setDelegate: (id<NSSharingServiceDelegate>) delegate;
+- (NSString *) title;
+- (NSImage *) image;
+- (NSImage *) alternateImage;
+- (NSString *) subject;
+- (void) setSubject: (NSString *) subject;
+- (NSString *) accountName;
 - (void) performWithItems: (NSArray *) items;
 
 @end
 
 @interface NSSharingServicePicker : NSObject {
-    NS_EXTRA_IVARS_BEGIN(NSSharingServicePicker)
+    id<NSSharingServicePickerDelegate> _delegate;
     NSArray *_items;
-    id <NSSharingServicePickerDelegate> _delegate;
-    NSMenu *_presentedMenu;
-    NSUInteger _showGeneration;
-    NS_EXTRA_IVARS_END(NSSharingServicePicker)
 }
 
-@property (assign) id <NSSharingServicePickerDelegate> delegate;
-
+- (id<NSSharingServicePickerDelegate>) delegate;
+- (void) setDelegate: (id<NSSharingServicePickerDelegate>) delegate;
 - (instancetype) initWithItems: (NSArray *) items;
-- (NSMenu *) menu;
-- (void) showRelativeToRect: (NSRect) rect ofView: (NSView *) view preferredEdge: (NSRectEdge) preferredEdge;
-- (void) close;
+- (void) showRelativeToRect: (NSRect) rect
+                     ofView: (NSView *) view
+              preferredEdge: (NSRectEdge) preferredEdge;
 
 @end
 
 @protocol NSSharingServiceDelegate <NSObject>
-
 @optional
-- (void) sharingService: (NSSharingService *) sharingService willShareItems: (NSArray *) items;
-- (void) sharingService: (NSSharingService *) sharingService didFailToShareItems: (NSArray *) items error: (NSError *) error;
-- (void) sharingService: (NSSharingService *) sharingService didShareItems: (NSArray *) items;
-
+- (void) sharingService: (NSSharingService *) sharingService
+         willShareItems: (NSArray *) items;
+- (void) sharingService: (NSSharingService *) sharingService
+    didFailToShareItems: (NSArray *) items
+                  error: (NSError *) error;
+- (void) sharingService: (NSSharingService *) sharingService
+          didShareItems: (NSArray *) items;
 @end
 
 @protocol NSSharingServicePickerDelegate <NSObject>
-
 @optional
-// ObjC spellings of the Swift names in the NSSharingServicePickerDelegate reference.
-- (NSArray<NSSharingService *> *) sharingServicePicker: (NSSharingServicePicker *) picker
-                               sharingServicesForItems: (NSArray *) items
-                               proposedSharingServices: (NSArray<NSSharingService *> *) proposedServices;
-- (id <NSSharingServiceDelegate>) sharingServicePicker: (NSSharingServicePicker *) picker
-                             delegateForSharingService: (NSSharingService *) service;
-- (void) sharingServicePicker: (NSSharingServicePicker *) picker
+- (void) sharingServicePicker: (NSSharingServicePicker *) sharingServicePicker
       didChooseSharingService: (NSSharingService *) service;
-
 @end
 
 // @interface NSItemProvider (NSCloudKitSharing)

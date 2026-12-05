@@ -18,18 +18,17 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreFoundation/CFBase.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
-NS_ASSUME_NONNULL_BEGIN
-
 #define NSVariableStatusItemLength (-1)
 #define NSSquareStatusItemLength (-2)
 
-@class NSStatusItem;
+@class NSStatusItem, Win32Window;
 
 @interface NSStatusBar : NSObject {
     NSMutableArray *_statusItems;
-    NS_LEGACY_IVAR_PAD(_NSStatusBarReserved, 12)
+#ifdef WIN32
+    Win32Window *_fakeWindow;
+#endif
 }
 + (NSStatusBar *) systemStatusBar;
 
@@ -38,5 +37,3 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSStatusItem *) statusItemWithLength: (CGFloat) length;
 - (CGFloat) thickness;
 @end
-
-NS_ASSUME_NONNULL_END

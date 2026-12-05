@@ -23,16 +23,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 typedef O2ColorSpace *O2ColorSpaceRef;
 
-#import <Onyx2D/O2ColorConversion.h>
-#import <CoreFoundation/CFData.h>
 #import <Onyx2D/O2Function.h>
 
 typedef enum {
     kO2RenderingIntentDefault,
     kO2RenderingIntentAbsoluteColorimetric,
     kO2RenderingIntentRelativeColorimetric,
-    kO2RenderingIntentPerceptual,
     kO2RenderingIntentSaturation,
+    kO2RenderingIntentPerceptual,
 } O2ColorRenderingIntent;
 
 typedef enum {
@@ -48,9 +46,8 @@ typedef enum {
 @interface O2ColorSpace : NSObject <NSCopying> {
     O2ColorSpaceModel _type;
     BOOL _isPlatformRGB;
+    BOOL _isDeviceDependent;
     CFStringRef _name;
-    O2ColorSpace *_patternBase;
-    CFDataRef _iccData;
 }
 
 - (O2ColorSpaceModel) type;
@@ -62,37 +59,15 @@ O2ColorSpaceRef O2ColorSpaceCreateDeviceGray(void);
 O2ColorSpaceRef O2ColorSpaceCreateDeviceRGB(void);
 O2ColorSpaceRef O2ColorSpaceCreateDeviceCMYK(void);
 O2ColorSpaceRef O2ColorSpaceCreatePattern(O2ColorSpaceRef baseSpace);
-O2ColorSpaceRef O2ColorSpaceCreateIndexed(O2ColorSpaceRef baseSpace, size_t lastIndex, const unsigned char *colorTable);
 O2ColorSpaceRef O2ColorSpaceCreateDeviceN(const char **names,
                                           O2ColorSpaceRef alternateSpace,
                                           O2FunctionRef tintTransform);
 
 O2ColorSpaceRef O2ColorSpaceCreatePlatformRGB(void);
 BOOL O2ColorSpaceIsPlatformRGB(O2ColorSpaceRef self);
-
-// The colorimetric profile of a named color space (see O2ColorConversion.h);
-// NO for device, indexed, pattern and DeviceN spaces and for names without one.
-BOOL O2ColorSpaceGetColorProfile(O2ColorSpaceRef self, O2ColorProfile *profile);
-
-// The ICC profile of a space: the profile it was created from, or a
-// synthesized one for the named spaces with a colorimetric profile; NULL for
-// every other space.
-CFDataRef O2ColorSpaceCopyICCData(O2ColorSpaceRef self);
-
-// A space for an ICC profile (gray, RGB or CMYK data color space). A profile
-// that is the one of a named space gives that space; any other is kept as is
-// (so it can be copied back) and its colors are treated as device colors of
-// the same model. NULL when the data is not a usable ICC profile.
-O2ColorSpaceRef O2ColorSpaceCreateWithICCData(CFDataRef profile);
+BOOL O2ColorSpaceIsDeviceDependent(O2ColorSpaceRef self);
 
 size_t O2ColorSpaceGetNumberOfComponents(O2ColorSpaceRef self);
-
-// The space an indexed space picks its colors from, or the underlying space of a pattern space; NULL for other spaces.
-O2ColorSpaceRef O2ColorSpaceGetBaseColorSpace(O2ColorSpaceRef self);
-// The number of entries in an indexed space's table; 0 for other spaces.
-size_t O2ColorSpaceGetColorTableCount(O2ColorSpaceRef self);
-// Copies the table of an indexed space (entries times the base's components bytes); does nothing for other spaces.
-void O2ColorSpaceGetColorTable(O2ColorSpaceRef self, unsigned char *table);
 
 O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self);
 
@@ -101,7 +76,6 @@ O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self);
 - (BOOL) isEqualToColorSpace: (O2ColorSpaceRef) other;
 
 O2ColorSpaceRef O2ColorSpaceCreateWithName(CFStringRef name);
-CFStringRef O2ColorSpaceGetName(O2ColorSpaceRef colorSpace);
 
 @end
 

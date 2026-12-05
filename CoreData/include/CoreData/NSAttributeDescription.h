@@ -30,7 +30,6 @@ typedef enum {
     NSBooleanAttributeType = 800,
     NSDateAttributeType = 900,
     NSBinaryDataAttributeType = 1000,
-    NSURIAttributeType = 1200,
     NSTransformableAttributeType = 1800
 } NSAttributeType;
 
@@ -39,6 +38,7 @@ typedef enum {
     NSString *_valueClassName;
     id _defaultValue;
     NSString *_valueTransformerName;
+    BOOL _darlingAllowsExternalBinaryDataStorage;
 }
 
 - (NSString *) attributeValueClassName;
@@ -48,5 +48,10 @@ typedef enum {
 
 - (void) setAttributeType: (NSAttributeType) value;
 - (void) setDefaultValue: (id) value;
+
+- (NSString *) valueTransformerName;
+- (void) setValueTransformerName: (NSString *) value;
+- (BOOL) allowsExternalBinaryDataStorage;
+- (void) setAllowsExternalBinaryDataStorage: (BOOL) flag;
 
 @end

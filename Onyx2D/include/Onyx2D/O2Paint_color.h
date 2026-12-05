@@ -43,5 +43,3 @@
         surfaceToPaintTransform: (O2AffineTransform) transform;
 
 @end
-
-bool O2PaintGetSolidColor_argb8u_PRE(O2Paint *paint, O2argb8u *color);

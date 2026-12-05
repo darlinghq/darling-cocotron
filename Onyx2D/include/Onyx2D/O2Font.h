@@ -81,25 +81,16 @@ typedef enum {
 - initWithFontName: (NSString *) name;
 - initWithDataProvider: (O2DataProviderRef) provider;
 
-- (NSString *) copyPostScriptName;
-- (NSString *) copyFamilyName;
-- (NSString *) copyStyleName;
-- (NSString *) copyFullName;
-- (CFArrayRef) copyTableTags;
 - (NSData *) copyTableForTag: (uint32_t) tag;
 
 - (O2Glyph) glyphWithGlyphName: (NSString *) name;
 - (NSString *) copyGlyphNameForGlyph: (O2Glyph) glyph;
-- (O2Rect) boundingRectForGlyph: (O2Glyph) glyph;
 
 - (NSCharacterSet *) coveredCharacterSet;
 
 - (O2Float) nativeSizeForSize: (O2Float) size;
 
 - (void) fetchAdvances;
-// The vertical-layout advance of a glyph in design units (the font's vhea/vmtx
-// value), or 0 where the font has no vertical metrics.
-- (int) verticalAdvanceForGlyph: (O2Glyph) glyph;
 
 - (O2Encoding *) createEncodingForTextEncoding: (O2TextEncoding) encoding;
 
@@ -110,9 +101,6 @@ void O2FontRelease(O2FontRef self);
 
 O2FontPlatformType O2FontGetPlatformType(O2Font *self);
 CFStringRef O2FontCopyFullName(O2FontRef self);
-CFStringRef O2FontCopyPostScriptName(O2FontRef self);
-CFStringRef O2FontCopyFamilyName(O2FontRef self);
-CFStringRef O2FontCopyStyleName(O2FontRef self);
 int O2FontGetUnitsPerEm(O2FontRef self);
 int O2FontGetAscent(O2FontRef self);
 int O2FontGetDescent(O2FontRef self);
@@ -129,13 +117,9 @@ size_t O2FontGetNumberOfGlyphs(O2FontRef self);
 BOOL O2FontGetGlyphAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
                             int *advances);
 
-BOOL O2FontGetGlyphVerticalAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
-                                    int *advances);
-
 O2Glyph O2FontGetGlyphWithGlyphName(O2FontRef self, CFStringRef name);
 NSString *O2FontCopyGlyphNameForGlyph(O2FontRef self, O2Glyph glyph);
 
-CFArrayRef O2FontCopyTableTags(O2FontRef self);
 NSData *O2FontCopyTableForTag(O2FontRef self, uint32_t tag);
 
 uint16_t O2FontUnicodeForGlyphName(CFStringRef name);

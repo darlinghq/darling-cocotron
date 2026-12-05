@@ -18,44 +18,34 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSToolbarItem.h>
-#import <Foundation/NSArray.h>
-#import <Foundation/NSDictionary.h>
 #import <Foundation/NSNotification.h>
 #import <Foundation/NSObject.h>
-#import <Foundation/NSSet.h>
 
-NS_ASSUME_NONNULL_BEGIN
+@class NSString, NSMutableArray, NSArray, NSDictionary, NSNotification,
+        NSMutableDictionary, NSWindow, NSView, NSToolbarItem, NSToolbarView,
+        NSToolbarCustomizationPalette;
 
-@class NSString, NSMutableArray, NSNotification,
-        NSMutableDictionary, NSWindow, NSView, NSToolbarItem,
-        NSToolbarView, NSToolbarCustomizationPalette;
-
-typedef NS_ENUM(NSUInteger, NSToolbarSizeMode) {
+typedef enum {
     NSToolbarSizeModeDefault,
     NSToolbarSizeModeRegular,
     NSToolbarSizeModeSmall
-};
+} NSToolbarSizeMode;
 
-typedef NS_ENUM(NSUInteger, NSToolbarDisplayMode) {
+typedef enum {
     NSToolbarDisplayModeDefault,
     NSToolbarDisplayModeIconAndLabel,
     NSToolbarDisplayModeIconOnly,
     NSToolbarDisplayModeLabelOnly
-};
+} NSToolbarDisplayMode;
 
 APPKIT_EXPORT const NSNotificationName NSToolbarWillAddItemNotification;
 APPKIT_EXPORT const NSNotificationName NSToolbarDidRemoveItemNotification;
-APPKIT_EXPORT NSString *const NSToolbarItemKey;
 
-typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
+typedef NSString *NSToolbarIdentifier;
 
 @protocol NSToolbarDelegate;
 
-#define _NS_SIDE_NSToolbar 0, 1,
-// Legacy ObjC ABI (i386): the instance size must not change. New state goes to the side struct, never to
-// an ivar of its own.
 @interface NSToolbar : NSObject {
     NSToolbarIdentifier _identifier;
     id<NSToolbarDelegate> _delegate;
@@ -76,78 +66,66 @@ typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
     BOOL _allowsUserCustomization;
     BOOL _isLoadingConfiguration;
     BOOL _loadDefaultItems;
-    NS_EXTRA_IVARS_BEGIN(NSToolbar)
-        BOOL _extensionItemsAllowed;
-        // Whether -setAllowsDisplayModeCustomization: was called, and the value; until then the default
-        // depends on the SDK the program was built with.
-        BOOL _displayModeCustomizationSet;
-        BOOL _displayModeCustomization;
-        BOOL _wantsToolbarContextMenuSet;
-        BOOL _wantsToolbarContextMenu;
-        BOOL _fullScreenAutohidingEnabled;
-        CGFloat _preferredPrincipalItemWidthRatio;
-        NSToolbarItemIdentifier _centeredItemIdentifier;
-        NSSet<NSToolbarItemIdentifier> *_centeredItemIdentifiers;
-    NS_SIDE_IVARS_END(NSToolbar)
+    NSString *_centeredItemIdentifierValue;
 }
 
 - (instancetype) initWithIdentifier: (NSToolbarIdentifier) identifier;
 
-- (NSToolbarIdentifier) identifier;
-@property(nullable, nonatomic, assign) id<NSToolbarDelegate> delegate;
-@property(nonatomic, getter=isVisible) BOOL visible;
-@property(nonatomic) NSToolbarSizeMode sizeMode;
-@property(nonatomic) NSToolbarDisplayMode displayMode;
-@property(nonatomic) BOOL showsBaselineSeparator;
-- (NSArray<__kindof NSToolbarItem *> *) items;
-- (nullable NSArray<__kindof NSToolbarItem *> *) visibleItems;
-- (NSDictionary<NSString *, id> *) configurationDictionary;
-@property(nonatomic) BOOL autosavesConfiguration;
-@property(nonatomic) BOOL allowsUserCustomization;
-// Whether the user may change the display mode at run time; the default is YES for a program built
-// against the macOS 15 SDK or later and NO for one built against an older SDK.
-@property(nonatomic) BOOL allowsDisplayModeCustomization API_AVAILABLE(macos(15.0));
-// Whether the configuration panel may offer items for Action extensions; the default is NO.
-@property(nonatomic) BOOL allowsExtensionItems;
-@property(null_unspecified, nonatomic, copy) NSString *selectedItemIdentifier;
-@property(nonatomic) CGFloat preferredPrincipalItemWidthRatio API_AVAILABLE(macos(26.0));
-@property(nullable, nonatomic, copy) NSToolbarItemIdentifier centeredItemIdentifier API_AVAILABLE(macos(10.14));
-@property(nonatomic, copy) NSSet<NSToolbarItemIdentifier> *centeredItemIdentifiers API_AVAILABLE(macos(13.0));
+- (NSString *) centeredItemIdentifier;
+- (void) setCenteredItemIdentifier: (NSString *) identifier;
 
-- (void) setConfigurationFromDictionary: (NSDictionary<NSString *, id> *) dictionary;
+- (NSToolbarIdentifier) identifier;
+- (id<NSToolbarDelegate>) delegate;
+- (BOOL) isVisible;
+- (NSToolbarSizeMode) sizeMode;
+- (NSToolbarDisplayMode) displayMode;
+- (BOOL) showsBaselineSeparator;
+- (NSArray *) items;
+- (NSArray *) visibleItems;
+- (NSDictionary *) configurationDictionary;
+- (BOOL) autosavesConfiguration;
+- (BOOL) allowsUserCustomization;
+- (NSString *) selectedItemIdentifier;
+
+- (void) setDelegate: (id<NSToolbarDelegate>) delegate;
+- (void) setVisible: (BOOL) flag;
+- (void) setSizeMode: (NSToolbarSizeMode) mode;
+- (void) setDisplayMode: (NSToolbarDisplayMode) mode;
+- (void) setShowsBaselineSeparator: (BOOL) value;
+- (void) setConfigurationFromDictionary: (NSDictionary *) dictionary;
+- (void) setAutosavesConfiguration: (BOOL) flag;
+- (void) setAllowsUserCustomization: (BOOL) flag;
+- (void) setSelectedItemIdentifier: (NSString *) identifier;
 
 - (void) insertItemWithItemIdentifier: (NSToolbarItemIdentifier) identifier
                               atIndex: (NSInteger) index;
 - (void) removeItemAtIndex: (NSInteger) index;
-- (void) removeItemWithItemIdentifier: (NSToolbarItemIdentifier) identifier API_AVAILABLE(macos(15.0));
 
 - (void) validateVisibleItems;
 
 - (BOOL) customizationPaletteIsRunning;
-- (void) runCustomizationPalette: (nullable id) sender;
+- (void) runCustomizationPalette: sender;
 
 @end
 
 @interface NSToolbar (NSToolbarCustomization)
 
-- (null_unspecified Class) toolbarItemClass;
+- (Class) toolbarItemClass;
 
 @end
 
 @protocol NSToolbarDelegate <NSObject>
 
 @optional
-- (nullable NSToolbarItem *) toolbar: (NSToolbar *) toolbar
+- (NSToolbarItem *) toolbar: (NSToolbar *) toolbar
             itemForItemIdentifier: (NSToolbarItemIdentifier) identifier
         willBeInsertedIntoToolbar: (BOOL) flag;
 
-- (NSArray<NSToolbarItemIdentifier> *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar;
-- (NSArray<NSToolbarItemIdentifier> *) toolbarAllowedItemIdentifiers: (NSToolbar *) toolbar;
-- (NSArray<NSToolbarItemIdentifier> *) toolbarSelectableItemIdentifiers: (NSToolbar *) toolbar;
+- (NSArray *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar;
+- (NSArray *) toolbarAllowedItemIdentifiers: (NSToolbar *) toolbar;
+- (NSArray *) toolbarSelectableItemIdentifiers: (NSToolbar *) toolbar;
 
 - (void) toolbarWillAddItem: (NSNotification *) note;
 - (void) toolbarDidRemoveItem: (NSNotification *) note;
 
 @end
-
-NS_ASSUME_NONNULL_END

@@ -17,53 +17,104 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSAccessibilityElement.h>
+#import <AppKit/NSResponder+XcodeAccessibility.h>
 #import <AppKit/NSSegmentedCell.h>
 #import <AppKit/NSSegmentedControl.h>
+#import <objc/runtime.h>
+
+static const char NSSegmentedControlSegmentElementsKey;
 
 @interface NSSegmentedCell (PrivateToControlView)
 - (void) _wasDrawnWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
-- (BOOL) _showsMenuIndicatorForSegment: (NSInteger) segment;
-- (void) _setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment;
 @end
 
 @implementation NSSegmentedControl
-
-- (NSControlBorderShape) borderShape
-{
-    @synchronized(self) {
-        return NS_EXTRA(NSControl, self)->_borderShape;
-    }
-}
-
-- (void) setBorderShape: (NSControlBorderShape) value
-{
-    @synchronized(self) {
-        NS_EXTRA(NSControl, self)->_borderShape = value;
-    }
-}
-
-// Operated at once: the click that activates the window is delivered to it
-// (see -[NSWindow sendEvent:]).
-- (BOOL) acceptsFirstMouse: (NSEvent *) event {
-    return YES;
-}
 + (Class) cellClass {
     return [NSSegmentedCell class];
 }
 
-// Segmented controls are flipped views on macOS 10.14.4 and 26.7.3.
-- (BOOL) isFlipped {
-    return YES;
++ (instancetype) segmentedControlWithLabels: (NSArray *) labels
+                               trackingMode: (NSUInteger) trackingMode
+                                     target: (id) target
+                                     action: (SEL) action
+{
+    NSSegmentedControl *control =
+            [[[self alloc] initWithFrame: NSMakeRect(0, 0, 0, 24)] autorelease];
+    NSInteger i, count = [labels count];
+
+    [control setSegmentCount: count];
+    for (i = 0; i < count; i++)
+        [control setLabel: [labels objectAtIndex: i] forSegment: i];
+    [control setTrackingMode: trackingMode];
+    [control setTarget: target];
+    [control setAction: action];
+    [control sizeToFit];
+    return control;
 }
 
-// An NSArchiver archive of a segmented control has four more ints after the control part (unused).
-- initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) != nil && ![coder allowsKeyedCoding]) {
-        int unused[4];
+- (void) dealloc {
+    [_selectedSegmentBezelColor release];
+    [_segmentAlignments release];
+    [super dealloc];
+}
 
-        [coder decodeValuesOfObjCTypes: "iiii", &unused[0], &unused[1], &unused[2], &unused[3]];
-    }
-    return self;
+- (NSUInteger) trackingMode {
+    return [_cell trackingMode];
+}
+
+- (void) setTrackingMode: (NSUInteger) trackingMode {
+    [_cell setTrackingMode: (NSSegmentSwitchTracking) trackingMode];
+}
+
+- (NSInteger) indexOfSelectedItem {
+    return [_cell selectedSegment];
+}
+
+- (BOOL) isSpringLoaded {
+    return _springLoaded;
+}
+
+- (void) setSpringLoaded: (BOOL) flag {
+    _springLoaded = flag;
+}
+
+- (NSSegmentDistribution) segmentDistribution {
+    // Defaults to NSSegmentDistributionFill, which is not the zero value.
+    return _segmentDistribution == 0 && !_segmentDistributionSet
+                   ? NSSegmentDistributionFill
+                   : _segmentDistribution;
+}
+
+- (void) setSegmentDistribution: (NSSegmentDistribution) value {
+    _segmentDistribution = value;
+    _segmentDistributionSet = YES;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSColor *) selectedSegmentBezelColor {
+    return _selectedSegmentBezelColor;
+}
+
+- (void) setSelectedSegmentBezelColor: (NSColor *) color {
+    color = [color copy];
+    [_selectedSegmentBezelColor release];
+    _selectedSegmentBezelColor = color;
+    [self setNeedsDisplay: YES];
+}
+
+- (NSTextAlignment) alignmentForSegment: (NSInteger) segment {
+    NSNumber *value = [_segmentAlignments
+            objectForKey: [NSNumber numberWithInteger: segment]];
+    return value ? (NSTextAlignment) [value integerValue] : NSCenterTextAlignment;
+}
+
+- (void) setAlignment: (NSTextAlignment) alignment forSegment: (NSInteger) segment {
+    if (_segmentAlignments == nil)
+        _segmentAlignments = [[NSMutableDictionary alloc] init];
+    [_segmentAlignments setObject: [NSNumber numberWithInteger: alignment]
+                           forKey: [NSNumber numberWithInteger: segment]];
+    [self setNeedsDisplay: YES];
 }
 
 - (NSInteger) segmentCount {
@@ -72,10 +123,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSSegmentStyle) segmentStyle {
     return [_cell segmentStyle];
-}
-
-- (NSSegmentSwitchTracking) trackingMode {
-    return [_cell trackingMode];
 }
 
 - (NSInteger) tagForSegment: (NSInteger) segment {
@@ -96,19 +143,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSMenu *) menuForSegment: (NSInteger) segment {
     return [_cell menuForSegment: segment];
-}
-
-// The documentation gives the two methods (macOS 10.13) a signature and nothing more. Observed on macOS 26.7.3 and
-// 10.14.4 (x86_64 and i386), probe p769.m of batch 12a in mac-probes/cristim: the default is NO, a segment index out
-// of range raises NSRangeException, a menu on the segment neither sets nor clears it, a segment added later starts
-// from NO, and the archive carries it (NSSegmentItemShowMenuIndicator, see NSSegmentItem). The indicator is only
-// stored, nothing is drawn.
-- (BOOL) showsMenuIndicatorForSegment: (NSInteger) segment {
-    return [_cell _showsMenuIndicatorForSegment: segment];
-}
-
-- (void) setShowsMenuIndicator: (BOOL) showsMenuIndicator forSegment: (NSInteger) segment {
-    [_cell _setShowsMenuIndicator: showsMenuIndicator forSegment: segment];
 }
 
 - (NSString *) toolTipForSegment: (NSInteger) segment {
@@ -135,13 +169,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_cell setSegmentCount: count];
 }
 
+// Like AppKit, expose one accessibility element per segment (Xcode's DVTKit
+// labels the segments through -accessibilityChildren).
+- (NSArray *) accessibilityChildren {
+    NSArray *children = [super accessibilityChildren];
+    if (children != nil)
+        return children;
+
+    NSArray *elements = objc_getAssociatedObject(
+            self, &NSSegmentedControlSegmentElementsKey);
+    NSInteger count = [self segmentCount];
+    if ((NSInteger) [elements count] != count) {
+        NSMutableArray *resized = [NSMutableArray arrayWithCapacity: count];
+        for (NSInteger segment = 0; segment < count; segment++) {
+            if (segment < (NSInteger) [elements count]) {
+                [resized addObject: [elements objectAtIndex: segment]];
+                continue;
+            }
+            NSAccessibilityElement *element =
+                    [[NSAccessibilityElement alloc] init];
+            [resized addObject: element];
+            [element release];
+        }
+        objc_setAssociatedObject(self, &NSSegmentedControlSegmentElementsKey,
+                                 resized, OBJC_ASSOCIATION_RETAIN);
+        elements = resized;
+    }
+    return elements;
+}
+
 - (void) setSegmentStyle: (NSSegmentStyle) value {
     [_cell setSegmentStyle: value];
     [self setNeedsDisplay: YES];
-}
-
-- (void) setTrackingMode: (NSSegmentSwitchTracking) trackingMode {
-    [_cell setTrackingMode: trackingMode];
 }
 
 - (void) setTag: (NSInteger) tag forSegment: (NSInteger) segment {

@@ -16,20 +16,17 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-#import <objc/runtime.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSCursor.h>
-#import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
-#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSRulerView.h>
 #import <AppKit/NSScrollView.h>
 #import <AppKit/NSScroller.h>
-#import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSWindow.h>
+#import <Foundation/NSByteOrder.h>
 #import <Foundation/NSKeyedArchiver.h>
 
 NSString *const NSScrollViewDidEndLiveScrollNotification =
@@ -43,103 +40,12 @@ NSString *const NSScrollViewWillStartLiveMagnifyNotification =
 NSString *const NSScrollViewDidEndLiveMagnifyNotification =
         @"NSScrollViewDidEndLiveMagnifyNotification";
 
-// The smallest minMagnification the scroll view accepts.
-static const CGFloat NSScrollViewMinimumMagnificationFloor = 0.0001;
+NSString *const NSPreferredScrollerStyleDidChangeNotification =
+        @"NSPreferredScrollerStyleDidChangeNotification";
 
-// Smooth scrolling. A wheel step eases to its place instead of jumping there, and a touchpad scrolls with the fingers
-// and coasts on when they leave. DARLING_APPKIT_SMOOTH_SCROLL=0 keeps the immediate scrolling of a step.
-// GUESS: all the numbers below are what feels like macOS on a touchpad and a wheel; the documentation gives none. They can
-// be changed with environment variables, so that they can be tuned by hand without a build:
-//   DARLING_APPKIT_SCROLL_TOUCHPAD_GAIN (5.25)  points scrolled by a point of finger movement
-//   DARLING_APPKIT_SCROLL_TOUCHPAD_ACCEL (1)    up to 1 + this times as many when the fingers move fast
-//   DARLING_APPKIT_SCROLL_WHEEL_GAIN (2.1)      times the lines of a wheel notch
-//   DARLING_APPKIT_SCROLL_WHEEL_ACCEL (1)       steps in quick succession scroll up to 1 + 2 * this times as far
-//   DARLING_APPKIT_SCROLL_WHEEL_TAU_MS (55)     the distance left of a wheel step shrinks by e in this time
-//   DARLING_APPKIT_SCROLL_MOMENTUM_TAU_MS (450) the speed of a flick shrinks by e in this time
-// A value that is not a number of at least zero is reported and ignored.
-typedef struct {
-    CGFloat touchpadGain, touchpadAccel, wheelGain, wheelAccel;
-    NSTimeInterval wheelTau, momentumTau;
-} NSScrollViewTuning;
-
-static double NSScrollViewTune(const char *name, double fallback) {
-    const char *value = getenv(name);
-    if (value == NULL)
-        return fallback;
-    char *end = NULL;
-    double number = strtod(value, &end);
-    if (end == value || *end != '\0' || !isfinite(number) || number < 0) {
-        NSLog(@"NSScrollView: ignoring %s=%s, which is not a number of at least zero", name, value);
-        return fallback;
-    }
-    return number;
-}
-
-static const NSScrollViewTuning *NSScrollViewTuningInUse(void) {
-    static NSScrollViewTuning tuning;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        tuning.touchpadGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_GAIN", 5.25);
-        tuning.touchpadAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_ACCEL", 1.0);
-        tuning.wheelGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_GAIN", 2.1);
-        tuning.wheelAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_ACCEL", 1.0);
-        tuning.wheelTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_TAU_MS", 55) / 1000.0;
-        tuning.momentumTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_MOMENTUM_TAU_MS", 450) / 1000.0;
-    });
-    return &tuning;
-}
-
-// A touchpad scrolls the most per point of movement at this many points of movement a second.
-static const CGFloat NSScrollViewTouchpadFullSpeed = 1500;
-// Wheel steps that follow each other within this time count as one streak.
-static const NSTimeInterval NSScrollViewWheelStreakSeconds = 0.15;
-
-static const char NSScrollViewMotionKey;
-
-// The state of the smooth scrolling of one scroll view: the exact origin it is at (the clip view may snap to device
-// pixels, so the origin is kept here), where a wheel animates to, the speed a touchpad flick coasts at, and the timer
-// that moves it.
-@interface NSScrollViewMotion : NSObject {
-@public
-    NSScrollView *scrollView; // not retained: the scroll view stops this and clears it in -dealloc
-    NSTimer *timer;
-    NSTimeInterval lastTick;
-    NSPoint position;
-    NSPoint target;
-    NSPoint velocity; // points per second
-    NSTimeInterval lastPreciseTime;
-    NSTimeInterval lastWheelTime;
-    int wheelStreak;
-    int mode;         // 0 still, 1 a wheel step animating to target, 2 coasting after a touchpad flick
-    NSTimeInterval sampleTime[8];
-    NSPoint sampleDelta[8];
-    int sampleCount;
-}
-- (void) stop;
-@end
-
-@interface NSScrollView (NSScrollViewMotionInternal)
-- (void) _motionTick: (NSScrollViewMotion *) motion;
-- (void) _scrollWheelImmediately: (NSEvent *) event;
-@end
-
-@implementation NSScrollViewMotion
-- (void) stop {
-    [timer invalidate];
-    timer = nil;
-    mode = 0;
-    velocity = NSZeroPoint;
-}
-- (void) tick: (NSTimer *) aTimer {
-    [scrollView _motionTick: self];
-}
-@end
+#import <objc/runtime.h>
 
 @implementation NSScrollView
-
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, horizontalScrollElasticity, _horizontalScrollElasticity, NSScrollElasticity, horizontalScrollElasticity, setHorizontalScrollElasticity:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, verticalScrollElasticity, _verticalScrollElasticity, NSScrollElasticity, verticalScrollElasticity, setVerticalScrollElasticity:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, usesPredominantAxisScrolling, _usesPredominantAxisScrolling, BOOL, usesPredominantAxisScrolling, setUsesPredominantAxisScrolling:)
 
 static Class _rulerViewClass = nil;
 
@@ -155,19 +61,10 @@ static Class _rulerViewClass = nil;
                         borderType: (NSBorderType) borderType
 {
 
-    return [self _frameSizeForContentSize: contentSize
-                 horizontalScrollerLength: hasHorizontalScroller ? [NSScroller scrollerWidth] : 0
-                   verticalScrollerLength: hasVerticalScroller ? [NSScroller scrollerWidth] : 0
-                               borderType: borderType];
-}
-
-+ (NSSize) _frameSizeForContentSize: (NSSize) contentSize
-           horizontalScrollerLength: (CGFloat) horizontalScrollerLength
-             verticalScrollerLength: (CGFloat) verticalScrollerLength
-                         borderType: (NSBorderType) borderType
-{
-    contentSize.height += horizontalScrollerLength;
-    contentSize.width += verticalScrollerLength;
+    if (hasHorizontalScroller)
+        contentSize.height += [NSScroller scrollerWidth];
+    if (hasVerticalScroller)
+        contentSize.width += [NSScroller scrollerWidth];
 
     switch (borderType) {
     case NSNoBorder:
@@ -199,25 +96,30 @@ static Class _rulerViewClass = nil;
                        controlSize: (NSControlSize) controlSize
                      scrollerStyle: (NSScrollerStyle) scrollerStyle
 {
-    return [self _frameSizeForContentSize: cSize
-                 horizontalScrollerLength: [self _legacyThicknessOfScrollerClass: horizontalScrollerClass
-                                                                     controlSize: controlSize
-                                                                   scrollerStyle: scrollerStyle]
-                   verticalScrollerLength: [self _legacyThicknessOfScrollerClass: verticalScrollerClass
-                                                                     controlSize: controlSize
-                                                                   scrollerStyle: scrollerStyle]
-                               borderType: type];
-}
+    if (horizontalScrollerClass != Nil)
+        cSize.height += [horizontalScrollerClass
+                scrollerWidthForControlSize: controlSize
+                              scrollerStyle: scrollerStyle];
+    if (verticalScrollerClass != Nil)
+        cSize.width += [verticalScrollerClass
+                scrollerWidthForControlSize: controlSize
+                              scrollerStyle: scrollerStyle];
 
-// The room a scroller of this class takes from the content: as wide as its class makes it for the
-// control size when the scroller style is legacy, none for an overlay scroller or no scroller class.
-+ (CGFloat) _legacyThicknessOfScrollerClass: (Class) scrollerClass
-                                controlSize: (NSControlSize) controlSize
-                              scrollerStyle: (NSScrollerStyle) scrollerStyle
-{
-    if (scrollerClass == Nil || scrollerStyle != NSScrollerStyleLegacy)
-        return 0;
-    return [scrollerClass scrollerWidthForControlSize: controlSize scrollerStyle: NSScrollerStyleLegacy];
+    switch (type) {
+    case NSNoBorder:
+        break;
+    case NSLineBorder:
+        cSize.height += 1;
+        cSize.width += 1;
+        break;
+    case NSBezelBorder:
+    case NSGrooveBorder:
+        cSize.height += 2;
+        cSize.width += 2;
+        break;
+    }
+
+    return cSize;
 }
 
 + (NSSize) contentSizeForFrameSize: (NSSize) frameSize
@@ -226,19 +128,10 @@ static Class _rulerViewClass = nil;
                         borderType: (NSBorderType) borderType
 {
 
-    return [self _contentSizeForFrameSize: frameSize
-                 horizontalScrollerLength: hasHorizontalScroller ? [NSScroller scrollerWidth] : 0
-                   verticalScrollerLength: hasVerticalScroller ? [NSScroller scrollerWidth] : 0
-                               borderType: borderType];
-}
-
-+ (NSSize) _contentSizeForFrameSize: (NSSize) frameSize
-           horizontalScrollerLength: (CGFloat) horizontalScrollerLength
-             verticalScrollerLength: (CGFloat) verticalScrollerLength
-                         borderType: (NSBorderType) borderType
-{
-    frameSize.height -= horizontalScrollerLength;
-    frameSize.width -= verticalScrollerLength;
+    if (hasHorizontalScroller)
+        frameSize.height -= [NSScroller scrollerWidth];
+    if (hasVerticalScroller)
+        frameSize.width -= [NSScroller scrollerWidth];
 
     switch (borderType) {
     case NSNoBorder:
@@ -270,14 +163,30 @@ static Class _rulerViewClass = nil;
                        controlSize: (NSControlSize) controlSize
                      scrollerStyle: (NSScrollerStyle) scrollerStyle
 {
-    return [self _contentSizeForFrameSize: fSize
-                 horizontalScrollerLength: [self _legacyThicknessOfScrollerClass: horizontalScrollerClass
-                                                                     controlSize: controlSize
-                                                                   scrollerStyle: scrollerStyle]
-                   verticalScrollerLength: [self _legacyThicknessOfScrollerClass: verticalScrollerClass
-                                                                     controlSize: controlSize
-                                                                   scrollerStyle: scrollerStyle]
-                               borderType: type];
+    if (horizontalScrollerClass != Nil)
+        fSize.height -= [horizontalScrollerClass
+                scrollerWidthForControlSize: controlSize
+                              scrollerStyle: scrollerStyle];
+    if (verticalScrollerClass != Nil)
+        fSize.width -= [verticalScrollerClass
+                scrollerWidthForControlSize: controlSize
+                              scrollerStyle: scrollerStyle];
+
+    switch (type) {
+    case NSNoBorder:
+        break;
+    case NSLineBorder:
+        fSize.height -= 1;
+        fSize.width -= 1;
+        break;
+    case NSBezelBorder:
+    case NSGrooveBorder:
+        fSize.height -= 2;
+        fSize.width -= 2;
+        break;
+    }
+
+    return fSize;
 }
 
 + (void) setRulerViewClass: (Class) class {
@@ -289,21 +198,56 @@ static Class _rulerViewClass = nil;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"%@ can not encodeWithCoder:%@", [self class],
+                            [coder class]];
+
+    [super encodeWithCoder: coder];
+
+    unsigned flags = ((unsigned) _borderType) & 0x03;
+    if (_hasVerticalScroller)
+        flags |= 0x10;
+    if (_hasHorizontalScroller)
+        flags |= 0x20;
+    if ([_clipView copiesOnScroll])
+        flags |= 0x80;
+    if (_autohidesScrollers)
+        flags |= 0x200;
+
+    [coder encodeInt: flags forKey: @"NSsFlags"];
+    [coder encodeObject: _clipView forKey: @"NSContentView"];
+    [coder encodeObject: _verticalScroller forKey: @"NSVScroller"];
+    [coder encodeObject: _horizontalScroller forKey: @"NSHScroller"];
+    [coder encodeObject: _headerClipView forKey: @"NSHeaderClipView"];
+    [coder encodeObject: _cornerView forKey: @"NSCornerView"];
+
+    NSSwappedFloat scrollAmounts[] = {
+            NSSwapHostFloatToBig((float) _horizontalPageScroll),
+            NSSwapHostFloatToBig((float) _verticalPageScroll),
+            NSSwapHostFloatToBig((float) _horizontalLineScroll),
+            NSSwapHostFloatToBig((float) _verticalLineScroll),
+    };
+    NSData *scrollData = [NSData dataWithBytes: scrollAmounts
+                                         length: sizeof(scrollAmounts)];
+    [coder encodeObject: scrollData forKey: @"NSScrollAmts"];
 }
 
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
 
+    _automaticallyAdjustsContentInsets = YES;
+    _scrollerStyle = [NSScroller preferredScrollerStyle];
+    _usesPredominantAxisScrolling = YES;
+
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
         unsigned flags = [keyed decodeIntForKey: @"NSsFlags"];
 
-        NS_EXTRA(NSScrollView, self)->_hasVerticalScroller = (flags & 0x10) ? YES : NO;
-        NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller = (flags & 0x20) ? YES : NO;
-        NS_EXTRA(NSScrollView, self)->_autohidesScrollers = (flags & 0x200) ? YES : NO;
-        NS_EXTRA(NSScrollView, self)->_borderType = flags & 0x03;
-        NS_EXTRA(NSScrollView, self)->_usesPredominantAxisScrolling = (flags & 0x10000) ? YES : NO;
+        _hasVerticalScroller = (flags & 0x10) ? YES : NO;
+        _hasHorizontalScroller = (flags & 0x20) ? YES : NO;
+        _autohidesScrollers = (flags & 0x200) ? YES : NO;
+        _borderType = flags & 0x03;
         _clipView = [[keyed decodeObjectForKey: @"NSContentView"] retain];
         _verticalScroller = [[keyed decodeObjectForKey: @"NSVScroller"] retain];
         _horizontalScroller =
@@ -315,172 +259,50 @@ static Class _rulerViewClass = nil;
         _headerClipView =
                 [[keyed decodeObjectForKey: @"NSHeaderClipView"] retain];
         _cornerView = [[keyed decodeObjectForKey: @"NSCornerView"] retain];
-        NS_EXTRA(NSScrollView, self)->_backgroundColor = [[NSColor controlBackgroundColor] copy];
+        _backgroundColor = [[NSColor controlBackgroundColor] copy];
 
         BOOL copyOnScroll = (flags & 0x80) ? YES : NO;
         if (copyOnScroll) {
-            NS_EXTRA(NSScrollView, self)->_drawsBackground = YES;
+            _drawsBackground = YES;
             [_clipView setDrawsBackground: YES];
             [_clipView setCopiesOnScroll: YES];
         } else {
-            NS_EXTRA(NSScrollView, self)->_drawsBackground = [_clipView drawsBackground];
+            _drawsBackground = [_clipView drawsBackground];
         }
 
-        NS_EXTRA(NSScrollView, self)->_magnification = 1.0;
-        NS_EXTRA(NSScrollView, self)->_minMagnification = 0.25;
-        NS_EXTRA(NSScrollView, self)->_maxMagnification = 4.0;
-        if ([keyed containsValueForKey: @"NSMinMagnification"] && [keyed containsValueForKey: @"NSMaxMagnification"]) {
-            CGFloat minimum = [keyed decodeDoubleForKey: @"NSMinMagnification"];
-            CGFloat maximum = [keyed decodeDoubleForKey: @"NSMaxMagnification"];
-
-            if (minimum >= NSScrollViewMinimumMagnificationFloor && maximum >= minimum) {
-                NS_EXTRA(NSScrollView, self)->_minMagnification = minimum;
-                NS_EXTRA(NSScrollView, self)->_maxMagnification = maximum;
-            }
-        }
-        if ([keyed containsValueForKey: @"NSMagnification"]) {
-            CGFloat value = [keyed decodeDoubleForKey: @"NSMagnification"];
-
-            if (value > 0)
-                NS_EXTRA(NSScrollView, self)->_magnification = value;
-        }
-
-        NS_EXTRA(NSScrollView, self)->_verticalLineScroll = 10.0; // the default value in IB is 10
-        NS_EXTRA(NSScrollView, self)->_verticalPageScroll = 10.0;
-        NS_EXTRA(NSScrollView, self)->_horizontalLineScroll = 10.0;
-        NS_EXTRA(NSScrollView, self)->_verticalLineScroll = 10.0;
+        _verticalLineScroll = 10.0; // the default value in IB is 10
+        _verticalPageScroll = 10.0;
+        _horizontalLineScroll = 10.0;
+        _verticalLineScroll = 10.0;
         id scrollAmts = [keyed decodeObjectForKey: @"NSScrollAmts"];
         if ([scrollAmts isKindOfClass: [NSData class]] &&
             [scrollAmts length] == 4 * sizeof(NSSwappedFloat)) {
             NSSwappedFloat *amts = (NSSwappedFloat *) [scrollAmts bytes];
-            NS_EXTRA(NSScrollView, self)->_horizontalPageScroll = NSSwapBigFloatToHost(amts[0]);
-            NS_EXTRA(NSScrollView, self)->_verticalPageScroll = NSSwapBigFloatToHost(amts[1]);
-            NS_EXTRA(NSScrollView, self)->_horizontalLineScroll = NSSwapBigFloatToHost(amts[2]);
-            NS_EXTRA(NSScrollView, self)->_verticalLineScroll = NSSwapBigFloatToHost(amts[3]);
+            _horizontalPageScroll = NSSwapBigFloatToHost(amts[0]);
+            _verticalPageScroll = NSSwapBigFloatToHost(amts[1]);
+            _horizontalLineScroll = NSSwapBigFloatToHost(amts[2]);
+            _verticalLineScroll = NSSwapBigFloatToHost(amts[3]);
         }
     } else {
-        // Layouts per class version as recorded from Mac archives, with the same grouping
-        // of the decode calls. The objects are the vertical scroller, the horizontal
-        // scroller and the content clip view (all versions), then, from 42, the header
-        // clip view and the corner view. The scroll amounts are two floats (page and line,
-        // used for both directions) up to version 225 and four floats from 226 (horizontal
-        // page, vertical page, horizontal line, vertical line). The flag word holds the
-        // vertical scroller in bit 31, the horizontal scroller in bit 30, a not-dynamic
-        // scrolling bit in 27, the border type in 25-26 and the auto-hide bit in 15; the
-        // other bits (rulers, find bar position, bits 28-29) are not used here.
-        NSInteger version = [coder versionForClassName: @"NSScrollView"];
-        id vScroller = nil, hScroller = nil, content = nil, headerClip = nil, corner = nil;
-        float hPage = 10, vPage = 10, hLine = 10, vLine = 10;
-        unsigned flags = 0;
-
-        if (version >= 42) {
-            vScroller = [[coder decodeObject] retain];
-            hScroller = [[coder decodeObject] retain];
-            content = [[coder decodeObject] retain];
-            headerClip = [[coder decodeObject] retain];
-            corner = [[coder decodeObject] retain];
-            if (version >= 226) {
-                [coder decodeValuesOfObjCTypes: "ffffi", &hPage, &vPage, &hLine, &vLine, &flags];
-            } else {
-                [coder decodeValuesOfObjCTypes: "ffi", &hPage, &hLine, &flags];
-                vPage = hPage;
-                vLine = hLine;
-            }
-        } else if (version == 41) {
-            vScroller = [[coder decodeObject] retain];
-            hScroller = [[coder decodeObject] retain];
-            content = [[coder decodeObject] retain];
-            [coder decodeValuesOfObjCTypes: "ffi", &hPage, &hLine, &flags];
-            vPage = hPage;
-            vLine = hLine;
-        } else if (version >= 17) {
-            vScroller = [[coder decodeObject] retain];
-            hScroller = [[coder decodeObject] retain];
-            content = [[coder decodeObject] retain];
-            [coder decodeValuesOfObjCTypes: "ff", &hPage, &hLine];
-            vPage = hPage;
-            vLine = hLine;
-            // Seven separate bytes: vertical scroller, horizontal scroller, two of unknown
-            // meaning, not-dynamic scrolling, border type, one of unknown meaning.
-            char bytes[7];
-            for (int i = 0; i < 7; i++) {
-                bytes[i] = 0;
-                [coder decodeValuesOfObjCTypes: "c", &bytes[i]];
-            }
-            flags = (bytes[0] ? 0x80000000u : 0) | (bytes[1] ? 0x40000000u : 0) | (bytes[4] ? 0x08000000u : 0) |
-                    (((unsigned) bytes[5] & 3) << 25);
-        } else {
-            short flagsHigh = 0;
-            id unknownObject = nil;
-            float unknownFloats[4];
-
-            if (version == 0) {
-                // A fourth object, of unknown meaning, and after the flags four more floats.
-                [coder decodeValuesOfObjCTypes: "@@@@ffs", &vScroller, &hScroller, &content, &unknownObject, &hPage,
-                                                &hLine, &flagsHigh];
-                [coder decodeValuesOfObjCTypes: "ffff", &unknownFloats[0], &unknownFloats[1], &unknownFloats[2],
-                                                &unknownFloats[3]];
-                [unknownObject release];
-            } else {
-                [coder decodeValuesOfObjCTypes: "@@@ffs", &vScroller, &hScroller, &content, &hPage, &hLine, &flagsHigh];
-            }
-            vPage = hPage;
-            vLine = hLine;
-            // The short holds the upper half of the flag word.
-            flags = ((unsigned) (unsigned short) flagsHigh) << 16;
-        }
-
-        _clipView = [content isKindOfClass: [NSClipView class]] ? content : nil;
-        if (_clipView == nil)
-            [content release];
-        _verticalScroller = [vScroller isKindOfClass: [NSScroller class]] ? vScroller : nil;
-        if (_verticalScroller == nil)
-            [vScroller release];
-        _horizontalScroller = [hScroller isKindOfClass: [NSScroller class]] ? hScroller : nil;
-        if (_horizontalScroller == nil)
-            [hScroller release];
-        _headerClipView = [headerClip isKindOfClass: [NSClipView class]] ? headerClip : nil;
-        if (_headerClipView == nil)
-            [headerClip release];
-        _cornerView = [corner isKindOfClass: [NSView class]] ? corner : nil;
-        if (_cornerView == nil)
-            [corner release];
-
-        [_verticalScroller setTarget: self];
-        [_verticalScroller setAction: @selector(_verticalScroll:)];
-        [_horizontalScroller setTarget: self];
-        [_horizontalScroller setAction: @selector(_horizontalScroll:)];
-
-        NS_EXTRA(NSScrollView, self)->_hasVerticalScroller = (flags & 0x80000000) ? YES : NO;
-        NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller = (flags & 0x40000000) ? YES : NO;
-        NS_EXTRA(NSScrollView, self)->_scrollsDynamically = (flags & 0x08000000) ? NO : YES;
-        NS_EXTRA(NSScrollView, self)->_borderType = (flags >> 25) & 3;
-        // These archives have no bit for it known here; keep the default of a new scroll view.
-        NS_EXTRA(NSScrollView, self)->_usesPredominantAxisScrolling = YES;
-        NS_EXTRA(NSScrollView, self)->_autohidesScrollers = (flags & 0x8000) ? YES : NO;
-        NS_EXTRA(NSScrollView, self)->_horizontalPageScroll = hPage;
-        NS_EXTRA(NSScrollView, self)->_verticalPageScroll = vPage;
-        NS_EXTRA(NSScrollView, self)->_horizontalLineScroll = hLine;
-        NS_EXTRA(NSScrollView, self)->_verticalLineScroll = vLine;
-        NS_EXTRA(NSScrollView, self)->_backgroundColor = [[NSColor controlBackgroundColor] copy];
-        NS_EXTRA(NSScrollView, self)->_drawsBackground = [_clipView drawsBackground];
-        [self tile];
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
 
     return self;
 }
 
 - (void) postAwakeFromNib {
-    if (!NS_EXTRA(NSScrollView, self)->_hasVerticalScroller)
+    if (!_hasVerticalScroller)
         [_verticalScroller removeFromSuperview];
-    if (!NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller)
+    if (!_hasHorizontalScroller)
         [_horizontalScroller removeFromSuperview];
 }
 
 - (NSRect) insetBounds {
     NSRect bounds = [self bounds];
 
-    switch (NS_EXTRA(NSScrollView, self)->_borderType) {
+    switch (_borderType) {
     case NSNoBorder:
         break;
 
@@ -518,34 +340,6 @@ static Class _rulerViewClass = nil;
     return nil;
 }
 
-// The thickness of a scroller as tiled: the width its control size gives it in
-// the scroll view's scroller style, from the scroller's own class so that a subclass can
-// override +scrollerWidthForControlSize:scrollerStyle: (GoPro Player's timeline uses a
-// scroller that takes no space this way).
-- (CGFloat) _thicknessOfScroller: (NSScroller *) scroller {
-    // A scroll view with no scroller yet (a corner view next to one it has not made) keeps the standard width.
-    Class scrollerClass = scroller != nil ? [scroller class] : [NSScroller class];
-
-    return [scrollerClass scrollerWidthForControlSize: [scroller controlSize]
-                                        scrollerStyle: [self scrollerStyle]];
-}
-
-// The space a scroller takes from the content: its thickness for a visible
-// legacy scroller, none for an overlay scroller, which is drawn over the
-// content, as AppKit documents for NSScrollerStyleOverlay.
-- (CGFloat) _layoutWidthOfVerticalScroller {
-    if (![self hasVerticalScroller] || [_verticalScroller isHidden] || [self scrollerStyle] == NSScrollerStyleOverlay)
-        return 0;
-    return [self _thicknessOfScroller: _verticalScroller];
-}
-
-- (CGFloat) _layoutWidthOfHorizontalScroller {
-    if (![self hasHorizontalScroller] || [_horizontalScroller isHidden] ||
-        [self scrollerStyle] == NSScrollerStyleOverlay)
-        return 0;
-    return [self _thicknessOfScroller: _horizontalScroller];
-}
-
 - (NSRect) headerClipViewFrame {
     NSView *headerView = [self _headerView];
 
@@ -554,7 +348,7 @@ static Class _rulerViewClass = nil;
 
     NSRect result = [self insetBounds];
     result.size.height = [headerView bounds].size.height;
-    result.size.width -= [self _layoutWidthOfVerticalScroller];
+    result.size.width -= [NSScroller scrollerWidth];
 
     return result;
 }
@@ -565,19 +359,12 @@ static Class _rulerViewClass = nil;
     if (headerView == nil)
         return NSZeroRect;
 
-    // QUIRK: the corner view starts where the vertical scroller does and is
-    // one point wider than the scroller (16 points next to a regular legacy
-    // scroller, 12 next to a small one, 17 next to a regular overlay one), so
-    // it reaches one point past the scroll view's edge. Not documented.
-    // Evidence: black-box observation on macOS 10.14.4 (tier 2), probe
-    // mac-probes/aqua-metric-followups-2.m of the research notes.
-    // Test: appkit-scroll-view-scroller-width.m (test_quirk_corner_view_frame)
     NSRect bounds = [self insetBounds];
-    CGFloat thickness = [self _thicknessOfScroller: _verticalScroller];
     NSRect frame;
-    frame.origin.x = NSMaxX(bounds) - thickness;
+    frame.origin.x =
+            bounds.origin.x + bounds.size.width - [NSScroller scrollerWidth];
     frame.origin.y = bounds.origin.y;
-    frame.size.width = thickness + 1;
+    frame.size.width = [NSScroller scrollerWidth];
     frame.size.height = [headerView bounds].size.height;
 
     return frame;
@@ -586,7 +373,7 @@ static Class _rulerViewClass = nil;
 - (NSRect) horizontalRulerFrame {
     NSRect result = [self insetBounds];
 
-    result.size.height = [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
+    result.size.height = [_horizontalRuler requiredThickness];
 
     // The horizontal ruler spans the entire width of the scrollview
 
@@ -596,11 +383,11 @@ static Class _rulerViewClass = nil;
 - (NSRect) verticalRulerFrame {
     NSRect result = [self insetBounds];
 
-    result.size.width = [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
+    result.size.width = [_verticalRuler requiredThickness];
     if ([self rulersVisible] && [self hasHorizontalRuler]) {
         // The vertical ruler is positioned below the horizontal ruler
-        result.origin.y += [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
-        result.size.height -= [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
+        result.origin.y += [_horizontalRuler requiredThickness];
+        result.size.height -= [_horizontalRuler requiredThickness];
     }
 
     return result;
@@ -613,13 +400,18 @@ static Class _rulerViewClass = nil;
     result.origin.x = bounds.origin.x;
     result.origin.y = bounds.origin.y;
 
-    result.size.width = bounds.size.width - [self _layoutWidthOfVerticalScroller];
+    result.size.width = bounds.size.width;
+    if ([self hasVerticalScroller] && ![_verticalScroller isHidden])
+        result.size.width -= [NSScroller scrollerWidth];
     if ([self rulersVisible] && [self hasVerticalRuler]) {
         result.origin.x += [self verticalRulerFrame].size.width;
         result.size.width -= [self verticalRulerFrame].size.width;
     }
 
-    result.size.height = bounds.size.height - [self _layoutWidthOfHorizontalScroller];
+    result.size.height = bounds.size.height;
+    if ([self hasHorizontalScroller] && ![_horizontalScroller isHidden]) {
+        result.size.height -= [NSScroller scrollerWidth];
+    }
     if ([self rulersVisible] && [self hasHorizontalRuler]) {
         result.origin.y += [self horizontalRulerFrame].size.height;
         result.size.height -= [self horizontalRulerFrame].size.height;
@@ -637,20 +429,21 @@ static Class _rulerViewClass = nil;
     NSRect bounds = [self insetBounds];
     NSRect result;
 
-    CGFloat thickness = [self _thicknessOfScroller: _verticalScroller];
-
-    result.origin.x = NSMaxX(bounds) - thickness;
+    result.origin.x =
+            bounds.origin.x + bounds.size.width - [NSScroller scrollerWidth];
     result.origin.y = bounds.origin.y;
-    result.size.width = thickness;
-    result.size.height = bounds.size.height - [self _layoutWidthOfHorizontalScroller];
+    result.size.width = [NSScroller scrollerWidth];
+    result.size.height = bounds.size.height;
+    if ([self hasHorizontalScroller] && ![_horizontalScroller isHidden])
+        result.size.height -= [NSScroller scrollerWidth];
 
     if ([self _headerView] != nil) {
         result.origin.y += [self headerClipViewFrame].size.height;
         result.size.height -= [self headerClipViewFrame].size.height;
     }
     if ([self rulersVisible] && [self hasHorizontalRuler]) {
-        result.origin.y += [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
-        result.size.height -= [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
+        result.origin.y += [_horizontalRuler requiredThickness];
+        result.size.height -= [_horizontalRuler requiredThickness];
     }
 
     return result;
@@ -660,16 +453,18 @@ static Class _rulerViewClass = nil;
     NSRect bounds = [self insetBounds];
     NSRect result;
 
-    CGFloat thickness = [self _thicknessOfScroller: _horizontalScroller];
-
     result.origin.x = bounds.origin.x;
-    result.origin.y = NSMaxY(bounds) - thickness;
-    result.size.width = bounds.size.width - [self _layoutWidthOfVerticalScroller];
-    result.size.height = thickness;
+    result.origin.y =
+            (bounds.origin.y + bounds.size.height) - [NSScroller scrollerWidth];
+    result.size.width = bounds.size.width;
+    if ([self hasVerticalScroller] && ![_verticalScroller isHidden])
+        result.size.width -= [NSScroller scrollerWidth];
+
+    result.size.height = [NSScroller scrollerWidth];
 
     if ([self rulersVisible] && [self hasVerticalRuler]) {
-        result.origin.x += [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
-        result.size.width -= [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
+        result.origin.x += [_verticalRuler requiredThickness];
+        result.size.width -= [_verticalRuler requiredThickness];
     }
 
     return result;
@@ -703,22 +498,16 @@ static Class _rulerViewClass = nil;
     _clipView = [[NSClipView alloc] initWithFrame: [self clipViewFrame]];
     [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
 
-    NS_EXTRA(NSScrollView, self)->_hasVerticalScroller = NO;
-    NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller = NO;
-    NS_EXTRA(NSScrollView, self)->_drawsBackground = YES;
-    NS_EXTRA(NSScrollView, self)->_borderType = NSNoBorder;
-    NS_EXTRA(NSScrollView, self)->_usesPredominantAxisScrolling = YES;
-    NS_EXTRA(NSScrollView, self)->_backgroundColor = [[NSColor controlBackgroundColor] copy];
-    NS_EXTRA(NSScrollView, self)->_magnification = 1.0;
-    NS_EXTRA(NSScrollView, self)->_minMagnification = 0.25;
-    NS_EXTRA(NSScrollView, self)->_maxMagnification = 4.0;
+    _hasVerticalScroller = NO;
+    _hasHorizontalScroller = NO;
+    _drawsBackground = YES;
+    _borderType = NSNoBorder;
+    _backgroundColor = [[NSColor controlBackgroundColor] copy];
+    _automaticallyAdjustsContentInsets = YES;
+    _scrollerStyle = [NSScroller preferredScrollerStyle];
+    _usesPredominantAxisScrolling = YES;
 
-    // QUIRK: a scroll view made in code has a line scroll of 10 points on both axes (a page scroll of 10
-    // too), as an archived one does. Not documented. Evidence: black-box observation of
-    // -[NSScrollView initWithFrame:] on macOS 10.14.4 and 26.7.3 (tier 2). With 1, a wheel notch
-    // scrolled 3 points and a scroller arrow click 1.
-    // Test: appkit-scrollview-scroll-wheel (test_default_line_scroll)
-    [self setLineScroll: 10.0];
+    [self setLineScroll: 1.0];
     [self setPageScroll: 10.0]; // entirely arbitrary
     [self setAutoresizesSubviews: YES];
 
@@ -727,34 +516,20 @@ static Class _rulerViewClass = nil;
     return self;
 }
 
-- (void) setAllowedPocketEdges: (NSInteger) allowedPocketEdges {
-    NS_EXTRA(NSScrollView, self)->_allowedPocketEdges = allowedPocketEdges;
-}
-
-- (NSInteger) allowedPocketEdges {
-    return NS_EXTRA(NSScrollView, self)->_allowedPocketEdges;
-}
-
 - (void) dealloc {
-    NSScrollViewMotion *motion = objc_getAssociatedObject(self, &NSScrollViewMotionKey);
-    if (motion != nil) {
-        [motion stop];
-        motion->scrollView = nil;
-    }
     [_clipView release];
     [_verticalScroller release];
     [_horizontalScroller release];
     [_headerClipView release];
     [_cornerView release];
-    [NS_EXTRA(NSScrollView, self)->_horizontalRuler release];
-    [NS_EXTRA(NSScrollView, self)->_verticalRuler release];
-    [NS_EXTRA(NSScrollView, self)->_backgroundColor release];
-    NS_EXTRA_FREE(NSScrollView, self);
+    [_horizontalRuler release];
+    [_verticalRuler release];
+    [_backgroundColor release];
     [super dealloc];
 }
 
 - (BOOL) isOpaque {
-    return NS_EXTRA(NSScrollView, self)->_drawsBackground;
+    return _drawsBackground;
 }
 
 - (BOOL) isFlipped {
@@ -794,34 +569,28 @@ static Class _rulerViewClass = nil;
 }
 
 - (void) createRulerViewsIfNeeded {
-    if (NS_EXTRA(NSScrollView, self)->_rulersVisible) {
-        if (NS_EXTRA(NSScrollView, self)->_hasHorizontalRuler) {
-            if (NS_EXTRA(NSScrollView, self)->_horizontalRuler == nil)
-                NS_EXTRA(NSScrollView, self)->_horizontalRuler = [[[[self class] rulerViewClass] alloc]
+    if ([_horizontalRuler superview] != nil)
+        [_horizontalRuler removeFromSuperview];
+    if ([_verticalRuler superview] != nil)
+        [_verticalRuler removeFromSuperview];
+
+    if (_rulersVisible) {
+        if (_hasHorizontalRuler) {
+            if (_horizontalRuler == nil)
+                _horizontalRuler = [[[[self class] rulerViewClass] alloc]
                         initWithScrollView: self
                                orientation: NSHorizontalRuler];
 
-            if ([NS_EXTRA(NSScrollView, self)->_horizontalRuler superview] == nil)
-                [self addSubview: NS_EXTRA(NSScrollView, self)->_horizontalRuler];
-        } else if ([NS_EXTRA(NSScrollView, self)->_horizontalRuler superview] != nil) {
-            [NS_EXTRA(NSScrollView, self)->_horizontalRuler removeFromSuperview];
+            [self addSubview: _horizontalRuler];
         }
-        if (NS_EXTRA(NSScrollView, self)->_hasVerticalRuler) {
-            if (NS_EXTRA(NSScrollView, self)->_verticalRuler == nil)
-                NS_EXTRA(NSScrollView, self)->_verticalRuler = [[[[self class] rulerViewClass] alloc]
+        if (_hasVerticalRuler) {
+            if (_verticalRuler == nil)
+                _verticalRuler = [[[[self class] rulerViewClass] alloc]
                         initWithScrollView: self
                                orientation: NSVerticalRuler];
 
-            if ([NS_EXTRA(NSScrollView, self)->_verticalRuler superview] == nil)
-                [self addSubview: NS_EXTRA(NSScrollView, self)->_verticalRuler];
-        } else if ([NS_EXTRA(NSScrollView, self)->_verticalRuler superview] != nil) {
-            [NS_EXTRA(NSScrollView, self)->_verticalRuler removeFromSuperview];
+            [self addSubview: _verticalRuler];
         }
-    } else {
-        if ([NS_EXTRA(NSScrollView, self)->_horizontalRuler superview] != nil)
-            [NS_EXTRA(NSScrollView, self)->_horizontalRuler removeFromSuperview];
-        if ([NS_EXTRA(NSScrollView, self)->_verticalRuler superview] != nil)
-            [NS_EXTRA(NSScrollView, self)->_verticalRuler removeFromSuperview];
     }
 }
 
@@ -846,7 +615,7 @@ static Class _rulerViewClass = nil;
 }
 
 - (NSBorderType) borderType {
-    return NS_EXTRA(NSScrollView, self)->_borderType;
+    return _borderType;
 }
 
 - (NSScroller *) verticalScroller {
@@ -858,79 +627,79 @@ static Class _rulerViewClass = nil;
 }
 
 - (NSRulerView *) verticalRulerView {
-    return NS_EXTRA(NSScrollView, self)->_verticalRuler;
+    return _verticalRuler;
 }
 
 - (void) setVerticalRulerView: (NSRulerView *) ruler {
     ruler = [ruler retain];
-    if (NS_EXTRA(NSScrollView, self)->_verticalRuler) {
-        [NS_EXTRA(NSScrollView, self)->_verticalRuler removeFromSuperview];
-        [NS_EXTRA(NSScrollView, self)->_verticalRuler release];
+    if (_verticalRuler) {
+        [_verticalRuler removeFromSuperview];
+        [_verticalRuler release];
     }
-    NS_EXTRA(NSScrollView, self)->_verticalRuler = ruler;
-    if (NS_EXTRA(NSScrollView, self)->_verticalRuler) {
-        [NS_EXTRA(NSScrollView, self)->_verticalRuler setScrollView: self];
-        [NS_EXTRA(NSScrollView, self)->_verticalRuler setOrientation: NSVerticalRuler];
-        [self addSubview: NS_EXTRA(NSScrollView, self)->_verticalRuler];
+    _verticalRuler = ruler;
+    if (_verticalRuler) {
+        [_verticalRuler setScrollView: self];
+        [_verticalRuler setOrientation: NSVerticalRuler];
+        [self addSubview: _verticalRuler];
     }
-    NS_EXTRA(NSScrollView, self)->_hasVerticalRuler = NS_EXTRA(NSScrollView, self)->_verticalRuler != nil;
+    _hasVerticalRuler = _verticalRuler != nil;
     [self tile];
 }
 
 - (void) setHorizontalRulerView: (NSRulerView *) ruler {
     ruler = [ruler retain];
-    if (NS_EXTRA(NSScrollView, self)->_horizontalRuler) {
-        [NS_EXTRA(NSScrollView, self)->_horizontalRuler removeFromSuperview];
-        [NS_EXTRA(NSScrollView, self)->_horizontalRuler release];
+    if (_horizontalRuler) {
+        [_horizontalRuler removeFromSuperview];
+        [_horizontalRuler release];
     }
-    NS_EXTRA(NSScrollView, self)->_horizontalRuler = ruler;
-    if (NS_EXTRA(NSScrollView, self)->_horizontalRuler) {
-        [NS_EXTRA(NSScrollView, self)->_horizontalRuler setScrollView: self];
-        [NS_EXTRA(NSScrollView, self)->_horizontalRuler setOrientation: NSHorizontalRuler];
-        [self addSubview: NS_EXTRA(NSScrollView, self)->_horizontalRuler];
+    _horizontalRuler = ruler;
+    if (_horizontalRuler) {
+        [_horizontalRuler setScrollView: self];
+        [_horizontalRuler setOrientation: NSHorizontalRuler];
+        [self addSubview: _horizontalRuler];
     }
-    NS_EXTRA(NSScrollView, self)->_hasHorizontalRuler = NS_EXTRA(NSScrollView, self)->_horizontalRuler != nil;
+    _hasHorizontalRuler = _horizontalRuler != nil;
     [self tile];
 }
 
 - (NSRulerView *) horizontalRulerView {
-    return NS_EXTRA(NSScrollView, self)->_horizontalRuler;
+    return _horizontalRuler;
 }
 
 - (BOOL) hasVerticalScroller {
-    return NS_EXTRA(NSScrollView, self)->_hasVerticalScroller;
+    return _hasVerticalScroller;
 }
 
 - (BOOL) hasHorizontalScroller {
-    return NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller;
+    return _hasHorizontalScroller;
 }
 
 - (BOOL) hasVerticalRuler {
-    return NS_EXTRA(NSScrollView, self)->_hasVerticalRuler;
+    return _hasVerticalRuler;
 }
 
 - (BOOL) hasHorizontalRuler {
-    return NS_EXTRA(NSScrollView, self)->_hasHorizontalRuler;
+    return _hasHorizontalRuler;
 }
 
 - (BOOL) rulersVisible {
-    return NS_EXTRA(NSScrollView, self)->_rulersVisible;
+    return _rulersVisible;
 }
 
 - (CGFloat) verticalLineScroll {
-    return NS_EXTRA(NSScrollView, self)->_verticalLineScroll;
+    return _verticalLineScroll;
 }
 
 - (CGFloat) horizontalLineScroll {
-    return NS_EXTRA(NSScrollView, self)->_horizontalLineScroll;
+    return _horizontalLineScroll;
 }
 
 - (CGFloat) verticalPageScroll {
-    return NS_EXTRA(NSScrollView, self)->_verticalPageScroll;
+    return _verticalPageScroll;
 }
 
 - (CGFloat) horizontalPageScroll {
-    return NS_EXTRA(NSScrollView, self)->_horizontalPageScroll;
+    return _horizontalPageScroll;
 }
 
 - (CGFloat) lineScroll {
@@ -942,37 +711,36 @@ static Class _rulerViewClass = nil;
 }
 
 - (BOOL) scrollsDynamically {
-    return NS_EXTRA(NSScrollView, self)->_scrollsDynamically;
+    return _scrollsDynamically;
 }
 
 - (BOOL) autohidesScrollers {
-    return NS_EXTRA(NSScrollView, self)->_autohidesScrollers;
+    return _autohidesScrollers;
 }
 
 - (NSCursor *) documentCursor {
-    return NS_EXTRA(NSScrollView, self)->_documentCursor;
+    return _documentCursor;
 }
 
 - (CGFloat) magnification {
-    return NS_EXTRA(NSScrollView, self)->_magnification;
+    return _magnification;
 }
 
 - (CGFloat) minMagnification {
-    return NS_EXTRA(NSScrollView, self)->_minMagnification;
+    return _minMagnification;
 }
 
 - (CGFloat) maxMagnification {
-    return NS_EXTRA(NSScrollView, self)->_maxMagnification;
+    return _maxMagnification;
 }
 
 - (BOOL) allowsMagnification {
-    return NS_EXTRA(NSScrollView, self)->_allowsMagnification;
+    return _allowsMagnification;
 }
 
 - (void) setDocumentView: (NSView *) view {
     [_clipView setDocumentView: view];
-    // Lays out the header, corner and scrollers for the new document; -tile reflects the clip view.
-    [self tile];
+    [self reflectScrolledClipView: _clipView];
 }
 
 - (void) setContentView: (NSClipView *) clipView {
@@ -983,14 +751,12 @@ static Class _rulerViewClass = nil;
     [self addSubview: _clipView];
     [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     [_clipView setAutoresizesSubviews: YES];
-    [_clipView setDrawsBackground: NS_EXTRA(NSScrollView, self)->_drawsBackground];
     [self tile];
 }
 
 - (void) setDrawsBackground: (BOOL) value {
-    NS_EXTRA(NSScrollView, self)->_drawsBackground = value;
-    [_clipView setDrawsBackground: value];
-    if (!NS_EXTRA(NSScrollView, self)->_drawsBackground)
+    _drawsBackground = value;
+    if (!_drawsBackground)
         [_clipView setCopiesOnScroll: NO];
 }
 
@@ -999,8 +765,8 @@ static Class _rulerViewClass = nil;
 }
 
 - (void) setBorderType: (NSBorderType) borderType {
-    if (NS_EXTRA(NSScrollView, self)->_borderType != borderType) {
-        NS_EXTRA(NSScrollView, self)->_borderType = borderType;
+    if (_borderType != borderType) {
+        _borderType = borderType;
         [self tile];
     }
 }
@@ -1013,30 +779,9 @@ static Class _rulerViewClass = nil;
     [_verticalScroller setTarget: self];
     [_verticalScroller setAction: @selector(_verticalScroll:)];
 
-    if (NS_EXTRA(NSScrollView, self)->_hasVerticalScroller)
+    if (_hasVerticalScroller)
         [self addSubview: _verticalScroller];
 
-    [self tile];
-}
-
-- (NSScrollerKnobStyle) scrollerKnobStyle {
-    return NS_EXTRA(NSScrollView, self)->_scrollerKnobStyle;
-}
-
-- (void) setScrollerKnobStyle: (NSScrollerKnobStyle) knobStyle {
-    NS_EXTRA(NSScrollView, self)->_scrollerKnobStyle = knobStyle;
-    [_verticalScroller setKnobStyle: knobStyle];
-    [_horizontalScroller setKnobStyle: knobStyle];
-}
-
-- (NSScrollerStyle) scrollerStyle {
-    return NS_EXTRA(NSScrollView, self)->_scrollerStyle;
-}
-
-- (void) setScrollerStyle: (NSScrollerStyle) newScrollerStyle {
-    NS_EXTRA(NSScrollView, self)->_scrollerStyle = newScrollerStyle;
-    [_verticalScroller setScrollerStyle: newScrollerStyle];
-    [_horizontalScroller setScrollerStyle: newScrollerStyle];
     [self tile];
 }
 
@@ -1048,7 +793,7 @@ static Class _rulerViewClass = nil;
     [_horizontalScroller setTarget: self];
     [_horizontalScroller setAction: @selector(_horizontalScroll:)];
 
-    if (NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller)
+    if (_hasHorizontalScroller)
         [self addSubview: _horizontalScroller];
 
     [self tile];
@@ -1056,15 +801,15 @@ static Class _rulerViewClass = nil;
 
 - (void) setHasVerticalScroller: (BOOL) flag {
     if (flag) {
-        if (!NS_EXTRA(NSScrollView, self)->_hasVerticalScroller) {
-            NS_EXTRA(NSScrollView, self)->_hasVerticalScroller = flag;
+        if (!_hasVerticalScroller) {
+            _hasVerticalScroller = flag;
             [self createVerticalScrollerIfNeeded];
             [self addSubview: _verticalScroller];
             [self tile];
         }
     } else {
-        if (NS_EXTRA(NSScrollView, self)->_hasVerticalScroller) {
-            NS_EXTRA(NSScrollView, self)->_hasVerticalScroller = flag;
+        if (_hasVerticalScroller) {
+            _hasVerticalScroller = flag;
             [_verticalScroller removeFromSuperview];
             [self tile];
         }
@@ -1073,15 +818,15 @@ static Class _rulerViewClass = nil;
 
 - (void) setHasHorizontalScroller: (BOOL) flag {
     if (flag) {
-        if (!NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller) {
-            NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller = flag;
+        if (!_hasHorizontalScroller) {
+            _hasHorizontalScroller = flag;
             [self createHorizontalScrollerIfNeeded];
             [self addSubview: _horizontalScroller];
             [self tile];
         }
     } else {
-        if (NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller) {
-            NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller = flag;
+        if (_hasHorizontalScroller) {
+            _hasHorizontalScroller = flag;
             [_horizontalScroller removeFromSuperview];
             [self tile];
         }
@@ -1089,46 +834,46 @@ static Class _rulerViewClass = nil;
 }
 
 - (void) setHasVerticalRuler: (BOOL) flag {
-    if (NS_EXTRA(NSScrollView, self)->_hasVerticalRuler != flag) {
-        NS_EXTRA(NSScrollView, self)->_hasVerticalRuler = flag;
+    if (_hasVerticalRuler != flag) {
+        _hasVerticalRuler = flag;
         [self tile];
-        [NS_EXTRA(NSScrollView, self)->_verticalRuler setNeedsDisplay: flag];
+        [_verticalRuler setNeedsDisplay: flag];
     }
 }
 
 - (void) setHasHorizontalRuler: (BOOL) flag {
-    if (NS_EXTRA(NSScrollView, self)->_hasHorizontalRuler != flag) {
-        NS_EXTRA(NSScrollView, self)->_hasHorizontalRuler = flag;
+    if (_hasHorizontalRuler != flag) {
+        _hasHorizontalRuler = flag;
         [self tile];
-        [NS_EXTRA(NSScrollView, self)->_horizontalRuler setNeedsDisplay: flag];
+        [_horizontalRuler setNeedsDisplay: flag];
     }
 }
 
 - (void) setRulersVisible: (BOOL) flag {
-    if (NS_EXTRA(NSScrollView, self)->_rulersVisible != flag) {
-        NS_EXTRA(NSScrollView, self)->_rulersVisible = flag;
+    if (_rulersVisible != flag) {
+        _rulersVisible = flag;
         [self tile];
     }
 }
 
 - (void) setVerticalLineScroll: (CGFloat) value {
     if (value > 0.0)
-        NS_EXTRA(NSScrollView, self)->_verticalLineScroll = value;
+        _verticalLineScroll = value;
 }
 
 - (void) setHorizontalLineScroll: (CGFloat) value {
     if (value > 0.0)
-        NS_EXTRA(NSScrollView, self)->_horizontalLineScroll = value;
+        _horizontalLineScroll = value;
 }
 
 - (void) setVerticalPageScroll: (CGFloat) value {
     if (value > 0.0)
-        NS_EXTRA(NSScrollView, self)->_verticalPageScroll = value;
+        _verticalPageScroll = value;
 }
 
 - (void) setHorizontalPageScroll: (CGFloat) value {
     if (value > 0.0)
-        NS_EXTRA(NSScrollView, self)->_horizontalPageScroll = value;
+        _horizontalPageScroll = value;
 }
 
 - (void) setLineScroll: (CGFloat) value {
@@ -1142,134 +887,187 @@ static Class _rulerViewClass = nil;
 }
 
 - (void) setScrollsDynamically: (BOOL) flag {
-    NS_EXTRA(NSScrollView, self)->_scrollsDynamically = flag;
+    _scrollsDynamically = flag;
 }
 
 - (void) setDocumentCursor: (NSCursor *) cursor {
     [_clipView discardCursorRects];
-    [NS_EXTRA(NSScrollView, self)->_documentCursor release];
-    NS_EXTRA(NSScrollView, self)->_documentCursor = [cursor retain];
-    if (NS_EXTRA(NSScrollView, self)->_documentCursor != nil)
-        [_clipView addCursorRect: [_clipView bounds] cursor: NS_EXTRA(NSScrollView, self)->_documentCursor];
+    [_documentCursor release];
+    _documentCursor = [cursor retain];
+    if (_documentCursor != nil)
+        [_clipView addCursorRect: [_clipView bounds] cursor: _documentCursor];
 }
 
 - (void) setAutohidesScrollers: (BOOL) value {
-    NS_EXTRA(NSScrollView, self)->_autohidesScrollers = value;
+    _autohidesScrollers = value;
     // FIXME: tile or hide/show scrollers?
 }
 
-static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
-    if (value < NS_EXTRA(NSScrollView, self)->_minMagnification)
-        value = NS_EXTRA(NSScrollView, self)->_minMagnification;
-    if (value > NS_EXTRA(NSScrollView, self)->_maxMagnification)
-        value = NS_EXTRA(NSScrollView, self)->_maxMagnification;
-    return value;
-}
-
-// Magnification is carried by the content view: its bounds are the frame size
-// divided by the magnification, and the document view is left alone.
-// pointInClip stays at the same place on screen.
-- (void) _setMagnification: (CGFloat) value anchoredAtClipPoint: (NSPoint) pointInClip {
-    CGFloat magnification = clampMagnification(self, value);
-
-    if (magnification == NS_EXTRA(NSScrollView, self)->_magnification)
+- (void) setMagnification: (CGFloat) value {
+    if (value == _magnification)
         return;
 
-    NSRect oldBounds = [_clipView bounds];
-    NSSize frameSize = [_clipView frame].size;
-    NSSize newSize = NSMakeSize(frameSize.width / magnification, frameSize.height / magnification);
-    NSPoint origin = oldBounds.origin;
+    _magnification = value;
 
-    if (oldBounds.size.width > 0 && oldBounds.size.height > 0) {
-        origin.x = pointInClip.x - (pointInClip.x - oldBounds.origin.x) * newSize.width / oldBounds.size.width;
-        origin.y = pointInClip.y - (pointInClip.y - oldBounds.origin.y) * newSize.height / oldBounds.size.height;
-    }
+    if (_magnification < _minMagnification)
+        _magnification = _minMagnification;
+    if (_magnification < _maxMagnification)
+        _magnification = _maxMagnification;
 
-    NS_EXTRA(NSScrollView, self)->_magnification = magnification;
-    [_clipView setBoundsSize: newSize];
-    [_clipView scrollToPoint: origin];
-    [self reflectScrolledClipView: _clipView];
-}
-
-- (void) setMagnification: (CGFloat) value {
-    NSRect visible = [self documentVisibleRect];
-    NSPoint center = NSMakePoint(NSMidX(visible), NSMidY(visible));
-
-    [self setMagnification: value centeredAtPoint: center];
+    // TODO: calculate new bounds and call setBounds
 }
 
 - (void) setMagnification: (CGFloat) value centeredAtPoint: (NSPoint) point {
-    NSView *documentView = [self documentView];
-    NSPoint pointInClip = documentView != nil ? [_clipView convertPoint: point fromView: documentView] : point;
+    [self setMagnification: value];
 
-    [self _setMagnification: value anchoredAtClipPoint: pointInClip];
-}
-
-- (void) magnifyToFitRect: (NSRect) rect {
-    NSSize frameSize = [_clipView frame].size;
-    NSView *documentView = [self documentView];
-    NSRect clipRect = documentView != nil ? [_clipView convertRect: rect fromView: documentView] : rect;
-    NSRect visible = [_clipView bounds];
-
-    // Scale about the middle of the visible area, then bring the middle of the
-    // rect there. A zero-sized rect divides by zero and so ends up at the
-    // maximum magnification.
-    [self _setMagnification: MIN(frameSize.width / rect.size.width, frameSize.height / rect.size.height)
-            anchoredAtClipPoint: NSMakePoint(NSMidX(visible), NSMidY(visible))];
-    visible = [_clipView bounds];
-
-    // QUIRK: the origin of the resulting bounds is rounded down to whole
-    // units (setMagnification:centeredAtPoint: keeps fractions). Not
-    // documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3
-    // (tier 2) with rects at fractional origins. Test:
-    // appkit-scroll-view-magnification.m (quirk: magnifyToFitRect: origin).
-    [_clipView scrollToPoint: NSMakePoint(floor(NSMidX(clipRect) - visible.size.width / 2),
-                                          floor(NSMidY(clipRect) - visible.size.height / 2))];
+    // Scroll so that the requested point (in document coordinates) is in the
+    // middle of the visible area.
+    NSRect visible = [_clipView documentVisibleRect];
+    [_clipView scrollToPoint: NSMakePoint(point.x - visible.size.width / 2.0,
+                                          point.y - visible.size.height / 2.0)];
     [self reflectScrolledClipView: _clipView];
 }
 
-// QUIRK: a minimum below 0.0001 becomes 0.0001, and a minimum above the
-// maximum (or a maximum below the minimum) raises NSInvalidArgumentException.
-// The current magnification is not re-clamped to a new range. Not
-// documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3
-// (tier 2). Test: appkit-scroll-view-magnification.m (quirk: min/max).
-- (void) setMinMagnification: (CGFloat) value {
-    if (!(value >= NSScrollViewMinimumMagnificationFloor))
-        value = NSScrollViewMinimumMagnificationFloor;
-    if (value > NS_EXTRA(NSScrollView, self)->_maxMagnification)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[NSScrollView setMinMagnification:]: %g is above the maximum magnification %g",
-                            value, NS_EXTRA(NSScrollView, self)->_maxMagnification];
-    NS_EXTRA(NSScrollView, self)->_minMagnification = value;
+- (void) magnifyToFitRect: (NSRect) rect {
+    NSRect visible = [_clipView documentVisibleRect];
+
+    if (rect.size.width <= 0 || rect.size.height <= 0 ||
+        visible.size.width <= 0 || visible.size.height <= 0)
+        return;
+
+    // The visible rectangle is expressed at the current magnification, so
+    // compute the scale relative to it.
+    CGFloat scaleX = visible.size.width / rect.size.width;
+    CGFloat scaleY = visible.size.height / rect.size.height;
+    CGFloat scale = scaleX < scaleY ? scaleX : scaleY;
+    CGFloat current = _magnification > 0 ? _magnification : 1.0;
+
+    [self setMagnification: current * scale
+           centeredAtPoint: NSMakePoint(NSMidX(rect), NSMidY(rect))];
 }
 
-- (void) setMaxMagnification: (CGFloat) value {
-    if (!(value >= NS_EXTRA(NSScrollView, self)->_minMagnification))
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[NSScrollView setMaxMagnification:]: %g is below the minimum magnification %g",
-                            value, NS_EXTRA(NSScrollView, self)->_minMagnification];
-    NS_EXTRA(NSScrollView, self)->_maxMagnification = value;
-}
-
-// The content insets live on the clip view, where nibs archive them.
-- (BOOL) automaticallyAdjustsContentInsets {
-    return [_clipView automaticallyAdjustsContentInsets];
-}
-
-- (void) setAutomaticallyAdjustsContentInsets: (BOOL) value {
-    [_clipView setAutomaticallyAdjustsContentInsets: value];
+- (void) addFloatingSubview: (NSView *) view forAxis: (NSInteger) axis {
+    // Floating subviews live above the clip view and do not scroll.
+    [self addSubview: view];
 }
 
 - (NSEdgeInsets) contentInsets {
-    return [_clipView contentInsets];
+    return _contentInsets;
 }
 
 - (void) setContentInsets: (NSEdgeInsets) insets {
+    // (views set them while tiling)
+    if (insets.top == _contentInsets.top && insets.left == _contentInsets.left &&
+        insets.bottom == _contentInsets.bottom && insets.right == _contentInsets.right)
+        return;
+
+    _contentInsets = insets;
     [_clipView setContentInsets: insets];
+    [self tile];
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) automaticallyAdjustsContentInsets {
+    return _automaticallyAdjustsContentInsets;
+}
+
+- (void) setAutomaticallyAdjustsContentInsets: (BOOL) flag {
+    _automaticallyAdjustsContentInsets = flag;
+}
+
+- (NSEdgeInsets) scrollerInsets {
+    return _scrollerInsets;
+}
+
+- (void) setScrollerInsets: (NSEdgeInsets) insets {
+    // (views set them while tiling)
+    if (insets.top == _scrollerInsets.top && insets.left == _scrollerInsets.left &&
+        insets.bottom == _scrollerInsets.bottom && insets.right == _scrollerInsets.right)
+        return;
+
+    _scrollerInsets = insets;
+    [self tile];
+}
+
+- (NSScrollerStyle) scrollerStyle {
+    return _scrollerStyle;
+}
+
+- (void) setScrollerStyle: (NSScrollerStyle) style {
+    _scrollerStyle = style;
+    [_verticalScroller setScrollerStyle: style];
+    [_horizontalScroller setScrollerStyle: style];
+    [self tile];
+}
+
+- (NSScrollerKnobStyle) scrollerKnobStyle {
+    return _scrollerKnobStyle;
+}
+
+- (void) setScrollerKnobStyle: (NSScrollerKnobStyle) style {
+    _scrollerKnobStyle = style;
+    [_verticalScroller setKnobStyle: style];
+    [_horizontalScroller setKnobStyle: style];
+}
+
+- (void) flashScrollers {
+    // Only overlay scrollers fade in and out; legacy scrollers are always
+    // visible so there is nothing to flash.
+    if (_scrollerStyle != NSScrollerStyleOverlay)
+        return;
+    [_verticalScroller setNeedsDisplay: YES];
+    [_horizontalScroller setNeedsDisplay: YES];
+}
+
+- (NSScrollElasticity) horizontalScrollElasticity {
+    return _horizontalScrollElasticity;
+}
+
+- (void) setHorizontalScrollElasticity: (NSScrollElasticity) value {
+    _horizontalScrollElasticity = value;
+}
+
+- (NSScrollElasticity) verticalScrollElasticity {
+    return _verticalScrollElasticity;
+}
+
+- (void) setVerticalScrollElasticity: (NSScrollElasticity) value {
+    _verticalScrollElasticity = value;
+}
+
+- (BOOL) usesPredominantAxisScrolling {
+    return _usesPredominantAxisScrolling;
+}
+
+- (void) setUsesPredominantAxisScrolling: (BOOL) flag {
+    _usesPredominantAxisScrolling = flag;
+}
+
+- (NSScrollViewFindBarPosition) findBarPosition {
+    return _findBarPosition;
+}
+
+- (void) setFindBarPosition: (NSScrollViewFindBarPosition) position {
+    _findBarPosition = position;
+    [self tile];
+}
+
+- (void) setMinMagnification: (CGFloat) value {
+    _minMagnification = value;
+
+    if (_minMagnification > _magnification)
+        [self setMagnification: value];
+}
+
+- (void) setMaxMagnification: (CGFloat) value {
+    _maxMagnification = value;
+
+    if (_maxMagnification < _magnification)
+        [self setMagnification: value];
 }
 
 - (void) setAllowsMagnification: (BOOL) value {
-    NS_EXTRA(NSScrollView, self)->_allowsMagnification = value;
+    _allowsMagnification = value;
 }
 
 - (void) tile {
@@ -1294,10 +1092,10 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     [_clipView setFrame: frame];
 
     frame = [self horizontalRulerFrame];
-    [NS_EXTRA(NSScrollView, self)->_horizontalRuler setFrame: frame];
+    [_horizontalRuler setFrame: frame];
 
     frame = [self verticalRulerFrame];
-    [NS_EXTRA(NSScrollView, self)->_verticalRuler setFrame: frame];
+    [_verticalRuler setFrame: frame];
 
     frame = [_clipView bounds];
     if (![self hasVerticalScroller])
@@ -1308,8 +1106,8 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
     [self reflectScrolledClipView: _clipView];
     [_clipView discardCursorRects];
-    if (NS_EXTRA(NSScrollView, self)->_documentCursor != nil)
-        [_clipView addCursorRect: [_clipView bounds] cursor: NS_EXTRA(NSScrollView, self)->_documentCursor];
+    if (_documentCursor != nil)
+        [_clipView addCursorRect: [_clipView bounds] cursor: _documentCursor];
 }
 
 - (void) reflectScrolledClipView: (NSClipView *) clipView {
@@ -1320,9 +1118,9 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
         if (docView == nil) {
             [_verticalScroller setEnabled: NO];
-            [_verticalScroller setHidden: NS_EXTRA(NSScrollView, self)->_autohidesScrollers];
+            [_verticalScroller setHidden: _autohidesScrollers];
             [_horizontalScroller setEnabled: NO];
-            [_horizontalScroller setHidden: NS_EXTRA(NSScrollView, self)->_autohidesScrollers];
+            [_horizontalScroller setHidden: _autohidesScrollers];
         } else {
             NSRect docRect = [docView frame];
             NSRect clipRect = [_clipView bounds];
@@ -1331,7 +1129,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
             if (heightDiff <= 0) {
                 [_verticalScroller setEnabled: NO];
-                [_verticalScroller setHidden: NS_EXTRA(NSScrollView, self)->_autohidesScrollers];
+                [_verticalScroller setHidden: _autohidesScrollers];
             } else {
                 CGFloat value =
                         (heightDiff <= 0)
@@ -1351,7 +1149,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
             if (widthDiff <= 0) {
                 [_horizontalScroller setEnabled: NO];
-                [_horizontalScroller setHidden: NS_EXTRA(NSScrollView, self)->_autohidesScrollers];
+                [_horizontalScroller setHidden: _autohidesScrollers];
             } else {
                 CGFloat value =
                         (widthDiff <= 0)
@@ -1369,43 +1167,27 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
         // Can't do sublayout in here because it messes with the tile method
 
-        [NS_EXTRA(NSScrollView, self)->_horizontalRuler invalidateHashMarks];
-        [NS_EXTRA(NSScrollView, self)->_verticalRuler invalidateHashMarks];
+        [_horizontalRuler invalidateHashMarks];
+        [_verticalRuler invalidateHashMarks];
 
         // keep the header in line with the document
         // using scrollToPoint: ran into some ordering issues, since
         // scrollToPoint calls constrainScrollPoint *and* this method.
         headerClipRect.origin.x = [_clipView frame].origin.x;
         headerClipRect.size.width = [_clipView frame].size.width;
-        if (!NSEqualRects([_headerClipView frame], headerClipRect)) {
-            [_headerClipView setFrame: headerClipRect];
-            [_headerClipView setNeedsDisplay: YES];
-        }
+        [_headerClipView setFrame: headerClipRect];
+        [_headerClipView setNeedsDisplay: YES];
     }
 }
 
 - (void) drawRect: (NSRect) rect {
 
-    if (NS_EXTRA(NSScrollView, self)->_drawsBackground) {
+    if (_drawsBackground) {
         [[self backgroundColor] setFill];
         NSRectFill(rect);
     }
 
-    // The square between a vertical and a horizontal legacy scroller is drawn like their tracks.
-    // QUIRK: not documented. Evidence: pixel measurement of a scroll view with both legacy scrollers drawn by
-    // macOS 10.14.4 (tier 2), probe mac-probes/aqua-scroller-divider.m. Test: tests/appkit-scroller-parts.m
-    // (test_quirk_scroll_view_corner)
-    if ([self scrollerStyle] == NSScrollerStyleLegacy && [self hasVerticalScroller] &&
-        [self hasHorizontalScroller] && ![_verticalScroller isHidden] && ![_horizontalScroller isHidden])
-    {
-        NSRect vertical = [_verticalScroller frame], horizontal = [_horizontalScroller frame];
-        NSRect corner = NSMakeRect(NSMinX(vertical), NSMinY(horizontal), NSWidth(vertical), NSHeight(horizontal));
-
-        if (NSIntersectsRect(corner, rect))
-            [[self graphicsStyle] drawScrollerCornerInRect: corner flipped: [self isFlipped]];
-    }
-
-    switch (NS_EXTRA(NSScrollView, self)->_borderType) {
+    switch (_borderType) {
     case NSNoBorder:
         break;
 
@@ -1415,8 +1197,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         break;
 
     case NSBezelBorder:
-        [[self graphicsStyle] drawTextFieldOutlineInRect: _bounds
-                                                 enabled: YES];
+        NSDrawGrayBezel(_bounds, rect);
         break;
 
     case NSGrooveBorder:
@@ -1425,249 +1206,14 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     }
 }
 
-// GUESS: how many lines a scroll wheel notch scrolls. The documentation only says that the scrolling
-// deltas of a wheel are counted in lines, to be multiplied by the height of a line or row; it gives no number.
-// Three is what this class has always used.
-// https://developer.apple.com/documentation/appkit/nsevent/scrollingdeltay
-static const CGFloat NSScrollViewLinesPerWheelNotch = 3;
-
-- (void) _scrollWheelImmediately: (NSEvent *) event {
-    NSView *documentView = [self documentView];
-    if (documentView == nil) {
-        [super scrollWheel: event];
-        return;
-    }
-
-    NSRect bounds = [documentView bounds];
-    NSRect visible = [documentView visibleRect];
-    CGFloat direction = [documentView isFlipped] ? -1 : 1;
-
-    // The scrolling deltas are the preferred ones for a scroll wheel event: a precise event gives the
-    // amount to scroll by, and any other one counts lines, to be multiplied by the height of a line or row.
-    // GUESS: the amount of a precise event is in points of the document view, and the line scroll amount
-    // of the axis is the line height of a line-counting event (its page speaks of the scroll arrows).
-    // https://developer.apple.com/documentation/appkit/nsevent/scrollingdeltay
-    // https://developer.apple.com/documentation/appkit/nsevent/hasprecisescrollingdeltas
-    CGFloat deltaX = [event scrollingDeltaX];
-    CGFloat deltaY = [event scrollingDeltaY];
-    if (![event hasPreciseScrollingDeltas]) {
-        deltaX *= [self horizontalLineScroll] * NSScrollViewLinesPerWheelNotch;
-        deltaY *= [self verticalLineScroll] * NSScrollViewLinesPerWheelNotch;
-    }
-
-    visible.origin.x -= deltaX;
-    visible.origin.y += deltaY * direction;
-
-    if (visible.origin.y < bounds.origin.y)
-        visible.origin.y = bounds.origin.y;
-    if (visible.origin.x < bounds.origin.x)
-        visible.origin.x = bounds.origin.x;
-    if (NSMaxY(visible) > NSMaxY(bounds))
-        visible.origin.y = NSMaxY(bounds) - visible.size.height;
-    if (NSMaxX(visible) > NSMaxX(bounds))
-        visible.origin.x = NSMaxX(bounds) - visible.size.width;
-
-    [documentView scrollRectToVisible: visible];
-}
-
-static NSScrollViewMotion *NSScrollViewMotionOf(NSScrollView *view) {
-    NSScrollViewMotion *motion = objc_getAssociatedObject(view, &NSScrollViewMotionKey);
-    if (motion == nil) {
-        motion = [[[NSScrollViewMotion alloc] init] autorelease];
-        motion->scrollView = view;
-        objc_setAssociatedObject(view, &NSScrollViewMotionKey, motion, OBJC_ASSOCIATION_RETAIN);
-    }
-    return motion;
-}
-
-static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect bounds) {
-    origin.x = MAX(NSMinX(bounds), MIN(origin.x, NSMaxX(bounds) - visible.size.width));
-    origin.y = MAX(NSMinY(bounds), MIN(origin.y, NSMaxY(bounds) - visible.size.height));
-    return origin;
-}
-
-// Moves the document so that the origin of what is visible is origin, as near as the clip view can go.
-- (void) _motionMoveTo: (NSPoint) origin {
-    NSView *documentView = [self documentView];
-    if (documentView == nil)
-        return;
-    NSRect visible = [documentView visibleRect];
-    visible.origin = NSScrollViewClampedOrigin(origin, visible, [documentView bounds]);
-    [documentView scrollRectToVisible: visible];
-}
-
-// The exact origin the motion is at, if the clip view is still where the motion last put it; else where the clip view is.
-- (NSPoint) _motionOrigin: (NSScrollViewMotion *) motion {
-    NSRect visible = [[self documentView] visibleRect];
-    CGFloat scale = [self window] != nil ? [[self window] backingScaleFactor] : 1.0;
-    if (scale <= 0)
-        scale = 1;
-    if (motion->mode != 0 || motion->sampleCount > 0) {
-        if (fabs(round(motion->position.x * scale) / scale - visible.origin.x) < 1.0 / scale + 0.01 &&
-            fabs(round(motion->position.y * scale) / scale - visible.origin.y) < 1.0 / scale + 0.01)
-            return motion->position;
-    }
-    return visible.origin;
-}
-
-- (void) _motionStartTimer: (NSScrollViewMotion *) motion {
-    if (motion->timer != nil)
-        return;
-    motion->lastTick = [NSDate timeIntervalSinceReferenceDate];
-    motion->timer = [NSTimer timerWithTimeInterval: 1.0 / 120.0 target: motion selector: @selector(tick:) userInfo: nil repeats: YES];
-    [[NSRunLoop currentRunLoop] addTimer: motion->timer forMode: NSRunLoopCommonModes];
-}
-
-- (void) _motionTick: (NSScrollViewMotion *) motion {
-    NSView *documentView = [self documentView];
-    if (documentView == nil || [self window] == nil || motion->mode == 0) {
-        [motion stop];
-        return;
-    }
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    CGFloat dt = MIN(now - motion->lastTick, 0.05);
-    motion->lastTick = now;
-    NSRect visible = [documentView visibleRect];
-    NSRect bounds = [documentView bounds];
-    NSPoint start = motion->position;
-
-    if (motion->mode == 1) {
-        // A wheel step eases to where it was asked to go.
-        CGFloat fraction = 1 - exp(-dt / MAX(NSScrollViewTuningInUse()->wheelTau, 0.005));
-        motion->position.x += (motion->target.x - motion->position.x) * fraction;
-        motion->position.y += (motion->target.y - motion->position.y) * fraction;
-        if (fabs(motion->target.x - motion->position.x) < 0.35 && fabs(motion->target.y - motion->position.y) < 0.35) {
-            motion->position = motion->target;
-            motion->mode = 0;
-        }
-    } else {
-        // A flick coasts: the speed shrinks until it is too low to see.
-        CGFloat keep = exp(-dt / MAX(NSScrollViewTuningInUse()->momentumTau, 0.01));
-        motion->velocity.x *= keep;
-        motion->velocity.y *= keep;
-        motion->position.x += motion->velocity.x * dt;
-        motion->position.y += motion->velocity.y * dt;
-        if (hypot(motion->velocity.x, motion->velocity.y) < 15)
-            motion->mode = 0;
-    }
-
-    NSPoint clamped = NSScrollViewClampedOrigin(motion->position, visible, bounds);
-    if (motion->mode == 2) {
-        // The end of the document stops the coasting along that axis.
-        if (clamped.x != motion->position.x)
-            motion->velocity.x = 0;
-        if (clamped.y != motion->position.y)
-            motion->velocity.y = 0;
-    }
-    motion->position = clamped;
-    if (!NSEqualPoints(start, clamped))
-        [self _motionMoveTo: clamped];
-    else if (motion->mode == 2 && motion->velocity.x == 0 && motion->velocity.y == 0)
-        motion->mode = 0;
-    if (motion->mode == 0)
-        [motion stop];
-}
-
-- (void) scrollWheel: (NSEvent *) event {
-    NSView *documentView = [self documentView];
-    static int smooth = -1;
-    if (smooth < 0) {
-        const char *setting = getenv("DARLING_APPKIT_SMOOTH_SCROLL");
-        smooth = (setting != NULL && atoi(setting) == 0) ? 0 : 1;
-    }
-    if (documentView == nil || !smooth) {
-        [self _scrollWheelImmediately: event];
-        return;
-    }
-
-    NSScrollViewMotion *motion = NSScrollViewMotionOf(self);
-    CGFloat direction = [documentView isFlipped] ? -1 : 1;
-    NSPoint origin = [self _motionOrigin: motion];
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-
-    if ([event hasPreciseScrollingDeltas]) {
-        NSEventPhase phase = [event phase];
-        if (phase == NSEventPhaseEnded) {
-            // The fingers left the touchpad. The speed of the last 100 ms of the gesture is the speed it coasts at.
-            NSPoint sum = NSZeroPoint;
-            NSTimeInterval first = now;
-            for (int i = 0; i < motion->sampleCount; i++) {
-                if (now - motion->sampleTime[i] > 0.1)
-                    continue;
-                sum.x += motion->sampleDelta[i].x;
-                sum.y += motion->sampleDelta[i].y;
-                first = MIN(first, motion->sampleTime[i]);
-            }
-            NSTimeInterval span = MAX(now - first, 0.03);
-            NSPoint speed = NSMakePoint(sum.x / span, sum.y / span);
-            motion->sampleCount = 0;
-            if (hypot(speed.x, speed.y) > 60) {
-                motion->velocity = speed;
-                motion->position = origin;
-                motion->mode = 2;
-                [self _motionStartTimer: motion];
-            }
-            return;
-        }
-        // Any other event of the fingers (a hold, a cancelled gesture, a movement) stops what is coasting.
-        [motion stop];
-        CGFloat deltaX = [event scrollingDeltaX], deltaY = [event scrollingDeltaY];
-        if (phase == NSEventPhaseCancelled || (deltaX == 0 && deltaY == 0)) {
-            motion->sampleCount = 0;
-            return;
-        }
-        // A touchpad moves the document with the fingers, and the faster the fingers move the more each point
-        // of movement scrolls.
-        CGFloat units = hypot(deltaX, deltaY);
-        CGFloat speed = units / MAX(now - motion->lastPreciseTime, 0.008);
-        motion->lastPreciseTime = now;
-        const NSScrollViewTuning *tuning = NSScrollViewTuningInUse();
-        CGFloat factor = tuning->touchpadGain * (1 + tuning->touchpadAccel * MIN(speed / NSScrollViewTouchpadFullSpeed, 1.0));
-        NSPoint step = NSMakePoint(-deltaX * factor, deltaY * direction * factor);
-        motion->position = NSScrollViewClampedOrigin(NSMakePoint(origin.x + step.x, origin.y + step.y), [documentView visibleRect],
-                                                     [documentView bounds]);
-        if (motion->sampleCount == 8) {
-            for (int i = 1; i < 8; i++) {
-                motion->sampleTime[i - 1] = motion->sampleTime[i];
-                motion->sampleDelta[i - 1] = motion->sampleDelta[i];
-            }
-            motion->sampleCount = 7;
-        }
-        motion->sampleTime[motion->sampleCount] = now;
-        motion->sampleDelta[motion->sampleCount] = step;
-        motion->sampleCount++;
-        [self _motionMoveTo: motion->position];
-        return;
-    }
-
-    // A wheel moves in steps; each step eases to its place instead of jumping there.
-    if (motion->mode != 1)
-        motion->target = origin;
-    motion->position = origin;
-    motion->sampleCount = 0;
-    motion->velocity = NSZeroPoint;
-    // Steps that follow each other quickly scroll further and further.
-    motion->wheelStreak = (now - motion->lastWheelTime < NSScrollViewWheelStreakSeconds) ? MIN(motion->wheelStreak + 1, 5) : 0;
-    motion->lastWheelTime = now;
-    const NSScrollViewTuning *tuning = NSScrollViewTuningInUse();
-    CGFloat wheelFactor = tuning->wheelGain * (1 + tuning->wheelAccel * 0.4 * motion->wheelStreak);
-    motion->target.x -= [event scrollingDeltaX] * [self horizontalLineScroll] * NSScrollViewLinesPerWheelNotch * wheelFactor;
-    motion->target.y += [event scrollingDeltaY] * direction * [self verticalLineScroll] * NSScrollViewLinesPerWheelNotch * wheelFactor;
-    motion->target = NSScrollViewClampedOrigin(motion->target, [documentView visibleRect], [documentView bounds]);
-    motion->mode = 1;
-    [self _motionStartTimer: motion];
-}
-
 - (void) _verticalScroll: (NSScroller *) scroller {
     CGFloat value = [scroller floatValue];
     NSView *docView = [self documentView];
     NSRect docRect = [docView frame];
     NSRect clipRect = [_clipView bounds];
-    CGFloat lineScroll = NS_EXTRA(NSScrollView, self)->_verticalLineScroll;
-    CGFloat pageScroll = NS_EXTRA(NSScrollView, self)->_verticalPageScroll;
+    CGFloat lineScroll = _verticalLineScroll;
+    CGFloat pageScroll = _verticalPageScroll;
 
-    // The page scroll is the amount of the content that stays visible when scrolling by a page.
-    pageScroll = MAX(clipRect.size.height - pageScroll, lineScroll);
     if (![docView isFlipped]) {
         lineScroll = 0.0 - lineScroll;
         pageScroll = 0.0 - pageScroll;
@@ -1713,22 +1259,19 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
 
     switch ([scroller hitPart]) {
     case NSScrollerIncrementLine:
-        clipRect.origin.x += NS_EXTRA(NSScrollView, self)->_horizontalLineScroll;
+        clipRect.origin.x += _horizontalLineScroll;
         break;
 
     case NSScrollerDecrementLine:
-        clipRect.origin.x -= NS_EXTRA(NSScrollView, self)->_horizontalLineScroll;
+        clipRect.origin.x -= _horizontalLineScroll;
         break;
 
     case NSScrollerIncrementPage:
-        // the page scroll is the amount of the content that stays visible
-        clipRect.origin.x += MAX(clipRect.size.width - NS_EXTRA(NSScrollView, self)->_horizontalPageScroll,
-                                 NS_EXTRA(NSScrollView, self)->_horizontalLineScroll);
+        clipRect.origin.x += _horizontalPageScroll;
         break;
 
     case NSScrollerDecrementPage:
-        clipRect.origin.x -= MAX(clipRect.size.width - NS_EXTRA(NSScrollView, self)->_horizontalPageScroll,
-                                 NS_EXTRA(NSScrollView, self)->_horizontalLineScroll);
+        clipRect.origin.x -= _horizontalPageScroll;
         break;
 
     case NSScrollerKnobSlot:
@@ -1753,12 +1296,29 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         [self _horizontalScroll: _horizontalScroller];
 }
 
-- (void) addFloatingSubview: (NSView *) view forAxis: (NSEventGestureAxis) axis {
-    (void) axis;
-    if (view == nil)
-        return;
-    [self addSubview: view];
+@end
+
+// Private AppKit API that Xcode's source editor calls.
+@implementation NSScrollView (XcodePrivate)
+
+static const char NSScrollViewAutoforwardsScrollWheelEventsKey;
+
+- (void) _setCanAnimateScrolls: (BOOL) canAnimate {
+}
+
+- (void) _tileIfNeeded {
+    [self tile];
+}
+
+- (BOOL) autoforwardsScrollWheelEvents {
+    return [objc_getAssociatedObject(
+            self, &NSScrollViewAutoforwardsScrollWheelEventsKey) boolValue];
+}
+
+- (void) setAutoforwardsScrollWheelEvents: (BOOL) autoforwards {
+    objc_setAssociatedObject(self, &NSScrollViewAutoforwardsScrollWheelEventsKey,
+                             [NSNumber numberWithBool: autoforwards],
+                             OBJC_ASSOCIATION_RETAIN);
 }
 
 @end
-

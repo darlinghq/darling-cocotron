@@ -1,11 +1,11 @@
 #import <AppKit/NSControl.h>
 #import <AppKit/NSDragging.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSPathCell.h>
 
 @class NSPathComponentCell;
 @class NSPathControl;
 @class NSOpenPanel;
+@class NSPathControlItem;
 
 @protocol NSPathControlDelegate
 
@@ -26,13 +26,19 @@
 
 @end
 
-#define _NS_SIDE_NSPathControl 0, 1,
 @interface NSPathControl : NSControl {
-    NS_LEGACY_IVAR_PAD(_NSPathControlReserved, 20)
-    NS_EXTRA_IVARS_BEGIN(NSPathControl)
-        id _delegate;
-    NS_SIDE_IVARS_END(NSPathControl)
+    NSArray *_pathItems;
 }
+
+- (NSArray<NSString *> *) allowedTypes;
+- (void) setAllowedTypes: (NSArray<NSString *> *) allowedTypes;
+- (NSString *) placeholderString;
+- (void) setPlaceholderString: (NSString *) string;
+- (NSAttributedString *) placeholderAttributedString;
+- (void) setPlaceholderAttributedString: (NSAttributedString *) string;
+- (NSPathControlItem *) clickedPathItem;
+- (NSArray<NSPathControlItem *> *) pathItems;
+- (void) setPathItems: (NSArray<NSPathControlItem *> *) items;
 
 - (NSPathStyle) pathStyle;
 - (void) setPathStyle: (NSPathStyle) style;

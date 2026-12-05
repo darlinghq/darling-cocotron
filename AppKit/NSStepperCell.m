@@ -24,12 +24,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSStepper.h>
 #import <AppKit/NSStepperCell.h>
-#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSWindow.h>
 
 @implementation NSStepperCell
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+        [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+        [coder encodeDouble: _increment forKey: @"NSIncrement"];
+        [coder encodeBool: _autorepeat forKey: @"NSAutorepeat"];
+        [coder encodeBool: _valueWraps forKey: @"NSValueWraps"];
+        if (_objectValue != nil)
+            [coder encodeObject: _objectValue forKey: @"NSValue"];
+    } else {
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"%@ does not support unkeyed encoding",
+                            [self class]];
+    }
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -42,24 +55,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _maxValue = [keyed decodeDoubleForKey: @"NSMaxValue"];
         if ([keyed containsValueForKey: @"NSValue"]) {
             // This cell prefers NSValue to NSContents
-            [NS_EXTRA(NSCell, self)->_objectValue release];
-            NS_EXTRA(NSCell, self)->_objectValue = [[keyed decodeObjectForKey: @"NSValue"] retain];
+            [_objectValue release];
+            _objectValue = [[keyed decodeObjectForKey: @"NSValue"] retain];
         }
         _valueWraps = [keyed decodeBoolForKey: @"NSValueWraps"];
         _autorepeat = [keyed decodeBoolForKey: @"NSAutorepeat"];
         _increment = [keyed decodeDoubleForKey: @"NSIncrement"];
     } else {
-        // The value, minimum, maximum and increment, then a flag word (bit 31 value
-        // wraps, bit 30 autorepeat) and four unused ints.
-        double value;
-        int flags, unused[4];
-
-        [coder decodeValuesOfObjCTypes: "ddddiiiii", &value, &_minValue, &_maxValue, &_increment, &flags,
-                                        &unused[0], &unused[1], &unused[2], &unused[3]];
-        [NS_EXTRA(NSCell, self)->_objectValue release];
-        NS_EXTRA(NSCell, self)->_objectValue = [[NSNumber numberWithDouble: value] retain];
-        _valueWraps = ((unsigned) flags & 0x80000000u) != 0;
-        _autorepeat = ((unsigned) flags & 0x40000000u) != 0;
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@",
+                            [self class], sel_getName(_cmd), coder];
     }
 
     return self;
@@ -201,41 +206,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return sendAction;
 }
 
-// QUIRK: the capsule is 13 x 22, 11 x 19 and 9 x 15 points for the regular, small and mini control sizes,
-// centred across the cell (rounded down); in the frames of -sizeToFit (27, 22 and 15 points high) it is 3, 1 and 0
-// points below the top, and in a taller or shorter frame it moves down by half the difference (rounded down).
-// -setHighlighted: YES draws the lower half pressed. Not documented. Evidence: black-box renders on macOS 10.14.4
-// at 1x in those frames and in 40 point high ones (tier 2). Test: test_quirk_stepper in
-// tests/appkit-small-controls-aqua.m
-- (NSRect) _capsuleRectInFrame: (NSRect) frame flipped: (BOOL) flipped {
-    static const CGFloat widths[3] = {13, 11, 9}, heights[3] = {22, 19, 15};
-    static const CGFloat fitHeights[3] = {27, 22, 15}, fitTops[3] = {3, 1, 0};
-    int index = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
-    CGFloat top = fitTops[index] + floor((NSHeight(frame) - fitHeights[index]) / 2);
-    NSRect capsule = NSMakeRect(NSMinX(frame) + floor((NSWidth(frame) - widths[index]) / 2), 0, widths[index],
-                                heights[index]);
-
-    capsule.origin.y = flipped ? NSMinY(frame) + top : NSMaxY(frame) - top - heights[index];
-    return capsule;
-}
-
 // I don't believe there are < > horizontal steppers?
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) controlView {
+    BOOL drawDottedRect = NO;
 
     _controlView = controlView;
-    NSRect capsule = [self _capsuleRectInFrame: frame flipped: [controlView isFlipped]];
-    [[_controlView graphicsStyle] drawAquaStepperInRect: capsule
-                                            controlSize: [self controlSize]
-                                                enabled: [self isEnabled]
-                                          upHighlighted: _isUpHighlighted
-                                        downHighlighted: _isDownHighlighted || [self isHighlighted]];
-}
+    [[_controlView graphicsStyle]
+            drawStepperButtonInRect: [self _upArrowFrameForFrame: frame]
+                           clipRect: frame
+                            enabled: [self isEnabled]
+                        highlighted: _isUpHighlighted
+                          upNotDown: YES];
+    [[_controlView graphicsStyle]
+            drawStepperButtonInRect: [self _downArrowFrameForFrame: frame]
+                           clipRect: frame
+                            enabled: [self isEnabled]
+                        highlighted: _isDownHighlighted
+                          upNotDown: NO];
 
-// the ring is drawn around the capsule
-- (NSBezierPath *) _focusRingPathWithFrame: (NSRect) frame inView: (NSView *) controlView {
-    NSRect capsule = [self _capsuleRectInFrame: frame flipped: [controlView isFlipped]];
+    if ([[controlView window] firstResponder] == controlView) {
+        if ([controlView isKindOfClass: [NSMatrix class]]) {
+            NSMatrix *matrix = (NSMatrix *) controlView;
 
-    return [NSBezierPath bezierPathWithRoundedRect: capsule xRadius: 6 yRadius: 6];
+            drawDottedRect = ([matrix keyCell] == self) ? YES : NO;
+        } else if ([controlView isKindOfClass: [NSControl class]]) {
+            NSControl *control = (NSControl *) controlView;
+
+            drawDottedRect = ([control selectedCell] == self) ? YES : NO;
+        }
+    }
+
+    if (drawDottedRect)
+        NSDottedFrameRect(NSInsetRect(frame, 2, 2)); // fugly
 }
 
 // *!* hmm. this is too fast! it's not visually discernible.

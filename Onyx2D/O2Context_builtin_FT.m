@@ -2,8 +2,6 @@
 #import <Onyx2D/O2Font_freetype.h>
 #import <Onyx2D/O2GraphicsState.h>
 #import <Onyx2D/O2Paint_color.h>
-#include <stdint.h>
-#include <stdlib.h>
 
 @implementation O2Context (O2BitmapContext)
 
@@ -53,23 +51,23 @@
     }
 }
 
-static O2Paint *paintFromColor(O2ColorRef color, O2Float globalAlpha) {
+static O2Paint *paintFromColor(O2ColorRef color) {
     size_t count = O2ColorGetNumberOfComponents(color);
     const O2Float *components = O2ColorGetComponents(color);
 
     if (count == 2)
         return [[O2Paint_color alloc] initWithGray: components[0]
-                                             alpha: components[1] * globalAlpha
+                                             alpha: components[1]
                            surfaceToPaintTransform: O2AffineTransformIdentity];
     if (count == 4)
         return [[O2Paint_color alloc] initWithRed: components[0]
                                             green: components[1]
                                              blue: components[2]
-                                            alpha: components[3] * globalAlpha
+                                            alpha: components[3]
                           surfaceToPaintTransform: O2AffineTransformIdentity];
 
     return [[O2Paint_color alloc] initWithGray: 0
-                                         alpha: globalAlpha
+                                         alpha: 1
                        surfaceToPaintTransform: O2AffineTransformIdentity];
 }
 
@@ -90,42 +88,13 @@ static void applyCoverageToSpan_lRGBA8888_PRE(O2argb8u *dst,
     }
 }
 
-/* The AppleFontSmoothing default: 0 turns smoothing off, 1 light, 2 medium and
- * 3 strong. Not set means medium, as on macOS. */
-static unsigned O2ContextFontSmoothingLevel(void) {
-    unsigned level = 2;
-    CFPropertyListRef value = CFPreferencesCopyValue(
-            CFSTR("AppleFontSmoothing"), kCFPreferencesAnyApplication,
-            kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-
-    if (value != NULL) {
-        int number;
-        if (CFGetTypeID(value) == CFNumberGetTypeID() &&
-            CFNumberGetValue(value, kCFNumberIntType, &number) && number >= 0) {
-            level = number > 3 ? 3 : (unsigned) number;
-        }
-        CFRelease(value);
-    }
-    return level;
-}
-
 static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
                                  FT_Bitmap *bitmap, NSInteger x, NSInteger y,
                                  O2Paint *paint)
 {
-    if (bitmap == NULL || bitmap->buffer == NULL || surface == NULL || paint == NULL)
-        return;
-
-    // Glyphs are blended with the destination, which needs a span reader.
-    if (!surface->_read_argb8u)
-        return;
     // Size of the bitmap.
     NSInteger fullWidth = bitmap->width;
     NSInteger fullHeight = bitmap->rows;
-    NSInteger pitch = bitmap->pitch;
-
-    if (fullWidth <= 0 || fullHeight <= 0 || pitch == 0)
-        return;
 
     // What we're going to render, taking clippig into account.
     NSInteger minX = MAX(x, self->_vpx);
@@ -153,9 +122,8 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         NSInteger remainingLength = renderWidth;
 
         // We're going to advance these pointers as we move along this row.
-        NSInteger rowInBitmap = curY - y;
-        NSInteger rowOffset = (pitch >= 0) ? (rowInBitmap * pitch) : ((fullHeight - 1 - rowInBitmap) * (-pitch));
-        unsigned char *coverage = bitmap->buffer + rowOffset + (curX - x);
+        unsigned char *coverage =
+                bitmap->buffer + (curY - y) * fullWidth + (curX - x);
         O2argb8u *src = srcBuffer;
         O2argb8u *dst = dstBuffer;
 
@@ -175,11 +143,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
                 chunk = -chunk;
                 // Skip this much pixels.
             } else {
-                if (self->_blend_argb8u_PRE != NULL) {
-                    self->_blend_argb8u_PRE(src, dst, chunk);
-                } else {
-                    O2BlendSpanNormal_8888(src, dst, chunk);
-                }
+                self->_blend_argb8u_PRE(src, dst, chunk);
 
                 applyCoverageToSpan_lRGBA8888_PRE(dst, coverage, src, chunk);
 
@@ -205,25 +169,12 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
            advances: (const O2Size *) advances
               count: (NSUInteger) count
 {
-    if (count == 0 || glyphs == NULL)
-        return;
-
-    if (_surface == NULL)
-        return;
-
-    O2Size *defaultAdvances = NULL;
-    if (advances == NULL) {
-        if (count > SIZE_MAX / sizeof(*defaultAdvances))
-            return;
-        defaultAdvances = malloc(count * sizeof(*defaultAdvances));
-        if (defaultAdvances == NULL)
-            return;
-    }
+    // FIXME: use advances if not NULL
 
     O2SurfaceLock(_surface);
 
     O2GState *gState = O2ContextCurrentGState(self);
-    O2Paint *paint = paintFromColor(gState->_fillColor, gState->_alpha);
+    O2Paint *paint = paintFromColor(gState->_fillColor);
     O2AffineTransform Trm = O2ContextGetTextRenderingMatrix(self);
 
     NSPoint point = O2PointApplyAffineTransform(NSMakePoint(0, 0), Trm);
@@ -239,116 +190,57 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     [self establishFontStateInDeviceIfDirty];
 
     O2Font_freetype *font = (O2Font_freetype *) gState->_font;
-    /* FT_Load_Glyph replaces the shared face glyph slot and bitmap.
-     * Hold the same font lock used by metric queries through rasterization. */
-    @synchronized(font) {
-        FT_Face face = [font face];
+    FT_Face face = [font face];
 
-        NSUInteger i;
-        FT_Error ftError;
+    int i;
+    FT_Error ftError;
 
-        if (face == NULL) {
-            NSLog(@"face is NULL");
-            O2PaintRelease(paint);
-            O2SurfaceUnlock(_surface);
-            free(defaultAdvances);
-            return;
-        }
+    if (face == NULL) {
+        NSLog(@"face is NULL");
+        O2SurfaceUnlock(_surface);
+        return;
+    }
 
-        if ((ftError =
-                     FT_Set_Char_Size(face, 0, fontSize.height * 64, 72.0, 72.0))) {
-            NSLog(@"FT_Set_Char_Size returned %d", ftError);
-            O2PaintRelease(paint);
-            O2SurfaceUnlock(_surface);
-            free(defaultAdvances);
-            return;
-        }
+    FT_GlyphSlot slot = face->glyph;
 
-        if (advances == NULL)
-            O2ContextGetDefaultAdvances(self, glyphs, defaultAdvances, count);
+    if ((ftError =
+                 FT_Set_Char_Size(face, 0, fontSize.height * 64, 72.0, 72.0))) {
+        NSLog(@"FT_Set_Char_Size returned %d", ftError);
+        O2SurfaceUnlock(_surface);
+        return;
+    }
 
-        const O2Size *useAdvances = (advances != NULL) ? advances : defaultAdvances;
+    for (i = 0; i < count; i++) {
 
-        // Text settings of the context and graphics state.
-        BOOL antialias = gState->_shouldAntialias && _allowsAntialiasing;
-        unsigned smoothing = (antialias && gState->_shouldSmoothFonts && _allowsFontSmoothing)
-                ? O2ContextFontSmoothingLevel() : 0;
-        BOOL subpixel = _allowsFontSubpixelPositioning && _shouldSubpixelPositionFonts;
-        BOOL quantize = _allowsFontSubpixelQuantization && _shouldSubpixelQuantizeFonts;
-        NSUInteger steps = O2FreeTypeSubpixelSteps(quantize);
+        ftError = FT_Load_Glyph(face, glyphs[i], FT_LOAD_DEFAULT);
+        if (ftError)
+            continue;
 
-        // Rotation and shear of the text rendering matrix are applied to the
-        // glyph outlines; plain scaling is already folded into the size.
-        O2FreeTypeGlyphMatrix glyphMatrix = { 0x10000, 0, 0, 0x10000 };
-        const O2FreeTypeGlyphMatrix *matrix = NULL;
-        O2Float scale = scaleY;
-        if (scale > 0 && (fabs(Trm.b) > 1e-6 || fabs(Trm.c) > 1e-6)) {
-            // Device y points down while FreeType's y points up; the upright
-            // rendering corresponds to a negative d.
-            O2Float flip = Trm.d < 0 || (Trm.d == 0 && Trm.b > 0) ? 1 : -1;
-            glyphMatrix.xx = (FT_Fixed) lround(Trm.a / scale * 0x10000);
-            glyphMatrix.xy = (FT_Fixed) lround(Trm.c / scale * 0x10000);
-            glyphMatrix.yx = (FT_Fixed) lround(flip * -Trm.b / scale * 0x10000);
-            glyphMatrix.yy = (FT_Fixed) lround(flip * -Trm.d / scale * 0x10000);
-            matrix = &glyphMatrix;
-        }
+        ftError = FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL);
+        if (ftError)
+            continue;
 
-        // The blend function left by the last fill may be a plain copy (opaque paint): pick it for this paint.
-        O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);
+        renderFreeTypeBitmap(self, _surface, &slot->bitmap,
+                             point.x + slot->bitmap_left,
+                             point.y - slot->bitmap_top, paint);
 
-        for (i = 0; i < count; i++) {
-            // Glyph origin on the pixel grid plus the fractional offset the
-            // bitmap is rendered at; without subpixel positioning the origin
-            // is rounded to a whole pixel.
-            NSInteger originX;
-            unsigned subpixelIndex = 0;
-            if (subpixel) {
-                O2Float quantized = floor(point.x * steps + 0.5);
-                O2Float whole = floor(quantized / steps);
-                originX = (NSInteger) whole;
-                subpixelIndex = (unsigned) (quantized - whole * steps);
-            } else {
-                originX = (NSInteger) floor(point.x + 0.5);
-            }
-            NSInteger originY = (NSInteger) floor(point.y + 0.5);
+        point.x += slot->advance.x >> 6;
+    }
 
-            O2FreeTypeCachedGlyph *cached =
-                    [font rasterizeGlyph: glyphs[i]
-                               pointSize: fontSize.height
-                                  matrix: matrix
-                                 options: antialias ? O2FreeTypeGlyphAntialiased : 0
-                               smoothing: smoothing
-                           subpixelIndex: subpixelIndex
-                           subpixelSteps: (unsigned) steps];
+    O2PaintRelease(paint);
 
-            if (cached != nil)
-                renderFreeTypeBitmap(self, _surface, &cached->bitmap,
-                                     originX + cached->left,
-                                     originY - cached->top, paint);
+    int glyphAdvances[count];
+    O2Float unitsPerEm = O2FontGetUnitsPerEm(font);
 
-            if (advances != NULL) {
-                // Advances are in text space, so only the linear part of Trm
-                // applies; that is also what carries the device y-flip.
-                O2Size step = O2SizeApplyAffineTransform(advances[i], Trm);
+    O2FontGetGlyphAdvances(font, glyphs, count, glyphAdvances);
 
-                point.x += step.width;
-                point.y += step.height;
-            } else {
-                // The same unhinted fractional advances that the text matrix
-                // update below applies, so chained runs do not drift.
-                O2Size step = O2SizeApplyAffineTransform(defaultAdvances[i], Trm);
+    O2Float total = 0;
 
-                point.x += step.width;
-                point.y += step.height;
-            }
-        }
+    for (i = 0; i < count; i++)
+        total += glyphAdvances[i];
 
-        O2ContextSetPaint(self, nil);
-        O2PaintRelease(paint);
-        O2ContextConcatAdvancesToTextMatrix(self, useAdvances, count);
-        free(defaultAdvances);
+    total = (total / O2FontGetUnitsPerEm(font)) * gState->_pointSize;
 
-    } /* font lock */
     O2SurfaceUnlock(_surface);
 }
 

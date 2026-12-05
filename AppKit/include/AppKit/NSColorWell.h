@@ -18,44 +18,24 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSControl.h>
-#import <AppKit/AppKitIvarLayout.h>
 
 @class NSColor;
 
-// The looks and click behaviour a color well can be given (macOS 13): a standard well, a slimmer one and one with
-// an extra button. The values are those of the public header.
-typedef NS_ENUM(NSInteger, NSColorWellStyle) {
-    NSColorWellStyleDefault = 0,
-    NSColorWellStyleMinimal = 1,
-    NSColorWellStyleExpanded = 2,
-};
-
-#define _NS_SIDE_NSColorWell 0, 1,
-// Legacy ObjC ABI (i386): instance size must stay 0x6c, Apple's. New state goes to the side struct, never
-// to an ivar of its own.
 @interface NSColorWell : NSControl {
     NSColor *_color;
     id _target;
     SEL _action;
-    // six flags in one 32-bit unit, so that the class keeps its Apple size
-    // (on the legacy ObjC ABI an application's subclass sits right after it)
-    unsigned _isEnabled : 1;
-    unsigned _isContinuous : 1;
-    unsigned _isBordered : 1;
-    unsigned _isActive : 1;
-    unsigned _notifyingColorPanel : 1;
-    unsigned _doesNotSupportAlpha : 1; // inverted, so that a zeroed well supports alpha
-    NS_EXTRA_IVARS_BEGIN(NSColorWell)
-        NSColorWellStyle _colorWellStyle;
-    NS_SIDE_IVARS_END(NSColorWell)
+    BOOL _isEnabled;
+    BOOL _isContinuous;
+    BOOL _isBordered;
+    BOOL _isActive;
+    BOOL _notifyingColorPanel;
 }
 
 - (NSColor *) color;
 - (BOOL) isBordered;
 - (BOOL) isActive;
-
-// Which of the styles the well uses; stored only. Starts as NSColorWellStyleDefault.
-@property NSColorWellStyle colorWellStyle API_AVAILABLE(macos(13.0));
+- (void) encodeWithCoder: (NSCoder *) coder;
 
 - (void) setColor: (NSColor *) color;
 - (void) setBordered: (BOOL) flag;
@@ -66,8 +46,5 @@ typedef NS_ENUM(NSInteger, NSColorWellStyle) {
 - (void) drawWellInside: (NSRect) rect;
 
 - (void) takeColorFrom: sender;
-
-// Whether the color panel offers opacity while the well is active (default YES).
-@property BOOL supportsAlpha;
 
 @end

@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
+#import <objc/runtime.h>
 
 NSString *const NSViewAnimationStartFrameKey = @"NSViewAnimationStartFrameKey";
 NSString *const NSViewAnimationEndFrameKey = @"NSViewAnimationEndFrameKey";
@@ -31,6 +32,8 @@ NSString *const NSViewAnimationEffectKey = @"NSViewAnimationEffectKey";
 
 NSString *const NSViewAnimationFadeInEffect = @"NSViewAnimationFadeInEffect";
 NSString *const NSViewAnimationFadeOutEffect = @"NSViewAnimationFadeOutEffect";
+
+static char _resolvedAnimationsKey;
 
 @implementation NSViewAnimation
 
@@ -54,6 +57,11 @@ NSString *const NSViewAnimationFadeOutEffect = @"NSViewAnimationFadeOutEffect";
     return result;
 }
 
+- (void) _forgetResolvedAnimations {
+    objc_setAssociatedObject(self, &_resolvedAnimationsKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 - (NSArray *) viewAnimations {
     return _animations;
 }
@@ -62,73 +70,107 @@ NSString *const NSViewAnimationFadeOutEffect = @"NSViewAnimationFadeOutEffect";
     animations = [animations retain];
     [_animations release];
     _animations = animations;
+    [self _forgetResolvedAnimations];
+}
+
+// Fills in the frames an animation left out: both default to the frame the
+// target has when the animation starts.
+- (NSArray *) _resolvedAnimations {
+    NSArray *resolved = objc_getAssociatedObject(self, &_resolvedAnimationsKey);
+    if (resolved != nil)
+        return resolved;
+
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSDictionary *info in _animations) {
+        id target = [info objectForKey: NSViewAnimationTargetKey];
+        if (target == nil)
+            continue;
+
+        NSMutableDictionary *copy = [[info mutableCopy] autorelease];
+        NSValue *frame = [NSValue valueWithRect: [target frame]];
+        if ([copy objectForKey: NSViewAnimationStartFrameKey] == nil)
+            [copy setObject: frame forKey: NSViewAnimationStartFrameKey];
+        if ([copy objectForKey: NSViewAnimationEndFrameKey] == nil)
+            [copy setObject: frame forKey: NSViewAnimationEndFrameKey];
+        [result addObject: copy];
+    }
+
+    objc_setAssociatedObject(self, &_resolvedAnimationsKey, result,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
+
+- (void) startAnimation {
+    if (![self isAnimating]) {
+        [self _forgetResolvedAnimations];
+        [self _resolvedAnimations];
+    }
+    [super startAnimation];
+}
+
+// Stopping a view animation early leaves the views where it would have ended.
+- (void) stopAnimation {
+    if ([self isAnimating] && [self currentProgress] < 1.0)
+        [self setCurrentProgress: 1.0];
+    [super stopAnimation];
 }
 
 - (void) setCurrentProgress: (NSAnimationProgress) progress {
     [super setCurrentProgress: progress];
-    // For now some of the animations dont actually animate, they just perform
-    // the last frame
+
     BOOL isFinalFrame = (progress >= 1.0) ? YES : NO;
+    CGFloat value = isFinalFrame ? 1.0 : [self currentValue];
 
-    NSInteger i, count = [_animations count];
-    for (i = 0; i < count; i++) {
-        NSDictionary *info = [_animations objectAtIndex: i];
+    for (NSDictionary *info in [self _resolvedAnimations]) {
         id target = [info objectForKey: NSViewAnimationTargetKey];
-        NSValue *startFrame = [info objectForKey: NSViewAnimationStartFrameKey];
-        NSValue *endFrame = [info objectForKey: NSViewAnimationEndFrameKey];
+        NSRect startRect =
+                [[info objectForKey: NSViewAnimationStartFrameKey] rectValue];
+        NSRect endRect =
+                [[info objectForKey: NSViewAnimationEndFrameKey] rectValue];
         NSString *effect = [info objectForKey: NSViewAnimationEffectKey];
+        BOOL isView = [target isKindOfClass: [NSView class]];
 
-        if (isFinalFrame && startFrame != nil && endFrame != nil) {
-            NSRect startRect = [startFrame rectValue];
-            NSRect endRect = [endFrame rectValue];
-            NSRect currentRect;
+        if (!NSEqualRects(startRect, endRect)) {
+            NSRect rect = endRect;
 
-            currentRect.origin.x =
-                    startRect.origin.x +
-                    (endRect.origin.x - startRect.origin.x) * progress;
-            currentRect.origin.y =
-                    startRect.origin.y +
-                    (endRect.origin.y - startRect.origin.y) * progress;
-            currentRect.size.width =
-                    startRect.size.width +
-                    (endRect.size.width - startRect.size.width) * progress;
-            currentRect.size.height =
-                    startRect.size.height +
-                    (endRect.size.height - startRect.size.height) * progress;
+            if (!isFinalFrame) {
+                rect.origin.x = round(startRect.origin.x +
+                        (endRect.origin.x - startRect.origin.x) * value);
+                rect.origin.y = round(startRect.origin.y +
+                        (endRect.origin.y - startRect.origin.y) * value);
+                rect.size.width = round(startRect.size.width +
+                        (endRect.size.width - startRect.size.width) * value);
+                rect.size.height = round(startRect.size.height +
+                        (endRect.size.height - startRect.size.height) * value);
+            }
 
-            if ([target isKindOfClass: [NSView class]])
-                [target setFrame: currentRect];
-            else if ([target isKindOfClass: [NSWindow class]]) {
-                [target setFrame: currentRect display: YES];
+            if (isView)
+                [target setFrame: rect];
+            else
+                [target setFrame: rect display: YES];
+        }
+
+        if ([effect isEqualToString: NSViewAnimationFadeInEffect]) {
+            if (isView) {
+                if (progress > 0)
+                    [target setHidden: NO];
+            } else {
+                [target setAlphaValue: value];
+                if (progress > 0)
+                    [target orderFront: nil];
+            }
+        } else if ([effect isEqualToString: NSViewAnimationFadeOutEffect]) {
+            if (isView) {
+                if (isFinalFrame)
+                    [target setHidden: YES];
+            } else {
+                [target setAlphaValue: 1.0 - value];
+                if (isFinalFrame)
+                    [target orderOut: nil];
             }
         }
 
-        if (effect != nil) {
-            if ([effect isEqualToString: NSViewAnimationFadeInEffect]) {
-
-                if ([target isKindOfClass: [NSView class]]) {
-                    if (progress > 0)
-                        [target setHidden: NO];
-                } else if ([target isKindOfClass: [NSWindow class]]) {
-                    [target setAlphaValue: progress];
-                    if (progress > 0)
-                        [target orderFront: nil];
-                }
-            }
-            if ([effect isEqualToString: NSViewAnimationFadeOutEffect]) {
-
-                if ([target isKindOfClass: [NSView class]]) {
-                    if (progress > 0)
-                        [target setHidden: YES];
-                } else if ([target isKindOfClass: [NSWindow class]]) {
-                    [target setAlphaValue: 1.0 - progress];
-
-                    if (isFinalFrame)
-                        [target orderOut: nil];
-                }
-            }
-        }
-        if ([target isKindOfClass: [NSView class]])
+        if (isView)
             [[target superview] setNeedsDisplay: YES];
     }
 }

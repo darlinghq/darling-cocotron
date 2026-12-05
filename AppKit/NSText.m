@@ -19,10 +19,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSText.h>
-#import <AppKit/NSAttributedString.h>
-#import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextView.h>
-#import <Foundation/NSFileManager.h>
+#import <AppKit/NSPasteboard.h>
+#import <AppKit/NSScrollView.h>
 
 NSString *const NSTextDidBeginEditingNotification =
         @"NSTextDidBeginEditingNotification";
@@ -221,12 +220,6 @@ NSString *const NSTextDidChangeNotification = @"NSTextDidChangeNotification";
     NSInvalidAbstractInvocation();
 }
 
-- (void) setBaseWritingDirection: (NSWritingDirection) direction
-                           range: (NSRange) range
-{
-    NSInvalidAbstractInvocation();
-}
-
 - (void) setTextColor: (NSColor *) color {
     NSInvalidAbstractInvocation();
 }
@@ -329,56 +322,73 @@ NSString *const NSTextDidChangeNotification = @"NSTextDidChangeNotification";
     NSInvalidAbstractInvocation();
 }
 
-@end
+- (NSWritingDirection) baseWritingDirection {
+    return (NSWritingDirection)(_darlingBaseWritingDirection - 1);
+}
 
-@implementation NSText (NSRTFDWriting)
+- (void) setBaseWritingDirection: (NSWritingDirection) direction {
+    _darlingBaseWritingDirection = (NSInteger)direction + 1;
+}
 
-// An RTFD document is a directory holding the rich text as TXT.rtf (the layout the RTF reader expects).
-- (BOOL) writeRTFDToFile: (NSString *) path atomically: (BOOL) atomically {
-    NSFileWrapper *rtfd = nil;
-    NSData *data = nil;
-    if ([self respondsToSelector: @selector(textStorage)]) {
-        NSTextStorage *storage = [(id) self textStorage];
-        rtfd = [storage RTFDFileWrapperFromRange: NSMakeRange(0, [storage length])
-                              documentAttributes: @{}];
-        if (rtfd == nil)
-            return NO;
-    } else {
-        data = [self RTFDFromRange: NSMakeRange(0, [[self string] length])];
-        if (data == nil)
-            return NO;
+- (BOOL) isRulerVisible {
+    NSScrollView *scrollView = [self enclosingScrollView];
+
+    if (scrollView == nil)
+        return NO;
+
+    return [scrollView rulersVisible] &&
+           ([scrollView hasHorizontalRuler] || [scrollView hasVerticalRuler]);
+}
+
+- (void) copy: (id) sender {
+    NSRange range = [self selectedRange];
+
+    if (range.length == 0)
+        return;
+
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    NSMutableArray *types = [NSMutableArray arrayWithObject: NSStringPboardType];
+    NSData *rtf = nil;
+
+    if ([self isRichText]) {
+        rtf = [self RTFFromRange: range];
+        if (rtf != nil)
+            [types addObject: NSRTFPboardType];
     }
 
-    // A wrapper writes itself, onto a destination that is not created first (creating it made the write fail on
-    // Apple's Foundation): -[NSFileWrapper writeToURL:options:originalContentsURL:error:], always atomically on
-    // Apple's Foundation. A non-atomic write over an existing directory fails (mkdir finds it) and then removes it,
-    // so a failed save left no note at all (Stickies), where an atomic write keeps the old item until the new one
-    // is in place. The price is that atomically:NO no longer rewrites in place: the destination becomes a new item
-    // (new inode, hard links to the old one are not updated).
-    // Darling's own Foundation has only the deprecated writeToFile:atomically:updateFilenames:, called as asked.
-    if (rtfd != nil) {
-        [[NSFileManager defaultManager] createDirectoryAtPath: [path stringByDeletingLastPathComponent]
-                                  withIntermediateDirectories: YES
-                                                   attributes: nil
-                                                        error: NULL];
-        if ([rtfd respondsToSelector: @selector(writeToURL:options:originalContentsURL:error:)])
-            return [rtfd writeToURL: [NSURL fileURLWithPath: path]
-                            options: NSFileWrapperWritingAtomic
-                originalContentsURL: nil
-                              error: NULL];
-        return [rtfd writeToFile: path atomically: atomically updateFilenames: NO];
+    [pasteboard declareTypes: types owner: nil];
+    [pasteboard setString: [[self string] substringWithRange: range]
+                  forType: NSStringPboardType];
+    if (rtf != nil)
+        [pasteboard setData: rtf forType: NSRTFPboardType];
+}
+
+- (void) cut: (id) sender {
+    if (![self isEditable])
+        return;
+
+    [self copy: sender];
+    [self delete: sender];
+}
+
+- (void) paste: (id) sender {
+    if (![self isEditable])
+        return;
+
+    NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+    NSRange range = [self selectedRange];
+
+    if ([self isRichText]) {
+        NSData *rtf = [pasteboard dataForType: NSRTFPboardType];
+        if (rtf != nil) {
+            [self replaceCharactersInRange: range withRTF: rtf];
+            return;
+        }
     }
 
-    NSFileManager *fileManager = [NSFileManager defaultManager];
-    BOOL isDirectory = NO;
-    if ([fileManager fileExistsAtPath: path isDirectory: &isDirectory] && !isDirectory &&
-        ![fileManager removeItemAtPath: path error: NULL])
-        return NO;
-    if (![fileManager createDirectoryAtPath: path withIntermediateDirectories: YES attributes: nil error: NULL])
-        return NO;
-    return [data writeToFile: [path stringByAppendingPathComponent: @"TXT.rtf"] atomically: atomically];
+    NSString *string = [pasteboard stringForType: NSStringPboardType];
+    if (string != nil)
+        [self replaceCharactersInRange: range withString: string];
 }
 
 @end
-
-NSString * const NSTextMovementUserInfoKey = @"NSTextMovement";

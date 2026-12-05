@@ -19,39 +19,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreGraphics/CGAffineTransform.h>
 
+#include <stdio.h>
+
 const CGAffineTransform CGAffineTransformIdentity = {1, 0, 0, 1, 0, 0};
-
-// Keep the header's inline helpers for source clients, but also provide the
-// canonical symbols imported by prebuilt clients such as SwiftUI and CotEditor.
-#undef CGPointApplyAffineTransform
-#undef CGSizeApplyAffineTransform
-COREGRAPHICS_EXPORT CGPoint CGPointApplyAffineTransform(
-        CGPoint point, CGAffineTransform transform) {
-    return __CGPointApplyAffineTransform(point, transform);
-}
-
-COREGRAPHICS_EXPORT CGSize CGSizeApplyAffineTransform(
-        CGSize size, CGAffineTransform transform) {
-    return __CGSizeApplyAffineTransform(size, transform);
-}
-
-#undef CGAffineTransformMake
-COREGRAPHICS_EXPORT CGAffineTransform CGAffineTransformMake(CGFloat a, CGFloat b, CGFloat c, CGFloat d, CGFloat tx, CGFloat ty) {
-    return __CGAffineTransformMake(a, b, c, d, tx, ty);
-}
 
 bool CGAffineTransformIsIdentity(CGAffineTransform xform) {
     return xform.a == 1 && xform.b == 0 && xform.c == 0 && xform.d == 1 &&
            xform.tx == 0 && xform.ty == 0;
-}
-
-// Compares the six components with ==, so a transform containing NaN is not
-// equal to itself and 0 equals -0.
-bool CGAffineTransformEqualToTransform(CGAffineTransform t1,
-                                       CGAffineTransform t2)
-{
-    return t1.a == t2.a && t1.b == t2.b && t1.c == t2.c && t1.d == t2.d &&
-           t1.tx == t2.tx && t1.ty == t2.ty;
 }
 
 CGAffineTransform CGAffineTransformMakeRotation(CGFloat radians) {
@@ -125,30 +99,7 @@ CGAffineTransform CGAffineTransformTranslate(CGAffineTransform xform,
     return CGAffineTransformConcat(translate, xform);
 }
 
-// Transforms all four corners and returns the smallest rectangle that
-// contains them, since a rotation or skew does not keep the rectangle
-// axis-aligned.
 CGRect CGRectApplyAffineTransform(CGRect rect, CGAffineTransform t) {
-    if (CGRectIsNull(rect))
-        return rect;
-
-    CGFloat minX = 0, minY = 0, maxX = 0, maxY = 0;
-
-    for (int i = 0; i < 4; i++) {
-        CGFloat x = rect.origin.x + ((i & 1) ? rect.size.width : 0);
-        CGFloat y = rect.origin.y + ((i & 2) ? rect.size.height : 0);
-        CGFloat tx = t.a * x + t.c * y + t.tx;
-        CGFloat ty = t.b * x + t.d * y + t.ty;
-
-        if (i == 0 || tx < minX)
-            minX = tx;
-        if (i == 0 || ty < minY)
-            minY = ty;
-        if (i == 0 || tx > maxX)
-            maxX = tx;
-        if (i == 0 || ty > maxY)
-            maxY = ty;
-    }
-
-    return CGRectMake(minX, minY, maxX - minX, maxY - minY);
+    printf("CGRectApplyAffineTransform STUB\n");
+    return rect;
 }

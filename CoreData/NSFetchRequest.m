@@ -21,32 +21,62 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSCoder.h>
 
 @implementation NSFetchRequest
 
 - init {
-    _includesPendingChanges = YES;
-    _includesPropertyValues = YES;
-    _includesSubentities = YES;
-    _returnsObjectsAsFaults = YES;
+    if ((self = [super init]) == nil)
+        return nil;
     _entity = nil;
     _predicate = nil;
     _sortDescriptors = nil;
-    _affectedStores = nil;
     _fetchLimit = 0;
     return self;
 }
 
-+ (instancetype)fetchRequestWithEntityName:(NSString *)name {
-    return [[[self alloc] initWithEntityName:name] autorelease];
++ (instancetype) fetchRequestWithEntityName: (NSString *) entityName {
+    return [[[self alloc] initWithEntityName: entityName] autorelease];
 }
 
-- (instancetype)initWithEntityName:(NSString *)name {
-    if ((self = [self init])) _entityName = [name copy];
+- (instancetype) initWithEntityName: (NSString *) entityName {
+    if ((self = [self init]) != nil)
+        _fetchEntityName = [entityName copy];
     return self;
 }
 
-- (NSString *)entityName { return _entity ? [_entity name] : _entityName; }
+- (NSString *) entityName {
+    return _entity != nil ? [_entity name] : _fetchEntityName;
+}
+
+- (void) setEntityName: (NSString *) value {
+    value = [value copy];
+    [_fetchEntityName release];
+    _fetchEntityName = value;
+}
+
+- (NSArray *) execute: (NSError **) error {
+    NSValue *current = [[[NSThread currentThread] threadDictionary]
+            objectForKey: @"NSManagedObjectContextCurrentContext"];
+    NSManagedObjectContext *context = [current nonretainedObjectValue];
+
+    if (context == nil) {
+        if (error != NULL)
+            *error = [NSError
+                    errorWithDomain: NSCocoaErrorDomain
+                               code: 134060
+                           userInfo: [NSDictionary
+                                             dictionaryWithObject:
+                                                     @"No managed object "
+                                                     @"context to execute "
+                                                     @"the fetch request in."
+                                                           forKey:
+                                                                   NSLocalizedDescriptionKey]];
+        return nil;
+    }
+
+    return [context executeFetchRequest: self error: error];
+}
 
 - initWithCoder: (NSCoder *) coder {
     NSUnimplementedMethod();
@@ -54,14 +84,39 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"%@ requires a keyed coder",
+                            [self class]];
+
+    [coder encodeObject: [self entityName] forKey: @"NSEntityName"];
+    [coder encodeObject: _affectedStores forKey: @"NSAffectedStores"];
+    [coder encodeObject: _predicate forKey: @"NSPredicate"];
+    [coder encodeObject: _sortDescriptors forKey: @"NSSortDescriptors"];
+    [coder encodeObject: _propertiesToFetch forKey: @"NSPropertiesToFetch"];
+    [coder encodeObject: _relationshipKeyPathsForPrefetching
+                 forKey: @"NSRelationshipKeyPathsForPrefetching"];
+    [coder encodeInt: (int) _resultType forKey: @"NSResultType"];
+    [coder encodeInt64: (int64_t) _fetchLimit forKey: @"NSFetchLimit"];
+    [coder encodeInt64: (int64_t) _fetchBatchSize forKey: @"NSFetchBatchSize"];
+    [coder encodeInt64: (int64_t) _fetchOffset forKey: @"NSFetchOffset"];
+    [coder encodeBool: _includesPendingChanges
+               forKey: @"NSIncludesPendingChanges"];
+    [coder encodeBool: _includesPropertyValues
+               forKey: @"NSIncludesPropertyValues"];
+    [coder encodeBool: _includesSubentities
+               forKey: @"NSIncludesSubentities"];
+    [coder encodeBool: _returnsDistinctResults
+               forKey: @"NSReturnsDistinctResults"];
+    [coder encodeBool: _returnsObjectsAsFaults
+               forKey: @"NSReturnsObjectsAsFaults"];
 }
 
 - copyWithZone: (NSZone *) zone {
     NSFetchRequest *result = NSCopyObject(self, 0, zone);
 
-    result->_entityName = [_entityName copy];
     result->_entity = [_entity retain];
+    result->_fetchEntityName = [_fetchEntityName copy];
     result->_predicate = [_predicate copy];
     result->_sortDescriptors = [_sortDescriptors copy];
     result->_affectedStores = [_affectedStores copy];
@@ -73,8 +128,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
-    [_entityName release];
     [_entity release];
+    [_fetchEntityName release];
     [_predicate release];
     [_sortDescriptors release];
     [super dealloc];
@@ -88,20 +143,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _resultType;
 }
 
-// QUIRK: -entity on a request created from an entity name raises NSObjectInaccessibleException
-// until the request is used by a context. Not documented. Evidence: black-box observation on
-// macOS 26.7.3 (tier 2).
-// Test: tests/coredata-batch-requests.m (fetchRaised check)
 - (NSEntityDescription *) entity {
-    if (_entity == nil && _entityName != nil)
-        [NSException raise: @"NSObjectInaccessibleException"
-                    format: @"This fetch request was created with a string name (%@) and cannot "
-                             "respond to -entity until used by an NSManagedObjectContext",
-                            _entityName];
-    return _entity;
-}
+    if (_entity == nil && _fetchEntityName != nil) {
+        NSValue *current = [[[NSThread currentThread] threadDictionary]
+                objectForKey: @"NSManagedObjectContextCurrentContext"];
+        NSManagedObjectContext *context = [current nonretainedObjectValue];
 
-- (NSEntityDescription *) _entityIfKnown {
+        if (context != nil)
+            return [NSEntityDescription entityForName: _fetchEntityName
+                               inManagedObjectContext: context];
+    }
     return _entity;
 }
 
@@ -220,7 +271,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSUInteger) _countInContext: (NSManagedObjectContext *) _context {
-    return [_context countForFetchRequest:self error:NULL];
+    NSLog(@"Stub called: _countInContext in %@", [self class]);
+    return 0;
 }
 
 @end

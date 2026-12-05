@@ -23,11 +23,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSPropertyDescription : NSObject <NSCoding, NSCopying> {
     NSEntityDescription *_entity;
     NSString *_propertyName;
-    BOOL _optional;
-    BOOL _transient;
-    NSDictionary *_userInfo;
-    NSArray *_validationPredicates;
-    NSArray *_validationWarnings;
+    BOOL _propertyIndexed;
+    NSString *_propertyVersionHashModifier;
+    BOOL _propertyOptional;
+    BOOL _propertyTransient;
+    NSDictionary *_propertyUserInfo;
+    NSArray *_propertyValidationPredicates;
 }
 
 - (NSEntityDescription *) entity;
@@ -45,5 +46,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setUserInfo: (NSDictionary *) value;
 - (void) setValidationPredicates: (NSArray *) predicates
           withValidationWarnings: (NSArray *) warnings;
+
+- (BOOL) isIndexed;
+- (void) setIndexed: (BOOL) indexed;
+- (NSString *) versionHashModifier;
+- (void) setVersionHashModifier: (NSString *) modifier;
 
 @end

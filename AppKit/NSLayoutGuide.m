@@ -18,19 +18,37 @@
 */
 
 #import <AppKit/NSLayoutGuide.h>
-#import <AppKit/NSView.h>
-#import <AppKit/NSLayoutAnchor.h>
+#import <Foundation/NSLayoutConstraint.h>
+
+@interface NSLayoutAnchor (NSLayoutGuideAnchorInternal)
+- (instancetype) initWithItem: (id) item
+                    attribute: (NSLayoutAttribute) attribute
+                         name: (NSString *) name;
+@end
+
+// Anchors retain their item, so they are created on demand instead of being
+// cached in ivars, which would make a retain cycle with the guide.
+#define NSLAYOUTGUIDE_ANCHOR(getter, cls, attr)                                  \
+    - (cls *) getter {                                                          \
+        return [[[cls alloc] initWithItem: self                                \
+                                attribute: attr                                \
+                                     name: nil] autorelease];                  \
+    }
 
 @implementation NSLayoutGuide
 
-- (instancetype) init {
-    self = [super init];
-    if (self) {
-        _frame = NSZeroRect;
-        _owningView = nil;
-        _identifier = nil;
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super init]) != nil) {
+        if ([coder allowsKeyedCoding])
+            _identifier = [[coder decodeObjectForKey: @"NSLayoutGuideIdentifier"]
+                    copy];
     }
     return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if ([coder allowsKeyedCoding] && _identifier != nil)
+        [coder encodeObject: _identifier forKey: @"NSLayoutGuideIdentifier"];
 }
 
 - (void) dealloc {
@@ -38,93 +56,55 @@
     [super dealloc];
 }
 
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    self = [super init];
-    if (self) {
-        if ([coder allowsKeyedCoding]) {
-            _frame = [coder decodeRectForKey: @"NSFrame"];
-            _identifier = [[coder decodeObjectForKey: @"NSUserInterfaceItemIdentifier"] copy];
-        } else {
-            _frame = NSZeroRect;
-            _identifier = nil;
-        }
-        _owningView = nil;
-    }
-    return self;
+- (NSString *) identifier {
+    return _identifier;
 }
 
-- (void) encodeWithCoder: (NSCoder *) coder {
-    if ([coder allowsKeyedCoding]) {
-        [coder encodeRect: _frame forKey: @"NSFrame"];
-        [coder encodeObject: _identifier forKey: @"NSUserInterfaceItemIdentifier"];
-    }
+- (void) setIdentifier: (NSString *) identifier {
+    identifier = [identifier copy];
+    [_identifier release];
+    _identifier = identifier;
 }
+
+NSLAYOUTGUIDE_ANCHOR(leadingAnchor, NSLayoutAnchor, NSLayoutAttributeLeading)
+NSLAYOUTGUIDE_ANCHOR(trailingAnchor, NSLayoutAnchor, NSLayoutAttributeTrailing)
+NSLAYOUTGUIDE_ANCHOR(leftAnchor, NSLayoutAnchor, NSLayoutAttributeLeft)
+NSLAYOUTGUIDE_ANCHOR(rightAnchor, NSLayoutAnchor, NSLayoutAttributeRight)
+NSLAYOUTGUIDE_ANCHOR(topAnchor, NSLayoutAnchor, NSLayoutAttributeTop)
+NSLAYOUTGUIDE_ANCHOR(bottomAnchor, NSLayoutAnchor, NSLayoutAttributeBottom)
+NSLAYOUTGUIDE_ANCHOR(centerXAnchor, NSLayoutAnchor, NSLayoutAttributeCenterX)
+NSLAYOUTGUIDE_ANCHOR(centerYAnchor, NSLayoutAnchor, NSLayoutAttributeCenterY)
+NSLAYOUTGUIDE_ANCHOR(widthAnchor, NSLayoutDimension, NSLayoutAttributeWidth)
+NSLAYOUTGUIDE_ANCHOR(heightAnchor, NSLayoutDimension, NSLayoutAttributeHeight)
+
+#undef NSLAYOUTGUIDE_ANCHOR
 
 - (NSView *) owningView {
     return _owningView;
 }
 
 - (void) setOwningView: (NSView *) view {
-    _owningView = view;
-}
-
-- (NSString *) identifier {
-    return _identifier;
-}
-
-- (void) setIdentifier: (NSString *) identifier {
-    if (_identifier != identifier) {
-        [_identifier release];
-        _identifier = [identifier copy];
-    }
+    _owningView = view; // weak, like AppKit
 }
 
 - (NSRect) frame {
     return _frame;
 }
 
-- (void) setFrame: (NSRect) frame {
+- (void) _setFrame: (NSRect) frame {
     _frame = frame;
 }
 
-- (NSLayoutDimension *) widthAnchor {
-    return [[[NSLayoutDimension alloc] initWithItem: self attribute: NSLayoutAttributeWidth] autorelease];
+- (BOOL) hasAmbiguousLayout {
+    // There is no constraint solver, so layout is never ambiguous.
+    return NO;
 }
 
-- (NSLayoutDimension *) heightAnchor {
-    return [[[NSLayoutDimension alloc] initWithItem: self attribute: NSLayoutAttributeHeight] autorelease];
-}
-
-- (NSLayoutXAxisAnchor *) leadingAnchor {
-    return [[[NSLayoutXAxisAnchor alloc] initWithItem: self attribute: NSLayoutAttributeLeading] autorelease];
-}
-
-- (NSLayoutXAxisAnchor *) trailingAnchor {
-    return [[[NSLayoutXAxisAnchor alloc] initWithItem: self attribute: NSLayoutAttributeTrailing] autorelease];
-}
-
-- (NSLayoutXAxisAnchor *) leftAnchor {
-    return [[[NSLayoutXAxisAnchor alloc] initWithItem: self attribute: NSLayoutAttributeLeft] autorelease];
-}
-
-- (NSLayoutXAxisAnchor *) rightAnchor {
-    return [[[NSLayoutXAxisAnchor alloc] initWithItem: self attribute: NSLayoutAttributeRight] autorelease];
-}
-
-- (NSLayoutXAxisAnchor *) centerXAnchor {
-    return [[[NSLayoutXAxisAnchor alloc] initWithItem: self attribute: NSLayoutAttributeCenterX] autorelease];
-}
-
-- (NSLayoutYAxisAnchor *) topAnchor {
-    return [[[NSLayoutYAxisAnchor alloc] initWithItem: self attribute: NSLayoutAttributeTop] autorelease];
-}
-
-- (NSLayoutYAxisAnchor *) bottomAnchor {
-    return [[[NSLayoutYAxisAnchor alloc] initWithItem: self attribute: NSLayoutAttributeBottom] autorelease];
-}
-
-- (NSLayoutYAxisAnchor *) centerYAnchor {
-    return [[[NSLayoutYAxisAnchor alloc] initWithItem: self attribute: NSLayoutAttributeCenterY] autorelease];
+- (NSArray *) constraintsAffectingLayoutForOrientation:
+        (NSLayoutConstraintOrientation) orientation
+{
+    // No constraint is known to affect the layout without a solver.
+    return [NSArray array];
 }
 
 @end

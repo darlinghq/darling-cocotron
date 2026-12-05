@@ -67,8 +67,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSString *) description {
-    return [NSString stringWithFormat: @"<%@ (%ld %ld) %@>", [self class],
-                                       (long)_number, (long)_generation, [self realObject]];
+    return [NSString stringWithFormat: @"<%@ (%d %d) %@>", [self class],
+                                       _number, _generation, [self realObject]];
 }
 
 - (void) encodeWithPDFContext: (O2PDFContext *) encoder {

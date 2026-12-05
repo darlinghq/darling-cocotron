@@ -18,124 +18,101 @@
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
 
-#import <AppKit/NSAnimationContext.h>
+#import "NSAnimationContext.h"
+#import <Foundation/NSArray.h>
 #import <Foundation/NSThread.h>
 
-// The documented default duration of an animation group.
-static const NSTimeInterval NSAnimationContextDefaultDuration = 0.25;
+static NSString *const NSAnimationContextStackKey =
+        @"NSAnimationContextStack";
 
 @implementation NSAnimationContext
 
-- (id) init {
-    if ((self = [super init]))
-        _duration = NSAnimationContextDefaultDuration;
+- init {
+    if ((self = [super init]) != nil) {
+        _duration = 0.25;
+    }
     return self;
 }
 
-- (id) copyWithZone: (NSZone *) zone {
-    return [self retain];
-}
-
 - (void) dealloc {
-    [NS_EXTRA(NSAnimationContext, self)->_completionHandler release];
-    [NS_EXTRA(NSAnimationContext, self)->_timingFunction release];
-    NS_EXTRA_FREE(NSAnimationContext, self);
+    [_timingFunction release];
+    [_completionHandler release];
     [super dealloc];
 }
 
-// The contexts of the groups being run on this thread, innermost last; the base context, which exists
-// outside any group, is not on it.
-static NSMutableArray *NSAnimationContextStack(void) {
-    NSMutableDictionary *threadDictionary = [[NSThread currentThread] threadDictionary];
-    NSMutableArray *stack = [threadDictionary objectForKey: @"NSAnimationContextStack"];
+- (id) copyWithZone: (NSZone *) zone {
+    NSAnimationContext *copy = [[[self class] allocWithZone: zone] init];
+
+    copy->_duration = _duration;
+    copy->_timingFunction = [_timingFunction retain];
+    copy->_allowsImplicitAnimation = _allowsImplicitAnimation;
+    // the completion handler belongs to the grouping, it is not inherited
+    return copy;
+}
+
+// The per-thread stack of active groupings; the bottom entry is the implicit
+// context that is current outside any grouping.
++ (NSMutableArray *) _contextStack {
+    NSMutableDictionary *threadDictionary =
+            [[NSThread currentThread] threadDictionary];
+    NSMutableArray *stack =
+            [threadDictionary objectForKey: NSAnimationContextStackKey];
+
     if (stack == nil) {
-        stack = [NSMutableArray array];
-        [threadDictionary setObject: stack forKey: @"NSAnimationContextStack"];
+        NSAnimationContext *root = [[[NSAnimationContext alloc] init] autorelease];
+
+        stack = [NSMutableArray arrayWithObject: root];
+        [threadDictionary setObject: stack forKey: NSAnimationContextStackKey];
     }
     return stack;
 }
 
-+ (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes {
-    [self runAnimationGroup: changes completionHandler: nil];
++ (void) beginGrouping {
+    NSMutableArray *stack = [self _contextStack];
+    NSAnimationContext *context = [[[stack lastObject] copy] autorelease];
+
+    [stack addObject: context];
+}
+
++ (void) endGrouping {
+    NSMutableArray *stack = [self _contextStack];
+
+    if ([stack count] <= 1)
+        return; // unbalanced, the root context is never popped
+
+    NSAnimationContext *context = [[[stack lastObject] retain] autorelease];
+
+    [stack removeLastObject];
+
+    void (^handler)(void) = context->_completionHandler;
+
+    if (handler != nil) {
+        // Without a Core Animation transaction to wait for, the changes have
+        // been applied by now.
+        handler();
+    }
 }
 
 + (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes
          completionHandler: (void (^)(void)) completionHandler
 {
     [self beginGrouping];
+
     NSAnimationContext *context = [self currentContext];
-    [context setDuration: NSAnimationContextDefaultDuration];
-    if (completionHandler)
-        [context setCompletionHandler: completionHandler];
-    if (changes)
+
+    [context setCompletionHandler: completionHandler];
+    if (changes != nil)
         changes(context);
+
     [self endGrouping];
 }
 
-+ (void) beginGrouping {
-    NSAnimationContext *outer = [self currentContext];
-    NSAnimationContext *context = [[NSAnimationContext alloc] init];
-    [context setDuration: [outer duration]];
-    [context setTimingFunction: [outer timingFunction]];
-    [NSAnimationContextStack() addObject: context];
-    [context release];
-}
-
-+ (void) endGrouping {
-    NSMutableArray *stack = NSAnimationContextStack();
-    if ([stack count] == 0)
-        return;
-    NSAnimationContext *context = [[stack lastObject] retain];
-    [stack removeLastObject];
-    // The group's changes have been applied by now; nothing runs after them, so it is over.
-    void (^handler)(void) = [[context completionHandler] retain];
-    [context setCompletionHandler: nil];
-    if (handler) {
-        handler();
-        [handler release];
-    }
-    [context release];
++ (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes {
+    [self runAnimationGroup: changes completionHandler: nil];
 }
 
 + (NSAnimationContext *) currentContext {
-    NSMutableArray *stack = NSAnimationContextStack();
-    if ([stack count] > 0)
-        return [stack lastObject];
-    NSMutableDictionary *threadDictionary = [[NSThread currentThread] threadDictionary];
-    NSAnimationContext *context = [threadDictionary objectForKey: @"NSAnimationContext"];
-    if (context == nil) {
-        context = [[[NSAnimationContext alloc] init] autorelease];
-        [threadDictionary setObject: context forKey: @"NSAnimationContext"];
-    }
-    return context;
-}
-
-- (void) setCompletionHandler: (void (^)(void)) handler {
-    void (^copied)(void) = [handler copy];
-    [NS_EXTRA(NSAnimationContext, self)->_completionHandler release];
-    NS_EXTRA(NSAnimationContext, self)->_completionHandler = copied;
-}
-
-- (void (^)(void)) completionHandler {
-    return NS_EXTRA(NSAnimationContext, self)->_completionHandler;
-}
-
-- (void) setAllowsImplicitAnimation: (BOOL) allows {
-    NS_EXTRA(NSAnimationContext, self)->_allowsImplicitAnimation = allows;
-}
-
-- (BOOL) allowsImplicitAnimation {
-    return NS_EXTRA(NSAnimationContext, self)->_allowsImplicitAnimation;
-}
-
-- (void) setTimingFunction: (CAMediaTimingFunction *) timingFunction {
-    [timingFunction retain];
-    [NS_EXTRA(NSAnimationContext, self)->_timingFunction release];
-    NS_EXTRA(NSAnimationContext, self)->_timingFunction = timingFunction;
-}
-
-- (CAMediaTimingFunction *) timingFunction {
-    return NS_EXTRA(NSAnimationContext, self)->_timingFunction;
+    return [[self _contextStack] lastObject];
 }
 
 - (void) setDuration: (NSTimeInterval) duration {
@@ -144,6 +121,36 @@ static NSMutableArray *NSAnimationContextStack(void) {
 
 - (NSTimeInterval) duration {
     return _duration;
+}
+
+- (void) setTimingFunction: (CAMediaTimingFunction *) timingFunction {
+    if (timingFunction != _timingFunction) {
+        [_timingFunction release];
+        _timingFunction = [timingFunction retain];
+    }
+}
+
+- (CAMediaTimingFunction *) timingFunction {
+    return _timingFunction;
+}
+
+- (void) setCompletionHandler: (void (^)(void)) handler {
+    if (handler != _completionHandler) {
+        [_completionHandler release];
+        _completionHandler = [handler copy];
+    }
+}
+
+- (void (^)(void)) completionHandler {
+    return _completionHandler;
+}
+
+- (BOOL) allowsImplicitAnimation {
+    return _allowsImplicitAnimation;
+}
+
+- (void) setAllowsImplicitAnimation: (BOOL) flag {
+    _allowsImplicitAnimation = flag;
 }
 
 @end

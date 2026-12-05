@@ -44,7 +44,8 @@ typedef int ptrdiff_t;
 - (CGPoint) positionOfGlyph: (CGGlyph) current
             precededByGlyph: (CGGlyph) previous
                   isNominal: (BOOL *) isNominalp;
-
-- (CGFloat) kerningBetweenGlyph: (CGGlyph) first andGlyph: (CGGlyph) second;
+- (void) getAdvancements: (CGSize *) advancements
+               forGlyphs: (const CGGlyph *) glyphs
+                   count: (NSUInteger) count;
 
 @end

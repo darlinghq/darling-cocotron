@@ -17,20 +17,41 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSTabView.h>
 
-typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
-    NSTabViewControllerTabStyleSegmentedControlOnTop = 0,
-    NSTabViewControllerTabStyleSegmentedControlOnBottom,
-    NSTabViewControllerTabStyleToolbar,
-    NSTabViewControllerTabStyleUnspecified = -1,
-};
+@class NSTabViewItem, NSToolbar, NSToolbarItem;
 
-@interface NSTabViewController : NSViewController {
-    NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 12)
+@interface NSTabViewController : NSViewController <NSTabViewDelegate> {
+    NSTabView *_controllerTabView;
+    NSMutableArray *_controllerTabViewItems;
+    NSUInteger _controllerTransitionOptions;
+    BOOL _controllerCanPropagateTitle;
 }
-
+- (NSTabView *) tabView;
+- (void) setTabView: (NSTabView *) tabView;
+- (NSUInteger) transitionOptions;
+- (void) setTransitionOptions: (NSUInteger) options;
+- (BOOL) canPropagateSelectedChildViewControllerTitle;
+- (void) setCanPropagateSelectedChildViewControllerTitle: (BOOL) flag;
+- (NSArray *) tabViewItems;
+- (void) setTabViewItems: (NSArray *) items;
+- (NSInteger) selectedTabViewItemIndex;
+- (void) setSelectedTabViewItemIndex: (NSInteger) index;
+- (void) addTabViewItem: (NSTabViewItem *) tabViewItem;
+- (void) insertTabViewItem: (NSTabViewItem *) tabViewItem atIndex: (NSInteger) index;
+- (void) removeTabViewItem: (NSTabViewItem *) tabViewItem;
+- (void) viewDidLoad;
+- (void) tabView: (NSTabView *) tabView willSelectTabViewItem: (NSTabViewItem *) tabViewItem;
+- (void) tabView: (NSTabView *) tabView didSelectTabViewItem: (NSTabViewItem *) tabViewItem;
+- (BOOL) tabView: (NSTabView *) tabView shouldSelectTabViewItem: (NSTabViewItem *) tabViewItem;
+- (NSToolbarItem *) toolbar: (NSToolbar *) toolbar
+        itemForItemIdentifier: (NSString *) itemIdentifier
+    willBeInsertedIntoToolbar: (BOOL) flag;
+- (NSArray *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar;
+- (NSArray *) toolbarAllowedItemIdentifiers: (NSToolbar *) toolbar;
+- (NSArray *) toolbarSelectableItemIdentifiers: (NSToolbar *) toolbar;
 @end

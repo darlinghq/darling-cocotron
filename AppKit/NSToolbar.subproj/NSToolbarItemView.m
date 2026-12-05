@@ -30,20 +30,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSToolbarItem (private)
 - (void) drawInRect: (NSRect) bounds highlighted: (BOOL) highlighted;
 - (NSSize) _labelSize;
-- (BOOL) _sizeFollowsView;
-- (NSSize) _viewSize;
 @end
 
 @interface NSToolbar (private)
 - (void) didSelectToolbarItem: (NSString *) identifier;
-- (void) _itemViewIntrinsicSizeDidChange: (NSToolbarItem *) item;
 @end
 
 @implementation NSToolbarItemView
 
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
-    [self setAutoresizesSubviews: NO];
     _toolbarItem = nil;
     return self;
 }
@@ -69,16 +65,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSRect rect = [self bounds];
     CGFloat labelHeight = [_toolbarItem _labelSize].height;
 
-    // The label is drawn at the bottom, 4 points below the view (see -[NSToolbarItem drawInRect:]);
-    // without a label (icon-only mode) the view has the whole height.
-    if (labelHeight > 0) {
-        rect.size.height -= labelHeight + 4;
-        rect.origin.y += labelHeight + 4;
-    }
+    if (labelHeight <= 0)
+        return rect;
+    rect.size.height -= labelHeight;
+    rect.origin.y +=
+            labelHeight +
+            4; // 4 is Cocotron magic padding (see NSToolbarItem drawInRect:
     return rect;
 }
 
-// -setFrame: goes through -setFrameSize: as well.
 - (void) setFrameSize: (NSSize) size {
     [super setFrameSize: size];
     if ([_toolbarItem view] != nil) {
@@ -87,54 +82,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         // Center the subview within the bounds
         NSRect availableRect = [self availableRectForSubview];
         NSRect viewRect = [view frame];
+        NSSize minSize = [_toolbarItem minSize];
+        NSSize maxSize = [_toolbarItem maxSize];
 
-        // An item that has no sizes of its own makes its view the size it asks for;
-        // explicit-size items resize flexible subviews directly from availableRect
-        // (clamped to min/max) rather than letting superview autoresizing compound.
-        if ([_toolbarItem _sizeFollowsView]) {
-            viewRect.size = [_toolbarItem _viewSize];
-        } else {
-            NSSize minSize = [_toolbarItem minSize];
-            NSSize maxSize = [_toolbarItem maxSize];
-            NSUInteger mask = [view autoresizingMask];
+        // A view that can have several widths gets the width of the item
+        if (maxSize.width > minSize.width)
+            viewRect.size.width = MAX(MIN(NSWidth(availableRect), maxSize.width),
+                                      minSize.width);
 
-            if (mask & NSViewWidthSizable) {
-                CGFloat targetW = NSWidth(availableRect);
-                if (maxSize.width > 0 && targetW > maxSize.width)
-                    targetW = maxSize.width;
-                if (minSize.width > 0 && targetW < minSize.width)
-                    targetW = minSize.width;
-                viewRect.size.width = MAX(0.f, MIN(targetW, NSWidth(availableRect)));
-            }
-            if (mask & NSViewHeightSizable) {
-                CGFloat targetH = NSHeight(availableRect);
-                if (maxSize.height > 0 && targetH > maxSize.height)
-                    targetH = maxSize.height;
-                if (minSize.height > 0 && targetH < minSize.height)
-                    targetH = minSize.height;
-                viewRect.size.height = MAX(0.f, MIN(targetH, NSHeight(availableRect)));
-            }
-        }
-
-        // Center the subview within the available bounds, both ways, so that views of
-        // different heights line up on the middle of the toolbar and none sticks out of it.
+        // Center the subview within the available bounds
         viewRect.origin.x = NSMinX(availableRect) +
                             (NSWidth(availableRect) - NSWidth(viewRect)) / 2.f;
-        viewRect.origin.y = NSMinY(availableRect) +
-                            floor((NSHeight(availableRect) - NSHeight(viewRect)) / 2);
+        // Align top, or center when there is no label
+        viewRect.origin.y = NSMinY(availableRect);
+        if ([_toolbarItem _labelSize].height <= 0)
+            viewRect.origin.y +=
+                    floor((NSHeight(availableRect) - NSHeight(viewRect)) / 2);
         [view setFrame: viewRect];
     }
 }
 - (NSView *) view {
     return [[self subviews] lastObject];
-}
-
-// An item that has no sizes of its own is laid out again when its view's intrinsic
-// content size changes (a pop-up button shows a longer title, for example).
-- (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
-    [super _subviewIntrinsicContentSizeDidChange: subview];
-    if (subview == [_toolbarItem view] && [_toolbarItem _sizeFollowsView])
-        [[_toolbarItem toolbar] _itemViewIntrinsicSizeDidChange: _toolbarItem];
 }
 
 typedef struct {

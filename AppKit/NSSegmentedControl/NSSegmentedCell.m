@@ -17,44 +17,25 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <objc/runtime.h>
-#import "../NSImage+TemplateDrawing.h"
 #import "NSSegmentItem.h"
 #import <AppKit/NSButtonCell.h>
-#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSPopUpWindow.h>
-#import <AppKit/NSGraphics.h>
-#import <AppKit/NSAppearance.h>
-#import <AppKit/NSWindow.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSegmentedCell.h>
 
 @interface NSSegmentedCell (Private)
 - (void) _recomputeSegmentWidths;
-// Behind -[NSSegmentedControl showsMenuIndicatorForSegment:]; the documentation lists them for the control only.
-- (BOOL) _showsMenuIndicatorForSegment: (NSInteger) segment;
-- (void) _setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment;
 @end
 
 @implementation NSSegmentedCell
 
-static void initSegmentedCellState(NSSegmentedCell *self) {
-    self->_segments = [[NSMutableArray arrayWithCapacity: 5] retain];
-    self->_selectedSegment = NSNotFound;                    // initially empty
-    self->_trackingMode = NSSegmentSwitchTrackingSelectOne; // default
-}
-
-// For manually created segment cells. Like -[NSCell init], this does not go through
-// -initImageCell: or -initTextCell:.
-- (id) init {
-    if ((self = [super init]))
-        initSegmentedCellState(self);
-    return self;
-}
-
+// For manually created segment cells
 - (id) initImageCell: (NSImage *) image {
-    if ((self = [super initImageCell: image]))
-        initSegmentedCellState(self);
+    if ((self = [super initImageCell: image])) {
+        _segments = [[NSMutableArray arrayWithCapacity: 5] retain];
+        _selectedSegment = NSNotFound;                    // initially empty
+        _trackingMode = NSSegmentSwitchTrackingSelectOne; // default
+    }
     return self;
 }
 
@@ -65,28 +46,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 // For nib created segment cells
 - (id) initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
-
-    if (![coder allowsKeyedCoding]) {
-        // The segment items, the selected segment (-1 for none), a flag word whose bit 30
-        // means momentary and bit 29 select-any tracking, and four unused ints.
-        id items = nil;
-        int selected, flags, unused[4];
-
-        [coder decodeValuesOfObjCTypes: "@iiiiii", &items, &selected, &flags, &unused[0], &unused[1], &unused[2],
-                                        &unused[3]];
-        _segments = [items isKindOfClass: [NSArray class]] ? [items mutableCopy] : [[NSMutableArray alloc] init];
-        [items release];
-        _selectedSegment = selected < 0 ? NSNotFound : selected;
-        if ((unsigned) flags & 0x40000000u)
-            _trackingMode = NSSegmentSwitchTrackingMomentary;
-        else if ((unsigned) flags & 0x20000000u)
-            _trackingMode = NSSegmentSwitchTrackingSelectAny;
-        else
-            _trackingMode = NSSegmentSwitchTrackingSelectOne;
-
-        [self _recomputeSegmentWidths];
-        return self;
-    }
 
     _segments = [[coder decodeObjectForKey: @"NSSegmentImages"] retain];
     if (!_segments)
@@ -142,10 +101,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return [[_segments objectAtIndex: segment] menu];
 }
 
-- (BOOL) _showsMenuIndicatorForSegment: (NSInteger) segment {
-    return [[_segments objectAtIndex: segment] showsMenuIndicator];
-}
-
 - (NSString *) toolTipForSegment: (NSInteger) segment {
     return [[_segments objectAtIndex: segment] toolTip];
 }
@@ -166,7 +121,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
         for (i = 0; i < count; i++)
             if ([[_segments objectAtIndex: i] isSelected])
                 return i;
-        return -1;
     }
 
     return _selectedSegment;
@@ -195,7 +149,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 
 - (void) setSegmentStyle: (NSSegmentStyle) value {
     _style = value;
-    [self _recomputeSegmentWidths];
 }
 
 - (void) setTrackingMode: (NSSegmentSwitchTracking) trackingMode {
@@ -222,10 +175,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 
 - (void) setMenu: (NSMenu *) menu forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setMenu: menu];
-}
-
-- (void) _setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment {
-    [[_segments objectAtIndex: segment] setShowsMenuIndicator: flag];
 }
 
 - (void) setToolTip: (NSString *) string forSegment: (NSInteger) segment {
@@ -261,25 +210,49 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 }
 
 - (void) setSelectedSegment: (NSInteger) segment {
-    // -1 clears selection. Reject other invalid indices before changing either
-    // the item flags or the cached selected segment.
-    if (segment != -1 && (segment < 0 || (NSUInteger) segment >= [_segments count]))
-        [NSException raise: NSRangeException
-                    format: @"Segment index %ld is out of bounds", (long) segment];
-
     for (NSSegmentItem *item in _segments)
         [item setSelected: NO];
 
     _selectedSegment = segment;
-    if (segment != -1)
-        [[_segments objectAtIndex: segment] setSelected: YES];
+    [[_segments objectAtIndex: segment] setSelected: YES];
 }
 
 - (void) makeNextSegmentKey {
-    NSUnimplementedMethod();
+    NSInteger count = [_segments count];
+    NSInteger selected = [self selectedSegment];
+    NSInteger start, offset;
+
+    if (count == 0)
+        return;
+
+    start = (selected >= 0 && selected < count) ? (selected + 1) % count : 0;
+    for (offset = 0; offset < count; offset++) {
+        NSInteger segment = (start + offset) % count;
+        if ([self isEnabledForSegment: segment]) {
+            [self setSelectedSegment: segment];
+            [[self controlView] setNeedsDisplay: YES];
+            return;
+        }
+    }
 }
 - (void) makePreviousSegmentKey {
-    NSUnimplementedMethod();
+    NSInteger count = [_segments count];
+    NSInteger selected = [self selectedSegment];
+    NSInteger start, offset;
+
+    if (count == 0)
+        return;
+
+    start = (selected >= 0 && selected < count) ?
+                    (selected + count - 1) % count : count - 1;
+    for (offset = 0; offset < count; offset++) {
+        NSInteger segment = (start + count - offset) % count;
+        if ([self isEnabledForSegment: segment]) {
+            [self setSelectedSegment: segment];
+            [[self controlView] setNeedsDisplay: YES];
+            return;
+        }
+    }
 }
 
 - (void) setFont: (NSFont *) font {
@@ -287,19 +260,13 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     [self _recomputeSegmentWidths];
 }
 
-- (NSFont *) _aquaFont {
-    NSFont *font = [self font];
-
-    return font != nil ? font : [NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: [self controlSize]]];
-}
-
 - (NSButtonCell *) _cellForSegment: (NSInteger) idx {
     NSSegmentItem *segment = [_segments objectAtIndex: idx];
     NSButtonCell *cell = [[NSButtonCell new] autorelease];
     NSString *label = [segment label];
     [cell setTitle: label];
+    [cell setFont: [self font]];
     [cell setControlSize: [self controlSize]];
-    [cell setFont: [self _aquaFont]];
 
     [cell setHighlighted: [segment isSelected]];
 
@@ -307,18 +274,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     [cell setEnabled: [self isEnabled]];
 
     NSImage *image = [segment image];
-    // QUIRK: a selected segment of a textured control that selects any number of segments and shows a template
-    // image keeps the bezel of the other segments and shows its image in the accent colour instead. Evidence:
-    // black-box renders of a textured rounded control with a template image on macOS 10.14.4 (tier 2): the
-    // selected segment's bezel is the same as an unselected one's, its glyph blue. Test:
-    // tests/appkit-template-image-tint.m (test_quirk_textured_segment_selected_template). Textured controls are
-    // drawn by -_drawTexturedWithFrame:inView:, which follows the same rule for labels.
-    if ([image isTemplate] && [segment isSelected] && [self isEnabled] &&
-        [self trackingMode] == NSSegmentSwitchTrackingSelectAny &&
-        (_style == NSSegmentStyleTexturedRounded || _style == NSSegmentStyleTexturedSquare)) {
-        [cell setHighlighted: NO];
-        image = [image _imageTintedWithColor: [NSColor controlAccentColor]];
-    }
     if (image) {
         [cell setImage: image];
         // a button cell is created as a text cell - so we need to say that we
@@ -357,119 +312,9 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
         if (w <= 0.0) {
             NSCell *cell = [self _cellForSegment: i];
             w = [cell cellSize].width;
-            if ((_style == NSSegmentStyleAutomatic || _style == NSSegmentStyleRounded || [self _isTextured]) &&
-                [segment image] == nil) {
-                // QUIRK: the automatic width of a text segment of a rounded control is the width of the
-                // label plus 30.5, 27 or 22.5 points (regular, small, mini). Not documented. Evidence:
-                // black-box renders on macOS 10.14.4 (tier 2): total widths of 162, 139 and 116 points for
-                // the labels One, Two and Three. Test: appkit-segmented-aqua.m
-                // QUIRK: the first and last segments of a textured control are 1 point narrower at the mini size,
-                // and those of a textured rounded control 2 points wider at the regular size (textured rounded: 166,
-                // 139 and 114 points for the same labels; textured square: 162, 139 and 114). Evidence: black-box
-                // renders on macOS 10.14.4 (tier 2), probe mac-probes/aqua-toolbar.m of the research notes.
-                // Test: appkit-toolbar-controls-aqua.m (test_quirk_textured_segments)
-                static const CGFloat padding[3] = {30.5, 27, 22.5};
-                CGFloat texturedEnds[3] = {_style == NSSegmentStyleTexturedRounded ? 2 : 0, 0, -1};
-                NSDictionary *attributes = [NSDictionary dictionaryWithObject: [self _aquaFont] forKey: NSFontAttributeName];
-                int index = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
-
-                w = ceil([[segment label] sizeWithAttributes: attributes].width + padding[index]);
-                if ([self _isTextured] && (i == 0 || i == count - 1))
-                    w += texturedEnds[index];
-            }
         }
         [_segmentComputedWidths addObject: [NSNumber numberWithDouble: w]];
     }
-}
-
-- (CGFloat) _fittedSegmentWidthsForWidth: (CGFloat) availableWidth into: (CGFloat *) widths {
-    NSInteger count = [self segmentCount];
-    if ([_segmentComputedWidths count] != count)
-        [self _recomputeSegmentWidths];
-
-    CGFloat total = 0;
-    for (NSInteger i = 0; i < count; i++) {
-        widths[i] = [[_segmentComputedWidths objectAtIndex: i] doubleValue];
-        total += widths[i];
-    }
-    if (count == 0 || availableWidth <= 0 || total <= availableWidth)
-        return total;
-
-    CGFloat deficit = total - availableWidth;
-    NSDictionary *attrs = [NSDictionary dictionaryWithObject: [self _aquaFont] forKey: NSFontAttributeName];
-    CGFloat stackSlack[32];
-    CGFloat *slack = count <= 32 ? stackSlack : malloc(sizeof(CGFloat) * count);
-    CGFloat totalSlack = 0;
-    for (NSInteger i = 0; i < count; i++) {
-        NSSegmentItem *seg = [_segments objectAtIndex: i];
-        CGFloat minW = 6.0;
-        if ([[seg label] length] > 0)
-            minW += ceil([[seg label] sizeWithAttributes: attrs].width);
-        if ([seg image] != nil)
-            minW += [[seg image] size].width;
-        slack[i] = MAX(0.0, widths[i] - minW);
-        totalSlack += slack[i];
-    }
-
-    if (totalSlack > 0) {
-        CGFloat take = MIN(deficit, totalSlack);
-        CGFloat taken = 0;
-        for (NSInteger i = 0; i < count; i++) {
-            CGFloat d = floor(slack[i] * (take / totalSlack));
-            widths[i] -= d;
-            slack[i] -= d;
-            taken += d;
-        }
-        NSInteger remSlack = (NSInteger) floor(take - taken);
-        for (NSInteger i = 0; i < count && remSlack > 0; i++) {
-            if (slack[i] >= 1.0 && widths[i] > 1.0) {
-                widths[i] -= 1.0;
-                slack[i] -= 1.0;
-                taken += 1.0;
-                remSlack--;
-            }
-        }
-        total -= taken;
-    }
-    if (slack != stackSlack)
-        free(slack);
-
-    if (total > availableWidth && total > 0) {
-        CGFloat scale = availableWidth / total;
-        CGFloat used = 0;
-        for (NSInteger i = 0; i < count; i++) {
-            widths[i] = floor(widths[i] * scale);
-            used += widths[i];
-        }
-        NSInteger rem = (NSInteger) floor(availableWidth - used);
-        for (NSInteger i = 0; i < count && rem > 0; i++, rem--)
-            widths[i] += 1.0;
-    }
-    return availableWidth;
-}
-
-- (NSRect) rectForSegment: (NSInteger) segment inFrame: (NSRect) frame {
-    NSInteger count = [self segmentCount];
-    if (segment < 0 || segment >= count)
-        return NSZeroRect;
-
-    CGFloat stackWidths[32];
-    CGFloat *widths = count <= 32 ? stackWidths : malloc(sizeof(CGFloat) * count);
-    [self _fittedSegmentWidthsForWidth: NSWidth(frame) into: widths];
-
-    CGFloat x = NSMinX(frame);
-    for (NSInteger i = 0; i < segment; i++)
-        x += widths[i];
-    CGFloat w = widths[segment];
-    if (widths != stackWidths)
-        free(widths);
-
-    if (_style == NSSegmentStyleAutomatic || _style == NSSegmentStyleRounded) {
-        static const CGFloat heights[3] = {20, 17, 14};
-        int index = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
-        return NSMakeRect(x, floor(NSMidY(frame) - heights[index] / 2.0), w, heights[index]);
-    }
-    return NSMakeRect(x, NSMinY(frame), w, NSHeight(frame));
 }
 
 - (void) drawSegment: (NSInteger) idx
@@ -482,246 +327,17 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     [cell drawWithFrame: frame inView: view];
 }
 
-/* QUIRK: a rounded (or automatic) segmented control is drawn like the tab strip of a tab view: one white
-   rounded strip 20, 17 or 14 points high (regular, small, mini), a blue segment for the selected one (gray in a
-   window that is not active, and when the control is disabled), light dividers between segments that do not
-   touch the selected one, and the selected label in white on blue. Not documented. Evidence: black-box
-   renders of NSSegmentedControl on macOS 10.14.4 at 1x (tier 2), the same metrics as the tab strip. The other
-   styles keep drawing button bezels. Test: appkit-segmented-aqua.m */
-- (void) _drawAquaWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
-    static const CGFloat heights[3] = {20, 17, 14};
-    int index = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
-    int i, count = [self segmentCount];
-    if (count == 0)
-        return;
-    CGFloat stackWidths[32];
-    CGFloat *widths = count <= 32 ? stackWidths : malloc(sizeof(CGFloat) * count);
-    CGFloat total = [self _fittedSegmentWidthsForWidth: NSWidth(cellFrame) into: widths];
-    NSGraphicsStyle *style = [controlView graphicsStyle];
-    BOOL active = [[controlView window] isKeyWindow] && [self isEnabled];
-    // QUIRK: under DarkAqua the selected segment of a window that is not active is a light one with dark text
-    // (see -[NSGraphicsStyle drawSelectedTabInRect:stripRect:active:]); the other labels are light. Not
-    // documented. Evidence: black-box renders on macOS 10.14.4 (tier 2). Test: appkit-dark-segmented-tabs.m
-    BOOL dark = [[[NSAppearance currentDrawingAppearance]
-        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]]
-        isEqualToString: NSAppearanceNameDarkAqua];
-
-    NSRect strip = NSMakeRect(NSMinX(cellFrame), floor(NSMidY(cellFrame) - heights[index] / 2), total, heights[index]);
-    CGFloat x = NSMinX(strip);
-    NSInteger selected = -1;
-
-    [style drawTabStripInRect: strip];
-    for (i = 0; i < count; i++) {
-        NSRect segmentFrame = NSMakeRect(x, NSMinY(strip), widths[i], NSHeight(strip));
-
-        if ([self isSelectedForSegment: i]) {
-            selected = i;
-            [style drawSelectedTabInRect: segmentFrame stripRect: strip active: active];
-        }
-        x += NSWidth(segmentFrame);
-    }
-    x = NSMinX(strip);
-    for (i = 0; i < count; i++) {
-        NSRect segmentFrame = NSMakeRect(x, NSMinY(strip), widths[i], NSHeight(strip));
-
-        if (i > 0 && i != selected && i - 1 != selected)
-            [style drawTabDividerInRect: NSMakeRect(NSMinX(segmentFrame), NSMinY(segmentFrame) + 1, 1,
-                                                    NSHeight(segmentFrame) - 2)];
-        NSButtonCell *cell = [self _cellForSegment: i];
-        BOOL white = i == selected && active;
-        BOOL darkText = dark && i == selected && !white;
-        NSString *label = [[_segments objectAtIndex: i] label];
-
-        if ([label length] > 0) {
-            NSMutableAttributedString *title = [[[NSMutableAttributedString alloc] initWithString: label] autorelease];
-            NSMutableParagraphStyle *paragraph = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
-
-            [paragraph setAlignment: NSCenterTextAlignment];
-            [paragraph setLineBreakMode: NSLineBreakByTruncatingTail];
-            [title addAttribute: NSParagraphStyleAttributeName value: paragraph range: NSMakeRange(0, [label length])];
-            [title addAttribute: NSFontAttributeName value: [self _aquaFont] range: NSMakeRange(0, [label length])];
-            [title addAttribute: NSForegroundColorAttributeName
-                          value: white ? [NSColor whiteColor]
-                                       : (darkText ? [NSColor colorWithCalibratedWhite: 0 alpha: [self isEnabled] ? 0.75 : 0.35]
-                                                   : ([self isEnabled] ? [NSColor controlTextColor] : [NSColor disabledControlTextColor]))
-                          range: NSMakeRange(0, [label length])];
-            [cell setAttributedTitle: title];
-        }
-        // a template image is drawn like the label: white on the selected segment, dark on the others
-        NSImage *image = [[_segments objectAtIndex: i] image];
-        if ([image isTemplate])
-            [cell setImage: [image _imageTintedWithColor: white ? [NSColor whiteColor]
-                                                                : (darkText ? [NSColor colorWithCalibratedWhite: 0.0 alpha: 0.75]
-                                                                            : [NSColor colorWithCalibratedWhite: dark ? 1.0 : 0.0 alpha: dark ? 0.85 : 0.8])]];
-        [cell setHighlighted: NO];
-        [cell setBordered: NO];
-        [cell setControlView: controlView];
-        [NSGraphicsContext saveGraphicsState];
-        NSRect interior = ([label length] > 0 && NSWidth(segmentFrame) > 4.0) ? NSInsetRect(segmentFrame, 2, 0) : segmentFrame;
-        NSRectClip(interior);
-        [cell drawInteriorWithFrame: interior inView: controlView];
-        [NSGraphicsContext restoreGraphicsState];
-        x += NSWidth(segmentFrame);
-    }
-    if (widths != stackWidths)
-        free(widths);
-}
-
-- (BOOL) _isTextured {
-    return _style == NSSegmentStyleTexturedRounded || _style == NSSegmentStyleTexturedSquare;
-}
-
-// QUIRK: a textured segmented control draws its bezel 23, 19 or 16 points high (regular, small, mini, with the
-// point below the bezel) and centres it vertically in a taller frame, the odd point going below. Not documented.
-// Evidence: black-box renders on macOS 10.14.4 (tier 2) in frames 14 to 32 points high, probes
-// mac-probes/aqua-toolbar.m and aqua-toolbar-2.m of the research notes.
-// Test: appkit-toolbar-controls-aqua.m (test_quirk_textured_segments)
-- (CGFloat) _texturedArtworkHeight {
-    static const CGFloat heights[3] = {23, 19, 16};
-
-    return heights[[self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0)];
-}
-
-/* QUIRK: a textured segmented control draws one textured bezel across its segments, with separators between them.
-   In a control that selects one segment the selected segment shows the dark on look of a textured button and a white
-   label; in a control that selects any number of segments a selected segment keeps the light bezel and shows its
-   label in the accent colour; a momentary control shows no selection. Other labels are black at 65% (25% when the
-   control is disabled; a selected label is then white at 60%). Not documented. Evidence: black-box renders of
-   NSSegmentedControl on macOS 10.14.4 at 1x (tier 2), probes mac-probes/aqua-toolbar.m and aqua-toolbar-2.m of the
-   research notes. Test: appkit-toolbar-controls-aqua.m (test_quirk_textured_segments) */
-- (void) _drawTexturedWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
-    BOOL square = _style == NSSegmentStyleTexturedSquare;
-    BOOL flipped = [controlView isFlipped];
-    BOOL enabled = [self isEnabled];
-    NSSegmentSwitchTracking tracking = [self trackingMode];
-    NSGraphicsStyle *style = [controlView graphicsStyle];
-    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
-    int i, count = [self segmentCount];
-    if (count == 0)
-        return;
-    CGFloat stackWidths[32];
-    CGFloat *widths = count <= 32 ? stackWidths : malloc(sizeof(CGFloat) * count);
-    CGFloat total = [self _fittedSegmentWidthsForWidth: NSWidth(cellFrame) into: widths];
-
-    NSRect art = NSMakeRect(NSMinX(cellFrame), NSMinY(cellFrame), total, NSHeight(cellFrame));
-    if (!square) {
-        CGFloat height = [self _texturedArtworkHeight];
-        CGFloat above = floor((NSHeight(cellFrame) - height) / 2);
-
-        art.origin.y += flipped ? above : NSHeight(cellFrame) - height - above;
-        art.size.height = height;
-    }
-
-    // the style draws for a view that is not flipped: the bezel is mirrored about the artwork in a flipped view
-    NSRect interior = [style texturedBezelInteriorForRect: art square: square];
-    CGFloat x = NSMinX(art);
-    CGContextSaveGState(context);
-    if (flipped) {
-        CGContextTranslateCTM(context, 0, 2 * art.origin.y + art.size.height);
-        CGContextScaleCTM(context, 1, -1);
-    }
-    for (i = 0; i < count; i++) {
-        CGFloat width = widths[i];
-        BOOL dark = tracking == NSSegmentSwitchTrackingSelectOne && [self isSelectedForSegment: i];
-
-        CGContextSaveGState(context);
-        CGContextClipToRect(context, NSMakeRect(x, NSMinY(art), width, NSHeight(art)));
-        [style drawTexturedBezelInRect: art square: square pressed: NO on: dark controlSize: [self controlSize]];
-        CGContextRestoreGState(context);
-        if (dark) {
-            if (i > 0)
-                [style drawTexturedSegmentSeparatorInRect: NSMakeRect(x, NSMinY(interior), 1, NSHeight(interior))];
-            if (i < count - 1)
-                [style drawTexturedSegmentSeparatorInRect: NSMakeRect(x + width - 1, NSMinY(interior), 1,
-                                                                      NSHeight(interior))];
-        } else if (i > 0 && !(tracking == NSSegmentSwitchTrackingSelectOne && [self isSelectedForSegment: i - 1]))
-            [style drawTexturedSegmentSeparatorInRect: NSMakeRect(x, NSMinY(interior), 1, NSHeight(interior))];
-        x += width;
-    }
-    CGContextRestoreGState(context);
-
-    // the labels and images, centred on the bezel without the point below it
-    BOOL darkLook = [[[NSAppearance currentDrawingAppearance]
-        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]]
-        isEqualToString: NSAppearanceNameDarkAqua];
-    NSRect body = art;
-    body.size.height -= 1;
-    if (!flipped)
-        body.origin.y += 1;
-    x = NSMinX(art);
-    for (i = 0; i < count; i++) {
-        NSSegmentItem *segment = [_segments objectAtIndex: i];
-        NSRect segmentFrame = NSMakeRect(x, NSMinY(body), widths[i], NSHeight(body));
-        BOOL selected = [self isSelectedForSegment: i];
-        NSColor *color;
-
-        if (selected && tracking == NSSegmentSwitchTrackingSelectOne)
-            // the selected segment of the dark look is a light bezel, with dark text
-            color = [NSColor colorWithCalibratedWhite: darkLook ? 0 : 1 alpha: darkLook ? (enabled ? 0.75 : 0.35) : (enabled ? 1 : 0.6)];
-        else if (selected && tracking == NSSegmentSwitchTrackingSelectAny && enabled)
-            color = [NSColor controlAccentColor];
-        else
-            color = [NSColor colorWithCalibratedWhite: darkLook ? 1 : 0 alpha: enabled ? 0.65 : 0.25];
-
-        NSButtonCell *cell = [self _cellForSegment: i];
-        NSString *label = [segment label];
-
-        if ([label length] > 0) {
-            NSMutableAttributedString *title = [[[NSMutableAttributedString alloc] initWithString: label] autorelease];
-            NSMutableParagraphStyle *paragraph = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
-
-            [paragraph setAlignment: NSCenterTextAlignment];
-            [paragraph setLineBreakMode: NSLineBreakByTruncatingTail];
-            [title addAttribute: NSParagraphStyleAttributeName value: paragraph range: NSMakeRange(0, [label length])];
-            [title addAttribute: NSFontAttributeName value: [self _aquaFont] range: NSMakeRange(0, [label length])];
-            [title addAttribute: NSForegroundColorAttributeName value: color range: NSMakeRange(0, [label length])];
-            [cell setAttributedTitle: title];
-        }
-        NSImage *image = [segment image];
-        if ([image isTemplate])
-            [cell setImage: [image _imageTintedWithColor: color]];
-        [cell setHighlighted: NO];
-        [cell setBordered: NO];
-        [cell setEnabled: YES];
-        [cell setControlView: controlView];
-        [NSGraphicsContext saveGraphicsState];
-        NSRect interior = ([label length] > 0 && NSWidth(segmentFrame) > 4.0) ? NSInsetRect(segmentFrame, 2, 0) : segmentFrame;
-        NSRectClip(interior);
-        [cell drawInteriorWithFrame: interior inView: controlView];
-        [NSGraphicsContext restoreGraphicsState];
-        x += NSWidth(segmentFrame);
-    }
-    if (widths != stackWidths)
-        free(widths);
-}
-
 - (void) drawWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
 
     int i = 0, count = [self segmentCount];
-    if (count == 0)
-        return;
     NSRect segmentFrame = cellFrame;
 
     if ([_segmentComputedWidths count] != count)
         [self _recomputeSegmentWidths];
 
-    if (_style == NSSegmentStyleAutomatic || _style == NSSegmentStyleRounded) {
-        [self _drawAquaWithFrame: cellFrame inView: controlView];
-        _lastDrawRect = cellFrame;
-        return;
-    }
-    if ([self _isTextured]) {
-        [self _drawTexturedWithFrame: cellFrame inView: controlView];
-        _lastDrawRect = cellFrame;
-        return;
-    }
-
-    CGFloat stackWidths[32];
-    CGFloat *widths = count <= 32 ? stackWidths : malloc(sizeof(CGFloat) * count);
-    [self _fittedSegmentWidthsForWidth: NSWidth(cellFrame) into: widths];
-
     for (i = 0; i < count; i++) {
-        segmentFrame.size.width = widths[i];
+        segmentFrame.size.width =
+                [[_segmentComputedWidths objectAtIndex: i] doubleValue];
         [NSGraphicsContext saveGraphicsState];
         // Make sure that segment drawing is not allowed to spill out into other
         // segments
@@ -732,37 +348,17 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
         [NSGraphicsContext restoreGraphicsState];
         segmentFrame.origin.x += segmentFrame.size.width;
     }
-    if (widths != stackWidths)
-        free(widths);
 
     _lastDrawRect = cellFrame;
 }
 
 - (NSSize) cellSize {
     NSSize cellSize = NSMakeSize(0., 0.);
-
-    if ((_style == NSSegmentStyleAutomatic || _style == NSSegmentStyleRounded) &&
-        [_segmentComputedWidths count] == [self segmentCount]) {
-        // the segments' widths are those of the strip, and it is as high as the control size says
-        static const CGFloat heights[3] = {21, 18, 15};
-        int index = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
-
-        for (NSNumber *width in _segmentComputedWidths)
-            cellSize.width += [width doubleValue];
-        cellSize.height = heights[index] + 1;
-        return cellSize;
-    }
-    if ([self _isTextured] && [_segmentComputedWidths count] == [self segmentCount]) {
-        // as high as the textured bezel, see -_texturedArtworkHeight
-        for (NSNumber *width in _segmentComputedWidths)
-            cellSize.width += [width doubleValue];
-        cellSize.height = [self _texturedArtworkHeight];
-        return cellSize;
-    }
     for (int i = 0; i < [self segmentCount]; ++i) {
         NSCell *cell = [self _cellForSegment: i];
         NSSize size = [cell cellSize];
-        cellSize.width += size.width;
+        CGFloat width = [self widthForSegment: i];
+        cellSize.width += (width > 0) ? width : size.width;
         cellSize.height = MAX(size.height, cellSize.height);
     }
     return cellSize;
@@ -777,47 +373,24 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 
 - (NSInteger) _segmentForPoint: (NSPoint) point {
     int i = 0, count = [self segmentCount];
-    if (count == 0)
-        return NSNotFound;
     NSRect segmentFrame = _lastDrawRect;
     if (segmentFrame.size.height <= 0.0)
         segmentFrame.size.height = 100;
 
-    CGFloat stackWidths[32];
-    CGFloat *widths = count <= 32 ? stackWidths : malloc(sizeof(CGFloat) * count);
-    [self _fittedSegmentWidthsForWidth: NSWidth(segmentFrame) into: widths];
+    if ([_segmentComputedWidths count] != count)
+        [self _recomputeSegmentWidths];
 
-    NSInteger hit = NSNotFound;
     for (i = 0; i < count; i++) {
-        segmentFrame.size.width = widths[i];
+        NSSegmentItem *item = [_segments objectAtIndex: i];
+
+        segmentFrame.size.width =
+                [[_segmentComputedWidths objectAtIndex: i] doubleValue];
         if (NSPointInRect(point, segmentFrame)) {
-            hit = i;
-            break;
+            return i;
         }
         segmentFrame.origin.x += segmentFrame.size.width;
     }
-    if (widths != stackWidths)
-        free(widths);
-    return hit;
-}
-
-// The segment under the pointer while the mouse is being tracked, -1 when no tracking is going on or the pointer is outside every
-// segment. A method that is not in the public headers; observed on macOS 26.7.3 and Mac OS X 10.14.4 (type q16@0:8): it answers -1
-// at rest, the segment of the press while tracking starts, follows the pointer while it is dragged (-1 outside the control) and is
-// -1 again once tracking has ended. Test: appkit-segmented-cell-tracking-segment.
-// The value is kept as an associated object because the layout of the cell's instance variables is fixed for 32-bit macOS.
-static const char trackingSegmentKey;
-
-- (NSInteger) _trackingSegment {
-    NSNumber *segment = objc_getAssociatedObject(self, &trackingSegmentKey);
-
-    return segment != nil ? [segment integerValue] : -1;
-}
-
-static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
-    objc_setAssociatedObject(self, &trackingSegmentKey,
-                             segment >= 0 ? [NSNumber numberWithInteger: segment] : nil,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return NSNotFound;
 }
 
 - (BOOL) startTrackingAt: (NSPoint) startPoint inView: (NSView *) controlView {
@@ -825,7 +398,6 @@ static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
     _firstTrackingSegmentIndex =
             [self _segmentForPoint: [controlView convertPoint: startPoint
                                                      fromView: nil]];
-    setTrackingSegment(self, _firstTrackingSegmentIndex == NSNotFound ? -1 : _firstTrackingSegmentIndex);
     NSSegmentItem *trackingItem =
             [_segments objectAtIndex: _firstTrackingSegmentIndex];
     if (![trackingItem isEnabled])
@@ -844,10 +416,6 @@ static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
 {
     currentPoint = [controlView convertPoint: currentPoint fromView: nil];
     lastPoint = [controlView convertPoint: lastPoint fromView: nil];
-
-    NSInteger segmentUnderPointer = [self _segmentForPoint: currentPoint];
-
-    setTrackingSegment(self, segmentUnderPointer == NSNotFound ? -1 : segmentUnderPointer);
 
     NSSegmentItem *trackingItem =
             [_segments objectAtIndex: _firstTrackingSegmentIndex];
@@ -938,15 +506,11 @@ static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
 
     NSMenu *menu = [trackingItem menu];
 
-    if (menu == nil) {
-        BOOL result = [super trackMouse: event
-                                 inRect: cellFrame
-                                 ofView: controlView
-                           untilMouseUp: flag];
-
-        setTrackingSegment(self, -1);
-        return result;
-    }
+    if (menu == nil)
+        return [super trackMouse: event
+                          inRect: cellFrame
+                          ofView: controlView
+                    untilMouseUp: flag];
 
     [self setSelectedSegment: segmentUnderMouse];
 

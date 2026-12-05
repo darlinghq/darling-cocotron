@@ -62,13 +62,6 @@ void O2ContextDefaultShowText(O2ContextRef self, const char *text,
     _currentState = state;
     _path = [[O2MutablePath alloc] init];
     _allowsAntialiasing = YES;
-    _allowsFontSmoothing = YES;
-    // Text is positioned at fractional pixel offsets, quantized to quarter
-    // pixels, unless a client turns that off.
-    _allowsFontSubpixelPositioning = YES;
-    _shouldSubpixelPositionFonts = YES;
-    _allowsFontSubpixelQuantization = YES;
-    _shouldSubpixelQuantizeFonts = YES;
     _textMatrix = O2AffineTransformIdentity;
     _showTextFunction = O2ContextDefaultShowText;
     _showGlyphsFunction = (O2ContextShowGlyphsFunction)
@@ -171,7 +164,7 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
 }
 
 - (BOOL) supportsGlobalAlpha {
-    return YES;
+    return NO;
 }
 
 - (BOOL) isBitmapContext {
@@ -284,13 +277,6 @@ void O2ContextSetAllowsAntialiasing(O2ContextRef self, BOOL yesOrNo) {
         return;
 
     self->_allowsAntialiasing = yesOrNo;
-}
-
-BOOL O2ContextGetAllowsAntialiasing(O2ContextRef self) {
-    if (self == nil)
-        return NO;
-
-    return self->_allowsAntialiasing;
 }
 
 // layers
@@ -552,10 +538,7 @@ O2Rect O2ContextGetClipBoundingBox(O2ContextRef self) {
     if (self == nil)
         return O2RectZero;
 
-    O2Size size = [self size];
-
-    return [O2ContextCurrentGState(self)
-            clipBoundingBoxWithinDeviceBounds: O2RectMake(0, 0, size.width, size.height)];
+    return [O2ContextCurrentGState(self) clipBoundingBox];
 }
 
 O2AffineTransform O2ContextGetTextMatrix(O2ContextRef self) {
@@ -780,24 +763,10 @@ void O2ContextSetStrokeColor(O2ContextRef self, const O2Float *components) {
     O2ColorRelease(color);
 }
 
-// QUIRK: a NULL color, passed as the new fill or stroke color, selects opaque black instead of being ignored or
-// rejected; later painting is black. This is not documented. Evidence: black-box observation on macOS 26.7 (tier 2):
-// filling and stroking after setting a NULL color gives opaque black pixels where the previous color was red or green.
-// Test: tests/coregraphics-context-null-color.c (test_quirk_null_color_is_black)
-static O2ColorRef O2ContextCreateColorForNull(void) {
-    return O2ColorCreateGenericGray(0, 1);
-}
-
 void O2ContextSetStrokeColorWithColor(O2ContextRef self, O2ColorRef color) {
     if (self == nil)
         return;
 
-    if (color == NULL) {
-        color = O2ContextCreateColorForNull();
-        O2GStateSetStrokeColor(O2ContextCurrentGState(self), color);
-        O2ColorRelease(color);
-        return;
-    }
     O2GStateSetStrokeColor(O2ContextCurrentGState(self), color);
 }
 
@@ -864,12 +833,6 @@ void O2ContextSetFillColorWithColor(O2ContextRef self, O2ColorRef color) {
     if (self == nil)
         return;
 
-    if (color == NULL) {
-        color = O2ContextCreateColorForNull();
-        O2GStateSetFillColor(O2ContextCurrentGState(self), color);
-        O2ColorRelease(color);
-        return;
-    }
     O2GStateSetFillColor(O2ContextCurrentGState(self), color);
 }
 
@@ -1016,27 +979,6 @@ void O2ContextSetShouldSmoothFonts(O2ContextRef self, BOOL yesOrNo) {
     [O2ContextCurrentGState(self) setShouldSmoothFonts: yesOrNo];
 }
 
-BOOL O2ContextGetShouldSmoothFonts(O2ContextRef self) {
-    if (self == nil)
-        return NO;
-
-    return [O2ContextCurrentGState(self) shouldSmoothFonts];
-}
-
-void O2ContextSetFontSmoothingStyle(O2ContextRef self, uint32_t style) {
-    if (self == nil)
-        return;
-
-    [O2ContextCurrentGState(self) setFontSmoothingStyle: style];
-}
-
-uint32_t O2ContextGetFontSmoothingStyle(O2ContextRef self) {
-    if (self == nil)
-        return 0;
-
-    return [O2ContextCurrentGState(self) fontSmoothingStyle];
-}
-
 void O2ContextSetLineWidth(O2ContextRef self, O2Float width) {
     if (self == nil)
         return;
@@ -1115,8 +1057,6 @@ void O2ContextSetShadowWithColor(O2ContextRef self, O2Size offset, O2Float blur,
     [O2ContextCurrentGState(self) setShadowOffset: offset
                                              blur: blur
                                             color: color];
-    // A shadow set directly replaces a style set earlier.
-    O2GStateSetStyle(O2ContextCurrentGState(self), NULL);
 }
 
 void O2ContextSetShadow(O2ContextRef self, O2Size offset, O2Float blur) {
@@ -1124,7 +1064,6 @@ void O2ContextSetShadow(O2ContextRef self, O2Size offset, O2Float blur) {
         return;
 
     [O2ContextCurrentGState(self) setShadowOffset: offset blur: blur];
-    O2GStateSetStyle(O2ContextCurrentGState(self), NULL);
 }
 
 void O2ContextSetShouldAntialias(O2ContextRef self, BOOL yesOrNo) {
@@ -1132,41 +1071,6 @@ void O2ContextSetShouldAntialias(O2ContextRef self, BOOL yesOrNo) {
         return;
 
     [O2ContextCurrentGState(self) setShouldAntialias: yesOrNo];
-}
-
-BOOL O2ContextGetShouldAntialias(O2ContextRef self) {
-    if (self == nil)
-        return NO;
-
-    return O2ContextCurrentGState(self)->_shouldAntialias;
-}
-
-void O2ContextSetShouldAntialiasFonts(O2ContextRef self, BOOL yesOrNo) {
-    if (self == nil)
-        return;
-
-    O2ContextCurrentGState(self)->_shouldAntialiasFonts = yesOrNo;
-}
-
-BOOL O2ContextGetShouldAntialiasFonts(O2ContextRef self) {
-    if (self == nil)
-        return NO;
-
-    return O2ContextCurrentGState(self)->_shouldAntialiasFonts;
-}
-
-O2AffineTransform O2ContextGetBaseCTM(O2ContextRef self) {
-    if (self == nil)
-        return O2AffineTransformIdentity;
-
-    return O2GStateGetBaseCTM(O2ContextCurrentGState(self));
-}
-
-void O2ContextSetBaseCTM(O2ContextRef self, O2AffineTransform transform) {
-    if (self == nil)
-        return;
-
-    O2GStateSetBaseCTM(O2ContextCurrentGState(self), transform);
 }
 
 // drawing
@@ -1244,90 +1148,11 @@ void O2ContextFillEllipseInRect(O2ContextRef self, O2Rect rect) {
     O2ContextFillPath(self);
 }
 
-// Strokes a ring around the outline of shape (a path in the same space as the
-// current path), outside the shape only, with the state's focus ring colour.
-// The width of the ring is the focus ring radius.
-static void O2ContextStrokeFocusRing(O2ContextRef self, O2Path *shape) {
-    O2GState *gState = O2ContextCurrentGState(self);
-    O2Float radius = gState->_focusRingRadius;
-    if (!(radius > 0) || O2PathIsEmpty(shape))
-        return;
-    O2ColorRef color = O2ColorRetain(gState->_focusRingColor);
-    O2Rect bounds = O2PathGetBoundingBox(shape);
-    O2Float margin = 2 * radius + 2;
-
-    O2ContextSaveGState(self);
-    O2GStateSetFocusRing(O2ContextCurrentGState(self), nil, 0, 0);
-
-    // Clip to the outside of the shape: a rectangle larger than the ring with
-    // the shape cut out of it.
-    O2PathReset(self->_path);
-    O2PathAddRect(self->_path, NULL,
-                  O2RectMake(bounds.origin.x - margin, bounds.origin.y - margin,
-                             bounds.size.width + 2 * margin,
-                             bounds.size.height + 2 * margin));
-    O2PathAddPath(self->_path, NULL, shape);
-    O2ContextEOClip(self);
-
-    O2PathReset(self->_path);
-    O2PathAddPath(self->_path, NULL, shape);
-    O2ContextSetStrokeColorWithColor(self, color);
-    O2ContextSetLineWidth(self, 2 * radius);
-    O2ContextSetLineJoin(self, kO2LineJoinRound);
-    O2ContextSetLineDash(self, 0, NULL, 0);
-    [self drawPath: kO2PathStroke];
-    O2PathReset(self->_path);
-
-    O2ContextRestoreGState(self);
-    O2ColorRelease(color);
-}
-
 void O2ContextDrawPath(O2ContextRef self, O2PathDrawingMode pathMode) {
     if (self == nil)
         return;
 
-    O2GState *gState = O2ContextCurrentGState(self);
-    if (gState->_focusRingColor == nil) {
-        [self drawPath: pathMode];
-        return;
-    }
-
-    // A focus ring style: the ring is drawn below the shape, above it, or in
-    // place of it.
-    O2Path *shape = [self->_path copy];
-    int ordering = gState->_focusRingOrdering;
-
-    if (ordering == 1) {
-        O2ContextStrokeFocusRing(self, shape);
-        O2PathReset(self->_path);
-        O2PathAddPath(self->_path, NULL, shape);
-        [self drawPath: pathMode];
-    } else if (ordering == 2) {
-        [self drawPath: pathMode];
-        O2ContextStrokeFocusRing(self, shape);
-    } else {
-        O2ContextStrokeFocusRing(self, shape);
-    }
-    O2PathReset(self->_path);
-    [shape release];
-}
-
-void O2ContextDrawPathDirect(O2ContextRef self, O2PathDrawingMode pathMode,
-                             O2PathRef path)
-{
-    if (self == nil || path == nil)
-        return;
-
-    // The path is drawn on its own; the current path is left as it was.
-    O2MutablePath *saved = self->_path;
-    O2AffineTransform ctm =
-            O2GStateUserSpaceTransform(O2ContextCurrentGState(self));
-
-    self->_path = [[O2MutablePath alloc] init];
-    O2PathAddPath(self->_path, &ctm, path);
-    O2ContextDrawPath(self, pathMode);
-    [self->_path release];
-    self->_path = saved;
+    [self drawPath: pathMode];
 }
 
 void O2ContextStrokePath(O2ContextRef self) {
@@ -1420,34 +1245,27 @@ void O2ContextDefaultShowText(O2ContextRef self, const char *text,
     O2GState *gState = O2ContextCurrentGState(self);
     O2Encoding *encoding = O2GStateEncoding(gState);
     O2PDFCharWidths *widths = O2GStateCharWidths(gState);
-    // A CID font takes two bytes per glyph.
-    NSUInteger count = O2EncodingGetGlyphCountForBytes(encoding, length);
-    O2Glyph glyphs[count + 1];
+    O2Glyph glyphs[length];
 
     O2EncodingGetGlyphsForBytes(encoding, glyphs, (const uint8_t *) text,
                                 length);
     if (widths == nil && gState->_characterSpacing == 0)
-        self->_showGlyphsFunction(self, NULL, glyphs, NULL, count);
+        self->_showGlyphsFunction(self, NULL, glyphs, NULL, length);
     else {
-        O2Size advances[count + 1];
+        O2Size advances[length];
         int i;
 
-        if (widths != nil) {
-            // PDF widths are in text space units per unit of font size.
-            O2Float size = O2GStatePointSize(gState);
-
+        if (widths != nil)
             O2PDFCharWidthsGetAdvances(widths, advances, (const uint8_t *) text,
                                        length);
-            for (i = 0; i < count; i++)
-                advances[i].width *= size;
-        } else
-            O2ContextGetDefaultAdvances(self, glyphs, advances, count);
+        else
+            O2ContextGetDefaultAdvances(self, glyphs, advances, length);
 
-        for (i = 0; i < count; i++) {
+        for (i = 0; i < length; i++) {
             advances[i].width += gState->_characterSpacing;
         }
 
-        self->_showGlyphsFunction(self, NULL, glyphs, advances, count);
+        self->_showGlyphsFunction(self, NULL, glyphs, advances, length);
     }
 }
 
@@ -1476,7 +1294,7 @@ void O2ContextDrawShading(O2ContextRef self, O2ShadingRef shading) {
 }
 
 void O2ContextDrawImage(O2ContextRef self, O2Rect rect, O2ImageRef image) {
-    if (self == nil || image == nil)
+    if (self == nil)
         return;
 
     [self drawImage: image inRect: rect];
@@ -1506,20 +1324,6 @@ void O2ContextDrawPDFPage(O2ContextRef self, O2PDFPageRef page) {
     if (self == nil)
         return;
 
-    // The page draws from the PDF initial graphics state (PDF 32000-1 8.4.1, Table 52),
-    // not from whatever the context was last set to, and leaves the context as it was.
-    NSUInteger depth = [self->_stateStack count];
-    O2ContextSaveGState(self);
-    O2ContextSetGrayFillColor(self, 0, 1);
-    O2ContextSetGrayStrokeColor(self, 0, 1);
-    O2ContextSetLineWidth(self, 1);
-    O2ContextSetLineCap(self, kO2LineCapButt);
-    O2ContextSetLineJoin(self, kO2LineJoinMiter);
-    O2ContextSetMiterLimit(self, 10);
-    O2ContextSetLineDash(self, 0, NULL, 0);
-    O2ContextSetAlpha(self, 1);
-    O2ContextSetBlendMode(self, kO2BlendModeNormal);
-
     // Per doc.s, these are initialized at the beginning of each page only
 
     O2ContextSetCharacterSpacing(self, 0);
@@ -1533,9 +1337,6 @@ void O2ContextDrawPDFPage(O2ContextRef self, O2PDFPageRef page) {
 
     O2ContextSetTextLineMatrix(self, O2AffineTransformIdentity);
     O2ContextSetTextMatrix(self, O2AffineTransformIdentity);
-    // Also pops what a page saved (q) and never restored (Q).
-    while ([self->_stateStack count] > depth)
-        O2ContextRestoreGState(self);
 }
 
 void O2ContextFlush(O2ContextRef self) {
@@ -1644,21 +1445,17 @@ void O2ContextGetDefaultAdvances(O2ContextRef self, const O2Glyph *glyphs,
 {
     O2GState *gState = O2ContextCurrentGState(self);
     O2Font *font = O2GStateFont(gState);
-    int intAdvances[256];
+    int intAdvances[count];
     O2Float unitsPerEm = O2FontGetUnitsPerEm(font);
     O2Float pointSize = O2GStatePointSize(gState);
-    // A font without a valid unitsPerEm has no usable advances.
-    O2Float scale =
-            unitsPerEm > 0 ? [font nativeSizeForSize: pointSize] / unitsPerEm : 0;
-    for (size_t offset = 0; offset < count;) {
-        size_t chunk = MIN(count - offset,
-                           sizeof(intAdvances) / sizeof(intAdvances[0]));
-        O2FontGetGlyphAdvances(font, glyphs + offset, chunk, intAdvances);
-        for (size_t i = 0; i < chunk; i++) {
-            advances[offset + i].width = intAdvances[i] * scale;
-            advances[offset + i].height = 0;
-        }
-        offset += chunk;
+    size_t i;
+
+    O2FontGetGlyphAdvances(font, glyphs, count, intAdvances);
+
+    O2Float scale = [font nativeSizeForSize: pointSize] / unitsPerEm;
+    for (i = 0; i < count; i++) {
+        advances[i].width = intAdvances[i] * scale;
+        advances[i].height = 0;
     }
 }
 
@@ -1711,13 +1508,6 @@ void O2ContextSetAllowsFontSmoothing(O2ContextRef self,
                                      BOOL allowsFontSmoothing)
 {
     self->_allowsFontSmoothing = allowsFontSmoothing;
-}
-
-BOOL O2ContextGetAllowsFontSmoothing(O2ContextRef self) {
-    if (self == nil)
-        return NO;
-
-    return self->_allowsFontSmoothing;
 }
 
 void O2ContextSetAllowsFontSubpixelQuantization(

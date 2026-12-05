@@ -18,11 +18,22 @@
 */
 
 #import <AppKit/AppKitExport.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSGestureRecognizer.h>
 #import <Foundation/Foundation.h>
 
 @interface NSClickGestureRecognizer : NSGestureRecognizer <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSClickGestureRecognizerReserved, 40)
+    NSInteger _numberOfClicksRequired;
+    NSInteger _numberOfTouchesRequired;
+    NSUInteger _buttonMask;
+    BOOL _tracking;
+    NSPoint _downLocation;
 }
+
+- (NSUInteger) buttonMask;
+- (void) setButtonMask: (NSUInteger) mask;
+
+- (NSInteger) numberOfClicksRequired;
+- (void) setNumberOfClicksRequired: (NSInteger) value;
+- (NSInteger) numberOfTouchesRequired;
+- (void) setNumberOfTouchesRequired: (NSInteger) value;
 @end

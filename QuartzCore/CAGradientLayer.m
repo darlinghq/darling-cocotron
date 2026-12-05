@@ -18,12 +18,6 @@
 */
 
 #import <QuartzCore/CAGradientLayer.h>
-#import <objc/runtime.h>
-
-// Stored as associated objects rather than ivars to keep CAGradientLayer's
-// instance layout unchanged across ABIs (including i386 fragile ABI).
-static char gradientColorSpaceKey;
-static char gradientInterpolationsKey;
 
 NSString *const kCAGradientLayerAxial = @"axial";
 NSString *const kCAGradientLayerRadial = @"radial";
@@ -31,182 +25,65 @@ NSString *const kCAGradientLayerConic = @"conic";
 
 @implementation CAGradientLayer
 
-- (void) _setGradientDefaults {
-    NS_EXTRA(CAGradientLayer, self)->_startPoint = CGPointMake(0.5, 0);
-    NS_EXTRA(CAGradientLayer, self)->_endPoint = CGPointMake(0.5, 1);
-    NS_EXTRA(CAGradientLayer, self)->_type = [kCAGradientLayerAxial copy];
-}
+// Stored by CALayer's dynamic properties.
+@dynamic colors, locations, startPoint, endPoint, type;
 
-- init {
-    self = [super init];
-    if (self != nil)
-        [self _setGradientDefaults];
-    return self;
-}
-
-- initWithLayer: (id) layer {
-    self = [super initWithLayer: layer];
-    if (self != nil) {
-        [self _setGradientDefaults];
-        if ([layer isKindOfClass: [CAGradientLayer class]]) {
-            CAGradientLayer *other = layer;
-
-            NS_EXTRA(CAGradientLayer, self)->_colors = [NS_EXTRA(CAGradientLayer, other)->_colors copy];
-            NS_EXTRA(CAGradientLayer, self)->_locations = [NS_EXTRA(CAGradientLayer, other)->_locations copy];
-            NS_EXTRA(CAGradientLayer, self)->_startPoint = NS_EXTRA(CAGradientLayer, other)->_startPoint;
-            NS_EXTRA(CAGradientLayer, self)->_endPoint = NS_EXTRA(CAGradientLayer, other)->_endPoint;
-            [NS_EXTRA(CAGradientLayer, self)->_type release];
-            NS_EXTRA(CAGradientLayer, self)->_type = [NS_EXTRA(CAGradientLayer, other)->_type copy];
-            @autoreleasepool {
-                CGColorSpaceRef otherSpace = [other colorSpace];
-                if (otherSpace != NULL)
-                    objc_setAssociatedObject(self, &gradientColorSpaceKey, (id) otherSpace, OBJC_ASSOCIATION_RETAIN);
-                NSArray *otherInterpolations = [other interpolations];
-                if (otherInterpolations != nil)
-                    objc_setAssociatedObject(self, &gradientInterpolationsKey, otherInterpolations, OBJC_ASSOCIATION_COPY);
-            }
-        }
++ (id) defaultValueForKey: (NSString *) key {
+    if ([key isEqualToString: @"startPoint"]) {
+        CGPoint point = CGPointMake(0.5, 0.0);
+        return [NSValue valueWithBytes: &point objCType: @encode(CGPoint)];
     }
-    return self;
+    if ([key isEqualToString: @"endPoint"]) {
+        CGPoint point = CGPointMake(0.5, 1.0);
+        return [NSValue valueWithBytes: &point objCType: @encode(CGPoint)];
+    }
+    if ([key isEqualToString: @"type"])
+        return kCAGradientLayerAxial;
+    return [super defaultValueForKey: key];
 }
 
-- (void) dealloc {
-    [NS_EXTRA(CAGradientLayer, self)->_colors release];
-    [NS_EXTRA(CAGradientLayer, self)->_locations release];
-    [NS_EXTRA(CAGradientLayer, self)->_type release];
-    [super dealloc];
++ (BOOL) needsDisplayForKey: (NSString *) key {
+    return [key isEqualToString: @"colors"] ||
+           [key isEqualToString: @"locations"] ||
+           [key isEqualToString: @"startPoint"] ||
+           [key isEqualToString: @"endPoint"] ||
+           [key isEqualToString: @"type"] || [super needsDisplayForKey: key];
 }
 
-- (NSArray *) colors {
-    return NS_EXTRA(CAGradientLayer, self)->_colors;
-}
-
-- (void) setColors: (NSArray *) colors {
-    colors = [colors copy];
-    [NS_EXTRA(CAGradientLayer, self)->_colors release];
-    NS_EXTRA(CAGradientLayer, self)->_colors = colors;
-    [self setNeedsDisplay];
-}
-
-- (NSArray *) locations {
-    return NS_EXTRA(CAGradientLayer, self)->_locations;
-}
-
-- (void) setLocations: (NSArray *) locations {
-    locations = [locations copy];
-    [NS_EXTRA(CAGradientLayer, self)->_locations release];
-    NS_EXTRA(CAGradientLayer, self)->_locations = locations;
-    [self setNeedsDisplay];
-}
-
-- (CGPoint) startPoint {
-    return NS_EXTRA(CAGradientLayer, self)->_startPoint;
-}
-
-- (void) setStartPoint: (CGPoint) point {
-    NS_EXTRA(CAGradientLayer, self)->_startPoint = point;
-    [self setNeedsDisplay];
-}
-
-- (CGPoint) endPoint {
-    return NS_EXTRA(CAGradientLayer, self)->_endPoint;
-}
-
-- (void) setEndPoint: (CGPoint) point {
-    NS_EXTRA(CAGradientLayer, self)->_endPoint = point;
-    [self setNeedsDisplay];
-}
-
-- (CAGradientLayerType) type {
-    return NS_EXTRA(CAGradientLayer, self)->_type;
-}
-
-- (void) setType: (CAGradientLayerType) type {
-    type = [type copy];
-    [NS_EXTRA(CAGradientLayer, self)->_type release];
-    NS_EXTRA(CAGradientLayer, self)->_type = type;
-    [self setNeedsDisplay];
-}
-
-- (BOOL) _drawsOwnContent {
-    return YES;
-}
-
-// Only the axial type is drawn: the radial and conic types draw nothing.
+// Axial gradients only; start and end points are in the unit square.
 - (void) drawInContext: (CGContextRef) context {
+    NSArray *colors = [self colors];
+
+    if ([colors count] > 0) {
+        NSArray *locations = [self locations];
+        NSUInteger count = [colors count];
+        CGFloat stops[count];
+        BOOL useLocations = [locations count] == count;
+        for (NSUInteger i = 0; i < count; i++)
+            stops[i] = useLocations ? [[locations objectAtIndex: i] doubleValue]
+                                    : (count > 1 ? (CGFloat) i / (count - 1) : 0);
+
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGGradientRef gradient = CGGradientCreateWithColors(
+                space, (CFArrayRef) colors, stops);
+        if (gradient != NULL) {
+            CGRect bounds = [self bounds];
+            CGPoint start = [self startPoint], end = [self endPoint];
+            start = CGPointMake(bounds.origin.x + start.x * bounds.size.width,
+                                bounds.origin.y + start.y * bounds.size.height);
+            end = CGPointMake(bounds.origin.x + end.x * bounds.size.width,
+                              bounds.origin.y + end.y * bounds.size.height);
+            CGContextSaveGState(context);
+            CGContextClipToRect(context, bounds);
+            CGContextDrawLinearGradient(context, gradient, start, end,
+                    kCGGradientDrawsBeforeStartLocation |
+                            kCGGradientDrawsAfterEndLocation);
+            CGContextRestoreGState(context);
+            CGGradientRelease(gradient);
+        }
+        CGColorSpaceRelease(space);
+    }
     [super drawInContext: context];
-
-    NSUInteger count = [NS_EXTRA(CAGradientLayer, self)->_colors count];
-
-    if (count == 0 || ![NS_EXTRA(CAGradientLayer, self)->_type isEqualToString: kCAGradientLayerAxial])
-        return;
-
-    CGRect bounds = [self bounds];
-    CGFloat locations[count];
-    BOOL explicitLocations = [NS_EXTRA(CAGradientLayer, self)->_locations count] == count;
-
-    for (NSUInteger i = 0; i < count; i++) {
-        if (explicitLocations)
-            locations[i] = [[NS_EXTRA(CAGradientLayer, self)->_locations objectAtIndex: i] doubleValue];
-        else
-            locations[i] = count == 1 ? 0 : (CGFloat) i / (count - 1);
-    }
-
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGGradientRef gradient = CGGradientCreateWithColors(space, (CFArrayRef) NS_EXTRA(CAGradientLayer, self)->_colors, locations);
-
-    CGColorSpaceRelease(space);
-    if (gradient == NULL)
-        return;
-
-    CGPoint start = CGPointMake(bounds.origin.x + NS_EXTRA(CAGradientLayer, self)->_startPoint.x * bounds.size.width,
-                                bounds.origin.y + NS_EXTRA(CAGradientLayer, self)->_startPoint.y * bounds.size.height);
-    CGPoint end = CGPointMake(bounds.origin.x + NS_EXTRA(CAGradientLayer, self)->_endPoint.x * bounds.size.width,
-                              bounds.origin.y + NS_EXTRA(CAGradientLayer, self)->_endPoint.y * bounds.size.height);
-
-    // The area before the start point and after the end point takes the first and last color.
-    CGContextSaveGState(context);
-    CGContextClipToRect(context, bounds);
-    CGContextDrawLinearGradient(context, gradient, start, end,
-                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-    CGContextRestoreGState(context);
-    CGGradientRelease(gradient);
-}
-
-// Stored-only SPI properties; drawInContext: does not yet apply colorSpace
-// or interpolations when rendering.
-- (CGColorSpaceRef) colorSpace {
-    return (CGColorSpaceRef) objc_getAssociatedObject(self, &gradientColorSpaceKey);
-}
-
-- (void) setColorSpace: (CGColorSpaceRef) space {
-    objc_setAssociatedObject(self, &gradientColorSpaceKey, (id) space, OBJC_ASSOCIATION_RETAIN);
-    [self setNeedsDisplay];
-}
-
-- (NSArray *) interpolations {
-    return objc_getAssociatedObject(self, &gradientInterpolationsKey);
-}
-
-- (void) setInterpolations: (NSArray *) interpolations {
-    objc_setAssociatedObject(self, &gradientInterpolationsKey, interpolations, OBJC_ASSOCIATION_COPY);
-    [self setNeedsDisplay];
-}
-
-// Forward colorSpace KVC directly because CGColorSpaceRef is a pointer type
-// that Foundation KVC method accessors do not box automatically.
-- (id) valueForKey: (NSString *) key {
-    if ([key isEqualToString: @"colorSpace"])
-        return (id) [self colorSpace];
-    return [super valueForKey: key];
-}
-
-- (void) setValue: (id) value forKey: (NSString *) key {
-    if ([key isEqualToString: @"colorSpace"]) {
-        [self setColorSpace: (CGColorSpaceRef) value];
-        return;
-    }
-    [super setValue: value forKey: key];
 }
 
 @end

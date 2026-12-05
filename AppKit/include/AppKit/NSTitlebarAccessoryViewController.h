@@ -1,24 +1,20 @@
 #import <AppKit/NSViewController.h>
-#import <AppKit/NSLayoutConstraint.h>
-#import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
-@class NSScrollEdgeEffectStyle;
-
 @interface NSTitlebarAccessoryViewController : NSViewController {
-    NSScrollEdgeEffectStyle *_preferredScrollEdgeEffectStyle;
-    BOOL _automaticallyAdjustsSize;
-    BOOL _hidden;
-    CGFloat _fullScreenMinHeight;
-    NSLayoutAttribute _layoutAttribute;
-    NS_LEGACY_IVAR_PAD(_NSTitlebarAccessoryViewControllerReserved, 20)
+    NSInteger _tavcLayoutAttribute;
+    CGFloat _tavcFullScreenMinHeight;
+    BOOL _tavcHidden;
 }
 
-@property (retain) NSScrollEdgeEffectStyle *preferredScrollEdgeEffectStyle;
-// Stored only: accessories aren't placed in the title bar.
-@property BOOL automaticallyAdjustsSize;
-@property (getter=isHidden) BOOL hidden;
-@property CGFloat fullScreenMinHeight;
-@property NSLayoutAttribute layoutAttribute;
+- (NSInteger) layoutAttribute;
+- (void) setLayoutAttribute: (NSInteger) layoutAttribute;
+- (CGFloat) fullScreenMinHeight;
+- (void) setFullScreenMinHeight: (CGFloat) height;
+- (BOOL) isHidden;
+- (void) setHidden: (BOOL) hidden;
+- (void) viewWillAppear;
+- (void) viewDidAppear;
+- (void) viewDidDisappear;
 
 @end

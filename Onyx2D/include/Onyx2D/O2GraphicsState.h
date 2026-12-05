@@ -73,19 +73,6 @@ extern "C" {
     BOOL _shouldAntialias;
 
     int _antialiasingQuality;
-    uint32_t _fontSmoothingStyle;
-
-    // The base CTM: the transform a context reports as the start of its user
-    // space. It is stored and reported; drawing does not depend on it.
-    O2AffineTransform _baseCTM;
-    // The CGStyle set on the state (a CF object owned by the state), or NULL.
-    CFTypeRef _style;
-    BOOL _shouldAntialiasFonts;
-    // A focus ring drawn around filled and stroked paths, set from a focus
-    // ring style; no ring when the colour is nil.
-    O2ColorRef _focusRingColor;
-    O2Float _focusRingRadius;
-    int _focusRingOrdering;
 }
 
 - initWithDeviceTransform: (O2AffineTransform) deviceTransform;
@@ -98,7 +85,7 @@ O2GState *O2GStateCopyWithZone(O2GState *self, NSZone *zone);
 
 - (O2AffineTransform) userSpaceToDeviceSpaceTransform;
 O2AffineTransform O2GStateUserSpaceTransform(O2GState *self);
-- (O2Rect) clipBoundingBoxWithinDeviceBounds: (O2Rect) bounds;
+- (O2Rect) clipBoundingBox;
 - (O2InterpolationQuality) interpolationQuality;
 - (O2Point) convertPointToDeviceSpace: (O2Point) point;
 - (O2Point) convertPointToUserSpace: (O2Point) point;
@@ -165,9 +152,6 @@ void O2GStateSetTextRise(O2GState *self, O2Float value);
 void O2GStateSetTextHorizontalScaling(O2GState *self, O2Float value);
 
 - (void) setShouldSmoothFonts: (BOOL) yesOrNo;
-- (BOOL) shouldSmoothFonts;
-- (uint32_t) fontSmoothingStyle;
-- (void) setFontSmoothingStyle: (uint32_t) style;
 
 void O2GStateSetLineWidth(O2GState *self, O2Float width);
 void O2GStateSetLineCap(O2GState *self, int lineCap);
@@ -191,16 +175,6 @@ void O2GStateSetAlpha(O2GState *self, O2Float alpha);
 - (void) setShadowOffset: (O2Size) offset blur: (O2Float) blur;
 
 - (void) setShouldAntialias: (BOOL) flag;
-
-O2AffineTransform O2GStateGetBaseCTM(O2GState *self);
-void O2GStateSetBaseCTM(O2GState *self, O2AffineTransform transform);
-CFTypeRef O2GStateGetStyle(O2GState *self);
-// Retains the style and releases the previous one; NULL clears it.
-void O2GStateSetStyle(O2GState *self, CFTypeRef style);
-// ordering: 0 draws only the ring, 1 draws it below the shape, 2 above it.
-// A nil colour removes the ring.
-void O2GStateSetFocusRing(O2GState *self, O2ColorRef color, O2Float radius,
-                          int ordering);
 
 // temporary?
 - (void) setAntialiasingQuality: (int) value;

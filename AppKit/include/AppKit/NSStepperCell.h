@@ -18,7 +18,6 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSActionCell.h>
-#import <AppKit/AppKitIvarLayout.h>
 
 @interface NSStepperCell : NSActionCell {
     double _minValue;
@@ -29,7 +28,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     BOOL _isUpHighlighted;
     BOOL _isDownHighlighted;
-    NS_LEGACY_IVAR_PAD(_NSStepperCellReserved, 24)
 }
 
 - (double) minValue;
@@ -38,6 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) autorepeat;
 - (BOOL) valueWraps;
+- (void) encodeWithCoder: (NSCoder *) coder;
 
 - (void) setMinValue: (double) value;
 - (void) setMaxValue: (double) value;
