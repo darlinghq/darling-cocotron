@@ -3807,7 +3807,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     } else {
         // Plain drag: the press point is the anchor, same as before.
         anchor = firstRange.location;
-        selection = NSUnionRange(firstRange, lastRange);
+        // lastRange is not set yet: the press alone is the selection.
+        selection = firstRange;
         [self setSelectedRange: selection affinity: affinity stillSelecting: YES];
     }
 
