@@ -3457,15 +3457,33 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
     if (!toolTipsAllowed) {
         // We have to do this here as Area handling won't even recignize
-        // ToolTips now.
-        NSToolTipWindow *toolTipWindow = [NSToolTipWindow sharedToolTipWindow];
-
-        [NSObject
-                cancelPreviousPerformRequestsWithTarget: toolTipWindow
-                                               selector: @selector(orderFront:)
-                                                 object: nil];
-        [toolTipWindow orderOut: nil];
+        // ToolTips now. Dismissing also lets go of the area the tool tip window keeps.
+        [[NSToolTipWindow sharedToolTipWindow] _dismiss];
     }
+}
+
+// The exit of the area that raised a tool tip ends it (platformWindowSetCursorEvent:), but an area that a view
+// replaced or removed is never exited: the pointer left an area the window does not have any more, and the tool
+// tip would stay on screen. This is checked when the areas are rebuilt and when a
+// delayed tool tip is about to show.
+- (void) _dismissLostToolTip {
+    NSToolTipWindow *toolTipWindow = [NSToolTipWindow _existingSharedToolTipWindow];
+    NSTrackingArea *area = [toolTipWindow _trackingArea];
+
+    if (area == nil || [toolTipWindow _trackingWindow] != self)
+        return;
+    [self _resetTrackingAreas];
+    if ([NS_EXTRA(NSWindow, self)->_trackingAreas indexOfObjectIdenticalTo: area] == NSNotFound)
+        [toolTipWindow _dismiss];
+}
+
+// A window that leaves the screen takes its tool tip with it, shown or waiting to show: no pointer event of the
+// window would end it later.
+- (void) _dismissToolTipOfWindow {
+    NSToolTipWindow *toolTipWindow = [NSToolTipWindow _existingSharedToolTipWindow];
+
+    if (toolTipWindow != nil && [toolTipWindow _trackingWindow] == self)
+        [toolTipWindow _dismiss];
 }
 
 - (void) close {
@@ -3598,6 +3616,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self _willOrderOnScreen: NO];
         appearance = [self _willChangeViewAppearanceForVisible: NO];
         NS_EXTRA(NSWindow, self)->_isVisible = NO;
+        [self _dismissToolTipOfWindow];
         [[self platformWindow] hideWindow];
         // A window that the application closes reports through its close
         // notification instead.
@@ -5340,6 +5359,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     // This collects only the active ones.
     [self _resetTrackingAreas];
+    [self _dismissLostToolTip];
 
     for (NSTrackingArea *area in NS_EXTRA(NSWindow, self)->_trackingAreas) {
         BOOL mouseWasInside = [area _mouseInside];
@@ -5357,11 +5377,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
             if (mouseWasInside && !mouseIsInside &&
                 [toolTipWindow _trackingArea] == area) {
-                [NSObject cancelPreviousPerformRequestsWithTarget: toolTipWindow
-                                                         selector: @selector
-                                                         (orderFront:)
-                                                           object: nil];
-                [toolTipWindow orderOut: nil];
+                [toolTipWindow _dismiss];
             }
             if (!mouseWasInside && mouseIsInside) {
                 // AllowsToolTipsWhenApplicationIsInactive
@@ -5388,7 +5404,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
                 if (tooltip) {
                     [toolTipWindow setToolTip: tooltip];
                     // This gives us some protection when ToolTip areas overlap.
-                    [toolTipWindow _setTrackingArea: area];
+                    [toolTipWindow _setTrackingArea: area inWindow: self];
                     raiseToolTipWindow = YES;
                 }
             }

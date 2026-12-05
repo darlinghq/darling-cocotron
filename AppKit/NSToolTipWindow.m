@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSTrackingArea.h>
+#import <AppKit/NSWindow-Private.h>
 
 // Note: This file contains a few minor adjustments to get it pixel-accurate on
 // Win32.
@@ -37,11 +38,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // not sure where to put this
 NSString *const NSToolTipHelpKey = @"NSToolTipHelp";
 
+@interface NSWindow (NSToolTipWindowCursorEvent)
+- (BOOL) platformWindowSetCursorEvent: (id) window;
+@end
+
 @implementation NSToolTipWindow
 
-+ (NSToolTipWindow *) sharedToolTipWindow {
-    static NSToolTipWindow *singleton = nil;
+static NSToolTipWindow *singleton = nil;
 
++ (NSToolTipWindow *) _existingSharedToolTipWindow {
+    return singleton;
+}
+
++ (NSToolTipWindow *) sharedToolTipWindow {
     if (singleton == nil) {
         singleton = [[NSToolTipWindow alloc]
                 initWithContentRect: NSMakeRect(0, 0, 20, 20)
@@ -98,12 +107,44 @@ NSString *const NSToolTipHelpKey = @"NSToolTipHelp";
     return _trackingArea;
 }
 
-- (void) _setTrackingArea: (NSTrackingArea *) trackingArea {
+- (void) _setTrackingArea: (NSTrackingArea *) trackingArea inWindow: (NSWindow *) window {
+    [trackingArea retain];
+    [_trackingArea release];
     _trackingArea = trackingArea;
+    objc_storeWeak((id *) &_trackingWindow, window);
+}
+
+- (NSWindow *) _trackingWindow {
+    return objc_loadWeak((id *) &_trackingWindow);
+}
+
+- (void) _dismiss {
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(orderFront:)
+                                               object: nil];
+    [self orderOut: nil];
+    [self _setTrackingArea: nil inWindow: nil];
 }
 
 // NSWindow override.
 - (void) orderFront: (id) sender {
+    // The view that asked for this tool tip may have replaced or removed its area since the pointer entered it: the
+    // exit that would have taken the tool tip away is then never seen.
+    if (_trackingArea != nil) {
+        NSWindow *owner = [self _trackingWindow];
+
+        if (owner == nil) {
+            [self _dismiss];
+            return;
+        }
+        [owner _dismissLostToolTip];
+        if (_trackingArea == nil) {
+            // a replacement area under the pointer starts its own delay
+            [owner platformWindowSetCursorEvent: nil];
+            return;
+        }
+    }
+
     if (!_sizeAdjusted) {
         NSSize messageSize = NSZeroSize;
         NSRect windowFrame = [self frame];
