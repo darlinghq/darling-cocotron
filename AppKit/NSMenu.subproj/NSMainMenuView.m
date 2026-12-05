@@ -361,11 +361,18 @@ static void drawSunkenBorder(NSRect rect) {
 
 // A press on the strip where no menu title is drags a window that is movable by
 // its background. Anything else tracks the menu as usual.
+//
+// A press that reaches a strip that is not on the screen any more (the event waited in the queue while the bar was
+// ordered out) starts nothing: the menu it would open has no strip to open from, and its place, computed from the
+// strip's frame in screen coordinates, is not where the window that would then be its parent is.
 - (void) mouseDown: (NSEvent *) event {
     NSWindow *window = [self window];
+    if (window == nil || ![window isVisible])
+        return;
+
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
 
-    if (window != nil && [window isMovableByWindowBackground] && [self itemIndexAtPoint: point] == NSNotFound) {
+    if ([window isMovableByWindowBackground] && [self itemIndexAtPoint: point] == NSNotFound) {
         [window performWindowDragWithEvent: event];
         return;
     }
