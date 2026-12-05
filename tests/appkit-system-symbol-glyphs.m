@@ -141,6 +141,17 @@ int main(void) {
         CHECK(clearAround(columns, 16, 10));
     }
 
+    NSBitmapImageRep *laptop = render(@"macbook.and.vision.pro");
+    CHECK(laptop != nil);
+    if (laptop != nil) {
+        CHECK(inkAround(laptop, 16, 6));
+        CHECK(inkAround(laptop, 10, 22));
+        CHECK(inkAround(laptop, 24, 26));
+        CHECK(clearAround(laptop, 16, 12));
+        CHECK(clearAround(laptop, 8, 26));
+        CHECK(clearAround(laptop, 2, 2));
+    }
+
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
     static const char *const variants[][2] = {

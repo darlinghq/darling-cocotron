@@ -149,6 +149,23 @@ static void drawColumns(NSRect box, CGFloat line) {
     [path stroke];
 }
 
+// A laptop with a small headset in front of it: a screen over a base line, and a filled visor.
+static void drawLaptopHeadset(NSRect box, CGFloat line) {
+    NSRect screen = NSMakeRect(NSMinX(box) + 0.1 * NSWidth(box), NSMinY(box) + 0.38 * NSHeight(box),
+                               0.8 * NSWidth(box), 0.54 * NSHeight(box));
+    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: screen xRadius: NSWidth(box) / 14.0
+                                                            yRadius: NSWidth(box) / 14.0];
+    [outline setLineWidth: line];
+    [outline stroke];
+    NSBezierPath *base = strokePath(line);
+    [base moveToPoint: at(box, 0.0, 0.28)];
+    [base lineToPoint: at(box, 1.0, 0.28)];
+    [base stroke];
+    NSRect visor = NSMakeRect(NSMinX(box) + 0.55 * NSWidth(box), NSMinY(box) + 0.04 * NSHeight(box),
+                              0.4 * NSWidth(box), 0.18 * NSHeight(box));
+    [[NSBezierPath bezierPathWithRoundedRect: visor xRadius: NSHeight(visor) / 2 yRadius: NSHeight(visor) / 2] fill];
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
@@ -158,6 +175,7 @@ static const struct {
     { "eject.fill", drawEjectFill },
     { "folder", drawFolder },
     { "globe", drawNetwork },
+    { "macbook.and.vision.pro", drawLaptopHeadset },
     { "network", drawNetwork },
     { "plus.square", drawPlusSquare },
     { "safari", drawCompass },
