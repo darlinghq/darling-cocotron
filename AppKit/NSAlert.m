@@ -100,12 +100,12 @@ static NSSize sizeButtonRange(NSArray *buttons, NSRange range, NSStringDrawer *d
 /*
  NSWarningAlertStyle - app icon
  NSInformationalAlertStyle - app icon
- NSCriticalAlertStyle - large yellow /!\ triangle w/ small app icon
+ NSCriticalAlertStyle - app icon with caution badge
  */
 
 - init {
     _style = NSWarningAlertStyle;
-    _icon = [[NSImage imageNamed: @"NSAlertPanelExclamation"] retain];
+    _icon = nil;
     _messageText = [NSLocalizedStringFromTableInBundle(
             @"Alert", nil, [NSBundle bundleForClass: [NSAlert class]],
             @"Default message text for NSAlert") copy];
@@ -225,8 +225,43 @@ static NSSize sizeButtonRange(NSArray *buttons, NSRange range, NSStringDrawer *d
     return _style;
 }
 
+static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *caution) {
+    [application drawInRect: rect
+                   fromRect: NSZeroRect
+                  operation: NSCompositingOperationSourceOver
+                   fraction: 1.0];
+    [caution drawInRect: NSMakeRect(NSMaxX(rect) - 32, NSMinY(rect), 32, 32)
+               fromRect: NSZeroRect
+              operation: NSCompositingOperationSourceOver
+               fraction: 1.0];
+}
+
+// With no icon of its own an alert shows the application icon; a critical alert adds a caution badge to it.
+- (NSImage *) _defaultIcon {
+    NSImage *application = [NSImage imageNamed: NSImageNameApplicationIcon];
+    NSImage *caution = [NSImage imageNamed: @"NSAlertPanelExclamation"];
+
+    if (_style != NSCriticalAlertStyle || application == nil || caution == nil)
+        return application != nil ? application : caution;
+    NSSize size = NSMakeSize(64, 64);
+#if __BLOCKS__
+    return [NSImage imageWithSize: size
+                          flipped: NO
+                   drawingHandler: ^BOOL(NSRect rect) {
+                       drawCriticalAlertIcon(rect, application, caution);
+                       return YES;
+                   }];
+#else
+    NSImage *image = [[[NSImage alloc] initWithSize: size] autorelease];
+    [image lockFocus];
+    drawCriticalAlertIcon(NSMakeRect(0, 0, size.width, size.height), application, caution);
+    [image unlockFocus];
+    return image;
+#endif /* __BLOCKS__ */
+}
+
 - (NSImage *) icon {
-    return _icon;
+    return _icon != nil ? _icon : [self _defaultIcon];
 }
 
 - (NSString *) messageText {
@@ -358,7 +393,8 @@ static NSSize sizeButtonRange(NSArray *buttons, NSRange range, NSStringDrawer *d
 
     NSSize textSize = NSZeroSize;
     NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
-    NSSize iconSize = (_icon != nil) ? NSMakeSize(ICON_SIDE, ICON_SIDE) : NSZeroSize;
+    NSImage *icon = [self icon];
+    NSSize iconSize = (icon != nil) ? NSMakeSize(ICON_SIDE, ICON_SIDE) : NSZeroSize;
     NSDictionary *messageAttributes = [NSDictionary
             dictionaryWithObjectsAndKeys: [NSFont boldSystemFontOfSize: 0],
                                           NSFontAttributeName, nil];
@@ -462,7 +498,7 @@ static NSSize sizeButtonRange(NSArray *buttons, NSRange range, NSStringDrawer *d
     panelSize.height = TOP_MARGIN + MAX(mainSize.height, iconSize.height) +
                        MAIN_BUTTON_GAP + allButtonsSize.height + BOTTOM_MARGIN;
 
-    if (_icon != nil) {
+    if (icon != nil) {
         NSRect frame;
         NSImageView *imageView;
 
@@ -470,7 +506,7 @@ static NSSize sizeButtonRange(NSArray *buttons, NSRange range, NSStringDrawer *d
         frame.origin.y = panelSize.height - TOP_MARGIN - iconSize.height;
         frame.size = iconSize;
         imageView = [[[NSImageView alloc] initWithFrame: frame] autorelease];
-        [imageView setImage: _icon];
+        [imageView setImage: icon];
         [[_window contentView] addSubview: imageView];
     }
 
