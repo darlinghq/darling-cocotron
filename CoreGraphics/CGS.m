@@ -69,8 +69,12 @@ CGError CGSSetDenyWindowServerConnections(Boolean deny)
 	return kCGSErrorSuccess;
 }
 
-// The window server's debugging options (macOS SPI, no public header: its parameters are not confirmed). There is no window server
-// with debugging options here, so this sets none, whatever it is passed, and succeeds (my choice). WoW calls it at startup.
+// Sets the window server's debugging options (SPI without a public header). Darling's window server has no
+// debugging options, so the call changes nothing, whatever it is passed, and succeeds. macOS 10.14.4 and
+// 26.7.3 answer kCGErrorInvalidConnection to an ordinary application (black-box observation with option
+// value 0, from the GUI session); Darling grants what macOS reserves to privileged clients rather than
+// refusing it, as it does for its other restrictions.
+// Test: tests/coregraphics-cgs-set-debug-options.c
 CGError CGSSetDebugOptions(uint32_t options)
 {
 	(void)options;
