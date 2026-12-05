@@ -381,6 +381,15 @@ CGPathRef CGPathCreateCopyByTransformingPath(CGPathRef path,
 {
     if (path == NULL)
         return NULL;
+    // QUIRK: no copy is made with a transform that has a component that is
+    // infinite or not a number: NULL. Not documented (the result is nullable).
+    // Evidence: black-box observation on macOS 26.7.3 and 10.14.4, tier 2.
+    // Test: tests/onyx2d-quirk-path-non-finite-point.c
+    if (transform != NULL &&
+        !(isfinite(transform->a) && isfinite(transform->b) &&
+          isfinite(transform->c) && isfinite(transform->d) &&
+          isfinite(transform->tx) && isfinite(transform->ty)))
+        return NULL;
     O2MutablePathRef copy = O2PathCreateMutableCopy((O2PathRef)path);
     if (transform != NULL)
         O2PathApplyTransform(copy, *(O2AffineTransform *) transform);

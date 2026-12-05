@@ -495,7 +495,11 @@ static void arguments(void) {
     CGPathMoveToPoint(nan, NULL, NAN, 0);
     CGPathAddLineToPoint(nan, NULL, 1, 1);
     CGPathAddLineToPoint(nan, NULL, 2, 0);
-    CHECK(CGPathCreateCopyBySubtractingPath(a, nan, false) == NULL);
+    // The move to a point that is not finite adds nothing, and the lines after it nothing either: the path is
+    // empty and nothing is subtracted. macOS 26.7.3 gives a path for it, not NULL.
+    CGPathRef notNull = CGPathCreateCopyBySubtractingPath(a, nan, false);
+    CHECK(notNull != NULL && !CGPathIsEmpty(notNull));
+    CGPathRelease(notNull);
     CGPathRef empty = CGPathCreateMutable(), r = CGPathCreateCopyByUnioningPath(empty, empty, false);
     CHECK(r != NULL && CGPathIsEmpty(r));
     CGPathRelease(r);

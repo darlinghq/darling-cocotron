@@ -129,8 +129,11 @@ int main(void) {
         CHECK(copy && inside(copy, 0, 5)); CGPathRelease(copy); CGPathRelease(point);
     }
     point = CGPathCreateMutable();
+    // A move to a point that is not finite adds nothing, so this path is empty; macOS 26.7.3 strokes it to a path
+    // (it does not give NULL).
     CGPathMoveToPoint(point, NULL, NAN, 0);
-    CHECK(stroke(point, 0, 0, 10) == NULL); CGPathRelease(point);
+    CGPathRef ofEmpty = stroke(point, 0, 0, 10);
+    CHECK(ofEmpty != NULL); CGPathRelease(ofEmpty); CGPathRelease(point);
     CHECK(CGPathCreateCopyByStrokingPath(line, NULL, 0, 0, 0, 10) == NULL);
     CHECK(CGPathCreateCopyByStrokingPath(line, NULL, NAN, 0, 0, 10) == NULL);
     CHECK(stroke(line, -1, 0, 10) == NULL && stroke(line, 0, 3, 10) == NULL);
