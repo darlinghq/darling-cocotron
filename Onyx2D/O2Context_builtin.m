@@ -1872,6 +1872,16 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         int i;
 
         for (i = 0; i < edgeCount; i++) {
+            // QUIRK: a fill of a path with an infinite or NaN coordinate paints
+            // nothing. Not documented. Evidence: black-box observation of the
+            // result on macOS 10.14.4 and 26.7.3 (tier 2; the same on both).
+            // Test: tests/onyx2d-quirk-fill-non-finite-coordinate.c
+            // Without it the bounds below depend on the order of the edges, as
+            // NaN compares false in MIN and MAX, and the fill painted a large
+            // shape for such a path.
+            if (!isfinite(edges[i]->v0.x) || !isfinite(edges[i]->v0.y) ||
+                !isfinite(edges[i]->v1.x) || !isfinite(edges[i]->v1.y))
+                return;
             minY = MIN(minY, MIN(edges[i]->v0.y, edges[i]->v1.y));
             maxY = MAX(maxY, MAX(edges[i]->v0.y, edges[i]->v1.y));
             maxX = MAX(maxX, MAX(edges[i]->v0.x, edges[i]->v1.x));
