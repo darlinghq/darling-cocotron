@@ -147,8 +147,8 @@ static inline void expandPointCapacity(O2MutablePath *self, size_t delta) {
     }
 }
 
-void O2PathMoveToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
-                       O2Float x, O2Float y)
+static void appendMoveTo(O2MutablePathRef self, const O2AffineTransform *matrix,
+                         O2Float x, O2Float y)
 {
     O2Point point = O2PointMake(x, y);
 
@@ -161,8 +161,8 @@ void O2PathMoveToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
     self->_points[self->_numberOfPoints++] = point;
 }
 
-void O2PathAddLineToPoint(O2MutablePathRef self,
-                          const O2AffineTransform *matrix, O2Float x, O2Float y)
+static void appendLineTo(O2MutablePathRef self, const O2AffineTransform *matrix,
+                         O2Float x, O2Float y)
 {
     O2Point point = O2PointMake(x, y);
 
@@ -175,10 +175,9 @@ void O2PathAddLineToPoint(O2MutablePathRef self,
     self->_points[self->_numberOfPoints++] = point;
 }
 
-void O2PathAddCurveToPoint(O2MutablePathRef self,
-                           const O2AffineTransform *matrix, O2Float cp1x,
-                           O2Float cp1y, O2Float cp2x, O2Float cp2y, O2Float x,
-                           O2Float y)
+static void appendCurveTo(O2MutablePathRef self, const O2AffineTransform *matrix,
+                          O2Float cp1x, O2Float cp1y, O2Float cp2x,
+                          O2Float cp2y, O2Float x, O2Float y)
 {
     O2Point cp1 = O2PointMake(cp1x, cp1y);
     O2Point cp2 = O2PointMake(cp2x, cp2y);
@@ -198,9 +197,9 @@ void O2PathAddCurveToPoint(O2MutablePathRef self,
     self->_points[self->_numberOfPoints++] = endPoint;
 }
 
-void O2PathAddQuadCurveToPoint(O2MutablePathRef self,
-                               const O2AffineTransform *matrix, O2Float cpx,
-                               O2Float cpy, O2Float x, O2Float y)
+static void appendQuadCurveTo(O2MutablePathRef self,
+                              const O2AffineTransform *matrix, O2Float cpx,
+                              O2Float cpy, O2Float x, O2Float y)
 {
     O2Point cp1 = O2PointMake(cpx, cpy);
     O2Point endPoint = O2PointMake(x, y);
@@ -218,9 +217,78 @@ void O2PathAddQuadCurveToPoint(O2MutablePathRef self,
     self->_points[self->_numberOfPoints++] = endPoint;
 }
 
-void O2PathCloseSubpath(O2MutablePathRef self) {
+static void appendClose(O2MutablePathRef self) {
     expandOperatorCapacity(self, 1);
     self->_elements[self->_numberOfElements++] = kO2PathElementCloseSubpath;
+}
+
+
+// QUIRK: a move, a line, or a curve to a point with a coordinate that is
+// infinite or not a number (for a curve, its end point; its control points are
+// not looked at) adds nothing, as if it had not been called, and the current
+// point stays where it was. The same for any of them with a transform that has
+// such a component, and for a whole list of lines (CGPathAddLines) in which
+// one point has one. A line, curve or close on a path with no element yet
+// adds nothing too, so after a first move was rejected the lines that follow
+// it are. Not documented. Evidence: black-box observation on macOS 26.7.3 and
+// 10.14.4 (x86_64 and i386), tier 2, the same results on both. Shapes
+// (rectangle, ellipse, arc) are not looked at and keep such coordinates, as
+// they do there. A finite coordinate too large to represent once the
+// transform is applied is kept (10.14.4 also ignores very large finite ones,
+// 26.7.3 does not).
+// Test: tests/onyx2d-quirk-path-non-finite-point.c
+static BOOL pointIsFinite(O2Float x, O2Float y) {
+    return isfinite(x) && isfinite(y);
+}
+
+static BOOL matrixIsFinite(const O2AffineTransform *matrix) {
+    return matrix == NULL || (isfinite(matrix->a) && isfinite(matrix->b) &&
+                              isfinite(matrix->c) && isfinite(matrix->d) &&
+                              isfinite(matrix->tx) && isfinite(matrix->ty));
+}
+
+void O2PathMoveToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
+                       O2Float x, O2Float y)
+{
+    if (!pointIsFinite(x, y) || !matrixIsFinite(matrix))
+        return;
+    appendMoveTo(self, matrix, x, y);
+}
+
+void O2PathAddLineToPoint(O2MutablePathRef self,
+                          const O2AffineTransform *matrix, O2Float x, O2Float y)
+{
+    if (self->_numberOfElements == 0 || !pointIsFinite(x, y) ||
+        !matrixIsFinite(matrix))
+        return;
+    appendLineTo(self, matrix, x, y);
+}
+
+void O2PathAddCurveToPoint(O2MutablePathRef self,
+                           const O2AffineTransform *matrix, O2Float cp1x,
+                           O2Float cp1y, O2Float cp2x, O2Float cp2y, O2Float x,
+                           O2Float y)
+{
+    if (self->_numberOfElements == 0 || !pointIsFinite(x, y) ||
+        !matrixIsFinite(matrix))
+        return;
+    appendCurveTo(self, matrix, cp1x, cp1y, cp2x, cp2y, x, y);
+}
+
+void O2PathAddQuadCurveToPoint(O2MutablePathRef self,
+                               const O2AffineTransform *matrix, O2Float cpx,
+                               O2Float cpy, O2Float x, O2Float y)
+{
+    if (self->_numberOfElements == 0 || !pointIsFinite(x, y) ||
+        !matrixIsFinite(matrix))
+        return;
+    appendQuadCurveTo(self, matrix, cpx, cpy, x, y);
+}
+
+void O2PathCloseSubpath(O2MutablePathRef self) {
+    if (self->_numberOfElements == 0)
+        return;
+    appendClose(self);
 }
 
 void O2PathAddLines(O2MutablePathRef self, const O2AffineTransform *matrix,
@@ -228,26 +296,29 @@ void O2PathAddLines(O2MutablePathRef self, const O2AffineTransform *matrix,
 {
     size_t i;
 
-    if (count == 0)
+    if (count == 0 || !matrixIsFinite(matrix))
         return;
+    for (i = 0; i < count; i++)
+        if (!pointIsFinite(points[i].x, points[i].y))
+            return;
 
-    O2PathMoveToPoint(self, matrix, points[0].x, points[0].y);
+    appendMoveTo(self, matrix, points[0].x, points[0].y);
     for (i = 1; i < count; i++)
-        O2PathAddLineToPoint(self, matrix, points[i].x, points[i].y);
+        appendLineTo(self, matrix, points[i].x, points[i].y);
 }
 
 void O2PathAddRect(O2MutablePathRef self, const O2AffineTransform *matrix,
                    O2Rect rect)
 {
     // The line order is correct per documentation, do not change.
-    O2PathMoveToPoint(self, matrix, O2RectGetMinX(rect), O2RectGetMinY(rect));
-    O2PathAddLineToPoint(self, matrix, O2RectGetMaxX(rect),
+    appendMoveTo(self, matrix, O2RectGetMinX(rect), O2RectGetMinY(rect));
+    appendLineTo(self, matrix, O2RectGetMaxX(rect),
                          O2RectGetMinY(rect));
-    O2PathAddLineToPoint(self, matrix, O2RectGetMaxX(rect),
+    appendLineTo(self, matrix, O2RectGetMaxX(rect),
                          O2RectGetMaxY(rect));
-    O2PathAddLineToPoint(self, matrix, O2RectGetMinX(rect),
+    appendLineTo(self, matrix, O2RectGetMinX(rect),
                          O2RectGetMaxY(rect));
-    O2PathCloseSubpath(self);
+    appendClose(self);
 }
 
 void O2PathAddRects(O2MutablePathRef self, const O2AffineTransform *matrix,
@@ -333,14 +404,14 @@ void O2PathAddArc(O2MutablePathRef self, const O2AffineTransform *matrix,
 
     if (pointsIndex > 0) {
         if (O2PathIsEmpty(self)) {
-            O2PathMoveToPoint(self, matrix, points[0].x, points[0].y);
+            appendMoveTo(self, matrix, points[0].x, points[0].y);
         } else {
-            O2PathAddLineToPoint(self, matrix, points[0].x, points[0].y);
+            appendLineTo(self, matrix, points[0].x, points[0].y);
         }
     }
 
     for (i = 0; i < pointsIndex; i += 4) {
-        O2PathAddCurveToPoint(self, matrix, points[i + 1].x, points[i + 1].y,
+        appendCurveTo(self, matrix, points[i + 1].x, points[i + 1].y,
                               points[i + 2].x, points[i + 2].y, points[i + 3].x,
                               points[i + 3].y);
     }
@@ -361,9 +432,9 @@ void O2PathAddRelativeArc(O2MutablePathRef self, const O2AffineTransform *matrix
     O2Point start = O2PointMake(x + radius * cos(angle), y + radius * sin(angle));
 
     if (O2PathIsEmpty(self))
-        O2PathMoveToPoint(self, matrix, start.x, start.y);
+        appendMoveTo(self, matrix, start.x, start.y);
     else
-        O2PathAddLineToPoint(self, matrix, start.x, start.y);
+        appendLineTo(self, matrix, start.x, start.y);
 
     double sweep = count ? delta / count : 0;
     double handle = 4.0 / 3.0 * tan(sweep / 4);
@@ -371,7 +442,7 @@ void O2PathAddRelativeArc(O2MutablePathRef self, const O2AffineTransform *matrix
         double a0 = startAngle + sweep * i;
         double a1 = i + 1 == count ? startAngle + delta : startAngle + sweep * (i + 1);
         double c0 = cos(a0), s0 = sin(a0), c1 = cos(a1), s1 = sin(a1);
-        O2PathAddCurveToPoint(self, matrix,
+        appendCurveTo(self, matrix,
                               x + radius * (c0 - handle * s0), y + radius * (s0 + handle * c0),
                               x + radius * (c1 + handle * s1), y + radius * (s1 - handle * c1),
                               x + radius * c1, y + radius * s1);
@@ -384,7 +455,7 @@ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
 {
 #if 0
 // ignores arc and draws a sharp corner
-   O2PathAddLineToPoint(self,matrix,tx1,ty1);
+   appendLineTo(self,matrix,tx1,ty1);
 #else
     if (self->_numberOfPoints == 0)
         return;
@@ -404,7 +475,7 @@ void O2PathAddArcToPoint(O2MutablePathRef self, const O2AffineTransform *matrix,
         double cross = cx * dy - cy * dx;
         double lengths = sqrt(cx * cx + cy * cy) * sqrt(dx * dx + dy * dy);
         if (!(fabs(radius) > 0) || lengths == 0 || fabs(cross) <= lengths * 1e-12) {
-            O2PathAddLineToPoint(self, matrix, tx1, ty1);
+            appendLineTo(self, matrix, tx1, ty1);
             return;
         }
     }
@@ -505,16 +576,19 @@ void O2PathAddEllipseInRect(O2MutablePathRef self,
 
     O2MutablePathEllipseToBezier(cp, x, y, xradius, yradius);
 
-    O2PathMoveToPoint(self, matrix, cp[0].x, cp[0].y);
+    appendMoveTo(self, matrix, cp[0].x, cp[0].y);
     for (i = 1; i < 13; i += 3)
-        O2PathAddCurveToPoint(self, matrix, cp[i].x, cp[i].y, cp[i + 1].x,
+        appendCurveTo(self, matrix, cp[i].x, cp[i].y, cp[i + 1].x,
                               cp[i + 1].y, cp[i + 2].x, cp[i + 2].y);
-    O2PathCloseSubpath(self);
+    appendClose(self);
 }
 
 void O2PathAddPath(O2MutablePathRef self, const O2AffineTransform *matrix,
                    O2PathRef path)
 {
+    if (!matrixIsFinite(matrix))
+        return;
+
     size_t opsCount = O2PathNumberOfElements(path);
     const unsigned char *ops = O2PathElements(path);
     size_t pointCount = O2PathNumberOfPoints(path);
