@@ -691,9 +691,10 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
     }
 
     if (bytes != NULL) {
-        provider = [[[O2DataProvider alloc] initWithBytes: bytes
-                                                   length: bytesPerRow * height]
-                autorelease];
+        // Released explicitly below, not autoreleased: a program that makes
+        // bitmap contexts without an autorelease pool would never free it.
+        provider = [[O2DataProvider alloc] initWithBytes: bytes
+                                                  length: bytesPerRow * height];
         m_ownsData = NO;
     } else {
         if (bytesPerRow > 0 && bytesPerRow < (width * bitsPerPixel) / 8) {
@@ -704,12 +705,13 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
         if (bytesPerRow == 0)
             bytesPerRow = (width * bitsPerPixel) / 8;
 
-        NSMutableData *data = [NSMutableData
-                dataWithLength: bytesPerRow * height *
-                                sizeof(uint8_t)]; // this will also zero the
-                                                  // bytes
-        provider =
-                [O2DataProviderCreateWithCFData((CFDataRef) data) autorelease];
+        // Zeroed; owned by the provider and released explicitly (see above):
+        // the pixels of a context made with no data of the caller's are this
+        // buffer, and it must go with the context.
+        NSMutableData *data = [[NSMutableData alloc]
+                initWithLength: bytesPerRow * height * sizeof(uint8_t)];
+        provider = O2DataProviderCreateWithCFData((CFDataRef) data);
+        [data release];
         m_ownsData = YES;
     }
 
@@ -724,11 +726,14 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
                         provider: provider
                           decode: NULL
                      interpolate: YES
-                 renderingIntent: kO2RenderingIntentDefault] == nil)
+                 renderingIntent: kO2RenderingIntentDefault] == nil) {
+        [provider release];
         return nil;
+    }
 
     if ([provider isDirectAccess])
         _pixelBytes = (void *) [provider bytes];
+    [provider release]; // the image keeps it
 
     if (!initFunctionsForParameters(self, bitsPerComponent, _bitsPerPixel,
                                     colorSpace, bitmapInfo))
@@ -791,9 +796,11 @@ void O2SurfaceUnlock(O2Surface *surface) {
     if ((size > allocateSize) || (!roir && size != allocateSize)) {
         [_provider release];
 
-        NSMutableData *data = [NSMutableData dataWithLength: size];
+        // Not autoreleased (see -initWithBytes:...): the provider owns it.
+        NSMutableData *data = [[NSMutableData alloc] initWithLength: size];
         _provider = O2DataProviderCreateWithCFData((CFDataRef) data);
         _pixelBytes = [data mutableBytes];
+        [data release];
     }
 }
 
