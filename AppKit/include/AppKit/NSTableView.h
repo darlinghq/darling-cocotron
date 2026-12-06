@@ -417,6 +417,9 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         willDisplayCell: (id) cell
          forTableColumn: (nullable NSTableColumn *) tableColumn
                     row: (NSInteger) row;
+- (nullable NSCell *) tableView: (NSTableView *) tableView
+        dataCellForTableColumn: (nullable NSTableColumn *) tableColumn
+                           row: (NSInteger) row;
 - (nullable NSView *) tableView: (NSTableView *) tableView
     viewForTableColumn: (nullable NSTableColumn *) tableColumn
                    row: (NSInteger) row;

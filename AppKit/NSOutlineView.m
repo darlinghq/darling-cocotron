@@ -66,6 +66,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (BOOL) delegateShouldSelectTableColumn: (NSTableColumn *) tableColumn;
 - (BOOL) _isGroupRow: (NSInteger) row;
 - (BOOL) _delegateMakesCellViews;
+- (NSCell *) _dataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL *) fromDelegate;
 - (void) _recycleAllCellViews;
 - (BOOL) delegateShouldSelectRow: (NSInteger) row;
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
@@ -526,7 +527,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
               numberOfRows = [self numberOfRows];
 
     for (; i < numberOfRows; i++) {
-        NSCell *dataCell = [column dataCellForRow: i];
+        NSCell *dataCell = [self _dataCellForTableColumn: column row: i fromDelegate: NULL];
         id item = [self itemAtRow: i];
         NSInteger level = [self levelForItem: item];
 
@@ -1033,7 +1034,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     NSTableColumn *tableColumn = [_tableColumns objectAtIndex: column];
 
     if (tableColumn == _outlineTableColumn) {
-        NSCell *dataCell = [tableColumn dataCellForRow: row];
+        NSCell *dataCell = [self _dataCellForTableColumn: tableColumn row: row fromDelegate: NULL];
         CGFloat colMaxX = NSMaxX(cellRect);
         CGFloat indentPixels = [self levelForRow: row] * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel;
         CGFloat inset = (indentPixels + _standardRowHeight) + _intercellSpacing.width;
@@ -1210,6 +1211,17 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
 
 - (NSView *) _delegateCellViewForTableColumn: (NSTableColumn *) column row: (NSInteger) row {
     return [_delegate outlineView: self viewForTableColumn: column item: [self itemAtRow: row]];
+}
+
+- (NSCell *) _delegateDataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    if (![_delegate respondsToSelector: @selector(outlineView:dataCellForTableColumn:item:)])
+        return nil;
+    return [_delegate outlineView: self dataCellForTableColumn: column item: [self itemAtRow: row]];
+}
+
+- (BOOL) _dataSourceAnswersObjectValueForTableColumn: (NSTableColumn *) column {
+    return [_dataSource respondsToSelector: @selector(outlineView:objectValueForTableColumn:byItem:)] ||
+           [column _binderForBinding: @"value"] != nil;
 }
 
 // The row views of an outline view come from its delegate's item methods.
