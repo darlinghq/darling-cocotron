@@ -21,6 +21,11 @@
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSTabView.h>
+
+@class NSTabViewItem;
+
+NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleSegmentedControlOnTop = 0,
@@ -29,8 +34,36 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleUnspecified = -1,
 };
 
-@interface NSTabViewController : NSViewController {
-    NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 12)
+// Legacy ObjC ABI (i386): instance size must stay Apple's; new state goes to the extra struct.
+@interface NSTabViewController : NSViewController <NSTabViewDelegate> {
+    NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 8)
+    NS_EXTRA_IVARS_BEGIN(NSTabViewController)
+        NSTabView *_tabView;
+        NSView *_segmentedControl; // an NSSegmentedControl, in the styles that have one
+        NSTabViewControllerTabStyle _tabStyle;
+        NSViewControllerTransitionOptions _transitionOptions;
+        BOOL _transitionOptionsSet;     // the zeroed struct has to read as the default
+        BOOL _titlePropagationDisabled; // likewise
+    NS_EXTRA_IVARS_END(NSTabViewController)
 }
 
+@property NSTabViewControllerTabStyle tabStyle;
+// The controller's view is a container holding the tab view (which draws no tabs) and, in the segmented control
+// styles, a segmented control. The tab view is made on demand unless one was set; the controller is its delegate.
+@property(retain) NSTabView *tabView;
+// Stored only: the switch between two child views is not animated.
+@property NSViewControllerTransitionOptions transitionOptions;
+// When YES (the default) the controller's title follows the selected child's title; setting NO clears the title.
+@property BOOL canPropagateSelectedChildViewControllerTitle;
+// Item view controllers are the controller's childViewControllers.
+@property(copy) NSArray<NSTabViewItem *> *tabViewItems;
+@property NSInteger selectedTabViewItemIndex;
+
+- (void) addTabViewItem: (NSTabViewItem *) tabViewItem;
+- (void) insertTabViewItem: (NSTabViewItem *) tabViewItem atIndex: (NSInteger) index;
+- (void) removeTabViewItem: (NSTabViewItem *) tabViewItem;
+- (nullable NSTabViewItem *) tabViewItemForViewController: (NSViewController *) viewController;
+
 @end
+
+NS_ASSUME_NONNULL_END
