@@ -28,7 +28,11 @@ static void expect(BOOL ok, const char *what)
 		failures++;
 }
 
-@interface Node : NSObject
+// Instance variables are declared: the i386 (fragile) runtime cannot synthesize them.
+@interface Node : NSObject {
+	NSString *name;
+	NSArray *kids;
+}
 @property(copy) NSString *name;
 @property(retain) NSArray *kids;
 @end
@@ -45,7 +49,9 @@ static Node *node(NSString *name, NSArray *kids)
 	return n;
 }
 
-@interface Source : NSObject <NSOutlineViewDataSource>
+@interface Source : NSObject <NSOutlineViewDataSource> {
+	NSArray *roots;
+}
 @property(retain) NSArray *roots;
 @end
 @implementation Source
