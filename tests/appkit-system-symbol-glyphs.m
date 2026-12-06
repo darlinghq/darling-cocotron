@@ -163,7 +163,7 @@ int main(void) {
     static const struct {
         const char *name;
         int inkCount, clearCount;
-        int points[10][2];
+        int points[11][2];
     } shapes[] = {
         { "inset.filled.righthalf.rectangle", 2, 1, { {24, 16}, {4, 16}, {10, 16} } },
         { "inset.filled.bottomhalf.rectangle", 2, 1, { {16, 23}, {16, 4}, {16, 9} } },
@@ -220,6 +220,26 @@ int main(void) {
         { "chart.bar", 5, 3, { {16, 17}, {8, 21}, {24, 20}, {16, 27}, {16, 10}, {8, 8}, {24, 8}, {8, 14} } },
         { "camera.viewfinder", 6, 3, { {3, 3}, {28, 28}, {28, 3}, {3, 28}, {20, 16}, {16, 11}, {16, 16}, {16, 5}, {8, 16} } },
         { "playpause", 3, 4, { {7, 16}, {20, 16}, {27, 16}, {24, 3}, {3, 3}, {11, 26}, {11, 5} } },
+        { "appearance", 3, 4, { {24, 16}, {3, 16}, {16, 3}, {8, 16}, {28, 28}, {25, 2}, {13, 7} } },
+        { "appstore", 4, 5, { {3, 16}, {16, 3}, {15, 11}, {16, 18}, {7, 16}, {22, 10}, {16, 22}, {1, 1}, {7, 6} } },
+        { "appstore.app.fill", 4, 3, { {5, 16}, {15, 16}, {16, 22}, {16, 4}, {16, 9}, {1, 1}, {29, 2} } },
+        { "arrow.down.left.and.arrow.up.right", 4, 7, { {16, 16}, {24, 5}, {5, 26}, {22, 10}, {5, 5}, {27, 27}, {8, 16}, {24, 22}, {18, 8}, {8, 17}, {29, 2} } },
+        { "arrow.right.and.smalltarget", 4, 6, { {8, 16}, {24, 16}, {21, 10}, {16, 16}, {16, 6}, {16, 26}, {24, 26}, {4, 8}, {16, 11}, {28, 23} } },
+        { "bolt.horizontal", 3, 6, { {16, 15}, {8, 17}, {20, 14}, {4, 4}, {28, 28}, {8, 10}, {24, 22}, {13, 7}, {28, 17} } },
+        { "bubbles.and.sparkles", 6, 5, { {10, 2}, {3, 12}, {10, 22}, {25, 7}, {25, 19}, {7, 26}, {10, 12}, {14, 28}, {26, 2}, {22, 2}, {15, 6} } },
+        { "car", 4, 7, { {16, 7}, {3, 17}, {10, 24}, {22, 24}, {16, 12}, {4, 6}, {16, 28}, {16, 17}, {8, 4}, {13, 11}, {8, 5} } },
+        { "character.textbox", 4, 3, { {16, 5}, {11, 19}, {20, 12}, {20, 18}, {6, 12}, {23, 9}, {4, 2} } },
+        { "doc.text.magnifyingglass", 4, 6, { {3, 12}, {8, 9}, {8, 14}, {26, 18}, {10, 20}, {24, 5}, {8, 29}, {24, 4}, {6, 6}, {12, 6} } },
+        { "document.viewfinder.fill", 4, 6, { {3, 3}, {28, 28}, {16, 16}, {16, 12}, {16, 4}, {4, 16}, {8, 8}, {27, 16}, {25, 25}, {6, 6} } },
+        { "filemenu.and.selection", 5, 5, { {16, 3}, {3, 16}, {16, 9}, {16, 13}, {16, 20}, {16, 16}, {24, 13}, {24, 16}, {1, 1}, {7, 6} } },
+        { "finder", 4, 5, { {3, 16}, {10, 14}, {21, 14}, {16, 23}, {16, 14}, {16, 8}, {16, 19}, {1, 1}, {7, 6} } },
+        { "memorychip", 4, 6, { {8, 16}, {12, 4}, {3, 12}, {26, 18}, {16, 16}, {16, 12}, {23, 4}, {4, 4}, {11, 11}, {9, 2} } },
+        { "metal", 4, 6, { {4, 16}, {10, 15}, {16, 14}, {16, 3}, {14, 22}, {16, 22}, {2, 2}, {16, 9}, {18, 8}, {7, 2} } },
+        { "paintbrush.pointed", 4, 7, { {14, 18}, {24, 6}, {8, 24}, {28, 3}, {4, 4}, {28, 28}, {8, 8}, {24, 24}, {26, 16}, {3, 23}, {19, 21} } },
+        { "radar", 3, 3, { {3, 16}, {16, 28}, {22, 10}, {6, 16}, {15, 25}, {28, 28} } },
+        { "slider.horizontal.below.square.fill.and.square", 4, 5, { {8, 10}, {28, 10}, {10, 22}, {16, 22}, {24, 10}, {22, 10}, {16, 28}, {16, 26}, {25, 12} } },
+        { "square.resize", 4, 5, { {16, 16}, {3, 16}, {20, 12}, {10, 20}, {8, 8}, {24, 24}, {7, 6}, {12, 12}, {24, 7} } },
+        { "switch.2", 4, 6, { {3, 8}, {24, 8}, {6, 24}, {16, 13}, {10, 8}, {18, 24}, {16, 10}, {30, 30}, {7, 7}, {17, 6} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -242,6 +262,7 @@ int main(void) {
     CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));
     CHECK(!sameBitmap(render(@"arrow.down.circle"), render(@"arrow.down.circle.dotted")));
     CHECK(!sameBitmap(render(@"folder.fill"), render(@"folder")));
+    CHECK(!sameBitmap(render(@"appstore.app.fill"), render(@"appstore")));
 
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
@@ -257,6 +278,7 @@ int main(void) {
         { "arrow.up.forward.app.fill", "arrow.up.forward.app" }, { "gearshape.2", "gearshape" },
         { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.clockwise" },
         { "square.and.arrow.down", "tray.and.arrow.down" }, { "text.book.closed", "book.closed" },
+        { "slider.horizontal.below.square.filled.and.square", "slider.horizontal.below.square.fill.and.square" },
     };
     for (size_t i = 0; i < sizeof(variants) / sizeof(variants[0]); i++) {
         NSBitmapImageRep *named = render([NSString stringWithUTF8String: variants[i][0]]);
