@@ -606,4 +606,97 @@ static const CGFloat DefaultSpacing = 6;
     [self _arrangementChanged];
 }
 
+#pragma mark - Moving
+
+// Rows or columns that are part of a merged cell cannot change their order.
+- (void) _checkNoMergeFrom: (NSInteger) from to: (NSInteger) to rows: (BOOL) rows {
+    NSInteger line, other;
+    NSInteger others = rows ? [self numberOfColumns] : [self numberOfRows];
+
+    for (line = MIN(from, to); line <= MAX(from, to); line++)
+        for (other = 0; other < others; other++) {
+            NSGridCell *cell = rows ? [self _cellAtColumn: other row: line] : [self _cellAtColumn: line row: other];
+
+            if ((rows ? [cell _rowSpan] : [cell _columnSpan]) > 1)
+                [NSException raise: NSInvalidArgumentException
+                            format: @"A %@ of a merged cell cannot be moved", rows ? @"row" : @"column"];
+        }
+}
+
+- (void) moveRowAtIndex: (NSInteger) fromIndex toIndex: (NSInteger) toIndex {
+    CheckIndex(fromIndex, [_gridRows count], @"Row");
+    CheckIndex(toIndex, [_gridRows count], @"Row");
+    if (fromIndex == toIndex)
+        return;
+    [self _checkNoMergeFrom: fromIndex to: toIndex rows: YES];
+
+    NSGridRow *row = [[[_gridRows objectAtIndex: fromIndex] retain] autorelease];
+
+    [_gridRows removeObjectAtIndex: fromIndex];
+    [_gridRows insertObject: row atIndex: toIndex];
+    [self _arrangementChanged];
+}
+
+- (void) moveColumnAtIndex: (NSInteger) fromIndex toIndex: (NSInteger) toIndex {
+    CheckIndex(fromIndex, [_gridColumns count], @"Column");
+    CheckIndex(toIndex, [_gridColumns count], @"Column");
+    if (fromIndex == toIndex)
+        return;
+    [self _checkNoMergeFrom: fromIndex to: toIndex rows: NO];
+
+    NSGridColumn *column = [[[_gridColumns objectAtIndex: fromIndex] retain] autorelease];
+
+    [_gridColumns removeObjectAtIndex: fromIndex];
+    [_gridColumns insertObject: column atIndex: toIndex];
+    for (NSGridRow *row in _gridRows) {
+        NSGridCell *cell = [[[row _cells] objectAtIndex: fromIndex] retain];
+
+        [[row _cells] removeObjectAtIndex: fromIndex];
+        [[row _cells] insertObject: cell atIndex: toIndex];
+        [cell release];
+    }
+    [self _arrangementChanged];
+}
+
+#pragma mark - Merging
+
+// The cell at the top-leading corner of the ranges covers them all; the others are dropped with
+// their content views. A cell already merged must lie inside the ranges.
+- (void) mergeCellsInHorizontalRange: (NSRange) hRange verticalRange: (NSRange) vRange {
+    if (hRange.length == 0 || vRange.length == 0)
+        return;
+    if (NSMaxRange(hRange) > [_gridColumns count] || NSMaxRange(vRange) > [_gridRows count])
+        [NSException raise: NSRangeException format: @"Merge range %@ x %@ is beyond the %ld columns and %ld rows",
+                                                     NSStringFromRange(hRange), NSStringFromRange(vRange),
+                                                     (long) [self numberOfColumns], (long) [self numberOfRows]];
+
+    NSUInteger column, row;
+
+    for (row = vRange.location; row < NSMaxRange(vRange); row++)
+        for (column = hRange.location; column < NSMaxRange(hRange); column++) {
+            NSGridCell *cell = [self _cellAtColumn: column row: row];
+            NSUInteger cellColumn = [self indexOfColumn: [cell column]], cellRow = [self indexOfRow: [cell row]];
+
+            if (cellColumn < hRange.location || cellColumn + [cell _columnSpan] > NSMaxRange(hRange) ||
+                cellRow < vRange.location || cellRow + [cell _rowSpan] > NSMaxRange(vRange))
+                [NSException raise: NSInvalidArgumentException
+                            format: @"A merged cell reaches outside the range %@ x %@", NSStringFromRange(hRange), NSStringFromRange(vRange)];
+        }
+
+    NSGridCell *merged = [self _cellAtColumn: hRange.location row: vRange.location];
+
+    for (row = vRange.location; row < NSMaxRange(vRange); row++)
+        for (column = hRange.location; column < NSMaxRange(hRange); column++) {
+            NSGridCell *cell = [self _cellAtColumn: column row: row];
+
+            if (cell != merged) {
+                [cell _dropContent];
+                [cell _setRow: nil column: nil];
+            }
+            [[[_gridRows objectAtIndex: row] _cells] replaceObjectAtIndex: column withObject: merged];
+        }
+    [merged _setColumnSpan: hRange.length rowSpan: vRange.length];
+    [self _arrangementChanged];
+}
+
 @end
