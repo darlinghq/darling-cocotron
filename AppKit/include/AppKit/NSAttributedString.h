@@ -146,10 +146,10 @@ enum {
 };
 
 enum {
-    NSUnderlineStyleNone,
-    NSUnderlineStyleSingle,
-    NSUnderlineStyleThick,
-    NSUnderlineStyleDouble,
+    NSUnderlineStyleNone = 0x00,
+    NSUnderlineStyleSingle = 0x01,
+    NSUnderlineStyleThick = 0x02,
+    NSUnderlineStyleDouble = 0x09,
 };
 
 // Deprecated constants
