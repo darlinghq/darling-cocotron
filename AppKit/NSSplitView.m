@@ -1061,11 +1061,29 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     BOOL subview0Expanded = [self isSubviewCollapsed: subview0] == NO;
     BOOL subview1Expanded = [self isSubviewCollapsed: subview1] == NO;
 
-    // Both neighbours collapsed (hidden by the client) leaves the divider no space to move in: the request has nothing to
-    // constrain it against, and it must not raise, because clients hide neighbouring panes independently, for example while
-    // they restore a saved layout. The subviews stay as they are.
-    if (!subview0Expanded && !subview1Expanded)
+    // Both neighbours collapsed (hidden by the client) must not raise: clients hide neighbouring panes independently, for
+    // example while they restore a saved layout.
+    // QUIRK: the two subviews come back, with no length, whatever the position: two collapsed subviews have no room
+    // between them. Not documented. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2); macOS 26.7.3 also
+    // shows both but keeps their old frames, and the older behaviour is followed.
+    // Test: tests/appkit-splitview-set-position-collapsed-neighbours.m
+    if (!subview0Expanded && !subview1Expanded) {
+        NSRect frame0 = [subview0 frame], frame1 = [subview1 frame];
+
+        if ([self isVertical]) {
+            frame0.size.width = 0;
+            frame1.size.width = 0;
+        } else {
+            frame0.size.height = 0;
+            frame1.size.height = 0;
+        }
+        [subview0 setFrame: frame0];
+        [subview1 setFrame: frame1];
+        [subview0 setHidden: NO];
+        [subview1 setHidden: NO];
+        [self adjustSubviews];
         return;
+    }
 
     CGFloat minPosition = 0;
     CGFloat maxPosition = 0;

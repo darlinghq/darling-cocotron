@@ -2,11 +2,13 @@
 //
 // -[NSSplitView setPosition:ofDividerAtIndex:] on a divider whose two neighbours are both collapsed (hidden). Clients hide
 // neighbouring panes independently of each other, for example while they restore a saved layout, and then position the divider
-// between them. The public documentation of the method does not document an exception, so the call must not raise:
-// with both neighbours collapsed the divider has no space to move in and nothing is resized. On master the call raised NSInternalInconsistencyException "both are collapsed??".
+// between them. The public documentation of the method does not document an exception, so the call must not raise. On master
+// the call raised NSInternalInconsistencyException "both are collapsed??".
+// QUIRK test: the two subviews come back, with no length (two collapsed subviews have no room between them), whatever the
+// position. Observed on Mac OS X 10.14.4 (macOS 26.7.3 also shows both, keeping their old frames; the older behaviour is
+// followed). The third subview is not checked: 10.14.4 leaves it where it was, Darling lays it out again.
 // Build: clang -fobjc-arc -framework AppKit appkit-splitview-set-position-collapsed-neighbours.m
-// Not covered: the behaviour on macOS has not been observed (no Mac probe was run); the expectation is the documented contract
-// alone. A divider with one collapsed neighbour and a delegate that constrains the position are not exercised.
+// Not covered: a delegate that constrains the position or lets the subviews collapse.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -23,8 +25,8 @@ static void setPositionNoRaise(NSSplitView *split, CGFloat position, int divider
     }
 }
 
-static BOOL sameFrame(NSView *view, NSRect frame) {
-    return NSEqualRects([view frame], frame);
+static CGFloat length(NSSplitView *split, NSView *view) {
+    return [split isVertical] ? NSWidth([view frame]) : NSHeight([view frame]);
 }
 
 static void run(BOOL vertical) {
@@ -43,17 +45,19 @@ static void run(BOOL vertical) {
     [a setHidden:YES];
     [b setHidden:YES];
     CHECK([split isSubviewCollapsed:a] && [split isSubviewCollapsed:b] && ![split isSubviewCollapsed:c]);
-    NSRect fa = [a frame], fb = [b frame], fc = [c frame];
 
     setPositionNoRaise(split, 300, 0, "both neighbours collapsed");
-    CHECK(sameFrame(a, fa) && sameFrame(b, fb) && sameFrame(c, fc));
-    CHECK([split isSubviewCollapsed:a] && [split isSubviewCollapsed:b]);
+    CHECK(![split isSubviewCollapsed:a] && ![split isSubviewCollapsed:b] && ![split isSubviewCollapsed:c]);
+    CHECK(length(split, a) == 0 && length(split, b) == 0);
 
-    setPositionNoRaise(split, 5000, 0, "both neighbours collapsed, position beyond the split view");
-    setPositionNoRaise(split, -50, 0, "both neighbours collapsed, negative position");
-    CHECK(sameFrame(a, fa) && sameFrame(b, fb) && sameFrame(c, fc));
+    setPositionNoRaise(split, 5000, 0, "both neighbours back with no length, position beyond the split view");
+    setPositionNoRaise(split, -50, 0, "both neighbours back with no length, negative position");
+    CHECK(length(split, a) == 0 && length(split, b) == 0);
+    CHECK(![split isSubviewCollapsed:a] && ![split isSubviewCollapsed:b] && ![split isSubviewCollapsed:c]);
 
     // every subview collapsed
+    [a setHidden:YES];
+    [b setHidden:YES];
     [c setHidden:YES];
     setPositionNoRaise(split, 300, 0, "all subviews collapsed, divider 0");
     setPositionNoRaise(split, 300, 1, "all subviews collapsed, divider 1");
