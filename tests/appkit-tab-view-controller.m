@@ -1,0 +1,349 @@
+// Copyright (C) 2026 Lubos Dolezel
+//
+// NSTabViewController keeps tab view items, one child view controller per item, and the selection. The defaults and the
+// behaviours the public documentation does not state were observed on macOS 26.1 (Mac probe P23, ui-dev/runs/p23-*; the
+// QUIRK comments in AppKit/NSTabViewController.m list them):
+//  - a fresh controller: style SegmentedControlOnTop, transition options AllowUserInteraction, title propagation on,
+//    no selection (-1); its view is a container, not the tab view, that holds a tab view without tabs and a segmented
+//    control (styles on top and on bottom only)
+//  - addTabViewItem: / insertTabViewItem:atIndex: add the item to tabViewItems and the tab view, and its view controller to
+//    childViewControllers (in the same order); an item made for a controller is labelled with its title
+//  - the first item added is selected; selectedTabViewItemIndex and the tab view's selection are one state, and
+//    the selected child's view is in the tab view while the others are not; -1 is ignored, another index outside the items
+//    raises NSInternalInconsistencyException
+//  - removeTabViewItem: removes the item and its child controller (the previous item is selected when the selected one
+//    goes; one that is not an item raises NSInternalInconsistencyException); tabViewItemForViewController: finds an item
+//  - a child controller added with addChildViewController: gets a tab view item labelled with its title, after the others
+//  - the segmented control follows the items and the selection and its action selects; the toolbar delegate methods
+//    describe one item per tab view item; the toolbar style gives a window without a toolbar one
+//  - the controller's title follows the selected child's title until propagation is switched off, which clears it
+// Needs no window server. Built against the headers of the worktree; before the change every selector is a logging stub.
+#import <AppKit/AppKit.h>
+#import <AppKit/NSTabViewController.h>
+#include <stdio.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
+
+static NSViewController *makeChild(NSString *title) {
+    NSViewController *vc = [[NSViewController alloc] init];
+    [vc setTitle: title];
+    [vc setView: [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 200, 100)]];
+    return vc;
+}
+
+static NSTabViewItem *makeItem(NSViewController *vc) {
+    return [NSTabViewItem tabViewItemWithViewController: vc];
+}
+
+static NSSegmentedControl *segmentedControlOf(NSTabViewController *c) {
+    for (NSView *v in [[c view] subviews])
+        if ([v isKindOfClass: [NSSegmentedControl class]])
+            return (NSSegmentedControl *) v;
+    return nil;
+}
+
+static BOOL raises(NSString *name, void (^block)(void)) {
+    @try { block(); } @catch (NSException *e) { return [[e name] isEqual: name]; }
+    return NO;
+}
+
+static void test_defaults(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    CHECK([c tabStyle] == NSTabViewControllerTabStyleSegmentedControlOnTop);
+    CHECK([c transitionOptions] == NSViewControllerTransitionAllowUserInteraction);
+    CHECK([c canPropagateSelectedChildViewControllerTitle]);
+    CHECK([[c tabViewItems] count] == 0 && [c selectedTabViewItemIndex] == -1 && [[c childViewControllers] count] == 0);
+    CHECK(![c isViewLoaded]);
+    NSTabView *tv = [c tabView];
+    CHECK(tv != nil && [tv isKindOfClass: [NSTabView class]] && ![c isViewLoaded] && [tv delegate] == c);
+    CHECK([tv tabViewType] == NSTabViewTypeNoTabsNoBorder);
+    CHECK([c view] != tv && [tv isDescendantOf: [c view]] && NSEqualSizes([[c view] frame].size, NSMakeSize(500, 500)));
+    CHECK(segmentedControlOf(c) != nil);
+
+    [c setTransitionOptions: NSViewControllerTransitionSlideLeft | NSViewControllerTransitionAllowUserInteraction];
+    CHECK([c transitionOptions] == (NSViewControllerTransitionSlideLeft | NSViewControllerTransitionAllowUserInteraction));
+    [c setTransitionOptions: NSViewControllerTransitionNone];
+    CHECK([c transitionOptions] == NSViewControllerTransitionNone);
+}
+
+static void test_items_and_children(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    NSViewController *a = makeChild(@"A"), *b = makeChild(@"B"), *z = makeChild(@"Z");
+    NSTabViewItem *ia = makeItem(a), *ib = makeItem(b), *iz = makeItem(z);
+    CHECK([[ia label] isEqual: @"A"] && [[iz label] isEqual: @"Z"]);
+    [c addTabViewItem: ia];
+    [c addTabViewItem: ib];
+    CHECK([[c tabViewItems] count] == 2 && [[c tabViewItems] objectAtIndex: 0] == ia && [[c tabViewItems] objectAtIndex: 1] == ib);
+    CHECK([[c childViewControllers] count] == 2 && [[c childViewControllers] objectAtIndex: 0] == a
+          && [[c childViewControllers] objectAtIndex: 1] == b);
+    CHECK([a parentViewController] == c && [b parentViewController] == c);
+    CHECK([[c tabView] numberOfTabViewItems] == 2 && [[c tabView] indexOfTabViewItem: ib] == 1);
+
+    [c insertTabViewItem: iz atIndex: 0];
+    CHECK([[c tabViewItems] objectAtIndex: 0] == iz && [[c tabViewItems] objectAtIndex: 2] == ib);
+    CHECK([[c childViewControllers] objectAtIndex: 0] == z && [[c childViewControllers] objectAtIndex: 2] == b);
+    CHECK([c tabViewItemForViewController: b] == ib && [c tabViewItemForViewController: z] == iz);
+    CHECK([c tabViewItemForViewController: makeChild(@"other")] == nil);
+
+    // An item twice, or an index outside the items, changes nothing.
+    CHECK(raises(NSInternalInconsistencyException, ^{ [c addTabViewItem: ia]; }));
+    CHECK(raises(NSRangeException, ^{ [c insertTabViewItem: makeItem(makeChild(@"N")) atIndex: 9]; }));
+    CHECK([[c tabViewItems] count] == 3 && [[c childViewControllers] count] == 3 && [a parentViewController] == c);
+
+    // A second item for a controller that already has one replaces that item.
+    NSTabViewItem *ia2 = makeItem(a);
+    [c addTabViewItem: ia2];
+    CHECK([[c tabViewItems] count] == 3 && [[c tabViewItems] objectAtIndex: 2] == ia2 && [c tabViewItemForViewController: a] == ia2);
+    CHECK([[c childViewControllers] count] == 3 && [a parentViewController] == c);
+    ia = ia2;
+
+    [c setTabViewItems: [NSArray arrayWithObjects: ib, ia, nil]];
+    CHECK([[c tabViewItems] count] == 2 && [[c tabViewItems] objectAtIndex: 0] == ib && [z parentViewController] == nil);
+    CHECK([[c childViewControllers] count] == 2 && [[c childViewControllers] objectAtIndex: 0] == b);
+}
+
+static void test_selection(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    NSViewController *a = makeChild(@"A"), *b = makeChild(@"B"), *g = makeChild(@"G");
+    NSTabViewItem *ia = makeItem(a), *ib = makeItem(b), *ig = makeItem(g);
+    [c addTabViewItem: ia];
+    [c addTabViewItem: ib];
+    [c addTabViewItem: ig];
+    NSTabView *tv = [c tabView];
+    CHECK([c selectedTabViewItemIndex] == 0 && [tv selectedTabViewItem] == ia);
+    CHECK([[a view] superview] == tv && [[b view] superview] != tv && [[g view] superview] != tv);
+
+    [c setSelectedTabViewItemIndex: 1];
+    CHECK([c selectedTabViewItemIndex] == 1 && [tv selectedTabViewItem] == ib);
+    CHECK([[b view] superview] == tv && [[a view] superview] != tv);
+
+    [tv selectTabViewItemAtIndex: 2];
+    CHECK([c selectedTabViewItemIndex] == 2 && [[g view] superview] == tv && [[b view] superview] != tv);
+
+    [c setSelectedTabViewItemIndex: -1];
+    CHECK([c selectedTabViewItemIndex] == 2);
+    CHECK(raises(NSInternalInconsistencyException, ^{ [c setSelectedTabViewItemIndex: 7]; }));
+    CHECK([c selectedTabViewItemIndex] == 2);
+
+    // An item put in front of the selected one keeps the selection on the same item.
+    [c setSelectedTabViewItemIndex: 1];
+    [c insertTabViewItem: makeItem(makeChild(@"Z")) atIndex: 0];
+    CHECK([c selectedTabViewItemIndex] == 2 && [[c tabView] selectedTabViewItem] == ib);
+}
+
+static void test_remove(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    NSViewController *a = makeChild(@"A"), *b = makeChild(@"B"), *g = makeChild(@"G");
+    NSTabViewItem *ia = makeItem(a), *ib = makeItem(b), *ig = makeItem(g);
+    [c addTabViewItem: ia];
+    [c addTabViewItem: ib];
+    [c addTabViewItem: ig];
+    [c setSelectedTabViewItemIndex: 1];
+
+    [c removeTabViewItem: ib];
+    CHECK([[c tabViewItems] count] == 2 && [[c tabViewItems] objectAtIndex: 0] == ia && [[c tabViewItems] objectAtIndex: 1] == ig);
+    CHECK([[c childViewControllers] count] == 2 && [b parentViewController] == nil);
+    CHECK([[c tabView] numberOfTabViewItems] == 2);
+    CHECK([c selectedTabViewItemIndex] == 0 && [[c tabView] selectedTabViewItem] == ia);
+    CHECK([[b view] superview] != [c tabView]);
+
+    CHECK(raises(NSInternalInconsistencyException, ^{ [c removeTabViewItem: ib]; }));
+    CHECK([[c tabViewItems] count] == 2);
+
+    [c removeTabViewItem: ia];
+    [c removeTabViewItem: ig];
+    CHECK([[c tabViewItems] count] == 0 && [[c childViewControllers] count] == 0 && [c selectedTabViewItemIndex] == -1);
+}
+
+static void test_child_without_item(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    NSViewController *a = makeChild(@"Alpha"), *b = makeChild(@"Beta");
+    [c addChildViewController: a];
+    [c addChildViewController: b];
+    CHECK([[c tabViewItems] count] == 2 && [[c tabView] numberOfTabViewItems] == 2);
+    NSTabViewItem *ia = [c tabViewItemForViewController: a], *ib = [c tabViewItemForViewController: b];
+    CHECK(ia != nil && ib != nil && [ib viewController] == b && [[ib label] isEqual: @"Beta"]);
+    CHECK([[c tabViewItems] objectAtIndex: 1] == ib && [[c childViewControllers] count] == 2);
+
+    // Adding a child again moves it, with its item; there is still one item per child.
+    [c addChildViewController: a];
+    CHECK([[c childViewControllers] count] == 2 && [[c childViewControllers] objectAtIndex: 1] == a);
+    CHECK([[c tabViewItems] count] == 2 && [[c tabViewItems] objectAtIndex: 1] == [c tabViewItemForViewController: a]);
+
+    [c removeChildViewControllerAtIndex: 0];
+    CHECK([[c tabViewItems] count] == 1 && [[c tabViewItems] objectAtIndex: 0] == [c tabViewItemForViewController: a]);
+    CHECK([b parentViewController] == nil && [[c tabView] numberOfTabViewItems] == 1);
+
+    // An item without a controller does not shift the children's order.
+    NSTabViewController *m = [[NSTabViewController alloc] init];
+    NSTabViewItem *plain = [[NSTabViewItem alloc] initWithIdentifier: @"plain"];
+    [m addTabViewItem: plain];
+    NSViewController *x = makeChild(@"X"), *y = makeChild(@"Y");
+    [m addTabViewItem: makeItem(x)];
+    [m addChildViewController: y];
+    CHECK([[m childViewControllers] count] == 2 && [[m childViewControllers] objectAtIndex: 0] == x
+          && [[m childViewControllers] objectAtIndex: 1] == y);
+    CHECK([[m tabViewItems] count] == 3 && [[m tabViewItems] objectAtIndex: 0] == plain
+          && [[[m tabViewItems] objectAtIndex: 2] viewController] == y);
+}
+
+static void test_tab_style(void) {
+    NSTabViewControllerTabStyle styles[] = {NSTabViewControllerTabStyleSegmentedControlOnTop,
+        NSTabViewControllerTabStyleSegmentedControlOnBottom, NSTabViewControllerTabStyleToolbar,
+        NSTabViewControllerTabStyleUnspecified};
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    NSTabViewItem *ia = makeItem(makeChild(@"Alpha")), *ib = makeItem(makeChild(@"Beta"));
+    [c addTabViewItem: ia];
+    [c addTabViewItem: ib];
+    [c view];
+    for (int i = 0; i < 4; i++) {
+        [c setTabStyle: styles[i]];
+        CHECK([c tabStyle] == styles[i]);
+        CHECK((segmentedControlOf(c) != nil) == (i < 2));
+        CHECK([[c tabView] tabViewType] == NSTabViewTypeNoTabsNoBorder && [[c tabView] isDescendantOf: [c view]]);
+    }
+
+    // The style is also honoured when it is set before the view loads.
+    NSTabViewController *early = [[NSTabViewController alloc] init];
+    [early setTabStyle: NSTabViewControllerTabStyleToolbar];
+    [early view];
+    CHECK(segmentedControlOf(early) == nil);
+
+    // The control is above the tab view in the first style and below it in the second.
+    [c setTabStyle: NSTabViewControllerTabStyleSegmentedControlOnTop];
+    CHECK(NSMinY([segmentedControlOf(c) frame]) >= NSMaxY([[c tabView] frame]) - 0.5);
+    [c setTabStyle: NSTabViewControllerTabStyleSegmentedControlOnBottom];
+    CHECK(NSMaxY([segmentedControlOf(c) frame]) <= NSMinY([[c tabView] frame]) + 0.5);
+
+    // The control shows the items and the selection, and choosing a segment selects the item.
+    NSSegmentedControl *control = segmentedControlOf(c);
+    CHECK([control segmentCount] == 2 && [[control labelForSegment: 0] isEqual: @"Alpha"] && [[control labelForSegment: 1] isEqual: @"Beta"]);
+    CHECK([control selectedSegment] == 0);
+    [c setSelectedTabViewItemIndex: 1];
+    CHECK([control selectedSegment] == 1);
+    [control setSelectedSegment: 0];
+    [[control target] performSelector: [control action] withObject: control];
+    CHECK([c selectedTabViewItemIndex] == 0);
+    [c addTabViewItem: makeItem(makeChild(@"Gamma"))];
+    CHECK([control segmentCount] == 3 && [[control labelForSegment: 2] isEqual: @"Gamma"]);
+
+    // A view that loads before the items are added still gets a control that shows them.
+    NSTabViewController *first = [[NSTabViewController alloc] init];
+    [first view];
+    [first addTabViewItem: makeItem(makeChild(@"One"))];
+    [first addTabViewItem: makeItem(makeChild(@"Two"))];
+    NSSegmentedControl *late = segmentedControlOf(first);
+    CHECK([late segmentCount] == 2 && [late frame].size.width > 20 && NSContainsRect([[first view] bounds], [late frame]));
+}
+
+static void test_toolbar(void) {
+    NSTabViewController *t = [[NSTabViewController alloc] init];
+    [t setTabStyle: NSTabViewControllerTabStyleToolbar];
+    NSTabViewItem *ia = makeItem(makeChild(@"Alpha")), *ib = makeItem(makeChild(@"Beta"));
+    [ia setIdentifier: @"alpha"];
+    [ib setIdentifier: @"beta"];
+    [t addTabViewItem: ia];
+    [t addTabViewItem: ib];
+    NSToolbar *tb = [[NSToolbar alloc] initWithIdentifier: @"tabs"];
+    NSArray *allowed = [t toolbarAllowedItemIdentifiers: tb];
+    NSArray *selectable = [t toolbarSelectableItemIdentifiers: tb];
+    NSArray *defaults = [t toolbarDefaultItemIdentifiers: tb];
+    CHECK([selectable count] == 2 && [selectable containsObject: @"alpha"] && [selectable containsObject: @"beta"]);
+    CHECK([allowed isEqual: selectable] && [defaults isEqual: selectable]);
+    NSToolbarItem *item = [t toolbar: tb itemForItemIdentifier: @"beta" willBeInsertedIntoToolbar: YES];
+    CHECK(item != nil && [[item itemIdentifier] isEqual: @"beta"] && [[item label] isEqual: @"Beta"] && [item target] == t);
+    CHECK([item action] != NULL);
+    [[item target] performSelector: [item action] withObject: item];
+    CHECK([t selectedTabViewItemIndex] == 1 && [[t tabView] selectedTabViewItem] == ib);
+    CHECK([t toolbar: tb itemForItemIdentifier: @"missing" willBeInsertedIntoToolbar: YES] == nil);
+
+    // Items without an identifier get distinct ones the toolbar can use.
+    NSTabViewController *u = [[NSTabViewController alloc] init];
+    NSTabViewItem *ua = makeItem(makeChild(@"One")), *ub = makeItem(makeChild(@"Two"));
+    [u addTabViewItem: ua];
+    [u addTabViewItem: ub];
+    NSArray *ids = [u toolbarSelectableItemIdentifiers: tb];
+    CHECK([ids count] == 2 && ![[ids objectAtIndex: 0] isEqual: [ids objectAtIndex: 1]]);
+    CHECK([[u toolbar: tb itemForItemIdentifier: [ids objectAtIndex: 1] willBeInsertedIntoToolbar: YES] label] != nil);
+}
+
+static void test_title_propagation(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    CHECK([c title] == nil);
+    NSViewController *a = makeChild(@"Alpha"), *b = makeChild(@"Beta");
+    [c addTabViewItem: makeItem(a)];
+    CHECK([[c title] isEqual: @"Alpha"]);
+    [c addTabViewItem: makeItem(b)];
+    [c setSelectedTabViewItemIndex: 1];
+    CHECK([[c title] isEqual: @"Beta"]);
+    [c setSelectedTabViewItemIndex: 0];
+    CHECK([[c title] isEqual: @"Alpha"]);
+
+    [c setCanPropagateSelectedChildViewControllerTitle: NO];
+    CHECK(![c canPropagateSelectedChildViewControllerTitle] && [c title] == nil);
+    [c setSelectedTabViewItemIndex: 1];
+    CHECK([c title] == nil);
+
+    // A title the controller was given itself is not the selected child's, and stays.
+    NSTabViewController *own = [[NSTabViewController alloc] init];
+    [own addTabViewItem: makeItem(makeChild(@"Child"))];
+    [own setTitle: @"Own"];
+    [own setCanPropagateSelectedChildViewControllerTitle: NO];
+    CHECK([[own title] isEqual: @"Own"]);
+}
+
+static void test_tab_view_replacement(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    NSViewController *a = makeChild(@"A"), *b = makeChild(@"B");
+    NSTabViewItem *ia = makeItem(a), *ib = makeItem(b);
+    [c addTabViewItem: ia];
+    [c addTabViewItem: ib];
+    NSTabView *old = [c tabView];
+    NSView *container = [c view];
+
+    NSTabView *mine = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
+    [c setTabView: mine];
+    CHECK([c tabView] == mine && [mine delegate] == c && [old delegate] == nil);
+    CHECK([c view] == container && [mine isDescendantOf: container] && [old superview] == nil);
+    CHECK([mine numberOfTabViewItems] == 2 && [old numberOfTabViewItems] == 0);
+    CHECK([[c tabViewItems] objectAtIndex: 0] == ia && [[c childViewControllers] count] == 2);
+    CHECK([c selectedTabViewItemIndex] == 0 && [[a view] superview] == mine);
+    CHECK(raises(NSInvalidArgumentException, ^{ [c setTabView: nil]; }));
+
+    // A tab view that already holds items gives its controllers a parent.
+    NSTabViewController *d = [[NSTabViewController alloc] init];
+    NSTabView *full = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
+    NSViewController *x = makeChild(@"X");
+    [full addTabViewItem: makeItem(x)];
+    [d setTabView: full];
+    CHECK([x parentViewController] == d && [[d tabViewItems] count] == 1 && [[d childViewControllers] count] == 1);
+
+    // Moved items go after the new tab view's own, in the same order as their controllers.
+    NSTabViewController *e = [[NSTabViewController alloc] init];
+    NSViewController *m1 = makeChild(@"M1"), *m2 = makeChild(@"M2"), *own1 = makeChild(@"Own1");
+    [e addTabViewItem: makeItem(m1)];
+    [e addTabViewItem: makeItem(m2)];
+    NSTabView *other = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
+    [other addTabViewItem: makeItem(own1)];
+    [e setTabView: other];
+    NSArray *kids = [e childViewControllers];
+    CHECK([kids count] == 3 && [[[e tabViewItems] valueForKey: @"viewController"] isEqual: kids]);
+}
+
+int main(void) {
+    @autoreleasepool {
+        test_defaults();
+        test_items_and_children();
+        test_selection();
+        test_remove();
+        test_child_without_item();
+        test_tab_style();
+        test_toolbar();
+        test_title_propagation();
+        test_tab_view_replacement();
+        if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
+        printf("PASS\n");
+    }
+    return 0;
+}
