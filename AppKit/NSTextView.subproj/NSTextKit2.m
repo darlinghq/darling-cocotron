@@ -20,9 +20,11 @@
 // NSTextView's TextKit 2 accessors. TextKit 2 itself (NSTextRange, NSTextContentManager, NSTextContentStorage,
 // NSTextLayoutManager) is in UIFoundation. A text view made with +textViewUsingTextLayoutManager: YES answers a content storage
 // and a layout manager that work on the view's own text storage and text container, so a client written for TextKit 2 can
-// ask the view for fragments, segments and viewport layout. The view itself still lays out and draws with its TextKit 1
-// layout manager, which stays attached to the same storage and container; its layoutManager is not nil.
+// ask the view for fragments, segments and viewport layout. The TextKit 1 layout manager stays attached to the same storage and
+// container and still answers the layout queries; its layoutManager is not nil. What the view draws comes from the TextKit 2
+// layout (see "Drawing").
 
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSTextContentManager.h>
 #import <AppKit/NSTextLayoutManager.h>
 #import <AppKit/NSTextView.h>
@@ -31,6 +33,22 @@
 @interface NSTextLayoutManager (NSTextViewAdoption)
 // Provided by UIFoundation: works for the view's own layout manager and container instead of making its own.
 - (void) _adoptLayoutManager: (NSLayoutManager *) layoutManager textContainer: (NSTextContainer *) container;
+@end
+
+// The TextKit 2 API the drawing below uses, from the public documentation; UIFoundation implements it.
+@class NSTextLayoutFragment;
+@interface NSTextLayoutFragment : NSObject
+- (CGRect) layoutFragmentFrame;
+- (void) drawAtPoint: (CGPoint) point inContext: (CGContextRef) context;
+@end
+
+@interface NSTextViewportLayoutController : NSObject
+- (void) setDelegate: (id) delegate;
+- (void) layoutViewport;
+@end
+
+@interface NSTextLayoutManager (NSTextViewDrawing)
+- (NSTextViewportLayoutController *) textViewportLayoutController;
 @end
 
 static const char textKit2RequestedKey;
@@ -75,6 +93,65 @@ static const char textLayoutManagerKey;
 - (NSTextContentStorage *) textContentStorage {
     [self _makeTextKit2ObjectsIfNeeded];
     return objc_getAssociatedObject(self, &textContentStorageKey);
+}
+
+@end
+
+// Drawing. In TextKit 2 mode the view asks its layout manager's viewport layout controller for the fragments that intersect the
+// rectangle to draw and has each draw itself, so the layout manager's rendering attributes, underlines and strikethroughs show.
+// The controller's delegate is this collector: its bounds are the rectangle in the text container's coordinates.
+@interface _NSTextViewFragmentCollector : NSObject {
+@public
+    CGRect bounds;
+    NSMutableArray *fragments;
+}
+@end
+
+@implementation _NSTextViewFragmentCollector
+
+- (CGRect) viewportBoundsForTextViewportLayoutController: (id) controller {
+    return bounds;
+}
+
+- (void) textViewportLayoutController: (id) controller configureRenderingSurfaceForTextLayoutFragment: (NSTextLayoutFragment *) fragment {
+    [fragments addObject: fragment];
+}
+
+- (void) dealloc {
+    [fragments release];
+    [super dealloc];
+}
+
+@end
+
+static const char fragmentCollectorKey;
+
+@implementation NSTextView (NSTextKit2Drawing)
+
+- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect {
+    NSTextLayoutManager *manager = [self textLayoutManager];
+    if (manager == nil)
+        return NO;
+    NSPoint origin = [self textContainerOrigin];
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+
+    _NSTextViewFragmentCollector *collector = objc_getAssociatedObject(self, &fragmentCollectorKey);
+    if (collector == nil) {
+        collector = [[[_NSTextViewFragmentCollector alloc] init] autorelease];
+        objc_setAssociatedObject(self, &fragmentCollectorKey, collector, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    collector->bounds = CGRectMake(rect.origin.x - origin.x, rect.origin.y - origin.y, rect.size.width, rect.size.height);
+    collector->fragments = [[NSMutableArray alloc] init];
+    NSTextViewportLayoutController *controller = [manager textViewportLayoutController];
+    [controller setDelegate: collector];
+    [controller layoutViewport];
+    for (NSTextLayoutFragment *fragment in collector->fragments) {
+        CGRect frame = [fragment layoutFragmentFrame];
+        [fragment drawAtPoint: CGPointMake(origin.x + frame.origin.x, origin.y + frame.origin.y) inContext: context];
+    }
+    [collector->fragments release];
+    collector->fragments = nil;
+    return YES;
 }
 
 @end

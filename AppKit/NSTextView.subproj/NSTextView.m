@@ -81,6 +81,8 @@ NSString *const NSTouchBarItemIdentifierTextList =
 @end
 
 @interface NSTextView ()
+// NSTextKit2.m: a view that uses TextKit 2 draws from its text layout manager; NO for other views.
+- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect;
 - (NSUInteger) _linkedCharacterIndexAtPoint: (NSPoint) point;
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
@@ -1113,6 +1115,14 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
+
+    if ([self _drawTextWithTextLayoutManagerInRect: rect]) {
+        if (turnedOn)
+            [[self graphicsStyle] drawTextViewInsertionPointInRect: rect
+                                                             color: color];
+        CGContextRestoreGState(context);
+        return;
+    }
 
     glyphRect.origin.x -= NS_EXTRA(NSTextView, self)->_textContainerInset.width;
     glyphRect.origin.y -= NS_EXTRA(NSTextView, self)->_textContainerInset.height;
@@ -3691,8 +3701,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         gRange = [layoutManager glyphRangeForTextContainer: [self textContainer]];
 
     [self drawViewBackgroundInRect: rect];
-    [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
-    [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
+    if (![self _drawTextWithTextLayoutManagerInRect: rect]) {
+        [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
+        [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
+    }
     if ([self shouldDrawInsertionPoint]) {
         [self updateInsertionPointStateAndRestartTimer: NO];
         [self drawInsertionPointInRect: NS_EXTRA(NSTextView, self)->_insertionPointRect
