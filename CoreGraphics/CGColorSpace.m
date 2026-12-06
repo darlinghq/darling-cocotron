@@ -360,10 +360,10 @@ int32_t CGColorSpaceGetType(CGColorSpaceRef space) {
         typeIndexed = 7,
         typePattern = 9,
     };
-    if (space == NULL) {
-        fprintf(stderr, "CoreGraphics: CGColorSpaceGetType of a NULL space is not implemented\n");
-        abort();
-    }
+    // QUIRK: a NULL space gives -1. Black-box observation on macOS 26.7.3 and 10.14.4 (tier 2).
+    // Test: tests/coregraphics-colorspace-get-type.c
+    if (space == NULL)
+        return -1;
 
     CGColorSpaceModel model = CGColorSpaceGetModel(space);
     switch (model) {

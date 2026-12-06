@@ -81,6 +81,10 @@ int main(void)
     expectType("Pattern(DeviceRGB)", pattern, 9);
     expectType("Pattern(NULL)", plainPattern, 9);
 
+    // QUIRK: a NULL space gives -1 (observed on macOS 26.7.3 and 10.14.4).
+    int32_t nullType = CGColorSpaceGetType(NULL);
+    CHECK(nullType == -1, "NULL space: type %d, expected -1", (int) nullType);
+
     if (failures == 0)
         printf("PASS: CGColorSpaceGetType gives the observed value for every space that can be created\n");
     return failures ? 1 : 0;
