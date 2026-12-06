@@ -59,6 +59,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
         NSMapTable *_itemToLevel;
         NSMapTable *_itemToExpansionState;
         NSMapTable *_itemToNumberOfChildren;
+        NSMapTable *_itemToStateParent;     // created on first use: the parent an item with an expansion state last had a row under
 
         NSUInteger _numberOfCachedRows;
         BOOL _rowCacheValid;

@@ -119,6 +119,28 @@ static inline BOOL isItemExpanded(NSOutlineView *self, id item) {
     return (BOOL)((unsigned) NSMapGet(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item));
 }
 
+// The parent each item that has an expansion state had when it last had a row or was expanded or collapsed below a known
+// parent (a NULL parent is the root). An item with a state but no row in the current tables is only kept when this
+// records a parent; without one it is forgotten, as it was before.
+static NSMapTable *stateParents(NSOutlineView *self) {
+    if (NS_EXTRA(NSOutlineView, self)->_itemToStateParent == NULL)
+        NS_EXTRA(NSOutlineView, self)->_itemToStateParent =
+                NSCreateMapTable(NSNonOwnedPointerOrNullMapKeyCallBacks, NSNonOwnedPointerMapValueCallBacks, 0);
+    return NS_EXTRA(NSOutlineView, self)->_itemToStateParent;
+}
+
+static void noteStateParent(NSOutlineView *self, id item, id parent) {
+    if (!NS_EXTRA(NSOutlineView, self)->_doesNotRetainItems &&
+        NSMapMember(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item, NULL, NULL))
+        NSMapInsert(stateParents(self), item, parent);
+}
+
+// For an item that is expanded or collapsed itself: its parent is known when it has a row.
+static void noteStateParentOfRow(NSOutlineView *self, id item) {
+    if (NSMapMember(NS_EXTRA(NSOutlineView, self)->_itemToRow, item, NULL, NULL))
+        noteStateParent(self, item, NSMapGet(NS_EXTRA(NSOutlineView, self)->_itemToParent, item));
+}
+
 // The outline view retains and releases the objects its data source returns while stronglyReferencesItems is YES (the
 // documented default for applications linked on macOS 10.12 or later). The map tables hold the items by address, so this
 // array is what keeps them alive: the last load's items, replaced by loadRootItem once the new tables are built, plus the
@@ -308,6 +330,9 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     NSFreeMapTable(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState);
     NSFreeMapTable(NS_EXTRA(NSOutlineView, self)->_itemToNumberOfChildren);
 
+    if (NS_EXTRA(NSOutlineView, self)->_itemToStateParent != NULL)
+        NSFreeMapTable(NS_EXTRA(NSOutlineView, self)->_itemToStateParent);
+
     [_markerCell release];
     [_outlineTableColumn release];
     [NS_EXTRA(NSOutlineView, self)->_dropItem release];
@@ -458,6 +483,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 
         retainItem(self, item);
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item, (void *) YES);
+        noteStateParentOfRow(self, item);
 
         [self invalidateRowCache];
         noteNumberOfRowsChanged = YES;
@@ -477,6 +503,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 
             if ([self _delayResizeButExpandItem: child expandChildren: YES])
                 noteNumberOfRowsChanged = YES;
+            noteStateParent(self, child, item);
         }
     }
 
@@ -570,6 +597,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 
         retainItem(self, item);
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item, (void *) NO);
+        noteStateParentOfRow(self, item);
 
         [self invalidateRowCache];
         [self noteNumberOfRowsChanged];
@@ -896,6 +924,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToRow, child, (void *) (*rowCountPtr));
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToParent, child, item);
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToLevel, child, (void *) recursionLevel);
+        noteStateParent(self, child, item);
 
         (*rowCountPtr)++;
 
@@ -903,6 +932,59 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
             loadItemIntoMapTables(self, child, rowCountPtr, recursionLevel + 1,
                                   removeItems);
     }
+}
+
+// removeItems holds the items that have an expansion state and got no row. The state of one that sits below a collapsed (or
+// hidden) item is kept, so expanding that item shows what was expanded under it, and the data source is not asked about
+// anything it was not asked about before. An item is left in removeItems (and so forgotten) when the data source should
+// have returned it and did not: its parent is the root, or has a row and is expanded, or was forgotten itself; or when no
+// parent is recorded for it. Without strong references to the items their addresses may be reused, so nothing is kept then.
+static void keepExpansionStateOfUnseenItems(NSOutlineView *self, NSHashTable *removeItems) {
+    NSMapTable *parents = stateParents(self);
+    BOOL retains = !NS_EXTRA(NSOutlineView, self)->_doesNotRetainItems;
+    NSMutableData *buffer = [NSMutableData dataWithLength: NSCountHashTable(removeItems) * sizeof(void *)];
+    void **unseen = [buffer mutableBytes];
+    NSUInteger count = 0, i;
+    NSHashTable *forgotten = NSCreateHashTable(NSNonOwnedPointerHashCallBacks, 0);
+    NSHashEnumerator remaining = NSEnumerateHashTable(removeItems);
+    void *key;
+    BOOL changed;
+
+    while ((key = NSNextHashEnumeratorItem(&remaining)) != NULL)
+        unseen[count++] = key;
+
+    do {
+        changed = NO;
+        for (i = 0; i < count; i++) {
+            void *parent = NULL;
+            BOOL gone;
+
+            if (NSHashGet(forgotten, unseen[i]) != NULL)
+                continue;
+            if (!retains || !NSMapMember(parents, unseen[i], NULL, &parent))
+                gone = YES;
+            else if (parent == NULL)
+                gone = YES;
+            else if (NSMapMember(NS_EXTRA(NSOutlineView, self)->_itemToRow, parent, NULL, NULL))
+                gone = isItemExpanded(self, (id) parent);
+            else // a parent without a row is only a reason to wait when it is an unseen item (has a state) not yet forgotten
+                gone = NSHashGet(removeItems, parent) == NULL || NSHashGet(forgotten, parent) != NULL;
+            if (gone) {
+                NSHashInsert(forgotten, unseen[i]);
+                changed = YES;
+            }
+        }
+    } while (changed);
+
+    for (i = 0; i < count; i++) {
+        if (NSHashGet(forgotten, unseen[i]) != NULL)
+            NSMapRemove(parents, unseen[i]);
+        else {
+            retainItem(self, (id) unseen[i]);
+            NSHashRemove(removeItems, unseen[i]);
+        }
+    }
+    NSFreeHashTable(forgotten);
 }
 
 - (void) loadRootItem {
@@ -933,6 +1015,8 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
 
     @try {
         loadItemIntoMapTables(self, nil, &NS_EXTRA(NSOutlineView, self)->_numberOfCachedRows, 0, removeItems);
+
+        keepExpansionStateOfUnseenItems(self, removeItems);
 
         NSHashEnumerator state = NSEnumerateHashTable(removeItems);
         void *key;
@@ -1485,8 +1569,11 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
 
 // The tree controller replaced its nodes: expansion state keyed by the old ones is stale.
 - (void) _boundValuesChanged {
-    if (!usesDataSourceContent(self))
+    if (!usesDataSourceContent(self)) {
         NSResetMapTable(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState);
+        if (NS_EXTRA(NSOutlineView, self)->_itemToStateParent != NULL)
+            NSResetMapTable(NS_EXTRA(NSOutlineView, self)->_itemToStateParent);
+    }
     [super _boundValuesChanged];
 }
 
