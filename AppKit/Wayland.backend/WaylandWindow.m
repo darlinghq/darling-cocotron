@@ -1863,6 +1863,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         [self updateSizeLimits];
     }
     int32_t width, height;
+    BOOL leavingFullscreen = _fullscreenTracker.active && !_pendingFullscreen;
     WaylandFullscreenConfigure(&_fullscreenTracker, _pendingFullscreen,
             WaylandFullscreenRound(_frame.size.width), WaylandFullscreenRound(_frame.size.height),
             _pendingWidth - (_clientDecorated ? 2 * WaylandBorder : 0),
@@ -1911,8 +1912,11 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // resizes the window to another size is obeyed, also back to a size of the past. Where the size is binding
     // (xdg-shell says so for maximized and fullscreen windows; the compositors we know lay a tiled window or one that
     // is being resized out at the configured size) the size is always taken. Neither is a configure that was
-    // received before the commit of the size the application set with -setFrame: (see -configured:).
-    BOOL binding = _popupParent != nil || _pendingFullscreen || _pendingMaximized || _pendingTiled || _pendingResizing;
+    // received before the commit of the size the application set with -setFrame: (see -configured:). The size a
+    // window goes back to when it leaves fullscreen is taken too: it may be the size of the last commit, when the
+    // window left fullscreen before it committed at the fullscreen size.
+    BOOL binding = _popupParent != nil || _pendingFullscreen || leavingFullscreen || _pendingMaximized || _pendingTiled ||
+            _pendingResizing;
     CGSize committed = [_cgsWindow presentedBackingLogicalSize];
     BOOL known = committed.width > 0 && _pendingWidth == (int32_t) committed.width && _pendingHeight == (int32_t) committed.height;
     BOOL appSizeNewer = !binding && _pendingOlderThanAppSize;
