@@ -24,11 +24,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowController.h>
 
+// The controller is its window's next responder, and whatever followed the window follows the controller.
+static void addToResponderChain(NSWindowController *self, NSWindow *window) {
+    if (window != nil && [window nextResponder] != self) {
+        [self setNextResponder: [window nextResponder]];
+        [window setNextResponder: self];
+    }
+}
+
+static void removeFromResponderChain(NSWindowController *self, NSWindow *window) {
+    if (window != nil && [window nextResponder] == self) {
+        [window setNextResponder: [self nextResponder]];
+        [self setNextResponder: nil];
+    }
+}
+
 @implementation NSWindowController
 
 - initWithWindow: (NSWindow *) window {
     _window = [window retain];
     [_window setWindowController: self];
+    addToResponderChain(self, _window);
     [_window setReleasedWhenClosed: NO];
 
     if (_window != nil)
@@ -81,11 +97,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
-    // -[NSWindow setWindowController:] cannot find this controller through its weak reference any more.
-    if ([_window nextResponder] == self) {
-        [_window setNextResponder: [self nextResponder]];
-        [self setNextResponder: nil];
-    }
+    // The window must not keep a next responder that is gone.
+    removeFromResponderChain(self, _window);
     [_window setWindowController: nil];
     [_window release];
     _window = nil;
@@ -131,12 +144,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     window = [window retain];
 
+    removeFromResponderChain(self, _window);
     [_window setWindowController: nil];
     [_window release];
 
     _window = window;
 
     [_window setWindowController: self];
+    addToResponderChain(self, _window);
     [_window setReleasedWhenClosed: NO];
 
     if (_window)

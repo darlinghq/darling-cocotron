@@ -49,6 +49,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSSystemInfoPanel.h>
 #import <AppKit/NSWindow-Private.h>
+#import <AppKit/NSWindowController.h>
 #import <AppKit/NSWorkspace.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGSServerSPI.h>
@@ -2241,8 +2242,9 @@ static BOOL responderChainContains(id start, id obj) {
     // visits the window's delegate and then the controller's document. Not documented. Evidence: black-box
     // observation on macOS 26.7.3 and 10.14.4 (tier 2): with the default next responder the order is window, window
     // controller, delegate, document; a window whose next responder was replaced reaches the delegate before the
-    // controller. By default -[NSWindow setWindowController:] makes the controller the window's next responder, so
-    // the controller is found by the chain walk above; one that is not in the chain is asked after the delegate.
+    // controller. By default the window controller makes itself the window's next responder (-[NSWindowController
+    // setWindow:]), so the controller is found by the chain walk above; one that is not in the chain is asked after
+    // the delegate.
     // Test: tests/appkit-target-for-action.m
     id delegate = [window delegate];
     NSWindowController *wc = [window windowController];

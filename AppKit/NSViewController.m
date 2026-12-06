@@ -13,12 +13,12 @@
 static NSUInteger linkedViewCount;
 
 // A view's controller is its next responder, and the controller's next responder is what followed the view before
-// (normally its superview; -[NSView _setSuperview:] keeps that up to date).
+// (normally its superview; -[NSView _setSuperview:] keeps that up to date). A view the controller lets go of goes back
+// to that responder; the controller keeps it (observed on macOS 26.7.3 and Mac OS X 10.14.4: after -setView: with an
+// unattached view the controller still continues to the old view's superview).
 static void removeFromResponderChain(NSViewController *controller, NSView *view) {
-    if ([view nextResponder] == controller) {
+    if ([view nextResponder] == controller)
         [view setNextResponder: [controller nextResponder]];
-        [controller setNextResponder: nil];
-    }
 }
 
 static void unlinkView(NSViewController *controller, NSView *view) {
@@ -187,7 +187,8 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
             removeFromResponderChain(previous, _view);
         [_view _setViewController: self];
         if ([_view nextResponder] != self) {
-            [self setNextResponder: [_view nextResponder]];
+            if ([_view nextResponder] != nil)
+                [self setNextResponder: [_view nextResponder]];
             [_view setNextResponder: self];
         }
     }

@@ -4,7 +4,12 @@
 // contract since 10.10): view -> view controller -> superview -> ... -> window -> window controller. An action with
 // no target, sent from a view that has no handler, therefore reaches the controller that manages the view or the
 // window. Before the fix the chain ended at the controller's view (no controller, no window controller reachable).
-// Black-box expectation: -[NSResponder tryToPerform:with:] walks -nextResponder.
+// Black-box expectation: -[NSResponder tryToPerform:with:] walks -nextResponder. Every check below also holds on
+// macOS 26.7.3 and Mac OS X 10.14.4 (built against the 10.14 SDK): the window controller puts itself in the chain
+// (-[NSWindow setWindowController:] does not), it gets the keys of a window that is its own first responder, and
+// -setView: with an unattached view leaves the controller's next responder as it was. Not observed: the last part,
+// where -[NSWindowController setWindow:] puts the controller before a responder the application set after the window,
+// and setWindow: nil takes it out again (our choice).
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -78,7 +83,7 @@ int main(void) {
         NSView *replacement = [[NSView alloc] initWithFrame: NSMakeRect(0, 50, 50, 50)];
         [late setView: replacement];
         CHECK([lateView nextResponder] == host, "the replaced view does not go back to its superview");
-        CHECK([late nextResponder] == nil && [replacement nextResponder] == late, "the new view's chain is wrong");
+        CHECK([late nextResponder] == host && [replacement nextResponder] == late, "the new view's chain is wrong");
 
         // The window controller follows the window; an action from any view of the window reaches it.
         DocController *doc = [[DocController alloc] initWithWindow: window];
@@ -88,23 +93,30 @@ int main(void) {
         CHECK([leaf tryToPerform: @selector(docAction:) with: nil], "an action did not reach the window controller");
         CHECK(doc->pings == 1, "the window controller handled the action %d times", doc->pings);
 
-        // A window that is its own first responder still interprets keys itself when a controller follows it.
+        // A window that is its own first responder passes a key it does not handle to the controller that follows it.
         [window makeFirstResponder: window];
         NSEvent *down = [NSEvent keyEventWithType: NSEventTypeKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
                                       windowNumber: [window windowNumber] context: nil characters: @"p"
                                 charactersIgnoringModifiers: @"p" isARepeat: NO keyCode: 35];
         [window sendEvent: down];
-        CHECK(doc->keys == 0, "a key was forwarded to the window controller (%d)", doc->keys);
+        CHECK(doc->keys == 1, "the key reached the window controller %d times", doc->keys);
 
-        // An application's own responder after the window stays reachable behind the controller.
+        // -[NSWindow setWindowController:] leaves the responder chain alone.
         Tag *tag = [[Tag alloc] init];
         [window setWindowController: nil];
-        CHECK([window nextResponder] == nil, "detaching the controller left a next responder");
+        CHECK([window nextResponder] == doc, "setWindowController: nil changed the window's next responder");
         [window setNextResponder: tag];
         [window setWindowController: doc];
-        CHECK([window nextResponder] == doc && [doc nextResponder] == tag, "controller and application responder out of order");
+        CHECK([window nextResponder] == tag && [doc nextResponder] == nil, "setWindowController: changed the responder chain");
         [window setWindowController: nil];
-        CHECK([window nextResponder] == tag && [doc nextResponder] == nil, "detaching did not restore the application responder");
+        CHECK([window nextResponder] == tag, "setWindowController: nil changed the application responder");
+
+        // The window controller puts itself after the window, before the application's own responder.
+        DocController *second = [[DocController alloc] init];
+        [second setWindow: window];
+        CHECK([window nextResponder] == second && [second nextResponder] == tag, "setWindow: did not put the controller before the application responder");
+        [second setWindow: nil];
+        CHECK([window nextResponder] == tag, "setWindow: nil left the controller in the window's chain");
     }
     printf(failures ? "FAILED\n" : "PASSED\n");
     return failures != 0;
