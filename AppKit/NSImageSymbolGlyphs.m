@@ -150,18 +150,212 @@ static void drawLaptopHeadset(NSRect box, CGFloat line) {
     [[NSBezierPath bezierPathWithRoundedRect: visor xRadius: NSHeight(visor) / 2 yRadius: NSHeight(visor) / 2] fill];
 }
 
+// The part of box between the fractions (x0, y0) and (x1, y1), y up.
+static NSRect part(NSRect box, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1) {
+    return NSMakeRect(NSMinX(box) + x0 * NSWidth(box), NSMinY(box) + y0 * NSHeight(box),
+                      (x1 - x0) * NSWidth(box), (y1 - y0) * NSHeight(box));
+}
+
+static void strokeBox(NSRect rect, CGFloat line) {
+    CGFloat radius = MIN(NSWidth(rect), NSHeight(rect)) / 6.0;
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect: rect xRadius: radius yRadius: radius];
+    [path setLineWidth: line];
+    [path stroke];
+}
+
+static void strokeLine(NSRect box, CGFloat line, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1) {
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, x0, y0)];
+    [path lineToPoint: at(box, x1, y1)];
+    [path stroke];
+}
+
+// A box outline with the part between the fractions filled, the editor layout glyphs.
+static void drawPanel(NSRect box, CGFloat line, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1) {
+    strokeBox(box, line);
+    [NSBezierPath fillRect: part(NSInsetRect(box, line, line), x0, y0, x1, y1)];
+}
+
+static void drawPanelRight(NSRect box, CGFloat line) { drawPanel(box, line, 0.5, 0, 1, 1); }
+static void drawPanelBottom(NSRect box, CGFloat line) { drawPanel(box, line, 0, 0, 1, 0.5); }
+static void drawPanelBottomThird(NSRect box, CGFloat line) { drawPanel(box, line, 0, 0, 1, 0.33); }
+static void drawPanelTopThird(NSRect box, CGFloat line) { drawPanel(box, line, 0, 0.67, 1, 1); }
+
+// The left half filled, the right half cut in two.
+static void drawPanelLeftSplit(NSRect box, CGFloat line) {
+    drawPanel(box, line, 0, 0, 0.5, 1);
+    strokeLine(box, line, 0.5, 0.5, 1, 0.5);
+}
+
+static void drawRectangle(NSRect box, CGFloat line) { strokeBox(part(box, 0, 0.18, 1, 0.82), line); }
+
+static void drawRectangleRows(NSRect box, CGFloat line) {
+    drawRectangle(box, line);
+    strokeLine(box, line, 0, 0.5, 1, 0.5);
+}
+
+// A box with a strip of tabs along its top.
+static void drawTabbar(NSRect box, CGFloat line) {
+    drawRectangle(box, line);
+    strokeLine(box, line, 0, 0.62, 1, 0.62);
+    strokeLine(box, line, 0.2, 0.72, 0.4, 0.72);
+}
+
+static void drawSquareDashed(NSRect box, CGFloat line) {
+    CGFloat dash[] = { line * 1.5, line * 1.5 };
+    CGFloat side = MIN(NSWidth(box), NSHeight(box));
+    NSRect square = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect: square xRadius: side / 6 yRadius: side / 6];
+    [path setLineWidth: line];
+    [path setLineDash: dash count: 2 phase: 0];
+    [path stroke];
+}
+
+static void drawSquareGrid(NSRect box, CGFloat line) {
+    strokeBox(box, line);
+    for (int i = 1; i < 3; i++) {
+        strokeLine(box, line, i / 3.0, 0, i / 3.0, 1);
+        strokeLine(box, line, 0, i / 3.0, 1, i / 3.0);
+    }
+}
+
+// Two boxes, the back one drawn only where the front one does not cover it; extra is 1 for a plus in the front
+// box, 2 for a slash over both.
+static void drawOverlap(NSRect box, CGFloat line, int extra) {
+    NSBezierPath *back = strokePath(line);
+    [back moveToPoint: at(box, 0.3, 0.3)];
+    [back lineToPoint: at(box, 0, 0.3)];
+    [back lineToPoint: at(box, 0, 1)];
+    [back lineToPoint: at(box, 0.7, 1)];
+    [back lineToPoint: at(box, 0.7, 0.7)];
+    [back stroke];
+    strokeBox(part(box, 0.3, 0, 1, 0.7), line);
+    if (extra == 1) {
+        strokeLine(box, line, 0.65, 0.2, 0.65, 0.5);
+        strokeLine(box, line, 0.5, 0.35, 0.8, 0.35);
+    } else if (extra == 2) {
+        strokeLine(box, line, 0, 0, 1, 1);
+    }
+}
+
+static void drawOverlapPlain(NSRect box, CGFloat line) { drawOverlap(box, line, 0); }
+static void drawOverlapPlus(NSRect box, CGFloat line) { drawOverlap(box, line, 1); }
+static void drawOverlapSlash(NSRect box, CGFloat line) { drawOverlap(box, line, 2); }
+
+// A page with lines of text on it (none for a blank page).
+static void drawPage(NSRect box, CGFloat line, int lines) {
+    strokeBox(part(box, 0.15, 0, 0.85, 1), line);
+    for (int i = 0; i < lines; i++)
+        strokeLine(box, line, 0.3, 0.72 - 0.2 * i, 0.7, 0.72 - 0.2 * i);
+}
+
+static void drawPageBlank(NSRect box, CGFloat line) { drawPage(box, line, 0); }
+static void drawPageText(NSRect box, CGFloat line) { drawPage(box, line, 3); }
+
+static void drawClipboard(NSRect box, CGFloat line) {
+    strokeBox(part(box, 0.12, 0, 0.88, 0.88), line);
+    [[NSBezierPath bezierPathWithRoundedRect: part(box, 0.32, 0.8, 0.68, 1) xRadius: line yRadius: line] fill];
+}
+
+static void drawItalic(NSRect box, CGFloat line) {
+    strokeLine(box, line, 0.4, 0.1, 0.6, 0.9);
+    strokeLine(box, line, 0.25, 0.1, 0.5, 0.1);
+    strokeLine(box, line, 0.5, 0.9, 0.75, 0.9);
+}
+
+static void drawUnderline(NSRect box, CGFloat line) {
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, 0.25, 0.95)];
+    [path lineToPoint: at(box, 0.25, 0.5)];
+    [path lineToPoint: at(box, 0.35, 0.32)];
+    [path lineToPoint: at(box, 0.65, 0.32)];
+    [path lineToPoint: at(box, 0.75, 0.5)];
+    [path lineToPoint: at(box, 0.75, 0.95)];
+    [path moveToPoint: at(box, 0.1, 0.08)];
+    [path lineToPoint: at(box, 0.9, 0.08)];
+    [path stroke];
+}
+
+// A capital A spanning the fractions x0 to x1 and height h from the baseline.
+static void strokeLetterA(NSRect box, CGFloat line, CGFloat x0, CGFloat x1, CGFloat height) {
+    NSBezierPath *path = strokePath(line);
+    CGFloat base = 0.08;
+    [path moveToPoint: at(box, x0, base)];
+    [path lineToPoint: at(box, (x0 + x1) / 2, base + height)];
+    [path lineToPoint: at(box, x1, base)];
+    [path moveToPoint: at(box, x0 + (x1 - x0) * 0.22, base + height * 0.38)];
+    [path lineToPoint: at(box, x1 - (x1 - x0) * 0.22, base + height * 0.38)];
+    [path stroke];
+}
+
+static void drawSizeLarger(NSRect box, CGFloat line) {
+    strokeLetterA(box, line, 0, 0.38, 0.45);
+    strokeLetterA(box, line, 0.4, 1, 0.84);
+}
+
+static void drawSizeSmaller(NSRect box, CGFloat line) {
+    strokeLetterA(box, line, 0, 0.6, 0.84);
+    strokeLetterA(box, line, 0.64, 1, 0.45);
+}
+
+static void drawAlignLeft(NSRect box, CGFloat line) {
+    static const CGFloat ends[] = { 1.0, 0.62, 1.0, 0.62 };
+    for (int i = 0; i < 4; i++)
+        strokeLine(box, line, 0, 0.86 - 0.24 * i, ends[i], 0.86 - 0.24 * i);
+}
+
+static void drawAlignHorizontalLeft(NSRect box, CGFloat line) {
+    strokeLine(box, line, 0, 0, 0, 1);
+    [NSBezierPath fillRect: part(box, 0.2, 0.55, 1, 0.85)];
+    [NSBezierPath fillRect: part(box, 0.2, 0.15, 0.65, 0.45)];
+}
+
+// A number sign: two upright bars crossed by two flat ones.
+static void drawNumber(NSRect box, CGFloat line) {
+    strokeLine(box, line, 0.35, 0.05, 0.35, 0.95);
+    strokeLine(box, line, 0.65, 0.05, 0.65, 0.95);
+    strokeLine(box, line, 0.05, 0.35, 0.95, 0.35);
+    strokeLine(box, line, 0.05, 0.65, 0.95, 0.65);
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
+    { "align.horizontal.left", drawAlignHorizontalLeft },
     { "building.columns", drawColumns },
+    { "doc.on.doc", drawOverlapPlain },
+    { "document", drawPageBlank },
+    { "document.on.clipboard", drawClipboard },
+    { "document.on.document", drawOverlapPlain },
     { "eject.fill", drawEjectFill },
     { "folder", drawFolder },
     { "globe", drawNetwork },
+    { "inset.filled.bottomhalf.rectangle", drawPanelBottom },
+    { "inset.filled.bottomthird.square", drawPanelBottomThird },
+    { "inset.filled.lefthalf.topright.bottomright.rectangle", drawPanelLeftSplit },
+    { "inset.filled.righthalf.rectangle", drawPanelRight },
+    { "italic", drawItalic },
     { "macbook.and.vision.pro", drawLaptopHeadset },
     { "network", drawNetwork },
+    { "number", drawNumber },
+    { "plus.rectangle.on.rectangle", drawOverlapPlus },
     { "plus.square", drawPlusSquare },
+    { "plus.square.on.square", drawOverlapPlus },
+    { "rectangle", drawRectangle },
+    { "rectangle.grid.1x2", drawRectangleRows },
+    { "rectangle.on.rectangle.slash", drawOverlapSlash },
+    { "rectangle.topthird.inset.filled", drawPanelTopThird },
     { "safari", drawCompass },
+    { "square.dashed", drawSquareDashed },
+    { "square.grid.3x3", drawSquareGrid },
+    { "square.stack.3d.down.right", drawOverlapPlain },
+    { "tabbar.top.rectangle", drawTabbar },
+    { "text.alignleft", drawAlignLeft },
+    { "text.document", drawPageText },
+    { "textformat.size.larger", drawSizeLarger },
+    { "textformat.size.smaller", drawSizeSmaller },
+    { "underline", drawUnderline },
 };
 
 static GlyphDrawer drawerForName(NSString *name) {

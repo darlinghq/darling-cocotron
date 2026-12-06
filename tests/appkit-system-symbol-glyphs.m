@@ -157,6 +157,58 @@ int main(void) {
         CHECK(clearAround(laptop, 2, 2));
     }
 
+    // Names Darling draws itself for an application that asks for them (not Apple's artwork). Each row lists the
+    // points where the 32 x 32 bitmap has ink, then the points where it has none (the drawing is inset by three
+    // pixels); coordinates are (x, y) from the top left.
+    static const struct {
+        const char *name;
+        int inkCount, clearCount;
+        int points[8][2];
+    } shapes[] = {
+        { "inset.filled.righthalf.rectangle", 2, 1, { {24, 16}, {4, 16}, {10, 16} } },
+        { "inset.filled.bottomhalf.rectangle", 2, 1, { {16, 23}, {16, 4}, {16, 9} } },
+        { "inset.filled.bottomthird.square", 2, 1, { {16, 24}, {16, 4}, {16, 12} } },
+        { "rectangle.topthird.inset.filled", 2, 1, { {16, 8}, {16, 28}, {16, 22} } },
+        { "inset.filled.lefthalf.topright.bottomright.rectangle", 3, 2, { {9, 16}, {23, 16}, {4, 16}, {23, 9}, {23, 23} } },
+        { "rectangle", 2, 2, { {16, 8}, {4, 16}, {16, 16}, {16, 3} } },
+        { "rectangle.grid.1x2", 2, 2, { {16, 16}, {16, 8}, {16, 12}, {16, 3} } },
+        { "tabbar.top.rectangle", 3, 2, { {16, 13}, {11, 10}, {16, 24}, {21, 10}, {16, 20} } },
+        { "square.dashed", 4, 1, { {4, 16}, {28, 16}, {16, 4}, {16, 28}, {16, 16} } },
+        { "square.grid.3x3", 4, 2, { {12, 16}, {20, 16}, {16, 12}, {16, 20}, {7, 7}, {16, 16} } },
+        { "square.stack.3d.down.right", 3, 3, { {28, 20}, {8, 4}, {4, 10}, {6, 26}, {20, 18}, {28, 4} } },
+        { "doc.on.doc", 3, 3, { {28, 20}, {8, 4}, {4, 10}, {6, 26}, {20, 18}, {28, 4} } },
+        { "plus.square.on.square", 3, 2, { {28, 20}, {20, 16}, {17, 20}, {13, 15}, {6, 26} } },
+        { "rectangle.on.rectangle.slash", 2, 2, { {16, 16}, {4, 10}, {22, 26}, {6, 12} } },
+        { "document", 2, 1, { {16, 4}, {7, 16}, {16, 16} } },
+        { "text.document", 3, 2, { {16, 10}, {16, 16}, {16, 21}, {16, 13}, {3, 16} } },
+        { "document.on.clipboard", 3, 2, { {16, 4}, {7, 16}, {24, 16}, {16, 16}, {3, 16} } },
+        { "italic", 3, 2, { {16, 15}, {12, 26}, {20, 6}, {8, 15}, {8, 3} } },
+        { "underline", 4, 2, { {9, 10}, {22, 10}, {16, 21}, {16, 27}, {16, 10}, {16, 24} } },
+        { "textformat.size.larger", 4, 2, { {21, 5}, {14, 26}, {8, 15}, {21, 19}, {5, 5}, {13, 6} } },
+        { "textformat.size.smaller", 3, 2, { {11, 5}, {24, 16}, {4, 26}, {25, 5}, {16, 6} } },
+        { "text.alignleft", 3, 2, { {25, 7}, {10, 13}, {25, 19}, {26, 13}, {26, 25} } },
+        { "align.horizontal.left", 3, 1, { {20, 10}, {14, 21}, {3, 16}, {26, 21} } },
+        { "number", 4, 2, { {12, 5}, {20, 27}, {5, 20}, {26, 12}, {16, 16}, {5, 5} } },
+    };
+    for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
+        NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
+        if (rep == nil) {
+            fprintf(stderr, "FAIL %s: no image\n", shapes[i].name);
+            failures++;
+            continue;
+        }
+        for (int p = 0; p < shapes[i].inkCount + shapes[i].clearCount; p++) {
+            BOOL inked = p < shapes[i].inkCount;
+            int x = shapes[i].points[p][0], y = shapes[i].points[p][1];
+            if (inked ? !inkAround(rep, x, y) : !clearAround(rep, x, y)) {
+                fprintf(stderr, "FAIL %s: expected %s at (%d, %d)\n", shapes[i].name, inked ? "ink" : "no ink", x, y);
+                failures++;
+            }
+        }
+    }
+    CHECK(sameBitmap(render(@"doc.on.doc"), render(@"document.on.document")));
+    CHECK(sameBitmap(render(@"plus.square.on.square"), render(@"plus.rectangle.on.rectangle")));
+
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
     static const char *const variants[][2] = {
