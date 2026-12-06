@@ -84,6 +84,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 @end
 
 @interface NSTableView (NSOutlineViewBindings)
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value;
 - (void) _establishBindingsWithDestinationIfUnbound: (id) destination;
 - (void) _boundValuesChanged;
 @end
@@ -551,6 +552,23 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     [self expandItem: item expandChildren: NO];
 }
 
+// The selection after the rows under the item at itemRow, through lastRow, go away: the rows after them move up, and a
+// selected row under the item selects the item.
+- (NSIndexSet *) _selectionAfterCollapsingRow: (NSInteger) itemRow subtreeEnd: (NSInteger) lastRow {
+    NSIndexSet *selected = [self selectedRowIndexes];
+    NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
+
+    for (NSUInteger row = [selected firstIndex]; row != NSNotFound; row = [selected indexGreaterThanIndex: row]) {
+        if ((NSInteger) row <= itemRow)
+            [result addIndex: row];
+        else if ((NSInteger) row <= lastRow)
+            [result addIndex: itemRow];
+        else
+            [result addIndex: row - (lastRow - itemRow)];
+    }
+    return result;
+}
+
 - (void) collapseItem: (id) item collapseChildren: (BOOL) collapseChildren {
     BOOL collapseThisItem = item != nil;
 
@@ -568,10 +586,23 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
                               object: self
                             userInfo: userInfo];
 
+        NSInteger itemRow = [self rowForItem: item];
+        NSInteger lastRow = itemRow;
+        NSInteger itemLevel = [self levelForItem: item];
+
+        // The rows of the item's descendants follow it.
+        if (itemRow >= 0)
+            while (lastRow + 1 < [self numberOfRows] && [self levelForRow: lastRow + 1] > itemLevel)
+                lastRow++;
+        NSIndexSet *selection = itemRow >= 0 ? [self _selectionAfterCollapsingRow: itemRow subtreeEnd: lastRow] : nil;
+
         retainItem(self, item);
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item, (void *) NO);
 
         [self invalidateRowCache];
+        // Set before the row count is noted: that announces nothing more, as no index is out of range any more.
+        if (selection != nil && ![selection isEqualToIndexSet: [self selectedRowIndexes]])
+            [self _setSelectedRowIndexes: selection];
         [self noteNumberOfRowsChanged];
 
         [[NSNotificationCenter defaultCenter]
