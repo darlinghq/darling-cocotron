@@ -656,6 +656,8 @@ O2ImageCreateWithPNGDataProvider(O2DataProviderRef pngProvider,
 }
 
 O2ImageRef O2ImageCreateWithImageInRect(O2ImageRef self, O2Rect rect) {
+    if (self == NULL)
+        return NULL;
     if (!isfinite(rect.origin.x) || !isfinite(rect.origin.y) ||
         !isfinite(rect.size.width) || !isfinite(rect.size.height))
         return NULL;
