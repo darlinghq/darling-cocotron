@@ -21,11 +21,14 @@
 #import <AppKit/NSTabView.h>
 #import <AppKit/NSTabViewController.h>
 #import <AppKit/NSTabViewItem.h>
+#import <AppKit/NSToolbar.h>
+#import <AppKit/NSToolbarItem.h>
+#import <AppKit/NSWindow.h>
 
 // A tab view controller is the delegate of one NSTabView (which draws no tabs) inside a container view, and keeps it in step
 // with its child view controllers: a tab view item carrying a view controller is that controller's item (the controller is a
 // child of this one), the tab view holds the items and the selection, and the selected item's view is the one shown.
-// The tab style adds a segmented control above or below the tab view.
+// The tab style adds a segmented control above or below the tab view, or a toolbar in the window.
 //
 // QUIRK comments cite the Mac probe P23 (macOS 26.1: ui-dev/runs/p23-tabviewcontroller/p23-out.txt), the only evidence for
 // what the public documentation does not state. Not observed and chosen here: the container's layout, the segmented control's
@@ -40,6 +43,10 @@
         [tabView release];
         [(NSSegmentedControl *) NS_EXTRA(NSTabViewController, self)->_segmentedControl setTarget: nil];
         [NS_EXTRA(NSTabViewController, self)->_segmentedControl release];
+        NSToolbar *toolbar = NS_EXTRA(NSTabViewController, self)->_toolbar;
+        if ([toolbar delegate] == self)
+            [toolbar setDelegate: nil];
+        [toolbar release];
     }
     NS_EXTRA_FREE(NSTabViewController, self);
     [super dealloc];
@@ -346,10 +353,74 @@
     if ([self canPropagateSelectedChildViewControllerTitle] && title != nil)
         [self setTitle: title];
     [self _syncSegmentedControl];
+    NSToolbar *toolbar = NS_EXTRA(NSTabViewController, self)->_toolbar;
+    if (toolbar != nil && item != nil)
+        [toolbar setSelectedItemIdentifier: [self _toolbarIdentifierForItem: item]];
 }
 
 - (void) tabViewDidChangeNumberOfTabViewItems: (NSTabView *) tabView {
     [self _syncSegmentedControl];
+}
+
+// Toolbar tabs: one selectable item per tab view item, identified by the item's identifier when that is a string. In the toolbar
+// style a window that shows the view gets a toolbar with these items unless it has one.
+- (NSString *) _toolbarIdentifierForItem: (NSTabViewItem *) item {
+    id identifier = [item identifier];
+    if ([identifier isKindOfClass: [NSString class]] && [identifier length] > 0)
+        return identifier;
+    return [NSString stringWithFormat: @"%p", item];
+}
+
+- (NSArray *) toolbarSelectableItemIdentifiers: (NSToolbar *) toolbar {
+    NSMutableArray *identifiers = [NSMutableArray array];
+    for (NSTabViewItem *item in [[self tabView] tabViewItems])
+        [identifiers addObject: [self _toolbarIdentifierForItem: item]];
+    return identifiers;
+}
+
+- (NSArray *) toolbarAllowedItemIdentifiers: (NSToolbar *) toolbar {
+    return [self toolbarSelectableItemIdentifiers: toolbar];
+}
+
+- (NSArray *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar {
+    return [self toolbarSelectableItemIdentifiers: toolbar];
+}
+
+- (NSToolbarItem *) toolbar: (NSToolbar *) toolbar
+      itemForItemIdentifier: (NSString *) identifier
+  willBeInsertedIntoToolbar: (BOOL) flag {
+    for (NSTabViewItem *item in [[self tabView] tabViewItems]) {
+        if ([[self _toolbarIdentifierForItem: item] isEqual: identifier]) {
+            NSToolbarItem *toolbarItem = [[[NSToolbarItem alloc] initWithItemIdentifier: identifier] autorelease];
+            [toolbarItem setLabel: [item label] ?: @""];
+            [toolbarItem setTarget: self];
+            [toolbarItem setAction: @selector(_selectTabForToolbarItem:)];
+            return toolbarItem;
+        }
+    }
+    return nil;
+}
+
+- (void) _selectTabForToolbarItem: (NSToolbarItem *) sender {
+    for (NSTabViewItem *item in [[self tabView] tabViewItems])
+        if ([[self _toolbarIdentifierForItem: item] isEqual: [sender itemIdentifier]]) {
+            [[self tabView] selectTabViewItem: item];
+            return;
+        }
+}
+
+- (void) viewWillAppear {
+    [super viewWillAppear];
+    NSWindow *window = [[self view] window];
+    if ([self tabStyle] == NSTabViewControllerTabStyleToolbar && window != nil && [window toolbar] == nil) {
+        NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier: @"NSTabViewControllerToolbar"];
+        [toolbar setDelegate: self];
+        NS_EXTRA(NSTabViewController, self)->_toolbar = toolbar;
+        [window setToolbar: toolbar];
+        NSTabViewItem *selected = [[self tabView] selectedTabViewItem];
+        if (selected != nil)
+            [toolbar setSelectedItemIdentifier: [self _toolbarIdentifierForItem: selected]];
+    }
 }
 
 @end

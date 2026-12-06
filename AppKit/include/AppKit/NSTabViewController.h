@@ -22,6 +22,7 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSTabView.h>
+#import <AppKit/NSToolbar.h>
 
 @class NSTabViewItem;
 
@@ -35,11 +36,12 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
 };
 
 // Legacy ObjC ABI (i386): instance size must stay Apple's; new state goes to the extra struct.
-@interface NSTabViewController : NSViewController <NSTabViewDelegate> {
+@interface NSTabViewController : NSViewController <NSTabViewDelegate, NSToolbarDelegate> {
     NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 8)
     NS_EXTRA_IVARS_BEGIN(NSTabViewController)
         NSTabView *_tabView;
         NSView *_segmentedControl; // an NSSegmentedControl, in the styles that have one
+        NSToolbar *_toolbar;       // the toolbar of the toolbar style, once the view is in a window
         NSTabViewControllerTabStyle _tabStyle;
         NSViewControllerTransitionOptions _transitionOptions;
         BOOL _transitionOptionsSet;     // the zeroed struct has to read as the default
