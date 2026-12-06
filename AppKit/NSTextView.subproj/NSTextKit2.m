@@ -47,24 +47,36 @@ static const char textLayoutManagerKey;
 }
 
 // The TextKit 2 objects of a view that asked for them, made on first use. nil for other views, and when UIFoundation cannot
-// adopt the view's layout manager.
+// adopt the view's layout manager. They are the view's for good: when the view's container or text storage has been replaced
+// since, the same objects are pointed at the new ones, so a client that holds them does not see the old container.
 - (void) _makeTextKit2ObjectsIfNeeded {
     if (objc_getAssociatedObject(self, &textKit2RequestedKey) == nil)
         return;
-    NSTextLayoutManager *existing = objc_getAssociatedObject(self, &textLayoutManagerKey);
-    NSTextContentStorage *existingContent = objc_getAssociatedObject(self, &textContentStorageKey);
-    // Made again when the view's container or text storage has been replaced since.
-    if (existing != nil && [existing textContainer] == [self textContainer] && [existingContent textStorage] == [self textStorage])
+    NSTextLayoutManager *layoutManager = objc_getAssociatedObject(self, &textLayoutManagerKey);
+    NSTextContentStorage *contentStorage = objc_getAssociatedObject(self, &textContentStorageKey);
+    if (layoutManager == nil) {
+        layoutManager = [[[NSTextLayoutManager alloc] init] autorelease];
+        if (![layoutManager respondsToSelector: @selector(_adoptLayoutManager:textContainer:)])
+            return;
+        contentStorage = [[[NSTextContentStorage alloc] init] autorelease];
+        [layoutManager _adoptLayoutManager: [self layoutManager] textContainer: [self textContainer]];
+        [contentStorage setTextStorage: [self textStorage]];
+        [contentStorage addTextLayoutManager: layoutManager];
+        objc_setAssociatedObject(self, &textContentStorageKey, contentStorage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, &textLayoutManagerKey, layoutManager, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
-    NSTextLayoutManager *layoutManager = [[[NSTextLayoutManager alloc] init] autorelease];
-    if (![layoutManager respondsToSelector: @selector(_adoptLayoutManager:textContainer:)])
-        return;
-    NSTextContentStorage *contentStorage = [[[NSTextContentStorage alloc] init] autorelease];
-    [layoutManager _adoptLayoutManager: [self layoutManager] textContainer: [self textContainer]];
-    [contentStorage setTextStorage: [self textStorage]];
-    [contentStorage addTextLayoutManager: layoutManager];
-    objc_setAssociatedObject(self, &textContentStorageKey, contentStorage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(self, &textLayoutManagerKey, layoutManager, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if ([layoutManager textContainer] != [self textContainer])
+        [layoutManager _adoptLayoutManager: [self layoutManager] textContainer: [self textContainer]];
+    if ([contentStorage textStorage] != [self textStorage])
+        [contentStorage setTextStorage: [self textStorage]];
+}
+
+// For -setTextContainer: (which -replaceTextContainer: calls): a view that has TextKit 2 objects points them at the new
+// container now, instead of leaving them to the next accessor call.
+- (void) _updateTextKit2ObjectsForReplacedContainer {
+    if (objc_getAssociatedObject(self, &textLayoutManagerKey) != nil)
+        [self _makeTextKit2ObjectsIfNeeded];
 }
 
 - (NSTextLayoutManager *) textLayoutManager {

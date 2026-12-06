@@ -85,6 +85,7 @@ NSString *const NSTouchBarItemIdentifierTextList =
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
 - (void) _updateTypingAttributes;
+- (void) _updateTextKit2ObjectsForReplacedContainer; // NSTextKit2.m
 - (void) _setDefaultSettings;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
@@ -668,6 +669,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
             NS_EXTRA(NSTextView, self)->_ownsTextStorage = NO;
         }
         NS_EXTRA(NSTextView, self)->_textStorage = [[NS_EXTRA(NSTextView, self)->_textContainer layoutManager] textStorage];
+        [self _updateTextKit2ObjectsForReplacedContainer];
     }
 }
 
