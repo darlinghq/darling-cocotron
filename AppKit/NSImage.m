@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEPSImageRep.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSWorkspace.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSApplication.h>
@@ -455,6 +456,19 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
         image = [self _drawnTemplateNamed: name];
     if (image == nil)
         image = NSImageSystemTemplateNamed(name);
+
+    // Private system image name: the icon of an executable file, which is the workspace's icon for the Unix
+    // executable type, looked up when first asked for and kept, so the same image comes back every time.
+    // Provenance: the name was seen at run time, in an application's own assertion text and in our imageNamed:
+    // log; the behaviour is inferred from the name and the public executable-file icon (tier: name only).
+    if (image == nil && [name isEqualToString: @"NSExecutableBinary"]) {
+        static NSImage *executableBinaryIcon;
+        @synchronized([NSImage class]) {
+            if (executableBinaryIcon == nil)
+                executableBinaryIcon = [[[NSWorkspace sharedWorkspace] iconForFileType: @"public.unix-executable"] retain];
+            image = executableBinaryIcon;
+        }
+    }
 
     // Cocoa AppKit always returns the same shared cached image
     return image;
