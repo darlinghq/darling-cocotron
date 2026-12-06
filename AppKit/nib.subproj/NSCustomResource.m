@@ -42,7 +42,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
-// Writes the keys -initWithCoder: reads; a value the resource does not have is left out.
+// A value the resource does not have is left out, as an archive made without it.
 - (void) encodeWithCoder: (NSCoder *) coder {
     if ([coder allowsKeyedCoding]) {
         if (_className != nil)
