@@ -33,6 +33,7 @@
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2ImageSource_JPEG.h>
+#import <Onyx2D/O2ImageSource_PNG.h>
 #import <Onyx2D/O2Surface.h>
 
 @implementation O2Image
@@ -447,13 +448,21 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     return image;
 }
 
-- initWithPNGDataProvider: (O2DataProvider *) jpegProvider
+- initWithPNGDataProvider: (O2DataProvider *) pngProvider
                    decode: (const O2Float *) decode
               interpolate: (BOOL) interpolate
           renderingIntent: (O2ColorRenderingIntent) renderingIntent
 {
-    O2UnimplementedMethod();
-    return nil;
+    [self release];
+    O2ImageSource_PNG *source = [[O2ImageSource_PNG alloc] initWithDataProvider: pngProvider
+                                                                        options: nil];
+    O2Image *image = (O2Image *) [source createImageAtIndex: 0 options: NULL];
+    [source release];
+    if (image != nil) {
+        image->_interpolate = interpolate;
+        image->_renderingIntent = renderingIntent;
+    }
+    return image;
 }
 
 - initMaskWithWidth: (size_t) width
