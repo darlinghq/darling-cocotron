@@ -19,34 +19,147 @@
 
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSView.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+@class NSGridView, NSGridRow, NSGridColumn, NSGridCell;
+
+typedef NS_ENUM(NSInteger, NSGridCellPlacement) {
+    NSGridCellPlacementInherited = 0,
+    NSGridCellPlacementNone = 1,
+    NSGridCellPlacementLeading = 2,
+    NSGridCellPlacementTop = NSGridCellPlacementLeading,
+    NSGridCellPlacementTrailing = 3,
+    NSGridCellPlacementBottom = NSGridCellPlacementTrailing,
+    NSGridCellPlacementCenter = 4,
+    NSGridCellPlacementFill = 5,
+};
+
+typedef NS_ENUM(NSInteger, NSGridRowAlignment) {
+    NSGridRowAlignmentInherited = 0,
+    NSGridRowAlignmentNone = 1,
+    NSGridRowAlignmentFirstBaseline = 2,
+    NSGridRowAlignmentLastBaseline = 3,
+};
+
+// A row's height or a column's width that is this value fits the content views.
 APPKIT_EXPORT const CGFloat NSGridViewSizeForContent;
 
+// A grid view arranges the content views of its cells in rows and columns. It sets their frames
+// itself, in -layout and when its size changes; it does not use constraints.
 @interface NSGridView : NSView <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 48)
+    NSMutableArray *_gridRows;
+    NSMutableArray *_gridColumns;
+    NSGridCellPlacement _xPlacement, _yPlacement;
+    NSGridRowAlignment _rowAlignment;
+    CGFloat _rowSpacing, _columnSpacing;
+    NSSize _naturalSize;
+    BOOL _arranging;
+    NS_LEGACY_IVAR_PAD(_NSGridViewReserved, 11)
 }
-- (instancetype) initWithCoder: (NSCoder *) coder;
-- (void) encodeWithCoder: (NSCoder *) coder;
-@end
 
-@interface NSGridCell : NSObject <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 44)
-}
-- (instancetype) initWithCoder: (NSCoder *) coder;
-- (void) encodeWithCoder: (NSCoder *) coder;
-@end
++ (instancetype) gridViewWithNumberOfColumns: (NSInteger) columnCount rows: (NSInteger) rowCount;
++ (instancetype) gridViewWithViews: (NSArray<NSArray<NSView *> *> *) rows;
 
-@interface NSGridColumn : NSObject <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSGridColumnReserved, 44)
-}
+@property(readonly) NSInteger numberOfRows;
+@property(readonly) NSInteger numberOfColumns;
+
+- (NSGridRow *) rowAtIndex: (NSInteger) index;
+- (NSInteger) indexOfRow: (NSGridRow *) row;
+- (NSGridColumn *) columnAtIndex: (NSInteger) index;
+- (NSInteger) indexOfColumn: (NSGridColumn *) column;
+- (NSGridCell *) cellAtColumnIndex: (NSInteger) columnIndex rowIndex: (NSInteger) rowIndex;
+- (nullable NSGridCell *) cellForView: (NSView *) view;
+
+- (NSGridRow *) addRowWithViews: (NSArray<NSView *> *) views;
+- (NSGridRow *) insertRowAtIndex: (NSInteger) index withViews: (NSArray<NSView *> *) views;
+- (void) moveRowAtIndex: (NSInteger) fromIndex toIndex: (NSInteger) toIndex;
+- (void) removeRowAtIndex: (NSInteger) index;
+
+- (NSGridColumn *) addColumnWithViews: (NSArray<NSView *> *) views;
+- (NSGridColumn *) insertColumnAtIndex: (NSInteger) index withViews: (NSArray<NSView *> *) views;
+- (void) moveColumnAtIndex: (NSInteger) fromIndex toIndex: (NSInteger) toIndex;
+- (void) removeColumnAtIndex: (NSInteger) index;
+
+@property NSGridCellPlacement xPlacement;
+@property NSGridCellPlacement yPlacement;
+@property NSGridRowAlignment rowAlignment;
+@property CGFloat rowSpacing;
+@property CGFloat columnSpacing;
+
+- (void) mergeCellsInHorizontalRange: (NSRange) hRange verticalRange: (NSRange) vRange;
+
 - (instancetype) initWithCoder: (NSCoder *) coder;
 - (void) encodeWithCoder: (NSCoder *) coder;
 @end
 
 @interface NSGridRow : NSObject <NSCoding> {
-    NS_LEGACY_IVAR_PAD(_NSGridRowReserved, 52)
+    NSGridView *_gridView;
+    NSMutableArray *_cells;
+    CGFloat _height, _topPadding, _bottomPadding;
+    NSGridCellPlacement _yPlacement;
+    NSGridRowAlignment _rowAlignment;
+    BOOL _hidden;
+    NS_LEGACY_IVAR_PAD(_NSGridRowReserved, 23)
 }
+@property(nullable, readonly, assign) NSGridView *gridView;
+@property(readonly) NSInteger numberOfCells;
+- (NSGridCell *) cellAtIndex: (NSInteger) index;
+@property NSGridCellPlacement yPlacement;
+@property NSGridRowAlignment rowAlignment;
+@property CGFloat height;
+@property CGFloat topPadding;
+@property CGFloat bottomPadding;
+@property(getter=isHidden) BOOL hidden;
+- (void) mergeCellsInRange: (NSRange) range;
 - (instancetype) initWithCoder: (NSCoder *) coder;
 - (void) encodeWithCoder: (NSCoder *) coder;
 @end
+
+@interface NSGridColumn : NSObject <NSCoding> {
+    NSGridView *_gridView;
+    CGFloat _width, _leadingPadding, _trailingPadding;
+    NSGridCellPlacement _xPlacement;
+    BOOL _hidden;
+    NS_LEGACY_IVAR_PAD(_NSGridColumnReserved, 23)
+}
+@property(nullable, readonly, assign) NSGridView *gridView;
+@property(readonly) NSInteger numberOfCells;
+- (NSGridCell *) cellAtIndex: (NSInteger) index;
+@property NSGridCellPlacement xPlacement;
+@property CGFloat width;
+@property CGFloat leadingPadding;
+@property CGFloat trailingPadding;
+@property(getter=isHidden) BOOL hidden;
+- (void) mergeCellsInRange: (NSRange) range;
+- (instancetype) initWithCoder: (NSCoder *) coder;
+- (void) encodeWithCoder: (NSCoder *) coder;
+@end
+
+@interface NSGridCell : NSObject <NSCoding> {
+    NSGridRow *_row;
+    NSGridColumn *_column;
+    NSView *_contentView;
+    NSGridCellPlacement _xPlacement, _yPlacement;
+    NSGridRowAlignment _rowAlignment;
+    NSInteger _columnSpan, _rowSpan;
+    NSArray *_customPlacementConstraints;
+    BOOL _hiddenByGrid;
+    NS_LEGACY_IVAR_PAD(_NSGridCellReserved, 7)
+}
+// The row and column of the cell's top-leading corner.
+@property(nullable, readonly, assign) NSGridRow *row;
+@property(nullable, readonly, assign) NSGridColumn *column;
+@property(nullable, strong) NSView *contentView;
+@property(class, readonly, strong) NSView *emptyContentView;
+@property NSGridCellPlacement xPlacement;
+@property NSGridCellPlacement yPlacement;
+@property NSGridRowAlignment rowAlignment;
+@property(copy) NSArray<NSLayoutConstraint *> *customPlacementConstraints;
+- (instancetype) initWithCoder: (NSCoder *) coder;
+- (void) encodeWithCoder: (NSCoder *) coder;
+@end
+
+NS_ASSUME_NONNULL_END
