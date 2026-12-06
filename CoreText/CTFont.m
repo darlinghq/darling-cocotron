@@ -2044,6 +2044,7 @@ CGFloat CTFontGetAccessibilityBoldWeightOfWeight(CGFloat weight)
     return weight;
 }
 
+#ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
 CGSize CTFontShapeGlyphs(CTFontRef font, CGGlyph glyphs[], CGSize advances[],
                          CGPoint origins[], CFIndex indexes[], const UniChar chars[],
                          CFIndex count, CTFontShapeOptions options, CFStringRef language,
@@ -2078,6 +2079,7 @@ CGSize CTFontShapeGlyphs(CTFontRef font, CGGlyph glyphs[], CGSize advances[],
     }
     return CGSizeZero;
 }
+#endif
 
 CGFloat CTFontGetWeight(CTFontRef font)
 {

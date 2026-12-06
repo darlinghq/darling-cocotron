@@ -227,6 +227,7 @@ CORETEXT_EXPORT CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef
 // accessibility setting is on.
 CORETEXT_EXPORT CGFloat CTFontGetAccessibilityBoldWeightOfWeight(CGFloat weight);
 
+#ifdef __BLOCKS__
 // Shapes glyphs in place: count glyphs (with their advances, origins and
 // string indexes) for the characters chars. Returns the initial advance, the
 // offset of the first glyph's origin from the start of the text. handler lets
@@ -236,6 +237,7 @@ CORETEXT_EXPORT CGSize CTFontShapeGlyphs(CTFontRef font, CGGlyph glyphs[], CGSiz
                                          CGPoint origins[], CFIndex indexes[], const UniChar chars[],
                                          CFIndex count, CTFontShapeOptions options, CFStringRef language,
                                          void (^handler)(CFRange, CGGlyph **, CGSize **, CGPoint **, CFIndex **));
+#endif
 
 CORETEXT_EXPORT CGFloat CTFontGetWeight(CTFontRef font);
 CORETEXT_EXPORT CFCharacterSetRef CTFontCopySystemUIFontExcessiveLineHeightCharacterSet(void);
