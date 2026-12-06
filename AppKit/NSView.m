@@ -2145,7 +2145,13 @@ static int setWindowDepth;
     [_window invalidateCursorRectsForView: self]; // this also invalidates
                                                   // tracking areas
 
-    [self setNextResponder: superview];
+    // A view's controller sits between the view and its superview in the responder chain (-[NSViewController setView:]
+    // puts it there), so it is the controller that follows the superview.
+    NSViewController *controller = NS_EXTRA(NSView, self)->_viewController;
+    if (controller != nil && [self nextResponder] == controller)
+        [controller setNextResponder: superview];
+    else
+        [self setNextResponder: superview];
 }
 
 - (void) _insertSubview: (NSView *) view atIndex: (NSInteger) index {

@@ -2030,6 +2030,9 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setWindowController: (NSWindowController *) value {
+    // The responder chain is left alone: the window controller puts itself after the window (-[NSWindowController
+    // setWindow:]). Observed on macOS 26.7.3 and Mac OS X 10.14.4: setWindowController: nil leaves the controller as
+    // the window's next responder, and setWindowController: on a window with another next responder does not insert it.
     objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, value);
     /*
       Cocoa does not setReleasedWhenClosed: NO when setWindowController: is
@@ -4703,9 +4706,16 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     if ([self performKeyEquivalent: event])
         return;
     // A window that is its own first responder passes a key it does not handle along the responder chain
-    // (an application can put its own responder after the window).
-    if ([self nextResponder] != nil)
-        [[self nextResponder] keyDown: event];
+    // (an application can put its own responder after the window), the window controller included: a controller
+    // that implements -keyDown: gets the key (observed on macOS 26.7.3 and Mac OS X 10.14.4). One that does not
+    // would only pass it on, so it is skipped, and a window whose chain ends there interprets the key itself
+    // (Tab moves along the key view loop) as a window without a next responder does.
+    NSResponder *next = [self nextResponder];
+    if (next != nil && next == (NSResponder *) [self windowController] &&
+        [next methodForSelector: @selector(keyDown:)] == [NSResponder instanceMethodForSelector: @selector(keyDown:)])
+        next = [next nextResponder];
+    if (next != nil)
+        [next keyDown: event];
     else
         [self interpretKeyEvents: [NSArray arrayWithObject: event]];
 }

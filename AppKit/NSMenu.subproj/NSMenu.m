@@ -144,10 +144,29 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
     return frame;
 }
 
+// The views menus are presented from, by menu (neither retained: a view outlives the presentation it makes).
+// Pop-up presentations run on the main thread.
+// Provenance: the selector name -_presentingView was observed at run time by our own does-not-recognize-selector hook
+// in a guest app; the behaviour is inferred from the public API only (rung 5 name, rung 3 inference).
+static CFMutableDictionaryRef presentingViews;
+
+static void setPresentingView(NSMenu *menu, NSView *view) {
+    if (view == nil) {
+        if (presentingViews != NULL)
+            CFDictionaryRemoveValue(presentingViews, menu);
+        return;
+    }
+    if (presentingViews == NULL)
+        presentingViews = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    CFDictionarySetValue(presentingViews, menu, view);
+}
+
 + (void) popUpContextMenu: (NSMenu *) menu
                 withEvent: (NSEvent *) event
                   forView: (NSView *) view
 {
+    // From before the first validation (-menuNeedsUpdate:, -validateMenuItem:) until the menu window has closed.
+    setPresentingView(menu, view);
     [menu update];
     if ([[menu itemArray] count] > 0) {
         NSPoint point = [event locationInWindow];
@@ -168,6 +187,7 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
         item = [menuView trackForEvent: event];
 
         [menuWindow close];
+        setPresentingView(menu, nil);
 
         [view didCloseMenu: menu withEvent: event];
 
@@ -181,6 +201,7 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
                 [NSApp sendAction: [item action] to: [item target] from: item];
         }
     }
+    setPresentingView(menu, nil);
 }
 
 // Shows the menu as a pop-up menu and tracks it until an item is chosen or
@@ -204,11 +225,14 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
     // notification come from the tracking that follows.
     id session = _NSMenuTrackingBegin(self);
 
+    // From before the first validation until the menu window has closed.
+    setPresentingView(self, view);
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSMenuDidBeginTrackingNotification
                           object: self];
     [self _updateWithoutSubmenus];
     if ([self numberOfItems] == 0) {
+        setPresentingView(self, nil);
         _NSMenuTrackingEnd(session);
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSMenuDidEndTrackingNotification
@@ -247,6 +271,7 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
 
     // Cancelled from the delegate: nothing was shown.
     if (_NSMenuTrackingCancelRequested(session)) {
+        setPresentingView(self, nil);
         [menuWindow release];
         _NSMenuTrackingEnd(session);
         [[NSNotificationCenter defaultCenter]
@@ -288,6 +313,7 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
     NSMenuItem *chosen = [menuView _trackForEvent: start session: session];
 
     [menuWindow close];
+    setPresentingView(self, nil);
 
     if (chosen == nil)
         return NO;
@@ -300,6 +326,10 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
     else
         [NSApp sendAction: [chosen action] to: [chosen target] from: chosen];
     return YES;
+}
+
+- (NSView *) _presentingView {
+    return presentingViews != NULL ? (NSView *) CFDictionaryGetValue(presentingViews, self) : nil;
 }
 
 // Ends the tracking of this menu, when it is the menu being tracked (a pop-up
@@ -429,6 +459,7 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
     [NS_EXTRA(NSMenu, self)->_appearance release];
     [NS_EXTRA(NSMenu, self)->_font release];
     NS_EXTRA_FREE(NSMenu, self);
+    setPresentingView(self, nil);
     [super dealloc];
 }
 
