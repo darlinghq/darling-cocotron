@@ -39,7 +39,7 @@ const CGFloat NSGridViewSizeForContent = -1;
 - (void) _dropContent;
 @end
 
-// What the grid view remembers per content view (see NaturalSize): the size it took and the size it gave.
+// What the grid view remembers per cell, until its content view changes (see NaturalSize): the size it took and the size it gave.
 static const char naturalSizesKey;
 
 static NSView *EmptyContentView(void) {
@@ -136,14 +136,23 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     [old release];
 }
 
+// A grid view's cell holds the views that are its direct subviews; a view inside a content view
+// is not one.
+- (BOOL) _isContentOfAnotherCell: (NSView *) view {
+    NSView *parent = [view superview];
+    NSGridCell *owner = [parent isKindOfClass: [NSGridView class]] ? [(NSGridView *) parent cellForView: view] : nil;
+
+    return owner != nil && owner != self && [owner contentView] == view;
+}
+
 // The empty content view stands for "no content": it is never made a subview.
 - (void) setContentView: (NSView *) view {
     NSGridView *grid = [_row gridView];
 
     if (view == _contentView)
         return;
-    if (view != nil && view != EmptyContentView() && [grid cellForView: view] != nil)
-        [NSException raise: NSInvalidArgumentException format: @"%@ is the content view of another cell of %@", view, grid];
+    if ([self _isContentOfAnotherCell: view])
+        [NSException raise: NSInvalidArgumentException format: @"%@ is the content view of another cell", view];
     [self _dropContent];
     _contentView = [view retain];
     if (view != nil && view != EmptyContentView() && grid != nil && [view superview] != grid)
@@ -379,7 +388,7 @@ static NSGridRowAlignment ResolveAlignment(NSGridCell *cell, NSGridRow *row, NSG
 
 // What a view would take on its own: its intrinsic size, or for a dimension without one the frame
 // the view had before the grid view first set it (a view's frame says nothing else once the grid view
-// has stretched it). The grid view remembers, per cell, the size it took and the size it gave.
+// has stretched it). The grid view remembers, per cell and content view, the size it took and the size it gave.
 static NSSize NaturalSize(NSGridCell *cell) {
     NSView *view = [cell contentView];
     NSSize intrinsic = [view intrinsicContentSize], frame = [view frame].size;
@@ -604,10 +613,16 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
             if ([cell row] == row)
                 [self _setContentOfCell: cell toView: [views objectAtIndex: column]];
         }
+    } @catch (NSException *exception) {
+        NSInteger at = [self indexOfRow: row];
+
+        if (at != NSNotFound)
+            [self removeRowAtIndex: at];
+        @throw;
     } @finally {
         _arranging = wasArranging;
+        [self _arrangementChanged];
     }
-    [self _arrangementChanged];
     return row;
 }
 
@@ -676,10 +691,16 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
             if (row < (NSInteger) [views count] && [cell column] == column)
                 [self _setContentOfCell: cell toView: [views objectAtIndex: row]];
         }
+    } @catch (NSException *exception) {
+        NSInteger at = [self indexOfColumn: column];
+
+        if (at != NSNotFound)
+            [self removeColumnAtIndex: at];
+        @throw;
     } @finally {
         _arranging = wasArranging;
+        [self _arrangementChanged];
     }
-    [self _arrangementChanged];
     return column;
 }
 
