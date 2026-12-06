@@ -1224,6 +1224,19 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     if (_bitmapFormat & NSFloatingPointSamplesBitmapFormat)
         result |= kCGBitmapFloatComponents;
 
+    // Samples of 16 and 32 bits are stored (and read by -getPixel:atX:y:) in host byte order, which the default byte
+    // order of an image does not say. The planes of a rep made from an image are a copy of its bytes (see
+    // -createBitmapIfNeeded), so they keep that image's byte order.
+    size_t bitsPerSample = _bitsPerSample ? _bitsPerSample : (_samplesPerPixel ? _bitsPerPixel / _samplesPerPixel : 0);
+    if (bitsPerSample == 16 || bitsPerSample == 32) {
+        CGImageRef source = NS_EXTRA(NSBitmapImageRep, self)->_cgImage;
+
+        if (source != NULL)
+            result |= CGImageGetBitmapInfo(source) & kCGBitmapByteOrderMask;
+        else
+            result |= bitsPerSample == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Host;
+    }
+
     return result;
 }
 
