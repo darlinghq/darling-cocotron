@@ -1062,9 +1062,19 @@ void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CF
         const CFIndex *indices = CTRunGetStringIndicesPtr(run);
         CFIndex count = CTRunGetGlyphCount(run);
         for (CFIndex index = 0; !stop && index < count; ++index) {
-            // A glyph without advance (a mark of the cluster before it, or a line separator) has no caret of its own.
-            if (advances[index].width <= 0)
+            // A glyph without advance is a mark of the cluster before it or a line separator. The separator is a character of
+            // the line, so it gets a caret offset: on its leading edge, where the text before it ends and where an insertion
+            // point before the line break goes (an empty line has no other). Its trailing edge is on the next line, so none
+            // is reported. The LF of a CR LF pair is not a position of its own.
+            // Test: tests/coretext-line-separator-caret.m
+            if (advances[index].width <= 0) {
+                CFIndex at = indices[index];
+                bool afterCarriageReturn = at > 0 && CFStringGetCharacterAtIndex(characters, at) == 0x000A &&
+                                           CFStringGetCharacterAtIndex(characters, at - 1) == 0x000D;
+                if (isLineSeparator(CFStringGetCharacterAtIndex(characters, at)) && !afterCarriageReturn)
+                    block(positions[index].x, at, true, &stop);
                 continue;
+            }
             // QUIRK: the trailing edge reports the index of the last UTF-16 unit of the character cluster
             // (the combining mark of "e" + U+0301), the leading edge the first. Not documented.
             // Evidence: black-box calls on macOS 26.7.3 (tier 2): "ab e" + U+0301 + "f" reports index 3 for the
