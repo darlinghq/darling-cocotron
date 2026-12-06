@@ -81,8 +81,9 @@ NSString *const NSTouchBarItemIdentifierTextList =
 @end
 
 @interface NSTextView ()
-// NSTextKit2.m: a view that uses TextKit 2 draws from its text layout manager; NO for other views.
+// NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect;
+- (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
 - (NSUInteger) _linkedCharacterIndexAtPoint: (NSPoint) point;
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
@@ -1153,6 +1154,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 - (NSRect) _viewRectForCharacterRange: (NSRange) range {
     NSPoint origin = [self textContainerOrigin];
     NSRect result;
+
+    if ([self _textLayoutManagerViewRect: &result forCharacterRange: range])
+        return result;
 
     if (range.length == 0) {
         if (range.location >= [NS_EXTRA(NSTextView, self)->_textStorage length]) {

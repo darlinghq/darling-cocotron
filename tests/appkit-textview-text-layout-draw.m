@@ -1,7 +1,8 @@
 /*
  * A text view made with +textViewUsingTextLayoutManager: YES draws through its text layout manager: the layout fragments that
  * intersect the dirty rectangle (found by the viewport layout controller) draw themselves, so the layout manager's rendering
- * attributes (the temporary colours of a source editor), underlines and strikethroughs show. A text view made the usual way, or
+ * attributes (the temporary colours of a source editor), underlines and strikethroughs show; the selection is highlighted from the
+ * layout manager's selection segments, and the insertion point is where its segment is. A text view made the usual way, or
  * for TextKit 1, draws as before. The view is rendered into a bitmap and its pixels are counted. Before this change the view drew
  * with its TextKit 1 layout manager, which knows nothing of rendering attributes.
  * The TextKit 2 API is declared here because the SDK headers the test is built with do not have it.
@@ -13,6 +14,10 @@
 
 @interface NSTextLayoutManager (TestRendering)
 - (void)setRenderingAttributes:(NSDictionary *)renderingAttributes forTextRange:(NSTextRange *)textRange;
+- (void)enumerateTextSegmentsInRange:(NSTextRange *)textRange
+                                type:(NSInteger)type
+                             options:(NSUInteger)options
+                          usingBlock:(BOOL (^)(NSTextRange *range, CGRect frame, CGFloat baseline, NSTextContainer *container))block;
 @end
 
 static int failures;
@@ -57,6 +62,7 @@ static NSBitmapImageRep *render(NSTextView *view)
 
 typedef BOOL (^Match)(CGFloat r, CGFloat g, CGFloat b);
 static Match redInk = ^BOOL(CGFloat r, CGFloat g, CGFloat b) { return r > 0.6 && r - g > 0.25 && fabs(g - b) < 0.15; };
+static Match greenFill = ^BOOL(CGFloat r, CGFloat g, CGFloat b) { return g > 0.8 && r < 0.4 && b < 0.4; };
 static Match darkInk = ^BOOL(CGFloat r, CGFloat g, CGFloat b) { return r < 0.4 && g < 0.4 && b < 0.4; };
 static Match anyInk = ^BOOL(CGFloat r, CGFloat g, CGFloat b) { return r < 0.8 || g < 0.8 || b < 0.8; };
 
@@ -87,6 +93,7 @@ int main(void)
         ascent = CTFontGetAscent((CTFontRef)font);
         int baseline = (int)(ascent + 0.5);
         NSColor *red = [NSColor colorWithCalibratedRed:1 green:0 blue:0 alpha:1];
+        NSColor *green = [NSColor colorWithCalibratedRed:0 green:1 blue:0 alpha:1];
 
         // A view that does not use TextKit 2 draws its text as before.
         NSBitmapImageRep *rep = render(makeView(NO, @"HHHH HHHH"));
@@ -123,6 +130,38 @@ int main(void)
         [view setString:@"HHHH HHHH HHHH"];
         rep = render(view);
         expect(count(rep, 10, 14, 0, baseline, darkInk) > 15, "text added to the view is drawn");
+
+        // The selection is highlighted from the layout manager's selection segments, under the text.
+        view = makeView(YES, @"HHHH HHHH");
+        [view setSelectedTextAttributes:@{ NSBackgroundColorAttributeName: green }];
+        [view setSelectedRange:NSMakeRange(5, 4)];
+        rep = render(view);
+        expect(count(rep, 5, 9, 0, H, greenFill) > 3 * cw * 8, "the selection is filled with the selection colour");
+        expect(count(rep, 0, 4, 0, H, greenFill) == 0, "and only the selected characters");
+        expect(count(rep, 5, 9, 0, baseline, darkInk) > 15, "the text stays drawn over it");
+
+        // The insertion point is where the layout manager's segment for the location is, so is the rectangle of a range.
+        view = makeView(YES, @"HHHH HHHH");
+        NSRect caret = [view firstRectForCharacterRange:NSMakeRange(3, 0)];
+        NSTextLayoutManager *manager = [view textLayoutManager];
+        __block CGRect segment = CGRectZero;
+        [manager enumerateTextSegmentsInRange:range([view textContentStorage], 3, 3) type:0 options:0
+                                   usingBlock:^BOOL(NSTextRange *r, CGRect frame, CGFloat baseline, NSTextContainer *container) {
+            segment = frame;
+            return YES;
+        }];
+        expect(fabs(caret.origin.x - (segment.origin.x + [view textContainerOrigin].x)) < 0.01 &&
+               fabs(caret.origin.y - (segment.origin.y + [view textContainerOrigin].y)) < 0.01 &&
+               fabs(caret.size.height - segment.size.height) < 0.01 && caret.size.width == 1,
+               "the insertion point is where its text segment is");
+        expect(fabs(caret.origin.x - (PAD + 3 * cw)) < 0.6, "after three characters");
+        NSRect word = [view firstRectForCharacterRange:NSMakeRange(5, 4)];
+        expect(fabs(word.origin.x - (PAD + 5 * cw)) < 0.6 && fabs(word.size.width - 4 * cw) < 0.6, "the rectangle of a range spans its characters");
+        NSRect end = [view firstRectForCharacterRange:NSMakeRange(9, 0)];
+        expect(fabs(end.origin.x - (PAD + 9 * cw)) < 0.6, "the insertion point at the end of the text is after the last character");
+        [view setString:@"HHHH\n"];
+        NSRect last = [view firstRectForCharacterRange:NSMakeRange(5, 0)];
+        expect(last.origin.y > caret.origin.y + 5 && fabs(last.origin.x - PAD) < 0.6, "after a final line break it is at the start of the next line");
     }
     return failures ? 1 : 0;
 }

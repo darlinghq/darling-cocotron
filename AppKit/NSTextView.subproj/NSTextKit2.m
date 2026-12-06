@@ -21,9 +21,11 @@
 // NSTextLayoutManager) is in UIFoundation. A text view made with +textViewUsingTextLayoutManager: YES answers a content storage
 // and a layout manager that work on the view's own text storage and text container, so a client written for TextKit 2 can
 // ask the view for fragments, segments and viewport layout. The TextKit 1 layout manager stays attached to the same storage and
-// container and still answers the layout queries; its layoutManager is not nil. What the view draws comes from the TextKit 2
-// layout (see "Drawing").
+// container and still answers the layout queries; its layoutManager is not nil. What the view draws, and where it puts the caret,
+// comes from the TextKit 2 layout (see "Drawing").
 
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSTextContentManager.h>
 #import <AppKit/NSTextLayoutManager.h>
@@ -49,7 +51,14 @@
 
 @interface NSTextLayoutManager (NSTextViewDrawing)
 - (NSTextViewportLayoutController *) textViewportLayoutController;
+- (void) enumerateTextSegmentsInRange: (NSTextRange *) textRange
+                                 type: (NSInteger) type
+                              options: (NSUInteger) options
+                           usingBlock: (BOOL (^)(NSTextRange *segmentRange, CGRect frame, CGFloat baseline,
+                                                 NSTextContainer *container)) block;
 @end
+
+enum { NSTextLayoutManagerSegmentTypeStandard = 0, NSTextLayoutManagerSegmentTypeSelection = 1 };
 
 static const char textKit2RequestedKey;
 static const char textContentStorageKey;
@@ -128,12 +137,39 @@ static const char fragmentCollectorKey;
 
 @implementation NSTextView (NSTextKit2Drawing)
 
+// The text range of a character range, in the view's content storage; a range past the end of the text is cut to it.
+- (NSTextRange *) _textKit2RangeForCharacterRange: (NSRange) range {
+    NSTextContentStorage *content = [self textContentStorage];
+    NSUInteger length = [[self textStorage] length];
+    range.location = MIN(range.location, length);
+    range.length = MIN(range.length, length - range.location);
+    id<NSTextLocation> start = [content locationFromLocation: [[content documentRange] location] withOffset: (NSInteger) range.location];
+    id<NSTextLocation> end = [content locationFromLocation: start withOffset: (NSInteger) range.length];
+    return [[[NSTextRange alloc] initWithLocation: start endLocation: end] autorelease];
+}
+
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect {
     NSTextLayoutManager *manager = [self textLayoutManager];
     if (manager == nil)
         return NO;
     NSPoint origin = [self textContainerOrigin];
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+
+    // The selection goes under the text.
+    NSRange selected = [self selectedRange];
+    if (selected.length > 0 && selected.location != NSNotFound) {
+        NSColor *color = [[self selectedTextAttributes] objectForKey: NSBackgroundColorAttributeName] ?: [NSColor selectedTextBackgroundColor];
+        [manager enumerateTextSegmentsInRange: [self _textKit2RangeForCharacterRange: selected]
+                                         type: NSTextLayoutManagerSegmentTypeSelection
+                                      options: 0
+                                   usingBlock: ^BOOL (NSTextRange *segmentRange, CGRect frame, CGFloat baseline, NSTextContainer *container) {
+            CGContextSaveGState(context);
+            CGContextSetFillColorWithColor(context, [color CGColor]);
+            CGContextFillRect(context, CGRectOffset(frame, origin.x, origin.y));
+            CGContextRestoreGState(context);
+            return YES;
+        }];
+    }
 
     _NSTextViewFragmentCollector *collector = objc_getAssociatedObject(self, &fragmentCollectorKey);
     if (collector == nil) {
@@ -151,6 +187,33 @@ static const char fragmentCollectorKey;
     }
     [collector->fragments release];
     collector->fragments = nil;
+    return YES;
+}
+
+// The view rectangle of the characters, from the layout manager's text segments: the union of their frames, or for an empty
+// range the one pixel wide insertion point. NO when the view does not use TextKit 2, or the segments are not there.
+- (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range {
+    NSTextLayoutManager *manager = [self textLayoutManager];
+    if (manager == nil)
+        return NO;
+    __block NSRect found = NSZeroRect;
+    __block BOOL any = NO;
+    [manager enumerateTextSegmentsInRange: [self _textKit2RangeForCharacterRange: range]
+                                     type: NSTextLayoutManagerSegmentTypeStandard
+                                  options: 0
+                               usingBlock: ^BOOL (NSTextRange *segmentRange, CGRect frame, CGFloat baseline, NSTextContainer *container) {
+        found = any ? NSUnionRect(found, NSRectFromCGRect(frame)) : NSRectFromCGRect(frame);
+        any = YES;
+        return YES;
+    }];
+    if (!any)
+        return NO;
+    if (range.length == 0)
+        found.size.width = 1;
+    NSPoint origin = [self textContainerOrigin];
+    found.origin.x += origin.x;
+    found.origin.y += origin.y;
+    *result = found;
     return YES;
 }
 
