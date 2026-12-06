@@ -144,6 +144,54 @@ O2ColorSpaceRef O2ColorSpaceCreateIndexed(O2ColorSpaceRef baseSpace, size_t last
                                                       bytes: colorTable];
 }
 
+static O2ColorSpace_calibrated *createCalibrated(O2ColorSpaceModel model, const O2Float *whitePoint,
+                                                 const O2Float *blackPoint) {
+    if (whitePoint == NULL)
+        return nil;
+    O2ColorSpace_calibrated *space = [[O2ColorSpace_calibrated alloc] init];
+    ((O2ColorSpace *) space)->_type = model;
+    memcpy(space->_whitePoint, whitePoint, sizeof(space->_whitePoint));
+    if (blackPoint != NULL)
+        memcpy(space->_blackPoint, blackPoint, sizeof(space->_blackPoint));
+    for (int i = 0; i < 3; i++)
+        space->_gamma[i] = 1;
+    for (int i = 0; i < 9; i++)
+        space->_matrix[i] = i % 4 == 0 ? 1 : 0;
+    const O2Float range[4] = {-100, 100, -100, 100};
+    memcpy(space->_range, range, sizeof(range));
+    return space;
+}
+
+O2ColorSpaceRef O2ColorSpaceCreateCalibratedGray(const O2Float *whitePoint, const O2Float *blackPoint, O2Float gamma) {
+    O2ColorSpace_calibrated *space = createCalibrated(kO2ColorSpaceModelMonochrome, whitePoint, blackPoint);
+    if (space != nil)
+        space->_gamma[0] = gamma;
+    return space;
+}
+
+O2ColorSpaceRef O2ColorSpaceCreateCalibratedRGB(const O2Float *whitePoint, const O2Float *blackPoint, const O2Float *gamma,
+                                                const O2Float *matrix) {
+    O2ColorSpace_calibrated *space = createCalibrated(kO2ColorSpaceModelRGB, whitePoint, blackPoint);
+    if (space == nil)
+        return nil;
+    if (gamma != NULL)
+        memcpy(space->_gamma, gamma, sizeof(space->_gamma));
+    if (matrix != NULL)
+        memcpy(space->_matrix, matrix, sizeof(space->_matrix));
+    return space;
+}
+
+O2ColorSpaceRef O2ColorSpaceCreateLab(const O2Float *whitePoint, const O2Float *blackPoint, const O2Float *range) {
+    O2ColorSpace_calibrated *space = createCalibrated(kO2ColorSpaceModelLab, whitePoint, blackPoint);
+    if (space != nil && range != NULL)
+        memcpy(space->_range, range, sizeof(space->_range));
+    return space;
+}
+
+BOOL O2ColorSpaceIsCalibrated(O2ColorSpaceRef self) {
+    return [self isKindOfClass: [O2ColorSpace_calibrated class]];
+}
+
 O2ColorSpaceRef O2ColorSpaceCreateDeviceN(const char **names,
                                           O2ColorSpaceRef alternateSpace,
                                           O2FunctionRef tintTransform)
@@ -383,6 +431,9 @@ size_t O2ColorSpaceGetNumberOfComponents(O2ColorSpaceRef self) {
     case kO2ColorSpaceModelCMYK:
         return 4;
 
+    case kO2ColorSpaceModelLab:
+        return 3;
+
     case kO2ColorSpaceModelIndexed:
         return 1;
 
@@ -520,6 +571,34 @@ O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self) {
 
 - (const unsigned char *) paletteBytes {
     return _bytes;
+}
+
+@end
+
+static BOOL sameFloats(const O2Float *a, const O2Float *b, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        if (a[i] != b[i])
+            return NO;
+    return YES;
+}
+
+@implementation O2ColorSpace_calibrated
+
+// Equal when every parameter is: the O2ColorSpace comparison only knows spaces of exactly that class.
+- (BOOL) isEqual: (id) other {
+    if (other == self)
+        return YES;
+    if (![other isKindOfClass: [O2ColorSpace_calibrated class]])
+        return NO;
+
+    O2ColorSpace_calibrated *space = other;
+    return _type == space->_type && sameFloats(_whitePoint, space->_whitePoint, 3) &&
+           sameFloats(_blackPoint, space->_blackPoint, 3) && sameFloats(_gamma, space->_gamma, 3) &&
+           sameFloats(_matrix, space->_matrix, 9) && sameFloats(_range, space->_range, 4);
+}
+
+- (NSUInteger) hash {
+    return (NSUInteger) _type;
 }
 
 @end
