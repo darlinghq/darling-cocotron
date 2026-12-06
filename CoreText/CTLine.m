@@ -111,6 +111,14 @@ void KTCoreTextDictionarySetFloat(CFMutableDictionaryRef dictionary,
     CFRelease(number);
 }
 
+// Line and paragraph separators end a line and take no room in it, whatever glyph the font maps them to, and must not push
+// their run onto the per-cluster path as a missing glyph would.
+static bool isLineSeparator(UniChar character)
+{
+    return (character >= 0x000A && character <= 0x000D) || character == 0x0085 ||
+           character == 0x2028 || character == 0x2029;
+}
+
 static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
                                  CFRange range, CGFloat *linePosition)
 {
@@ -150,8 +158,18 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
     CFStringGetCharacters(CFAttributedStringGetString(attributedString), range,
                           characters);
     CTFontGetGlyphsForCharacters(font, characters, glyphs, range.length);
+    // A separator is drawn as the space glyph (blank, not the missing glyph box) and is zero wide.
+    UniChar space = ' ';
+    CGGlyph blank = 0;
+    CTFontGetGlyphsForCharacters(font, &space, &blank, 1);
+    for (CFIndex index = 0; index < range.length; ++index)
+        if (isLineSeparator(characters[index]))
+            glyphs[index] = blank;
     CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, glyphs,
                                advances, range.length);
+    for (CFIndex index = 0; index < range.length; ++index)
+        if (isLineSeparator(characters[index]))
+            advances[index] = CGSizeZero;
 
     CFStringRef string = CFAttributedStringGetString(attributedString);
     // Pair kerning applies unless the run carries an explicit kerning value (0 switches it off).
@@ -169,7 +187,8 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
             advances[index] = CGSizeZero;
             indices[index] = cluster.location;
         } else {
-            if (pairKerning && previousBase >= 0) {
+            bool separator = isLineSeparator(characters[index]);
+            if (pairKerning && previousBase >= 0 && !separator) {
                 CGFloat kerning = KTFontGetPairKerning(font, glyphs[previousBase], glyphs[index]);
                 advances[previousBase].width += kerning;
                 runWidth += kerning;
@@ -177,7 +196,7 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
             positions[index] = CGPointMake(*linePosition + runWidth, 0);
             indices[index] = characterIndex;
             runWidth += advances[index].width;
-            previousBase = index;
+            previousBase = separator ? -1 : index;
         }
     }
     *linePosition += runWidth;
@@ -235,19 +254,24 @@ static CTFontRef fontForAttributes(CFDictionaryRef attributes)
     return font;
 }
 
-static bool rangeNeedsClusterRuns(CFAttributedStringRef attributedString,
-                                  CFRange range, CTFontRef font)
+// Marks the characters of `range` that need a run of their own (separators never do, even inside a \r\n sequence): a composed character sequence of more than one UTF-16 unit, or a
+// character the font has no glyph for (the cluster run picks a fallback font). Returns NULL when there are none, or on failure.
+// The caller frees the result.
+static bool *createClusterRunFlags(CFAttributedStringRef attributedString,
+                                   CFRange range, CTFontRef font)
 {
     if (font == NULL || range.length <= 0)
-        return false;
+        return NULL;
 
     size_t count = (size_t)range.length;
     UniChar *characters = calloc(count, sizeof(*characters));
     CGGlyph *glyphs = calloc(count, sizeof(*glyphs));
-    if (characters == NULL || glyphs == NULL) {
+    bool *flags = calloc(count, sizeof(*flags));
+    if (characters == NULL || glyphs == NULL || flags == NULL) {
         free(characters);
         free(glyphs);
-        return false;
+        free(flags);
+        return NULL;
     }
 
     CFStringRef string = CFAttributedStringGetString(attributedString);
@@ -255,17 +279,25 @@ static bool rangeNeedsClusterRuns(CFAttributedStringRef attributedString,
     CTFontGetGlyphsForCharacters(font, characters, glyphs, range.length);
     bool needed = false;
     for (CFIndex index = 0; index < range.length; ++index) {
-        CFIndex characterIndex = range.location + index;
+        if (isLineSeparator(characters[index]))
+            continue;
         CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
-                string, characterIndex);
+                string, range.location + index);
         if (glyphs[index] == 0 || cluster.length > 1) {
+            CFIndex from = MAX(cluster.location, range.location) - range.location;
+            CFIndex to = MIN(cluster.location + cluster.length, range.location + range.length) - range.location;
+            for (CFIndex mark = from; mark < to; ++mark)
+                flags[mark] = true;
             needed = true;
-            break;
         }
     }
     free(characters);
     free(glyphs);
-    return needed;
+    if (!needed) {
+        free(flags);
+        return NULL;
+    }
+    return flags;
 }
 
 static CFDictionaryRef createClusterRun(
@@ -493,22 +525,38 @@ CTLineRef KTCoreTextCreateLineWithRange(CFAttributedStringRef attrString, CFRang
         CFDictionaryRef attributes = CFAttributedStringGetAttributes(
                 copy, range.location, NULL);
         CTFontRef font = fontForAttributes(attributes);
-        if (rangeNeedsClusterRuns(copy, range, font)) {
+        // Characters that need a cluster run get one each; the plain characters between them stay together in one run.
+        bool *clusterFlags = createClusterRunFlags(copy, range, font);
+        if (clusterFlags != NULL) {
             CFStringRef string = CFAttributedStringGetString(copy);
             CFIndex rangeEnd = range.location + range.length;
-            CFIndex clusterCursor = range.location;
-            while (clusterCursor < rangeEnd) {
-                CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
-                        string, clusterCursor);
-                cluster = clippedStringRange(cluster, clusterCursor, rangeEnd);
-                if (cluster.length <= 0)
-                    goto failed;
-                if (!appendRun(runs, createClusterRun(copy, attributes, cluster,
-                                                  font, &width),
-                          &ascent, &descent, &leading))
-                    goto failed;
-                clusterCursor = cluster.location + cluster.length;
+            CFIndex spanStart = range.location;
+            CFIndex position = range.location;
+            while (position <= rangeEnd) {
+                bool cluster = position < rangeEnd && clusterFlags[position - range.location];
+                if (position == rangeEnd || cluster) {
+                    if (position > spanStart &&
+                        !appendRun(runs, createRun(copy, CFRangeMake(spanStart, position - spanStart), &width),
+                                   &ascent, &descent, &leading)) {
+                        free(clusterFlags);
+                        goto failed;
+                    }
+                    if (position == rangeEnd)
+                        break;
+                    CFRange sequence = clippedStringRange(
+                            CFStringGetRangeOfComposedCharactersAtIndex(string, position), position, rangeEnd);
+                    if (sequence.length <= 0 ||
+                        !appendRun(runs, createClusterRun(copy, attributes, sequence, font, &width),
+                                   &ascent, &descent, &leading)) {
+                        free(clusterFlags);
+                        goto failed;
+                    }
+                    position = spanStart = sequence.location + sequence.length;
+                } else {
+                    ++position;
+                }
             }
+            free(clusterFlags);
         } else {
             if (!appendRun(runs, createRun(copy, range, &width), &ascent,
                       &descent, &leading))
@@ -1014,9 +1062,19 @@ void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CF
         const CFIndex *indices = CTRunGetStringIndicesPtr(run);
         CFIndex count = CTRunGetGlyphCount(run);
         for (CFIndex index = 0; !stop && index < count; ++index) {
-            // A glyph without advance is a mark of the cluster before it and has no caret of its own.
-            if (advances[index].width <= 0)
+            // A glyph without advance is a mark of the cluster before it or a line separator. The separator is a character of
+            // the line, so it gets a caret offset: on its leading edge, where the text before it ends and where an insertion
+            // point before the line break goes (an empty line has no other). Its trailing edge is on the next line, so none
+            // is reported. The LF of a CR LF pair is not a position of its own.
+            // Test: tests/coretext-line-separator-caret.m
+            if (advances[index].width <= 0) {
+                CFIndex at = indices[index];
+                bool afterCarriageReturn = at > 0 && CFStringGetCharacterAtIndex(characters, at) == 0x000A &&
+                                           CFStringGetCharacterAtIndex(characters, at - 1) == 0x000D;
+                if (isLineSeparator(CFStringGetCharacterAtIndex(characters, at)) && !afterCarriageReturn)
+                    block(positions[index].x, at, true, &stop);
                 continue;
+            }
             // QUIRK: the trailing edge reports the index of the last UTF-16 unit of the character cluster
             // (the combining mark of "e" + U+0301), the leading edge the first. Not documented.
             // Evidence: black-box calls on macOS 26.7.3 (tier 2): "ab e" + U+0301 + "f" reports index 3 for the
