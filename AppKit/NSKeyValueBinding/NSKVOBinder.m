@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <string.h>
 
 static void *NSKVOBinderChangeContext;
+static void *NSKVOBinderElementContext;
 
 // Whether the object's setter for a single key takes a number, like hidden or
 // enabled (a BOOL), rather than an object.
@@ -48,9 +49,112 @@ static BOOL NSKVOBinderKeyIsScalar(id object, NSString *key) {
     return type[0] != '\0' && strchr("cCsSiIlLqQfdB", type[0]) != NULL;
 }
 
+// Whether the array's own observer registration is the one NSArray has, which refuses
+static BOOL NSKVOBinderIsPlainArray(NSArray *array) {
+    SEL observe = @selector(addObserver:forKeyPath:options:context:);
+    return class_getMethodImplementation(object_getClass(array), observe) ==
+           class_getMethodImplementation([NSArray class], observe);
+}
+
 @implementation _NSKVOBinder
+
+- (void) dealloc {
+    [self stopObservingChanges];
+    [_observedKeyPath release];
+    [_elementKeyPath release];
+    [_observedElements release];
+    [super dealloc];
+}
+
+// Foundation cannot observe a key path that runs through a plain NSArray: the array would have to be observed by
+// key path, and NSArray refuses that. Such a path, like "items.title" on a model whose items property is an
+// NSArray, is observed as the path to the array on the destination plus the rest of the path on each element.
+// While a step of the path is nil the path up to it is observed, so the decision is made again when it changes.
+// Arrays that observe themselves, like a controller's arrangedObjects, and collection operator paths are left to
+// Foundation. Returns the path to observe on the destination.
+- (NSString *) _destinationObservationPath: (NSString **) elementKeyPath byParts: (BOOL *) byParts {
+    NSArray *parts = [_keyPath componentsSeparatedByString: @"."];
+    *elementKeyPath = nil;
+    *byParts = NO;
+    for (NSUInteger i = 1; i < [parts count]; i++) {
+        if ([[parts objectAtIndex: i] hasPrefix: @"@"])
+            return _keyPath;
+        NSString *prefix = [[parts subarrayWithRange: NSMakeRange(0, i)] componentsJoinedByString: @"."];
+        id value = nil;
+        @try {
+            value = [_destination valueForKeyPath: prefix];
+        } @catch (id ex) {
+            return _keyPath;
+        }
+        if (value == nil) {
+            *byParts = YES;
+            return prefix;
+        }
+        if (![value isKindOfClass: [NSArray class]])
+            continue;
+        if (!NSKVOBinderIsPlainArray(value))
+            return _keyPath;
+        *byParts = YES;
+        *elementKeyPath = [[parts subarrayWithRange: NSMakeRange(i, [parts count] - i)]
+                componentsJoinedByString: @"."];
+        return prefix;
+    }
+    return _keyPath;
+}
+
+- (void) _startDestinationObservation {
+    NSString *elementKeyPath = nil;
+    BOOL byParts = NO;
+    NSString *path = [self _destinationObservationPath: &elementKeyPath byParts: &byParts];
+
+    [_destination addObserver: self forKeyPath: path options: 0 context: &NSKVOBinderChangeContext];
+    _observedKeyPath = [path copy];
+    _observesByParts = byParts;
+    if (elementKeyPath == nil)
+        return;
+    _elementKeyPath = [elementKeyPath copy];
+    @try {
+        _observedElements = [[_destination valueForKeyPath: path] copy];
+        [_observedElements addObserver: self
+                    toObjectsAtIndexes: [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(
+                                                                                         0, [_observedElements count])]
+                            forKeyPath: _elementKeyPath
+                               options: 0
+                               context: &NSKVOBinderElementContext];
+    } @catch (id ex) {
+        [self _stopDestinationObservation];
+        @throw;
+    }
+}
+
+- (void) _stopDestinationObservation {
+    if (_observedKeyPath == nil)
+        return;
+    @try {
+        if (_observedElements != nil)
+            [_observedElements removeObserver: self
+                         fromObjectsAtIndexes: [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(
+                                                                                            0, [_observedElements count])]
+                                   forKeyPath: _elementKeyPath];
+    } @catch (id ex) {
+        NSLog(@"stopObservingChanges %@", ex);
+    }
+    @try {
+        [_destination removeObserver: self forKeyPath: _observedKeyPath];
+    } @catch (id ex) {
+        NSLog(@"stopObservingChanges %@", ex);
+    }
+    [_observedKeyPath release];
+    [_elementKeyPath release];
+    [_observedElements release];
+    _observedKeyPath = _elementKeyPath = nil;
+    _observedElements = nil;
+    _observesByParts = NO;
+}
+
 - (void) startObservingChanges {
     if (!_isObserving) {
+        BOOL sourceStarted = NO;
         @try {
             NSBindingDebugLog(kNSBindingDebugLogLevel2,
                               @"start observing binding between %@.%@ alias %@ "
@@ -58,13 +162,14 @@ static BOOL NSKVOBinderKeyIsScalar(id object, NSString *key) {
                               [_source className], _binding, _bindingPath,
                               [_destination className], _keyPath, self);
             [super startObservingChanges];
-            [_destination addObserver: self
-                           forKeyPath: _keyPath
-                              options: 0
-                              context: &NSKVOBinderChangeContext];
+            sourceStarted = YES;
+            [self _startDestinationObservation];
             _isObserving = YES;
         } @catch (id ex) {
             NSLog(@"startObservingChanges %@", ex);
+            // The source stays observed, as it always did when the destination could not be observed, so that
+            // edits are still written back; the binding is then observing and unbinding removes that.
+            _isObserving = sourceStarted;
         }
     }
 }
@@ -80,7 +185,7 @@ static BOOL NSKVOBinderKeyIsScalar(id object, NSString *key) {
             if (_sourceSuspendDepth == 0)
                 [super stopObservingChanges];
             _sourceSuspendDepth = 0;
-            [_destination removeObserver: self forKeyPath: _keyPath];
+            [self _stopDestinationObservation];
             _isObserving = NO;
         }
     } @catch (id ex) {
@@ -373,7 +478,17 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
     // supposed to be, there must be some other logic which prevents writing
     // back values which are read only
 
-    if (context == &NSKVOBinderChangeContext) {
+    if (context == &NSKVOBinderChangeContext || context == &NSKVOBinderElementContext) {
+        // The elements to observe change with the array. The source stays observed: only the destination's part
+        // is renewed, before the write, so that a change the write makes to the destination is seen.
+        if (context == &NSKVOBinderChangeContext && _observesByParts) {
+            @try {
+                [self _stopDestinationObservation];
+                [self _startDestinationObservation];
+            } @catch (id ex) {
+                NSLog(@"startObservingChanges %@", ex);
+            }
+        }
         [self writeDestinationToSource];
     } else {
         NSBindingDebugLog(kNSBindingDebugLogLevel3, @"punting to super");

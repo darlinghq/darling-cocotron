@@ -21,5 +21,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface _NSKVOBinder : _NSBinder {
     BOOL _isObserving;
     NSUInteger _sourceSuspendDepth;
+    // What is observed on the destination: the whole key path, or for a path through an array the path to
+    // the array and the rest of the path on each element (see -_startDestinationObservation)
+    NSString *_observedKeyPath;
+    NSString *_elementKeyPath;
+    NSArray *_observedElements;
+    BOOL _observesByParts;
 }
 @end
