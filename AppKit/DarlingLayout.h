@@ -36,6 +36,14 @@ BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind);
 // Whether the view is in a subtree whose frame a layout pass is setting: the frame changes that
 // result from it are not new input.
 BOOL DarlingLayoutIsPlacing(NSView *view);
+
+// What the solver kept with root's view (the layout one, or the window fit one) has done: passes, rebuilds of
+// the solver from scratch, solves of one priority of optional constraints, and passes that found nothing to
+// solve. A hook for tests, not API.
+typedef struct {
+    uint64_t passes, rebuilds, tierSolves, unchanged;
+} DarlingLayoutSolveCounts;
+DarlingLayoutSolveCounts DarlingLayoutSolveStatistics(NSView *root, DarlingLayoutKind kind);
 #ifdef __cplusplus
 }
 #endif

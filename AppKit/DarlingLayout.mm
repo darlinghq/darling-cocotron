@@ -148,6 +148,8 @@ public:
         return true;
     }
 
+    const DarlingLayoutSolveCounts &solveCounts() const { return counts; }
+
     // -fittingSize runs on the same engine as the window fit, without recording the generation it read at.
     void forgetReads() { intrinsicSizesKnown = false; }
 
@@ -165,6 +167,7 @@ private:
     // The constraints in the solver.
     std::map<Key, kiwi::Constraint> installed;
     int passesFromScratch = 0; // after a pass that needed it, the next ones start from scratch
+    DarlingLayoutSolveCounts counts = {0, 0, 0, 0};
     // Whether the reads in the geometry are those of the last pass, which ran to its end.
     bool intrinsicSizesKnown = false;
     bool editing = false;     // the root's size edit variables are in the solver
@@ -541,6 +544,7 @@ private:
 
     void solve() {
         build();
+        ++counts.passes;
         // A conflict is resolved by the full rebuild, which breaks the constraints that come
         // last, for as long as the required constraints are not the ones it was made with.
         if (passesFromScratch > 0) {
@@ -636,6 +640,7 @@ private:
     // logged, rather than the whole layout being abandoned.
     void solveFromScratch() {
         reset();
+        ++counts.rebuilds;
         retired = 0;
         rebuilt = true;
         std::map<Key, kiwi::Constraint> previouslyBroken;
@@ -667,6 +672,7 @@ private:
     // unsatisfied ones keep the residual they were left with. Those fixes stay until removeFrozen.
     void solvePriorities() {
         for (auto &tier : optional) {
+            ++counts.tierSolves;
             std::vector<kiwi::Constraint> soft;
             soft.reserve(tier.second.size());
             for (const auto &constraint : tier.second) {
@@ -789,6 +795,13 @@ uint64_t DarlingLayoutLastGeneration(NSView *root, DarlingLayoutKind kind) {
 
 void DarlingLayoutSetLastGeneration(NSView *root, DarlingLayoutKind kind, uint64_t generation) {
     layoutEngines(root, true)->generations[kind] = generation;
+}
+
+DarlingLayoutSolveCounts DarlingLayoutSolveStatistics(NSView *root, DarlingLayoutKind kind) {
+    _NSViewLayoutEngines *engines = layoutEngines(root, false);
+    Engine *engine = engines ? (kind == DarlingLayoutKindLayout ? engines->layout : engines->fit) : nullptr;
+    DarlingLayoutSolveCounts none = {0, 0, 0, 0};
+    return engine ? engine->solveCounts() : none;
 }
 
 BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind) {
