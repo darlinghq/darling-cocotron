@@ -11,6 +11,7 @@ http://creativecommons.org/licenses/by-sa/3.0/
 Files (the icon name is the file name without ".svg"):
   avatar-default-symbolic.svg
   bookmark-new-symbolic.svg
+  changes-allow-symbolic.svg
   chat-message-new-symbolic.svg
   checkbox-checked-symbolic.svg
   dialog-error-symbolic.svg
@@ -21,12 +22,19 @@ Files (the icon name is the file name without ".svg"):
   document-print-symbolic.svg
   document-send-symbolic.svg
   edit-clear-symbolic.svg
+  edit-copy-symbolic.svg
+  edit-paste-symbolic.svg
   edit-undo-symbolic.svg
   emoji-flags-symbolic.svg
+  find-location-symbolic.svg
   focus-windows-symbolic.svg
   folder-download-symbolic.svg
+  folder-new-symbolic.svg
+  format-justify-left-symbolic.svg
   format-text-bold-symbolic.svg
+  format-text-italic-symbolic.svg
   format-text-rich-symbolic.svg
+  format-text-underline-symbolic.svg
   go-down-symbolic.svg
   go-next-symbolic.svg
   go-previous-symbolic.svg
@@ -46,6 +54,7 @@ Files (the icon name is the file name without ".svg"):
   network-workgroup-symbolic.svg
   preferences-other-symbolic.svg
   preferences-system-symbolic.svg
+  preferences-system-time-symbolic.svg
   sidebar-show-right-symbolic.svg
   sidebar-show-symbolic.svg
   star-new-symbolic.svg
@@ -53,9 +62,11 @@ Files (the icon name is the file name without ".svg"):
   system-help-symbolic.svg
   system-lock-screen-symbolic.svg
   system-search-symbolic.svg
+  text-x-generic-symbolic.svg
   user-bookmarks-symbolic.svg
   user-trash-symbolic.svg
   utilities-terminal-symbolic.svg
+  view-app-grid-symbolic.svg
   view-conceal-symbolic.svg
   view-dual-symbolic.svg
   view-grid-symbolic.svg

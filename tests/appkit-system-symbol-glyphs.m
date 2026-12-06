@@ -157,6 +157,108 @@ int main(void) {
         CHECK(clearAround(laptop, 2, 2));
     }
 
+    // Names Darling draws itself for an application that asks for them (not Apple's artwork). Each row lists the
+    // points where the 32 x 32 bitmap has ink, then the points where it has none (the drawing is inset by three
+    // pixels); coordinates are (x, y) from the top left.
+    static const struct {
+        const char *name;
+        int inkCount, clearCount;
+        int points[8][2];
+    } shapes[] = {
+        { "inset.filled.righthalf.rectangle", 2, 1, { {24, 16}, {4, 16}, {10, 16} } },
+        { "inset.filled.bottomhalf.rectangle", 2, 1, { {16, 23}, {16, 4}, {16, 9} } },
+        { "inset.filled.bottomthird.square", 2, 1, { {16, 24}, {16, 4}, {16, 12} } },
+        { "rectangle.topthird.inset.filled", 2, 1, { {16, 8}, {16, 28}, {16, 22} } },
+        { "inset.filled.lefthalf.topright.bottomright.rectangle", 3, 2, { {9, 16}, {23, 16}, {4, 16}, {23, 9}, {23, 23} } },
+        { "rectangle", 2, 2, { {16, 8}, {4, 16}, {16, 16}, {16, 3} } },
+        { "rectangle.grid.1x2", 2, 2, { {16, 16}, {16, 8}, {16, 12}, {16, 3} } },
+        { "tabbar.top.rectangle", 3, 1, { {16, 13}, {11, 10}, {16, 24}, {16, 20} } },
+        { "square.dashed", 4, 1, { {4, 16}, {28, 16}, {16, 4}, {16, 28}, {16, 16} } },
+        { "square.stack.3d.down.right", 3, 3, { {28, 20}, {8, 4}, {4, 10}, {6, 26}, {20, 18}, {28, 4} } },
+        { "plus.square.on.square", 3, 2, { {28, 20}, {20, 16}, {17, 20}, {13, 15}, {6, 26} } },
+        { "rectangle.on.rectangle.slash", 2, 2, { {16, 16}, {4, 10}, {22, 26}, {6, 12} } },
+        { "text.document", 3, 2, { {16, 10}, {16, 16}, {16, 21}, {16, 24}, {3, 16} } },
+        { "textformat.size.larger", 4, 2, { {21, 5}, {14, 26}, {8, 15}, {21, 19}, {5, 5}, {13, 6} } },
+        { "textformat.size.smaller", 3, 2, { {11, 5}, {24, 16}, {4, 26}, {25, 5}, {16, 6} } },
+        { "align.horizontal.left", 3, 1, { {20, 10}, {14, 21}, {3, 16}, {26, 21} } },
+        { "number", 4, 2, { {12, 5}, {20, 27}, {5, 20}, {26, 12}, {16, 16}, {5, 5} } },
+        { "arrow.left.arrow.right", 4, 2, { {16, 11}, {16, 21}, {26, 8}, {6, 24}, {16, 16}, {26, 26} } },
+        { "arrow.up.arrow.down", 4, 2, { {11, 16}, {21, 16}, {8, 6}, {24, 26}, {16, 16}, {26, 6} } },
+        { "arrow.turn.down.right", 3, 2, { {5, 12}, {16, 21}, {24, 19}, {16, 8}, {26, 6} } },
+        { "arrow.turn.right.down", 3, 2, { {10, 6}, {21, 16}, {18, 24}, {10, 16}, {5, 26} } },
+        { "arrow.turn.down.left", 3, 2, { {26, 12}, {16, 21}, {8, 19}, {16, 8}, {5, 6} } },
+        { "arrow.up.circle", 4, 2, { {4, 16}, {28, 16}, {16, 16}, {13, 12}, {10, 10}, {4, 4} } },
+        { "arrow.down.circle", 4, 2, { {4, 16}, {28, 16}, {16, 16}, {13, 20}, {10, 10}, {4, 4} } },
+        { "arrow.down.to.line", 3, 3, { {16, 10}, {12, 17}, {16, 27}, {6, 6}, {28, 17}, {26, 12} } },
+        { "folder.fill", 2, 1, { {16, 20}, {16, 16}, {26, 5} } },
+        { "xmark.circle.fill", 3, 2, { {16, 9}, {6, 16}, {26, 16}, {16, 16}, {4, 4} } },
+        { "location", 4, 2, { {16, 11}, {22, 16}, {16, 21}, {10, 16}, {6, 26}, {26, 26} } },
+        { "applewatch", 6, 2, { {16, 8}, {9, 16}, {12, 5}, {20, 5}, {12, 27}, {20, 27}, {16, 5}, {16, 16} } },
+        { "laptopcomputer", 2, 2, { {16, 5}, {16, 22}, {16, 14}, {6, 26} } },
+        { "checkmark.diamond", 3, 2, { {16, 4}, {28, 16}, {18, 16}, {6, 6}, {26, 26} } },
+        { "checkmark.seal", 3, 2, { {4, 16}, {28, 16}, {18, 16}, {4, 4}, {22, 22} } },
+        { "xmark.diamond", 3, 2, { {16, 4}, {16, 16}, {12, 12}, {6, 6}, {26, 26} } },
+        { "xmark.seal", 3, 2, { {4, 16}, {16, 16}, {12, 12}, {4, 4}, {16, 8} } },
+    };
+    for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
+        NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
+        if (rep == nil) {
+            fprintf(stderr, "FAIL %s: no image\n", shapes[i].name);
+            failures++;
+            continue;
+        }
+        for (int p = 0; p < shapes[i].inkCount + shapes[i].clearCount; p++) {
+            BOOL inked = p < shapes[i].inkCount;
+            int x = shapes[i].points[p][0], y = shapes[i].points[p][1];
+            if (inked ? !inkAround(rep, x, y) : !clearAround(rep, x, y)) {
+                fprintf(stderr, "FAIL %s: expected %s at (%d, %d)\n", shapes[i].name, inked ? "ink" : "no ink", x, y);
+                failures++;
+            }
+        }
+    }
+    // Names drawn with Adwaita icons (an equivalent icon exists there, so it is used instead of a drawing of our
+    // own). Same row layout as above: ink points, then clear points.
+    static const struct {
+        const char *name;
+        int inkCount, clearCount;
+        int points[6][2];
+    } adwaitaShapes[] = {
+        { "checkmark.square", 1, 1, { {16, 2}, {8, 8} } },                                  // checkbox-checked
+        { "clock", 3, 2, { {16, 2}, {18, 16}, {10, 11}, {20, 22}, {2, 2} } },               // preferences-system-time
+        { "doc.on.doc", 2, 3, { {2, 8}, {20, 28}, {8, 6}, {20, 20}, {26, 4} } },            // edit-copy
+        { "document.on.clipboard", 3, 2, { {16, 2}, {3, 16}, {28, 16}, {16, 16}, {7, 9} } }, // edit-paste
+        { "folder.badge.plus", 3, 3, { {2, 16}, {24, 23}, {24, 29}, {14, 16}, {28, 28}, {28, 2} } }, // folder-new
+        { "square.grid.3x3", 3, 2, { {8, 8}, {16, 16}, {24, 24}, {12, 12}, {2, 2} } },      // view-app-grid
+        { "italic", 2, 2, { {16, 6}, {8, 22}, {14, 20}, {4, 4} } },                         // format-text-italic
+        { "underline", 3, 2, { {16, 27}, {16, 12}, {24, 10}, {16, 18}, {2, 16} } },         // format-text-underline
+        { "text.alignleft", 3, 2, { {16, 3}, {10, 11}, {28, 19}, {28, 11}, {16, 8} } },     // format-justify-left
+        { "target", 3, 2, { {16, 15}, {2, 15}, {16, 2}, {16, 10}, {4, 4} } },               // find-location
+        { "lock.open", 3, 3, { {16, 24}, {10, 6}, {21, 12}, {16, 8}, {4, 8}, {10, 13} } },  // changes-allow
+        { "document", 3, 2, { {5, 16}, {27, 16}, {16, 28}, {16, 16}, {28, 4} } },           // text-x-generic
+    };
+    for (size_t i = 0; i < sizeof(adwaitaShapes) / sizeof(adwaitaShapes[0]); i++) {
+        NSBitmapImageRep *rep = render([NSString stringWithUTF8String: adwaitaShapes[i].name]);
+        if (rep == nil) {
+            fprintf(stderr, "FAIL %s: no image\n", adwaitaShapes[i].name);
+            failures++;
+            continue;
+        }
+        for (int p = 0; p < adwaitaShapes[i].inkCount + adwaitaShapes[i].clearCount; p++) {
+            BOOL inked = p < adwaitaShapes[i].inkCount;
+            int x = adwaitaShapes[i].points[p][0], y = adwaitaShapes[i].points[p][1];
+            if (inked ? !inkAround(rep, x, y) : !clearAround(rep, x, y)) {
+                fprintf(stderr, "FAIL %s: expected %s at (%d, %d)\n", adwaitaShapes[i].name, inked ? "ink" : "no ink", x, y);
+                failures++;
+            }
+        }
+    }
+    CHECK(sameBitmap(render(@"checkmark.square"), render(@"checkmark")));
+    CHECK(sameBitmap(render(@"doc.on.doc"), render(@"document.on.document")));
+    CHECK(sameBitmap(render(@"plus.square.on.square"), render(@"plus.rectangle.on.rectangle")));
+    CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));
+    CHECK(!sameBitmap(render(@"arrow.down.circle"), render(@"arrow.down.circle.dotted")));
+    CHECK(!sameBitmap(render(@"folder.fill"), render(@"folder")));
+
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
     static const char *const variants[][2] = {
@@ -167,6 +269,10 @@ int main(void) {
         { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
         { "doc.badge.plus", "doc" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
+        { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },
+        { "arrow.up.forward.app.fill", "arrow.up.forward.app" }, { "gearshape.2", "gearshape" },
+        { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.clockwise" },
+        { "square.and.arrow.down", "tray.and.arrow.down" }, { "text.book.closed", "book.closed" },
     };
     for (size_t i = 0; i < sizeof(variants) / sizeof(variants[0]); i++) {
         NSBitmapImageRep *named = render([NSString stringWithUTF8String: variants[i][0]]);
