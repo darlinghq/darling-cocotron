@@ -26,7 +26,7 @@ static void expect(BOOL ok, const char *what)
     if (!ok) { fprintf(stderr, "FAIL: %s\n", what); failures++; }
 }
 
-enum { W = 300, H = 60, PAD = 5 };
+enum { W = 400, H = 80, PAD = 5 };
 static CGFloat cw, ascent;
 
 static NSTextRange *range(NSTextContentStorage *storage, NSUInteger from, NSUInteger to)
@@ -44,7 +44,7 @@ static NSTextView *makeView(BOOL textKit2, NSString *string)
     [[view textContainer] setLineFragmentPadding:PAD];
     [view setHorizontallyResizable:NO];
     [[view textContainer] setContainerSize:NSMakeSize(W, 1e6)];
-    [view setFont:[NSFont userFixedPitchFontOfSize:14]];
+    [view setFont:[NSFont userFixedPitchFontOfSize:32]];
     [view setBackgroundColor:[NSColor whiteColor]];
     [view setDrawsBackground:YES];
     [view setTextColor:[NSColor blackColor]];
@@ -83,7 +83,7 @@ int main(void)
 {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        NSFont *font = [NSFont userFixedPitchFontOfSize:14];
+        NSFont *font = [NSFont userFixedPitchFontOfSize:32];
         UniChar m = 'm';
         CGGlyph glyph;
         CGSize advance;
