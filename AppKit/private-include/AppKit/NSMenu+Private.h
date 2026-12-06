@@ -20,7 +20,7 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
 
-@class NSAppearance, NSFont;
+@class NSAppearance, NSFont, NSView;
 
 // The appearance a menu is drawn in: the nearest menu up the supermenu chain that has one set, else the
 // application's (see the NSAppearanceCustomization documentation).
@@ -46,5 +46,10 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 // The delegate's -menuNeedsUpdate: for this menu, then the validation of its own items (not of its submenus'
 // items, which are brought up to date when they are shown): what happens to a menu that is about to be shown.
 - (void) _updateWithoutSubmenus;
+
+// The view the menu is being presented from while a pop-up presentation is active: the view of
+// +popUpContextMenu:withEvent:forView: or of -popUpMenuPositioningItem:atLocation:inView:. nil when the menu is not
+// being presented, when it was presented without a view, and for a menu bar menu.
+- (NSView *) _presentingView;
 
 @end
