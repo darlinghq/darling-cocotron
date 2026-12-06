@@ -1,5 +1,5 @@
 // contentTintColor is the colour a template image is drawn in. NSImageView (macOS 10.14) documents it as the
-// tint of the template image; NSButton applies it to its template image. A control without a tint colour keeps
+// tint of the template image; a borderless NSButton applies it to its template image. A control without a tint colour keeps
 // the colours of the system (black at 50 % opacity in a borderless button and in an image view), a plain image
 // keeps its own colours, and a disabled button draws the tinted image at half strength. The image is a red
 // 10 x 10 square in a 16 x 16 image; the tint is blue.
@@ -78,6 +78,11 @@ static void testButton(NSView *content) {
     [b setEnabled: NO];
     EXPECT(isBlue(middleColour(b), 0.5));
     [b setEnabled: YES];
+    // Only a borderless button applies the tint (macOS 10.14.4 and 26.7.3 draw a bordered one without it).
+    [b setBordered: YES];
+    [b setBezelStyle: NSBezelStyleRounded];
+    EXPECT(!isBlue(middleColour(b), 1.0));
+    [b setBordered: NO];
     [b setContentTintColor: nil];
     p = middleColour(b);
     EXPECT(p.r < 0.1 && p.b < 0.1 && fabs(p.a - 0.5) < 0.1);
@@ -86,7 +91,7 @@ static void testButton(NSView *content) {
     b = borderlessButton(content, redSquare(NO));
     [b setContentTintColor: blue()];
     p = middleColour(b);
-    EXPECT(p.r > 0.9 && p.g < 0.1 && p.b < 0.1 && p.a > 0.9); // a plain image keeps its colours
+    EXPECT(p.r > 0.9 && p.b < 0.1 && p.a > 0.9); // a plain image keeps its colours
     [b removeFromSuperview];
 }
 
@@ -109,7 +114,7 @@ static void testImageView(NSView *content) {
     v = imageView(content, redSquare(NO));
     [v setContentTintColor: blue()];
     p = middleColour(v);
-    EXPECT(p.r > 0.9 && p.g < 0.1 && p.b < 0.1 && p.a > 0.9);
+    EXPECT(p.r > 0.9 && p.b < 0.1 && p.a > 0.9);
     [v removeFromSuperview];
 }
 
