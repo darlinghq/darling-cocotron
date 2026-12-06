@@ -4,11 +4,12 @@
  * A cell-based NSTableView or NSOutlineView draws, for a column and row, the cell its delegate returns from
  * tableView:dataCellForTableColumn:row: (outlineView:dataCellForTableColumn:item:), and the column's data
  * cell when the delegate has no such method or returns nil. This is the documented contract of
- * NSTableViewDelegate and NSOutlineViewDelegate. A cell from the delegate is configured by the delegate: when
- * nothing answers for the value (no data source method, no bound column value) the table leaves the value the
- * cell has, where it would clear the column's own cell. Not observed on macOS: the expected values come from the
- * documentation, which is why the value-keeping rule is limited to the case the documentation leaves open.
+ * NSTableViewDelegate and NSOutlineViewDelegate. The table gives the delegate's cell the value for the row as it
+ * would the column's: when nothing answers for the value (no data source method, no bound column value) both are
+ * emptied (observed on macOS 26.7.3 and Mac OS X 10.14.4; macOS asks the data source which methods it has when the
+ * data source is set, so the test sets it again after taking the value method away).
  * Not covered: the click tracking of a delegate's button cell (it needs a mouse event); it follows the same rule.
+ * The column sizing checks use Darling's own divider double-click entry point and only run where it exists.
  * Regression: a column whose nib data cell holds the interface builder title "Text Cell" showed that title in
  * every row when the delegate supplied the cells.
  *
@@ -165,21 +166,25 @@ static void test_table_without_values(void)
 	NSCell *prepared;
 
 	provider->answersValues = NO;
+	[table setDataSource: nil];
+	[table setDataSource: provider];
+	[table reloadData];
 	prepared = [table preparedCellAtColumn: 0 row: 0];
 	expect(prepared == [provider->cells objectAtIndex: 0], "table, no value method: the cell is the delegate's");
-	expect([[prepared stringValue] isEqualToString: @"Project"], "table, no value method: the delegate's cell keeps its title");
+	expect([[prepared stringValue] length] == 0, "table, no value method: the delegate's cell is emptied");
 
 	provider->returnsCells = NO;
 	prepared = [table preparedCellAtColumn: 0 row: 0];
 	expect(prepared == [column dataCell], "table, no value method, no delegate cell: the column's data cell");
 	expect([[prepared stringValue] length] == 0, "table, no value method, no delegate cell: the column's cell is emptied, as before");
 
-	/* double-clicking the column's divider sizes it to its cells, which are the delegate's: they keep "Project" */
+	/* double-clicking the column's divider sizes it to its cells, which are the delegate's: they get the (empty) value */
 	provider->returnsCells = YES;
-	expect([table respondsToSelector: @selector(_sizeColumnToFit:)], "table: the divider double-click entry point exists");
-	if ([table respondsToSelector: @selector(_sizeColumnToFit:)])
+	[[provider->cells objectAtIndex: 0] setStringValue: @"Project"];
+	if ([table respondsToSelector: @selector(_sizeColumnToFit:)]) {
 		((void (*)(id, SEL, NSInteger)) objc_msgSend)(table, @selector(_sizeColumnToFit:), 0);
-	expect([[[provider->cells objectAtIndex: 0] stringValue] isEqualToString: @"Project"], "table, no value method: sizing the column leaves the delegate's title");
+		expect([[[provider->cells objectAtIndex: 0] stringValue] length] == 0, "table, no value method: sizing the column measures the delegate's cell with its value");
+	}
 }
 
 static void test_table_bound(void)
@@ -194,6 +199,7 @@ static void test_table_bound(void)
 	[column bind: @"value" toObject: controller withKeyPath: @"arrangedObjects" options: nil];
 	/* the provider gives the row count (2) and no values: they come from the binding */
 	provider->answersValues = NO;
+	[table setDataSource: nil];
 	[table setDataSource: provider];
 	[table setDelegate: provider];
 	[table reloadData];
@@ -204,9 +210,10 @@ static void test_table_bound(void)
 	expect([[prepared stringValue] isEqualToString: @"beta"], "bound column: the bound value is given to the delegate's cell");
 
 	/* sizing the column to its cells gives the delegate's cell its bound value too (the width pass does not prepare cells) */
-	if ([table respondsToSelector: @selector(_sizeColumnToFit:)])
+	if ([table respondsToSelector: @selector(_sizeColumnToFit:)]) {
 		((void (*)(id, SEL, NSInteger)) objc_msgSend)(table, @selector(_sizeColumnToFit:), 0);
-	expect([[[provider->cells objectAtIndex: 0] stringValue] isEqualToString: @"alpha"], "bound column: sizing the column gives the delegate's cell the bound value");
+		expect([[[provider->cells objectAtIndex: 0] stringValue] isEqualToString: @"alpha"], "bound column: sizing the column gives the delegate's cell the bound value");
+	}
 }
 
 static void test_outline(void)
@@ -231,9 +238,12 @@ static void test_outline(void)
 	expect([[prepared stringValue] isEqualToString: @"value 1"], "outline, only its own value method: the value is given to the delegate's cell");
 
 	provider->answersOutlineValues = NO;
+	[outline setDataSource: nil];
+	[outline setDataSource: provider];
+	[outline reloadData];
 	prepared = [outline preparedCellAtColumn: 0 row: 0];
 	expect(prepared == [provider->cells objectAtIndex: 0], "outline, no value method: the cell is the delegate's");
-	expect([[prepared stringValue] isEqualToString: @"Project"], "outline, no value method: the delegate's cell keeps its title");
+	expect([[prepared stringValue] length] == 0, "outline, no value method: the delegate's cell is emptied");
 
 	provider->returnsCells = NO;
 	prepared = [outline preparedCellAtColumn: 0 row: 0];

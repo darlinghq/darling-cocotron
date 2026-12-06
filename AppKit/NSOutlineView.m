@@ -1219,11 +1219,6 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     return [_delegate outlineView: self dataCellForTableColumn: column item: [self itemAtRow: row]];
 }
 
-- (BOOL) _dataSourceAnswersObjectValueForTableColumn: (NSTableColumn *) column {
-    return [_dataSource respondsToSelector: @selector(outlineView:objectValueForTableColumn:byItem:)] ||
-           [column _binderForBinding: @"value"] != nil;
-}
-
 // The row views of an outline view come from its delegate's item methods.
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row {
     if ([_delegate respondsToSelector: @selector(outlineView:rowViewForItem:)])

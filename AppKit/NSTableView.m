@@ -76,9 +76,7 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (NSView *) _delegateCellViewForTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (NSCell *) _delegateDataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (NSCell *) _dataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL *) fromDelegate;
-- (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL) fromDelegate;
-- (BOOL) _dataSourceAnswersObjectValueForTableColumn: (NSTableColumn *) column;
-- (BOOL) _setsValueOfDataCellFromDelegate: (BOOL) fromDelegate column: (NSTableColumn *) column;
+- (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row;
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
@@ -1838,11 +1836,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                               row: (NSInteger) row
 {
     NSTableColumn *column = [_tableColumns objectAtIndex: columnNumber];
-    BOOL fromDelegate;
-    NSCell *dataCell = [self _dataCellForTableColumn: column row: row fromDelegate: &fromDelegate];
+    NSCell *dataCell = [self _dataCellForTableColumn: column row: row fromDelegate: NULL];
 
     [dataCell setControlView: self];
-    [self _setObjectValueOfDataCell: dataCell column: column row: row fromDelegate: fromDelegate];
+    [self _setObjectValueOfDataCell: dataCell column: column row: row];
 
     if ([dataCell respondsToSelector: @selector(setTextColor:)]) {
         // A selected row keeps the normal text colour while its highlight is the grey, secondary one
@@ -2614,8 +2611,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     NSInteger clickedColumn = NS_EXTRA(NSTableView, self)->_clickedColumn;
     NSTableColumn *clickedColumnObject = clickedColumn >= 0 ? [_tableColumns objectAtIndex: clickedColumn] : nil;
 
-    BOOL clickedCellFromDelegate = NO;
-    NSCell *clickedCell = clickedColumnObject != nil ? [self _dataCellForTableColumn: clickedColumnObject row: NS_EXTRA(NSTableView, self)->_clickedRow fromDelegate: &clickedCellFromDelegate] : nil;
+    NSCell *clickedCell = clickedColumnObject != nil ? [self _dataCellForTableColumn: clickedColumnObject row: NS_EXTRA(NSTableView, self)->_clickedRow fromDelegate: NULL] : nil;
 
     [clickedCell setControlView: self];
 
@@ -2637,12 +2633,11 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
         tracksCell = NO;
 
     if (tracksCell) {
-        if ([self _setsValueOfDataCellFromDelegate: clickedCellFromDelegate column: clickedColumnObject])
-            [clickedCell
-                    setObjectValue:
-                            [self dataSourceObjectValueForTableColumn:
-                                            clickedColumnObject
-                                                                  row: NS_EXTRA(NSTableView, self)->_clickedRow]];
+        [clickedCell
+                setObjectValue:
+                        [self dataSourceObjectValueForTableColumn:
+                                        clickedColumnObject
+                                                              row: NS_EXTRA(NSTableView, self)->_clickedRow]];
 
         if ([clickedCell trackMouse: event
                              inRect: [self frameOfCellAtColumn: NS_EXTRA(NSTableView, self)->_clickedColumn
@@ -2886,14 +2881,12 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     CGFloat minWidth = 0.0, width;
 
     for (i = 0; i < numberOfRows; ++i) {
-        BOOL fromDelegate;
-        NSCell *dataCell = [self _dataCellForTableColumn: column row: i fromDelegate: &fromDelegate];
+        NSCell *dataCell = [self _dataCellForTableColumn: column row: i fromDelegate: NULL];
 
         [dataCell setControlView: self];
-        if ([self _setsValueOfDataCellFromDelegate: fromDelegate column: column])
-            [dataCell setObjectValue:
-                              [self dataSourceObjectValueForTableColumn: column
-                                                                    row: i]];
+        [dataCell setObjectValue:
+                          [self dataSourceObjectValueForTableColumn: column
+                                                                row: i]];
 
         width = [[dataCell attributedStringValue] size].width;
         if (width > minWidth)
@@ -3713,29 +3706,15 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return cell != nil ? cell : [column dataCellForRow: row];
 }
 
-// Gives a cell the value for its row. A cell the delegate made is configured by it: with nothing to ask for its
-// value, it keeps the value it has.
-- (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL) fromDelegate {
-    if (![self _setsValueOfDataCellFromDelegate: fromDelegate column: column])
-        return;
-
+// Gives a cell, the delegate's or the column's, the value for its row; with no value method and no bound value that
+// is nil, so the cell is emptied (observed on macOS 26.7.3 and Mac OS X 10.14.4 for both kinds of cell).
+- (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row {
     id value = [self dataSourceObjectValueForTableColumn: column row: row];
 
     if ([cell isKindOfClass: [NSPopUpButtonCell class]])
         [(NSPopUpButtonCell *) cell selectItemAtIndex: [value intValue]];
     else
         [cell setObjectValue: value];
-}
-
-// Whether a cell gets its value from the data source: always, except a cell from the delegate when nothing answers.
-- (BOOL) _setsValueOfDataCellFromDelegate: (BOOL) fromDelegate column: (NSTableColumn *) column {
-    return !fromDelegate || [self _dataSourceAnswersObjectValueForTableColumn: column];
-}
-
-// Whether something gives the cells of the column their values: the data source's method or a bound column value.
-- (BOOL) _dataSourceAnswersObjectValueForTableColumn: (NSTableColumn *) column {
-    return [_dataSource respondsToSelector: @selector(tableView:objectValueForTableColumn:row:)] ||
-           [column _binderForBinding: @"value"] != nil;
 }
 
 // A view-based table gives a new cell view the object value the data source
