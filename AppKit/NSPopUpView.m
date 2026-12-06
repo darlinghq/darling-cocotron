@@ -306,8 +306,10 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
         partRect.size.height = __partSize.height;                              \
         partRect.size.width = __partSize.width;                                \
     }
-            NSImage *image = [item image];
             BOOL selected = (i == _selectedIndex) ? YES : NO;
+            NSImage *image = [item image];
+            if (selected && [item _highlightedImage] != nil)
+                image = [item _highlightedImage];
             CGFloat itemHeight = itemRect.size.height;
             NSRect partRect;
             NSSize partSize;

@@ -62,6 +62,7 @@ NS_ASSUME_NONNULL_BEGIN
         BOOL _isSectionHeader;
         NSImage *_actionImage;
         NSString *_keyEquivalentDisplayOverride;
+        NSImage *_highlightedImage;
     NS_EXTRA_IVARS_END(NSMenuItem)
 }
 
@@ -118,6 +119,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (null_unspecified NSString *) _keyEquivalentDescription;
 
 - (null_unspecified NSString *) _mainMenuTitle;
+
+// Private: shown in place of -image while the item is highlighted.
+- (nullable NSImage *) _highlightedImage;
+- (void) _setHighlightedImage: (nullable NSImage *) image;
 
 @end
 
