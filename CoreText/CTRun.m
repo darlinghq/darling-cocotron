@@ -177,6 +177,31 @@ void CTRunGetBaseAdvancesAndOrigins(CTRunRef run, CFRange range,
         CTRunGetPositions(run, range, originsBuffer);
 }
 
+// The colour a run is drawn in. kCTForegroundColorAttributeName holds a CGColor. Attributed strings made for the text system
+// hold an NSColor under NSForegroundColorAttributeName ("NSColor"); CoreText draws those too, converting with -CGColor.
+// kCTForegroundColorAttributeName wins when it holds a colour (CGColor or NSColor); a value under either key that is no
+// colour is ignored, and the other key is tried.
+@protocol KTCoreTextColorConvertible
+- (CGColorRef)CGColor;
+@end
+
+static CGColorRef colorFromValue(CFTypeRef value)
+{
+    if (value == NULL)
+        return NULL;
+    if (CFGetTypeID(value) == CGColorGetTypeID())
+        return (CGColorRef)value;
+    if ([(id)value respondsToSelector:@selector(CGColor)])
+        return [(id<KTCoreTextColorConvertible>)value CGColor];
+    return NULL;
+}
+
+static CGColorRef runForegroundColor(CFDictionaryRef attributes)
+{
+    CGColorRef color = colorFromValue(CFDictionaryGetValue(attributes, kCTForegroundColorAttributeName));
+    return color != NULL ? color : colorFromValue(CFDictionaryGetValue(attributes, CFSTR("NSColor")));
+}
+
 void CTRunDraw(CTRunRef run, CGContextRef context, CFRange range)
 {
     if (run == NULL || context == NULL)
@@ -184,8 +209,8 @@ void CTRunDraw(CTRunRef run, CGContextRef context, CFRange range)
     range = normalizedRange(run, range);
     if (range.length == 0)
         return;
-    CTFontRef font = (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run),
-                                                     kCTFontAttributeName);
+    CFDictionaryRef attributes = CTRunGetAttributes(run);
+    CTFontRef font = (CTFontRef)CFDictionaryGetValue(attributes, kCTFontAttributeName);
     if (font == NULL)
         return;
 
@@ -197,8 +222,25 @@ void CTRunDraw(CTRunRef run, CGContextRef context, CFRange range)
     const CGPoint *stored = CTRunGetPositionsPtr(run) + range.location;
     for (CFIndex index = 0; index < range.length; ++index)
         positions[index] = stored[index];
+    // A run colour (see runForegroundColor) colours the run's glyphs, unless
+    // kCTForegroundColorFromContextAttributeName asks for the context's fill
+    // colour. A run without either keeps drawing in the fill colour, which the
+    // existing drawing tests rely on. The graphics state is only saved when the
+    // colour changes, so CTFontDrawGlyphs' own font state handling is untouched
+    // for uncoloured runs.
+    CGColorRef color = runForegroundColor(attributes);
+    CFTypeRef fromContext = CFDictionaryGetValue(attributes, kCTForegroundColorFromContextAttributeName);
+    BOOL useRunColor = color != NULL &&
+                       !(fromContext != NULL && CFGetTypeID(fromContext) == CFBooleanGetTypeID() &&
+                         CFBooleanGetValue((CFBooleanRef)fromContext));
+    if (useRunColor) {
+        CGContextSaveGState(context);
+        CGContextSetFillColorWithColor(context, color);
+    }
     CTFontDrawGlyphs(font, CTRunGetGlyphsPtr(run) + range.location,
                      positions, (size_t)range.length, context);
+    if (useRunColor)
+        CGContextRestoreGState(context);
     free(positions);
 }
 
