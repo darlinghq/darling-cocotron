@@ -66,7 +66,7 @@ static void drawEjectFill(NSRect box, CGFloat line) {
 }
 
 // A folder outline: a body with a tab on its top left.
-static void drawFolder(NSRect box, CGFloat line) {
+static NSBezierPath *folderPath(NSRect box, CGFloat line) {
     NSBezierPath *path = strokePath(line);
     [path moveToPoint: at(box, 0.0, 0.12)];
     [path lineToPoint: at(box, 1.0, 0.12)];
@@ -75,6 +75,11 @@ static void drawFolder(NSRect box, CGFloat line) {
     [path lineToPoint: at(box, 0.4, 0.86)];
     [path lineToPoint: at(box, 0.0, 0.86)];
     [path closePath];
+    return path;
+}
+
+static void drawFolder(NSRect box, CGFloat line) {
+    NSBezierPath *path = folderPath(box, line);
     [path moveToPoint: at(box, 0.0, 0.62)];
     [path lineToPoint: at(box, 1.0, 0.62)];
     [path stroke];
@@ -133,8 +138,8 @@ static void drawColumns(NSRect box, CGFloat line) {
     [path stroke];
 }
 
-// A laptop with a small headset in front of it: a screen over a base line, and a filled visor.
-static void drawLaptopHeadset(NSRect box, CGFloat line) {
+// A laptop: a screen over a base line.
+static void drawLaptop(NSRect box, CGFloat line) {
     NSRect screen = NSMakeRect(NSMinX(box) + 0.1 * NSWidth(box), NSMinY(box) + 0.38 * NSHeight(box),
                                0.8 * NSWidth(box), 0.54 * NSHeight(box));
     NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: screen xRadius: NSWidth(box) / 14.0
@@ -145,6 +150,11 @@ static void drawLaptopHeadset(NSRect box, CGFloat line) {
     [base moveToPoint: at(box, 0.0, 0.28)];
     [base lineToPoint: at(box, 1.0, 0.28)];
     [base stroke];
+}
+
+// A laptop with a small headset in front of it: the laptop and a filled visor.
+static void drawLaptopHeadset(NSRect box, CGFloat line) {
+    drawLaptop(box, line);
     NSRect visor = NSMakeRect(NSMinX(box) + 0.55 * NSWidth(box), NSMinY(box) + 0.04 * NSHeight(box),
                               0.4 * NSWidth(box), 0.18 * NSHeight(box));
     [[NSBezierPath bezierPathWithRoundedRect: visor xRadius: NSHeight(visor) / 2 yRadius: NSHeight(visor) / 2] fill];
@@ -318,24 +328,231 @@ static void drawNumber(NSRect box, CGFloat line) {
     strokeLine(box, line, 0.05, 0.65, 0.95, 0.65);
 }
 
+// An arrow head with its tip at fraction (x, y), pointing along the axis direction (dx, dy).
+static void arrowHead(NSRect box, CGFloat line, CGFloat x, CGFloat y, int dx, int dy, CGFloat back) {
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, x - back * dx - back * dy, y - back * dy + back * dx)];
+    [path lineToPoint: at(box, x, y)];
+    [path lineToPoint: at(box, x - back * dx + back * dy, y - back * dy - back * dx)];
+    [path stroke];
+}
+
+static void drawArrowsLeftRight(NSRect box, CGFloat line) {
+    strokeLine(box, line, 0, 0.68, 1, 0.68);
+    arrowHead(box, line, 1, 0.68, 1, 0, 0.22);
+    strokeLine(box, line, 0, 0.32, 1, 0.32);
+    arrowHead(box, line, 0, 0.32, -1, 0, 0.22);
+}
+
+static void drawArrowsUpDown(NSRect box, CGFloat line) {
+    strokeLine(box, line, 0.32, 0, 0.32, 1);
+    arrowHead(box, line, 0.32, 1, 0, 1, 0.22);
+    strokeLine(box, line, 0.68, 0, 0.68, 1);
+    arrowHead(box, line, 0.68, 0, 0, -1, 0.22);
+}
+
+// An arrow that runs down, then turns towards the side given by direction (1 right, -1 left).
+static void drawTurn(NSRect box, CGFloat line, int direction) {
+    CGFloat start = direction > 0 ? 0.1 : 0.9, end = direction > 0 ? 0.9 : 0.1;
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, start, 0.95)];
+    [path lineToPoint: at(box, start, 0.3)];
+    [path lineToPoint: at(box, end, 0.3)];
+    [path stroke];
+    arrowHead(box, line, end, 0.3, direction, 0, 0.22);
+}
+
+static void drawTurnDownRight(NSRect box, CGFloat line) { drawTurn(box, line, 1); }
+static void drawTurnDownLeft(NSRect box, CGFloat line) { drawTurn(box, line, -1); }
+
+// A circle (dashed when dotted) with an arrow up or down in it.
+static void drawCircleArrow(NSRect box, CGFloat line, int direction, BOOL dotted) {
+    CGFloat side = MIN(NSWidth(box), NSHeight(box));
+    NSRect circle = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
+    NSBezierPath *ring = strokePath(line);
+    CGFloat dash[] = { line, line * 1.5 };
+    if (dotted)
+        [ring setLineDash: dash count: 2 phase: 0];
+    [ring appendBezierPathWithOvalInRect: circle];
+    [ring stroke];
+    strokeLine(circle, line, 0.5, 0.25, 0.5, 0.75);
+    arrowHead(circle, line, 0.5, direction > 0 ? 0.75 : 0.25, 0, direction, 0.18);
+}
+
+static void drawCircleArrowUp(NSRect box, CGFloat line) { drawCircleArrow(box, line, 1, NO); }
+static void drawCircleArrowDown(NSRect box, CGFloat line) { drawCircleArrow(box, line, -1, NO); }
+static void drawCircleArrowUpDotted(NSRect box, CGFloat line) { drawCircleArrow(box, line, 1, YES); }
+static void drawCircleArrowDownDotted(NSRect box, CGFloat line) { drawCircleArrow(box, line, -1, YES); }
+
+static void drawArrowToLine(NSRect box, CGFloat line) {
+    strokeLine(box, line, 0.5, 0.95, 0.5, 0.3);
+    arrowHead(box, line, 0.5, 0.3, 0, -1, 0.25);
+    strokeLine(box, line, 0.12, 0.08, 0.88, 0.08);
+}
+
+static void drawFolderFill(NSRect box, CGFloat line) {
+    NSBezierPath *path = folderPath(box, line);
+    [path fill];
+    [path stroke];
+}
+
+static void drawFolderPlus(NSRect box, CGFloat line) {
+    drawFolder(box, line);
+    strokeLine(box, line, 0.5, 0.22, 0.5, 0.52);
+    strokeLine(box, line, 0.35, 0.37, 0.65, 0.37);
+}
+
+// A filled disc with a cross cut out of it (the winding rule makes the cross a hole).
+static void drawXmarkCircleFill(NSRect box, CGFloat line) {
+    CGFloat side = MIN(NSWidth(box), NSHeight(box));
+    NSRect circle = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
+    static const CGFloat cross[12][2] = {
+        {-1, 5}, {1, 5}, {1, 1}, {5, 1}, {5, -1}, {1, -1}, {1, -5}, {-1, -5}, {-1, -1}, {-5, -1}, {-5, 1}, {-1, 1},
+    };
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path setWindingRule: NSEvenOddWindingRule];
+    [path appendBezierPathWithOvalInRect: circle];
+    for (int i = 0; i < 12; i++) {
+        // The plus turned a quarter of a right angle, 0.06 of the diameter to a unit.
+        CGFloat x = (cross[i][0] - cross[i][1]) * 0.7071, y = (cross[i][0] + cross[i][1]) * 0.7071;
+        NSPoint point = at(circle, 0.5 + x * 0.06, 0.5 + y * 0.06);
+        if (i == 0)
+            [path moveToPoint: point];
+        else
+            [path lineToPoint: point];
+    }
+    [path closePath];
+    [path fill];
+}
+
+static void drawClock(NSRect box, CGFloat line) {
+    CGFloat side = MIN(NSWidth(box), NSHeight(box));
+    NSBezierPath *ring = strokePath(line);
+    [ring appendBezierPathWithOvalInRect: NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side)];
+    [ring stroke];
+    NSBezierPath *hands = strokePath(line);
+    [hands moveToPoint: at(box, 0.5, 0.8)];
+    [hands lineToPoint: at(box, 0.5, 0.5)];
+    [hands lineToPoint: at(box, 0.72, 0.4)];
+    [hands stroke];
+}
+
+// A padlock whose shackle is raised on the right.
+static void drawLockOpen(NSRect box, CGFloat line) {
+    strokeBox(part(box, 0.15, 0, 0.85, 0.55), line);
+    NSBezierPath *shackle = strokePath(line);
+    [shackle moveToPoint: at(box, 0.3, 0.55)];
+    [shackle lineToPoint: at(box, 0.3, 0.75)];
+    [shackle appendBezierPathWithArcWithCenter: at(box, 0.5, 0.75) radius: 0.2 * NSWidth(box)
+                                    startAngle: 180 endAngle: 20 clockwise: YES];
+    [shackle stroke];
+}
+
+// Two rings around a filled dot.
+static void drawTarget(NSRect box, CGFloat line) {
+    CGFloat side = MIN(NSWidth(box), NSHeight(box));
+    NSRect circle = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
+    NSBezierPath *rings = strokePath(line);
+    [rings appendBezierPathWithOvalInRect: circle];
+    [rings appendBezierPathWithOvalInRect: NSInsetRect(circle, side * 0.22, side * 0.22)];
+    [rings stroke];
+    [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(circle, side * 0.4, side * 0.4)] fill];
+}
+
+// A pointer: an arrow head tilted to the upper right with a notch at its base.
+static void drawLocation(NSRect box, CGFloat line) {
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, 0.1, 0.45)];
+    [path lineToPoint: at(box, 0.9, 0.9)];
+    [path lineToPoint: at(box, 0.55, 0.1)];
+    [path lineToPoint: at(box, 0.45, 0.55)];
+    [path closePath];
+    [path stroke];
+}
+
+// A watch face between two strap stubs.
+static void drawWatch(NSRect box, CGFloat line) {
+    strokeBox(part(box, 0.22, 0.2, 0.78, 0.8), line);
+    for (int i = 0; i < 2; i++) {
+        strokeLine(box, line, 0.35, i ? 0.2 : 0.8, 0.35, i ? 0 : 1);
+        strokeLine(box, line, 0.65, i ? 0.2 : 0.8, 0.65, i ? 0 : 1);
+    }
+}
+
+// A shape (0 box, 1 diamond, 2 circle) with a check (0) or a cross (1) in it.
+static void drawBadge(NSRect box, CGFloat line, int shape, int mark) {
+    if (shape == 0) {
+        strokeBox(box, line);
+    } else if (shape == 1) {
+        NSBezierPath *diamond = strokePath(line);
+        [diamond moveToPoint: at(box, 0.5, 1)];
+        [diamond lineToPoint: at(box, 1, 0.5)];
+        [diamond lineToPoint: at(box, 0.5, 0)];
+        [diamond lineToPoint: at(box, 0, 0.5)];
+        [diamond closePath];
+        [diamond stroke];
+    } else {
+        CGFloat side = MIN(NSWidth(box), NSHeight(box));
+        NSBezierPath *ring = strokePath(line);
+        [ring appendBezierPathWithOvalInRect: NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side)];
+        [ring stroke];
+    }
+    if (mark == 0) {
+        NSBezierPath *check = strokePath(line);
+        [check moveToPoint: at(box, 0.28, 0.5)];
+        [check lineToPoint: at(box, 0.45, 0.32)];
+        [check lineToPoint: at(box, 0.74, 0.68)];
+        [check stroke];
+    } else {
+        strokeLine(box, line, 0.32, 0.32, 0.68, 0.68);
+        strokeLine(box, line, 0.32, 0.68, 0.68, 0.32);
+    }
+}
+
+static void drawCheckSquare(NSRect box, CGFloat line) { drawBadge(box, line, 0, 0); }
+static void drawCheckDiamond(NSRect box, CGFloat line) { drawBadge(box, line, 1, 0); }
+static void drawCheckSeal(NSRect box, CGFloat line) { drawBadge(box, line, 2, 0); }
+static void drawXDiamond(NSRect box, CGFloat line) { drawBadge(box, line, 1, 1); }
+static void drawXSeal(NSRect box, CGFloat line) { drawBadge(box, line, 2, 1); }
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
     { "align.horizontal.left", drawAlignHorizontalLeft },
+    { "applewatch", drawWatch },
+    { "arrow.down.circle", drawCircleArrowDown },
+    { "arrow.down.circle.dotted", drawCircleArrowDownDotted },
+    { "arrow.down.to.line", drawArrowToLine },
+    { "arrow.left.arrow.right", drawArrowsLeftRight },
+    { "arrow.turn.down.left", drawTurnDownLeft },
+    { "arrow.turn.down.right", drawTurnDownRight },
+    { "arrow.turn.right.down", drawTurnDownRight },
+    { "arrow.up.arrow.down", drawArrowsUpDown },
+    { "arrow.up.circle", drawCircleArrowUp },
+    { "arrow.up.circle.dotted", drawCircleArrowUpDotted },
     { "building.columns", drawColumns },
+    { "checkmark.diamond", drawCheckDiamond },
+    { "checkmark.seal", drawCheckSeal },
+    { "checkmark.square", drawCheckSquare },
+    { "clock", drawClock },
     { "doc.on.doc", drawOverlapPlain },
     { "document", drawPageBlank },
     { "document.on.clipboard", drawClipboard },
     { "document.on.document", drawOverlapPlain },
     { "eject.fill", drawEjectFill },
     { "folder", drawFolder },
+    { "folder.badge.plus", drawFolderPlus },
+    { "folder.fill", drawFolderFill },
     { "globe", drawNetwork },
     { "inset.filled.bottomhalf.rectangle", drawPanelBottom },
     { "inset.filled.bottomthird.square", drawPanelBottomThird },
     { "inset.filled.lefthalf.topright.bottomright.rectangle", drawPanelLeftSplit },
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "italic", drawItalic },
+    { "laptopcomputer", drawLaptop },
+    { "location", drawLocation },
+    { "lock.open", drawLockOpen },
     { "macbook.and.vision.pro", drawLaptopHeadset },
     { "network", drawNetwork },
     { "number", drawNumber },
@@ -351,11 +568,15 @@ static const struct {
     { "square.grid.3x3", drawSquareGrid },
     { "square.stack.3d.down.right", drawOverlapPlain },
     { "tabbar.top.rectangle", drawTabbar },
+    { "target", drawTarget },
     { "text.alignleft", drawAlignLeft },
     { "text.document", drawPageText },
     { "textformat.size.larger", drawSizeLarger },
     { "textformat.size.smaller", drawSizeSmaller },
     { "underline", drawUnderline },
+    { "xmark.circle.fill", drawXmarkCircleFill },
+    { "xmark.diamond", drawXDiamond },
+    { "xmark.seal", drawXSeal },
 };
 
 static GlyphDrawer drawerForName(NSString *name) {
@@ -377,8 +598,11 @@ static const struct {
     { "apple.terminal", "utilities-terminal-symbolic" },
     { "arrow.clockwise", "view-refresh-symbolic" },
     { "arrow.counterclockwise", "edit-undo-symbolic" },
+    { "arrow.trianglehead.2.clockwise.rotate.90", "view-refresh-symbolic" },
     { "arrow.up.and.down.text.horizontal", "view-sort-descending-symbolic" },
     { "arrow.up.forward.app", "focus-windows-symbolic" },
+    { "arrow.up.forward.app.fill", "focus-windows-symbolic" },
+    { "arrow.up.forward.square", "focus-windows-symbolic" },
     { "arrow.up.right", "go-next-symbolic" },
     { "arrow.up.right.square", "focus-windows-symbolic" },
     { "arrow.uturn.backward", "edit-undo-symbolic" },
@@ -393,6 +617,7 @@ static const struct {
     { "checkmark", "checkbox-checked-symbolic" },
     { "checkmark.circle", "checkbox-checked-symbolic" },
     { "chevron.backward", "go-previous-symbolic" },
+    { "chevron.compact.right", "go-next-symbolic" },
     { "chevron.down", "go-down-symbolic" },
     { "chevron.forward", "go-next-symbolic" },
     { "chevron.left", "go-previous-symbolic" },
@@ -413,11 +638,13 @@ static const struct {
     { "envelope", "mail-unread-symbolic" },
     { "envelope.open", "mail-read-symbolic" },
     { "exclamationmark.triangle", "dialog-warning-symbolic" },
+    { "eye", "view-reveal-symbolic" },
     { "eyeglasses", "view-reveal-symbolic" },
     { "eye.slash", "view-conceal-symbolic" },
     { "flag", "emoji-flags-symbolic" },
     { "gear", "preferences-system-symbolic" },
     { "gearshape", "preferences-system-symbolic" },
+    { "gearshape.2", "preferences-system-symbolic" },
     { "gearshape.fill", "preferences-system-symbolic" },
     { "info", "dialog-information-symbolic" },
     { "info.circle", "dialog-information-symbolic" },
@@ -460,6 +687,7 @@ static const struct {
     { "sidebar.right", "sidebar-show-right-symbolic" },
     { "sidebar.trailing", "sidebar-show-right-symbolic" },
     { "sparkles", "star-new-symbolic" },
+    { "square.and.arrow.down", "folder-download-symbolic" },
     { "square.and.arrow.up", "document-send-symbolic" },
     { "square.and.pencil", "document-edit-symbolic" },
     { "square.grid.2x2", "view-grid-symbolic" },
@@ -470,6 +698,7 @@ static const struct {
     { "stop.fill", "media-playback-stop-symbolic" },
     { "tag", "bookmark-new-symbolic" },
     { "terminal", "utilities-terminal-symbolic" },
+    { "text.book.closed", "user-bookmarks-symbolic" },
     { "text.page", "document-new-symbolic" },
     { "text.quote", "format-text-rich-symbolic" },
     { "textformat", "format-text-rich-symbolic" },

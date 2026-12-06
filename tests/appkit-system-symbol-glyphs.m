@@ -189,6 +189,27 @@ int main(void) {
         { "text.alignleft", 3, 2, { {25, 7}, {10, 13}, {25, 19}, {26, 13}, {26, 25} } },
         { "align.horizontal.left", 3, 1, { {20, 10}, {14, 21}, {3, 16}, {26, 21} } },
         { "number", 4, 2, { {12, 5}, {20, 27}, {5, 20}, {26, 12}, {16, 16}, {5, 5} } },
+        { "arrow.left.arrow.right", 4, 2, { {16, 11}, {16, 21}, {26, 8}, {6, 24}, {16, 16}, {26, 26} } },
+        { "arrow.up.arrow.down", 4, 2, { {11, 16}, {21, 16}, {8, 6}, {24, 26}, {16, 16}, {26, 6} } },
+        { "arrow.turn.down.right", 3, 2, { {5, 12}, {16, 21}, {24, 19}, {16, 8}, {26, 6} } },
+        { "arrow.turn.down.left", 3, 2, { {26, 12}, {16, 21}, {8, 19}, {16, 8}, {5, 6} } },
+        { "arrow.up.circle", 4, 2, { {4, 16}, {28, 16}, {16, 16}, {13, 12}, {10, 10}, {5, 5} } },
+        { "arrow.down.circle", 4, 2, { {4, 16}, {28, 16}, {16, 16}, {13, 20}, {10, 10}, {5, 5} } },
+        { "arrow.down.to.line", 4, 3, { {16, 10}, {12, 17}, {16, 27}, {16, 24}, {6, 6}, {28, 17} } },
+        { "folder.fill", 2, 1, { {16, 20}, {16, 16}, {4, 6} } },
+        { "folder.badge.plus", 3, 2, { {16, 17}, {13, 19}, {4, 18}, {24, 19}, {4, 6} } },
+        { "xmark.circle.fill", 3, 3, { {16, 9}, {6, 16}, {26, 16}, {16, 16}, {20, 12}, {4, 4} } },
+        { "clock", 4, 2, { {16, 11}, {19, 17}, {4, 16}, {28, 16}, {10, 16}, {22, 10} } },
+        { "lock.open", 4, 2, { {16, 28}, {7, 22}, {11, 12}, {16, 4}, {23, 12}, {16, 10} } },
+        { "target", 3, 2, { {4, 16}, {9, 16}, {16, 16}, {6, 16}, {4, 4} } },
+        { "location", 4, 2, { {16, 11}, {22, 16}, {16, 21}, {10, 16}, {6, 26}, {26, 26} } },
+        { "applewatch", 6, 2, { {16, 8}, {9, 16}, {12, 5}, {20, 5}, {12, 27}, {20, 27}, {16, 5}, {16, 16} } },
+        { "laptopcomputer", 2, 2, { {16, 5}, {16, 22}, {16, 14}, {6, 26} } },
+        { "checkmark.square", 3, 2, { {4, 16}, {13, 19}, {18, 16}, {24, 24}, {16, 8} } },
+        { "checkmark.diamond", 3, 2, { {16, 4}, {28, 16}, {18, 16}, {6, 6}, {26, 26} } },
+        { "checkmark.seal", 3, 2, { {4, 16}, {28, 16}, {18, 16}, {5, 5}, {24, 24} } },
+        { "xmark.diamond", 3, 2, { {16, 4}, {16, 16}, {12, 12}, {6, 6}, {26, 26} } },
+        { "xmark.seal", 3, 2, { {4, 16}, {16, 16}, {12, 12}, {5, 5}, {16, 8} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -208,6 +229,10 @@ int main(void) {
     }
     CHECK(sameBitmap(render(@"doc.on.doc"), render(@"document.on.document")));
     CHECK(sameBitmap(render(@"plus.square.on.square"), render(@"plus.rectangle.on.rectangle")));
+    CHECK(sameBitmap(render(@"arrow.turn.down.right"), render(@"arrow.turn.right.down")));
+    CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));
+    CHECK(!sameBitmap(render(@"arrow.down.circle"), render(@"arrow.down.circle.dotted")));
+    CHECK(!sameBitmap(render(@"folder.fill"), render(@"folder")));
 
     // Each name below is drawn with the same glyph as the existing name listed beside it. macwindow.badge.plus has
     // none to compare with and is only checked to give an image.
@@ -219,6 +244,10 @@ int main(void) {
         { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
         { "doc.badge.plus", "doc" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
+        { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },
+        { "arrow.up.forward.app.fill", "arrow.up.forward.app" }, { "gearshape.2", "gearshape" },
+        { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.clockwise" },
+        { "square.and.arrow.down", "tray.and.arrow.down" }, { "text.book.closed", "book.closed" },
     };
     for (size_t i = 0; i < sizeof(variants) / sizeof(variants[0]); i++) {
         NSBitmapImageRep *named = render([NSString stringWithUTF8String: variants[i][0]]);
