@@ -7,7 +7,8 @@
  * -[NSColor CGColor] is a property getter: the caller does not own the color it returns and does not release it (the Core
  * Foundation "Get" rule, also for colors that stand for another color: catalog and dynamic colors). Before, the color of a
  * component-based NSColor was returned retained, so every call leaked a reference. Retain counts of the CGColor are compared
- * across many calls; the CGColor stays valid while its NSColor lives. Only public API is used. No display needed. No ARC.
+ * across many calls, after their autorelease pool is drained; the CGColor stays valid while its NSColor lives. Only public
+ * API is used. No display needed. No ARC. Passes on macOS 26.7.3.
  */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -21,10 +22,12 @@ static void expect(BOOL ok, const char *what)
 		failures++;
 }
 
-// Gets the CGColor of the color 50 times without releasing it, and checks the retain count did not move.
+// Gets the CGColor of the color 50 times without releasing it, and checks that once the autorelease pool of the calls is
+// drained the retain count of the color is where it was (macOS may hand the color out autoreleased, and may make a new
+// one per call for some colors: macOS 26.7.3 does both, so only the first color, held here, is counted).
 static void expectNoLeak(NSColor *color, const char *what)
 {
-	CGColorRef first = [color CGColor];
+	CGColorRef first = CGColorRetain([color CGColor]);
 	char message[160];
 
 	if (first == NULL) {
@@ -33,15 +36,12 @@ static void expectNoLeak(NSColor *color, const char *what)
 		return;
 	}
 	CFIndex before = CFGetRetainCount(first);
-	for (int i = 0; i < 50; i++) {
-		CGColorRef again = [color CGColor];
-		if (again != first) {
-			snprintf(message, sizeof message, "%s answers the same CGColor each time", what);
-			expect(NO, message);
-			return;
-		}
+	@autoreleasepool {
+		for (int i = 0; i < 50; i++)
+			[color CGColor];
 	}
 	CFIndex after = CFGetRetainCount(first);
+	CGColorRelease(first);
 	snprintf(message, sizeof message, "%s: 50 CGColor calls leave the retain count alone (%ld before, %ld after)", what,
 	         (long) before, (long) after);
 	expect(after == before, message);
