@@ -46,10 +46,14 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach.h>
 #include <pthread.h>
+#if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
+#endif
 #include <time.h>
 #include <unistd.h>
+#ifdef __BLOCKS__
 #include <dispatch/dispatch.h>
+#endif
 #include <notify.h>
 #import <Foundation/NSArray.h>
 
@@ -128,7 +132,14 @@ static NSMutableArray* g_parked;
 static NSMutableArray* g_garbage;
 // Events held or parked: while this is not zero a new event may not take the short way.
 static size_t g_inFlight;
+#ifdef __BLOCKS__
 static dispatch_source_t g_watchdog;
+#else
+// Without libdispatch (the ppc slice), a thread of its own runs the watchdog while it is armed. Arming again after a
+// cancel starts a new generation: a thread of an older one ends at its next tick.
+static BOOL g_watchdogArmed;
+static uint32_t g_watchdogGeneration;
+#endif
 
 @implementation CGEventPass
 -(void) dealloc
@@ -494,6 +505,8 @@ static void submitPassLocked(CGEventPass* pass, CGEventTap* via)
 }
 
 // The watchdog gives up on active taps that hold an event for too long.
+static void cancelWatchdogLocked(void);
+
 static void watchdogFired(void)
 {
 	NSMutableArray* expired = nil;
@@ -527,13 +540,20 @@ static void watchdogFired(void)
 	updateInFlightLocked();
 	if (expired)
 		deferRelease(expired);
-	if ([g_pending count] == 0 && g_watchdog)
+	if ([g_pending count] == 0)
+		cancelWatchdogLocked();
+	unlockAndRelease();
+}
+
+#ifdef __BLOCKS__
+static void cancelWatchdogLocked(void)
+{
+	if (g_watchdog)
 	{
 		dispatch_source_cancel(g_watchdog);
 		dispatch_release(g_watchdog);
 		g_watchdog = NULL;
 	}
-	unlockAndRelease();
 }
 
 static void armWatchdogLocked(void)
@@ -547,6 +567,46 @@ static void armWatchdogLocked(void)
 		dispatch_resume(g_watchdog);
 	}
 }
+#else
+static void cancelWatchdogLocked(void)
+{
+	g_watchdogArmed = NO;
+}
+
+static void* watchdogThread(void* arg)
+{
+	uint32_t generation = (uint32_t) (uintptr_t) arg;
+	const struct timespec interval = { kWatchdogIntervalMs / 1000, (kWatchdogIntervalMs % 1000) * 1000000L };
+
+	for (;;)
+	{
+		nanosleep(&interval, NULL);
+		pthread_mutex_lock(&g_lock);
+		BOOL current = g_watchdogArmed && g_watchdogGeneration == generation;
+		pthread_mutex_unlock(&g_lock);
+		if (!current)
+			return NULL;
+		NSAutoreleasePool* pool = [[NSAutoreleasePool alloc] init];
+		watchdogFired();
+		[pool drain];
+	}
+}
+
+static void armWatchdogLocked(void)
+{
+	if (g_watchdogArmed)
+		return;
+
+	pthread_t thread;
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	g_watchdogGeneration++;
+	if (pthread_create(&thread, &attr, watchdogThread, (void*) (uintptr_t) g_watchdogGeneration) == 0)
+		g_watchdogArmed = YES;
+	pthread_attr_destroy(&attr);
+}
+#endif
 
 static void recordLatency(CGEventTap* tap, uint64_t sentAt)
 {
@@ -564,7 +624,7 @@ static void recordLatency(CGEventTap* tap, uint64_t sentAt)
 
 // How many tap callbacks run on the main thread now (the main thread is the one that refreshes the window system's state of
 // the keys and buttons, which a callback must not: see _CGEventInTapCallback).
-static _Atomic int g_mainThreadCallbacks;
+static atomic_int g_mainThreadCallbacks;
 
 static void enterCallback(void)
 {

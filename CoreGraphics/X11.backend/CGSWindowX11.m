@@ -37,7 +37,9 @@
 #import <X11/Xutil.h>
 #import <X11/Xatom.h>
 #import <X11/extensions/shape.h>
+#ifndef __ppc__
 #import <GL/glx.h>
+#endif
 #include <math.h>
 
 // Xlib is the host's, which passes the arguments after the eighth in 8-byte stack slots (AAPCS64), while this code
@@ -92,11 +94,25 @@ static XVisualInfo* opaqueToplevelVisualInfo(Display* display)
 
 	if (visualInfo == NULL)
 	{
+#ifdef __ppc__
+		// GLX is not bridged for ppc code (glXChooseVisual's XVisualInfo would come back in the host's layout): the
+		// first TrueColor visual of 24 bits, whose layout the bridge of Xlib converts
+		XVisualInfo trueColorTemplate = {
+			.screen = screen,
+			.depth = 24,
+			.class = TrueColor,
+		};
+		visualInfo = XGetVisualInfo(display, VisualScreenMask | VisualDepthMask | VisualClassMask,
+			&trueColorTemplate, &count);
+		if (visualInfo == NULL)
+			NSLog(@"CoreGraphics X11 backend: the screen has no TrueColor visual of 24 bits");
+#else
 		int attributes[] = {GLX_RGBA, GLX_DOUBLEBUFFER, GLX_RED_SIZE, 4, GLX_GREEN_SIZE, 4,
 			GLX_BLUE_SIZE, 4, GLX_DEPTH_SIZE, 4, None};
 		visualInfo = glXChooseVisual(display, screen, attributes);
 		if (visualInfo == NULL)
 			NSLog(@"CoreGraphics X11 backend: glXChooseVisual failed");
+#endif
 	}
 	return visualInfo;
 }
@@ -233,7 +249,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 
 -(CGSSurface*) createSurface
 {
-	CGSSurfaceID surfaceID = _nextSurfaceId++;
+	CGSSurfaceID surfaceID = atomic_fetch_add(&_nextSurfaceId, 1);
 	CGSSurfaceX11* surface = [[CGSSurfaceX11 alloc] initWithWindow: self surfaceID: surfaceID];
 	if (surface == nil)
 		return nil;
@@ -481,30 +497,45 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 
 #pragma mark - Contents and style
 
+-(void) _presentContents:(const void*) bytes rowBytes:(size_t) rowBytes size:(CGSize) size rect:(CGRect) rect
+{
+	if (_gc == None)
+		_gc = XCreateGC(_display, _window, 0, NULL);
+
+	int screen = DefaultScreen(_display);
+	XImage* image = createImage(_display, DefaultVisual(_display, screen), DefaultDepth(_display, screen),
+		(char*) bytes, (unsigned) size.width, (unsigned) size.height, rowBytes);
+	if (image == NULL)
+		return;
+
+	CGRect part = CGRectIntersection(CGRectIntegral(rect), CGRectMake(0, 0, size.width, size.height));
+	if (!CGRectIsNull(part) && part.size.width >= 1 && part.size.height >= 1)
+		putImage(_display, _window, _gc, image, part);
+
+	if (_styleFlags & kCGSWindowStyleTransparent)
+		[self _shapeWindowToAlpha: (const uint8_t*) bytes rowBytes: rowBytes size: size];
+
+	// The pixels belong to the window's contents
+	image->data = NULL;
+	XDestroyImage(image);
+	XFlush(_display);
+}
+
+struct PresentRect {
+	CGSWindowX11* window;
+	CGRect rect;
+};
+
+static void presentContents(const void* bytes, size_t rowBytes, CGSize size, void* context)
+{
+	struct PresentRect* present = (struct PresentRect*) context;
+	[present->window _presentContents: bytes rowBytes: rowBytes size: size rect: present->rect];
+}
+
 -(void) presentRect:(CGRect) rect
 {
-	[self withContents: ^(const void* bytes, size_t rowBytes, CGSize size) {
-		if (_gc == None)
-			_gc = XCreateGC(_display, _window, 0, NULL);
-
-		int screen = DefaultScreen(_display);
-		XImage* image = createImage(_display, DefaultVisual(_display, screen), DefaultDepth(_display, screen),
-			(char*) bytes, (unsigned) size.width, (unsigned) size.height, rowBytes);
-		if (image == NULL)
-			return;
-
-		CGRect part = CGRectIntersection(CGRectIntegral(rect), CGRectMake(0, 0, size.width, size.height));
-		if (!CGRectIsNull(part) && part.size.width >= 1 && part.size.height >= 1)
-			putImage(_display, _window, _gc, image, part);
-
-		if (_styleFlags & kCGSWindowStyleTransparent)
-			[self _shapeWindowToAlpha: (const uint8_t*) bytes rowBytes: rowBytes size: size];
-
-		// The pixels belong to the window's contents
-		image->data = NULL;
-		XDestroyImage(image);
-		XFlush(_display);
-	}];
+	struct PresentRect present = { self, rect };
+	[self withContentsFunction: presentContents context: &present];
 }
 
 // The pixels the UI layer drew are put on the window where they are: the XImage points at them, and nothing is

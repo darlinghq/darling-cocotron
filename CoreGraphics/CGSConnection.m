@@ -16,10 +16,12 @@
  You should have received a copy of the GNU General Public License
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
-#include <dispatch/dispatch.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <limits.h>
+#if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
+#endif
 #include <stdint.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -44,49 +46,53 @@
 // with atomic operations). Without the file, a process counts on its own.
 // The same file holds the other state the processes of the container share, as further 32-bit words: word 0 is the
 // window id counter, word 1 the cursor scale (the bits of a float, 0 while it was never set).
-_Atomic uint32_t* _CGSSharedState(void)
-{
-	static _Atomic uint32_t* counter;
-	static dispatch_once_t once;
+static atomic_uint* g_sharedState;
 
-	dispatch_once(&once, ^{
-		int fd = open("/var/run/.cgs-window-id", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
-		if (fd < 0)
-			return;
-		struct stat st;
-		if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_size < (off_t) (2 * sizeof(uint32_t)) &&
-				ftruncate(fd, 4096) != 0))
-		{
-			close(fd);
-			return;
-		}
-		void* memory = mmap(NULL, 2 * sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+static void mapSharedState(void)
+{
+	int fd = open("/var/run/.cgs-window-id", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+	if (fd < 0)
+		return;
+	struct stat st;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_size < (off_t) (2 * sizeof(uint32_t)) &&
+			ftruncate(fd, 4096) != 0))
+	{
 		close(fd);
-		if (memory != MAP_FAILED)
-			counter = (_Atomic uint32_t*) memory;
-	});
-	return counter;
+		return;
+	}
+	void* memory = mmap(NULL, 2 * sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	if (memory != MAP_FAILED)
+		g_sharedState = (atomic_uint*) memory;
+}
+
+atomic_uint* _CGSSharedState(void)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+	pthread_once(&once, mapSharedState);
+	return g_sharedState;
 }
 
 @implementation CGSConnection
 -(CGSWindowID) _allocateWindowID
 {
-	_Atomic uint32_t* shared = _CGSSharedState();
+	atomic_uint* shared = _CGSSharedState();
 	if (shared == NULL)
-		return _nextWindowId++;
+		return atomic_fetch_add(&_nextWindowId, 1);
 
 	// 1 ... INT32_MAX; a window id stays positive when it is read as a signed number, and never repeats while the
 	// counter is not exhausted.
 	uint32_t last = atomic_load(shared), next;
 	do
 		next = last >= INT32_MAX || last == 0 ? 1 : last + 1;
-	while (!atomic_compare_exchange_weak(shared, &last, next));
+	while (!atomic_compare_exchange_strong(shared, &last, next));
 	return next;
 }
 
 -(instancetype) initWithConnectionID:(CGSConnectionID)connId
 {
-	_nextWindowId = 1;
+	atomic_store(&_nextWindowId, 1);
 	_connectionId = connId;
 	_windows = [[NSMutableDictionary alloc] initWithCapacity: 1];
 	return self;
@@ -195,7 +201,7 @@ extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL presse
 {
 	if (!outMode)
 		return kCGErrorIllegalArgument;
-	*outMode = _hotKeyOperatingMode;
+	*outMode = atomic_load(&_hotKeyOperatingMode);
 	return kCGErrorSuccess;
 }
 
@@ -203,7 +209,7 @@ extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL presse
 {
 	if (mode < 0 || mode > 2)
 		return kCGErrorIllegalArgument;
-	_hotKeyOperatingMode = mode;
+	atomic_store(&_hotKeyOperatingMode, mode);
 	[self hotKeyOperatingModeChanged];
 	return kCGErrorSuccess;
 }
@@ -542,11 +548,11 @@ static CGDisplayChangeSummaryFlags changeFlags(CGSScreen* before, CGSScreen* aft
 
 -(BOOL) changeMode:(NSDictionary *)mode forScreen:(int)screenIndex
 {
-	_suppressLayoutReports++;
+	atomic_fetch_add(&_suppressLayoutReports, 1);
 	BOOL changed = [self setMode: mode forScreen: screenIndex];
 	if (changed)
 		[self acceptDisplayLayout];
-	_suppressLayoutReports--;
+	atomic_fetch_sub(&_suppressLayoutReports, 1);
 	return changed;
 }
 
@@ -555,7 +561,7 @@ static CGDisplayChangeSummaryFlags changeFlags(CGSScreen* before, CGSScreen* aft
 	NSArray<CGSScreen*>* before;
 	NSArray<CGSScreen*>* after;
 
-	if (_suppressLayoutReports > 0)
+	if (atomic_load(&_suppressLayoutReports) > 0)
 	{
 		[self invalidateScreens];
 		return;
@@ -576,34 +582,34 @@ static CGDisplayChangeSummaryFlags changeFlags(CGSScreen* before, CGSScreen* aft
 
 	if (before != nil)
 	{
-		CGDirectDisplayID oldMain = [before count] > 0 ? before[0].displayID : kCGNullDirectDisplay;
-		CGDirectDisplayID newMain = [after count] > 0 ? after[0].displayID : kCGNullDirectDisplay;
+		CGDirectDisplayID oldMain = [before count] > 0 ? [[before objectAtIndex: 0] displayID] : kCGNullDirectDisplay;
+		CGDirectDisplayID newMain = [after count] > 0 ? [[after objectAtIndex: 0] displayID] : kCGNullDirectDisplay;
 		NSMutableArray<NSNumber*>* ids = [NSMutableArray array];
 		NSMutableArray<NSNumber*>* flagsList = [NSMutableArray array];
 
 		for (CGSScreen* screen in before)
-			[ids addObject: @(screen.displayID)];
+			[ids addObject: [NSNumber numberWithUnsignedInt: screen.displayID]];
 		for (CGSScreen* screen in after)
 		{
 			if (screenWithID(before, screen.displayID) == nil)
-				[ids addObject: @(screen.displayID)];
+				[ids addObject: [NSNumber numberWithUnsignedInt: screen.displayID]];
 		}
 		for (NSNumber* number in ids)
 		{
 			CGDirectDisplayID displayID = [number unsignedIntValue];
 			BOOL becameMain = displayID == newMain && displayID != oldMain;
-			[flagsList addObject: @(changeFlags(screenWithID(before, displayID), screenWithID(after, displayID), becameMain))];
+			[flagsList addObject: [NSNumber numberWithUnsignedInt: changeFlags(screenWithID(before, displayID), screenWithID(after, displayID), becameMain)]];
 		}
 		// Every changed display gets the begin notification, then all of them the summary.
 		for (NSUInteger i = 0; i < [ids count]; i++)
 		{
-			if ([flagsList[i] unsignedIntValue] != 0)
-				CGDisplayPostReconfiguration([ids[i] unsignedIntValue], kCGDisplayBeginConfigurationFlag);
+			if ([[flagsList objectAtIndex: i] unsignedIntValue] != 0)
+				CGDisplayPostReconfiguration([[ids objectAtIndex: i] unsignedIntValue], kCGDisplayBeginConfigurationFlag);
 		}
 		for (NSUInteger i = 0; i < [ids count]; i++)
 		{
-			if ([flagsList[i] unsignedIntValue] != 0)
-				CGDisplayPostReconfiguration([ids[i] unsignedIntValue], [flagsList[i] unsignedIntValue]);
+			if ([[flagsList objectAtIndex: i] unsignedIntValue] != 0)
+				CGDisplayPostReconfiguration([[ids objectAtIndex: i] unsignedIntValue], [[flagsList objectAtIndex: i] unsignedIntValue]);
 		}
 	}
 	[before release];
@@ -638,7 +644,7 @@ static CGDisplayChangeSummaryFlags changeFlags(CGSScreen* before, CGSScreen* aft
 
 -(NSArray<NSNumber*>*) orderedToplevelWindowIDs
 {
-	return @[];
+	return [NSArray array];
 }
 
 -(void*) nativeDisplay

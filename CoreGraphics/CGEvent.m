@@ -583,7 +583,7 @@ CGPoint CGEventGetUnflippedLocation(CGEventRef event)
 	}
 
 	// The connection caches the displays to speed this up
-	pt.y = [screens[0] bounds].size.height - pt.y;
+	pt.y = [[screens objectAtIndex: 0] bounds].size.height - pt.y;
 	[screens release];
 
 	return pt;

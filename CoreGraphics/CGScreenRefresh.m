@@ -20,22 +20,25 @@
 #import <CoreGraphics/CGRemoteOperation.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSValue.h>
-#include <dispatch/dispatch.h>
+#include <pthread.h>
 
 // The registered refresh callbacks, as (callback, userInfo) pairs. No backend
 // reports screen refreshes, so they are never called.
+static NSMutableArray *g_refreshCallbacks;
+
+static void createRefreshCallbacks(void) {
+    g_refreshCallbacks = [[NSMutableArray alloc] init];
+}
+
 static NSMutableArray *refreshCallbacks(void) {
-    static NSMutableArray *callbacks;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        callbacks = [[NSMutableArray alloc] init];
-    });
-    return callbacks;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, createRefreshCallbacks);
+    return g_refreshCallbacks;
 }
 
 static NSArray *refreshEntry(CGScreenRefreshCallback callback, void *userInfo) {
-    return @[ [NSValue valueWithPointer: (void *) callback],
-              [NSValue valueWithPointer: userInfo] ];
+    return [NSArray arrayWithObjects: [NSValue valueWithPointer: (void *) callback],
+              [NSValue valueWithPointer: userInfo], nil];
 }
 
 CGError CGRegisterScreenRefreshCallback(CGScreenRefreshCallback callback, void *userInfo) {

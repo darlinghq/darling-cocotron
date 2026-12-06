@@ -29,6 +29,7 @@
 extern CFDictionaryRef _CGSCopyCurrentKeyboardLayoutInfo(void);
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 
 // Entries of the fixed table. For a key not in the table, the layout decides.
 enum { kLayoutKey = 0xFFFF, kNoCharacters = 0 };
@@ -133,17 +134,21 @@ static uint32_t noComposition(void* context, uint32_t base, uint32_t combining)
 	return 0;
 }
 
+static UCKeyboardLayout* g_usLayout;
+static uint32_t g_usLayoutLength;
+
+static void createUSLayout(void)
+{
+	DarlingKeyLayoutSource source = { NULL, usKeysym, usCodepoint, noComposition };
+	g_usLayout = DarlingCreateUnicodeKeyLayout(&source, &g_usLayoutLength);
+}
+
 static UCKeyboardLayout* usLayout(uint32_t* length)
 {
-	static UCKeyboardLayout* layout;
-	static uint32_t layoutLength;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
-		DarlingKeyLayoutSource source = { NULL, usKeysym, usCodepoint, noComposition };
-		layout = DarlingCreateUnicodeKeyLayout(&source, &layoutLength);
-	});
-	*length = layoutLength;
-	return layout;
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	pthread_once(&once, createUSLayout);
+	*length = g_usLayoutLength;
+	return g_usLayout;
 }
 
 // ---- reading a 'uchr' layout ----

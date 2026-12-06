@@ -340,17 +340,19 @@ CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
 
 // The time the local mouse events are suppressed after CGWarpMouseCursorPosition(), for the whole session
 // (documented default 0.25 seconds). A negative one is refused (observed on macOS 26.7.3 and Mojave).
-static _Atomic(double) gLocalEventsSuppressionInterval = 0.25;
+static double gLocalEventsSuppressionInterval = 0.25;
 
 CGError CGSetLocalEventsSuppressionInterval(CFTimeInterval seconds) {
     if (!(seconds >= 0))
         return kCGErrorRangeCheck;
-    __c11_atomic_store(&gLocalEventsSuppressionInterval, seconds, __ATOMIC_RELAXED);
+    __atomic_store(&gLocalEventsSuppressionInterval, &seconds, __ATOMIC_RELAXED);
     return kCGErrorSuccess;
 }
 
 double _CGSLocalEventsSuppressionInterval(void) {
-    return __c11_atomic_load(&gLocalEventsSuppressionInterval, __ATOMIC_RELAXED);
+    double seconds;
+    __atomic_load(&gLocalEventsSuppressionInterval, &seconds, __ATOMIC_RELAXED);
+    return seconds;
 }
 
 void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef source, CFTimeInterval seconds) {

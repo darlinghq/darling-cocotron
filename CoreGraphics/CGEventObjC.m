@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <string.h>
+#include <pthread.h>
 #include <CoreGraphics/CGEventSource.h>
 #include <CoreGraphics/CGSConnection.h>
 #include "CGEventTapInternal.h"
@@ -55,7 +56,7 @@ static const FieldRange otherFields[] = { {83, 83}, {99, 100}, {121, 122}, {149,
 
 static uint64_t g_fieldMasks[6][CGEVENT_FIELD_COUNT / 64];
 static uint64_t g_commonMask[CGEVENT_FIELD_COUNT / 64];
-static dispatch_once_t g_fieldMasksOnce;
+static pthread_once_t g_fieldMasksOnce = PTHREAD_ONCE_INIT;
 
 static void addRanges(uint64_t* mask, const FieldRange* ranges, size_t count)
 {
@@ -146,7 +147,7 @@ static inline BOOL isScrollFixedDelta(CGEventField f) { return f >= kCGScrollWhe
 -(instancetype) initWithSource:(CGEventSourceRef) source
 						type:(CGEventType) type
 {
-	dispatch_once(&g_fieldMasksOnce, ^{ buildFieldMasks(); });
+	pthread_once(&g_fieldMasksOnce, buildFieldMasks);
 
 	_type = type;
 	_location = CGInvalidPoint;
@@ -562,14 +563,18 @@ static inline BOOL isScrollFixedDelta(CGEventField f) { return f >= kCGScrollWhe
 	return CGEventSourceGetTypeID();
 }
 
+static CGEventSource* g_hidEventSource;
+
+static void createHIDEventSource(void)
+{
+	g_hidEventSource = [[CGEventSource alloc] initWithState: kCGEventSourceStateHIDSystemState];
+}
+
 +(CGEventSource*) hidEventSource
 {
-	static CGEventSource* instance;
-	static dispatch_once_t once;
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
 
-	dispatch_once(&once, ^{
-		instance = [[CGEventSource alloc] initWithState: kCGEventSourceStateHIDSystemState];
-	});
-	return instance;
+	pthread_once(&once, createHIDEventSource);
+	return g_hidEventSource;
 }
 @end

@@ -28,7 +28,6 @@
 #import <IOKit/graphics/IOGraphicsLib.h>
 #import <IOKit/graphics/IOGraphicsTypes.h>
 #include <dlfcn.h>
-#include <dispatch/dispatch.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -731,15 +730,15 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index) 
     unsigned ph = pixelHeight ? [pixelHeight unsignedIntValue] : height;
 
     NSMutableDictionary *legacy = [NSMutableDictionary dictionaryWithDictionary: mode];
-    [legacy setObject: @(bitsPerPixel) forKey: (NSString *) kCGDisplayBitsPerPixel];
-    [legacy setObject: @(bitsPerSample) forKey: (NSString *) kCGDisplayBitsPerSample];
-    [legacy setObject: @(samplesPerPixel) forKey: (NSString *) kCGDisplaySamplesPerPixel];
-    [legacy setObject: @(pw * bitsPerPixel / 8) forKey: (NSString *) kCGDisplayBytesPerRow];
-    [legacy setObject: @(pw) forKey: @"kCGDisplayPixelsWide"];
-    [legacy setObject: @(ph) forKey: @"kCGDisplayPixelsHigh"];
-    [legacy setObject: @((unsigned) index) forKey: (NSString *) kCGDisplayMode];
+    [legacy setObject: [NSNumber numberWithUnsignedInt: bitsPerPixel] forKey: (NSString *) kCGDisplayBitsPerPixel];
+    [legacy setObject: [NSNumber numberWithUnsignedInt: bitsPerSample] forKey: (NSString *) kCGDisplayBitsPerSample];
+    [legacy setObject: [NSNumber numberWithUnsignedInt: samplesPerPixel] forKey: (NSString *) kCGDisplaySamplesPerPixel];
+    [legacy setObject: [NSNumber numberWithUnsignedInt: pw * bitsPerPixel / 8] forKey: (NSString *) kCGDisplayBytesPerRow];
+    [legacy setObject: [NSNumber numberWithUnsignedInt: pw] forKey: @"kCGDisplayPixelsWide"];
+    [legacy setObject: [NSNumber numberWithUnsignedInt: ph] forKey: @"kCGDisplayPixelsHigh"];
+    [legacy setObject: [NSNumber numberWithUnsignedInt: (unsigned) index] forKey: (NSString *) kCGDisplayMode];
     if ([legacy objectForKey: @"RefreshRate"] == nil)
-        [legacy setObject: @0.0 forKey: (NSString *) kCGDisplayRefreshRate];
+        [legacy setObject: [NSNumber numberWithDouble: 0.0] forKey: (NSString *) kCGDisplayRefreshRate];
     return legacy;
 }
 
@@ -755,7 +754,7 @@ static NSArray *backendModesForDisplay(CGDirectDisplayID displayID, NSUInteger *
     NSArray *modes = [screen modes];
     NSDictionary *current = [screen currentModeDictionary];
     if ([modes count] == 0)
-        modes = [current count] > 0 ? @[ current ] : nil;
+        modes = [current count] > 0 ? [NSArray arrayWithObject: current] : nil;
 
     if (currentIndex) {
         *currentIndex = [screen currentMode] >= 0 && (NSUInteger) [screen currentMode] < [modes count]
@@ -934,7 +933,7 @@ static NSUInteger indexOfMode(NSArray *modes, NSDictionary *wanted) {
     double wantedRate = [[wanted objectForKey: @"RefreshRate"] doubleValue];
     // Every size key the dictionary carries has to match, so a dictionary
     // edited in any one of them names no listed mode.
-    NSArray *sizeKeys = @[ @"Width", @"Height", @"PixelWidth", @"PixelHeight" ];
+    NSArray *sizeKeys = [NSArray arrayWithObjects: @"Width", @"Height", @"PixelWidth", @"PixelHeight", nil];
     for (NSUInteger i = 0; i < [modes count]; i++) {
         NSDictionary *candidate = [modes objectAtIndex: i];
         BOOL sameSize = YES;
@@ -959,21 +958,23 @@ static NSUInteger indexOfMode(NSArray *modes, NSDictionary *wanted) {
 // the first switch since it was last restored.
 static NSMutableDictionary *gDisplayState;
 static NSObject *gDisplayStateLock;
-static dispatch_once_t gDisplayStateOnce;
+static pthread_once_t gDisplayStateOnce = PTHREAD_ONCE_INIT;
 
 static void restoreAllDisplayModes(void);
 
+static void createDisplayState(void) {
+    gDisplayState = [[NSMutableDictionary alloc] init];
+    gDisplayStateLock = [[NSObject alloc] init];
+    // The modes this process changed go back when it exits.
+    atexit(restoreAllDisplayModes);
+}
+
 static void initDisplayState(void) {
-    dispatch_once(&gDisplayStateOnce, ^{
-        gDisplayState = [[NSMutableDictionary alloc] init];
-        gDisplayStateLock = [[NSObject alloc] init];
-        // The modes this process changed go back when it exits.
-        atexit(restoreAllDisplayModes);
-    });
+    pthread_once(&gDisplayStateOnce, createDisplayState);
 }
 
 static NSMutableDictionary *stateForDisplay(CGDirectDisplayID display) {
-    NSNumber *key = @(display);
+    NSNumber *key = [NSNumber numberWithUnsignedInt: display];
     NSMutableDictionary *state = [gDisplayState objectForKey: key];
     if (!state) {
         state = [NSMutableDictionary dictionary];
@@ -1000,7 +1001,7 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
     if (changed) {
         flags = kCGDisplaySetModeFlag;
         NSDictionary *after = [screenForDisplayID(activeScreens(NULL), displayID) currentModeDictionary];
-        for (NSString *key in @[ @"Width", @"Height", @"PixelWidth", @"PixelHeight" ]) {
+        for (NSString *key in [NSArray arrayWithObjects: @"Width", @"Height", @"PixelWidth", @"PixelHeight", nil]) {
             if (![[before objectForKey: key] isEqual: [after objectForKey: key]])
                 flags |= kCGDisplayDesktopShapeChangedFlag;
         }
@@ -1020,7 +1021,7 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
 static void restoreDisplayMode(CGDirectDisplayID displayID) {
     NSDictionary *original = nil;
     @synchronized(gDisplayStateLock) {
-        NSMutableDictionary *state = [gDisplayState objectForKey: @(displayID)];
+        NSMutableDictionary *state = [gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: displayID]];
         original = [[state objectForKey: @"original"] retain];
         [state removeObjectForKey: @"original"];
     }
@@ -1091,7 +1092,7 @@ CGError CGDisplayCapture(CGDirectDisplayID display) {
         return kCGErrorSuccess;
     initDisplayState();
     @synchronized(gDisplayStateLock) {
-        [stateForDisplay(display) setObject: @YES forKey: @"captured"];
+        [stateForDisplay(display) setObject: [NSNumber numberWithBool: YES] forKey: @"captured"];
     }
     return kCGErrorSuccess;
 }
@@ -1109,7 +1110,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
     initDisplayState();
     BOOL known;
     @synchronized(gDisplayStateLock) {
-        NSMutableDictionary *state = [gDisplayState objectForKey: @(display)];
+        NSMutableDictionary *state = [gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: display]];
         known = [state objectForKey: @"captured"] != nil || [state objectForKey: @"original"] != nil;
         [state removeObjectForKey: @"captured"];
     }
@@ -1155,7 +1156,7 @@ boolean_t CGDisplayIsCaptured(CGDirectDisplayID display) {
     if (gDisplayState == nil)
         return FALSE;
     @synchronized(gDisplayStateLock) {
-        return [[gDisplayState objectForKey: @(display)] objectForKey: @"captured"] != nil;
+        return [[gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: display]] objectForKey: @"captured"] != nil;
     }
 }
 
@@ -1274,28 +1275,30 @@ boolean_t CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef mode) {
 // BuiltinDisplay (org.darlinghq.platform): whether the main display is reported as the built-in
 // panel. X11 has no reliable notion of a built-in display, so by default none is, as on a Mac
 // laptop running closed with external displays. Read once per process.
+static bool gMainDisplayIsBuiltin = false;
+
+static void readMainDisplayIsBuiltin(void) {
+    CFPropertyListRef value = CFPreferencesCopyValue(
+        CFSTR("BuiltinDisplay"), CFSTR("org.darlinghq.platform"),
+        kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+    if (!value)
+        return;
+    if (CFGetTypeID(value) == CFBooleanGetTypeID()) {
+        gMainDisplayIsBuiltin = CFBooleanGetValue((CFBooleanRef) value);
+    } else if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+        int number = 0;
+        gMainDisplayIsBuiltin = CFNumberGetValue((CFNumberRef) value, kCFNumberIntType,
+                                                 &number) &&
+                                number != 0;
+    }
+    CFRelease(value);
+}
+
 static bool mainDisplayIsBuiltin(void) {
-    static dispatch_once_t once;
-    static bool builtin = false;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
 
-    dispatch_once(&once, ^{
-        CFPropertyListRef value = CFPreferencesCopyValue(
-            CFSTR("BuiltinDisplay"), CFSTR("org.darlinghq.platform"),
-            kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
-        if (!value)
-            return;
-        if (CFGetTypeID(value) == CFBooleanGetTypeID()) {
-            builtin = CFBooleanGetValue((CFBooleanRef) value);
-        } else if (CFGetTypeID(value) == CFNumberGetTypeID()) {
-            int number = 0;
-            builtin = CFNumberGetValue((CFNumberRef) value, kCFNumberIntType,
-                                       &number) &&
-                      number != 0;
-        }
-        CFRelease(value);
-    });
-
-    return builtin;
+    pthread_once(&once, readMainDisplayIsBuiltin);
+    return gMainDisplayIsBuiltin;
 }
 
 // The display backends report no display power state, and a display

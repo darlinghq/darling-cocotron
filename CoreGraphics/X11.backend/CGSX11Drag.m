@@ -470,6 +470,7 @@ static NSArray<NSString*>* selectionTargets(NSArray<NSString*>* types)
 	return YES;
 }
 
+#ifdef __BLOCKS__
 -(CGSDragOperation) concludePumping:(void (^)(NSDate*)) pump
 {
 	if (_closed)
@@ -498,6 +499,7 @@ static NSArray<NSString*>* selectionTargets(NSArray<NSString*>* types)
 		return [_manager operationForAction: _dropAction] & _offeredOperations;
 	return kCGSDragOperationNone;
 }
+#endif
 
 #pragma mark Replies
 
