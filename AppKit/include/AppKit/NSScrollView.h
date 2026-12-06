@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSView.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSScroller.h>
+#import <AppKit/NSTextFinder.h>
 #import <Foundation/NSString.h>
 
 @class NSClipView, NSScroller, NSColor, NSRulerView;
@@ -47,7 +48,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 // Legacy ObjC ABI (i386): instance size must stay 0x78, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
 // struct, never as an ivar.
-@interface NSScrollView : NSView {
+@interface NSScrollView : NSView <NSTextFinderBarContainer> {
     NSScroller *_verticalScroller;
     NSScroller *_horizontalScroller;
     NSClipView *_clipView;
@@ -82,6 +83,9 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSScrollerStyle _scrollerStyle;
         BOOL _usesPredominantAxisScrolling;
         NSInteger _allowedPocketEdges;
+        NSView *_findBarView;
+        BOOL _findBarVisible;
+        NSScrollViewFindBarPosition _findBarPosition;
     NS_EXTRA_IVARS_END(NSScrollView)
 }
 
@@ -171,6 +175,13 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 // is only kept so that it reads back.
 - (void) setAllowedPocketEdges: (NSInteger) allowedPocketEdges;
 - (NSInteger) allowedPocketEdges;
+
+// The find bar (a text finder's) sits across the scroll view's full width, as high as the view's frame is, at
+// findBarPosition. It takes its room from the content only while findBarVisible is YES.
+@property(nullable, retain) NSView *findBarView;
+@property(getter=isFindBarVisible) BOOL findBarVisible;
+@property(nonatomic) NSScrollViewFindBarPosition findBarPosition;
+- (void) findBarViewDidChangeHeight;
 
 - (void) tile;
 - (void) reflectScrolledClipView: (NSClipView *) clipView;
