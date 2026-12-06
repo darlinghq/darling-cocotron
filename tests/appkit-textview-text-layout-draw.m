@@ -125,6 +125,21 @@ int main(void)
         expect(count(rep, 5, 9, 0, baseline, redInk) > 3 * cw, "a rendering attribute strikethrough is drawn, in its colour");
         expect(count(rep, 5, 9, baseline + 1, H, anyInk) == 0, "and the underline is gone with its attribute");
 
+        // Text without a colour of its own is drawn in the text colour, not the background's, and so are its lines; a background
+        // colour attribute of the text is filled.
+        view = makeView(YES, @"");
+        [[view textStorage] setAttributedString:[[[NSAttributedString alloc] initWithString:@"HHHH HHHH"
+                attributes:@{ NSFontAttributeName: font }] autorelease]];
+        [[view textStorage] addAttribute:NSBackgroundColorAttributeName value:[NSColor colorWithCalibratedRed:0 green:1 blue:0 alpha:1]
+                                   range:NSMakeRange(0, 4)];
+        [[view textLayoutManager] setRenderingAttributes:@{ NSUnderlineStyleAttributeName: [NSNumber numberWithInteger:1] }
+                                            forTextRange:range([view textContentStorage], 5, 9)];
+        rep = render(view);
+        expect(count(rep, 5, 9, 0, baseline, darkInk) > 15, "text without a colour attribute is drawn in the text colour");
+        expect(count(rep, 5, 9, baseline + 1, H, darkInk) > 3 * cw, "and so is its underline");
+        expect(count(rep, 0, 4, 0, H, greenFill) > 3 * cw * 8, "a background colour attribute of the text is filled");
+        expect(count(rep, 5, 9, 0, H, greenFill) == 0, "and only under its characters");
+
         // Edits show: the layout follows the view's text storage.
         [layout setRenderingAttributes:@{} forTextRange:range(content, 0, 9)];
         [view setString:@"HHHH HHHH HHHH"];

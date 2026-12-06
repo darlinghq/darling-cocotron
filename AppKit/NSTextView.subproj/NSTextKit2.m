@@ -40,6 +40,9 @@
 // The TextKit 2 API the drawing below uses, from the public documentation; UIFoundation implements it.
 @class NSTextLayoutFragment;
 @interface NSTextLayoutFragment : NSObject
+- (NSTextRange *) rangeInElement;
+- (CGFloat) topMargin;
+- (CGFloat) bottomMargin;
 - (CGRect) layoutFragmentFrame;
 - (void) drawAtPoint: (CGPoint) point inContext: (CGContextRef) context;
 @end
@@ -51,6 +54,10 @@
 
 @interface NSTextLayoutManager (NSTextViewDrawing)
 - (NSTextViewportLayoutController *) textViewportLayoutController;
+- (NSTextLayoutFragment *) textLayoutFragmentForPosition: (CGPoint) position;
+- (id<NSTextLocation>) enumerateTextLayoutFragmentsFromLocation: (id<NSTextLocation>) location
+                                                        options: (NSUInteger) options
+                                                     usingBlock: (BOOL (^)(NSTextLayoutFragment *fragment)) block;
 - (void) enumerateTextSegmentsInRange: (NSTextRange *) textRange
                                  type: (NSInteger) type
                               options: (NSUInteger) options
@@ -59,6 +66,8 @@
 @end
 
 enum { NSTextLayoutManagerSegmentTypeStandard = 0, NSTextLayoutManagerSegmentTypeSelection = 1 };
+enum { NSTextLayoutManagerSegmentOptionsUpstreamAffinity = 1 << 4 };
+enum { NSTextLayoutFragmentEnumerationOptionsEnsuresLayout = 1 << 2 };
 
 static const char textKit2RequestedKey;
 static const char textContentStorageKey;
@@ -106,34 +115,31 @@ static const char textLayoutManagerKey;
 
 @end
 
-// Drawing. In TextKit 2 mode the view asks its layout manager's viewport layout controller for the fragments that intersect the
-// rectangle to draw and has each draw itself, so the layout manager's rendering attributes, underlines and strikethroughs show.
-// The controller's delegate is this collector: its bounds are the rectangle in the text container's coordinates.
+// Drawing. In TextKit 2 mode the view draws the layout fragments that intersect the rectangle, each drawing itself, so the
+// layout manager's rendering attributes, underlines and strikethroughs show. drawRect: finds them through the layout manager's
+// viewport layout controller, whose viewport is the view's visible rectangle; the controller's delegate is this collector, for the
+// time of the layout.
 @interface _NSTextViewFragmentCollector : NSObject {
 @public
-    CGRect bounds;
-    NSMutableArray *fragments;
+    CGRect viewport; // the visible rectangle, in the text container's coordinates
+    CGRect dirty;    // the rectangle to draw, in the same
+    NSMutableArray *fragments; // the caller's, not retained
 }
 @end
 
 @implementation _NSTextViewFragmentCollector
 
 - (CGRect) viewportBoundsForTextViewportLayoutController: (id) controller {
-    return bounds;
+    return viewport;
 }
 
 - (void) textViewportLayoutController: (id) controller configureRenderingSurfaceForTextLayoutFragment: (NSTextLayoutFragment *) fragment {
-    [fragments addObject: fragment];
-}
-
-- (void) dealloc {
-    [fragments release];
-    [super dealloc];
+    CGRect frame = [fragment layoutFragmentFrame];
+    if (CGRectGetMaxY(frame) + [fragment bottomMargin] > CGRectGetMinY(dirty) && CGRectGetMinY(frame) - [fragment topMargin] < CGRectGetMaxY(dirty))
+        [fragments addObject: fragment];
 }
 
 @end
-
-static const char fragmentCollectorKey;
 
 @implementation NSTextView (NSTextKit2Drawing)
 
@@ -148,7 +154,10 @@ static const char fragmentCollectorKey;
     return [[[NSTextRange alloc] initWithLocation: start endLocation: end] autorelease];
 }
 
-- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect {
+// Draws the selection under the fragments that intersect `rect`, in the view's coordinates. `usingViewport` finds the
+// fragments through the viewport layout controller; the redraw under the insertion point does not, since it would make the
+// controller's viewport that one point.
+- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport {
     NSTextLayoutManager *manager = [self textLayoutManager];
     if (manager == nil)
         return NO;
@@ -156,37 +165,59 @@ static const char fragmentCollectorKey;
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
 
     // The selection goes under the text.
-    NSRange selected = [self selectedRange];
-    if (selected.length > 0 && selected.location != NSNotFound) {
-        NSColor *color = [[self selectedTextAttributes] objectForKey: NSBackgroundColorAttributeName] ?: [NSColor selectedTextBackgroundColor];
+    NSColor *selectionColor = [[self selectedTextAttributes] objectForKey: NSBackgroundColorAttributeName] ?: [NSColor selectedTextBackgroundColor];
+    for (NSValue *value in [self selectedRanges]) {
+        NSRange selected = [value rangeValue];
+        if (selected.length == 0 || selected.location == NSNotFound)
+            continue;
         [manager enumerateTextSegmentsInRange: [self _textKit2RangeForCharacterRange: selected]
                                          type: NSTextLayoutManagerSegmentTypeSelection
                                       options: 0
                                    usingBlock: ^BOOL (NSTextRange *segmentRange, CGRect frame, CGFloat baseline, NSTextContainer *container) {
             CGContextSaveGState(context);
-            CGContextSetFillColorWithColor(context, [color CGColor]);
+            CGContextSetFillColorWithColor(context, [selectionColor CGColor]);
             CGContextFillRect(context, CGRectOffset(frame, origin.x, origin.y));
             CGContextRestoreGState(context);
             return YES;
         }];
     }
 
-    _NSTextViewFragmentCollector *collector = objc_getAssociatedObject(self, &fragmentCollectorKey);
-    if (collector == nil) {
-        collector = [[[_NSTextViewFragmentCollector alloc] init] autorelease];
-        objc_setAssociatedObject(self, &fragmentCollectorKey, collector, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CGRect dirty = CGRectMake(rect.origin.x - origin.x, rect.origin.y - origin.y, rect.size.width, rect.size.height);
+    NSMutableArray *fragments = [NSMutableArray array];
+    if (usingViewport) {
+        _NSTextViewFragmentCollector *collector = [[[_NSTextViewFragmentCollector alloc] init] autorelease];
+        // The visible rectangle (the rectangle to draw when the view shows nothing, as when it is drawn into a bitmap) and what is
+        // to be drawn.
+        NSRect visible = [self visibleRect];
+        visible = NSIsEmptyRect(visible) ? rect : NSUnionRect(visible, rect);
+        collector->viewport = CGRectMake(visible.origin.x - origin.x, visible.origin.y - origin.y, visible.size.width, visible.size.height);
+        collector->dirty = dirty;
+        collector->fragments = fragments;
+        NSTextViewportLayoutController *controller = [manager textViewportLayoutController];
+        [controller setDelegate: collector];
+        [controller layoutViewport];
+        [controller setDelegate: nil];
+    } else {
+        NSTextLayoutFragment *first = [manager textLayoutFragmentForPosition: CGPointMake(0, MAX(0, CGRectGetMinY(dirty)))];
+        [manager enumerateTextLayoutFragmentsFromLocation: [[first rangeInElement] location]
+                                                  options: NSTextLayoutFragmentEnumerationOptionsEnsuresLayout
+                                               usingBlock: ^BOOL (NSTextLayoutFragment *fragment) {
+            CGRect frame = [fragment layoutFragmentFrame];
+            if (CGRectGetMinY(frame) - [fragment topMargin] >= CGRectGetMaxY(dirty))
+                return NO;
+            if (CGRectGetMaxY(frame) + [fragment bottomMargin] > CGRectGetMinY(dirty))
+                [fragments addObject: fragment];
+            return YES;
+        }];
     }
-    collector->bounds = CGRectMake(rect.origin.x - origin.x, rect.origin.y - origin.y, rect.size.width, rect.size.height);
-    collector->fragments = [[NSMutableArray alloc] init];
-    NSTextViewportLayoutController *controller = [manager textViewportLayoutController];
-    [controller setDelegate: collector];
-    [controller layoutViewport];
-    for (NSTextLayoutFragment *fragment in collector->fragments) {
+    // Text without a colour of its own is drawn in the text colour, which is the fill colour of the fragments' context.
+    CGContextSaveGState(context);
+    CGContextSetFillColorWithColor(context, [[NSColor textColor] CGColor]);
+    for (NSTextLayoutFragment *fragment in fragments) {
         CGRect frame = [fragment layoutFragmentFrame];
         [fragment drawAtPoint: CGPointMake(origin.x + frame.origin.x, origin.y + frame.origin.y) inContext: context];
     }
-    [collector->fragments release];
-    collector->fragments = nil;
+    CGContextRestoreGState(context);
     return YES;
 }
 
@@ -200,7 +231,8 @@ static const char fragmentCollectorKey;
     __block BOOL any = NO;
     [manager enumerateTextSegmentsInRange: [self _textKit2RangeForCharacterRange: range]
                                      type: NSTextLayoutManagerSegmentTypeStandard
-                                  options: 0
+                                  options: [self selectionAffinity] == NSSelectionAffinityUpstream
+                                                   ? NSTextLayoutManagerSegmentOptionsUpstreamAffinity : 0
                                usingBlock: ^BOOL (NSTextRange *segmentRange, CGRect frame, CGFloat baseline, NSTextContainer *container) {
         found = any ? NSUnionRect(found, NSRectFromCGRect(frame)) : NSRectFromCGRect(frame);
         any = YES;

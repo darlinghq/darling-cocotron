@@ -82,7 +82,7 @@ NSString *const NSTouchBarItemIdentifierTextList =
 
 @interface NSTextView ()
 // NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
-- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect;
+- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
 - (NSUInteger) _linkedCharacterIndexAtPoint: (NSPoint) point;
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
@@ -1117,7 +1117,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
 
-    if ([self _drawTextWithTextLayoutManagerInRect: rect]) {
+    if ([self _drawTextWithTextLayoutManagerInRect: rect usingViewport: NO]) {
         if (turnedOn)
             [[self graphicsStyle] drawTextViewInsertionPointInRect: rect
                                                              color: color];
@@ -3705,7 +3705,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         gRange = [layoutManager glyphRangeForTextContainer: [self textContainer]];
 
     [self drawViewBackgroundInRect: rect];
-    if (![self _drawTextWithTextLayoutManagerInRect: rect]) {
+    if (![self _drawTextWithTextLayoutManagerInRect: rect usingViewport: YES]) {
         [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
         [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
     }
