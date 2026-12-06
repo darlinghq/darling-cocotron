@@ -71,7 +71,7 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
 @property(readonly) NSSplitViewItemBehavior behavior;
 
 @property(retain) NSViewController *viewController;
-// Stored only: the split view doesn't hide or resize a collapsed item's view.
+// A collapsed item's view is hidden and its split view lays out without it.
 @property(getter=isCollapsed) BOOL collapsed;
 @property BOOL canCollapse;
 @property NSLayoutPriority holdingPriority;

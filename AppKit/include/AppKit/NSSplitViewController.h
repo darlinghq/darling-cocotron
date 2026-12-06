@@ -43,5 +43,7 @@
                      atIndex: (NSInteger) index;
 - (void) removeSplitViewItem: (NSSplitViewItem *) splitViewItem;
 - (NSSplitViewItem *) splitViewItemForViewController: (NSViewController *) viewController;
+// Collapses the first item whose behavior is NSSplitViewItemBehaviorSidebar, or brings it back.
+- (void) toggleSidebar: (id) sender;
 
 @end
