@@ -460,6 +460,31 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     return grid;
 }
 
+- (void) setXPlacement: (NSGridCellPlacement) placement {
+    _xPlacement = placement;
+    [self _arrangementChanged];
+}
+
+- (void) setYPlacement: (NSGridCellPlacement) placement {
+    _yPlacement = placement;
+    [self _arrangementChanged];
+}
+
+- (void) setRowAlignment: (NSGridRowAlignment) alignment {
+    _rowAlignment = alignment;
+    [self _arrangementChanged];
+}
+
+- (void) setRowSpacing: (CGFloat) spacing {
+    _rowSpacing = spacing;
+    [self _arrangementChanged];
+}
+
+- (void) setColumnSpacing: (CGFloat) spacing {
+    _columnSpacing = spacing;
+    [self _arrangementChanged];
+}
+
 - (void) _setUpGridView {
     _gridRows = [[NSMutableArray alloc] init];
     _gridColumns = [[NSMutableArray alloc] init];
@@ -579,14 +604,16 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     return [self insertRowAtIndex: [_gridRows count] withViews: views];
 }
 
-// A row of more views than the grid has columns adds columns. A row inserted inside a merged cell
+// A row of more views than the grid has columns adds columns. An insert that raises (a view that
+// another cell holds) takes the row and those columns out again; views already taken from their
+// old superviews are not put back. A row inserted inside a merged cell
 // becomes part of it.
 - (NSGridRow *) insertRowAtIndex: (NSInteger) index withViews: (NSArray *) views {
     [self _checkInsertIndex: index count: [_gridRows count] what: @"Row"];
 
     BOOL wasArranging = _arranging;
     NSGridRow *row = [[[NSGridRow alloc] init] autorelease];
-    NSInteger column;
+    NSInteger column, columnsBefore = [self numberOfColumns];
 
     _arranging = YES;
     @try {
@@ -618,6 +645,8 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
         if (at != NSNotFound)
             [self removeRowAtIndex: at];
+        while ([self numberOfColumns] > columnsBefore)
+            [self removeColumnAtIndex: [self numberOfColumns] - 1];
         @throw;
     } @finally {
         _arranging = wasArranging;
@@ -667,7 +696,7 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
     BOOL wasArranging = _arranging;
     NSGridColumn *column = [[[NSGridColumn alloc] init] autorelease];
-    NSInteger row;
+    NSInteger row, rowsBefore = [self numberOfRows];
 
     _arranging = YES;
     @try {
@@ -688,7 +717,11 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
                 [cell _setRow: [_gridRows objectAtIndex: row] column: column];
             }
             [cells insertObject: cell atIndex: index];
-            if (row < (NSInteger) [views count] && [cell column] == column)
+        }
+        for (row = 0; row < (NSInteger) [views count]; row++) {
+            NSGridCell *cell = [self _cellAtColumn: index row: row];
+
+            if ([cell column] == column)
                 [self _setContentOfCell: cell toView: [views objectAtIndex: row]];
         }
     } @catch (NSException *exception) {
@@ -696,6 +729,8 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
         if (at != NSNotFound)
             [self removeColumnAtIndex: at];
+        while ([self numberOfRows] > rowsBefore)
+            [self removeRowAtIndex: [self numberOfRows] - 1];
         @throw;
     } @finally {
         _arranging = wasArranging;
