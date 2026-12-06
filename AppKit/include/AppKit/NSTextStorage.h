@@ -71,6 +71,10 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 @property(nullable, copy) NSFont *font;
 @property(nullable, copy) NSColor *foregroundColor;
 
+// The attribute runs, each as a text storage holding a copy of the run (a scripting property). Setting it replaces
+// the contents with the runs' text and attributes, in order.
+@property(copy) NSArray<NSTextStorage *> *attributeRuns;
+
 @end
 
 @protocol NSTextStorageDelegate <NSObject>
