@@ -202,6 +202,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         BOOL _hasFrameTransform;
         // Set by -setMaskView:.
         NSView *_maskView;
+        // Whether -invalidateIntrinsicContentSize is the only reason for _needsUpdateConstraints.
+        BOOL _updateOnlyForIntrinsicSize;
     NS_EXTRA_IVARS_END(NSView)
 }
 
