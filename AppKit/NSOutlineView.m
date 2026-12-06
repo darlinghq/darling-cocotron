@@ -68,6 +68,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (BOOL) _delegateMakesCellViews;
 - (void) _recycleAllCellViews;
 - (BOOL) delegateShouldSelectRow: (NSInteger) row;
+- (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
 - (BOOL) delegateShouldEditTableColumn: (NSTableColumn *) tableColumn
                                    row: (NSInteger) row;
 - (BOOL) delegateSelectionShouldChange;
@@ -1361,6 +1362,68 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     }
 
     [super mouseDown: event];
+}
+
+// Arrow keys on the selected rows: Right expands, Left collapses and, on a row
+// that is not expanded, selects its parent; with Option the children go too.
+- (void) _expandSelection: (BOOL) expand children: (BOOL) children {
+    NSMutableArray *items = [NSMutableArray array];
+
+    // Collect the items first: expanding or collapsing moves the rows
+    for (NSUInteger row = [[self selectedRowIndexes] firstIndex]; row != NSNotFound;
+         row = [[self selectedRowIndexes] indexGreaterThanIndex: row]) {
+        id item = [self itemAtRow: row];
+
+        if (item != nil)
+            [items addObject: item];
+    }
+
+    BOOL changed = NO;
+
+    for (id item in items) {
+        if (![self isExpandable: item])
+            continue;
+        if (expand && (children || ![self isItemExpanded: item])) {
+            [self expandItem: item expandChildren: children];
+            changed = YES;
+        } else if (!expand && [self isItemExpanded: item]) {
+            [self collapseItem: item collapseChildren: children];
+            changed = YES;
+        }
+    }
+    if (changed || expand || [items count] != 1)
+        return;
+
+    id parent = [self parentForItem: [items objectAtIndex: 0]];
+    NSInteger parentRow = parent != nil ? [self rowForItem: parent] : -1;
+
+    if (parentRow >= 0 && [self delegateSelectionShouldChange] &&
+        [self _userSelectRowIndexes: [NSIndexSet indexSetWithIndex: parentRow] byExtendingSelection: NO])
+        [self scrollRowToVisible: parentRow];
+}
+
+- (void) moveRight: sender {
+    [self _expandSelection: YES children: NO];
+}
+
+- (void) moveLeft: sender {
+    [self _expandSelection: NO children: NO];
+}
+
+- (void) keyDown: (NSEvent *) event {
+    NSString *characters = [event charactersIgnoringModifiers];
+    NSEventModifierFlags flags = [event modifierFlags] & NSEventModifierFlagDeviceIndependentFlagsMask;
+    NSEventModifierFlags others = NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagCommand;
+
+    if ([characters length] == 1 && !(flags & others)) {
+        unichar key = [characters characterAtIndex: 0];
+
+        if (key == NSRightArrowFunctionKey || key == NSLeftArrowFunctionKey) {
+            [self _expandSelection: key == NSRightArrowFunctionKey children: (flags & NSEventModifierFlagOption) != 0];
+            return;
+        }
+    }
+    [super keyDown: event];
 }
 
 //
