@@ -430,6 +430,7 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
         [grid addRowWithViews: @[]];
     grid->_arranging = NO;
     [grid _arrangementChanged];
+    [grid setFrameSize: [grid intrinsicContentSize]];
     return grid;
 }
 
@@ -441,6 +442,7 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
         [grid addRowWithViews: views];
     grid->_arranging = NO;
     [grid _arrangementChanged];
+    [grid setFrameSize: [grid intrinsicContentSize]];
     return grid;
 }
 
