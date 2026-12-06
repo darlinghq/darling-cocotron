@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSToolbar.h>
+#import <Foundation/NSException.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSURL.h>
@@ -82,6 +83,15 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
     }
 
     return self;
+}
+
+// Only the nib's data is archived; the keyed form of -initWithCoder: reads nothing else.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"NSNib supports keyed archives only"];
+
+    [coder encodeObject: _data forKey: @"NSNibFileData"];
 }
 
 // Nibs built for newer systems sit next to the plain keyedobjects.nib as keyedobjects-<version>.nib,
