@@ -17,6 +17,7 @@
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
+#import <AppKit/NSTextFinder.h>
 #import "NSTextViewSharedData.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
@@ -554,6 +555,8 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     [NS_EXTRA(NSTextView, self)->_fieldEditorUndoManager release];
     [NS_EXTRA(NSTextView, self)->_undoTyping release];
     [NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales release];
+    [NS_EXTRA(NSTextView, self)->_textFinder setClient: nil];
+    [NS_EXTRA(NSTextView, self)->_textFinder release];
     NS_EXTRA_FREE(NSTextView, self);
     [super dealloc];
 }
@@ -3945,6 +3948,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return NS_EXTRA(NSTextView, self)->_allowsUndo ? [[self undoManager] canRedo] : NO;
     else if ([item action] == @selector(orderFrontFindPanel:))
         return YES;
+    else if (([item action] == @selector(performTextFinderAction:) || [item action] == @selector(performFindPanelAction:)) &&
+             NS_EXTRA(NSTextView, self)->_usesFindBar)
+        return [[self _textFinderForAction] validateAction: [item tag]];
     else if ([item action] == @selector(performFindPanelAction:)) {
         NSInteger tag = [item tag];
         if (tag == NSFindPanelActionSetFindString)
@@ -4004,8 +4010,77 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self performFindPanelAction: sender];
 }
 
+// The text finder, with the scroll view that shows its find bar as it is now.
+- (NSTextFinder *) _textFinderForAction {
+    NSTextFinder *finder = NS_EXTRA(NSTextView, self)->_textFinder;
+
+    if (finder == nil) {
+        finder = NS_EXTRA(NSTextView, self)->_textFinder = [[NSTextFinder alloc] init];
+        [finder setClient: (id) self];
+    }
+    [finder setFindBarContainer: [self enclosingScrollView]];
+    [finder setIncrementalSearchingEnabled: NS_EXTRA(NSTextView, self)->_incrementalSearchingEnabled];
+    return finder;
+}
+
+- (void) performTextFinderAction: (id) sender {
+    NSInteger action = [sender respondsToSelector: @selector(tag)] ? [sender tag] : NSTextFinderActionShowFindInterface;
+
+    if (NS_EXTRA(NSTextView, self)->_usesFindBar)
+        [[self _textFinderForAction] performAction: action];
+    else
+        [self performFindPanelAction: sender];
+}
+
+- (NSRange) firstSelectedRange {
+    return [self selectedRange];
+}
+
+- (BOOL) allowsMultipleSelection {
+    return YES;
+}
+
+- (NSView *) contentViewAtIndex: (NSUInteger) index effectiveCharacterRange: (NSRangePointer) outRange {
+    if (outRange != NULL)
+        *outRange = NSMakeRange(0, [NS_EXTRA(NSTextView, self)->_textStorage length]);
+    return self;
+}
+
+- (NSArray *) rectsForCharacterRange: (NSRange) range {
+    NSLayoutManager *layoutManager = [self layoutManager];
+    NSTextContainer *container = NS_EXTRA(NSTextView, self)->_textContainer;
+    NSPoint origin = [self textContainerOrigin];
+    NSMutableArray *rects = [NSMutableArray array];
+    NSUInteger count = 0;
+    NSRect *rectArray = [layoutManager rectArrayForCharacterRange: range
+                                     withinSelectedCharacterRange: NSMakeRange(NSNotFound, 0)
+                                                  inTextContainer: container
+                                                        rectCount: &count];
+
+    for (NSUInteger i = 0; i < count; i++)
+        [rects addObject: [NSValue valueWithRect: NSOffsetRect(rectArray[i], origin.x, origin.y)]];
+    return rects;
+}
+
+- (BOOL) shouldReplaceCharactersInRanges: (NSArray *) ranges withStrings: (NSArray *) strings {
+    return [self shouldChangeTextInRanges: ranges replacementStrings: strings];
+}
+
+- (void) didReplaceCharacters {
+    [self didChangeText];
+}
+
 - (void) performFindPanelAction: (id) sender {
     NSInteger action = [sender respondsToSelector: @selector(tag)] ? [sender tag] : NSFindPanelActionShowFindPanel;
+
+    // The find panel's actions have the numbers of the text finder's.
+    if (NS_EXTRA(NSTextView, self)->_usesFindBar) {
+        [[self _textFinderForAction] performAction: action];
+        return;
+    }
+    // The field editor of the find bar's search field passes the action on to the bar, not to the find panel.
+    if (NS_EXTRA(NSTextView, self)->_isFieldEditor && [[self nextResponder] tryToPerform: @selector(performTextFinderAction:) with: sender])
+        return;
     NSPasteboard *findPboard = [NSPasteboard pasteboardWithName: NSFindPboard];
 
     if (action == NSFindPanelActionSetFindString) { // Use Selection for Find
@@ -4996,6 +5071,9 @@ enum {
 
 - (void) setUsesFindBar: (BOOL) value {
     NS_EXTRA(NSTextView, self)->_usesFindBar = value;
+    // The bar of a view that no longer uses one goes away.
+    if (!value && NS_EXTRA(NSTextView, self)->_textFinder != nil)
+        [[self _textFinderForAction] performAction: NSTextFinderActionHideFindInterface];
 }
 
 - (void) setUsesInspectorBar: (BOOL) value {
