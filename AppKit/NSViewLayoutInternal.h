@@ -37,4 +37,6 @@
 // The content hugging priority of a view whose priority was not set: NSLayoutPriorityDefaultLow,
 // unless the class (or its state, as a button's bezel) calls for another one.
 - (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation;
+// Sent to a view's superview after a layout pass gave the view a new frame; marks the superview as needing layout.
+- (void) _solverMovedSubview;
 @end
