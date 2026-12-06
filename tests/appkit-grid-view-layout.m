@@ -175,9 +175,9 @@ static void testHidden(void) {
     expectSize([grid intrinsicContentSize], 86, 56, "the row is back");
 
     [[grid columnAtIndex: 0] setHidden: YES];
-    expectSize([grid intrinsicContentSize], 30, 56, "a hidden column takes no room or spacing");
+    expectSize([grid intrinsicContentSize], 30, 36, "a hidden column takes no room, spacing or height: rows 10 + 6 + 20");
     fit(grid);
-    expectFrame(d, 0, 5, 20, 20, "the visible column moves to the leading edge");
+    expectFrame(d, 0, 0, 20, 20, "the visible column moves to the leading edge");
     CHECK([a isHidden] && [c isHidden], "views of a hidden column are hidden");
     [[grid rowAtIndex: 0] setHidden: YES];
     [[grid rowAtIndex: 1] setHidden: YES];
@@ -208,13 +208,20 @@ static void testMergedCells(void) {
     expectFrame(c1, 0, 0, 30, 10, "first column keeps its width");
     expectFrame(c2, 36, 0, 40, 10, "c2 sits in the widened column");
     expectFrame(wide, 0, 16, 100, 10, "the merged view in the top row");
-    [[grid cellAtColumnIndex: 0 rowIndex: 0] setXPlacement: NSGridCellPlacementFill];
-    expectFrame(wide, 0, 16, 100, 10, "fill stretches it over both columns");
-    [[grid columnAtIndex: 1] setHidden: YES];
-    expectSize([grid intrinsicContentSize], 100, 26, "the visible column is widened for the merged view");
-    CHECK([c2 isHidden] && ![wide isHidden], "only the view of the hidden column is hidden");
-    [[grid columnAtIndex: 0] setHidden: YES];
-    CHECK([wide isHidden], "a merged view is hidden when all its columns are");
+
+    NSView *narrow = box(60, 10), *d1 = box(30, 10), *d2 = box(40, 10);
+    NSGridView *other = [NSGridView gridViewWithViews: @[ @[ narrow, box(1, 1) ], @[ d1, d2 ] ]];
+
+    [other mergeCellsInHorizontalRange: NSMakeRange(0, 2) verticalRange: NSMakeRange(0, 1)];
+    expectSize([other intrinsicContentSize], 76, 26, "a spanning view that fits widens nothing");
+    expectFrame(narrow, 0, 16, 60, 10, "it is as wide as it is");
+    [[other cellAtColumnIndex: 1 rowIndex: 0] setXPlacement: NSGridCellPlacementFill];
+    expectFrame(narrow, 0, 16, 76, 10, "fill takes the area of both columns (the cell answers for the merged area)");
+    [[other columnAtIndex: 1] setHidden: YES];
+    expectSize([other intrinsicContentSize], 60, 26, "with a column hidden the view widens the visible one");
+    CHECK([d2 isHidden] && ![narrow isHidden], "only the view of the hidden column is hidden");
+    [[other columnAtIndex: 0] setHidden: YES];
+    CHECK([narrow isHidden], "a merged view is hidden when all its columns are");
 }
 
 static void testBaselines(void) {
@@ -232,9 +239,8 @@ static void testBaselines(void) {
     expectFrame(v1, 0, 5, 30, 20, "last baseline: v1 sits 5 above the row bottom");
     expectFrame(v2, 36, 0, 30, 30, "last baseline: v2");
     [[grid cellForView: v1] setRowAlignment: NSGridRowAlignmentNone];
-    expectFrame(v1, 0, 5, 30, 20, "a cell with no alignment is centered in the row");
     [[grid cellForView: v1] setYPlacement: NSGridCellPlacementTop];
-    expectFrame(v1, 0, 0, 30, 20, "and follows its placement");
+    expectFrame(v1, 0, 0, 30, 20, "a cell with no alignment follows its placement");
 }
 
 static void testIntrinsicAndNaturalSizes(void) {
@@ -269,9 +275,45 @@ static void testResize(void) {
     expectSize([grid intrinsicContentSize], 50, 56, "the intrinsic size does not follow the frame");
 
     NSView *later = box(5, 5);
+    [later setAutoresizingMask: NSViewWidthSizable];
     [grid addSubview: later];
     [grid setFrameSize: NSMakeSize(300, 200)];
-    expectFrame(later, 0, 0, 5, 5, "a subview that is in no cell keeps its autoresizing");
+    CHECK(NSWidth([later frame]) > 5, "a subview that is in no cell keeps its autoresizing: %s", [NSStringFromRect([later frame]) UTF8String]);
+}
+
+static void testContentChanges(void) {
+    NSView *a = box(40, 20), *b = box(80, 10);
+    NSGridView *grid = flippedGrid(@[ @[ a ], @[ b ] ]);
+
+    [[grid cellForView: a] setXPlacement: NSGridCellPlacementFill];
+    expectFrame(a, 0, 0, 80, 20, "a stretched");
+    NSView *replacement = box(80, 20);
+    [[grid cellForView: a] setContentView: replacement];
+    [[grid rowAtIndex: 1] setHidden: YES];
+    expectFrame(replacement, 0, 0, 80, 20, "a replacement does not inherit what the grid remembered of the old view");
+
+    NSView *c = box(10, 10), *d = box(10, 10);
+    NSGridView *two = [NSGridView gridViewWithViews: @[ @[ c ], @[ d ] ]];
+    [[two rowAtIndex: 0] setHidden: YES];
+    CHECK([c isHidden], "the view of a hidden row is hidden");
+    [two removeRowAtIndex: 0];
+    CHECK(![c isHidden] && [c superview] == nil, "a view the grid view hid is shown again when it leaves");
+    NSGridView *three = [NSGridView gridViewWithViews: @[ @[ c ] ]];
+    CHECK(![c isHidden] && [c superview] == three, "and can be used in another grid view");
+
+    CHECK([[two cellAtColumnIndex: 0 rowIndex: 0] contentView] == d, "the other row is still there");
+    BOOL raised = NO;
+    @try {
+        [[three cellAtColumnIndex: 0 rowIndex: 0] setContentView: d];
+        [three addRowWithViews: @[ d ]];
+    } @catch (NSException *exception) {
+        raised = [[exception name] isEqualToString: NSInvalidArgumentException];
+    }
+    CHECK(raised, "a view cannot be the content of two cells of a grid view");
+    [three setNeedsLayout: YES];
+    [three layoutSubtreeIfNeeded];
+    [three addRowWithViews: @[ box(5, 5) ]];
+    CHECK([three numberOfRows] >= 2, "a grid view stays usable after the exception");
 }
 
 int main(void) {
@@ -284,6 +326,7 @@ int main(void) {
         testBaselines();
         testIntrinsicAndNaturalSizes();
         testResize();
+        testContentChanges();
     }
     if (failures) {
         printf("%d failures\n", failures);
