@@ -84,7 +84,6 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
 
 - (void) drawRect: (NSRect) rect {
     NSRect bounds = [self bounds];
-    CGFloat cheatSheet = 0;
 
     switch (_borderType) {
     case NSNoBorder:
@@ -98,18 +97,23 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
         return;
 
     case NSWindowSheetBorderType:
-        NSDrawButton(bounds, bounds);
-        bounds = NSInsetRect(bounds, 2, 2);
-        cheatSheet = 2;
-        break;
+        // A hairline around the sheet where its content leaves the frame uncovered. The window system draws the
+        // sheet's frame and shadow; one that draws none (a compositor without decorations) leaves the sheet
+        // without an edge over a background of its own colour. A raised button bevel (black on two sides) is a
+        // look no current system has.
+        fillThemeBackground([self window], rect);
+        [[[NSColor blackColor] colorWithAlphaComponent: 0.25] setFill];
+        NSRectFillUsingOperation(NSMakeRect(NSMinX(bounds), NSMinY(bounds), NSWidth(bounds), 1),
+                                 NSCompositingOperationSourceOver);
+        NSRectFillUsingOperation(NSMakeRect(NSMinX(bounds), NSMaxY(bounds) - 1, NSWidth(bounds), 1),
+                                 NSCompositingOperationSourceOver);
+        NSRectFillUsingOperation(NSMakeRect(NSMinX(bounds), NSMinY(bounds) + 1, 1, NSHeight(bounds) - 2),
+                                 NSCompositingOperationSourceOver);
+        NSRectFillUsingOperation(NSMakeRect(NSMaxX(bounds) - 1, NSMinY(bounds) + 1, 1, NSHeight(bounds) - 2),
+                                 NSCompositingOperationSourceOver);
+        return;
     }
-
-    if ([[self window] isSheet])
-        bounds.size.height += cheatSheet;
-
-    NSRect contentRect = NSIntersectionRect(rect, bounds);
-    if (!NSIsEmptyRect(contentRect))
-        fillThemeBackground([self window], contentRect);
+    fillThemeBackground([self window], rect);
 }
 
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
