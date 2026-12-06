@@ -1609,14 +1609,17 @@ static const CGFloat kImageMargin = 2.;
         [box transformUsingAffineTransform: toControl];
         objc_setAssociatedObject(self, &toggleFocusRingPathKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [box release];
-    } else if ([image isTemplate])
-        [image _drawTemplateInRect: local color: [self _templateImageColor] fraction: enabled ? 1.0 : 0.5];
-    else
+    } else if ([image isTemplate]) {
+        // The contentTintColor of the button, when set, is the colour of a template image (NSButton).
+        NSColor *tint = [controlView isKindOfClass: [NSButton class]] ? [(NSButton *) controlView contentTintColor] : nil;
+        [image _drawTemplateInRect: local color: tint != nil ? tint : [self _templateImageColor] fraction: enabled ? 1.0 : 0.5];
+    } else {
         [[controlView graphicsStyle]
                 drawButtonImage: image
                          inRect: local
                         enabled: enabled
                           mixed: mixed];
+    }
     CGContextRestoreGState(ctx);
 }
 
