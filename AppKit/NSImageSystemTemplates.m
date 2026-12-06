@@ -17,12 +17,13 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-// The system template images that +[NSImage imageNamed:] answers for the NSImageName...Template constants and
-// the table sort indicators.
+// The system template images that +[NSImage imageNamed:] answers for the NSImageName...Template constants, the
+// table sort indicators and NSSearchGlass (the magnifier of a search field, shown by NSSearchFieldCell).
 // AppKit installs no artwork for them, so each is drawn here from simple shapes (our own glyphs, in black on
 // a transparent background; template drawing only uses their coverage). The images have the point sizes the
 // named images have on macOS 10.14.4 (black-box: -[NSImage size] of +imageNamed:); the Touch Bar images are
-// 30 points high there, with the glyph in the middle. Test: tests/appkit-system-template-images.m
+// 30 points high there, with the glyph in the middle. NSSearchGlass is 14 x 14 points here (our own choice; the
+// cell scales it to the button, so only its shape matters). Test: tests/appkit-system-template-images.m
 // The same lookup also answers a few coloured standard images (status dots, a cloud) further down.
 
 #import <AppKit/NSBezierPath.h>
@@ -657,6 +658,7 @@ static const NSSystemTemplate systemTemplates[] = {
         {@"NSRefreshTemplate", 11, 15, circularArrow},
         {@"NSRevealFreestandingTemplate", 14, 14, revealFreestanding},
         {@"NSRightFacingTriangleTemplate", 9, 12, rightTriangle},
+        {@"NSSearchGlass", 14, 14, search},
         {@"NSShareTemplate", 11, 16, share},
         {@"NSSlideshowTemplate", 17, 14, slideshow},
         {@"NSSmartBadgeTemplate", 14, 14, smartBadge},
@@ -726,7 +728,7 @@ NSImage *NSImageSystemTemplateNamed(NSString *name) {
     size_t templateCount = sizeof(systemTemplates) / sizeof(systemTemplates[0]);
     size_t colorCount = sizeof(systemColorImages) / sizeof(systemColorImages[0]);
 
-    if ([name hasSuffix: @"Template"] || [name hasSuffix: @"SortIndicator"]) {
+    if ([name hasSuffix: @"Template"] || [name hasSuffix: @"SortIndicator"] || [name isEqualToString: @"NSSearchGlass"]) {
         NSImage *image = imageNamedInTable(name, systemTemplates, templateCount, YES);
 
         if (image != nil)
