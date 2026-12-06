@@ -17,27 +17,241 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// NSTextView's TextKit 2 accessors. TextKit 2 itself (NSTextRange,
-// NSTextContentManager, NSTextContentStorage, NSTextLayoutManager) is in
-// UIFoundation; text views here use TextKit 1 only.
+// NSTextView's TextKit 2 accessors. TextKit 2 itself (NSTextRange, NSTextContentManager, NSTextContentStorage,
+// NSTextLayoutManager) is in UIFoundation. A text view made with +textViewUsingTextLayoutManager: YES answers a content storage
+// and a layout manager that work on the view's own text storage and text container, so a client written for TextKit 2 can
+// ask the view for fragments, segments and viewport layout. The TextKit 1 layout manager stays attached to the same storage and
+// container and still answers the layout queries; its layoutManager is not nil. What the view draws, and where it puts the caret,
+// comes from the TextKit 2 layout (see "Drawing").
 
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSTextContentManager.h>
 #import <AppKit/NSTextLayoutManager.h>
 #import <AppKit/NSTextView.h>
+#import <objc/runtime.h>
+
+@interface NSTextLayoutManager (NSTextViewAdoption)
+// Provided by UIFoundation: works for the view's own layout manager and container instead of making its own.
+- (void) _adoptLayoutManager: (NSLayoutManager *) layoutManager textContainer: (NSTextContainer *) container;
+@end
+
+// The TextKit 2 API the drawing below uses, from the public documentation; UIFoundation implements it.
+@class NSTextLayoutFragment;
+@interface NSTextLayoutFragment : NSObject
+- (NSTextRange *) rangeInElement;
+- (CGFloat) topMargin;
+- (CGFloat) bottomMargin;
+- (CGRect) layoutFragmentFrame;
+- (void) drawAtPoint: (CGPoint) point inContext: (CGContextRef) context;
+@end
+
+@interface NSTextViewportLayoutController : NSObject
+- (id) delegate;
+- (void) setDelegate: (id) delegate;
+- (void) layoutViewport;
+@end
+
+@interface NSTextLayoutManager (NSTextViewDrawing)
+- (NSTextViewportLayoutController *) textViewportLayoutController;
+- (NSTextLayoutFragment *) textLayoutFragmentForPosition: (CGPoint) position;
+- (id<NSTextLocation>) enumerateTextLayoutFragmentsFromLocation: (id<NSTextLocation>) location
+                                                        options: (NSUInteger) options
+                                                     usingBlock: (BOOL (^)(NSTextLayoutFragment *fragment)) block;
+- (void) enumerateTextSegmentsInRange: (NSTextRange *) textRange
+                                 type: (NSInteger) type
+                              options: (NSUInteger) options
+                           usingBlock: (BOOL (^)(NSTextRange *segmentRange, CGRect frame, CGFloat baseline,
+                                                 NSTextContainer *container)) block;
+@end
+
+enum { NSTextLayoutManagerSegmentTypeStandard = 0, NSTextLayoutManagerSegmentTypeSelection = 1 };
+enum { NSTextLayoutManagerSegmentOptionsUpstreamAffinity = 1 << 4 };
+enum { NSTextLayoutFragmentEnumerationOptionsEnsuresLayout = 1 << 2 };
+
+static const char textKit2RequestedKey;
+static const char textContentStorageKey;
+static const char textLayoutManagerKey;
 
 @implementation NSTextView (NSTextKit2)
 
 + (instancetype) textViewUsingTextLayoutManager: (BOOL) usingTextLayoutManager {
-    // Only TextKit 1 text views exist here.
-    return [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+    NSTextView *view = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+    if (usingTextLayoutManager)
+        objc_setAssociatedObject(view, &textKit2RequestedKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return view;
+}
+
+// The TextKit 2 objects of a view that asked for them, made on first use. nil for other views, and when UIFoundation cannot
+// adopt the view's layout manager.
+- (void) _makeTextKit2ObjectsIfNeeded {
+    if (objc_getAssociatedObject(self, &textKit2RequestedKey) == nil)
+        return;
+    NSTextLayoutManager *existing = objc_getAssociatedObject(self, &textLayoutManagerKey);
+    NSTextContentStorage *existingContent = objc_getAssociatedObject(self, &textContentStorageKey);
+    // Made again when the view's container or text storage has been replaced since.
+    if (existing != nil && [existing textContainer] == [self textContainer] && [existingContent textStorage] == [self textStorage])
+        return;
+    NSTextLayoutManager *layoutManager = [[[NSTextLayoutManager alloc] init] autorelease];
+    if (![layoutManager respondsToSelector: @selector(_adoptLayoutManager:textContainer:)])
+        return;
+    NSTextContentStorage *contentStorage = [[[NSTextContentStorage alloc] init] autorelease];
+    [layoutManager _adoptLayoutManager: [self layoutManager] textContainer: [self textContainer]];
+    [contentStorage setTextStorage: [self textStorage]];
+    [contentStorage addTextLayoutManager: layoutManager];
+    objc_setAssociatedObject(self, &textContentStorageKey, contentStorage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &textLayoutManagerKey, layoutManager, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (NSTextLayoutManager *) textLayoutManager {
-    return nil;
+    [self _makeTextKit2ObjectsIfNeeded];
+    return objc_getAssociatedObject(self, &textLayoutManagerKey);
 }
 
 - (NSTextContentStorage *) textContentStorage {
-    return nil;
+    [self _makeTextKit2ObjectsIfNeeded];
+    return objc_getAssociatedObject(self, &textContentStorageKey);
+}
+
+@end
+
+// Drawing. In TextKit 2 mode the view draws the layout fragments that intersect the rectangle, each drawing itself, so the
+// layout manager's rendering attributes, underlines and strikethroughs show. drawRect: finds them through the layout manager's
+// viewport layout controller, whose viewport is the view's visible rectangle; the controller's delegate is this collector, for the
+// time of the layout.
+@interface _NSTextViewFragmentCollector : NSObject {
+@public
+    CGRect viewport; // the visible rectangle, in the text container's coordinates
+    CGRect dirty;    // the rectangle to draw, in the same
+    NSMutableArray *fragments; // the caller's, not retained
+}
+@end
+
+@implementation _NSTextViewFragmentCollector
+
+- (CGRect) viewportBoundsForTextViewportLayoutController: (id) controller {
+    return viewport;
+}
+
+- (void) textViewportLayoutController: (id) controller configureRenderingSurfaceForTextLayoutFragment: (NSTextLayoutFragment *) fragment {
+    CGRect frame = [fragment layoutFragmentFrame];
+    if (CGRectGetMaxY(frame) + [fragment bottomMargin] > CGRectGetMinY(dirty) && CGRectGetMinY(frame) - [fragment topMargin] < CGRectGetMaxY(dirty))
+        [fragments addObject: fragment];
+}
+
+@end
+
+@implementation NSTextView (NSTextKit2Drawing)
+
+// The text range of a character range, in the view's content storage; a range past the end of the text is cut to it.
+- (NSTextRange *) _textKit2RangeForCharacterRange: (NSRange) range {
+    NSTextContentStorage *content = [self textContentStorage];
+    NSUInteger length = [[self textStorage] length];
+    range.location = MIN(range.location, length);
+    range.length = MIN(range.length, length - range.location);
+    id<NSTextLocation> start = [content locationFromLocation: [[content documentRange] location] withOffset: (NSInteger) range.location];
+    id<NSTextLocation> end = [content locationFromLocation: start withOffset: (NSInteger) range.length];
+    return [[[NSTextRange alloc] initWithLocation: start endLocation: end] autorelease];
+}
+
+// Draws the selection under the fragments that intersect `rect`, in the view's coordinates. `usingViewport` finds the
+// fragments through the viewport layout controller; the redraw under the insertion point does not, since it would make the
+// controller's viewport that one point.
+- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport {
+    NSTextLayoutManager *manager = [self textLayoutManager];
+    if (manager == nil)
+        return NO;
+    NSPoint origin = [self textContainerOrigin];
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+
+    // The selection goes under the text.
+    NSColor *selectionColor = [[self selectedTextAttributes] objectForKey: NSBackgroundColorAttributeName] ?: [NSColor selectedTextBackgroundColor];
+    for (NSValue *value in [self selectedRanges]) {
+        NSRange selected = [value rangeValue];
+        if (selected.length == 0 || selected.location == NSNotFound)
+            continue;
+        [manager enumerateTextSegmentsInRange: [self _textKit2RangeForCharacterRange: selected]
+                                         type: NSTextLayoutManagerSegmentTypeSelection
+                                      options: 0
+                                   usingBlock: ^BOOL (NSTextRange *segmentRange, CGRect frame, CGFloat baseline, NSTextContainer *container) {
+            CGContextSaveGState(context);
+            CGContextSetFillColorWithColor(context, [selectionColor CGColor]);
+            CGContextFillRect(context, CGRectOffset(frame, origin.x, origin.y));
+            CGContextRestoreGState(context);
+            return YES;
+        }];
+    }
+
+    CGRect dirty = CGRectMake(rect.origin.x - origin.x, rect.origin.y - origin.y, rect.size.width, rect.size.height);
+    NSMutableArray *fragments = [NSMutableArray array];
+    if (usingViewport) {
+        _NSTextViewFragmentCollector *collector = [[[_NSTextViewFragmentCollector alloc] init] autorelease];
+        // The visible rectangle (the rectangle to draw when the view shows nothing, as when it is drawn into a bitmap) and what is
+        // to be drawn.
+        NSRect visible = [self visibleRect];
+        visible = NSIsEmptyRect(visible) ? rect : NSUnionRect(visible, rect);
+        collector->viewport = CGRectMake(visible.origin.x - origin.x, visible.origin.y - origin.y, visible.size.width, visible.size.height);
+        collector->dirty = dirty;
+        collector->fragments = fragments;
+        NSTextViewportLayoutController *controller = [manager textViewportLayoutController];
+        id previous = [controller delegate];
+        [controller setDelegate: collector];
+        [controller layoutViewport];
+        [controller setDelegate: previous];
+    } else {
+        // No fragment at the top of the rectangle (it is below the text): nothing to draw.
+        NSTextLayoutFragment *first = [manager textLayoutFragmentForPosition: CGPointMake(0, MAX(0, CGRectGetMinY(dirty)))];
+        if (first != nil) {
+            [manager enumerateTextLayoutFragmentsFromLocation: [[first rangeInElement] location]
+                                                      options: NSTextLayoutFragmentEnumerationOptionsEnsuresLayout
+                                                   usingBlock: ^BOOL (NSTextLayoutFragment *fragment) {
+                CGRect frame = [fragment layoutFragmentFrame];
+                if (CGRectGetMinY(frame) - [fragment topMargin] >= CGRectGetMaxY(dirty))
+                    return NO;
+                if (CGRectGetMaxY(frame) + [fragment bottomMargin] > CGRectGetMinY(dirty))
+                    [fragments addObject: fragment];
+                return YES;
+            }];
+        }
+    }
+    // Text without a colour of its own is drawn in the text colour, which is the fill colour of the fragments' context.
+    CGContextSaveGState(context);
+    CGContextSetFillColorWithColor(context, [[NSColor textColor] CGColor]);
+    for (NSTextLayoutFragment *fragment in fragments) {
+        CGRect frame = [fragment layoutFragmentFrame];
+        [fragment drawAtPoint: CGPointMake(origin.x + frame.origin.x, origin.y + frame.origin.y) inContext: context];
+    }
+    CGContextRestoreGState(context);
+    return YES;
+}
+
+// The view rectangle of the characters, from the layout manager's text segments: the union of their frames, or for an empty
+// range the one pixel wide insertion point. NO when the view does not use TextKit 2, or the segments are not there.
+- (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range {
+    NSTextLayoutManager *manager = [self textLayoutManager];
+    if (manager == nil)
+        return NO;
+    __block NSRect found = NSZeroRect;
+    __block BOOL any = NO;
+    [manager enumerateTextSegmentsInRange: [self _textKit2RangeForCharacterRange: range]
+                                     type: NSTextLayoutManagerSegmentTypeStandard
+                                  options: [self selectionAffinity] == NSSelectionAffinityUpstream
+                                                   ? NSTextLayoutManagerSegmentOptionsUpstreamAffinity : 0
+                               usingBlock: ^BOOL (NSTextRange *segmentRange, CGRect frame, CGFloat baseline, NSTextContainer *container) {
+        found = any ? NSUnionRect(found, NSRectFromCGRect(frame)) : NSRectFromCGRect(frame);
+        any = YES;
+        return YES;
+    }];
+    if (!any)
+        return NO;
+    if (range.length == 0)
+        found.size.width = 1;
+    NSPoint origin = [self textContainerOrigin];
+    found.origin.x += origin.x;
+    found.origin.y += origin.y;
+    *result = found;
+    return YES;
 }
 
 @end
