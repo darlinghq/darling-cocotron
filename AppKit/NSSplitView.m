@@ -1061,6 +1061,30 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     BOOL subview0Expanded = [self isSubviewCollapsed: subview0] == NO;
     BOOL subview1Expanded = [self isSubviewCollapsed: subview1] == NO;
 
+    // Both neighbours collapsed (hidden by the client) must not raise: clients hide neighbouring panes independently, for
+    // example while they restore a saved layout.
+    // QUIRK: the two subviews come back, with no length, whatever the position: two collapsed subviews have no room
+    // between them. Not documented. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2); macOS 26.7.3 also
+    // shows both but keeps their old frames, and the older behaviour is followed.
+    // Test: tests/appkit-splitview-set-position-collapsed-neighbours.m
+    if (!subview0Expanded && !subview1Expanded) {
+        NSRect frame0 = [subview0 frame], frame1 = [subview1 frame];
+
+        if ([self isVertical]) {
+            frame0.size.width = 0;
+            frame1.size.width = 0;
+        } else {
+            frame0.size.height = 0;
+            frame1.size.height = 0;
+        }
+        [subview0 setFrame: frame0];
+        [subview1 setFrame: frame1];
+        [subview0 setHidden: NO];
+        [subview1 setHidden: NO];
+        [self adjustSubviews];
+        return;
+    }
+
     CGFloat minPosition = 0;
     CGFloat maxPosition = 0;
 
@@ -1083,7 +1107,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
             minPosition = NSMinY(frame0);
         }
     } else {
-        NSAssert(subview1Expanded, @"both are collapsed??");
         if ([self isVertical]) {
             minPosition = NSMinX(frame1);
         } else {
@@ -1100,7 +1123,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
             maxPosition = NSMaxY(frame1) - [self dividerThickness];
         }
     } else {
-        NSAssert(subview0Expanded, @"both are collapsed??");
         if ([self isVertical]) {
             maxPosition = NSMaxX(frame0);
         } else {
