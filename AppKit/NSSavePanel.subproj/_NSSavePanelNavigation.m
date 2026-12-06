@@ -277,6 +277,8 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
                                         @"Forward", nil, bundle,
                                         @"The forward button of a file panel")];
     for (NSButton *button in @[ _backButton, _forwardButton ]) {
+        // A new button is titled "Button"; these show only their image.
+        [button setTitle: @""];
         [button setBezelStyle: NSRoundedBezelStyle];
         [button setImagePosition: NSImageOnly];
         [button setTarget: self];
@@ -547,6 +549,8 @@ static CGFloat accessoryAreaBottom(void) {
     }
     if (_optionsButton != nil) {
         [_optionsButton setHidden: !wanted];
+        // A click moves the button to its next state whatever its type; the panel keeps the disclosure state itself.
+        [_optionsButton setState: NSOffState];
     }
 }
 
