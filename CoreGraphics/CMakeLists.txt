@@ -311,8 +311,10 @@ if (DARLING_PPC)
 			"${o2_ppc_mirror}" "${o2_ppc_mirror}/include" "${o2_ppc_mirror}/include/Onyx2D"
 			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
 			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+		# Screen capture through PipeWire (CGDisplayCreateImage, CGWindowListCreateImage) is not in the ppc slice: its
+		# client library (darling_pipewire_client) has no ppc build.
 		COMPILE_OPTIONS
-			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
+			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings -UHAVE_PIPEWIRE
 			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
 		OUTPUT_NAME CoreGraphics
 		INSTALL_NAME /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
