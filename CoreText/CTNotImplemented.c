@@ -44,7 +44,9 @@ NOT_IMPLEMENTED(CTFontDescriptorGetDefaultTextStylePlatform)
 NOT_IMPLEMENTED(CTFontDescriptorHasPostScriptNameAlias)
 NOT_IMPLEMENTED(CTFontDescriptorIsAppleFont)
 NOT_IMPLEMENTED(CTFontDescriptorIsValid)
+#ifdef __BLOCKS__ // takes a Block: not in the ppc slice
 NOT_IMPLEMENTED(CTFontDescriptorMatchFontDescriptorsWithProgressHandler)
+#endif
 NOT_IMPLEMENTED(CTFontDescriptorRequiresFontAssetRequest)
 NOT_IMPLEMENTED(CTFontDescriptorsCopyAttribute)
 NOT_IMPLEMENTED(CTFontDrawGlyphsAtPoint)
@@ -95,10 +97,14 @@ NOT_IMPLEMENTED(CTLineCreateFromLineWithOffset)
 NOT_IMPLEMENTED(CTLineCreateHyphenatedLineWithOffset)
 NOT_IMPLEMENTED(CTLineCreateJustifiedLineWithOptions)
 NOT_IMPLEMENTED(CTLineCreateTruncatedLineWithTokenCallback)
+#ifdef __BLOCKS__ // takes a Block: not in the ppc slice
 NOT_IMPLEMENTED(CTLineCreateTruncatedLineWithTokenHandler)
+#endif
 NOT_IMPLEMENTED(CTLineCreateWithRunArray)
 NOT_IMPLEMENTED(CTLineCreateWithString)
+#ifdef __BLOCKS__ // takes a Block: not in the ppc slice
 NOT_IMPLEMENTED(CTLineDecorationApplyWithBlock)
+#endif
 NOT_IMPLEMENTED(CTLineDecorationGetFragment)
 NOT_IMPLEMENTED(CTLineDecorationGetSegment)
 NOT_IMPLEMENTED(CTLineDecorationGetSegmentColor)

@@ -263,6 +263,17 @@ void CTFontCollectionSetExclusionDescriptors(CTMutableFontCollectionRef collecti
     [(KTFontCollection *) collection setExclusions: (NSArray *) descriptors];
 }
 
+struct sortCallback {
+    CTFontCollectionSortDescriptorsCallback function;
+    void *refCon;
+};
+
+static NSInteger compareWithSortCallback(id first, id second, void *context)
+{
+    struct sortCallback *callback = context;
+    return (NSInteger) callback->function((CTFontDescriptorRef) first, (CTFontDescriptorRef) second, callback->refCon);
+}
+
 CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsSortedWithCallback(
         CTFontCollectionRef collection, CTFontCollectionSortDescriptorsCallback sortCallback,
         void *refCon)
@@ -270,11 +281,8 @@ CFArrayRef CTFontCollectionCreateMatchingFontDescriptorsSortedWithCallback(
     CFArrayRef matches = CTFontCollectionCreateMatchingFontDescriptors(collection);
     if (matches == NULL || sortCallback == NULL)
         return matches;
-    NSArray *sorted = [(NSArray *) matches
-            sortedArrayUsingComparator: ^NSComparisonResult(id first, id second) {
-                return (NSComparisonResult) sortCallback((CTFontDescriptorRef) first,
-                                                         (CTFontDescriptorRef) second, refCon);
-            }];
+    struct sortCallback callback = { sortCallback, refCon };
+    NSArray *sorted = [(NSArray *) matches sortedArrayUsingFunction: compareWithSortCallback context: &callback];
     CFRelease(matches);
     return (CFArrayRef) [sorted copy];
 }

@@ -999,6 +999,7 @@ CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex,
                                          KTLineWidthKey);
 }
 
+#ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
 void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CFIndex charIndex, bool leadingEdge, bool *stop))
 {
     if (line == NULL || block == NULL)
@@ -1029,3 +1030,4 @@ void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CF
         }
     }
 }
+#endif
