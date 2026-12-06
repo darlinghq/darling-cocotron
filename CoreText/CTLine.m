@@ -111,6 +111,14 @@ void KTCoreTextDictionarySetFloat(CFMutableDictionaryRef dictionary,
     CFRelease(number);
 }
 
+// Line and paragraph separators end a line and take no room in it. Fonts have no glyph for them, so they must not be measured
+// as the missing glyph or push their run onto the per-cluster path.
+static bool isLineSeparator(UniChar character)
+{
+    return (character >= 0x000A && character <= 0x000D) || character == 0x0085 ||
+           character == 0x2028 || character == 0x2029;
+}
+
 static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
                                  CFRange range, CGFloat *linePosition)
 {
@@ -150,8 +158,18 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
     CFStringGetCharacters(CFAttributedStringGetString(attributedString), range,
                           characters);
     CTFontGetGlyphsForCharacters(font, characters, glyphs, range.length);
+    // A separator is drawn as the space glyph (blank, not the missing glyph box) and is zero wide.
+    UniChar space = ' ';
+    CGGlyph blank = 0;
+    CTFontGetGlyphsForCharacters(font, &space, &blank, 1);
+    for (CFIndex index = 0; index < range.length; ++index)
+        if (isLineSeparator(characters[index]))
+            glyphs[index] = blank;
     CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, glyphs,
                                advances, range.length);
+    for (CFIndex index = 0; index < range.length; ++index)
+        if (isLineSeparator(characters[index]))
+            advances[index] = CGSizeZero;
 
     CFStringRef string = CFAttributedStringGetString(attributedString);
     // Pair kerning applies unless the run carries an explicit kerning value (0 switches it off).
@@ -169,7 +187,8 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
             advances[index] = CGSizeZero;
             indices[index] = cluster.location;
         } else {
-            if (pairKerning && previousBase >= 0) {
+            bool separator = isLineSeparator(characters[index]);
+            if (pairKerning && previousBase >= 0 && !separator) {
                 CGFloat kerning = KTFontGetPairKerning(font, glyphs[previousBase], glyphs[index]);
                 advances[previousBase].width += kerning;
                 runWidth += kerning;
@@ -177,7 +196,7 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
             positions[index] = CGPointMake(*linePosition + runWidth, 0);
             indices[index] = characterIndex;
             runWidth += advances[index].width;
-            previousBase = index;
+            previousBase = separator ? -1 : index;
         }
     }
     *linePosition += runWidth;
@@ -258,6 +277,8 @@ static bool rangeNeedsClusterRuns(CFAttributedStringRef attributedString,
         CFIndex characterIndex = range.location + index;
         CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
                 string, characterIndex);
+        if (isLineSeparator(characters[index]))
+            continue;
         if (glyphs[index] == 0 || cluster.length > 1) {
             needed = true;
             break;
