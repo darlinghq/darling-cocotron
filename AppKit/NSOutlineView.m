@@ -84,6 +84,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 @end
 
 @interface NSTableView (NSOutlineViewBindings)
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value;
 - (void) _establishBindingsWithDestinationIfUnbound: (id) destination;
 - (void) _boundValuesChanged;
 @end
@@ -563,8 +564,24 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 - (void) expandItem: (id) item expandChildren: (BOOL) expandChildren {
+    // Expanding only adds rows, so every selected item keeps a row; the selection follows the items to their new rows.
+    NSIndexSet *selectedRows = [self selectedRowIndexes];
+    NSArray *selectedItems = [selectedRows count] > 0 ? [self _itemsAtRows: selectedRows] : nil;
+
     if ([self _delayResizeButExpandItem: item expandChildren: expandChildren]) {
         [self noteNumberOfRowsChanged];
+        if (selectedItems != nil) {
+            NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+
+            for (id selected in selectedItems) {
+                NSInteger row = [self rowForItem: selected];
+
+                if (row >= 0)
+                    [rows addIndex: row];
+            }
+            if (![rows isEqualToIndexSet: selectedRows])
+                [self _setSelectedRowIndexes: rows];
+        }
         if (NS_EXTRA(NSOutlineView, self)->_autoresizesOutlineColumn) {
             [self _tightenUpColumn: _outlineTableColumn forItem: item];
             if ([_outlineTableColumn width] < [_outlineTableColumn minWidth])

@@ -8,6 +8,8 @@
  * again shows its children as they were (an expanded child is still expanded). Before, loading the rows dropped the state of
  * every item that had no row, so the children of a collapsed parent came back collapsed. The state of an item the data
  * source no longer has is still forgotten.
+ * Expanding an item also moves the selection with the rows: the rows below the expanded item move down, a selected item
+ * stays selected whatever its row becomes.
  * Only public API is used. No display needed. No ARC. Prints PASS/FAIL lines.
  *
  *   A
@@ -49,11 +51,12 @@ static Node *node(NSString *name, NSArray *kids)
 
 @interface Source : NSObject <NSOutlineViewDataSource>
 @property(retain) NSArray *roots;
+@property(assign) BOOL refuseExpand;
 @property(assign) id watched;
 @property(assign) int watchedQueries;
 @end
 @implementation Source
-@synthesize roots, watched, watchedQueries;
+@synthesize roots, refuseExpand, watched, watchedQueries;
 - (void)dealloc { [roots release]; [super dealloc]; }
 - (NSInteger)outlineView:(NSOutlineView *)ov numberOfChildrenOfItem:(id)item
 {
@@ -73,6 +76,17 @@ static Node *node(NSString *name, NSArray *kids)
 {
 	return [(Node *) item name];
 }
+- (BOOL)outlineView:(NSOutlineView *)ov shouldExpandItem:(id)item
+{
+	return !refuseExpand;
+}
+@end
+
+static int selectionChanges;
+@interface Counter : NSObject
+@end
+@implementation Counter
+- (void)changed:(NSNotification *)n { selectionChanges++; }
 @end
 
 static NSOutlineView *makeOutline(Source *source)
@@ -81,6 +95,7 @@ static NSOutlineView *makeOutline(Source *source)
 	NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier:@"name"] autorelease];
 	[ov addTableColumn:column];
 	[ov setOutlineTableColumn:column];
+	[ov setAllowsMultipleSelection:YES];
 	[ov setDataSource:source];
 	[ov setDelegate:(id) source];
 	[ov reloadData];
@@ -96,6 +111,28 @@ static void reset(NSOutlineView *ov)
 	expect([ov numberOfRows] == 7, "reset: seven rows again");
 }
 
+static void selectItems(NSOutlineView *ov, id first, id second)
+{
+	NSMutableIndexSet *rows = [NSMutableIndexSet indexSetWithIndex:[ov rowForItem:first]];
+	if (second != nil)
+		[rows addIndex:[ov rowForItem:second]];
+	[ov selectRowIndexes:rows byExtendingSelection:NO];
+}
+
+// YES when exactly the given items (and no others) are selected.
+static BOOL selectedItemsAre(NSOutlineView *ov, id first, id second)
+{
+	NSIndexSet *rows = [ov selectedRowIndexes];
+	NSUInteger want = (first != nil) + (second != nil);
+	if ([rows count] != want)
+		return NO;
+	if (first != nil && ![rows containsIndex:[ov rowForItem:first]])
+		return NO;
+	if (second != nil && ![rows containsIndex:[ov rowForItem:second]])
+		return NO;
+	return YES;
+}
+
 int main(void)
 {
 	@autoreleasepool {
@@ -109,6 +146,9 @@ int main(void)
 		Source *source = [[[Source alloc] init] autorelease];
 		source.roots = [NSArray arrayWithObjects:a, b, c, nil];
 		NSOutlineView *ov = makeOutline(source);
+		Counter *counter = [[[Counter alloc] init] autorelease];
+		[[NSNotificationCenter defaultCenter] addObserver:counter selector:@selector(changed:)
+		                                             name:NSOutlineViewSelectionDidChangeNotification object:ov];
 
 		expect([ov numberOfRows] == 7, "the fixture shows seven rows");
 
@@ -200,6 +240,69 @@ int main(void)
 		p.kids = [NSArray arrayWithObject:q];
 		[cv reloadData];
 		expect(![cv isItemExpanded:q] && ![cv isItemExpanded:r], "Q and R are forgotten once P shows its children without them");
+
+		// Selection when an item is expanded
+		[ov collapseItem:a];
+		[ov collapseItem:c];
+		expect([ov numberOfRows] == 3, "A and C collapsed leave three rows");
+		selectItems(ov, b, c);
+		selectionChanges = 0;
+		[ov expandItem:a];
+		expect(selectedItemsAre(ov, b, c), "B and C stay selected when A expands above them");
+		expect(selectionChanges == 1, "the selection change is announced once");
+		expect([ov rowForItem:b] == 4, "B moved down with the rows");
+		reset(ov);
+
+		[ov collapseItem:a];
+		selectItems(ov, a, c);
+		selectionChanges = 0;
+		[ov expandItem:a];
+		expect(selectedItemsAre(ov, a, c), "A stays selected when it expands, and so does C below it");
+		reset(ov);
+
+		// an item above the expanded one is unaffected, and so is an empty selection
+		[ov collapseItem:c];
+		selectItems(ov, a2, nil);
+		selectionChanges = 0;
+		[ov expandItem:c];
+		expect(selectedItemsAre(ov, a2, nil) && selectionChanges == 0, "an item above the expanded one stays selected, unannounced");
+		[ov deselectAll:nil];
+		[ov collapseItem:c];
+		[ov expandItem:c];
+		expect([[ov selectedRowIndexes] count] == 0, "an empty selection stays empty");
+		reset(ov);
+
+		// -expandItem:expandChildren: adds the rows of every level below the item
+		[ov collapseItem:a collapseChildren:YES];
+		selectItems(ov, b, nil);
+		[ov expandItem:a expandChildren:YES];
+		expect([ov numberOfRows] == 7 && selectedItemsAre(ov, b, nil), "expandChildren: moves the selection below A");
+		[ov collapseItem:a collapseChildren:YES];
+		[ov collapseItem:c collapseChildren:YES];
+		selectItems(ov, b, c);
+		[ov expandItem:nil expandChildren:YES];
+		expect([ov numberOfRows] == 7 && selectedItemsAre(ov, b, c), "expanding everything moves the selection");
+		reset(ov);
+
+		// a delegate that refuses the expansion leaves the rows and the selection alone
+		[ov collapseItem:a];
+		selectItems(ov, b, nil);
+		source.refuseExpand = YES;
+		selectionChanges = 0;
+		[ov expandItem:a];
+		expect(![ov isItemExpanded:a] && selectedItemsAre(ov, b, nil) && selectionChanges == 0, "a refused expansion keeps the selection");
+		source.refuseExpand = NO;
+
+		// an item that cannot be expanded, and one that already is
+		[ov expandItem:b];
+		expect(selectedItemsAre(ov, b, nil), "expanding a leaf keeps the selection");
+		[ov expandItem:a];
+		selectItems(ov, b, nil);
+		selectionChanges = 0;
+		[ov expandItem:a];
+		expect(selectedItemsAre(ov, b, nil) && selectionChanges == 0, "expanding an expanded item keeps the selection");
+
+		[[NSNotificationCenter defaultCenter] removeObserver:counter];
 	}
 	if (failures)
 		printf("%d failures\n", failures);
