@@ -102,7 +102,9 @@ typedef struct {
 // with the data, a bounded time. Returns what the destination did with it (kCGSDragOperationNone when it
 // refused, failed or the drag was cancelled). While it waits it calls pump(date) repeatedly; pump handles the
 // process' events (the destination's requests for the data come with them) until the date at the latest.
+#ifdef __BLOCKS__
 - (CGSDragOperation) concludePumping: (void (^)(NSDate* until)) pump;
+#endif
 // Gives up whatever the drag holds (the window system's grab, the data it offers). Idempotent; the session
 // does nothing after it.
 - (void) close;

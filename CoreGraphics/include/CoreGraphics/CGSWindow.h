@@ -21,7 +21,9 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
+#endif
 
 @class CGSSurface;
 @class CGSConnection;
@@ -153,7 +155,7 @@ typedef struct {
 @interface CGSWindow : NSObject {
 	CGSConnection* _connection;
 	CGSWindowID _windowId;
-	_Atomic CGSSurfaceID _nextSurfaceId;
+	atomic_int _nextSurfaceId;
 	NSMutableDictionary<NSNumber*, CGSSurface*>* _surfaces;
 	// The window contents (see -drawImage:atPoint:): 32 bits per pixel, premultiplied alpha, the
 	// first row on top, as big as the window. Guarded by @synchronized(self).
@@ -482,9 +484,14 @@ typedef struct {
 // For the backends, when the window's size is not what the contents have: resizes the contents
 // (what was in them stays at the top left, the rest is transparent).
 -(void) resizeContentsTo:(CGSize) size;
-// For the backends: runs the block with the pixels (BGRA, premultiplied), their row length and
-// size, with the contents locked. Not called when there are no contents yet.
+// For the backends: calls the function with the pixels (BGRA, premultiplied), their row length and
+// size, and the context, with the contents locked. Not called when there are no contents yet.
+-(BOOL) withContentsFunction:(void (*)(const void* bytes, size_t rowBytes, CGSize size, void* context)) function
+	context:(void*) context;
+#ifdef __BLOCKS__
+// The same with a block.
 -(BOOL) withContents:(void (^)(const void* bytes, size_t rowBytes, CGSize size)) block;
+#endif
 
 // Used, for example, by CGWindowContextCreate()
 -(void*) nativeWindow;

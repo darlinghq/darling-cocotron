@@ -322,7 +322,7 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
 // the text of the sequence in `text`; any other key is the keymap's.
 - (BOOL) composeKeyEvent: (XKeyEvent *) event text: (NSString **) text {
 #ifdef CGS_HAVE_KEY_COMPOSE
-    NSNumber *key = @(event->keycode);
+    NSNumber *key = [NSNumber numberWithUnsignedInt: event->keycode];
     if ([_composingKeys containsObject: key]) {
         // A key of the sequence that stays down repeats: the repeat is not a step of the sequence.
         if (event->type == KeyRelease)

@@ -20,7 +20,10 @@
 #import "CGSVirtualHID.h"
 
 #include <IOKit/IOKitLib.h>
+#ifdef __BLOCKS__
 #include <dispatch/dispatch.h>
+#endif
+#include <pthread.h>
 #include <string.h>
 #include <time.h>
 
@@ -82,8 +85,13 @@ typedef struct {
 	int64_t scrollY, scrollX;
 } Input;
 
-// All of the state below belongs to the queue
+// All of the state below belongs to the queue (without libdispatch, the ppc slice: to the holder of the lock, and the
+// input is handled in the poster's thread)
+#ifdef __BLOCKS__
 static dispatch_queue_t g_queue;
+#else
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
 static io_connect_t g_keyboard, g_pointer;
 static time_t g_nextLookup;
 // The keys (by usage) and buttons (by usage - 1) this process holds down. A key has a bit for every
@@ -281,15 +289,20 @@ static void releaseAll(void)
 	post(&g_pointer, values, count);
 }
 
+#ifdef __BLOCKS__
+static void createQueue(void)
+{
+	g_queue = dispatch_queue_create("CoreGraphics.virtual-hid", DISPATCH_QUEUE_SERIAL);
+}
+
 static dispatch_queue_t queue(void)
 {
-	static dispatch_once_t once;
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
 
-	dispatch_once(&once, ^{
-		g_queue = dispatch_queue_create("CoreGraphics.virtual-hid", DISPATCH_QUEUE_SERIAL);
-	});
+	pthread_once(&once, createQueue);
 	return g_queue;
 }
+#endif
 
 void _CGSVirtualHIDPost(CGEventRef event)
 {
@@ -341,14 +354,26 @@ void _CGSVirtualHIDPost(CGEventRef event)
 		default:
 			return;
 	}
+#ifdef __BLOCKS__
 	dispatch_async(queue(), ^{
 		handle(&input);
 	});
+#else
+	pthread_mutex_lock(&g_lock);
+	handle(&input);
+	pthread_mutex_unlock(&g_lock);
+#endif
 }
 
 void _CGSVirtualHIDReleaseAll(void)
 {
+#ifdef __BLOCKS__
 	dispatch_async(queue(), ^{
 		releaseAll();
 	});
+#else
+	pthread_mutex_lock(&g_lock);
+	releaseAll();
+	pthread_mutex_unlock(&g_lock);
+#endif
 }

@@ -24,7 +24,9 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #import <CoreGraphics/DarlingFileURIList.h>
 #import <CoreFoundation/CFPasteboard_Private.h>
 #import <Foundation/Foundation.h>
+#ifdef __BLOCKS__
 #import <dispatch/dispatch.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -65,18 +67,18 @@ NSString *_CGSSelectionMimeTypeForType(NSString *type) {
 
 NSArray<NSString *> *_CGSSelectionTargetsForType(NSString *type) {
     if ([type isEqual: kTypeString])
-        return @[ @"UTF8_STRING", @"STRING", @"TEXT", @"text/plain", @"text/plain;charset=utf-8" ];
+        return [NSArray arrayWithObjects: @"UTF8_STRING", @"STRING", @"TEXT", @"text/plain", @"text/plain;charset=utf-8", nil];
     NSString *mime = _CGSSelectionMimeTypeForType(type);
     if (mime != nil)
-        return @[ mime, type ];
-    return @[ type ];
+        return [NSArray arrayWithObjects: mime, type, nil];
+    return [NSArray arrayWithObjects: type, nil];
 }
 
 NSString *_CGSSelectionTypeForTarget(NSString *target) {
     if ([target isEqual: @"STRING"] || [target isEqual: @"TEXT"] || [target isEqual: @"text/plain"] ||
         [target isEqual: @"text/plain;charset=utf-8"] || [target isEqual: @"UTF8_STRING"])
         return kTypeString;
-    for (NSString *type in @[ kTypeHTML, kTypePNG, kTypeTIFF, kTypeRTF ]) {
+    for (NSString *type in [NSArray arrayWithObjects: kTypeHTML, kTypePNG, kTypeTIFF, kTypeRTF, nil]) {
         if ([target isEqual: _CGSSelectionMimeTypeForType(type)])
             return type;
     }
@@ -85,18 +87,18 @@ NSString *_CGSSelectionTypeForTarget(NSString *target) {
 
 NSArray<NSString *> *_CGSSelectionMimeTypesForType(NSString *type) {
     if ([type isEqual: kTypeFilenames])
-        return @[ @"text/uri-list" ];
+        return [NSArray arrayWithObjects: @"text/uri-list", nil];
     if ([type isEqual: kTypeString])
-        return @[ @"text/plain;charset=utf-8", @"text/plain", @"UTF8_STRING" ];
+        return [NSArray arrayWithObjects: @"text/plain;charset=utf-8", @"text/plain", @"UTF8_STRING", nil];
     if ([type isEqual: kTypeHTML])
-        return @[ @"text/html" ];
+        return [NSArray arrayWithObjects: @"text/html", nil];
     if ([type isEqual: kTypeRTF])
-        return @[ @"text/rtf" ];
+        return [NSArray arrayWithObjects: @"text/rtf", nil];
     if ([type isEqual: kTypePNG] || [type isEqual: kLegacyTypePNG])
-        return @[ @"image/png" ];
+        return [NSArray arrayWithObjects: @"image/png", nil];
     if ([type isEqual: kTypeTIFF] || [type isEqual: kLegacyTypeTIFF])
-        return @[ @"image/tiff" ];
-    return @[ type ];
+        return [NSArray arrayWithObjects: @"image/tiff", nil];
+    return [NSArray arrayWithObjects: type, nil];
 }
 
 static NSString *typeForMime(NSString *mime) {
@@ -116,8 +118,8 @@ static NSString *typeForMime(NSString *mime) {
 NSArray<NSString *> *_CGSSelectionTypesForMime(NSString *mime) {
     // The native bytes stay available alongside the converted Cocoa representation.
     if ([mime isEqual: @"text/uri-list"])
-        return @[ mime, kTypeFilenames ];
-    return @[ typeForMime(mime) ];
+        return [NSArray arrayWithObjects: mime, kTypeFilenames, nil];
+    return [NSArray arrayWithObjects: typeForMime(mime), nil];
 }
 
 NSData *_CGSSelectionEncodeData(NSData *data, NSString *type) {
@@ -174,36 +176,40 @@ NSData *_CGSSelectionDecodeData(NSData *data, NSString *type, NSString *mime) {
     [super dealloc];
 }
 
-- (void) writeData: (id) unused {
-    @autoreleasepool {
-        sigset_t signals;
-        sigemptyset(&signals);
-        sigaddset(&signals, SIGPIPE);
-        if (pthread_sigmask(SIG_BLOCK, &signals, NULL) != 0)
-            return;
-        int flags = fcntl(_fd, F_GETFL);
-        if (flags < 0 || fcntl(_fd, F_SETFL, flags | O_NONBLOCK) < 0)
-            return;
-        NSUInteger offset = 0;
-        NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + CGSSelectionWriteTimeout;
-        while (offset < [_data length] && [NSDate timeIntervalSinceReferenceDate] < deadline) {
-            ssize_t count = write(_fd, (const char *) [_data bytes] + offset, [_data length] - offset);
-            if (count > 0) {
-                offset += count;
-                continue;
-            }
-            if (count < 0 && errno == EINTR)
-                continue;
-            if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                struct pollfd ready = {.fd = _fd, .events = POLLOUT};
-                poll(&ready, 1, 20);
-                continue;
-            }
-            break;
+- (void) writeAll {
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGPIPE);
+    if (pthread_sigmask(SIG_BLOCK, &signals, NULL) != 0)
+        return;
+    int flags = fcntl(_fd, F_GETFL);
+    if (flags < 0 || fcntl(_fd, F_SETFL, flags | O_NONBLOCK) < 0)
+        return;
+    NSUInteger offset = 0;
+    NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + CGSSelectionWriteTimeout;
+    while (offset < [_data length] && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+        ssize_t count = write(_fd, (const char *) [_data bytes] + offset, [_data length] - offset);
+        if (count > 0) {
+            offset += count;
+            continue;
         }
-        close(_fd);
-        _fd = -1;
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd ready = {.fd = _fd, .events = POLLOUT};
+            poll(&ready, 1, 20);
+            continue;
+        }
+        break;
     }
+    close(_fd);
+    _fd = -1;
+}
+
+- (void) writeData: (id) unused {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [self writeAll];
+    [pool drain];
 }
 @end
 
@@ -233,6 +239,9 @@ id<CGSSelectionEndpoint> _CGSNativeConnectionNewSelection(NSString *name) {
 
 #pragma mark - The host clipboard and the general pasteboard
 
+// The bridge runs on the main queue and hears about host changes through a block: without Blocks and libdispatch (the
+// ppc slice) the host clipboard is not bridged to the general pasteboard.
+#ifdef __BLOCKS__
 // Offers the general pasteboard of CoreFoundation to the host and imports what the host copies. The general
 // pasteboard lives in CoreFoundation's pasteboard (shared by every process of the user): the bridge is told
 // when it changed and exports it; a change of the host's selection is imported into it, text at once and the
@@ -335,7 +344,7 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
         // Nothing to offer (a cleared pasteboard): stop offering what was offered before.
         if (count < 1 && [_clipboard ownsSelection]) {
             [_clipboard acquire];
-            [_clipboard setLocalTypes: @[]];
+            [_clipboard setLocalTypes: [NSArray array]];
             [_clipboard bumpChangeCount];
         }
         return;
@@ -404,3 +413,7 @@ void _CGSHostClipboardStart(id<CGSSelectionEndpoint> clipboard) {
             hostBridge = [[CGSHostClipboardBridge alloc] initWithClipboard: clipboard];
     }
 }
+#else
+void _CGSHostClipboardStart(id<CGSSelectionEndpoint> clipboard) {
+}
+#endif
