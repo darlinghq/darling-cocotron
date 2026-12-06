@@ -219,6 +219,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     [NS_EXTRA(NSMenuItem, self)->_toolTip release];
     [NS_EXTRA(NSMenuItem, self)->_badge release];
     [NS_EXTRA(NSMenuItem, self)->_actionImage release];
+    [NS_EXTRA(NSMenuItem, self)->_highlightedImage release];
     [NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride release];
     NS_EXTRA_FREE(NSMenuItem, self);
     [super dealloc];
@@ -246,6 +247,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, copy)->_toolTip = [NS_EXTRA(NSMenuItem, self)->_toolTip copyWithZone: zone];
     NS_EXTRA(NSMenuItem, copy)->_badge = [NS_EXTRA(NSMenuItem, self)->_badge retain];
     NS_EXTRA(NSMenuItem, copy)->_actionImage = [NS_EXTRA(NSMenuItem, self)->_actionImage retain];
+    NS_EXTRA(NSMenuItem, copy)->_highlightedImage = [NS_EXTRA(NSMenuItem, self)->_highlightedImage retain];
     NS_EXTRA(NSMenuItem, copy)->_keyEquivalentDisplayOverride = [NS_EXTRA(NSMenuItem, self)->_keyEquivalentDisplayOverride copyWithZone: zone];
     NSString *subtitle = objc_getAssociatedObject(self, &kMenuItemSubtitleKey);
     if (subtitle != nil)
@@ -672,6 +674,22 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
     image = [image retain];
     [NS_EXTRA(NSMenuItem, self)->_actionImage release];
     NS_EXTRA(NSMenuItem, self)->_actionImage = image;
+}
+
+// Private AppKit API (macOS 26): the image shown in place of the item's image while the item is highlighted,
+// the way NSButtonCell's alternateImage replaces its image while the button is pressed. Stored and returned
+// (nil by default); the submenu and pop-up views draw it for the highlighted row.
+// Provenance: the name was observed at run time by our own hook (an app sent -_setHighlightedImage: to an
+// NSMenuItem); the behaviour is inferred from the name and the public alternateImage analogue (inference tier:
+// name only). The getter -_highlightedImage is the matching pair.
+- (NSImage *) _highlightedImage {
+    return NS_EXTRA(NSMenuItem, self)->_highlightedImage;
+}
+
+- (void) _setHighlightedImage: (NSImage *) image {
+    image = [image retain];
+    [NS_EXTRA(NSMenuItem, self)->_highlightedImage release];
+    NS_EXTRA(NSMenuItem, self)->_highlightedImage = image;
 }
 
 // Private AppKit SPI: custom display string for the item's key equivalent.

@@ -292,8 +292,10 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 
             origin.y += NSHeight(separatorRect);
         } else {
-            NSImage *image = [item image];
             BOOL selected = (i == _selectedItemIndex) ? YES : NO;
+            NSImage *image = [item image];
+            if (selected && [item _highlightedImage] != nil)
+                image = [item _highlightedImage];
             CGFloat itemHeight = [self heightOfMenuItem: item];
             BOOL showsEnabled = ([item isEnabled] || [item hasSubmenu]);
             NSRect rowRect = NSMakeRect(origin.x, origin.y, itemArea.size.width, itemHeight);
