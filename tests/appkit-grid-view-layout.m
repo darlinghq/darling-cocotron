@@ -305,15 +305,27 @@ static void testContentChanges(void) {
     BOOL raised = NO;
     @try {
         [[three cellAtColumnIndex: 0 rowIndex: 0] setContentView: d];
-        [three addRowWithViews: @[ d ]];
+    } @catch (NSException *exception) {
+        raised = [[exception name] isEqualToString: NSInvalidArgumentException];
+    }
+    CHECK(raised && [[three cellAtColumnIndex: 0 rowIndex: 0] contentView] == c, "a view that is the content of a cell of another grid view cannot be taken");
+    raised = NO;
+    @try {
+        [three addRowWithViews: @[ c ]];
     } @catch (NSException *exception) {
         raised = [[exception name] isEqualToString: NSInvalidArgumentException];
     }
     CHECK(raised, "a view cannot be the content of two cells of a grid view");
-    [three setNeedsLayout: YES];
-    [three layoutSubtreeIfNeeded];
+    CHECK([three numberOfRows] == 1 && [three numberOfColumns] == 1, "the row that failed to take its view is gone again");
     [three addRowWithViews: @[ box(5, 5) ]];
-    CHECK([three numberOfRows] >= 2, "a grid view stays usable after the exception");
+    CHECK([three numberOfRows] == 2, "a grid view stays usable after the exception");
+
+    NSView *wrapper = box(30, 30), *inner = box(5, 5);
+    [wrapper addSubview: inner];
+    NSGridView *nested = [NSGridView gridViewWithViews: @[ @[ wrapper, box(1, 1) ] ]];
+    [[nested cellAtColumnIndex: 1 rowIndex: 0] setContentView: inner];
+    CHECK([inner superview] == nested && [[nested cellAtColumnIndex: 1 rowIndex: 0] contentView] == inner,
+          "a view inside a content view can become the content of another cell");
 }
 
 int main(void) {
