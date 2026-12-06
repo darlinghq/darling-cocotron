@@ -46,6 +46,24 @@ static NSView *EmptyContentView(void) {
     return view;
 }
 
+@interface NSGridView ()
+- (NSGridCell *) _cellAtColumn: (NSInteger) column row: (NSInteger) row;
+@end
+
+@interface NSGridRow ()
+- (NSMutableArray *) _cells;
+- (void) _setGridView: (NSGridView *) gridView;
+@end
+
+@interface NSGridColumn ()
+- (void) _setGridView: (NSGridView *) gridView;
+@end
+
+static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
+    if (index < 0 || index >= count)
+        [NSException raise: NSRangeException format: @"%@ index %ld is beyond bounds [0, %ld)", what, (long) index, (long) count];
+}
+
 // A cell that was merged with others sits in every position it covers, and records its top-leading
 // row and column and its spans; a cell no longer in a grid view has neither row nor column.
 @implementation NSGridCell
@@ -146,6 +164,154 @@ static NSView *EmptyContentView(void) {
 
 @end
 
+@implementation NSGridRow
+
+@synthesize gridView = _gridView, yPlacement = _yPlacement, rowAlignment = _rowAlignment,
+            height = _height, topPadding = _topPadding, bottomPadding = _bottomPadding,
+            hidden = _hidden;
+
+- (instancetype) init {
+    if ((self = [super init]) != nil) {
+        _cells = [[NSMutableArray alloc] init];
+        _height = NSGridViewSizeForContent;
+    }
+    return self;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    (void) coder;
+    return [self init];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    (void) coder;
+}
+
+- (void) dealloc {
+    for (NSGridCell *cell in _cells)
+        if ([cell row] == self)
+            [cell _setRow: nil column: [cell column]];
+    [_cells release];
+    [super dealloc];
+}
+
+- (void) _setGridView: (NSGridView *) gridView {
+    _gridView = gridView;
+}
+
+- (NSMutableArray *) _cells {
+    return _cells;
+}
+
+- (NSInteger) numberOfCells {
+    return [_cells count];
+}
+
+- (NSGridCell *) cellAtIndex: (NSInteger) index {
+    CheckIndex(index, [_cells count], @"Cell");
+    return [_cells objectAtIndex: index];
+}
+
+- (void) mergeCellsInRange: (NSRange) range {
+    [_gridView mergeCellsInHorizontalRange: range verticalRange: NSMakeRange([_gridView indexOfRow: self], 1)];
+}
+
+- (void) setYPlacement: (NSGridCellPlacement) placement {
+    _yPlacement = placement;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setRowAlignment: (NSGridRowAlignment) alignment {
+    _rowAlignment = alignment;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setHeight: (CGFloat) height {
+    _height = height;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setTopPadding: (CGFloat) padding {
+    _topPadding = padding;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setBottomPadding: (CGFloat) padding {
+    _bottomPadding = padding;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setHidden: (BOOL) hidden {
+    _hidden = hidden;
+    [_gridView _arrangementChanged];
+}
+
+@end
+
+@implementation NSGridColumn
+
+@synthesize gridView = _gridView, xPlacement = _xPlacement, width = _width,
+            leadingPadding = _leadingPadding, trailingPadding = _trailingPadding, hidden = _hidden;
+
+- (instancetype) init {
+    if ((self = [super init]) != nil)
+        _width = NSGridViewSizeForContent;
+    return self;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    (void) coder;
+    return [self init];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    (void) coder;
+}
+
+- (void) _setGridView: (NSGridView *) gridView {
+    _gridView = gridView;
+}
+
+- (NSInteger) numberOfCells {
+    return [_gridView numberOfRows];
+}
+
+- (NSGridCell *) cellAtIndex: (NSInteger) index {
+    CheckIndex(index, [self numberOfCells], @"Cell");
+    return [_gridView cellAtColumnIndex: [_gridView indexOfColumn: self] rowIndex: index];
+}
+
+- (void) mergeCellsInRange: (NSRange) range {
+    [_gridView mergeCellsInHorizontalRange: NSMakeRange([_gridView indexOfColumn: self], 1) verticalRange: range];
+}
+
+- (void) setXPlacement: (NSGridCellPlacement) placement {
+    _xPlacement = placement;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setWidth: (CGFloat) width {
+    _width = width;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setLeadingPadding: (CGFloat) padding {
+    _leadingPadding = padding;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setTrailingPadding: (CGFloat) padding {
+    _trailingPadding = padding;
+    [_gridView _arrangementChanged];
+}
+
+- (void) setHidden: (BOOL) hidden {
+    _hidden = hidden;
+    [_gridView _arrangementChanged];
+}
+
+@end
+
 @implementation NSGridView
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
@@ -154,48 +320,6 @@ static NSView *EmptyContentView(void) {
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
-}
-
-- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void) forwardInvocation: (NSInvocation *) anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
-
-@end
-
-@implementation NSGridColumn
-
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    (void) coder;
-    return [super init];
-}
-
-- (void) encodeWithCoder: (NSCoder *) coder {
-    (void) coder;
-}
-
-- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void) forwardInvocation: (NSInvocation *) anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
-
-@end
-
-@implementation NSGridRow
-
-- (instancetype) initWithCoder: (NSCoder *) coder {
-    (void) coder;
-    return [super init];
-}
-
-- (void) encodeWithCoder: (NSCoder *) coder {
-    (void) coder;
 }
 
 - (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
