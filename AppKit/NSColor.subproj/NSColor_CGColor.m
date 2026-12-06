@@ -656,8 +656,10 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
     return _pattern;
 }
 
+// Get rule: not retained for the caller.
+// Test: tests/appkit-color-cgcolor-ownership.m
 - (CGColorRef) CGColor {
-    return CGColorRetain(_colorRef);
+    return _colorRef;
 }
 
 - (void) setStroke {
