@@ -141,7 +141,7 @@ int main(void)
         expect(count(rep, 5, 9, 0, H, greenFill) == 0, "and only under its characters");
 
         // Edits show: the layout follows the view's text storage.
-        [layout setRenderingAttributes:@{} forTextRange:range(content, 0, 9)];
+        [[view textLayoutManager] setRenderingAttributes:@{} forTextRange:range([view textContentStorage], 0, 9)];
         [view setString:@"HHHH HHHH HHHH"];
         rep = render(view);
         expect(count(rep, 10, 14, 0, baseline, darkInk) > 15, "text added to the view is drawn");

@@ -48,6 +48,7 @@
 @end
 
 @interface NSTextViewportLayoutController : NSObject
+- (id) delegate;
 - (void) setDelegate: (id) delegate;
 - (void) layoutViewport;
 @end
@@ -194,21 +195,25 @@ static const char textLayoutManagerKey;
         collector->dirty = dirty;
         collector->fragments = fragments;
         NSTextViewportLayoutController *controller = [manager textViewportLayoutController];
+        id previous = [controller delegate];
         [controller setDelegate: collector];
         [controller layoutViewport];
-        [controller setDelegate: nil];
+        [controller setDelegate: previous];
     } else {
+        // No fragment at the top of the rectangle (it is below the text): nothing to draw.
         NSTextLayoutFragment *first = [manager textLayoutFragmentForPosition: CGPointMake(0, MAX(0, CGRectGetMinY(dirty)))];
-        [manager enumerateTextLayoutFragmentsFromLocation: [[first rangeInElement] location]
-                                                  options: NSTextLayoutFragmentEnumerationOptionsEnsuresLayout
-                                               usingBlock: ^BOOL (NSTextLayoutFragment *fragment) {
-            CGRect frame = [fragment layoutFragmentFrame];
-            if (CGRectGetMinY(frame) - [fragment topMargin] >= CGRectGetMaxY(dirty))
-                return NO;
-            if (CGRectGetMaxY(frame) + [fragment bottomMargin] > CGRectGetMinY(dirty))
-                [fragments addObject: fragment];
-            return YES;
-        }];
+        if (first != nil) {
+            [manager enumerateTextLayoutFragmentsFromLocation: [[first rangeInElement] location]
+                                                      options: NSTextLayoutFragmentEnumerationOptionsEnsuresLayout
+                                                   usingBlock: ^BOOL (NSTextLayoutFragment *fragment) {
+                CGRect frame = [fragment layoutFragmentFrame];
+                if (CGRectGetMinY(frame) - [fragment topMargin] >= CGRectGetMaxY(dirty))
+                    return NO;
+                if (CGRectGetMaxY(frame) + [fragment bottomMargin] > CGRectGetMinY(dirty))
+                    [fragments addObject: fragment];
+                return YES;
+            }];
+        }
     }
     // Text without a colour of its own is drawn in the text colour, which is the fill colour of the fragments' context.
     CGContextSaveGState(context);
