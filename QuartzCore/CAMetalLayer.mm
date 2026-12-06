@@ -1335,7 +1335,13 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 				// an imported image can be refused by the copy while it imports and reads back fine: look at the copy itself
 				CAMetalZeroCopyClearGLErrors();
 			}
-			glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
+			if (drawable->texture()->usesCPUUpload()) {
+				// glCopyImageSubData fails (GL_INVALID_VALUE/OPERATION) for every texture pair in the legacy 2.1 CGL context
+				// on Asahi/Mesa, so the CPU-upload pixels go straight into the layer texture
+				drawable->texture()->uploadToGL(_tex);
+			} else {
+				glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
+			}
 			if (shared) {
 				std::string why;
 				if (CAMetalZeroCopyCopyFailed(why)) {
