@@ -8,6 +8,9 @@
  * outline views describe it: Right Arrow expands the selected item, Left
  * Arrow collapses it and, when it is already collapsed (or a leaf), selects
  * its parent; Option with the arrow expands or collapses the children too.
+ * Behaviour checked on macOS 26.7.3 and Mac OS X 10.14.4: Option+Right on an
+ * item that is already expanded changes nothing, and NSOutlineView does not
+ * implement moveRight:/moveLeft: (the keys are handled in keyDown:).
  * Only public API is used. No display needed. No ARC. Prints PASS/FAIL lines.
  *
  *   A            (expandable)
@@ -152,7 +155,8 @@ int main(void)
 		[ov expandItem:a];
 		selectItem(ov, a);
 		press(ov, NSRightArrowFunctionKey, NSEventModifierFlagOption);
-		expect([ov isItemExpanded:a1], "Option+Right on an expanded item expands its collapsed children");
+		expect([ov isItemExpanded:a] && ![ov isItemExpanded:a1], "Option+Right on an expanded item leaves it and its children as they are");
+		[ov expandItem:a1];
 		selectItem(ov, a1);
 		press(ov, NSLeftArrowFunctionKey, 0);
 		expect(![ov isItemExpanded:a1] && [ov selectedRow] == [ov rowForItem:a1], "Left on an expanded nested item collapses it and keeps it selected");
@@ -166,20 +170,18 @@ int main(void)
 		[ov collapseItem:a];
 
 		selectItem(ov, a);
-		[ov moveRight:nil];
-		expect([ov isItemExpanded:a] && ![ov isItemExpanded:a1], "moveRight: expands the selected item");
-		[ov moveLeft:nil];
-		expect(![ov isItemExpanded:a], "moveLeft: collapses the selected item");
+		expect(![ov respondsToSelector:@selector(moveRight:)] && ![ov respondsToSelector:@selector(moveLeft:)],
+		       "the outline view does not implement moveRight: and moveLeft:");
 
 		[ov deselectAll:nil];
-		[ov moveRight:nil];
-		[ov moveLeft:nil];
+		press(ov, NSRightArrowFunctionKey, 0);
+		press(ov, NSLeftArrowFunctionKey, 0);
 		expect([ov numberOfRows] == 2 && [ov selectedRow] == -1, "no selection: the arrows do nothing");
 
 		[ov selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
 		[ov expandItem:a];
 		[ov selectRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)] byExtendingSelection:NO];
-		[ov moveLeft:nil];
+		press(ov, NSLeftArrowFunctionKey, 0);
 		expect(![ov isItemExpanded:a], "several selected rows: Left collapses the expanded ones");
 
 		[ov setDataSource:nil];

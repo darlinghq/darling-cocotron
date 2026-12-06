@@ -1401,7 +1401,9 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     for (id item in items) {
         if (![self isExpandable: item])
             continue;
-        if (expand && (children || ![self isItemExpanded: item])) {
+        // An item that is already expanded stays as it is, with Option too (black-box observation on macOS 26.7.3
+        // and Mac OS X 10.14.4; tests/appkit-outline-view-arrow-keys.m)
+        if (expand && ![self isItemExpanded: item]) {
             [self expandItem: item expandChildren: children];
             changed = YES;
         } else if (!expand && [self isItemExpanded: item]) {
@@ -1418,14 +1420,6 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     if (parentRow >= 0 && [self delegateSelectionShouldChange] &&
         [self _userSelectRowIndexes: [NSIndexSet indexSetWithIndex: parentRow] byExtendingSelection: NO])
         [self scrollRowToVisible: parentRow];
-}
-
-- (void) moveRight: sender {
-    [self _expandSelection: YES children: NO];
-}
-
-- (void) moveLeft: sender {
-    [self _expandSelection: NO children: NO];
 }
 
 - (void) keyDown: (NSEvent *) event {
