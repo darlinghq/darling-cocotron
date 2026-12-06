@@ -74,7 +74,6 @@ int main(void) {
         "CGColorCodeFragmentRelease",
         "CGColorCodeFragmentGetTextureData",
         "CGColorSpaceCopyColorSyncProfile",
-        "CGColorSpaceGetType",
         "CGColorSpaceGetProcessColorModel",
         "CGColorSpaceConcatenate",
         "CGImageCreateCopyWithRenderingIntent",
