@@ -50,6 +50,12 @@ static void expect(BOOL ok, NSString *what)
 }
 @end
 
+@interface NSSplitView (Private)
+- (NSUInteger)dividerIndexAtPoint:(NSPoint)point;
+- (NSRect)dividerRectAtIndex:(NSInteger)index;
+- (CGFloat)positionOfDividerAtIndex:(NSInteger)index;
+@end
+
 static CGFloat len(NSView *v, BOOL vertical) { return vertical ? NSWidth([v frame]) : NSHeight([v frame]); }
 static CGFloat start(NSView *v, BOOL vertical) { return vertical ? NSMinX([v frame]) : NSMinY([v frame]); }
 
@@ -86,6 +92,12 @@ static void testFirstCollapses(BOOL vertical)
 	[sv setPosition:40 ofDividerAtIndex:0];
 	expect([sv isSubviewCollapsed:a] && start(b, vertical) == t && len(b, vertical) == total,
 	       [NSString stringWithFormat:@"%@: past the midpoint the first subview collapses and the second takes its room", tag]);
+
+	// its divider is at the start of the split view, drawn and grabbed there, not where the subview used to end
+	NSRect rect = [sv dividerRectAtIndex:0];
+	NSPoint inside = vertical ? NSMakePoint(NSMidX(rect), 50) : NSMakePoint(50, NSMidY(rect));
+	expect((vertical ? NSMinX(rect) : NSMinY(rect)) == 0 && [sv positionOfDividerAtIndex:0] == 0 && [sv dividerIndexAtPoint:inside] == 0,
+	       [NSString stringWithFormat:@"%@: the divider of the collapsed first subview is at the start and can be grabbed (%@)", tag, NSStringFromRect(rect)]);
 
 	expect([sv minPossiblePositionOfDividerAtIndex:0] == 100 && [sv maxPossiblePositionOfDividerAtIndex:0] == total,
 	       [NSString stringWithFormat:@"%@: collapsed first subview: min %g and max %g", tag,

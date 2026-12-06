@@ -425,7 +425,9 @@ static const char preferredLengthKey;
 // documents for adjustSubviews. Each subview ends where the running sum of
 // the lengths before it ends, scaled to the space and rounded to the nearest
 // point (half points up), so the rounding never builds up and the last subview
-// ends at the far edge. A divider follows every arranged subview but the last,
+// ends at the far edge, or where the dividers of the collapsed subviews after
+// it start (not observed on macOS: the evidence below has the first or a middle
+// subview hidden). A divider follows every arranged subview but the last,
 // hidden (collapsed) ones included; a hidden subview takes no space and keeps
 // its frame. When no visible subview has a length, they share the space
 // equally. Constraint-based split views whose subviews hold their lengths at
@@ -832,13 +834,16 @@ static const char arrangedConstraintsKey;
 }
 
 - (NSRect) dividerRectAtIndex: (unsigned) index {
-    NSRect rect = [[[self _arrangedList] objectAtIndex: index] frame];
+    // The divider of a collapsed subview is not at the edge of the frame it kept
+    NSView *subview = [[self _arrangedList] objectAtIndex: index];
+    NSRect rect = [self isSubviewCollapsed: subview] ? [self bounds] : [subview frame];
+    CGFloat edge = [self _leadingEdgeOfDividerAtIndex: index];
 
     if ([self isVertical]) {
-        rect.origin.x = rect.origin.x + rect.size.width;
+        rect.origin.x = edge;
         rect.size.width = [self dividerThickness];
     } else {
-        rect.origin.y = rect.origin.y + rect.size.height;
+        rect.origin.y = edge;
         rect.size.height = [self dividerThickness];
     }
 
@@ -888,9 +893,6 @@ static const char arrangedConstraintsKey;
     BOOL hasAdditional = [delegate respondsToSelector: @selector(splitView:additionalEffectiveRectOfDividerAtIndex:)];
 
     for (i = 0; i < count - 1; i++) {
-        // A collapsed subview keeps its old frame, which does not say where its divider is
-        if ([self isSubviewCollapsed: [[self _arrangedList] objectAtIndex: i]])
-            continue;
         if (NSMouseInRect(point, [self _effectiveRectOfDividerAtIndex: i], [self isFlipped]))
             return i;
         if (hasAdditional && NSMouseInRect(point, [delegate splitView: self additionalEffectiveRectOfDividerAtIndex: i],
@@ -1001,7 +1003,8 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 // QUIRK: the value is the leading edge of the divider after the subview at the index, along the split axis (its x
 // for a vertical divider, its y otherwise), and -1 for an index that has no divider after it (negative, or the
 // last subview or beyond). Evidence: black-box observation on Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe
-// cr1201c/probe1.m "split"). Test: appkit-splitview-position-of-divider.
+// cr1201c/probe1.m "split"; every subview visible). For the divider of a collapsed subview the value is where the
+// layout puts that divider, which was not observed. Test: appkit-splitview-position-of-divider.
 - (CGFloat) positionOfDividerAtIndex: (NSInteger) index {
     if (index < 0 || index >= (NSInteger) [[self _arrangedList] count] - 1)
         return -1;
@@ -1161,7 +1164,8 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     }
 
     // A subview collapses when the divider goes past the midpoint of the room the subview needs (its minimum, the
-    // delegate's constraint on the divider) and comes back when the divider leaves that zone; only a subview the
+    // delegate's constraint on the divider, counted from the start or the end of the two subviews' room) and comes
+    // back when the divider leaves that zone; only a subview the
     // delegate allows to collapse changes state, and one that stays in the zone keeps its state.
     id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
     BOOL hide0 = !subview0Expanded;
