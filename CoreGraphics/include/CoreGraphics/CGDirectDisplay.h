@@ -10,6 +10,7 @@
 #import <mach/boolean.h>
 
 typedef uint32_t CGDirectDisplayID;
+typedef uint32_t CGDisplayCount;
 typedef uint32_t CGOpenGLDisplayMask;
 typedef double CGRefreshRate;
 typedef int32_t CGDisplayCoord;
