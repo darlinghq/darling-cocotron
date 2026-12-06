@@ -484,8 +484,9 @@ static const char preferredLengthKey;
                 length = MAX(0, newEnd - end);
                 end = newEnd;
             }
+            // The last visible subview ends where the dividers after it start (those of collapsed subviews)
             if (visibleIndex == visibleCount)
-                length = MAX(0, start + (vertical ? NSWidth(bounds) : NSHeight(bounds)) - position);
+                length = MAX(0, start + (vertical ? NSWidth(bounds) : NSHeight(bounds)) - position - thickness * (count - 1 - i));
 
             NSRect frame = bounds;
 
@@ -1011,16 +1012,16 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 // The divider can move until the subview before it is empty (minimum) or the
-// subview after it is, leaving only the divider (maximum); a delegate may
-// narrow that range.
+// subview after it is, leaving only the divider (maximum), within the room the
+// two have between them (a collapsed one has none); a delegate may narrow that.
 - (CGFloat) minPossiblePositionOfDividerAtIndex: (int) index {
-    NSArray *arranged = [self _arrangedList];
-
-    NSAssert(index >= 0 && index < (NSInteger) [arranged count] - 1,
+    NSAssert(index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1,
              @"divider index out of range");
 
-    NSRect frame = [[arranged objectAtIndex: index] frame];
-    CGFloat min = [self isVertical] ? NSMinX(frame) : NSMinY(frame);
+    CGFloat start, length0, length1;
+    [self _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
+
+    CGFloat min = start;
 
     if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
                    (splitView:constrainMinCoordinate:ofSubviewAt:)])
@@ -1031,13 +1032,13 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (CGFloat) maxPossiblePositionOfDividerAtIndex: (int) index {
-    NSArray *arranged = [self _arrangedList];
-
-    NSAssert(index >= 0 && index < (NSInteger) [arranged count] - 1,
+    NSAssert(index >= 0 && index < (NSInteger) [[self _arrangedList] count] - 1,
              @"divider index out of range");
 
-    NSRect frame = [[arranged objectAtIndex: index + 1] frame];
-    CGFloat max = ([self isVertical] ? NSMaxX(frame) : NSMaxY(frame)) - [self dividerThickness];
+    CGFloat start, length0, length1;
+    [self _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
+
+    CGFloat max = start + length0 + length1;
 
     if ([NS_EXTRA(NSSplitView, self)->_delegate respondsToSelector: @selector
                    (splitView:constrainMaxCoordinate:ofSubviewAt:)])
@@ -1067,6 +1068,24 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     return edge;
 }
 
+// The room the divider after the arranged subview at the index moves in: it starts where the subview before the
+// divider starts and holds the lengths of the two subviews beside the divider. A collapsed subview has no length,
+// and the room of a collapsed leading subview starts at its divider.
+- (void) _getRoomStart: (CGFloat *) start
+                length0: (CGFloat *) length0
+                length1: (CGFloat *) length1
+     aroundDividerAtIndex: (NSInteger) index {
+    NSArray *arranged = [self _arrangedList];
+    NSView *subview0 = [arranged objectAtIndex: index], *subview1 = [arranged objectAtIndex: index + 1];
+    BOOL vertical = [self isVertical];
+    NSRect frame0 = [subview0 frame], frame1 = [subview1 frame];
+    BOOL expanded0 = ![self isSubviewCollapsed: subview0];
+
+    *length0 = expanded0 ? (vertical ? NSWidth(frame0) : NSHeight(frame0)) : 0;
+    *length1 = [self isSubviewCollapsed: subview1] ? 0 : (vertical ? NSWidth(frame1) : NSHeight(frame1));
+    *start = expanded0 ? (vertical ? NSMinX(frame0) : NSMinY(frame0)) : [self _leadingEdgeOfDividerAtIndex: index];
+}
+
 /** adjusts the subviews on either side of the divider while
  * honoring the constraints imposed by the delegate (if any)
  */
@@ -1084,27 +1103,20 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 
     NSAssert(subview0Expanded || subview1Expanded, @"both are collapsed??");
 
-    NSRect frame0 = NSZeroRect;
-    NSRect frame1 = NSZeroRect;
-
-    if (subview0Expanded) {
-        frame0 = [subview0 frame];
-    }
-
-    if (subview1Expanded) {
-        frame1 = [subview1 frame];
-    }
+    NSRect frame0 = subview0Expanded ? [subview0 frame] : NSZeroRect;
+    NSRect frame1 = subview1Expanded ? [subview1 frame] : NSZeroRect;
 
     // The divider moves within the room of the two subviews. A collapsed subview takes no room and its frame still
-    // holds the place it had, so the room starts where the leading subview would, and the divider is where
-    // -_leadingEdgeOfDividerAtIndex: says, not at the edge of a frame.
+    // holds the place it had, so the divider is where -_leadingEdgeOfDividerAtIndex: says, not at the edge of a frame.
     CGFloat lastPosition = [self _leadingEdgeOfDividerAtIndex: index];
-    CGFloat length0 = subview0Expanded ? (vertical ? NSWidth(frame0) : NSHeight(frame0)) : 0;
-    CGFloat length1 = subview1Expanded ? (vertical ? NSWidth(frame1) : NSHeight(frame1)) : 0;
+    CGFloat roomStart, length0, length1;
+
+    [self _getRoomStart: &roomStart length0: &length0 length1: &length1 aroundDividerAtIndex: index];
 
     // The divider can go from the start of the room to its end, where the trailing subview is empty
-    CGFloat minPosition = lastPosition - length0;
-    CGFloat maxPosition = minPosition + length0 + length1;
+    CGFloat roomEnd = roomStart + length0 + length1;
+    CGFloat minPosition = roomStart;
+    CGFloat maxPosition = roomEnd;
 
     // Check in with the delegate and see if it wants to tweak the min and max
 
@@ -1148,98 +1160,89 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
                             ofSubviewAt: index];
     }
 
-    // OK we're ready to figure out where the divider can be positioned
+    // A subview collapses when the divider goes past the midpoint of the room the subview needs (its minimum, the
+    // delegate's constraint on the divider) and comes back when the divider leaves that zone; only a subview the
+    // delegate allows to collapse changes state, and one that stays in the zone keeps its state.
+    id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
+    BOOL hide0 = !subview0Expanded;
+    BOOL hide1 = !subview1Expanded;
+
+    if ([delegate respondsToSelector: @selector(splitView:canCollapseSubview:)]) {
+        if ([delegate splitView: self canCollapseSubview: subview0]) {
+            CGFloat midpoint = (roomStart + minPosition) / 2;
+
+            if (position < midpoint)
+                hide0 = YES;
+            else if (position > midpoint)
+                hide0 = NO;
+        }
+        if ([delegate splitView: self canCollapseSubview: subview1]) {
+            CGFloat midpoint = (maxPosition + roomEnd) / 2;
+
+            if (position > midpoint)
+                hide1 = YES;
+            else if (position < midpoint)
+                hide1 = NO;
+        }
+        // Neither the room nor the divider is left for a split view with both neighbours collapsed
+        if (hide0 && hide1) {
+            hide0 = !subview0Expanded;
+            hide1 = !subview1Expanded;
+        }
+    }
+
+    // The two subviews share the room: a collapsed one gives all of it to the other, otherwise the divider goes to the
+    // requested position, but not outside what it may reach (the delegate may narrow that).
+    CGFloat room = length0 + length1;
+    CGFloat newLength0;
+
+    if (hide0)
+        newLength0 = 0;
+    else if (hide1)
+        newLength0 = room;
+    else
+        newLength0 = MAX(0, MIN(room, length0 + floor(constrainTo(position, minPosition, maxPosition) - lastPosition)));
+
+    CGFloat newLength1 = room - newLength0;
+    BOOL stateChanged = hide0 == subview0Expanded || hide1 == subview1Expanded;
+
+    // Frames of the subviews that stay visible: the leading one starts where the room does, the trailing one follows the
+    // divider.
     NSRect resize0 = frame0;
     NSRect resize1 = frame1;
 
-    BOOL subviewsWereCollapsedOrExpanded = NO;
-    BOOL checkWithDelegateAboutCollapsingViews = [NS_EXTRA(NSSplitView, self)->_delegate
-            respondsToSelector: @selector(splitView:canCollapseSubview:)];
     if (vertical) {
-        // The divider goes to the requested position, but not outside what it may reach (the delegate may narrow that).
-        CGFloat delta = floor(constrainTo(position, minPosition, maxPosition) - lastPosition);
-
-        resize0.size.width += delta;
-
-        resize1.size.width -= delta;
-
-        if (checkWithDelegateAboutCollapsingViews) {
-            if (position < minPosition) {
-                if ([NS_EXTRA(NSSplitView, self)->_delegate splitView: self canCollapseSubview: subview0]) {
-                    [subview0 setHidden: YES];
-                    subviewsWereCollapsedOrExpanded = YES;
-                }
-            } else if (position > maxPosition) {
-                if ([NS_EXTRA(NSSplitView, self)->_delegate splitView: self canCollapseSubview: subview1]) {
-                    [subview1 setHidden: YES];
-                    subviewsWereCollapsedOrExpanded = YES;
-                }
-            }
-        }
-
-        // But make sure collapsed views can reappear
-        if (position > minPosition && [subview0 isHidden]) {
-            [subview0 setHidden: NO];
-            subviewsWereCollapsedOrExpanded = YES;
-        } else if (position < maxPosition && [subview1 isHidden]) {
-            [subview1 setHidden: NO];
-            subviewsWereCollapsedOrExpanded = YES;
-        }
-
-        // The next subview starts where the divider moved to and ends where it did.
-        resize1.origin.x = NSMinX(frame1) + delta;
+        resize0.origin.x = roomStart;
+        resize0.size.width = newLength0;
+        resize1.origin.x = roomStart + newLength0 + [self dividerThickness];
+        resize1.size.width = newLength1;
     } else {
-        CGFloat delta = floor(constrainTo(position, minPosition, maxPosition) - lastPosition);
-
-        resize0.size.height += delta;
-
-        resize1.size.height -= delta;
-
-        if (checkWithDelegateAboutCollapsingViews) {
-            if (position < minPosition) {
-                if ([NS_EXTRA(NSSplitView, self)->_delegate splitView: self canCollapseSubview: subview0]) {
-                    [subview0 setHidden: YES];
-                    subviewsWereCollapsedOrExpanded = YES;
-                }
-            } else if (position > maxPosition) {
-                if ([NS_EXTRA(NSSplitView, self)->_delegate splitView: self canCollapseSubview: subview1]) {
-                    [subview1 setHidden: YES];
-                    subviewsWereCollapsedOrExpanded = YES;
-                }
-            }
-        }
-
-        // But make sure collapsed views can reappear
-        if (position > minPosition && [subview0 isHidden]) {
-            [subview0 setHidden: NO];
-            subviewsWereCollapsedOrExpanded = YES;
-        } else if (position < maxPosition && [subview1 isHidden]) {
-            [subview1 setHidden: NO];
-            subviewsWereCollapsedOrExpanded = YES;
-        }
-
-        resize1.origin.y = NSMinY(frame1) + delta;
+        resize0.origin.y = roomStart;
+        resize0.size.height = newLength0;
+        resize1.origin.y = roomStart + newLength0 + [self dividerThickness];
+        resize1.size.height = newLength1;
     }
 
-    if (subviewsWereCollapsedOrExpanded) {
-        // It doesn't really matter what happened with the divider because we
-        // need to get the views re-laid out - so fall back to adjustSubviews
-        // and bail
+    if (stateChanged) {
+        // A subview that comes back has the length it was given; adjustSubviews then lays everything out, dividers of
+        // collapsed subviews included, and tells the delegate.
+        [subview0 setHidden: hide0];
+        [subview1 setHidden: hide1];
+        if (!hide0)
+            [subview0 setFrame: resize0];
+        if (!hide1)
+            [subview1 setFrame: resize1];
         [self adjustSubviews];
-        return;
-    }
-
-    // Nothing special happened so just resize the subviews as expected
-    if ([subview0 isHidden] == NO) {
-        [subview0 setFrame: resize0];
-        // Tell the view to redisplay otherwise there are drawing artifacts
-        [subview0 setNeedsDisplay: YES];
-    }
-
-    if ([subview1 isHidden] == NO) {
-        [subview1 setFrame: resize1];
-        // Tell the view to redisplay otherwise there are drawing artifacts
-        [subview1 setNeedsDisplay: YES];
+    } else {
+        if (!hide0) {
+            [subview0 setFrame: resize0];
+            // Tell the view to redisplay otherwise there are drawing artifacts
+            [subview0 setNeedsDisplay: YES];
+        }
+        if (!hide1) {
+            [subview1 setFrame: resize1];
+            [subview1 setNeedsDisplay: YES];
+        }
     }
 
     [self _recordPreferredLengths];

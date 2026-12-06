@@ -1,0 +1,158 @@
+/*
+ * Copyright (C) 2026 Lubos Dolezel
+ *
+ * Licensed under the MIT license, the same as the rest of this project.
+ */
+/*
+ * -[NSSplitView setPosition:ofDividerAtIndex:] collapses and expands subviews
+ * the way the NSSplitViewDelegate and Cocoa split view documentation
+ * describe: a subview the delegate lets collapse
+ * (splitView:canCollapseSubview:) collapses when the divider goes past the
+ * midpoint of the room it needs, which is its minimum as the delegate
+ * constrains the divider, and comes back when the divider leaves that zone;
+ * short of the midpoint the divider stops at the minimum. A collapsed subview
+ * takes no room, so the room of its divider, minPossiblePositionOfDividerAtIndex:
+ * and maxPossiblePositionOfDividerAtIndex: are those of the visible neighbour.
+ *
+ * Only public API is used. No display needed. No ARC. Prints PASS/FAIL lines.
+ */
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+static int failures;
+
+static void expect(BOOL ok, NSString *what)
+{
+	printf("%s %s\n", ok ? "PASS" : "FAIL", [what UTF8String]);
+	if (!ok)
+		failures++;
+}
+
+// The delegate: the first subview collapses and needs 100 points (collapsibleFirst), or the
+// second collapses and needs 100 points (collapsibleSecond).
+@interface Delegate : NSObject <NSSplitViewDelegate>
+@property BOOL collapsibleFirst, collapsibleSecond;
+@end
+@implementation Delegate
+@synthesize collapsibleFirst, collapsibleSecond;
+- (BOOL)splitView:(NSSplitView *)sv canCollapseSubview:(NSView *)subview
+{
+	NSView *first = [[sv subviews] objectAtIndex:0];
+	return subview == first ? collapsibleFirst : collapsibleSecond;
+}
+- (CGFloat)splitView:(NSSplitView *)sv constrainMinCoordinate:(CGFloat)proposed ofSubviewAt:(NSInteger)i
+{
+	return collapsibleFirst ? proposed + 100 : proposed;
+}
+- (CGFloat)splitView:(NSSplitView *)sv constrainMaxCoordinate:(CGFloat)proposed ofSubviewAt:(NSInteger)i
+{
+	return collapsibleSecond ? proposed - 100 : proposed;
+}
+@end
+
+static CGFloat len(NSView *v, BOOL vertical) { return vertical ? NSWidth([v frame]) : NSHeight([v frame]); }
+static CGFloat start(NSView *v, BOOL vertical) { return vertical ? NSMinX([v frame]) : NSMinY([v frame]); }
+
+static NSSplitView *makeSplit(BOOL vertical, NSArray *lengths)
+{
+	NSSplitView *sv = [[[NSSplitView alloc] initWithFrame:vertical ? NSMakeRect(0, 0, 400, 100) : NSMakeRect(0, 0, 100, 400)] autorelease];
+	[sv setVertical:vertical];
+	for (NSNumber *n in lengths) {
+		CGFloat l = [n doubleValue];
+		[sv addSubview:[[[NSView alloc] initWithFrame:vertical ? NSMakeRect(0, 0, l, 100) : NSMakeRect(0, 0, 100, l)] autorelease]];
+	}
+	[sv adjustSubviews];
+	return sv;
+}
+
+static void testFirstCollapses(BOOL vertical)
+{
+	NSString *tag = vertical ? @"vertical" : @"horizontal";
+	Delegate *d = [[[Delegate alloc] init] autorelease];
+	d.collapsibleFirst = YES;
+	NSSplitView *sv = makeSplit(vertical, @[ @150, @241 ]);
+	[sv setDelegate:d];
+	NSView *a = [[sv subviews] objectAtIndex:0], *b = [[sv subviews] objectAtIndex:1];
+	CGFloat t = [sv dividerThickness], total = len(a, vertical) + len(b, vertical);
+
+	[sv setPosition:200 ofDividerAtIndex:0];
+	expect(len(a, vertical) == 200 && start(b, vertical) == 200 + t && len(b, vertical) == total - 200,
+	       [NSString stringWithFormat:@"%@: a position inside the room moves the divider", tag]);
+
+	[sv setPosition:60 ofDividerAtIndex:0];
+	expect(![sv isSubviewCollapsed:a] && len(a, vertical) == 100,
+	       [NSString stringWithFormat:@"%@: short of the midpoint of the minimum the divider stops at the minimum (%g)", tag, len(a, vertical)]);
+
+	[sv setPosition:40 ofDividerAtIndex:0];
+	expect([sv isSubviewCollapsed:a] && start(b, vertical) == t && len(b, vertical) == total,
+	       [NSString stringWithFormat:@"%@: past the midpoint the first subview collapses and the second takes its room", tag]);
+
+	expect([sv minPossiblePositionOfDividerAtIndex:0] == 100 && [sv maxPossiblePositionOfDividerAtIndex:0] == total,
+	       [NSString stringWithFormat:@"%@: collapsed first subview: min %g and max %g", tag,
+	        [sv minPossiblePositionOfDividerAtIndex:0], [sv maxPossiblePositionOfDividerAtIndex:0]]);
+
+	[sv setPosition:30 ofDividerAtIndex:0];
+	expect([sv isSubviewCollapsed:a] && len(b, vertical) == total, [NSString stringWithFormat:@"%@: it stays collapsed", tag]);
+	[sv setPosition:50 ofDividerAtIndex:0];
+	expect([sv isSubviewCollapsed:a], [NSString stringWithFormat:@"%@: at the midpoint it keeps its state", tag]);
+
+	[sv setPosition:60 ofDividerAtIndex:0];
+	expect(![sv isSubviewCollapsed:a] && len(a, vertical) == 100 && start(b, vertical) == 100 + t && len(b, vertical) == total - 100,
+	       [NSString stringWithFormat:@"%@: leaving the zone brings it back at its minimum", tag]);
+}
+
+static void testSecondCollapses(BOOL vertical)
+{
+	NSString *tag = vertical ? @"vertical" : @"horizontal";
+	Delegate *d = [[[Delegate alloc] init] autorelease];
+	d.collapsibleSecond = YES;
+	NSSplitView *sv = makeSplit(vertical, @[ @291, @100 ]);
+	[sv setDelegate:d];
+	NSView *a = [[sv subviews] objectAtIndex:0], *b = [[sv subviews] objectAtIndex:1];
+	CGFloat t = [sv dividerThickness], total = len(a, vertical) + len(b, vertical);
+
+	[sv setPosition:200 ofDividerAtIndex:0];
+	expect(len(a, vertical) == 200 && len(b, vertical) == total - 200, [NSString stringWithFormat:@"%@: a position inside the room moves the divider", tag]);
+
+	[sv setPosition:350 ofDividerAtIndex:0];
+	expect([sv isSubviewCollapsed:b] && ![sv isSubviewCollapsed:a] && len(a, vertical) == total && start(a, vertical) == 0,
+	       [NSString stringWithFormat:@"%@: past the midpoint the second subview collapses (first is %g long)", tag, len(a, vertical)]);
+
+	[sv setPosition:300 ofDividerAtIndex:0];
+	expect(![sv isSubviewCollapsed:b] && len(a, vertical) == total - 100 && start(b, vertical) == total - 100 + t && len(b, vertical) == 100,
+	       [NSString stringWithFormat:@"%@: leaving the zone brings it back at its minimum (%g, %g)", tag, len(a, vertical), len(b, vertical)]);
+}
+
+static void testRoomAroundCollapsed(BOOL vertical)
+{
+	NSString *tag = vertical ? @"vertical" : @"horizontal";
+	NSSplitView *sv = makeSplit(vertical, @[ @100, @100, @100 ]);
+	NSView *p0 = [[sv subviews] objectAtIndex:0], *p1 = [[sv subviews] objectAtIndex:1], *p2 = [[sv subviews] objectAtIndex:2];
+	CGFloat t = [sv dividerThickness];
+
+	[p1 setHidden:YES];
+	[sv adjustSubviews];
+	// divider 0 is next to the collapsed subview: the first can only shrink
+	expect([sv minPossiblePositionOfDividerAtIndex:0] == 0 && [sv maxPossiblePositionOfDividerAtIndex:0] == len(p0, vertical),
+	       [NSString stringWithFormat:@"%@: room of the divider before a collapsed subview: %g to %g", tag,
+	        [sv minPossiblePositionOfDividerAtIndex:0], [sv maxPossiblePositionOfDividerAtIndex:0]]);
+	// divider 1 is next to it on the other side: the third can only shrink
+	CGFloat edge = len(p0, vertical) + t;
+	expect([sv minPossiblePositionOfDividerAtIndex:1] == edge && [sv maxPossiblePositionOfDividerAtIndex:1] == edge + len(p2, vertical),
+	       [NSString stringWithFormat:@"%@: room of the divider after a collapsed subview: %g to %g, expected %g to %g", tag,
+	        [sv minPossiblePositionOfDividerAtIndex:1], [sv maxPossiblePositionOfDividerAtIndex:1], edge, edge + len(p2, vertical)]);
+}
+
+int main(void)
+{
+	@autoreleasepool {
+		[NSApplication sharedApplication];
+		for (int v = 1; v >= 0; v--) {
+			testFirstCollapses(v);
+			testSecondCollapses(v);
+			testRoomAroundCollapsed(v);
+		}
+	}
+	printf("%s\n", failures ? "FAIL" : "PASS");
+	return failures ? 1 : 0;
+}
