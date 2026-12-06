@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewItem.h>
 #import <AppKit/NSViewController.h>
 
@@ -52,8 +53,23 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     return NS_EXTRA(NSSplitViewItem, self)->_collapsed;
 }
 
+// A collapsed item's view is hidden, and the split view that holds it lays out again without it (the split view
+// controller hides the view of a collapsed item when it adds it, so a view that is not loaded yet is left alone).
 - (void) setCollapsed: (BOOL) collapsed {
+    if (collapsed == NS_EXTRA(NSSplitViewItem, self)->_collapsed)
+        return;
     NS_EXTRA(NSSplitViewItem, self)->_collapsed = collapsed;
+
+    NSViewController *viewController = NS_EXTRA(NSSplitViewItem, self)->_viewController;
+
+    if (![viewController isViewLoaded])
+        return;
+
+    NSView *view = [viewController view], *superview = [view superview];
+
+    [view setHidden: collapsed];
+    if ([superview isKindOfClass: [NSSplitView class]])
+        [(NSSplitView *) superview adjustSubviews];
 }
 
 - (BOOL) canCollapse {
