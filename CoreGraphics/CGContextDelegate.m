@@ -374,8 +374,10 @@ CGContextType CGContextGetType(CGContextRef context) {
         return kCGContextTypeUnknown;
     if ([object isKindOfClass: [CGContextDelegateContext class]])
         return [(CGContextDelegateContext *) object contextType];
+#ifndef __ppc__ // IOSurface contexts did not exist before Mac OS X 10.6
     if (_CGIOSurfaceContextIsIOSurfaceContext(context))
         return kCGContextTypeIOSurface;
+#endif
     if ([object isKindOfClass: [O2PDFContext class]])
         return kCGContextTypePDF;
     if ([object isKindOfClass: [O2BitmapContext class]])

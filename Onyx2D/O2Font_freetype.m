@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <dispatch/dispatch.h>
+#include <pthread.h>
 #import FT_TRUETYPE_TABLES_H
 #import FT_OUTLINE_H
 #import FT_MULTIPLE_MASTERS_H
@@ -219,19 +219,23 @@ static NSString *hostPathFromGuestPath(NSString *path) {
     return [NSString stringWithUTF8String: host];
 }
 
-static NSString *guestPathFromHostPath(const char *path) {
-    static char prefix[PATH_MAX];
-    static size_t prefixLength;
-    static dispatch_once_t once;
+static char prefix[PATH_MAX];
+static size_t prefixLength;
 
-    dispatch_once(&once, ^{
-        if (__darling_vchroot_expand != NULL &&
-            __darling_vchroot_expand("/", prefix) == 0) {
-            prefixLength = strlen(prefix);
-            while (prefixLength > 0 && prefix[prefixLength - 1] == '/')
-                prefix[--prefixLength] = '\0';
-        }
-    });
+static void guestRootPrefixInit(void) {
+    if (__darling_vchroot_expand != NULL &&
+        __darling_vchroot_expand("/", prefix) == 0) {
+        prefixLength = strlen(prefix);
+        while (prefixLength > 0 && prefix[prefixLength - 1] == '/')
+            prefix[--prefixLength] = '\0';
+    }
+}
+
+static NSString *guestPathFromHostPath(const char *path) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+    // the guest root as the host sees it, looked up once (pthread_once: the ppc slice has no libdispatch)
+    pthread_once(&once, guestRootPrefixInit);
 
     if (prefixLength == 0 || path[0] != '/')
         return [NSString stringWithUTF8String: path];
@@ -412,7 +416,7 @@ static double normalizedSlantOfFace(const char *hostFile, int faceIndex) {
     @synchronized([O2Font_freetype class]) {
         if (cache == nil)
             cache = [[NSMutableDictionary alloc] init];
-        [cache setObject: @(slant) forKey: key];
+        [cache setObject: [NSNumber numberWithDouble: slant] forKey: key];
     }
     return slant;
 }
@@ -1139,7 +1143,7 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
             @synchronized([O2Font_freetype class]) {
                 if (fontFileCache == nil)
                     fontFileCache = [[NSMutableDictionary alloc] init];
-                [fontFileCache setObject: @[ filename, @(faceIndex) ] forKey: name];
+                [fontFileCache setObject: [NSArray arrayWithObjects: filename, [NSNumber numberWithInt: faceIndex], nil] forKey: name];
             }
         }
     }

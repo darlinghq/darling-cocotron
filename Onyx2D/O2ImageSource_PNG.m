@@ -848,10 +848,10 @@ static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger leng
             uint32_t width = O2PNGReadBE32(bytes + offset + 8), height = O2PNGReadBE32(bytes + offset + 12);
             if (width == 0 || height == 0)
                 break;
-            return (CFDictionaryRef)[@{
-                kO2ImagePropertyPixelWidth : @(width),
-                kO2ImagePropertyPixelHeight : @(height)
-            } retain];
+            return (CFDictionaryRef)[[NSDictionary dictionaryWithObjectsAndKeys:
+                [NSNumber numberWithUnsignedInt: width], kO2ImagePropertyPixelWidth,
+                [NSNumber numberWithUnsignedInt: height], kO2ImagePropertyPixelHeight,
+                nil] retain];
         }
         if (memcmp(bytes + offset + 4, "CgBI", 4) != 0 || chunkLength > length - offset - 12)
             break;
