@@ -1047,6 +1047,26 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     return max;
 }
 
+// Where the divider after the arranged subview at the index starts along the split axis, whether the subview
+// is collapsed or not. A collapsed subview takes no room but keeps its divider (-_adjustSubviewLengths), so
+// its divider starts where the subview would, one divider thickness past the divider before it; the frame of a
+// collapsed subview still holds the place it had and says nothing about that.
+- (CGFloat) _leadingEdgeOfDividerAtIndex: (NSUInteger) index {
+    NSArray *arranged = [self _arrangedList];
+    BOOL vertical = [self isVertical];
+    CGFloat edge = vertical ? NSMinX([self bounds]) : NSMinY([self bounds]);
+
+    for (NSUInteger i = 0; i <= index; i++) {
+        NSView *subview = [arranged objectAtIndex: i];
+
+        if (![self isSubviewCollapsed: subview])
+            edge = vertical ? NSMaxX([subview frame]) : NSMaxY([subview frame]);
+        else if (i > 0)
+            edge += [self dividerThickness];
+    }
+    return edge;
+}
+
 /** adjusts the subviews on either side of the divider while
  * honoring the constraints imposed by the delegate (if any)
  */
@@ -1060,9 +1080,9 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 
     BOOL subview0Expanded = [self isSubviewCollapsed: subview0] == NO;
     BOOL subview1Expanded = [self isSubviewCollapsed: subview1] == NO;
+    BOOL vertical = [self isVertical];
 
-    CGFloat minPosition = 0;
-    CGFloat maxPosition = 0;
+    NSAssert(subview0Expanded || subview1Expanded, @"both are collapsed??");
 
     NSRect frame0 = NSZeroRect;
     NSRect frame1 = NSZeroRect;
@@ -1075,38 +1095,16 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
         frame1 = [subview1 frame];
     }
 
-    // Determine the minimum position
-    if (subview0Expanded) {
-        if ([self isVertical]) {
-            minPosition = NSMinX(frame0);
-        } else {
-            minPosition = NSMinY(frame0);
-        }
-    } else {
-        NSAssert(subview1Expanded, @"both are collapsed??");
-        if ([self isVertical]) {
-            minPosition = NSMinX(frame1);
-        } else {
-            minPosition = NSMinY(frame1);
-        }
-    }
+    // The divider moves within the room of the two subviews. A collapsed subview takes no room and its frame still
+    // holds the place it had, so the room starts where the leading subview would, and the divider is where
+    // -_leadingEdgeOfDividerAtIndex: says, not at the edge of a frame.
+    CGFloat lastPosition = [self _leadingEdgeOfDividerAtIndex: index];
+    CGFloat length0 = subview0Expanded ? (vertical ? NSWidth(frame0) : NSHeight(frame0)) : 0;
+    CGFloat length1 = subview1Expanded ? (vertical ? NSWidth(frame1) : NSHeight(frame1)) : 0;
 
-    // Determine the maximum position
-    if (subview1Expanded) {
-        // the divider can reach the end of the next subview less its own thickness
-        if ([self isVertical]) {
-            maxPosition = NSMaxX(frame1) - [self dividerThickness];
-        } else {
-            maxPosition = NSMaxY(frame1) - [self dividerThickness];
-        }
-    } else {
-        NSAssert(subview0Expanded, @"both are collapsed??");
-        if ([self isVertical]) {
-            maxPosition = NSMaxX(frame0);
-        } else {
-            maxPosition = NSMaxY(frame0);
-        }
-    }
+    // The divider can go from the start of the room to its end, where the trailing subview is empty
+    CGFloat minPosition = lastPosition - length0;
+    CGFloat maxPosition = minPosition + length0 + length1;
 
     // Check in with the delegate and see if it wants to tweak the min and max
 
@@ -1157,10 +1155,7 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     BOOL subviewsWereCollapsedOrExpanded = NO;
     BOOL checkWithDelegateAboutCollapsingViews = [NS_EXTRA(NSSplitView, self)->_delegate
             respondsToSelector: @selector(splitView:canCollapseSubview:)];
-    if ([self isVertical]) {
-
-        CGFloat lastPosition = NSMaxX(resize0);
-
+    if (vertical) {
         // The divider goes to the requested position, but not outside what it may reach (the delegate may narrow that).
         CGFloat delta = floor(constrainTo(position, minPosition, maxPosition) - lastPosition);
 
@@ -1194,8 +1189,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
         // The next subview starts where the divider moved to and ends where it did.
         resize1.origin.x = NSMinX(frame1) + delta;
     } else {
-
-        CGFloat lastPosition = NSMaxY(resize0);
         CGFloat delta = floor(constrainTo(position, minPosition, maxPosition) - lastPosition);
 
         resize0.size.height += delta;
