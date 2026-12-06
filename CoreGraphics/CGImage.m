@@ -294,8 +294,11 @@ CGImageCachingFlags CGImageGetCachingFlags(CGImageRef image) {
 // given and calls releaseInfo once when it is released; an image made from it asks for the whole image once and
 // takes the pixels from the blocks of the set it gets back, a block's rect placing it in the image and its
 // bytes-per-row giving its stride, the y axis pointing down like the bitmap's rows; a block set owns its blocks.
-// GUESS: the pixel layout is the one the aux dictionary's kCGImageProviderBitmapInfo (a CGBitmapInfo number) gives,
-// and without it premultiplied BGRA for RGB and no alpha for other colour spaces.
+// The pixel layout is the one the aux dictionary's kCGImageProviderBitmapInfo (a CGBitmapInfo number) gives, and
+// without it the colour space's components with no alpha (black-box observation on macOS 26.7.3: an 8-bit RGB
+// provider without the key gives an image of 24 bits per pixel, alpha info none, bitmap info 0). The block release
+// callback gets the block's info and the block, and the string values of the keys are their names (both observed
+// on macOS 26.7.3; the keys other than kCGImageProviderBitmapInfo also exist on 10.14.4).
 typedef void *CGImageProviderRef;
 typedef struct CGImageBlock *CGImageBlockRef;
 typedef struct CGImageBlockSet *CGImageBlockSetRef;
@@ -317,7 +320,7 @@ typedef struct {
 
 typedef struct {
     unsigned version;
-    void (*release)(void *info);
+    void (*release)(void *info, CGImageBlockRef block);
 } CGImageBlockCallbacks;
 
 typedef struct {
@@ -330,7 +333,7 @@ struct CGImageBlock {
     CGRect rect;
     size_t bytesPerRow;
     void *info;
-    void (*release)(void *info);
+    void (*release)(void *info, CGImageBlockRef block);
 };
 
 struct CGImageBlockSet {
@@ -343,6 +346,10 @@ struct CGImageBlockSet {
 };
 
 const CFStringRef kCGImageProviderBitmapInfo = CFSTR("kCGImageProviderBitmapInfo");
+// Declared with the SPI; nothing here acts on them yet.
+const CFStringRef kCGImageBlockSingletonRequest = CFSTR("kCGImageBlockSingletonRequest");
+const CFStringRef kCGImageBlockMarkAsReadOnlyRequest = CFSTR("kCGImageBlockMarkAsReadOnlyRequest");
+const CFStringRef kCGImagePropertyIOSurface = CFSTR("kCGImagePropertyIOSurface");
 
 COREGRAPHICS_EXPORT CGImageBlockRef CGImageBlockCreate(const void *data, CGRect rect, size_t bytesPerRow,
                                                        void *info, const CGImageBlockCallbacks *callbacks) {
@@ -363,7 +370,7 @@ COREGRAPHICS_EXPORT void CGImageBlockRelease(CGImageBlockRef block) {
     if (block == NULL)
         return;
     if (block->release != NULL)
-        block->release(block->info);
+        block->release(block->info, block);
     free(block);
 }
 
@@ -464,6 +471,15 @@ COREGRAPHICS_EXPORT CGSize CGImageProviderGetSize(CGImageProviderRef provider) {
     return provider != NULL ? ((CGImageProviderObject *)provider)->size : CGSizeZero;
 }
 
+COREGRAPHICS_EXPORT CGImageProviderRef CGImageProviderRetain(CGImageProviderRef provider) {
+    return provider != NULL ? (CGImageProviderRef)CFRetain(provider) : NULL;
+}
+
+COREGRAPHICS_EXPORT void CGImageProviderRelease(CGImageProviderRef provider) {
+    if (provider != NULL)
+        CFRelease(provider);
+}
+
 // The size of a component in bits for CGImageComponentType: 8 bit integer, 16 bit integer, 32 bit float and
 // 16 bit float; 0 for the types an image is not made of here (32 bit integer, 10 bit of 32 bit, unknown).
 static size_t componentBitsForType(uint32_t type) {
@@ -495,8 +511,7 @@ COREGRAPHICS_EXPORT CGImageRef CGImageCreateWithImageProvider(CGImageProviderRef
         return NULL;
 
     size_t components = CGColorSpaceGetNumberOfComponents(provider->colorSpace);
-    CGBitmapInfo bitmapInfo = components == 3 ? (kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little)
-                                              : kCGImageAlphaNone;
+    CGBitmapInfo bitmapInfo = kCGImageAlphaNone;
     CFNumberRef number = provider->auxiliaryInfo != NULL
         ? CFDictionaryGetValue(provider->auxiliaryInfo, kCGImageProviderBitmapInfo) : NULL;
     uint32_t given;
