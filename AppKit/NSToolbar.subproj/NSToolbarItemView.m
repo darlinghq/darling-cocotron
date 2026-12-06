@@ -98,7 +98,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             NSSize maxSize = [_toolbarItem maxSize];
             NSUInteger mask = [view autoresizingMask];
 
-            if (mask & NSViewWidthSizable) {
+            // An item whose sizes allow a range of widths is flexible: its view fills the item (between the
+            // sizes) whatever its autoresizing mask says.
+            if ((mask & NSViewWidthSizable) || maxSize.width > minSize.width) {
                 CGFloat targetW = NSWidth(availableRect);
                 if (maxSize.width > 0 && targetW > maxSize.width)
                     targetW = maxSize.width;
