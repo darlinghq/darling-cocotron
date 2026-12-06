@@ -225,21 +225,51 @@ CGColorSpaceRef CGColorSpaceCreateWithICCData(CFTypeRef data) {
     return NULL;
 }
 
+// Whether the provider's data has the header of an ICC profile (ICC.1: the profile size in the first four bytes and
+// the 'acsp' signature at offset 36), whatever its data colour space.
+static bool hasICCProfileHeader(CGDataProviderRef provider) {
+    CFDataRef data = CGDataProviderCopyData(provider);
+    if (data == NULL)
+        return false;
+    const UInt8 *p = CFDataGetBytePtr(data);
+    CFIndex length = CFDataGetLength(data);
+    bool header = length >= 128 &&
+                  (CFIndex) (((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | p[3]) == length &&
+                  memcmp(p + 36, "acsp", 4) == 0;
+    CFRelease(data);
+    return header;
+}
+
+// QUIRK: the documentation says the profile gives the colour space and the alternate space is used when the profile
+// cannot be used. Black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): a profile whose data colour space does
+// not have nComponents components, and data that is no ICC profile, give the alternate space when it has
+// nComponents components, and NULL otherwise (no alternate, or one of another component count).
+// A valid profile of a data colour space Onyx2D does not model (not gray, RGB or CMYK) gives a space on macOS; here
+// it gives the alternate, or the device space of nComponents components rather than NULL. The range is not used.
+// Test: tests/coregraphics-colorspace-icc-based.c
 CGColorSpaceRef CGColorSpaceCreateICCBased(size_t nComponents, const CGFloat *range,
                                            CGDataProviderRef profile,
                                            CGColorSpaceRef alternate)
 {
-    // ICC profiles are not interpreted, so the profile is treated as an
-    // unsupported one: the alternate space is used, or the device space with
-    // the same number of components when there is no usable alternate.
     if (profile == NULL)
         return NULL;
     if (nComponents != 1 && nComponents != 3 && nComponents != 4)
         return NULL;
 
+    CGColorSpaceRef space = CGColorSpaceCreateWithICCData(profile);
+    bool modelled = space != NULL;
+    if (space != NULL) {
+        if (CGColorSpaceGetNumberOfComponents(space) == nComponents)
+            return space;
+        CGColorSpaceRelease(space);
+    }
+
     if (alternate != NULL &&
         CGColorSpaceGetNumberOfComponents(alternate) == nComponents)
         return CGColorSpaceRetain(alternate);
+
+    if (modelled || !hasICCProfileHeader(profile))
+        return NULL;
 
     switch (nComponents) {
     case 1:
