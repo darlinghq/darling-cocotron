@@ -1554,6 +1554,15 @@ static const CGFloat kImageMargin = 2.;
     }
 }
 
+static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSImageScaling scaling);
+
+// QUIRK: the image is drawn at its own size, changed by imageScaling to fit the frame and centred in it (the
+// origin rounded to the nearest point), so a cell that passes its whole bounds does not get the image stretched over
+// them. A frame that already has the size the image is drawn at (what -drawInteriorWithFrame:inView: passes) is used
+// as it is. Not documented beyond imageScaling. Evidence: black-box observation on macOS 10.14.4 and 26.7.3
+// (tier 2): a 15 x 15 image drawn into a 30 x 27 frame covers (8, 6)-(23, 21) for the proportionally-down and none
+// scalings, (2, 0)-(29, 27) for proportionally up or down, and the whole frame for axes independently.
+// Test: test_quirk_button_cell_draw_image_size in appkit-button-cell-draw-image-size.m
 - (void) drawImage: (NSImage *) image
          withFrame: (NSRect) rect
             inView: (NSView *) controlView
@@ -1572,6 +1581,17 @@ static const CGFloat kImageMargin = 2.;
     BOOL isSwitch = [name isEqualToString: @"NSSwitch"] || [name isEqualToString: @"NSHighlightedSwitch"];
     BOOL isRadio = [name isEqualToString: @"NSRadioButton"] || [name isEqualToString: @"NSHighlightedRadioButton"];
     NSRect local = NSMakeRect(0, 0, rect.size.width, rect.size.height);
+    NSSize natural = [image size];
+
+    if (!isSwitch && !isRadio && natural.width > 0 && natural.height > 0) {
+        NSSize drawn = scaledImageSizeInFrameSize(natural, rect.size, [self imageScaling]);
+
+        if (fabs(drawn.width - rect.size.width) > 1e-3 || fabs(drawn.height - rect.size.height) > 1e-3) {
+            local.origin.x = floor((rect.size.width - drawn.width) / 2 + 0.5);
+            local.origin.y = floor((rect.size.height - drawn.height) / 2 + 0.5);
+            local.size = drawn;
+        }
+    }
 
     if (isSwitch || isRadio) {
         // the stock check box and radio button are drawn for the cell's state and size, whichever of
