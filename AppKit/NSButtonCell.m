@@ -1554,6 +1554,14 @@ static const CGFloat kImageMargin = 2.;
     }
 }
 
+static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSImageScaling scaling);
+
+// QUIRK: the image is drawn at its own size, changed by imageScaling to fit the frame and centred in it, so a cell
+// that passes its whole bounds does not get the image stretched over them. A frame that already has the size the
+// image is drawn at (what -drawInteriorWithFrame:inView: passes) is used as it is. Not documented beyond
+// imageScaling. Evidence: guest observation (tier 3, not a Mac probe): a closed-source IDE's NSButtonCell subclass
+// passes its 30 x 27 bounds with a 15 x 15 image and its icons are meant to keep their own size; the matching
+// black-box Mac render is still to be taken. Test: appkit-button-cell-draw-image-size.m
 - (void) drawImage: (NSImage *) image
          withFrame: (NSRect) rect
             inView: (NSView *) controlView
@@ -1572,6 +1580,17 @@ static const CGFloat kImageMargin = 2.;
     BOOL isSwitch = [name isEqualToString: @"NSSwitch"] || [name isEqualToString: @"NSHighlightedSwitch"];
     BOOL isRadio = [name isEqualToString: @"NSRadioButton"] || [name isEqualToString: @"NSHighlightedRadioButton"];
     NSRect local = NSMakeRect(0, 0, rect.size.width, rect.size.height);
+    NSSize natural = [image size];
+
+    if (!isSwitch && !isRadio && natural.width > 0 && natural.height > 0) {
+        NSSize drawn = scaledImageSizeInFrameSize(natural, rect.size, [self imageScaling]);
+
+        if (fabs(drawn.width - rect.size.width) > 1e-3 || fabs(drawn.height - rect.size.height) > 1e-3) {
+            local.origin.x = floor((rect.size.width - drawn.width) / 2);
+            local.origin.y = floor((rect.size.height - drawn.height) / 2);
+            local.size = drawn;
+        }
+    }
 
     if (isSwitch || isRadio) {
         // the stock check box and radio button are drawn for the cell's state and size, whichever of
