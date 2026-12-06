@@ -32,7 +32,10 @@ static int indexOfNode(void *p)
 }
 
 // An item that is equal to every other item with the same identifier.
-@interface Node : NSObject
+// Instance variables are declared and synthesized: the i386 (fragile) runtime does neither by itself.
+@interface Node : NSObject {
+    int identifier;
+}
 @property (nonatomic, assign) int identifier;
 @end
 
@@ -40,6 +43,7 @@ static int indexOfNode(void *p)
 static NSUInteger g_hashSalt;
 
 @implementation Node
+@synthesize identifier;
 + (Node *)nodeWithIdentifier:(int)identifier
 {
     Node *node = [[[Node alloc] init] autorelease];
@@ -84,11 +88,14 @@ static NSUInteger g_hashSalt;
 @end
 
 // Item 1 holds items 2 and 3; every call returns a new object, unless the source is asked to hand out held ones.
-@interface Source : NSObject
+@interface Source : NSObject {
+    NSMutableDictionary *held;
+}
 @property (nonatomic, retain) NSMutableDictionary *held;
 @end
 
 @implementation Source
+@synthesize held;
 - (Node *)nodeWithIdentifier:(int)identifier
 {
     if (self.held == nil)
