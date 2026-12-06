@@ -538,6 +538,8 @@ set(AppKit_resources
 
 	StandardKeyBindings.keyBindings NSKeyboardBinding/StandardKeyBindings.keybindings
 
+	AquaGuideRules.plist AquaGuideRules.plist
+
 	NSRulerMarkerTab.tiff NSRulerMarkerTab.tiff
 	NSBrowserCellArrow.tiff NSBrowserCellArrow.tiff
 	NSPopUpButtonCellPopUp.tiff NSPopUpButtonCellPopUp.tiff
