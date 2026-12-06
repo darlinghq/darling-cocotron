@@ -1154,6 +1154,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // context.
 - (void)createRenderTexture
 {
+	_texWritten = NO;
 	reportGLErrors();
 	glCreateTextures(GL_TEXTURE_2D, 1, &_tex);
 	reportGLErrors();
@@ -1349,6 +1350,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 					throw CAMetalZeroCopyFallback();
 				}
 			}
+			_texWritten = YES;
 			reportGLErrors();
 			// The copy is the only read of the drawable's image: give it back to Vulkan.
 			drawable->handBack();
@@ -1437,7 +1439,8 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	if ([self presentsThroughSwapchain])
 		return YES;
 
-	if (_tex == 0)
+	// nothing was copied into _tex yet: it would draw as whatever the driver leaves in a new texture
+	if (_tex == 0 || !_texWritten)
 		return NO;
 
 	reportGLErrors();
