@@ -134,6 +134,8 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (void) setNotShownAttribute: (BOOL) notShown
               forGlyphAtIndex: (NSUInteger) glyphIndex;
 - (void) setAttachmentSize: (NSSize) size forGlyphRange: (NSRange) glyphRange;
+// The size given to the glyph by -setAttachmentSize:forGlyphRange:, or (-1, -1) when it has none.
+- (NSSize) attachmentSizeForGlyphAtIndex: (NSUInteger) glyphIndex;
 - (void) setDrawsOutsideLineFragment: (BOOL) drawsOutside
                      forGlyphAtIndex: (NSUInteger) glyphIndex;
 
@@ -216,6 +218,9 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (CGFloat) fractionOfDistanceThroughGlyphForPoint: (NSPoint) point
                                    inTextContainer:
                                            (null_unspecified NSTextContainer *) container;
+- (NSUInteger) characterIndexForPoint: (NSPoint) point
+                       inTextContainer: (null_unspecified NSTextContainer *) container
+        fractionOfDistanceBetweenInsertionPoints: (nullable CGFloat *) partialFraction;
 
 - (NSRange) glyphRangeForTextContainer: (null_unspecified NSTextContainer *) container;
 - (NSRange) glyphRangeForCharacterRange: (NSRange) charRange
@@ -258,6 +263,13 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
                      color: (NSColor *) color
         printingAdjustment: (NSSize) printingAdjustment;
 
+- (void) fillBackgroundRectArray: (const NSRect *) rectArray
+                          count: (NSUInteger) rectCount
+              forCharacterRange: (NSRange) charRange
+                          color: (NSColor *) color;
+- (void) showAttachmentCell: (NSCell *) cell
+                     inRect: (NSRect) rect
+             characterIndex: (NSUInteger) attachmentIndex;
 - (void) drawBackgroundForGlyphRange: (NSRange) glyphRange
                              atPoint: (NSPoint) origin;
 - (void) drawGlyphsForGlyphRange: (NSRange) glyphRange
