@@ -565,7 +565,31 @@ static void texImage2DTransparent(void) {
     texImage2DClient(GL_RGBA8, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, 0, transparent);
 }
 
+// A layer's contents can be any object (-[CALayer setContents:] keeps what it is given), and what is
+// not a CGImage has no image or data provider to read. Says so once for each class, so the reason
+// a layer stays empty is in the log.
+static BOOL isCGImage(id object) {
+    return object != nil && CFGetTypeID((CFTypeRef) object) == CGImageGetTypeID();
+}
+
+static void logSkippedContents(id object, const char *site) {
+    static NSMutableSet *logged;
+    NSString *name = NSStringFromClass([object class]);
+    @synchronized([CARenderer class]) {
+        if (logged == nil)
+            logged = [[NSMutableSet alloc] init];
+        if ([logged containsObject: name])
+            return;
+        [logged addObject: name];
+    }
+    NSLog(@"CARenderer: %s draws nothing for an object of class %@, which is not a CGImage or an IOSurface", site, name);
+}
+
 void CATexImage2DCGImage(CGImageRef image) {
+    if (image != NULL && !isCGImage((id) image)) {
+        logSkippedContents((id) image, "CATexImage2DCGImage");
+        image = NULL;
+    }
     CGDataProviderRef provider = image ? CGImageGetDataProvider(image) : NULL;
     CFDataRef data = provider ? CGDataProviderCopyData(provider) : NULL;
     const uint8_t *pixelBytes = data ? CFDataGetBytePtr(data) : NULL;
@@ -1012,6 +1036,10 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     IOSurfaceRef surface = NULL;
     if (CFGetTypeID((CFTypeRef) contents) == IOSurfaceGetTypeID())
         surface = (IOSurfaceRef) contents;
+    else if (!isCGImage(contents)) {
+        logSkippedContents(contents, "-[CARenderer _drawContentsOfLayer:]");
+        return;
+    }
 
     // Layout and display code runs inside -render, after the layer's context named the tree, so a
     // sublayer it added has no texture yet. Drawing it without one would upload into whatever texture
