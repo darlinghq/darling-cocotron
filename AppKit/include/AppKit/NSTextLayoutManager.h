@@ -54,7 +54,9 @@
 
 @end
 
-// Cocotron text views use TextKit 1, for which AppKit reports nil here.
+// A text view made with +textViewUsingTextLayoutManager: YES reports a content storage and a layout manager that work on its own
+// text storage and text container (UIFoundation provides them); every other text view reports nil. The view lays out and draws with
+// its TextKit 1 layout manager in either case.
 @interface NSTextView (NSTextKit2)
 + (instancetype) textViewUsingTextLayoutManager: (BOOL) usingTextLayoutManager;
 @property(readonly) NSTextLayoutManager *textLayoutManager;
