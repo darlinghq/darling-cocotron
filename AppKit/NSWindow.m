@@ -4729,16 +4729,14 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     }
 }
 
-// Declared on NSResponder, so a subclass handling Escape may call super. The default hands the action to the
-// delegate when it implements it, and otherwise to the next responder; at the end of the chain (a window with no
-// next responder) the action ends here, it is not looked for further in the application. Only the window answers it,
-// so a view in front of the window still passes the action up to the window's delegate.
+// Declared on NSResponder, so a subclass handling Escape may call super. Only the window answers it, so a view in
+// front of the window still passes the action up to the window, whose -doCommandBySelector: asks the delegate first.
+// QUIRK: NSWindow implements -cancelOperation: (NSResponder, NSView and NSApplication do not), and the window's own
+// implementation hands the action to neither its delegate nor its next responder: Escape interpreted in a view or the
+// window reaches a delegate that implements the action, never the window's next responder, and a direct call or
+// tryToPerform: of the action reaches neither. Black-box observation on macOS 26.7.3 and 10.14.4 (tier 2).
+// Test: tests/appkit-responder-cancel-operation.m
 - (void) cancelOperation: (id) sender {
-    id<NSWindowDelegate> delegate = [self delegate];
-    if ([delegate respondsToSelector: _cmd])
-        [delegate performSelector: _cmd withObject: sender];
-    else
-        [[self nextResponder] tryToPerform: _cmd with: sender];
 }
 
 - (void) insertTab: (id) sender {

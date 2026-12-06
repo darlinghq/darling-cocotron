@@ -3,14 +3,15 @@
 // Licensed under the MIT license, the same as the rest of this project.
 //
 // Escape (key binding cancelOperation:) in a window whose subclass handles -cancelOperation: and calls super.
-// NSResponder declares -cancelOperation: in its public header, so a subclass may call it on super. NSWindow's default
-// hands the action to the window delegate when that implements it, otherwise to the next responder, and does nothing
-// at the end of the chain. Checked:
+// NSResponder declares -cancelOperation: in its public header, so a subclass may call it on super.
+// QUIRK (black-box observation on macOS 26.7.3 and 10.14.4): NSWindow implements the action, and its implementation
+// hands it to neither the delegate nor the next responder. Checked:
 // - Escape interpreted by a window subclass that calls super does not raise, with no next responder;
-// - it reaches a next responder that implements the action exactly once, also through a responder in between that
-//   does not implement it;
-// - a window delegate that implements the action gets the call when the subclass calls super, and still gets Escape
-//   interpreted by a view in the window (this one also held before the change; it guards the delegate path).
+// - with a next responder that implements the action, directly or through a responder in between that does not, the
+//   window ends the action: the next responder is not reached;
+// - a window delegate that implements the action still gets Escape interpreted by a view in the window, but not the
+//   call of the window's own implementation (the subclass's super call);
+// - tryToPerform: of the action on a window answers YES.
 // Run in a Darling guest. Prints PASS, or FAIL lines on stderr and exit status 1. No ARC.
 // Build: clang -framework AppKit appkit-responder-cancel-operation.m
 #import <AppKit/AppKit.h>
@@ -86,26 +87,26 @@ static void checks(void) {
         CHECK(!raisesOnEscape(^{ [window interpretKeyEvents: @[escapeEvent()]]; }));
         CHECK(windowCount == 1);
 
-        // the next responder implements the action: it is reached once
+        // the next responder implements the action: the window ends it, the next responder is not reached
         CancelTail *tail = [[CancelTail new] autorelease];
         [window setNextResponder: tail];
         windowCount = tailCount = 0;
         CHECK(!raisesOnEscape(^{ [window interpretKeyEvents: @[escapeEvent()]]; }));
         CHECK(windowCount == 1);
-        CHECK(tailCount == 1);
+        CHECK(tailCount == 0);
 
-        // an intermediate responder that does not implement it passes it on
+        // the same through an intermediate responder that does not implement it
         PlainResponder *plain = [[PlainResponder new] autorelease];
         [plain setNextResponder: tail];
         [window setNextResponder: plain];
         windowCount = tailCount = 0;
         CHECK(!raisesOnEscape(^{ [window interpretKeyEvents: @[escapeEvent()]]; }));
         CHECK(windowCount == 1);
-        CHECK(tailCount == 1);
-        [window setNextResponder: nil];
+        CHECK(tailCount == 0);
 
-        // a window delegate that implements the action gets it from the window's default (super) and when a view
-        // in the window interprets Escape
+        // a window delegate that implements the action gets Escape interpreted by a view in the window, but not the
+        // call of the window's own implementation; the next responder is reached by neither
+        [window setNextResponder: tail];
         CancelDelegate *delegate = [[CancelDelegate new] autorelease];
         [window setDelegate: delegate];
         NSView *view = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
@@ -114,10 +115,23 @@ static void checks(void) {
         CHECK(!raisesOnEscape(^{ [view interpretKeyEvents: @[escapeEvent()]]; }));
         CHECK(delegateCount == 1);
         CHECK(!raisesOnEscape(^{ [window cancelOperation: nil]; }));
-        CHECK(delegateCount == 2);
+        CHECK(delegateCount == 1);
         CHECK(windowCount == 1);
         CHECK(tailCount == 0);
         [window setDelegate: nil];
+        [window setNextResponder: nil];
+
+        // a plain window answers the action itself
+        NSWindow *plainWindow = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 100, 100)
+                                                             styleMask: NSWindowStyleMaskTitled
+                                                               backing: NSBackingStoreBuffered
+                                                                 defer: YES] autorelease];
+        [plainWindow setNextResponder: tail];
+        tailCount = 0;
+        __block BOOL performed = NO;
+        CHECK(!raisesOnEscape(^{ performed = [plainWindow tryToPerform: @selector(cancelOperation:) with: nil]; }));
+        CHECK(performed);
+        CHECK(tailCount == 0);
     }
 }
 
