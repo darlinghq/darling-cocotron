@@ -784,6 +784,14 @@ extern bool CGColorTransformConvertColorComponents(CGColorTransformRef transform
 // The colour in the transform's destination space, alpha kept.
 extern CGColorRef CGColorTransformConvertColor(CGColorTransformRef transform, CGColorRef color, CGColorRenderingIntent intent);
 
+// The kind of a colour space as an integer, for callers that do not use the model.
+// QUIRK: values observed black-box on macOS 26.1 (probe p16): device gray 0, device RGB 1, device CMYK 2,
+// calibrated gray 3, calibrated RGB 4, Lab 5, every named or ICC profile space 6, indexed 7, pattern 9
+// (with or without a base space). 8 was not observed and is not assigned. Calibrated spaces cannot be
+// created here. A DeviceN space and a NULL space were not observed: they abort with a message.
+// Test: tests/coregraphics-colorspace-get-type.c
+extern int32_t CGColorSpaceGetType(CGColorSpaceRef space);
+
 // Whether two spaces are the same space: the same object, equal spaces
 // (CFEqual), or spaces of one model with the same ICC data. False when only one
 // of them is NULL.
