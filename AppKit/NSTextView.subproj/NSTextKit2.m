@@ -73,10 +73,22 @@ static const char textLayoutManagerKey;
 }
 
 // For -setTextContainer: (which -replaceTextContainer: calls): a view that has TextKit 2 objects points them at the new
-// container now, instead of leaving them to the next accessor call.
+// container now, instead of leaving them to the next accessor call. A container of another text storage (one another layout
+// manager holds) leaves the view without TextKit 2 objects; the objects a client holds stay on the old container and
+// storage. Observed on macOS 26.7.3 (black-box, a view made with +textViewUsingTextLayoutManager: YES, then
+// -setTextContainer: with a container of another layout manager and text storage: textLayoutManager is nil afterwards).
+// Test: tests/appkit-textview-text-layout-manager-replace-container.m
 - (void) _updateTextKit2ObjectsForReplacedContainer {
-    if (objc_getAssociatedObject(self, &textLayoutManagerKey) != nil)
-        [self _makeTextKit2ObjectsIfNeeded];
+    if (objc_getAssociatedObject(self, &textLayoutManagerKey) == nil)
+        return;
+    NSTextContentStorage *contentStorage = objc_getAssociatedObject(self, &textContentStorageKey);
+    if ([contentStorage textStorage] != [self textStorage]) {
+        objc_setAssociatedObject(self, &textLayoutManagerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, &textContentStorageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, &textKit2RequestedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    [self _makeTextKit2ObjectsIfNeeded];
 }
 
 - (NSTextLayoutManager *) textLayoutManager {
