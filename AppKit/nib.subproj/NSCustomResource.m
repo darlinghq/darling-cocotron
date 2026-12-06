@@ -42,6 +42,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+// Writes the keys -initWithCoder: reads; a value the resource does not have is left out.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if ([coder allowsKeyedCoding]) {
+        if (_className != nil)
+            [coder encodeObject: _className forKey: @"NSClassName"];
+        if (_resourceName != nil)
+            [coder encodeObject: _resourceName forKey: @"NSResourceName"];
+        if (_catalogName != nil)
+            [coder encodeObject: _catalogName forKey: @"NSCatalogName"];
+        if (_symbolConfiguration != nil)
+            [coder encodeObject: _symbolConfiguration forKey: @"NSImageSymbolConfiguration"];
+    } else {
+        [coder encodeValuesOfObjCTypes:"@@", &_className, &_resourceName];
+    }
+}
+
 - (void) dealloc {
     [_className release];
     [_resourceName release];
