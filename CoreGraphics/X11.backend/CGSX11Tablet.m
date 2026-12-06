@@ -32,6 +32,7 @@
 #import <CoreGraphics/CGEventSource.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #include <ctype.h>
+#include <stdint.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,7 +91,7 @@ static double signedFraction(double value, double minimum, double maximum) {
 
 #pragma mark - Devices
 
-// A 32-bit property of a device, as many values as it has up to a limit (0 for none).
+// A 32-bit property of a device, as many values as it has up to a limit (0 for none). The values are unsigned.
 static int cardinalProperty(Display *display, int deviceID, const char *name, long *values, int limit) {
     Atom property = XInternAtom(display, name, True), type;
     int format;
@@ -104,8 +105,11 @@ static int cardinalProperty(Display *display, int deviceID, const char *name, lo
         return 0;
     int result = 0;
     if (format == 32 && type != None) {
+        // XInput 2 hands format 32 data over as 32-bit items, unlike XGetWindowProperty, whose items are longs
+        const uint32_t *items = (const uint32_t *) data;
         result = count < (unsigned long) limit ? (int) count : limit;
-        memcpy(values, data, result * sizeof(long));
+        for (int i = 0; i < result; i++)
+            values[i] = (long) items[i];
     }
     XFree(data);
     return result;
