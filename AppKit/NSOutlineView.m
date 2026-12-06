@@ -87,6 +87,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 
 @interface NSTableView (NSOutlineViewBindings)
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value;
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
 - (void) _establishBindingsWithDestinationIfUnbound: (id) destination;
 - (void) _boundValuesChanged;
 @end
@@ -573,7 +574,8 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 // The selection after the rows under the item at itemRow, through lastRow, go away: the rows after them move up, and a
-// selected row under the item selects the item.
+// selected row under the item is no longer selected (the item does not become selected instead). Observed on macOS 26.7.3
+// and Mac OS X 10.14.4 (black-box, tests/appkit-outline-view-collapse-selection.m).
 - (NSIndexSet *) _selectionAfterCollapsingRow: (NSInteger) itemRow subtreeEnd: (NSInteger) lastRow {
     NSIndexSet *selected = [self selectedRowIndexes];
     NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
@@ -581,9 +583,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     for (NSUInteger row = [selected firstIndex]; row != NSNotFound; row = [selected indexGreaterThanIndex: row]) {
         if ((NSInteger) row <= itemRow)
             [result addIndex: row];
-        else if ((NSInteger) row <= lastRow)
-            [result addIndex: itemRow];
-        else
+        else if ((NSInteger) row > lastRow)
             [result addIndex: row - (lastRow - itemRow)];
     }
     return result;
@@ -620,9 +620,11 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item, (void *) NO);
 
         [self invalidateRowCache];
-        // Set before the row count is noted: that announces nothing more, as no index is out of range any more.
+        // Set before the row count is noted: that announces nothing more, as no index is out of range any more. A change
+        // is announced only when selected rows went away; rows that only moved keep the same items selected (macOS 26.7.3
+        // and Mac OS X 10.14.4 post no selection change then).
         if (selection != nil && ![selection isEqualToIndexSet: [self selectedRowIndexes]])
-            [self _setSelectedRowIndexes: selection];
+            [self _setSelectedRowIndexes: selection announce: [selection count] < [[self selectedRowIndexes] count]];
         [self noteNumberOfRowsChanged];
 
         [[NSNotificationCenter defaultCenter]

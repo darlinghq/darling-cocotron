@@ -5,10 +5,10 @@
  */
 /*
  * Collapsing an item of an NSOutlineView takes its descendants' rows away and moves up the rows after them. The selection
- * has to follow: a selected item stays selected whatever its row becomes, and when the selected row was under the collapsed
- * item the item takes the selection (the selection never keeps the index of a row that is gone or now shows another item).
- * Before, -selectedRowIndexes kept its old indexes: selected items below the collapsed one lost their selection or the
- * selection moved to the wrong item, and a selected descendant was dropped.
+ * has to follow: a selected item stays selected whatever its row becomes, and a selected row under the collapsed item is
+ * deselected (the item does not take its selection); a change is announced only when rows were deselected. Observed on
+ * macOS 26.7.3 and Mac OS X 10.14.4. Before, -selectedRowIndexes kept its old indexes: selected items below the collapsed
+ * one lost their selection or the selection moved to the wrong item.
  * Only public API is used. No display needed. No ARC. Prints PASS/FAIL lines.
  *
  *   A
@@ -31,7 +31,10 @@ static void expect(BOOL ok, const char *what)
 		failures++;
 }
 
-@interface Node : NSObject
+@interface Node : NSObject {
+	NSString *name;
+	NSArray *kids;
+}
 @property(copy) NSString *name;
 @property(retain) NSArray *kids;
 @end
@@ -48,7 +51,10 @@ static Node *node(NSString *name, NSArray *kids)
 	return n;
 }
 
-@interface Source : NSObject <NSOutlineViewDataSource>
+@interface Source : NSObject <NSOutlineViewDataSource> {
+	NSArray *roots;
+	BOOL refuseCollapse;
+}
 @property(retain) NSArray *roots;
 @property(assign) BOOL refuseCollapse;
 @end
@@ -149,9 +155,11 @@ int main(void)
 
 		// A selected item below the collapsed one keeps its selection (its row changes).
 		selectItems(ov, b, nil);
+		selectionChanges = 0;
 		[ov collapseItem:a];
 		expect([ov numberOfRows] == 4, "collapsing A leaves four rows");
 		expect(selectedItemsAre(ov, b, nil) && [ov selectedRow] == 1, "B stays selected when the rows above it go away");
+		expect(selectionChanges == 0, "rows that only moved announce no selection change");
 
 		// A selected item above the collapsed one is unaffected.
 		reset(ov);
@@ -160,30 +168,30 @@ int main(void)
 		expect(selectedItemsAre(ov, a2, nil), "an item above the collapsed one stays selected");
 		reset(ov);
 
-		// A selected descendant gives its selection to the collapsed item.
+		// A selected descendant loses its selection; the collapsed item does not take it.
 		selectItems(ov, a1a, nil);
 		[ov collapseItem:a];
-		expect(selectedItemsAre(ov, a, nil), "collapsing A selects A when A1a was selected");
+		expect([[ov selectedRowIndexes] count] == 0, "collapsing A deselects A1a and selects nothing else");
 		reset(ov);
 
-		// Descendants and an item below: the collapsed item and the item below are selected.
+		// Descendants and an item below: only the item below stays selected.
 		selectItems(ov, a1a, b);
 		selectionChanges = 0;
 		[ov collapseItem:a];
-		expect(selectedItemsAre(ov, a, b), "collapsing A selects A and keeps B");
+		expect(selectedItemsAre(ov, b, nil), "collapsing A deselects A1a and keeps B");
 		expect(selectionChanges == 1, "the selection change is announced once");
 		reset(ov);
 
-		// Collapsing a nested item selects it, and the rest of the selection is kept.
+		// Collapsing a nested item deselects its children and keeps the rest of the selection.
 		selectItems(ov, a1a, c1);
 		[ov collapseItem:a1];
-		expect(selectedItemsAre(ov, a1, c1), "collapsing A1 selects A1 and keeps C1");
+		expect(selectedItemsAre(ov, c1, nil), "collapsing A1 deselects A1a and keeps C1");
 		reset(ov);
 
-		// -collapseItem:collapseChildren: moves the selection to the item that was collapsed first.
+		// -collapseItem:collapseChildren: deselects the rows that go away.
 		selectItems(ov, a1a, nil);
 		[ov collapseItem:a collapseChildren:YES];
-		expect(selectedItemsAre(ov, a, nil), "collapseChildren: selects A, not A1");
+		expect([[ov selectedRowIndexes] count] == 0, "collapseChildren: deselects A1a, and neither A nor A1 is selected");
 		reset(ov);
 
 		// An item whose rows are not selected leaves the selection alone, and an empty selection stays empty.
