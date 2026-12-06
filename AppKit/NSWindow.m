@@ -4729,6 +4729,18 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     }
 }
 
+// Declared on NSResponder, so a subclass handling Escape may call super. The default hands the action to the
+// delegate when it implements it, and otherwise to the next responder; at the end of the chain (a window with no
+// next responder) the action ends here, it is not looked for further in the application. Only the window answers it,
+// so a view in front of the window still passes the action up to the window's delegate.
+- (void) cancelOperation: (id) sender {
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: _cmd])
+        [delegate performSelector: _cmd withObject: sender];
+    else
+        [[self nextResponder] tryToPerform: _cmd with: sender];
+}
+
 - (void) insertTab: (id) sender {
     [self selectNextKeyView: nil];
 }
