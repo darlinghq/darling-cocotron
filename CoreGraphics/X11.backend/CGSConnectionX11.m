@@ -957,9 +957,7 @@ static const uint64_t kInputStateMaxAgeNanoseconds = 1000000;
 
 static uint64_t inputStateClock(void)
 {
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (uint64_t) now.tv_sec * 1000000000ull + (uint64_t) now.tv_nsec;
+	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
 static pthread_mutex_t g_inputStateLock = PTHREAD_MUTEX_INITIALIZER;
