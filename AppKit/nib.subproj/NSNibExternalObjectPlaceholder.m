@@ -28,6 +28,15 @@
     return self;
 }
 
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArchiveOperationException
+                    format: @"%@ supports keyed archives only", [self class]];
+
+    [coder encodeObject: _externalObjectPlaceholderIdentifier
+                 forKey: @"NSExternalObjectPlaceholderIdentifier"];
+}
+
 - (void) dealloc {
     [_externalObjectPlaceholderIdentifier release];
     [super dealloc];
