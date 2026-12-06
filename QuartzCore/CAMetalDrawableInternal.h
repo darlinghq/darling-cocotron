@@ -86,7 +86,8 @@ public:
 	bool usesCPUUpload() const;
 	bool usesDMABuf() const;
 	const CAMetalZeroCopyEGL* egl() const { return _egl; }
-	void uploadToGL();
+	// Uploads the mapped image to `texture`, one of the drawable's size. Does nothing unless the drawable uses the CPU upload.
+	void uploadToGL(GLuint texture);
 
 	// Blocks until all GPU work submitted so far that uses this texture has completed.
 	// Returns false if the wait failed.
