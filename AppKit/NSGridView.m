@@ -312,23 +312,298 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 @end
 
+// The documentation gives no defaults for a grid view's settings. These are the defaults of this
+// implementation: cells sit at the leading edge of their column and the middle of their row, rows
+// are not baseline aligned, and rows and columns are 6 points apart.
+static const CGFloat DefaultSpacing = 6;
+
+// The grid view keeps its rows, and each row keeps the cells of its columns, so a column is only
+// an entry of the grid view's list. Row and column changes that start while the grid view is
+// arranging (a creation method adding many) arrange once, at the end.
 @implementation NSGridView
 
+@synthesize xPlacement = _xPlacement, yPlacement = _yPlacement, rowAlignment = _rowAlignment,
+            rowSpacing = _rowSpacing, columnSpacing = _columnSpacing;
+
++ (instancetype) gridViewWithNumberOfColumns: (NSInteger) columnCount rows: (NSInteger) rowCount {
+    if (columnCount < 0 || rowCount < 0)
+        [NSException raise: NSInvalidArgumentException format: @"A grid view cannot have %ld columns and %ld rows", (long) columnCount, (long) rowCount];
+
+    NSGridView *grid = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+
+    grid->_arranging = YES;
+    while ([grid numberOfColumns] < columnCount)
+        [grid addColumnWithViews: @[]];
+    while ([grid numberOfRows] < rowCount)
+        [grid addRowWithViews: @[]];
+    grid->_arranging = NO;
+    [grid _arrangementChanged];
+    return grid;
+}
+
++ (instancetype) gridViewWithViews: (NSArray *) rows {
+    NSGridView *grid = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+
+    grid->_arranging = YES;
+    for (NSArray *views in rows)
+        [grid addRowWithViews: views];
+    grid->_arranging = NO;
+    [grid _arrangementChanged];
+    return grid;
+}
+
+- (void) _setUpGridView {
+    _gridRows = [[NSMutableArray alloc] init];
+    _gridColumns = [[NSMutableArray alloc] init];
+    _xPlacement = NSGridCellPlacementLeading;
+    _yPlacement = NSGridCellPlacementCenter;
+    _rowAlignment = NSGridRowAlignmentNone;
+    _rowSpacing = _columnSpacing = DefaultSpacing;
+    _naturalSize = NSMakeSize(-1, -1);
+}
+
+- (instancetype) initWithFrame: (NSRect) frame {
+    if ((self = [super initWithFrame: frame]) != nil)
+        [self _setUpGridView];
+    return self;
+}
+
+// The keys under which an archive holds the rows, columns, cells and settings are not documented,
+// so none is read or written: a decoded grid view has its archived subviews and no rows, and an
+// archive keeps no rows. (The cell, row and column classes likewise decode and encode nothing.)
 - (instancetype) initWithCoder: (NSCoder *) coder {
-    return [super initWithCoder: coder];
+    if ((self = [super initWithCoder: coder]) != nil)
+        [self _setUpGridView];
+    return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
 }
 
-- (NSMethodSignature *) methodSignatureForSelector: (SEL) aSelector {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+- (void) dealloc {
+    for (NSGridRow *row in _gridRows) {
+        for (NSGridCell *cell in [row _cells])
+            [cell _setRow: nil column: nil];
+        [row _setGridView: nil];
+    }
+    for (NSGridColumn *column in _gridColumns)
+        [column _setGridView: nil];
+    [_gridRows release];
+    [_gridColumns release];
+    [super dealloc];
 }
 
-- (void) forwardInvocation: (NSInvocation *) anInvocation {
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (NSInteger) numberOfRows {
+    return [_gridRows count];
+}
+
+- (NSInteger) numberOfColumns {
+    return [_gridColumns count];
+}
+
+- (NSGridRow *) rowAtIndex: (NSInteger) index {
+    CheckIndex(index, [_gridRows count], @"Row");
+    return [_gridRows objectAtIndex: index];
+}
+
+- (NSInteger) indexOfRow: (NSGridRow *) row {
+    NSUInteger index = [_gridRows indexOfObjectIdenticalTo: row];
+
+    return index == NSNotFound ? NSNotFound : (NSInteger) index;
+}
+
+- (NSGridColumn *) columnAtIndex: (NSInteger) index {
+    CheckIndex(index, [_gridColumns count], @"Column");
+    return [_gridColumns objectAtIndex: index];
+}
+
+- (NSInteger) indexOfColumn: (NSGridColumn *) column {
+    NSUInteger index = [_gridColumns indexOfObjectIdenticalTo: column];
+
+    return index == NSNotFound ? NSNotFound : (NSInteger) index;
+}
+
+- (NSGridCell *) _cellAtColumn: (NSInteger) column row: (NSInteger) row {
+    return [[[_gridRows objectAtIndex: row] _cells] objectAtIndex: column];
+}
+
+- (NSGridCell *) cellAtColumnIndex: (NSInteger) columnIndex rowIndex: (NSInteger) rowIndex {
+    CheckIndex(columnIndex, [_gridColumns count], @"Column");
+    CheckIndex(rowIndex, [_gridRows count], @"Row");
+    return [self _cellAtColumn: columnIndex row: rowIndex];
+}
+
+// The content view of a cell, or one of its ancestors below the grid view, is the given view.
+- (NSGridCell *) cellForView: (NSView *) view {
+    while (view != nil && [view superview] != self)
+        view = [view superview];
+    if (view == nil)
+        return nil;
+    for (NSGridRow *row in _gridRows)
+        for (NSGridCell *cell in [row _cells])
+            if ([cell contentView] == view)
+                return cell;
+    return nil;
+}
+
+- (void) _arrangementChanged {
+    if (_arranging)
+        return;
+    [self setNeedsLayout: YES];
+    [self invalidateIntrinsicContentSize];
+}
+
+// NSNull and the empty content view leave their cell empty.
+- (void) _setContentOfCell: (NSGridCell *) cell toView: (id) view {
+    if ([view isKindOfClass: [NSView class]] && view != [NSGridCell emptyContentView])
+        [cell setContentView: view];
+}
+
+- (void) _checkInsertIndex: (NSInteger) index count: (NSUInteger) count what: (NSString *) what {
+    if (index < 0 || index > (NSInteger) count)
+        [NSException raise: NSRangeException format: @"%@ index %ld is beyond bounds [0, %lu]", what, (long) index, (unsigned long) count];
+}
+
+#pragma mark - Rows
+
+- (NSGridRow *) addRowWithViews: (NSArray *) views {
+    return [self insertRowAtIndex: [_gridRows count] withViews: views];
+}
+
+// A row of more views than the grid has columns adds columns. A row inserted inside a merged cell
+// becomes part of it.
+- (NSGridRow *) insertRowAtIndex: (NSInteger) index withViews: (NSArray *) views {
+    [self _checkInsertIndex: index count: [_gridRows count] what: @"Row"];
+
+    BOOL wasArranging = _arranging;
+    NSGridRow *row = [[[NSGridRow alloc] init] autorelease];
+    NSInteger column;
+
+    _arranging = YES;
+    while ((NSInteger) [views count] > [self numberOfColumns])
+        [self addColumnWithViews: @[]];
+    [row _setGridView: self];
+    for (column = 0; column < [self numberOfColumns]; column++) {
+        NSGridCell *above = index > 0 ? [self _cellAtColumn: column row: index - 1] : nil;
+        NSGridCell *below = index < (NSInteger) [_gridRows count] ? [self _cellAtColumn: column row: index] : nil;
+        NSGridCell *cell = above != nil && above == below ? above : [[[NSGridCell alloc] init] autorelease];
+
+        if (cell == above) {
+            if ([cell column] == [_gridColumns objectAtIndex: column])
+                [cell _setColumnSpan: [cell _columnSpan] rowSpan: [cell _rowSpan] + 1];
+        } else {
+            [cell _setRow: row column: [_gridColumns objectAtIndex: column]];
+        }
+        [[row _cells] addObject: cell];
+    }
+    [_gridRows insertObject: row atIndex: index];
+    for (column = 0; column < (NSInteger) [views count]; column++) {
+        NSGridCell *cell = [[row _cells] objectAtIndex: column];
+
+        if ([cell row] == row)
+            [self _setContentOfCell: cell toView: [views objectAtIndex: column]];
+    }
+    _arranging = wasArranging;
+    [self _arrangementChanged];
+    return row;
+}
+
+// A cell that merged rows loses one of them, and its top-leading row becomes the next if that was
+// the removed one; a cell of only this row goes with it.
+- (void) removeRowAtIndex: (NSInteger) index {
+    CheckIndex(index, [_gridRows count], @"Row");
+
+    NSGridRow *row = [[[_gridRows objectAtIndex: index] retain] autorelease];
+    NSArray *cells = [row _cells];
+    NSInteger column;
+
+    for (column = 0; column < (NSInteger) [cells count]; column++) {
+        NSGridCell *cell = [cells objectAtIndex: column];
+
+        if (column > 0 && [cells objectAtIndex: column - 1] == cell)
+            continue;
+        if ([cell _rowSpan] > 1) {
+            if ([cell row] == row)
+                [cell _setRow: [_gridRows objectAtIndex: index + 1] column: [cell column]];
+            [cell _setColumnSpan: [cell _columnSpan] rowSpan: [cell _rowSpan] - 1];
+        } else {
+            [cell _dropContent];
+            [cell _setRow: nil column: nil];
+        }
+    }
+    [row _setGridView: nil];
+    [_gridRows removeObjectAtIndex: index];
+    [self _arrangementChanged];
+}
+
+#pragma mark - Columns
+
+- (NSGridColumn *) addColumnWithViews: (NSArray *) views {
+    return [self insertColumnAtIndex: [_gridColumns count] withViews: views];
+}
+
+// A column of more views than the grid has rows adds rows. A column inserted inside a merged cell
+// becomes part of it.
+- (NSGridColumn *) insertColumnAtIndex: (NSInteger) index withViews: (NSArray *) views {
+    [self _checkInsertIndex: index count: [_gridColumns count] what: @"Column"];
+
+    BOOL wasArranging = _arranging;
+    NSGridColumn *column = [[[NSGridColumn alloc] init] autorelease];
+    NSInteger row;
+
+    _arranging = YES;
+    while ((NSInteger) [views count] > [self numberOfRows])
+        [self addRowWithViews: @[]];
+    [column _setGridView: self];
+    [_gridColumns insertObject: column atIndex: index];
+    for (row = 0; row < [self numberOfRows]; row++) {
+        NSMutableArray *cells = [[_gridRows objectAtIndex: row] _cells];
+        NSGridCell *left = index > 0 ? [cells objectAtIndex: index - 1] : nil;
+        NSGridCell *right = index < (NSInteger) [cells count] ? [cells objectAtIndex: index] : nil;
+        NSGridCell *cell = left != nil && left == right ? left : [[[NSGridCell alloc] init] autorelease];
+
+        if (cell == left) {
+            if ([cell row] == [_gridRows objectAtIndex: row])
+                [cell _setColumnSpan: [cell _columnSpan] + 1 rowSpan: [cell _rowSpan]];
+        } else {
+            [cell _setRow: [_gridRows objectAtIndex: row] column: column];
+        }
+        [cells insertObject: cell atIndex: index];
+        if (row < (NSInteger) [views count] && [cell column] == column)
+            [self _setContentOfCell: cell toView: [views objectAtIndex: row]];
+    }
+    _arranging = wasArranging;
+    [self _arrangementChanged];
+    return column;
+}
+
+- (void) removeColumnAtIndex: (NSInteger) index {
+    CheckIndex(index, [_gridColumns count], @"Column");
+
+    NSGridColumn *column = [[[_gridColumns objectAtIndex: index] retain] autorelease];
+    NSInteger row;
+
+    for (row = 0; row < [self numberOfRows]; row++) {
+        NSGridCell *cell = [self _cellAtColumn: index row: row];
+
+        // A cell that spans rows is in several positions of the column; it is handled at its first.
+        if (row > 0 && [self _cellAtColumn: index row: row - 1] == cell)
+            continue;
+        if ([cell _columnSpan] > 1) {
+            if ([cell column] == column)
+                [cell _setRow: [cell row] column: [_gridColumns objectAtIndex: index + 1]];
+            [cell _setColumnSpan: [cell _columnSpan] - 1 rowSpan: [cell _rowSpan]];
+        } else {
+            [cell _dropContent];
+            [cell _setRow: nil column: nil];
+        }
+    }
+    for (NSGridRow *gridRow in _gridRows)
+        [[gridRow _cells] removeObjectAtIndex: index];
+    [column _setGridView: nil];
+    [_gridColumns removeObjectAtIndex: index];
+    [self _arrangementChanged];
 }
 
 @end
-
