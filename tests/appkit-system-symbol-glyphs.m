@@ -120,6 +120,8 @@ int main(void) {
         CHECK(clearAround(terminal, 16, 8));
         CHECK(clearAround(terminal, 23, 14));
         CHECK(sameBitmap(terminal, render(@"apple.terminal")));
+        // Adwaita has no filled terminal, so terminal.fill is drawn with the same icon.
+        CHECK(sameBitmap(terminal, render(@"terminal.fill")));
     }
 
     // Darling's own drawings of names an application asks for (not Apple's artwork, not an observation of it).
