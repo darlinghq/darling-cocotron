@@ -33,6 +33,265 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // keys.
 NSAttributedStringKey NSUsesScreenFontsDocumentAttribute = @"UsesScreenFonts";
 
+// Plain text of an HTML document, as the HTML import's string has it (black-box observation of
+// -initWithData:options:documentAttributes:error: on macOS 10.14.4 and 26.7.3; where the two differ, 10.14.4 is
+// followed): tags are dropped; outside <pre>, every run of white space is one space and none is written at the
+// start of a line; block elements start and end on a line of their own; <br> is a newline; list items start with
+// "\t\u2022\t", or "\t<n>.\t" in an ordered list; <script>, <style> and <title> contents and comments are dropped;
+// the common and the numeric entities are decoded. A "<" that does not start a tag stays text.
+// Test: appkit-attributed-string-html-import.m
+static NSString *stringWithCodePoint(unsigned long cp)
+{
+    unichar u[2];
+    NSUInteger n = 1;
+    if (cp >= 0x10000) {
+        cp -= 0x10000;
+        u[0] = (unichar)(0xD800 + (cp >> 10));
+        u[1] = (unichar)(0xDC00 + (cp & 0x3FF));
+        n = 2;
+    } else {
+        u[0] = (unichar)cp;
+    }
+    return [NSString stringWithCharacters: u length: n];
+}
+
+// The text of the entity whose name (between "&" and ";") is given; nil when it is not one that is known.
+// A numeric name is "#" and ASCII decimal digits, or "#x" and ASCII hex digits, and nothing else.
+static NSString *decodeEntity(NSString *name)
+{
+    NSUInteger n = [name length];
+    if (n > 1 && [name characterAtIndex: 0] == '#') {
+        unichar x = [name characterAtIndex: 1];
+        unsigned long base = (x == 'x' || x == 'X') ? 16 : 10;
+        unsigned long cp = 0;
+        NSUInteger i = base == 16 ? 2 : 1;
+        if (i >= n)
+            return nil;
+        for (; i < n; i++) {
+            unichar d = [name characterAtIndex: i];
+            unsigned long v;
+            if (d >= '0' && d <= '9')
+                v = d - '0';
+            else if (base == 16 && d >= 'a' && d <= 'f')
+                v = d - 'a' + 10;
+            else if (base == 16 && d >= 'A' && d <= 'F')
+                v = d - 'A' + 10;
+            else
+                return nil;
+            cp = cp * base + v;
+            if (cp > 0x10FFFF)
+                return nil;
+        }
+        if (cp == 0 || (cp >= 0xD800 && cp <= 0xDFFF))
+            return nil;
+        return stringWithCodePoint(cp);
+    }
+    return [name isEqual: @"amp"] ? @"&" : [name isEqual: @"lt"] ? @"<" : [name isEqual: @"gt"] ? @">"
+        : [name isEqual: @"quot"] ? @"\"" : [name isEqual: @"apos"] ? @"'" : [name isEqual: @"nbsp"] ? @"\u00A0" : nil;
+}
+
+static BOOL isASCIILetter(unichar c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static BOOL isHTMLSpace(unichar c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+static BOOL isHTMLBlockElement(NSString *name)
+{
+    return [name length] > 0 &&
+        [@"|address|article|aside|blockquote|center|dd|div|dl|dt|fieldset|footer|form|h1|h2|h3|h4|h5|h6|header|hr|li|"
+          "nav|ol|p|pre|section|table|td|th|tr|ul|" rangeOfString: [NSString stringWithFormat: @"|%@|", name]].location
+            != NSNotFound;
+}
+
+enum { HTMLTextMaxListDepth = 16 };
+
+// The plain text being written.
+typedef struct {
+    NSMutableString *out;
+    unichar last;                        // the last character written, 0 before the first
+    BOOL lineStart;                      // at the start of a line, or right after a list item's marker
+    NSUInteger pre;                      // depth of <pre> elements
+    NSUInteger lists;                    // depth of <ul> and <ol> elements
+    long items[HTMLTextMaxListDepth];    // per list: -1 in a <ul>, else the number of the last item of the <ol>
+} HTMLTextWriter;
+
+static void writeRaw(HTMLTextWriter *w, NSString *text)
+{
+    NSUInteger n = [text length];
+    if (n == 0)
+        return;
+    [w->out appendString: text];
+    w->last = [text characterAtIndex: n - 1];
+    w->lineStart = w->last == '\n';
+}
+
+// Text: outside <pre>, a run of white space is one space, and none at the start of a line.
+static void writeText(HTMLTextWriter *w, NSString *text)
+{
+    NSUInteger n = [text length];
+    if (n == 0)
+        return;
+    if (w->pre > 0) {
+        writeRaw(w, text);
+        return;
+    }
+    unichar *chars = malloc(n * sizeof(unichar));
+    if (chars == NULL)
+        return;
+    [text getCharacters: chars range: NSMakeRange(0, n)];
+    NSUInteger kept = 0;
+    BOOL lineStart = w->lineStart || w->last == 0;
+    unichar last = w->last;
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar c = chars[i];
+        if (isHTMLSpace(c)) {
+            if (lineStart || last == ' ')
+                continue;
+            c = ' ';
+        }
+        chars[kept++] = c;
+        last = c;
+        lineStart = NO;
+    }
+    if (kept > 0) {
+        [w->out appendString: [NSString stringWithCharacters: chars length: kept]];
+        w->last = last;
+        w->lineStart = NO;
+    }
+    free(chars);
+}
+
+// Ends the current line unless nothing is on it.
+static void writeLineBreak(HTMLTextWriter *w)
+{
+    if (w->last != 0 && w->last != '\n')
+        writeRaw(w, @"\n");
+}
+
+static void writeListMarker(HTMLTextWriter *w)
+{
+    NSString *marker = @"\t\u2022\t";
+    if (w->lists > 0 && w->lists <= HTMLTextMaxListDepth && w->items[w->lists - 1] >= 0)
+        marker = [NSString stringWithFormat: @"\t%ld.\t", ++w->items[w->lists - 1]];
+    writeRaw(w, marker);
+    w->lineStart = YES;
+}
+
+static void writeElement(HTMLTextWriter *w, NSString *name, BOOL closing)
+{
+    if ([name isEqual: @"br"]) {
+        if (!closing)
+            writeRaw(w, @"\n");
+        return;
+    }
+    if (!isHTMLBlockElement(name))
+        return;
+    writeLineBreak(w);
+    if ([name isEqual: @"pre"]) {
+        if (!closing)
+            w->pre++;
+        else if (w->pre > 0)
+            w->pre--;
+    } else if ([name isEqual: @"ul"] || [name isEqual: @"ol"]) {
+        if (!closing) {
+            if (w->lists < HTMLTextMaxListDepth)
+                w->items[w->lists] = [name isEqual: @"ul"] ? -1 : 0;
+            w->lists++;
+        } else if (w->lists > 0) {
+            w->lists--;
+        }
+    } else if ([name isEqual: @"li"] && !closing) {
+        writeListMarker(w);
+    }
+}
+
+static NSString *HTMLToPlainText(NSString *html)
+{
+    HTMLTextWriter w = { [NSMutableString stringWithCapacity: [html length]], 0, YES, 0, 0, { 0 } };
+    NSUInteger length = [html length], i = 0, run = 0;
+    while (i < length) {
+        unichar c = [html characterAtIndex: i];
+        BOOL tag = NO;
+        if (c == '<' && i + 1 < length) {
+            unichar next = [html characterAtIndex: i + 1];
+            tag = isASCIILetter(next) || next == '/' || next == '!' || next == '?';
+        }
+        if (!tag && c != '&') {
+            i++;
+            continue;
+        }
+        if (i > run)
+            writeText(&w, [html substringWithRange: NSMakeRange(run, i - run)]);
+        run = i;
+        if (tag) {
+            if ([html compare: @"<!--" options: 0 range: NSMakeRange(i, MIN((NSUInteger)4, length - i))] == NSOrderedSame) {
+                NSRange end = [html rangeOfString: @"-->" options: 0 range: NSMakeRange(i, length - i)];
+                i = end.location == NSNotFound ? length : NSMaxRange(end);
+                run = i;
+                continue;
+            }
+            // the end of the tag: the first ">" that is not inside a quoted attribute value (a quote
+            // starts a value only right after "=", any other quote character is ordinary)
+            NSUInteger close = i + 1;
+            unichar quote = 0, previous = 0;
+            for (; close < length; close++) {
+                unichar q = [html characterAtIndex: close];
+                if (quote)
+                    quote = q == quote ? 0 : quote;
+                else if ((q == '"' || q == '\'') && previous == '=')
+                    quote = q;
+                else if (q == '>')
+                    break;
+                if (q != ' ' && q != '\t' && q != '\n' && q != '\r')
+                    previous = q;
+            }
+            if (close == length)
+                break;  // no end: the rest is text
+            NSUInteger n = i + 1;
+            BOOL closing = [html characterAtIndex: n] == '/';
+            if (closing)
+                n++;
+            NSUInteger nameStart = n;
+            while (n < close && (isASCIILetter([html characterAtIndex: n]) ||
+                                 ([html characterAtIndex: n] >= '0' && [html characterAtIndex: n] <= '9')))
+                n++;
+            NSString *name = [[html substringWithRange: NSMakeRange(nameStart, n - nameStart)] lowercaseString];
+            i = close + 1;
+            if (!closing && ([name isEqual: @"script"] || [name isEqual: @"style"] || [name isEqual: @"title"])) {
+                NSRange end = [html rangeOfString: [@"</" stringByAppendingString: name]
+                                          options: NSCaseInsensitiveSearch range: NSMakeRange(i, length - i)];
+                NSRange endClose = end.location == NSNotFound ? end
+                    : [html rangeOfString: @">" options: 0 range: NSMakeRange(end.location, length - end.location)];
+                i = endClose.location == NSNotFound ? length : NSMaxRange(endClose);
+            } else {
+                writeElement(&w, name, closing);
+            }
+            run = i;
+        } else {
+            NSUInteger semi = i + 1;
+            while (semi < length && semi - i <= 10 && [html characterAtIndex: semi] != ';')
+                semi++;
+            NSString *decoded = semi < length && [html characterAtIndex: semi] == ';' && semi > i + 1
+                ? decodeEntity([html substringWithRange: NSMakeRange(i + 1, semi - i - 1)]) : nil;
+            if (decoded != nil) {
+                writeText(&w, decoded);
+                i = semi + 1;
+                run = i;
+            } else {
+                i++;  // a "&" that is not an entity stays text, in the run that starts at it
+            }
+        }
+    }
+    if (run < length)
+        writeText(&w, [html substringFromIndex: run]);
+    return w.out;
+}
+
 @implementation NSAttributedString (NSAttributedString_AppKit)
 
 #pragma mark -
@@ -99,25 +358,25 @@ NSAttributedStringKey NSUsesScreenFontsDocumentAttribute = @"UsesScreenFonts";
     //Read the document based on its type
     //TODO: Implement reading for all types
     if([docType isEqual: NSDocFormatTextDocumentType]){
-        return nil;
-    }
-    else if([docType isEqual: NSHTMLTextDocumentType]){
-        NSLog(@"NSAttributedString initFromData - dont know how to parse %@", docType);
+        [self release];
         return nil;
     }
     else if([docType isEqual: NSMacSimpleTextDocumentType]){
         NSLog(@"NSAttributedString initFromData - dont know how to parse %@", docType);
+        [self release];
         return nil;
     }
     else if([docType isEqual: NSOfficeOpenXMLTextDocumentType]){
         NSLog(@"NSAttributedString initFromData - dont know how to parse %@", docType);
+        [self release];
         return nil;
     }
     else if([docType isEqual: NSOpenDocumentTextDocumentType]){
         NSLog(@"NSAttributedString initFromData - dont know how to parse %@", docType);
+        [self release];
         return nil;
     }
-    else if([docType isEqual: NSPlainTextDocumentType]){
+    else if([docType isEqual: NSPlainTextDocumentType] || [docType isEqual: NSHTMLTextDocumentType]){
         // The given encoding, else UTF-8 falling back to Latin-1.
         NSNumber *encodingOption = [options objectForKey: NSCharacterEncodingDocumentOption];
         NSStringEncoding encoding = encodingOption ? [encodingOption unsignedIntegerValue] : NSUTF8StringEncoding;
@@ -136,8 +395,10 @@ NSAttributedStringKey NSUsesScreenFontsDocumentAttribute = @"UsesScreenFonts";
         }
         if (attributes)
             *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
-                    NSPlainTextDocumentType, NSDocumentTypeDocumentAttribute,
+                    docType, NSDocumentTypeDocumentAttribute,
                     [NSNumber numberWithUnsignedInteger: encoding], NSCharacterEncodingDocumentAttribute, nil];
+        if ([docType isEqual: NSHTMLTextDocumentType])
+            string = HTMLToPlainText(string);
         return [self initWithString: string];
     }
     else if([docType isEqual: NSRTFTextDocumentType]){
@@ -145,18 +406,22 @@ NSAttributedStringKey NSUsesScreenFontsDocumentAttribute = @"UsesScreenFonts";
     }
     else if([docType isEqual: NSRTFDTextDocumentType]){
         NSLog(@"NSAttributedString initFromData - dont know how to parse %@", docType);
+        [self release];
         return nil;
     }
     else if([docType isEqual: NSWebArchiveTextDocumentType]){
         NSLog(@"NSAttributedString initFromData - dont know how to parse %@", docType);
+        [self release];
         return nil;
     }
     else if([docType isEqual: NSWordMLTextDocumentType]){
         NSLog(@"NSAttributedString initFromData - dont know how to parse %@", docType);
+        [self release];
         return nil;
     }
     else {
-    return nil;
+        [self release];
+        return nil;
     }
 }
 
