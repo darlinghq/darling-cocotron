@@ -394,6 +394,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSInteger _fullScreenTransition;
         NSUInteger _fullScreenTransitionGeneration;
         BOOL _fullScreenSized, _fullScreenUpdatePending;
+        NSNotificationName _fullScreenNotificationPending; // a constant: not retained
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
         BOOL _menuViewHiddenForInvisibleTitlebar;

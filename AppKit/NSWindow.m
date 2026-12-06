@@ -4551,7 +4551,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 // Full screen is a transition the window system has to confirm: the style mask
 // gains NSWindowStyleMaskFullScreen when the request is made and the Did
-// notification follows the platform window's confirmation. A window the system
+// notification follows the platform window's confirmation, once the window has
+// its new size (a window system may confirm before it resizes). A window the system
 // does not put into (or take out of) full screen reports the failure to the
 // delegate and returns to its previous state.
 enum {
@@ -4585,9 +4586,19 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [NSOpenGLContext _updateContextsAttachedToWindow: self];
 }
 
-- (void) _fullScreenChangeConfirmed {
+// The Did notification of a confirmed change, held until the window has its new size
+- (void) _postPendingFullScreenNotification {
+    NSNotificationName name = NS_EXTRA(NSWindow, self)->_fullScreenNotificationPending;
+    NS_EXTRA(NSWindow, self)->_fullScreenNotificationPending = nil;
+    if (name != nil)
+        [self postNotificationName: name];
+}
+
+- (void) _fullScreenChangeConfirmed: (NSNotificationName) didNotification {
+    NS_EXTRA(NSWindow, self)->_fullScreenNotificationPending = didNotification;
     if (NS_EXTRA(NSWindow, self)->_fullScreenSized) {
         [self _updateOpenGLContextsForFullScreenChange];
+        [self _postPendingFullScreenNotification];
         return;
     }
     NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending = YES;
@@ -4602,6 +4613,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         return;
     NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending = NO;
     [self _updateOpenGLContextsForFullScreenChange];
+    [self _postPendingFullScreenNotification];
 }
 
 - (void) toggleFullScreen: (id) sender {
@@ -4614,6 +4626,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration++;
     NS_EXTRA(NSWindow, self)->_fullScreenSized = NO;
     NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending = NO;
+    [self _postPendingFullScreenNotification]; // the previous change's, if its size never came
     [self postNotificationName: entering ? NSWindowWillEnterFullScreenNotification
                                          : NSWindowWillExitFullScreenNotification];
 
@@ -4676,20 +4689,17 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     if (transition == FullScreenEntering && fullScreen) {
         [self _finishFullScreenTransition];
-        [self _fullScreenChangeConfirmed];
-        [self postNotificationName: NSWindowDidEnterFullScreenNotification];
+        [self _fullScreenChangeConfirmed: NSWindowDidEnterFullScreenNotification];
     } else if (transition == FullScreenExiting && !fullScreen) {
         [self _finishFullScreenTransition];
-        [self _fullScreenChangeConfirmed];
-        [self postNotificationName: NSWindowDidExitFullScreenNotification];
+        [self _fullScreenChangeConfirmed: NSWindowDidExitFullScreenNotification];
     } else if (transition == FullScreenIdle && !fullScreen &&
                (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
         // The window system took the window out of full screen on its own.
         [self postNotificationName: NSWindowWillExitFullScreenNotification];
         [self setStyleMask: NS_EXTRA(NSWindow, self)->_styleMask & ~NSWindowStyleMaskFullScreen];
         NS_EXTRA(NSWindow, self)->_fullScreenSized = NO;
-        [self _fullScreenChangeConfirmed];
-        [self postNotificationName: NSWindowDidExitFullScreenNotification];
+        [self _fullScreenChangeConfirmed: NSWindowDidExitFullScreenNotification];
     }
 }
 
@@ -5258,6 +5268,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         } else if (NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending) {
             NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending = NO;
             [self _updateOpenGLContextsForFullScreenChange];
+            [self _postPendingFullScreenNotification];
         }
     } else {
         [self saveFrameUsingName: _autosaveFrameName];
