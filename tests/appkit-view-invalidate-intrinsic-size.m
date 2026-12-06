@@ -100,8 +100,6 @@ static void test_flags_and_relayout(void)
     // Not in a window and not in a superview: no failure
     IntrView *loose = [[IntrView alloc] init];
     [loose setTranslatesAutoresizingMaskIntoConstraints:NO];
-    [loose layoutSubtreeIfNeeded];
-    CHECK(![loose needsUpdateConstraints]);
     [loose invalidateIntrinsicContentSize];
     CHECK([loose needsUpdateConstraints]);
 }

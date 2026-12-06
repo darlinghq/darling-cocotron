@@ -5,7 +5,8 @@
 // neither. Apps add their constraints in -updateConstraints and rely on that first call: a view that is
 // only updated after an invalidation never gets them, and a container that is sized by those constraints stays
 // at its minimum size.
-// QUIRK, not documented. Measured on macOS 26.1: a view made with -initWithFrame: reports needsUpdateConstraints
+// QUIRK, not documented. Measured on macOS 26.1 (this whole test also passes on macOS 26.7.3 and Mac OS X
+// 10.14.4, the decoded view included): a view made with -initWithFrame: reports needsUpdateConstraints
 // and needsLayout YES right after creation, in a parent that is not in a window and in a window; the first
 // [window layoutIfNeeded] calls each override once on parent and child and clears both flags; a second one,
 // -layoutSubtreeIfNeeded and -updateConstraintsIfNeeded call nothing. This holds with the child's autoresizing
@@ -107,8 +108,7 @@ int main(void) {
                 for (int attachFirst = 0; attachFirst < 2; attachFirst++)
                     runCase(tamic, constraint, attachFirst);
 
-        // Not measured on macOS: a view decoded from an archive starts in the same state (the Darling expectation
-        // that -initWithCoder: and -initWithFrame: agree).
+        // A view decoded from an archive starts in the same state (macOS 26.7.3 and 10.14.4).
         CountingView *original = [[CountingView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
         NSData *archive = [NSKeyedArchiver archivedDataWithRootObject: original];
         CountingView *decoded = [NSKeyedUnarchiver unarchiveObjectWithData: archive];

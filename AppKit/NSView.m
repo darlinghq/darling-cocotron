@@ -232,11 +232,11 @@ static void postViewMovedInWindow(NSView *view) {
 // QUIRK: a new view needs its constraints updated and needs layout, so the first layout pass over it calls
 // -updateConstraints once and -layout once, with no invalidation by the caller. Apps add their constraints
 // in -updateConstraints and rely on that first call. Not documented. Evidence: black-box observation on
-// macOS 26.1 (tier 2, MAC-EVIDENCE P20): a view made with -initWithFrame: reports needsUpdateConstraints and
-// needsLayout YES right after creation, in a parent that is not in a window and in a window, and the first
-// layout pass calls each override once and clears both flags; later passes call neither. A view decoded from
-// an archive is given the same state; that path was not measured (the probe only made views with -initWithFrame:).
-// Test: tests/appkit-view-first-layout-pass.m (first pass counts)
+// macOS 26.1 and 26.7.3 and Mac OS X 10.14.4 (tier 2): a view made with -initWithFrame: or decoded from a keyed
+// archive reports needsUpdateConstraints and needsLayout YES right after creation, in a parent that is not in a
+// window and in a window, and the first layout pass calls each override once and clears both flags; later
+// passes call neither.
+// Test: tests/appkit-view-first-layout-pass.m (first pass counts; passes unchanged on those macOS versions)
 static void markNewViewNeedsLayout(NSView *self) {
     NS_EXTRA(NSView, self)->_needsUpdateConstraints = YES;
     NS_EXTRA(NSView, self)->_needsLayout = YES;
