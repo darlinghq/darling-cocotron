@@ -2,11 +2,11 @@
 //
 // test_quirk_button_cell_draw_image_size: -[NSButtonCell drawImage:withFrame:inView:] draws the image at its own
 // size, scaled as the cell's imageScaling says (NSImageScaleProportionallyDown by default) and centred in the frame
-// it is given, instead of stretching it over the frame. A custom cell may pass its whole bounds (a 15 point
-// template image in a 30 x 27 cell). The scaling modes are documented for NSCell imageScaling
-// (https://developer.apple.com/documentation/appkit/nscell/imagescaling); that a frame larger than the image is
-// not stretched follows from them and from Xcode's navigator tab icons drawing at their own size on macOS. The
-// image used to draw over the whole frame, which made a 15 point icon 30 x 27 points and blurry.
+// it is given (the origin rounded to the nearest point), instead of stretching it over the frame. A custom cell may
+// pass its whole bounds (a 15 point template image in a 30 x 27 cell). The scaling modes are documented for NSCell
+// imageScaling (https://developer.apple.com/documentation/appkit/nscell/imagescaling); the extents checked below
+// were observed with the same drawing on macOS 10.14.4 and 26.7.3. The image used to draw over the whole frame,
+// which made a 15 point icon 30 x 27 points and blurry.
 //
 // Build: clang -fobjc-arc -framework AppKit appkit-button-cell-draw-image-size.m
 #import <AppKit/AppKit.h>
@@ -35,10 +35,11 @@ static NSImage *solidImage(CGFloat side, BOOL template) {
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)side
             pixelsHigh:(NSInteger)side bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
             colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+    // Opaque black: every component 0 but alpha (RGBA, 8 bits each).
     memset([rep bitmapData], 0, [rep bytesPerRow] * [rep pixelsHigh]);
     for (NSInteger y = 0; y < [rep pixelsHigh]; y++)
         for (NSInteger x = 0; x < [rep pixelsWide]; x++)
-            [rep setColor:[NSColor blackColor] atX:x y:y];
+            [rep bitmapData][y * [rep bytesPerRow] + x * 4 + 3] = 255;
     NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(side, side)];
     [image addRepresentation:rep];
     [image setTemplate:template];
@@ -70,17 +71,17 @@ static void test_quirk_button_cell_draw_image_size(void) {
     int l, t, r, b;
     NSRect cellFrame = NSMakeRect(0, 0, 30, 27);
 
-    // Default scaling, a 15 point image in a 30 x 27 frame: 15 x 15 at (7, 6), whether template or not.
+    // Default scaling, a 15 point image in a 30 x 27 frame: 15 x 15 at (8, 6) (7.5 rounded), whether template or not.
     for (int template = 0; template < 2; template++) {
         drawnBox(solidImage(15, template), NSImageScaleProportionallyDown, cellFrame, &l, &t, &r, &b);
-        CHECK(l == 7 && r == 21 && t == 6 && b == 20);
+        CHECK(l == 8 && r == 22 && t == 6 && b == 20);
     }
     // No scaling: the same.
     drawnBox(solidImage(15, YES), NSImageScaleNone, cellFrame, &l, &t, &r, &b);
-    CHECK(l == 7 && r == 21 && t == 6 && b == 20);
-    // Proportionally up or down: as large as fits, 27 x 27 centred in 30 x 27.
+    CHECK(l == 8 && r == 22 && t == 6 && b == 20);
+    // Proportionally up or down: as large as fits, 27 x 27 centred in 30 x 27 (at 1.5, rounded to 2).
     drawnBox(solidImage(15, YES), NSImageScaleProportionallyUpOrDown, cellFrame, &l, &t, &r, &b);
-    CHECK(l == 1 && r == 27 && t == 0 && b == 26);
+    CHECK(l == 2 && r == 28 && t == 0 && b == 26);
     // Axes independently: the whole frame.
     drawnBox(solidImage(15, YES), NSImageScaleAxesIndependently, cellFrame, &l, &t, &r, &b);
     CHECK(l == 0 && r == 29 && t == 0 && b == 26);
