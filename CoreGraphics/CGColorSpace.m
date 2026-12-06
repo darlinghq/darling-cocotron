@@ -114,6 +114,19 @@ CGColorSpaceRef CGColorSpaceCreateIndexed(CGColorSpaceRef baseSpace, size_t last
     return (CGColorSpaceRef)O2ColorSpaceCreateIndexed((O2ColorSpaceRef)baseSpace, lastIndex, colorTable);
 }
 
+CGColorSpaceRef CGColorSpaceCreateCalibratedGray(const CGFloat whitePoint[3], const CGFloat blackPoint[3], CGFloat gamma) {
+    return (CGColorSpaceRef)O2ColorSpaceCreateCalibratedGray(whitePoint, blackPoint, gamma);
+}
+
+CGColorSpaceRef CGColorSpaceCreateCalibratedRGB(const CGFloat whitePoint[3], const CGFloat blackPoint[3], const CGFloat gamma[3],
+                                                const CGFloat matrix[9]) {
+    return (CGColorSpaceRef)O2ColorSpaceCreateCalibratedRGB(whitePoint, blackPoint, gamma, matrix);
+}
+
+CGColorSpaceRef CGColorSpaceCreateLab(const CGFloat whitePoint[3], const CGFloat blackPoint[3], const CGFloat range[4]) {
+    return (CGColorSpaceRef)O2ColorSpaceCreateLab(whitePoint, blackPoint, range);
+}
+
 CGColorSpaceRef CGColorSpaceGetBaseColorSpace(CGColorSpaceRef self) {
     return (CGColorSpaceRef)O2ColorSpaceGetBaseColorSpace((O2ColorSpaceRef)self);
 }
@@ -355,6 +368,8 @@ int32_t CGColorSpaceGetType(CGColorSpaceRef space) {
         typeDeviceGray = 0,
         typeDeviceRGB = 1,
         typeDeviceCMYK = 2,
+        typeCalibratedGray = 3,
+        typeCalibratedRGB = 4,
         typeLab = 5,
         typeProfile = 6,
         typeIndexed = 7,
@@ -376,6 +391,8 @@ int32_t CGColorSpaceGetType(CGColorSpaceRef space) {
     case kCGColorSpaceModelMonochrome:
     case kCGColorSpaceModelRGB:
     case kCGColorSpaceModelCMYK: {
+        if (O2ColorSpaceIsCalibrated((O2ColorSpaceRef) space))
+            return model == kCGColorSpaceModelMonochrome ? typeCalibratedGray : typeCalibratedRGB;
         // A named space or one made from an ICC profile; a device space has neither. A space without
         // a name has ICC data only when it was made from it, so named spaces skip the profile copy.
         if (CGColorSpaceGetName(space) != NULL)
