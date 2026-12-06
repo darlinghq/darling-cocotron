@@ -1,6 +1,7 @@
 /*
- * A CTLine splits an attribute run into CTRuns only where the text needs it: a multi-unit composed character (a
- * surrogate pair, a base with a combining mark) gets a run of its own, and the plain characters around it stay together.
+ * A CTLine splits an attribute run into CTRuns only where the text needs it: a composed character the font has no glyph
+ * for (an emoji surrogate pair in a text font) gets a run of its own, and the plain characters around it stay together;
+ * a base with a combining mark the font has stays in the run.
  * Before, one such character in a run made every character of that run a CTRun of its own, so a source line with a single
  * emoji in a comment became one run per character and its colour and glyph work grew with the line.
  */
@@ -57,9 +58,20 @@ int main(void)
         expect(CTRunGetStringRange(head).length == 2, "the plain characters before the emoji share a run");
         CFRelease(line);
 
+        // A base with a combining mark the font has glyphs for needs no run of its own: the whole line is one run, the mark
+        // takes no advance. Observed on macOS 26.7.3 and Mac OS X 10.14.4 ("abe" U+0301 "cd" in Menlo is one run).
         NSString *accent = @"cafe\u0301 au lait";
+        UniChar accentUnits[2] = { 'e', 0x0301 };
+        CGGlyph accentGlyphs[2] = { 0, 0 };
+        CTFontGetGlyphsForCharacters((CTFontRef) font, accentUnits, accentGlyphs, 2);
         line = lineFor(accent, font);
-        expect(CFArrayGetCount(CTLineGetGlyphRuns(line)) == 3, "text, the accented e, text is three runs");
+        if (accentGlyphs[0] != 0 && accentGlyphs[1] != 0) {
+            expect(CFArrayGetCount(CTLineGetGlyphRuns(line)) == 1, "text with an accented e the font has is one run");
+            expect(near(CTLineGetTypographicBounds(line, NULL, NULL, NULL),
+                        CTLineGetTypographicBounds(lineFor(@"cafe au lait", font), NULL, NULL, NULL)),
+                   "the combining mark takes no advance");
+        } else
+            printf("note: the font has no glyph for U+0301, so the accented e takes a fallback run\n");
         expectRunsTile(line, [accent length], "accent");
         CFRelease(line);
 
