@@ -225,17 +225,26 @@ CGColorSpaceRef CGColorSpaceCreateWithICCData(CFTypeRef data) {
     return NULL;
 }
 
+// QUIRK: the documentation says the profile gives the colour space and the alternate space is used when the profile
+// cannot be used; it does not say what a profile of another component count gives. Here a profile that is not usable
+// (not an ICC profile, or one of a data colour space we do not take) or whose data colour space does not have
+// nComponents components takes the alternate-or-device path below. The range is not used.
+// Test: tests/coregraphics-colorspace-icc-based.c
 CGColorSpaceRef CGColorSpaceCreateICCBased(size_t nComponents, const CGFloat *range,
                                            CGDataProviderRef profile,
                                            CGColorSpaceRef alternate)
 {
-    // ICC profiles are not interpreted, so the profile is treated as an
-    // unsupported one: the alternate space is used, or the device space with
-    // the same number of components when there is no usable alternate.
     if (profile == NULL)
         return NULL;
     if (nComponents != 1 && nComponents != 3 && nComponents != 4)
         return NULL;
+
+    CGColorSpaceRef space = CGColorSpaceCreateWithICCData(profile);
+    if (space != NULL) {
+        if (CGColorSpaceGetNumberOfComponents(space) == nComponents)
+            return space;
+        CGColorSpaceRelease(space);
+    }
 
     if (alternate != NULL &&
         CGColorSpaceGetNumberOfComponents(alternate) == nComponents)
