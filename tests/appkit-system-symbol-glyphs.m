@@ -174,19 +174,12 @@ int main(void) {
         { "rectangle.grid.1x2", 2, 2, { {16, 16}, {16, 8}, {16, 12}, {16, 3} } },
         { "tabbar.top.rectangle", 3, 1, { {16, 13}, {11, 10}, {16, 24}, {16, 20} } },
         { "square.dashed", 4, 1, { {4, 16}, {28, 16}, {16, 4}, {16, 28}, {16, 16} } },
-        { "square.grid.3x3", 4, 2, { {12, 16}, {20, 16}, {16, 12}, {16, 20}, {7, 7}, {16, 16} } },
         { "square.stack.3d.down.right", 3, 3, { {28, 20}, {8, 4}, {4, 10}, {6, 26}, {20, 18}, {28, 4} } },
-        { "doc.on.doc", 3, 3, { {28, 20}, {8, 4}, {4, 10}, {6, 26}, {20, 18}, {28, 4} } },
         { "plus.square.on.square", 3, 2, { {28, 20}, {20, 16}, {17, 20}, {13, 15}, {6, 26} } },
         { "rectangle.on.rectangle.slash", 2, 2, { {16, 16}, {4, 10}, {22, 26}, {6, 12} } },
-        { "document", 2, 1, { {16, 4}, {7, 16}, {16, 16} } },
         { "text.document", 3, 2, { {16, 10}, {16, 16}, {16, 21}, {16, 24}, {3, 16} } },
-        { "document.on.clipboard", 3, 2, { {16, 4}, {7, 16}, {24, 16}, {16, 16}, {3, 16} } },
-        { "italic", 3, 2, { {16, 15}, {12, 26}, {20, 6}, {8, 15}, {8, 3} } },
-        { "underline", 4, 2, { {9, 10}, {22, 10}, {16, 21}, {16, 27}, {16, 10}, {16, 24} } },
         { "textformat.size.larger", 4, 2, { {21, 5}, {14, 26}, {8, 15}, {21, 19}, {5, 5}, {13, 6} } },
         { "textformat.size.smaller", 3, 2, { {11, 5}, {24, 16}, {4, 26}, {25, 5}, {16, 6} } },
-        { "text.alignleft", 3, 2, { {25, 7}, {10, 13}, {25, 19}, {26, 13}, {26, 25} } },
         { "align.horizontal.left", 3, 1, { {20, 10}, {14, 21}, {3, 16}, {26, 21} } },
         { "number", 4, 2, { {12, 5}, {20, 27}, {5, 20}, {26, 12}, {16, 16}, {5, 5} } },
         { "arrow.left.arrow.right", 4, 2, { {16, 11}, {16, 21}, {26, 8}, {6, 24}, {16, 16}, {26, 26} } },
@@ -198,15 +191,10 @@ int main(void) {
         { "arrow.down.circle", 4, 2, { {4, 16}, {28, 16}, {16, 16}, {13, 20}, {10, 10}, {4, 4} } },
         { "arrow.down.to.line", 3, 3, { {16, 10}, {12, 17}, {16, 27}, {6, 6}, {28, 17}, {26, 12} } },
         { "folder.fill", 2, 1, { {16, 20}, {16, 16}, {26, 5} } },
-        { "folder.badge.plus", 3, 2, { {16, 17}, {13, 19}, {4, 18}, {24, 19}, {26, 5} } },
         { "xmark.circle.fill", 3, 2, { {16, 9}, {6, 16}, {26, 16}, {16, 16}, {4, 4} } },
-        { "clock", 4, 2, { {16, 11}, {19, 17}, {4, 16}, {28, 16}, {10, 16}, {22, 10} } },
-        { "lock.open", 4, 2, { {16, 28}, {7, 22}, {11, 12}, {16, 4}, {23, 10}, {16, 10} } },
-        { "target", 3, 2, { {4, 16}, {9, 16}, {16, 16}, {6, 12}, {4, 4} } },
         { "location", 4, 2, { {16, 11}, {22, 16}, {16, 21}, {10, 16}, {6, 26}, {26, 26} } },
         { "applewatch", 6, 2, { {16, 8}, {9, 16}, {12, 5}, {20, 5}, {12, 27}, {20, 27}, {16, 5}, {16, 16} } },
         { "laptopcomputer", 2, 2, { {16, 5}, {16, 22}, {16, 14}, {6, 26} } },
-        { "checkmark.square", 3, 2, { {4, 16}, {13, 19}, {18, 16}, {24, 24}, {16, 8} } },
         { "checkmark.diamond", 3, 2, { {16, 4}, {28, 16}, {18, 16}, {6, 6}, {26, 26} } },
         { "checkmark.seal", 3, 2, { {4, 16}, {28, 16}, {18, 16}, {4, 4}, {22, 22} } },
         { "xmark.diamond", 3, 2, { {16, 4}, {16, 16}, {12, 12}, {6, 6}, {26, 26} } },
@@ -228,6 +216,43 @@ int main(void) {
             }
         }
     }
+    // Names drawn with Adwaita icons (an equivalent icon exists there, so it is used instead of a drawing of our
+    // own). Same row layout as above: ink points, then clear points.
+    static const struct {
+        const char *name;
+        int inkCount, clearCount;
+        int points[6][2];
+    } adwaitaShapes[] = {
+        { "checkmark.square", 1, 1, { {16, 2}, {8, 8} } },                                  // checkbox-checked
+        { "clock", 3, 2, { {16, 2}, {18, 16}, {10, 11}, {20, 22}, {2, 2} } },               // preferences-system-time
+        { "doc.on.doc", 2, 3, { {2, 8}, {20, 28}, {8, 6}, {20, 20}, {26, 4} } },            // edit-copy
+        { "document.on.clipboard", 3, 2, { {16, 2}, {3, 16}, {28, 16}, {16, 16}, {7, 9} } }, // edit-paste
+        { "folder.badge.plus", 3, 3, { {2, 16}, {24, 23}, {24, 29}, {14, 16}, {28, 28}, {28, 2} } }, // folder-new
+        { "square.grid.3x3", 3, 2, { {8, 8}, {16, 16}, {24, 24}, {12, 12}, {2, 2} } },      // view-app-grid
+        { "italic", 2, 2, { {16, 6}, {8, 22}, {14, 20}, {4, 4} } },                         // format-text-italic
+        { "underline", 3, 2, { {16, 27}, {16, 12}, {24, 10}, {16, 18}, {2, 16} } },         // format-text-underline
+        { "text.alignleft", 3, 2, { {16, 3}, {10, 11}, {28, 19}, {28, 11}, {16, 8} } },     // format-justify-left
+        { "target", 3, 2, { {16, 15}, {2, 15}, {16, 2}, {16, 10}, {4, 4} } },               // find-location
+        { "lock.open", 3, 3, { {16, 24}, {10, 6}, {21, 12}, {16, 8}, {4, 8}, {10, 13} } },  // changes-allow
+        { "document", 3, 2, { {5, 16}, {27, 16}, {16, 28}, {16, 16}, {28, 4} } },           // text-x-generic
+    };
+    for (size_t i = 0; i < sizeof(adwaitaShapes) / sizeof(adwaitaShapes[0]); i++) {
+        NSBitmapImageRep *rep = render([NSString stringWithUTF8String: adwaitaShapes[i].name]);
+        if (rep == nil) {
+            fprintf(stderr, "FAIL %s: no image\n", adwaitaShapes[i].name);
+            failures++;
+            continue;
+        }
+        for (int p = 0; p < adwaitaShapes[i].inkCount + adwaitaShapes[i].clearCount; p++) {
+            BOOL inked = p < adwaitaShapes[i].inkCount;
+            int x = adwaitaShapes[i].points[p][0], y = adwaitaShapes[i].points[p][1];
+            if (inked ? !inkAround(rep, x, y) : !clearAround(rep, x, y)) {
+                fprintf(stderr, "FAIL %s: expected %s at (%d, %d)\n", adwaitaShapes[i].name, inked ? "ink" : "no ink", x, y);
+                failures++;
+            }
+        }
+    }
+    CHECK(sameBitmap(render(@"checkmark.square"), render(@"checkmark")));
     CHECK(sameBitmap(render(@"doc.on.doc"), render(@"document.on.document")));
     CHECK(sameBitmap(render(@"plus.square.on.square"), render(@"plus.rectangle.on.rectangle")));
     CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));

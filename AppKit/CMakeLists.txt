@@ -641,6 +641,17 @@ set(AppKit_resources
 	SystemSymbols/preferences-other-symbolic.svg SystemSymbols/preferences-other-symbolic.svg
 	SystemSymbols/view-sort-descending-symbolic.svg SystemSymbols/view-sort-descending-symbolic.svg
 	SystemSymbols/utilities-terminal-symbolic.svg SystemSymbols/utilities-terminal-symbolic.svg
+	SystemSymbols/changes-allow-symbolic.svg SystemSymbols/changes-allow-symbolic.svg
+	SystemSymbols/edit-copy-symbolic.svg SystemSymbols/edit-copy-symbolic.svg
+	SystemSymbols/edit-paste-symbolic.svg SystemSymbols/edit-paste-symbolic.svg
+	SystemSymbols/find-location-symbolic.svg SystemSymbols/find-location-symbolic.svg
+	SystemSymbols/folder-new-symbolic.svg SystemSymbols/folder-new-symbolic.svg
+	SystemSymbols/format-justify-left-symbolic.svg SystemSymbols/format-justify-left-symbolic.svg
+	SystemSymbols/format-text-italic-symbolic.svg SystemSymbols/format-text-italic-symbolic.svg
+	SystemSymbols/format-text-underline-symbolic.svg SystemSymbols/format-text-underline-symbolic.svg
+	SystemSymbols/preferences-system-time-symbolic.svg SystemSymbols/preferences-system-time-symbolic.svg
+	SystemSymbols/text-x-generic-symbolic.svg SystemSymbols/text-x-generic-symbolic.svg
+	SystemSymbols/view-app-grid-symbolic.svg SystemSymbols/view-app-grid-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler

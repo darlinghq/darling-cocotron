@@ -221,14 +221,6 @@ static void drawSquareDashed(NSRect box, CGFloat line) {
     [path stroke];
 }
 
-static void drawSquareGrid(NSRect box, CGFloat line) {
-    strokeBox(box, line);
-    for (int i = 1; i < 3; i++) {
-        strokeLine(box, line, i / 3.0, 0, i / 3.0, 1);
-        strokeLine(box, line, 0, i / 3.0, 1, i / 3.0);
-    }
-}
-
 // Two boxes, the back one drawn only where the front one does not cover it; extra is 1 for a plus in the front
 // box, 2 for a slash over both.
 static void drawOverlap(NSRect box, CGFloat line, int extra) {
@@ -259,32 +251,7 @@ static void drawPage(NSRect box, CGFloat line, int lines) {
         strokeLine(box, line, 0.3, 0.72 - 0.2 * i, 0.7, 0.72 - 0.2 * i);
 }
 
-static void drawPageBlank(NSRect box, CGFloat line) { drawPage(box, line, 0); }
 static void drawPageText(NSRect box, CGFloat line) { drawPage(box, line, 3); }
-
-static void drawClipboard(NSRect box, CGFloat line) {
-    strokeBox(part(box, 0.12, 0, 0.88, 0.88), line);
-    [[NSBezierPath bezierPathWithRoundedRect: part(box, 0.32, 0.8, 0.68, 1) xRadius: line yRadius: line] fill];
-}
-
-static void drawItalic(NSRect box, CGFloat line) {
-    strokeLine(box, line, 0.4, 0.1, 0.6, 0.9);
-    strokeLine(box, line, 0.25, 0.1, 0.5, 0.1);
-    strokeLine(box, line, 0.5, 0.9, 0.75, 0.9);
-}
-
-static void drawUnderline(NSRect box, CGFloat line) {
-    NSBezierPath *path = strokePath(line);
-    [path moveToPoint: at(box, 0.25, 0.95)];
-    [path lineToPoint: at(box, 0.25, 0.5)];
-    [path lineToPoint: at(box, 0.35, 0.32)];
-    [path lineToPoint: at(box, 0.65, 0.32)];
-    [path lineToPoint: at(box, 0.75, 0.5)];
-    [path lineToPoint: at(box, 0.75, 0.95)];
-    [path moveToPoint: at(box, 0.1, 0.08)];
-    [path lineToPoint: at(box, 0.9, 0.08)];
-    [path stroke];
-}
 
 // A capital A spanning the fractions x0 to x1 and height h from the baseline.
 static void strokeLetterA(NSRect box, CGFloat line, CGFloat x0, CGFloat x1, CGFloat height) {
@@ -306,12 +273,6 @@ static void drawSizeLarger(NSRect box, CGFloat line) {
 static void drawSizeSmaller(NSRect box, CGFloat line) {
     strokeLetterA(box, line, 0, 0.6, 0.84);
     strokeLetterA(box, line, 0.64, 1, 0.45);
-}
-
-static void drawAlignLeft(NSRect box, CGFloat line) {
-    static const CGFloat ends[] = { 1.0, 0.62, 1.0, 0.62 };
-    for (int i = 0; i < 4; i++)
-        strokeLine(box, line, 0, 0.86 - 0.24 * i, ends[i], 0.86 - 0.24 * i);
 }
 
 static void drawAlignHorizontalLeft(NSRect box, CGFloat line) {
@@ -408,12 +369,6 @@ static void drawFolderFill(NSRect box, CGFloat line) {
     [path stroke];
 }
 
-static void drawFolderPlus(NSRect box, CGFloat line) {
-    drawFolder(box, line);
-    strokeLine(box, line, 0.5, 0.22, 0.5, 0.52);
-    strokeLine(box, line, 0.35, 0.37, 0.65, 0.37);
-}
-
 // A filled disc with a cross cut out of it (the winding rule makes the cross a hole).
 static void drawXmarkCircleFill(NSRect box, CGFloat line) {
     CGFloat side = MIN(NSWidth(box), NSHeight(box));
@@ -435,40 +390,6 @@ static void drawXmarkCircleFill(NSRect box, CGFloat line) {
     }
     [path closePath];
     [path fill];
-}
-
-static void drawClock(NSRect box, CGFloat line) {
-    CGFloat side = MIN(NSWidth(box), NSHeight(box));
-    NSBezierPath *ring = strokePath(line);
-    [ring appendBezierPathWithOvalInRect: NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side)];
-    [ring stroke];
-    NSBezierPath *hands = strokePath(line);
-    [hands moveToPoint: at(box, 0.5, 0.8)];
-    [hands lineToPoint: at(box, 0.5, 0.5)];
-    [hands lineToPoint: at(box, 0.72, 0.4)];
-    [hands stroke];
-}
-
-// A padlock whose shackle is raised on the right.
-static void drawLockOpen(NSRect box, CGFloat line) {
-    strokeBox(part(box, 0.15, 0, 0.85, 0.55), line);
-    NSBezierPath *shackle = strokePath(line);
-    [shackle moveToPoint: at(box, 0.3, 0.55)];
-    [shackle lineToPoint: at(box, 0.3, 0.75)];
-    [shackle appendBezierPathWithArcWithCenter: at(box, 0.5, 0.75) radius: 0.2 * NSWidth(box)
-                                    startAngle: 180 endAngle: 20 clockwise: YES];
-    [shackle stroke];
-}
-
-// Two rings around a filled dot.
-static void drawTarget(NSRect box, CGFloat line) {
-    CGFloat side = MIN(NSWidth(box), NSHeight(box));
-    NSRect circle = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
-    NSBezierPath *rings = strokePath(line);
-    [rings appendBezierPathWithOvalInRect: circle];
-    [rings appendBezierPathWithOvalInRect: NSInsetRect(circle, side * 0.22, side * 0.22)];
-    [rings stroke];
-    [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(circle, side * 0.4, side * 0.4)] fill];
 }
 
 // A pointer: an arrow head tilted to the upper right with a notch at its base.
@@ -521,7 +442,6 @@ static void drawBadge(NSRect box, CGFloat line, int shape, int mark) {
     }
 }
 
-static void drawCheckSquare(NSRect box, CGFloat line) { drawBadge(box, line, 0, 0); }
 static void drawCheckDiamond(NSRect box, CGFloat line) { drawBadge(box, line, 1, 0); }
 static void drawCheckSeal(NSRect box, CGFloat line) { drawBadge(box, line, 2, 0); }
 static void drawXDiamond(NSRect box, CGFloat line) { drawBadge(box, line, 1, 1); }
@@ -546,25 +466,16 @@ static const struct {
     { "building.columns", drawColumns },
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
-    { "checkmark.square", drawCheckSquare },
-    { "clock", drawClock },
-    { "doc.on.doc", drawOverlapPlain },
-    { "document", drawPageBlank },
-    { "document.on.clipboard", drawClipboard },
-    { "document.on.document", drawOverlapPlain },
     { "eject.fill", drawEjectFill },
     { "folder", drawFolder },
-    { "folder.badge.plus", drawFolderPlus },
     { "folder.fill", drawFolderFill },
     { "globe", drawNetwork },
     { "inset.filled.bottomhalf.rectangle", drawPanelBottom },
     { "inset.filled.bottomthird.square", drawPanelBottomThird },
     { "inset.filled.lefthalf.topright.bottomright.rectangle", drawPanelLeftSplit },
     { "inset.filled.righthalf.rectangle", drawPanelRight },
-    { "italic", drawItalic },
     { "laptopcomputer", drawLaptop },
     { "location", drawLocation },
-    { "lock.open", drawLockOpen },
     { "macbook.and.vision.pro", drawLaptopHeadset },
     { "network", drawNetwork },
     { "number", drawNumber },
@@ -577,15 +488,11 @@ static const struct {
     { "rectangle.topthird.inset.filled", drawPanelTopThird },
     { "safari", drawCompass },
     { "square.dashed", drawSquareDashed },
-    { "square.grid.3x3", drawSquareGrid },
     { "square.stack.3d.down.right", drawOverlapPlain },
     { "tabbar.top.rectangle", drawTabbar },
-    { "target", drawTarget },
-    { "text.alignleft", drawAlignLeft },
     { "text.document", drawPageText },
     { "textformat.size.larger", drawSizeLarger },
     { "textformat.size.smaller", drawSizeSmaller },
-    { "underline", drawUnderline },
     { "xmark.circle.fill", drawXmarkCircleFill },
     { "xmark.diamond", drawXDiamond },
     { "xmark.seal", drawXSeal },
@@ -628,6 +535,7 @@ static const struct {
     { "bubble.left.and.bubble.right", "chat-message-new-symbolic" },
     { "checkmark", "checkbox-checked-symbolic" },
     { "checkmark.circle", "checkbox-checked-symbolic" },
+    { "checkmark.square", "checkbox-checked-symbolic" },
     { "chevron.backward", "go-previous-symbolic" },
     { "chevron.compact.right", "go-next-symbolic" },
     { "chevron.down", "go-down-symbolic" },
@@ -636,13 +544,18 @@ static const struct {
     { "chevron.right", "go-next-symbolic" },
     { "chevron.right.2", "go-next-symbolic" },
     { "chevron.up", "go-up-symbolic" },
+    { "clock", "preferences-system-time-symbolic" },
     { "delete.left", "edit-clear-symbolic" },
     { "doc", "document-new-symbolic" },
     { "doc.badge.gearshape", "preferences-system-symbolic" },
     { "doc.badge.gearshape.fill", "preferences-system-symbolic" },
     { "doc.badge.plus", "document-new-symbolic" },
+    { "doc.on.doc", "edit-copy-symbolic" },
     { "doc.plaintext", "document-new-symbolic" },
     { "doc.text", "document-new-symbolic" },
+    { "document", "text-x-generic-symbolic" },
+    { "document.on.clipboard", "edit-paste-symbolic" },
+    { "document.on.document", "edit-copy-symbolic" },
     { "ellipsis", "view-more-horizontal-symbolic" },
     { "ellipsis.circle", "view-more-horizontal-symbolic" },
     { "ellipsis.rectangle", "view-more-horizontal-symbolic" },
@@ -651,9 +564,10 @@ static const struct {
     { "envelope.open", "mail-read-symbolic" },
     { "exclamationmark.triangle", "dialog-warning-symbolic" },
     { "eye", "view-reveal-symbolic" },
-    { "eyeglasses", "view-reveal-symbolic" },
     { "eye.slash", "view-conceal-symbolic" },
+    { "eyeglasses", "view-reveal-symbolic" },
     { "flag", "emoji-flags-symbolic" },
+    { "folder.badge.plus", "folder-new-symbolic" },
     { "gear", "preferences-system-symbolic" },
     { "gearshape", "preferences-system-symbolic" },
     { "gearshape.2", "preferences-system-symbolic" },
@@ -661,11 +575,13 @@ static const struct {
     { "info", "dialog-information-symbolic" },
     { "info.circle", "dialog-information-symbolic" },
     { "info.circle.fill", "dialog-information-symbolic" },
+    { "italic", "format-text-italic-symbolic" },
     { "link", "insert-link-symbolic" },
     { "list", "view-list-symbolic" },
     { "list.bullet", "view-list-bullet-symbolic" },
     { "list.dash", "view-list-symbolic" },
     { "lock", "system-lock-screen-symbolic" },
+    { "lock.open", "changes-allow-symbolic" },
     { "macwindow.badge.plus", "window-new-symbolic" },
     { "macwindow.stack", "focus-windows-symbolic" },
     { "magnifyingglass", "system-search-symbolic" },
@@ -704,12 +620,15 @@ static const struct {
     { "square.and.pencil", "document-edit-symbolic" },
     { "square.grid.2x2", "view-grid-symbolic" },
     { "square.grid.3x2", "view-grid-symbolic" },
+    { "square.grid.3x3", "view-app-grid-symbolic" },
     { "star", "starred-symbolic" },
     { "star.fill", "starred-symbolic" },
     { "stop", "media-playback-stop-symbolic" },
     { "stop.fill", "media-playback-stop-symbolic" },
     { "tag", "bookmark-new-symbolic" },
+    { "target", "find-location-symbolic" },
     { "terminal", "utilities-terminal-symbolic" },
+    { "text.alignleft", "format-justify-left-symbolic" },
     { "text.book.closed", "user-bookmarks-symbolic" },
     { "text.page", "document-new-symbolic" },
     { "text.quote", "format-text-rich-symbolic" },
@@ -718,6 +637,7 @@ static const struct {
     { "trash.fill", "user-trash-symbolic" },
     { "tray.and.arrow.down", "folder-download-symbolic" },
     { "uiwindow.split.2x1", "view-dual-symbolic" },
+    { "underline", "format-text-underline-symbolic" },
     { "wrench.and.screwdriver", "preferences-other-symbolic" },
     { "xmark", "window-close-symbolic" },
     { "xmark.circle", "window-close-symbolic" },
