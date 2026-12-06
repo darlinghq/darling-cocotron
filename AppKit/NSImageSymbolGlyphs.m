@@ -276,6 +276,7 @@ static const struct {
     { "stop.fill", "media-playback-stop-symbolic" },
     { "tag", "bookmark-new-symbolic" },
     { "terminal", "utilities-terminal-symbolic" },
+    { "terminal.fill", "utilities-terminal-symbolic" },
     { "text.page", "document-new-symbolic" },
     { "text.quote", "format-text-rich-symbolic" },
     { "textformat", "format-text-rich-symbolic" },
