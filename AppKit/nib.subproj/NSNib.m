@@ -27,7 +27,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSToolbar.h>
-#import <Foundation/NSException.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSURL.h>
@@ -85,13 +84,23 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
     return self;
 }
 
-// Only the nib's data is archived; the keyed form of -initWithCoder: reads nothing else.
+// The nib's data and whether it is a keyed archive. A nib archived on macOS also carries
+// NSNibFileIsKeyed next to NSNibFileData (black-box archiving of an NSNib on macOS 10.14.4 and 26.7.3).
 - (void) encodeWithCoder: (NSCoder *) coder {
-    if (![coder allowsKeyedCoding])
-        [NSException raise: NSInvalidArchiveOperationException
-                    format: @"NSNib supports keyed archives only"];
+    BOOL isKeyed = _flags._isKeyed;
+
+    if (![coder allowsKeyedCoding]) {
+        // The unkeyed form -initWithCoder: reads: the data, the keyed flag, then the bundle identifier and
+        // the image and sound lists, which this class does not keep.
+        short keyedFlag = isKeyed;
+        id none = nil;
+
+        [coder encodeValuesOfObjCTypes: "@s@@@@@", &_data, &keyedFlag, &none, &none, &none, &none, &none];
+        return;
+    }
 
     [coder encodeObject: _data forKey: @"NSNibFileData"];
+    [coder encodeBool: isKeyed forKey: @"NSNibFileIsKeyed"];
 }
 
 // Nibs built for newer systems sit next to the plain keyedobjects.nib as keyedobjects-<version>.nib,
