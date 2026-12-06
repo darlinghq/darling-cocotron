@@ -22,10 +22,14 @@
 #import <Foundation/NSException.h>
 #import "NSViewLayoutInternal.h"
 #import <objc/runtime.h>
+#include <float.h>
 
-// The documentation names the constant but not its value. Any value that cannot be a width or a
-// height works, since applications read the constant by its symbol.
-const CGFloat NSGridViewSizeForContent = -1;
+// QUIRK: the constant is the smallest positive normalized float. The documentation names it but
+// not its value. Evidence: black-box observation of the constant, and of the width and height of
+// a new column and row, on macOS 26.1 (tier 2; probe P21 of the research notes, value printed with
+// %g). A new column's width and a new row's height are this value.
+// Test: tests/appkit-grid-view.m (testDefaults, quirk size for content value)
+const CGFloat NSGridViewSizeForContent = FLT_MIN;
 
 @interface NSGridView ()
 - (void) _arrangementChanged;
@@ -330,9 +334,14 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
 @end
 
-// The documentation gives no defaults for a grid view's settings. These are the defaults of this
-// implementation: cells sit at the leading edge of their column and the middle of their row, rows
-// are not baseline aligned, and rows and columns are 6 points apart.
+// QUIRK: the properties of a new grid view read leading and top (placements 2 and 2), no row
+// alignment (1) and 6 points of row and column spacing; those of a new row, column and cell read
+// inherited (0). The documentation gives no defaults. Evidence: black-box observation of the
+// properties of a new grid view, row, column and cell on macOS 26.1 (tier 2; probe P21 of the
+// research notes). Where cells land for those values is implemented from the documented meaning of
+// the placements, not observed.
+// Test: tests/appkit-grid-view.m (testDefaults, quirk defaults), tests/appkit-grid-view-layout.m
+// (testSizesAndPlacements, cells sit at the top of their row)
 static const CGFloat DefaultSpacing = 6;
 
 // The sizes and positions of a grid view's columns and rows, in a coordinate system whose origin is
@@ -489,7 +498,7 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     _gridRows = [[NSMutableArray alloc] init];
     _gridColumns = [[NSMutableArray alloc] init];
     _xPlacement = NSGridCellPlacementLeading;
-    _yPlacement = NSGridCellPlacementCenter;
+    _yPlacement = NSGridCellPlacementTop;
     _rowAlignment = NSGridRowAlignmentNone;
     _rowSpacing = _columnSpacing = DefaultSpacing;
     _naturalSize = NSMakeSize(-1, -1);
@@ -1063,7 +1072,7 @@ static CGFloat SpanLength(const CGFloat *start, const CGFloat *length, NSInteger
                 NSRect area = NSMakeRect(m.left[firstColumn], m.top[firstRow], SpanLength(m.left, m.width, firstColumn, lastColumn),
                                          SpanLength(m.top, m.height, firstRow, lastRow));
                 NSGridCellPlacement x = ResolvePlacement([cell xPlacement], [[cell column] xPlacement], _xPlacement, NSGridCellPlacementLeading);
-                NSGridCellPlacement y = ResolvePlacement([cell yPlacement], [originRow yPlacement], _yPlacement, NSGridCellPlacementCenter);
+                NSGridCellPlacement y = ResolvePlacement([cell yPlacement], [originRow yPlacement], _yPlacement, NSGridCellPlacementTop);
                 NSGridRowAlignment alignment = [cell _rowSpan] == 1 ? ResolveAlignment(cell, originRow, _rowAlignment) : NSGridRowAlignmentNone;
                 CGFloat top = 0, height = natural.height;
 

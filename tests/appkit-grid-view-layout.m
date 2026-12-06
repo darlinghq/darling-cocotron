@@ -2,8 +2,8 @@
 // hidden rows and columns, merged cells, baselines, intrinsic sizes and resizing; the grid view's
 // own intrinsic and fitting size. The expected numbers follow from the documented behavior: a
 // column is as wide as its widest view, a row as high as its highest, laid out from the
-// top-leading corner. The defaults the documentation does not give (spacing 6, leading and center
-// placement) are those of this implementation.
+// top-leading corner. The defaults the documentation does not give (spacing 6, leading and top
+// placement) are those observed on a Mac, marked as quirks in the tests.
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
@@ -96,8 +96,11 @@ static void testSizesAndPlacements(void) {
     expectSize([grid intrinsicContentSize], 86, 56, "intrinsic size: columns 50 + 6 + 30, rows 20 + 6 + 30");
     expectSize([grid fittingSize], 86, 56, "fitting size");
     expectFrame(a, 0, 36, 40, 20, "a at the top-leading corner");
-    expectFrame(b, 56, 41, 30, 10, "b centered in its row");
+    expectFrame(b, 56, 46, 30, 10, "quirk defaults: b at the top of its row");
     expectFrame(c, 0, 0, 50, 30, "c");
+    expectFrame(d, 56, 10, 20, 20, "quirk defaults: d at the top of its row");
+    [grid setYPlacement: NSGridCellPlacementCenter];
+    expectFrame(b, 56, 41, 30, 10, "b centered in its row");
     expectFrame(d, 56, 5, 20, 20, "d centered in its row");
 
     [[grid columnAtIndex: 0] setXPlacement: NSGridCellPlacementTrailing];
@@ -132,6 +135,7 @@ static void testSpacingAndPadding(void) {
     NSView *a = box(40, 20), *b = box(30, 10), *c = box(50, 30), *d = box(20, 20);
     NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ a, b ], @[ c, d ] ]];
 
+    [grid setYPlacement: NSGridCellPlacementCenter];
     [grid setColumnSpacing: 10];
     [grid setRowSpacing: 0];
     expectSize([grid intrinsicContentSize], 90, 50, "spacing changes the size");
@@ -189,6 +193,7 @@ static void testFlipped(void) {
     NSView *a = box(40, 20), *b = box(30, 10), *c = box(50, 30), *d = box(20, 20);
     NSGridView *grid = flippedGrid(@[ @[ a, b ], @[ c, d ] ]);
 
+    [grid setYPlacement: NSGridCellPlacementCenter];
     expectFrame(a, 0, 0, 40, 20, "flipped: a at the top");
     expectFrame(b, 56, 5, 30, 10, "flipped: b");
     expectFrame(c, 0, 26, 50, 30, "flipped: c");

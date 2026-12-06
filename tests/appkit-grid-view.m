@@ -2,6 +2,7 @@
 // columns and cells, adding, inserting, removing and moving rows and columns, merging cells,
 // the settings of rows, columns and cells, and archiving. Layout is in appkit-grid-view-layout.m.
 #import <AppKit/AppKit.h>
+#include <float.h>
 #include <stdio.h>
 
 static int failures;
@@ -76,14 +77,22 @@ static void testDefaults(void) {
     NSGridCell *cell = [grid cellAtColumnIndex: 0 rowIndex: 0];
 
     CHECK([row height] == NSGridViewSizeForContent && [column width] == NSGridViewSizeForContent, "rows and columns are sized for content");
-    CHECK(NSGridViewSizeForContent < 0, "the constant cannot be a size");
+    // quirk: the observed value of the constant (smallest positive normalized float), not 0 or -1
+    CHECK((float) NSGridViewSizeForContent == FLT_MIN, "quirk size for content value: %g", (double) NSGridViewSizeForContent);
     CHECK([row topPadding] == 0 && [row bottomPadding] == 0 && [column leadingPadding] == 0 && [column trailingPadding] == 0, "no padding");
     CHECK(![row isHidden] && ![column isHidden], "not hidden");
     CHECK([row yPlacement] == NSGridCellPlacementInherited && [column xPlacement] == NSGridCellPlacementInherited &&
               [cell xPlacement] == NSGridCellPlacementInherited && [cell yPlacement] == NSGridCellPlacementInherited,
           "rows, columns and cells inherit placements");
     CHECK([row rowAlignment] == NSGridRowAlignmentInherited && [cell rowAlignment] == NSGridRowAlignmentInherited, "rows and cells inherit alignment");
-    CHECK([grid rowSpacing] == 6 && [grid columnSpacing] == 6, "default spacing");
+    // quirk defaults (observed on a Mac): spacing 6, placements leading and top, no row alignment
+    CHECK([grid rowSpacing] == 6 && [grid columnSpacing] == 6, "quirk defaults: spacing");
+    CHECK([grid xPlacement] == NSGridCellPlacementLeading && [grid yPlacement] == NSGridCellPlacementTop && [grid rowAlignment] == NSGridRowAlignmentNone,
+          "quirk defaults: grid placements %ld %ld and alignment %ld", (long) [grid xPlacement], (long) [grid yPlacement], (long) [grid rowAlignment]);
+    CHECK(NSGridCellPlacementInherited == 0 && NSGridCellPlacementNone == 1 && NSGridCellPlacementLeading == 2 && NSGridCellPlacementTrailing == 3 &&
+              NSGridCellPlacementCenter == 4 && NSGridCellPlacementFill == 5 && NSGridRowAlignmentInherited == 0 && NSGridRowAlignmentNone == 1 &&
+              NSGridRowAlignmentFirstBaseline == 2 && NSGridRowAlignmentLastBaseline == 3,
+          "enumeration values");
     CHECK([[cell customPlacementConstraints] count] == 0, "no custom constraints");
     CHECK([NSGridCell emptyContentView] != nil && [NSGridCell emptyContentView] == [NSGridCell emptyContentView], "one shared empty content view");
 
