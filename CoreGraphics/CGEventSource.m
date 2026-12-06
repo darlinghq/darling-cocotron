@@ -385,6 +385,11 @@ CGEventFilterMask CGEventSourceGetLocalEventsFilterDuringSuppressionState(CGEven
     return src->_filters[state];
 }
 
+// How old the window system's state may be when a question about it is answered, in nanoseconds (the same age the
+// backends give the key map they read from the window system), and when the main thread last took it.
+static const uint64_t kHardwareStateMaxAge = 1000000;
+static uint64_t gHardwareStateTime;
+
 // The hardware state of the window system, for the states that follow it.
 static CGSConnection *hardwareStateConnection(CGEventSourceStateID stateID) {
     if (stateID != kCGEventSourceStateCombinedSessionState &&
@@ -392,9 +397,16 @@ static CGSConnection *hardwareStateConnection(CGEventSourceStateID stateID) {
         return nil;
     CGSConnection *connection = _CGSConnectionForID(CGSDefaultConnection);
     // The state is the window system's now, not what the program's event loop has taken so far; a tap's callback has the state
-    // of its event.
-    if (!_CGEventInTapCallback())
-        [connection refreshHardwareState];
+    // of its event. Programs ask in bursts (Carbon's GetKeys() asks for the 128 key codes one after the other, and games do
+    // that in every frame), so the window system is asked at most once in kHardwareStateMaxAge and the questions in
+    // between are answered from what it said then. Only the main thread takes the window system's events.
+    if (!_CGEventInTapCallback() && pthread_main_np()) {
+        uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (gHardwareStateTime == 0 || now - gHardwareStateTime >= kHardwareStateMaxAge) {
+            [connection refreshHardwareState];
+            gHardwareStateTime = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        }
+    }
     return connection;
 }
 
