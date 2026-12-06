@@ -120,7 +120,9 @@ static bool isLineSeparator(UniChar character)
            character == 0x2028 || character == 0x2029;
 }
 
+#if !defined(__ppc__) && !defined(__ppc64__)
 extern uint32_t dyld_get_program_sdk_version(void);
+#endif
 
 // QUIRK: the room a line separator takes in a CTLine differs between macOS versions.
 // - Mac OS X 10.14.4: LF and CR have the advance of the font's space and count as trailing whitespace ("ab\n" in Menlo
@@ -137,8 +139,13 @@ static bool lineSeparatorsHaveMojaveMetrics(void)
 {
     static int mojave = -1; // computed once; every thread computes the same value
 
+#if defined(__ppc__) || defined(__ppc64__)
+    // a PowerPC program was built against an SDK of Mac OS X 10.5 or older
+    mojave = 1;
+#else
     if (mojave < 0)
         mojave = dyld_get_program_sdk_version() < 0x000a0f00;
+#endif
     return mojave != 0;
 }
 
