@@ -299,7 +299,18 @@ int main(void) {
         mainWin->_enablePrec = NO;   CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == app, "prec 9");
         app->_enablePrec = NO;       CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == appDel, "prec 10");
         appDel->_enablePrec = NO;    CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == appNext1, "prec 11");
-        appNext1->_enablePrec = NO; curDoc->_enablePrec = docCtrl->_enablePrec = NO; docCtrl->_overrideCurrentDocument = nil;
+        appNext1->_enablePrec = NO;  CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == curDoc, "prec 12 current document");
+        curDoc->_enablePrec = NO;    CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == docCtrl, "prec 13 document controller");
+        // The documents, the delegates and the controllers are asked for the action itself; their supplemental targets are not consulted.
+        CHECK([app targetForAction: @selector(actWinDelSupp:) to: nil from: sender] == nil &&
+              [app targetForAction: @selector(actWCSupp:) to: nil from: sender] == nil &&
+              [app targetForAction: @selector(actWinDocSupp:) to: nil from: sender] == nil &&
+              [app targetForAction: @selector(actAppDelSupp:) to: nil from: sender] == nil &&
+              [app targetForAction: @selector(actCurDocSupp:) to: nil from: sender] == nil &&
+              [app targetForAction: @selector(actDocCtrlSupp:) to: nil from: sender] == nil, "no supplemental targets below the responders");
+        CHECK([app targetForAction: @selector(actCurDocDirect:) to: nil from: sender] == curDoc &&
+              [app targetForAction: @selector(actDocCtrlDirect:) to: nil from: sender] == docCtrl, "current document and document controller direct");
+        docCtrl->_enablePrec = NO; docCtrl->_overrideCurrentDocument = nil;
 
         midView->_suppCalls = 0; keyWin->_suppCallsForWindowAction = 0;
         CHECK([app targetForAction: @selector(actFirstPrec:) to: nil from: sender] == firstView, "direct beats supp");
@@ -316,6 +327,50 @@ int main(void) {
         CHECK([app targetForAction: @selector(actMainOnly:) to: nil from: sender] == mainWin && [app targetForAction: @selector(actMainOnly:)] == mainWin, "main & 1-arg");
         CHECK([app sendAction: @selector(actFirstSupp:) to: nil from: sender] && firstSupp->_callCount == 1 && firstSupp->_lastSender == sender, "send first supp");
 
+
+        // 4b. The main window is searched like the key window when it is another window, or when there is no key window:
+        // its first responder chain, then the window, its controller, its delegate and the controller's document.
+        {
+            ProbeWindow *kw2 = makeProbeWindow(), *mw2 = makeProbeWindow();
+            ProbeWindowDelegate *mDel = [[[ProbeWindowDelegate alloc] init] autorelease];
+            ProbeWindowController *mWC = [[[ProbeWindowController alloc] initWithWindow: mw2] autorelease];
+            ProbeDocument *mDoc = [[[ProbeDocument alloc] init] autorelease];
+            [mWC setDocument: mDoc]; [mw2 setDelegate: mDel];
+            PrecedenceView *mFirst = [[[PrecedenceView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+            [[mw2 contentView] addSubview: mFirst];
+            CHECK([mw2 makeFirstResponder: mFirst], "main window first responder");
+            mFirst->_enablePrec = mw2->_enablePrec = mWC->_enablePrec = mDel->_enablePrec = mDoc->_enablePrec = YES;
+            app->_enablePrec = appDel->_enablePrec = docCtrl->_enablePrec = YES;
+            ActionReceiver *mSupp = [[[ActionReceiver alloc] init] autorelease];
+            mWC->_suppTarget = mSupp;
+            for (int mode = 0; mode < 3; mode++) {
+                // 0: another window is key, 1: no key window, 2: the main window is the key window
+                app->_overrideKeyWindow = mode == 0 ? kw2 : mode == 1 ? nil : mw2;
+                app->_overrideMainWindow = mw2;
+                mFirst->_enablePrec = mw2->_enablePrec = mWC->_enablePrec = mDel->_enablePrec = mDoc->_enablePrec = YES;
+                // the window controller is in the main window's chain, and its supplemental target is still not consulted
+                CHECK([app targetForAction: @selector(actWCSupp:) to: nil from: sender] == nil, "main %d no supplemental target of the controller", mode);
+                CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == mFirst, "main %d first responder", mode);
+                mFirst->_enablePrec = NO;
+                CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == mw2, "main %d window", mode);
+                mw2->_enablePrec = NO;
+                CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == mWC, "main %d window controller", mode);
+                mWC->_enablePrec = NO;
+                CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == mDel, "main %d delegate", mode);
+                mDel->_enablePrec = NO;
+                CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == mDoc, "main %d document", mode);
+                mDoc->_enablePrec = NO;
+                CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == app, "main %d application", mode);
+            }
+            // the key window is searched before the main window
+            app->_overrideKeyWindow = kw2; kw2->_enablePrec = YES; mFirst->_enablePrec = YES;
+            CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == kw2, "key window before main window");
+            kw2->_enablePrec = NO; mFirst->_enablePrec = NO;
+            app->_enablePrec = appDel->_enablePrec = docCtrl->_enablePrec = NO;
+            app->_overrideKeyWindow = keyWin; app->_overrideMainWindow = mainWin;
+            [mw2 setDelegate: nil]; [mWC setWindow: nil]; [mWC setDocument: nil];
+            [kw2 release]; [mw2 release];
+        }
 
         // 5. Broken/nil firstResponder, non-responding supp / supp == self, deep chain (>260), and cycles
         ProbeResponder *badSupp = [[[ProbeResponder alloc] init] autorelease], *badSuppNext = [[[ProbeResponder alloc] init] autorelease];
