@@ -135,6 +135,7 @@ static void testSpacingAndPadding(void) {
     [grid setColumnSpacing: 10];
     [grid setRowSpacing: 0];
     expectSize([grid intrinsicContentSize], 90, 50, "spacing changes the size");
+    expectFrame(b, 60, 41, 30, 10, "a spacing change places the views at once, before the grid view is resized");
     fit(grid);
     expectFrame(a, 0, 30, 40, 20, "a");
     expectFrame(b, 60, 35, 30, 10, "second column starts after the first and the spacing");
@@ -319,6 +320,23 @@ static void testContentChanges(void) {
     CHECK([three numberOfRows] == 1 && [three numberOfColumns] == 1, "the row that failed to take its view is gone again");
     [three addRowWithViews: @[ box(5, 5) ]];
     CHECK([three numberOfRows] == 2, "a grid view stays usable after the exception");
+    raised = NO;
+    @try {
+        [three addRowWithViews: @[ box(2, 2), c ]];
+    } @catch (NSException *exception) {
+        raised = [[exception name] isEqualToString: NSInvalidArgumentException];
+    }
+    CHECK(raised && [three numberOfRows] == 2 && [three numberOfColumns] == 1, "a failed row insert also takes back the columns it added: %ld x %ld",
+          (long) [three numberOfColumns], (long) [three numberOfRows]);
+    raised = NO;
+    @try {
+        [three insertColumnAtIndex: 0 withViews: @[ box(1, 1), c ]];
+    } @catch (NSException *exception) {
+        raised = [[exception name] isEqualToString: NSInvalidArgumentException];
+    }
+    CHECK(raised && [three numberOfRows] == 2 && [three numberOfColumns] == 1, "a failed column insert leaves the grid as it was");
+    CHECK([[three cellAtColumnIndex: 0 rowIndex: 0] contentView] == c && [[three cellAtColumnIndex: 0 rowIndex: 1] contentView] != nil,
+          "and its cells hold their views");
 
     NSView *wrapper = box(30, 30), *inner = box(5, 5);
     [wrapper addSubview: inner];
