@@ -365,14 +365,26 @@ static void drawTurn(NSRect box, CGFloat line, int direction) {
 static void drawTurnDownRight(NSRect box, CGFloat line) { drawTurn(box, line, 1); }
 static void drawTurnDownLeft(NSRect box, CGFloat line) { drawTurn(box, line, -1); }
 
+// An arrow that runs right, then turns down.
+static void drawTurnRightDown(NSRect box, CGFloat line) {
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, 0.05, 0.9)];
+    [path lineToPoint: at(box, 0.7, 0.9)];
+    [path lineToPoint: at(box, 0.7, 0.1)];
+    [path stroke];
+    arrowHead(box, line, 0.7, 0.1, 0, -1, 0.22);
+}
+
 // A circle (dashed when dotted) with an arrow up or down in it.
 static void drawCircleArrow(NSRect box, CGFloat line, int direction, BOOL dotted) {
     CGFloat side = MIN(NSWidth(box), NSHeight(box));
     NSRect circle = NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
     NSBezierPath *ring = strokePath(line);
-    CGFloat dash[] = { line, line * 1.5 };
-    if (dotted)
+    CGFloat dash[] = { line * 1.5, line * 1.5 };
+    if (dotted) {
+        [ring setLineCapStyle: NSButtLineCapStyle];
         [ring setLineDash: dash count: 2 phase: 0];
+    }
     [ring appendBezierPathWithOvalInRect: circle];
     [ring stroke];
     strokeLine(circle, line, 0.5, 0.25, 0.5, 0.75);
@@ -413,7 +425,7 @@ static void drawXmarkCircleFill(NSRect box, CGFloat line) {
     [path setWindingRule: NSEvenOddWindingRule];
     [path appendBezierPathWithOvalInRect: circle];
     for (int i = 0; i < 12; i++) {
-        // The plus turned a quarter of a right angle, 0.06 of the diameter to a unit.
+        // The plus turned by 45 degrees, 0.06 of the diameter to a unit.
         CGFloat x = (cross[i][0] - cross[i][1]) * 0.7071, y = (cross[i][0] + cross[i][1]) * 0.7071;
         NSPoint point = at(circle, 0.5 + x * 0.06, 0.5 + y * 0.06);
         if (i == 0)
@@ -527,7 +539,7 @@ static const struct {
     { "arrow.left.arrow.right", drawArrowsLeftRight },
     { "arrow.turn.down.left", drawTurnDownLeft },
     { "arrow.turn.down.right", drawTurnDownRight },
-    { "arrow.turn.right.down", drawTurnDownRight },
+    { "arrow.turn.right.down", drawTurnRightDown },
     { "arrow.up.arrow.down", drawArrowsUpDown },
     { "arrow.up.circle", drawCircleArrowUp },
     { "arrow.up.circle.dotted", drawCircleArrowUpDotted },
