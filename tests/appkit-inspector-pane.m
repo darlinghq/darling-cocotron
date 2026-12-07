@@ -219,7 +219,9 @@ static void test_bound_popups_in_a_grid_follow_the_model(void) {
 
     settings.modes = [NSArray arrayWithObjects: @"One", @"Two", nil];
     CHECK([byIndex numberOfItems] == 2);
-    CHECK([byValue numberOfItems] == 2);
+    // The bound value ("Debug") is not among the new titles; the pop-up keeps an item for it (see
+    // appkit-popup-button-content-bindings.m, test_quirk_unmatched_selection_gets_an_item), so only the titles are checked.
+    CHECK([byValue indexOfItemWithTitle: @"One"] >= 0 && [byValue indexOfItemWithTitle: @"Two"] >= 0);
 
     [byIndex unbind: NSSelectedIndexBinding];
     [byValue unbind: NSSelectedValueBinding];
