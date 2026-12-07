@@ -378,10 +378,14 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
 @property(class, readonly) NSUInteger pressedMouseButtons;
 @property(class, readonly) NSTimeInterval doubleClickInterval;
 
+#if __BLOCKS__
 + (nullable id) addLocalMonitorForEventsMatchingMask: (NSEventMask) mask
                                     handler: (NSEvent *_Nullable (^)(NSEvent *_Nonnull event)) block;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 + (nullable id) addGlobalMonitorForEventsMatchingMask: (NSEventMask) mask
                                       handler: (void (^)(NSEvent *_Nonnull event)) block;
+#endif /* __BLOCKS__ */
 + (void) removeMonitor: (id) eventMonitor;
 + (void) setMouseCoalescingEnabled: (BOOL) flag;
 + (BOOL) isMouseCoalescingEnabled;

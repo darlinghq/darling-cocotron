@@ -629,8 +629,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (NSSize) convertSizeToBacking: (NSSize) size;
 - (NSSize) convertSizeFromBacking: (NSSize) size;
 
+#if __BLOCKS__
 - (void) beginSheet: (NSWindow *) sheet
         completionHandler: (void (^)(NSInteger returnCode)) handler;
+#endif /* __BLOCKS__ */
 - (void) endSheet: (NSWindow *) sheet;
 - (void) endSheet: (NSWindow *) sheet returnCode: (NSInteger) returnCode;
 
@@ -867,8 +869,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 @property(readonly, copy) NSArray<__kindof NSWindow *> *sheets;
 // A critical sheet is presented like any other sheet; there is no separate
 // queue for it.
+#if __BLOCKS__
 - (void) beginCriticalSheet: (NSWindow *) sheetWindow
           completionHandler: (void (^_Nullable)(NSModalResponse returnCode)) handler;
+#endif /* __BLOCKS__ */
 
 // The window's own appearance, else the source's, else the application's.
 // Resetting to nil makes the application the source.
@@ -897,10 +901,12 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // Takes events matching the mask from the event queue in the given mode and
 // passes them to the handler until it sets *stop. When no event arrives for
 // `timeout` seconds the handler is called with a nil event.
+#if __BLOCKS__
 - (void) trackEventsMatchingMask: (NSEventMask) mask
                          timeout: (NSTimeInterval) timeout
                             mode: (NSRunLoopMode) mode
                          handler: (void (^)(NSEvent *_Nullable event, BOOL *stop)) trackingHandler;
+#endif /* __BLOCKS__ */
 
 @end
 
