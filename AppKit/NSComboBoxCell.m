@@ -295,32 +295,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) addItemWithObjectValue: (id) object {
     [_objectValues addObject: object];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) addItemsWithObjectValues: (NSArray *) objects {
     [_objectValues addObjectsFromArray: objects];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) removeAllItems {
     [_objectValues removeAllObjects];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) removeItemAtIndex: (NSInteger) index {
     [_objectValues removeObjectAtIndex: index];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) removeItemWithObjectValue: value {
     [_objectValues removeObject: value];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) insertItemWithObjectValue: (id) object atIndex: (NSInteger) index {
     [_objectValues insertObject: object atIndex: index];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (NSInteger) indexOfSelectedItem {

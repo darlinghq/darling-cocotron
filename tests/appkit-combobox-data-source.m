@@ -75,6 +75,8 @@ static NSComboBox *makeBox(Words *words) {
     return box;
 }
 
+// GUESS: the references do not say what itemObjectValueAtIndex: and indexOfItemWithObjectValue: answer with a data source;
+// they answer from it here, as numberOfItems does (documented to ask the data source).
 static void test_items_come_from_the_data_source(void) {
     Words *words = [[Words new] autorelease];
     NSComboBox *box = makeBox(words);
