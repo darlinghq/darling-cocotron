@@ -128,7 +128,7 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
                    name: _NSColorWellDidBecomeExclusiveNotification
                  object: nil];
 
-    [self registerForDraggedTypes: @[ NSColorPboardType ]];
+    [self registerForDraggedTypes: [NSArray arrayWithObject: NSColorPboardType]];
 
     return self;
 }
@@ -145,7 +145,7 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
                selector: @selector(colorWellDidBecomeExclusive:)
                    name: _NSColorWellDidBecomeExclusiveNotification
                  object: nil];
-    [self registerForDraggedTypes: @[ NSColorPboardType ]];
+    [self registerForDraggedTypes: [NSArray arrayWithObject: NSColorPboardType]];
 }
 
 // The property starts as NSColorWellStyleDefault (the side storage starts zeroed) and any value is stored, one that

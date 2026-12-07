@@ -21,16 +21,16 @@ static NSMutableDictionary *mountedVolumes;
 static NSDictionary *volumeInfo(DADiskRef disk)
 {
     NSDictionary *description = [(NSDictionary *) DADiskCopyDescription(disk) autorelease];
-    NSURL *url = description[(NSString *) kDADiskDescriptionVolumePathKey];
+    NSURL *url = [description objectForKey: (NSString *) kDADiskDescriptionVolumePathKey];
     if (url == nil)
         return nil;
     NSString *path = [url path];
-    NSString *name = description[(NSString *) kDADiskDescriptionVolumeNameKey] ?: [path lastPathComponent];
-    return @{
-        @"NSDevicePath": path,
-        NSWorkspaceVolumeURLKey: [NSURL fileURLWithPath: path isDirectory: YES],
-        NSWorkspaceVolumeLocalizedNameKey: name,
-    };
+    NSString *name = [description objectForKey: (NSString *) kDADiskDescriptionVolumeNameKey] ?: [path lastPathComponent];
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        path, @"NSDevicePath",
+        [NSURL fileURLWithPath: path isDirectory: YES], NSWorkspaceVolumeURLKey,
+        name, NSWorkspaceVolumeLocalizedNameKey,
+    nil];
 }
 
 static NSString *diskKey(DADiskRef disk)
@@ -47,9 +47,9 @@ static void post(NSNotificationName name, NSDictionary *info)
 static void diskMounted(DADiskRef disk, NSDictionary *info, BOOL announce)
 {
     NSString *key = diskKey(disk);
-    if (key == nil || mountedVolumes[key] != nil)
+    if (key == nil || [mountedVolumes objectForKey: key] != nil)
         return;
-    mountedVolumes[key] = info;
+    [mountedVolumes setObject: info forKey: key];
     if (announce)
         post(NSWorkspaceDidMountNotification, info);
 }
@@ -57,7 +57,7 @@ static void diskMounted(DADiskRef disk, NSDictionary *info, BOOL announce)
 static void diskUnmounted(DADiskRef disk)
 {
     NSString *key = diskKey(disk);
-    NSDictionary *info = key ? [[mountedVolumes[key] retain] autorelease] : nil;
+    NSDictionary *info = key ? [[[mountedVolumes objectForKey: key] retain] autorelease] : nil;
     if (info == nil)
         return;
     [mountedVolumes removeObjectForKey: key];
@@ -71,7 +71,7 @@ static void diskAppeared(DADiskRef disk, void *context)
         if (info == nil)
             return;
         NSDictionary *description = [(NSDictionary *) DADiskCopyDescription(disk) autorelease];
-        NSNumber *appeared = description[@"DAAppearanceTime"];
+        NSNumber *appeared = [description objectForKey: @"DAAppearanceTime"];
         diskMounted(disk, info, appeared != nil && [appeared doubleValue] >= startTime);
     }
 }
@@ -98,7 +98,7 @@ static DADissenterRef unmountApproval(DADiskRef disk, void *context)
 {
     @autoreleasepool {
         NSString *key = diskKey(disk);
-        NSDictionary *info = (key ? mountedVolumes[key] : nil) ?: volumeInfo(disk);
+        NSDictionary *info = (key ? [mountedVolumes objectForKey: key] : nil) ?: volumeInfo(disk);
         if (info != nil)
             post(NSWorkspaceWillUnmountNotification, info);
     }

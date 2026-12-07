@@ -384,7 +384,7 @@ static int compareFontPatterns(const void *a, const void *b) {
 {
     familyName = [self substituteFamilyName: familyName];
     if (familyName == nil) {
-        return @[];
+        return [NSArray array];
     }
     FcPattern *pat = FcPatternCreate();
     FcPatternAddString(pat, FC_FAMILY,

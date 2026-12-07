@@ -91,20 +91,20 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
         [current performSelectorOnMainThread: @selector(_postScreenParametersChanged)
                                   withObject: nil
                                waitUntilDone: NO
-                                       modes: @[ NSRunLoopCommonModes ]];
+                                       modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 @implementation NSDisplay
 
 + (void) initialize {
     if (self == [NSDisplay class]) {
-        NSDictionary *map = @{
-            @"LeftControl" : @"Command",
-            @"LeftAlt" : @"Alt",
-            @"RightControl" : @"Control",
-            @"RightAlt" : @"Alt"
-        };
-        NSDictionary *modifierMapping = @{@"NSModifierFlagMapping" : map};
+        NSDictionary *map = [NSDictionary dictionaryWithObjectsAndKeys:
+            @"Command", @"LeftControl",
+            @"Alt", @"LeftAlt",
+            @"Control", @"RightControl",
+            @"Alt", @"RightAlt", nil
+        ];
+        NSDictionary *modifierMapping = [NSDictionary dictionaryWithObject: map forKey: @"NSModifierFlagMapping"];
 
         [[NSUserDefaults standardUserDefaults]
                 registerDefaults: modifierMapping];
@@ -640,7 +640,7 @@ static CGFloat CursorRenderScale(void) {
 {
     NSDictionary *modmap = [[NSUserDefaults standardUserDefaults]
             dictionaryForKey: @"NSModifierFlagMapping"];
-    NSString *remap = modmap[key];
+    NSString *remap = [modmap objectForKey: key];
 
     if ([remap isEqualToString: @"Command"])
         return NSCommandKeyMask;

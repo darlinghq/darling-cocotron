@@ -179,7 +179,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
 }
 
 - (NSArray *) coalescedTouchesForTouch: (id) touch {
-    return @[];
+    return [NSArray array];
 }
 
 // The state queries are CoreGraphics', whose decoders of the window system's input hold it: the location of an

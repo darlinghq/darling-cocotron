@@ -425,7 +425,7 @@ static NSString *extensionForAllowedType(NSString *type) {
         NSString *target = [[path stringByDeletingLastPathComponent]
                 stringByAppendingPathComponent:
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];
-        if (![self _validatePaths: @[ target ]])
+        if (![self _validatePaths: [NSArray arrayWithObject: target]])
             return;
         [self _setFilename: target];
     }

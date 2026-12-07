@@ -2197,15 +2197,15 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                     if (width * height <= 16 * 1024 * 1024 / 4 &&
                         NS_EXTRA(NSImage, self)->_cacheMode != NSImageCacheNever &&
                         [NSGraphicsContext currentContext] != nil) {
-                        drawingCacheKey = @[
+                        drawingCacheKey = [NSArray arrayWithObjects:
                             uncached, [NSGraphicsContext currentContext],
                             [NSValue valueWithRect: source], [NSValue valueWithRect: rect],
                             [NSValue valueWithSize: [self size]],
                             [NSValue valueWithSize: uncachedSize],
-                            @(destination.a), @(destination.b), @(destination.c),
-                            @(destination.d), @(destination.tx), @(destination.ty),
-                            @(NS_EXTRA(NSImage, self)->_isFlipped), NS_EXTRA(NSImage, self)->_backgroundColor ?: (id)[NSNull null],
-                            [NSAppearance currentAppearance] ?: (id)[NSNull null]
+                            [NSNumber numberWithDouble: destination.a], [NSNumber numberWithDouble: destination.b], [NSNumber numberWithDouble: destination.c],
+                            [NSNumber numberWithDouble: destination.d], [NSNumber numberWithDouble: destination.tx], [NSNumber numberWithDouble: destination.ty],
+                            [NSNumber numberWithBool: (NS_EXTRA(NSImage, self)->_isFlipped)], NS_EXTRA(NSImage, self)->_backgroundColor ?: (id)[NSNull null],
+                            [NSAppearance currentAppearance] ?: (id)[NSNull null], nil
                         ];
                         cachedRep = [[self _drawingHandlerCache]
                                 representationForKey: drawingCacheKey];
@@ -2223,9 +2223,9 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                 NS_EXTRA(NSImage, self)->_cacheMode != NSImageCacheNever &&
                 cachedSize.width * cachedSize.height * windowScale * windowScale <= 16 * 1024 * 1024 / 4) {
                 // What else changes the pixels (flipping, background, representations, size) clears the cache.
-                drawingCacheKey = @[
-                    uncached, @([(NSPDFImageRep *)uncached currentPage]), [NSValue valueWithRect: source],
-                    [NSValue valueWithSize: uncachedSize], @(windowScale)
+                drawingCacheKey = [NSArray arrayWithObjects:
+                    uncached, [NSNumber numberWithInt: ([(NSPDFImageRep *)uncached currentPage])], [NSValue valueWithRect: source],
+                    [NSValue valueWithSize: uncachedSize], [NSNumber numberWithDouble: windowScale], nil
                 ];
                 cachedRep = [[self _drawingHandlerCache] representationForKey: drawingCacheKey];
             }

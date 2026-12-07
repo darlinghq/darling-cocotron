@@ -890,7 +890,7 @@ static NSSet *fontAttributeKeys(void) {
                                    error: (NSError **) error
 {
     if ([[attributes objectForKey: NSDocumentTypeDocumentAttribute] isEqualToString: NSRTFDTextDocumentType]) {
-        NSFileWrapper *directory = [[[NSFileWrapper alloc] initDirectoryWithFileWrappers: @{}] autorelease];
+        NSFileWrapper *directory = [[[NSFileWrapper alloc] initDirectoryWithFileWrappers: [NSDictionary dictionary]] autorelease];
         NSData *rtf = [NSRichTextWriter dataWithAttributedString: self
                                                            range: range
                                              attachmentDirectory: directory];

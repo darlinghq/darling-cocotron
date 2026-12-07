@@ -190,27 +190,27 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
     NSBundle *bundle = [NSBundle bundleForClass: [NSSavePanel class]];
     NSString *home = NSHomeDirectory();
     NSMutableArray *places = [NSMutableArray array];
-    [places addObject: @{@"title" : NSUserName(), @"path" : home}];
-    NSArray *names = @[ @"Desktop", @"Documents", @"Downloads" ];
+    [places addObject: [NSDictionary dictionaryWithObjectsAndKeys: NSUserName(), @"title", home, @"path", nil]];
+    NSArray *names = [NSArray arrayWithObjects: @"Desktop", @"Documents", @"Downloads", nil];
     for (NSString *name in names) {
         NSString *path = [home stringByAppendingPathComponent: name];
         BOOL isDirectory = NO;
         if ([manager fileExistsAtPath: path isDirectory: &isDirectory] &&
             isDirectory)
-            [places addObject: @{
-                @"title" : NSLocalizedStringFromTableInBundle(
-                        name, nil, bundle, @"A favorite folder in a file panel"),
-                @"path" : path
-            }];
+            [places addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                NSLocalizedStringFromTableInBundle(
+                        name, nil, bundle, @"A favorite folder in a file panel"), @"title",
+                path, @"path", nil
+            ]];
     }
     if ([manager fileExistsAtPath: @"/Applications"])
-        [places addObject: @{
-            @"title" : NSLocalizedStringFromTableInBundle(
+        [places addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+            NSLocalizedStringFromTableInBundle(
                     @"Applications", nil, bundle,
-                    @"A favorite folder in a file panel"),
-            @"path" : @"/Applications"
-        }];
-    [places addObject: @{@"title" : @"/", @"path" : @"/"}];
+                    @"A favorite folder in a file panel"), @"title",
+            @"/Applications", @"path", nil
+        ]];
+    [places addObject: [NSDictionary dictionaryWithObjectsAndKeys: @"/", @"title", @"/", @"path", nil]];
     return places;
 }
 
@@ -276,7 +276,7 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
     [_forwardButton setToolTip: NSLocalizedStringFromTableInBundle(
                                         @"Forward", nil, bundle,
                                         @"The forward button of a file panel")];
-    for (NSButton *button in @[ _backButton, _forwardButton ]) {
+    for (NSButton *button in [NSArray arrayWithObjects: _backButton, _forwardButton, nil]) {
         // A new button is titled "Button"; these show only their image.
         [button setTitle: @""];
         [button setBezelStyle: NSRoundedBezelStyle];
@@ -416,10 +416,10 @@ static CGFloat accessoryAreaBottom(void) {
         return [_accessory frame].size;
     BOOL pinned = [[_accessoryHost constraints] containsObject: _hostWidth];
     if (pinned)
-        [_accessoryHost removeConstraints: @[ _hostWidth, _hostHeight ]];
+        [_accessoryHost removeConstraints: [NSArray arrayWithObjects: _hostWidth, _hostHeight, nil]];
     NSSize fitting = [_accessory fittingSize];
     if (pinned)
-        [_accessoryHost addConstraints: @[ _hostWidth, _hostHeight ]];
+        [_accessoryHost addConstraints: [NSArray arrayWithObjects: _hostWidth, _hostHeight, nil]];
     return fitting.width > 0 && fitting.height > 0 ? fitting : [_accessory frame].size;
 }
 
@@ -504,7 +504,7 @@ static CGFloat accessoryAreaBottom(void) {
                 [_hostWidth setConstant: wanted.width];
                 [_hostHeight setConstant: wanted.height];
                 if (![[_accessoryHost constraints] containsObject: _hostWidth])
-                    [_accessoryHost addConstraints: @[ _hostWidth, _hostHeight ]];
+                    [_accessoryHost addConstraints: [NSArray arrayWithObjects: _hostWidth, _hostHeight, nil]];
             }
             [_accessoryHost setAutoresizingMask: NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin];
             [self _placeViews];
@@ -584,14 +584,14 @@ static CGFloat accessoryAreaBottom(void) {
             [_accessoryHost addSubview: view];
             if ([self _accessoryUsesConstraints]) {
                 // pin the view's corner, and its size once it is known, so that the constraint engine has nothing else to decide
-                NSArray *pins = @[
+                NSArray *pins = [NSArray arrayWithObjects:
                     [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeLeading
                                                  relatedBy: NSLayoutRelationEqual toItem: _accessoryHost
                                                  attribute: NSLayoutAttributeLeading multiplier: 1 constant: 0],
                     [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTop
                                                  relatedBy: NSLayoutRelationEqual toItem: _accessoryHost
                                                  attribute: NSLayoutAttributeTop multiplier: 1 constant: 0],
-                ];
+                nil];
                 // owned here: they are in the host's constraints only while the view is shown
                 _hostWidth = [[NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeWidth
                                                            relatedBy: NSLayoutRelationEqual toItem: nil

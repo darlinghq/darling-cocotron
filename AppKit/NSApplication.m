@@ -616,7 +616,7 @@ static NSMutableArray *pendingOpenURLs = nil;
                                               showPrintPanels:)]) {
         [_delegate application: self
                     printFiles: paths
-                  withSettings: @{}
+                  withSettings: [NSDictionary dictionary]
                showPrintPanels: YES];
     } else if ([_delegate respondsToSelector: @selector(application:printFile:)]) {
         for (NSString *path in paths)
@@ -785,7 +785,7 @@ static NSMutableArray *pendingOpenURLs = nil;
 
 // Whether the main bundle declares an application without a Dock presence (LSUIElement or LSBackgroundOnly).
 static BOOL bundleIsFaceless(NSDictionary *info) {
-    for (NSString *key in @[ @"LSUIElement", @"LSBackgroundOnly" ]) {
+    for (NSString *key in [NSArray arrayWithObjects: @"LSUIElement", @"LSBackgroundOnly", nil]) {
         id value = [info objectForKey: key];
         if ([value respondsToSelector: @selector(boolValue)] && [value boolValue])
             return YES;
@@ -2513,7 +2513,7 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
         // keybinding, afaik NSApp doesn't respond to any other
         // doCommandBySelectors...
         if ([event type] == NSKeyDown && window == [session modalWindow])
-            [self interpretKeyEvents: @[ event ]];
+            [self interpretKeyEvents: [NSArray arrayWithObject: event]];
 
         if (isModalWindowOrItsSheet(window, [session modalWindow]) || [window worksWhenModal])
             [self sendEvent: event];
@@ -2587,17 +2587,17 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 
 - (NSModalResponse) runModalForWindow: (NSWindow *) window {
     NSMutableDictionary *values = [NSMutableDictionary dictionary];
-    values[@"NSWindow"] = window;
+    [values setObject: window forKeyedSubscript: @"NSWindow"];
 
     [self performSelectorOnMainThread: @selector(_mainThreadRunModalForWindow:)
                            withObject: values
                         waitUntilDone: YES
-                                modes: @[
+                                modes: [NSArray arrayWithObjects:
                                     NSDefaultRunLoopMode,
-                                    NSModalPanelRunLoopMode
+                                    NSModalPanelRunLoopMode, nil
                                 ]];
 
-    NSNumber *result = values[@"result"];
+    NSNumber *result = [values objectForKey: @"result"];
 
     return [result integerValue];
 }
@@ -2677,7 +2677,7 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
         NSInteger count = [_windows count];
 
         while (--count >= 0) {
-            NSWindow *check = _windows[count];
+            NSWindow *check = [_windows objectAtIndex: count];
             NSSheetContext *context = [check _sheetContext];
             IMP function;
 
@@ -3358,7 +3358,7 @@ int NSApplicationMain(int argc, const char *argv[]) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     NSBundle *bundle = [NSBundle mainBundle];
     Class class = [bundle principalClass];
-    NSString *nibFile = [bundle infoDictionary][@"NSMainNibFile"];
+    NSString *nibFile = [[bundle infoDictionary] objectForKey: @"NSMainNibFile"];
 
     if (class == Nil)
         class = [NSApplication class];

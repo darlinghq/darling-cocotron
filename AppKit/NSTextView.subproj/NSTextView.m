@@ -3214,7 +3214,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                             usingBlock: ^(id value, NSRange runRange, BOOL *stop) {
                                 NSFont *font = [sender convertFont: value];
                                 if (font) {
-                                    [changes addObject: @[ [NSValue valueWithRange: runRange], font ]];
+                                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
                                 }
                             }];
 
@@ -3225,8 +3225,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 for (NSArray *change in changes) {
                     [NS_EXTRA(NSTextView, self)->_textStorage
                             addAttribute: NSFontAttributeName
-                                   value: change[1]
-                                   range: [change[0] rangeValue]];
+                                   value: [change objectAtIndex: 1]
+                                   range: [[change objectAtIndex: 0] rangeValue]];
                 }
                 [NS_EXTRA(NSTextView, self)->_textStorage endEditing];
 

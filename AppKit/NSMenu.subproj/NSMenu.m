@@ -671,9 +671,7 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu) {
     [[NSNotificationCenter defaultCenter]
             postNotificationName: name
                           object: self
-                        userInfo: @{
-                            @"NSMenuItemIndex" : [NSNumber numberWithInteger: index]
-                        }];
+                        userInfo: [NSDictionary dictionaryWithObject: [NSNumber numberWithInteger: index] forKey: @"NSMenuItemIndex"]];
 }
 
 - (void) addItem: (NSMenuItem *) item {
@@ -838,7 +836,7 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
     if (![item isEnabled])
         return;
 
-    NSDictionary *userInfo = @{@"MenuItem" : item};
+    NSDictionary *userInfo = [NSDictionary dictionaryWithObject: item forKey: @"MenuItem"];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 
     [center postNotificationName: NSMenuWillSendActionNotification

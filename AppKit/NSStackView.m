@@ -1283,7 +1283,7 @@ static const char constraintModeKey;
             entry->tamicSetByStack = NO;
         }
     }
-    objc_setAssociatedObject(self, &constraintModeKey, active ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &constraintModeKey, active ? [NSNumber numberWithBool: YES] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // The constraints of an arranged view can change without telling the stack view.

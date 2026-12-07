@@ -724,9 +724,9 @@ NSColor *NSColorGetCatalogColor(NSColorListName catalogName,
 static BOOL isDarkAppearance(NSAppearance *appearance) {
     if (appearance == nil)
         appearance = [NSAppearance currentAppearance];
-    NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames: @[
+    NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects:
         NSAppearanceNameAqua,
-        NSAppearanceNameDarkAqua
+        NSAppearanceNameDarkAqua, nil
     ]];
     return [match isEqualToString: NSAppearanceNameDarkAqua];
 }

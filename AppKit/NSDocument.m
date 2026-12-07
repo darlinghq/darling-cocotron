@@ -51,13 +51,13 @@ static int untitled_document_number = 0;
 
 + (NSArray *) readableTypes {
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
     NSMutableArray *readableTypes = [NSMutableArray array];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         if (documentClass == self && ([typeRole isEqualToString: @"Viewer"] ||
                                       [typeRole isEqualToString: @"Editor"])) {
             [readableTypes addObjectsFromArray: NSDocumentTypeNamesForInfo(typeDict)];
@@ -69,13 +69,13 @@ static int untitled_document_number = 0;
 
 + (NSArray *) writableTypes {
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
     NSMutableArray *writableTypes = [NSMutableArray array];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         if (documentClass == self && [typeRole isEqualToString: @"Editor"]) {
             [writableTypes addObjectsFromArray: NSDocumentTypeNamesForInfo(typeDict)];
         }
@@ -87,12 +87,12 @@ static int untitled_document_number = 0;
 + (BOOL) isNativeType: (NSString *) type {
     BOOL result = NO;
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         result |= documentClass == self &&
                   [typeRole isEqualToString: @"Editor"] &&
                   NSDocumentInfoHasTypeName(typeDict, type);
@@ -131,7 +131,7 @@ static int untitled_document_number = 0;
     if (path != nil) {
         NSDictionary *attributes = [fileManager fileAttributesAtPath: path
                                                         traverseLink: YES];
-        [self setFileModificationDate: attributes[NSFileModificationDate]];
+        [self setFileModificationDate: [attributes objectForKey: NSFileModificationDate]];
     }
 }
 

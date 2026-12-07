@@ -277,7 +277,7 @@ static void EnumerateMainBundleUTIDeclarations(
     NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
     if (![info isKindOfClass: [NSDictionary class]])
         return;
-    for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) {
+    for (NSString *key in [NSArray arrayWithObjects: @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations", nil]) {
         id decls = [info objectForKey: key];
         if (![decls isKindOfClass: [NSArray class]])
             continue;
@@ -525,7 +525,7 @@ static NSArray *BundleDeclaredExtensionsForUTI(NSString *identifier) {
 static NSError *TypeLookupError(NSURL *url, NSInteger code) {
     return [NSError errorWithDomain: NSCocoaErrorDomain
                                code: code
-                           userInfo: url != nil ? @{NSURLErrorKey : url} : nil];
+                           userInfo: url != nil ? [NSDictionary dictionaryWithObject: url forKey: NSURLErrorKey] : nil];
 }
 
 - (NSString *) typeForContentsOfURL: (NSURL *) url error: (NSError **) error {
@@ -598,7 +598,7 @@ static NSError *TypeLookupError(NSURL *url, NSInteger code) {
 static NSError *DocumentOpenFailureError(NSURL *url) {
     return [NSError errorWithDomain: NSCocoaErrorDomain
                                code: NSFileReadUnknownError
-                           userInfo: url != nil ? @{NSURLErrorKey : url} : nil];
+                           userInfo: url != nil ? [NSDictionary dictionaryWithObject: url forKey: NSURLErrorKey] : nil];
 }
 
 // A type with no document class gives nil with the generic error, unlike a class that returns nil without one

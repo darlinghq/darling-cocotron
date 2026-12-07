@@ -1223,11 +1223,11 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (NSGraphicsContext *) graphicsContext {
     NSValue *key = [NSValue valueWithPointer: [NSThread currentThread]];
-    NSGraphicsContext *context = NS_EXTRA(NSWindow, self)->_threadToContext[key];
+    NSGraphicsContext *context = [NS_EXTRA(NSWindow, self)->_threadToContext objectForKey: key];
 
     if (!context) {
         context = [NSGraphicsContext graphicsContextWithWindow: self];
-        NS_EXTRA(NSWindow, self)->_threadToContext[key] = context;
+        [NS_EXTRA(NSWindow, self)->_threadToContext setObject: context forKeyedSubscript: key];
     }
 
     return context;
@@ -1238,13 +1238,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (NSDictionary *) deviceDescription {
-    return @{
-        NSDeviceResolution : [NSValue valueWithSize: NSMakeSize(72.0, 72.0)],
-        NSDeviceSize : [NSValue valueWithSize: [self frame].size],
-        NSDeviceColorSpaceName : NSDeviceRGBColorSpace,
-        NSDeviceBitsPerSample : @8,
-        NSDeviceIsScreen : @YES
-    };
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSValue valueWithSize: NSMakeSize(72.0, 72.0)], NSDeviceResolution,
+        [NSValue valueWithSize: [self frame].size], NSDeviceSize,
+        NSDeviceRGBColorSpace, NSDeviceColorSpaceName,
+        [NSNumber numberWithInt: 8], NSDeviceBitsPerSample,
+        [NSNumber numberWithBool: YES], NSDeviceIsScreen, nil
+    ];
 }
 
 - (void *) windowRef {
@@ -1608,7 +1608,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) _animateWithContext: (NSWindowAnimationContext *) context {
     NSRect frame = [self frame];
-    NSDictionary *userInfo = @{@"NSWindowAnimationContext" : context};
+    NSDictionary *userInfo = [NSDictionary dictionaryWithObject: context forKey: @"NSWindowAnimationContext"];
 
     if (NS_EXTRA(NSWindow, self)->_animationContext == nil)
         NS_EXTRA(NSWindow, self)->_animationContext = [context retain];
@@ -3076,11 +3076,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NSUInteger count = [sorted count];
 
     for (NSUInteger i = 0; i < count; i++) {
-        _NSKeyViewPosition *position = sorted[i];
+        _NSKeyViewPosition *position = [sorted objectAtIndex: i];
         if (i + 1 < count) {
-            [[position view] setNextKeyView: [sorted[i + 1] view]];
+            [[position view] setNextKeyView: [[sorted objectAtIndex: i + 1] view]];
         } else {
-            [[position view] setNextKeyView: [sorted[0] view]];
+            [[position view] setNextKeyView: [[sorted objectAtIndex: 0] view]];
         }
     }
 }
@@ -3100,7 +3100,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
         return;
     NS_EXTRA(NSWindow, self)->_keyViewLoopPending = YES;
-    [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: @[ NSRunLoopCommonModes ]];
+    [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 - (void) _flushKeyViewLoop {
@@ -3207,9 +3207,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
                       target: NSApp
                     argument: nil
                        order: 0
-                       modes: @[
+                       modes: [NSArray arrayWithObjects:
                            NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
-                           NSEventTrackingRunLoopMode
+                           NSEventTrackingRunLoopMode, nil
                        ]];
     NS_EXTRA(NSWindow, self)->_viewsNeedDisplay = viewsNeedDisplay;
 }
@@ -3452,7 +3452,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
     count = [NS_EXTRA(NSWindow, self)->_trackingAreas count];
     while (--count >= 0) {
-        NSTrackingArea *area = NS_EXTRA(NSWindow, self)->_trackingAreas[count];
+        NSTrackingArea *area = [NS_EXTRA(NSWindow, self)->_trackingAreas objectAtIndex: count];
 
         if ((NS_EXTRA(NSWindow, self)->_cursorRectsDisabled > 0 &&
              [area options] & NSTrackingCursorUpdate) ||
@@ -3527,7 +3527,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) center {
     NSScreen *screen = [self screen];
     if (screen == nil)
-        screen = [NSScreen screens][0];
+        screen = [[NSScreen screens] objectAtIndex: 0];
 
     NSRect screenFrame = [screen frame];
 
@@ -3710,7 +3710,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) _setMouseDownView: (NSView *) view forButton: (NSInteger) button {
-    NSNumber *key = @(button);
+    NSNumber *key = [NSNumber numberWithInteger: button];
 
     if (view == nil) {
         [NS_EXTRA(NSWindow, self)->_mouseDownViews removeObjectForKey: key];
@@ -3719,7 +3719,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (NS_EXTRA(NSWindow, self)->_mouseDownViews == nil) {
         NS_EXTRA(NSWindow, self)->_mouseDownViews = [[NSMutableDictionary alloc] init];
     }
-    NS_EXTRA(NSWindow, self)->_mouseDownViews[key] = view;
+    [NS_EXTRA(NSWindow, self)->_mouseDownViews setObject: view forKey: key];
 }
 
 // Makes the view the one that the rest of the press of the event's button (drags and the release) goes to. SwiftUI's
@@ -3748,7 +3748,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (NSView *) _mouseDownViewForButton: (NSInteger) button {
     // Keep the view alive for the caller even if the entry is removed next.
-    NSView *view = [[NS_EXTRA(NSWindow, self)->_mouseDownViews[@(button)] retain] autorelease];
+    NSView *view = [[[NS_EXTRA(NSWindow, self)->_mouseDownViews objectForKey: [NSNumber numberWithInteger: button]] retain] autorelease];
 
     return ([view window] == self) ? view : nil;
 }
@@ -3756,7 +3756,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (NSView *) _takeMouseDownViewForButton: (NSInteger) button {
     NSView *view = [self _mouseDownViewForButton: button];
 
-    [NS_EXTRA(NSWindow, self)->_mouseDownViews removeObjectForKey: @(button)];
+    [NS_EXTRA(NSWindow, self)->_mouseDownViews removeObjectForKey: [NSNumber numberWithInteger: button]];
     return view;
 }
 
@@ -4608,7 +4608,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [self performSelector: @selector(_fullScreenSettled)
                withObject: nil
                afterDelay: 0
-                  inModes: @[NSRunLoopCommonModes]];
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 - (void) _fullScreenSettled {
@@ -4650,15 +4650,15 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     // Without a mapped window there is nobody to confirm: fail without waiting.
     NSTimeInterval wait = [self isVisible] ? FullScreenConfirmationTimeout : 0;
     [self performSelector: @selector(_fullScreenTransitionTimedOut:)
-               withObject: @(NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration)
+               withObject: [NSNumber numberWithUnsignedInteger: (NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration)]
                afterDelay: wait
-                  inModes: @[NSRunLoopCommonModes]];
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 - (void) _finishFullScreenTransition {
     [NSObject cancelPreviousPerformRequestsWithTarget: self
                                              selector: @selector(_fullScreenTransitionTimedOut:)
-                                               object: @(NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration)];
+                                               object: [NSNumber numberWithUnsignedInteger: (NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration)]];
     NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenIdle;
 }
 
@@ -5217,7 +5217,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) platformWindowExposed: (CGWindow *) window inRect: (NSRect) rect {
     NSValue *nsrect = [NSValue valueWithRect: rect];
-    NSDictionary *userInfo = @{@"NSExposedRect" : nsrect};
+    NSDictionary *userInfo = [NSDictionary dictionaryWithObject: nsrect forKey: @"NSExposedRect"];
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSWindowDidExposeNotification
@@ -5660,9 +5660,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     //  duplication vs. NSDocument, but oh well..
     if (NS_EXTRA(NSWindow, self)->_undoManager == nil) {
         NS_EXTRA(NSWindow, self)->_undoManager = [[NSUndoManager alloc] init];
-        [NS_EXTRA(NSWindow, self)->_undoManager setRunLoopModes: @[
+        [NS_EXTRA(NSWindow, self)->_undoManager setRunLoopModes: [NSArray arrayWithObjects:
             NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
-            NSEventTrackingRunLoopMode
+            NSEventTrackingRunLoopMode, nil
         ]];
     }
 
@@ -6038,7 +6038,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
                 (_createPlatformWindowOnMainThread)
                                withObject: nil
                             waitUntilDone: YES
-                                    modes: @[ NSDefaultRunLoopMode ]];
+                                    modes: [NSArray arrayWithObject: NSDefaultRunLoopMode]];
     }
 
     return _platformWindow;
@@ -6235,12 +6235,12 @@ static char windowContentLayoutGuideKey;
         if (NSClassFromString(@"NSISEngine") == Nil ||
             ([state->_guide respondsToSelector: @selector(nsli_layoutEngine)] &&
              [host respondsToSelector: @selector(nsli_layoutEngine)])) {
-            state->_constraints = [@[
+            state->_constraints = [[NSArray arrayWithObjects:
                 [[state->_guide leadingAnchor] constraintEqualToAnchor: [host leadingAnchor]],
                 [[state->_guide trailingAnchor] constraintEqualToAnchor: [host trailingAnchor]],
                 [[state->_guide topAnchor] constraintEqualToAnchor: [host topAnchor]],
                 [[state->_guide bottomAnchor] constraintEqualToAnchor: [host bottomAnchor]],
-            ] retain];
+            nil] retain];
             [NSLayoutConstraint activateConstraints: state->_constraints];
         }
     }

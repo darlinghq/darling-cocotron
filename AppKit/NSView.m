@@ -200,8 +200,8 @@ static void postViewMovedInWindow(NSView *view) {
     [_view addObject: view];
     _block = [block copy];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    for (NSString *name in @[NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSViewMovedInWindowNotification,
-                             NSWindowDidResizeNotification])
+    for (NSString *name in [NSArray arrayWithObjects: NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSViewMovedInWindowNotification,
+                             NSWindowDidResizeNotification, nil])
         [center addObserver: self selector: @selector(_changed:) name: name object: nil];
     __atomic_fetch_add(&gGeometryObserverCount, 1, __ATOMIC_RELAXED);
     // The call at the start (QUIRK above).

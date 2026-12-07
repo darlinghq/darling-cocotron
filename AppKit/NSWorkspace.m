@@ -169,11 +169,11 @@ static BOOL SameApplication(NSRunningApplication *a, NSRunningApplication *b) {
         if (frontChanged && now != nil)
             [_notificationCenter postNotificationName: NSWorkspaceDidActivateApplicationNotification
                                                object: self
-                                             userInfo: @{NSWorkspaceApplicationKey : now}];
+                                             userInfo: [NSDictionary dictionaryWithObject: now forKey: NSWorkspaceApplicationKey]];
         if (frontChanged && old != nil)
             [_notificationCenter postNotificationName: NSWorkspaceDidDeactivateApplicationNotification
                                                object: self
-                                             userInfo: @{NSWorkspaceApplicationKey : old}];
+                                             userInfo: [NSDictionary dictionaryWithObject: old forKey: NSWorkspaceApplicationKey]];
         [old release];
         [ownerOld release];
     }
@@ -496,7 +496,7 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 
 - (NSArray *) runningApplications {
     // NSInvalidAbstractInvocation();
-    return @[];
+    return [NSArray array];
 }
 
 - (BOOL) launchApplication: (NSString *) application {
