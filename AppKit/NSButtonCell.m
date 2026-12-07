@@ -1674,14 +1674,19 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
         [box transformUsingAffineTransform: toControl];
         objc_setAssociatedObject(self, &toggleFocusRingPathKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [box release];
-    } else if ([image isTemplate])
-        [image _drawTemplateInRect: local color: [self _templateImageColor] fraction: enabled ? 1.0 : 0.5];
-    else
+    } else if ([image isTemplate]) {
+        // The contentTintColor of a borderless button, when set, is the colour of a template image (NSButton);
+        // a bordered button draws its template image as without a tint (macOS 10.14.4 and 26.7.3).
+        NSColor *tint = (![self isBordered] && [controlView isKindOfClass: [NSButton class]])
+                ? [(NSButton *) controlView contentTintColor] : nil;
+        [image _drawTemplateInRect: local color: tint != nil ? tint : [self _templateImageColor] fraction: enabled ? 1.0 : 0.5];
+    } else {
         [[controlView graphicsStyle]
                 drawButtonImage: image
                          inRect: local
                         enabled: enabled
                           mixed: mixed];
+    }
     CGContextRestoreGState(ctx);
 }
 
