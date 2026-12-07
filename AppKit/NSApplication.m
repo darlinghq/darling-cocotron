@@ -70,6 +70,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSApplication (AppearancePrivate)
 - (void) _systemAppearanceDidChange;
+- (NSAppearance *) _deriveSystemAppearance;
 - (void) _captureSystemAppearanceState;
 @end
 
@@ -1112,6 +1113,24 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     }
 }
 
+// Deriving the system appearance reads defaults and the Info.plist and runs for every dynamic colour, so it is
+// kept until an input may have changed; the generation keeps a derivation racing an invalidation from being stored.
+// A change that posts nothing (a write by another process, which NSUserDefaults only picks up on its 30 s
+// synchronize timer) is seen once the kept appearance is older than 30 s, so within about 60 s of the write.
+static const CFTimeInterval s_systemAppearanceLifetime = 30;
+static pthread_mutex_t s_systemAppearanceLock = PTHREAD_MUTEX_INITIALIZER;
+static NSAppearance *s_systemAppearance;
+static CFAbsoluteTime s_systemAppearanceDerivedAt;
+static NSUInteger s_systemAppearanceGeneration;
+
+static void invalidateSystemAppearance(void) {
+    pthread_mutex_lock(&s_systemAppearanceLock);
+    [s_systemAppearance release];
+    s_systemAppearance = nil;
+    s_systemAppearanceGeneration++;
+    pthread_mutex_unlock(&s_systemAppearanceLock);
+}
+
 - (void) setAppearance: (NSAppearance *) appearance {
     if (_appearance == appearance)
         return;
@@ -1153,6 +1172,7 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
     CFPreferencesAppSynchronize(CFSTR("com.apple.universalaccess"));
     [[NSUserDefaults standardUserDefaults] synchronize];
+    invalidateSystemAppearance();
 
     BOOL contrast = NSAccessibilityDisplayShouldIncreaseContrast();
     BOOL contrastChanged = (contrast != s_lastIncreaseContrast);
@@ -1221,6 +1241,35 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     if (_appearance != nil)
         return _appearance;
 
+    static dispatch_once_t observing;
+    dispatch_once(&observing, ^{
+        [[NSNotificationCenter defaultCenter] addObserverForName: NSUserDefaultsDidChangeNotification
+                                                          object: nil
+                                                           queue: nil
+                                                      usingBlock: ^(NSNotification *note) { invalidateSystemAppearance(); }];
+    });
+
+    pthread_mutex_lock(&s_systemAppearanceLock);
+    NSAppearance *cached = nil;
+    if (CFAbsoluteTimeGetCurrent() - s_systemAppearanceDerivedAt < s_systemAppearanceLifetime)
+        cached = [[s_systemAppearance retain] autorelease];
+    NSUInteger generation = s_systemAppearanceGeneration;
+    pthread_mutex_unlock(&s_systemAppearanceLock);
+    if (cached != nil)
+        return cached;
+
+    NSAppearance *derived = [self _deriveSystemAppearance];
+    pthread_mutex_lock(&s_systemAppearanceLock);
+    if (generation == s_systemAppearanceGeneration) {
+        [s_systemAppearance release];
+        s_systemAppearance = [derived retain];
+        s_systemAppearanceDerivedAt = CFAbsoluteTimeGetCurrent();
+    }
+    pthread_mutex_unlock(&s_systemAppearanceLock);
+    return derived;
+}
+
+- (NSAppearance *) _deriveSystemAppearance {
     // Applications linked against an SDK before 10.14 keep the Aqua appearance, as Apple documents for Dark
     // Mode (https://developer.apple.com/documentation/appkit/choosing-a-specific-appearance-for-your-macos-app).
     // This is not observed black-box here (the ssh sessions of the Macs have no window server session).
