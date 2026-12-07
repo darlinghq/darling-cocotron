@@ -1310,11 +1310,24 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
         [_delegate outlineView: self didRemoveRowView: rowView forRow: row];
 }
 
+// A cell view gets the value its data source has for its item. With bound content and no such data source it gets the
+// model object of the item's tree node.
+// QUIRK: an outline view bound to a tree controller sets the objectValue of the cell views its delegate makes, to the
+// represented object of the item's node (not the node). Not documented. Evidence: black-box observation on macOS 26.1
+// (tier 2), probe p29: "[outline] objectValue of a cell view the delegate did not give one: class Node" (the model
+// class; a tree node would be NSTreeNode). Not observed: a view whose delegate gave it an object value (it is replaced
+// here, as a reused view would otherwise keep its last row's object) and a group row (treated like the other rows).
+// Test: tests/appkit-outline-view-navigator.m
 - (void) _setObjectValueOfCellView: (NSView *) view column: (NSTableColumn *) column row: (NSInteger) row {
-    if (![view respondsToSelector: @selector(setObjectValue:)] ||
-        ![_dataSource respondsToSelector: @selector(outlineView:objectValueForTableColumn:byItem:)])
+    if (![view respondsToSelector: @selector(setObjectValue:)])
         return;
-    [(id) view setObjectValue: [_dataSource outlineView: self objectValueForTableColumn: column byItem: [self itemAtRow: row]]];
+    id item = [self itemAtRow: row];
+
+    if ([_dataSource respondsToSelector: @selector(outlineView:objectValueForTableColumn:byItem:)])
+        [(id) view setObjectValue: [_dataSource outlineView: self objectValueForTableColumn: column byItem: item]];
+    else if (!usesDataSourceContent(self) && [self _binderForBinding: @"content"] != nil &&
+             [item isKindOfClass: [NSTreeNode class]])
+        [(id) view setObjectValue: [item representedObject]];
 }
 
 - (BOOL) _isGroupRow: (NSInteger) row {

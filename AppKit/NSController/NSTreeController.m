@@ -51,6 +51,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                 controller: (NSTreeController *) controller;
 - (void) _detachController;
 - (void) _reloadChildNodes;
+- (void) _rearrange;
 @end
 
 static char ChildrenObservationContext;
@@ -77,24 +78,31 @@ static char ChildrenObservationContext;
     [super dealloc];
 }
 
+// The model can change after its children were read, and nothing else tells the controller.
+- (void) _observeChildren {
+    NSString *keyPath = [_controller childrenKeyPath];
+
+    if (_observedKeyPath != nil && ![_observedKeyPath isEqualToString: keyPath])
+        [self _stopObservingChildren];
+    // Collections cannot be observed for a key path (Foundation raises).
+    if (_representedObject != nil && keyPath != nil && _observedKeyPath == nil &&
+        ![_representedObject isKindOfClass: [NSArray class]] && ![_representedObject isKindOfClass: [NSSet class]] &&
+        ![_representedObject isKindOfClass: [NSOrderedSet class]]) {
+        _observedKeyPath = [keyPath copy];
+        [_representedObject addObserver: self
+                             forKeyPath: _observedKeyPath
+                                options: 0
+                                context: &ChildrenObservationContext];
+    }
+}
+
 - (NSArray *) childNodes {
     if (!_childNodesLoaded && _controller != nil) {
         _childNodesLoaded = YES;
         _childNodes = [[_controller _childNodesOfNode: self] mutableCopy];
         for (_NSTreeControllerNode *child in _childNodes)
             child->_parentNode = self;
-        // The model can change after its children were read, and nothing else tells the controller.
-        NSString *keyPath = [_controller childrenKeyPath];
-        // Collections cannot be observed for a key path (Foundation raises).
-        if (_representedObject != nil && keyPath != nil && _observedKeyPath == nil &&
-            ![_representedObject isKindOfClass: [NSArray class]] && ![_representedObject isKindOfClass: [NSSet class]] &&
-            ![_representedObject isKindOfClass: [NSOrderedSet class]]) {
-            _observedKeyPath = [keyPath copy];
-            [_representedObject addObserver: self
-                                 forKeyPath: _observedKeyPath
-                                    options: 0
-                                    context: &ChildrenObservationContext];
-        }
+        [self _observeChildren];
     }
     return [super childNodes];
 }
@@ -152,6 +160,19 @@ static char ChildrenObservationContext;
             old->_parentNode = nil;
             [old _detachController];
         }
+}
+
+// -rearrangeObjects: this node and every node below it that read its children reads them again, in place; a node
+// whose represented object is still a child keeps its identity, and so what views hold of the tree stays valid.
+- (void) _rearrange {
+    if (!_childNodesLoaded || _controller == nil)
+        return;
+    [self willChangeValueForKey: @"childNodes"];
+    [self _reloadChildNodes];
+    [self didChangeValueForKey: @"childNodes"];
+    [self _observeChildren];
+    for (_NSTreeControllerNode *child in [[_childNodes copy] autorelease])
+        [child _rearrange];
 }
 
 - (BOOL) isLeaf {
@@ -412,20 +433,30 @@ static char ChildrenObservationContext;
     [self setSelectionIndexPaths: paths];
 }
 
+// QUIRK: the tree is refreshed in place: the root and the nodes of objects that are still there stay the same objects
+// (with their children), so an outline view bound to the controller keeps its expansion state, and the controller
+// posts arrangedObjects and, for every node that had read its children, childNodes once. Not documented.
+// Evidence: black-box observation on macOS 26.1 (tier 2), probe p29 "[loaded, rearrange] after rearrangeObjects: same
+// root 1, same project node 1, ... childNodes notifications 2, arrangedObjects notifications 2" (one more of each
+// than before the call) and "after a second rearrangeObjects with two groups expanded: rows 4, expanded by row
+// 0(Project):1 1(main.swift):0 2(Products):1 3(Tool):0". What macOS does for a node whose children were never read
+// was not observed. The setters that call this (content, the key paths, the sort descriptors) refresh in place too;
+// macOS was not observed for them.
+// Test: tests/appkit-outline-view-navigator.m
 - (void) rearrangeObjects {
     NSMutableArray *oldPaths = [NSMutableArray array];
     NSMutableArray *oldObjects = [NSMutableArray array];
     if (_preservesSelection)
         [self _collectSelectionPaths: oldPaths objects: oldObjects];
-    _NSTreeControllerNode *oldRoot = (_NSTreeControllerNode *) _arrangedRoot;
 
     [self _selectionWillChange];
     [self willChangeValueForKey: @"arrangedObjects"];
-    _arrangedRoot = [[_NSTreeControllerNode alloc] initWithRepresentedObject: nil
-                                                                  controller: self];
+    if (_arrangedRoot == nil)
+        _arrangedRoot = [[_NSTreeControllerNode alloc] initWithRepresentedObject: nil
+                                                                      controller: self];
+    else
+        [(_NSTreeControllerNode *) _arrangedRoot _rearrange];
     [self didChangeValueForKey: @"arrangedObjects"];
-    [oldRoot _detachController];
-    [oldRoot autorelease];
 
     [self _restoreSelectionPaths: oldPaths objects: oldObjects];
     [self _selectionDidChange];
@@ -434,8 +465,11 @@ static char ChildrenObservationContext;
 // The children of one item changed in the model: only that node reads them again, the other nodes stay, so views keep
 // what they hold of the tree. Observers of arrangedObjects hear of it, as they do for -rearrangeObjects. The selected
 // objects stay selected whatever preservesSelection says: the tree is not rebuilt, so nothing was lost that it is about.
-// QUIRK: that the controller follows the model like this is an inference, not an observation: no black-box evidence yet
-// (probe p29, pending a macOS run), the behaviour a tree bound to a model that fills in later needs.
+// QUIRK: the controller follows the model like this, without -rearrangeObjects. Not documented. Evidence: black-box
+// observation on macOS 26.1 (tier 2), probe p29: after a child was added through the model's KVC-compliant array
+// proxy, "[loaded, no rearrange] after the model change: same root 1, same project node 1, project node children
+// 'main.swift', childNodes notifications 1, arrangedObjects notifications 1", and a bound view-based outline view "after
+// adding two children to the model, no rearrange: rows 3, expanded 1". Not verified: which object stays selected.
 // The model is expected to change on the main thread, as the views are.
 // Test: tests/appkit-outline-view-navigator.m
 - (void) _childrenDidChangeOfNode: (NSTreeNode *) node {

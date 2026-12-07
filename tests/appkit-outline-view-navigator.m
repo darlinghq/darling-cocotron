@@ -13,11 +13,14 @@
  *   arrangedObjects), whose children key path is read when a node is first
  *   asked for its children, refreshed either with the documented
  *   -rearrangeObjects or by the model change alone (the controller follows the
- *   children of the items it showed; that is an inference, see the QUIRK in
- *   NSTreeController.m). After the model-change-only refresh an expanded
- *   deeper group stays expanded and the selection stays on its object when a
- *   sibling is inserted above.
+ *   children of the items it showed, see the QUIRK in NSTreeController.m).
+ *   -rearrangeObjects keeps the root and the nodes of objects that are still
+ *   there, so the expansion survives it; the cell views get the model object
+ *   of their node as objectValue without the delegate setting it. After the
+ *   model-change-only refresh an expanded deeper group stays expanded and the
+ *   selection stays on its object when a sibling is inserted above.
  * An expanded item stays expanded when its children arrive through a reload.
+ * Evidence for the tree controller behaviour: macOS 26.1, probe p29.
  *
  * Needs a display (X11 or Wayland). No ARC. Prints PASS/FAIL lines.
  */
@@ -71,6 +74,18 @@ static void spin(NSTimeInterval seconds)
 - (void)removeObjectFromChildrenAtIndex:(NSUInteger)i { [children removeObjectAtIndex:i]; }
 @end
 
+@interface Counter : NSObject {
+@public
+	int count;
+}
+@end
+@implementation Counter
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+	count++;
+}
+@end
+
 // The delegate and the data source of both outline views. In the data source mode the items are Nodes, in the tree
 // controller mode NSTreeNodes whose represented objects are the Nodes.
 @interface Navigator : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate> {
@@ -105,7 +120,9 @@ static Node *nodeOf(id item)
 	[field setEditable:NO];
 	[view addSubview:field];
 	[view setTextField:field];
-	[view setObjectValue:nodeOf(item)];
+	// A bound outline view sets the objectValue itself (to the model object); a data source one does not.
+	if (!treeNodes)
+		[view setObjectValue:nodeOf(item)];
 	[field bind:@"value" toObject:view withKeyPath:@"objectValue.name" options:nil];
 	return view;
 }
@@ -221,9 +238,10 @@ static void testDataSource(NSWindow *window)
 // Bound to a tree controller; refresh decides how the controller is told that the model changed.
 static void testTreeController(NSWindow *window, BOOL rearrange, const char *mode)
 {
-	char when[100];
+	char when[300];
 	Navigator *navigator = [[[Navigator alloc] init] autorelease];
 	navigator->project = makeProject();
+	navigator->treeNodes = YES;
 	NSTreeController *tree = [[[NSTreeController alloc] initWithContent:nil] autorelease];
 	[tree setChildrenKeyPath:@"children"];
 	[tree setLeafKeyPath:@"isLeaf"];
@@ -233,31 +251,40 @@ static void testTreeController(NSWindow *window, BOOL rearrange, const char *mod
 
 	snprintf(when, sizeof when, "tree controller (%s): first", mode);
 	checkRows(outline, window, when, @"Project");
+	expect([[[outline viewAtColumn:0 row:0 makeIfNecessary:YES] objectValue] isKindOfClass:[Node class]],
+	       "tree controller: a cell view the delegate did not give an objectValue gets the model object, not the node");
 	[outline expandItem:[outline itemAtRow:0]];
 	expect([outline isItemExpanded:[outline itemAtRow:0]], "tree controller: the empty group is expandable and expanded");
+
+	NSTreeNode *root = [tree arrangedObjects];
+	NSTreeNode *projectNode = [outline itemAtRow:0];
 
 	deliverLater(^{
 		addFirstChildren(navigator->project);
 		if (rearrange)
 			[tree rearrangeObjects];
 	});
-	if (rearrange)
-		[outline expandItem:[outline itemAtRow:0]];
 	snprintf(when, sizeof when, "tree controller (%s): children arrived", mode);
 	checkRows(outline, window, when, @"Project,main.swift,Products");
+	expect([tree arrangedObjects] == root && [[root childNodes] objectAtIndex:0] == projectNode,
+	       "tree controller: the root and the project node are the same objects after the change");
+	expect([outline isItemExpanded:projectNode], "tree controller: the group stays expanded, whatever refreshed the tree");
 
+	if (rearrange)
+		[outline expandItem:[outline itemAtRow:2]];
+	NSTreeNode *productsNode = [outline itemAtRow:2];
 	deliverLater(^{
 		addProduct(navigator->project);
 		if (rearrange)
 			[tree rearrangeObjects];
 	});
-	if (rearrange) {
-		[outline expandItem:[outline itemAtRow:0]];
-		[outline expandItem:[outline itemAtRow:2]];
-	} else
+	if (!rearrange)
 		[outline expandItem:[outline itemAtRow:2]];
 	snprintf(when, sizeof when, "tree controller (%s): a deeper level arrived", mode);
 	checkRows(outline, window, when, @"Project,main.swift,Products,Tool");
+	expect([outline itemAtRow:2] == productsNode && [outline isItemExpanded:productsNode] && [outline isItemExpanded:projectNode],
+	       "tree controller: the nodes of the groups are the same objects and both groups are expanded");
+
 	if (!rearrange) {
 		// A sibling inserted above the selected row: the expanded group keeps its node, so stays expanded
 		[outline bind:@"selectionIndexPaths" toObject:tree withKeyPath:@"selectionIndexPaths" options:nil];
@@ -286,6 +313,38 @@ static void testTreeController(NSWindow *window, BOOL rearrange, const char *mod
 	[[outline enclosingScrollView] removeFromSuperview];
 }
 
+// The probe's first cases: one child added to the model of a node that read its children, then -rearrangeObjects.
+// The controller posts arrangedObjects and the node's childNodes once for the model change and once more for
+// -rearrangeObjects, and keeps the root and the node.
+static void testNotifications(void)
+{
+	Node *project = makeProject();
+	NSTreeController *tree = [[[NSTreeController alloc] initWithContent:nil] autorelease];
+	[tree setChildrenKeyPath:@"children"];
+	[tree setLeafKeyPath:@"isLeaf"];
+	[tree setContent:[NSArray arrayWithObject:project]];
+	NSTreeNode *root = [tree arrangedObjects];
+	NSTreeNode *node = [[root childNodes] objectAtIndex:0];
+	expect([[node childNodes] count] == 0, "notifications: the project node read its (no) children");
+	Counter *onTree = [[[Counter alloc] init] autorelease], *onNode = [[[Counter alloc] init] autorelease];
+	[tree addObserver:onTree forKeyPath:@"arrangedObjects" options:0 context:NULL];
+	[node addObserver:onNode forKeyPath:@"childNodes" options:0 context:NULL];
+
+	[[project mutableArrayValueForKey:@"children"] addObject:[[[Node alloc] initWithName:@"main.swift" group:NO] autorelease]];
+	spin(0.1);
+	expect([tree arrangedObjects] == root && [[root childNodes] objectAtIndex:0] == node && [[node childNodes] count] == 1,
+	       "notifications: after the model change the root and the node are the same and have the child");
+	expect(onTree->count == 1 && onNode->count == 1, "notifications: the model change posted arrangedObjects and childNodes once each");
+
+	[tree rearrangeObjects];
+	spin(0.1);
+	expect([tree arrangedObjects] == root && [[root childNodes] objectAtIndex:0] == node && [[node childNodes] count] == 1,
+	       "notifications: after -rearrangeObjects the root and the node are the same and have the child");
+	expect(onTree->count == 2 && onNode->count == 2, "notifications: -rearrangeObjects posted one more of each");
+	[tree removeObserver:onTree forKeyPath:@"arrangedObjects"];
+	[node removeObserver:onNode forKeyPath:@"childNodes"];
+}
+
 int main(void)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -299,6 +358,7 @@ int main(void)
 		testDataSource(window);
 		testTreeController(window, YES, "rearrangeObjects");
 		testTreeController(window, NO, "model change only");
+		testNotifications();
 		[window orderOut:nil];
 		[window release];
 	}
