@@ -125,6 +125,7 @@ static CGFloat backingScaleFactor(NSView *view);
 - (void) _removeAreaWithTag: (NSInteger) tag;
 - (void) _addLayerToSuperlayer;
 - (void) _synchronizeSublayerOrder;
+- (BOOL) _hasLayerBackedSubviewAfter: (NSView *) subview;
 - (void) _updateLayerVisibility;
 - (void) _removeLayerFromSuperlayer;
 - (void) _createLayersInTreeIfNeeded;
@@ -3459,11 +3460,27 @@ static CGFloat alignmentOriginInset(NSView *view, NSEdgeInsets insets) {
             [superlayer addSublayer: _layer];
             // where the layer goes depends on the superview it now has
             configureLayerGeometry(self);
+            // A view that gets its layer after a later sibling did is not the last one in the subviews
+            if ([_superview _hasLayerBackedSubviewAfter: self])
+                [_superview _synchronizeSublayerOrder];
         }
     } else {
         [self _createLayerContextIfNeeded];
         configureLayerGeometry(self);
     }
+}
+
+- (BOOL) _hasLayerBackedSubviewAfter: (NSView *) subview {
+    if (subview == nil)
+        return NO;
+    for (NSView *last in [_subviews reverseObjectEnumerator]) {
+        if (last == subview)
+            return NO;
+        CALayer *sublayer = [last layer];
+        if (sublayer != nil && [sublayer superlayer] == _layer)
+            return YES;
+    }
+    return NO;
 }
 
 // The sublayers that belong to the subviews are kept in the order of the
