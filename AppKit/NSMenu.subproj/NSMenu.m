@@ -449,6 +449,24 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     return [self initWithTitle: @""];
 }
 
+// QUIRK: -menuRepresentation answers nil even for a menu that was given a representation. The old SDKs declared
+// -setMenuRepresentation: and -menuRepresentation, but macOS 10.14.4 and 26.7.3 return nil from the getter in every
+// state a menu can be put in without showing it (fresh, after setting a representation, after setting nil, the menu
+// of a pop-up button, the main menu); the setter tells the representation it replaces -setMenu: with nil (also when it is the
+// same one) and then the new one -setMenu: with this menu. Evidence: black-box observation on both versions (tier 2), identical.
+// Test: tests/appkit-menu-representation.m
+- (id) menuRepresentation {
+    return nil;
+}
+
+- (void) setMenuRepresentation: (id) representation {
+    id previous = NS_EXTRA(NSMenu, self)->_menuRepresentation;
+    NS_EXTRA(NSMenu, self)->_menuRepresentation = [representation retain];
+    [previous setMenu: nil];
+    [previous release];
+    [representation setMenu: self];
+}
+
 - (void) dealloc {
     [_title release];
     [NS_EXTRA(NSMenu, self)->_name release];
@@ -458,6 +476,8 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     [NS_EXTRA(NSMenu, self)->_identifier release];
     [NS_EXTRA(NSMenu, self)->_appearance release];
     [NS_EXTRA(NSMenu, self)->_font release];
+    [NS_EXTRA(NSMenu, self)->_menuRepresentation setMenu: nil];
+    [NS_EXTRA(NSMenu, self)->_menuRepresentation release];
     NS_EXTRA_FREE(NSMenu, self);
     setPresentingView(self, nil);
     [super dealloc];
