@@ -321,18 +321,71 @@ static NSString *promiseKey(CFPasteboardItemID item, NSPasteboardType type) {
     return [NSString stringWithFormat: @"%llu\t%@", (unsigned long long) item, type];
 }
 
-#if __BLOCKS__
+#if !__BLOCKS__
+// A call of a function on the main thread, for -performSelectorOnMainThread:withObject:waitUntilDone:.
+@interface NSPasteboardMainThreadCall : NSObject {
+@public
+    void (*function)(void *context);
+    void *context;
+}
+- (void) run;
+@end
+
+@implementation NSPasteboardMainThreadCall
+- (void) run {
+    function(context);
+}
+@end
+#endif /* !__BLOCKS__ */
+
 // Owners are application objects (a text view's -pasteboard:provideDataForType:) that expect to run on
 // the main thread, while CoreFoundation answers another process's read on one of its own threads.
-// A process that has no application has nothing to hop to.
-static void runOnOwnerThread(void (^block)(void)) {
+// A process that has no application has nothing to hop to. Returns once the function has run.
+static void runOnOwnerThread(void (*function)(void *context), void *context) {
     if ([NSThread isMainThread] || NSApp == nil) {
-        block();
+        function(context);
         return;
     }
-    dispatch_sync(dispatch_get_main_queue(), block);
-}
+#if __BLOCKS__
+    dispatch_sync_f(dispatch_get_main_queue(), context, function);
+#else
+    NSPasteboardMainThreadCall *call = [[NSPasteboardMainThreadCall alloc] init];
+    call->function = function;
+    call->context = context;
+    [call performSelectorOnMainThread: @selector(run) withObject: nil waitUntilDone: YES];
+    [call release];
 #endif /* __BLOCKS__ */
+}
+
+// What an owner callback is called with.
+struct OwnerCall {
+    NSPasteboard *pasteboard;
+    id owner; // the owner to provide data
+    NSPasteboardType type; // the type it provides
+    NSArray *owners; // the owners told that the pasteboard is done with them
+};
+
+static void callProvideData(void *context) {
+    struct OwnerCall *call = context;
+    if ([call->owner respondsToSelector: @selector(pasteboard:provideDataForType:)])
+        [call->owner pasteboard: call->pasteboard provideDataForType: call->type];
+}
+
+static void callFinishedWithDataProvider(void *context) {
+    struct OwnerCall *call = context;
+    for (id owner in call->owners) {
+        if ([owner respondsToSelector: @selector(pasteboardFinishedWithDataProvider:)])
+            [owner pasteboardFinishedWithDataProvider: call->pasteboard];
+    }
+}
+
+static void callChangedOwner(void *context) {
+    struct OwnerCall *call = context;
+    for (id owner in call->owners) {
+        if ([owner respondsToSelector: @selector(pasteboardChangedOwner:)])
+            [owner pasteboardChangedOwner: call->pasteboard];
+    }
+}
 
 static CFPasteboardStatus providerProvide(CFPasteboardRef cf, CFPasteboardItemID item, CFStringRef flavor, void *info) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -344,10 +397,8 @@ static CFPasteboardStatus providerProvide(CFPasteboardRef cf, CFPasteboardItemID
         owner = [[provider->owners objectForKey: promiseKey(item, type)] retain];
     }
     if (owner != nil) {
-        runOnOwnerThread(^{
-          if ([owner respondsToSelector: @selector(pasteboard:provideDataForType:)])
-              [owner pasteboard: provider->pasteboard provideDataForType: type];
-        });
+        struct OwnerCall call = { provider->pasteboard, owner, type, nil };
+        runOnOwnerThread(callProvideData, &call);
         [owner release];
         // The owner supplies the data by setting it on the pasteboard, which clears the promise.
         status = CFPasteboardIsDataPromised(cf, item, flavor) ? kCFPasteboardNoProvider : kCFPasteboardSuccess;
@@ -364,13 +415,8 @@ static void providerAllProvided(CFPasteboardRef cf, void *info) {
     @synchronized(provider) {
         distinct = [[provider->allOwners copy] autorelease];
     }
-    NSPasteboard *pasteboard = provider->pasteboard;
-    runOnOwnerThread(^{
-      for (id owner in distinct) {
-          if ([owner respondsToSelector: @selector(pasteboardFinishedWithDataProvider:)])
-              [owner pasteboardFinishedWithDataProvider: pasteboard];
-      }
-    });
+    struct OwnerCall call = { provider->pasteboard, nil, nil, distinct };
+    runOnOwnerThread(callFinishedWithDataProvider, &call);
     [pool drain];
 }
 
@@ -382,13 +428,8 @@ static void providerOwnerChanged(CFPasteboardRef cf, void *info) {
     @synchronized(provider) {
         distinct = [[provider->allOwners copy] autorelease];
     }
-    NSPasteboard *pasteboard = provider->pasteboard;
-    runOnOwnerThread(^{
-      for (id owner in distinct) {
-          if ([owner respondsToSelector: @selector(pasteboardChangedOwner:)])
-              [owner pasteboardChangedOwner: pasteboard];
-      }
-    });
+    struct OwnerCall call = { provider->pasteboard, nil, nil, distinct };
+    runOnOwnerThread(callChangedOwner, &call);
     [pool drain];
 }
 
@@ -577,25 +618,35 @@ static NSMutableDictionary *uniquePasteboards;
     return item;
 }
 
-#if __BLOCKS__
-// Runs a write on the first item. A process that did not begin the current generation may not add to it:
-// the write then replaces the contents, the way a process that takes the pasteboard over does.
-- (CFPasteboardStatus) _writeToFirstItem: (CFPasteboardStatus (^)(CFPasteboardItemID item)) write {
+// Sets the data of the type on an item, or with no data promises the type with the owner.
+- (CFPasteboardStatus) _writeData: (NSData *) data
+                          forType: (NSPasteboardType) type
+                            owner: (id) owner
+                           ofItem: (CFPasteboardItemID) item
+{
+    if (data == nil)
+        return [self _promiseType: type ofItem: item owner: owner];
+    return [self _statusOfSettingData: data forType: type ofItemID: item];
+}
+
+// Runs a write (-_writeData:forType:owner:ofItem:) on the first item. A process that did not begin the current
+// generation may not add to it: the write then replaces the contents, the way a process that takes the pasteboard
+// over does.
+- (CFPasteboardStatus) _writeToFirstItemData: (NSData *) data forType: (NSPasteboardType) type owner: (id) owner {
     NSPasteboardCFState *state = CF_STATE(self);
     CFPasteboardStatus status;
     CFPasteboardItemID item = [self _firstItemCreating: YES status: &status];
     if (status == kCFPasteboardSuccess)
-        status = write(item);
+        status = [self _writeData: data forType: type owner: owner ofItem: item];
     if (status == kCFPasteboardNotOwner) {
         if (CFPasteboardBeginGeneration(state->cf) == 0)
             return kCFPasteboardUnavailable;
         status = CFPasteboardAddItem(state->cf, &item);
         if (status == kCFPasteboardSuccess)
-            status = write(item);
+            status = [self _writeData: data forType: type owner: owner ofItem: item];
     }
     return status;
 }
-#endif /* __BLOCKS__ */
 
 - (NSArray<NSPasteboardType> *) _typesOfItemID: (CFPasteboardItemID) item {
     NSPasteboardCFState *state = CF_STATE(self);
@@ -794,9 +845,7 @@ static NSMutableDictionary *uniquePasteboards;
     for (NSPasteboardType declared in types) {
         // Stored under the UTI spelling; the 10.0 name of the same type reaches it too.
         NSPasteboardType type = NSPasteboardCanonicalType(declared);
-        CFPasteboardStatus status = [self _writeToFirstItem: ^CFPasteboardStatus(CFPasteboardItemID item) {
-          return [self _promiseType: type ofItem: item owner: owner];
-        }];
+        CFPasteboardStatus status = [self _writeToFirstItemData: nil forType: type owner: owner];
         if (status != kCFPasteboardSuccess)
             return 0;
     }
@@ -806,9 +855,7 @@ static NSMutableDictionary *uniquePasteboards;
 - (BOOL) setData: (NSData *) data forType: (NSPasteboardType) type {
     if (CF_STATE(self) == nil || data == nil || type == nil)
         return NO;
-    return [self _writeToFirstItem: ^CFPasteboardStatus(CFPasteboardItemID item) {
-      return [self _statusOfSettingData: data forType: type ofItemID: item];
-    }] == kCFPasteboardSuccess;
+    return [self _writeToFirstItemData: data forType: type owner: nil] == kCFPasteboardSuccess;
 }
 
 - (BOOL) setString: (NSString *) string forType: (NSPasteboardType) type {

@@ -30,7 +30,6 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSRunLoop.h>
 #import <Foundation/NSValue.h>
-#include <stdatomic.h>
 
 @interface NSPasteboard (NSDraggingItemReading)
 - (id) _objectForItem: (NSPasteboardItem *) item
@@ -68,8 +67,8 @@ static NSPoint screenPointOfEvent(NSEvent *event) {
 }
 
 static NSInteger nextSequenceNumber(void) {
-    static _Atomic NSInteger last;
-    return atomic_fetch_add(&last, 1) + 1;
+    static NSInteger last;
+    return __sync_add_and_fetch(&last, 1);
 }
 
 // The session that was begun and whose drag has not finished yet, and whether its source was told the drag

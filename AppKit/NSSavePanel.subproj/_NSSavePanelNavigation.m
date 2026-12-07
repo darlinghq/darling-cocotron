@@ -132,11 +132,8 @@ static const CGFloat sidebarTextCellInset = 2;
     _history = [[NSMutableArray alloc] init];
     _historyIndex = -1;
     _source = [[_NSFileSystemDataSource alloc] init];
-    // not retained by the block: the source is owned by this object
-    __block _NSSavePanelNavigation *navigation = self;
-    _source.enabledBlock = ^BOOL(NSURL *url, BOOL isDirectory) {
-        return [navigation _isEnabledURL: url isDirectory: isDirectory];
-    };
+    // not retained by the source: the source is owned by this object
+    _source.entryTester = self;
     // The panel owns the navigation; the caller's reference can go.
     objc_setAssociatedObject(panel, &navigationKey, self,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -168,7 +165,7 @@ static const CGFloat sidebarTextCellInset = 2;
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     // The list and sidebar belong to the panel's windows and are gone by now: detachFromViews already ran, while the
     // panel was being deallocated and its views were alive.
-    _source.enabledBlock = nil;
+    _source.entryTester = nil;
     [_source release];
     [_places release];
     [_history release];
