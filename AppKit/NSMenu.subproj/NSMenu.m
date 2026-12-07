@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMainMenuView.h>
 #import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSKeyEquivalentMatching.h>
+#import "../NSEventQueue.h"
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSScreen.h>
 #import <Foundation/NSProcessInfo.h>
@@ -894,9 +895,15 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
     for (NSMenuItem *item in items)
         [validated addObject: [NSNumber numberWithBool: validateItem(self, item)]];
 
+    // An event made from a CGEvent follows the rule of NSKeyEquivalentMatchesCGEvent and is not consumed by a letter
+    // equivalent that matches but is disabled; the search goes on.
+    BOOL fromCGEvent = [event _storedCGEvent] != NULL;
+
     for (NSMenuItem *item in items) {
-        if (NSKeyEquivalentMatchesEvent([item keyEquivalent],
-                                        [item keyEquivalentModifierMask], event)) {
+        BOOL matches = fromCGEvent ? NSKeyEquivalentMatchesCGEvent([item keyEquivalent], [item keyEquivalentModifierMask], event)
+                                   : NSKeyEquivalentMatchesEvent([item keyEquivalent], [item keyEquivalentModifierMask], event);
+
+        if (matches) {
             // With automatic enabling the validation above brought isEnabled in line with it. Without it only
             // isEnabled counts and validation is not consulted.
             BOOL enabled = [item isEnabled];
@@ -906,14 +913,18 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
                 [NSApp sendAction: [item action]
                                to: [item target]
                              from: item];
-            // QUIRK: a matching item consumes the key equivalent even when it
-            // is disabled or has no target to perform the action; the
-            // result is YES in every case. Not documented. Evidence:
-            // black-box observation on macOS 27 (tier 2), recorded as
-            // MC11.12 and MC11.13 of the upstreaming evidence notes.
-            // Test: appkit-menu-key-equivalents.m
-            // (disabled_matching_item_consumes_the_key)
-            return YES;
+            // QUIRK: an event built with +keyEventWithType:... that matches an item consumes the key equivalent even
+            // when the item is disabled or has no target to perform the action; the result is YES in every case, and
+            // a later enabled item with the same equivalent is not reached. Not documented. Evidence: black-box
+            // observation on macOS 27 (tier 2), recorded as MC11.12 and MC11.13 of the upstreaming evidence notes;
+            // macOS 26.1 (probe p31-keyequiv-matrix.m, "[D:b:c:x E:b:c]" hand Cmd+lo/lo = "!"). An event made from a
+            // CGEvent is not consumed by a disabled match of a letter equivalent, and a later enabled twin takes it (26.1,
+            // same probe, the "real Cmd" column of "[D:b:c:x E:b:c]", "[D:b:c:v E:b:c]" and the lone "[D:b:c:x]" = "."; other
+            // keys were not probed and keep consuming).
+            // Test: appkit-menu-key-equivalents.m (disabled_matching_item_consumes_the_key),
+            // appkit-menu-key-equivalent-cgevents.m
+            if (enabled || !(fromCGEvent && NSKeyEquivalentIsLetter([item keyEquivalent])))
+                return YES;
         }
 
         if ([[item submenu] performKeyEquivalent: event])
