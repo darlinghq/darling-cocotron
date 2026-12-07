@@ -171,6 +171,9 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
         willDisplayCell: (id) cell
          forTableColumn: (nullable NSTableColumn *) tableColumn
                    item: (id) item;
+- (nullable NSCell *) outlineView: (NSOutlineView *) outlineView
+        dataCellForTableColumn: (nullable NSTableColumn *) tableColumn
+                          item: (id) item;
 - (void) outlineView: (NSOutlineView *) outlineView
         willDisplayOutlineCell: (id) cell
                 forTableColumn: (nullable NSTableColumn *) tableColumn
