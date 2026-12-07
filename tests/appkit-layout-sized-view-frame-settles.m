@@ -195,7 +195,13 @@ int main(void)
         // placed from its height in a view that is not flipped), and its own -layout is sent. The container sits in a flipped
         // box so that its height is the application's (an unflipped superview would have macOS solve it to 0).
         NSView *box = place([[FlippedBox alloc] initWithFrame:NSMakeRect(0, 0, 400, 400)], host);
+        pin(NSLayoutAttributeLeading, box, host, 0);
+        pin(NSLayoutAttributeTop, box, host, 0);
+        size(NSLayoutAttributeWidth, box, 400);
+        size(NSLayoutAttributeHeight, box, 400);
         NSView *container = place([[NSView alloc] initWithFrame:NSMakeRect(300, 20, 100, 150)], box);
+        pin(NSLayoutAttributeLeading, container, box, 300);
+        pin(NSLayoutAttributeTop, container, box, 20);
         NSView *child = place([[NSView alloc] initWithFrame:NSZeroRect], container);
         pin(NSLayoutAttributeLeading, child, container, 10);
         pin(NSLayoutAttributeTop, child, container, 10);
