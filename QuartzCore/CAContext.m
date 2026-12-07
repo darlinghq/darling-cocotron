@@ -91,6 +91,7 @@ NSString *const kCAContextPortNumber = @"port_number";
 - (CARemoteFrameGeometry) currentGeometry;
 @end
 
+#ifndef __ppc__ // remote contexts draw into IOSurfaces (Mac OS X 10.6) and serve hosts from a dispatch source
 @implementation CARemoteLayerContext
 
 - (instancetype) initWithOwner: (CAContext *) owner {
@@ -190,12 +191,12 @@ NSString *const kCAContextPortNumber = @"port_number";
 
     [self releaseSurfaceAtIndex: index];
 
-    NSDictionary *properties = @{
-        (NSString *) kIOSurfaceWidth : @(width),
-        (NSString *) kIOSurfaceHeight : @(height),
-        (NSString *) kIOSurfaceBytesPerElement : @4,
-        (NSString *) kIOSurfacePixelFormat : @((uint32_t) 'BGRA'),
-    };
+    NSDictionary *properties = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithLong: width], (NSString *) kIOSurfaceWidth,
+        [NSNumber numberWithLong: height], (NSString *) kIOSurfaceHeight,
+        [NSNumber numberWithInt: 4], (NSString *) kIOSurfaceBytesPerElement,
+        [NSNumber numberWithUnsignedInt: (uint32_t) 'BGRA'], (NSString *) kIOSurfacePixelFormat,
+        nil];
     surface = IOSurfaceCreate((CFDictionaryRef) properties);
     if (surface == NULL)
         return NULL;
@@ -296,6 +297,7 @@ static BOOL frameRectForExtent(CGRect extent, CGRect *frame) {
 }
 
 @end
+#endif /* __ppc__ */
 
 @implementation CAContext
 
@@ -335,6 +337,12 @@ static BOOL allowsCGSConnections = YES;
     self = [super init];
     if (self == nil)
         return nil;
+
+#ifdef __ppc__
+    // remote contexts draw into IOSurfaces (Mac OS X 10.6) and serve hosts from a dispatch source
+    [self release];
+    return nil;
+#else
 
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &NS_EXTRA(CAContext, self)->_port) != KERN_SUCCESS) {
         NS_EXTRA(CAContext, self)->_port = MACH_PORT_NULL;
@@ -395,6 +403,7 @@ static BOOL allowsCGSConnections = YES;
     NS_EXTRA(CAContext, self)->_source = source;
 
     return self;
+#endif /* __ppc__ */
 }
 
 - (void) _dropSubscribers {
@@ -406,13 +415,16 @@ static BOOL allowsCGSConnections = YES;
 - (void) invalidate {
     // Destroying the port tells every host that the context is gone, and
     // removes the bootstrap name.
+#ifndef DARLING_NO_LIBDISPATCH
     if (NS_EXTRA(CAContext, self)->_source != NULL) {
         dispatch_source_t source = NS_EXTRA(CAContext, self)->_source;
         NS_EXTRA(CAContext, self)->_source = NULL;
         dispatch_set_context(source, NULL);
         dispatch_source_cancel(source);
         dispatch_release(source);
-    } else if (NS_EXTRA(CAContext, self)->_port != MACH_PORT_NULL) {
+    } else
+#endif /* DARLING_NO_LIBDISPATCH */
+    if (NS_EXTRA(CAContext, self)->_port != MACH_PORT_NULL) {
         mach_port_mod_refs(mach_task_self(), NS_EXTRA(CAContext, self)->_port, MACH_PORT_RIGHT_RECEIVE, -1);
     }
     NS_EXTRA(CAContext, self)->_port = MACH_PORT_NULL;
