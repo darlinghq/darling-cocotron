@@ -46,8 +46,10 @@ enum { SoundBufferCount = 6 };
 
 @class _NSSoundEngine;
 
+#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine below)
 static void NSSoundBufferDone(void *ctx, AudioQueueRef queue, AudioQueueBufferRef buffer);
 static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueuePropertyID property);
+#endif /* __ppc__ */
 
 @interface _NSSoundEngine : NSObject {
 @public
@@ -117,6 +119,19 @@ static NSMutableDictionary *NSSoundRegistry(void) {
     return soundRegistry;
 }
 
+#ifdef __ppc__
+// AudioToolbox and CoreAudio have no ppc slices yet (they are to be ported for the ppc slice, darlinghq/darling#3067).
+// Until then the ppc slice opens no sound: the engine cannot be made, so NSSound initializers return nil, and no
+// sound file types are listed. Every use of AudioToolbox in this file is in an #ifndef __ppc__ block.
+@implementation _NSSoundEngine
+
+- (id) initWithURL: (NSURL *) url data: (NSData *) soundData owner: (NSSound *) soundOwner {
+    [self release];
+    return nil;
+}
+
+@end
+#else
 static OSStatus NSSoundReadData(void *ctx, SInt64 pos, UInt32 request, void *buffer, UInt32 *actual) {
     _NSSoundEngine *e = ctx;
     if (pos >= e->length) {
@@ -663,6 +678,7 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
     finish->generation = __atomic_load_n(&engine->generation, __ATOMIC_SEQ_CST);
     NSPerformFunctionOnMainThread(finishOnMainThread, finish, NO);
 }
+#endif /* __ppc__ */
 
 @implementation NSSound
 
@@ -688,6 +704,7 @@ static void soundUnfilteredFileTypesInit(void) {
     NSMutableArray *list = [NSMutableArray array];
     UInt32 size = sizeof(CFArrayRef);
     CFArrayRef all = NULL;
+#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine above)
     if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &all) == noErr &&
         all != NULL) {
         for (NSString *extension in (NSArray *) all) {
@@ -697,6 +714,7 @@ static void soundUnfilteredFileTypesInit(void) {
         }
         CFRelease(all);
     }
+#endif /* __ppc__ */
     soundUnfilteredTypes = [list copy];
 }
 
@@ -710,10 +728,12 @@ static void soundUnfilteredFileTypesInit(void) {
     NSMutableArray *list = [NSMutableArray array];
     UInt32 size = sizeof(CFArrayRef);
     CFArrayRef all = NULL;
+#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine above)
     if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllUTIs, 0, NULL, &size, &all) == noErr && all != NULL) {
         [list addObjectsFromArray: (NSArray *) all];
         CFRelease(all);
     }
+#endif /* __ppc__ */
     [list addObject: @"com.apple.cocoa.pasteboard.sound"];
     return list;
 }
