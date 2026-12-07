@@ -39,7 +39,6 @@ int main(void)
                @"RGB model survives after original release");
         for (unsigned i = 0; i < 4; ++i)
             expect(closeEnough(actual[i], rgbComponents[i]), @"RGB component or alpha changed");
-        CGColorRelease(roundTrip);
         [rgbColor release];
 
         CGColorSpaceRef graySpace = CGColorSpaceCreateDeviceGray();
@@ -56,7 +55,6 @@ int main(void)
                @"grayscale model survives after original release");
         expect(closeEnough(actual[0], grayComponents[0]) && closeEnough(actual[1], grayComponents[1]),
                @"grayscale component or alpha changed");
-        CGColorRelease(roundTrip);
         [grayColor release];
 
         CGColorSpaceRef customSpace = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
@@ -69,7 +67,6 @@ int main(void)
         actual = CGColorGetComponents(roundTrip);
         for (unsigned i = 0; i < 4; ++i)
             expect(closeEnough(actual[i], customComponents[i]), @"custom component or alpha changed");
-        CGColorRelease(roundTrip);
 
         BOOL rejected = NO;
         @try { [NSColor colorWithColorSpace:appKitSpace components:customComponents count:3]; }
