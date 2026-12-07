@@ -21,11 +21,20 @@
 
 @interface NSWindowTabGroup (Private)
 
-// A group for one window, named by the window's tabbing identifier. The
-// window owns the group; the group does not retain the window.
+// A group for one window, named by the window's tabbing identifier. Windows
+// retain their group; the group does not retain its windows.
 - (instancetype) _initWithWindow: (NSWindow *) window;
 
-// Called by the window as it goes away.
-- (void) _windowWillDeallocate;
+// Called by the window as it goes away: it leaves the group without any
+// change to the window system.
+- (void) _windowWillDeallocate: (NSWindow *) window;
+
+@end
+
+@interface NSWindow (NSWindowTabGroupPrivate)
+
+// Makes the group the window's own, retaining it and releasing the old one.
+// Only the group calls this, as the window joins or leaves it.
+- (void) _setTabGroup: (NSWindowTabGroup *) group;
 
 @end
