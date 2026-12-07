@@ -329,6 +329,77 @@ static void run(Placement kind, const char *kindName)
 	}
 }
 
+// A plain view-based table whose rows keep their row views while the cell views of rows are reloaded
+// (-reloadDataForRowIndexes:columnIndexes:), so the cell views are made for a row view that exists.
+@interface TableSource : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@end
+@implementation TableSource
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView
+{
+	return 3;
+}
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row
+{
+	ProjectCellView *view = [tableView makeViewWithIdentifier:@"cell" owner:self];
+	if (view == nil) {
+		view = [[[ProjectCellView alloc] initWithFrame:NSZeroRect] autorelease];
+		[view setIdentifier:@"cell"];
+	}
+	[view setObjectValue:[Item named:[NSString stringWithFormat:@"item %ld", (long) row] expandable:NO]];
+	return view;
+}
+@end
+
+static void runTable(void)
+{
+	printf("== label placed in viewWillDraw, cell views of a table's rows reloaded\n");
+	placement = PlacedInViewWillDraw;
+	@autoreleasepool {
+		NSWindow *window = makeWindow();
+		NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 320, 200)] autorelease];
+		NSTableView *table = [[[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)] autorelease];
+		NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier:@"name"] autorelease];
+		TableSource *source = [[[TableSource alloc] init] autorelease];
+
+		[column setWidth:300];
+		[table addTableColumn:column];
+		[table setHeaderView:nil];
+		[table setDelegate:source];
+		[table setDataSource:source];
+		[scroll setDocumentView:table];
+		[[window contentView] addSubview:scroll];
+		[window orderFront:nil];
+		[window displayIfNeeded];
+		spin(0.7);
+		for (NSInteger row = 0; row < 3; row++) {
+			ProjectCellView *view = [table viewAtColumn:0 row:row makeIfNecessary:NO];
+			char what[200];
+			snprintf(what, sizeof what, "table, first display: row %ld label drawn with a size (%s)", (long) row,
+			         [NSStringFromRect(view->label->lastFrame) UTF8String]);
+			expect(view->label->draws > 0 && view->label->lastFrame.size.width > 20, what);
+		}
+
+		NSMutableArray *old = [NSMutableArray array];
+		for (NSInteger row = 0; row < 3; row++)
+			[old addObject:[table viewAtColumn:0 row:row makeIfNecessary:NO]];
+		[table reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 3)]
+		                 columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+		[window displayIfNeeded];
+		spin(0.7);
+		for (NSInteger row = 0; row < 3; row++) {
+			ProjectCellView *view = [table viewAtColumn:0 row:row makeIfNecessary:NO];
+			char what[200];
+			snprintf(what, sizeof what, "table, after reloadDataForRowIndexes: row %ld label '%s' placed (%s)", (long) row,
+			         [[view->label stringValue] UTF8String], [NSStringFromRect([view->label frame]) UTF8String]);
+			expect(view != nil && NSEqualRects([view->label frame], NSInsetRect([view bounds], 4, 1)) &&
+			           [[view->label stringValue] isEqual:[NSString stringWithFormat:@"item %ld", (long) row]],
+			       what);
+		}
+		[window orderOut:nil];
+		[window release];
+	}
+}
+
 int main(void)
 {
 	@autoreleasepool {
@@ -336,6 +407,7 @@ int main(void)
 		run(PlacedInViewWillDraw, "in viewWillDraw from a zero frame");
 		run(PlacedByConstraints, "with constraints");
 		run(PlacedByAutoresizing, "with an autoresizing mask");
+		runTable();
 	}
 	printf("%s\n", failures ? "FAILED" : "ALL PASSED");
 	return failures ? 1 : 0;
