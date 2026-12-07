@@ -232,7 +232,7 @@ int main(void) {
         CHECK([app targetForAction: @selector(actExplicitMiss:) to: explicitTarget from: sender] == explicitTarget &&
               explicitNext->_directCalls == 0 && missSupp->_callCount == 0, "explicit target is returned as is");
 
-        // 3. keyWindow == nil && mainWindow == nil: NSApp, nextResponder, delegate, currentDocument, docController
+        // 3. keyWindow == nil && mainWindow == nil: NSApp, delegate, nextResponder, docController
         ActionReceiver *appSupp = [[[ActionReceiver alloc] init] autorelease], *appNextSupp = [[[ActionReceiver alloc] init] autorelease];
         ActionReceiver *appDelSupp = [[[ActionReceiver alloc] init] autorelease], *curDocSupp = [[[ActionReceiver alloc] init] autorelease];
         ActionReceiver *docCtrlSupp = [[[ActionReceiver alloc] init] autorelease];
@@ -299,17 +299,20 @@ int main(void) {
         mainWin->_enablePrec = NO;   CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == app, "prec 9");
         app->_enablePrec = NO;       CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == appDel, "prec 10");
         appDel->_enablePrec = NO;    CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == appNext1, "prec 11");
-        appNext1->_enablePrec = NO;  CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == curDoc, "prec 12 current document");
-        curDoc->_enablePrec = NO;    CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == docCtrl, "prec 13 document controller");
-        // The documents, the delegates and the controllers are asked for the action itself; their supplemental targets are not consulted.
+        // The document controller's current document (here one without a window) is not asked on its own (black-box
+        // observation on macOS 26.7.3 and 10.14.4, x86_64).
+        appNext1->_enablePrec = NO;  CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == docCtrl, "prec 12 document controller, not the current document");
+        curDoc->_enablePrec = NO;
+        // The documents, the delegates and the controllers outside the responder chain are asked for the action itself;
+        // their supplemental targets are not consulted.
         CHECK([app targetForAction: @selector(actWinDelSupp:) to: nil from: sender] == nil &&
               [app targetForAction: @selector(actWCSupp:) to: nil from: sender] == nil &&
               [app targetForAction: @selector(actWinDocSupp:) to: nil from: sender] == nil &&
               [app targetForAction: @selector(actAppDelSupp:) to: nil from: sender] == nil &&
               [app targetForAction: @selector(actCurDocSupp:) to: nil from: sender] == nil &&
               [app targetForAction: @selector(actDocCtrlSupp:) to: nil from: sender] == nil, "no supplemental targets below the responders");
-        CHECK([app targetForAction: @selector(actCurDocDirect:) to: nil from: sender] == curDoc &&
-              [app targetForAction: @selector(actDocCtrlDirect:) to: nil from: sender] == docCtrl, "current document and document controller direct");
+        CHECK([app targetForAction: @selector(actCurDocDirect:) to: nil from: sender] == nil &&
+              [app targetForAction: @selector(actDocCtrlDirect:) to: nil from: sender] == docCtrl, "document controller direct, current document not asked");
         docCtrl->_enablePrec = NO; docCtrl->_overrideCurrentDocument = nil;
 
         midView->_suppCalls = 0; keyWin->_suppCallsForWindowAction = 0;
@@ -348,8 +351,9 @@ int main(void) {
                 app->_overrideKeyWindow = mode == 0 ? kw2 : mode == 1 ? nil : mw2;
                 app->_overrideMainWindow = mw2;
                 mFirst->_enablePrec = mw2->_enablePrec = mWC->_enablePrec = mDel->_enablePrec = mDoc->_enablePrec = YES;
-                // the window controller is in the main window's chain, and its supplemental target is still not consulted
-                CHECK([app targetForAction: @selector(actWCSupp:) to: nil from: sender] == nil, "main %d no supplemental target of the controller", mode);
+                // the window controller is in the main window's chain, where its supplemental target is consulted like any
+                // responder's (black-box observation on macOS 26.7.3 and 10.14.4, x86_64)
+                CHECK([app targetForAction: @selector(actWCSupp:) to: nil from: sender] == mSupp, "main %d supplemental target of the controller in the chain", mode);
                 CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == mFirst, "main %d first responder", mode);
                 mFirst->_enablePrec = NO;
                 CHECK([app targetForAction: @selector(actChainPrec:) to: nil from: sender] == mw2, "main %d window", mode);
