@@ -290,6 +290,21 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         [[menu delegate] menuWillOpen: menu];
 }
 
+// The delayed opening of the submenu of the selected item: the timer's user info is the menu view, the stack of
+// views and the screen (missing when there is none).
+- (void) _pushSubmenuOnTimer: (NSTimer *) timer {
+    NSArray *info = [timer userInfo];
+    NSMenuView *checkView = [info objectAtIndex: 0];
+    NSMutableArray *viewStack = [info objectAtIndex: 1];
+    NSScreen *screen = [info count] > 2 ? [info objectAtIndex: 2] : nil;
+    NSMenuView *branch;
+
+    if ((branch = [checkView viewAtSelectedIndexPositionOnScreen: screen]) != nil) {
+        MENUDEBUG(@"adding a new cascading view: %@", branch);
+        [self _pushBranch: branch onto: viewStack];
+    }
+}
+
 - (void) _popBranch: (NSMutableArray *) stack {
     NSMenuView *branch = [stack lastObject];
     NSMenu *menu = [branch menu];
@@ -467,18 +482,11 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                         // stack
                         // Do this with a delay to improve performance - this is what toolkits commonly do
                         double delay = (count == 0) ? 0 : 0.5;
-                        delaySubmenu = [[NSTimer timerWithTimeInterval: delay repeats: NO block: ^(NSTimer* timer){
-
-                            NSMenuView *branch;
-
-                            if ((branch = [checkView
-                                        viewAtSelectedIndexPositionOnScreen:
-                                                screen]) != nil) {
-                                MENUDEBUG(@"adding a new cascading view: %@",
-                                        branch);
-                                [self _pushBranch: branch onto: viewStack];
-                            }
-                        }] retain];
+                        delaySubmenu = [[NSTimer timerWithTimeInterval: delay
+                                                                target: self
+                                                              selector: @selector(_pushSubmenuOnTimer:)
+                                                              userInfo: [NSArray arrayWithObjects: checkView, viewStack, screen, nil]
+                                                               repeats: NO] retain];
                         [[NSRunLoop currentRunLoop] addTimer: delaySubmenu
                                                      forMode: NSEventTrackingRunLoopMode];
                     }
