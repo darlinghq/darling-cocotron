@@ -1262,6 +1262,12 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 // Use this so that KVO/Bindings notifications work automatically
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value {
+    [self _setSelectedRowIndexes: value announce: YES];
+}
+
+// announce NO is for rows that only moved (an outline view expanding or collapsing items above the selected ones): the
+// same items stay selected, so there is no selection change to post.
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce {
     value = [value copy];
     [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
     NS_EXTRA(NSTableView, self)->_selectedRowIndexes = value;
@@ -1282,7 +1288,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         [[NS_EXTRA(NSTableView, self)->_rowViews objectForKey: key]
                 setSelected: [NS_EXTRA(NSTableView, self)->_selectedRowIndexes containsIndex: [key integerValue]]];
 
-    [self noteSelectionDidChange];
+    if (announce)
+        [self noteSelectionDidChange];
+    else
+        [self setNeedsDisplay: YES];
 }
 
 // That's the setter for _selectedRowIndexes.
