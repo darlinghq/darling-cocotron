@@ -386,7 +386,7 @@ static BOOL yieldedHasFocus;
 #if __BLOCKS__
 static dispatch_source_t yieldedSource;
 #else
-static CFFileDescriptorRef yieldedWatch;
+static CFSocketRef yieldedWatch;
 #endif
 
 static void stopWatchingYielded(void) {
@@ -398,7 +398,7 @@ static void stopWatchingYielded(void) {
     }
 #else
     if (yieldedWatch != NULL) {
-        CFFileDescriptorInvalidate(yieldedWatch);
+        CFSocketInvalidate(yieldedWatch);
         CFRelease(yieldedWatch);
         yieldedWatch = NULL;
     }
@@ -416,18 +416,20 @@ static void yieldedProcessExited(void) {
 }
 
 #if !__BLOCKS__
-static void yieldedQueueReady(CFFileDescriptorRef watch, CFOptionFlags flags, void *info) {
+static void yieldedQueueReady(CFSocketRef watch, CFSocketCallBackType type, CFDataRef address, const void *data,
+                              void *info) {
     struct kevent event;
     struct timespec now = {0, 0};
 
-    if (kevent(CFFileDescriptorGetNativeDescriptor(watch), NULL, 0, &event, 1, &now) > 0)
+    if (kevent(CFSocketGetNative(watch), NULL, 0, &event, 1, &now) > 0)
         yieldedProcessExited();
     else
-        CFFileDescriptorEnableCallBacks(watch, kCFFileDescriptorReadCallBack);
+        CFSocketEnableCallBacks(watch, kCFSocketReadCallBack);
 }
 
-// Without libdispatch the exit of the process is a kqueue event, read on the main run loop
-static CFFileDescriptorRef watchProcessExit(pid_t pid) {
+// Without libdispatch the exit of the process is a kqueue event, read on the main run loop. The kqueue is watched as
+// a CFSocket, which closes it when it is invalidated: CoreFoundation's CFFileDescriptor is built on libdispatch.
+static CFSocketRef watchProcessExit(pid_t pid) {
     struct kevent event;
     int queue = kqueue();
 
@@ -438,18 +440,19 @@ static CFFileDescriptorRef watchProcessExit(pid_t pid) {
         close(queue);
         return NULL;
     }
-    CFFileDescriptorRef watch = CFFileDescriptorCreate(NULL, queue, true, yieldedQueueReady, NULL);
+    CFSocketRef watch = CFSocketCreateWithNative(NULL, queue, kCFSocketReadCallBack, yieldedQueueReady, NULL);
     if (watch == NULL) {
         close(queue);
         return NULL;
     }
-    CFRunLoopSourceRef source = CFFileDescriptorCreateRunLoopSource(NULL, watch, 0);
+    // read once per kevent check: the callback enables the next one
+    CFSocketSetSocketFlags(watch, CFSocketGetSocketFlags(watch) & ~kCFSocketAutomaticallyReenableReadCallBack);
+    CFRunLoopSourceRef source = CFSocketCreateRunLoopSource(NULL, watch, 0);
     if (source == NULL) {
-        CFFileDescriptorInvalidate(watch);
+        CFSocketInvalidate(watch);
         CFRelease(watch);
         return NULL;
     }
-    CFFileDescriptorEnableCallBacks(watch, kCFFileDescriptorReadCallBack);
     CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
     CFRelease(source);
     return watch;

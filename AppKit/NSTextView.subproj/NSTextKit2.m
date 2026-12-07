@@ -89,6 +89,10 @@ static const char textLayoutManagerKey;
 // adopt the view's layout manager. They are the view's for good: when the view's container or text storage has been replaced
 // since, the same objects are pointed at the new ones, so a client that holds them does not see the old container.
 - (void) _makeTextKit2ObjectsIfNeeded {
+#if !__BLOCKS__
+    // Without Blocks UIFoundation has no TextKit 2 (its API takes Blocks throughout): the view stays on TextKit 1.
+    return;
+#else
     if (objc_getAssociatedObject(self, &textKit2RequestedKey) == nil)
         return;
     NSTextLayoutManager *layoutManager = objc_getAssociatedObject(self, &textLayoutManagerKey);
@@ -109,6 +113,7 @@ static const char textLayoutManagerKey;
         [layoutManager _adoptLayoutManager: [self layoutManager] textContainer: [self textContainer]];
     if ([contentStorage textStorage] != [self textStorage])
         [contentStorage setTextStorage: [self textStorage]];
+#endif /* __BLOCKS__ */
 }
 
 // For -setTextContainer: (which -replaceTextContainer: calls): a view that has TextKit 2 objects points them at the new
@@ -172,6 +177,9 @@ static const char textLayoutManagerKey;
 
 // The text range of a character range, in the view's content storage; a range past the end of the text is cut to it.
 - (NSTextRange *) _textKit2RangeForCharacterRange: (NSRange) range {
+#if !__BLOCKS__
+    return nil; // see -_makeTextKit2ObjectsIfNeeded
+#else
     NSTextContentStorage *content = [self textContentStorage];
     NSUInteger length = [[self textStorage] length];
     range.location = MIN(range.location, length);
@@ -179,6 +187,7 @@ static const char textLayoutManagerKey;
     id<NSTextLocation> start = [content locationFromLocation: [[content documentRange] location] withOffset: (NSInteger) range.location];
     id<NSTextLocation> end = [content locationFromLocation: start withOffset: (NSInteger) range.length];
     return [[[NSTextRange alloc] initWithLocation: start endLocation: end] autorelease];
+#endif /* __BLOCKS__ */
 }
 
 // Draws the selection under the fragments that intersect `rect`, in the view's coordinates. `usingViewport` finds the
