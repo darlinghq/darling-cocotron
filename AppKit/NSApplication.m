@@ -64,6 +64,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/message.h>
 #import <pthread.h>
 #include <notify.h>
+#include <sys/event.h>
+#import "NSNotifyRunLoop.h"
 #include <mach-o/dyld_priv.h>
 
 @interface NSApplication (AppearancePrivate)
@@ -321,6 +323,15 @@ static NSInteger cachedLayoutDirection = -1;
 // Another process (NSRunningApplication -hide, -unhide, -terminate) asks this application for the
 // command with a libnotify notification named after this process, see _CGSSendProcessCommand().
 // The requests are handled on the main queue, which the application's run loop serves.
+#if !__BLOCKS__
+static NSApplication *processCommandsApplication;
+static SEL processCommandActions[3];
+
+static void processCommandPosted(void *context) {
+    [processCommandsApplication performSelector: *(SEL *) context withObject: nil];
+}
+#endif
+
 static void observeProcessCommands(NSApplication *application) {
     const struct {
         const char *prefix;
@@ -338,9 +349,15 @@ static void observeProcessCommands(NSApplication *application) {
 
         snprintf(name, sizeof(name), "%s%d", commands[i].prefix, (int) getpid());
         // The token stays registered for the life of the process.
+#if __BLOCKS__
         notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int ignored) {
             [application performSelector: action withObject: nil];
         });
+#else
+        processCommandsApplication = application;
+        processCommandActions[i] = action;
+        _NSObserveNotifyNameOnMainRunLoop(name, processCommandPosted, &processCommandActions[i], &token);
+#endif
     }
 }
 
@@ -350,14 +367,26 @@ static void observeProcessCommands(NSApplication *application) {
 // Without it the focus would stay on no application of ours, and the menu bar would be gone.
 static pid_t yieldedTo;
 static BOOL yieldedHasFocus;
+#if __BLOCKS__
 static dispatch_source_t yieldedSource;
+#else
+static CFFileDescriptorRef yieldedWatch;
+#endif
 
 static void stopWatchingYielded(void) {
+#if __BLOCKS__
     if (yieldedSource != NULL) {
         dispatch_source_cancel(yieldedSource);
         dispatch_release(yieldedSource);
         yieldedSource = NULL;
     }
+#else
+    if (yieldedWatch != NULL) {
+        CFFileDescriptorInvalidate(yieldedWatch);
+        CFRelease(yieldedWatch);
+        yieldedWatch = NULL;
+    }
+#endif
     yieldedTo = 0;
     yieldedHasFocus = NO;
 }
@@ -369,6 +398,47 @@ static void yieldedProcessExited(void) {
     if (give)
         [NSApp activateIgnoringOtherApps: YES];
 }
+
+#if !__BLOCKS__
+static void yieldedQueueReady(CFFileDescriptorRef watch, CFOptionFlags flags, void *info) {
+    struct kevent event;
+    struct timespec now = {0, 0};
+
+    if (kevent(CFFileDescriptorGetNativeDescriptor(watch), NULL, 0, &event, 1, &now) > 0)
+        yieldedProcessExited();
+    else
+        CFFileDescriptorEnableCallBacks(watch, kCFFileDescriptorReadCallBack);
+}
+
+// Without libdispatch the exit of the process is a kqueue event, read on the main run loop
+static CFFileDescriptorRef watchProcessExit(pid_t pid) {
+    struct kevent event;
+    int queue = kqueue();
+
+    if (queue < 0)
+        return NULL;
+    EV_SET(&event, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+    if (kevent(queue, &event, 1, NULL, 0, NULL) < 0) {
+        close(queue);
+        return NULL;
+    }
+    CFFileDescriptorRef watch = CFFileDescriptorCreate(NULL, queue, true, yieldedQueueReady, NULL);
+    if (watch == NULL) {
+        close(queue);
+        return NULL;
+    }
+    CFRunLoopSourceRef source = CFFileDescriptorCreateRunLoopSource(NULL, watch, 0);
+    if (source == NULL) {
+        CFFileDescriptorInvalidate(watch);
+        CFRelease(watch);
+        return NULL;
+    }
+    CFFileDescriptorEnableCallBacks(watch, kCFFileDescriptorReadCallBack);
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+    CFRelease(source);
+    return watch;
+}
+#endif
 
 // The front process or the menu bar owner changed.
 static void followMenuBarOwnership(void) {
@@ -384,6 +454,7 @@ static void followMenuBarOwnership(void) {
         if (yieldedTo != front) {
             stopWatchingYielded();
             yieldedTo = front;
+#if __BLOCKS__
             yieldedSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t) front,
                                                    DISPATCH_PROC_EXIT, dispatch_get_main_queue());
             if (yieldedSource == NULL) {
@@ -394,6 +465,13 @@ static void followMenuBarOwnership(void) {
                 yieldedProcessExited();
             });
             dispatch_resume(yieldedSource);
+#else
+            yieldedWatch = watchProcessExit(front);
+            if (yieldedWatch == NULL) {
+                yieldedTo = 0;
+                return;
+            }
+#endif
         }
         yieldedHasFocus = YES;
     } else if (frontKnown) {
@@ -405,14 +483,24 @@ static void followMenuBarOwnership(void) {
     }
 }
 
+#if !__BLOCKS__
+static void menuBarOwnershipChanged(void *context) {
+    followMenuBarOwnership();
+}
+#endif
+
 static void observeMenuBarOwnership(void) {
     int token;
 
     // The token stays registered for the life of the process.
+#if __BLOCKS__
     notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
                              ^(int ignored) {
                                  followMenuBarOwnership();
                              });
+#else
+    _NSObserveNotifyNameOnMainRunLoop(kCGSFrontProcessNotificationName, menuBarOwnershipChanged, NULL, &token);
+#endif
 }
 
 - (instancetype) init {

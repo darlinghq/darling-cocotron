@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import "NSWorkspaceVolumeEvents.h"
+#import "NSNotifyRunLoop.h"
 #include <dispatch/dispatch.h>
 #include <notify.h>
 #include <pthread.h>
@@ -188,28 +189,12 @@ static void watchFrontProcess(void) {
         });
 }
 #else
-static void frontProcessChanged(CFMachPortRef port, void *message, CFIndex size, void *info) {
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+static void frontProcessChanged(void *context) {
     [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
-    [pool release];
 }
 
-// Without Blocks the notification arrives as a Mach message, on the main run loop
 static void watchFrontProcess(void) {
-    mach_port_t port = MACH_PORT_NULL;
-    int token;
-
-    if (notify_register_mach_port(kCGSFrontProcessNotificationName, &port, 0, &token) != NOTIFY_STATUS_OK)
-        return;
-    CFMachPortRef machPort = CFMachPortCreateWithPort(NULL, port, frontProcessChanged, NULL, NULL);
-    if (machPort == NULL)
-        return;
-    CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, machPort, 0);
-    if (source != NULL) {
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-        CFRelease(source);
-    }
-    // The port is served for the life of the process: machPort is not released
+    _NSObserveNotifyNameOnMainRunLoop(kCGSFrontProcessNotificationName, frontProcessChanged, NULL, NULL);
 }
 #endif /* __BLOCKS__ */
 
