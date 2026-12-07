@@ -16,7 +16,10 @@
 #include <CarbonCore/MacErrors.h>
 #include <stdlib.h>
 #include <dispatch/dispatch.h>
+// UniformTypeIdentifiers (macOS 11) is not in the ppc slice, which finds types through LaunchServices' functions.
+#ifndef __ppc__
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#endif /* __ppc__ */
 #include <string.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -440,15 +443,37 @@ static NSImage *VolumeIconForPath(NSString *path) {
     return [NSImage imageNamed: NSImageNameMultipleDocuments];
 }
 
-// A file type is a UTI, a filename extension, or an HFS type code in quotes.
-static UTType *TypeForFileType(NSString *type) {
+// A file type is a UTI, a filename extension, or an HFS type code in quotes. Returns the identifier of the type, or
+// nil.
+static NSString *TypeForFileType(NSString *type) {
+#ifndef __ppc__
     if ([type length] == 6 && [type hasPrefix: @"'"] && [type hasSuffix: @"'"])
-        return [UTType typeWithTag: [type substringWithRange: NSMakeRange(1, 4)]
-                          tagClass: @"com.apple.ostype"
-                  conformingToType: nil];
+        return [[UTType typeWithTag: [type substringWithRange: NSMakeRange(1, 4)]
+                           tagClass: @"com.apple.ostype"
+                   conformingToType: nil] identifier];
 
     UTType *uti = [UTType typeWithIdentifier: type];
-    return uti ? uti : [UTType typeWithFilenameExtension: type];
+    return [(uti ? uti : [UTType typeWithFilenameExtension: type]) identifier];
+#else
+    CFStringRef tagClass = kUTTagClassFilenameExtension;
+    NSString *tag = type;
+    if ([type length] == 6 && [type hasPrefix: @"'"] && [type hasSuffix: @"'"]) {
+        tagClass = kUTTagClassOSType;
+        tag = [type substringWithRange: NSMakeRange(1, 4)];
+    } else {
+        // a declared identifier, as +[UTType typeWithIdentifier:] finds it
+        CFDictionaryRef declaration = UTTypeCopyDeclaration((CFStringRef) type);
+        if (declaration != NULL) {
+            CFRelease(declaration);
+            return type;
+        }
+    }
+    return [(NSString *) UTTypeCreatePreferredIdentifierForTag(tagClass, (CFStringRef) tag, NULL) autorelease];
+#endif /* __ppc__ */
+}
+
+static BOOL TypeConformsTo(NSString *identifier, CFStringRef other) {
+    return identifier != nil && UTTypeConformsTo((CFStringRef) identifier, other);
 }
 
 static NSImage *ImageForGenericIcon(NSString *name) {
@@ -458,11 +483,11 @@ static NSImage *ImageForGenericIcon(NSString *name) {
 }
 
 // The icon the applications declare for a type, which LaunchServices locates; nil when none does.
-static NSImage *DeclaredIconForType(UTType *uti) {
-    if ([uti identifier] == nil)
+static NSImage *DeclaredIconForType(NSString *identifier) {
+    if (identifier == nil)
         return nil;
 
-    NSURL *url = (NSURL *) _LSCopyIconURLForContentType((CFStringRef) [uti identifier]);
+    NSURL *url = (NSURL *) _LSCopyIconURLForContentType((CFStringRef) identifier);
     if (url == nil)
         return nil;
 
@@ -485,31 +510,34 @@ static NSImage *DeclaredIconForType(UTType *uti) {
     if (icon != nil)
         return icon;
 
-    UTType *uti = TypeForFileType(type);
+    NSString *uti = TypeForFileType(type);
     // applications and volumes are directories too
-    if ([uti conformsToType: UTTypeVolume])
+    if (TypeConformsTo(uti, kUTTypeVolume))
         icon = ImageForGenericIcon(@"NSVolumeInternal");
-    else if ([uti conformsToType: UTTypeApplication])
+    else if (TypeConformsTo(uti, kUTTypeApplication))
         icon = ImageForGenericIcon(@"application-x-executable");
-    else if ([uti conformsToType: UTTypeDirectory])
+    else if (TypeConformsTo(uti, kUTTypeDirectory))
         icon = [NSImage imageNamed: NSImageNameFolder];
-    else if ([uti conformsToType: UTTypeDiskImage])
+    else if (TypeConformsTo(uti, kUTTypeDiskImage))
         icon = ImageForGenericIcon(@"NSDiskImage");
     else {
         icon = DeclaredIconForType(uti);
         if (icon == nil) {
-            NSArray *generic = [NSArray arrayWithObjects:
-                [NSArray arrayWithObjects: UTTypeApplication, @"application-x-executable", nil],
-                [NSArray arrayWithObjects: UTTypeImage, @"image-x-generic", nil],
-                [NSArray arrayWithObjects: UTTypeAudio, @"audio-x-generic", nil],
-                [NSArray arrayWithObjects: UTTypeMovie, @"video-x-generic", nil],
-                [NSArray arrayWithObjects: UTTypeText, @"text-x-generic", nil],
-                [NSArray arrayWithObjects: UTTypeArchive, @"package-x-generic", nil],
-            nil];
+            static const struct {
+                const CFStringRef *type;
+                NSString *icon;
+            } generic[] = {
+                { &kUTTypeApplication, @"application-x-executable" },
+                { &kUTTypeImage, @"image-x-generic" },
+                { &kUTTypeAudio, @"audio-x-generic" },
+                { &kUTTypeMovie, @"video-x-generic" },
+                { &kUTTypeText, @"text-x-generic" },
+                { &kUTTypeArchive, @"package-x-generic" },
+            };
             NSString *name = @"application-x-generic";
-            for (NSArray *entry in generic)
-                if ([uti conformsToType: [entry objectAtIndex: 0]]) {
-                    name = [entry objectAtIndex: 1];
+            for (size_t i = 0; i < sizeof generic / sizeof generic[0]; i++)
+                if (TypeConformsTo(uti, *generic[i].type)) {
+                    name = generic[i].icon;
                     break;
                 }
             icon = ImageForGenericIcon(name);
