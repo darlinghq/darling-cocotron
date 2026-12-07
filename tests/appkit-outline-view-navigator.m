@@ -19,6 +19,8 @@
  *   of their node as objectValue without the delegate setting it. After the
  *   model-change-only refresh an expanded deeper group stays expanded and the
  *   selection stays on its object when a sibling is inserted above.
+ * - a tree controller whose contentArray is bound to an array that is changed
+ *   in place (an insertion through the KVC proxy) and then replaced.
  * An expanded item stays expanded when its children arrive through a reload.
  * Evidence for the tree controller behaviour: macOS 26.1, probe p29.
  *
@@ -345,6 +347,51 @@ static void testNotifications(void)
 	[node removeObserver:onNode forKeyPath:@"childNodes"];
 }
 
+// A holder whose roots array is changed in place through its indexed accessors.
+@interface Holder : NSObject {
+@public
+	NSMutableArray *roots;
+}
+@end
+@implementation Holder
+- (NSMutableArray *)roots { return roots; }
+- (void)setRoots:(NSMutableArray *)r
+{
+	[roots autorelease];
+	roots = [r retain];
+}
+- (NSUInteger)countOfRoots { return [roots count]; }
+- (id)objectInRootsAtIndex:(NSUInteger)i { return [roots objectAtIndex:i]; }
+- (void)insertObject:(id)o inRootsAtIndex:(NSUInteger)i { [roots insertObject:o atIndex:i]; }
+- (void)removeObjectFromRootsAtIndex:(NSUInteger)i { [roots removeObjectAtIndex:i]; }
+@end
+
+static void testContentArray(NSWindow *window)
+{
+	Navigator *navigator = [[[Navigator alloc] init] autorelease];
+	navigator->treeNodes = YES;
+	Holder *holder = [[[Holder alloc] init] autorelease];
+	[holder setRoots:[NSMutableArray arrayWithObject:[[[Node alloc] initWithName:@"A" group:NO] autorelease]]];
+	NSTreeController *tree = [[[NSTreeController alloc] initWithContent:nil] autorelease];
+	[tree setChildrenKeyPath:@"children"];
+	[tree setLeafKeyPath:@"isLeaf"];
+	[tree bind:@"contentArray" toObject:holder withKeyPath:@"roots" options:nil];
+	NSOutlineView *outline = makeOutline(window, navigator);
+	[outline bind:@"content" toObject:tree withKeyPath:@"arrangedObjects" options:nil];
+
+	checkRows(outline, window, "content array: first", @"A");
+	[[holder mutableArrayValueForKey:@"roots"] addObject:[[[Node alloc] initWithName:@"B" group:NO] autorelease]];
+	checkRows(outline, window, "content array: a root added in place through the KVC proxy", @"A,B");
+	NSMutableArray *replacement = [NSMutableArray array];
+	for (NSString *name in [NSArray arrayWithObjects:@"C", @"D", @"E", nil])
+		[replacement addObject:[[[Node alloc] initWithName:name group:NO] autorelease]];
+	[holder setRoots:replacement];
+	checkRows(outline, window, "content array: the array replaced", @"C,D,E");
+	[outline unbind:@"content"];
+	[tree unbind:@"contentArray"];
+	[[outline enclosingScrollView] removeFromSuperview];
+}
+
 int main(void)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -359,6 +406,7 @@ int main(void)
 		testTreeController(window, YES, "rearrangeObjects");
 		testTreeController(window, NO, "model change only");
 		testNotifications();
+		testContentArray(window);
 		[window orderOut:nil];
 		[window release];
 	}
