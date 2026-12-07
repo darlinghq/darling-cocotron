@@ -139,15 +139,18 @@ int main(void) {
         [controller release];
 
         // Releasing a controller whose selection is observed removes the selection proxy's
-        // observers from the selected objects
+        // observers from the selected objects: a later change of the object reaches nobody
         controller = newController();
         [controller setSelectionIndexPaths: [NSArray arrayWithObject: [NSIndexPath indexPathWithIndex: 1]]];
         id selected = [[[controller selectedObjects] objectAtIndex: 0] retain];
         Counter *selectionObserver = [[Counter alloc] init];
         [[controller selection] addObserver: selectionObserver forKeyPath: @"name" options: 0 context: NULL];
         CHECK([selected observationInfo] != nil);
+        [selected setValue: @"renamed" forKey: @"name"];
+        int seen = selectionObserver->count;
         [controller release];
-        CHECK([selected observationInfo] == nil);
+        [selected setValue: @"renamed again" forKey: @"name"];
+        CHECK(selectionObserver->count == seen);
         [selected release];
         [selectionObserver release];
     }

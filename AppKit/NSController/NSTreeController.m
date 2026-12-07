@@ -104,7 +104,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // canInsert, canInsertChild and canAddChild have no setter here: for them the
 // flag only keeps the class from being replaced.
 // Evidence: black-box observation on macOS 26.1 (tier 2), probe p25 (class
-// unchanged, change counts, same-value counts).
+// unchanged, change counts, same-value counts); the test passes unchanged on
+// macOS 26.7.3 and Mac OS X 10.14.4 (x86_64).
 // Test: tests/appkit-treecontroller-kvo.m
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
     static NSSet *manualKeys;
