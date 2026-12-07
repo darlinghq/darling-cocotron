@@ -7,7 +7,12 @@
 #import "NSWorkspaceVolumeEvents.h"
 #include <LaunchServices/LaunchServices.h>
 #include <LaunchServices/LaunchServicesPriv.h>
+// The ppc slice does not use DiskArbitration: Darling's client talks to diskarbitrationd over XPC with libdispatch
+// and Blocks, none of which Mac OS X 10.4 and 10.5 had, and AppKit uses it only to eject volumes and to post volume
+// notifications. There volumes are not ejected and no volume notifications are posted.
+#ifndef __ppc__
 #include <DiskArbitration/DiskArbitration.h>
+#endif /* __ppc__ */
 #include <CarbonCore/MacErrors.h>
 #include <stdlib.h>
 #include <dispatch/dispatch.h>
@@ -1013,6 +1018,7 @@ static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
     return [self unmountAndEjectDeviceAtURL: [NSURL fileURLWithPath: path] error: NULL];
 }
 
+#ifndef __ppc__
 // The run loop mode an eject waits in: only its own DiskArbitration session, and the one that posts the mount
 // notifications (NSWorkspaceVolumeEvents.h), are scheduled in it.
 static NSString *const NSWorkspaceEjectRunLoopMode = @"NSWorkspaceEjectRunLoopMode";
@@ -1036,6 +1042,7 @@ static BOOL eject_request_wait(struct eject_request *request) {
         CFRunLoopRunInMode((CFStringRef) NSWorkspaceEjectRunLoopMode, 0.25, true);
     return request->done && !request->dissented;
 }
+#endif /* __ppc__ */
 
 - (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error {
     char resolved[PATH_MAX];
@@ -1053,6 +1060,7 @@ static BOOL eject_request_wait(struct eject_request *request) {
         getResourceValue: &volume forKey: NSURLVolumeURLKey error: NULL];
 
     BOOL ejected = NO;
+#ifndef __ppc__
     DASessionRef session = DASessionCreate(kCFAllocatorDefault);
     DADiskRef disk = (session && volume) ? DADiskCreateFromVolumePath(kCFAllocatorDefault, session, (CFURLRef) volume) : NULL;
     DADiskRef whole = disk ? DADiskCopyWholeDisk(disk) : NULL;
@@ -1082,6 +1090,7 @@ static BOOL eject_request_wait(struct eject_request *request) {
         CFRelease(disk);
     if (session)
         CFRelease(session);
+#endif /* __ppc__ */
 
     if (!ejected && error)
         *error = [NSError errorWithDomain: NSOSStatusErrorDomain code: fBsyErr userInfo: nil];
