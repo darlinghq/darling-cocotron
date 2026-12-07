@@ -24,8 +24,9 @@ void DarlingLayoutInputsChanged(void);
 // view to remember (see DarlingLayoutPassNeeded).
 uint64_t DarlingLayoutIntrinsicSizeInvalidated(void);
 // The frame of a view the solver sizes (translatesAutoresizingMaskIntoConstraints NO, no subview that is not) changed
-// other than by a pass. A layout pass over a tree it is in has to be made again, as for DarlingLayoutInputsChanged
-// (the frame is where a view with no constraint on its position stays). The window fit of that tree reads the frame
+// other than by a pass. The solver reads the origin of such a view only for an axis no constraint mentions (it keeps the
+// view where it is, and no other view depends on that), and solves every other component, so a pass over a tree it is in
+// is made again unless the frame only moved an origin the last pass kept. The window fit of that tree reads the frame
 // of such a view only through the answers of the view's intrinsic size, so it is skipped when the view answers
 // what the last fit read, as for an invalidated intrinsic size. Returns the new generation, for the view to remember.
 uint64_t DarlingLayoutFrameChanged(void);

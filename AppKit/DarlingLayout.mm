@@ -43,9 +43,7 @@ void DarlingLayoutInputsChanged(void) {
 }
 
 uint64_t DarlingLayoutFrameChanged(void) {
-    uint64_t generation = __atomic_add_fetch(&layoutGeneration, 1, __ATOMIC_RELAXED);
-    advance(&structuralGeneration, generation);
-    return generation;
+    return __atomic_add_fetch(&layoutGeneration, 1, __ATOMIC_RELAXED);
 }
 
 uint64_t DarlingLayoutIntrinsicSizeInvalidated(void) {
@@ -70,6 +68,11 @@ struct ViewReads {
     CGFloat firstBaselineOffset = 0, lastBaselineOffset = 0;
     // The hugging and compression resistance priorities, by orientation, that came with the intrinsic size.
     NSLayoutPriority hugging[2] = {0, 0}, compression[2] = {0, 0};
+    // The frame the layout pass left a view it sizes, and whether its origin was not solved but kept from the frame the view
+    // had (no constraint mentions it): a later move of a kept origin is no input of the next pass.
+    bool placed = false;
+    NSRect applied = NSZeroRect;
+    bool keptX = false, keptY = false;
 };
 
 struct Geometry {
@@ -256,6 +259,20 @@ private:
             if (found == geometry.end())
                 return false;
             const ViewReads &read = found->second.reads;
+            // A frame an application sets on a view the pass sized stays until a pass is made for another reason, as far as it
+            // only moves an origin that no constraint mentions: nothing depends on that origin. A new size, or an origin the
+            // constraints decide, is solved or laid out by the next pass (the view's own -layout and the placing of its subviews
+            // follow its size, and in an unflipped superview the height also sets where its top edge is).
+            // A view the solver sizes that the pass did not place (it ran without constraints) is laid out again.
+            bool solverSized = mode == LayoutMode && ![view translatesAutoresizingMaskIntoConstraints] && geometry.count([view superview]);
+            if (solverSized && !read.placed)
+                return false;
+            if (solverSized) {
+                NSRect now = [view frame];
+                if ((!read.keptX && now.origin.x != read.applied.origin.x) || (!read.keptY && now.origin.y != read.applied.origin.y) ||
+                    now.size.width != read.applied.size.width || now.size.height != read.applied.size.height)
+                    return false;
+            }
             if (read.intrinsic) {
                 NSSize now = [view _intrinsicContentSizeForLayout];
                 if (now.width != read.intrinsicSize.width || now.height != read.intrinsicSize.height)
@@ -502,6 +519,7 @@ private:
                 add(g.width == std::max<double>(0, [view frame].size.width));
             if (keepHeight)
                 add(g.height == std::max<double>(0, [view frame].size.height));
+            g.reads.keptX = keepX; g.reads.keptY = keepY;
         }
         generatedOwner = nil;
     }
@@ -758,6 +776,9 @@ private:
             } @finally {
                 viewBeingPlaced = previous;
             }
+            ViewReads &reads = geometry.at(entry.first).reads;
+            reads.placed = true;
+            reads.applied = [entry.first frame];
         }
         for (NSLayoutGuide *guide : guides) {
             NSView *owner = [guide owningView];
