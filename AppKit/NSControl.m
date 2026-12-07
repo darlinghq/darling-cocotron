@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSCell.h>
+#import <AppKit/NSColor.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSMatrix.h>
@@ -221,6 +222,8 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [self _unbindAllBindings];
     [_aux release];
     [_cell release];
+    if (NS_EXTRA_ALLOCATED(NSControl, self))
+        [NS_EXTRA(NSControl, self)->_bezelColorOfSelectedSegment release];
     NS_EXTRA_FREE(NSControl, self);
     [super dealloc];
 }
