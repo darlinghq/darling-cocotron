@@ -645,6 +645,10 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
     _changingViews = NO;
 
     [self _arrangeViews];
+    // Detaching or reattaching views changes the size this stack view asks for; a stack view that arranges it (a
+    // section inside a pane) has to hear that to arrange again.
+    if ([detach count] != 0 || [reattach count] != 0)
+        [self invalidateIntrinsicContentSize];
     if ([reattach count] != 0 &&
         [_delegate respondsToSelector: @selector(stackView:didReattachViews:)])
         [_delegate stackView: self didReattachViews: reattach];
