@@ -300,6 +300,7 @@ set(AppKit_sources
 	NSColorSampler.m
 	NSColorSpace.m
 	DarlingLayout.mm
+	DarlingLayoutCatch.cpp
 	NSView.m
 	NSConstraintBasedLayoutHostingView.m
 
@@ -856,6 +857,7 @@ add_backend(X11
 )
 
 set_source_files_properties(DarlingLayout.mm PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-std=c++14 -fexceptions")
+set_source_files_properties(DarlingLayoutCatch.cpp PROPERTIES COMPILE_FLAGS "-std=c++14 -fexceptions")
 
 # Wayland backend. It is used when a compositor is advertised unless the backend is chosen
 # explicitly (see WaylandBackendSelected()); otherwise AppKit falls through to X11.
