@@ -163,7 +163,7 @@ int main(void) {
     static const struct {
         const char *name;
         int inkCount, clearCount;
-        int points[8][2];
+        int points[10][2];
     } shapes[] = {
         { "inset.filled.righthalf.rectangle", 2, 1, { {24, 16}, {4, 16}, {10, 16} } },
         { "inset.filled.bottomhalf.rectangle", 2, 1, { {16, 23}, {16, 4}, {16, 9} } },
@@ -199,6 +199,14 @@ int main(void) {
         { "checkmark.seal", 3, 2, { {4, 16}, {28, 16}, {18, 16}, {4, 4}, {22, 22} } },
         { "xmark.diamond", 3, 2, { {16, 4}, {16, 16}, {12, 12}, {6, 6}, {26, 26} } },
         { "xmark.seal", 3, 2, { {4, 16}, {16, 16}, {12, 12}, {4, 4}, {16, 8} } },
+        { "macwindow", 3, 2, { {16, 10}, {3, 20}, {16, 28}, {16, 20}, {8, 6} } },
+        { "tray", 4, 3, { {16, 26}, {3, 22}, {16, 20}, {16, 7}, {16, 12}, {8, 22}, {4, 4} } },
+        { "archivebox", 5, 3, { {16, 5}, {16, 18}, {16, 26}, {16, 13}, {5, 22}, {16, 9}, {16, 22}, {16, 30} } },
+        { "bolt", 2, 5, { {16, 16}, {14, 25}, {4, 4}, {28, 28}, {5, 24}, {11, 8}, {22, 24} } },
+        { "creditcard", 3, 3, { {16, 13}, {4, 16}, {8, 21}, {22, 19}, {16, 3}, {16, 17} } },
+        { "chart.bar", 5, 3, { {16, 17}, {8, 21}, {24, 20}, {16, 27}, {16, 10}, {8, 8}, {24, 8}, {8, 14} } },
+        { "camera.viewfinder", 6, 3, { {3, 3}, {28, 28}, {28, 3}, {3, 28}, {20, 16}, {16, 11}, {16, 16}, {16, 5}, {8, 16} } },
+        { "playpause", 3, 4, { {7, 16}, {20, 16}, {27, 16}, {24, 3}, {3, 3}, {11, 26}, {11, 5} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -221,7 +229,7 @@ int main(void) {
     static const struct {
         const char *name;
         int inkCount, clearCount;
-        int points[6][2];
+        int points[8][2];
     } adwaitaShapes[] = {
         { "checkmark.square", 1, 1, { {16, 2}, {8, 8} } },                                  // checkbox-checked
         { "clock", 3, 2, { {16, 2}, {18, 16}, {10, 11}, {20, 22}, {2, 2} } },               // preferences-system-time
@@ -235,6 +243,7 @@ int main(void) {
         { "target", 3, 2, { {16, 15}, {2, 15}, {16, 2}, {16, 10}, {4, 4} } },               // find-location
         { "lock.open", 3, 3, { {16, 24}, {10, 6}, {21, 12}, {16, 8}, {4, 8}, {10, 13} } },  // changes-allow
         { "document", 3, 2, { {5, 16}, {27, 16}, {16, 28}, {16, 16}, {28, 4} } },           // text-x-generic
+        { "shippingbox", 4, 3, { {16, 9}, {3, 16}, {16, 28}, {16, 12}, {9, 9}, {22, 17}, {16, 23} } }, // package-x-generic
     };
     for (size_t i = 0; i < sizeof(adwaitaShapes) / sizeof(adwaitaShapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: adwaitaShapes[i].name]);

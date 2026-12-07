@@ -652,6 +652,7 @@ set(AppKit_resources
 	SystemSymbols/preferences-system-time-symbolic.svg SystemSymbols/preferences-system-time-symbolic.svg
 	SystemSymbols/text-x-generic-symbolic.svg SystemSymbols/text-x-generic-symbolic.svg
 	SystemSymbols/view-app-grid-symbolic.svg SystemSymbols/view-app-grid-symbolic.svg
+	SystemSymbols/package-x-generic-symbolic.svg SystemSymbols/package-x-generic-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler
