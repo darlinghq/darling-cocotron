@@ -20,12 +20,12 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 #define CHECK_NEAR(a, b) do { double a_ = (a), b_ = (b); if (fabs(a_ - b_) > 0.01) { fprintf(stderr, "FAIL line %d: %s = %g, want %g\n", __LINE__, #a, a_, b_); failures++; } } while (0)
 
-@interface Fixed : NSView {
+@interface FixedSizeView : NSView {
     NSSize _size;
 }
 - (instancetype) initWithSize: (NSSize) size;
 @end
-@implementation Fixed
+@implementation FixedSizeView
 - (instancetype) initWithSize: (NSSize) size {
     if ((self = [super initWithFrame: NSMakeRect(0, 0, size.width, size.height)]))
         _size = size;
@@ -43,8 +43,8 @@ static NSGridView *makeGrid(NSUInteger rows) {
     NSMutableArray *content = [NSMutableArray array];
 
     for (NSUInteger i = 0; i < rows; i++)
-        [content addObject: [NSArray arrayWithObjects: [[[Fixed alloc] initWithSize: NSMakeSize(labelWidth, 16)] autorelease],
-                                                       [[[Fixed alloc] initWithSize: NSMakeSize(controlWidth, rowHeight)] autorelease],
+        [content addObject: [NSArray arrayWithObjects: [[[FixedSizeView alloc] initWithSize: NSMakeSize(labelWidth, 16)] autorelease],
+                                                       [[[FixedSizeView alloc] initWithSize: NSMakeSize(controlWidth, rowHeight)] autorelease],
                                                        nil]];
     return [NSGridView gridViewWithViews: content];
 }
@@ -82,7 +82,7 @@ static CGFloat fromTop(NSView *view) {
 }
 
 static void test_grid_in_a_section_takes_its_rows(void) {
-    NSView *header = [[[Fixed alloc] initWithSize: NSMakeSize(80, headerHeight)] autorelease];
+    NSView *header = [[[FixedSizeView alloc] initWithSize: NSMakeSize(80, headerHeight)] autorelease];
     NSGridView *grid = makeGrid(2);
     NSStackView *section = makeSection(header, grid);
 
@@ -95,7 +95,7 @@ static void test_grid_in_a_section_takes_its_rows(void) {
 
 // Hiding the body collapses the section; showing it restores it.
 static void test_hiding_the_body_collapses_the_section(void) {
-    NSView *header = [[[Fixed alloc] initWithSize: NSMakeSize(80, headerHeight)] autorelease];
+    NSView *header = [[[FixedSizeView alloc] initWithSize: NSMakeSize(80, headerHeight)] autorelease];
     NSGridView *grid = makeGrid(3);
     NSStackView *section = makeSection(header, grid);
 
@@ -118,7 +118,7 @@ static void test_hiding_a_section_moves_the_later_sections_up(void) {
     NSMutableArray *grids = [NSMutableArray array];
 
     for (int i = 0; i < 3; i++) {
-        NSView *header = [[[Fixed alloc] initWithSize: NSMakeSize(80, headerHeight)] autorelease];
+        NSView *header = [[[FixedSizeView alloc] initWithSize: NSMakeSize(80, headerHeight)] autorelease];
         NSGridView *grid = makeGrid(2);
 
         [grids addObject: grid];
@@ -153,7 +153,7 @@ static void test_hiding_a_section_moves_the_later_sections_up(void) {
 
 // A row of the grid that is hidden takes no room; the sections around it follow.
 static void test_hiding_a_grid_row_shrinks_the_pane(void) {
-    NSView *header = [[[Fixed alloc] initWithSize: NSMakeSize(80, headerHeight)] autorelease];
+    NSView *header = [[[FixedSizeView alloc] initWithSize: NSMakeSize(80, headerHeight)] autorelease];
     NSGridView *grid = makeGrid(3);
     NSStackView *section = makeSection(header, grid);
     NSStackView *pane = makePane([NSArray arrayWithObject: section]);
@@ -188,8 +188,8 @@ static void test_bound_popups_in_a_grid_follow_the_model(void) {
     NSPopUpButton *byIndex = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, controlWidth, rowHeight) pullsDown: NO] autorelease];
     NSPopUpButton *byValue = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, controlWidth, rowHeight) pullsDown: NO] autorelease];
     NSGridView *grid = [NSGridView gridViewWithViews: [NSArray arrayWithObjects:
-            [NSArray arrayWithObjects: [[[Fixed alloc] initWithSize: NSMakeSize(labelWidth, 16)] autorelease], byIndex, nil],
-            [NSArray arrayWithObjects: [[[Fixed alloc] initWithSize: NSMakeSize(labelWidth, 16)] autorelease], byValue, nil], nil]];
+            [NSArray arrayWithObjects: [[[FixedSizeView alloc] initWithSize: NSMakeSize(labelWidth, 16)] autorelease], byIndex, nil],
+            [NSArray arrayWithObjects: [[[FixedSizeView alloc] initWithSize: NSMakeSize(labelWidth, 16)] autorelease], byValue, nil], nil]];
 
     settings.modes = [NSArray arrayWithObjects: @"Debug", @"Release", @"Profile", nil];
     settings.index = [NSNumber numberWithInt: 2];
