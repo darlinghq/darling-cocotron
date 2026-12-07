@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 
 #import <objc/runtime.h>
+#include <pthread.h>
 
 static int NSColor_ignoresAlpha = -1;
 
@@ -69,49 +70,58 @@ NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsD
 // Test: tests/appkit-color-named-constants-persist.m
 static NSMutableDictionary *constantColorCache;
 static NSLock *constantColorLock;
+static pthread_once_t constantColorOnce = PTHREAD_ONCE_INIT;
 
-static NSColor *cachedConstantColor(NSString *key, NSColor *(^make)(void)) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        constantColorCache = [[NSMutableDictionary alloc] init];
-        constantColorLock = [[NSLock alloc] init];
-    });
+static void constantColorSetUp(void) {
+    constantColorCache = [[NSMutableDictionary alloc] init];
+    constantColorLock = [[NSLock alloc] init];
+}
+
+// The color of the key, made by make(components) the first time it is asked for
+static NSColor *cachedConstantColor(NSString *key, NSColor *(*make)(const CGFloat *), const CGFloat *components) {
+    pthread_once(&constantColorOnce, constantColorSetUp);
     [constantColorLock lock];
     NSColor *result = [constantColorCache objectForKey: key];
     if (result == nil) {
-        result = make();
+        result = make(components);
         [constantColorCache setObject: result forKey: key];
     }
     [constantColorLock unlock];
     return result;
 }
 
+static NSColor *makeConstantRGB(const CGFloat *c) {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    NSColor *result = [NSColor_CGColor colorWithRed: c[0]
+                                              green: c[1]
+                                               blue: c[2]
+                                              alpha: c[3]
+                                          spaceName: NSCalibratedRGBColorSpace
+                                         colorSpace: space];
+    CGColorSpaceRelease(space);
+    return result;
+}
+
+static NSColor *makeConstantWhite(const CGFloat *c) {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
+    NSColor *result = [NSColor_CGColor colorWithGray: c[0]
+                                               alpha: c[1]
+                                           spaceName: NSCalibratedWhiteColorSpace
+                                          colorSpace: space];
+    CGColorSpaceRelease(space);
+    return result;
+}
+
 static NSColor *constantRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
     NSString *key = [NSString stringWithFormat: @"rgb %g %g %g %g", red, green, blue, alpha];
-    return cachedConstantColor(key, ^NSColor *{
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        NSColor *result = [NSColor_CGColor colorWithRed: red
-                                                  green: green
-                                                   blue: blue
-                                                  alpha: alpha
-                                              spaceName: NSCalibratedRGBColorSpace
-                                             colorSpace: space];
-        CGColorSpaceRelease(space);
-        return result;
-    });
+    const CGFloat components[] = {red, green, blue, alpha};
+    return cachedConstantColor(key, makeConstantRGB, components);
 }
 
 static NSColor *constantWhite(CGFloat white, CGFloat alpha) {
     NSString *key = [NSString stringWithFormat: @"white %g %g", white, alpha];
-    return cachedConstantColor(key, ^NSColor *{
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
-        NSColor *result = [NSColor_CGColor colorWithGray: white
-                                                   alpha: alpha
-                                               spaceName: NSCalibratedWhiteColorSpace
-                                              colorSpace: space];
-        CGColorSpaceRelease(space);
-        return result;
-    });
+    const CGFloat components[] = {white, alpha};
+    return cachedConstantColor(key, makeConstantWhite, components);
 }
 
 void NSColorInitializeDynamicSystemColors(void);
