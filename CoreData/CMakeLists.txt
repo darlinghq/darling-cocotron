@@ -82,3 +82,38 @@ add_framework(CoreData
 		Foundation
 		sqlite3
 )
+
+# The ppc slice (opt-in, see cmake/darling_ppc.cmake). CoreData was public API from Mac OS X 10.4; the API that takes a
+# Block, and the queues of contexts (libdispatch), are left out, as no PPC Mac had them.
+if (DARLING_PPC)
+	set(cd_ppc_mirror "${CMAKE_CURRENT_BINARY_DIR}/ppc-mirror/coredata")
+	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
+	set(fnd_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/foundation/ppc-mirror/foundation")
+	set(coredata_ppc_sources "")
+	foreach (source IN LISTS CoreData_sources)
+		list(APPEND coredata_ppc_sources "${cd_ppc_mirror}/${source}")
+	endforeach ()
+	darling_ppc_mirror(coredata_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}" "${cd_ppc_mirror}"
+		BYPRODUCTS ${coredata_ppc_sources})
+	darling_ppc_library(CoreData
+		SOURCES ${coredata_ppc_sources}
+		COMPILE_DEPENDS "${cd_ppc_mirror}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp" "${fnd_ppc_mirror}.stamp"
+		DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
+			-DOBJC_OLD_DISPATCH_PROTOTYPES=1
+		INCLUDE_DIRECTORIES
+			"${cd_ppc_mirror}" "${cd_ppc_mirror}/include"
+			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+			"${CMAKE_SOURCE_DIR}/src/external/sqlite"
+		COMPILE_OPTIONS
+			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
+			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+		OUTPUT_NAME CoreData
+		INSTALL_NAME /System/Library/Frameworks/CoreData.framework/Versions/A/CoreData
+		COMPATIBILITY_VERSION ${DYLIB_COMPAT_VERSION}
+		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
+		LIBRARIES system CoreFoundation objc Foundation sqlite3
+		STATIC_LIBGCC)
+	add_dependencies(CoreData_ppc coredata_ppc_mirror_target cf_ppc_mirror foundation_ppc_mirror_target)
+	darling_ppc_merge(CoreData CoreData)
+endif ()
