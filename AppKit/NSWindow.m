@@ -3108,6 +3108,17 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
+// QUIRK: private, not in any public header or documentation. A SwiftUI hosting view calls it on its window when it
+// joins the window's view hierarchy (observed at run time in a guest: -[NSWindow setContentView:] with a hosting view
+// as content; the argument is a flag). The meaning is inferred from the name and from -recalculateKeyViewLoop, which
+// marks the loop as dirty: YES asks for a new loop, which a window that recalculates its loop automatically builds
+// once, lazily (as for a view that joins the window); a window that does not (the default) keeps the loop it has, and
+// NO changes nothing.
+- (void) _setKeyViewLoopNeedsRecalc: (BOOL) needsRecalc {
+    if (needsRecalc && [self autorecalculatesKeyViewLoop])
+        [self _scheduleKeyViewLoopRecalculation];
+}
+
 - (void) _flushKeyViewLoop {
     if (!NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
         return;
