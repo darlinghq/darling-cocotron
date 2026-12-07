@@ -208,7 +208,13 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     return [_menu numberOfItems];
 }
 
+// Documented: nil when no item exists at the index. -selectItemAtIndex: goes through this, so an index beyond the
+// items selects nothing; a table gives its pop-up data cell an index from the data source before the delegate fills
+// the menu. Observed on macOS 26.1 (tier 2): [1 item] selectItemAtIndex: 1 raises nothing and leaves index -1.
+// Test: appkit-popup-cell-index-beyond-items
 - (NSMenuItem *) itemAtIndex: (NSInteger) index {
+    if (index < 0 || index >= [_menu numberOfItems])
+        return nil;
     return [_menu itemAtIndex: index];
 }
 
