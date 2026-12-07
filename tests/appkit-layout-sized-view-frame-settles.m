@@ -34,6 +34,14 @@ static long passReads, willDraws;
 - (NSSize)intrinsicContentSize { if (fitDepth == 0) passReads++; return NSMakeSize(40, 18); }
 @end
 
+// A superview whose top edge is its origin edge: the height of a view in it that a top constraint places is the application's
+// (probe P30b lines 26-30); in an unflipped superview macOS ends it at height 0 (line 2).
+@interface FlippedBox : NSView
+@end
+@implementation FlippedBox
+- (BOOL)isFlipped { return YES; }
+@end
+
 static const NSRect appFrame = {{40, 25}, {300, 150}};
 
 // An application that lays its views out by hand when they are about to be drawn: it gives each view its size, and then
@@ -184,8 +192,10 @@ int main(void)
         CHECK_RECT([untouched frame], NSMakeRect(24, 319, 70, 80));
 
         // 5. A new size of such a view is laid out: the subviews that constraints place in it follow it (its top edge is
-        // placed from its height in a view that is not flipped), and its own -layout is sent.
-        NSView *container = place([[NSView alloc] initWithFrame:NSMakeRect(300, 20, 100, 150)], host);
+        // placed from its height in a view that is not flipped), and its own -layout is sent. The container sits in a flipped
+        // box so that its height is the application's (an unflipped superview would have macOS solve it to 0).
+        NSView *box = place([[FlippedBox alloc] initWithFrame:NSMakeRect(0, 0, 400, 400)], host);
+        NSView *container = place([[NSView alloc] initWithFrame:NSMakeRect(300, 20, 100, 150)], box);
         NSView *child = place([[NSView alloc] initWithFrame:NSZeroRect], container);
         pin(NSLayoutAttributeLeading, child, container, 10);
         pin(NSLayoutAttributeTop, child, container, 10);
