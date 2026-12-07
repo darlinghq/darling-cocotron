@@ -219,8 +219,10 @@ static void test_bound_popups_in_a_grid_follow_the_model(void) {
 
     settings.modes = [NSArray arrayWithObjects: @"One", @"Two", nil];
     CHECK([byIndex numberOfItems] == 2);
-    // The bound value ("Debug") is not among the new titles; the pop-up keeps an item for it (see
-    // appkit-popup-button-content-bindings.m, test_quirk_unmatched_selection_gets_an_item), so only the titles are checked.
+    // UNVERIFIED for selectedValue: the bound value ("Debug") is not among the new titles. A probe on macOS 26.7.3
+    // and 10.14.4 showed that a selectedObject binding whose value matches no item adds an item for it (see
+    // appkit-popup-button-content-bindings.m, test_quirk_unmatched_selection_gets_an_item, case 641.13); selectedValue with
+    // contentValues was not probed, so the number of items is not asserted here, only that the new titles are there.
     CHECK([byValue indexOfItemWithTitle: @"One"] >= 0 && [byValue indexOfItemWithTitle: @"Two"] >= 0);
 
     [byIndex unbind: NSSelectedIndexBinding];
