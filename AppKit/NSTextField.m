@@ -800,6 +800,7 @@ static void addAttributeWhereMissing(NSMutableAttributedString *text, NSString *
     [self setNeedsDisplay: YES];
 }
 
+#if __BLOCKS__
 // Stores a new value in the cell and shows it in the active field editor without ending editing (NSControl's
 // setters abort editing first). Does nothing and returns NO when there is no editor, and the caller takes the
 // NSControl path. -validateEditing is off while the cell is set: the cell's KVO old-value read goes through
@@ -821,6 +822,7 @@ static void addAttributeWhereMissing(NSMutableAttributedString *text, NSString *
     }
     return YES;
 }
+#endif /* __BLOCKS__ */
 
 // The value setters keep an active field editor and show the new value in it. The -take...ValueFrom: methods
 // stay NSControl's and end editing first.

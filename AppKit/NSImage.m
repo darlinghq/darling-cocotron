@@ -685,6 +685,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
     return self;
 }
 
+#if __BLOCKS__
 + (instancetype) imageWithSize: (NSSize) size
                        flipped: (BOOL) flipped
                 drawingHandler: (BOOL (^)(NSRect)) handler {
@@ -697,6 +698,7 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
     [image addRepresentation: rep];
     return image;
 }
+#endif /* __BLOCKS__ */
 
 - initWithSize: (NSSize) size {
     _name = nil;

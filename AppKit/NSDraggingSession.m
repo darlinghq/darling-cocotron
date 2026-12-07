@@ -98,6 +98,7 @@ static NSInteger nearestItem(NSArray<NSDraggingItem *> *items, NSPoint point) {
     return best;
 }
 
+#if __BLOCKS__
 // The items of a pasteboard read as the first of the classes each can be read as, with their frames, in order.
 // The block may change an item's frame and image; what it sets is written back through `update`.
 static void enumerateItems(NSPasteboard *pasteboard, NSArray<NSValue *> *frames, NSArray<NSDraggingItem *> *images,
@@ -121,6 +122,7 @@ static void enumerateItems(NSPasteboard *pasteboard, NSArray<NSValue *> *frames,
         [item release];
     }
 }
+#endif /* __BLOCKS__ */
 
 @implementation NSDraggingSession
 
@@ -163,6 +165,7 @@ static void enumerateItems(NSPasteboard *pasteboard, NSArray<NSValue *> *frames,
     [super dealloc];
 }
 
+#if __BLOCKS__
 - (void) enumerateDraggingItemsWithOptions: (NSDraggingItemEnumerationOptions) enumOpts
                                    forView: (NSView *) view
                                    classes: (NSArray<Class> *) classArray
@@ -180,6 +183,7 @@ static void enumerateItems(NSPasteboard *pasteboard, NSArray<NSValue *> *frames,
                        [[_items objectAtIndex: index] setImageComponentsProvider: [item imageComponentsProvider]];
                    });
 }
+#endif /* __BLOCKS__ */
 
 // The items' images drawn into one, which covers all their frames (in screen coordinates)
 - (NSImage *) _composedImageInRect: (NSRect *) bounds {
@@ -324,6 +328,7 @@ static void enumerateItems(NSPasteboard *pasteboard, NSArray<NSValue *> *frames,
     return mask;
 }
 
+#if __BLOCKS__
 + (void) _enumerateItemsOfDraggingInfo: (id<NSDraggingInfo>) info
                                 source: (id) dragSource
                                forView: (NSView *) view
@@ -350,5 +355,6 @@ static void enumerateItems(NSPasteboard *pasteboard, NSArray<NSValue *> *frames,
     }
     enumerateItems([info draggingPasteboard], frames, images, view, classArray, searchOptions, block, nil);
 }
+#endif /* __BLOCKS__ */
 
 @end

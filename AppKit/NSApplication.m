@@ -3412,6 +3412,7 @@ BOOL NSApplicationLoad(void) {
 
 @implementation NSApplication (NSWindowEnumeration)
 
+#if __BLOCKS__
 - (void) enumerateWindowsWithOptions: (NSWindowListOptions) options
                           usingBlock: (void (^)(NSWindow *window, BOOL *stop)) block
 {
@@ -3427,6 +3428,7 @@ BOOL NSApplicationLoad(void) {
             break;
     }
 }
+#endif /* __BLOCKS__ */
 
 @end
 
@@ -3446,6 +3448,7 @@ BOOL NSApplicationLoad(void) {
         [delegate application: self didDecodeRestorableState: coder];
 }
 
+#if __BLOCKS__
 - (BOOL) restoreWindowWithIdentifier: (NSString *) identifier
                                state: (NSCoder *) state
                    completionHandler: (void (^)(NSWindow *window, NSError *error)) completionHandler
@@ -3459,6 +3462,7 @@ BOOL NSApplicationLoad(void) {
                                                              completionHandler: completionHandler];
     return YES;
 }
+#endif /* __BLOCKS__ */
 
 // The restoration phase at launch ends when no restoration class is outstanding; extending it
 // holds NSApplicationDidFinishRestoringWindowsNotification back until -completeStateRestoration.

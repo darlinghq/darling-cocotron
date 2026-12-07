@@ -927,6 +927,7 @@ static DBusConnection *connectToPortal(void) {
 
 static unsigned long long requestCounter;
 
+#if __BLOCKS__
 - (instancetype) initWithPanel: (NSSavePanel *) panel
                         parent: (NSWindow *) parent
                        handler: (void (^)(NSModalResponse)) handler
@@ -1045,6 +1046,7 @@ static unsigned long long requestCounter;
     [self processMessages];
     return self;
 }
+#endif /* __BLOCKS__ */
 
 - (void) dealloc {
     [self invalidate];

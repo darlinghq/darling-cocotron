@@ -301,11 +301,13 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 
 @implementation NSWindowSheetCompletion
 
+#if __BLOCKS__
 - initWithHandler: (void (^)(NSInteger returnCode)) handler {
     if ((self = [super init]))
         _handler = [handler copy];
     return self;
 }
+#endif /* __BLOCKS__ */
 
 - (void) dealloc {
     [_handler release];
@@ -402,6 +404,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
     _validItems = count;
 }
 
+#if __BLOCKS__
 - (void) enumerateDraggingItemsWithOptions: (NSDraggingItemEnumerationOptions) enumOpts
                                    forView: (NSView *) view
                                    classes: (NSArray<Class> *) classArray
@@ -415,6 +418,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
                                        searchOptions: searchOptions
                                           usingBlock: block];
 }
+#endif /* __BLOCKS__ */
 
 - (NSSpringLoadingHighlight) springLoadingHighlight {
     return NSSpringLoadingHighlightNone;
@@ -5981,6 +5985,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     return [self convertRectFromBacking: (NSRect){NSZeroPoint, size}].size;
 }
 
+#if __BLOCKS__
 - (void) beginSheet: (NSWindow *) sheet
         completionHandler: (void (^)(NSInteger returnCode)) handler
 {
@@ -5997,6 +6002,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
             didEndSelector: @selector(sheetDidEnd:returnCode:contextInfo:)
                contextInfo: NULL];
 }
+#endif /* __BLOCKS__ */
 
 - (void) endSheet: (NSWindow *) sheet {
     [NSApp endSheet: sheet];
@@ -6108,11 +6114,13 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     return sheet != nil ? [NSArray arrayWithObject: sheet] : [NSArray array];
 }
 
+#if __BLOCKS__
 - (void) beginCriticalSheet: (NSWindow *) sheetWindow
           completionHandler: (void (^)(NSModalResponse returnCode)) handler
 {
     [self beginSheet: sheetWindow completionHandler: handler];
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) canRepresentDisplayGamut: (NSDisplayGamut) displayGamut {
     return displayGamut == NSDisplayGamutSRGB;
@@ -6159,6 +6167,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     // No tab overview to show or hide.
 }
 
+#if __BLOCKS__
 - (void) trackEventsMatchingMask: (NSEventMask) mask
                          timeout: (NSTimeInterval) timeout
                             mode: (NSRunLoopMode) mode
@@ -6179,6 +6188,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
         trackingHandler(event, &stop);
     }
 }
+#endif /* __BLOCKS__ */
 
 @end
 

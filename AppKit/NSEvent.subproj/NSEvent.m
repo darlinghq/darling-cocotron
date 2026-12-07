@@ -692,6 +692,7 @@ static NSTimer *_periodicTimer = nil;
     return 0;
 }
 
+#if __BLOCKS__
 + (id) addLocalMonitorForEventsMatchingMask: (NSEventMask) mask
                                     handler: (NSEvent * (^)(NSEvent *event)) block
 {
@@ -731,6 +732,7 @@ static NSTimer *_periodicTimer = nil;
     [globalEventMonitors addObject: monitor];
     return [monitor autorelease];
 }
+#endif /* __BLOCKS__ */
 
 + (void) removeMonitor: (id) eventMonitor {
     // Removing a monitor that is already removed, or nil, does nothing.

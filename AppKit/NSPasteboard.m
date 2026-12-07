@@ -321,6 +321,7 @@ static NSString *promiseKey(CFPasteboardItemID item, NSPasteboardType type) {
     return [NSString stringWithFormat: @"%llu\t%@", (unsigned long long) item, type];
 }
 
+#if __BLOCKS__
 // Owners are application objects (a text view's -pasteboard:provideDataForType:) that expect to run on
 // the main thread, while CoreFoundation answers another process's read on one of its own threads.
 // A process that has no application has nothing to hop to.
@@ -331,6 +332,7 @@ static void runOnOwnerThread(void (^block)(void)) {
     }
     dispatch_sync(dispatch_get_main_queue(), block);
 }
+#endif /* __BLOCKS__ */
 
 static CFPasteboardStatus providerProvide(CFPasteboardRef cf, CFPasteboardItemID item, CFStringRef flavor, void *info) {
     @autoreleasepool {
@@ -573,6 +575,7 @@ static NSMutableDictionary *uniquePasteboards;
     return item;
 }
 
+#if __BLOCKS__
 // Runs a write on the first item. A process that did not begin the current generation may not add to it:
 // the write then replaces the contents, the way a process that takes the pasteboard over does.
 - (CFPasteboardStatus) _writeToFirstItem: (CFPasteboardStatus (^)(CFPasteboardItemID item)) write {
@@ -590,6 +593,7 @@ static NSMutableDictionary *uniquePasteboards;
     }
     return status;
 }
+#endif /* __BLOCKS__ */
 
 - (NSArray<NSPasteboardType> *) _typesOfItemID: (CFPasteboardItemID) item {
     NSPasteboardCFState *state = CF_STATE(self);

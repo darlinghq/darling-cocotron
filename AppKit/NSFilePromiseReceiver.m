@@ -96,6 +96,7 @@
     }
 }
 
+#if __BLOCKS__
 static void callReader(NSOperationQueue *queue, void (^reader)(NSURL *, NSError *), NSURL *url, NSError *error) {
     [queue addOperationWithBlock: ^{
         reader(url, error);
@@ -151,5 +152,6 @@ static void callReader(NSOperationQueue *queue, void (^reader)(NSURL *, NSError 
         [heldProvider release];
     }];
 }
+#endif /* __BLOCKS__ */
 
 @end

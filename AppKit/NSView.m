@@ -193,6 +193,7 @@ static void postViewMovedInWindow(NSView *view) {
 @end
 
 @implementation _NSViewGeometryObserver
+#if __BLOCKS__
 - (instancetype) initWithView: (NSView *) view block: (void (^)(NSView *)) block {
     if ((self = [super init]) == nil)
         return nil;
@@ -208,6 +209,7 @@ static void postViewMovedInWindow(NSView *view) {
     _block(view);
     return self;
 }
+#endif /* __BLOCKS__ */
 - (void) _changed: (NSNotification *) note {
     NSView *view = [_view anyObject];
     id source = [note object];
@@ -5251,12 +5253,14 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     [self measureMin: min max: max ideal: ideal];
 }
 
+#if __BLOCKS__
 // A method that is not in the public headers (SwiftUI's hosting view registers one to learn when its geometry in the window changed).
 // The token is retained by the caller; releasing it stops the callbacks. The set of changes that call the block, and the call at the
 // start, are what macOS 26.7.3 does (see _NSViewGeometryObserver). Test: appkit-view-geometry-observer.
 - (id) _observerForChangesInGeometryInWindow: (void (^)(NSView *)) block {
     return [[[_NSViewGeometryObserver alloc] initWithView: self block: block] autorelease];
 }
+#endif /* __BLOCKS__ */
 
 // Methods that are not in the public headers (SwiftUI sets them on the views that render its display list).
 // The frame transform is the transform of the view about its frame origin (see configureLayerFrameTransform). Only the layer of a

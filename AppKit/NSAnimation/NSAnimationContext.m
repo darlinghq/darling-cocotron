@@ -55,6 +55,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
     return stack;
 }
 
+#if __BLOCKS__
 + (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes {
     [self runAnimationGroup: changes completionHandler: nil];
 }
@@ -71,6 +72,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
         changes(context);
     [self endGrouping];
 }
+#endif /* __BLOCKS__ */
 
 + (void) beginGrouping {
     NSAnimationContext *outer = [self currentContext];
@@ -110,6 +112,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
     return context;
 }
 
+#if __BLOCKS__
 - (void) setCompletionHandler: (void (^)(void)) handler {
     void (^copied)(void) = [handler copy];
     [NS_EXTRA(NSAnimationContext, self)->_completionHandler release];
@@ -119,6 +122,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
 - (void (^)(void)) completionHandler {
     return NS_EXTRA(NSAnimationContext, self)->_completionHandler;
 }
+#endif /* __BLOCKS__ */
 
 - (void) setAllowsImplicitAnimation: (BOOL) allows {
     NS_EXTRA(NSAnimationContext, self)->_allowsImplicitAnimation = allows;

@@ -401,6 +401,7 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
 
 #pragma mark - Views and gravity areas
 
+#if __BLOCKS__
 - (NSArray *) _viewsOfEntriesPassing: (BOOL (^)(NSStackViewEntry *)) test {
     NSMutableArray *views = [NSMutableArray array];
 
@@ -409,6 +410,7 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
             [views addObject: entry->view];
     return views;
 }
+#endif /* __BLOCKS__ */
 
 - (NSArray *) views {
     return [self _viewsOfEntriesPassing: ^BOOL(NSStackViewEntry *e) { return YES; }];

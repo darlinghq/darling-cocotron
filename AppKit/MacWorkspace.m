@@ -708,6 +708,7 @@ static LSLaunchFlags launchFlagsForConfiguration(
     return flags;
 }
 
+#if __BLOCKS__
 // The handler runs asynchronously, on a concurrent queue, as documented.
 // Which application took the URL is not known here, so it gets nil.
 - (void) openURL: (NSURL *) url
@@ -733,6 +734,7 @@ static LSLaunchFlags launchFlagsForConfiguration(
         [url release];
     });
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) openURLs: (NSArray<NSURL *> *) urls
            withAppBundleIdentifier: (NSString *) bundleIdentifier
@@ -951,6 +953,7 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
 // NSLocalizedDescription and NSUnderlyingErrors. Test: nsworkspace-recycle.m.
 static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
 
+#if __BLOCKS__
 - (void) recycleURLs: (NSArray<NSURL *> *) URLs
    completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler {
     NSArray *items = [[URLs copy] autorelease];
@@ -998,6 +1001,7 @@ static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
         }
     });
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path {
     if (!path)
@@ -1295,6 +1299,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), block);
 }
 
+#if __BLOCKS__
 - (void) openApplicationAtURL: (NSURL *) applicationURL
                 configuration: (NSWorkspaceOpenConfiguration *) configuration
             completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
@@ -1326,6 +1331,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
         [items release];
     });
 }
+#endif /* __BLOCKS__ */
 
 static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, NSArray<NSURL *> *items,
         NSWorkspaceLaunchOptions options, NSDictionary<NSString *, id> *configuration, NSError **error) {
@@ -1439,6 +1445,7 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     return nil;
 }
 
+#if __BLOCKS__
 - (void) _setDefaultApplicationAtURL: (NSURL *) applicationURL
                            forScheme: (NSString *) scheme
                          contentType: (NSString *) contentType
@@ -1514,6 +1521,7 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     }
     [self setDefaultApplicationAtURL: applicationURL toOpenContentType: type completionHandler: completionHandler];
 }
+#endif /* __BLOCKS__ */
 
 - (NSURL *) URLForApplicationToOpenURL: (NSURL *) url {
     if (url == nil)

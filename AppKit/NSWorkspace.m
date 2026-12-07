@@ -361,12 +361,14 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
     return 0;
 }
 
+#if __BLOCKS__
 - (void) openURL: (NSURL *) url
         configuration: (NSWorkspaceOpenConfiguration *) configuration
     completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
 {
     NSInvalidAbstractInvocation();
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) openURLs: (NSArray<NSURL *> *) urls
            withAppBundleIdentifier: (NSString *) bundleIdentifier
@@ -447,10 +449,12 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
     return 0;
 }
 
+#if __BLOCKS__
 - (void) recycleURLs: (NSArray<NSURL *> *) URLs
    completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler {
     NSInvalidAbstractInvocation();
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) fileSystemChanged {
     NSInvalidAbstractInvocation();

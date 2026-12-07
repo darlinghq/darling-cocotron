@@ -25,6 +25,7 @@
 @synthesize sourceController = _sourceController;
 @synthesize destinationController = _destinationController;
 
+#if __BLOCKS__
 + (instancetype) segueWithIdentifier: (NSStoryboardSegueIdentifier) identifier
                               source: (id) sourceController
                          destination: (id) destinationController
@@ -38,6 +39,7 @@
         segue->_performHandler = [performHandler copy];
     return segue;
 }
+#endif /* __BLOCKS__ */
 
 - (instancetype) initWithIdentifier: (NSStoryboardSegueIdentifier) identifier
                              source: (id) sourceController

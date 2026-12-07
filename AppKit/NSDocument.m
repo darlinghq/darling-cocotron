@@ -1656,11 +1656,13 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [self updateChangeCount: NSChangeDone];
 }
 
+#if __BLOCKS__
 - (void) performSynchronousFileAccessUsingBlock: (void (NS_NOESCAPE ^)(void)) block {
     // File access is never asynchronous here (saves finish before they return),
     // so there is no earlier access to wait for.
     block();
 }
+#endif /* __BLOCKS__ */
 
 - (NSString *) fileNameExtensionForType: (NSString *) typeName
                           saveOperation: (NSSaveOperationType) saveOperation
@@ -1750,6 +1752,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [self duplicateDocumentWithDelegate: nil didDuplicateSelector: NULL contextInfo: NULL];
 }
 
+#if __BLOCKS__
 - (void) saveToURL: (NSURL *) url
             ofType: (NSString *) typeName
   forSaveOperation: (NSSaveOperationType) saveOperation
@@ -1784,6 +1787,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     if (completionHandler)
         completionHandler(nil);
 }
+#endif /* __BLOCKS__ */
 
 // Block_private.h: the block's type encoding, or NULL when it has none.
 extern const char *_Block_signature(void *block);
@@ -1805,6 +1809,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     return strcmp(stripped, "v@?B") == 0 || strcmp(stripped, "v@?c") == 0;
 }
 
+#if __BLOCKS__
 // Private AppKit entry point that apps call on their document subclasses (seen
 // from Automator's AMDocument). Its signature is not documented. It is taken to
 // mean "check that autosaving is safe, then continue": the argument is a block
@@ -1836,12 +1841,14 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     if (block)
         block();
 }
+#endif /* __BLOCKS__ */
 
 - (void) unblockUserInteraction {
     // Saving is synchronous here: no asynchronous writer is holding the main
     // thread while a subclass creates its document snapshot.
 }
 
+#if __BLOCKS__
 - (void) continueAsynchronousWorkOnMainThreadUsingBlock: (void (^)(void)) block {
     if (block)
         dispatch_async(dispatch_get_main_queue(), block);
@@ -1860,6 +1867,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
         block(^{
         });
 }
+#endif /* __BLOCKS__ */
 
 - (void) browseDocumentVersions: (id) sender {
 }
@@ -1881,6 +1889,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
 - (void) restoreStateWithCoder: (NSCoder *) coder {
 }
 
+#if __BLOCKS__
 - (void) restoreDocumentWindowWithIdentifier: (NSString *) identifier
                                        state: (NSCoder *) state
                            completionHandler: (void (^)(NSWindow *window, NSError *error)) completionHandler
@@ -1897,6 +1906,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     }
     completionHandler(nil, [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil]);
 }
+#endif /* __BLOCKS__ */
 
 @end
 

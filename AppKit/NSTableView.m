@@ -3775,6 +3775,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return [self _rowViewForRow: row make: makeIfNecessary];
 }
 
+#if __BLOCKS__
 - (void) enumerateAvailableRowViewsUsingBlock: (void (NS_NOESCAPE ^)(__kindof NSTableRowView *rowView, NSInteger row)) handler {
     NSMutableDictionary *rowViews = NS_EXTRA(NSTableView, self)->_rowViews;
     NSArray *keys = [[rowViews allKeys] sortedArrayUsingSelector: @selector(compare:)];
@@ -3786,6 +3787,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
             handler(rowView, [key integerValue]);
     }
 }
+#endif /* __BLOCKS__ */
 
 // Hands out a view for the identifier: one that left the table earlier, else
 // one made from the nib registered for the identifier, else nil. The caller
