@@ -949,6 +949,46 @@ add_backend(X11
 		xkbfile
 )
 
+# The X11 backend's ppc slice: its sources come from AppKit's sanitized copy; the X11 headers are the host's
+if (DARLING_PPC)
+	set(x11_backend_ppc_sources X11Display.m X11AppMenu.m X11Window.m X11SubWindow.m X11Event.m)
+	list(TRANSFORM x11_backend_ppc_sources PREPEND "${ak_ppc_mirror}/X11.backend/")
+	set_property(SOURCE ${x11_backend_ppc_sources} APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
+		" -include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h")
+	set(x11_backend_host_ppc_include_options ${appkit_host_ppc_include_options})
+	foreach (dir IN LISTS X11_INCLUDE_DIR)
+		list(APPEND x11_backend_host_ppc_include_options -idirafter "${dir}")
+	endforeach ()
+	darling_ppc_library(X11_backend
+		SOURCES ${x11_backend_ppc_sources}
+		COMPILE_DEPENDS "${ak_ppc_mirror_root}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp"
+			"${fnd_ppc_mirror}.stamp" "${o2_ppc_mirror}.stamp" "${cg_ppc_mirror}.stamp" "${ct_ppc_mirror}.stamp"
+			"${qc_ppc_mirror}.stamp" "${cd_ppc_mirror}.stamp" "${uif_ppc_mirror}.stamp"
+			"${appkit_ci_ppc_mirror}.stamp" "${appkit_cv_ppc_mirror}.stamp"
+		DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
+			-DOBJC_OLD_DISPATCH_PROTOTYPES=1 -DQD_NO_CURSOR_TYPEDEF
+		INCLUDE_DIRECTORIES
+			${appkit_ppc_include_directories}
+			"${uif_ppc_mirror}/include" "${qc_ppc_mirror}/include" "${qc_ppc_mirror}/private-include"
+			"${appkit_ci_ppc_mirror}" "${appkit_cv_ppc_mirror}"
+			"${cd_ppc_mirror}/include" "${ct_ppc_mirror}/include" "${cg_ppc_mirror}/include" "${o2_ppc_mirror}/include"
+			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+		COMPILE_OPTIONS
+			${x11_backend_host_ppc_include_options}
+			-fconstant-cfstrings
+		OUTPUT_NAME X11
+		INSTALL_NAME /System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Backends/X11.backend/Contents/MacOS/X11
+		LIBRARIES objc system CoreFoundation Foundation AppKit Onyx2D CoreGraphics OpenGL QuartzCore X11 Xext XRandR
+			Xcursor fontconfig xkbfile
+		STATIC_LIBGCC)
+	add_dependencies(X11_backend_ppc appkit_ppc_mirror_target appkit_ci_ppc_mirror_target appkit_cv_ppc_mirror_target
+		uifoundation_ppc_mirror_target quartzcore_ppc_mirror_target
+		coredata_ppc_mirror_target coretext_ppc_mirror_target coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target
+		cf_ppc_mirror foundation_ppc_mirror_target)
+	darling_ppc_merge(X11_backend X11_backend)
+endif ()
+
 set_source_files_properties(DarlingLayout.mm PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-std=c++14 -fexceptions")
 set_source_files_properties(DarlingLayoutCatch.cpp PROPERTIES COMPILE_FLAGS "-std=c++14 -fexceptions")
 
