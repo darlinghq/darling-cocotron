@@ -229,6 +229,19 @@ static void postViewMovedInWindow(NSView *view) {
 
 @implementation NSView
 
+// QUIRK: a new view needs its constraints updated and needs layout, so the first layout pass over it calls
+// -updateConstraints once and -layout once, with no invalidation by the caller. Apps add their constraints
+// in -updateConstraints and rely on that first call. Not documented. Evidence: black-box observation on
+// macOS 26.1 and 26.7.3 and Mac OS X 10.14.4 (tier 2): a view made with -initWithFrame: or decoded from a keyed
+// archive reports needsUpdateConstraints and needsLayout YES right after creation, in a parent that is not in a
+// window and in a window, and the first layout pass calls each override once and clears both flags; later
+// passes call neither.
+// Test: tests/appkit-view-first-layout-pass.m (first pass counts; passes unchanged on those macOS versions)
+static void markNewViewNeedsLayout(NSView *self) {
+    NS_EXTRA(NSView, self)->_needsUpdateConstraints = YES;
+    NS_EXTRA(NSView, self)->_needsLayout = YES;
+}
+
 // A view that has an identifier and invalidated its restorable state is asked to encode it
 // when the window's state is saved.
 - (void) invalidateRestorableState {
@@ -495,6 +508,7 @@ typedef struct __VFlags {
     NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints = YES;
     NS_EXTRA(NSView, self)->_allowedTouchTypes = NSTouchTypeMaskDirect;
     [self _setDefaultLayoutPriorities];
+    markNewViewNeedsLayout(self);
 
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
@@ -764,6 +778,7 @@ typedef struct __VFlags {
     NS_EXTRA(NSView, self)->_alphaValue = 1.0;
     NS_EXTRA(NSView, self)->_allowedTouchTypes = NSTouchTypeMaskDirect;
     [self _setDefaultLayoutPriorities];
+    markNewViewNeedsLayout(self);
 
     return self;
 }
