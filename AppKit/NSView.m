@@ -385,7 +385,7 @@ typedef struct __VFlags {
         unsigned vFlags = 0;
         vFlags |= NS_EXTRA(NSView, self)->_autoresizingMask & 0x3f;
         vFlags |= NS_EXTRA(NSView, self)->_autoresizesSubviews ? 0x100 : 0;
-        vFlags |= NS_EXTRA(NSView, self)->_isHidden ? 0x80000000 : 0;
+        vFlags |= NS_EXTRA(NSView, self)->_NSViewHiddenFlag ? 0x80000000 : 0;
         // TODO: there are almost certainly more vFlags
 
         [coder encodeInt: vFlags forKey: @"NSvFlags"];
@@ -541,7 +541,7 @@ typedef struct __VFlags {
         // *** Do not turn off or base on the flags unless you have an
         // alternative for enabling it when it should be.
         NS_EXTRA(NSView, self)->_autoresizesSubviews = YES;
-        NS_EXTRA(NSView, self)->_isHidden = (vFlags & 0x80000000) ? YES : NO;
+        NS_EXTRA(NSView, self)->_NSViewHiddenFlag = (vFlags & 0x80000000) ? YES : NO;
         // An archive without the key leaves the SDK-dependent default.
         if ([keyed containsValueForKey: @"NSViewWantsBestResolutionOpenGLSurface"]) {
             NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface = [keyed
@@ -1500,7 +1500,7 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
 }
 
 - (BOOL) isHidden {
-    return NS_EXTRA(NSView, self)->_isHidden;
+    return NS_EXTRA(NSView, self)->_NSViewHiddenFlag;
 }
 
 // Sends -viewDidHide or -viewDidUnhide to a view whose hidden state, its own
@@ -1513,18 +1513,18 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
         [view viewDidUnhide];
 
     for (NSView *subview in [[view->_subviews copy] autorelease])
-        if (!NS_EXTRA(NSView, subview)->_isHidden)
+        if (!NS_EXTRA(NSView, subview)->_NSViewHiddenFlag)
             sendHiddenStateChange(subview, hidden);
 }
 
 - (BOOL) isHiddenOrHasHiddenAncestor {
-    return NS_EXTRA(NSView, self)->_isHidden || [_superview isHiddenOrHasHiddenAncestor];
+    return NS_EXTRA(NSView, self)->_NSViewHiddenFlag || [_superview isHiddenOrHasHiddenAncestor];
 }
 
 - (void) setHidden: (BOOL) flag {
     flag = flag ? YES : NO;
 
-    if (NS_EXTRA(NSView, self)->_isHidden != flag) {
+    if (NS_EXTRA(NSView, self)->_NSViewHiddenFlag != flag) {
         BOOL wasHidden = [self isHiddenOrHasHiddenAncestor];
         NSArray *appearance = [NSViewController
                 _appearanceTransitionsUnder: self
@@ -1535,7 +1535,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
                                  rootHidden: flag];
         [NSViewController _willPerformAppearanceTransitions: appearance];
         invalidateTransform(self);
-        if ((NS_EXTRA(NSView, self)->_isHidden = flag)) {
+        if ((NS_EXTRA(NSView, self)->_NSViewHiddenFlag = flag)) {
             id view = [_window firstResponder];
 
             if ([view isKindOfClass: [NSView class]])
@@ -1679,7 +1679,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) hitTest: (NSPoint) point {
-    if (NS_EXTRA(NSView, self)->_isHidden) {
+    if (NS_EXTRA(NSView, self)->_NSViewHiddenFlag) {
         return nil;
     }
 
@@ -2558,7 +2558,7 @@ static int setWindowDepth;
 }
 
 - (void) _collectTrackingAreasForWindowInto: (NSMutableArray *) collector {
-    if (NS_EXTRA(NSView, self)->_isHidden == NO) {
+    if (NS_EXTRA(NSView, self)->_NSViewHiddenFlag == NO) {
         NSUInteger i, count;
 
         if (!NS_EXTRA(NSView, self)->_validTrackingAreas) {
@@ -2740,7 +2740,7 @@ static char inputContextKey;
     [self _setSuperview: nil];
     // When the view only moves to another superview, the move itself tells
     // it whether its hidden state changed.
-    if (moveHooks && wasHidden && !NS_EXTRA(NSView, self)->_isHidden)
+    if (moveHooks && wasHidden && !NS_EXTRA(NSView, self)->_NSViewHiddenFlag)
         sendHiddenStateChange(self, NO);
     [self _setWindow: nil];
 
