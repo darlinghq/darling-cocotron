@@ -3720,10 +3720,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
 - (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row {
     id value = [self dataSourceObjectValueForTableColumn: column row: row];
 
-    if ([cell isKindOfClass: [NSPopUpButtonCell class]])
-        [(NSPopUpButtonCell *) cell selectItemAtIndex: [value intValue]];
-    else
-        [cell setObjectValue: value];
+    [cell setObjectValue: value];
 }
 
 // A view-based table gives a new cell view the object value the data source

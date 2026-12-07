@@ -179,10 +179,11 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 
     NSArray *itemArray = [_menu itemArray];
 
-    if (_selectedIndex < 0 || NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
+    // A pop-up with no selection shows no title (title "" at index -1, macOS 26.1, tier 2, Mac probe P39).
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
         if ([itemArray count] > 0)
             return [itemArray objectAtIndex: 0];
-    } else if (_selectedIndex < [itemArray count]) {
+    } else if (_selectedIndex >= 0 && _selectedIndex < [itemArray count]) {
         return [itemArray objectAtIndex: _selectedIndex];
     }
     return nil;
@@ -390,9 +391,84 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) selectItemAtIndex: (NSInteger) index {
-    NSMenuItem *item = (index < 0) ? nil : [self itemAtIndex: index];
+    // An index below 0 or beyond the items selects nothing (macOS 26.1, tier 2, Mac probe P35: 1 item, index 1 gives -1).
+    NSMenuItem *item = (index < 0 || index >= [self numberOfItems]) ? nil : [self itemAtIndex: index];
 
     [self selectItem: item];
+}
+
+// The object value of a pop-up cell is the index of its selected item (-1 for none). Setting it
+// selects that index for a number, or for a string by the integer value of the string (a title is
+// not looked up), and selects nothing for nil, an index beyond the items or one below 0. The numeric
+// and string accessors do not follow the index: they say whether an item is selected (1 or 0, "1" or
+// "0"), and -setIntValue: and -setStringValue: do nothing (observed only with no selection; with a selection
+// they and the other value setters, which still select through -setObjectValue:, were not observed). Not documented. Evidence:
+// black-box observation of NSPopUpButtonCell and NSPopUpButton on macOS 26.1 (tier 2, Mac probes P35
+// and P39): 3 items, fresh: index 0, objectValue 0, intValue 1; selected 1 or 2: intValue/integerValue/
+// doubleValue 1, stringValue "1"; no selection: objectValue -1, those 0 and "0"; setObjectValue: @2 -> 2,
+// @9 -> -1, @"item1" and @"nothing" -> 0, nil -> -1; with no selection, setIntValue:1 and
+// setStringValue:@"item2" leave index -1. Not observed: floatValue (taken to be doubleValue), strings of
+// digits, the other value setters.
+// Test: appkit-popup-cell-set-object-value
+- (void) setObjectValue: (id<NSCopying>) value {
+    NSInteger index = -1;
+
+    // NSButtonCell's initializers set the object value (the state) before the pop-up cell has its menu.
+    if (_menu == nil)
+        return;
+
+    if ([(id) value isKindOfClass: [NSNumber class]] || [(id) value isKindOfClass: [NSString class]]) {
+        index = [(id) value integerValue];
+    }
+    [self selectItemAtIndex: index];
+}
+
+- (id) objectValue {
+    return [NSNumber numberWithInteger: [self indexOfSelectedItem]];
+}
+
+- (int) _hasSelectedItem {
+    return _menu != nil && [self indexOfSelectedItem] >= 0;
+}
+
+- (int) intValue {
+    return [self _hasSelectedItem];
+}
+
+- (NSInteger) integerValue {
+    return [self _hasSelectedItem];
+}
+
+- (float) floatValue {
+    return [self _hasSelectedItem];
+}
+
+- (double) doubleValue {
+    return [self _hasSelectedItem];
+}
+
+- (NSString *) stringValue {
+    return [self _hasSelectedItem] ? @"1" : @"0";
+}
+
+- (void) setIntValue: (int) value {
+}
+
+- (void) setStringValue: (NSString *) value {
+}
+
+// The state of the cell is NSCell's own, not the object value: a button cell derives its state from the object
+// value, which for a pop-up cell is the selected index (NSPopUpButton toggles the state after a selection).
+- (NSControlStateValue) state {
+    return ((NSControlStateValue (*) (id, SEL)) [NSCell instanceMethodForSelector: _cmd]) (self, _cmd);
+}
+
+- (void) setState: (NSControlStateValue) value {
+    ((void (*) (id, SEL, NSControlStateValue)) [NSCell instanceMethodForSelector: _cmd]) (self, _cmd, value);
+}
+
+- (void) setNextState {
+    [self setState: [self nextState]];
 }
 
 // QUIRK: a title that only matches a separator item (an empty title) selects nothing: the index
@@ -866,8 +942,8 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         if ([controlView respondsToSelector: @selector(selectItemAtIndex:)]) {
             [(id) controlView selectItemAtIndex: itemIndex];
         }
+        _selectedIndex = itemIndex;
     }
-    _selectedIndex = (itemIndex == NSNotFound) ? -1 : itemIndex;
     [window close]; // release when closed=YES
     if ([[_menu delegate] respondsToSelector: @selector(menuDidClose:)])
         [[_menu delegate] menuDidClose: _menu];
