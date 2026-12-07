@@ -306,9 +306,154 @@ int main(int argc, char **argv)
 		expect([[[storage string] substringWithRange: NSMakeRange(markAt, 4)] isEqualToString: @"xyzl"],
 			   "the committed text replaced the marked text");
 
+		/* Syntax colouring with temporary attributes: one range per line. */
+		NSColor *keyword = [NSColor redColor];
+		t = nowMs();
+		NSUInteger index = 0;
+		NSString *string = [storage string];
+		for (int i = 0; i < LINES; i++) {
+			NSRange paragraph = [string paragraphRangeForRange: NSMakeRange(index, 0)];
+			[layoutManager addTemporaryAttribute: NSForegroundColorAttributeName
+										   value: keyword
+							   forCharacterRange: NSMakeRange(paragraph.location, MIN((NSUInteger) 3, paragraph.length))];
+			index = NSMaxRange(paragraph);
+		}
+		budget("add one temporary attribute range per line", nowMs() - t, 1500.0 * MAX(1, LINES / 20000));
+		NSRange effective;
+		id color = [layoutManager temporaryAttribute: NSForegroundColorAttributeName
+									 atCharacterIndex: offsetOfLine(string, LINES * 3 / 4)
+									   effectiveRange: &effective];
+		expect([color isEqual: keyword] && effective.length == 3, "a temporary attribute reads back with its range");
+		expect([layoutManager temporaryAttribute: NSForegroundColorAttributeName
+								 atCharacterIndex: offsetOfLine(string, LINES * 3 / 4) + 5
+								   effectiveRange: NULL] == nil,
+			   "text next to it has none");
+
+		/* Colouring changes no layout. */
+		CGFloat y15000 = [layoutManager lineFragmentRectForGlyphAtIndex: offsetOfLine(string, LINES * 3 / 4) effectiveRange: NULL].origin.y;
+		t = nowMs();
+		[layoutManager addTemporaryAttribute: NSBackgroundColorAttributeName
+									   value: [NSColor yellowColor]
+						   forCharacterRange: NSMakeRange(offsetOfLine(string, 5), 10)];
+		budget("one more temporary attribute", nowMs() - t, 100);
+		expect([layoutManager lineFragmentRectForGlyphAtIndex: offsetOfLine(string, LINES * 3 / 4) effectiveRange: NULL].origin.y == y15000,
+			   "temporary attributes do not move any line");
+
+		/* Temporary attributes follow the text through an edit. */
+		NSUInteger tokenAt = offsetOfLine(string, LINES * 3 / 4);
+		[textView setSelectedRange: NSMakeRange(offsetOfLine(string, 40), 0)];
+		typeText(editor->undo, textView, @"12345", NSMakeRange(NSNotFound, 0));
+		expect([[layoutManager temporaryAttribute: NSForegroundColorAttributeName
+								 atCharacterIndex: tokenAt + 5
+								   effectiveRange: NULL] isEqual: keyword],
+			   "temporary attributes move with the text typed before them");
+
+		/* A full layout reached through a query that does not size views: the views follow through the main queue, and
+		 * are then as tall as the text and not as the estimate that was made when the document was opened. */
+		CGFloat estimatedHeight = [textView frame].size.height;
+		(void) [layoutManager glyphRangeForTextContainer: container];
+		[[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+		NSRect usedLaid = NSUnionRect([layoutManager usedRectForTextContainer: container], [layoutManager extraLineFragmentUsedRect]);
+		printf("INFO view height %.0f was estimated, %.0f is the text\n", estimatedHeight, NSMaxY(usedLaid));
+		expect(fabs([textView frame].size.height - NSMaxY(usedLaid)) < 2, "the view is as tall as the text once the text is laid out, not as the estimate");
+
+		/* Scrolling to the end of the document. */
+		t = nowMs();
+		[textView scrollRangeToVisible: NSMakeRange([storage length], 0)];
+		rep = drawVisible(textView);
+		budget("scroll to the end and draw", nowMs() - t, 3000);
+		NSRect visible = visibleOf(textView);
+		NSRect lastLine = [layoutManager lineFragmentRectForGlyphAtIndex: [storage length] - 2 effectiveRange: NULL];
+		expect(NSMaxY(visible) >= NSMaxY(lastLine) - 1, "the last line is in the visible rect after scrolling to the end");
+		expect(hasInk(rep), "the last screen has text");
+
+		/* Once the text is laid out down to its end the view is as tall as the text, not as tall as the estimate. */
+		[[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+		NSRect usedAtEnd = NSUnionRect([layoutManager usedRectForTextContainer: container], [layoutManager extraLineFragmentUsedRect]);
+		CGFloat exactHeight = NSMaxY(usedAtEnd) + 2 * [textView textContainerInset].height;
+		printf("INFO view height %.0f, text height %.0f\n", [textView frame].size.height, exactHeight);
+		expect(fabs([textView frame].size.height - exactHeight) < 2, "the view is as tall as the laid out text after scrolling to the end");
+
+		/* Typing at the end of the document, viewport at the end. */
+		[textView setSelectedRange: NSMakeRange([storage length], 0)];
+		t = nowMs();
+		for (int i = 0; i < 20; i++)
+			typeText(editor->undo, textView, @"y", NSMakeRange(NSNotFound, 0));
+		budget("type 20 characters at the end, per keystroke x20", nowMs() - t, 20 * 30);
+		/* Where a keystroke at the end goes: the parts, each repeated 20 times. */
+		t = nowMs();
+		for (int i = 0; i < 20; i++)
+			[storage replaceCharactersInRange: NSMakeRange([storage length], 0) withString: @"z"];
+		printf("INFO storage edit at the end %.2f ms each\n", (nowMs() - t) / 20);
+		t = nowMs();
+		for (int i = 0; i < 20; i++)
+			(void) [layoutManager usedRectForTextContainer: container];
+		printf("INFO usedRectForTextContainer %.2f ms each\n", (nowMs() - t) / 20);
+		t = nowMs();
+		for (int i = 0; i < 20; i++)
+			[textView sizeToFit];
+		printf("INFO sizeToFit %.2f ms each\n", (nowMs() - t) / 20);
+		t = nowMs();
+		for (int i = 0; i < 20; i++)
+			[textView scrollRangeToVisible: NSMakeRange([storage length], 0)];
+		printf("INFO scrollRangeToVisible at the end %.2f ms each\n", (nowMs() - t) / 20);
+		t = nowMs();
+		for (int i = 0; i < 20; i++)
+			[textView setSelectedRange: NSMakeRange([storage length], 0)];
+		budget("setSelectedRange at the end, x20 (it removes the spelling state of the whole text)", nowMs() - t, 20 * 5);
+		t = nowMs();
+		for (int i = 0; i < 20; i++)
+			[layoutManager addTemporaryAttribute: NSBackgroundColorAttributeName value: [NSColor greenColor] forCharacterRange: NSMakeRange([storage length] - 3, 2)];
+		printf("INFO addTemporaryAttribute at the end %.2f ms each\n", (nowMs() - t) / 20);
+		t = nowMs();
+		rep = drawVisible(textView);
+		budget("draw the screen at the end after typing there", nowMs() - t, 100);
+
+		/* An edit by the model far from the viewport (a refactoring, a format run): the next draw must not lay out
+		 * the whole file again. */
+		[storage replaceCharactersInRange: NSMakeRange(offsetOfLine([storage string], LINES / 100), 0) withString: @"// inserted\n"];
+		t = nowMs();
+		rep = drawVisible(textView);
+		budget("draw the end after an edit near the top", nowMs() - t, 100);
+		expect(hasInk(rep), "the screen still has text after an edit far above");
+
+		/* A line number ruler. */
+		NumberRuler *ruler = [[NumberRuler alloc] initWithScrollView: scrollView orientation: NSVerticalRuler];
+		[ruler setRuleThickness: 40];
+		[scrollView setVerticalRulerView: ruler];
+		[scrollView setHasVerticalRuler: YES];
+		[scrollView setRulersVisible: YES];
+		[scrollView tile];
+		expect([[scrollView contentView] frame].origin.x >= 40 - 0.01, "the ruler takes its thickness from the content view");
+		[textView scrollRangeToVisible: NSMakeRange(offsetOfLine([storage string], LINES * 3 / 5), 0)];
+		t = nowMs();
+		[ruler drawHashMarksAndLabelsInRect: [ruler bounds]];
+		budget("the ruler counts the visible lines", nowMs() - t, 1000);
+		printf("INFO ruler: %lu lines from number %lu\n", (unsigned long) ruler->numbersDrawn, (unsigned long) ruler->firstNumber);
+		expect(ruler->numbersDrawn > 5 && ruler->numbersDrawn < 100, "the ruler sees only the visible lines");
+		expect(ruler->firstNumber > LINES * 3 / 5 - 1000 && ruler->firstNumber < LINES * 3 / 5 + 100, "the first visible line number is near the scroll position");
+
+		/* The text view reports the character under a point and the rect of a range. */
+		NSPoint viewPoint = NSMakePoint(30, NSMinY(visibleOf(textView)) + lineHeight * 3 + 2);
+		NSUInteger hit = [textView characterIndexForInsertionAtPoint: viewPoint];
+		NSRect hitLine = [layoutManager lineFragmentRectForGlyphAtIndex: hit effectiveRange: NULL];
+		expect(hit != NSNotFound && hitLine.origin.y <= viewPoint.y && NSMaxY(hitLine) > viewPoint.y - 0.01,
+			   "the insertion point index under a point is on that line");
+
+		/* Select all and replace everything, as a paste of the whole file does. */
+		NSString *everything = [[[storage string] copy] autorelease];
+		[textView setSelectedRange: NSMakeRange(0, [storage length])];
+		[editor->undo removeAllActions];
+		t = nowMs();
+		typeText(editor->undo, textView, everything, NSMakeRange(NSNotFound, 0));
+		rep = drawVisible(textView);
+		budget("replace the whole text and draw", nowMs() - t, 2500.0 * MAX(1, LINES / 20000));
+		expect([[storage string] isEqualToString: everything], "the whole text is replaced");
+
 		/* A text storage is released with its layout manager and the view. */
 		[scrollView release];
 		[textView release];
+		[ruler release];
 		[container release];
 		[layoutManager release];
 		[editor release];
