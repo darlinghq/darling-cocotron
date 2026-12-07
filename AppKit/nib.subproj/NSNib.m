@@ -84,6 +84,25 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
     return self;
 }
 
+// The nib's data and whether it is a keyed archive. A nib archived on macOS also carries
+// NSNibFileIsKeyed next to NSNibFileData (black-box archiving of an NSNib on macOS 10.14.4 and 26.7.3).
+- (void) encodeWithCoder: (NSCoder *) coder {
+    BOOL isKeyed = _flags._isKeyed;
+
+    if (![coder allowsKeyedCoding]) {
+        // The unkeyed form -initWithCoder: reads: the data, the keyed flag, then the bundle identifier and
+        // the image and sound lists, which this class does not keep.
+        short keyedFlag = isKeyed;
+        id none = nil;
+
+        [coder encodeValuesOfObjCTypes: "@s@@@@@", &_data, &keyedFlag, &none, &none, &none, &none, &none];
+        return;
+    }
+
+    [coder encodeObject: _data forKey: @"NSNibFileData"];
+    [coder encodeBool: isKeyed forKey: @"NSNibFileIsKeyed"];
+}
+
 // Nibs built for newer systems sit next to the plain keyedobjects.nib as keyedobjects-<version>.nib,
 // where the version is the minimum system version written as MMmmpp (101300 for 10.13). Returns
 // the newest one that this system can read, or nil when there is none.
