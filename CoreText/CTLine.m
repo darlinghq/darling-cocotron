@@ -1111,6 +1111,20 @@ CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex,
 }
 
 #ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
+// The advance of the space glyph of a run's font.
+static double spaceAdvanceOfRun(CTRunRef run)
+{
+    CTFontRef font = (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+    UniChar space = ' ';
+    CGGlyph glyph = 0;
+    CGSize advance = CGSizeZero;
+
+    if (font == NULL || !CTFontGetGlyphsForCharacters(font, &space, &glyph, 1))
+        return 0;
+    CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, &glyph, &advance, 1);
+    return advance.width;
+}
+
 void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CFIndex charIndex, bool leadingEdge, bool *stop))
 {
     if (line == NULL || block == NULL)
@@ -1126,7 +1140,27 @@ void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CF
         const CFIndex *indices = CTRunGetStringIndicesPtr(run);
         CFIndex count = CTRunGetGlyphCount(run);
         for (CFIndex index = 0; !stop && index < count; ++index) {
-            // A glyph without advance (a mark of the cluster before it, or a line separator) has no caret of its own.
+            // A line separator is a character of the line with carets of its own: a leading and a trailing edge, the
+            // trailing one after its advance (none, or a space for LF and CR in programs that get the Mac OS X 10.14
+            // metrics). Each unit of CR LF is a separator with both edges. An empty line ("\n") has its two carets at 0.
+            // Observed on macOS 26.7.3 and Mac OS X 10.14.4 (black-box CTLineEnumerateCaretOffsets calls, tier 2).
+            // QUIRK: with the Mac OS X 10.14 metrics (lineSeparatorsHaveMojaveMetrics), the trailing edge of U+000B,
+            // U+000C and U+0085, which take no room, is a space advance of the run's font after the leading edge, past
+            // the end of the line ("a" U+0085 in Menlo 12: leading 7.225, trailing 14.449). Observed on Mac OS X 10.14.4
+            // (tier 2); macOS 26.7.3 puts both edges at the same offset.
+            // Test: tests/coretext-line-separator-caret.m
+            CFIndex at = indices[index];
+            UniChar character = CFStringGetCharacterAtIndex(characters, at);
+            if (isLineSeparator(character)) {
+                double trailing = positions[index].x + advances[index].width;
+                if ((character == 0x000B || character == 0x000C || character == 0x0085) && lineSeparatorsHaveMojaveMetrics())
+                    trailing += spaceAdvanceOfRun(run);
+                block(positions[index].x, at, true, &stop);
+                if (!stop)
+                    block(trailing, at, false, &stop);
+                continue;
+            }
+            // Any other glyph without advance is a mark of the cluster before it and has no caret of its own.
             if (advances[index].width <= 0)
                 continue;
             // QUIRK: the trailing edge reports the index of the last UTF-16 unit of the character cluster
