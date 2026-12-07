@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSApplication.h>
 #import "NSPasteboardAliases.h"
+#import "NSMainThreadCall.h"
 #import <LaunchServices/LaunchServices.h>
 #import <CoreFoundation/CFPasteboard_Private.h>
 #import <objc/runtime.h>
@@ -321,23 +322,6 @@ static NSString *promiseKey(CFPasteboardItemID item, NSPasteboardType type) {
     return [NSString stringWithFormat: @"%llu\t%@", (unsigned long long) item, type];
 }
 
-#if !__BLOCKS__
-// A call of a function on the main thread, for -performSelectorOnMainThread:withObject:waitUntilDone:.
-@interface NSPasteboardMainThreadCall : NSObject {
-@public
-    void (*function)(void *context);
-    void *context;
-}
-- (void) run;
-@end
-
-@implementation NSPasteboardMainThreadCall
-- (void) run {
-    function(context);
-}
-@end
-#endif /* !__BLOCKS__ */
-
 // Owners are application objects (a text view's -pasteboard:provideDataForType:) that expect to run on
 // the main thread, while CoreFoundation answers another process's read on one of its own threads.
 // A process that has no application has nothing to hop to. Returns once the function has run.
@@ -346,15 +330,7 @@ static void runOnOwnerThread(void (*function)(void *context), void *context) {
         function(context);
         return;
     }
-#if __BLOCKS__
-    dispatch_sync_f(dispatch_get_main_queue(), context, function);
-#else
-    NSPasteboardMainThreadCall *call = [[NSPasteboardMainThreadCall alloc] init];
-    call->function = function;
-    call->context = context;
-    [call performSelectorOnMainThread: @selector(run) withObject: nil waitUntilDone: YES];
-    [call release];
-#endif /* __BLOCKS__ */
+    NSPerformFunctionOnMainThread(function, context, YES);
 }
 
 // What an owner callback is called with.

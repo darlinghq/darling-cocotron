@@ -258,6 +258,7 @@ set(AppKit_sources
 
 	NSPathControl.m
 	NSSound.m
+	NSMainThreadCall.m
 	NSFontManager.m
 	NSTokenFieldCell.m
 	NSBrowserCell.m
