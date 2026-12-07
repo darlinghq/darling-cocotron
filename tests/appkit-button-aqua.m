@@ -9,6 +9,21 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
+// One pixel per point on any display: -bitmapImageRepForCachingDisplayInRect: sizes the bitmap in backing pixels
+// (twice the points with backing scale 2), and the checks below name pixels as points.
+static NSBitmapImageRep *bitmapRepOnePixelPerPoint(NSRect rect) {
+    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                   pixelsWide: (NSInteger) ceil(NSWidth(rect))
+                                                   pixelsHigh: (NSInteger) ceil(NSHeight(rect))
+                                                bitsPerSample: 8
+                                              samplesPerPixel: 4
+                                                     hasAlpha: YES
+                                                     isPlanar: NO
+                                               colorSpaceName: NSDeviceRGBColorSpace
+                                                  bytesPerRow: 0
+                                                 bitsPerPixel: 0] autorelease];
+}
+
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
@@ -40,7 +55,7 @@ static NSBitmapImageRep *renderIn(NSWindow *window, NSButtonType type, NSControl
     [button setState: state];
     [button setEnabled: enabled];
     [[button cell] setHighlighted: pressed];
-    NSBitmapImageRep *rep = [button bitmapImageRepForCachingDisplayInRect: [button bounds]];
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([button bounds]);
     [button cacheDisplayInRect: [button bounds] toBitmapImageRep: rep];
     [button removeFromSuperview];
     return rep;
@@ -84,7 +99,7 @@ static NSBitmapImageRep *renderPush(BOOL defaulted, BOOL pressed, BOOL enabled) 
         [window setDefaultButtonCell: [button cell]];
     }
     [[button cell] setHighlighted: pressed];
-    NSBitmapImageRep *rep = [button bitmapImageRepForCachingDisplayInRect: [button bounds]];
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([button bounds]);
     [button cacheDisplayInRect: [button bounds] toBitmapImageRep: rep];
     [window setDefaultButtonCell: nil];
     [button removeFromSuperview];
@@ -122,7 +137,7 @@ int main(void)
 
         // check box, off: white inside, gray outline, 14 points wide
         NSBitmapImageRep *rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOff, NO, YES);
-        CHECK([rep pixelsWide] == 60 && [rep pixelsHigh] == 18);
+        CHECK([rep pixelsWide] == 60 && [rep pixelsHigh] == 18); // the 60 x 18 point button, one pixel per point
         rgba(rep, 8, 9, c);
         CHECK(near(c, 255, 255, 255, 4));
         rgba(rep, 2, 9, c);
@@ -174,7 +189,7 @@ int main(void)
             [[window contentView] addSubview: titled];
             [titled setButtonType: radio ? NSButtonTypeRadio : NSButtonTypeSwitch];
             [titled setTitle: @"Option"];
-            NSBitmapImageRep *tr = [titled bitmapImageRepForCachingDisplayInRect: [titled bounds]];
+            NSBitmapImageRep *tr = bitmapRepOnePixelPerPoint([titled bounds]);
             [titled cacheDisplayInRect: [titled bounds] toBitmapImageRep: tr];
             [titled removeFromSuperview];
             int inkAfter = 0;
