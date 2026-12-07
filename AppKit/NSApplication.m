@@ -2130,9 +2130,10 @@ static id targetOrSupplemental(id obj, SEL action, id sender) {
     return nil;
 }
 
-// QUIRK: the window controller, the window's delegate, the controller's document, the application delegate, the
-// current document and the document controller are asked whether they implement the action; their supplemental
-// targets are not consulted. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// QUIRK: the window's delegate, the controller's document, the application delegate, the document controller and a
+// window controller that is not in the window's responder chain are asked whether they implement the action; their
+// supplemental targets are not consulted. A window controller in the chain is a responder like the others there.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4, x86_64 (tier 2).
 // Test: tests/appkit-target-for-action.m
 static id directTarget(id obj, SEL action) {
     return (obj != nil && action != NULL && [obj respondsToSelector: action]) ? obj : nil;
@@ -2187,10 +2188,9 @@ static BOOL responderChainContains(id start, id obj) {
         if (needle != nil && target == needle && sawOut != NULL)
             *sawOut = YES;
 
-        // The window controller follows its window in the chain, but its supplemental targets are not consulted
-        // (see the QUIRK at directTarget).
-        id match = [target isKindOfClass: [NSWindowController class]] ? directTarget(target, action)
-                                                                      : targetOrSupplemental(target, action, sender);
+        // The window controller follows its window in the chain and is asked like any responder there, its
+        // supplemental target included (see the QUIRK at directTarget).
+        id match = targetOrSupplemental(target, action, sender);
         if (match != nil) {
             result = match;
             break;
@@ -2313,18 +2313,10 @@ static BOOL responderChainContains(id start, id obj) {
     if (match != nil)
         return match;
 
-    NSDocumentController *documentController =
-            [NSDocumentController sharedDocumentController];
-    id currentDoc = [documentController currentDocument];
-    if (currentDoc != nil &&
-        currentDoc != [[keyWindow windowController] document] &&
-        currentDoc != [[mainWindow windowController] document]) {
-        match = directTarget(currentDoc, action);
-        if (match != nil)
-            return match;
-    }
-
-    match = directTarget(documentController, action);
+    // The documents are reached through their windows' controllers above; the document controller's current
+    // document is not asked on its own (black-box observation on macOS 26.7.3 and 10.14.4, x86_64, with a current
+    // document that has no window; test: tests/appkit-target-for-action.m).
+    match = directTarget([NSDocumentController sharedDocumentController], action);
     if (match != nil)
         return match;
 
