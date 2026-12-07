@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSGlyphGenerator.h>
 #import <Foundation/Foundation.h>
 
 @class NSRulerMarker;
@@ -59,7 +60,7 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
     NSControlCharacterActionContainerBreak = (1 << 5),
 };
 
-@interface NSLayoutManager : NSObject {
+@interface NSLayoutManager : NSObject <NSGlyphStorage> {
     NSTextStorage *_textStorage;
     NSGlyphGenerator *_glyphGenerator;
     NSTypesetter *_typesetter;
