@@ -558,8 +558,24 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 - (void) expandItem: (id) item expandChildren: (BOOL) expandChildren {
+    // Expanding only adds rows, so every selected item keeps a row; the selection follows the items to their new rows.
+    NSIndexSet *selectedRows = [self selectedRowIndexes];
+    NSArray *selectedItems = [selectedRows count] > 0 ? [self _itemsAtRows: selectedRows] : nil;
+
     if ([self _delayResizeButExpandItem: item expandChildren: expandChildren]) {
         [self noteNumberOfRowsChanged];
+        if (selectedItems != nil) {
+            NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
+
+            for (id selected in selectedItems) {
+                NSInteger row = [self rowForItem: selected];
+
+                if (row >= 0)
+                    [rows addIndex: row];
+            }
+            if (![rows isEqualToIndexSet: selectedRows])
+                [self _setSelectedRowIndexes: rows announce: NO]; // the same items: no change to post (macOS 26.7.3, 10.14.4)
+        }
         if (NS_EXTRA(NSOutlineView, self)->_autoresizesOutlineColumn) {
             [self _tightenUpColumn: _outlineTableColumn forItem: item];
             if ([_outlineTableColumn width] < [_outlineTableColumn minWidth])
@@ -673,12 +689,14 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 - (void) reloadData {
+    NS_EXTRA(NSOutlineView, self)->_reloadForgetsUnseenItems = YES;
     [self _resetMapTables];
     [self invalidateRowCache];
     [super reloadData];
 }
 
 - (void) reloadItem: (id) item reloadChildren: (BOOL) reloadChildren {
+    NS_EXTRA(NSOutlineView, self)->_reloadForgetsUnseenItems = YES;
     [self _resetMapTables];
     [self invalidateRowCache];
     [self noteNumberOfRowsChanged];
@@ -968,6 +986,26 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     }
 }
 
+// A load that no reload asked for (an expand or a collapse rebuilt the rows) keeps the expansion state of the items it did
+// not see: they are below a collapsed item, so expanding that item again shows what was expanded under it. A reloadData or
+// reloadItem: forgets them, so after a reload the items below a collapsed item come back collapsed. Observed on macOS 26.7.3
+// and Mac OS X 10.14.4 (black-box). Test: tests/appkit-outline-view-expansion-state.m. Without strong references the old
+// items' addresses may have been reused, so nothing is kept then.
+static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *keptExpansionState) {
+    if (NS_EXTRA(NSOutlineView, self)->_doesNotRetainItems)
+        return;
+    NSMapEnumerator state = NSEnumerateMapTable(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState);
+    void *item, *expansion;
+
+    while (NSNextMapEnumeratorPair(&state, &item, &expansion)) {
+        if (item == NULL || NSMapMember(keptExpansionState, item, NULL, NULL))
+            continue;
+        retainItem(self, (id) item);
+        NSMapInsert(keptExpansionState, item, expansion);
+    }
+    NSEndMapTableEnumeration(&state);
+}
+
 - (void) loadRootItem {
     // The data source may ask for rows or items while the tables are being
     // filled; answer those from the partial tables instead of recursing.
@@ -987,6 +1025,9 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
 
     @try {
         loadItemIntoMapTables(self, nil, &NS_EXTRA(NSOutlineView, self)->_numberOfCachedRows, 0, keptExpansionState);
+        if (!NS_EXTRA(NSOutlineView, self)->_reloadForgetsUnseenItems)
+            keepExpansionStateOfHiddenItems(self, keptExpansionState);
+        NS_EXTRA(NSOutlineView, self)->_reloadForgetsUnseenItems = NO;
 
         NSFreeMapTable(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState);
         NS_EXTRA(NSOutlineView, self)->_itemToExpansionState = keptExpansionState;
