@@ -331,6 +331,12 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 - (NSImage *) _bundleApplicationIconImage;
 @end
 
+@interface NSImage ()
++ (NSImage *) _drawnTemplateNamed: (NSString *) name;
+- (NSDictionary *) _scaleHint: (CGFloat) scale;
+- (BOOL) _focusBitmapHasNoAlphaForOldPrograms;
+@end
+
 @implementation NSImage
 
 + (BOOL) supportsSecureCoding {

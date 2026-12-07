@@ -53,6 +53,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setMaximumNumberOfLines: (NSInteger) value;
 @end
 
+@interface NSTextField ()
+- (void) _setDefaultBackground;
+- (void) _flushCurrentEditor;
+@end
+
 @implementation NSTextField
 
 // Operated at once: the click that activates the window is delivered to it

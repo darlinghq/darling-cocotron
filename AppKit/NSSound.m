@@ -143,6 +143,11 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
     return kAudioFilePermissionsError;
 }
 
+@interface _NSSoundEngine ()
+- (AudioQueueRef) detachQueueLocked;
+- (UInt32) readInto: (float *) out capacity: (UInt32) capacity;
+@end
+
 @implementation _NSSoundEngine
 
 // Opens the sound from the URL (a file read in place) or from the data. Returns nil if the audio is not readable.

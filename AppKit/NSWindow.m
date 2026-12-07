@@ -193,6 +193,16 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (NSResponder *) _currentFirstResponder;
 - (void) _setCurrentFirstResponder: (NSResponder *) responder;
 
+- (BOOL) hasMainMenu;
+- (NSRect) _restoredFrameFromSavedFrame: (NSRect) saved;
+- (void) _sizeLimitsChanged;
+- (void) _updateMenuViewForFullScreen;
+- (BOOL) _participatesInTabbing;
+- (void) _titlebarVisibilityChanged;
+- (void) textInputFirstResponderChanged;
+- (BOOL) _hasEstablishedKeyViewLoop;
+- (void) _makeFirstResponder: (NSResponder *) responder selecting: (NSSelectionDirection) direction;
+- (void) _passKeyToFrontmostWindow;
 @end
 
 @interface NSApplication (private)

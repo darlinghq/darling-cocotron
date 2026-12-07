@@ -338,6 +338,10 @@ static BOOL SetIcnsResourceFork(NSString *path, NSArray *elements) {
 
 @end
 
+@interface MacWorkspace ()
+- (BOOL) _openFile: (nullable NSString *) path withApplication: (NSString *) application andDeactivate: (BOOL) deactivate;
+@end
+
 @implementation MacWorkspace
 
 static NSImage *ImageForGenericIcon(NSString *name);

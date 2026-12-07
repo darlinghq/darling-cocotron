@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <AppKit/NSSecureLayoutManager.h>
 #import <AppKit/NSSecureTextView.h>
+#import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSTextStorage.h>
 

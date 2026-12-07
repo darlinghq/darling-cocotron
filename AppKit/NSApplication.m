@@ -57,6 +57,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <HIToolbox/CarbonEvents.h>
 #import <HIToolbox/CarbonEventsCore.h>
 #import <CoreGraphics/CGWindowPrivate.h>
+#import <CoreGraphics/CGSConnection.h>
 #import "NSEventQueue.h"
 #import <Foundation/NSAppleEventManager.h>
 #import "private-include/AppKit/NSEventTime.h"
@@ -157,6 +158,8 @@ NSApplication *NSApp = nil;
 
 @interface NSMenu (private)
 - (NSMenu *) _menuWithName: (NSString *) name;
+- (NSString *) _name;
+- (void) _setMenuName: (NSString *) name;
 @end
 
 @interface NSDockTile (private)
@@ -196,6 +199,19 @@ static NSArray *NSApplicationDocumentsInArguments(NSArray *arguments) {
 
 @interface NSRunningApplication (NSApplicationBundleless)
 - (BOOL) _isOutsideApplicationBundle;
+@end
+
+@interface NSApplication ()
+- (void) _handleInitialEvent: (int) kind paths: (NSArray *) paths;
+- (void) _openURLs: (NSArray *) urls;
+- (BOOL) _openFileNames: (NSArray *) openFiles;
+- (void) _openUntitledFileIfNeeded;
+- (void) _checkForAppActivation;
+- (void) _finishLaunchingIsDefault: (BOOL) isDefault;
+- (void) _updateWindowsIfNeededInMode: (NSRunLoopMode) mode;
+- (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate;
+- (void) _orderFrontStandardAboutPanelWithOptions: (nullable NSDictionary *) options;
+- (void) _resignIfNoWindowIsActive;
 @end
 
 @implementation NSApplication

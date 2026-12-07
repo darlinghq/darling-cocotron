@@ -116,6 +116,10 @@ void _NSMenuCancelTracking(NSMenu *menu) {
     [NSApp postEvent: wake atStart: YES];
 }
 
+@interface NSMenuView ()
+- (NSMenuItem *) _trackForEvent: (NSEvent *) event session: (_NSMenuTrackingSession *) session;
+@end
+
 @implementation NSMenuView
 
 - (void) dealloc {

@@ -229,6 +229,14 @@ static void postViewMovedInWindow(NSView *view) {
 }
 @end
 
+@interface NSView ()
+- (BOOL) _isDetachedLayoutItem: (id) item;
+- (void) _setDefaultLayoutPriorities;
+- (void) _removeFromSuperviewSendingMoveHooks: (BOOL) moveHooks;
+- (CGFloat) _printScaleOfOperation: (NSPrintOperation *) operation;
+- (void) _dragImage: (NSImage *) image atWindowLocation: (NSPoint) location offset: (NSSize) offset event: (NSEvent *) event pasteboard: (NSPasteboard *) pasteboard source: (id) source slideBack: (BOOL) slideBack;
+@end
+
 @implementation NSView
 
 // QUIRK: a new view needs its constraints updated and needs layout, so the first layout pass over it calls

@@ -37,6 +37,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSString *) preferredFilenameExtension;
 @end
 
+@interface NSSavePanel ()
+- (void) _setFilename: (NSString *) filename;
+- (void) _addNameField;
+- (void) _endWithCode: (NSModalResponse) code;
+@end
+
 @implementation NSSavePanel
 
 @synthesize showsHiddenFiles=_showsHiddenFiles;

@@ -45,6 +45,14 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
 }
 @end
 
+@interface NSRuleEditor ()
+- (void) _layoutRowViewsAdjustingHeight: (BOOL) adjustHeight;
+- (NSPredicateEditorRowTemplate *) _templateOfRow: (NSInteger) rowIndex;
+- (BOOL) _canRemoveRowAtIndex: (NSInteger) rowIndex;
+- (void) _postRowsDidChange;
+- (BOOL) _row: (_NSRuleEditorModelRow *) row isUnder: (_NSRuleEditorModelRow *) ancestor;
+@end
+
 @implementation NSRuleEditor
 
 - (instancetype) initWithFrame: (NSRect) frame {

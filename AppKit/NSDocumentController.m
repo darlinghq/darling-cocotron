@@ -106,6 +106,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSMenu *) _menuWithName: (NSString *) name;
 @end
 
+@interface NSDocumentController ()
+- (NSArray *) _allOpenableTypes;
+@end
+
 @implementation NSDocumentController
 
 static NSDocumentController *shared = nil;

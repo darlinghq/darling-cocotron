@@ -111,6 +111,10 @@ static const CGFloat sidebarTextCellInset = 2;
 }
 @end
 
+@interface _NSSavePanelNavigation ()
+- (void) _layoutAccessoryNow;
+@end
+
 @implementation _NSSavePanelNavigation
 
 + (_NSSavePanelNavigation *) navigationForPanel: (NSSavePanel *) panel {

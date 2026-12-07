@@ -95,6 +95,19 @@ static const CGFloat DefaultSpacing = 8;
 
 @end
 
+@interface NSStackView ()
+- (NSStackViewEntry *) _entryForView: (NSView *) view;
+- (NSStackViewEntry *) _newEntryForView: (NSView *) view inGravity: (NSStackViewGravity) gravity;
+- (BOOL) _isDetachedByState: (NSStackViewEntry *) entry;
+- (BOOL) _shouldDetach: (NSStackViewEntry *) entry;
+- (void) _arrangeViews;
+- (void) _updateAttachment;
+- (void) _forgetView: (NSView *) view;
+- (BOOL) _constraintArrangementIsActive;
+- (BOOL) _updateDroppedViews;
+- (NSRect) _frameAlignedToPixels: (NSRect) frame;
+@end
+
 @implementation NSStackView
 
 + (instancetype) stackViewWithViews: (NSArray *) views {

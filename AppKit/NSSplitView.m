@@ -39,6 +39,14 @@ NSString *const NSSplitViewDidResizeSubviewsNotification =
 NSString *const NSSplitViewWillResizeSubviewsNotification =
         @"NSSplitViewWillResizeSubviewsNotification";
 
+@interface NSSplitView ()
+- (NSArray *) _arrangedList;
+- (CGFloat) _lengthOfSubview: (NSView *) view;
+- (void) _restoreDividerPositions;
+- (CGFloat) _leadingEdgeOfDividerAtIndex: (NSUInteger) index;
+- (void) _getRoomStart: (CGFloat *) start length0: (CGFloat *) length0 length1: (CGFloat *) length1 aroundDividerAtIndex: (NSInteger) index;
+@end
+
 @implementation NSSplitView
 
 // Operated at once: the click that activates the window is delivered to it

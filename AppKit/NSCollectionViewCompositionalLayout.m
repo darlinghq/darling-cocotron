@@ -68,6 +68,10 @@
 
 @end
 
+@interface NSCollectionViewCompositionalLayout ()
+- (instancetype) initWithSectionProvider: (NSCollectionViewCompositionalLayoutSectionProvider) sectionProvider configuration: (NSCollectionViewCompositionalLayoutConfiguration *) configuration;
+@end
+
 @implementation NSCollectionViewCompositionalLayout
 
 - (instancetype) initWithSection: (NSCollectionLayoutSection *) section {
