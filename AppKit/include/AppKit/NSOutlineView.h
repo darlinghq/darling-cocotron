@@ -76,6 +76,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
         NSInteger _dropChildIndex;
         NSMutableArray *_retainedItems;     // the items the data source returned, kept alive while stronglyReferencesItems
         BOOL _doesNotRetainItems;           // stronglyReferencesItems is NO (the default is YES, so the flag is inverted)
+        BOOL _reloadForgetsUnseenItems;     // a reload is pending: its load keeps no expansion state of items it does not see
     NS_EXTRA_IVARS_END(NSOutlineView)
 }
 
