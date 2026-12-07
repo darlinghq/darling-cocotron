@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include <pthread.h>
 
 @interface NSRunningApplication (LaunchLookup)
 + (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL;
@@ -25,11 +26,14 @@
 
 static NSCache *_workspaceIconCache;
 
+static pthread_once_t WorkspaceIconCacheOnce = PTHREAD_ONCE_INIT;
+
+static void WorkspaceIconCacheInit(void) {
+    _workspaceIconCache = [[NSCache alloc] init];
+}
+
 static NSCache *WorkspaceIconCache(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        _workspaceIconCache = [[NSCache alloc] init];
-    });
+    pthread_once(&WorkspaceIconCacheOnce, WorkspaceIconCacheInit);
     return _workspaceIconCache;
 }
 

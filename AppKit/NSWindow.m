@@ -75,6 +75,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/objc-internal.h>
 #import "NSGestureRecognizer-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
+#include <pthread.h>
 
 const NSNotificationName NSWindowDidBecomeKeyNotification =
         @"NSWindowDidBecomeKeyNotification";
@@ -697,6 +698,23 @@ static BOOL _allowsAutomaticWindowTabbing;
     return 0;
 }
 
+static BOOL usesInWindowMenuBar;
+static pthread_once_t _usesInWindowMenuBarOnce = PTHREAD_ONCE_INIT;
+
+static void _usesInWindowMenuBarInit(void) {
+  // Whether the desktop has a global menu is looked for first (a display answers once and tells CoreGraphics),
+  // unless the strips are asked for whatever the desktop has
+  if (_CGSMenuBarStyle() != kCGSMenuBarStyleWindow) {
+      NSDisplay *display = [NSDisplay currentDisplay];
+
+      if (_CGSMenuBarStyle() == kCGSMenuBarStyleScreen)
+          [display _showsMainMenuOutsideWindows];
+      else
+          [display _desktopShowsMainMenu];
+  }
+  usesInWindowMenuBar = _CGSMenuBarUsesWindows();
+}
+
 // Where the main menu is shown is a Darling setting, DarlingMenuBarStyle (read by CoreGraphics, which
 // the Menu Manager of HIToolbox asks as well, see _CGSMenuBarStyle() and _CGSMenuBarUsesWindows()):
 //   "window": a strip inside each window that can carry one, always;
@@ -712,23 +730,8 @@ static BOOL _allowsAutomaticWindowTabbing;
 // (see NSMenuBarController), when the backend can show one.
 // The answer is fixed at first use, because the frame of every window depends on it.
 + (BOOL) _usesInWindowMenuBar {
-    static BOOL value;
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-      // Whether the desktop has a global menu is looked for first (a display answers once and tells CoreGraphics),
-      // unless the strips are asked for whatever the desktop has
-      if (_CGSMenuBarStyle() != kCGSMenuBarStyleWindow) {
-          NSDisplay *display = [NSDisplay currentDisplay];
-
-          if (_CGSMenuBarStyle() == kCGSMenuBarStyleScreen)
-              [display _showsMainMenuOutsideWindows];
-          else
-              [display _desktopShowsMainMenu];
-      }
-      value = _CGSMenuBarUsesWindows();
-    });
-    return value;
+    pthread_once(&_usesInWindowMenuBarOnce, _usesInWindowMenuBarInit);
+    return usesInWindowMenuBar;
 }
 
 /* This method is Cococtron specific and can be override by subclasses, do not

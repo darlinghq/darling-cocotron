@@ -67,25 +67,27 @@ static NSString *const HostRoot = @"/Volumes/SystemRoot";
 
 #pragma mark - Preference
 
+static BOOL portalFileChooserEnabled;
+static pthread_once_t DarlingPortalFileChooserEnabledOnce = PTHREAD_ONCE_INIT;
+
+static void DarlingPortalFileChooserEnabledInit(void) {
+    CFStringRef key = CFSTR("DesktopFileChooser");
+    Boolean valid = false;
+    Boolean flag = CFPreferencesGetAppBooleanValue(
+            key, kCFPreferencesCurrentApplication, &valid);
+
+    if (!valid)
+        flag = CFPreferencesGetAppBooleanValue(
+                key, CFSTR("org.darlinghq.AppKit"), &valid);
+    portalFileChooserEnabled = valid && flag;
+}
+
 // DesktopFileChooser: the application's own value wins; otherwise the user's
 // org.darlinghq.AppKit domain decides, so that it can be set for all
 // applications. NO when unset. Read once per process.
 BOOL DarlingPortalFileChooserEnabled(void) {
-    static BOOL value;
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-        CFStringRef key = CFSTR("DesktopFileChooser");
-        Boolean valid = false;
-        Boolean flag = CFPreferencesGetAppBooleanValue(
-                key, kCFPreferencesCurrentApplication, &valid);
-
-        if (!valid)
-            flag = CFPreferencesGetAppBooleanValue(
-                    key, CFSTR("org.darlinghq.AppKit"), &valid);
-        value = valid && flag;
-    });
-    return value;
+    pthread_once(&DarlingPortalFileChooserEnabledOnce, DarlingPortalFileChooserEnabledInit);
+    return portalFileChooserEnabled;
 }
 
 #pragma mark - Panel to request
@@ -869,13 +871,16 @@ static BOOL ownerLeft(DBusMessage *message, NSString *owner) {
 - (void) invalidate;
 @end
 
+static NSMutableSet *activeRequestSet;
+static pthread_once_t activeRequestsOnce = PTHREAD_ONCE_INIT;
+
+static void activeRequestsInit(void) {
+    activeRequestSet = [NSMutableSet new];
+}
+
 static NSMutableSet *activeRequests(void) {
-    static NSMutableSet *set;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        set = [NSMutableSet new];
-    });
-    return set;
+    pthread_once(&activeRequestsOnce, activeRequestsInit);
+    return activeRequestSet;
 }
 
 static void requestSocketCallback(CFSocketRef s, CFSocketCallBackType type,

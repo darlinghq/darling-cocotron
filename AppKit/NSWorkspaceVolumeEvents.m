@@ -10,6 +10,7 @@
 #import <Foundation/Foundation.h>
 #include <DiskArbitration/DiskArbitration.h>
 #include <dispatch/dispatch.h>
+#include <pthread.h>
 
 static DASessionRef session;
 static NSWorkspace *eventsWorkspace;
@@ -104,26 +105,37 @@ static DADissenterRef unmountApproval(DADiskRef disk, void *context)
     return NULL;
 }
 
+static void startVolumeEvents(NSWorkspace *workspace)
+{
+    session = DASessionCreate(kCFAllocatorDefault);
+    if (session == NULL)
+        return;
+    eventsWorkspace = [workspace retain];
+    mountedVolumes = [[NSMutableDictionary alloc] init];
+    startTime = CFAbsoluteTimeGetCurrent();
+
+    CFArrayRef watched = CFArrayCreate(kCFAllocatorDefault, (const void **) &kDADiskDescriptionVolumePathKey, 1,
+        &kCFTypeArrayCallBacks);
+    DARegisterDiskAppearedCallback(session, NULL, diskAppeared, NULL);
+    DARegisterDiskDescriptionChangedCallback(session, NULL, watched, diskDescriptionChanged, NULL);
+    DARegisterDiskDisappearedCallback(session, NULL, diskDisappeared, NULL);
+    DARegisterDiskUnmountApprovalCallback(session, NULL, unmountApproval, NULL);
+    CFRelease(watched);
+    DASessionScheduleWithRunLoop(session, CFRunLoopGetMain(), kCFRunLoopCommonModes);
+}
+
 void NSWorkspaceVolumeEventsStart(NSWorkspace *workspace)
 {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        session = DASessionCreate(kCFAllocatorDefault);
-        if (session == NULL)
-            return;
-        eventsWorkspace = [workspace retain];
-        mountedVolumes = [[NSMutableDictionary alloc] init];
-        startTime = CFAbsoluteTimeGetCurrent();
+    // started once, for the first workspace that asks
+    static BOOL started;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
-        CFArrayRef watched = CFArrayCreate(kCFAllocatorDefault, (const void **) &kDADiskDescriptionVolumePathKey, 1,
-            &kCFTypeArrayCallBacks);
-        DARegisterDiskAppearedCallback(session, NULL, diskAppeared, NULL);
-        DARegisterDiskDescriptionChangedCallback(session, NULL, watched, diskDescriptionChanged, NULL);
-        DARegisterDiskDisappearedCallback(session, NULL, diskDisappeared, NULL);
-        DARegisterDiskUnmountApprovalCallback(session, NULL, unmountApproval, NULL);
-        CFRelease(watched);
-        DASessionScheduleWithRunLoop(session, CFRunLoopGetMain(), kCFRunLoopCommonModes);
-    });
+    pthread_mutex_lock(&lock);
+    if (!started) {
+        started = YES;
+        startVolumeEvents(workspace);
+    }
+    pthread_mutex_unlock(&lock);
 }
 
 void NSWorkspaceVolumeEventsSchedule(CFStringRef mode, BOOL schedule)

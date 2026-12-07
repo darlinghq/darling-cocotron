@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <LaunchServices/LaunchServices.h>
 #import <CoreFoundation/CFPasteboard_Private.h>
 #import <objc/runtime.h>
+#include <pthread.h>
 
 // The pasteboard types. The UTI names are what macOS uses for NSPasteboardTypeXxx; the older
 // NSXxxPboardType names are the 10.0 - 10.5 strings (see NSPasteboardAliases.h).
@@ -94,50 +95,59 @@ const NSPasteboardReadingOptionKey
 
 #pragma mark - Type names
 
+static NSArray *aliasPairList;
+static pthread_once_t aliasPairsOnce = PTHREAD_ONCE_INIT;
+
+static void aliasPairsInit(void) {
+  aliasPairList = [@[
+      @[ NSPasteboardTypeString, NSStringPboardType ],
+      @[ NSPasteboardTypeTIFF, NSTIFFPboardType ],
+      @[ NSPasteboardTypePDF, NSPDFPboardType ],
+      @[ NSPasteboardTypeRTF, NSRTFPboardType ],
+      @[ NSPasteboardTypeRTFD, NSRTFDPboardType ],
+      @[ NSPasteboardTypeHTML, NSHTMLPboardType ],
+      @[ NSPasteboardTypeTabularText, NSTabularTextPboardType ],
+      @[ NSPasteboardTypeFont, NSFontPboardType ],
+      @[ NSPasteboardTypeRuler, NSRulerPboardType ],
+      @[ NSPasteboardTypeColor, NSColorPboardType ],
+      @[ NSPasteboardTypeMultipleTextSelection, NSMultipleTextSelectionPboardType ],
+  ] retain];
+}
+
 static NSArray<NSArray<NSPasteboardType> *> *aliasPairs(void) {
     // { UTI, older name }; the older name names the same data.
-    static NSArray *pairs;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      pairs = [@[
-          @[ NSPasteboardTypeString, NSStringPboardType ],
-          @[ NSPasteboardTypeTIFF, NSTIFFPboardType ],
-          @[ NSPasteboardTypePDF, NSPDFPboardType ],
-          @[ NSPasteboardTypeRTF, NSRTFPboardType ],
-          @[ NSPasteboardTypeRTFD, NSRTFDPboardType ],
-          @[ NSPasteboardTypeHTML, NSHTMLPboardType ],
-          @[ NSPasteboardTypeTabularText, NSTabularTextPboardType ],
-          @[ NSPasteboardTypeFont, NSFontPboardType ],
-          @[ NSPasteboardTypeRuler, NSRulerPboardType ],
-          @[ NSPasteboardTypeColor, NSColorPboardType ],
-          @[ NSPasteboardTypeMultipleTextSelection, NSMultipleTextSelectionPboardType ],
-      ] retain];
-    });
-    return pairs;
+    pthread_once(&aliasPairsOnce, aliasPairsInit);
+    return aliasPairList;
+}
+
+static NSDictionary *legacyToCanonicalTable;
+static pthread_once_t legacyToCanonicalOnce = PTHREAD_ONCE_INIT;
+
+static void legacyToCanonicalInit(void) {
+  NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  for (NSArray *pair in aliasPairs())
+      result[pair[1]] = pair[0];
+  legacyToCanonicalTable = [result copy];
 }
 
 static NSDictionary<NSPasteboardType, NSPasteboardType> *legacyToCanonical(void) {
-    static NSDictionary *table;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      NSMutableDictionary *result = [NSMutableDictionary dictionary];
-      for (NSArray *pair in aliasPairs())
-          result[pair[1]] = pair[0];
-      table = [result copy];
-    });
-    return table;
+    pthread_once(&legacyToCanonicalOnce, legacyToCanonicalInit);
+    return legacyToCanonicalTable;
+}
+
+static NSDictionary *canonicalToLegacyTable;
+static pthread_once_t canonicalToLegacyOnce = PTHREAD_ONCE_INIT;
+
+static void canonicalToLegacyInit(void) {
+  NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  for (NSArray *pair in aliasPairs())
+      result[pair[0]] = pair[1];
+  canonicalToLegacyTable = [result copy];
 }
 
 static NSDictionary<NSPasteboardType, NSPasteboardType> *canonicalToLegacy(void) {
-    static NSDictionary *table;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      NSMutableDictionary *result = [NSMutableDictionary dictionary];
-      for (NSArray *pair in aliasPairs())
-          result[pair[0]] = pair[1];
-      table = [result copy];
-    });
-    return table;
+    pthread_once(&canonicalToLegacyOnce, canonicalToLegacyInit);
+    return canonicalToLegacyTable;
 }
 
 NSPasteboardType NSPasteboardCanonicalType(NSPasteboardType type) {
@@ -188,33 +198,36 @@ NSArray<NSPasteboardType> *NSPasteboardTypesWithAliases(NSArray<NSPasteboardType
     return result;
 }
 
+static NSDictionary *parentTypeTable;
+static pthread_once_t parentTypesOnce = PTHREAD_ONCE_INIT;
+
+static void parentTypesInit(void) {
+  parentTypeTable = [@{
+      @"public.utf8-plain-text": @[ @"public.plain-text" ],
+      @"public.utf16-plain-text": @[ @"public.plain-text" ],
+      @"public.utf16-external-plain-text": @[ @"public.plain-text" ],
+      @"public.utf8-tab-separated-values-text": @[ @"public.plain-text", @"public.tabular-text" ],
+      @"public.plain-text": @[ @"public.text" ],
+      @"public.rtf": @[ @"public.text" ],
+      @"public.html": @[ @"public.text" ],
+      @"com.apple.flat-rtfd": @[ @"public.composite-content" ],
+      @"public.text": @[ @"public.data", @"public.content" ],
+      @"public.tiff": @[ @"public.image" ],
+      @"public.png": @[ @"public.image" ],
+      @"public.jpeg": @[ @"public.image" ],
+      @"com.compuserve.gif": @[ @"public.image" ],
+      @"com.adobe.pdf": @[ @"public.data", @"public.content" ],
+      @"public.image": @[ @"public.data", @"public.content" ],
+      @"public.file-url": @[ @"public.url" ],
+      @"public.url": @[ @"public.data" ],
+  } retain];
+}
+
 // The parent types of the UTIs a pasteboard commonly holds. The UTI database is consulted too (for
 // types this table does not know), but a pasteboard has to answer for these without it.
 static NSArray<NSPasteboardType> *parentTypes(NSPasteboardType type) {
-    static NSDictionary *parents;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      parents = [@{
-          @"public.utf8-plain-text": @[ @"public.plain-text" ],
-          @"public.utf16-plain-text": @[ @"public.plain-text" ],
-          @"public.utf16-external-plain-text": @[ @"public.plain-text" ],
-          @"public.utf8-tab-separated-values-text": @[ @"public.plain-text", @"public.tabular-text" ],
-          @"public.plain-text": @[ @"public.text" ],
-          @"public.rtf": @[ @"public.text" ],
-          @"public.html": @[ @"public.text" ],
-          @"com.apple.flat-rtfd": @[ @"public.composite-content" ],
-          @"public.text": @[ @"public.data", @"public.content" ],
-          @"public.tiff": @[ @"public.image" ],
-          @"public.png": @[ @"public.image" ],
-          @"public.jpeg": @[ @"public.image" ],
-          @"com.compuserve.gif": @[ @"public.image" ],
-          @"com.adobe.pdf": @[ @"public.data", @"public.content" ],
-          @"public.image": @[ @"public.data", @"public.content" ],
-          @"public.file-url": @[ @"public.url" ],
-          @"public.url": @[ @"public.data" ],
-      } retain];
-    });
-    return parents[type];
+    pthread_once(&parentTypesOnce, parentTypesInit);
+    return parentTypeTable[type];
 }
 
 BOOL NSPasteboardTypeConformsTo(NSPasteboardType type, NSPasteboardType conformsTo) {

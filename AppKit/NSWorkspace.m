@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSWorkspaceVolumeEvents.h"
 #include <dispatch/dispatch.h>
 #include <notify.h>
+#include <pthread.h>
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
 
@@ -84,14 +85,17 @@ NSNotificationName NSWorkspaceWillUnmountNotification = @"NSWorkspaceWillUnmount
 
 @implementation NSWorkspace
 
+static NSWorkspace *sharedWorkspaceInstance;
+static pthread_once_t sharedWorkspaceOnce = PTHREAD_ONCE_INIT;
+
+static void sharedWorkspaceInit(void) {
+    sharedWorkspaceInstance = [NSWorkspace new];
+}
+
 + (NSWorkspace *) sharedWorkspace {
     // one workspace for the process, whichever thread asks first
-    static NSWorkspace *shared;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        shared = [NSWorkspace new];
-    });
-    return shared;
+    pthread_once(&sharedWorkspaceOnce, sharedWorkspaceInit);
+    return sharedWorkspaceInstance;
 }
 
 // The front application and the menu bar owning application, as last seen by this process, and
@@ -175,18 +179,47 @@ static BOOL SameApplication(NSRunningApplication *a, NSRunningApplication *b) {
     }
 }
 
+#if __BLOCKS__
+static void watchFrontProcess(void) {
+    int token;
+    notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
+        ^(int unused) {
+            [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
+        });
+}
+#else
+static void frontProcessChanged(CFMachPortRef port, void *message, CFIndex size, void *info) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
+    [pool release];
+}
+
+// Without Blocks the notification arrives as a Mach message, on the main run loop
+static void watchFrontProcess(void) {
+    mach_port_t port = MACH_PORT_NULL;
+    int token;
+
+    if (notify_register_mach_port(kCGSFrontProcessNotificationName, &port, 0, &token) != NOTIFY_STATUS_OK)
+        return;
+    CFMachPortRef machPort = CFMachPortCreateWithPort(NULL, port, frontProcessChanged, NULL, NULL);
+    if (machPort == NULL)
+        return;
+    CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(NULL, machPort, 0);
+    if (source != NULL) {
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+        CFRelease(source);
+    }
+    // The port is served for the life of the process: machPort is not released
+}
+#endif /* __BLOCKS__ */
+
+static pthread_once_t frontProcessWatchOnce = PTHREAD_ONCE_INIT;
+
 - init {
     _notificationCenter = [[NSNotificationCenter alloc] init];
 
     [self _refreshFrontApplicationPosting: NO];
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        int token;
-        notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
-            ^(int unused) {
-                [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
-            });
-    });
+    pthread_once(&frontProcessWatchOnce, watchFrontProcess);
     return self;
 }
 

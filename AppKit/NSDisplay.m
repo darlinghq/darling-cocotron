@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import "NSEventQueue.h"
 #import "NSWindow-Private.h"
+#include <pthread.h>
 
 // What CoreGraphics' pointer functions (CGDisplayHideCursor() and the rest, see CGSPointerController.h) reach
 // the display through: CoreGraphics does not know AppKit, so the display registers this when it starts.
@@ -145,8 +146,12 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
         // waits for one
         _NSEventQueueBeginReading();
 
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
+        // Done once, for the first display made
+        static BOOL processSetUp;
+        static pthread_mutex_t processSetUpLock = PTHREAD_MUTEX_INITIALIZER;
+        pthread_mutex_lock(&processSetUpLock);
+        if (!processSetUp) {
+            processSetUp = YES;
             // A backend whose connection decodes the pointer itself (X11) keeps that state in CoreGraphics.
             if ([self usesPointerController]) {
                 static _NSDisplayPointerController *controller;
@@ -154,7 +159,8 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
                 _CGSSetPointerController(controller);
             }
             CGDisplayRegisterReconfigurationCallback(displaysReconfigured, NULL);
-        });
+        }
+        pthread_mutex_unlock(&processSetUpLock);
         return self;
     }
 

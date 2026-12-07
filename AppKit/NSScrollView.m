@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#include <pthread.h>
 
 NSString *const NSScrollViewDidEndLiveScrollNotification =
         @"NSScrollViewDidEndLiveScrollNotification";
@@ -75,18 +76,21 @@ static double NSScrollViewTune(const char *name, double fallback) {
     return number;
 }
 
+static NSScrollViewTuning scrollViewTuning;
+static pthread_once_t NSScrollViewTuningInUseOnce = PTHREAD_ONCE_INIT;
+
+static void NSScrollViewTuningInUseInit(void) {
+    scrollViewTuning.touchpadGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_GAIN", 5.25);
+    scrollViewTuning.touchpadAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_ACCEL", 1.0);
+    scrollViewTuning.wheelGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_GAIN", 2.1);
+    scrollViewTuning.wheelAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_ACCEL", 1.0);
+    scrollViewTuning.wheelTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_TAU_MS", 55) / 1000.0;
+    scrollViewTuning.momentumTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_MOMENTUM_TAU_MS", 450) / 1000.0;
+}
+
 static const NSScrollViewTuning *NSScrollViewTuningInUse(void) {
-    static NSScrollViewTuning tuning;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        tuning.touchpadGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_GAIN", 5.25);
-        tuning.touchpadAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_ACCEL", 1.0);
-        tuning.wheelGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_GAIN", 2.1);
-        tuning.wheelAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_ACCEL", 1.0);
-        tuning.wheelTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_TAU_MS", 55) / 1000.0;
-        tuning.momentumTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_MOMENTUM_TAU_MS", 450) / 1000.0;
-    });
-    return &tuning;
+    pthread_once(&NSScrollViewTuningInUseOnce, NSScrollViewTuningInUseInit);
+    return &scrollViewTuning;
 }
 
 // A touchpad scrolls the most per point of movement at this many points of movement a second.
