@@ -491,13 +491,13 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
 - (void) removeRowsAtIndexes: (NSIndexSet *) rowIndexes includeSubrows: (BOOL) includeSubrows {
     NSMutableArray *rows = [self _rows];
     NSMutableArray *doomed = [NSMutableArray array];
-    [rowIndexes enumerateIndexesUsingBlock: ^(NSUInteger i, BOOL *stop) {
+    for (NSUInteger i = [rowIndexes firstIndex]; i != NSNotFound; i = [rowIndexes indexGreaterThanIndex: i]) {
         if (i < [rows count]) {
             _NSRuleEditorModelRow *r = [rows objectAtIndex: i];
             if ([doomed indexOfObjectIdenticalTo: r] == NSNotFound)
                 [doomed addObject: r];
         }
-    }];
+    }
     if (includeSubrows) {
         for (_NSRuleEditorModelRow *row in [[doomed copy] autorelease]) {
             for (_NSRuleEditorModelRow *other in rows) {
@@ -526,10 +526,11 @@ NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidCha
 
     // the selected rows that stay move up with the rows below the removed ones
     NSMutableIndexSet *selection = [NSMutableIndexSet indexSet];
-    [[self selectedRowIndexes] enumerateIndexesUsingBlock: ^(NSUInteger i, BOOL *stop) {
+    NSIndexSet *selectedRows = [self selectedRowIndexes];
+    for (NSUInteger i = [selectedRows firstIndex]; i != NSNotFound; i = [selectedRows indexGreaterThanIndex: i]) {
         if (![removedIndexes containsIndex: i])
             [selection addIndex: i - [removedIndexes countOfIndexesInRange: NSMakeRange(0, i)]];
-    }];
+    }
     [NS_EXTRA(NSRuleEditor, self)->_selectedRowIndexes release];
     NS_EXTRA(NSRuleEditor, self)->_selectedRowIndexes = [selection count] > 0 ? [selection copy] : nil;
     [self _postRowsDidChange];
