@@ -111,6 +111,56 @@ void KTCoreTextDictionarySetFloat(CFMutableDictionaryRef dictionary,
     CFRelease(number);
 }
 
+// Line and paragraph separators end a line. Whatever glyph the font maps them to, they are drawn as its blank space glyph
+// (never as the missing glyph box), are never kerned, and do not push their run onto the per-cluster path as a missing glyph
+// would. How much room they take is in separatorTakesSpaceAdvance().
+static bool isLineSeparator(UniChar character)
+{
+    return (character >= 0x000A && character <= 0x000D) || character == 0x0085 ||
+           character == 0x2028 || character == 0x2029;
+}
+
+#if !defined(__ppc__) && !defined(__ppc64__)
+extern uint32_t dyld_get_program_sdk_version(void);
+#endif
+
+// QUIRK: the room a line separator takes in a CTLine differs between macOS versions.
+// - Mac OS X 10.14.4: LF and CR have the advance of the font's space and count as trailing whitespace ("ab\n" in Menlo
+//   12 is 21.674 wide with 7.225 of trailing whitespace; CR LF adds two spaces). U+000B, U+000C, U+0085, U+2028 and U+2029
+//   take no room. U+2028 and U+2029 get a run of their own when the font has no glyph for them (Menlo) and stay in the run
+//   when it has one (Helvetica).
+// - macOS 26.7.3: every separator takes no room and stays in its run ("ab\n" is 14.449 wide, no trailing whitespace).
+// Evidence: black-box CTLine calls on both systems (tier 2), Menlo and Helvetica 12. Neither system changed its answer
+// with the SDK the probe was linked against (10.6, 10.14, 26), so the split by linked SDK is ours: programs linked against
+// the 10.14 SDK or older (or recording no SDK at all) get the 10.14 behaviour, later ones that of macOS 26. The cutoff
+// between 10.14 and 10.15 is a guess; the macOS version that changed the behaviour was not observed.
+// Test: tests/coretext-line-separator-advance.m (built against the 10.14 and the 26 SDK)
+static bool lineSeparatorsHaveMojaveMetrics(void)
+{
+    static int mojave = -1; // computed once; every thread computes the same value
+
+#if defined(__ppc__) || defined(__ppc64__)
+    // a PowerPC program was built against an SDK of Mac OS X 10.5 or older
+    mojave = 1;
+#else
+    if (mojave < 0)
+        mojave = dyld_get_program_sdk_version() < 0x000a0f00;
+#endif
+    return mojave != 0;
+}
+
+// Whether a separator keeps the advance of the space glyph it is drawn with; the others take no room.
+static bool separatorTakesSpaceAdvance(UniChar character)
+{
+    return (character == 0x000A || character == 0x000D) && lineSeparatorsHaveMojaveMetrics();
+}
+
+// Whether a separator the font has no glyph for gets a run of its own (still blank and without advance).
+static bool separatorTakesOwnRunWithoutGlyph(UniChar character)
+{
+    return (character == 0x2028 || character == 0x2029) && lineSeparatorsHaveMojaveMetrics();
+}
+
 static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
                                  CFRange range, CGFloat *linePosition)
 {
@@ -150,8 +200,18 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
     CFStringGetCharacters(CFAttributedStringGetString(attributedString), range,
                           characters);
     CTFontGetGlyphsForCharacters(font, characters, glyphs, range.length);
+    // A separator is drawn as the space glyph (blank, not the missing glyph box), with the space's advance or none.
+    UniChar space = ' ';
+    CGGlyph blank = 0;
+    CTFontGetGlyphsForCharacters(font, &space, &blank, 1);
+    for (CFIndex index = 0; index < range.length; ++index)
+        if (isLineSeparator(characters[index]))
+            glyphs[index] = blank;
     CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, glyphs,
                                advances, range.length);
+    for (CFIndex index = 0; index < range.length; ++index)
+        if (isLineSeparator(characters[index]) && !separatorTakesSpaceAdvance(characters[index]))
+            advances[index] = CGSizeZero;
 
     CFStringRef string = CFAttributedStringGetString(attributedString);
     // Pair kerning applies unless the run carries an explicit kerning value (0 switches it off).
@@ -169,7 +229,8 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
             advances[index] = CGSizeZero;
             indices[index] = cluster.location;
         } else {
-            if (pairKerning && previousBase >= 0) {
+            bool separator = isLineSeparator(characters[index]);
+            if (pairKerning && previousBase >= 0 && !separator) {
                 CGFloat kerning = KTFontGetPairKerning(font, glyphs[previousBase], glyphs[index]);
                 advances[previousBase].width += kerning;
                 runWidth += kerning;
@@ -177,7 +238,7 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
             positions[index] = CGPointMake(*linePosition + runWidth, 0);
             indices[index] = characterIndex;
             runWidth += advances[index].width;
-            previousBase = index;
+            previousBase = separator ? -1 : index;
         }
     }
     *linePosition += runWidth;
@@ -235,19 +296,31 @@ static CTFontRef fontForAttributes(CFDictionaryRef attributes)
     return font;
 }
 
-static bool rangeNeedsClusterRuns(CFAttributedStringRef attributedString,
-                                  CFRange range, CTFontRef font)
+enum {
+    kRunFlagNone = 0,
+    kRunFlagCluster = 1,   // a composed character sequence the font lacks a glyph for: a cluster run with a fallback font
+    kRunFlagSeparator = 2, // a separator alone in an ordinary run (separatorTakesOwnRunWithoutGlyph)
+};
+
+// Marks the characters of `range` that need a run of their own: every unit of a composed character sequence the font has no
+// glyph for (the cluster run picks a fallback font; a base with a combining mark the font has stays in the run, as on macOS
+// 26.7.3 and 10.14.4), and the separators of separatorTakesOwnRunWithoutGlyph(). Other separators never do, even inside a
+// \r\n sequence. Returns NULL when there are none, or on failure. The caller frees the result.
+static unsigned char *createClusterRunFlags(CFAttributedStringRef attributedString,
+                                            CFRange range, CTFontRef font)
 {
     if (font == NULL || range.length <= 0)
-        return false;
+        return NULL;
 
     size_t count = (size_t)range.length;
     UniChar *characters = calloc(count, sizeof(*characters));
     CGGlyph *glyphs = calloc(count, sizeof(*glyphs));
-    if (characters == NULL || glyphs == NULL) {
+    unsigned char *flags = calloc(count, sizeof(*flags));
+    if (characters == NULL || glyphs == NULL || flags == NULL) {
         free(characters);
         free(glyphs);
-        return false;
+        free(flags);
+        return NULL;
     }
 
     CFStringRef string = CFAttributedStringGetString(attributedString);
@@ -255,17 +328,30 @@ static bool rangeNeedsClusterRuns(CFAttributedStringRef attributedString,
     CTFontGetGlyphsForCharacters(font, characters, glyphs, range.length);
     bool needed = false;
     for (CFIndex index = 0; index < range.length; ++index) {
-        CFIndex characterIndex = range.location + index;
-        CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
-                string, characterIndex);
-        if (glyphs[index] == 0 || cluster.length > 1) {
+        if (isLineSeparator(characters[index])) {
+            if (glyphs[index] == 0 && separatorTakesOwnRunWithoutGlyph(characters[index])) {
+                flags[index] = kRunFlagSeparator;
+                needed = true;
+            }
+            continue;
+        }
+        if (glyphs[index] == 0) {
+            CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
+                    string, range.location + index);
+            CFIndex from = MAX(cluster.location, range.location) - range.location;
+            CFIndex to = MIN(cluster.location + cluster.length, range.location + range.length) - range.location;
+            for (CFIndex mark = from; mark < to; ++mark)
+                flags[mark] = kRunFlagCluster;
             needed = true;
-            break;
         }
     }
     free(characters);
     free(glyphs);
-    return needed;
+    if (!needed) {
+        free(flags);
+        return NULL;
+    }
+    return flags;
 }
 
 static CFDictionaryRef createClusterRun(
@@ -493,22 +579,47 @@ CTLineRef KTCoreTextCreateLineWithRange(CFAttributedStringRef attrString, CFRang
         CFDictionaryRef attributes = CFAttributedStringGetAttributes(
                 copy, range.location, NULL);
         CTFontRef font = fontForAttributes(attributes);
-        if (rangeNeedsClusterRuns(copy, range, font)) {
+        // Characters that need a cluster run get one each; the plain characters between them stay together in one run.
+        unsigned char *clusterFlags = createClusterRunFlags(copy, range, font);
+        if (clusterFlags != NULL) {
             CFStringRef string = CFAttributedStringGetString(copy);
             CFIndex rangeEnd = range.location + range.length;
-            CFIndex clusterCursor = range.location;
-            while (clusterCursor < rangeEnd) {
-                CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
-                        string, clusterCursor);
-                cluster = clippedStringRange(cluster, clusterCursor, rangeEnd);
-                if (cluster.length <= 0)
-                    goto failed;
-                if (!appendRun(runs, createClusterRun(copy, attributes, cluster,
-                                                  font, &width),
-                          &ascent, &descent, &leading))
-                    goto failed;
-                clusterCursor = cluster.location + cluster.length;
+            CFIndex spanStart = range.location;
+            CFIndex position = range.location;
+            while (position <= rangeEnd) {
+                unsigned char flag = position < rangeEnd ? clusterFlags[position - range.location] : kRunFlagNone;
+                if (position == rangeEnd || flag != kRunFlagNone) {
+                    if (position > spanStart &&
+                        !appendRun(runs, createRun(copy, CFRangeMake(spanStart, position - spanStart), &width),
+                                   &ascent, &descent, &leading)) {
+                        free(clusterFlags);
+                        goto failed;
+                    }
+                    if (position == rangeEnd)
+                        break;
+                    if (flag == kRunFlagSeparator) {
+                        if (!appendRun(runs, createRun(copy, CFRangeMake(position, 1), &width), &ascent, &descent,
+                                       &leading)) {
+                            free(clusterFlags);
+                            goto failed;
+                        }
+                        position = spanStart = position + 1;
+                        continue;
+                    }
+                    CFRange sequence = clippedStringRange(
+                            CFStringGetRangeOfComposedCharactersAtIndex(string, position), position, rangeEnd);
+                    if (sequence.length <= 0 ||
+                        !appendRun(runs, createClusterRun(copy, attributes, sequence, font, &width),
+                                   &ascent, &descent, &leading)) {
+                        free(clusterFlags);
+                        goto failed;
+                    }
+                    position = spanStart = sequence.location + sequence.length;
+                } else {
+                    ++position;
+                }
             }
+            free(clusterFlags);
         } else {
             if (!appendRun(runs, createRun(copy, range, &width), &ascent,
                       &descent, &leading))
@@ -1015,7 +1126,7 @@ void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CF
         const CFIndex *indices = CTRunGetStringIndicesPtr(run);
         CFIndex count = CTRunGetGlyphCount(run);
         for (CFIndex index = 0; !stop && index < count; ++index) {
-            // A glyph without advance is a mark of the cluster before it and has no caret of its own.
+            // A glyph without advance (a mark of the cluster before it, or a line separator) has no caret of its own.
             if (advances[index].width <= 0)
                 continue;
             // QUIRK: the trailing edge reports the index of the last UTF-16 unit of the character cluster
