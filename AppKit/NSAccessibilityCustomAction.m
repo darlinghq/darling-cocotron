@@ -23,10 +23,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation NSAccessibilityCustomAction
 
 @synthesize name = _name;
+#if __BLOCKS__
 @synthesize handler = _handler;
+#endif /* __BLOCKS__ */
 @synthesize target = _target;
 @synthesize selector = _selector;
 
+#if __BLOCKS__
 - (instancetype) initWithName: (NSString *) name
                       handler: (NSAccessibilityCustomActionHandler) handler
 {
@@ -38,6 +41,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _handler = [handler copy];
     return self;
 }
+#endif /* __BLOCKS__ */
 
 - (instancetype) initWithName: (NSString *) name
                        target: (id) target

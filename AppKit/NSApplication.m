@@ -3233,10 +3233,17 @@ static NSTimeInterval lastActivationTime;
 - (void) _windowWillBecomeDeactive: (NSWindow *) window {
     if (![self isActiveExcludingWindow: window] && !resignPending) {
         resignPending = YES;
+#if __BLOCKS__
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
             [self _resignIfNoWindowIsActive];
         });
         CFRunLoopWakeUp(CFRunLoopGetMain());
+#else
+        [self performSelectorOnMainThread: @selector(_resignIfNoWindowIsActive)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif /* __BLOCKS__ */
     }
 }
 

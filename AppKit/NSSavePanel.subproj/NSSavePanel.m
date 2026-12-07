@@ -452,14 +452,18 @@ static NSString *extensionForAllowedType(NSString *type) {
     if (_runsAsSheet) {
         [NSApp endSheet: self returnCode: code];
     } else if (_runsModeless) {
+#if __BLOCKS__
         void (^handler)(NSModalResponse) = _modelessCompletionHandler;
+#endif /* __BLOCKS__ */
         _modelessCompletionHandler = nil;
         _runsModeless = NO;
         [self orderOut: nil];
+#if __BLOCKS__
         if (handler != nil) {
             handler(code);
             [handler release];
         }
+#endif /* __BLOCKS__ */
     } else {
         if ([NSApp modalWindow] == self)
             [NSApp stopModalWithCode: code];
@@ -566,15 +570,19 @@ static NSString *extensionForAllowedType(NSString *type) {
            returnCode: (NSModalResponse) code
           contextInfo: (void *) info
 {
+#if __BLOCKS__
     void (^handler)(NSModalResponse) = _sheetCompletionHandler;
+#endif /* __BLOCKS__ */
     _sheetCompletionHandler = nil;
     _runsAsSheet = NO;
     [self orderOut: nil];
     [self setStyleMask: _styleMaskBeforeSheet];
+#if __BLOCKS__
     if (handler != nil) {
         handler(code);
         [handler release];
     }
+#endif /* __BLOCKS__ */
 }
 
 - (NSInteger) runModalForDirectory: (NSString *) directory

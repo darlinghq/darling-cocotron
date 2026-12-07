@@ -56,6 +56,7 @@
 @interface NSTextLayoutManager (NSTextViewDrawing)
 - (NSTextViewportLayoutController *) textViewportLayoutController;
 - (NSTextLayoutFragment *) textLayoutFragmentForPosition: (CGPoint) position;
+#if __BLOCKS__
 - (id<NSTextLocation>) enumerateTextLayoutFragmentsFromLocation: (id<NSTextLocation>) location
                                                         options: (NSUInteger) options
                                                      usingBlock: (BOOL (^)(NSTextLayoutFragment *fragment)) block;
@@ -64,6 +65,7 @@
                               options: (NSUInteger) options
                            usingBlock: (BOOL (^)(NSTextRange *segmentRange, CGRect frame, CGFloat baseline,
                                                  NSTextContainer *container)) block;
+#endif /* __BLOCKS__ */
 @end
 
 enum { NSTextLayoutManagerSegmentTypeStandard = 0, NSTextLayoutManagerSegmentTypeSelection = 1 };
@@ -183,6 +185,10 @@ static const char textLayoutManagerKey;
 // fragments through the viewport layout controller; the redraw under the insertion point does not, since it would make the
 // controller's viewport that one point.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport {
+#if !__BLOCKS__
+    // TextKit 2 is only reachable through Blocks; the text is drawn by the TextKit 1 layout manager.
+    return NO;
+#else
     NSTextLayoutManager *manager = [self textLayoutManager];
     if (manager == nil)
         return NO;
@@ -248,11 +254,16 @@ static const char textLayoutManagerKey;
     }
     CGContextRestoreGState(context);
     return YES;
+#endif /* __BLOCKS__ */
 }
 
 // The view rectangle of the characters, from the layout manager's text segments: the union of their frames, or for an empty
 // range the one pixel wide insertion point. NO when the view does not use TextKit 2, or the segments are not there.
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range {
+#if !__BLOCKS__
+    // TextKit 2 segments are only reachable through Blocks.
+    return NO;
+#else
     NSTextLayoutManager *manager = [self textLayoutManager];
     if (manager == nil)
         return NO;
@@ -276,6 +287,7 @@ static const char textLayoutManagerKey;
     found.origin.y += origin.y;
     *result = found;
     return YES;
+#endif /* __BLOCKS__ */
 }
 
 @end

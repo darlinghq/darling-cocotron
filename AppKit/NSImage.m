@@ -483,6 +483,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 // The Add and Remove template images have no artwork installed with AppKit, so they are drawn: a plus in an
 // 18 x 16 image and a minus in an 18 x 4 image (the sizes of the named images on macOS 26.7.3), both template images.
 // Test: tests/appkit-add-remove-template-images.m
+static void drawAddRemoveTemplate(NSSize size, BOOL add) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    CGFloat middleY = size.height / 2;
+
+    [path setLineWidth: 2.0];
+    [path moveToPoint: NSMakePoint(2.0, middleY)];
+    [path lineToPoint: NSMakePoint(size.width - 2.0, middleY)];
+    if (add) {
+        [path moveToPoint: NSMakePoint(size.width / 2, 1.0)];
+        [path lineToPoint: NSMakePoint(size.width / 2, size.height - 1.0)];
+    }
+    [[NSColor blackColor] setStroke];
+    [path stroke];
+}
+
 + (NSImage *) _drawnTemplateNamed: (NSString *) name {
     BOOL add = [name isEqualToString: NSImageNameAddTemplate];
 
@@ -490,23 +505,20 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
         return nil;
 
     NSSize size = add ? NSMakeSize(18, 16) : NSMakeSize(18, 4);
+#if __BLOCKS__
     NSImage *image = [self imageWithSize: size
                                  flipped: NO
                           drawingHandler: ^BOOL(NSRect rect) {
-        NSBezierPath *path = [NSBezierPath bezierPath];
-        CGFloat middleY = size.height / 2;
-
-        [path setLineWidth: 2.0];
-        [path moveToPoint: NSMakePoint(2.0, middleY)];
-        [path lineToPoint: NSMakePoint(size.width - 2.0, middleY)];
-        if (add) {
-            [path moveToPoint: NSMakePoint(size.width / 2, 1.0)];
-            [path lineToPoint: NSMakePoint(size.width / 2, size.height - 1.0)];
-        }
-        [[NSColor blackColor] setStroke];
-        [path stroke];
+        drawAddRemoveTemplate(size, add);
         return YES;
     }];
+#else
+    // drawn once, at the size of the image
+    NSImage *image = [[[self alloc] initWithSize: size] autorelease];
+    [image lockFocus];
+    drawAddRemoveTemplate(size, add);
+    [image unlockFocus];
+#endif /* __BLOCKS__ */
 
     [image setTemplate: YES];
     [image setName: name];
@@ -2501,6 +2513,8 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     CGFloat side = [configuration _placeholderSide];
     NSSize size = NSMakeSize(side, side);
     NSString *glyph = [[name copy] autorelease];
+    NSImage *image = [[[self alloc] initWithSize: size] autorelease];
+#if __BLOCKS__
     NSCustomImageRep *rep = [[NSCustomImageRep alloc]
             initWithSize: size
                  flipped: NO
@@ -2509,9 +2523,14 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
               return YES;
           }];
 
-    NSImage *image = [[[self alloc] initWithSize: size] autorelease];
     [image addRepresentation: rep];
     [rep release];
+#else
+    // drawn once, at the size of the image
+    [image lockFocus];
+    NSImageSymbolDrawGlyph(glyph, NSMakeRect(0, 0, size.width, size.height));
+    [image unlockFocus];
+#endif /* __BLOCKS__ */
     [image setTemplate: YES];
     [image setAccessibilityDescription: description];
     NS_EXTRA(NSImage, image)->_symbolConfiguration = [configuration retain];
@@ -2887,12 +2906,20 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
 - (NSImage *) _imageTintedWithColor: (NSColor *) color {
     NSImage *original = [[self retain] autorelease];
     NSSize size = [self size];
+#if __BLOCKS__
     NSImage *tinted = [NSImage imageWithSize: size
                                      flipped: NO
                               drawingHandler: ^BOOL(NSRect rect) {
         [original _drawTemplateInRect: NSMakeRect(0, 0, size.width, size.height) color: color fraction: 1.0];
         return YES;
     }];
+#else
+    // drawn once, at the size of the image
+    NSImage *tinted = [[[NSImage alloc] initWithSize: size] autorelease];
+    [tinted lockFocus];
+    [original _drawTemplateInRect: NSMakeRect(0, 0, size.width, size.height) color: color fraction: 1.0];
+    [tinted unlockFocus];
+#endif /* __BLOCKS__ */
 
     return tinted;
 }
