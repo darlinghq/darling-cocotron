@@ -233,6 +233,24 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 // view of a third row whose extent overlaps only the second member of a row is not part of that row; the
 // subviews of a container are visited before the views that come after the container.
 // Test: appkit-window-recalculate-key-view-loop-order.m
+// Orders of the key view positions; equal ones keep their order in the array before the sort (the context).
+static NSComparisonResult keepOrder(id a, id b, NSArray *before) {
+    NSUInteger ia = [before indexOfObjectIdenticalTo: a], ib = [before indexOfObjectIdenticalTo: b];
+    return ia < ib ? NSOrderedAscending : (ia > ib ? NSOrderedDescending : NSOrderedSame);
+}
+
+static NSInteger compareTops(id a, id b, void *before) {
+    CGFloat top = NSMaxY(((_NSKeyViewPosition *) a)->_rect), otherTop = NSMaxY(((_NSKeyViewPosition *) b)->_rect);
+
+    return top > otherTop ? NSOrderedAscending : (top < otherTop ? NSOrderedDescending : keepOrder(a, b, before));
+}
+
+static NSInteger compareLefts(id a, id b, void *before) {
+    CGFloat left = NSMinX(((_NSKeyViewPosition *) a)->_rect), otherLeft = NSMinX(((_NSKeyViewPosition *) b)->_rect);
+
+    return left < otherLeft ? NSOrderedAscending : (left > otherLeft ? NSOrderedDescending : keepOrder(a, b, before));
+}
+
 + (void) addKeyViewPositionsWithView: (NSView *) view
                              toArray: (NSMutableArray *) array
 {
@@ -246,12 +264,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
                                       autorelease]];
 
     // Highest first; the sort is stable for equal tops.
-    [remaining sortWithOptions: NSSortStable
-               usingComparator: ^NSComparisonResult(_NSKeyViewPosition *a, _NSKeyViewPosition *b) {
-                   CGFloat top = NSMaxY(a->_rect), otherTop = NSMaxY(b->_rect);
-
-                   return top > otherTop ? NSOrderedAscending : (top < otherTop ? NSOrderedDescending : NSOrderedSame);
-               }];
+    [remaining sortUsingFunction: compareTops context: [NSArray arrayWithArray: remaining]];
 
     while ([remaining count] > 0) {
         _NSKeyViewPosition *leader = [remaining objectAtIndex: 0];
@@ -263,12 +276,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
                  NSMaxY(candidate->_rect) > NSMinY(leader->_rect)))
                 [row addObject: candidate];
         [remaining removeObjectsInArray: row];
-        [row sortWithOptions: NSSortStable
-             usingComparator: ^NSComparisonResult(_NSKeyViewPosition *a, _NSKeyViewPosition *b) {
-                 CGFloat left = NSMinX(a->_rect), otherLeft = NSMinX(b->_rect);
-
-                 return left < otherLeft ? NSOrderedAscending : (left > otherLeft ? NSOrderedDescending : NSOrderedSame);
-             }];
+        [row sortUsingFunction: compareLefts context: [NSArray arrayWithArray: row]];
         for (_NSKeyViewPosition *position in row)
             [self addKeyViewPositionsWithView: position->_view toArray: array];
     }

@@ -543,6 +543,20 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
     return [self _sortedAndFilteredMapTableKeys: _objectTable];
 }
 
+static NSInteger compareOids(id key1, id key2, void *oidTable) {
+    // the OID table uses integers directly as values, so we have to use the C API instead of the ObjC API
+    NSUInteger oid1 = (NSUInteger)NSMapGet(oidTable, key1);
+    NSUInteger oid2 = (NSUInteger)NSMapGet(oidTable, key2);
+    if (oid1 > oid2) {
+        return NSOrderedDescending;
+    } else if (oid1 < oid2) {
+        return NSOrderedAscending;
+    } else {
+        // this shouldn't happen
+        return NSOrderedSame;
+    }
+}
+
 - (NSArray *) _sortedAndFilteredMapTableKeys: (NSMapTable *) mapTable {
     NSMutableArray *initialKeys = [[NSAllMapTableKeys(mapTable) mutableCopy] autorelease];
 
@@ -554,19 +568,7 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
 
     // we need map table entries to be sorted in OID order.
     // not sure if it's important, but that's what i've seen in NIBs so that's what we'll do.
-    return [initialKeys sortedArrayWithOptions: NSSortStable usingComparator: ^NSComparisonResult(id key1, id key2) {
-        // the OID table uses integers directly as values, so we have to use the C API instead of the ObjC API
-        NSUInteger oid1 = (NSUInteger)NSMapGet(_oidTable, key1);
-        NSUInteger oid2 = (NSUInteger)NSMapGet(_oidTable, key2);
-        if (oid1 > oid2) {
-            return NSOrderedDescending;
-        } else if (oid1 < oid2) {
-            return NSOrderedAscending;
-        } else {
-            // this shouldn't happen
-            return NSOrderedSame;
-        }
-    }];
+    return [initialKeys sortedArrayUsingFunction: compareOids context: _oidTable];
 }
 
 - (void) _encodeObjectMapTable: (NSMapTable *) objectMapTable
