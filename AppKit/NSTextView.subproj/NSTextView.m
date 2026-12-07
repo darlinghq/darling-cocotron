@@ -3956,7 +3956,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     else if ([item action] == @selector(paste:))
         return NS_EXTRA(NSTextView, self)->_isEditable;
     else if ([item action] == @selector(selectAll:))
-        return NS_EXTRA(NSTextView, self)->_isSelectable && [NS_EXTRA(NSTextView, self)->_textStorage length] > 0;
+        // Enabled in a selectable view whether or not it holds text; disabled in one that is not selectable (observed on
+        // macOS 26.1, mac probe p32-selectall-validation.m, run output sections 1, 3, 5 and 6: an empty plain view and an
+        // empty field editor answer YES, a view that is neither editable nor selectable answers NO).
+        // Test: appkit-textview-selection-commands, appkit-field-editor-select-all (empty_field)
+        return NS_EXTRA(NSTextView, self)->_isSelectable;
     else if ([item action] == @selector(undo:))
         return NS_EXTRA(NSTextView, self)->_allowsUndo ? [[self undoManager] canUndo] : NO;
     else if ([item action] == @selector(redo:))
