@@ -782,6 +782,17 @@ NSArray *NSAccessibilityEntryPointActionNames(id element) {
     abort();
 }
 
+// QUIRK: private, not in any public header or documentation. A program that uses only public SwiftUI API (a segmented
+// Picker in an NSHostingView) was observed at run time in a guest to call this function with the segmented control's
+// cell and an attribute name string (AXChildren). It answers what the element's own -accessibilityAttributeValue:
+// answers, and nil for an element without that method or for no attribute. The meaning is inferred from the name and
+// the call, not compared with macOS.
+APPKIT_EXPORT id NSAccessibilityEntryPointValueForAttribute(id element, NSString *attribute) {
+    if (attribute == nil || ![element respondsToSelector: @selector(accessibilityAttributeValue:)])
+        return nil;
+    return [element accessibilityAttributeValue: attribute];
+}
+
 // An object is ignored when it is not an accessibility element. Objects that only
 // have the legacy methods answer through -accessibilityIsIgnored.
 static BOOL isIgnored(id element) {
