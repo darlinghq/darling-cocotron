@@ -23,6 +23,17 @@ void DarlingLayoutInputsChanged(void);
 // that gets another text of the same width, a slider that moves); returns the new generation, for the
 // view to remember (see DarlingLayoutPassNeeded).
 uint64_t DarlingLayoutIntrinsicSizeInvalidated(void);
+// The frame of a view the solver sizes (translatesAutoresizingMaskIntoConstraints NO, no subview that is not) changed
+// other than by a pass. A layout pass over a tree it is in has to be made again, as for DarlingLayoutInputsChanged
+// (the frame is where a view with no constraint on its position stays). The window fit of that tree reads the frame
+// of such a view only through the answers of the view's intrinsic size, so it is skipped when the view answers
+// what the last fit read, as for an invalidated intrinsic size. Returns the new generation, for the view to remember.
+uint64_t DarlingLayoutFrameChanged(void);
+// A change in the view tree of the window (a constraint, a frame, a flag, the tree itself) that a layout pass reads and the
+// window's fit reads. Unlike DarlingLayoutInputsChanged, it does not call for the fit of another window. nil: the view is in
+// no window, which calls for no fit.
+@class NSWindow;
+void DarlingLayoutInputsChangedInWindow(NSWindow *window);
 uint64_t DarlingLayoutGeneration(void);
 typedef enum { DarlingLayoutKindLayout = 0, DarlingLayoutKindWindowFit = 1 } DarlingLayoutKind;
 uint64_t DarlingLayoutLastGeneration(NSView *root, DarlingLayoutKind kind);

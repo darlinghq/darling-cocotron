@@ -2,6 +2,7 @@
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutGuide.h>
+#import <AppKit/NSWindow.h>
 #import "NSViewLayoutInternal.h"
 #import <Foundation/NSException.h>
 #import <objc/runtime.h>
@@ -22,14 +23,29 @@ static uint64_t layoutGeneration = 1;
 // The generation of the latest change that was not only an invalidated intrinsic size: a pass that began
 // before it has to be made again.
 static uint64_t structuralGeneration = 1;
+// The same for the window fits, of the changes that are in every window's view tree (DarlingLayoutInputsChanged). The
+// changes in one window are kept with its content view (windowFitStructural). A change of the frame of a view the
+// solver sizes is in neither.
+static uint64_t fitStructuralGeneration = 1;
 static NSView *viewBeingPlaced;
+
+static void advance(uint64_t *marker, uint64_t generation) {
+    uint64_t seen = __atomic_load_n(marker, __ATOMIC_RELAXED);
+    while (seen < generation &&
+           !__atomic_compare_exchange_n(marker, &seen, generation, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        ;
+}
 
 void DarlingLayoutInputsChanged(void) {
     uint64_t generation = __atomic_add_fetch(&layoutGeneration, 1, __ATOMIC_RELAXED);
-    uint64_t seen = __atomic_load_n(&structuralGeneration, __ATOMIC_RELAXED);
-    while (seen < generation &&
-           !__atomic_compare_exchange_n(&structuralGeneration, &seen, generation, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-        ;
+    advance(&structuralGeneration, generation);
+    advance(&fitStructuralGeneration, generation);
+}
+
+uint64_t DarlingLayoutFrameChanged(void) {
+    uint64_t generation = __atomic_add_fetch(&layoutGeneration, 1, __ATOMIC_RELAXED);
+    advance(&structuralGeneration, generation);
+    return generation;
 }
 
 uint64_t DarlingLayoutIntrinsicSizeInvalidated(void) {
@@ -748,6 +764,8 @@ private:
     Engine *layout;
     Engine *fit;
     uint64_t generations[2];
+    // The generation of the latest change in this content view's window that the window fit reads.
+    uint64_t windowFitStructural;
 }
 @end
 
@@ -782,6 +800,15 @@ static Engine *engineFor(NSView *view, Engine::Mode mode, bool *temporary) {
     return engine->busy ? new Engine(mode) : engine;
 }
 
+void DarlingLayoutInputsChangedInWindow(NSWindow *window) {
+    uint64_t generation = __atomic_add_fetch(&layoutGeneration, 1, __ATOMIC_RELAXED);
+    advance(&structuralGeneration, generation);
+    // A view in no window is in no window's fit. A window whose content view has no engines has not been fitted yet.
+    _NSViewLayoutEngines *engines = window ? layoutEngines([window contentView], false) : nil;
+    if (engines != nil)
+        advance(&engines->windowFitStructural, generation);
+}
+
 uint64_t DarlingLayoutLastGeneration(NSView *root, DarlingLayoutKind kind) {
     _NSViewLayoutEngines *engines = layoutEngines(root, false);
     return engines ? engines->generations[kind] : 0;
@@ -798,7 +825,11 @@ BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind) {
     if (last == current)
         return NO;
     Engine *engine = engines ? (kind == DarlingLayoutKindLayout ? engines->layout : engines->fit) : nullptr;
-    if (engine == nullptr || __atomic_load_n(&structuralGeneration, __ATOMIC_RELAXED) > last ||
+    uint64_t structural = __atomic_load_n(kind == DarlingLayoutKindLayout ? &structuralGeneration : &fitStructuralGeneration,
+                                          __ATOMIC_RELAXED);
+    if (kind == DarlingLayoutKindWindowFit && engines != nil)
+        structural = std::max(structural, __atomic_load_n(&engines->windowFitStructural, __ATOMIC_RELAXED));
+    if (engine == nullptr || structural > last ||
         !engine->intrinsicSizesUnchanged(root, last))
         return YES;
     engines->generations[kind] = current;

@@ -1876,7 +1876,7 @@ static NSRect layerContextClipRect(NSView *self) {
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
 static void layoutInputsChanged(NSView *self) {
-    DarlingLayoutInputsChanged();
+    DarlingLayoutInputsChangedInWindow(self->_window);
     [self->_window setViewsNeedDisplay: YES];
 }
 
@@ -1903,6 +1903,28 @@ static void updateLayerContextFrames(NSView *self) {
         updateLayerContextFrames(child);
 }
 
+// A frame that is a layout input changed. The window fit reads the frame of a view in a window that the solver sizes, and
+// whose subviews it sizes too, only through the answers of the view's intrinsic size (a label that wraps at the width layout
+// gave it answers a height for it): it does not read the frame itself, nor the bounds of a parent for the frame of an
+// autoresizing subview. The content view is excluded, as the target of the fit is the size of the window. A layout pass
+// reads the frame in any case, as it keeps the position of a view that no constraint places.
+// A view that answers a size that depends on the frame of another view the solver sizes, and does not invalidate its
+// size when that frame changes, is not read again by the fit: the contract of -invalidateIntrinsicContentSize.
+static void frameInputChanged(NSView *self) {
+    BOOL readAsIntrinsicSize = self->_window != nil && self != [self->_window contentView] &&
+        !NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints;
+    for (NSView *subview in self->_subviews) {
+        if (!readAsIntrinsicSize)
+            break;
+        readAsIntrinsicSize = !NS_EXTRA(NSView, subview)->_translatesAutoresizingMaskIntoConstraints;
+    }
+    if (readAsIntrinsicSize) {
+        NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutFrameChanged();
+        [self->_window setViewsNeedDisplay: YES];
+    } else
+        layoutInputsChanged(self);
+}
+
 // Stores a new frame and lays out the subviews, without posting
 // NSViewFrameDidChangeNotification. Returns whether the frame changed.
 static BOOL applyFrame(NSView *self, NSRect frame) {
@@ -1920,7 +1942,7 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     if (!NSEqualSizes(self->_frame.size, frame.size))
         NS_EXTRA(NSView, self)->_needsLayout = YES;
     if (geometryIsLayoutInput(self))
-        layoutInputsChanged(self);
+        frameInputChanged(self);
 
     if (self->_bounds.size.width == 0 || self->_bounds.size.height == 0) {
         // No valid current bounds value - just update it to use the frame size
@@ -2122,6 +2144,9 @@ static int setWindowDepth;
         [self viewDidMoveToWindow];
 
         setWindowDepth--;
+        // Changes the views of the subtree made while it moved were credited to the window the view still had then.
+        if (setWindowDepth == 0)
+            DarlingLayoutInputsChangedInWindow(window);
         [NSViewController _didPerformAppearanceTransitions: appearance];
     }
 }
@@ -2129,7 +2154,10 @@ static int setWindowDepth;
 - (void) _setSuperview: superview {
     if (_superview == superview)
         return;
+    // The window the view leaves and the one it joins both change.
     layoutInputsChanged(self);
+    if ([superview window] != nil && [superview window] != _window)
+        DarlingLayoutInputsChangedInWindow([superview window]);
     [[superview window] setViewsNeedDisplay: YES];
     if (_layer != nil)
         [self _removeLayerFromSuperlayer];
