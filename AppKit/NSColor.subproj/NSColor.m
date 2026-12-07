@@ -57,26 +57,56 @@ NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsD
 // The constant colors (+redColor, +grayColor, the system colors' fallbacks ...) are sRGB (and Generic Gray
 // Gamma 2.2) colors on macOS, not the Generic RGB / Generic Gray of +colorWithCalibratedRed:... They keep
 // the calibrated family name here but their CGColor is in the device space, which Onyx2D treats as sRGB.
-static NSColor *constantRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    NSColor *result = [NSColor_CGColor colorWithRed: red
-                                              green: green
-                                               blue: blue
-                                              alpha: alpha
-                                          spaceName: NSCalibratedRGBColorSpace
-                                         colorSpace: space];
-    CGColorSpaceRelease(space);
+// QUIRK: the named constant colors (+blackColor, +redColor, +grayColor, ... +clearColor) are shared instances that live
+// as long as the process: every call answers the same object, and an application may keep one without retaining it
+// (the autorelease convention would make that a dangling pointer). Not documented. Evidence: black-box observation
+// on macOS 10.14.4 and 26.7.3 (tier 2): the same pointer on every call, still valid after autorelease pools drain.
+// Test: tests/appkit-color-named-constants-persist.m
+static NSMutableDictionary *constantColorCache;
+static NSLock *constantColorLock;
+
+static NSColor *cachedConstantColor(NSString *key, NSColor *(^make)(void)) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        constantColorCache = [[NSMutableDictionary alloc] init];
+        constantColorLock = [[NSLock alloc] init];
+    });
+    [constantColorLock lock];
+    NSColor *result = [constantColorCache objectForKey: key];
+    if (result == nil) {
+        result = make();
+        [constantColorCache setObject: result forKey: key];
+    }
+    [constantColorLock unlock];
     return result;
 }
 
+static NSColor *constantRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
+    NSString *key = [NSString stringWithFormat: @"rgb %g %g %g %g", red, green, blue, alpha];
+    return cachedConstantColor(key, ^NSColor *{
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        NSColor *result = [NSColor_CGColor colorWithRed: red
+                                                  green: green
+                                                   blue: blue
+                                                  alpha: alpha
+                                              spaceName: NSCalibratedRGBColorSpace
+                                             colorSpace: space];
+        CGColorSpaceRelease(space);
+        return result;
+    });
+}
+
 static NSColor *constantWhite(CGFloat white, CGFloat alpha) {
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
-    NSColor *result = [NSColor_CGColor colorWithGray: white
-                                               alpha: alpha
-                                           spaceName: NSCalibratedWhiteColorSpace
-                                          colorSpace: space];
-    CGColorSpaceRelease(space);
-    return result;
+    NSString *key = [NSString stringWithFormat: @"white %g %g", white, alpha];
+    return cachedConstantColor(key, ^NSColor *{
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
+        NSColor *result = [NSColor_CGColor colorWithGray: white
+                                                   alpha: alpha
+                                               spaceName: NSCalibratedWhiteColorSpace
+                                              colorSpace: space];
+        CGColorSpaceRelease(space);
+        return result;
+    });
 }
 
 void NSColorInitializeDynamicSystemColors(void);
