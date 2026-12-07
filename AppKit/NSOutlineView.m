@@ -67,6 +67,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (BOOL) _isGroupRow: (NSInteger) row;
 - (BOOL) _delegateMakesCellViews;
 - (NSCell *) _dataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL *) fromDelegate;
+- (BOOL) _drawGroupDataCellAtRow: (NSInteger) row;
 - (void) _recycleAllCellViews;
 - (BOOL) delegateShouldSelectRow: (NSInteger) row;
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
@@ -1365,6 +1366,13 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
     if (row < 0 || row >= [self numberOfRows])
         [NSException raise: NSInvalidArgumentException
                     format: @"invalid row in drawRow:clipRect:"];
+
+    // The disclosure triangle of an expandable item is drawn on top of its group cell (observed on macOS 26.1).
+    if ([self _drawGroupDataCellAtRow: row]) {
+        if (_outlineTableColumn != nil)
+            [self _drawOutlineCellAtRow: row];
+        return;
+    }
 
     for (; drawThisColumn < NSMaxRange(visibleColumns); drawThisColumn++) {
         if ([[_tableColumns objectAtIndex: drawThisColumn] isHidden])
