@@ -41,7 +41,12 @@ NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsD
 
 // NSColor_dynamic.m
 @interface NSColor_dynamic : NSColor
+#if __BLOCKS__
 - initWithName: (NSColorName) name provider: (NSColor * (^)(NSAppearance *)) provider;
+#endif
+- initWithName: (NSColorName) name function: (NSColor * (*)(NSAppearance *, id)) function argument: (id) argument;
++ (NSColor *) _colorWithName: (NSColorName) name light: (NSColor *) light dark: (NSColor *) dark;
+- (NSColor *) _colorForAppearance: (NSAppearance *) appearance;
 @end
 
 // NSColor_assetCatalog.m
@@ -762,10 +767,17 @@ static BOOL isDarkAppearance(NSAppearance *appearance) {
 }
 
 static void registerDynamicSystemColor(NSColorName name, NSColor *light, NSColor *dark) {
-    NSColor *dynamic = [NSColor colorWithName: name dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-        return isDarkAppearance(appearance) ? dark : light;
-    }];
-    NSColorSetCatalogColor(@"System", name, dynamic);
+    NSColorSetCatalogColor(@"System", name, [NSColor_dynamic _colorWithName: name light: light dark: dark]);
+}
+
+static NSColor *dynamicColor(NSColorName name, NSColor *(*function)(NSAppearance *, id)) {
+    return [[[NSColor_dynamic alloc] initWithName: name function: function argument: nil] autorelease];
+}
+
+static NSColor *accentColorFromDefaults(NSAppearance *appearance, id unused) {
+    id val = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
+    NSInteger code = (val != nil) ? [val integerValue] : 4;
+    return [NSColor _accentColorForCode: code dark: isDarkAppearance(appearance)];
 }
 
 // The selection colours follow the highlight colour the General preference pane writes together with the
@@ -855,6 +867,18 @@ static NSColor *highlightColorFromDefaults(NSAppearance *appearance) {
 // Registers the system colours that follow the appearance and the accent preferences in the System
 // catalog. Done on the first catalog lookup rather than when the class initializes, so that merely using
 // NSColor does not need a display.
+static NSColor *highlightColorForAppearance(NSAppearance *appearance, id unused) {
+    return highlightColorFromDefaults(appearance);
+}
+
+static NSColor *contentSelectionColor(NSAppearance *appearance, id unused) {
+    return selectionColor(highlightSelectionColors(NULL)->content[isDarkAppearance(appearance) ? 1 : 0]);
+}
+
+static NSColor *focusIndicatorColor(NSAppearance *appearance, id unused) {
+    return selectionColor(accentSelectionColors()->focus[isDarkAppearance(appearance) ? 1 : 0]);
+}
+
 void NSColorInitializeDynamicSystemColors(void) {
     static BOOL initialized = NO;
     if (initialized)
@@ -903,37 +927,20 @@ void NSColorInitializeDynamicSystemColors(void) {
                                                                     constantWhite(1.0, 0.047));
     registerDynamicSystemColor(@"disabledControlTextColor", [NSColor colorWithSRGBRed: 0.0f green: 0.0f blue: 0.0f alpha: 0.247f], constantWhite(1.0, 0.247));
     registerDynamicSystemColor(@"highlightColor", [NSColor colorWithGenericGamma22White: 1.0f alpha: 1.0f], constantWhite(0.706, 1.0));
-    NSColor *dynamicAccent = [NSColor colorWithName: @"controlAccentColor" dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-        id val = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
-        NSInteger code = (val != nil) ? [val integerValue] : 4;
-        return [NSColor _accentColorForCode: code dark: isDarkAppearance(appearance)];
-    }];
-    NSColorSetCatalogColor(@"System", @"controlAccentColor", dynamicAccent);
-    NSColor *dynamicSelectionTint = [NSColor colorWithName: @"_selectionMaterialTintColor" dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-        id val = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
-        NSInteger code = (val != nil) ? [val integerValue] : 4;
-        return [NSColor _accentColorForCode: code dark: isDarkAppearance(appearance)];
-    }];
-    NSColorSetCatalogColor(@"System", @"_selectionMaterialTintColor", dynamicSelectionTint);
+    NSColorSetCatalogColor(@"System", @"controlAccentColor", dynamicColor(@"controlAccentColor", accentColorFromDefaults));
+    NSColorSetCatalogColor(@"System", @"_selectionMaterialTintColor",
+                           dynamicColor(@"_selectionMaterialTintColor", accentColorFromDefaults));
 
-    NSColor *dynamicHighlight = [NSColor colorWithName: @"selectedTextBackgroundColor" dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-        return highlightColorFromDefaults(appearance);
-    }];
-    NSColorSetCatalogColor(@"System", @"selectedTextBackgroundColor", dynamicHighlight);
-    NSColor *dynamicSelectedControl = [NSColor colorWithName: @"selectedControlColor" dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-        return highlightColorFromDefaults(appearance);
-    }];
-    NSColorSetCatalogColor(@"System", @"selectedControlColor", dynamicSelectedControl);
-    NSColor *dynamicContent = [NSColor colorWithName: @"selectedContentBackgroundColor" dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-        return selectionColor(highlightSelectionColors(NULL)->content[isDarkAppearance(appearance) ? 1 : 0]);
-    }];
-    NSColorSetCatalogColor(@"System", @"selectedContentBackgroundColor", dynamicContent);
+    NSColorSetCatalogColor(@"System", @"selectedTextBackgroundColor",
+                           dynamicColor(@"selectedTextBackgroundColor", highlightColorForAppearance));
+    NSColorSetCatalogColor(@"System", @"selectedControlColor",
+                           dynamicColor(@"selectedControlColor", highlightColorForAppearance));
+    NSColorSetCatalogColor(@"System", @"selectedContentBackgroundColor",
+                           dynamicColor(@"selectedContentBackgroundColor", contentSelectionColor));
     // QUIRK: the indicator colour is a translucent tint of the accent, not an opaque one (see the table above).
     // Test: appkit-focus-ring.m (test_quirk_keyboard_focus_indicator_color) pins the Blue light value.
-    NSColor *dynamicFocus = [NSColor colorWithName: @"keyboardFocusIndicatorColor" dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-        return selectionColor(accentSelectionColors()->focus[isDarkAppearance(appearance) ? 1 : 0]);
-    }];
-    NSColorSetCatalogColor(@"System", @"keyboardFocusIndicatorColor", dynamicFocus);
+    NSColorSetCatalogColor(@"System", @"keyboardFocusIndicatorColor",
+                           dynamicColor(@"keyboardFocusIndicatorColor", focusIndicatorColor));
 }
 
 // A System catalog color that display backends may not know: the value a
@@ -1716,12 +1723,14 @@ static NSColor *colorWithEffect(NSColor *color, NSColorSystemEffect effect) {
                        MAX(0.0, b * slope + offset), alpha);
 }
 
+// the argument is the color and the effect
+static NSColor *withSystemEffect(NSAppearance *appearance, id argument) {
+    return colorWithEffect([[argument objectAtIndex: 0] _resolvedColor], [[argument objectAtIndex: 1] integerValue]);
+}
+
 - (NSColor *) colorWithSystemEffect: (NSColorSystemEffect) effect {
-    NSColor *base = self;
-    return [NSColor colorWithName: nil
-                  dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-                      return colorWithEffect([base _resolvedColor], effect);
-                  }];
+    NSArray *argument = [NSArray arrayWithObjects: self, [NSNumber numberWithInteger: effect], nil];
+    return [[[NSColor_dynamic alloc] initWithName: nil function: withSystemEffect argument: argument] autorelease];
 }
 
 // A color is component based (RGB, white, CMYK), a catalog color (a named color, or one that
