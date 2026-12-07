@@ -50,6 +50,9 @@ enum {
     NSMiniaturizableWindowMask = 0x04,
     NSResizableWindowMask = 0x08,
     NSTexturedBackgroundWindowMask = 0x100,
+    NSUnifiedTitleAndToolbarWindowMask = 0x1000,
+    NSFullScreenWindowMask = 0x4000,
+    NSFullSizeContentViewWindowMask = 0x8000,
 };
 
 // New NSWindowStyleMask constants
