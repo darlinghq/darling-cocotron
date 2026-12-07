@@ -7,6 +7,11 @@
 // in -setFrameSize:, or by constraints that pin the split view to the host's edges. In every way the split view ends at
 // the host's size, the pane is framed to the split view's bounds and the content to the pane's bounds, also after the host
 // grows and shrinks, and the layout settles (no further host layout passes).
+// The pane there holds the content's constraints, so it is a TAMIC YES pane with constraints of its own, taken as frame-based
+// while the split view is named by nothing: tier 3, no macOS evidence (probe P28b would settle it, with the gate
+// -_isSizedByConstraints). runPlain below mirrors probe P28 on macOS 26.1 (xcode-mac-requests item 18,
+// ui-dev/runs/p28-splitviewconstraints/p28-out.txt), tier 2: with a plain pane the split view creates no constraints and
+// both frames are kept; a pane that is TAMIC NO with minimums is pinned and the unnamed split view ends at width 200.
 // Build: clang -framework AppKit appkit-split-view-no-translate-keeps-size.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -149,6 +154,71 @@ static void runCase(int mode, const char *name) {
     [window close];
 }
 
+#define CHECK_COUNT(step, view, expected) do { if ([[view constraints] count] != (expected)) { \
+    fprintf(stderr, "FAIL line %d: plain %s/%s step %s: %lu constraints on " #view " expected " #expected "\n", __LINE__, \
+            splitTamic ? "split-tamic-yes" : "split-tamic-no", pinned ? "pinned-pane" : "plain-pane", step, \
+            (unsigned long)[[view constraints] count]); failures++; } } while (0)
+
+// Probe P28: a plain host (autoresizing mask sizable) in a window; a thin horizontal split view with its frame set to the host's
+// size and one subview added by -addSubview:; steps first, set (the application sets the frame again), grow (the window grows).
+// P28 lines: splitTamic=1 pinned=0 (1-4) and splitTamic=0 pinned=0 (27-30): 0 constraints on the split view and the pane, frames
+// (0,0,1188,1124) kept at every step. The pane TAMIC NO with width and height >= 200 is pinned (6 constraints on the split view,
+// 2 on the pane): with the split view's mask translated both frames stay (0,0,1188,1124) (5-26), without it the split view is
+// 200 wide (31-52). Asserted for the pinned pane: constraints exist, the frames above for the translated split view, only the
+// width 200 for the other: macOS also adds NSSplitView.PreferredSize.0/FallbackSize.0 (height, priority 250) that this split
+// view does not, so the height differs there.
+static void runPlain(BOOL splitTamic, BOOL pinned) {
+    gModeName = pinned ? (splitTamic ? "plain-pinned-pane-split-tamic-yes" : "plain-pinned-pane-split-tamic-no")
+                       : (splitTamic ? "plain-pane-split-tamic-yes" : "plain-pane-split-tamic-no");
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 1300, 1200) styleMask: NSWindowStyleMaskTitled
+                                                      backing: NSBackingStoreBuffered defer: NO];
+    [window setReleasedWhenClosed: NO];
+    NSView *host = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 1188, 1124)] autorelease];
+    [host setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+    [[window contentView] addSubview: host];
+    NSSplitView *split = [[[NSSplitView alloc] initWithFrame: NSMakeRect(0, 0, 1188, 1124)] autorelease];
+    [split setVertical: NO];
+    [split setDividerStyle: NSSplitViewDividerStyleThin];
+    [split setTranslatesAutoresizingMaskIntoConstraints: splitTamic];
+    NSView *pane = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 1188, 1124)] autorelease];
+    if (pinned) {
+        [pane setTranslatesAutoresizingMaskIntoConstraints: NO];
+        [NSLayoutConstraint activateConstraints: @[
+            [[pane widthAnchor] constraintGreaterThanOrEqualToConstant: 200],
+            [[pane heightAnchor] constraintGreaterThanOrEqualToConstant: 200]]];
+    }
+    [split addSubview: pane];
+    [host addSubview: split];
+
+    NSRect full = NSMakeRect(0, 0, 1188, 1124);
+    for (int step = 0; step < 3; step++) {
+        const char *name = step == 0 ? "first" : step == 1 ? "set" : "grow";
+        if (step == 1)
+            [split setFrame: full];
+        if (step == 2)
+            [window setContentSize: NSMakeSize(1400, 1300)];
+        [window layoutIfNeeded];
+        if (!pinned) {
+            CHECK_COUNT(name, split, 0);
+            CHECK_COUNT(name, pane, 0);
+            CHECK_FRAME(name, [split frame], full);
+            CHECK_FRAME(name, [pane frame], full);
+        } else {
+            if ([[split constraints] count] == 0)
+                fprintf(stderr, "FAIL line %d: pinned pane, split-tamic-%s, step %s: no constraints on the split view\n", __LINE__,
+                        splitTamic ? "yes" : "no", name), failures++;
+            if (splitTamic) {
+                CHECK_FRAME(name, [split frame], full);
+                CHECK_FRAME(name, [pane frame], full);
+            }
+            if (!splitTamic && [split frame].size.width != 200)
+                fprintf(stderr, "FAIL line %d: pinned pane, split view width %g expected 200 (step %s)\n", __LINE__,
+                        [split frame].size.width, name), failures++;
+        }
+    }
+    [window close];
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -157,6 +227,9 @@ int main(void) {
         runCase(ModeSetFrameSize, "host-setFrameSize");
         runCase(ModeConstrained, "host-constraints");
         runCase(ModeConstrainedInUpdate, "host-constraints-in-updateConstraints");
+        for (int tamic = 1; tamic >= 0; tamic--)
+            for (int pinned = 0; pinned < 2; pinned++)
+                runPlain(tamic, pinned);
     }
     printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);
     return failures != 0;
