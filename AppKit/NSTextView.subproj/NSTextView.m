@@ -81,6 +81,9 @@ NSString *const NSTouchBarItemIdentifierTextList =
 @end
 
 @interface NSTextView ()
+// NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
+- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
+- (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
 - (NSUInteger) _linkedCharacterIndexAtPoint: (NSPoint) point;
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
@@ -1116,6 +1119,14 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
 
+    if ([self _drawTextWithTextLayoutManagerInRect: rect usingViewport: NO]) {
+        if (turnedOn)
+            [[self graphicsStyle] drawTextViewInsertionPointInRect: rect
+                                                             color: color];
+        CGContextRestoreGState(context);
+        return;
+    }
+
     glyphRect.origin.x -= NS_EXTRA(NSTextView, self)->_textContainerInset.width;
     glyphRect.origin.y -= NS_EXTRA(NSTextView, self)->_textContainerInset.height;
 
@@ -1145,6 +1156,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 - (NSRect) _viewRectForCharacterRange: (NSRange) range {
     NSPoint origin = [self textContainerOrigin];
     NSRect result;
+
+    if ([self _textLayoutManagerViewRect: &result forCharacterRange: range])
+        return result;
 
     if (range.length == 0) {
         if (range.location >= [NS_EXTRA(NSTextView, self)->_textStorage length]) {
@@ -3693,8 +3707,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         gRange = [layoutManager glyphRangeForTextContainer: [self textContainer]];
 
     [self drawViewBackgroundInRect: rect];
-    [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
-    [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
+    if (![self _drawTextWithTextLayoutManagerInRect: rect usingViewport: YES]) {
+        [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
+        [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
+    }
     if ([self shouldDrawInsertionPoint]) {
         [self updateInsertionPointStateAndRestartTimer: NO];
         [self drawInsertionPointInRect: NS_EXTRA(NSTextView, self)->_insertionPointRect
