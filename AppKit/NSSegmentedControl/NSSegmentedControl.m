@@ -42,6 +42,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// QUIRK: the distribution is stored and read back, it does not change how the segments are laid out (every
+// value draws like NSSegmentDistributionFit). The documentation lists the property (macOS 10.13) and the four
+// values (Fit, Fill, FillEqually, FillProportionally) without a default or a description; the default here is
+// Fit (0). Not verified against macOS. Test: tests/appkit-segmented-control-distribution.m
+- (NSSegmentDistribution) segmentDistribution
+{
+    @synchronized(self) {
+        return (NSSegmentDistribution) NS_EXTRA(NSControl, self)->_segmentDistribution;
+    }
+}
+
+- (void) setSegmentDistribution: (NSSegmentDistribution) value
+{
+    @synchronized(self) {
+        NS_EXTRA(NSControl, self)->_segmentDistribution = value;
+    }
+}
+
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
