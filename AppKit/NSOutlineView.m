@@ -1639,9 +1639,11 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
     }
 }
 
-// The tree controller replaced its nodes: expansion state keyed by the old ones is stale.
+// A tree controller that replaced its nodes leaves expansion state keyed by the old ones. While the outline view retains
+// its items they stay alive during the reload, which forgets what it does not find again, and a node the controller kept
+// (one item's children changed) keeps its state. Without that retaining an old node's address may be a new node's.
 - (void) _boundValuesChanged {
-    if (!usesDataSourceContent(self))
+    if (!usesDataSourceContent(self) && NS_EXTRA(NSOutlineView, self)->_doesNotRetainItems)
         NSResetMapTable(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState);
     [super _boundValuesChanged];
 }
