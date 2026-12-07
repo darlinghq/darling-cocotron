@@ -447,12 +447,97 @@ static void drawCheckSeal(NSRect box, CGFloat line) { drawBadge(box, line, 2, 0)
 static void drawXDiamond(NSRect box, CGFloat line) { drawBadge(box, line, 1, 1); }
 static void drawXSeal(NSRect box, CGFloat line) { drawBadge(box, line, 2, 1); }
 
+// A path through the fractions of box, optionally closed.
+static NSBezierPath *polyline(NSRect box, CGFloat line, const CGFloat (*points)[2], int count, BOOL close) {
+    NSBezierPath *path = strokePath(line);
+    for (int i = 0; i < count; i++) {
+        NSPoint point = at(box, points[i][0], points[i][1]);
+        if (i == 0)
+            [path moveToPoint: point];
+        else
+            [path lineToPoint: point];
+    }
+    if (close)
+        [path closePath];
+    return path;
+}
+
+// A window: a rounded outline with a title bar line.
+static void drawMacWindow(NSRect box, CGFloat line) {
+    strokeBox(box, line);
+    strokeLine(box, line, 0, 0.72, 1, 0.72);
+}
+
+// An inbox tray: a box with a high front and a notch cut in the middle of the front edge.
+static void drawTray(NSRect box, CGFloat line) {
+    static const CGFloat outline[6][2] = {{0, 0.45}, {0.18, 0.85}, {0.82, 0.85}, {1, 0.45}, {1, 0.1}, {0, 0.1}};
+    static const CGFloat notch[6][2] = {{0, 0.45}, {0.3, 0.45}, {0.36, 0.3}, {0.64, 0.3}, {0.7, 0.45}, {1, 0.45}};
+    NSBezierPath *path = polyline(box, line, outline, 6, YES);
+    [path appendBezierPath: polyline(box, line, notch, 6, NO)];
+    [path stroke];
+}
+
+// An archive box: a lid over a body with a handle slot.
+static void drawArchiveBox(NSRect box, CGFloat line) {
+    static const CGFloat lid[4][2] = {{0, 0.62}, {1, 0.62}, {1, 0.9}, {0, 0.9}};
+    static const CGFloat body[4][2] = {{0.08, 0.62}, {0.08, 0.1}, {0.92, 0.1}, {0.92, 0.62}};
+    NSBezierPath *path = polyline(box, line, lid, 4, YES);
+    [path appendBezierPath: polyline(box, line, body, 4, NO)];
+    [path moveToPoint: at(box, 0.38, 0.42)];
+    [path lineToPoint: at(box, 0.62, 0.42)];
+    [path stroke];
+}
+
+// A lightning bolt, filled.
+static void drawBolt(NSRect box, CGFloat line) {
+    static const CGFloat bolt[6][2] = {{0.58, 0.97}, {0.18, 0.48}, {0.46, 0.48}, {0.38, 0.03}, {0.82, 0.57}, {0.54, 0.57}};
+    [polyline(box, line, bolt, 6, YES) fill];
+}
+
+// A payment card: a rounded outline with a stripe and a short line under it.
+static void drawCreditCard(NSRect box, CGFloat line) {
+    strokeBox(part(box, 0, 0.15, 1, 0.85), line);
+    strokeLine(box, line, 0, 0.6, 1, 0.6);
+    strokeLine(box, line, 0.12, 0.3, 0.35, 0.3);
+}
+
+// Three filled bars of different heights on a base line.
+static void drawBarChart(NSRect box, CGFloat line) {
+    [NSBezierPath fillRect: part(box, 0.1, 0.1, 0.3, 0.45)];
+    [NSBezierPath fillRect: part(box, 0.4, 0.1, 0.6, 0.8)];
+    [NSBezierPath fillRect: part(box, 0.7, 0.1, 0.9, 0.62)];
+    strokeLine(box, line, 0, 0.08, 1, 0.08);
+}
+
+// A camera viewfinder: four corner brackets round a ring.
+static void drawViewfinder(NSRect box, CGFloat line) {
+    for (int right = 0; right < 2; right++) {
+        for (int top = 0; top < 2; top++) {
+            CGFloat dx = right ? -0.28 : 0.28, dy = top ? -0.28 : 0.28;
+            const CGFloat corner[3][2] = {{right, top + dy}, {right, top}, {right + dx, top}};
+            [polyline(box, line, corner, 3, NO) stroke];
+        }
+    }
+    NSBezierPath *ring = strokePath(line);
+    [ring appendBezierPathWithOvalInRect: part(box, 0.33, 0.33, 0.67, 0.67)];
+    [ring stroke];
+}
+
+// A play triangle beside two pause bars, filled.
+static void drawPlayPause(NSRect box, CGFloat line) {
+    static const CGFloat triangle[3][2] = {{0, 0.1}, {0, 0.9}, {0.46, 0.5}};
+    [polyline(box, line, triangle, 3, YES) fill];
+    [NSBezierPath fillRect: part(box, 0.58, 0.15, 0.72, 0.85)];
+    [NSBezierPath fillRect: part(box, 0.84, 0.15, 0.98, 0.85)];
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
     { "align.horizontal.left", drawAlignHorizontalLeft },
     { "applewatch", drawWatch },
+    { "archivebox", drawArchiveBox },
     { "arrow.down.circle", drawCircleArrowDown },
     { "arrow.down.circle.dotted", drawCircleArrowDownDotted },
     { "arrow.down.to.line", drawArrowToLine },
@@ -463,9 +548,13 @@ static const struct {
     { "arrow.up.arrow.down", drawArrowsUpDown },
     { "arrow.up.circle", drawCircleArrowUp },
     { "arrow.up.circle.dotted", drawCircleArrowUpDotted },
+    { "bolt", drawBolt },
     { "building.columns", drawColumns },
+    { "camera.viewfinder", drawViewfinder },
+    { "chart.bar", drawBarChart },
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
+    { "creditcard", drawCreditCard },
     { "eject.fill", drawEjectFill },
     { "folder", drawFolder },
     { "folder.fill", drawFolderFill },
@@ -477,8 +566,10 @@ static const struct {
     { "laptopcomputer", drawLaptop },
     { "location", drawLocation },
     { "macbook.and.vision.pro", drawLaptopHeadset },
+    { "macwindow", drawMacWindow },
     { "network", drawNetwork },
     { "number", drawNumber },
+    { "playpause", drawPlayPause },
     { "plus.rectangle.on.rectangle", drawOverlapPlus },
     { "plus.square", drawPlusSquare },
     { "plus.square.on.square", drawOverlapPlus },
@@ -493,6 +584,7 @@ static const struct {
     { "text.document", drawPageText },
     { "textformat.size.larger", drawSizeLarger },
     { "textformat.size.smaller", drawSizeSmaller },
+    { "tray", drawTray },
     { "xmark.circle.fill", drawXmarkCircleFill },
     { "xmark.diamond", drawXDiamond },
     { "xmark.seal", drawXSeal },
@@ -609,6 +701,7 @@ static const struct {
     { "record", "media-record-symbolic" },
     { "rectangle.split.3x1", "view-dual-symbolic" },
     { "share", "document-send-symbolic" },
+    { "shippingbox", "package-x-generic-symbolic" },
     { "sidebar", "sidebar-show-symbolic" },
     { "sidebar.leading", "sidebar-show-symbolic" },
     { "sidebar.left", "sidebar-show-symbolic" },
