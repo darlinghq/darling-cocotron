@@ -724,11 +724,22 @@ private:
             // The frames set here are the result of this pass, not new input to the next one.
             NSView *previous = viewBeingPlaced;
             viewBeingPlaced = entry.first;
+            NSRect before = [entry.first frame];
             @try {
                 [entry.first setFrame:entry.second];
             } @finally {
                 viewBeingPlaced = previous;
             }
+            // QUIRK: the superview's -layout runs after a pass gave a view that translates no autoresizing mask a
+            // new frame, also when nothing else marked the superview. Not documented. Evidence (tier 2): black-box
+            // observation on macOS 26.1, P22 prints only frames: a document view with only minimum-size constraints
+            // is at the host's size after every pass when the host's -layout sets it (idle, document-layout and
+            // sibling-constraint passes included), and at the 200 x 200 minimum when nothing does. That the host's
+            // -layout is what runs after each pass is inferred from those frames, not counted. The test passes on
+            // macOS 26.7.3 and Mac OS X 10.14.4 (x86_64).
+            // Test: tests/appkit-layout-superview-layout-after-solve.m
+            if (!NSEqualRects(before, [entry.first frame]))
+                [[entry.first superview] _solverMovedSubview];
         }
         for (NSLayoutGuide *guide : guides) {
             NSView *owner = [guide owningView];

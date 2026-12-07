@@ -236,6 +236,12 @@ static void postViewMovedInWindow(NSView *view) {
     [super invalidateRestorableState];
 }
 
+// The solver gave a subview of this view a new frame: this view's -layout runs after the solve, for the
+// -layout of a host that sets that subview's frame itself to answer after it.
+- (void) _solverMovedSubview {
+    NS_EXTRA(NSView, self)->_needsLayout = YES;
+}
+
 - (BOOL) _hasInvalidatedRestorableState {
     return NS_EXTRA(NSView, self)->_restorableStateInvalidated;
 }
@@ -1873,6 +1879,11 @@ static NSRect layerContextClipRect(NSView *self) {
     return clip;
 }
 
+// How many passes are in their -layout calls, after the solve, and how many views the solver sizes are being
+// given a frame by those calls (their subviews' resulting frames are no layout input either). Per thread: a view
+// that is laid out off the main thread has its own phase.
+static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
+
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
 static void layoutInputsChanged(NSView *self) {
@@ -1880,11 +1891,25 @@ static void layoutInputsChanged(NSView *self) {
     [self->_window setViewsNeedDisplay: YES];
 }
 
+// A frame given in the -layout calls of a pass to a view the solver sizes (translatesAutoresizingMaskIntoConstraints = NO),
+// and the frames of the subviews that follow it, are not what the next pass solves from: it solves that view from its
+// constraints again, so the pass that wrote the solver's frame over the one a host's -layout then set would repeat
+// at every display cycle.
+// QUIRK: a frame that the host's -layout gives such a view is not undone by a later pass (macOS 26.1,
+// MAC-EVIDENCE P22 mode 1: the document view is at the host's size after every pass, idle ones included; the
+// test passes on macOS 26.7.3 and Mac OS X 10.14.4, x86_64).
+// Not documented; tier 2. Test: tests/appkit-layout-superview-layout-after-solve.m
+static BOOL frameIsGivenBySolverSizedLayout(NSView *self) {
+    return layoutPhaseDepth > 0 && !NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints;
+}
+
 // The geometry of a view that is in no view tree (no window, superview or subviews) takes part in
 // no other view's layout; a scroll view resizes its removed scrollers, for one. Its own -layout
 // still runs when it is laid out, as its needsLayout is set.
 static BOOL geometryIsLayoutInput(NSView *self) {
     if (DarlingLayoutIsPlacing(self))
+        return NO;
+    if (layoutPhaseSizedDepth > 0)
         return NO;
     return self->_window != nil || self->_superview != nil || [self->_subviews count] != 0;
 }
@@ -1919,7 +1944,8 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     // Test: tests/appkit-layout-repeat-passes.m (frame size change sets needsLayout)
     if (!NSEqualSizes(self->_frame.size, frame.size))
         NS_EXTRA(NSView, self)->_needsLayout = YES;
-    if (geometryIsLayoutInput(self))
+    BOOL givenBySizedLayout = frameIsGivenBySolverSizedLayout(self);
+    if (geometryIsLayoutInput(self) && !givenBySizedLayout)
         layoutInputsChanged(self);
 
     if (self->_bounds.size.width == 0 || self->_bounds.size.height == 0) {
@@ -1949,7 +1975,14 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
                                                         // tracking areas
 
     if (NS_EXTRA(NSView, self)->_autoresizesSubviews) {
-        [self resizeSubviewsWithOldSize: oldSize];
+        if (givenBySizedLayout)
+            ++layoutPhaseSizedDepth;
+        @try {
+            [self resizeSubviewsWithOldSize: oldSize];
+        } @finally {
+            if (givenBySizedLayout)
+                --layoutPhaseSizedDepth;
+        }
     }
 
     updateLayerContextFrames(self);
@@ -5065,7 +5098,12 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
         // laid out by the next one.
         generation = DarlingLayoutGeneration();
         DarlingLayoutSubtree(self);
-        [self _layoutSubtreeAfterUpdatingConstraints];
+        ++layoutPhaseDepth;
+        @try {
+            [self _layoutSubtreeAfterUpdatingConstraints];
+        } @finally {
+            --layoutPhaseDepth;
+        }
         if (![self _subtreeNeedsUpdateConstraints])
             break;
     }
