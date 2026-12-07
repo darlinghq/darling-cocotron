@@ -112,8 +112,13 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
     return copy;
 }
 
+// QUIRK: recentSearches answers an empty array, never nil, for a cell or field that was never given
+// searches, for a copy of one, and after -setRecentSearches: nil. Swift reads the property as a
+// non-optional array of strings. Evidence: black-box observation on macOS 26.1 (tier 2), probe
+// mac-probes/p33-search-recents.m, every case answers a non-nil empty array.
+// Test: appkit-search-field-recent-searches.m
 - (NSArray *) recentSearches {
-    return _recentSearches;
+    return _recentSearches != nil ? _recentSearches : [NSArray array];
 }
 
 - (NSString *) recentsAutosaveName {
