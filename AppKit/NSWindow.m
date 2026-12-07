@@ -302,11 +302,13 @@ static NSInteger compareLefts(id a, id b, void *before) {
 
 @end
 
+#if __BLOCKS__
 // Modal delegate that hands the return code of a sheet to a completion handler.
 @interface NSWindowSheetCompletion : NSObject {
     void (^_handler)(NSInteger returnCode);
 }
 @end
+#endif /* __BLOCKS__ */
 
 @interface NSView (NSWindowBackingProperties)
 - (void) _backingPropertiesDidChange;
@@ -317,15 +319,14 @@ static NSInteger compareLefts(id a, id b, void *before) {
 + (void) _updateContextsAttachedToWindow: (NSWindow *) window;
 @end
 
+#if __BLOCKS__
 @implementation NSWindowSheetCompletion
 
-#if __BLOCKS__
 - initWithHandler: (void (^)(NSInteger returnCode)) handler {
     if ((self = [super init]))
         _handler = [handler copy];
     return self;
 }
-#endif /* __BLOCKS__ */
 
 - (void) dealloc {
     [_handler release];
@@ -344,6 +345,7 @@ static NSInteger compareLefts(id a, id b, void *before) {
 }
 
 @end
+#endif /* __BLOCKS__ */
 
 // The dragging information handed to destinations by an in-process drag
 // (see -_dragImageInProcess:...).
