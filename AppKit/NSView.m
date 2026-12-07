@@ -4977,10 +4977,31 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
 }
 
+// The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
+- (NSEdgeInsets) _safeAreaInsetsFromSuperview {
+    NSView *superview = [self superview];
+    if (superview == nil)
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+
+    NSRect bounds = [self bounds];
+    NSRect safe = [self convertRect: [superview safeAreaRect] fromView: superview];
+    CGFloat left = MIN(MAX(NSMinX(safe) - NSMinX(bounds), 0), NSWidth(bounds));
+    CGFloat right = MIN(MAX(NSMaxX(bounds) - NSMaxX(safe), 0), NSWidth(bounds));
+    CGFloat low = MIN(MAX(NSMinY(safe) - NSMinY(bounds), 0), NSHeight(bounds));
+    CGFloat high = MIN(MAX(NSMaxY(bounds) - NSMaxY(safe), 0), NSHeight(bounds));
+    // The top of a flipped view is at its low y end.
+    if ([self isFlipped])
+        return NSEdgeInsetsMake(low, left, high, right);
+    return NSEdgeInsetsMake(high, left, low, right);
+}
+
+// The documentation: the insets "reflect the superview's safe area plus any additional insets you specify". A window
+// gives its content view no safe area yet (a full size content view under the title bar should get one).
 - (NSEdgeInsets) safeAreaInsets {
-    // No screen furniture overlaps views here, so only the additional
-    // insets remain.
-    return [self additionalSafeAreaInsets];
+    NSEdgeInsets inherited = [self _safeAreaInsetsFromSuperview];
+    NSEdgeInsets additional = [self additionalSafeAreaInsets];
+    return NSEdgeInsetsMake(inherited.top + additional.top, inherited.left + additional.left,
+                            inherited.bottom + additional.bottom, inherited.right + additional.right);
 }
 
 - (NSRect) safeAreaRect {
