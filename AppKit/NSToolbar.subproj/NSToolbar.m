@@ -659,8 +659,11 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     NSArray *visibleItems = [self visibleItems];
     NSInteger i, count = [visibleItems count];
 
-    for (i = 0; i < count; i++)
-        [[visibleItems objectAtIndex: i] validate];
+    for (i = 0; i < count; i++) {
+        NSToolbarItem *item = [visibleItems objectAtIndex: i];
+        if ([item autovalidates])
+            [item validate];
+    }
 }
 
 - (void) didSelectToolbarItem: (NSString *) identifier {
