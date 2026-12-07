@@ -653,6 +653,9 @@ set(AppKit_resources
 	SystemSymbols/text-x-generic-symbolic.svg SystemSymbols/text-x-generic-symbolic.svg
 	SystemSymbols/view-app-grid-symbolic.svg SystemSymbols/view-app-grid-symbolic.svg
 	SystemSymbols/package-x-generic-symbolic.svg SystemSymbols/package-x-generic-symbolic.svg
+	SystemSymbols/system-file-manager-symbolic.svg SystemSymbols/system-file-manager-symbolic.svg
+	SystemSymbols/system-software-install-symbolic.svg SystemSymbols/system-software-install-symbolic.svg
+	SystemSymbols/view-fullscreen-symbolic.svg SystemSymbols/view-fullscreen-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler

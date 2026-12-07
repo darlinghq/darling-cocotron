@@ -60,9 +60,11 @@ Files (the icon name is the file name without ".svg"):
   sidebar-show-symbolic.svg
   star-new-symbolic.svg
   starred-symbolic.svg
+  system-file-manager-symbolic.svg
   system-help-symbolic.svg
   system-lock-screen-symbolic.svg
   system-search-symbolic.svg
+  system-software-install-symbolic.svg
   text-x-generic-symbolic.svg
   user-bookmarks-symbolic.svg
   user-trash-symbolic.svg
@@ -70,6 +72,7 @@ Files (the icon name is the file name without ".svg"):
   view-app-grid-symbolic.svg
   view-conceal-symbolic.svg
   view-dual-symbolic.svg
+  view-fullscreen-symbolic.svg
   view-grid-symbolic.svg
   view-list-bullet-symbolic.svg
   view-list-symbolic.svg
