@@ -800,6 +800,22 @@ BOOL itemIsEnabled(NSMenuItem *item) {
         [[item submenu] update];
 }
 
+// QUIRK: a menu answers -_isUpdatedExcludingContentTypes: with YES, whatever the argument. Private AppKit instance
+// method with one integer argument (by its name a mask of content types) that Apple documents nothing about.
+// Provenance: the selector name and the call were observed at run time in a guest app: it sent it to each of at least 40
+// menus (top-level menus and their submenus, in turn, each once) with the same argument (0x40000)
+// each time, while an action that opens a window listing the menu commands was running; with no method it raised
+// "unrecognized selector" (rung 5 name, rung 3 inference). The meaning is inferred from the name: is the menu up to date,
+// leaving the given content types out of the question.
+// A Cocotron menu has nothing it brings up to date later (it has no sideband updaters, see
+// +_setAlwaysCallDelegateBeforeSidebandUpdaters:; items are validated by -update and the delegate is asked when the
+// menu is shown), so it is always up to date. It must not update the menu or ask a delegate from here:
+// -menuNeedsUpdate: and validation belong to -update and the tracking (QUIRK at -update).
+// Test: tests/appkit-menu-is-updated-excluding-content-types.m
+- (BOOL) _isUpdatedExcludingContentTypes: (NSUInteger) types {
+    return YES;
+}
+
 // The delegate's -menuNeedsUpdate:, which may add, remove or change items.
 static void askDelegateToUpdate(NSMenu *menu) {
     id delegate = NS_EXTRA(NSMenu, menu)->_delegate;
