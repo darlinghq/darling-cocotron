@@ -248,10 +248,12 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
 - (void) notifyFinished: (BOOL) successfully releaseHold: (BOOL) hold {
     NSSound *sound = [owner retain];
     dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
+        {
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
             id<NSSoundDelegate> delegate = [sound delegate];
             if ([delegate respondsToSelector: @selector(sound:didFinishPlaying:)])
                 [delegate sound: sound didFinishPlaying: successfully];
+            [pool drain];
         }
         if (hold)
             [sound release];
@@ -623,8 +625,10 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
     const uint32_t generation = __atomic_load_n(&engine->generation, __ATOMIC_SEQ_CST);
     [engine retain];
     dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
+        {
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
             [engine finishWithGeneration: generation];
+            [pool drain];
         }
         [engine release];
     });

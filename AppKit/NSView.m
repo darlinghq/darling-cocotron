@@ -141,15 +141,15 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
     // The provider runs while the link is scheduled, possibly right before the
     // caller drops its last reference to the owner. Keep the autoreleased owner
     // from outliving that release.
-    @autoreleasepool {
-        id owner = [_owner anyObject];
-        NSWindow *window = [owner isKindOfClass:[NSView class]] ? [owner window] : owner;
-        NSScreen *screen = [window screen];
-        if (screen == nil)
-            screen = [NSScreen mainScreen];
-        NSTimeInterval interval = [screen minimumRefreshInterval];
-        return interval > 0 ? 1.0 / interval : 0;
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    id owner = [_owner anyObject];
+    NSWindow *window = [owner isKindOfClass:[NSView class]] ? [owner window] : owner;
+    NSScreen *screen = [window screen];
+    if (screen == nil)
+        screen = [NSScreen mainScreen];
+    NSTimeInterval interval = [screen minimumRefreshInterval];
+    [pool drain];
+    return interval > 0 ? 1.0 / interval : 0;
 }
 - (CADisplayLink *)displayLink {
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];

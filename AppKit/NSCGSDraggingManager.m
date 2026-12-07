@@ -256,12 +256,12 @@ static NSCGSDraggingManager *sharedManager;
         // The window system waits for the destination's answers while it holds the drag, and they arrive as events
         // that have to be handled meanwhile.
         result = [session concludePumping: ^(NSDate *until) {
-            @autoreleasepool {
-                [[NSDisplay currentDisplay] nextEventMatchingMask: NSCGSDragEventMask
-                                                        untilDate: until
-                                                           inMode: NSDefaultRunLoopMode
-                                                          dequeue: YES];
-            }
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+            [[NSDisplay currentDisplay] nextEventMatchingMask: NSCGSDragEventMask
+                                                    untilDate: until
+                                                       inMode: NSDefaultRunLoopMode
+                                                      dequeue: YES];
+            [pool drain];
         }];
     } @finally {
         _dragging = NO;

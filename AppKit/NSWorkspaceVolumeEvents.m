@@ -66,41 +66,43 @@ static void diskUnmounted(DADiskRef disk)
 
 static void diskAppeared(DADiskRef disk, void *context)
 {
-    @autoreleasepool {
-        NSDictionary *info = volumeInfo(disk);
-        if (info == nil)
-            return;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSDictionary *info = volumeInfo(disk);
+    if (info != nil) {
         NSDictionary *description = [(NSDictionary *) DADiskCopyDescription(disk) autorelease];
         NSNumber *appeared = [description objectForKey: @"DAAppearanceTime"];
         diskMounted(disk, info, appeared != nil && [appeared doubleValue] >= startTime);
     }
+    [pool drain];
 }
 
 static void diskDescriptionChanged(DADiskRef disk, CFArrayRef keys, void *context)
 {
-    @autoreleasepool {
-        NSDictionary *info = volumeInfo(disk);
-        if (info != nil)
-            diskMounted(disk, info, YES);
-        else
-            diskUnmounted(disk);
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSDictionary *info = volumeInfo(disk);
+    if (info != nil)
+        diskMounted(disk, info, YES);
+    else
+        diskUnmounted(disk);
+    [pool drain];
 }
 
 static void diskDisappeared(DADiskRef disk, void *context)
 {
-    @autoreleasepool {
-        diskUnmounted(disk);
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    diskUnmounted(disk);
+    [pool drain];
 }
 
 static DADissenterRef unmountApproval(DADiskRef disk, void *context)
 {
-    @autoreleasepool {
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         NSString *key = diskKey(disk);
         NSDictionary *info = (key ? [mountedVolumes objectForKey: key] : nil) ?: volumeInfo(disk);
         if (info != nil)
             post(NSWorkspaceWillUnmountNotification, info);
+        [pool drain];
     }
     return NULL;
 }

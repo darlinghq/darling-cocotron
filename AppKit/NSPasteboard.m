@@ -335,67 +335,69 @@ static void runOnOwnerThread(void (^block)(void)) {
 #endif /* __BLOCKS__ */
 
 static CFPasteboardStatus providerProvide(CFPasteboardRef cf, CFPasteboardItemID item, CFStringRef flavor, void *info) {
-    @autoreleasepool {
-        NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
-        NSPasteboardType type = (NSPasteboardType) flavor;
-        id owner = nil;
-        @synchronized(provider) {
-            owner = [[provider->owners objectForKey: promiseKey(item, type)] retain];
-        }
-        if (owner == nil)
-            return kCFPasteboardNoProvider;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
+    NSPasteboardType type = (NSPasteboardType) flavor;
+    CFPasteboardStatus status = kCFPasteboardNoProvider;
+    id owner = nil;
+    @synchronized(provider) {
+        owner = [[provider->owners objectForKey: promiseKey(item, type)] retain];
+    }
+    if (owner != nil) {
         runOnOwnerThread(^{
           if ([owner respondsToSelector: @selector(pasteboard:provideDataForType:)])
               [owner pasteboard: provider->pasteboard provideDataForType: type];
         });
         [owner release];
         // The owner supplies the data by setting it on the pasteboard, which clears the promise.
-        return CFPasteboardIsDataPromised(cf, item, flavor) ? kCFPasteboardNoProvider : kCFPasteboardSuccess;
+        status = CFPasteboardIsDataPromised(cf, item, flavor) ? kCFPasteboardNoProvider : kCFPasteboardSuccess;
     }
+    [pool drain];
+    return status;
 }
 
 // Every promise of the generation was kept: the owners have nothing left to provide.
 static void providerAllProvided(CFPasteboardRef cf, void *info) {
-    @autoreleasepool {
-        NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
-        NSArray *distinct;
-        @synchronized(provider) {
-            distinct = [[provider->allOwners copy] autorelease];
-        }
-        NSPasteboard *pasteboard = provider->pasteboard;
-        runOnOwnerThread(^{
-          for (id owner in distinct) {
-              if ([owner respondsToSelector: @selector(pasteboardFinishedWithDataProvider:)])
-                  [owner pasteboardFinishedWithDataProvider: pasteboard];
-          }
-        });
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
+    NSArray *distinct;
+    @synchronized(provider) {
+        distinct = [[provider->allOwners copy] autorelease];
     }
+    NSPasteboard *pasteboard = provider->pasteboard;
+    runOnOwnerThread(^{
+      for (id owner in distinct) {
+          if ([owner respondsToSelector: @selector(pasteboardFinishedWithDataProvider:)])
+              [owner pasteboardFinishedWithDataProvider: pasteboard];
+      }
+    });
+    [pool drain];
 }
 
 static void providerOwnerChanged(CFPasteboardRef cf, void *info) {
-    @autoreleasepool {
-        NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
-        // From a snapshot: an owner is application code and may write to the pasteboard from its callback.
-        NSArray *distinct;
-        @synchronized(provider) {
-            distinct = [[provider->allOwners copy] autorelease];
-        }
-        NSPasteboard *pasteboard = provider->pasteboard;
-        runOnOwnerThread(^{
-          for (id owner in distinct) {
-              if ([owner respondsToSelector: @selector(pasteboardChangedOwner:)])
-                  [owner pasteboardChangedOwner: pasteboard];
-          }
-        });
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
+    // From a snapshot: an owner is application code and may write to the pasteboard from its callback.
+    NSArray *distinct;
+    @synchronized(provider) {
+        distinct = [[provider->allOwners copy] autorelease];
     }
+    NSPasteboard *pasteboard = provider->pasteboard;
+    runOnOwnerThread(^{
+      for (id owner in distinct) {
+          if ([owner respondsToSelector: @selector(pasteboardChangedOwner:)])
+              [owner pasteboardChangedOwner: pasteboard];
+      }
+    });
+    [pool drain];
 }
 
 static void providerRelease(void *info) {
-    @autoreleasepool {
-        NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
-        [provider->pasteboard _providerDidEnd: provider];
-        [provider release];
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
+    [provider->pasteboard _providerDidEnd: provider];
+    [provider release];
+    [pool drain];
 }
 
 static const CFPasteboardProviderCallbacks providerCallbacks = {

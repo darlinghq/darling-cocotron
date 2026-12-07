@@ -518,7 +518,8 @@ static CGFloat CursorRenderScale(void) {
         CGColorSpaceRelease(colorSpace);
 
         if (context != NULL) {
-            @autoreleasepool {
+            {
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
                 NSGraphicsContext *graphicsContext = [NSGraphicsContext graphicsContextWithGraphicsPort: context
                                                                                                 flipped: NO];
 
@@ -530,6 +531,7 @@ static CGFloat CursorRenderScale(void) {
                         operation: NSCompositeCopy
                          fraction: 1.0];
                 [NSGraphicsContext restoreGraphicsState];
+                [pool drain];
             }
             CGImageRef rendered = CGBitmapContextCreateImage(context);
             CGContextRelease(context);

@@ -549,9 +549,10 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen);
 
 static id loadWeakRetained(id *location) {
-    @autoreleasepool {
-        return [objc_loadWeak(location) retain];
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    id object = [objc_loadWeak(location) retain];
+    [pool drain];
+    return object;
 }
 
 static void updateWindowDelegateNotifications(NSWindow *window, id oldDelegate, id newDelegate) {
@@ -3258,7 +3259,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return;
     }
 
-    @autoreleasepool {
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         if ([NSGraphicsContext quartzDebuggingIsEnabled]) {
             // Show all the views getting redrawn.
             [NSGraphicsContext setQuartzDebugMode: YES];
@@ -3274,6 +3276,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self enableFlushWindow];
         [self flushWindowIfNeeded];
         [self setViewsNeedDisplay: NO];
+        [pool drain];
     }
 }
 
@@ -3352,7 +3355,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [_backgroundView setNeedsDisplay: YES];
         return;
     }
-    @autoreleasepool {
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         if ([NSGraphicsContext quartzDebuggingIsEnabled]) {
             // Show all the views getting redrawn.
             [NSGraphicsContext setQuartzDebugMode: YES];
@@ -3367,6 +3371,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [_backgroundView display];
         [self enableFlushWindow];
         [self flushWindowIfNeeded];
+        [pool drain];
     }
 }
 

@@ -261,7 +261,8 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
 
 - (BOOL) _instantiateWithNameTable {
     NSIBObjectData *objectData;
-    @autoreleasepool {
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         NSCoder *unarchiver;
         int i, count;
         NSMenu *menu;
@@ -292,6 +293,7 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
             } @catch (NSException *exception) {
                 // Like the NIBArchive path: data that is not an archive (such as an empty file)
                 // fails to instantiate without raising.
+                [pool drain];
                 return NO;
             }
             unarchiver = keyed;
@@ -323,8 +325,10 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
             objectData = [unkeyed decodeObject];
         }
 
-        if (![objectData isKindOfClass: [NSIBObjectData class]])
+        if (![objectData isKindOfClass: [NSIBObjectData class]]) {
+            [pool drain];
             return NO;
+        }
 
         // NSArchiver data has no decoding delegate to collect the objects as they are decoded;
         // the objects of the object table stand in for them, with the owner taking the place
@@ -412,6 +416,7 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
         [[objectData visibleWindows]
                 makeObjectsPerformSelector: @selector(makeKeyAndOrderFront:)
                                 withObject: nil];
+        [pool drain];
     }
 
     return (objectData != nil);
