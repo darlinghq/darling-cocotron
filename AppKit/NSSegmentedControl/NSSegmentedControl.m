@@ -259,4 +259,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 + (NSSet *) keyPathsForValuesAffectingSelectedIndex {
     return [NSSet setWithObject: @"cell.selectedSegment"];
 }
+
+// QUIRK: spring loading is stored only; nothing highlights or activates a segment during a drag.
+- (BOOL) isSpringLoaded
+{
+    @synchronized(self) {
+        return NS_EXTRA(NSControl, self)->_springLoaded;
+    }
+}
+
+- (void) setSpringLoaded: (BOOL) springLoaded
+{
+    @synchronized(self) {
+        NS_EXTRA(NSControl, self)->_springLoaded = springLoaded;
+    }
+}
+
 @end
