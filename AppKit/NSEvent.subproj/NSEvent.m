@@ -179,7 +179,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
 }
 
 - (NSArray *) coalescedTouchesForTouch: (id) touch {
-    return @[];
+    return [NSArray array];
 }
 
 // The state queries are CoreGraphics', whose decoders of the window system's input hold it: the location of an
@@ -692,6 +692,7 @@ static NSTimer *_periodicTimer = nil;
     return 0;
 }
 
+#if __BLOCKS__
 + (id) addLocalMonitorForEventsMatchingMask: (NSEventMask) mask
                                     handler: (NSEvent * (^)(NSEvent *event)) block
 {
@@ -731,6 +732,7 @@ static NSTimer *_periodicTimer = nil;
     [globalEventMonitors addObject: monitor];
     return [monitor autorelease];
 }
+#endif /* __BLOCKS__ */
 
 + (void) removeMonitor: (id) eventMonitor {
     // Removing a monitor that is already removed, or nil, does nothing.

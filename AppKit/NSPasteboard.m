@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <LaunchServices/LaunchServices.h>
 #import <CoreFoundation/CFPasteboard_Private.h>
 #import <objc/runtime.h>
+#include <pthread.h>
 
 // The pasteboard types. The UTI names are what macOS uses for NSPasteboardTypeXxx; the older
 // NSXxxPboardType names are the 10.0 - 10.5 strings (see NSPasteboardAliases.h).
@@ -94,61 +95,70 @@ const NSPasteboardReadingOptionKey
 
 #pragma mark - Type names
 
+static NSArray *aliasPairList;
+static pthread_once_t aliasPairsOnce = PTHREAD_ONCE_INIT;
+
+static void aliasPairsInit(void) {
+  aliasPairList = [[NSArray arrayWithObjects:
+      [NSArray arrayWithObjects: NSPasteboardTypeString, NSStringPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeTIFF, NSTIFFPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypePDF, NSPDFPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeRTF, NSRTFPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeRTFD, NSRTFDPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeHTML, NSHTMLPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeTabularText, NSTabularTextPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeFont, NSFontPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeRuler, NSRulerPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeColor, NSColorPboardType, nil],
+      [NSArray arrayWithObjects: NSPasteboardTypeMultipleTextSelection, NSMultipleTextSelectionPboardType, nil],
+  nil] retain];
+}
+
 static NSArray<NSArray<NSPasteboardType> *> *aliasPairs(void) {
     // { UTI, older name }; the older name names the same data.
-    static NSArray *pairs;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      pairs = [@[
-          @[ NSPasteboardTypeString, NSStringPboardType ],
-          @[ NSPasteboardTypeTIFF, NSTIFFPboardType ],
-          @[ NSPasteboardTypePDF, NSPDFPboardType ],
-          @[ NSPasteboardTypeRTF, NSRTFPboardType ],
-          @[ NSPasteboardTypeRTFD, NSRTFDPboardType ],
-          @[ NSPasteboardTypeHTML, NSHTMLPboardType ],
-          @[ NSPasteboardTypeTabularText, NSTabularTextPboardType ],
-          @[ NSPasteboardTypeFont, NSFontPboardType ],
-          @[ NSPasteboardTypeRuler, NSRulerPboardType ],
-          @[ NSPasteboardTypeColor, NSColorPboardType ],
-          @[ NSPasteboardTypeMultipleTextSelection, NSMultipleTextSelectionPboardType ],
-      ] retain];
-    });
-    return pairs;
+    pthread_once(&aliasPairsOnce, aliasPairsInit);
+    return aliasPairList;
+}
+
+static NSDictionary *legacyToCanonicalTable;
+static pthread_once_t legacyToCanonicalOnce = PTHREAD_ONCE_INIT;
+
+static void legacyToCanonicalInit(void) {
+  NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  for (NSArray *pair in aliasPairs())
+      [result setObject: [pair objectAtIndex: 0] forKey: [pair objectAtIndex: 1]];
+  legacyToCanonicalTable = [result copy];
 }
 
 static NSDictionary<NSPasteboardType, NSPasteboardType> *legacyToCanonical(void) {
-    static NSDictionary *table;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      NSMutableDictionary *result = [NSMutableDictionary dictionary];
-      for (NSArray *pair in aliasPairs())
-          result[pair[1]] = pair[0];
-      table = [result copy];
-    });
-    return table;
+    pthread_once(&legacyToCanonicalOnce, legacyToCanonicalInit);
+    return legacyToCanonicalTable;
+}
+
+static NSDictionary *canonicalToLegacyTable;
+static pthread_once_t canonicalToLegacyOnce = PTHREAD_ONCE_INIT;
+
+static void canonicalToLegacyInit(void) {
+  NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  for (NSArray *pair in aliasPairs())
+      [result setObject: [pair objectAtIndex: 1] forKey: [pair objectAtIndex: 0]];
+  canonicalToLegacyTable = [result copy];
 }
 
 static NSDictionary<NSPasteboardType, NSPasteboardType> *canonicalToLegacy(void) {
-    static NSDictionary *table;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      NSMutableDictionary *result = [NSMutableDictionary dictionary];
-      for (NSArray *pair in aliasPairs())
-          result[pair[0]] = pair[1];
-      table = [result copy];
-    });
-    return table;
+    pthread_once(&canonicalToLegacyOnce, canonicalToLegacyInit);
+    return canonicalToLegacyTable;
 }
 
 NSPasteboardType NSPasteboardCanonicalType(NSPasteboardType type) {
     if (type == nil)
         return nil;
-    NSPasteboardType canonical = legacyToCanonical()[type];
+    NSPasteboardType canonical = [legacyToCanonical() objectForKey: type];
     return canonical != nil ? canonical : type;
 }
 
 NSPasteboardType NSPasteboardLegacyAliasOfType(NSPasteboardType type) {
-    return type == nil ? nil : canonicalToLegacy()[type];
+    return type == nil ? nil : [canonicalToLegacy() objectForKey: type];
 }
 
 NSData *NSPasteboardDerivedDataForType(NSPasteboard *pasteboard, NSPasteboardType type) {
@@ -188,33 +198,36 @@ NSArray<NSPasteboardType> *NSPasteboardTypesWithAliases(NSArray<NSPasteboardType
     return result;
 }
 
+static NSDictionary *parentTypeTable;
+static pthread_once_t parentTypesOnce = PTHREAD_ONCE_INIT;
+
+static void parentTypesInit(void) {
+  parentTypeTable = [[NSDictionary dictionaryWithObjectsAndKeys:
+      [NSArray arrayWithObject: @"public.plain-text"], @"public.utf8-plain-text",
+      [NSArray arrayWithObject: @"public.plain-text"], @"public.utf16-plain-text",
+      [NSArray arrayWithObject: @"public.plain-text"], @"public.utf16-external-plain-text",
+      [NSArray arrayWithObjects: @"public.plain-text", @"public.tabular-text", nil], @"public.utf8-tab-separated-values-text",
+      [NSArray arrayWithObject: @"public.text"], @"public.plain-text",
+      [NSArray arrayWithObject: @"public.text"], @"public.rtf",
+      [NSArray arrayWithObject: @"public.text"], @"public.html",
+      [NSArray arrayWithObject: @"public.composite-content"], @"com.apple.flat-rtfd",
+      [NSArray arrayWithObjects: @"public.data", @"public.content", nil], @"public.text",
+      [NSArray arrayWithObject: @"public.image"], @"public.tiff",
+      [NSArray arrayWithObject: @"public.image"], @"public.png",
+      [NSArray arrayWithObject: @"public.image"], @"public.jpeg",
+      [NSArray arrayWithObject: @"public.image"], @"com.compuserve.gif",
+      [NSArray arrayWithObjects: @"public.data", @"public.content", nil], @"com.adobe.pdf",
+      [NSArray arrayWithObjects: @"public.data", @"public.content", nil], @"public.image",
+      [NSArray arrayWithObject: @"public.url"], @"public.file-url",
+      [NSArray arrayWithObject: @"public.data"], @"public.url",
+  nil] retain];
+}
+
 // The parent types of the UTIs a pasteboard commonly holds. The UTI database is consulted too (for
 // types this table does not know), but a pasteboard has to answer for these without it.
 static NSArray<NSPasteboardType> *parentTypes(NSPasteboardType type) {
-    static NSDictionary *parents;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      parents = [@{
-          @"public.utf8-plain-text": @[ @"public.plain-text" ],
-          @"public.utf16-plain-text": @[ @"public.plain-text" ],
-          @"public.utf16-external-plain-text": @[ @"public.plain-text" ],
-          @"public.utf8-tab-separated-values-text": @[ @"public.plain-text", @"public.tabular-text" ],
-          @"public.plain-text": @[ @"public.text" ],
-          @"public.rtf": @[ @"public.text" ],
-          @"public.html": @[ @"public.text" ],
-          @"com.apple.flat-rtfd": @[ @"public.composite-content" ],
-          @"public.text": @[ @"public.data", @"public.content" ],
-          @"public.tiff": @[ @"public.image" ],
-          @"public.png": @[ @"public.image" ],
-          @"public.jpeg": @[ @"public.image" ],
-          @"com.compuserve.gif": @[ @"public.image" ],
-          @"com.adobe.pdf": @[ @"public.data", @"public.content" ],
-          @"public.image": @[ @"public.data", @"public.content" ],
-          @"public.file-url": @[ @"public.url" ],
-          @"public.url": @[ @"public.data" ],
-      } retain];
-    });
-    return parents[type];
+    pthread_once(&parentTypesOnce, parentTypesInit);
+    return [parentTypeTable objectForKey: type];
 }
 
 BOOL NSPasteboardTypeConformsTo(NSPasteboardType type, NSPasteboardType conformsTo) {
@@ -308,6 +321,7 @@ static NSString *promiseKey(CFPasteboardItemID item, NSPasteboardType type) {
     return [NSString stringWithFormat: @"%llu\t%@", (unsigned long long) item, type];
 }
 
+#if __BLOCKS__
 // Owners are application objects (a text view's -pasteboard:provideDataForType:) that expect to run on
 // the main thread, while CoreFoundation answers another process's read on one of its own threads.
 // A process that has no application has nothing to hop to.
@@ -318,69 +332,72 @@ static void runOnOwnerThread(void (^block)(void)) {
     }
     dispatch_sync(dispatch_get_main_queue(), block);
 }
+#endif /* __BLOCKS__ */
 
 static CFPasteboardStatus providerProvide(CFPasteboardRef cf, CFPasteboardItemID item, CFStringRef flavor, void *info) {
-    @autoreleasepool {
-        NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
-        NSPasteboardType type = (NSPasteboardType) flavor;
-        id owner = nil;
-        @synchronized(provider) {
-            owner = [[provider->owners objectForKey: promiseKey(item, type)] retain];
-        }
-        if (owner == nil)
-            return kCFPasteboardNoProvider;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
+    NSPasteboardType type = (NSPasteboardType) flavor;
+    CFPasteboardStatus status = kCFPasteboardNoProvider;
+    id owner = nil;
+    @synchronized(provider) {
+        owner = [[provider->owners objectForKey: promiseKey(item, type)] retain];
+    }
+    if (owner != nil) {
         runOnOwnerThread(^{
           if ([owner respondsToSelector: @selector(pasteboard:provideDataForType:)])
               [owner pasteboard: provider->pasteboard provideDataForType: type];
         });
         [owner release];
         // The owner supplies the data by setting it on the pasteboard, which clears the promise.
-        return CFPasteboardIsDataPromised(cf, item, flavor) ? kCFPasteboardNoProvider : kCFPasteboardSuccess;
+        status = CFPasteboardIsDataPromised(cf, item, flavor) ? kCFPasteboardNoProvider : kCFPasteboardSuccess;
     }
+    [pool drain];
+    return status;
 }
 
 // Every promise of the generation was kept: the owners have nothing left to provide.
 static void providerAllProvided(CFPasteboardRef cf, void *info) {
-    @autoreleasepool {
-        NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
-        NSArray *distinct;
-        @synchronized(provider) {
-            distinct = [[provider->allOwners copy] autorelease];
-        }
-        NSPasteboard *pasteboard = provider->pasteboard;
-        runOnOwnerThread(^{
-          for (id owner in distinct) {
-              if ([owner respondsToSelector: @selector(pasteboardFinishedWithDataProvider:)])
-                  [owner pasteboardFinishedWithDataProvider: pasteboard];
-          }
-        });
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
+    NSArray *distinct;
+    @synchronized(provider) {
+        distinct = [[provider->allOwners copy] autorelease];
     }
+    NSPasteboard *pasteboard = provider->pasteboard;
+    runOnOwnerThread(^{
+      for (id owner in distinct) {
+          if ([owner respondsToSelector: @selector(pasteboardFinishedWithDataProvider:)])
+              [owner pasteboardFinishedWithDataProvider: pasteboard];
+      }
+    });
+    [pool drain];
 }
 
 static void providerOwnerChanged(CFPasteboardRef cf, void *info) {
-    @autoreleasepool {
-        NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
-        // From a snapshot: an owner is application code and may write to the pasteboard from its callback.
-        NSArray *distinct;
-        @synchronized(provider) {
-            distinct = [[provider->allOwners copy] autorelease];
-        }
-        NSPasteboard *pasteboard = provider->pasteboard;
-        runOnOwnerThread(^{
-          for (id owner in distinct) {
-              if ([owner respondsToSelector: @selector(pasteboardChangedOwner:)])
-                  [owner pasteboardChangedOwner: pasteboard];
-          }
-        });
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
+    // From a snapshot: an owner is application code and may write to the pasteboard from its callback.
+    NSArray *distinct;
+    @synchronized(provider) {
+        distinct = [[provider->allOwners copy] autorelease];
     }
+    NSPasteboard *pasteboard = provider->pasteboard;
+    runOnOwnerThread(^{
+      for (id owner in distinct) {
+          if ([owner respondsToSelector: @selector(pasteboardChangedOwner:)])
+              [owner pasteboardChangedOwner: pasteboard];
+      }
+    });
+    [pool drain];
 }
 
 static void providerRelease(void *info) {
-    @autoreleasepool {
-        NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
-        [provider->pasteboard _providerDidEnd: provider];
-        [provider release];
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSPasteboardProvider *provider = (NSPasteboardProvider *) info;
+    [provider->pasteboard _providerDidEnd: provider];
+    [provider release];
+    [pool drain];
 }
 
 static const CFPasteboardProviderCallbacks providerCallbacks = {
@@ -560,6 +577,7 @@ static NSMutableDictionary *uniquePasteboards;
     return item;
 }
 
+#if __BLOCKS__
 // Runs a write on the first item. A process that did not begin the current generation may not add to it:
 // the write then replaces the contents, the way a process that takes the pasteboard over does.
 - (CFPasteboardStatus) _writeToFirstItem: (CFPasteboardStatus (^)(CFPasteboardItemID item)) write {
@@ -577,6 +595,7 @@ static NSMutableDictionary *uniquePasteboards;
     }
     return status;
 }
+#endif /* __BLOCKS__ */
 
 - (NSArray<NSPasteboardType> *) _typesOfItemID: (CFPasteboardItemID) item {
     NSPasteboardCFState *state = CF_STATE(self);
@@ -816,8 +835,8 @@ static NSMutableDictionary *uniquePasteboards;
 
 - (NSArray<NSPasteboardItem *> *) pasteboardItems {
     NSDictionary *remembered = objc_getAssociatedObject(self, &kItemListKey);
-    if (remembered != nil && [remembered[@"changeCount"] integerValue] == [self changeCount])
-        return [[remembered[@"items"] copy] autorelease];
+    if (remembered != nil && [[remembered objectForKey: @"changeCount"] integerValue] == [self changeCount])
+        return [[[remembered objectForKey: @"items"] copy] autorelease];
 
     NSPasteboardCFState *state = CF_STATE(self);
     if (state != nil) {

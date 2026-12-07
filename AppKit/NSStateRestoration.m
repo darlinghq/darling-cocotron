@@ -143,6 +143,7 @@ static void RemoveRunningMarker(void) {
         [[NSFileManager defaultManager] removeItemAtPath: path error: NULL];
 }
 
+#if __BLOCKS__
 static NSData *ArchiveState(BOOL secure, void (^encode)(NSKeyedArchiver *archiver)) {
     NSMutableData *data = [NSMutableData data];
     NSKeyedArchiver *archiver = [[NSKeyedArchiver alloc] initForWritingWithMutableData: data];
@@ -156,6 +157,7 @@ static NSData *ArchiveState(BOOL secure, void (^encode)(NSKeyedArchiver *archive
     }
     return data;
 }
+#endif /* __BLOCKS__ */
 
 // An unarchiver for saved state, or nil when the data is not an archive.
 static NSKeyedUnarchiver *UnarchiverForState(NSData *data, BOOL secure) {

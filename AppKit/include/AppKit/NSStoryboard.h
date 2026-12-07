@@ -24,7 +24,9 @@
 typedef NSString *NSStoryboardName NS_SWIFT_BRIDGED_TYPEDEF;
 typedef NSString *NSStoryboardSceneIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
 // Builds a scene's controller from the coder that holds its storyboard data, with the caller's own initializer.
+#if __BLOCKS__
 typedef id (^NSStoryboardControllerCreator)(NSCoder *coder);
+#endif /* __BLOCKS__ */
 
 @interface NSStoryboard : NSObject {
     NS_EXTRA_IVARS_BEGIN(NSStoryboard)
@@ -42,8 +44,12 @@ typedef id (^NSStoryboardControllerCreator)(NSCoder *coder);
 - (id) instantiateControllerWithIdentifier: (NSStoryboardSceneIdentifier) identifier;
 // A nil creator is the plain method. A creator raises NSInvalidArgumentException: the nib decoder here has no hook
 // that hands a scene's coder to a block.
+#if __BLOCKS__
 - (id) instantiateInitialControllerWithCreator: (NSStoryboardControllerCreator) block;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (id) instantiateControllerWithIdentifier: (NSStoryboardSceneIdentifier) identifier
                                    creator: (NSStoryboardControllerCreator) block;
+#endif /* __BLOCKS__ */
 
 @end

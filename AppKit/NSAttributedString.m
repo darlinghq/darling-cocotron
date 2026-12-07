@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSTextAttachment.h>
 #include <dispatch/dispatch.h>
+#include <pthread.h>
 
 // Exported by AppKit; UIFoundation defines the other attribute and document
 // keys.
@@ -569,6 +570,30 @@ static NSString *HTMLToPlainText(NSString *html)
     return NO;
 }
 
+static NSSet *fontAttributeKeySet = nil;
+static pthread_once_t fontAttributeKeysOnce = PTHREAD_ONCE_INIT;
+
+static void fontAttributeKeysInit(void) {
+    fontAttributeKeySet = [[NSSet alloc] initWithObjects:
+            NSFontAttributeName,
+            NSForegroundColorAttributeName,
+            NSBackgroundColorAttributeName,
+            NSUnderlineStyleAttributeName,
+            NSUnderlineColorAttributeName,
+            NSKernAttributeName,
+            NSLigatureAttributeName,
+            NSStrikethroughStyleAttributeName,
+            NSStrikethroughColorAttributeName,
+            NSObliquenessAttributeName,
+            NSStrokeWidthAttributeName,
+            NSStrokeColorAttributeName,
+            NSBaselineOffsetAttributeName,
+            NSSuperscriptAttributeName,
+            NSShadowAttributeName,
+            NSExpansionAttributeName,
+            nil];
+}
+
 // The attributes are those at the location of the range, read through -attributesAtIndex:effectiveRange:, so a
 // location that string rejects raises NSRangeException there (the length of the range is not checked). Evidence:
 // black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): a range that starts inside the string and extends past
@@ -577,29 +602,8 @@ static NSString *HTMLToPlainText(NSString *html)
 // The character attributes that fontAttributesInRange: reports. Other attributes (the paragraph style, links,
 // attachments, tool tips, cursors, spelling state, text alternatives and so on) are not part of it.
 static NSSet *fontAttributeKeys(void) {
-    static NSSet *keys = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        keys = [[NSSet alloc] initWithObjects:
-                NSFontAttributeName,
-                NSForegroundColorAttributeName,
-                NSBackgroundColorAttributeName,
-                NSUnderlineStyleAttributeName,
-                NSUnderlineColorAttributeName,
-                NSKernAttributeName,
-                NSLigatureAttributeName,
-                NSStrikethroughStyleAttributeName,
-                NSStrikethroughColorAttributeName,
-                NSObliquenessAttributeName,
-                NSStrokeWidthAttributeName,
-                NSStrokeColorAttributeName,
-                NSBaselineOffsetAttributeName,
-                NSSuperscriptAttributeName,
-                NSShadowAttributeName,
-                NSExpansionAttributeName,
-                nil];
-    });
-    return keys;
+    pthread_once(&fontAttributeKeysOnce, fontAttributeKeysInit);
+    return fontAttributeKeySet;
 }
 
 - (NSDictionary *) fontAttributesInRange: (NSRange) range {
@@ -886,7 +890,7 @@ static NSSet *fontAttributeKeys(void) {
                                    error: (NSError **) error
 {
     if ([[attributes objectForKey: NSDocumentTypeDocumentAttribute] isEqualToString: NSRTFDTextDocumentType]) {
-        NSFileWrapper *directory = [[[NSFileWrapper alloc] initDirectoryWithFileWrappers: @{}] autorelease];
+        NSFileWrapper *directory = [[[NSFileWrapper alloc] initDirectoryWithFileWrappers: [NSDictionary dictionary]] autorelease];
         NSData *rtf = [NSRichTextWriter dataWithAttributedString: self
                                                            range: range
                                              attachmentDirectory: directory];

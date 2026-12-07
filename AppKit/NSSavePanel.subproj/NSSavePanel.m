@@ -425,7 +425,7 @@ static NSString *extensionForAllowedType(NSString *type) {
         NSString *target = [[path stringByDeletingLastPathComponent]
                 stringByAppendingPathComponent:
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];
-        if (![self _validatePaths: @[ target ]])
+        if (![self _validatePaths: [NSArray arrayWithObject: target]])
             return;
         [self _setFilename: target];
     }
@@ -461,6 +461,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     }
 }
 
+#if __BLOCKS__
 // Presents the panel as a modeless window and returns at once; the handler
 // gets the button the user pressed once the panel is dismissed. A display
 // with its own panels has no modeless form, so it runs them modally.
@@ -486,6 +487,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     [_nameField selectText: self];
     [self makeKeyAndOrderFront: nil];
 }
+#endif /* __BLOCKS__ */
 
 - (void) setNameFieldLabel: (NSString *) label {
 }
@@ -523,6 +525,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     return NO;
 }
 
+#if __BLOCKS__
 - (void) beginSheetModalForWindow: (NSWindow *) window
                 completionHandler: (void (^)(NSModalResponse result)) handler
 {
@@ -551,6 +554,7 @@ static NSString *extensionForAllowedType(NSString *type) {
             didEndSelector: @selector(_sheetDidEnd:returnCode:contextInfo:)
                contextInfo: NULL];
 }
+#endif /* __BLOCKS__ */
 
 - (void) _sheetDidEnd: (NSWindow *) sheet
            returnCode: (NSModalResponse) code

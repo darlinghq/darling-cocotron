@@ -22,6 +22,7 @@
 #import <CoreText/CTFontCollection.h>
 #import <CoreText/CTFontDescriptor.h>
 #include <dispatch/dispatch.h>
+#include <pthread.h>
 
 // The collections are built on CTFontCollection, which holds the query and exclusion descriptors
 // and runs the matching against the installed fonts. This class adds the Foundation-typed API,
@@ -167,16 +168,19 @@ static BOOL decodeDescriptors(NSCoder *coder, NSString *key, NSArray **descripto
 
 // ---- the named collections ------------------------------------------------------------------
 
+static NSMutableDictionary *namedCollectionRegistry;
+static pthread_once_t namedCollectionsOnce = PTHREAD_ONCE_INIT;
+
+static void namedCollectionsInit(void) {
+    namedCollectionRegistry = [[NSMutableDictionary alloc] init];
+}
+
 // In-process only: the collections shown by name, keyed by one visibility bit and then by name. A
 // real Mac persists the User and Computer ones for the user and the machine; this registry does not
 // outlive the process whatever the visibility.
 static NSMutableDictionary *namedCollections(void) {
-    static NSMutableDictionary *registry;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        registry = [[NSMutableDictionary alloc] init];
-    });
-    return registry;
+    pthread_once(&namedCollectionsOnce, namedCollectionsInit);
+    return namedCollectionRegistry;
 }
 
 static const NSFontCollectionVisibility visibilityBits[] = {

@@ -56,13 +56,13 @@
     NSUInteger *order = malloc(sizeof(NSUInteger) * (count + 1));
     NSUInteger shown = 0;
     for (NSUInteger i = 0; i < count; i++) {
-        @autoreleasepool {
-            NSString *name = [[urls objectAtIndex: i] lastPathComponent];
-            if (!_showsHiddenFiles && [name hasPrefix: @"."])
-                continue;
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSString *name = [[urls objectAtIndex: i] lastPathComponent];
+        if (_showsHiddenFiles || ![name hasPrefix: @"."]) {
             [names addObject: name];
             order[shown++] = i;
         }
+        [pool drain];
     }
     // order holds URL indexes while names holds the shown names in the same sequence; sort by
     // position in names, then translate to URL indexes
@@ -75,16 +75,16 @@
     });
 
     for (NSUInteger i = 0; i < shown; i++) {
-        @autoreleasepool {
-            NSURL *url = [urls objectAtIndex: order[position[i]]];
-            BOOL isDirectory = NO;
-            [_fileManager fileExistsAtPath: [url path] isDirectory: &isDirectory];
-            [_entries addObject: url];
-            [_directoryFlags addObject: [NSNumber numberWithBool: isDirectory]];
-            [_enabledFlags addObject:
-                    [NSNumber numberWithBool: _enabledBlock == nil ||
-                                                      _enabledBlock(url, isDirectory)]];
-        }
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSURL *url = [urls objectAtIndex: order[position[i]]];
+        BOOL isDirectory = NO;
+        [_fileManager fileExistsAtPath: [url path] isDirectory: &isDirectory];
+        [_entries addObject: url];
+        [_directoryFlags addObject: [NSNumber numberWithBool: isDirectory]];
+        [_enabledFlags addObject:
+                [NSNumber numberWithBool: _enabledBlock == nil ||
+                                                  _enabledBlock(url, isDirectory)]];
+        [pool drain];
     }
     free(position);
     free(order);

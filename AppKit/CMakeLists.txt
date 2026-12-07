@@ -120,6 +120,7 @@ set(AppKit_sources
 	NSRuleEditor.m
 	NSWorkspace.m
 	NSWorkspaceVolumeEvents.m
+	NSNotifyRunLoop.m
 	NSBezierPath.m
 	NSWindowAnimationContext.m
 	NSCellUndoManager.m

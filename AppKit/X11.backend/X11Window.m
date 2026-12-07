@@ -1319,9 +1319,9 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
                                              target: _delegate
                                            argument: self
                                               order: 0
-                                              modes: @[
+                                              modes: [NSArray arrayWithObjects:
                                                     NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
-                                                    NSEventTrackingRunLoopMode
+                                                    NSEventTrackingRunLoopMode, nil
                                                 ]];
         break;
 

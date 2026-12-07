@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include <pthread.h>
 
 @interface NSRunningApplication (LaunchLookup)
 + (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL;
@@ -25,11 +26,14 @@
 
 static NSCache *_workspaceIconCache;
 
+static pthread_once_t WorkspaceIconCacheOnce = PTHREAD_ONCE_INIT;
+
+static void WorkspaceIconCacheInit(void) {
+    _workspaceIconCache = [[NSCache alloc] init];
+}
+
 static NSCache *WorkspaceIconCache(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        _workspaceIconCache = [[NSCache alloc] init];
-    });
+    pthread_once(&WorkspaceIconCacheOnce, WorkspaceIconCacheInit);
     return _workspaceIconCache;
 }
 
@@ -286,7 +290,7 @@ static NSArray *IcnsElementsForImage(NSImage *image) {
         [context flushGraphics];
         [NSGraphicsContext restoreGraphicsState];
 
-        NSData *png = [rep representationUsingType: NSPNGFileType properties: @{}];
+        NSData *png = [rep representationUsingType: NSPNGFileType properties: [NSDictionary dictionary]];
         if ([png length] == 0)
             return nil;
         NSMutableData *element = [NSMutableData dataWithCapacity: [png length] + 8];
@@ -341,10 +345,10 @@ static NSImage *ImageForGenericIcon(NSString *name);
 // The icon of a mount point (one for removable volumes, one for the others), or nil for any other directory.
 static NSImage *VolumeIconForPath(NSString *path) {
     NSDictionary *volume = [[NSURL fileURLWithPath: path isDirectory: YES]
-        resourceValuesForKeys: @[NSURLIsVolumeKey, NSURLVolumeIsRemovableKey] error: NULL];
-    if (![volume[NSURLIsVolumeKey] boolValue])
+        resourceValuesForKeys: [NSArray arrayWithObjects: NSURLIsVolumeKey, NSURLVolumeIsRemovableKey, nil] error: NULL];
+    if (![[volume objectForKey: NSURLIsVolumeKey] boolValue])
         return nil;
-    return ImageForGenericIcon([volume[NSURLVolumeIsRemovableKey] boolValue] ? @"NSVolumeRemovable" : @"NSVolumeInternal");
+    return ImageForGenericIcon([[volume objectForKey: NSURLVolumeIsRemovableKey] boolValue] ? @"NSVolumeRemovable" : @"NSVolumeInternal");
 }
 
 // The icon of a file that has no icon of its own: the one for its type, which comes from the filename
@@ -485,18 +489,18 @@ static NSImage *DeclaredIconForType(UTType *uti) {
     else {
         icon = DeclaredIconForType(uti);
         if (icon == nil) {
-            NSArray *generic = @[
-                @[ UTTypeApplication, @"application-x-executable" ],
-                @[ UTTypeImage, @"image-x-generic" ],
-                @[ UTTypeAudio, @"audio-x-generic" ],
-                @[ UTTypeMovie, @"video-x-generic" ],
-                @[ UTTypeText, @"text-x-generic" ],
-                @[ UTTypeArchive, @"package-x-generic" ],
-            ];
+            NSArray *generic = [NSArray arrayWithObjects:
+                [NSArray arrayWithObjects: UTTypeApplication, @"application-x-executable", nil],
+                [NSArray arrayWithObjects: UTTypeImage, @"image-x-generic", nil],
+                [NSArray arrayWithObjects: UTTypeAudio, @"audio-x-generic", nil],
+                [NSArray arrayWithObjects: UTTypeMovie, @"video-x-generic", nil],
+                [NSArray arrayWithObjects: UTTypeText, @"text-x-generic", nil],
+                [NSArray arrayWithObjects: UTTypeArchive, @"package-x-generic", nil],
+            nil];
             NSString *name = @"application-x-generic";
             for (NSArray *entry in generic)
-                if ([uti conformsToType: entry[0]]) {
-                    name = entry[1];
+                if ([uti conformsToType: [entry objectAtIndex: 0]]) {
+                    name = [entry objectAtIndex: 1];
                     break;
                 }
             icon = ImageForGenericIcon(name);
@@ -704,6 +708,7 @@ static LSLaunchFlags launchFlagsForConfiguration(
     return flags;
 }
 
+#if __BLOCKS__
 // The handler runs asynchronously, on a concurrent queue, as documented.
 // Which application took the URL is not known here, so it gets nil.
 - (void) openURL: (NSURL *) url
@@ -729,6 +734,7 @@ static LSLaunchFlags launchFlagsForConfiguration(
         [url release];
     });
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) openURLs: (NSArray<NSURL *> *) urls
            withAppBundleIdentifier: (NSString *) bundleIdentifier
@@ -882,24 +888,24 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
         return NO;
 
     NSDictionary *values = [[NSURL fileURLWithPath: path]
-        resourceValuesForKeys: @[NSURLVolumeURLKey, NSURLVolumeIsRemovableKey, NSURLVolumeIsReadOnlyKey,
-                                 NSURLVolumeTypeNameKey]
+        resourceValuesForKeys: [NSArray arrayWithObjects: NSURLVolumeURLKey, NSURLVolumeIsRemovableKey, NSURLVolumeIsReadOnlyKey,
+                                 NSURLVolumeTypeNameKey, nil]
                         error: NULL];
-    if (values[NSURLVolumeURLKey] == nil)
+    if ([values objectForKey: NSURLVolumeURLKey] == nil)
         return NO;
 
-    BOOL removable = [values[NSURLVolumeIsRemovableKey] boolValue];
+    BOOL removable = [[values objectForKey: NSURLVolumeIsRemovableKey] boolValue];
     if (isRemovable)
         *isRemovable = removable;
     if (isWritable)
-        *isWritable = ![values[NSURLVolumeIsReadOnlyKey] boolValue];
+        *isWritable = ![[values objectForKey: NSURLVolumeIsReadOnlyKey] boolValue];
     // A removable volume (a disk image) is the one kind that can be unmounted and ejected.
     if (isUnmountable)
         *isUnmountable = removable;
     if (description)
-        *description = values[NSURLVolumeTypeNameKey];
+        *description = [values objectForKey: NSURLVolumeTypeNameKey];
     if (type)
-        *type = values[NSURLVolumeTypeNameKey];
+        *type = [values objectForKey: NSURLVolumeTypeNameKey];
     return YES;
 }
 
@@ -921,7 +927,7 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
 
 - (NSArray *) mountedRemovableMedia {
     NSArray *volumes = [[NSFileManager defaultManager]
-        mountedVolumeURLsIncludingResourceValuesForKeys: @[NSURLVolumeIsRemovableKey] options: 0];
+        mountedVolumeURLsIncludingResourceValuesForKeys: [NSArray arrayWithObject: NSURLVolumeIsRemovableKey] options: 0];
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *volume in volumes) {
         NSNumber *removable = nil;
@@ -947,6 +953,7 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
 // NSLocalizedDescription and NSUnderlyingErrors. Test: nsworkspace-recycle.m.
 static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
 
+#if __BLOCKS__
 - (void) recycleURLs: (NSArray<NSURL *> *) URLs
    completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler {
     NSArray *items = [[URLs copy] autorelease];
@@ -963,7 +970,7 @@ static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
                 NSURL *result = nil;
                 NSError *error = nil;
                 if ([fileManager trashItemAtURL: item resultingItemURL: &result error: &error] && result != nil)
-                    moved[item] = result;
+                    [moved setObject: result forKey: item];
                 else {
                     if (firstFailed == nil)
                         firstFailed = item;
@@ -979,10 +986,10 @@ static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
                     @"The file \u201C%@\u201D could not be moved to the trash.", [firstFailed lastPathComponent]];
                 error = [NSError errorWithDomain: NSCocoaErrorDomain
                                             code: [[failures objectAtIndex: 0] code]
-                                        userInfo: @{
-                                            NSLocalizedDescriptionKey: description,
-                                            RecycleUnderlyingErrorsKey: failures,
-                                        }];
+                                        userInfo: [NSDictionary dictionaryWithObjectsAndKeys:
+                                            description, NSLocalizedDescriptionKey,
+                                            failures, RecycleUnderlyingErrorsKey,
+                                        nil]];
             }
 
             if (completion != nil) {
@@ -994,6 +1001,7 @@ static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
         }
     });
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path {
     if (!path)
@@ -1138,12 +1146,12 @@ static BOOL eject_request_wait(struct eject_request *request) {
 - (NSArray *) launchedApplications {
     // TODO: call _LSCopyRunningApplicationArray()
     NSUnimplementedMethod();
-    return @[];
+    return [NSArray array];
 }
 
 - (NSArray *) runningApplications {
     NSUnimplementedMethod();
-    return @[];
+    return [NSArray array];
 }
 
 - (BOOL) launchApplication: (NSString *) application {
@@ -1243,7 +1251,7 @@ static BOOL eject_request_wait(struct eject_request *request) {
 static NSError *errorForMissingApplication(NSURL *applicationURL) {
     return [NSError errorWithDomain: NSCocoaErrorDomain
                                code: NSFileReadNoSuchFileError
-                           userInfo: applicationURL != nil ? @{NSURLErrorKey : applicationURL} : nil];
+                           userInfo: applicationURL != nil ? [NSDictionary dictionaryWithObject: applicationURL forKey: NSURLErrorKey] : nil];
 }
 
 static BOOL applicationExists(NSURL *applicationURL) {
@@ -1291,6 +1299,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), block);
 }
 
+#if __BLOCKS__
 - (void) openApplicationAtURL: (NSURL *) applicationURL
                 configuration: (NSWorkspaceOpenConfiguration *) configuration
             completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
@@ -1322,6 +1331,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
         [items release];
     });
 }
+#endif /* __BLOCKS__ */
 
 static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, NSArray<NSURL *> *items,
         NSWorkspaceLaunchOptions options, NSDictionary<NSString *, id> *configuration, NSError **error) {
@@ -1342,8 +1352,8 @@ static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, 
     };
     pid_t applicationPID = 0;
     OSStatus status = _LSOpenFromURLSpecWithParameters(&spec,
-            (CFArrayRef) configuration[NSWorkspaceLaunchConfigurationArguments],
-            (CFDictionaryRef) configuration[NSWorkspaceLaunchConfigurationEnvironment], NULL, &applicationPID);
+            (CFArrayRef) [configuration objectForKey: NSWorkspaceLaunchConfigurationArguments],
+            (CFDictionaryRef) [configuration objectForKey: NSWorkspaceLaunchConfigurationEnvironment], NULL, &applicationPID);
     if (error != NULL)
         *error = status == noErr ? nil : [NSError errorWithDomain: NSOSStatusErrorDomain
                                                             code: status
@@ -1374,7 +1384,7 @@ static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, 
             *error = errorForMissingApplication(url);
         return nil;
     }
-    return openWithLaunchConfiguration(nil, url != nil ? @[url] : nil, options, configuration, error);
+    return openWithLaunchConfiguration(nil, url != nil ? [NSArray arrayWithObject: url] : nil, options, configuration, error);
 }
 
 - (NSRunningApplication *) openURLs: (NSArray<NSURL *> *) urls
@@ -1409,7 +1419,7 @@ static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, 
 - (NSArray<NSURL *> *) URLsForApplicationsToOpenURL: (NSURL *) url {
     CFArrayRef apps = url != nil ? LSCopyApplicationURLsForURL((CFURLRef) url, kLSRolesAll) : NULL;
 
-    return apps != NULL ? [(NSArray *) apps autorelease] : @[];
+    return apps != NULL ? [(NSArray *) apps autorelease] : [NSArray array];
 }
 
 - (NSArray<NSURL *> *) URLsForApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier {
@@ -1417,7 +1427,7 @@ static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, 
             ? LSCopyApplicationURLsForBundleIdentifier((CFStringRef) bundleIdentifier, NULL)
             : NULL;
 
-    return apps != NULL ? [(NSArray *) apps autorelease] : @[];
+    return apps != NULL ? [(NSArray *) apps autorelease] : [NSArray array];
 }
 
 - (NSImage *) iconForContentType: (UTType *) contentType {
@@ -1435,6 +1445,7 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     return nil;
 }
 
+#if __BLOCKS__
 - (void) _setDefaultApplicationAtURL: (NSURL *) applicationURL
                            forScheme: (NSString *) scheme
                          contentType: (NSString *) contentType
@@ -1498,7 +1509,7 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     if (type == nil) {
         NSError *error = [NSError errorWithDomain: NSCocoaErrorDomain
                                              code: NSFileReadUnknownError
-                                         userInfo: url != nil ? @{NSURLErrorKey : url} : nil];
+                                         userInfo: url != nil ? [NSDictionary dictionaryWithObject: url forKey: NSURLErrorKey] : nil];
         void (^handler)(NSError *) = [completionHandler copy];
 
         runOnConcurrentQueue(^{
@@ -1510,6 +1521,7 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     }
     [self setDefaultApplicationAtURL: applicationURL toOpenContentType: type completionHandler: completionHandler];
 }
+#endif /* __BLOCKS__ */
 
 - (NSURL *) URLForApplicationToOpenURL: (NSURL *) url {
     if (url == nil)

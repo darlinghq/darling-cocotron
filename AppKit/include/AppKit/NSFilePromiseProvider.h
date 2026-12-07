@@ -51,9 +51,11 @@
 @required
 - (NSString *) filePromiseProvider: (NSFilePromiseProvider *) filePromiseProvider
                    fileNameForType: (NSString *) fileType;
+#if __BLOCKS__
 - (void) filePromiseProvider: (NSFilePromiseProvider *) filePromiseProvider
            writePromiseToURL: (NSURL *) url
            completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
+#endif /* __BLOCKS__ */
 @optional
 - (NSOperationQueue *) operationQueueForFilePromiseProvider: (NSFilePromiseProvider *) filePromiseProvider;
 @end

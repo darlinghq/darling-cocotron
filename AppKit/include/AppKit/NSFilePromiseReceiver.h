@@ -43,9 +43,11 @@
 
 // Has the files written into the directory; the reader is called on the queue
 // for each, with an error when it could not be written.
+#if __BLOCKS__
 - (void) receivePromisedFilesAtDestination: (NSURL *) destinationDir
                                    options: (NSDictionary *) options
                             operationQueue: (NSOperationQueue *) operationQueue
                                     reader: (void (^)(NSURL *fileURL, NSError *errorOrNil)) reader;
+#endif /* __BLOCKS__ */
 
 @end

@@ -41,11 +41,13 @@
     return NSColorTypeCatalog;
 }
 
+#if __BLOCKS__
 - initWithName: (NSColorName) name provider: (NSColor * (^)(NSAppearance *)) provider {
     _colorName = [name copy];
     _provider = [provider copy];
     return self;
 }
+#endif /* __BLOCKS__ */
 
 - (void) dealloc {
     [_colorName release];

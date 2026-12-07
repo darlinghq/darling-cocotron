@@ -141,15 +141,15 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
     // The provider runs while the link is scheduled, possibly right before the
     // caller drops its last reference to the owner. Keep the autoreleased owner
     // from outliving that release.
-    @autoreleasepool {
-        id owner = [_owner anyObject];
-        NSWindow *window = [owner isKindOfClass:[NSView class]] ? [owner window] : owner;
-        NSScreen *screen = [window screen];
-        if (screen == nil)
-            screen = [NSScreen mainScreen];
-        NSTimeInterval interval = [screen minimumRefreshInterval];
-        return interval > 0 ? 1.0 / interval : 0;
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    id owner = [_owner anyObject];
+    NSWindow *window = [owner isKindOfClass:[NSView class]] ? [owner window] : owner;
+    NSScreen *screen = [window screen];
+    if (screen == nil)
+        screen = [NSScreen mainScreen];
+    NSTimeInterval interval = [screen minimumRefreshInterval];
+    [pool drain];
+    return interval > 0 ? 1.0 / interval : 0;
 }
 - (CADisplayLink *)displayLink {
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
@@ -193,6 +193,7 @@ static void postViewMovedInWindow(NSView *view) {
 @end
 
 @implementation _NSViewGeometryObserver
+#if __BLOCKS__
 - (instancetype) initWithView: (NSView *) view block: (void (^)(NSView *)) block {
     if ((self = [super init]) == nil)
         return nil;
@@ -200,14 +201,15 @@ static void postViewMovedInWindow(NSView *view) {
     [_view addObject: view];
     _block = [block copy];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    for (NSString *name in @[NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSViewMovedInWindowNotification,
-                             NSWindowDidResizeNotification])
+    for (NSString *name in [NSArray arrayWithObjects: NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSViewMovedInWindowNotification,
+                             NSWindowDidResizeNotification, nil])
         [center addObserver: self selector: @selector(_changed:) name: name object: nil];
     __atomic_fetch_add(&gGeometryObserverCount, 1, __ATOMIC_RELAXED);
     // The call at the start (QUIRK above).
     _block(view);
     return self;
 }
+#endif /* __BLOCKS__ */
 - (void) _changed: (NSNotification *) note {
     NSView *view = [_view anyObject];
     id source = [note object];
@@ -5251,12 +5253,14 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     [self measureMin: min max: max ideal: ideal];
 }
 
+#if __BLOCKS__
 // A method that is not in the public headers (SwiftUI's hosting view registers one to learn when its geometry in the window changed).
 // The token is retained by the caller; releasing it stops the callbacks. The set of changes that call the block, and the call at the
 // start, are what macOS 26.7.3 does (see _NSViewGeometryObserver). Test: appkit-view-geometry-observer.
 - (id) _observerForChangesInGeometryInWindow: (void (^)(NSView *)) block {
     return [[[_NSViewGeometryObserver alloc] initWithView: self block: block] autorelease];
 }
+#endif /* __BLOCKS__ */
 
 // Methods that are not in the public headers (SwiftUI sets them on the views that render its display list).
 // The frame transform is the transform of the view about its frame origin (see configureLayerFrameTransform). Only the layer of a

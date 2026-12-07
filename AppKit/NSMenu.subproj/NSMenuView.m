@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuWindow.h>
 #import <AppKit/NSRaise.h>
+#include <pthread.h>
 
 enum {
     kNSMenuKeyboardNavigationNone,
@@ -51,13 +52,15 @@ enum { _NSMenuTrackingCancelSubtype = 0x4d43 };
 static NSLock *trackingSessionsLock;
 static NSMutableArray *trackingSessions;
 
-static void _NSMenuTrackingInit(void) {
-    static dispatch_once_t once;
+static pthread_once_t menuTrackingStateOnce = PTHREAD_ONCE_INIT;
 
-    dispatch_once(&once, ^{
-        trackingSessionsLock = [[NSLock alloc] init];
-        trackingSessions = [[NSMutableArray alloc] init];
-    });
+static void createMenuTrackingState(void) {
+    trackingSessionsLock = [[NSLock alloc] init];
+    trackingSessions = [[NSMutableArray alloc] init];
+}
+
+static void _NSMenuTrackingInit(void) {
+    pthread_once(&menuTrackingStateOnce, createMenuTrackingState);
 }
 
 // Also used by -[NSMenu popUpMenuPositioningItem:atLocation:inView:], which begins its session before

@@ -80,21 +80,21 @@ static NSMutableArray *_registeredClasses = nil;
 // There is no type database to consult, so this covers the extensions the
 // built-in image reps read.
 static NSArray *typesForFileTypes(NSArray *fileTypes) {
-    NSDictionary *utis = @{
-        @"png" : @"public.png",
-        @"tiff" : @"public.tiff",
-        @"tif" : @"public.tiff",
-        @"jpg" : @"public.jpeg",
-        @"jpeg" : @"public.jpeg",
-        @"jpe" : @"public.jpeg",
-        @"gif" : @"com.compuserve.gif",
-        @"bmp" : @"com.microsoft.bmp",
-        @"icns" : @"com.apple.icns",
-        @"pdf" : @"com.adobe.pdf",
-        @"pict" : @"com.apple.pict",
-        @"pct" : @"com.apple.pict",
-        @"pic" : @"com.apple.pict",
-    };
+    NSDictionary *utis = [NSDictionary dictionaryWithObjectsAndKeys:
+        @"public.png", @"png",
+        @"public.tiff", @"tiff",
+        @"public.tiff", @"tif",
+        @"public.jpeg", @"jpg",
+        @"public.jpeg", @"jpeg",
+        @"public.jpeg", @"jpe",
+        @"com.compuserve.gif", @"gif",
+        @"com.microsoft.bmp", @"bmp",
+        @"com.apple.icns", @"icns",
+        @"com.adobe.pdf", @"pdf",
+        @"com.apple.pict", @"pict",
+        @"com.apple.pict", @"pct",
+        @"com.apple.pict", @"pic",
+    nil];
     NSMutableArray *result = [NSMutableArray array];
 
     for (NSString *fileType in fileTypes) {

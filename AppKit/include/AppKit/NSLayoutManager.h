@@ -162,11 +162,13 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (NSRect) lineFragmentUsedRectForGlyphAtIndex: (NSUInteger) glyphIndex
                                 effectiveRange:
                                         (nullable NSRangePointer) effectiveGlyphRange;
+#if __BLOCKS__
 - (void) enumerateLineFragmentsForGlyphRange: (NSRange) glyphRange
                                   usingBlock: (void (^)(NSRect lineRect, NSRect usedRect,
                                                         NSTextContainer *textContainer,
                                                         NSRange lineGlyphRange,
                                                         BOOL *stop)) block;
+#endif /* __BLOCKS__ */
 - (NSRect) usedRectForTextContainer: (null_unspecified NSTextContainer *) container;
 - (NSRect) extraLineFragmentRect;
 - (NSRect) extraLineFragmentUsedRect;

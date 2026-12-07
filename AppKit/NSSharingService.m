@@ -31,6 +31,7 @@ NSString *const NSSharingServiceParametersDefaultRecipientsKey = @"NSSharingServ
     return nil;
 }
 
+#if __BLOCKS__
 - (instancetype) initWithTitle: (NSString *) title image: (NSImage *) image alternateImage: (NSImage *) alternateImage handler: (void (^)(void)) block {
     if ((self = [super init])) {
         NS_EXTRA(NSSharingService, self)->_title = [title copy];
@@ -40,6 +41,7 @@ NSString *const NSSharingServiceParametersDefaultRecipientsKey = @"NSSharingServ
     }
     return self;
 }
+#endif /* __BLOCKS__ */
 
 - (void) dealloc {
     [NS_EXTRA(NSSharingService, self)->_title release];

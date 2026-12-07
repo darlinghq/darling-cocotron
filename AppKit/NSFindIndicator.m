@@ -42,10 +42,12 @@
 - (void) setContentDrawer: (id) contentDrawer {
 }
 
+#if __BLOCKS__
 - (void) setCompletionHandler: (void (^)(void)) completionHandler {
     [_completionHandler release];
     _completionHandler = [completionHandler copy];
 }
+#endif /* __BLOCKS__ */
 
 - (void) pulseAndFade: (BOOL) fade {
     void (^handler)(void) = _completionHandler;

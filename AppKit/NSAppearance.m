@@ -225,6 +225,7 @@ static BOOL isDarkAppearanceName(NSAppearanceName name) {
         [thread removeObjectForKey: NSAppearanceThreadKey];
 }
 
+#if __BLOCKS__
 // Blocks nest, and the previous appearance comes back also when the block
 // raises.
 - (void) performAsCurrentDrawingAppearance: (void (^)(void)) block {
@@ -242,6 +243,7 @@ static BOOL isDarkAppearanceName(NSAppearanceName name) {
         [previous release];
     }
 }
+#endif /* __BLOCKS__ */
 
 // How far colorByAdjustingLightnessOfColor:darker: blends towards black or white.
 static const CGFloat NSAppearanceLightnessAdjustment = 0.1;

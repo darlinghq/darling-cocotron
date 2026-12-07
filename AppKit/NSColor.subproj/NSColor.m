@@ -724,9 +724,9 @@ NSColor *NSColorGetCatalogColor(NSColorListName catalogName,
 static BOOL isDarkAppearance(NSAppearance *appearance) {
     if (appearance == nil)
         appearance = [NSAppearance currentAppearance];
-    NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames: @[
+    NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects:
         NSAppearanceNameAqua,
-        NSAppearanceNameDarkAqua
+        NSAppearanceNameDarkAqua, nil
     ]];
     return [match isEqualToString: NSAppearanceNameDarkAqua];
 }
@@ -1345,11 +1345,13 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
     return [NSColor colorWithColorSpace: space components: components count: 4];
 }
 
+#if __BLOCKS__
 + (NSColor *) colorWithName: (NSColorName) colorName dynamicProvider: (NSColor * (^)(NSAppearance *)) dynamicProvider {
     if (dynamicProvider == nil)
         [NSException raise: NSInvalidArgumentException format: @"+[NSColor colorWithName:dynamicProvider:]: nil provider"];
     return [[[NSColor_dynamic alloc] initWithName: colorName provider: dynamicProvider] autorelease];
 }
+#endif /* __BLOCKS__ */
 
 + (NSColor *) colorFromPasteboard: (NSPasteboard *) pasteboard {
     NSData *data = [pasteboard dataForType: NSColorPboardType];

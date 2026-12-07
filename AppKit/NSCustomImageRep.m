@@ -48,6 +48,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+#if __BLOCKS__
 - (instancetype) initWithSize: (NSSize) size
                      flipped: (BOOL) flipped
               drawingHandler: (BOOL (^)(NSRect)) handler {
@@ -62,6 +63,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL (^)(NSRect)) drawingHandler {
     return NS_EXTRA(NSCustomImageRep, self)->_drawingHandler;
 }
+#endif /* __BLOCKS__ */
 
 - (id) copyWithZone: (NSZone *) zone {
     NSCustomImageRep *result = [super copyWithZone: zone];

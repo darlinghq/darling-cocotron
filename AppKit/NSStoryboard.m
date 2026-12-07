@@ -22,6 +22,7 @@
 #import <AppKit/NSStoryboard-Private.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSWindowController.h>
+#include <pthread.h>
 
 // A compiled .storyboardc is a directory holding one nib per scene plus an Info.plist that names the
 // initial scene and maps scene identifiers to nib names.
@@ -54,13 +55,18 @@ static void setCurrentInstantiatingStoryboard(NSStoryboard *storyboard) {
 
 + (NSStoryboard *) mainStoryboard {
     static NSStoryboard *mainStoryboard;
-    static dispatch_once_t once;
+    static BOOL looked;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
-    dispatch_once(&once, ^{
+    // looked for once, by the class first asked
+    pthread_mutex_lock(&lock);
+    if (!looked) {
+        looked = YES;
         NSString *name = [[NSBundle mainBundle] objectForInfoDictionaryKey: @"NSMainStoryboardFile"];
         if (name != nil)
             mainStoryboard = [[self storyboardWithName: name bundle: nil] retain];
-    });
+    }
+    pthread_mutex_unlock(&lock);
     return mainStoryboard;
 }
 

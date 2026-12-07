@@ -105,13 +105,16 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
 static char NSSoundDelegateAssociationKey;
 static char NSSoundEngineAssociationKey;
 
+static NSMutableDictionary *soundRegistry;
+static pthread_once_t NSSoundRegistryOnce = PTHREAD_ONCE_INIT;
+
+static void NSSoundRegistryInit(void) {
+    soundRegistry = [[NSMutableDictionary alloc] init];
+}
+
 static NSMutableDictionary *NSSoundRegistry(void) {
-    static NSMutableDictionary *registry;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        registry = [[NSMutableDictionary alloc] init];
-    });
-    return registry;
+    pthread_once(&NSSoundRegistryOnce, NSSoundRegistryInit);
+    return soundRegistry;
 }
 
 static OSStatus NSSoundReadData(void *ctx, SInt64 pos, UInt32 request, void *buffer, UInt32 *actual) {
@@ -245,10 +248,12 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
 - (void) notifyFinished: (BOOL) successfully releaseHold: (BOOL) hold {
     NSSound *sound = [owner retain];
     dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
+        {
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
             id<NSSoundDelegate> delegate = [sound delegate];
             if ([delegate respondsToSelector: @selector(sound:didFinishPlaying:)])
                 [delegate sound: sound didFinishPlaying: successfully];
+            [pool drain];
         }
         if (hold)
             [sound release];
@@ -620,8 +625,10 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
     const uint32_t generation = __atomic_load_n(&engine->generation, __ATOMIC_SEQ_CST);
     [engine retain];
     dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
+        {
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
             [engine finishWithGeneration: generation];
+            [pool drain];
         }
         [engine release];
     });
@@ -644,26 +651,29 @@ static _NSSoundEngine *NSSoundGetEngine(NSSound *sound) {
                              OBJC_ASSOCIATION_ASSIGN);
 }
 
+static NSArray *soundUnfilteredTypes;
+static pthread_once_t soundUnfilteredFileTypesOnce = PTHREAD_ONCE_INIT;
+
+static void soundUnfilteredFileTypesInit(void) {
+    NSMutableArray *list = [NSMutableArray array];
+    UInt32 size = sizeof(CFArrayRef);
+    CFArrayRef all = NULL;
+    if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &all) == noErr &&
+        all != NULL) {
+        for (NSString *extension in (NSArray *) all) {
+            NSString *lower = [extension lowercaseString];
+            if (![list containsObject: lower])
+                [list addObject: lower];
+        }
+        CFRelease(all);
+    }
+    soundUnfilteredTypes = [list copy];
+}
+
 // Extensions of the audio files the Audio Toolbox reads
 + (NSArray *) soundUnfilteredFileTypes {
-    static NSArray *types;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableArray *list = [NSMutableArray array];
-        UInt32 size = sizeof(CFArrayRef);
-        CFArrayRef all = NULL;
-        if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &all) == noErr &&
-            all != NULL) {
-            for (NSString *extension in (NSArray *) all) {
-                NSString *lower = [extension lowercaseString];
-                if (![list containsObject: lower])
-                    [list addObject: lower];
-            }
-            CFRelease(all);
-        }
-        types = [list copy];
-    });
-    return types;
+    pthread_once(&soundUnfilteredFileTypesOnce, soundUnfilteredFileTypesInit);
+    return soundUnfilteredTypes;
 }
 
 + (NSArray<NSString *> *) soundUnfilteredTypes {

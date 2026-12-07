@@ -47,11 +47,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation _NSAlertCompletionHandler
 
+#if __BLOCKS__
 - (id) initWithBlock: (void (^)(NSModalResponse returnCode)) handler {
     self = [super init];
     completionHandler = [handler copy];
     return self;
 }
+#endif /* __BLOCKS__ */
 
 - (void) alertDidEnd: (NSAlert *) alert
           returnCode: (NSModalResponse) returnCode
@@ -620,6 +622,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                contextInfo: info];
 }
 
+#if __BLOCKS__
 - (void) beginSheetModalForWindow: (NSWindow *) sheetWindow
                 completionHandler:
                         (void (^)(NSModalResponse returnCode)) handler
@@ -630,6 +633,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     didEndSelector: @selector(alertDidEnd:returnCode:contextInfo:)
                        contextInfo: 0];
 }
+#endif /* __BLOCKS__ */
 
 - (NSModalResponse) runModal {
     [_window setLevel: NSModalPanelWindowLevel];

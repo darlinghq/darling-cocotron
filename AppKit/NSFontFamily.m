@@ -117,7 +117,7 @@ static NSArray *typefacesForFamilyName(NSString *name) {
         return faces;
     NSString *substitute = substituteFamilyName(name);
     if (substitute == nil)
-        return @[];
+        return [NSArray array];
     return typefacesOfInstalledFamily(substitute);
 }
 

@@ -224,6 +224,7 @@ static NSRect circleRect(NSRect box) {
     return centeredRect(box, d, d);
 }
 
+#if __BLOCKS__
 // A filled circle: the "freestanding" images show a symbol cut out of it.
 static void filledCircleWithClearSymbol(NSRect box, void (^symbol)(NSRect inner)) {
     NSRect circle = circleRect(box);
@@ -234,6 +235,7 @@ static void filledCircleWithClearSymbol(NSRect box, void (^symbol)(NSRect inner)
     symbol(NSInsetRect(circle, NSWidth(circle) * 0.25, NSHeight(circle) * 0.25));
     [[NSGraphicsContext currentContext] restoreGraphicsState];
 }
+#endif /* __BLOCKS__ */
 
 static void stopProgressFreestanding(NSRect box) {
     filledCircleWithClearSymbol(box, ^(NSRect inner) { stopProgress(inner); });

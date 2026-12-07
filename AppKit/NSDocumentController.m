@@ -272,12 +272,13 @@ static NSString *MatchingUTICaseInsensitive(id contentTypes, NSString *uti) {
                    : nil;
 }
 
+#if __BLOCKS__
 static void EnumerateMainBundleUTIDeclarations(
         void (^block)(NSString *uti, NSArray *extensions)) {
     NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
     if (![info isKindOfClass: [NSDictionary class]])
         return;
-    for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) {
+    for (NSString *key in [NSArray arrayWithObjects: @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations", nil]) {
         id decls = [info objectForKey: key];
         if (![decls isKindOfClass: [NSArray class]])
             continue;
@@ -304,6 +305,7 @@ static void EnumerateMainBundleUTIDeclarations(
         }
     }
 }
+#endif /* __BLOCKS__ */
 
 static NSArray *BundleDeclaredUTIsForExtension(NSString *extension) {
     if ([extension length] == 0)
@@ -525,7 +527,7 @@ static NSArray *BundleDeclaredExtensionsForUTI(NSString *identifier) {
 static NSError *TypeLookupError(NSURL *url, NSInteger code) {
     return [NSError errorWithDomain: NSCocoaErrorDomain
                                code: code
-                           userInfo: url != nil ? @{NSURLErrorKey : url} : nil];
+                           userInfo: url != nil ? [NSDictionary dictionaryWithObject: url forKey: NSURLErrorKey] : nil];
 }
 
 - (NSString *) typeForContentsOfURL: (NSURL *) url error: (NSError **) error {
@@ -598,7 +600,7 @@ static NSError *TypeLookupError(NSURL *url, NSInteger code) {
 static NSError *DocumentOpenFailureError(NSURL *url) {
     return [NSError errorWithDomain: NSCocoaErrorDomain
                                code: NSFileReadUnknownError
-                           userInfo: url != nil ? @{NSURLErrorKey : url} : nil];
+                           userInfo: url != nil ? [NSDictionary dictionaryWithObject: url forKey: NSURLErrorKey] : nil];
 }
 
 // A type with no document class gives nil with the generic error, unlike a class that returns nil without one
@@ -823,6 +825,7 @@ static NSError *UntitledDocumentError(void) {
     }
 }
 
+#if __BLOCKS__
 - (void) openDocumentWithContentsOfURL: (NSURL *) url
                                display: (BOOL) display
                      completionHandler: (void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error)) completionHandler
@@ -840,6 +843,7 @@ static NSError *UntitledDocumentError(void) {
         completionHandler(document, document != nil && wasAlreadyOpen,
                           document != nil ? nil : error);
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) reopenDocumentForURL: (NSURL *) url
             withContentsOfURL: (NSURL *) contentsUL
@@ -993,6 +997,7 @@ static NSError *UntitledDocumentError(void) {
     return [types count] > 0 ? types : nil;
 }
 
+#if __BLOCKS__
 - (void) beginOpenPanel: (NSOpenPanel *) openPanel
                forTypes: (NSArray *) types
       completionHandler: (void (^)(NSInteger result)) completionHandler
@@ -1038,6 +1043,7 @@ static NSError *UntitledDocumentError(void) {
              completionHandler(result == NSModalResponseOK ? [openPanel URLs] : nil);
        }];
 }
+#endif /* __BLOCKS__ */
 
 - (NSMutableArray *) _recentDocumentPaths {
     NSFileManager *fileManager = [NSFileManager defaultManager];
@@ -1195,6 +1201,7 @@ static NSError *UntitledDocumentError(void) {
     return result;
 }
 
+#if __BLOCKS__
 // QUIRK: private AppKit SPI that takes a defaults key and an updater block. It returns an object (type encoding
 // @32@0:8@16@?24), and that object is an empty array, returned immediately. The updater is not called before the
 // method returns: it runs later, on the main thread, with an array. Not documented. Evidence: black-box observation
@@ -1218,6 +1225,7 @@ static NSError *UntitledDocumentError(void) {
     });
     return [NSArray array];
 }
+#endif /* __BLOCKS__ */
 
 - (unsigned) maximumRecentDocumentCount {
     NSString *value = [[NSUserDefaults standardUserDefaults]
