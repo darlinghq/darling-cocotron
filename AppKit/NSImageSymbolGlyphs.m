@@ -909,6 +909,7 @@ static const struct {
     { "tag", "bookmark-new-symbolic" },
     { "target", "find-location-symbolic" },
     { "terminal", "utilities-terminal-symbolic" },
+    { "terminal.fill", "utilities-terminal-symbolic" },
     { "text.alignleft", "format-justify-left-symbolic" },
     { "text.book.closed", "user-bookmarks-symbolic" },
     { "text.page", "document-new-symbolic" },
