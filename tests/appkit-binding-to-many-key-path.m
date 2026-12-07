@@ -5,6 +5,15 @@
 // binding must follow the array being replaced, an element changing and the array being mutated, and must
 // stop observing when it is unbound (Foundation refuses to observe a key path inside a plain NSArray, so
 // the binding observes the array property and the elements itself).
+//
+// What a black-box probe shows on macOS 26.1: content "items", contentObjects "items.value", contentValues
+// "items.title" and selectedObject (bound to a plain model string, "objc") bind without an exception or a log
+// line, and the pop-up button follows the array being replaced (titles Swift, C, C++), an element's title
+// changing ("Plain C"), a mutableArrayValueForKey: add (Rust) and the unbind. In the probe the selectedObject
+// "objc" matches no item after the replace, so the lists for the replace, element change and add steps end with
+// one more item titled "objc". This test binds the first three only, and for the steps the probe runs its title
+// lists are the probe's with that item set aside. The first block below is that three-binding shape. The second
+// block binds contentValues alone and is beyond macOS, see there.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -96,8 +105,13 @@ int main(void) {
         [popup release];
         [model release];
 
-        // Only contentValues is bound (the content binding does not refill the popup), and the array is nil to
-        // begin with
+        // Beyond macOS: only contentValues is bound (the content binding does not refill the popup), and the array
+        // is nil to begin with. macOS refuses this binding: a black-box probe on macOS 26.1 gives "bind
+        // contentValues -> items.title raised NSInvalidArgumentException: [<__NSArrayI 0x...>
+        // addObserver:forKeyPath:options:context:] is not supported. Key path: title" and an empty pop-up button
+        // before and after the array is replaced (there the model's array was not nil to begin
+        // with). Here the binding follows the array as in the block above; no
+        // application can depend on the exception, and this block is not a macOS contract.
         Model *second = [[Model alloc] init];
         NSPopUpButton *valuesOnly = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 120, 25) pullsDown: NO];
         [valuesOnly bind: NSContentValuesBinding toObject: second withKeyPath: @"items.title" options: nil];
