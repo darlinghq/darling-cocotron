@@ -9,6 +9,11 @@
 // The layout passes are counted by the intrinsic size reads of a view nothing else touches, made outside the window fit
 // (a pass reads the intrinsic size of every view it lays out).
 //
+// Deliberately not macOS: after an application moves only the origin of a view no constraint places, macOS lays the superview
+// out again (probe P30b on macOS 26.1, ui-dev/runs/p30b-flipped-position/p30b-out.txt lines 50-53: three origin moves, three
+// more -layout calls), where step 4 below asserts that this engine does not. A same-frame set at every display cycle makes no
+// further layout pass on macOS (lines 62-64), which is the part the steps here share.
+//
 // Build: clang -fobjc-arc -framework AppKit appkit-layout-sized-view-frame-settles.m
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
