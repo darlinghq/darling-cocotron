@@ -9,13 +9,18 @@
 //   - a host whose -layout calls [super layout] and then sets the document view's frame to its bounds always has
 //     the last word: the document view is at the host's size after the first pass and after every later one, also
 //     after the host's size changes (1188 x 1124 to 1188 x 1124.5, window content size growing by 100 points).
+// When the solver sizes the document view, no constraint places it, so its position is ambiguous (the Auto Layout
+// documentation allows any valid solution): only its size is compared then. macOS 26.7.3 gives the host 1125 points
+// for the 1124.5 high frame, so that step compares with the host's bounds.
 // Build: clang -framework AppKit appkit-layout-superview-layout-after-solve.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
 static int failures;
+static BOOL gSizeOnly;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
-#define CHECK_FRAME(step, actual, expected) do { NSRect a_ = (actual), e_ = (expected); if (!NSEqualRects(a_, e_)) { \
+#define CHECK_FRAME(step, actual, expected) do { NSRect a_ = (actual), e_ = (expected); \
+    if (gSizeOnly ? !NSEqualSizes(a_.size, e_.size) : !NSEqualRects(a_, e_)) { \
     fprintf(stderr, "FAIL line %d: structure %s mode %d step %s: %g,%g,%g,%g expected %g,%g,%g,%g\n", __LINE__, \
             gInner ? "inner" : "direct", gMode, step, a_.origin.x, a_.origin.y, a_.size.width, a_.size.height, \
             e_.origin.x, e_.origin.y, e_.size.width, e_.size.height); failures++; } } while (0)
@@ -84,6 +89,7 @@ static void runCase(int mode, BOOL innerStructure) {
     NSRect minimum = NSMakeRect(0, 0, 200, 200);
     NSRect hostSize = NSMakeRect(0, 0, 1188, 1124);
     BOOL hostWins = mode == SetInLayout;
+    gSizeOnly = !hostWins;
 
     [window layoutIfNeeded];
     CHECK_FRAME("first", [doc frame], hostWins ? hostSize : minimum);
@@ -98,7 +104,9 @@ static void runCase(int mode, BOOL innerStructure) {
     CHECK_FRAME("settled", [doc frame], hostWins ? hostSize : minimum);
 
     [doc setFrame: hostSize];
+    gSizeOnly = NO;
     CHECK_FRAME("set", [doc frame], hostSize);
+    gSizeOnly = !hostWins;
     [window layoutIfNeeded];
     CHECK_FRAME("idle", [doc frame], hostWins ? hostSize : minimum);
 
@@ -118,7 +126,8 @@ static void runCase(int mode, BOOL innerStructure) {
     frame.size.height += 0.5;
     [host setFrame: frame];
     [window layoutIfNeeded];
-    CHECK_FRAME("hostH", [doc frame], hostWins ? NSMakeRect(0, 0, 1188, 1124.5) : minimum);
+    CHECK_FRAME("hostH", [doc frame], hostWins ? [host bounds] : minimum);
+    CHECK([host frame].size.height >= 1124.5 && [host frame].size.height <= 1125);
 
     [window setContentSize: NSMakeSize(1400, 1300)];
     [window layoutIfNeeded];

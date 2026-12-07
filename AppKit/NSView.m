@@ -1896,7 +1896,8 @@ static void layoutInputsChanged(NSView *self) {
 // constraints again, so the pass that wrote the solver's frame over the one a host's -layout then set would repeat
 // at every display cycle.
 // QUIRK: a frame that the host's -layout gives such a view is not undone by a later pass (macOS 26.1,
-// MAC-EVIDENCE P22 mode 1: the document view is at the host's size after every pass, idle ones included).
+// MAC-EVIDENCE P22 mode 1: the document view is at the host's size after every pass, idle ones included; the
+// test passes on macOS 26.7.3 and Mac OS X 10.14.4, x86_64).
 // Not documented; tier 2. Test: tests/appkit-layout-superview-layout-after-solve.m
 static BOOL frameIsGivenBySolverSizedLayout(NSView *self) {
     return layoutPhaseDepth > 0 && !NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints;
