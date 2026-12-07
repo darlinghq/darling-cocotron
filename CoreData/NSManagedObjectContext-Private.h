@@ -7,7 +7,7 @@
         (NSManagedObjectID *) objectID;
 - (void) _registerObject: (NSManagedObject *) object;
 - (NSPersistentStoreCoordinator *) _coordinator;
-- (void) _performSync: (void (^)(void)) block;
+- (void) _performSync: (void (*)(void *context)) function context: (void *) context;
 - (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID;
 - (void) _markDeleted: (NSManagedObject *) object;
 - (void) _adoptChangesInserted: (NSSet *) inserted updated: (NSSet *) updated deleted: (NSSet *) deleted;
