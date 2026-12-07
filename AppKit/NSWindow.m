@@ -2116,16 +2116,27 @@ static NSArray *onScreenWindowDescriptions(void) {
     NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
 
     if (group == nil && [self _participatesInTabbing]) {
+        // The value -tabGroup returns does not change, so this is no change to
+        // observe; an observer that asks for the old value would recurse here.
         group = [[NSWindowTabGroup alloc] _initWithWindow: self];
         NS_EXTRA(NSWindow, self)->_tabGroup = group;
     }
     return group;
 }
 
+// tabGroup has no setter, so it notifies by hand and only from here.
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    if ([key isEqualToString: @"tabGroup"])
+        return NO;
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
 - (void) _setTabGroup: (NSWindowTabGroup *) group {
+    [self willChangeValueForKey: @"tabGroup"];
     [group retain];
     [NS_EXTRA(NSWindow, self)->_tabGroup release];
     NS_EXTRA(NSWindow, self)->_tabGroup = group;
+    [self didChangeValueForKey: @"tabGroup"];
 }
 
 - (BOOL) _participatesInTabbing {
@@ -3526,6 +3537,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
       which causes some platformWindow messages to be ignored. Ones that would
       crash the app.
     */
+    // Closing a tab takes it out of its group, which shows the neighbour.
+    if ([[[self tabGroup] windows] count] > 1)
+        [[self tabGroup] removeWindow: self];
     [self orderOut: nil];
 
     [NS_EXTRA(NSWindow, self)->_childWindows makeObjectsPerformSelector: @selector(_parentWindowDidClose:)
@@ -3650,6 +3664,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             [self _passKeyToFrontmostWindow];
         break;
     }
+
+    // Ordering a tab front makes it the selected one; after the switch the
+    // window is shown already, so the group does not order it a second time.
+    if (place == NSWindowAbove)
+        [NS_EXTRA(NSWindow, self)->_tabGroup setSelectedWindow: self];
 
     [self _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: appearance];

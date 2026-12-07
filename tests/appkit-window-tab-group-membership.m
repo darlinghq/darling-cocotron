@@ -48,6 +48,18 @@ static NSWindow *makeWindow(void)
 }
 @end
 
+// Counts the notifications of one key.
+@interface CountObserver : NSObject
+@property NSUInteger changes;
+@end
+
+@implementation CountObserver
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+    self.changes++;
+}
+@end
+
 int main(void)
 {
     @autoreleasepool {
@@ -149,6 +161,48 @@ int main(void)
         expect(![shown isVisible] && [hidden isVisible], "selecting a tab shows it and hides the others");
         [shown orderOut:nil];
         [hidden orderOut:nil];
+
+        // Ordering a tab in selects it.
+        NSWindow *front = makeWindow(), *back = makeWindow();
+        NSWindowTabGroup *orderGroup = [front tabGroup];
+        [orderGroup addWindow:back];
+        [front orderFront:nil];
+        [back makeKeyAndOrderFront:nil];
+        expect([orderGroup selectedWindow] == back, "ordering a tab front makes it the selected tab");
+        expect(![front isVisible] && [back isVisible], "and the tab that was shown is hidden");
+        [back orderOut:nil];
+
+        NSWindow *x = makeWindow(), *y = makeWindow();
+        [[x tabGroup] addWindow:y];
+        [y orderBack:nil];
+        expect([[x tabGroup] selectedWindow] == x, "ordering a tab back does not select it");
+        [y orderOut:nil];
+
+        // Closing a tab takes it out of its group and shows the neighbour.
+        NSWindow *closing = makeWindow(), *neighbour = makeWindow();
+        NSWindowTabGroup *closeGroup = [closing tabGroup];
+        [closeGroup addWindow:neighbour];
+        [closing orderFront:nil];
+        [closing close];
+        expect([[closeGroup windows] isEqualToArray:@[ neighbour ]], "closing a tab removes it from its group");
+        expect([closeGroup selectedWindow] == neighbour && [neighbour isVisible], "and the neighbour is selected and shown");
+        expect([closing tabbedWindows] == nil, "the closed window is on its own");
+        [neighbour orderOut:nil];
+
+        // A window announces that its tab group changed.
+        NSWindow *watched = makeWindow(), *host = makeWindow();
+        CountObserver *tabGroupObserver = [[CountObserver alloc] init];
+        [watched addObserver:tabGroupObserver forKeyPath:@"tabGroup" options:0 context:NULL];
+        [[host tabGroup] addWindow:watched];
+        expect([tabGroupObserver changes] == 1, "a window sends one tabGroup notification when it joins another group");
+        [watched removeObserver:tabGroupObserver forKeyPath:@"tabGroup"];
+
+        // Making the group on first use is no change; asking for the old value must not recurse.
+        NSWindow *fresh = makeWindow();
+        CountObserver *freshObserver = [[CountObserver alloc] init];
+        [fresh addObserver:freshObserver forKeyPath:@"tabGroup" options:NSKeyValueObservingOptionOld context:NULL];
+        expect([fresh tabGroup] != nil && [freshObserver changes] == 0, "the first -tabGroup of a window sends no notification");
+        [fresh removeObserver:freshObserver forKeyPath:@"tabGroup"];
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
