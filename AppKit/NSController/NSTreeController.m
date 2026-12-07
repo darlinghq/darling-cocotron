@@ -92,6 +92,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             triggerChangeNotificationsForDependentKey: @"selectedNodes"];
 }
 
+// QUIRK: the controller posts the changes of the keys below itself and
+// observing them leaves the controller's class alone
+// (+automaticallyNotifiesObserversForKey: is NO); selectedNodes, childrenKeyPath,
+// countKeyPath, leafKeyPath and editable stay automatic. Not documented.
+// Without it Foundation logs "KVO autonotifying only supports -set<Key>: methods
+// that return void" for -setSelectionIndexPaths: when something observes it.
+// Difference kept on purpose: macOS also posts the selection keys once when the
+// same index paths are set again; this controller posts them once per actual
+// change, so that -rearrangeObjects does not post selection changes of its own.
+// canInsert, canInsertChild and canAddChild have no setter here: for them the
+// flag only keeps the class from being replaced.
+// Evidence: black-box observation on macOS 26.1 (tier 2), probe p25 (class
+// unchanged, change counts, same-value counts); the test passes unchanged on
+// macOS 26.7.3 and Mac OS X 10.14.4 (x86_64).
+// Test: tests/appkit-treecontroller-kvo.m
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    static NSSet *manualKeys;
+    if (manualKeys == nil)
+        manualKeys = [[NSSet alloc] initWithObjects: @"selectionIndexPaths", @"selectionIndexPath", @"arrangedObjects",
+                                                     @"sortDescriptors", @"avoidsEmptySelection", @"preservesSelection",
+                                                     @"selectsInsertedObjects", @"canInsert", @"canInsertChild",
+                                                     @"canAddChild", nil];
+    if ([manualKeys containsObject: key])
+        return NO;
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
 - (id) init {
     return [self initWithContent: nil];
 }
@@ -143,13 +170,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    // The selection proxy stops observing the selected objects when it goes, and asks this
+    // controller for them: release it while the tree state is still there.
+    [_selection release];
+    _selection = nil;
     [_childrenKeyPath release];
     [_countKeyPath release];
     [_leafKeyPath release];
     [_sortDescriptors release];
     [_selectionIndexPaths release];
+    _selectionIndexPaths = nil;
     [(_NSTreeControllerNode *) _arrangedRoot _detachController];
     [_arrangedRoot release];
+    _arrangedRoot = nil;
     [super dealloc];
 }
 
@@ -190,8 +223,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setSortDescriptors: (NSArray *) descriptors {
-    [_sortDescriptors autorelease];
-    _sortDescriptors = [descriptors copy];
+    if (descriptors != _sortDescriptors && ![descriptors isEqual: _sortDescriptors]) {
+        [self willChangeValueForKey: @"sortDescriptors"];
+        [_sortDescriptors autorelease];
+        _sortDescriptors = [descriptors copy];
+        [self didChangeValueForKey: @"sortDescriptors"];
+    }
     [self rearrangeObjects];
 }
 
@@ -200,7 +237,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setAvoidsEmptySelection: (BOOL) flag {
+    if (_avoidsEmptySelection == flag)
+        return;
+    [self willChangeValueForKey: @"avoidsEmptySelection"];
     _avoidsEmptySelection = flag;
+    [self didChangeValueForKey: @"avoidsEmptySelection"];
 }
 
 - (BOOL) preservesSelection {
@@ -208,7 +249,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setPreservesSelection: (BOOL) flag {
+    if (_preservesSelection == flag)
+        return;
+    [self willChangeValueForKey: @"preservesSelection"];
     _preservesSelection = flag;
+    [self didChangeValueForKey: @"preservesSelection"];
 }
 
 - (BOOL) selectsInsertedObjects {
@@ -216,7 +261,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setSelectsInsertedObjects: (BOOL) flag {
+    if (_selectsInsertedObjects == flag)
+        return;
+    [self willChangeValueForKey: @"selectsInsertedObjects"];
     _selectsInsertedObjects = flag;
+    [self didChangeValueForKey: @"selectsInsertedObjects"];
 }
 
 - (BOOL) alwaysUsesMultipleValuesMarker {
