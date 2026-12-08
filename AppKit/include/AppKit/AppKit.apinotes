@@ -538,14 +538,48 @@ Tags:
 # Constants of the typed enums whose C names do not start with the type name
 # (and NSColorSpaceName, whose Swift names drop the "ColorSpace" suffix).
 Globals:
+- Name: NSAlignmentBinding
+  SwiftName: alignment
+- Name: NSAllowsNullArgumentBindingOption
+  SwiftName: allowsNullArgument
+- Name: NSAlternateImageBinding
+  SwiftName: alternateImage
+- Name: NSAlternateTitleBinding
+  SwiftName: alternateTitle
+- Name: NSAlwaysPresentsApplicationModalAlertsBindingOption
+  SwiftName: alwaysPresentsApplicationModalAlerts
+- Name: NSAnimationDelayBinding
+  SwiftName: animationDelay
+- Name: NSArgumentBinding
+  SwiftName: argument
+- Name: NSAttributedStringBinding
+  SwiftName: attributedString
 - Name: NSCalibratedBlackColorSpace
   SwiftName: calibratedBlack
 - Name: NSCalibratedRGBColorSpace
   SwiftName: calibratedRGB
 - Name: NSCalibratedWhiteColorSpace
   SwiftName: calibratedWhite
+- Name: NSConditionallySetsHiddenBindingOption
+  SwiftName: conditionallySetsHidden
+- Name: NSContentArrayForMultipleSelectionBinding
+  SwiftName: contentArrayForMultipleSelection
+- Name: NSContentDictionaryBinding
+  SwiftName: contentDictionary
+- Name: NSContentHeightBinding
+  SwiftName: contentHeight
+- Name: NSContentPlacementTagBindingOption
+  SwiftName: contentPlacementTag
+- Name: NSContentWidthBinding
+  SwiftName: contentWidth
+- Name: NSCriticalValueBinding
+  SwiftName: criticalValue
 - Name: NSCustomColorSpace
   SwiftName: custom
+- Name: NSDataBinding
+  SwiftName: data
+- Name: NSDeletesObjectsOnRemoveBindingsOption
+  SwiftName: deletesObjectsOnRemove
 - Name: NSDeviceBlackColorSpace
   SwiftName: deviceBlack
 - Name: NSDeviceCMYKColorSpace
@@ -554,8 +588,66 @@ Globals:
   SwiftName: deviceRGB
 - Name: NSDeviceWhiteColorSpace
   SwiftName: deviceWhite
+- Name: NSDisplayNameBindingOption
+  SwiftName: displayName
+- Name: NSDisplayPatternTitleBinding
+  SwiftName: displayPatternTitle
+- Name: NSDisplayPatternValueBinding
+  SwiftName: displayPatternValue
+- Name: NSDocumentEditedBinding
+  SwiftName: documentEdited
+- Name: NSDoubleClickArgumentBinding
+  SwiftName: doubleClickArgument
+- Name: NSExcludedKeysBinding
+  SwiftName: excludedKeys
+- Name: NSFilterPredicateBinding
+  SwiftName: filterPredicate
+- Name: NSFontBinding
+  SwiftName: font
+- Name: NSFontFamilyNameBinding
+  SwiftName: fontFamilyName
+- Name: NSFontNameBinding
+  SwiftName: fontName
+- Name: NSFontSizeBinding
+  SwiftName: fontSize
+- Name: NSHandlesContentAsCompoundValueBindingOption
+  SwiftName: handlesContentAsCompoundValue
+- Name: NSHeaderTitleBinding
+  SwiftName: headerTitle
+- Name: NSIncludedKeysBinding
+  SwiftName: includedKeys
+- Name: NSInitialKeyBinding
+  SwiftName: initialKey
+- Name: NSInitialValueBinding
+  SwiftName: initialValue
+- Name: NSInvokesSeparatelyWithArrayObjectsBindingOption
+  SwiftName: invokesSeparatelyWithArrayObjects
+- Name: NSIsIndeterminateBinding
+  SwiftName: isIndeterminate
+- Name: NSLabelBinding
+  SwiftName: label
+- Name: NSLocalizedKeyDictionaryBinding
+  SwiftName: localizedKeyDictionary
+- Name: NSManagedObjectContextBinding
+  SwiftName: managedObjectContext
+- Name: NSMaxValueBinding
+  SwiftName: maxValue
+- Name: NSMaxWidthBinding
+  SwiftName: maxWidth
+- Name: NSMaximumRecentsBinding
+  SwiftName: maximumRecents
+- Name: NSMinValueBinding
+  SwiftName: minValue
+- Name: NSMinWidthBinding
+  SwiftName: minWidth
+- Name: NSMixedStateImageBinding
+  SwiftName: mixedStateImage
 - Name: NSNamedColorSpace
   SwiftName: named
+- Name: NSOffStateImageBinding
+  SwiftName: offStateImage
+- Name: NSOnStateImageBinding
+  SwiftName: onStateImage
 - Name: NSPatternColorSpace
   SwiftName: pattern
 - Name: NSAppKitVersionNumber
@@ -570,12 +662,40 @@ Globals:
   SwiftName: normal
 - Name: NSPopUpMenuWindowLevel
   SwiftName: popUpMenu
+- Name: NSPositioningRectBinding
+  SwiftName: positioningRect
+- Name: NSPredicateBinding
+  SwiftName: predicate
+- Name: NSRecentSearchesBinding
+  SwiftName: recentSearches
+- Name: NSRepresentedFilenameBinding
+  SwiftName: representedFilename
+- Name: NSRowHeightBinding
+  SwiftName: rowHeight
 - Name: NSScreenSaverWindowLevel
   SwiftName: screenSaver
+- Name: NSSelectedIdentifierBinding
+  SwiftName: selectedIdentifier
+- Name: NSSelectedLabelBinding
+  SwiftName: selectedLabel
+- Name: NSSelectedValuesBinding
+  SwiftName: selectedValues
+- Name: NSSelectionIndexPathsBinding
+  SwiftName: selectionIndexPaths
+- Name: NSSelectorNameBindingOption
+  SwiftName: selectorName
+- Name: NSSelectsAllWhenSettingContentBindingOption
+  SwiftName: selectsAllWhenSettingContent
+- Name: NSSortDescriptorsBinding
+  SwiftName: sortDescriptors
 - Name: NSStatusWindowLevel
   SwiftName: statusBar
 - Name: NSSubmenuWindowLevel
   SwiftName: submenu
+- Name: NSTargetBinding
+  SwiftName: target
+- Name: NSTextColorBinding
+  SwiftName: textColor
 - Name: NSTornOffMenuWindowLevel
   SwiftName: tornOffMenu
 
@@ -748,6 +868,16 @@ Globals:
   AvailabilityMsg: "use 'PasteboardType.sound'"
 - Name: NSTextMovementUserInfoKey
   SwiftName: NSText.movementUserInfoKey
+- Name: NSTransparentBinding
+  SwiftName: transparent
+- Name: NSValuePathBinding
+  SwiftName: valuePath
+- Name: NSValueURLBinding
+  SwiftName: valueURL
+- Name: NSWarningValueBinding
+  SwiftName: warningValue
+- Name: NSWidthBinding
+  SwiftName: width
 - Name: NSWindowDidChangeBackingPropertiesNotification
   SwiftName: NSWindow.didChangeBackingPropertiesNotification
 - Name: NSWorkspaceDidChangeFileLabelsNotification
