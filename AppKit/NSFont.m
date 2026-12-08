@@ -727,17 +727,18 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 - (NSDictionary *) _fontTraitsAsDictionary {
     NSMutableDictionary *traitsDictionary =
             [NSMutableDictionary dictionaryWithCapacity: 4];
-    NSFontTraitMask symbolicTraits = [NSFontFamily
-            _traitsOfFont: self
-                 typeface: [NSFontFamily fontTypefaceWithName: [self fontName]]];
-    [traitsDictionary setObject: [NSNumber numberWithInt: symbolicTraits]
-                         forKey: NSFontSymbolicTrait];
-    // The weight trait is on CoreText's scale (-1 to 1, 0 for a regular face),
-    // as CoreText gives it for the font, not NSFontManager's 0 to 15.
+    // Both symbolic (NSFontSymbolicTraits / CTFontSymbolicTraits, not
+    // NSFontTraitMask) and weight (-1 to 1, not NSFontManager's 0 to 15) come
+    // from CoreText.
     CTFontRef coreTextFont = [self _coreTextFont];
     NSDictionary *coreTextTraits = coreTextFont != NULL
             ? [(NSDictionary *) CTFontCopyTraits(coreTextFont) autorelease]
             : nil;
+    NSNumber *symbolic =
+            [coreTextTraits objectForKey: (NSString *) kCTFontSymbolicTrait];
+    [traitsDictionary
+            setObject: symbolic ? symbolic : [NSNumber numberWithUnsignedInt: 0]
+               forKey: NSFontSymbolicTrait];
     NSNumber *weight = [coreTextTraits objectForKey: (NSString *) kCTFontWeightTrait];
     [traitsDictionary setObject: weight ? weight : [NSNumber numberWithDouble: 0]
                          forKey: NSFontWeightTrait];
