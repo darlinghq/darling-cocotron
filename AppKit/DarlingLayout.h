@@ -34,6 +34,10 @@ void DarlingLayoutSetLastGeneration(NSView *root, DarlingLayoutKind kind, uint64
 // caller has brought the constraints up to date first (-updateConstraintsForSubtreeIfNeeded), which may
 // itself change the inputs.
 BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind);
+// Whether the view answers now what the last layout pass over root's subtree read from it (its intrinsic size and the
+// other things a pass reads). NO when one of them answers another thing, when a pass is running or did not run to its
+// end, and when that pass read no intrinsic size from the view (the root itself, for one).
+BOOL DarlingLayoutViewAnswersAsRead(NSView *view, NSView *root);
 // Whether the view is in a subtree whose frame a layout pass is setting: the frame changes that
 // result from it are not new input.
 BOOL DarlingLayoutIsPlacing(NSView *view);
