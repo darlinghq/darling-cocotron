@@ -62,8 +62,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     while ([[self subviews] count])
         [[[self subviews] lastObject] removeFromSuperview];
 
-    if (view != nil)
+    if (view != nil) {
         [self addSubview: view];
+        [self _layoutSubview];
+    }
 }
 
 - (NSRect) availableRectForSubview {
@@ -79,9 +81,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return rect;
 }
 
-// -setFrame: goes through -setFrameSize: as well.
-- (void) setFrameSize: (NSSize) size {
-    [super setFrameSize: size];
+- (void) _layoutSubview {
+    if (NSIsEmptyRect([self bounds]))
+        return;
     if ([_toolbarItem _contentView] != nil) {
         // Fix up the item viewWe
         NSView *view = [_toolbarItem _contentView];
@@ -125,6 +127,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                             floor((NSHeight(availableRect) - NSHeight(viewRect)) / 2);
         [view setFrame: viewRect];
     }
+}
+
+// -setFrame: goes through -setFrameSize: as well.
+- (void) setFrameSize: (NSSize) size {
+    [super setFrameSize: size];
+    [self _layoutSubview];
 }
 - (NSView *) view {
     return [[self subviews] lastObject];

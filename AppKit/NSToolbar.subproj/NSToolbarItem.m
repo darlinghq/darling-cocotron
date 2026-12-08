@@ -354,6 +354,7 @@ static NSView *copyToolbarItemView(NSView *view) {
 
 - (void) _contentViewDidChange {
     [NS_EXTRA(NSToolbarItem, self)->_enclosingView setSubview: [self _contentView]];
+    [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
     [self _didChange];
 }
 
@@ -659,12 +660,14 @@ static NSView *copyToolbarItemView(NSView *view) {
                                         _labelAttributesForSizeMode: sizeMode]];
     labelSize.width += 8; // label margins
 
+    CGFloat labelHeight = labelSize.height > 0 ? labelSize.height + 4 : 0;
+
     switch (displayMode) {
     case NSToolbarDisplayModeIconOnly:
         break;
 
     case NSToolbarDisplayModeLabelOnly:
-        result.height = labelSize.height;
+        result.height = labelHeight;
         if (result.width < labelSize.width)
             result.width = labelSize.width;
         break;
@@ -672,7 +675,7 @@ static NSView *copyToolbarItemView(NSView *view) {
     case NSToolbarDisplayModeIconAndLabel:
     case NSToolbarDisplayModeDefault:
     default:
-        result.height += labelSize.height;
+        result.height += labelHeight;
         if (result.width < labelSize.width)
             result.width = labelSize.width;
         break;

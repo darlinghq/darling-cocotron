@@ -203,7 +203,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) drawRect: (NSRect) rect {
     [super drawRect: rect];
-    [_cell _wasDrawnWithFrame: rect inView: self];
+    [_cell _wasDrawnWithFrame: [self bounds] inView: self];
 }
 
 @end
