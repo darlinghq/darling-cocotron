@@ -23,7 +23,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // a transparent background; template drawing only uses their coverage). The images have the point sizes the
 // named images have on macOS 10.14.4 (black-box: -[NSImage size] of +imageNamed:); the Touch Bar images are
 // 30 points high there, with the glyph in the middle. NSSearchGlass is 14 x 14 points here (our own choice; the
-// cell scales it to the button, so only its shape matters). Test: tests/appkit-system-template-images.m
+// cell scales it to the button, so only its shape matters). macOS 26.7.3 and 10.14.4 answer nil for +imageNamed: of this
+// name (tier 2) while the search button cell of a new search field cell has an image there (15 x 15 template on 26.7.3,
+// 25 x 22 on 10.14.4); here the name is the one NSSearchFieldCell asks for. Test: tests/appkit-system-template-images.m
 // The same lookup also answers a few coloured standard images (status dots, a cloud) further down.
 
 #import <AppKit/NSBezierPath.h>
