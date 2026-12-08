@@ -76,6 +76,9 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (NSView *) _delegateCellViewForTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (NSCell *) _delegateDataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (NSCell *) _dataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL *) fromDelegate;
+- (BOOL) _drawGroupDataCellAtRow: (NSInteger) row;
+- (void) _setTextColorOfDataCell: (NSCell *) dataCell selected: (BOOL) selected;
+- (void) _willDisplayCell: (NSCell *) cell forTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row;
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
@@ -1855,6 +1858,26 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 }
 
+// A selected row keeps the normal text colour while its highlight is the grey, secondary one
+// (selectedTextColor is the colour of selected text in a text view, not of a selected row).
+- (void) _setTextColorOfDataCell: (NSCell *) dataCell selected: (BOOL) selected {
+    if (![dataCell respondsToSelector: @selector(setTextColor:)])
+        return;
+    if (selected) {
+        [(NSTextFieldCell *) dataCell
+                setDrawsBackground: NO]; // so the selection shows properly,
+                                         // dont just set the color so
+                                         // custom background works
+        [(NSTextFieldCell *) dataCell
+                setTextColor: ([self selectionHighlightStyle] !=
+                                       NSTableViewSelectionHighlightStyleNone &&
+                               [self _selectionIsEmphasized])
+                                      ? [NSColor alternateSelectedControlTextColor]
+                                      : [NSColor textColor]];
+    } else
+        [(NSTextFieldCell *) dataCell setTextColor: [NSColor textColor]];
+}
+
 - (NSCell *) preparedCellAtColumn: (NSInteger) columnNumber
                               row: (NSInteger) row
 {
@@ -1864,24 +1887,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [dataCell setControlView: self];
     [self _setObjectValueOfDataCell: dataCell column: column row: row];
 
-    if ([dataCell respondsToSelector: @selector(setTextColor:)]) {
-        // A selected row keeps the normal text colour while its highlight is the grey, secondary one
-        // (selectedTextColor is the colour of selected text in a text view, not of a selected row).
-        if ([self isRowSelected: row] ||
-            [self isColumnSelected: columnNumber]) {
-            [(NSTextFieldCell *) dataCell
-                    setDrawsBackground: NO]; // so the selection shows properly,
-                                             // dont just set the color so
-                                             // custom background works
-            [(NSTextFieldCell *) dataCell
-                    setTextColor: ([self selectionHighlightStyle] !=
-                                           NSTableViewSelectionHighlightStyleNone &&
-                                   [self _selectionIsEmphasized])
-                                          ? [NSColor alternateSelectedControlTextColor]
-                                          : [NSColor textColor]];
-        } else
-            [(NSTextFieldCell *) dataCell setTextColor: [NSColor textColor]];
-    }
+    [self _setTextColorOfDataCell: dataCell
+                         selected: [self isRowSelected: row] || [self isColumnSelected: columnNumber]];
 
     [column prepareCell: dataCell inRow: row];
 
@@ -1941,6 +1948,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (row < 0 || row >= numberOfRows)
         [NSException raise: NSInvalidArgumentException
                     format: @"invalid row in drawRow:clipRect:"];
+
+    if ([self _drawGroupDataCellAtRow: row])
+        return;
 
     for (; drawThisColumn < NSMaxRange(visibleColumns); drawThisColumn++) {
         if ([[_tableColumns objectAtIndex: drawThisColumn] isHidden])
@@ -3760,6 +3770,61 @@ static void markSubtreeNeedsDisplay(NSView *view) {
     if (fromDelegate != NULL)
         *fromDelegate = cell != nil;
     return cell != nil ? cell : [column dataCellForRow: row];
+}
+
+// A cell-based table draws a row by first asking its delegate for a cell that fills the whole row, a group cell:
+// tableView:dataCellForTableColumn:row: with no column. A delegate that gives no cell is asked once for each
+// column, as _dataCellForTableColumn:row:fromDelegate: does. Documented in NSTableViewDelegate, which also says the
+// data source and the delegate's other methods then get the nil column. Black-box observation on macOS 26.1 (a probe
+// of the public API; tests/appkit-table-group-data-cell.m): every row is asked, with or without tableView:isGroupRow:, before any
+// of its columns; the data source is asked for the value with the nil column, then willDisplayCell is sent with it;
+// the cell is drawn in the union of the frames of the row's cells (frameOfCellAtColumn:row: of the shown
+// columns, so an outline view's indentation is in it). Editing a group cell is not supported.
+- (BOOL) _drawGroupDataCellAtRow: (NSInteger) row {
+    NSCell *cell = [self _delegateDataCellForTableColumn: nil row: row];
+
+    if (cell == nil)
+        return NO;
+
+    [cell setControlView: self];
+    [self _setObjectValueOfDataCell: cell column: nil row: row];
+    [self _setTextColorOfDataCell: cell selected: [self isRowSelected: row]];
+    [self _willDisplayCell: cell forTableColumn: nil row: row];
+
+    NSRect frame = NSZeroRect;
+    BOOL haveFrame = NO;
+    NSInteger column, count = [_tableColumns count];
+
+    // The frame of a column's cell without the intercell spacing around it, as the column occupies the row (the
+    // rectangle of the column, with an outline view's indentation taken from the cell frame). macOS 10.14.4 draws
+    // the group cell across these, from the first column's edge to the last one's; macOS 26.7.3 draws it in the
+    // cell frames themselves, which differs by the spacing (0 to 10 points, the default is 3) at both ends.
+    // Where they differ Mojave's wider frame is used (tier 2, black-box probe with spacings 0, 3 and 10).
+    NSSize spacing = [self intercellSpacing];
+
+    for (column = 0; column < count; column++) {
+        NSRect cellFrame = [self frameOfCellAtColumn: column row: row];
+
+        if (NSIsEmptyRect(cellFrame))
+            continue; // a hidden column
+        cellFrame.origin.x -= floor(spacing.width / 2);
+        cellFrame.size.width += spacing.width;
+        frame = haveFrame ? NSUnionRect(frame, cellFrame) : cellFrame;
+        haveFrame = YES;
+    }
+    if (!haveFrame)
+        return YES;
+
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(frame);
+    [cell drawWithFrame: frame inView: self];
+    [NSGraphicsContext restoreGraphicsState];
+    return YES;
+}
+
+- (void) _willDisplayCell: (NSCell *) cell forTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    if ([_delegate respondsToSelector: @selector(tableView:willDisplayCell:forTableColumn:row:)])
+        [_delegate tableView: self willDisplayCell: cell forTableColumn: column row: row];
 }
 
 // Gives a cell, the delegate's or the column's, the value for its row; with no value method and no bound value that
