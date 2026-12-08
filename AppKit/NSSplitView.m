@@ -755,41 +755,36 @@ static const char forcedTranslatesKey;
     BOOL allConstrained = YES;
 
     // The split view switches its arranged subviews to constraint-based layout when it takes part in Auto Layout
-    // as a sized item (see -_isSizedByConstraints) and, besides that, when one of them already opted out or carries
-    // constraints of its own. A split view that opted out of the autoresizing mask and that no constraint names is
-    // sized by the frame its owner gives it: it arranges its subviews by frame inside that frame, because pinning
-    // them to its edges would make the subviews' own minimum sizes the split view's size, which holds an editor
-    // area built that way at 200 x 200.
-    // QUIRK: tier 2 (probe P28 on macOS 26.1, xcode-mac-requests item 18, ui-dev/runs/p28-splitviewconstraints/p28-out.txt):
-    //   - a split view that translates its mask or does not, with a plain pane (mask translated, no constraints on it),
-    //     creates no constraints and both frames are kept, also after the app sets the split view's frame again and after
-    //     the window grows ("splitTamic=1 pinned=0", lines 1-4, and "splitTamic=0 pinned=0", lines 27-30: S.constraints=0
-    //     P.constraints=0, S and P (0,0,1188,1124) at first, set and grow);
-    //   - a pane that is itself TAMIC NO with >= 200 constraints is pinned, whatever the split view's mask: 6 constraints on
-    //     the split view and 2 on the pane, with the mask translated both frames stay (0,0,1188,1124) at first, set and
-    //     grow ("splitTamic=1 pinned=1", lines 5-26), without it the unnamed split view ends 200 wide ("splitTamic=0
-    //     pinned=1", lines 31-52: (0,0,200,1124)); this is the arrangement kept below for a pane the application itself
-    //     switched. Not matched: macOS also adds the height constraints NSSplitView.PreferredSize.0 and
-    //     NSSplitView.FallbackSize.0 (== 1124, priority 250), so its height stays 1124 where the edge pins alone answer
-    //     200 (queued as an issue row, not implemented).
-    // QUIRK: tier 3 (no macOS evidence): the YES side of the gate -_isSizedByConstraints (the split view named by constraints
-    // of itself or an ancestor, or the content view of its window: P28's host never names it; the NO side is the plain-pane
-    // case above), and a pane that is TAMIC YES but carries constraints of its own (P28's constrained pane was TAMIC NO),
-    // which is taken as frame-based while the split view is not named. Probe P28b would settle both.
+    // as a sized item (see -_isSizedByConstraints) or when one of them takes part in it (it opted out of the autoresizing
+    // mask, or carries constraints of its own). A split view that opted out of the autoresizing mask, that no constraint
+    // names and whose subviews are plain is sized by the frame its owner gives it: it arranges its subviews by frame inside
+    // that frame, because pinning them to its edges would make the subviews' own minimum sizes the split view's size.
+    // QUIRK: tier 2 (black-box observation on macOS 26.1 by the contributor, and on macOS 26.7.3 with the plain pane cases
+    // of the test below): a split view that translates its mask or does not, with a plain pane (mask translated, no
+    // constraints on it), creates no constraints and both frames are kept, also after the app sets the split view's frame
+    // again and after the window grows (0 constraints on the split view and the pane, S and P (0,0,1188,1124) at first, set
+    // and grow). A pane that is itself TAMIC NO with >= 200 constraints is pinned, whatever the split view's mask: with the
+    // mask translated both frames stay, without it the unnamed split view ends 200 wide. Not matched: macOS also adds the
+    // height constraints NSSplitView.PreferredSize.0 and NSSplitView.FallbackSize.0 (== 1124, priority 250), so its height
+    // stays 1124 where the edge pins alone answer 200 (not implemented). A pane that translates its mask but carries
+    // constraints of its own in a split view that no constraint names is pinned as well (macOS 26.7.3: the split view ends
+    // 200 x 200 in the three ways a host can size it, appkit-split-view-no-translate-keeps-size.m, modes set-once, host-layout
+    // and host-setFrameSize).
     // Test: tests/appkit-split-view-no-translate-keeps-size.m
     BOOL constraintBased = ![self translatesAutoresizingMaskIntoConstraints];
-    BOOL subviewOptedOut = NO;
+    BOOL subviewTakesPart = NO;
 
     for (subview in [self _arrangedList]) {
         if ([self isSubviewCollapsed: subview])
             continue;
         [visible addObject: subview];
-        if (![subview translatesAutoresizingMaskIntoConstraints] && objc_getAssociatedObject(subview, &forcedTranslatesKey) == nil)
-            subviewOptedOut = YES;
+        if ((![subview translatesAutoresizingMaskIntoConstraints] && objc_getAssociatedObject(subview, &forcedTranslatesKey) == nil) ||
+            [[subview constraints] count] > 0)
+            subviewTakesPart = YES;
         if (![subview translatesAutoresizingMaskIntoConstraints] || [[subview constraints] count] > 0)
             constraintBased = YES;
     }
-    if (!subviewOptedOut && ![self _isSizedByConstraints])
+    if (!subviewTakesPart && ![self _isSizedByConstraints])
         constraintBased = NO;
     if (constraintBased) {
         for (subview in visible) {

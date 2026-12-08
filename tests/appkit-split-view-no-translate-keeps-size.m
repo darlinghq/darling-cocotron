@@ -3,15 +3,16 @@
 // Mirrors the structure of an IDE editor area:
 //   plain host view (sized by the window) -> NSSplitView subclass with translatesAutoresizingMaskIntoConstraints = NO
 //   -> ONE arranged subview whose content view is pinned to its edges and has width/height >= 200 minimums.
-// The host sizes the split view in one of four ways: whenever it is resized (set-once), in -layout after [super layout],
-// in -setFrameSize:, or by constraints that pin the split view to the host's edges. In every way the split view ends at
-// the host's size, the pane is framed to the split view's bounds and the content to the pane's bounds, also after the host
-// grows and shrinks, and the layout settles (no further host layout passes).
-// The pane there holds the content's constraints, so it is a TAMIC YES pane with constraints of its own, taken as frame-based
-// while the split view is named by nothing: tier 3, no macOS evidence (probe P28b would settle it, with the gate
-// -_isSizedByConstraints). runPlain below mirrors probe P28 on macOS 26.1 (xcode-mac-requests item 18,
-// ui-dev/runs/p28-splitviewconstraints/p28-out.txt), tier 2: with a plain pane the split view creates no constraints and
-// both frames are kept; a pane that is TAMIC NO with minimums is pinned and the unnamed split view ends at width 200.
+// The host sizes the split view in one of five ways: whenever it is resized (set-once), in -layout after [super layout],
+// in -setFrameSize:, or by constraints that pin the split view to the host's edges (made at once or in the host's
+// -updateConstraints). The pane there holds the content's constraints, so it takes part in Auto Layout and is pinned. Observed on
+// macOS 26.7.3 (x86_64) with this program, which prints no failure there: a split view that no constraint names ends at the
+// 200 x 200 minimum when the host sizes it by frame (set-once, -setFrameSize:), and a host that frames it in its own -layout keeps
+// the split view at that frame while the pane stays at 200 x 200; a split view named by constraints ends at the host's size,
+// with the pane and the content, also after the host grows and shrinks; in every way the layout settles (no further host
+// layout passes). runPlain below is the plain pane case, which keeps both frames, tier 2 (probe P28 on macOS 26.1 by the
+// contributor, and this program on macOS 26.7.3): with a plain pane the split view creates no constraints and both frames are
+// kept; a pane that is TAMIC NO with minimums is pinned and the unnamed split view ends at width 200.
 // Build: clang -framework AppKit appkit-split-view-no-translate-keeps-size.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -114,21 +115,25 @@ static void runCase(int mode, const char *name) {
 
     [window layoutIfNeeded];
     // The arrangement the split view chose: constraint-based when constraints name it, frame-based otherwise.
+    if ([pane translatesAutoresizingMaskIntoConstraints])
+        fprintf(stderr, "FAIL mode %s: the pane carries constraints of its own and is frame-based\n", name), failures++;
+    NSRect floor = NSMakeRect(0, 0, 200, 200);
     BOOL named = mode == ModeConstrained || mode == ModeConstrainedInUpdate;
-    if ([pane translatesAutoresizingMaskIntoConstraints] == named)
-        fprintf(stderr, "FAIL mode %s: the pane is %s although the split view is %s\n", name,
-                named ? "frame-based" : "constraint-based", named ? "named by constraints" : "not named by any constraint"), failures++;
-    CHECK_FRAME("split", [split frame], size1);
-    CHECK_FRAME("pane", [pane frame], size1);
+    // What macOS 26.7.3 gives: the host's size when constraints name the split view; the minimum when the host sizes it by
+    // frame, except that a split view the host frames in -layout keeps that frame (its pane stays at the minimum).
+    NSRect splitExpected = named || mode == ModeLayout ? size1 : floor;
+    NSRect paneExpected = named ? size1 : floor;
+    CHECK_FRAME("split", [split frame], splitExpected);
+    CHECK_FRAME("pane", [pane frame], paneExpected);
     if (checkContent)
-        CHECK_FRAME("content", [content frame], size1);
+        CHECK_FRAME("content", [content frame], paneExpected);
 
     int settled = host->layoutCalls;
     for (int i = 0; i < 5; i++)
         [window layoutIfNeeded];
     if (host->layoutCalls != settled)
         fprintf(stderr, "FAIL mode %s: layout does not settle (%d host passes after settling)\n", name, host->layoutCalls - settled), failures++;
-    CHECK_FRAME("settled split", [split frame], size1);
+    CHECK_FRAME("settled split", [split frame], splitExpected);
 
     // The host grows, then shrinks (the new size stays above the content's 200 point minimum).
     NSRect size2 = NSMakeRect(0, 0, 1288, 1224);
@@ -136,20 +141,24 @@ static void runCase(int mode, const char *name) {
     if (mode == ModeOnce)
         [split setFrame: size2];
     [window layoutIfNeeded];
-    CHECK_FRAME("grown split", [split frame], size2);
-    CHECK_FRAME("grown pane", [pane frame], size2);
+    splitExpected = named || mode == ModeLayout ? size2 : floor;
+    paneExpected = named ? size2 : floor;
+    CHECK_FRAME("grown split", [split frame], splitExpected);
+    CHECK_FRAME("grown pane", [pane frame], paneExpected);
     if (checkContent)
-        CHECK_FRAME("grown content", [content frame], size2);
+        CHECK_FRAME("grown content", [content frame], paneExpected);
 
     NSRect size3 = NSMakeRect(0, 0, 640, 480);
     [host setFrame: size3];
     if (mode == ModeOnce)
         [split setFrame: size3];
     [window layoutIfNeeded];
-    CHECK_FRAME("shrunk split", [split frame], size3);
-    CHECK_FRAME("shrunk pane", [pane frame], size3);
+    splitExpected = named || mode == ModeLayout ? size3 : floor;
+    paneExpected = named ? size3 : floor;
+    CHECK_FRAME("shrunk split", [split frame], splitExpected);
+    CHECK_FRAME("shrunk pane", [pane frame], paneExpected);
     if (checkContent)
-        CHECK_FRAME("shrunk content", [content frame], size3);
+        CHECK_FRAME("shrunk content", [content frame], paneExpected);
 
     [window close];
 }
