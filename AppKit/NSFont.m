@@ -20,7 +20,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontFamily.h>
-#import <AppKit/NSFontManager.h>
 #import <AppKit/NSFontTypeface.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSRaise.h>
@@ -728,8 +727,9 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 - (NSDictionary *) _fontTraitsAsDictionary {
     NSMutableDictionary *traitsDictionary =
             [NSMutableDictionary dictionaryWithCapacity: 4];
-    NSFontTraitMask symbolicTraits =
-            [[NSFontManager sharedFontManager] traitsOfFont: self];
+    NSFontTraitMask symbolicTraits = [NSFontFamily
+            _traitsOfFont: self
+                 typeface: [NSFontFamily fontTypefaceWithName: [self fontName]]];
     [traitsDictionary setObject: [NSNumber numberWithInt: symbolicTraits]
                          forKey: NSFontSymbolicTrait];
     // The weight trait is on CoreText's scale (-1 to 1, 0 for a regular face),

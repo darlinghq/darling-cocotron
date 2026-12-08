@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // family name = "Courier", typeface name = "Courier Bold", trait name = "Bold"
 // -[NSFont fontName] returns a typeface name
 
+@class NSFont;
 @class NSFontTypeface;
 
 @interface NSFontFamily : NSObject {
@@ -54,4 +55,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) typefaces;
 
 + (NSFontTraitMask) _traitsForCoreTextSymbolicTraits: (uint32_t) symbolic;
+// The traits of a typeface, or, for a font that no installed family lists (typeface nil), those CoreText reports for it.
++ (NSFontTraitMask) _traitsOfFont: (NSFont *) font typeface: (NSFontTypeface *) typeface;
 @end

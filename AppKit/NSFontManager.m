@@ -18,7 +18,6 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <objc/runtime.h>
-#import <CoreText/CTFont.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSFont.h>
@@ -315,25 +314,11 @@ static Class _fontPanelFactory;
     return 5; // default to the normal weight
 }
 
-// Traits for a font whose typeface was already looked up; fonts outside any installed family still
-// expose symbolic traits through CoreText.
-static NSFontTraitMask traitsOfFontAndTypeface(NSFont *font,
-                                               NSFontTypeface *typeface)
-{
-    if (typeface != nil)
-        return [typeface traits];
-    if (font == nil)
-        return 0;
-
-    return [NSFontFamily _traitsForCoreTextSymbolicTraits:
-                    CTFontGetSymbolicTraits((CTFontRef) font)];
-}
-
 - (NSFontTraitMask) traitsOfFont: (NSFont *) font {
     NSFontTypeface *typeface =
             [NSFontFamily fontTypefaceWithName: [font fontName]];
 
-    return traitsOfFontAndTypeface(font, typeface);
+    return [NSFontFamily _traitsOfFont: font typeface: typeface];
 }
 
 - (NSString *) localizedNameForFamily: (NSString *) family
@@ -552,7 +537,7 @@ static const char NSFontManagerEnabledKey;
     NSFontFamily *family =
             [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
-    NSFontTraitMask traits = traitsOfFontAndTypeface(font, typeface);
+    NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
 
     if (addTraits & NSItalicFontMask) {
         traits |= NSItalicFontMask;
@@ -584,7 +569,7 @@ static const char NSFontManagerEnabledKey;
     NSFontFamily *family =
             [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
-    NSFontTraitMask traits = traitsOfFontAndTypeface(font, typeface);
+    NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
     NSFontTraitMask originalTraits = traits;
     NSFontTypeface *newface;
 
@@ -622,7 +607,7 @@ static const char NSFontManagerEnabledKey;
     // Look up by font name so unlisted fonts do not invent a bogus family.
     NSFontFamily *family = [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
-    NSFontTraitMask traits = traitsOfFontAndTypeface(font, typeface);
+    NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
     if ((traits & trait) == 0)
         return font; // it has none of these traits already
     traits &= ~trait; // remove the traits
@@ -661,7 +646,7 @@ static const char NSFontManagerEnabledKey;
     NSFontFamily *fontFamily =
             [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [fontFamily typefaceWithName: [font fontName]];
-    NSFontTraitMask traits = traitsOfFontAndTypeface(font, typeface);
+    NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
     return [self fontWithFamily: family
                          traits: traits
                          weight: 5

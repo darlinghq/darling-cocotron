@@ -149,6 +149,15 @@ static NSMutableDictionary *familyByTypefaceName = nil;
     return traits;
 }
 
++ (NSFontTraitMask) _traitsOfFont: (NSFont *) font typeface: (NSFontTypeface *) typeface {
+    if (typeface != nil)
+        return [typeface traits];
+    if (font == nil)
+        return 0;
+
+    return [self _traitsForCoreTextSymbolicTraits: CTFontGetSymbolicTraits((CTFontRef) font)];
+}
+
 + (NSArray *) allFontFamilyNames {
     NSMutableArray *result = [NSMutableArray new];
     NSArray *families = [self fontFamilies];

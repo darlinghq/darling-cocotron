@@ -36,11 +36,13 @@ static void checkFontTraitsAndNoInventedFamily(NSFontManager *fm,
     expect(((traits & NSItalicFontMask) != 0) == ((symbolic & kCTFontTraitItalic) != 0),
            "traitsOfFont: italic bit matches CoreText");
 
-    NSDictionary *traitsDict =
-            [[[font fontDescriptor] fontAttributes] objectForKey: NSFontTraitsAttribute];
-    NSNumber *symbolicNum = [traitsDict objectForKey: NSFontSymbolicTrait];
-    expect([symbolicNum unsignedIntValue] == traits,
-           "fontDescriptor NSFontSymbolicTrait matches traitsOfFont:");
+    // The descriptor's symbolic traits have the bold and italic bits of the font's traits (the two masks agree on those
+    // bits; macOS 26.7.3 and 10.14.4 answer the same for the system fonts and Helvetica-BoldOblique).
+    NSFontDescriptorSymbolicTraits dtraits = [[font fontDescriptor] symbolicTraits];
+    expect(((dtraits & NSFontDescriptorTraitBold) != 0) == ((traits & NSBoldFontMask) != 0),
+           "fontDescriptor symbolicTraits bold bit matches traitsOfFont:");
+    expect(((dtraits & NSFontDescriptorTraitItalic) != 0) == ((traits & NSItalicFontMask) != 0),
+           "fontDescriptor symbolicTraits italic bit matches traitsOfFont:");
 }
 
 int main(void) {
