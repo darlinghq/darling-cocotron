@@ -1343,7 +1343,7 @@ static BOOL windowCountsInOrderedWindows(NSWindow *window) {
     for (NSNumber *number in numbers) {
         NSWindow *window = [self windowWithWindowNumber: [number integerValue]];
 
-        if (windowCountsInOrderedWindows(window) && [window isVisible])
+        if (windowCountsInOrderedWindows(window) && [window isVisible] && ![window isMiniaturized])
             [result addObject: window];
     }
 
