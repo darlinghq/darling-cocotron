@@ -153,16 +153,18 @@ int main(void) {
             else if ([entry isEqualToString: @"note:didMove"])
                 moveCount++;
         }
-        expectTrue(resizeCount == 1 && moveCount == 1,
-                   "Wayland-ordered compositor fullscreen posts DidResize and DidMove once each");
+        // macOS 10.14.4 and 26.7.3 (black-box, public API): entering full screen posts WillEnter, one DidResize
+        // and DidEnter, and no DidMove although the origin changes with the size.
+        expectTrue(resizeCount == 1 && moveCount == 0,
+                   "compositor fullscreen posts DidResize once and no DidMove");
 
+        NSUInteger willEnterIdx = [log_ indexOfObject: @"note:willEnter"];
         NSUInteger resizeIdx = [log_ indexOfObject: @"note:didResize"];
-        NSUInteger moveIdx = [log_ indexOfObject: @"note:didMove"];
         NSUInteger didEnterIdx = [log_ indexOfObject: @"note:didEnter"];
-        expectTrue(resizeIdx != NSNotFound && moveIdx != NSNotFound && didEnterIdx != NSNotFound,
-                   "combined move+resize posts DidResize, DidMove, and DidEnter");
-        expectTrue(resizeIdx < moveIdx && moveIdx < didEnterIdx,
-                   "notification order is DidResize -> DidMove -> DidEnter");
+        expectTrue(willEnterIdx != NSNotFound && resizeIdx != NSNotFound && didEnterIdx != NSNotFound,
+                   "combined move+resize posts WillEnter, DidResize and DidEnter");
+        expectTrue(willEnterIdx < resizeIdx && resizeIdx < didEnterIdx,
+                   "notification order is WillEnter -> DidResize -> DidEnter");
 
         // Compositor-initiated fullscreen exit with in-window menu bar active.
         [log_ removeAllObjects];
@@ -179,15 +181,16 @@ int main(void) {
                    "windowed frame is restored without menu-bar resize clobber");
         expectTrue(NSEqualRects(observer->frameAtDidExit, windowedFrame),
                    "window has restored frame when DidExit fires");
-        expectTrue([log_ containsObject: @"note:didMove"] && [log_ containsObject: @"note:didExit"],
-                   "compositor fullscreen exit posts DidMove and DidExit");
+        expectTrue([log_ containsObject: @"note:didResize"] && ![log_ containsObject: @"note:didMove"] &&
+                           [log_ containsObject: @"note:didExit"],
+                   "compositor fullscreen exit posts DidResize and DidExit, and no DidMove");
 
-        // Miniaturized window must suppress move notifications.
+        // A miniaturized window still reports a move (macOS 10.14.4 and 26.7.3, black-box, public API).
         [log_ removeAllObjects];
         window.fakeMiniaturized = YES;
         [window platformWindow: nil frameChanged: NSMakeRect(10, 10, 640, 422) didSize: NO];
-        expectTrue(![log_ containsObject: @"note:didMove"],
-                   "miniaturized window suppresses DidMove on platformWindow:frameChanged:didSize:NO");
+        expectTrue([log_ containsObject: @"note:didMove"],
+                   "miniaturized window posts DidMove on platformWindow:frameChanged:didSize:NO");
         window.fakeMiniaturized = NO;
 
         // Resize before didChangeFullScreen:YES (X11 ordering) re-syncs unclamped frame from platformWindow.

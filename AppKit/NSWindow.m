@@ -5347,23 +5347,16 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [NS_EXTRA(NSWindow, self)->_drawers makeObjectsPerformSelector: @selector(parentWindowDidChangeFrame:)
                               withObject: self];
 
-    BOOL didMove = !NSEqualSizes(moved, NSZeroSize);
-    BOOL notifyMove = ![self isMiniaturized] && (!didSize || didMove);
-    if (didSize || notifyMove)
-        [self saveFrameUsingName: _autosaveFrameName];
-
+    // A change of size is reported as a resize alone, also when the origin moved with it, and a change of origin as a
+    // move (black-box observation of the notifications on macOS 10.14.4 and 26.7.3, also when entering and leaving
+    // full screen); a window that is miniaturized still reports a move.
     if (didSize) {
         // Don't redraw everything unless we really have to.
         [_backgroundView setFrameSize: _frame.size];
         [_backgroundView setNeedsDisplay: YES];
         [self resetCursorRects];
+        [self saveFrameUsingName: _autosaveFrameName];
         [self postNotificationName: NSWindowDidResizeNotification];
-    }
-
-    if (notifyMove)
-        [self postNotificationName: NSWindowDidMoveNotification];
-
-    if (didSize) {
         if (NS_EXTRA(NSWindow, self)->_fullScreenTransition != FullScreenIdle) {
             NS_EXTRA(NSWindow, self)->_fullScreenSized = YES;
             [self _updateOpenGLContextsForFullScreenChange];
@@ -5372,6 +5365,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
             [self _updateOpenGLContextsForFullScreenChange];
             [self _postPendingFullScreenNotification];
         }
+    } else {
+        [self saveFrameUsingName: _autosaveFrameName];
+        [self postNotificationName: NSWindowDidMoveNotification];
     }
 }
 
