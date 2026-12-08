@@ -607,25 +607,26 @@ static int untitled_document_number = 0;
                             error: error];
 }
 
+// https://developer.apple.com/documentation/appkit/nsdocument/read(from:oftype:)-22v3a
+// For 10.3 compatibility, invokes -readFromFile:ofType: when that method is overridden and the URL uses the file: scheme;
+// otherwise creates an NSFileWrapper with -initWithURL:options:error: and passes a non-nil wrapper to -readFromFileWrapper:ofType:error:.
 - (BOOL) readFromURL: (NSURL *) url
               ofType: (NSString *) type
                error: (NSError **) error
 {
-    if ([url isFileURL]) {
-        if ([self _isSelectorOverridden: @selector(readFromFile:ofType:)]) {
-            return [self readFromFile: [url path] ofType: type];
-        } else {
+    if ([url isFileURL] && [self _isSelectorOverridden: @selector(readFromFile:ofType:)])
+        return [self readFromFile: [url path] ofType: type];
 
-            NSFileWrapper *fileWrapper = [[[NSFileWrapper alloc]
-                    initWithPath: [url path]] autorelease];
+    NSFileWrapper *fileWrapper = [[[NSFileWrapper alloc]
+            initWithURL: url
+                options: 0
+                  error: error] autorelease];
+    if (fileWrapper == nil)
+        return NO;
 
-            return [self readFromFileWrapper: fileWrapper
-                                      ofType: type
-                                       error: error];
-        }
-    }
-
-    return NO;
+    return [self readFromFileWrapper: fileWrapper
+                              ofType: type
+                               error: error];
 }
 
 - (BOOL) revertToContentsOfURL: (NSURL *) url
