@@ -938,6 +938,8 @@ static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
               ofView: (NSView *) controlView
         untilMouseUp: (BOOL) flag
 {
+    if (!NSIsEmptyRect(cellFrame))
+        _lastDrawRect = cellFrame;
     NSPoint startPoint = [event locationInWindow];
     NSInteger segmentUnderMouse =
             [self _segmentForPoint: [controlView convertPoint: startPoint

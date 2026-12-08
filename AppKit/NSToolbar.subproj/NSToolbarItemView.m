@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSSize) _labelSize;
 - (BOOL) _sizeFollowsView;
 - (NSSize) _viewSize;
+- (NSView *) _contentView;
 @end
 
 @interface NSToolbar (private)
@@ -61,8 +62,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     while ([[self subviews] count])
         [[[self subviews] lastObject] removeFromSuperview];
 
-    if (view != nil)
+    if (view != nil) {
         [self addSubview: view];
+        [self _layoutSubview];
+    }
 }
 
 - (NSRect) availableRectForSubview {
@@ -78,12 +81,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return rect;
 }
 
-// -setFrame: goes through -setFrameSize: as well.
-- (void) setFrameSize: (NSSize) size {
-    [super setFrameSize: size];
-    if ([_toolbarItem view] != nil) {
+- (void) _layoutSubview {
+    if (NSIsEmptyRect([self bounds]))
+        return;
+    if ([_toolbarItem _contentView] != nil) {
         // Fix up the item viewWe
-        NSView *view = [_toolbarItem view];
+        NSView *view = [_toolbarItem _contentView];
         // Center the subview within the bounds
         NSRect availableRect = [self availableRectForSubview];
         NSRect viewRect = [view frame];
@@ -127,6 +130,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [view setFrame: viewRect];
     }
 }
+
+// -setFrame: goes through -setFrameSize: as well.
+- (void) setFrameSize: (NSSize) size {
+    [super setFrameSize: size];
+    [self _layoutSubview];
+}
 - (NSView *) view {
     return [[self subviews] lastObject];
 }
@@ -135,7 +144,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // content size changes (a pop-up button shows a longer title, for example).
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
     [super _subviewIntrinsicContentSizeDidChange: subview];
-    if (subview == [_toolbarItem view] && [_toolbarItem _sizeFollowsView])
+    if (subview == [_toolbarItem _contentView] && [_toolbarItem _sizeFollowsView])
         [[_toolbarItem toolbar] _itemViewIntrinsicSizeDidChange: _toolbarItem];
 }
 
