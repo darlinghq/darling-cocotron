@@ -4781,8 +4781,11 @@ static CGFloat backingScaleFactor(NSView *view) {
     // -needsLayout of the view and its superview does not change. Not documented. Evidence: black-box
     // observation on macOS 26.7.3 and 10.14.4 (tier 2, MAC-EVIDENCE V619).
     // Test: tests/appkit-view-invalidate-intrinsic-size.m (flags after invalidation)
-    if (![self translatesAutoresizingMaskIntoConstraints])
+    if (![self translatesAutoresizingMaskIntoConstraints]) {
+        if (!NS_EXTRA(NSView, self)->_needsUpdateConstraints)
+            NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = YES;
         NS_EXTRA(NSView, self)->_needsUpdateConstraints = YES;
+    }
     // Not an input change of its own: the next pass over the tree reads the size again and is skipped when it
     // is what the last pass used, as it is for a label that gets a text of the same width.
     NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutIntrinsicSizeInvalidated();
@@ -5085,6 +5088,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 
 - (void) setNeedsUpdateConstraints: (BOOL) flag {
     NS_EXTRA(NSView, self)->_needsUpdateConstraints = flag;
+    NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
     if (flag) {
         NS_EXTRA(NSView, self)->_needsLayout = YES;
         layoutInputsChanged(self);
@@ -5127,6 +5131,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     }
     if (NS_EXTRA(NSView, self)->_needsUpdateConstraints) {
         NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
+        NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
         [self updateConstraints];
     }
 }
@@ -5149,14 +5154,32 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     }
 }
 
-- (BOOL) _subtreeNeedsUpdateConstraints {
-    if (NS_EXTRA(NSView, self)->_needsUpdateConstraints)
-        return YES;
-    for (NSView *child in _subviews) {
-        if ([child _subtreeNeedsUpdateConstraints])
-            return YES;
+// Whether a view of the subtree needs its constraints updated, after dropping the updates that the pass which began at
+// generation `passStart` asked for by invalidating the intrinsic size of a view to what the pass had read from it:
+// the update before that pass ran with this size, so it would only start the pass again (a host whose -layout
+// invalidates its intrinsic size and whose -updateConstraints asks for a layout is one such loop).
+- (BOOL) _subtreeNeedsUpdateConstraintsAfterPassAt: (uint64_t) passStart inPassOver: (NSView *) root {
+    BOOL needs = NO;
+    // The check below calls into the application, which may change the subviews.
+    NSArray *children = [_subviews copy];
+    @try {
+        for (NSView *child in children) {
+            if ([child superview] == self && [child _subtreeNeedsUpdateConstraintsAfterPassAt: passStart inPassOver: root])
+                needs = YES;
+        }
+    } @finally {
+        [children release];
     }
-    return NO;
+    if (!NS_EXTRA(NSView, self)->_needsUpdateConstraints)
+        return needs;
+    uint64_t invalidatedAt = NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt;
+    if (NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize && invalidatedAt > passStart &&
+        DarlingLayoutViewAnswersAsRead(self, root) && NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt == invalidatedAt) {
+        NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
+        NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
+        return needs;
+    }
+    return YES;
 }
 
 // A pass can invalidate constraints: a view's -layout may change what its intrinsic size depends on
@@ -5187,7 +5210,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
         } @finally {
             --layoutPhaseDepth;
         }
-        if (![self _subtreeNeedsUpdateConstraints])
+        if (![self _subtreeNeedsUpdateConstraintsAfterPassAt: generation inPassOver: self])
             break;
     }
     DarlingLayoutSetLastGeneration(self, DarlingLayoutKindLayout, generation);

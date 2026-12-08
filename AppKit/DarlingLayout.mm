@@ -177,6 +177,22 @@ public:
         return intrinsicSizesKnown && !busy && unchangedSince(view, since);
     }
 
+    enum Answer { Unseen, Same, Changed };
+    // What the view's intrinsic size and the other things the last pass read from it are now, against what the pass
+    // read. Unseen when the pass read no intrinsic size from it (the root of a pass, a view whose size nothing asks
+    // for). Changed when it answers another thing, and also while a pass is running or when the last one did not run
+    // to its end: nothing is known then.
+    Answer answerOf(NSView *view) {
+        auto found = geometry.find(view);
+        if (found == geometry.end())
+            return Unseen;
+        if (!intrinsicSizesKnown || busy)
+            return Changed;
+        if (!found->second.reads.intrinsic)
+            return Unseen;
+        return readsUnchanged(view, found->second.reads) ? Same : Changed;
+    }
+
 private:
     Mode mode;
     kiwi::Solver solver;
@@ -254,6 +270,32 @@ private:
         required.clear(); soft.clear(); rootSize.clear(); optional.clear();
     }
 
+    // Whether the view still answers what the last pass read from it (nothing, if the pass did not use it).
+    static bool readsUnchanged(NSView *view, const ViewReads &read) {
+        if (read.intrinsic) {
+            NSSize now = [view _intrinsicContentSizeForLayout];
+            if (now.width != read.intrinsicSize.width || now.height != read.intrinsicSize.height)
+                return false;
+            // A button's default hugging priority follows its bezel and image, which are invalidated, not set.
+            for (int axis = 0; axis < 2; ++axis)
+                if ([view contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)axis] != read.hugging[axis] ||
+                    [view contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)axis] !=
+                            read.compression[axis])
+                    return false;
+        }
+        if (read.insets) {
+            NSEdgeInsets now = [view alignmentRectInsets];
+            if (now.top != read.alignmentInsets.top || now.left != read.alignmentInsets.left ||
+                now.bottom != read.alignmentInsets.bottom || now.right != read.alignmentInsets.right)
+                return false;
+        }
+        if (read.firstBaseline && [view firstBaselineOffsetFromTop] != read.firstBaselineOffset)
+            return false;
+        if (read.lastBaseline && [view lastBaselineOffsetFromBottom] != read.lastBaselineOffset)
+            return false;
+        return true;
+    }
+
     bool unchangedSince(NSView *view, uint64_t since) {
         if ([view _intrinsicInvalidatedAt] > since) {
             auto found = geometry.find(view);
@@ -274,26 +316,7 @@ private:
                     now.size.width != read.applied.size.width || now.size.height != read.applied.size.height)
                     return false;
             }
-            if (read.intrinsic) {
-                NSSize now = [view _intrinsicContentSizeForLayout];
-                if (now.width != read.intrinsicSize.width || now.height != read.intrinsicSize.height)
-                    return false;
-                // A button's default hugging priority follows its bezel and image, which are invalidated, not set.
-                for (int axis = 0; axis < 2; ++axis)
-                    if ([view contentHuggingPriorityForOrientation:(NSLayoutConstraintOrientation)axis] != read.hugging[axis] ||
-                        [view contentCompressionResistancePriorityForOrientation:(NSLayoutConstraintOrientation)axis] !=
-                                read.compression[axis])
-                        return false;
-            }
-            if (read.insets) {
-                NSEdgeInsets now = [view alignmentRectInsets];
-                if (now.top != read.alignmentInsets.top || now.left != read.alignmentInsets.left ||
-                    now.bottom != read.alignmentInsets.bottom || now.right != read.alignmentInsets.right)
-                    return false;
-            }
-            if (read.firstBaseline && [view firstBaselineOffsetFromTop] != read.firstBaselineOffset)
-                return false;
-            if (read.lastBaseline && [view lastBaselineOffsetFromBottom] != read.lastBaselineOffset)
+            if (!readsUnchanged(view, read))
                 return false;
         }
         NSArray *children = [view subviews];
@@ -970,6 +993,11 @@ BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind) {
         return YES;
     engines->generations[kind] = current;
     return NO;
+}
+
+BOOL DarlingLayoutViewAnswersAsRead(NSView *view, NSView *root) {
+    _NSViewLayoutEngines *engines = layoutEngines(root, false);
+    return engines != nil && engines->layout != nullptr && engines->layout->answerOf(view) == Engine::Same;
 }
 
 NSSize DarlingLayoutFittingSize(NSView *root) {
