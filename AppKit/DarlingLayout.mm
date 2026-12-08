@@ -6,6 +6,7 @@
 #import <Foundation/NSException.h>
 #import <objc/runtime.h>
 #include "third_party/kiwi/kiwi.h"
+#include "DarlingLayoutCatch.h"
 #include <map>
 #include <set>
 #include <vector>
@@ -262,8 +263,9 @@ private:
             if (read.lastBaseline && [view lastBaselineOffsetFromBottom] != read.lastBaselineOffset)
                 return false;
         }
-        for (NSView *child in [view subviews])
-            if (!unchangedSince(child, since))
+        NSArray *children = [view subviews];
+        for (NSUInteger i = 0; i < [children count]; i++)
+            if (!unchangedSince([children objectAtIndex:i], since))
                 return false;
         return true;
     }
@@ -281,12 +283,15 @@ private:
         seen.insert(view);
         traversal.push_back(view);
         [constraints addObjectsFromArray:[view constraints]];
-        for (NSLayoutGuide *guide in [view layoutGuides]) {
+        NSArray *viewGuides = [view layoutGuides];
+        for (NSUInteger i = 0; i < [viewGuides count]; i++) {
+            NSLayoutGuide *guide = [viewGuides objectAtIndex:i];
             geometry.emplace(guide, Geometry());
             seen.insert(guide);
             guides.push_back(guide);
         }
-        for (NSView *child in [view subviews]) collect(child);
+        NSArray *children = [view subviews];
+        for (NSUInteger i = 0; i < [children count]; i++) collect([children objectAtIndex:i]);
     }
 
     // Maps a rectangle in the root's coordinates to the solver's.
@@ -512,7 +517,8 @@ private:
             add(g.width >= 0.0); add(g.height >= 0.0);
         }
         generatedOwner = nil;
-        for (NSLayoutConstraint *constraint in constraints) {
+        for (NSUInteger i = 0; i < [constraints count]; i++) {
+            NSLayoutConstraint *constraint = [constraints objectAtIndex:i];
             if (![constraint isActive]) continue;
             double priority = [constraint priority];
             if (!std::isfinite(priority) || priority <= 0 || priority > NSLayoutPriorityRequired)
@@ -586,7 +592,7 @@ private:
             solver.removeConstraint(entry->second);
             entry = installed.erase(entry);
         }
-        try {
+        bool added = DarlingLayoutUnlessUnsatisfiable([&] {
             for (const std::vector<Item> *items : {&required, &soft}) {
                 for (const Item &item : *items) {
                     if (installed.count(item.key) || broken.count(item.key)) continue;
@@ -594,9 +600,9 @@ private:
                     installed.emplace(item.key, item.constraint);
                 }
             }
-        } catch (const kiwi::UnsatisfiableConstraint &) {
+        });
+        if (!added)
             return false;
-        }
         if (mode == LayoutMode) {
             Geometry &g = geometry.at(root);
             if (!editing) {
@@ -644,9 +650,7 @@ private:
         scratchRootSize = [root bounds].size;
         for (const Item &item : required) scratchRequired.emplace(item.key, item.constraint);
         auto addRequired = [&](const kiwi::Constraint &constraint, const Item *item) {
-            try {
-                solver.addConstraint(constraint);
-            } catch (const kiwi::UnsatisfiableConstraint &) {
+            if (!DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(constraint); })) {
                 // The root's size is added first, to an empty solver: only a constraint of the item can conflict.
                 broken.emplace(item->key, constraint);
                 auto known = previouslyBroken.find(item->key);
@@ -820,9 +824,11 @@ NSSize DarlingLayoutFittingSize(NSView *root) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::FitMode, &temporary);
     NSSize result = NSZeroSize;
-    try { engine->fit(root, NSZeroSize, NSLayoutPriorityFittingSizeCompression, false, &result); }
-    catch (const std::exception &error) {
-        NSLog(@"Unable to simultaneously satisfy constraints: %s", error.what());
+    std::string message;
+    if (!DarlingLayoutUnlessException([&] {
+            engine->fit(root, NSZeroSize, NSLayoutPriorityFittingSizeCompression, false, &result);
+        }, &message)) {
+        NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
         result = NSZeroSize;
     }
     if (temporary) delete engine;
@@ -833,10 +839,9 @@ NSSize DarlingLayoutFittingSize(NSView *root) {
 void DarlingLayoutSubtree(NSView *root) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::LayoutMode, &temporary);
-    try { engine->layout(root); }
-    catch (const std::exception &error) {
-        NSLog(@"Unable to simultaneously satisfy constraints: %s", error.what());
-    }
+    std::string message;
+    if (!DarlingLayoutUnlessException([&] { engine->layout(root); }, &message))
+        NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
     if (temporary) delete engine;
 }
 
@@ -844,13 +849,12 @@ NSSize DarlingLayoutPreferredSize(NSView *root, NSSize currentSize) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::FitMode, &temporary);
     NSSize result = currentSize;
-    try {
-        if (!engine->fit(root, currentSize, NSLayoutPriorityWindowSizeStayPut, true, &result))
-            result = currentSize;
-    } catch (const std::exception &error) {
-        // The layout pass that follows reports the unsatisfiable constraints.
+    // The layout pass that follows reports the unsatisfiable constraints.
+    if (!DarlingLayoutUnlessException([&] {
+            if (!engine->fit(root, currentSize, NSLayoutPriorityWindowSizeStayPut, true, &result))
+                result = currentSize;
+        }, nullptr))
         result = currentSize;
-    }
     if (temporary) delete engine;
     return result;
 }

@@ -30,6 +30,7 @@
 // class names and their key names are part of the archive, which is why they
 // are reproduced here.
 
+#include <pthread.h>
 #import "CAKeyedCoding.h"
 #import <ImageIO/ImageIO.h>
 #import <Onyx2D/O2Image.h>
@@ -159,20 +160,23 @@ static NSString *const transformKeys[16] = {
 
 // The classes an archived array may hold: layers, constraints, filters and the
 // plain values of dash patterns.
+static NSSet *elementClasses;
+
+static void makeArrayElementClasses(void) {
+    NSMutableSet *set = [NSMutableSet setWithObjects: [NSArray class], [NSMutableArray class],
+            [NSNumber class], [NSString class], [NSNull class], [CALayer class], [CAConstraint class], nil];
+    for (NSString *name in [NSArray arrayWithObjects: @"CIFilter", @"CAFilter", nil]) {
+        Class filter = NSClassFromString(name);
+        if (filter != Nil)
+            [set addObject: filter];
+    }
+    elementClasses = [set copy];
+}
+
 static NSSet *arrayElementClasses(void) {
-    static NSSet *classes;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableSet *set = [NSMutableSet setWithObjects: [NSArray class], [NSMutableArray class],
-                [NSNumber class], [NSString class], [NSNull class], [CALayer class], [CAConstraint class], nil];
-        for (NSString *name in @[ @"CIFilter", @"CAFilter" ]) {
-            Class filter = NSClassFromString(name);
-            if (filter != Nil)
-                [set addObject: filter];
-        }
-        classes = [set copy];
-    });
-    return classes;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, makeArrayElementClasses);
+    return elementClasses;
 }
 
 @implementation LKNSArrayCodingProxy

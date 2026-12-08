@@ -7,7 +7,9 @@
 #import <AppKit/NSCustomImageRep.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSPDFImageRep.h>
+#ifndef __ppc__ // no libcompression (OS X 10.11) in the ppc slice
 #include <compression.h>
+#endif /* __ppc__ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -391,6 +393,16 @@ static NSDictionary *parseCatalogColors(NSData *data) {
     return colors;
 }
 
+// Decodes an LZFSE stream; the size of the decoded data, 0 on failure. The ppc slice has no libcompression (OS X
+// 10.11) and cannot read compressed renditions.
+static size_t decodeLZFSE(void *destination, size_t capacity, const void *source, size_t length) {
+#ifndef __ppc__
+    return compression_decode_buffer(destination, capacity, source, length, NULL, COMPRESSION_LZFSE);
+#else
+    return 0;
+#endif /* __ppc__ */
+}
+
 // The SVG document of a vector rendition's payload: plain text, or LZFSE compressed ("bvx").
 static NSData *svgDocument(Span payload) {
     if (payload.length >= 4 && memcmp(payload.bytes, "bvx", 3) == 0) {
@@ -398,8 +410,7 @@ static NSData *svgDocument(Span payload) {
         if (expected == 0 || expected > 16 * 1024 * 1024)
             expected = 65536;
         NSMutableData *decoded = [NSMutableData dataWithLength: expected];
-        size_t produced = compression_decode_buffer([decoded mutableBytes], expected,
-                                                    payload.bytes, payload.length, NULL, COMPRESSION_LZFSE);
+        size_t produced = decodeLZFSE([decoded mutableBytes], expected, payload.bytes, payload.length);
         if (produced == 0)
             return nil;
         [decoded setLength: produced];
@@ -520,8 +531,7 @@ static BOOL appendLZFSE(NSMutableData *output, Span input, size_t expected) {
         return NO;
     size_t start = [output length];
     [output setLength: start + expected];
-    size_t produced = compression_decode_buffer((uint8_t *) [output mutableBytes] + start, expected, input.bytes, input.length,
-                                                NULL, COMPRESSION_LZFSE);
+    size_t produced = decodeLZFSE((uint8_t *) [output mutableBytes] + start, expected, input.bytes, input.length);
     [output setLength: start + produced];
     return produced > 0;
 }

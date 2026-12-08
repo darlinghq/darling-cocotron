@@ -6,7 +6,21 @@
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CATransaction.h>
 #import <QuartzCore/CATransactionPrivate.h>
+#if __BLOCKS__
 #import <Block.h>
+
+// The completion blocks and commit handlers the transactions keep.
+typedef void (^CATransactionBlock)(void);
+#else
+// Without Blocks no completion block or commit handler can be set, and the lists of them stay empty.
+typedef id CATransactionBlock;
+#endif /* __BLOCKS__ */
+
+static void runTransactionBlock(CATransactionBlock block) {
+#if __BLOCKS__
+    block();
+#endif /* __BLOCKS__ */
+}
 
 NSString *const kCATransactionAnimationDuration =
         @"kCATransactionAnimationDuration";
@@ -19,13 +33,13 @@ NSString *const kCATransactionCompletionBlock =
 // A completion block that completion items hold back: it runs once the transaction that set it has been committed and
 // every item that was made while it was set has been invalidated or released.
 @interface CATransactionCompletionHold : NSObject {
-    void (^_block)(void);
+    CATransactionBlock _block;
     NSUInteger _outstanding;
     BOOL _committed;
     BOOL _performed;
 }
-- initWithBlock: (void (^)(void)) block;
-- (void (^)(void)) block;
+- initWithBlock: (CATransactionBlock) block;
+- (CATransactionBlock) block;
 - (void) addItem;
 - (void) removeItem;
 - (BOOL) commit;
@@ -35,7 +49,7 @@ static void performCompletionBlocks(NSArray *batch);
 
 @implementation CATransactionCompletionHold
 
-- initWithBlock: (void (^)(void)) block {
+- initWithBlock: (CATransactionBlock) block {
     _block = [block copy];
     return self;
 }
@@ -45,7 +59,7 @@ static void performCompletionBlocks(NSArray *batch);
     [super dealloc];
 }
 
-- (void (^)(void)) block {
+- (CATransactionBlock) block {
     return _block;
 }
 
@@ -115,7 +129,7 @@ static NSMutableArray *completionHolds(void) {
     return holds;
 }
 
-static CATransactionCompletionHold *holdForBlock(NSArray *holds, void (^block)(void)) {
+static CATransactionCompletionHold *holdForBlock(NSArray *holds, CATransactionBlock block) {
     for (CATransactionCompletionHold *hold in holds) {
         if ([hold block] == block)
             return hold;
@@ -211,7 +225,7 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded() {
             handler = [implicitTransactionDidBeginHandler retain];
         }
         if (handler != nil) {
-            ((void (^)(void)) handler)();
+            runTransactionBlock(handler);
             [handler release];
         }
     }
@@ -249,8 +263,8 @@ static void runCommitHandlers(CATransactionPhase phase) {
     NSArray *batch = [handlers copy];
     [handlers removeAllObjects];
 
-    for (void (^handler)(void) in batch)
-        handler();
+    for (CATransactionBlock handler in batch)
+        runTransactionBlock(handler);
 
     [batch release];
 }
@@ -290,7 +304,7 @@ static NSMutableArray *pendingCompletionBlocks(void) {
     NSMutableArray *holds = completionHolds();
 
     for (CATransactionGroup *group in stack) {
-        void (^block)(void) = [group valueForKey: kCATransactionCompletionBlock];
+        CATransactionBlock block = [group valueForKey: kCATransactionCompletionBlock];
 
         if (block == nil)
             continue;
@@ -308,14 +322,16 @@ static NSMutableArray *pendingCompletionBlocks(void) {
 }
 
 static void performCompletionBlocks(NSArray *batch) {
+#if __BLOCKS__
     CFRunLoopRef mainLoop = CFRunLoopGetMain();
     [batch retain];
     CFRunLoopPerformBlock(mainLoop, kCFRunLoopCommonModes, ^{
-        for (void (^block)(void) in batch)
+        for (CATransactionBlock block in batch)
             block();
         [batch release];
     });
     CFRunLoopWakeUp(mainLoop);
+#endif /* __BLOCKS__ */
 }
 
 static void scheduleCompletionBlocks(void) {
@@ -334,7 +350,7 @@ static void scheduleCompletionBlocks(void) {
 
     // The blocks that items hold wait for them; the others run now.
     NSMutableArray *ready = [NSMutableArray arrayWithCapacity: [batch count]];
-    for (void (^block)(void) in batch) {
+    for (CATransactionBlock block in batch) {
         CATransactionCompletionHold *hold = holdForBlock(holds, block);
 
         if (hold == nil || ![hold commit])
@@ -346,6 +362,7 @@ static void scheduleCompletionBlocks(void) {
         performCompletionBlocks(ready);
 }
 
+#if __BLOCKS__
 + (void) addCommitHandler: (void (^)(void)) handler
                  forPhase: (CATransactionPhase) phase
 {
@@ -363,6 +380,7 @@ static void scheduleCompletionBlocks(void) {
     [commitHandlers(phase) addObject: copy];
     Block_release(copy);
 }
+#endif /* __BLOCKS__ */
 
 + (BOOL) disableActions {
     return [[self valueForKey: kCATransactionDisableActions] boolValue];
@@ -376,9 +394,11 @@ static void scheduleCompletionBlocks(void) {
     return [self valueForKey: kCATransactionAnimationTimingFunction];
 }
 
+#if __BLOCKS__
 + (void (^)(void)) completionBlock {
     return [self valueForKey: kCATransactionCompletionBlock];
 }
+#endif /* __BLOCKS__ */
 
 // Reading a value doesn't open an implicit transaction (observed on macOS
 // 26.7.3; test: tests/quartzcore-transaction-current-state.m); with none open
@@ -415,6 +435,7 @@ static void scheduleCompletionBlocks(void) {
     [self setValue: value forKey: kCATransactionAnimationTimingFunction];
 }
 
+#if __BLOCKS__
 + (void) setCompletionBlock: (void (^)(void)) value {
     void (^copy)(void) = value ? Block_copy(value) : nil;
 
@@ -422,6 +443,7 @@ static void scheduleCompletionBlocks(void) {
     if (copy)
         Block_release(copy);
 }
+#endif /* __BLOCKS__ */
 
 + (void) setDisableActions: (BOOL) value {
     [self setValue: [NSNumber numberWithBool: value]
@@ -463,8 +485,7 @@ static void scheduleCompletionBlocks(void) {
     if (group == nil)
         return;
 
-    void (^completion)(void) =
-            [group valueForKey: kCATransactionCompletionBlock];
+    CATransactionBlock completion = [group valueForKey: kCATransactionCompletionBlock];
 
     // A nested transaction's completion block waits for the outermost
     // commit too.

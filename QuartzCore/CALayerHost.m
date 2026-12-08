@@ -67,6 +67,7 @@
 - (CARemoteFrameGeometry) geometry;
 @end
 
+#ifndef __ppc__ // the frames of remote contexts are IOSurfaces (Mac OS X 10.6), received by a dispatch source
 @implementation CALayerHostConnection
 
 static void handleHostMessages(void *context);
@@ -293,6 +294,7 @@ static void handleHostMessages(void *context) {
 }
 
 @end
+#endif /* __ppc__ */
 
 @implementation CALayerHost
 
@@ -320,9 +322,11 @@ static void handleHostMessages(void *context) {
     NS_EXTRA(CALayerHost, self)->_connection = nil;
 
     // An ID that names no context (any more) is kept, and shows nothing.
+#ifndef __ppc__ // see CALayerHostConnection
     if (contextId != 0)
         NS_EXTRA(CALayerHost, self)->_connection = [[CALayerHostConnection alloc] initWithHost: self
                                                         contextId: contextId];
+#endif /* __ppc__ */
     [self _frameDidChange];
 }
 
@@ -384,6 +388,7 @@ static void handleHostMessages(void *context) {
     [super _setContext: context];
 }
 
+#ifndef __ppc__ // see CALayerHostConnection
 - (id) _contentsForRendering: (CGRect *) rect {
     IOSurfaceRef frame = [NS_EXTRA(CALayerHost, self)->_connection frame];
     if (frame == NULL)
@@ -408,5 +413,6 @@ static void handleHostMessages(void *context) {
                        width, height);
     return (id) frame;
 }
+#endif /* __ppc__ */
 
 @end
