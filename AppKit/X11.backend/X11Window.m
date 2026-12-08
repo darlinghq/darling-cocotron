@@ -1450,6 +1450,22 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
     return NSMakePoint(pos.x, _frame.size.height - pos.y);
 }
 
+// X keeps the child windows of a window in the order they were created, with the last on top, and a view that gets
+// its subwindow late (a layer-backed view, an OpenGL view) would be above the views that follow it.
+- (void) orderSubWindows: (NSArray *) subwindows {
+    NSUInteger count = [subwindows count];
+    if (count < 2 || [self windowHandle] == None)
+        return;
+    // XRestackWindows takes the windows from the top to the bottom
+    Window *handles = malloc(count * sizeof(Window));
+    if (handles == NULL)
+        return;
+    for (NSUInteger i = 0; i < count; i++)
+        handles[i] = (Window) [[subwindows objectAtIndex: count - 1 - i] nativeWindow];
+    XRestackWindows([(X11Display *) [NSDisplay currentDisplay] display], handles, (int) count);
+    free(handles);
+}
+
 - (X11SubWindow *) createSubWindowWithFrame: (CGRect) frame {
     // Subwindows take this window's visual, so settle it before they exist.
     [self settleVisual];
