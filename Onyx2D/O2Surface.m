@@ -276,6 +276,29 @@ static void O2SurfaceWrite_argb8u_to_G8(O2Surface *self, int x, int y,
     }
 }
 
+// Alpha-only surfaces: the pixel is the alpha of the blended result, there is no color.
+static void O2SurfaceWrite_argb32f_to_A8(O2Surface *self, int x, int y,
+                                         O2argb32f *span, int length)
+{
+    uint8_t *scanline = self->_pixelBytes + y * self->_bytesPerRow;
+    int i;
+
+    scanline += x;
+    for (i = 0; i < length; i++)
+        *scanline++ = O2ByteFromFloat((span++)->a);
+}
+
+static void O2SurfaceWrite_argb8u_to_A8(O2Surface *self, int x, int y,
+                                        O2argb8u *span, int length)
+{
+    uint8_t *scanline = self->_pixelBytes + y * self->_bytesPerRow;
+    int i;
+
+    scanline += x;
+    for (i = 0; i < length; i++)
+        *scanline++ = (span++)->a;
+}
+
 static void O2SurfaceWrite_argb32f_to_argb8u(O2Surface *self, int x, int y,
                                              O2argb32f *span, int length)
 {
@@ -503,6 +526,11 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
         switch (bitsPerPixel) {
 
         case 8:
+            if ((bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaOnly) {
+                self->_writeargb32f = O2SurfaceWrite_argb32f_to_A8;
+                self->_writeargb8u = O2SurfaceWrite_argb8u_to_A8;
+                return YES;
+            }
             self->_writeargb32f = O2SurfaceWrite_argb32f_to_G8;
             self->_writeargb8u = O2SurfaceWrite_argb8u_to_G8;
             return YES;
@@ -643,11 +671,15 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
 }
 
 // The size of a pixel of a surface. Most formats are 32 bits per pixel; 8-bit gray surfaces are 8 bits per
-// pixel, or 16 with an alpha channel (premultiplied last, or skipped last).
+// pixel, or 16 with an alpha channel (premultiplied last, or skipped last). An alpha-only surface (no color
+// space) holds one 8-bit alpha value per pixel.
 static int bitsPerPixelForParameters(size_t bitsPerComponent,
                                      O2ColorSpaceRef colorSpace,
                                      O2BitmapInfo bitmapInfo)
 {
+    if (bitsPerComponent == 8 &&
+        (bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaOnly)
+        return 8;
     if (colorSpace != NULL && bitsPerComponent == 8 &&
         [colorSpace type] == kO2ColorSpaceModelMonochrome) {
         switch (bitmapInfo & kO2BitmapAlphaInfoMask) {

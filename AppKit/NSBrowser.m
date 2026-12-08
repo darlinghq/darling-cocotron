@@ -642,6 +642,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     NSDelegateNotificationsRemove(_delegate, self, notes);
     _delegate = delegate;
     NSDelegateNotificationsAdd(_delegate, self, notes);
+    // The first column is loaded in -viewWillDraw, which only a view that needs display is sent.
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {

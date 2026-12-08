@@ -58,6 +58,8 @@
 // windows are then created opaque straight away.
 static BOOL alphaSurfaceFailed;
 
+static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *event, void *info);
+
 // NSView replaces the user CTM whenever it locks focus, so the backing scale has to
 // live in the device transform, as WaylandDrawingContext does (see
 // AppKit/Wayland.backend/WaylandWindow.m): O2ContextSetCTM rebuilds the device
@@ -409,6 +411,14 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 // -setStyleMask: hands the new mask here before it stores it. The hinted size is
 // _frame's, so a caller that just resized has to re-issue these.
 - (void) updateSizeHints: (NSUInteger) mask {
+    [self updateSizeHints: mask widenedToFrame: NO];
+}
+
+// With widenToFrame, the limits also include the window's frame, for a resize the program is about to request: the
+// limits bind the user's resizing, not the frame the program sets (the size that Auto Layout constraints ask of a
+// window goes past them), and a window manager clamps or refuses a resize against the hints it has already read.
+// Without it a window that is outside its limits keeps hinting them as they are.
+- (void) updateSizeHints: (NSUInteger) mask widenedToFrame: (BOOL) widenToFrame {
     // The limits CoreGraphics hints to the window manager (ICCCM 4.1.2.3): for a resizable window those NSWindow
     // derives from minSize, maxSize, contentMinSize and contentMaxSize (a zero or unset extent is no limit), for
     // any other the window's size.
@@ -418,6 +428,16 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
         if (_delegate != nil) {
             minimum = [_delegate _minFrameSize];
             maximum = [_delegate _maxFrameSize];
+            if (widenToFrame) {
+                if (minimum.width > _frame.size.width)
+                    minimum.width = _frame.size.width;
+                if (minimum.height > _frame.size.height)
+                    minimum.height = _frame.size.height;
+                if (maximum.width > 0 && maximum.width < _frame.size.width)
+                    maximum.width = _frame.size.width;
+                if (maximum.height > 0 && maximum.height < _frame.size.height)
+                    maximum.height = _frame.size.height;
+            }
         }
     } else {
         minimum = maximum = _frame.size;
@@ -984,7 +1004,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     BOOL sizeChanged = !NSEqualSizes(previousSize, frame.size);
     _frame = frame;
     if (sizeChanged)
-        [self updateSizeHints: _styleMask];
+        [self updateSizeHints: _styleMask widenedToFrame: YES];
     [_cgsWindow setToplevelFrame: NSRectToCGRect(cocoaFrame)];
     // The context compares the size with the one in _frame, which is the new one by now: a size change has to rebuild it.
     [self invalidateContextWithNewSize: frame.size forceRebuild: sizeChanged];
@@ -1043,12 +1063,26 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // later non-key orderFront would take focus.
     [_cgsWindow cancelToplevelKeyboardFocusRequest];
     _keyRequested = NO;
+#if __BLOCKS__
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
         if (self->_unmapPending)
             [self unmapNow];
     });
     CFRunLoopWakeUp(CFRunLoopGetMain());
+#else
+    [self performSelector: @selector(unmapIfPending)
+               withObject: nil
+               afterDelay: 0
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif /* __BLOCKS__ */
 }
+
+#if !__BLOCKS__
+- (void) unmapIfPending {
+    if (_unmapPending)
+        [self unmapNow];
+}
+#endif /* __BLOCKS__ */
 
 - (void) unmapNow {
     _unmapPending = NO;
@@ -1432,6 +1466,22 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 
 - (NSPoint) transformPoint: (NSPoint) pos; {
     return NSMakePoint(pos.x, _frame.size.height - pos.y);
+}
+
+// X keeps the child windows of a window in the order they were created, with the last on top, and a view that gets
+// its subwindow late (a layer-backed view, an OpenGL view) would be above the views that follow it.
+- (void) orderSubWindows: (NSArray *) subwindows {
+    NSUInteger count = [subwindows count];
+    if (count < 2 || [self windowHandle] == None)
+        return;
+    // XRestackWindows takes the windows from the top to the bottom
+    Window *handles = malloc(count * sizeof(Window));
+    if (handles == NULL)
+        return;
+    for (NSUInteger i = 0; i < count; i++)
+        handles[i] = (Window) [[subwindows objectAtIndex: count - 1 - i] nativeWindow];
+    XRestackWindows([(X11Display *) [NSDisplay currentDisplay] display], handles, (int) count);
+    free(handles);
 }
 
 - (X11SubWindow *) createSubWindowWithFrame: (CGRect) frame {

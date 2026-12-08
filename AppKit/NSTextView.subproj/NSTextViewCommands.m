@@ -47,10 +47,12 @@
 #include <math.h>
 #include <string.h>
 
-typedef id (^_NSTextViewAttributeChange)(id old, NSFont *font);
+// The new value of a character attribute, from the old one, the font at the start of the selection, and what the
+// command passes along.
+typedef id (*_NSTextViewAttributeChange)(id old, NSFont *font, void *context);
 
 @interface NSTextView ()
-- (void) _changeCharacterAttribute: (NSString *) key with: (_NSTextViewAttributeChange) change;
+- (void) _changeCharacterAttribute: (NSString *) key with: (_NSTextViewAttributeChange) change context: (void *) context;
 - (void) _addAttributes: (NSDictionary *) attributes range: (NSRange) range;
 - (void) _addAttribute: (NSString *) key value: (id) value range: (NSRange) range;
 - (void) _removeAttribute: (NSString *) key range: (NSRange) range;
@@ -95,7 +97,7 @@ static const CGFloat _NSTextViewLargeNumberForText = 1.0e7;
 // asked of the delegate as an attribute-only change (nil replacement strings),
 // as macOS does. A nil result removes the attribute.
 // Test: appkit-textview-font-commands.m
-- (void) _changeCharacterAttribute: (NSString *) key with: (_NSTextViewAttributeChange) change {
+- (void) _changeCharacterAttribute: (NSString *) key with: (_NSTextViewAttributeChange) change context: (void *) context {
     NSArray *ranges = [self rangesForUserCharacterAttributeChange];
     if (ranges == nil)
         return;
@@ -131,7 +133,7 @@ static const CGFloat _NSTextViewLargeNumberForText = 1.0e7;
             NSRange run = [[entry objectAtIndex: 0] rangeValue];
             id value = [entry objectAtIndex: 1];
             id font = [entry objectAtIndex: 2];
-            id result = change(value == [NSNull null] ? nil : value, font == [NSNull null] ? nil : font);
+            id result = change(value == [NSNull null] ? nil : value, font == [NSNull null] ? nil : font, context);
             if (result != nil)
                 [self _addAttribute: key value: result range: run];
             else
@@ -146,7 +148,7 @@ static const CGFloat _NSTextViewLargeNumberForText = 1.0e7;
     NSMutableDictionary *typing = [[[self typingAttributes] mutableCopy] autorelease];
     if (typing == nil)
         typing = [NSMutableDictionary dictionary];
-    id result = change([typing objectForKey: key], [typing objectForKey: NSFontAttributeName]);
+    id result = change([typing objectForKey: key], [typing objectForKey: NSFontAttributeName], context);
     if (result != nil)
         [typing setObject: result forKey: key];
     else
@@ -161,69 +163,81 @@ static CGFloat _NSTextViewKernStep(NSFont *font) {
     return floor(size / 72.0 * 100.0) / 100.0;
 }
 
+// The value is the context (nil removes the attribute).
+static id _NSTextViewChangeToValue(id old, NSFont *font, void *context) {
+    return (id) context;
+}
+
+// The context is the number of steps, negative to tighten.
+static id _NSTextViewChangeKerning(id old, NSFont *font, void *context) {
+    return [NSNumber numberWithDouble: [old doubleValue] + (intptr_t) context * _NSTextViewKernStep(font)];
+}
+
 - (void) turnOffKerning: (id) sender {
     [self _changeCharacterAttribute: NSKernAttributeName
-                               with: ^id(id old, NSFont *font) { return [NSNumber numberWithDouble: 0]; }];
+                               with: _NSTextViewChangeToValue
+                            context: [NSNumber numberWithDouble: 0]];
 }
 
 - (void) tightenKerning: (id) sender {
-    [self _changeCharacterAttribute: NSKernAttributeName
-                               with: ^id(id old, NSFont *font) {
-        return [NSNumber numberWithDouble: [old doubleValue] - _NSTextViewKernStep(font)];
-    }];
+    [self _changeCharacterAttribute: NSKernAttributeName with: _NSTextViewChangeKerning context: (void *) (intptr_t) -1];
 }
 
 - (void) loosenKerning: (id) sender {
-    [self _changeCharacterAttribute: NSKernAttributeName
-                               with: ^id(id old, NSFont *font) {
-        return [NSNumber numberWithDouble: [old doubleValue] + _NSTextViewKernStep(font)];
-    }];
+    [self _changeCharacterAttribute: NSKernAttributeName with: _NSTextViewChangeKerning context: (void *) (intptr_t) 1];
 }
 
 - (void) useStandardKerning: (id) sender {
-    [self _changeCharacterAttribute: NSKernAttributeName
-                               with: ^id(id old, NSFont *font) { return nil; }];
+    [self _changeCharacterAttribute: NSKernAttributeName with: _NSTextViewChangeToValue context: nil];
 }
 
 - (void) turnOffLigatures: (id) sender {
     [self _changeCharacterAttribute: NSLigatureAttributeName
-                               with: ^id(id old, NSFont *font) { return [NSNumber numberWithInt: 0]; }];
+                               with: _NSTextViewChangeToValue
+                            context: [NSNumber numberWithInt: 0]];
 }
 
 - (void) useStandardLigatures: (id) sender {
-    [self _changeCharacterAttribute: NSLigatureAttributeName
-                               with: ^id(id old, NSFont *font) { return nil; }];
+    [self _changeCharacterAttribute: NSLigatureAttributeName with: _NSTextViewChangeToValue context: nil];
 }
 
 - (void) useAllLigatures: (id) sender {
     [self _changeCharacterAttribute: NSLigatureAttributeName
-                               with: ^id(id old, NSFont *font) { return [NSNumber numberWithInt: 2]; }];
+                               with: _NSTextViewChangeToValue
+                            context: [NSNumber numberWithInt: 2]];
 }
 
 // Raising and lowering moves one point per command regardless of the font
 // size and keeps a resulting 0; superscript and subscript step the
 // superscript attribute by one and drop it at 0 (observed on macOS 10.14.4
 // and 26.7.3).
+// The context is the number of points to move by.
+static id _NSTextViewChangeBaseline(id old, NSFont *font, void *context) {
+    return [NSNumber numberWithDouble: [old doubleValue] + (intptr_t) context];
+}
+
+// The context is the number of steps.
+static id _NSTextViewChangeSuperscript(id old, NSFont *font, void *context) {
+    int value = [old intValue] + (int) (intptr_t) context;
+    return value != 0 ? [NSNumber numberWithInt: value] : nil;
+}
+
 - (void) raiseBaseline: (id) sender {
     [self _changeCharacterAttribute: NSBaselineOffsetAttributeName
-                               with: ^id(id old, NSFont *font) {
-        return [NSNumber numberWithDouble: [old doubleValue] + 1.0];
-    }];
+                               with: _NSTextViewChangeBaseline
+                            context: (void *) (intptr_t) 1];
 }
 
 - (void) lowerBaseline: (id) sender {
     [self _changeCharacterAttribute: NSBaselineOffsetAttributeName
-                               with: ^id(id old, NSFont *font) {
-        return [NSNumber numberWithDouble: [old doubleValue] - 1.0];
-    }];
+                               with: _NSTextViewChangeBaseline
+                            context: (void *) (intptr_t) -1];
 }
 
 - (void) _stepSuperscriptBy: (int) delta {
     [self _changeCharacterAttribute: NSSuperscriptAttributeName
-                               with: ^id(id old, NSFont *font) {
-        int value = [old intValue] + delta;
-        return value != 0 ? [NSNumber numberWithInt: value] : nil;
-    }];
+                               with: _NSTextViewChangeSuperscript
+                            context: (void *) (intptr_t) delta];
 }
 
 - (void) superscript: (id) sender {
@@ -235,17 +249,17 @@ static CGFloat _NSTextViewKernStep(NSFont *font) {
 }
 
 - (void) unscript: (id) sender {
-    [self _changeCharacterAttribute: NSSuperscriptAttributeName
-                               with: ^id(id old, NSFont *font) { return nil; }];
+    [self _changeCharacterAttribute: NSSuperscriptAttributeName with: _NSTextViewChangeToValue context: nil];
 }
 
 // Outline toggles a stroke width of 3 when there is none (or 0), and removes
 // any other stroke width.
+static id _NSTextViewToggleOutline(id old, NSFont *font, void *context) {
+    return [old doubleValue] == 0 ? (id) [NSNumber numberWithDouble: 3.0] : nil;
+}
+
 - (void) outline: (id) sender {
-    [self _changeCharacterAttribute: NSStrokeWidthAttributeName
-                               with: ^id(id old, NSFont *font) {
-        return [old doubleValue] == 0 ? (id) [NSNumber numberWithDouble: 3.0] : nil;
-    }];
+    [self _changeCharacterAttribute: NSStrokeWidthAttributeName with: _NSTextViewToggleOutline context: NULL];
 }
 
 // Deprecated since 10.6; the traditional character shapes are in Unicode.
@@ -260,8 +274,7 @@ static CGFloat _NSTextViewKernStep(NSFont *font) {
     NSColor *color = [sender color];
     if (color == nil)
         return;
-    [self _changeCharacterAttribute: NSForegroundColorAttributeName
-                               with: ^id(id old, NSFont *font) { return color; }];
+    [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
     if (![self isRichText] && [self isEditable])
         [self setTextColor: color];
 }

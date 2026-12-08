@@ -196,6 +196,8 @@ typedef enum {
 // The order of the window among the process' windows (see the connection's -orderedToplevelWindowIDs): larger is further
 // in front. A window that was never ordered or activated is behind those that were, the older window in front.
 - (uint64_t) orderRank;
+// Makes the window the first in the order of the process' windows.
+- (void) bumpOrder;
 // Whether the UI layer ordered the window in: shown, or held back from the compositor.
 - (BOOL) isOrderedIn;
 // Whether the window is a toplevel window of the UI layer (see CGSWindow.h).

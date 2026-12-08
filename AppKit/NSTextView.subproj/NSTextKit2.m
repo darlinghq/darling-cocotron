@@ -56,6 +56,7 @@
 @interface NSTextLayoutManager (NSTextViewDrawing)
 - (NSTextViewportLayoutController *) textViewportLayoutController;
 - (NSTextLayoutFragment *) textLayoutFragmentForPosition: (CGPoint) position;
+#if __BLOCKS__
 - (id<NSTextLocation>) enumerateTextLayoutFragmentsFromLocation: (id<NSTextLocation>) location
                                                         options: (NSUInteger) options
                                                      usingBlock: (BOOL (^)(NSTextLayoutFragment *fragment)) block;
@@ -64,6 +65,7 @@
                               options: (NSUInteger) options
                            usingBlock: (BOOL (^)(NSTextRange *segmentRange, CGRect frame, CGFloat baseline,
                                                  NSTextContainer *container)) block;
+#endif /* __BLOCKS__ */
 @end
 
 enum { NSTextLayoutManagerSegmentTypeStandard = 0, NSTextLayoutManagerSegmentTypeSelection = 1 };
@@ -87,6 +89,10 @@ static const char textLayoutManagerKey;
 // adopt the view's layout manager. They are the view's for good: when the view's container or text storage has been replaced
 // since, the same objects are pointed at the new ones, so a client that holds them does not see the old container.
 - (void) _makeTextKit2ObjectsIfNeeded {
+#if !__BLOCKS__
+    // Without Blocks UIFoundation has no TextKit 2 (its API takes Blocks throughout): the view stays on TextKit 1.
+    return;
+#else
     if (objc_getAssociatedObject(self, &textKit2RequestedKey) == nil)
         return;
     NSTextLayoutManager *layoutManager = objc_getAssociatedObject(self, &textLayoutManagerKey);
@@ -107,6 +113,7 @@ static const char textLayoutManagerKey;
         [layoutManager _adoptLayoutManager: [self layoutManager] textContainer: [self textContainer]];
     if ([contentStorage textStorage] != [self textStorage])
         [contentStorage setTextStorage: [self textStorage]];
+#endif /* __BLOCKS__ */
 }
 
 // For -setTextContainer: (which -replaceTextContainer: calls): a view that has TextKit 2 objects points them at the new
@@ -170,6 +177,9 @@ static const char textLayoutManagerKey;
 
 // The text range of a character range, in the view's content storage; a range past the end of the text is cut to it.
 - (NSTextRange *) _textKit2RangeForCharacterRange: (NSRange) range {
+#if !__BLOCKS__
+    return nil; // see -_makeTextKit2ObjectsIfNeeded
+#else
     NSTextContentStorage *content = [self textContentStorage];
     NSUInteger length = [[self textStorage] length];
     range.location = MIN(range.location, length);
@@ -177,12 +187,17 @@ static const char textLayoutManagerKey;
     id<NSTextLocation> start = [content locationFromLocation: [[content documentRange] location] withOffset: (NSInteger) range.location];
     id<NSTextLocation> end = [content locationFromLocation: start withOffset: (NSInteger) range.length];
     return [[[NSTextRange alloc] initWithLocation: start endLocation: end] autorelease];
+#endif /* __BLOCKS__ */
 }
 
 // Draws the selection under the fragments that intersect `rect`, in the view's coordinates. `usingViewport` finds the
 // fragments through the viewport layout controller; the redraw under the insertion point does not, since it would make the
 // controller's viewport that one point.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport {
+#if !__BLOCKS__
+    // TextKit 2 is only reachable through Blocks; the text is drawn by the TextKit 1 layout manager.
+    return NO;
+#else
     NSTextLayoutManager *manager = [self textLayoutManager];
     if (manager == nil)
         return NO;
@@ -248,11 +263,16 @@ static const char textLayoutManagerKey;
     }
     CGContextRestoreGState(context);
     return YES;
+#endif /* __BLOCKS__ */
 }
 
 // The view rectangle of the characters, from the layout manager's text segments: the union of their frames, or for an empty
 // range the one pixel wide insertion point. NO when the view does not use TextKit 2, or the segments are not there.
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range {
+#if !__BLOCKS__
+    // TextKit 2 segments are only reachable through Blocks.
+    return NO;
+#else
     NSTextLayoutManager *manager = [self textLayoutManager];
     if (manager == nil)
         return NO;
@@ -276,6 +296,7 @@ static const char textLayoutManagerKey;
     found.origin.y += origin.y;
     *result = found;
     return YES;
+#endif /* __BLOCKS__ */
 }
 
 @end

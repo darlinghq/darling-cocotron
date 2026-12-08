@@ -1400,16 +1400,24 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 }
 
 // The compositor stacks the windows of a client as it likes; the only thing a client knows is the order it activated or
-// asked for them in. Ordering in front of another window, or to the back, cannot be asked for.
+// asked for them in. Ordering in front of all windows is recorded as the newest activation. Ordering next to another
+// window of the process changes the order the process keeps (what -orderedToplevelWindowIDs lists), not the
+// compositor's stacking, which a client cannot set. A sibling that is not an ordered-in window of the UI layer is
+// treated like no sibling.
 - (CGError) orderToplevelAbove: (CGSWindow *) sibling {
-    if (!_ui || sibling != nil)
+    if (!_ui)
         return kCGErrorNotImplemented;
-    [self bumpOrder];
-    return kCGSErrorSuccess;
+    if (sibling == nil || ![sibling isKindOfClass: [CGSWindowWayland class]]) {
+        [self bumpOrder];
+        return kCGSErrorSuccess;
+    }
+    return [_waylandConnection orderToplevel: self nextTo: (CGSWindowWayland *) sibling above: YES];
 }
 
 - (CGError) orderToplevelBelow: (CGSWindow *) sibling {
-    return kCGErrorNotImplemented;
+    if (!_ui || sibling == nil || ![sibling isKindOfClass: [CGSWindowWayland class]])
+        return kCGErrorNotImplemented;
+    return [_waylandConnection orderToplevel: self nextTo: (CGSWindowWayland *) sibling above: NO];
 }
 
 - (CGError) setToplevelHeldBack: (BOOL) heldBack {

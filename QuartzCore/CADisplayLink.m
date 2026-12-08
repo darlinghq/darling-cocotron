@@ -1,6 +1,8 @@
 #import <QuartzCore/CADisplayLink.h>
 #import <QuartzCore/CAFrameRateRange.h>
+#if __BLOCKS__
 #include <Block.h>
+#endif /* __BLOCKS__ */
 #include <math.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
@@ -43,7 +45,9 @@
 - (void)_scheduleTimer:(_CADisplayLinkSchedule *)schedule;
 - (double)_queryRefreshRate;
 - (void)_refreshRateMayHaveChanged;
+#if __BLOCKS__
 - (void)_setRefreshRateProvider:(double (^)(void))provider;
+#endif /* __BLOCKS__ */
 + (void)_willFireWithRefreshRate:(double)rate;
 @end
 
@@ -99,7 +103,9 @@ static uint64_t willFireLastHostTime;
         return;
     willFireLastHostTime = frame.hostTime;
     frame.count = ++willFireCount;
+#if __BLOCKS__
     ((void (^)(const _CADisplayLinkWillFireFrame *)) handler)(&frame);
+#endif /* __BLOCKS__ */
     [handler release];
 }
 
@@ -144,9 +150,12 @@ static uint64_t willFireLastHostTime;
 - (double)_queryRefreshRate {
     double rate = 0;
 
+#if __BLOCKS__
     if (NS_EXTRA(CADisplayLink, self)->_refreshRateProvider != NULL) {
         rate = NS_EXTRA(CADisplayLink, self)->_refreshRateProvider();
-    } else {
+    } else
+#endif /* __BLOCKS__ */
+    {
         CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
         if (mode != NULL) {
             rate = CGDisplayModeGetRefreshRate(mode);
@@ -156,11 +165,13 @@ static uint64_t willFireLastHostTime;
     return rate > 0 && isfinite(rate) ? rate : 60.0;
 }
 
+#if __BLOCKS__
 - (void)_setRefreshRateProvider:(double (^)(void))provider {
     Block_release(NS_EXTRA(CADisplayLink, self)->_refreshRateProvider);
     NS_EXTRA(CADisplayLink, self)->_refreshRateProvider = provider != NULL ? Block_copy(provider) : NULL;
     [self _refreshRateMayHaveChanged];
 }
+#endif /* __BLOCKS__ */
 
 // Called when the link is scheduled and, at most once a second, from the
 // timer: the display (or its mode) may have changed under the link.
@@ -296,15 +307,19 @@ static uint64_t willFireLastHostTime;
     [NS_EXTRA(CADisplayLink, self)->_schedules removeAllObjects];
     [NS_EXTRA(CADisplayLink, self)->_target release];
     NS_EXTRA(CADisplayLink, self)->_target = nil;
+#if __BLOCKS__
     // The provider may own what the target owns; release it with the target.
     Block_release(NS_EXTRA(CADisplayLink, self)->_refreshRateProvider);
     NS_EXTRA(CADisplayLink, self)->_refreshRateProvider = NULL;
+#endif /* __BLOCKS__ */
 }
 
 - (void)dealloc {
     [self invalidate];
     [NS_EXTRA(CADisplayLink, self)->_display release];
+#if __BLOCKS__
     Block_release(NS_EXTRA(CADisplayLink, self)->_refreshRateProvider);
+#endif /* __BLOCKS__ */
     [NS_EXTRA(CADisplayLink, self)->_schedules release];
     NS_EXTRA_FREE(CADisplayLink, self);
     [super dealloc];

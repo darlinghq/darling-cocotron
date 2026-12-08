@@ -865,6 +865,8 @@ static const struct {
     { "macwindow.badge.plus", "window-new-symbolic" },
     { "macwindow.stack", "focus-windows-symbolic" },
     { "magnifyingglass", "system-search-symbolic" },
+    // The search glass without the enclosure.
+    { "magnifyingglass.circle", "system-search-symbolic" },
     { "minus", "list-remove-symbolic" },
     { "minus.circle", "list-remove-symbolic" },
     { "minus.magnifyingglass", "zoom-out-symbolic" },

@@ -22,6 +22,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSAttributedString;
 
+// Layout options returned by -[NSGlyphStorage layoutOptions].
+enum {
+    NSShowControlGlyphs = (1 << 0),
+    NSShowInvisibleGlyphs = (1 << 1),
+    NSWantsBidiLevels = (1 << 2)
+};
+
 @protocol NSGlyphStorage
 - (NSUInteger) layoutOptions;
 - (NSAttributedString *) attributedString;

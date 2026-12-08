@@ -801,6 +801,26 @@ static const CGEventFlags kHotKeyModifierMask =
     return result;
 }
 
+// Puts a window directly above or directly below another in the order the process keeps of its windows. The windows
+// that are ordered in are given new places from the back to the front, so every other window keeps its place relative
+// to the rest. Nothing is asked of the compositor.
+- (CGError) orderToplevel: (CGSWindowWayland *) window nextTo: (CGSWindowWayland *) sibling above: (BOOL) above {
+    NSArray<NSNumber *> *ids = [self orderedToplevelWindowIDs];
+    NSMutableArray<CGSWindowWayland *> *frontToBack = [NSMutableArray array];
+    for (NSNumber *number in ids) {
+        CGSWindow *other = [self windowForId: (CGSWindowID) [number unsignedIntValue]];
+        if ([other isKindOfClass: [CGSWindowWayland class]] && other != window)
+            [frontToBack addObject: (CGSWindowWayland *) other];
+    }
+    NSUInteger index = [frontToBack indexOfObjectIdenticalTo: sibling];
+    if (index == NSNotFound || window == sibling)
+        return kCGErrorIllegalArgument;
+    [frontToBack insertObject: window atIndex: above ? index : index + 1];
+    for (CGSWindowWayland *ordered in [frontToBack reverseObjectEnumerator])
+        [ordered bumpOrder];
+    return kCGSErrorSuccess;
+}
+
 // Another process asked for the windows of this one to be activated (see _CGSActivateProcess): the UI layer is told first,
 // as it may be holding windows back until the application is activated, then the compositor is asked to focus the window
 // that was active last.

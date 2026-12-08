@@ -155,9 +155,11 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     // The link follows the refresh rate of the screen the window is on; the
     // proxy only holds its owner weakly and is owned by the link.
+#if __BLOCKS__
     [link _setRefreshRateProvider:^double {
         return [self refreshRate];
     }];
+#endif /* __BLOCKS__ */
     return link;
 }
 - (void)dealloc {
@@ -185,6 +187,7 @@ static void postViewMovedInWindow(NSView *view) {
         [[NSNotificationCenter defaultCenter] postNotificationName: NSViewMovedInWindowNotification object: view];
 }
 
+#if __BLOCKS__
 @interface _NSViewGeometryObserver : NSObject {
     NSHashTable *_view;
     void (^_block)(NSView *);
@@ -193,7 +196,6 @@ static void postViewMovedInWindow(NSView *view) {
 @end
 
 @implementation _NSViewGeometryObserver
-#if __BLOCKS__
 - (instancetype) initWithView: (NSView *) view block: (void (^)(NSView *)) block {
     if ((self = [super init]) == nil)
         return nil;
@@ -209,7 +211,6 @@ static void postViewMovedInWindow(NSView *view) {
     _block(view);
     return self;
 }
-#endif /* __BLOCKS__ */
 - (void) _changed: (NSNotification *) note {
     NSView *view = [_view anyObject];
     id source = [note object];
@@ -227,6 +228,19 @@ static void postViewMovedInWindow(NSView *view) {
     [_block release];
     [super dealloc];
 }
+@end
+#endif /* __BLOCKS__ */
+
+NSAppearance *NSAppearanceBeginCurrentDrawing(NSAppearance *appearance);
+void NSAppearanceEndCurrentDrawing(NSAppearance *previous);
+static void layoutInputsChanged(NSView *self);
+
+@interface NSView ()
+- (BOOL) _isDetachedLayoutItem: (id) item;
+- (void) _setDefaultLayoutPriorities;
+- (void) _removeFromSuperviewSendingMoveHooks: (BOOL) moveHooks;
+- (CGFloat) _printScaleOfOperation: (NSPrintOperation *) operation;
+- (void) _dragImage: (NSImage *) image atWindowLocation: (NSPoint) location offset: (NSSize) offset event: (NSEvent *) event pasteboard: (NSPasteboard *) pasteboard source: (id) source slideBack: (BOOL) slideBack;
 @end
 
 @implementation NSView
@@ -472,17 +486,44 @@ typedef struct __VFlags {
     // (NSView -removeFromSuperview, developer.apple.com), so those constraints are not installed. Any
     // item in a hierarchy of its own is treated so, not only a view a stack view detached.
     // Test: appkit-view-decode-constraint-detached-item.m
+    // A view's constraints are decoded before the subviews that a subclass decodes after this (the content view
+    // of a box, which the box adds when it has decoded it), so they can refer to items that are not in the
+    // hierarchy yet. Those are installed once the nib has connected its objects (-_installPendingDecodedConstraints,
+    // called by NSNib), if the items have joined the hierarchy by then.
     for (NSLayoutConstraint *constraint in [coder decodeObjectForKey: @"NSViewConstraints"]) {
         if ([self _isDetachedLayoutItem: [constraint firstItem]] ||
-            [self _isDetachedLayoutItem: [constraint secondItem]])
-            NSLog(@"Decoded constraint not installed, an item is outside the view hierarchy: %@ (items %@ and %@)",
+            [self _isDetachedLayoutItem: [constraint secondItem]]) {
+            NSLog(@"Decoded constraint not installed (yet), an item is outside the view hierarchy: %@ (items %@ and %@)",
                   constraint, [[constraint firstItem] class], [[constraint secondItem] class]);
-        else
+            if (NS_EXTRA(NSView, self)->_pendingDecodedConstraints == nil)
+                NS_EXTRA(NSView, self)->_pendingDecodedConstraints = [NSMutableArray new];
+            [NS_EXTRA(NSView, self)->_pendingDecodedConstraints addObject: constraint];
+        } else
             [self addConstraint: constraint];
     }
 }
 
-// Whether a constraint item is in a view hierarchy of its own, apart from this view's.
+// Installs the decoded constraints that waited for their items to join the view's hierarchy: the nib is
+// decoded completely by now. A constraint whose items are still in a hierarchy of their own stays out, as any
+// constraint that refers to a detached view.
+- (void) _installPendingDecodedConstraints {
+    NSMutableArray *pending = NS_EXTRA(NSView, self)->_pendingDecodedConstraints;
+
+    if (pending == nil)
+        return;
+    for (NSLayoutConstraint *constraint in [[pending copy] autorelease]) {
+        if (![self _isDetachedLayoutItem: [constraint firstItem]] &&
+            ![self _isDetachedLayoutItem: [constraint secondItem]]) {
+            [pending removeObject: constraint];
+            [self addConstraint: constraint];
+        }
+    }
+    if ([pending count] == 0) {
+        [pending release];
+        NS_EXTRA(NSView, self)->_pendingDecodedConstraints = nil;
+    }
+}
+
 - (BOOL) _isDetachedLayoutItem: (id) item {
     NSView *view = [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
 
@@ -809,6 +850,7 @@ typedef struct __VFlags {
     [NS_EXTRA(NSView, self)->_maskView release];
     [NS_EXTRA(NSView, self)->_constraints makeObjectsPerformSelector: @selector(_detachFromOwner:) withObject: self];
     [NS_EXTRA(NSView, self)->_constraints release];
+    [NS_EXTRA(NSView, self)->_pendingDecodedConstraints release];
 
     if (NS_EXTRA(NSView, self)->_invalidRects != NULL)
         NSZoneFree(NULL, NS_EXTRA(NSView, self)->_invalidRects);
@@ -1433,9 +1475,12 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     [NSGraphicsContext setCurrentContext: context];
     CGContextSaveGState(port);
     CGContextClipToRect(port, rect);
-    [[view effectiveAppearance] performAsCurrentDrawingAppearance: ^{
+    NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
+    @try {
         [view drawRect: rect];
-    }];
+    } @finally {
+        NSAppearanceEndCurrentDrawing(previousAppearance);
+    }
     CGContextRestoreGState(port);
     [NSGraphicsContext restoreGraphicsState];
 
@@ -1900,11 +1945,14 @@ static NSRect layerContextClipRect(NSView *self) {
 // given a frame by those calls (their subviews' resulting frames are no layout input either). Per thread: a view
 // that is laid out off the main thread has its own phase.
 static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
+// View currently calling -setNeedsLayout:YES from applyFrame so -setNeedsLayout: does not re-trigger
+// layoutInputsChanged for that view (applyFrame itself decides whether the resize is a layout input).
+static __thread NSView *applyFrameNeedsLayoutView;
 
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
 static void layoutInputsChanged(NSView *self) {
-    DarlingLayoutInputsChanged();
+    DarlingLayoutInputsChangedInWindow(self->_window);
     [self->_window setViewsNeedDisplay: YES];
 }
 
@@ -1945,6 +1993,31 @@ static void updateLayerContextFrames(NSView *self) {
         updateLayerContextFrames(child);
 }
 
+// A frame that is a layout input changed. The window fit reads the frame of a view in a window that the solver sizes, and
+// whose subviews it sizes too, only through the answers of the view's intrinsic size (a label that wraps at the width layout
+// gave it answers a height for it): it does not read the frame itself, nor the bounds of a parent for the frame of an
+// autoresizing subview. The content view is excluded, as the target of the fit is the size of the window. A layout pass
+// reads the frame only for the origin that no constraint mentions (it keeps it, and no other view depends on it) and for a
+// size that no constraint decides (see keepUndeterminedOrigins: a height is decided by a constraint on the edge opposite the
+// frame origin or on the centre, not by one on the origin edge), so it is made again for such a frame unless the frame only
+// moved an origin it kept (DarlingLayoutPassNeeded).
+// A view that answers a size that depends on the frame of another view the solver sizes, and does not invalidate its
+// size when that frame changes, is not read again by the fit: the contract of -invalidateIntrinsicContentSize.
+static void frameInputChanged(NSView *self) {
+    BOOL readAsIntrinsicSize = self->_window != nil && self != [self->_window contentView] &&
+        !NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints;
+    for (NSView *subview in self->_subviews) {
+        if (!readAsIntrinsicSize)
+            break;
+        readAsIntrinsicSize = !NS_EXTRA(NSView, subview)->_translatesAutoresizingMaskIntoConstraints;
+    }
+    if (readAsIntrinsicSize) {
+        NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutFrameChanged();
+        [self->_window setViewsNeedDisplay: YES];
+    } else
+        layoutInputsChanged(self);
+}
+
 // Stores a new frame and lays out the subviews, without posting
 // NSViewFrameDidChangeNotification. Returns whether the frame changed.
 static BOOL applyFrame(NSView *self, NSRect frame) {
@@ -1952,18 +2025,11 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
         return NO;
 
     NSSize oldSize = self->_bounds.size;
+    NSSize oldFrameSize = self->_frame.size;
 
-    // QUIRK: a change of the frame size marks the view as needing layout, whether the new size came
-    // from the constraint solver, autoresizing or a direct call, and also outside of a window.
-    // Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2): needsLayout is
-    // YES after -setFrameSize: of a settled view with and without a window, and -layout of a view
-    // is called after constraints change its size.
-    // Test: tests/appkit-layout-repeat-passes.m (frame size change sets needsLayout)
-    if (!NSEqualSizes(self->_frame.size, frame.size))
-        NS_EXTRA(NSView, self)->_needsLayout = YES;
     BOOL givenBySizedLayout = frameIsGivenBySolverSizedLayout(self);
     if (geometryIsLayoutInput(self) && !givenBySizedLayout)
-        layoutInputsChanged(self);
+        frameInputChanged(self);
 
     if (self->_bounds.size.width == 0 || self->_bounds.size.height == 0) {
         // No valid current bounds value - just update it to use the frame size
@@ -1986,6 +2052,22 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     // geometry.
     invalidateTransform(self);
     configureLayerGeometry(self);
+
+    // QUIRK: a change of the frame size marks the view as needing layout, whether the new size came
+    // from the constraint solver, autoresizing or a direct call, and also outside of a window.
+    // Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2): needsLayout is
+    // YES after -setFrameSize: of a settled view with and without a window, and -layout of a view
+    // is called after constraints change its size.
+    // Test: tests/appkit-layout-repeat-passes.m (frame size change sets needsLayout)
+    if (!NSEqualSizes(oldFrameSize, frame.size)) {
+        NSView *prev = applyFrameNeedsLayoutView;
+        applyFrameNeedsLayoutView = self;
+        @try {
+            [self setNeedsLayout: YES];
+        } @finally {
+            applyFrameNeedsLayoutView = prev;
+        }
+    }
 
     [self->_window invalidateCursorRectsForView: self]; // this also
                                                         // invalidates
@@ -2157,6 +2239,7 @@ static int setWindowDepth;
             [NS_EXTRA(NSView, self)->_layerContext setClipRect: layerContextClipRect(self)];
             [NS_EXTRA(NSView, self)->_layerContext setSubwindow: [_window _createSubWindowWithFrame: layerContextFrame(self)]];
             [self _updateLayerVisibility];
+            [_window _restackSubWindows];
         } else if (_layer != nil && _window != nil) {
             [self _addLayerToSuperlayer];
         }
@@ -2172,6 +2255,9 @@ static int setWindowDepth;
         [self viewDidMoveToWindow];
 
         setWindowDepth--;
+        // Changes the views of the subtree made while it moved were credited to the window the view still had then.
+        if (setWindowDepth == 0)
+            DarlingLayoutInputsChangedInWindow(window);
         [NSViewController _didPerformAppearanceTransitions: appearance];
     }
 }
@@ -2179,11 +2265,18 @@ static int setWindowDepth;
 - (void) _setSuperview: superview {
     if (_superview == superview)
         return;
+    // The window the view leaves and the one it joins both change.
     layoutInputsChanged(self);
+    if ([superview window] != nil && [superview window] != _window)
+        DarlingLayoutInputsChangedInWindow([superview window]);
     [[superview window] setViewsNeedDisplay: YES];
     if (_layer != nil)
         [self _removeLayerFromSuperlayer];
     _superview = superview;
+    if (superview != nil && (NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout)) {
+        for (NSView *p = superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout; p = p->_superview)
+            NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout = YES;
+    }
     // The cached transforms to the window follow the superview chain. -_setWindow: places the native windows
     // of root layers from them (layerContextFrame).
     // Test: tests/appkit-layer-backed-subtree-origin.m
@@ -3116,6 +3209,10 @@ static char inputContextKey;
         [child _updateLayerVisibility];
 }
 
+- (CGSubWindow *) _layerContextSubWindow {
+    return [NS_EXTRA(NSView, self)->_layerContext subwindow];
+}
+
 - (void) _createLayerContextIfNeeded {
     if (NS_EXTRA(NSView, self)->_layerContext == nil && [_superview layer] == nil && _window != nil) {
         NS_EXTRA(NSView, self)->_layerContext = [[CALayerContext alloc] initWithFrame: layerContextFrame(self)];
@@ -3124,6 +3221,7 @@ static char inputContextKey;
             [NS_EXTRA(NSView, self)->_layerContext setClipRect: layerContextClipRect(self)];
             [NS_EXTRA(NSView, self)->_layerContext setSubwindow: [_window _createSubWindowWithFrame: layerContextFrame(self)]];
             [self _updateLayerVisibility];
+            [_window _restackSubWindows];
         }
     }
 }
@@ -3607,8 +3705,30 @@ static NSView *viewBeingPrinted = nil;
     return NS_EXTRA(NSView, self)->_canDrawConcurrently;
 }
 
+// Sends -viewWillDraw to the views of the subtree that need display themselves, and passes through the ones that
+// do not on the way to a descendant that does.
+// QUIRK: a view that needs no display is not sent -viewWillDraw because a descendant does. Not documented.
+// Evidence: black-box observation on macOS 26.1 (tier 2): a top view whose -viewWillDraw changes the frame of its
+// subview is sent it once at the first display and the call counts stop growing, while the subview is laid out
+// and drawn once more. The same program shows the top view sent it once also when the window grows, which this
+// does not reproduce (the grown view needs display here, whatever macOS keys that on is not known).
+// Test: tests/appkit-display-cycle-settles.m
+- (void) _viewWillDrawDirty {
+    if ([self needsDisplay]) {
+        [self viewWillDraw];
+        return;
+    }
+    NSArray *children = [[_subviews copy] autorelease];
+    for (NSView *child in children)
+        if ([child superview] == self)
+            [child _viewWillDrawDirty];
+}
+
 - (void) viewWillDraw {
-    [_subviews makeObjectsPerformSelector: _cmd];
+    NSArray *children = [[_subviews copy] autorelease];
+    for (NSView *child in children)
+        if ([child superview] == self)
+            [child _viewWillDrawDirty];
 }
 
 - (void) setCanDrawConcurrently: (BOOL) canDraw {
@@ -3934,7 +4054,7 @@ display_subviews:
 }
 
 - (void) displayIfNeeded {
-    [self viewWillDraw];
+    [self _viewWillDrawDirty];
     [self _displayIfNeededWithoutViewWillDraw];
 }
 
@@ -4043,7 +4163,8 @@ display_subviews:
             [[NSColor yellowColor] set];
             NSRectFill(rect);
         } else {
-            [[self effectiveAppearance] performAsCurrentDrawingAppearance: ^{
+            NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+            @try {
                 if (_layer != nil && [self wantsUpdateLayer]) {
                     [self updateLayer];
                     // A custom backing layer may implement -display (e.g. a Metal
@@ -4055,7 +4176,9 @@ display_subviews:
                 }
                 else
                     [self drawRect: rect];
-            }];
+            } @finally {
+                NSAppearanceEndCurrentDrawing(previousAppearance);
+            }
             if (NSShowAllViews) {
                 [[self _borderColorForNSShowAllViews] set];
                 NSFrameRect(rect);
@@ -4730,8 +4853,11 @@ static CGFloat backingScaleFactor(NSView *view) {
     // -needsLayout of the view and its superview does not change. Not documented. Evidence: black-box
     // observation on macOS 26.7.3 and 10.14.4 (tier 2, MAC-EVIDENCE V619).
     // Test: tests/appkit-view-invalidate-intrinsic-size.m (flags after invalidation)
-    if (![self translatesAutoresizingMaskIntoConstraints])
+    if (![self translatesAutoresizingMaskIntoConstraints]) {
+        if (!NS_EXTRA(NSView, self)->_needsUpdateConstraints)
+            NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = YES;
         NS_EXTRA(NSView, self)->_needsUpdateConstraints = YES;
+    }
     // Not an input change of its own: the next pass over the tree reads the size again and is skipped when it
     // is what the last pass used, as it is for a label that gets a text of the same width.
     NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutIntrinsicSizeInvalidated();
@@ -4750,6 +4876,19 @@ static CGFloat backingScaleFactor(NSView *view) {
     return NS_EXTRA(NSView, self)->_constraints ? [[NS_EXTRA(NSView, self)->_constraints copy] autorelease] : [NSArray array];
 }
 
+- (void) _constraintNamingDidChange {
+}
+
+// Tells the views a constraint names, other than the one that stores it, that they are named or no longer named.
+- (void) _noteItemsOfConstraint: (NSLayoutConstraint *) constraint {
+    id first = [constraint firstItem], second = [constraint secondItem];
+
+    if (first != self && [first isKindOfClass: [NSView class]])
+        [first _constraintNamingDidChange];
+    if (second != self && second != first && [second isKindOfClass: [NSView class]])
+        [second _constraintNamingDidChange];
+}
+
 - (void) addConstraint: (NSLayoutConstraint *) constraint {
     if ([NS_EXTRA(NSView, self)->_constraints containsObject: constraint])
         return;
@@ -4758,6 +4897,7 @@ static CGFloat backingScaleFactor(NSView *view) {
     [NS_EXTRA(NSView, self)->_constraints addObject: constraint];
     [constraint _attachToOwner: self];
     [self setNeedsUpdateConstraints: YES];
+    [self _noteItemsOfConstraint: constraint];
 }
 
 - (void) addConstraints: (NSArray *) constraints {
@@ -4773,6 +4913,7 @@ static CGFloat backingScaleFactor(NSView *view) {
     [NS_EXTRA(NSView, self)->_constraints removeObject: constraint];
     [constraint _detachFromOwner: self];
     [self setNeedsUpdateConstraints: YES];
+    [self _noteItemsOfConstraint: constraint];
 }
 
 // Sent by an installed constraint whose constant or priority changed.
@@ -4977,10 +5118,31 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
 }
 
+// The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
+- (NSEdgeInsets) _safeAreaInsetsFromSuperview {
+    NSView *superview = [self superview];
+    if (superview == nil)
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+
+    NSRect bounds = [self bounds];
+    NSRect safe = [self convertRect: [superview safeAreaRect] fromView: superview];
+    CGFloat left = MIN(MAX(NSMinX(safe) - NSMinX(bounds), 0), NSWidth(bounds));
+    CGFloat right = MIN(MAX(NSMaxX(bounds) - NSMaxX(safe), 0), NSWidth(bounds));
+    CGFloat low = MIN(MAX(NSMinY(safe) - NSMinY(bounds), 0), NSHeight(bounds));
+    CGFloat high = MIN(MAX(NSMaxY(bounds) - NSMaxY(safe), 0), NSHeight(bounds));
+    // The top of a flipped view is at its low y end.
+    if ([self isFlipped])
+        return NSEdgeInsetsMake(low, left, high, right);
+    return NSEdgeInsetsMake(high, left, low, right);
+}
+
+// The documentation: the insets "reflect the superview's safe area plus any additional insets you specify". A window
+// gives its content view no safe area yet (a full size content view under the title bar should get one).
 - (NSEdgeInsets) safeAreaInsets {
-    // No screen furniture overlaps views here, so only the additional
-    // insets remain.
-    return [self additionalSafeAreaInsets];
+    NSEdgeInsets inherited = [self _safeAreaInsetsFromSuperview];
+    NSEdgeInsets additional = [self additionalSafeAreaInsets];
+    return NSEdgeInsetsMake(inherited.top + additional.top, inherited.left + additional.left,
+                            inherited.bottom + additional.bottom, inherited.right + additional.right);
 }
 
 - (NSRect) safeAreaRect {
@@ -5009,8 +5171,12 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 
 - (void) setNeedsLayout: (BOOL) flag {
     NS_EXTRA(NSView, self)->_needsLayout = flag;
-    if (flag)
-        layoutInputsChanged(self);
+    if (flag) {
+        for (NSView *p = self->_superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout; p = p->_superview)
+            NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout = YES;
+        if (self != applyFrameNeedsLayoutView)
+            layoutInputsChanged(self);
+    }
 }
 
 - (BOOL) needsUpdateConstraints {
@@ -5019,6 +5185,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 
 - (void) setNeedsUpdateConstraints: (BOOL) flag {
     NS_EXTRA(NSView, self)->_needsUpdateConstraints = flag;
+    NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
     if (flag) {
         NS_EXTRA(NSView, self)->_needsLayout = YES;
         layoutInputsChanged(self);
@@ -5061,6 +5228,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     }
     if (NS_EXTRA(NSView, self)->_needsUpdateConstraints) {
         NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
+        NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
         [self updateConstraints];
     }
 }
@@ -5070,8 +5238,17 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 }
 
 - (void) _layoutSubtreeAfterUpdatingConstraints {
-    if (NS_EXTRA(NSView, self)->_needsLayout)
-        [self layout];
+    if (NS_EXTRA(NSView, self)->_needsLayout) {
+        NSViewController *controller = [NS_EXTRA(NSView, self)->_viewController retain];
+        @try {
+            [controller viewWillLayout];
+            [self layout];
+            [controller viewDidLayout];
+        } @finally {
+            [controller release];
+        }
+    }
+    NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout = NO;
     NSArray *children = [_subviews copy];
     @try {
         for (NSView *child in children) {
@@ -5083,14 +5260,32 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     }
 }
 
-- (BOOL) _subtreeNeedsUpdateConstraints {
-    if (NS_EXTRA(NSView, self)->_needsUpdateConstraints)
-        return YES;
-    for (NSView *child in _subviews) {
-        if ([child _subtreeNeedsUpdateConstraints])
-            return YES;
+// Whether a view of the subtree needs its constraints updated, after dropping the updates that the pass which began at
+// generation `passStart` asked for by invalidating the intrinsic size of a view to what the pass had read from it:
+// the update before that pass ran with this size, so it would only start the pass again (a host whose -layout
+// invalidates its intrinsic size and whose -updateConstraints asks for a layout is one such loop).
+- (BOOL) _subtreeNeedsUpdateConstraintsAfterPassAt: (uint64_t) passStart inPassOver: (NSView *) root {
+    BOOL needs = NO;
+    // The check below calls into the application, which may change the subviews.
+    NSArray *children = [_subviews copy];
+    @try {
+        for (NSView *child in children) {
+            if ([child superview] == self && [child _subtreeNeedsUpdateConstraintsAfterPassAt: passStart inPassOver: root])
+                needs = YES;
+        }
+    } @finally {
+        [children release];
     }
-    return NO;
+    if (!NS_EXTRA(NSView, self)->_needsUpdateConstraints)
+        return needs;
+    uint64_t invalidatedAt = NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt;
+    if (NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize && invalidatedAt > passStart &&
+        DarlingLayoutViewAnswersAsRead(self, root) && NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt == invalidatedAt) {
+        NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
+        NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
+        return needs;
+    }
+    return YES;
 }
 
 // A pass can invalidate constraints: a view's -layout may change what its intrinsic size depends on
@@ -5102,14 +5297,18 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 // the layout flags) changed since the last pass over this subtree, so display cycles of an idle
 // window do not lay it out again.
 - (void) layoutSubtreeIfNeeded {
+    BOOL selfOrDescendantNeedsLayout =
+            NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout;
     if (DarlingLayoutLastGeneration(self, DarlingLayoutKindLayout) == DarlingLayoutGeneration() &&
-        !NS_EXTRA(NSView, self)->_needsLayout)
+        !selfOrDescendantNeedsLayout)
         return;
     uint64_t generation = 0;
     for (int pass = 0; pass < 10; ++pass) {
         // Finish the update phase for the whole subtree before laying out any view.
         [self updateConstraintsForSubtreeIfNeeded];
-        if (pass == 0 && !NS_EXTRA(NSView, self)->_needsLayout && !DarlingLayoutPassNeeded(self, DarlingLayoutKindLayout))
+        selfOrDescendantNeedsLayout =
+                NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout;
+        if (pass == 0 && !selfOrDescendantNeedsLayout && !DarlingLayoutPassNeeded(self, DarlingLayoutKindLayout))
             return;
         // Changes made while the pass runs (by -layout, by observers of the new frames) are
         // laid out by the next one.
@@ -5121,7 +5320,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
         } @finally {
             --layoutPhaseDepth;
         }
-        if (![self _subtreeNeedsUpdateConstraints])
+        if (![self _subtreeNeedsUpdateConstraintsAfterPassAt: generation inPassOver: self])
             break;
     }
     DarlingLayoutSetLastGeneration(self, DarlingLayoutKindLayout, generation);

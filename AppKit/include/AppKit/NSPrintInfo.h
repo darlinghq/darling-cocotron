@@ -21,6 +21,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSObject.h>
+// The printing headers of AppKit on macOS include the CUPS headers, which bring in <sys/time.h>; applications
+// that import only <Cocoa/Cocoa.h> use gettimeofday() and struct timeval.
+#include <sys/time.h>
 
 @class NSDictionary, NSMutableDictionary, NSPrinter;
 

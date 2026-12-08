@@ -17,7 +17,9 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewItem.h>
+#import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 
 const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
@@ -46,14 +48,119 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
                                                         : NSSplitViewItemUnspecifiedDimension;
 }
 
+// The view that holds the view of an item in the split view. On macOS the view of an item is not an arranged subview of the
+// split view itself: it sits in a wrapper view, which is the arranged subview (observed on macOS 26.7.3 and Mac OS X 10.14.4,
+// public API only; the wrapper is a constraint-based view that the item view is pinned to on all four edges, and the item
+// view is constraint-based as well). Collapsing hides the wrapper. Test: tests/appkit-split-view-item-wrapper.m
+@interface NSSplitViewItem ()
+- (void) _hostViewDidSetHidden: (BOOL) hidden;
+@end
+
+@interface NSSplitViewItemHostView : NSView {
+    NSSplitViewItem *_item;
+}
+- (void) setItem: (NSSplitViewItem *) item;
+- (void) hostView: (NSView *) view;
+- (NSView *) hostedView;
+@end
+
+@implementation NSSplitViewItemHostView
+
+// Not retained: the item owns its wrapper.
+- (void) setItem: (NSSplitViewItem *) item {
+    _item = item;
+}
+
+// The item's collapsed state is that of its wrapper whoever hides it: the item itself, the split view when a divider is dragged
+// past the minimum of the item, or the application (observed on macOS 26.7.3 and Mac OS X 10.14.4: after the application hid
+// the wrapper the item reported itself collapsed).
+- (void) setHidden: (BOOL) hidden {
+    [super setHidden: hidden];
+    [_item _hostViewDidSetHidden: hidden];
+}
+
+- (NSView *) hostedView {
+    return [[self subviews] firstObject];
+}
+
+- (void) hostView: (NSView *) view {
+    NSView *current = [self hostedView];
+
+    if (current == view)
+        return;
+    [current removeFromSuperview];
+    if (view == nil)
+        return;
+    [view removeFromSuperview];
+    [self addSubview: view];
+    [view setFrame: [self bounds]];
+    [view setTranslatesAutoresizingMaskIntoConstraints: NO];
+    [self addConstraints: [NSArray arrayWithObjects:
+        [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeLeading relatedBy: NSLayoutRelationEqual
+                                        toItem: self attribute: NSLayoutAttributeLeading multiplier: 1 constant: 0],
+        [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTrailing relatedBy: NSLayoutRelationEqual
+                                        toItem: self attribute: NSLayoutAttributeTrailing multiplier: 1 constant: 0],
+        [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeTop relatedBy: NSLayoutRelationEqual
+                                        toItem: self attribute: NSLayoutAttributeTop multiplier: 1 constant: 0],
+        [NSLayoutConstraint constraintWithItem: view attribute: NSLayoutAttributeBottom relatedBy: NSLayoutRelationEqual
+                                        toItem: self attribute: NSLayoutAttributeBottom multiplier: 1 constant: 0],
+        nil]];
+}
+
+// A frame-based layout of the split view sets the frame of the wrapper without a layout pass: the hosted view follows.
+- (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
+    [[self hostedView] setFrame: [self bounds]];
+}
+
+@end
+
 @implementation NSSplitViewItem
+
+// The wrapper of the item's view, made when the item's view controller has a view; nil before. It follows the view of the
+// view controller when that is replaced.
+- (NSView *) _hostView {
+    NSViewController *viewController = NS_EXTRA(NSSplitViewItem, self)->_viewController;
+    NSView *view = [viewController view];
+
+    if (view == nil)
+        return NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if (NS_EXTRA(NSSplitViewItem, self)->_hostView == nil) {
+        NSSplitViewItemHostView *host = [[NSSplitViewItemHostView alloc] initWithFrame: [view frame]];
+
+        [host setTranslatesAutoresizingMaskIntoConstraints: NO];
+        [host setItem: self];
+        [host setHidden: NS_EXTRA(NSSplitViewItem, self)->_collapsed];
+        NS_EXTRA(NSSplitViewItem, self)->_hostView = host;
+    }
+    [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView hostView: view];
+    return NS_EXTRA(NSSplitViewItem, self)->_hostView;
+}
+
+- (void) _hostViewDidSetHidden: (BOOL) hidden {
+    NS_EXTRA(NSSplitViewItem, self)->_collapsed = hidden;
+}
+
+- (NSView *) _existingHostView {
+    return NS_EXTRA(NSSplitViewItem, self)->_hostView;
+}
 
 - (BOOL) isCollapsed {
     return NS_EXTRA(NSSplitViewItem, self)->_collapsed;
 }
 
+// Collapsing hides the wrapper of the item's view (the arranged subview of the split view), never the item's view, and the
+// split view that holds the wrapper lays out again without it. An item whose wrapper does not exist yet only records the state;
+// the wrapper starts hidden when the split view controller makes it.
 - (void) setCollapsed: (BOOL) collapsed {
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+
     NS_EXTRA(NSSplitViewItem, self)->_collapsed = collapsed;
+    if (host == nil || [host isHidden] == collapsed)
+        return;
+    [host setHidden: collapsed]; // also records the state in the item, which is the same
+
+    if ([[host superview] isKindOfClass: [NSSplitView class]])
+        [(NSSplitView *) [host superview] adjustSubviews];
 }
 
 - (BOOL) canCollapse {
@@ -232,6 +339,8 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 }
 
 - (void) dealloc {
+    [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView setItem: nil];
+    [NS_EXTRA(NSSplitViewItem, self)->_hostView release];
     [NS_EXTRA(NSSplitViewItem, self)->_viewController release];
     NS_EXTRA_FREE(NSSplitViewItem, self);
     [super dealloc];
@@ -245,6 +354,11 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     viewController = [viewController retain];
     [NS_EXTRA(NSSplitViewItem, self)->_viewController release];
     NS_EXTRA(NSSplitViewItem, self)->_viewController = viewController;
+    // The wrapper belongs to the view controller's view: a new view controller gets a new wrapper
+    [NS_EXTRA(NSSplitViewItem, self)->_hostView removeFromSuperview];
+    [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView setItem: nil];
+    [NS_EXTRA(NSSplitViewItem, self)->_hostView release];
+    NS_EXTRA(NSSplitViewItem, self)->_hostView = nil;
 }
 
 - (instancetype) animator {
