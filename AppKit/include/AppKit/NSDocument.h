@@ -96,7 +96,9 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 @property(nonatomic, retain) NSUndoManager *undoManager;
 
 
++ (BOOL) autosavesInPlace;
 - (BOOL) hasUnautosavedChanges;
+- (void) scheduleAutosaving;
 - (NSString *) autosavingFileType;
 
 - (void) setLastComponentOfFileName: (NSString *) name;
