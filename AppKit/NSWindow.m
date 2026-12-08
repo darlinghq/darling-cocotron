@@ -2397,7 +2397,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     return nil;
 }
 
-- (id) windowController {
+- (NSWindowController *) windowController {
     return objc_loadWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController);
 }
 
