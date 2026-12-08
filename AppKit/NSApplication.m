@@ -1373,13 +1373,27 @@ static void invalidateSystemAppearance(void) {
     return result;
 }
 
+static BOOL windowCountsInOrderedWindows(NSWindow *window) {
+    return window != nil && ![window isKindOfClass: [NSPanel class]] &&
+           !([window styleMask] & NSAppKitPrivateWindow) &&
+           ![window isKindOfClass: [NSToolTipWindow class]] &&
+           ![window isKindOfClass: NSClassFromString(@"NSWindowDragImageWindow")];
+}
+
 // The program's windows, front to back, without panels (documented).
-// QUIRK: windows of the private style (NSAppKitPrivateWindow: the menu bar window, the image cache windows) are left
-// out as well, so that every window listed here is also listed by -windows, which never lists them. Not documented.
+// QUIRK: windows of the private style (NSAppKitPrivateWindow: the menu bar window, the image cache windows) and
+// internal helper windows are left out, so every window listed here is also listed by -windows. Not documented.
 // Evidence (tier 2, black-box probe of the public API on macOS 10.14.4 and 26.7.3): with an ordinary window, a
 // utility panel, a borderless window and an open popup menu, -orderedWindows lists the two non-panel windows only,
 // and every window it lists is also in -windows; panels and the application's own helper windows are never in it.
-// Test: appkit-ordered-windows-excludes-private-windows.
+// Test: appkit-ordered-windows-excludes-private-windows, appkit-ordered-windows-includes-unshown.
+// QUIRK: the non-panel windows that are not on screen (never ordered in, ordered out, miniaturized, or closed
+// without being released) are listed too, after the windows on screen, in the order -windows has them. Not
+// documented. Evidence (tier 2, black-box probe of the public API on macOS 10.14.4 and 26.7.3): a window made with
+// defer:YES and never shown is listed behind the shown ones; an ordered-out window moves behind them; four windows
+// that are all off screen are listed in creation order. macOS 26.7.3 keeps a miniaturized window ahead of the
+// off-screen ones, 10.14.4 lists it with them; the older behaviour is followed.
+// Test: tests/appkit-ordered-windows-includes-unshown.m
 - (NSArray *) orderedWindows {
     NSMutableArray *result = [NSMutableArray array];
     NSArray *numbers = [NS_EXTRA(NSApplication, self)->_display orderedWindowNumbers];
@@ -1387,7 +1401,13 @@ static void invalidateSystemAppearance(void) {
     for (NSNumber *number in numbers) {
         NSWindow *window = [self windowWithWindowNumber: [number integerValue]];
 
-        if (window != nil && ![window isKindOfClass: [NSPanel class]] && !([window styleMask] & NSAppKitPrivateWindow))
+        if (windowCountsInOrderedWindows(window) && [window isVisible] && ![window isMiniaturized])
+            [result addObject: window];
+    }
+
+    for (NSWindow *window in _windows) {
+        if (windowCountsInOrderedWindows(window) &&
+            [result indexOfObjectIdenticalTo: window] == NSNotFound)
             [result addObject: window];
     }
 
