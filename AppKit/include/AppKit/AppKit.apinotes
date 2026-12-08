@@ -3244,6 +3244,12 @@ Classes:
   - Selector: "sendEvent:"
     MethodKind: Instance
     SwiftName: sendEvent(_:)
+  - Selector: "validateMenuItem:"
+    MethodKind: Instance
+    SwiftName: validateMenuItem(_:)
+  - Selector: "validateUserInterfaceItem:"
+    MethodKind: Instance
+    SwiftName: validateUserInterfaceItem(_:)
 - Name: NSArrayController
   Methods:
   - Selector: "addObjects:"
@@ -4357,6 +4363,11 @@ Protocols:
   - Selector: "prepareForDragOperation:"
     MethodKind: Instance
     SwiftName: prepareForDragOperation(_:)
+- Name: NSMenuItemValidation
+  Methods:
+  - Selector: "validateMenuItem:"
+    MethodKind: Instance
+    SwiftName: validateMenuItem(_:)
 - Name: NSTabViewDelegate
   Methods:
   - Selector: "tabViewDidChangeNumberOfTabViewItems:"
