@@ -1,8 +1,9 @@
 /*
  * Copyright (C) 2026 Lubos Dolezel
  *
- * A pop-up button cell answers nil for -itemAtIndex: when no item exists at the index (documented), and
- * -selectItemAtIndex: with such an index raises nothing and selects nothing. A cell-based table gives its pop-up
+ * A pop-up button cell raises for -itemAtIndex: when no item exists at the index (macOS 26.7.3 and 10.14.4 raise
+ * NSInternalInconsistencyException), but -selectItemAtIndex: with such an index raises nothing and selects nothing.
+ * A cell-based table gives its pop-up
  * data cell the index the data source answers before the delegate's willDisplayCell:forTableColumn:row: fills the
  * menu, so preparing and drawing a row must not raise for an index beyond the items.
  *
@@ -147,11 +148,10 @@ int main(void) {
     NSString *name;
 
     expect([cell itemAtIndex: 0] != nil, "itemAtIndex: 0 of a one item menu is the item");
-    __block NSMenuItem *beyond = (NSMenuItem *) cell, *below = (NSMenuItem *) cell;
-    name = raised(^{ beyond = [cell itemAtIndex: 1]; });
-    expect(name == nil && beyond == nil, "itemAtIndex: 1 of a one item menu is nil");
-    name = raised(^{ below = [cell itemAtIndex: -1]; });
-    expect(name == nil && below == nil, "itemAtIndex: -1 is nil");
+    name = raised(^{ [cell itemAtIndex: 1]; });
+    expect(name != nil, "itemAtIndex: 1 of a one item menu raises");
+    name = raised(^{ [cell itemAtIndex: -1]; });
+    expect(name != nil, "itemAtIndex: -1 raises");
     name = raised(^{ [cell selectItemAtIndex: 1]; });
     expect(name == nil && [cell indexOfSelectedItem] == -1 && [cell selectedItem] == nil,
            "[1 item] selectItemAtIndex: 1 raises nothing and selects nothing");
