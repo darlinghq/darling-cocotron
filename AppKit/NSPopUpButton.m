@@ -436,9 +436,11 @@ static NSString *popUpItemTitle(id value) {
 // the array was replaced by Swift, C, C++ (no "objc") "titles=(Swift, C, "C++", objc) representedObjects=(swift, c,
 // cpp, nil) selectedIndex=3"; after a Rust item was added the extra item stayed last; setting the model
 // value to "c" removed it.
-// GUESS: that the key path prefix is what separates this from the observations above (26.7.3 and 10.14.4, a
-// contentObjects key path that does not start with the content key path) is taken from the contentValues rule: the
-// two sets of observations also differ in macOS version, and no probe binds the other shape on the other version.
+// The same shape on macOS 26.7.3 and 10.14.4 (tier 2): content "items", contentObjects "items.value", contentValues
+// "items.title", selectedObject "objc" gave the same titles, represented objects and selected indexes, with a model
+// array and with an array controller's arrangedObjects and arrangedObjects.value; a contentObjects bound to a key path
+// that does not start with the content key path ("values", a separate array) left the items standing for the content
+// objects and gave the extra item "objc" at once, so the key path prefix is what separates the two.
 // Test: appkit-popup-button-content-bindings
 // (test_quirk_content_objects_with_the_content_key_path_as_prefix_are_what_the_items_stand_for).
 // Limitation: the other two bindings are read from their destination, so a
