@@ -416,6 +416,12 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     // any other the window's size.
     NSSize minimum = NSZeroSize, maximum = NSZeroSize;
 
+    // A window that cannot be resized keeps the size it has had before full screen: hinting the full screen size
+    // would stop the window manager from restoring the window's own size when it leaves full screen, also when
+    // it was the window manager that put the window there.
+    if (!(mask & NSWindowStyleMaskResizable) && (mask & NSWindowStyleMaskFullScreen))
+        return;
+
     if (mask & NSWindowStyleMaskResizable) {
         if (_delegate != nil) {
             minimum = [_delegate _minFrameSize];
