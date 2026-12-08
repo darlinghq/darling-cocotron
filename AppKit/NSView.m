@@ -2793,8 +2793,11 @@ static char inputContextKey;
     [self _setWindow: nil];
 
     [removeFrom _removeViewWithoutDisplay: self];
-    // QUIRK: removing a subview re-sorts remaining subview layers to subview order after manual sublayer moves.
-    // Evidence: black-box observation on macOS 26.1 (tier 2). Test: tests/appkit-subview-remove-resorts-sublayers.m
+    // QUIRK: removing a subview re-sorts the remaining subview layers to subview order after manual sublayer moves.
+    // Not documented. Evidence (tier 2, black-box observation of the public API on macOS 10.14.4 and 26.7.3): after
+    // the fourth sublayer of four layer-backed subviews is moved to index 0, removing the second subview leaves the
+    // sublayers of the others in subview order.
+    // Test: tests/appkit-subview-remove-resorts-sublayers.m
     [removeFrom _synchronizeSublayerOrder];
     if (moveHooks) {
         [self viewDidMoveToSuperview];
@@ -3199,7 +3202,13 @@ static char inputContextKey;
 
 // The sublayers that belong to the subviews are kept in the order of the
 // subviews, so that the view that is last in -subviews is drawn on top. Other
-// sublayers of the view's layer (added by the application) keep their places.
+// sublayers of the view's layer (added by the application) stay below them, in
+// the order they have.
+// QUIRK: the other sublayers come first, whatever place the application gave them and whether a subview was added,
+// moved or removed. Not documented. Evidence (tier 2, black-box observation of the public API on macOS 10.14.4
+// and 26.7.3): an application layer inserted at any index below four layer-backed subviews ends at index 0 after a
+// subview is removed or another one added.
+// Test: tests/appkit-subview-remove-resorts-sublayers.m
 - (void) _synchronizeSublayerOrder {
     if (_layer == nil)
         return;
@@ -3212,20 +3221,14 @@ static char inputContextKey;
     }
 
     NSArray *current = [_layer sublayers];
-    NSMutableArray *ordered = [[current mutableCopy] autorelease];
-    NSUInteger next = 0;
-    BOOL changed = NO;
-    for (NSUInteger i = 0; i < [current count] && next < [wanted count]; i++) {
-        if ([wanted indexOfObjectIdenticalTo: [current objectAtIndex: i]] == NSNotFound)
-            continue;
-        CALayer *sublayer = [wanted objectAtIndex: next++];
-        if ([current objectAtIndex: i] != sublayer) {
-            [ordered replaceObjectAtIndex: i withObject: sublayer];
-            changed = YES;
-        }
+    NSMutableArray *ordered = [NSMutableArray arrayWithCapacity: [current count]];
+    for (CALayer *sublayer in current) {
+        if ([wanted indexOfObjectIdenticalTo: sublayer] == NSNotFound)
+            [ordered addObject: sublayer];
     }
+    [ordered addObjectsFromArray: wanted];
 
-    if (changed)
+    if (![ordered isEqualToArray: current])
         [_layer setSublayers: ordered];
 }
 

@@ -1,5 +1,5 @@
-// QUIRK: removeFromSuperview on a layer-backed view re-sorts remaining subview layers (macOS 26.1, tier 2);
-// additional cases pin Cocotron _synchronizeSublayerOrder across other removal entry points.
+// QUIRK: removeFromSuperview on a layer-backed view re-sorts remaining subview layers (macOS 10.14.4 and 26.7.3,
+// tier 2); further cases cover the other removal entry points and where an application's own sublayer ends.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <stdarg.h>
@@ -109,7 +109,7 @@ static void closeWindow(NSWindow *w)
     [w release];
 }
 
-// Observed on macOS 26.1 (Build 25B78, black-box tier 2).
+// Observed on macOS 10.14.4 and 26.7.3 (black-box tier 2).
 static void test_quirk_remove_from_superview_resorts_sublayers(void)
 {
     NSWindow *w = nil;
@@ -125,7 +125,7 @@ static void test_quirk_remove_from_superview_resorts_sublayers(void)
     closeWindow(w);
 }
 
-// Cocotron contract checks across other removal paths and _synchronizeSublayerOrder invariants.
+// Other removal paths, and where an application's own sublayer ends (observed on macOS 10.14.4 and 26.7.3).
 static void test_other_removal_paths_and_layer_hosting(void)
 {
     NSWindow *w = nil;
@@ -165,12 +165,17 @@ static void test_other_removal_paths_and_layer_hosting(void)
     CALayer *extra = [CALayer layer];
     [[p layer] insertSublayer: extra atIndex: 1];
     expect([sublayerSequence(p, extra) isEqualToString: @"4 X 1 2 3"],
-           "Cocotron _synchronizeSublayerOrder setup with unowned layer has 4 X 1 2 3 (got %s)",
+           "setup with an application sublayer has 4 X 1 2 3 (got %s)",
            [sublayerSequence(p, extra) UTF8String]);
     [[[p subviews] objectAtIndex: 1] removeFromSuperview];
     spinRunLoop(0.05);
-    expect([sublayerSequence(p, extra) isEqualToString: @"1 X 3 4"],
-           "Cocotron _synchronizeSublayerOrder preserves unowned layer index at 1 X 3 4 (got %s)",
+    expect([sublayerSequence(p, extra) isEqualToString: @"X 1 3 4"],
+           "an application sublayer ends below the subview layers: X 1 3 4 (got %s)",
+           [sublayerSequence(p, extra) UTF8String]);
+    [p addSubview: makeTaggedView(5)];
+    spinRunLoop(0.05);
+    expect([sublayerSequence(p, extra) isEqualToString: @"X 1 3 4 5"],
+           "adding a subview keeps the application sublayer below the subview layers: X 1 3 4 5 (got %s)",
            [sublayerSequence(p, extra) UTF8String]);
     while ([[p subviews] count] > 0)
         [[[p subviews] lastObject] removeFromSuperview];
