@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSSegmentedCell.h>
 #import <AppKit/NSSegmentedControl.h>
+#import <AppKit/NSColor.h>
 
 @interface NSSegmentedCell (PrivateToControlView)
 - (void) _wasDrawnWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
@@ -27,6 +28,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 @implementation NSSegmentedControl
+
+// springLoaded and its accessors (at the end of this file) keep their state in the extra ivars of NSControl; the ivar the
+// compiler would synthesize, _springLoaded, would clash with the one there.
+@dynamic springLoaded;
 
 - (NSControlBorderShape) borderShape
 {
@@ -278,4 +283,40 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 + (NSSet *) keyPathsForValuesAffectingSelectedIndex {
     return [NSSet setWithObject: @"cell.selectedSegment"];
 }
+
+// QUIRK: spring loading is stored only; nothing highlights or activates a segment during a drag.
+- (BOOL) isSpringLoaded
+{
+    @synchronized(self) {
+        return NS_EXTRA(NSControl, self)->_springLoaded;
+    }
+}
+
+- (void) setSpringLoaded: (BOOL) springLoaded
+{
+    @synchronized(self) {
+        NS_EXTRA(NSControl, self)->_springLoaded = springLoaded;
+    }
+}
+
+// QUIRK: the color is stored and read back (copied, nil by default as the documented optional type suggests); the
+// selected segment's bezel is not drawn with it yet.
+- (NSColor *) selectedSegmentBezelColor
+{
+    @synchronized(self) {
+        return [[NS_EXTRA(NSControl, self)->_bezelColorOfSelectedSegment retain] autorelease];
+    }
+}
+
+- (void) setSelectedSegmentBezelColor: (NSColor *) color
+{
+    color = [color copy];
+    NSColor *old;
+    @synchronized(self) {
+        old = NS_EXTRA(NSControl, self)->_bezelColorOfSelectedSegment;
+        NS_EXTRA(NSControl, self)->_bezelColorOfSelectedSegment = color;
+    }
+    [old release];
+}
+
 @end
