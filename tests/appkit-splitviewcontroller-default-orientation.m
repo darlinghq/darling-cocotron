@@ -36,8 +36,9 @@ int main(void) {
         [split setFrame:NSMakeRect(0, 0, 301, 100)];
         [split adjustSubviews];
 
-        NSRect a = [[first view] frame];
-        NSRect b = [[second view] frame];
+        // the arranged subviews are the wrappers of the item views
+        NSRect a = [[[first view] superview] frame];
+        NSRect b = [[[second view] superview] frame];
         CHECK(NSMinX(b) > NSMinX(a));
         CHECK(NSMinX(b) >= NSMaxX(a));
         CHECK(NSMinY(a) == NSMinY(b));

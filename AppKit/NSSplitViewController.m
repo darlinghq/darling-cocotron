@@ -30,6 +30,11 @@
     aroundDividerAtIndex: (NSInteger) index;
 @end
 
+@interface NSSplitViewItem (NSSplitViewControllerSupport)
+- (NSView *) _hostView;
+- (NSView *) _existingHostView;
+@end
+
 static const char applyingLimitsKey;
 
 @implementation NSSplitViewController
@@ -70,9 +75,11 @@ static const char applyingLimitsKey;
 // on macOS 26.7.3 and Mac OS X 10.14.4), and applies the limits of the items:
 // the divider after an item cannot move so that the item or its neighbour is thinner than its minimum or thicker than its
 // maximum thickness. A limit that is NSSplitViewItemUnspecifiedDimension (-1) is no limit.
+//
+// The arranged subviews of the split view are the wrappers of the items' views (NSSplitViewItem), so an item is found by its wrapper.
 - (NSSplitViewItem *) _itemOfSubview: (NSView *) view {
     for (NSSplitViewItem *item in _splitViewItems)
-        if ([[[item viewController] view] isEqual: view])
+        if (view != nil && [item _existingHostView] == view)
             return item;
     return nil;
 }
@@ -140,15 +147,13 @@ static const char applyingLimitsKey;
     NSInteger pass, i;
 
     objc_setAssociatedObject(self, &applyingLimitsKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    // A subview the split view collapsed (a divider dragged past its minimum) is a collapsed item
-    for (NSSplitViewItem *item in _splitViewItems)
-        if ([[item viewController] isViewLoaded] && [[[item viewController] view] superview] == splitView)
-            [item setCollapsed: [[[item viewController] view] isHidden]];
+    // A subview the split view collapsed (a divider dragged past its minimum) is a collapsed item: the wrapper tells its item
+    // when it is hidden (NSSplitViewItem)
     // Putting the dividers back never collapses or expands an item (canCollapse is NO meanwhile)
     for (pass = 0; pass < 2; pass++)
         for (i = 0; i + 1 < (NSInteger) [subviews count]; i++) {
-            // With both neighbours collapsed there is nothing to put back
-            if (![splitView isSubviewCollapsed: [subviews objectAtIndex: i]] ||
+            // A collapsed neighbour takes no room, so there is nothing to put back; and setPosition: would expand it
+            if (![splitView isSubviewCollapsed: [subviews objectAtIndex: i]] &&
                 ![splitView isSubviewCollapsed: [subviews objectAtIndex: i + 1]])
                 [splitView setPosition: [splitView _leadingEdgeOfDividerAtIndex: i] ofDividerAtIndex: (int) i];
             subviews = [splitView subviews];
@@ -200,16 +205,18 @@ static const char applyingLimitsKey;
     [self insertSplitViewItem: item atIndex: [_splitViewItems count]];
 }
 
+// Adds the wrapper of the item's view to the split view, after the wrapper of the previous item. The wrapper of a collapsed item
+// starts hidden.
 - (void) _addViewOfItemAtIndex: (NSUInteger) index {
     NSSplitView *splitView = [self splitView];
-    NSView *view = [[[_splitViewItems objectAtIndex: index] viewController] view];
-    NSView *previous = index == 0 ? nil
-            : [[[_splitViewItems objectAtIndex: index - 1] viewController] view];
+    NSSplitViewItem *item = [_splitViewItems objectAtIndex: index];
+    NSView *view = [item _hostView];
+    NSView *previous = index == 0 ? nil : [[_splitViewItems objectAtIndex: index - 1] _existingHostView];
 
     if (view == nil)
         return;
     [view removeFromSuperview];
-    [view setHidden: [[_splitViewItems objectAtIndex: index] isCollapsed]];
+    [view setHidden: [item isCollapsed]];
     [splitView addSubview: view
                positioned: previous ? NSWindowAbove : NSWindowBelow
                relativeTo: previous];
@@ -254,7 +261,7 @@ static const char applyingLimitsKey;
 
     [item retain];
     if (_view != nil) {
-        [[[item viewController] view] removeFromSuperview];
+        [[item _existingHostView] removeFromSuperview];
         [[self splitView] adjustSubviews];
     }
     [_splitViewItems removeObjectAtIndex: index];

@@ -6,8 +6,9 @@
 /*
  * Collapsing the items of an NSSplitViewController, as the NSSplitViewItem
  * and NSSplitViewController documentation describe it:
- * - -[NSSplitViewItem setCollapsed:] collapses an item: its view is hidden
- *   and the others take its room; setting it back brings the view back;
+ * - -[NSSplitViewItem setCollapsed:] collapses an item: the wrapper view of the item's view
+ *   (the arranged subview of the split view, see appkit-split-view-item-wrapper.m) is hidden
+ *   and the others take its room; setting it back brings the wrapper back;
  * - an item that canCollapse collapses when the user drags the divider past
  *   its minimum thickness (the controller answers
  *   splitView:canCollapseSubview:), and isCollapsed then says so;
@@ -56,19 +57,19 @@ int main(void)
 		NSSplitViewItem *content = [NSSplitViewItem splitViewItemWithViewController:contentController];
 		NSSplitViewController *split = makeController(sidebar, content);
 		NSSplitView *sv = split.splitView;
-		NSView *sidebarView = sidebarController.view, *contentView = contentController.view;
+		NSView *sidebarView = [sidebarController.view superview], *contentView = [contentController.view superview];
 		CGFloat t = [sv dividerThickness];
 
 		expect([split splitView:sv canCollapseSubview:sidebarView] && ![split splitView:sv canCollapseSubview:contentView],
 		       @"the controller lets a canCollapse item collapse, and no other");
 
 		[sidebar setCollapsed:YES];
-		expect([sidebarView isHidden] && [sv isSubviewCollapsed:sidebarView], @"setCollapsed:YES hides the item's view");
+		expect([sidebarView isHidden] && [sv isSubviewCollapsed:sidebarView] && ![sidebarController.view isHidden], @"setCollapsed:YES hides the wrapper of the item's view and not the view");
 		expect(NSWidth([contentView frame]) == 600 - t && NSMinX([contentView frame]) == t, @"the other item takes the room");
 
 		[sidebar setCollapsed:NO];
 		expect(![sidebarView isHidden] && NSWidth([sidebarView frame]) > 0 && NSWidth([sidebarView frame]) + NSWidth([contentView frame]) == 600 - t,
-		       @"setCollapsed:NO brings the view back");
+		       @"setCollapsed:NO brings the wrapper back");
 
 		[split toggleSidebar:nil];
 		expect([sidebar isCollapsed] && [sidebarView isHidden], @"toggleSidebar: collapses the sidebar");
@@ -95,7 +96,8 @@ int main(void)
 		[i1 setCollapsed:YES];
 		expect([i1 isCollapsed], @"collapsing an item that is not in a split view yet is kept");
 		NSSplitViewController *late = makeController(i1, i2);
-		expect([c1.view isHidden] && [late.splitView isSubviewCollapsed:c1.view], @"an item collapsed before it is added starts hidden");
+		expect([[c1.view superview] isHidden] && [late.splitView isSubviewCollapsed:[c1.view superview]],
+		       @"an item collapsed before it is added starts with its wrapper hidden");
 	}
 	printf("%s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;
