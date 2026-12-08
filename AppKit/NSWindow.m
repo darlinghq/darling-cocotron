@@ -45,6 +45,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSSheetContext.h>
 #import <AppKit/NSTextView.h>
+#import <AppKit/NSClipView.h>
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSToolbar.h>
@@ -251,6 +252,19 @@ static NSInteger compareLefts(id a, id b, void *before) {
     return left < otherLeft ? NSOrderedAscending : (left > otherLeft ? NSOrderedDescending : keepOrder(a, b, before));
 }
 
+// The view a control puts its field editor in while it is edited: the editor itself, or the clip view that holds it. The loop
+// does not visit it, so a loop calculated while a field is being edited links the field to the next one, as it does
+// otherwise. Black-box observation on macOS 10.14.4 (tier 2): a shown window that recalculates its loop automatically
+// and one that is asked with -recalculateKeyViewLoop link a field to the next field while it is the first responder, with
+// the editor inside it, and other subviews of a field (a plain view, a button) are visited. macOS 26.7.3 shows the same for
+// the automatic loop; its text fields also hold subviews of their own that an explicit recalculation visits.
+// Test: appkit-window-recalculate-key-view-loop-order.m (field editor case)
+static BOOL hostsFieldEditor(NSView *view) {
+    if ([view isKindOfClass: [NSClipView class]])
+        view = [(NSClipView *) view documentView];
+    return [view isKindOfClass: [NSText class]] && [(NSText *) view isFieldEditor];
+}
+
 + (void) addKeyViewPositionsWithView: (NSView *) view
                              toArray: (NSMutableArray *) array
 {
@@ -260,8 +274,9 @@ static NSInteger compareLefts(id a, id b, void *before) {
                               autorelease]];
 
     for (NSView *child in [view subviews])
-        [remaining addObject: [[[_NSKeyViewPosition alloc] initWithView: child]
-                                      autorelease]];
+        if (!hostsFieldEditor(child))
+            [remaining addObject: [[[_NSKeyViewPosition alloc] initWithView: child]
+                                          autorelease]];
 
     // Highest first; the sort is stable for equal tops.
     [remaining sortUsingFunction: compareTops context: [NSArray arrayWithArray: remaining]];
