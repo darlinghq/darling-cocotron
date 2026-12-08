@@ -152,6 +152,10 @@ size_t O2BitmapContextGetBitsPerComponent(O2ContextRef selfX) {
 }
 
 size_t O2BitmapContextGetBitsPerPixel(O2ContextRef self) {
+    // An alpha-only context has no color space: the pixel is one alpha value
+    if (O2BitmapContextGetAlphaInfo(self) == kO2ImageAlphaOnly)
+        return O2BitmapContextGetBitsPerComponent(self);
+
     size_t result = O2BitmapContextGetBitsPerComponent(self) *
                     O2ColorSpaceGetNumberOfComponents(
                             O2BitmapContextGetColorSpace(self));

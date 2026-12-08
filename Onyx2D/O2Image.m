@@ -214,6 +214,9 @@ static O2argb8u *readWide_argb8u(O2Image *self, int x, int y, O2argb8u *span, in
     return NULL;
 }
 
+// An alpha-only image has no color: every byte is the alpha of a pixel whose (premultiplied) color is zero.
+static O2argb8u *O2ImageRead_A8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
+
 ONYX2D_STATIC BOOL initFunctionsForMonochrome(O2Image *self,
                                               size_t bitsPerComponent,
                                               size_t bitsPerPixel,
@@ -477,6 +480,13 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
             return NO;
         self->_read_argb8u = readWide_argb8u;
         self->_read_argb32f = readWide_argb32f;
+        return YES;
+    }
+
+    if (colorSpace == nil && bitsPerComponent == 8 && bitsPerPixel == 8 &&
+        (bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaOnly) {
+        self->_read_a8u = O2ImageRead_G8_to_A8;
+        self->_read_argb8u = O2ImageRead_A8_to_argb8u;
         return YES;
     }
 
@@ -1086,6 +1096,26 @@ O2argb8u *O2ImageRead_G8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span,
         result.b = result.r;
         result.a = 0xFF;
 
+        *span++ = result;
+    }
+    return NULL;
+}
+
+static O2argb8u *O2ImageRead_A8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length)
+{
+    const uint8_t *scanline = scanlineAtY(self, y);
+
+    if (scanline == NULL)
+        return NULL;
+
+    scanline += x;
+    for (int i = 0; i < length; i++) {
+        O2argb8u result;
+
+        result.r = 0;
+        result.g = 0;
+        result.b = 0;
+        result.a = *scanline++;
         *span++ = result;
     }
     return NULL;
