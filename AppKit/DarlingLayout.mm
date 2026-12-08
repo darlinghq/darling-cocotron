@@ -81,7 +81,7 @@ struct Geometry {
     ViewReads reads;
 };
 
-// Identifies a required constraint from one pass to the next: the NSLayoutConstraint it stands
+// Identifies a constraint from one pass to the next: the NSLayoutConstraint it stands
 // for, or the item a generated constraint (frame, autoresizing, size floor) belongs to and its
 // place among that item's generated constraints.
 struct Key {
@@ -108,11 +108,6 @@ bool sameConstraint(const kiwi::Constraint &a, const kiwi::Constraint &b) {
     return true;
 }
 
-// The root's size follows its bounds through edit variables; they are as strong as an optional
-// constraint can be, so only a required constraint can move the root, and a pass that sees the root
-// moved knows the required constraints conflict with its frame.
-const double rootSizeStrength = kiwi::strength::create(999.0, 1000.0, 1000.0);
-
 // Whether an optional constraint is met by the solver's current values.
 bool satisfied(const kiwi::Constraint &constraint) {
     double residual = constraint.expression().value();
@@ -122,14 +117,21 @@ bool satisfied(const kiwi::Constraint &constraint) {
 }
 
 // A constraint solver for one view's subtree that is kept from one pass to the next. Each pass
-// derives all constraints from the views again, but only the ones that changed are removed from
-// and added to the solver, and the root's size is suggested to its edit variables.
+// derives all constraints from the views again and compares them with the ones the solver was
+// made with.
 //
-// Optional constraints are meant to be met by priority: a lower priority never at the expense of
-// a higher one. The kept solver weighs them by their priority instead, which gives the same
-// result whenever it leaves only constraints of the lowest priority unmet (every higher priority
-// is then met completely, and the lowest one is unmet as little as possible). Otherwise the pass
-// is solved again from scratch one priority after the other.
+// Optional constraints are met by priority: a lower priority never at the expense of a higher
+// one, so each priority is solved after the one above it, with that one fixed at what it reached.
+// The solver keeps those fixes, one set per priority. A pass whose required constraints and root
+// size are those of the last rebuild keeps the priorities from the top down to the first one whose
+// constraints changed, and solves only the ones below; a pass that changed none of them does not
+// touch the solver. When the required constraints or the root size changed (a window being
+// resized, a view added), the solver is made again, because every priority was solved on top of them.
+//
+// Where a priority has no unique optimum (an ambiguous layout, or constraints of one priority that
+// contradict each other), the kept fixes can pick another result than a rebuild would, at that
+// priority and so at the ones below it, so such a layout may depend on the order of the changes that
+// led to it. Where every priority has a unique optimum the result is the same as a rebuild's.
 //
 // The vertical axis runs downwards from the root's top edge whatever the root's flippedness,
 // so that a change of the root's height leaves the constraints of its subtree as they are.
@@ -148,7 +150,6 @@ public:
         if ([constraints count] == 0) { pass.done = true; return; }
         solve();
         applyResults();
-        removeFrozen();
         pass.done = true;
     }
 
@@ -163,10 +164,11 @@ public:
         solve();
         Geometry &g = geometry.at(root);
         *result = NSMakeSize(g.width.value(), g.height.value());
-        removeFrozen();
         pass.done = true;
         return true;
     }
+
+    const DarlingLayoutSolveCounts &solveCounts() const { return counts; }
 
     // -fittingSize runs on the same engine as the window fit, without recording the generation it read at.
     void forgetReads() { intrinsicSizesKnown = false; }
@@ -198,20 +200,22 @@ private:
     kiwi::Solver solver;
     // The views and layout guides of the subtree, each a rectangle in the solver's coordinates.
     std::map<id, Geometry> geometry;
-    // The constraints in the solver.
-    std::map<Key, kiwi::Constraint> installed;
-    int passesFromScratch = 0; // after a pass that needed it, the next ones start from scratch
+    // The optional constraints of one priority, and what the solver holds for them once they are solved:
+    // satisfied ones as required constraints, unsatisfied ones as equalities at the residual they were left with.
+    struct Soft { Key key; kiwi::Constraint constraint; };
+    struct Tier { double priority; std::vector<Soft> items; std::vector<kiwi::Constraint> frozen; };
+    // The solved priorities, highest first; the solver holds them on top of the last rebuild's required constraints.
+    std::vector<Tier> tiers;
+    bool solved = false;
+    DarlingLayoutSolveCounts counts = {0, 0, 0, 0};
     // Whether the reads in the geometry are those of the last pass, which ran to its end.
     bool intrinsicSizesKnown = false;
-    bool editing = false;     // the root's size edit variables are in the solver
-    bool rebuilt = false;     // the solver holds a full rebuild, not the incremental state
     // The required constraints the last full rebuild had to break, and all the required constraints
     // it was given. While a pass is given the same ones the broken ones stay out of the solver and
-    // the pass is solved incrementally, as a required constraint that conflicts is broken once, not
-    // again each time the layout runs.
+    // the solver is kept, as a required constraint that conflicts is broken once, not again each
+    // time the layout runs.
     std::map<Key, kiwi::Constraint> broken, scratchRequired;
     NSSize scratchRootSize = NSZeroSize; // the root's size then: a constraint that conflicted with it may not now
-    size_t retired = 0;       // items dropped since the solver was made
 
     // Per pass.
     NSView *root = nil;
@@ -220,10 +224,9 @@ private:
     std::set<id> seen;
     NSMutableArray *constraints = nil;
     struct Item { Key key; kiwi::Constraint constraint; NSLayoutConstraint *source; };
-    std::vector<Item> required, soft;
+    std::vector<Item> required;
     std::vector<kiwi::Constraint> rootSize;
-    std::map<double, std::vector<kiwi::Constraint>, std::greater<double>> optional;
-    std::vector<kiwi::Constraint> frozen;
+    std::map<double, std::vector<Soft>, std::greater<double>> optional;
     id generatedOwner = nil;
     int generatedOrdinal = 0;
     NSSize target = NSZeroSize;
@@ -256,18 +259,17 @@ private:
     }
 
     void end() {
-        // Items that left the subtree take nothing in the solver any more: every constraint that
-        // mentions them was derived from the subtree, and has been removed.
+        // Items that left the subtree take nothing in the solver any more: the constraints that mention
+        // them were derived from the subtree, so the next pass rebuilds the solver.
         for (auto entry = geometry.begin(); entry != geometry.end();) {
-            if (seen.count(entry->first)) { ++entry; continue; }
-            entry = geometry.erase(entry);
-            ++retired;
+            if (seen.count(entry->first)) ++entry;
+            else entry = geometry.erase(entry);
         }
         [constraints release];
         constraints = nil;
         root = nil;
         traversal.clear(); guides.clear(); seen.clear();
-        required.clear(); soft.clear(); rootSize.clear(); optional.clear();
+        required.clear(); rootSize.clear(); optional.clear();
     }
 
     // Whether the view still answers what the last pass read from it (nothing, if the pass did not use it).
@@ -328,10 +330,8 @@ private:
 
     void reset() {
         solver.reset();
-        installed.clear();
-        frozen.clear();
-        editing = false;
-        rebuilt = false;
+        tiers.clear();
+        solved = false;
     }
 
     void collect(NSView *view) {
@@ -416,8 +416,7 @@ private:
         if (constraint.strength() == kiwi::strength::required) {
             required.push_back(Item{key, constraint, source});
         } else {
-            optional[constraint.strength()].push_back(constraint);
-            soft.push_back(Item{key, constraint, source});
+            optional[constraint.strength()].push_back(Soft{key, constraint});
         }
     }
 
@@ -551,10 +550,13 @@ private:
     // tests/appkit-layout-underconstrained-subview-edge.m
     void keepUndeterminedOrigins() {
         std::vector<kiwi::Variable> mentioned;
-        for (const std::vector<Item> *items : {&required, &soft})
-            for (const Item &item : *items)
-                for (const kiwi::Term &term : item.constraint.expression().terms())
-                    if (term.coefficient() != 0) mentioned.push_back(term.variable());
+        auto mention = [&](const kiwi::Constraint &constraint) {
+            for (const kiwi::Term &term : constraint.expression().terms())
+                if (term.coefficient() != 0) mentioned.push_back(term.variable());
+        };
+        for (const Item &item : required) mention(item.constraint);
+        for (const auto &tier : optional)
+            for (const Soft &item : tier.second) mention(item.constraint);
         std::sort(mentioned.begin(), mentioned.end());
         auto mentions = [&](const kiwi::Variable &v) {
             auto range = std::equal_range(mentioned.begin(), mentioned.end(), v);
@@ -577,36 +579,38 @@ private:
             }
         }
         std::map<NSView *, long> decidedHeight;
-        for (const std::vector<Item> *items : {&required, &soft})
-            for (const Item &item : *items) {
-                // The autoresizing constraints of a subview place it inside the view from the view's top edge in this
-                // engine's axis, where macOS places it from the view's origin edge: they decide the view's height only
-                // through its height variable. (Probe 3 of the test: a subview that translates its mask does not size it.)
-                id owner = (id)item.key.owner;
-                bool ofSubview = item.source == nil && [owner isKindOfClass:[NSView class]] &&
-                                 [(NSView *)owner translatesAutoresizingMaskIntoConstraints];
-                std::map<NSView *, std::pair<double, double>> coefficients;
-                std::set<NSView *> hosts;
-                for (const kiwi::Term &term : item.constraint.expression().terms()) {
-                    auto placed = placedIn.find(term.variable());
-                    if (placed != placedIn.end()) hosts.insert(placed->second);
-                    auto found = tracked.find(term.variable());
-                    if (found == tracked.end()) continue;
-                    double &c = found->second.second ? coefficients[found->second.first].second : coefficients[found->second.first].first;
-                    c += term.coefficient();
-                }
-                for (const auto &entry : coefficients) {
-                    NSView *view = entry.first;
-                    double onY = std::fabs(entry.second.first), onHeight = std::fabs(entry.second.second);
-                    // A constraint between the view and one of its own subviews or layout guides names the view's edges in
-                    // the view's own space; any other names them in its superview's space. The edge that is not the origin
-                    // edge of that space (and the centre) is origin + height: the bottom edge in a flipped space, the top
-                    // edge in an unflipped one.
-                    bool flippedSpace = hosts.count(view) ? [view isFlipped] : [[view superview] isFlipped];
-                    bool decides = (ofSubview || flippedSpace) ? onHeight > 1e-9 : std::fabs(onY - onHeight) > 1e-9;
-                    if (decides) decidedHeight[view]++;
-                }
+        auto consider = [&](const Key &key, const kiwi::Constraint &constraint) {
+            // The autoresizing constraints of a subview place it inside the view from the view's top edge in this
+            // engine's axis, where macOS places it from the view's origin edge: they decide the view's height only
+            // through its height variable. (A constraint generated for a view that translates its mask has that view as
+            // its owner; the owner of the others is the constraint they stand for.)
+            id owner = (id)key.owner;
+            bool ofSubview = [owner isKindOfClass:[NSView class]] && [(NSView *)owner translatesAutoresizingMaskIntoConstraints];
+            std::map<NSView *, std::pair<double, double>> coefficients;
+            std::set<NSView *> hosts;
+            for (const kiwi::Term &term : constraint.expression().terms()) {
+                auto placed = placedIn.find(term.variable());
+                if (placed != placedIn.end()) hosts.insert(placed->second);
+                auto found = tracked.find(term.variable());
+                if (found == tracked.end()) continue;
+                double &c = found->second.second ? coefficients[found->second.first].second : coefficients[found->second.first].first;
+                c += term.coefficient();
             }
+            for (const auto &entry : coefficients) {
+                NSView *view = entry.first;
+                double onY = std::fabs(entry.second.first), onHeight = std::fabs(entry.second.second);
+                // A constraint between the view and one of its own subviews or layout guides names the view's edges in
+                // the view's own space; any other names them in its superview's space. The edge that is not the origin
+                // edge of that space (and the centre) is origin + height: the bottom edge in a flipped space, the top
+                // edge in an unflipped one.
+                bool flippedSpace = hosts.count(view) ? [view isFlipped] : [[view superview] isFlipped];
+                bool decides = (ofSubview || flippedSpace) ? onHeight > 1e-9 : std::fabs(onY - onHeight) > 1e-9;
+                if (decides) decidedHeight[view]++;
+            }
+        };
+        for (const Item &item : required) consider(item.key, item.constraint);
+        for (const auto &tier : optional)
+            for (const Soft &item : tier.second) consider(item.key, item.constraint);
         for (NSView *view : traversal) {
             if (view == root || [view translatesAutoresizingMaskIntoConstraints]) continue;
             Geometry &g = geometry.at(view);
@@ -704,16 +708,11 @@ private:
 
     void solve() {
         build();
-        // A conflict is resolved by the full rebuild, which breaks the constraints that come
-        // last, for as long as the required constraints are not the ones it was made with.
-        if (passesFromScratch > 0) {
-            if (passesFromScratch > 0) --passesFromScratch;
+        ++counts.passes;
+        if (solved && sameRequired())
+            solveChangedTiers();
+        else
             solveFromScratch();
-        } else if (!broken.empty() && !sameRequired()) {
-            solveFromScratch();
-        } else if (!solveIncrementally()) {
-            solveFromScratch();
-        }
     }
 
     // Whether this pass's required constraints are those of the last full rebuild.
@@ -727,71 +726,32 @@ private:
         return true;
     }
 
-    // Brings the solver's required constraints and root size up to date with this pass's and
-    // solves. Returns false, with the solver in an unknown state, when the required
-    // constraints conflict.
-    bool solveIncrementally() {
-        // Variables of dropped items stay in the solver; make it again once they add up.
-        if (rebuilt || retired > 256 + geometry.size()) {
-            reset();
-            retired = 0;
-        }
-        std::map<Key, const kiwi::Constraint *> wanted;
-        for (const Item &item : required)
-            if (!broken.count(item.key)) wanted.emplace(item.key, &item.constraint);
-        for (const Item &item : soft) wanted.emplace(item.key, &item.constraint);
-        for (auto entry = installed.begin(); entry != installed.end();) {
-            auto found = wanted.find(entry->first);
-            if (found != wanted.end() && sameConstraint(*found->second, entry->second)) {
-                ++entry;
-                continue;
-            }
-            solver.removeConstraint(entry->second);
-            entry = installed.erase(entry);
-        }
-        bool added = DarlingLayoutUnlessUnsatisfiable([&] {
-            for (const std::vector<Item> *items : {&required, &soft}) {
-                for (const Item &item : *items) {
-                    if (installed.count(item.key) || broken.count(item.key)) continue;
-                    solver.addConstraint(item.constraint);
-                    installed.emplace(item.key, item.constraint);
-                }
-            }
-        });
-        if (!added)
-            return false;
-        if (mode == LayoutMode) {
-            Geometry &g = geometry.at(root);
-            if (!editing) {
-                solver.addEditVariable(g.width, rootSizeStrength);
-                solver.addEditVariable(g.height, rootSizeStrength);
-                editing = true;
-            }
-            NSSize size = [root bounds].size;
-            solver.suggestValue(g.width, size.width);
-            solver.suggestValue(g.height, size.height);
-        }
-        solver.updateVariables();
-        if (!optional.empty()) {
-            double lowest = optional.rbegin()->first;
-            for (const auto &tier : optional) {
-                if (tier.first == lowest) break;
-                for (const auto &constraint : tier.second) {
-                    if (!satisfied(constraint)) {
-                        passesFromScratch = 8;
-                        return false;
-                    }
-                }
-            }
-        }
-        if (mode == LayoutMode) {
-            Geometry &g = geometry.at(root);
-            NSSize size = [root bounds].size;
-            if (std::fabs(g.width.value() - size.width) > 1e-6 * std::fmax(1.0, std::fabs(size.width)) ||
-                std::fabs(g.height.value() - size.height) > 1e-6 * std::fmax(1.0, std::fabs(size.height)))
+    static bool sameTier(const Tier &tier, const std::pair<const double, std::vector<Soft>> &now) {
+        if (tier.priority != now.first || tier.items.size() != now.second.size()) return false;
+        for (size_t i = 0; i < tier.items.size(); ++i)
+            if (tier.items[i].key < now.second[i].key || now.second[i].key < tier.items[i].key ||
+                !sameConstraint(tier.items[i].constraint, now.second[i].constraint))
                 return false;
-        }
         return true;
+    }
+
+    // The required constraints are those the solver was made with: keeps the priorities above the
+    // first one that changed, and solves that one and the ones below it again.
+    void solveChangedTiers() {
+        auto next = optional.begin();
+        size_t keep = 0;
+        while (keep < tiers.size() && next != optional.end() && sameTier(tiers[keep], *next)) {
+            ++keep;
+            ++next;
+        }
+        if (keep == tiers.size() && next == optional.end()) {
+            ++counts.unchanged;
+            return;
+        }
+        for (size_t i = tiers.size(); i-- > keep;)
+            for (const auto &constraint : tiers[i].frozen) solver.removeConstraint(constraint);
+        tiers.resize(keep);
+        solvePriorities(next);
     }
 
     // Adds every constraint to an empty solver in order. A required constraint that conflicts
@@ -799,8 +759,7 @@ private:
     // logged, rather than the whole layout being abandoned.
     void solveFromScratch() {
         reset();
-        retired = 0;
-        rebuilt = true;
+        ++counts.rebuilds;
         std::map<Key, kiwi::Constraint> previouslyBroken;
         previouslyBroken.swap(broken);
         scratchRequired.clear();
@@ -820,42 +779,35 @@ private:
             solver.addConstraint(constraint);
         for (const Item &item : required)
             addRequired(item.constraint, &item);
-        solvePriorities();
+        solvePriorities(optional.begin());
+        solved = true;
     }
 
-    // Solves the optional constraints from the highest priority down. Each priority is solved
-    // with the higher ones fixed at what they reached: satisfied ones become required, and
-    // unsatisfied ones keep the residual they were left with. Those fixes stay until removeFrozen.
-    void solvePriorities() {
-        for (auto &tier : optional) {
+    // Solves the optional constraints from the given priority down. Each priority is solved with
+    // the higher ones fixed at what they reached: satisfied ones become required, and unsatisfied
+    // ones keep the residual they were left with. Those fixes stay in the solver with their tier.
+    void solvePriorities(std::map<double, std::vector<Soft>, std::greater<double>>::const_iterator from) {
+        for (; from != optional.end(); ++from) {
+            ++counts.tierSolves;
+            tiers.push_back(Tier{from->first, from->second, {}});
+            Tier &tier = tiers.back();
             std::vector<kiwi::Constraint> soft;
-            soft.reserve(tier.second.size());
-            for (const auto &constraint : tier.second) {
-                soft.push_back(constraint | 1.0);
+            soft.reserve(tier.items.size());
+            for (const Soft &item : tier.items) {
+                soft.push_back(item.constraint | 1.0);
                 solver.addConstraint(soft.back());
             }
             solver.updateVariables();
-            size_t firstFrozen = frozen.size();
-            for (const auto &constraint : tier.second) {
-                if (satisfied(constraint))
-                    frozen.push_back(constraint | kiwi::strength::required);
+            for (const Soft &item : tier.items) {
+                if (satisfied(item.constraint))
+                    tier.frozen.push_back(item.constraint | kiwi::strength::required);
                 else
-                    frozen.push_back(constraint.expression() == constraint.expression().value());
+                    tier.frozen.push_back(item.constraint.expression() == item.constraint.expression().value());
             }
             for (const auto &constraint : soft) solver.removeConstraint(constraint);
-            for (size_t i = firstFrozen; i < frozen.size(); ++i) solver.addConstraint(frozen[i]);
+            for (const auto &constraint : tier.frozen) solver.addConstraint(constraint);
         }
         solver.updateVariables();
-    }
-
-    void removeFrozen() {
-        if (rebuilt) {
-            // the next pass starts from scratch anyway
-            frozen.clear();
-            return;
-        }
-        for (const auto &constraint : frozen) solver.removeConstraint(constraint);
-        frozen.clear();
     }
 
     void applyResults() {
@@ -975,6 +927,13 @@ uint64_t DarlingLayoutLastGeneration(NSView *root, DarlingLayoutKind kind) {
 
 void DarlingLayoutSetLastGeneration(NSView *root, DarlingLayoutKind kind, uint64_t generation) {
     layoutEngines(root, true)->generations[kind] = generation;
+}
+
+DarlingLayoutSolveCounts DarlingLayoutSolveStatistics(NSView *root, DarlingLayoutKind kind) {
+    _NSViewLayoutEngines *engines = layoutEngines(root, false);
+    Engine *engine = engines ? (kind == DarlingLayoutKindLayout ? engines->layout : engines->fit) : nullptr;
+    DarlingLayoutSolveCounts none = {0, 0, 0, 0};
+    return engine ? engine->solveCounts() : none;
 }
 
 BOOL DarlingLayoutPassNeeded(NSView *root, DarlingLayoutKind kind) {
