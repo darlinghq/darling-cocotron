@@ -1011,6 +1011,8 @@ static uint64_t inputStateClock(void)
 
 static pthread_mutex_t g_inputStateLock = PTHREAD_MUTEX_INITIALIZER;
 static char g_keymap[32];
+// The keys of g_keymap by Carbon key code (the map of addKeysDownToBitmap:), made when the keymap is.
+static uint8_t g_carbonKeymap[32];
 static uint64_t g_keymapTime;
 static unsigned int g_pointerMask;
 static uint64_t g_pointerTime;
@@ -1026,15 +1028,36 @@ static BOOL g_pointerValid;
 		return NO;
 
 	pthread_mutex_lock(&g_inputStateLock);
-	const uint64_t now = inputStateClock();
-	if (g_keymapTime == 0 || now - g_keymapTime >= kInputStateMaxAgeNanoseconds)
-	{
-		XQueryKeymap(_display, g_keymap);
-		g_keymapTime = inputStateClock();
-	}
+	[self refreshKeymapLocked: inputStateClock()];
 	BOOL down = (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0;
 	pthread_mutex_unlock(&g_inputStateLock);
 	return down;
+}
+
+// Takes the keymap from the server when the one in hand is too old (g_inputStateLock held).
+-(void) refreshKeymapLocked:(uint64_t)now
+{
+	if (g_keymapTime != 0 && now - g_keymapTime < kInputStateMaxAgeNanoseconds)
+		return;
+	XQueryKeymap(_display, g_keymap);
+	memset(g_carbonKeymap, 0, sizeof(g_carbonKeymap));
+	for (unsigned int code = 0; code < sizeof(carbonToX11) / sizeof(carbonToX11[0]); code++)
+	{
+		const int x11KeyCode = carbonToX11[code];
+
+		if (x11KeyCode != 0 && (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0 && code < 256)
+			g_carbonKeymap[code >> 3] |= (uint8_t) (1 << (code & 7));
+	}
+	g_keymapTime = inputStateClock();
+}
+
+-(void) addKeysDownToBitmap:(uint8_t*)bitmap
+{
+	pthread_mutex_lock(&g_inputStateLock);
+	[self refreshKeymapLocked: inputStateClock()];
+	for (int i = 0; i < 32; i++)
+		bitmap[i] |= g_carbonKeymap[i];
+	pthread_mutex_unlock(&g_inputStateLock);
 }
 
 -(BOOL) isMouseButtonDown:(CGMouseButton)button

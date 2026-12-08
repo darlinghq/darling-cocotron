@@ -497,6 +497,11 @@ extern bool CGFloatIsValid(CGFloat value);
 extern size_t CGBitmapGetAlignedBytesPerRow(size_t bytesPerRow);
 COREGRAPHICS_EXPORT bool CGImageGetHeadroom(CGImageRef image, float *headroom);
 
+// The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
+// poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set
+// where CGEventSourceKeyState() is true for the key code n. The same answer as 256 questions, for the price of one.
+extern void _CGEventSourceGetKeyBitmap(CGEventSourceStateID stateID, uint8_t bitmap[32]);
+
 extern CGEventRef CGEventCreateWithEventRecord(const CGSEventRecordPtr event, uint32_t eventRecordSize);
 extern CGError CGEventGetEventRecord(CGEventRef event, CGSEventRecordPtr eventRecord, uint32_t eventRecordSize);
 extern CGError CGEventSetEventRecord(CGEventRef event, CGSEventRecordPtr eventRecord, uint32_t eventRecordSize);
