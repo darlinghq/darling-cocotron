@@ -298,6 +298,8 @@ typedef enum {
 - (void) activationTokenDone: (const char *) token;
 // The window an activation request from another process is for: the one activated last that is shown as a toplevel.
 - (CGSWindowWayland *) windowForActivation;
+// Orders a toplevel window of the UI layer directly above or below another one in the order the process keeps.
+- (CGError) orderToplevel: (CGSWindowWayland *) window nextTo: (CGSWindowWayland *) sibling above: (BOOL) above;
 // The window of this connection whose toplevel surface is the wl_surface, 0 when none is.
 - (uint32_t) windowIDForSurface: (struct wl_proxy *) surface;
 // The serial of the left pointer button press that is held down on a surface of this connection, 0 when the button is not
