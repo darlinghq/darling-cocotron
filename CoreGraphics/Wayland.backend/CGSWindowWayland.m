@@ -710,6 +710,19 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         [self applyUIAlpha];
 }
 
+- (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer {
+    _surfaceCommitObserver = observer;
+}
+
+- (void) commitUISurface {
+    if (_surface == NULL)
+        return;
+    id token = [_surfaceCommitObserver willCommitParentSurface];
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [_surfaceCommitObserver didCommitParentSurface: token];
+}
+
 - (void) applyUIAlpha {
     _uiAlphaSet = YES;
     if (_surface == NULL || _waylandConnection->_alphaModifierManager == NULL)
@@ -729,8 +742,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     WaylandMarshal(_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_SET_MULTIPLIER, NULL, 0, value);
     // The multiplier is double-buffered: a surface that shows content takes it with its next commit.
     if (_uiConfigured) {
-        union wl_argument none[1] = {{.o = NULL}};
-        WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+        [self commitUISurface];
         [_waylandConnection flush];
     }
 }
