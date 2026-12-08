@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSTouch.h>
 #import <AppKit/NSUserInterfaceLayoutDirection.h>
+#import <QuartzCore/CALayer.h>
 #import <AppKit/NSAccessibilityProtocols.h>
 
 @class NSDraggingSession, NSDraggingItem;
@@ -101,7 +102,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
 // Legacy ObjC ABI (i386): instance size must stay 0x50, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
 // struct, never as an ivar.
-@interface NSView : NSResponder <NSAnimatablePropertyContainer, NSUserInterfaceItemIdentification, NSAppearanceCustomization, NSDraggingDestination> {
+@interface NSView : NSResponder <NSAnimatablePropertyContainer, NSUserInterfaceItemIdentification, NSAppearanceCustomization, NSDraggingDestination, CALayerDelegate> {
     NSRect _frame;
     NSRect _bounds;
     NSView *_superview;
@@ -205,6 +206,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSView *_maskView;
         // Whether -invalidateIntrinsicContentSize is the only reason for _needsUpdateConstraints.
         BOOL _updateOnlyForIntrinsicSize;
+        BOOL _NSViewOwnsBackingLayer;
     NS_EXTRA_IVARS_END(NSView)
 }
 
