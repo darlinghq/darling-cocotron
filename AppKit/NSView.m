@@ -486,17 +486,44 @@ typedef struct __VFlags {
     // (NSView -removeFromSuperview, developer.apple.com), so those constraints are not installed. Any
     // item in a hierarchy of its own is treated so, not only a view a stack view detached.
     // Test: appkit-view-decode-constraint-detached-item.m
+    // A view's constraints are decoded before the subviews that a subclass decodes after this (the content view
+    // of a box, which the box adds when it has decoded it), so they can refer to items that are not in the
+    // hierarchy yet. Those are installed once the nib has connected its objects (-_installPendingDecodedConstraints,
+    // called by NSNib), if the items have joined the hierarchy by then.
     for (NSLayoutConstraint *constraint in [coder decodeObjectForKey: @"NSViewConstraints"]) {
         if ([self _isDetachedLayoutItem: [constraint firstItem]] ||
-            [self _isDetachedLayoutItem: [constraint secondItem]])
-            NSLog(@"Decoded constraint not installed, an item is outside the view hierarchy: %@ (items %@ and %@)",
+            [self _isDetachedLayoutItem: [constraint secondItem]]) {
+            NSLog(@"Decoded constraint not installed (yet), an item is outside the view hierarchy: %@ (items %@ and %@)",
                   constraint, [[constraint firstItem] class], [[constraint secondItem] class]);
-        else
+            if (NS_EXTRA(NSView, self)->_pendingDecodedConstraints == nil)
+                NS_EXTRA(NSView, self)->_pendingDecodedConstraints = [NSMutableArray new];
+            [NS_EXTRA(NSView, self)->_pendingDecodedConstraints addObject: constraint];
+        } else
             [self addConstraint: constraint];
     }
 }
 
-// Whether a constraint item is in a view hierarchy of its own, apart from this view's.
+// Installs the decoded constraints that waited for their items to join the view's hierarchy: the nib is
+// decoded completely by now. A constraint whose items are still in a hierarchy of their own stays out, as any
+// constraint that refers to a detached view.
+- (void) _installPendingDecodedConstraints {
+    NSMutableArray *pending = NS_EXTRA(NSView, self)->_pendingDecodedConstraints;
+
+    if (pending == nil)
+        return;
+    for (NSLayoutConstraint *constraint in [[pending copy] autorelease]) {
+        if (![self _isDetachedLayoutItem: [constraint firstItem]] &&
+            ![self _isDetachedLayoutItem: [constraint secondItem]]) {
+            [pending removeObject: constraint];
+            [self addConstraint: constraint];
+        }
+    }
+    if ([pending count] == 0) {
+        [pending release];
+        NS_EXTRA(NSView, self)->_pendingDecodedConstraints = nil;
+    }
+}
+
 - (BOOL) _isDetachedLayoutItem: (id) item {
     NSView *view = [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
 
@@ -823,6 +850,7 @@ typedef struct __VFlags {
     [NS_EXTRA(NSView, self)->_maskView release];
     [NS_EXTRA(NSView, self)->_constraints makeObjectsPerformSelector: @selector(_detachFromOwner:) withObject: self];
     [NS_EXTRA(NSView, self)->_constraints release];
+    [NS_EXTRA(NSView, self)->_pendingDecodedConstraints release];
 
     if (NS_EXTRA(NSView, self)->_invalidRects != NULL)
         NSZoneFree(NULL, NS_EXTRA(NSView, self)->_invalidRects);
