@@ -567,6 +567,8 @@ private:
         std::map<kiwi::Variable, std::pair<NSView *, bool>> tracked;
         std::map<kiwi::Variable, NSView *> placedIn;
         for (auto &entry : geometry) {
+            // Items that left the subtree since the last pass are erased when this pass ends; they may be freed already.
+            if (!seen.count(entry.first)) continue;
             id item = entry.first;
             bool isGuide = [item isKindOfClass:[NSLayoutGuide class]];
             NSView *view = isGuide ? [(NSLayoutGuide *)item owningView] : (NSView *)item;
