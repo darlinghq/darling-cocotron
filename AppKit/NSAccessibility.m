@@ -786,7 +786,12 @@ NSArray *NSAccessibilityEntryPointActionNames(id element) {
 // Picker in an NSHostingView) was observed at run time in a guest to call this function with the segmented control's
 // cell and an attribute name string (AXChildren). It answers what the element's own -accessibilityAttributeValue:
 // answers, and nil for an element without that method or for no attribute. The meaning is inferred from the name and
-// the call, not compared with macOS.
+// the call. Observed on macOS 26.7.3 and 10.14.4 (tier 2, public classes only): the function is exported there, answers
+// what the element's -accessibilityAttributeValue: answers for an NSView subclass, an NSObject without that method and
+// a nil element give nil, and the cell of a segmented control answers an array of its segments. DIFFERENCE: macOS
+// passes a nil attribute on to the element's -accessibilityAttributeValue:; this answers nil without asking, so an
+// element is never sent a nil attribute here.
+// Test: tests/appkit-accessibility-entry-point-value-for-attribute.m
 APPKIT_EXPORT id NSAccessibilityEntryPointValueForAttribute(id element, NSString *attribute) {
     if (attribute == nil || ![element respondsToSelector: @selector(accessibilityAttributeValue:)])
         return nil;
