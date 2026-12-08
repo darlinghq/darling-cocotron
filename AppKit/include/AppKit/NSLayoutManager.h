@@ -60,7 +60,7 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
     NSControlCharacterActionContainerBreak = (1 << 5),
 };
 
-@interface NSLayoutManager : NSObject <NSGlyphStorage> {
+@interface NSLayoutManager : NSObject {
     NSTextStorage *_textStorage;
     NSGlyphGenerator *_glyphGenerator;
     NSTypesetter *_typesetter;
@@ -332,6 +332,11 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 @property(nonatomic) NSImageScaling defaultAttachmentScaling;
 // Stored only (NO by default): the typesetter doesn't hyphenate.
 @property(nonatomic) BOOL usesDefaultHyphenation;
+@end
+
+// NSLayoutManager answers the NSGlyphStorage members. As in the public header, the protocol is listed on a category:
+// +conformsToProtocol: does not report it at run time (observed on macOS 26.7.3 and Mac OS X 10.14.4).
+@interface NSLayoutManager (NSGlyphGeneration) <NSGlyphStorage>
 @end
 
 @protocol NSLayoutManagerDelegate <NSObject>
