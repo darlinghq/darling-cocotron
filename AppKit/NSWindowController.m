@@ -241,7 +241,7 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
     [[self window] makeKeyAndOrderFront: sender];
 }
 
-- (void) setDocument: (NSDocument *) document {
+- (void) setDocument: (id) document {
     _document = document;
 }
 
