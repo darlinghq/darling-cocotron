@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #import <AppKit/NSOutlineView.h>
 #import <AppKit/NSTableColumn.h>
+#import <AppKit/NSWorkspace.h>
 
 // qsort_r's order of positions in the array of names (the thunk)
 static int compareNames(void *names, const void *a, const void *b) {
@@ -20,6 +21,8 @@ static int compareNames(void *names, const void *a, const void *b) {
     _entries = [[NSMutableArray alloc] init];
     _directoryFlags = [[NSMutableArray alloc] init];
     _enabledFlags = [[NSMutableArray alloc] init];
+    _icons = [[NSMutableDictionary alloc] init];
+    _kinds = [[NSMutableDictionary alloc] init];
     return self;
 }
 
@@ -29,6 +32,8 @@ static int compareNames(void *names, const void *a, const void *b) {
     [_entries release];
     [_directoryFlags release];
     [_enabledFlags release];
+    [_icons release];
+    [_kinds release];
     [super dealloc];
 }
 
@@ -48,6 +53,8 @@ static int compareNames(void *names, const void *a, const void *b) {
     [_entries removeAllObjects];
     [_directoryFlags removeAllObjects];
     [_enabledFlags removeAllObjects];
+    [_icons removeAllObjects];
+    [_kinds removeAllObjects];
 
     NSArray *urls = [_fileManager contentsOfDirectoryAtURL: [self rootURL]
                                 includingPropertiesForKeys: nil
@@ -129,23 +136,58 @@ static int compareNames(void *names, const void *a, const void *b) {
     return [_entries objectAtIndex: index];
 }
 
+// The icon of an entry, looked up when it is first drawn and kept until the next reload (the workspace
+// only keeps the icons of files that have one of their own).
+- (NSImage *) iconOfEntry: (NSURL *) url {
+    NSImage *icon = [_icons objectForKey: url];
+
+    if (icon == nil) {
+        icon = [[NSWorkspace sharedWorkspace] iconForFile: [url path]];
+        if (icon != nil)
+            [_icons setObject: icon forKey: url];
+    }
+    return icon;
+}
+
+// The kind of an entry: the description of its type, as LaunchServices gives it (so a package of a
+// type it knows is not a "Folder"); the generic folder, application and document texts when it knows
+// none. Looked up when first asked for and kept until the next reload.
+- (NSString *) _kindOfEntry: (NSURL *) url {
+    NSString *kind = [_kinds objectForKey: url];
+
+    if (kind == nil) {
+        kind = [self _lookUpKindOfEntry: url];
+        [_kinds setObject: kind forKey: url];
+    }
+    return kind;
+}
+
+- (NSString *) _lookUpKindOfEntry: (NSURL *) url {
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+    NSString *type = [workspace typeOfFile: [url path] error: NULL];
+    NSString *description = type != nil ? [workspace localizedDescriptionForType: type] : nil;
+
+    if ([description length] > 0)
+        return description;
+
+    NSBundle *bundle = [NSBundle bundleForClass: [self class]];
+    if ([self isDirectoryEntry: url]) {
+        if ([[[url pathExtension] lowercaseString] isEqual: @"app"])
+            return NSLocalizedStringFromTableInBundle(
+                    @"Application", nil, bundle, @"The kind of an application in a file panel");
+        return NSLocalizedStringFromTableInBundle(
+                @"Folder", nil, bundle, @"The kind of a folder in a file panel");
+    }
+    return NSLocalizedStringFromTableInBundle(
+            @"Document", nil, bundle, @"The kind of a file in a file panel");
+}
+
 - (NSString *) outlineView: (NSOutlineView *) outlineView
         objectValueForTableColumn: (NSTableColumn *) tableColumn
                            byItem: (NSURL *) url
 {
-    if ([[tableColumn identifier] isEqual: @"kind"]) {
-        NSBundle *bundle = [NSBundle bundleForClass: [self class]];
-        if ([self isDirectoryEntry: url]) {
-            if ([[[url pathExtension] lowercaseString] isEqual: @"app"])
-                return NSLocalizedStringFromTableInBundle(
-                        @"Application", nil, bundle,
-                        @"The kind of an application in a file panel");
-            return NSLocalizedStringFromTableInBundle(
-                    @"Folder", nil, bundle, @"The kind of a folder in a file panel");
-        }
-        return NSLocalizedStringFromTableInBundle(
-                @"Document", nil, bundle, @"The kind of a file in a file panel");
-    }
+    if ([[tableColumn identifier] isEqual: @"kind"])
+        return [self _kindOfEntry: url];
     return [url lastPathComponent];
 }
 
