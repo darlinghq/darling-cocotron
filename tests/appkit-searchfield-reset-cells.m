@@ -3,7 +3,7 @@
 // A new cell (-initTextCell:) sends both messages once and has a search and a cancel button cell with images. The
 // messages give a cell that is set already its default image and leave it the cell of the search field cell;
 // -initWithCoder: does not send them; a copy has cells of its own.
-// The default search glass image is not checked: Darling has no image of that name (yet).
+// The default search glass image is checked in appkit-search-glass-image.m.
 // Observed on macOS 10.14.4 and 26.7.3 (see the comment in NSSearchFieldCell.m).
 // Build: clang -framework AppKit appkit-searchfield-reset-cells.m
 #import <AppKit/AppKit.h>
@@ -39,6 +39,7 @@ int main(void) {
         CHECK(cell->_resetCancelCalls == 1);
         CHECK([cell searchButtonCell] != nil);
         CHECK([cell cancelButtonCell] != nil);
+        CHECK([[cell searchButtonCell] image] != nil);
         CHECK([[cell cancelButtonCell] image] != nil);
 
         NSButtonCell *customSearch = [[[NSButtonCell alloc] initTextCell: @"S"] autorelease];
@@ -56,6 +57,7 @@ int main(void) {
         CHECK(cell->_resetCancelCalls == 2);
         CHECK([cell searchButtonCell] == customSearch);
         CHECK([cell cancelButtonCell] == customCancel);
+        CHECK([customSearch image] != nil);
         CHECK([customCancel image] != nil);
 
         TrackingSearchFieldCell *copied = [cell copy];
