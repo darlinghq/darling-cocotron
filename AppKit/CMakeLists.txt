@@ -836,12 +836,12 @@ if (DARLING_PPC)
 		set_property(SOURCE "${source}" APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
 			" -std=gnu++14 -fexceptions -frtti -DOS_OBJECT_USE_OBJC=0")
 	endforeach ()
-	# The X11 backend's ppc slice (below) is compiled from this copy as well, so its sources are byproducts of it too
+	# The X11 backend's and Cocoa's ppc slices are compiled from this copy as well, so their sources are byproducts of it too
 	set(x11_backend_ppc_sources X11Display.m X11AppMenu.m X11Window.m X11SubWindow.m X11Event.m)
 	list(TRANSFORM x11_backend_ppc_sources PREPEND "${ak_ppc_mirror}/X11.backend/")
 	# the whole of cocotron, for the sibling directories AppKit includes from (CoreAutoLayout, CoreText)
 	darling_ppc_mirror(appkit_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}/.." "${ak_ppc_mirror_root}"
-		BYPRODUCTS ${appkit_ppc_sources} ${x11_backend_ppc_sources})
+		BYPRODUCTS ${appkit_ppc_sources} ${x11_backend_ppc_sources} "${ak_ppc_mirror_root}/Cocoa/Cocoa.m")
 	set(appkit_ppc_include_directories "${ak_ppc_mirror}" "${ak_ppc_mirror_root}" "${ak_ppc_mirror_root}/CoreText"
 		"${ak_ppc_mirror_root}/CoreAutoLayout" "${ak_ppc_mirror}/private-include" "${ak_ppc_mirror}/include")
 	foreach (dir IN ITEMS nib.subproj NSColorPicker.subproj NSMenu.subproj NSTextView.subproj NSEvent.subproj
