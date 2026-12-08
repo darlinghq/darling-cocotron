@@ -463,19 +463,21 @@ static char ChildrenObservationContext;
 }
 
 // The children of one item changed in the model: only that node reads them again, the other nodes stay, so views keep
-// what they hold of the tree. Observers of arrangedObjects hear of it, as they do for -rearrangeObjects. The selected
-// objects stay selected whatever preservesSelection says: the tree is not rebuilt, so nothing was lost that it is about.
+// what they hold of the tree. Observers of arrangedObjects hear of it, as they do for -rearrangeObjects.
 // QUIRK: the controller follows the model like this, without -rearrangeObjects. Not documented. Evidence: black-box
 // observation on macOS 26.1 (tier 2), probe p29: after a child was added through the model's KVC-compliant array
 // proxy, "[loaded, no rearrange] after the model change: same root 1, same project node 1, project node children
 // 'main.swift', childNodes notifications 1, arrangedObjects notifications 1", and a bound view-based outline view "after
-// adding two children to the model, no rearrange: rows 3, expanded 1". Not verified: which object stays selected.
+// adding two children to the model, no rearrange: rows 3, expanded 1".
+// QUIRK: the selection stays at its index paths, so after a sibling was inserted above the selected node the node now at
+// that path is selected, and a path that names no node any more is dropped. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 and 10.14.4 (tier 2): a controller with one selected child at 0-0, a sibling inserted at 0
+// through the model's array proxy: selectionIndexPath still 0-0, selectedObjects the new sibling; with preservesSelection
+// NO, after a removal above, the path stays as well.
 // The model is expected to change on the main thread, as the views are.
 // Test: tests/appkit-outline-view-navigator.m
 - (void) _childrenDidChangeOfNode: (NSTreeNode *) node {
-    NSMutableArray *oldPaths = [NSMutableArray array];
-    NSMutableArray *oldObjects = [NSMutableArray array];
-    [self _collectSelectionPaths: oldPaths objects: oldObjects];
+    NSArray *oldPaths = [[_selectionIndexPaths copy] autorelease];
 
     [self _selectionWillChange];
     [self willChangeValueForKey: @"arrangedObjects"];
@@ -483,7 +485,13 @@ static char ChildrenObservationContext;
     [(_NSTreeControllerNode *) node _reloadChildNodes];
     [node didChangeValueForKey: @"childNodes"];
     [self didChangeValueForKey: @"arrangedObjects"];
-    [self _restoreSelectionPaths: oldPaths objects: oldObjects];
+
+    NSMutableArray *kept = [NSMutableArray array];
+    for (NSIndexPath *path in oldPaths) {
+        if ([_arrangedRoot descendantNodeAtIndexPath: path] != nil)
+            [kept addObject: path];
+    }
+    [self setSelectionIndexPaths: kept];
     [self _selectionDidChange];
 }
 

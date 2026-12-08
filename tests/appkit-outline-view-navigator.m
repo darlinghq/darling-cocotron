@@ -18,7 +18,7 @@
  *   there, so the expansion survives it; the cell views get the model object
  *   of their node as objectValue without the delegate setting it. After the
  *   model-change-only refresh an expanded deeper group stays expanded and the
- *   selection stays on its object when a sibling is inserted above.
+ *   selection stays at its index path when a sibling is inserted above (as on macOS 26.7.3 and 10.14.4).
  * - a tree controller whose contentArray is bound to an array that is changed
  *   in place (an insertion through the KVC proxy) and then replaced.
  * An expanded item stays expanded when its children arrive through a reload.
@@ -300,15 +300,16 @@ static void testTreeController(NSWindow *window, BOOL rearrange, const char *mod
 		checkRows(outline, window, "tree controller (model change only): a sibling arrived above",
 		          @"Project,Assets,main.swift,Products,Tool");
 		expect([outline isItemExpanded:[outline itemAtRow:3]], "tree controller: the expanded group stays expanded");
-		expect([outline selectedRow] == 2 && [[[tree selectedObjects] lastObject] isEqual:[[navigator->project children] objectAtIndex:1]],
-		       "tree controller: main.swift is still selected");
+		// the selection stays at its index path: the new first child is selected (macOS 26.7.3 and 10.14.4)
+		expect([outline selectedRow] == 1 && [[[tree selectedObjects] lastObject] isEqual:[[navigator->project children] objectAtIndex:0]],
+		       "tree controller: the selection stays at its index path, now on the sibling that arrived");
 		[tree setPreservesSelection:NO];
 		deliverLater(^{
 			[[navigator->project mutableArrayValueForKey:@"children"] removeObjectAtIndex:0];
 		});
 		show(window);
 		expect([outline selectedRow] == 1 && [[[tree selectedObjects] lastObject] isEqual:[[navigator->project children] objectAtIndex:0]],
-		       "tree controller: main.swift stays selected after a removal above it with preservesSelection NO");
+		       "tree controller: the selection stays at its index path after a removal above it with preservesSelection NO");
 		[outline unbind:@"selectionIndexPaths"];
 	}
 	[outline unbind:@"content"];
