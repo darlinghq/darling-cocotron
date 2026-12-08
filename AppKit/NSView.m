@@ -2793,6 +2793,9 @@ static char inputContextKey;
     [self _setWindow: nil];
 
     [removeFrom _removeViewWithoutDisplay: self];
+    // QUIRK: removing a subview re-sorts remaining subview layers to subview order after manual sublayer moves.
+    // Evidence: black-box observation on macOS 26.1 (tier 2). Test: tests/appkit-subview-remove-resorts-sublayers.m
+    [removeFrom _synchronizeSublayerOrder];
     if (moveHooks) {
         [self viewDidMoveToSuperview];
         postViewMovedInWindow(self);
