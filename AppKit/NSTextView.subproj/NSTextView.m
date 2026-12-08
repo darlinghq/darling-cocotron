@@ -2674,10 +2674,12 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     } else {
         // Use the font at the selection point and check if the selection is
         // using any other font
-        NSRange effectiveRange;
-        NSFont *font = [NS_EXTRA(NSTextView, self)->_textStorage attribute: NSFontAttributeName
-                                       atIndex: selectedRange.location
-                                effectiveRange: &effectiveRange];
+        NSRange effectiveRange = NSMakeRange(0, 0);
+        NSFont *font = [NS_EXTRA(NSTextView, self)->_textStorage
+                            attribute: NSFontAttributeName
+                              atIndex: selectedRange.location
+                longestEffectiveRange: &effectiveRange
+                              inRange: selectedRange];
         BOOL isMultiple =
                 NSMaxRange(effectiveRange) < NSMaxRange(selectedRange);
         if (font) {
