@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import "NSEventQueue.h"
 #import "NSWindow-Private.h"
+#include <pthread.h>
 
 // What CoreGraphics' pointer functions (CGDisplayHideCursor() and the rest, see CGSPointerController.h) reach
 // the display through: CoreGraphics does not know AppKit, so the display registers this when it starts.
@@ -76,6 +77,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 static NSDisplay *processDisplay = nil;
 
+// the backend of higher NSPriority first
+static NSInteger compareBackendPriorities(id b1, id b2, void *context) {
+    NSNumber *p1 = [b1 objectForInfoDictionaryKey: @"NSPriority"];
+    NSNumber *p2 = [b2 objectForInfoDictionaryKey: @"NSPriority"];
+    return [p2 compare: p1];
+}
+
 // The displays changed, as CoreGraphics reports it for a change made by this process or by anything else
 // (a window manager, another client). On macOS this is what makes the application post
 // NSApplicationDidChangeScreenParametersNotification.
@@ -90,20 +98,20 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
         [current performSelectorOnMainThread: @selector(_postScreenParametersChanged)
                                   withObject: nil
                                waitUntilDone: NO
-                                       modes: @[ NSRunLoopCommonModes ]];
+                                       modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 @implementation NSDisplay
 
 + (void) initialize {
     if (self == [NSDisplay class]) {
-        NSDictionary *map = @{
-            @"LeftControl" : @"Command",
-            @"LeftAlt" : @"Alt",
-            @"RightControl" : @"Control",
-            @"RightAlt" : @"Alt"
-        };
-        NSDictionary *modifierMapping = @{@"NSModifierFlagMapping" : map};
+        NSDictionary *map = [NSDictionary dictionaryWithObjectsAndKeys:
+            @"Command", @"LeftControl",
+            @"Alt", @"LeftAlt",
+            @"Control", @"RightControl",
+            @"Alt", @"RightAlt", nil
+        ];
+        NSDictionary *modifierMapping = [NSDictionary dictionaryWithObject: map forKey: @"NSModifierFlagMapping"];
 
         [[NSUserDefaults standardUserDefaults]
                 registerDefaults: modifierMapping];
@@ -145,8 +153,12 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
         // waits for one
         _NSEventQueueBeginReading();
 
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
+        // Done once, for the first display made
+        static BOOL processSetUp;
+        static pthread_mutex_t processSetUpLock = PTHREAD_MUTEX_INITIALIZER;
+        pthread_mutex_lock(&processSetUpLock);
+        if (!processSetUp) {
+            processSetUp = YES;
             // A backend whose connection decodes the pointer itself (X11) keeps that state in CoreGraphics.
             if ([self usesPointerController]) {
                 static _NSDisplayPointerController *controller;
@@ -154,7 +166,8 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
                 _CGSSetPointerController(controller);
             }
             CGDisplayRegisterReconfigurationCallback(displaysReconfigured, NULL);
-        });
+        }
+        pthread_mutex_unlock(&processSetUpLock);
         return self;
     }
 
@@ -175,11 +188,7 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
     }
 
     // Sort them according to the NSPriority key in their Info.plist files.
-    [backends sortUsingComparator: ^(NSBundle *b1, NSBundle *b2) {
-      NSNumber *p1 = [b1 objectForInfoDictionaryKey: @"NSPriority"];
-      NSNumber *p2 = [b2 objectForInfoDictionaryKey: @"NSPriority"];
-      return [p2 compare: p1];
-    }];
+    [backends sortUsingFunction: compareBackendPriorities context: NULL];
 
     // Try to instantiate them in that order.
     for (NSBundle *backendBundle in backends) {
@@ -512,7 +521,8 @@ static CGFloat CursorRenderScale(void) {
         CGColorSpaceRelease(colorSpace);
 
         if (context != NULL) {
-            @autoreleasepool {
+            {
+                NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
                 NSGraphicsContext *graphicsContext = [NSGraphicsContext graphicsContextWithGraphicsPort: context
                                                                                                 flipped: NO];
 
@@ -524,6 +534,7 @@ static CGFloat CursorRenderScale(void) {
                         operation: NSCompositeCopy
                          fraction: 1.0];
                 [NSGraphicsContext restoreGraphicsState];
+                [pool drain];
             }
             CGImageRef rendered = CGBitmapContextCreateImage(context);
             CGContextRelease(context);
@@ -634,7 +645,7 @@ static CGFloat CursorRenderScale(void) {
 {
     NSDictionary *modmap = [[NSUserDefaults standardUserDefaults]
             dictionaryForKey: @"NSModifierFlagMapping"];
-    NSString *remap = modmap[key];
+    NSString *remap = [modmap objectForKey: key];
 
     if ([remap isEqualToString: @"Command"])
         return NSCommandKeyMask;

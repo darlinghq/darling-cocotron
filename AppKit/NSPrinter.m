@@ -24,28 +24,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
 #import <dispatch/dispatch.h>
+#include <pthread.h>
 
 // Darling has no print queue backend yet (PrintCore is stubbed), so there is one built-in
 // printer: a PostScript printer that takes the standard paper sizes.
 static NSString *const GenericPrinterName = @"Generic PostScript Printer";
 static NSString *const GenericPrinterType = @"PostScript";
 
+static NSDictionary *paperSizeTable = nil;
+static pthread_once_t paperSizeForNameOnce = PTHREAD_ONCE_INIT;
+
+static void paperSizeForNameInit(void) {
+    NSValue *letter = [NSValue valueWithSize: NSMakeSize(612, 792)];
+    NSValue *legal = [NSValue valueWithSize: NSMakeSize(612, 1008)];
+    NSValue *a3 = [NSValue valueWithSize: NSMakeSize(842, 1191)];
+    NSValue *a4 = [NSValue valueWithSize: NSMakeSize(595, 842)];
+    NSValue *a5 = [NSValue valueWithSize: NSMakeSize(420, 595)];
+    NSValue *tabloid = [NSValue valueWithSize: NSMakeSize(792, 1224)];
+    paperSizeTable = [[NSDictionary alloc] initWithObjectsAndKeys:
+            letter, @"US Letter", letter, @"Letter", legal, @"US Legal", legal, @"Legal",
+            a3, @"A3", a4, @"A4", a5, @"A5", tabloid, @"Tabloid", nil];
+}
+
 // Paper sizes in points, by the names print info uses (and their short forms).
 static NSSize paperSizeForName(NSString *name) {
-    static NSDictionary *sizes = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSValue *letter = [NSValue valueWithSize: NSMakeSize(612, 792)];
-        NSValue *legal = [NSValue valueWithSize: NSMakeSize(612, 1008)];
-        NSValue *a3 = [NSValue valueWithSize: NSMakeSize(842, 1191)];
-        NSValue *a4 = [NSValue valueWithSize: NSMakeSize(595, 842)];
-        NSValue *a5 = [NSValue valueWithSize: NSMakeSize(420, 595)];
-        NSValue *tabloid = [NSValue valueWithSize: NSMakeSize(792, 1224)];
-        sizes = [[NSDictionary alloc] initWithObjectsAndKeys:
-                letter, @"US Letter", letter, @"Letter", legal, @"US Legal", legal, @"Legal",
-                a3, @"A3", a4, @"A4", a5, @"A5", tabloid, @"Tabloid", nil];
-    });
-    NSValue *size = name != nil ? [sizes objectForKey: name] : nil;
+    pthread_once(&paperSizeForNameOnce, paperSizeForNameInit);
+    NSValue *size = name != nil ? [paperSizeTable objectForKey: name] : nil;
     return size != nil ? [size sizeValue] : NSZeroSize;
 }
 
@@ -58,11 +62,14 @@ static NSPrinter *genericPrinter = nil;
 
 @implementation NSPrinter
 
+static pthread_once_t _genericPrinterOnce = PTHREAD_ONCE_INIT;
+
+static void _genericPrinterInit(void) {
+    genericPrinter = [[NSPrinter alloc] initWithName: GenericPrinterName type: GenericPrinterType];
+}
+
 + (NSPrinter *) _genericPrinter {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        genericPrinter = [[NSPrinter alloc] initWithName: GenericPrinterName type: GenericPrinterType];
-    });
+    pthread_once(&_genericPrinterOnce, _genericPrinterInit);
     return genericPrinter;
 }
 

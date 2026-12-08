@@ -64,7 +64,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     _minXMargin = 6.0;
     _minYMargin = 2.0;
     _visibleItems = [[NSMutableArray alloc] init];
-    [self registerForDraggedTypes: @[ NSToolbarItemIdentifierPboardType ]];
+    [self registerForDraggedTypes: [NSArray arrayWithObject: NSToolbarItemIdentifierPboardType]];
     return self;
 }
 
@@ -113,6 +113,121 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     return result;
 }
 
+// Centres the toolbar's centered items (centeredItemIdentifier, centeredItemIdentifiers) on the middle of the
+// toolbar by moving width from one side of them to the other: the span from the first to the last visible
+// centered item is placed at floor((width - spanWidth) / 2). The side that gives up width shrinks its flexible
+// spaces and the width that flexible items have taken beyond their own size, in proportion to what each can
+// give; the other side grows its flexible spaces by the same total, in proportion to their widths (evenly if
+// they have none yet). Changes are whole points; the points rounding leaves over are given up one at a time
+// by givers that still have the room, and taken by the last flexible space. Nothing changes when the growing
+// side has no flexible space or the shrinking side cannot give enough (the item stays where the layout put it).
+// Source: the public NSToolbar documentation of centeredItemIdentifier(s); the placement rule is our own.
+// Test: tests/appkit-toolbar-centered-item.m
+- (void) _centerItemsWithFrames: (NSRect *) frames
+                     isFlexible: (BOOL *) isFlexible
+                        visible: (BOOL *) visible
+                          count: (NSUInteger) count
+                          width: (CGFloat) desiredWidth
+                     leftMargin: (CGFloat) leftMargin
+{
+    NSArray *items = [_toolbar items];
+    NSMutableSet *centered = [[[_toolbar centeredItemIdentifiers] mutableCopy] autorelease];
+    NSString *single = [_toolbar centeredItemIdentifier];
+    NSInteger first = -1, last = -1;
+
+    if (single != nil)
+        [centered addObject: single];
+    for (NSUInteger i = 0; i < count; i++) {
+        if (visible[i] && [centered containsObject: [items[i] itemIdentifier]]) {
+            if (first < 0)
+                first = i;
+            last = i;
+        }
+    }
+    if (first < 0)
+        return;
+
+    // what each item could give up (a flexible space: all of its width; another item: the width it has
+    // taken beyond its own size), and what the flexible spaces could take
+    CGFloat give[count], take[count];
+    CGFloat leftWidth = 0, spanWidth = 0, leftGive = 0, rightGive = 0, leftTake = 0, rightTake = 0;
+    NSUInteger leftSpaces = 0, rightSpaces = 0;
+
+    for (NSUInteger i = 0; i < count; i++) {
+        give[i] = take[i] = 0;
+        if (!visible[i])
+            continue;
+        if (isFlexible[i])
+            give[i] = take[i] = frames[i].size.width;
+        else
+            give[i] = MAX(0, frames[i].size.width - [items[i] constrainedSize].width);
+        if ((NSInteger) i < first) {
+            leftWidth += frames[i].size.width;
+            leftGive += give[i];
+            leftTake += take[i];
+            leftSpaces += isFlexible[i];
+        } else if ((NSInteger) i <= last) {
+            spanWidth += frames[i].size.width;
+        } else {
+            rightGive += give[i];
+            rightTake += take[i];
+            rightSpaces += isFlexible[i];
+        }
+    }
+
+    CGFloat delta = floor((desiredWidth - spanWidth) / 2) - (leftMargin + leftWidth);
+    BOOL moveRight = delta > 0;           // the span moves right: the left side grows, the right gives up
+    CGFloat amount = fabs(delta);
+    CGFloat giveTotal = moveRight ? rightGive : leftGive;
+    CGFloat takeTotal = moveRight ? leftTake : rightTake;
+    NSUInteger growCount = moveRight ? leftSpaces : rightSpaces;
+
+    if (amount == 0 || growCount == 0 || giveTotal < amount)
+        return;
+
+    // the share of each item on a side: its weight over the side's total, in whole points. The points the
+    // rounding leaves over go to the givers one at a time (only to one with room for it), and to the last
+    // flexible space that takes.
+    CGFloat shareGive[count];
+    BOOL gives[count];
+    NSInteger lastTaker = -1;
+    CGFloat given = 0, taken = 0;
+
+    for (NSUInteger i = 0; i < count; i++) {
+        BOOL leftSide = (NSInteger) i < first, rightSide = (NSInteger) i > last;
+
+        gives[i] = (moveRight ? rightSide : leftSide) && give[i] > 0;
+        shareGive[i] = gives[i] ? floor(amount * give[i] / giveTotal) : 0;
+        given += shareGive[i];
+        if ((moveRight ? leftSide : rightSide) && visible[i] && isFlexible[i]) {
+            CGFloat share = takeTotal > 0 ? floor(amount * take[i] / takeTotal) : floor(amount / growCount);
+            frames[i].size.width += share;
+            taken += share;
+            lastTaker = i;
+        }
+    }
+    for (BOOL progress = YES; progress && given + 1 <= amount;) {
+        progress = NO;
+        for (NSUInteger i = 0; i < count && given + 1 <= amount; i++) {
+            if (gives[i] && give[i] - shareGive[i] >= 1) {
+                shareGive[i] += 1;
+                given += 1;
+                progress = YES;
+            }
+        }
+    }
+    // less than a point is left (the amount may not be whole): the giver with the most room gives it
+    NSInteger roomiest = -1;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (gives[i] && (roomiest < 0 || give[i] - shareGive[i] > give[roomiest] - shareGive[roomiest]))
+            roomiest = i;
+    }
+    shareGive[roomiest] += amount - given;
+    for (NSUInteger i = 0; i < count; i++)
+        frames[i].size.width -= shareGive[i];
+    frames[lastTaker].size.width += amount - taken;
+}
+
 - (void) layoutViewsWithWidth: (CGFloat) desiredWidth
                      setFrame: (BOOL) setFrame
 {
@@ -132,7 +247,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     [_visibleItems removeAllObjects];
 
     for (NSUInteger i = 0; i < count; i++) {
-        NSToolbarItem *item = items[i];
+        NSToolbarItem *item = [items objectAtIndex: i];
         visible[i] = NO;
         isFlexible[i] = NO;
         notSpace[i] = NO;
@@ -166,7 +281,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     for (NSUInteger i = 0; i < count; i++) {
         NSUInteger at = i;
         while (at > 0 &&
-               [items[order[at - 1]] visibilityPriority] < [items[i] visibilityPriority]) {
+               [[items objectAtIndex: order[at - 1]] visibilityPriority] < [[items objectAtIndex: i] visibilityPriority]) {
             order[at] = order[at - 1];
             at--;
         }
@@ -176,7 +291,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     // Consume available space based on priority.
     for (NSUInteger k = 0; k < count; k++) {
         NSUInteger i = order[k];
-        NSToolbarItem *item = items[i];
+        NSToolbarItem *item = [items objectAtIndex: i];
         if ([item isHidden])
             continue;
         CGFloat availableWidth = desiredWidth - consumedWidth;
@@ -217,7 +332,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         totalConsumers = 0;
         for (NSUInteger i = 0; i < count && consumedWidth < desiredWidth; i++) {
             if (visible[i] && (!isFlexible[i] || useFlexible)) {
-                NSToolbarItem *item = items[i];
+                NSToolbarItem *item = [items objectAtIndex: i];
                 CGFloat attempt = frames[i].size.width + availablePerItem;
                 CGFloat final = [item _expandWidth: attempt];
                 CGFloat consumed = final - frames[i].size.width;
@@ -235,6 +350,9 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         }
     }
 
+    [self _centerItemsWithFrames: frames isFlexible: isFlexible visible: visible
+                           count: count width: desiredWidth leftMargin: leftMargin];
+
     if (setFrame) {
         NSRect frame = [self frame];
 
@@ -246,7 +364,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     CGFloat barHeight = setFrame ? resultHeight : NSHeight([self bounds]);
 
     for (NSUInteger i = 0; i < count; i++) {
-        NSToolbarItem *item = items[i];
+        NSToolbarItem *item = [items objectAtIndex: i];
         if (!visible[i]) {
             [[item _enclosingView] removeFromSuperview];
         } else {
@@ -359,7 +477,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
                 // [ Item 0 ] [ Item 1 ] [ Item 2 ]
                 //  0 ] [ Insert 1 ] [ Insert 2 ] ... etc
                 for (i = 0; i < count; i++) {
-                    NSRect frame = [subviews[i] frame];
+                    NSRect frame = [[subviews objectAtIndex: i] frame];
                     frame.origin.x -= floor(frame.size.width / 2);
                     if (NSPointInRect(location, frame))
                         break;
@@ -382,7 +500,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         NSPasteboard *pboard = [NSPasteboard pasteboardWithName: NSDragPboard];
         NSView *subview = [self hitTest: [event locationInWindow]];
         int index = [[self subviews] indexOfObject: subview];
-        NSToolbarItem *item = [[_toolbar items][index] retain];
+        NSToolbarItem *item = [[[_toolbar items] objectAtIndex: index] retain];
         NSRect frame = NSMakeRect(0, 0, [subview frame].size.width + 4,
                                   [subview frame].size.height + 4);
         NSImage *image =
@@ -397,7 +515,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         NSFrameRect(frame);
         [image unlockFocus];
 
-        [pboard declareTypes: @[ NSToolbarItemIdentifierPboardType ]
+        [pboard declareTypes: [NSArray arrayWithObject: NSToolbarItemIdentifierPboardType]
                        owner: nil];
         [pboard setData: data forType: NSToolbarItemIdentifierPboardType];
 

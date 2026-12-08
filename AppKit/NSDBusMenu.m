@@ -566,11 +566,11 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
                                            topItem: NO]];
     }
 
-    return @{
-        @"id" : [NSNumber numberWithInt: identifier],
-        @"props" : props,
-        @"children" : children
-    };
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithInt: identifier], @"id",
+        props, @"props",
+        children, @"children", nil
+    ];
 }
 
 // The whole menu as nested dictionaries (id, props, children). The root has
@@ -595,11 +595,11 @@ static void socketCallback(CFSocketRef s, CFSocketCallBackType type,
     [_itemsByID release];
     _itemsByID = [items retain];
 
-    return @{
-        @"id" : [NSNumber numberWithInt: 0],
-        @"props" : @{@"children-display" : @"submenu"},
-        @"children" : children
-    };
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithInt: 0], @"id",
+        [NSDictionary dictionaryWithObject: @"submenu" forKey: @"children-display"], @"props",
+        children, @"children", nil
+    ];
 }
 
 static NSDictionary *findNode(NSDictionary *node, int identifier) {
@@ -621,6 +621,8 @@ static NSDictionary *findNode(NSDictionary *node, int identifier) {
     return [[_itemsByID objectForKey: [NSNumber numberWithInt: identifier]]
             submenu];
 }
+
+static void refreshCallback(CFRunLoopTimerRef timer, void *info);
 
 - (void) menuChanged {
     if (_refreshTimer != NULL || _connection == NULL)

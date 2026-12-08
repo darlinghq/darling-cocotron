@@ -3207,16 +3207,19 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
             // Convert before editing, so that nothing is recorded for undo or reported when no run converts.
             NSMutableArray *changes = [NSMutableArray array];
-            [NS_EXTRA(NSTextView, self)->_textStorage
-                    enumerateAttribute: NSFontAttributeName
-                               inRange: range
-                               options: 0
-                            usingBlock: ^(id value, NSRange runRange, BOOL *stop) {
-                                NSFont *font = [sender convertFont: value];
-                                if (font) {
-                                    [changes addObject: @[ [NSValue valueWithRange: runRange], font ]];
-                                }
-                            }];
+            NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+            for (NSUInteger location = range.location; location < NSMaxRange(range);) {
+                NSRange runRange;
+                id value = [storage attribute: NSFontAttributeName
+                                      atIndex: location
+                        longestEffectiveRange: &runRange
+                                      inRange: range];
+                NSFont *font = [sender convertFont: value];
+                if (font) {
+                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
+                }
+                location = NSMaxRange(runRange);
+            }
 
             if ([changes count] > 0) {
                 // One undo step for the whole change.
@@ -3225,8 +3228,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 for (NSArray *change in changes) {
                     [NS_EXTRA(NSTextView, self)->_textStorage
                             addAttribute: NSFontAttributeName
-                                   value: change[1]
-                                   range: [change[0] rangeValue]];
+                                   value: [change objectAtIndex: 1]
+                                   range: [[change objectAtIndex: 0] rangeValue]];
                 }
                 [NS_EXTRA(NSTextView, self)->_textStorage endEditing];
 
@@ -3956,7 +3959,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     else if ([item action] == @selector(paste:))
         return NS_EXTRA(NSTextView, self)->_isEditable;
     else if ([item action] == @selector(selectAll:))
-        return NS_EXTRA(NSTextView, self)->_isSelectable && [NS_EXTRA(NSTextView, self)->_textStorage length] > 0;
+        // Enabled in a selectable view whether or not it holds text; disabled in one that is not selectable (observed on
+        // macOS 26.1, mac probe p32-selectall-validation.m, run output sections 1, 3, 5 and 6: an empty plain view and an
+        // empty field editor answer YES, a view that is neither editable nor selectable answers NO).
+        // Test: appkit-textview-selection-commands, appkit-field-editor-select-all (empty_field)
+        return NS_EXTRA(NSTextView, self)->_isSelectable;
     else if ([item action] == @selector(undo:))
         return NS_EXTRA(NSTextView, self)->_allowsUndo ? [[self undoManager] canUndo] : NO;
     else if ([item action] == @selector(redo:))

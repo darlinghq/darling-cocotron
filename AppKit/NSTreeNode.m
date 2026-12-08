@@ -107,19 +107,29 @@
 // As on macOS 26.7.3 (black-box), the descriptors compare the represented objects, the sorted
 // children replace the list as a whole (observers of childNodes see a setting change), and with
 // recursively set every descendant's children are sorted too.
+// The order of the sort descriptors; equal nodes keep their order (the sort is stable).
+struct NodeSort {
+    NSArray *descriptors;
+    NSArray *before;
+};
+
+static NSInteger compareNodes(id a, id b, void *context) {
+    struct NodeSort *sort = context;
+    id left = ((NSTreeNode *) a)->_representedObject;
+    id right = ((NSTreeNode *) b)->_representedObject;
+    for (NSSortDescriptor *descriptor in sort->descriptors) {
+        NSComparisonResult result = [descriptor compareObject: left toObject: right];
+        if (result != NSOrderedSame)
+            return result;
+    }
+    NSUInteger ia = [sort->before indexOfObjectIdenticalTo: a], ib = [sort->before indexOfObjectIdenticalTo: b];
+    return ia < ib ? NSOrderedAscending : (ia > ib ? NSOrderedDescending : NSOrderedSame);
+}
+
 - (void) sortWithSortDescriptors: (NSArray *) sortDescriptors recursively: (BOOL) recursively {
     if ([_childNodes count] > 1 && [sortDescriptors count] > 0) {
-        NSArray *sorted = [_childNodes sortedArrayWithOptions: NSSortStable
-                                              usingComparator: ^NSComparisonResult(id a, id b) {
-            id left = ((NSTreeNode *) a)->_representedObject;
-            id right = ((NSTreeNode *) b)->_representedObject;
-            for (NSSortDescriptor *descriptor in sortDescriptors) {
-                NSComparisonResult result = [descriptor compareObject: left toObject: right];
-                if (result != NSOrderedSame)
-                    return result;
-            }
-            return NSOrderedSame;
-        }];
+        struct NodeSort sort = {sortDescriptors, _childNodes};
+        NSArray *sorted = [_childNodes sortedArrayUsingFunction: compareNodes context: &sort];
         [self willChangeValueForKey: @"childNodes"];
         [_childNodes release];
         _childNodes = [sorted mutableCopy];

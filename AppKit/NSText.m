@@ -340,7 +340,7 @@ NSString *const NSTextDidChangeNotification = @"NSTextDidChangeNotification";
     if ([self respondsToSelector: @selector(textStorage)]) {
         NSTextStorage *storage = [(id) self textStorage];
         rtfd = [storage RTFDFileWrapperFromRange: NSMakeRange(0, [storage length])
-                              documentAttributes: @{}];
+                              documentAttributes: [NSDictionary dictionary]];
         if (rtfd == nil)
             return NO;
     } else {

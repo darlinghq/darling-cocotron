@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMainMenuView.h>
 #import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSKeyEquivalentMatching.h>
+#import "../NSEventQueue.h"
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSScreen.h>
 #import <Foundation/NSProcessInfo.h>
@@ -449,6 +450,24 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     return [self initWithTitle: @""];
 }
 
+// QUIRK: -menuRepresentation answers nil even for a menu that was given a representation. The old SDKs declared
+// -setMenuRepresentation: and -menuRepresentation, but macOS 10.14.4 and 26.7.3 return nil from the getter in every
+// state a menu can be put in without showing it (fresh, after setting a representation, after setting nil, the menu
+// of a pop-up button, the main menu); the setter tells the representation it replaces -setMenu: with nil (also when it is the
+// same one) and then the new one -setMenu: with this menu. Evidence: black-box observation on both versions (tier 2), identical.
+// Test: tests/appkit-menu-representation.m
+- (id) menuRepresentation {
+    return nil;
+}
+
+- (void) setMenuRepresentation: (id) representation {
+    id previous = NS_EXTRA(NSMenu, self)->_menuRepresentation;
+    NS_EXTRA(NSMenu, self)->_menuRepresentation = [representation retain];
+    [previous setMenu: nil];
+    [previous release];
+    [representation setMenu: self];
+}
+
 - (void) dealloc {
     [_title release];
     [NS_EXTRA(NSMenu, self)->_name release];
@@ -458,6 +477,8 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     [NS_EXTRA(NSMenu, self)->_identifier release];
     [NS_EXTRA(NSMenu, self)->_appearance release];
     [NS_EXTRA(NSMenu, self)->_font release];
+    [NS_EXTRA(NSMenu, self)->_menuRepresentation setMenu: nil];
+    [NS_EXTRA(NSMenu, self)->_menuRepresentation release];
     NS_EXTRA_FREE(NSMenu, self);
     setPresentingView(self, nil);
     [super dealloc];
@@ -671,9 +692,7 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu) {
     [[NSNotificationCenter defaultCenter]
             postNotificationName: name
                           object: self
-                        userInfo: @{
-                            @"NSMenuItemIndex" : [NSNumber numberWithInteger: index]
-                        }];
+                        userInfo: [NSDictionary dictionaryWithObject: [NSNumber numberWithInteger: index] forKey: @"NSMenuItemIndex"]];
 }
 
 - (void) addItem: (NSMenuItem *) item {
@@ -838,7 +857,7 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
     if (![item isEnabled])
         return;
 
-    NSDictionary *userInfo = @{@"MenuItem" : item};
+    NSDictionary *userInfo = [NSDictionary dictionaryWithObject: item forKey: @"MenuItem"];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 
     [center postNotificationName: NSMenuWillSendActionNotification
@@ -894,9 +913,15 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
     for (NSMenuItem *item in items)
         [validated addObject: [NSNumber numberWithBool: validateItem(self, item)]];
 
+    // An event made from a CGEvent follows the rule of NSKeyEquivalentMatchesCGEvent and is not consumed by a letter
+    // equivalent that matches but is disabled; the search goes on.
+    BOOL fromCGEvent = [event _storedCGEvent] != NULL;
+
     for (NSMenuItem *item in items) {
-        if (NSKeyEquivalentMatchesEvent([item keyEquivalent],
-                                        [item keyEquivalentModifierMask], event)) {
+        BOOL matches = fromCGEvent ? NSKeyEquivalentMatchesCGEvent([item keyEquivalent], [item keyEquivalentModifierMask], event)
+                                   : NSKeyEquivalentMatchesEvent([item keyEquivalent], [item keyEquivalentModifierMask], event);
+
+        if (matches) {
             // With automatic enabling the validation above brought isEnabled in line with it. Without it only
             // isEnabled counts and validation is not consulted.
             BOOL enabled = [item isEnabled];
@@ -906,14 +931,18 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
                 [NSApp sendAction: [item action]
                                to: [item target]
                              from: item];
-            // QUIRK: a matching item consumes the key equivalent even when it
-            // is disabled or has no target to perform the action; the
-            // result is YES in every case. Not documented. Evidence:
-            // black-box observation on macOS 27 (tier 2), recorded as
-            // MC11.12 and MC11.13 of the upstreaming evidence notes.
-            // Test: appkit-menu-key-equivalents.m
-            // (disabled_matching_item_consumes_the_key)
-            return YES;
+            // QUIRK: an event built with +keyEventWithType:... that matches an item consumes the key equivalent even
+            // when the item is disabled or has no target to perform the action; the result is YES in every case, and
+            // a later enabled item with the same equivalent is not reached. Not documented. Evidence: black-box
+            // observation on macOS 27 (tier 2), recorded as MC11.12 and MC11.13 of the upstreaming evidence notes;
+            // macOS 26.1 (probe p31-keyequiv-matrix.m, "[D:b:c:x E:b:c]" hand Cmd+lo/lo = "!"). An event made from a
+            // CGEvent is not consumed by a disabled match of a letter equivalent, and a later enabled twin takes it (26.1,
+            // same probe, the "real Cmd" column of "[D:b:c:x E:b:c]", "[D:b:c:v E:b:c]" and the lone "[D:b:c:x]" = "."; other
+            // keys were not probed and keep consuming).
+            // Test: appkit-menu-key-equivalents.m (disabled_matching_item_consumes_the_key),
+            // appkit-menu-key-equivalent-cgevents.m
+            if (enabled || !(fromCGEvent && NSKeyEquivalentIsLetter([item keyEquivalent])))
+                return YES;
         }
 
         if ([[item submenu] performKeyEquivalent: event])

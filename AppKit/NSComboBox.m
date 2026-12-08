@@ -223,7 +223,9 @@ NSString *const NSComboBoxWillPopUpNotification =
         return NO;
 
     if (index == NSNotFound) {
-        objectCache = [[self objectValue] retain];
+        // With a data source the items are not stored here, so the typed text has nowhere to be kept.
+        if (![self usesDataSource])
+            objectCache = [[self objectValue] retain];
         index = -1;
     }
 

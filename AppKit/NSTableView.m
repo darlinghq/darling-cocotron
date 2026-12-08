@@ -81,6 +81,7 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (NSTableRowView *) _rowViewForRow: (NSInteger) row make: (BOOL) make;
+- (void) _viewWillDrawViewsOfRow: (NSInteger) row;
 - (void) _removeRowViewsOutsideRows: (NSRange) rows;
 - (BOOL) _typeSelectEvent: (NSEvent *) event;
 - (void) _updateToolTipAreas;
@@ -97,6 +98,19 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 
 @interface NSTableHeaderView (NSTableHeaderViewDefaultHeight)
 + (CGFloat) _defaultHeight;
+@end
+
+@interface NSTableView ()
+- (BOOL) _selectionIsEmphasized;
+- (void) _finishEditingWithTextMovement: (NSInteger) textMovement;
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
+- (BOOL) _isGroupRow: (NSInteger) row;
+- (void) _resizeColumnsUniformlyBy: (CGFloat) delta;
+- (NSInteger) _dropIndicatorRow;
+- (BOOL) _dropIndicatorIsOn;
+- (BOOL) _dataSourceWritesRows;
+- (BOOL) _dataSourceHasPasteboardWriters;
+- (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row;
 @end
 
 @implementation NSTableView
@@ -1886,6 +1900,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         NSRange visibleColumns = [self columnsInRect: clipRect];
         NSInteger drawThisColumn = visibleColumns.location;
 
+        [self _viewWillDrawViewsOfRow: row];
+
         if ([self isRowSelected: row] &&
             [self selectionHighlightStyle] != NSTableViewSelectionHighlightStyleNone) {
             [[self _selectionHighlightColor] setFill];
@@ -3633,6 +3649,35 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return rowView;
 }
 
+// A view the table just put in its row view is drawn again with the content its delegate gave it: this view and the
+// ones in it, a reused one included (it kept what it was last drawn with), need display, so that they are sent
+// -viewWillDraw, the display cycle's hook for placing content, before they are drawn.
+static void markSubtreeNeedsDisplay(NSView *view) {
+    [view setNeedsDisplay: YES];
+    for (NSView *subview in [view subviews])
+        markSubtreeNeedsDisplay(subview);
+}
+
+// The row views and cell views of a view-based table are made while it draws, after the display cycle sent -viewWillDraw
+// down the hierarchy. NSView documents that in response to a display method the view recurses down the view hierarchy
+// sending -viewWillDraw to the views involved, and that a subclass can use it to move or resize views ("or take other
+// actions that can best be deferred until they are required for drawing"). A cell view that places its label there,
+// from the frame it was made with, has to be sent it before its first drawing: the table makes the views a row is
+// missing (a row view that stayed when its cell views were reloaded has none), and sends the row view, when it needs
+// display (a cell view the table makes needs display, and so does its row view), -viewWillDraw before the row is drawn;
+// it passes it on to the cell views.
+// Test: tests/appkit-outline-view-label-subview.m
+- (void) _viewWillDrawViewsOfRow: (NSInteger) row {
+    NSTableRowView *rowView = [self _rowViewForRow: row make: YES];
+    BOOL group = [self _isGroupRow: row];
+
+    for (NSInteger column = 0; column < (group ? 1 : (NSInteger) [_tableColumns count]); column++)
+        if (group || ![[_tableColumns objectAtIndex: column] isHidden])
+            [self _cellViewAtColumn: column row: row make: YES];
+    if ([rowView needsDisplay])
+        [rowView viewWillDraw];
+}
+
 // The view shown at a cell. It is asked of the delegate once, when the cell
 // becomes visible or is reloaded, and kept in the table until then.
 - (NSView *) _cellViewAtColumn: (NSInteger) column row: (NSInteger) row make: (BOOL) make {
@@ -3675,6 +3720,8 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
             [view setFrame: frame];
         if (madeView) {
             [NS_EXTRA(NSTableView, self)->_cellViews setObject: view forKey: key];
+            markSubtreeNeedsDisplay(view);
+            [rowView setNeedsDisplay: YES];
             [self _setObjectValueOfCellView: view
                                      column: group ? nil : [_tableColumns objectAtIndex: column]
                                         row: row];
@@ -3775,6 +3822,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return [self _rowViewForRow: row make: makeIfNecessary];
 }
 
+#if __BLOCKS__
 - (void) enumerateAvailableRowViewsUsingBlock: (void (NS_NOESCAPE ^)(__kindof NSTableRowView *rowView, NSInteger row)) handler {
     NSMutableDictionary *rowViews = NS_EXTRA(NSTableView, self)->_rowViews;
     NSArray *keys = [[rowViews allKeys] sortedArrayUsingSelector: @selector(compare:)];
@@ -3786,6 +3834,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
             handler(rowView, [key integerValue]);
     }
 }
+#endif /* __BLOCKS__ */
 
 // Hands out a view for the identifier: one that left the table earlier, else
 // one made from the nib registered for the identifier, else nil. The caller

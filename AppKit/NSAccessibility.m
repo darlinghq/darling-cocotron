@@ -5,6 +5,7 @@
 #import <AppKit/NSErrors.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#include <pthread.h>
 
 NSString *const NSAccessibilityChildrenAttribute =
         @"AXChildren";
@@ -622,115 +623,121 @@ NSPoint NSAccessibilityPointInView(NSView *parentView, NSPoint point) {
 void NSAccessibilityPostNotification(id element, NSAccessibilityNotificationName notification) {
 }
 
+static NSDictionary *roleDescriptionTable;
+static pthread_once_t roleDescriptionsOnce = PTHREAD_ONCE_INIT;
+
+static void roleDescriptionsInit(void) {
+    roleDescriptionTable = [[NSDictionary dictionaryWithObjectsAndKeys:
+        @"application", NSAccessibilityApplicationRole,
+        @"browser", NSAccessibilityBrowserRole,
+        @"busy indicator", NSAccessibilityBusyIndicatorRole,
+        @"button", NSAccessibilityButtonRole,
+        @"cell", NSAccessibilityCellRole,
+        @"checkbox", NSAccessibilityCheckBoxRole,
+        @"color well", NSAccessibilityColorWellRole,
+        @"column", NSAccessibilityColumnRole,
+        @"combo box", NSAccessibilityComboBoxRole,
+        @"disclosure triangle", NSAccessibilityDisclosureTriangleRole,
+        @"drawer", NSAccessibilityDrawerRole,
+        @"grid", NSAccessibilityGridRole,
+        @"group", NSAccessibilityGroupRole,
+        @"grow area", NSAccessibilityGrowAreaRole,
+        @"handle", NSAccessibilityHandleRole,
+        @"help tag", NSAccessibilityHelpTagRole,
+        @"image", NSAccessibilityImageRole,
+        @"stepper", NSAccessibilityIncrementorRole,
+        @"layout area", NSAccessibilityLayoutAreaRole,
+        @"layout item", NSAccessibilityLayoutItemRole,
+        @"level indicator", NSAccessibilityLevelIndicatorRole,
+        @"link", NSAccessibilityLinkRole,
+        @"list", NSAccessibilityListRole,
+        @"matte", NSAccessibilityMatteRole,
+        @"menu bar item", NSAccessibilityMenuBarItemRole,
+        @"menu bar", NSAccessibilityMenuBarRole,
+        @"menu button", NSAccessibilityMenuButtonRole,
+        @"menu item", NSAccessibilityMenuItemRole,
+        @"menu", NSAccessibilityMenuRole,
+        @"outline", NSAccessibilityOutlineRole,
+        @"popover", NSAccessibilityPopoverRole,
+        @"pop up button", NSAccessibilityPopUpButtonRole,
+        @"progress indicator", NSAccessibilityProgressIndicatorRole,
+        @"radio button", NSAccessibilityRadioButtonRole,
+        @"radio group", NSAccessibilityRadioGroupRole,
+        @"relevance indicator", NSAccessibilityRelevanceIndicatorRole,
+        @"row", NSAccessibilityRowRole,
+        @"ruler marker", NSAccessibilityRulerMarkerRole,
+        @"ruler", NSAccessibilityRulerRole,
+        @"scroll area", NSAccessibilityScrollAreaRole,
+        @"scroll bar", NSAccessibilityScrollBarRole,
+        @"sheet", NSAccessibilitySheetRole,
+        @"slider", NSAccessibilitySliderRole,
+        @"sort button", NSAccessibilitySortButtonRole,
+        @"split group", NSAccessibilitySplitGroupRole,
+        @"splitter", NSAccessibilitySplitterRole,
+        @"text", NSAccessibilityStaticTextRole,
+        @"system wide element", NSAccessibilitySystemWideRole,
+        @"tab group", NSAccessibilityTabGroupRole,
+        @"table", NSAccessibilityTableRole,
+        @"text entry area", NSAccessibilityTextAreaRole,
+        @"text field", NSAccessibilityTextFieldRole,
+        @"toolbar", NSAccessibilityToolbarRole,
+        @"unknown", NSAccessibilityUnknownRole,
+        @"value indicator", NSAccessibilityValueIndicatorRole,
+        @"window", NSAccessibilityWindowRole,
+    nil] retain];
+}
+
 // The English descriptions macOS 26 gives for each role, and for the role and
 // subrole pairs whose description differs from the role's own.
 static NSDictionary *roleDescriptions(void) {
-    static NSDictionary *descriptions;
-    static dispatch_once_t once;
+    pthread_once(&roleDescriptionsOnce, roleDescriptionsInit);
+    return roleDescriptionTable;
+}
 
-    dispatch_once(&once, ^{
-        descriptions = [@{
-            NSAccessibilityApplicationRole: @"application",
-            NSAccessibilityBrowserRole: @"browser",
-            NSAccessibilityBusyIndicatorRole: @"busy indicator",
-            NSAccessibilityButtonRole: @"button",
-            NSAccessibilityCellRole: @"cell",
-            NSAccessibilityCheckBoxRole: @"checkbox",
-            NSAccessibilityColorWellRole: @"color well",
-            NSAccessibilityColumnRole: @"column",
-            NSAccessibilityComboBoxRole: @"combo box",
-            NSAccessibilityDisclosureTriangleRole: @"disclosure triangle",
-            NSAccessibilityDrawerRole: @"drawer",
-            NSAccessibilityGridRole: @"grid",
-            NSAccessibilityGroupRole: @"group",
-            NSAccessibilityGrowAreaRole: @"grow area",
-            NSAccessibilityHandleRole: @"handle",
-            NSAccessibilityHelpTagRole: @"help tag",
-            NSAccessibilityImageRole: @"image",
-            NSAccessibilityIncrementorRole: @"stepper",
-            NSAccessibilityLayoutAreaRole: @"layout area",
-            NSAccessibilityLayoutItemRole: @"layout item",
-            NSAccessibilityLevelIndicatorRole: @"level indicator",
-            NSAccessibilityLinkRole: @"link",
-            NSAccessibilityListRole: @"list",
-            NSAccessibilityMatteRole: @"matte",
-            NSAccessibilityMenuBarItemRole: @"menu bar item",
-            NSAccessibilityMenuBarRole: @"menu bar",
-            NSAccessibilityMenuButtonRole: @"menu button",
-            NSAccessibilityMenuItemRole: @"menu item",
-            NSAccessibilityMenuRole: @"menu",
-            NSAccessibilityOutlineRole: @"outline",
-            NSAccessibilityPopoverRole: @"popover",
-            NSAccessibilityPopUpButtonRole: @"pop up button",
-            NSAccessibilityProgressIndicatorRole: @"progress indicator",
-            NSAccessibilityRadioButtonRole: @"radio button",
-            NSAccessibilityRadioGroupRole: @"radio group",
-            NSAccessibilityRelevanceIndicatorRole: @"relevance indicator",
-            NSAccessibilityRowRole: @"row",
-            NSAccessibilityRulerMarkerRole: @"ruler marker",
-            NSAccessibilityRulerRole: @"ruler",
-            NSAccessibilityScrollAreaRole: @"scroll area",
-            NSAccessibilityScrollBarRole: @"scroll bar",
-            NSAccessibilitySheetRole: @"sheet",
-            NSAccessibilitySliderRole: @"slider",
-            NSAccessibilitySortButtonRole: @"sort button",
-            NSAccessibilitySplitGroupRole: @"split group",
-            NSAccessibilitySplitterRole: @"splitter",
-            NSAccessibilityStaticTextRole: @"text",
-            NSAccessibilitySystemWideRole: @"system wide element",
-            NSAccessibilityTabGroupRole: @"tab group",
-            NSAccessibilityTableRole: @"table",
-            NSAccessibilityTextAreaRole: @"text entry area",
-            NSAccessibilityTextFieldRole: @"text field",
-            NSAccessibilityToolbarRole: @"toolbar",
-            NSAccessibilityUnknownRole: @"unknown",
-            NSAccessibilityValueIndicatorRole: @"value indicator",
-            NSAccessibilityWindowRole: @"window",
-        } retain];
-    });
-    return descriptions;
+// The key of a role and subrole in the table of subrole descriptions
+static NSString *roleSubroleKey(NSString *role, NSString *subrole) {
+    return [NSString stringWithFormat: @"%@\n%@", role, subrole];
+}
+
+static NSDictionary *subroleDescriptionTable;
+static pthread_once_t subroleDescriptionsOnce = PTHREAD_ONCE_INIT;
+
+static void subroleDescriptionsInit(void) {
+    subroleDescriptionTable = [[NSDictionary dictionaryWithObjectsAndKeys:
+        @"standard window", roleSubroleKey(NSAccessibilityWindowRole, NSAccessibilityStandardWindowSubrole),
+        @"dialog", roleSubroleKey(NSAccessibilityWindowRole, NSAccessibilityDialogSubrole),
+        @"system dialog", roleSubroleKey(NSAccessibilityWindowRole, NSAccessibilitySystemDialogSubrole),
+        @"floating window", roleSubroleKey(NSAccessibilityWindowRole, NSAccessibilityFloatingWindowSubrole),
+        @"system floating window", roleSubroleKey(NSAccessibilityWindowRole, NSAccessibilitySystemFloatingWindowSubrole),
+        @"close button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityCloseButtonSubrole),
+        @"minimize button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityMinimizeButtonSubrole),
+        @"zoom button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityZoomButtonSubrole),
+        @"full screen button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityFullScreenButtonSubrole),
+        @"toolbar button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityToolbarButtonSubrole),
+        @"sort button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilitySortButtonSubrole),
+        @"increment arrow button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityIncrementArrowSubrole),
+        @"decrement arrow button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityDecrementArrowSubrole),
+        @"increment page button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityIncrementPageSubrole),
+        @"decrement page button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityDecrementPageSubrole),
+        @"toggle button", roleSubroleKey(NSAccessibilityButtonRole, NSAccessibilityToggleSubrole),
+        @"toggle button", roleSubroleKey(NSAccessibilityCheckBoxRole, NSAccessibilityToggleSubrole),
+        @"switch", roleSubroleKey(NSAccessibilityCheckBoxRole, NSAccessibilitySwitchSubrole),
+        @"search text field", roleSubroleKey(NSAccessibilityTextFieldRole, NSAccessibilitySearchFieldSubrole),
+        @"secure text field", roleSubroleKey(NSAccessibilityTextFieldRole, NSAccessibilitySecureTextFieldSubrole),
+        @"outline row", roleSubroleKey(NSAccessibilityRowRole, NSAccessibilityOutlineRowSubrole),
+        @"table row", roleSubroleKey(NSAccessibilityRowRole, NSAccessibilityTableRowSubrole),
+        @"tab", roleSubroleKey(NSAccessibilityRadioButtonRole, NSAccessibilityTabButtonSubrole),
+        @"content list", roleSubroleKey(NSAccessibilityListRole, NSAccessibilityContentListSubrole),
+        @"definition list", roleSubroleKey(NSAccessibilityListRole, NSAccessibilityDefinitionListSubrole),
+        @"hyperlink", roleSubroleKey(NSAccessibilityLinkRole, NSAccessibilityTextLinkSubrole),
+        @"attached image", roleSubroleKey(NSAccessibilityImageRole, NSAccessibilityTextAttachmentSubrole),
+        @"time line", roleSubroleKey(NSAccessibilitySliderRole, NSAccessibilityTimelineSubrole),
+    nil] retain];
 }
 
 static NSDictionary *subroleDescriptions(void) {
-    static NSDictionary *descriptions;
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-        NSString *(^pair)(NSString *, NSString *) = ^(NSString *role, NSString *subrole) {
-            return [NSString stringWithFormat: @"%@\n%@", role, subrole];
-        };
-        descriptions = [@{
-            pair(NSAccessibilityWindowRole, NSAccessibilityStandardWindowSubrole): @"standard window",
-            pair(NSAccessibilityWindowRole, NSAccessibilityDialogSubrole): @"dialog",
-            pair(NSAccessibilityWindowRole, NSAccessibilitySystemDialogSubrole): @"system dialog",
-            pair(NSAccessibilityWindowRole, NSAccessibilityFloatingWindowSubrole): @"floating window",
-            pair(NSAccessibilityWindowRole, NSAccessibilitySystemFloatingWindowSubrole): @"system floating window",
-            pair(NSAccessibilityButtonRole, NSAccessibilityCloseButtonSubrole): @"close button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityMinimizeButtonSubrole): @"minimize button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityZoomButtonSubrole): @"zoom button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityFullScreenButtonSubrole): @"full screen button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityToolbarButtonSubrole): @"toolbar button",
-            pair(NSAccessibilityButtonRole, NSAccessibilitySortButtonSubrole): @"sort button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityIncrementArrowSubrole): @"increment arrow button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityDecrementArrowSubrole): @"decrement arrow button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityIncrementPageSubrole): @"increment page button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityDecrementPageSubrole): @"decrement page button",
-            pair(NSAccessibilityButtonRole, NSAccessibilityToggleSubrole): @"toggle button",
-            pair(NSAccessibilityCheckBoxRole, NSAccessibilityToggleSubrole): @"toggle button",
-            pair(NSAccessibilityCheckBoxRole, NSAccessibilitySwitchSubrole): @"switch",
-            pair(NSAccessibilityTextFieldRole, NSAccessibilitySearchFieldSubrole): @"search text field",
-            pair(NSAccessibilityTextFieldRole, NSAccessibilitySecureTextFieldSubrole): @"secure text field",
-            pair(NSAccessibilityRowRole, NSAccessibilityOutlineRowSubrole): @"outline row",
-            pair(NSAccessibilityRowRole, NSAccessibilityTableRowSubrole): @"table row",
-            pair(NSAccessibilityRadioButtonRole, NSAccessibilityTabButtonSubrole): @"tab",
-            pair(NSAccessibilityListRole, NSAccessibilityContentListSubrole): @"content list",
-            pair(NSAccessibilityListRole, NSAccessibilityDefinitionListSubrole): @"definition list",
-            pair(NSAccessibilityLinkRole, NSAccessibilityTextLinkSubrole): @"hyperlink",
-            pair(NSAccessibilityImageRole, NSAccessibilityTextAttachmentSubrole): @"attached image",
-            pair(NSAccessibilitySliderRole, NSAccessibilityTimelineSubrole): @"time line",
-        } retain];
-    });
-    return descriptions;
+    pthread_once(&subroleDescriptionsOnce, subroleDescriptionsInit);
+    return subroleDescriptionTable;
 }
 
 NSString *NSAccessibilityRoleDescription(NSAccessibilityRole role, NSAccessibilitySubrole subrole) {
@@ -773,6 +780,22 @@ void NSAccessibilityRaiseBadArgumentException(id element, NSAccessibilityAttribu
 NSArray *NSAccessibilityEntryPointActionNames(id element) {
     fprintf(stderr, "AppKit: NSAccessibilityEntryPointActionNames is not implemented\n");
     abort();
+}
+
+// QUIRK: private, not in any public header or documentation. A program that uses only public SwiftUI API (a segmented
+// Picker in an NSHostingView) was observed at run time in a guest to call this function with the segmented control's
+// cell and an attribute name string (AXChildren). It answers what the element's own -accessibilityAttributeValue:
+// answers, and nil for an element without that method or for no attribute. The meaning is inferred from the name and
+// the call. Observed on macOS 26.7.3 and 10.14.4 (tier 2, public classes only): the function is exported there, answers
+// what the element's -accessibilityAttributeValue: answers for an NSView subclass, an NSObject without that method and
+// a nil element give nil, and the cell of a segmented control answers an array of its segments. DIFFERENCE: macOS
+// passes a nil attribute on to the element's -accessibilityAttributeValue:; this answers nil without asking, so an
+// element is never sent a nil attribute here.
+// Test: tests/appkit-accessibility-entry-point-value-for-attribute.m
+APPKIT_EXPORT id NSAccessibilityEntryPointValueForAttribute(id element, NSString *attribute) {
+    if (attribute == nil || ![element respondsToSelector: @selector(accessibilityAttributeValue:)])
+        return nil;
+    return [element accessibilityAttributeValue: attribute];
 }
 
 // An object is ignored when it is not an accessibility element. Objects that only

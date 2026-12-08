@@ -17,12 +17,15 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-// The system template images that +[NSImage imageNamed:] answers for the NSImageName...Template constants and
-// the table sort indicators.
+// The system template images that +[NSImage imageNamed:] answers for the NSImageName...Template constants, the
+// table sort indicators and NSSearchGlass (the magnifier of a search field, shown by NSSearchFieldCell).
 // AppKit installs no artwork for them, so each is drawn here from simple shapes (our own glyphs, in black on
 // a transparent background; template drawing only uses their coverage). The images have the point sizes the
 // named images have on macOS 10.14.4 (black-box: -[NSImage size] of +imageNamed:); the Touch Bar images are
-// 30 points high there, with the glyph in the middle. Test: tests/appkit-system-template-images.m
+// 30 points high there, with the glyph in the middle. NSSearchGlass is 14 x 14 points here (our own choice; the
+// cell scales it to the button, so only its shape matters). macOS 26.7.3 and 10.14.4 answer nil for +imageNamed: of this
+// name (tier 2) while the search button cell of a new search field cell has an image there (15 x 15 template on 26.7.3,
+// 25 x 22 on 10.14.4); here the name is the one NSSearchFieldCell asks for. Test: tests/appkit-system-template-images.m
 // The same lookup also answers a few coloured standard images (status dots, a cloud) further down.
 
 #import <AppKit/NSBezierPath.h>
@@ -225,7 +228,7 @@ static NSRect circleRect(NSRect box) {
 }
 
 // A filled circle: the "freestanding" images show a symbol cut out of it.
-static void filledCircleWithClearSymbol(NSRect box, void (^symbol)(NSRect inner)) {
+static void filledCircleWithClearSymbol(NSRect box, void (*symbol)(NSRect inner)) {
     NSRect circle = circleRect(box);
 
     [[NSBezierPath bezierPathWithOvalInRect: circle] fill];
@@ -235,49 +238,63 @@ static void filledCircleWithClearSymbol(NSRect box, void (^symbol)(NSRect inner)
     [[NSGraphicsContext currentContext] restoreGraphicsState];
 }
 
+static void stopProgressSymbol(NSRect inner) {
+    stopProgress(inner);
+}
+
 static void stopProgressFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) { stopProgress(inner); });
+    filledCircleWithClearSymbol(box, stopProgressSymbol);
+}
+
+static void refreshSymbol(NSRect inner) {
+    circularArrow(NSInsetRect(inner, -1, -1));
 }
 
 static void refreshFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) { circularArrow(NSInsetRect(inner, -1, -1)); });
+    filledCircleWithClearSymbol(box, refreshSymbol);
+}
+
+static void followLinkSymbol(NSRect inner) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+
+    [path moveToPoint: NSMakePoint(NSMinX(inner), NSMidY(inner))];
+    [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMidY(inner))];
+    [path moveToPoint: NSMakePoint(NSMidX(inner), NSMaxY(inner))];
+    [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMidY(inner))];
+    [path lineToPoint: NSMakePoint(NSMidX(inner), NSMinY(inner))];
+    strokePath(path);
 }
 
 static void followLinkFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) {
-        NSBezierPath *path = [NSBezierPath bezierPath];
+    filledCircleWithClearSymbol(box, followLinkSymbol);
+}
 
-        [path moveToPoint: NSMakePoint(NSMinX(inner), NSMidY(inner))];
-        [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMidY(inner))];
-        [path moveToPoint: NSMakePoint(NSMidX(inner), NSMaxY(inner))];
-        [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMidY(inner))];
-        [path lineToPoint: NSMakePoint(NSMidX(inner), NSMinY(inner))];
-        strokePath(path);
-    });
+static void revealSymbol(NSRect inner) {
+    // a magnifying glass
+    CGFloat d = NSWidth(inner) * 0.7;
+    NSRect lens = NSMakeRect(NSMinX(inner), NSMaxY(inner) - d, d, d);
+    NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect: lens];
+
+    [path moveToPoint: NSMakePoint(NSMaxX(lens) - d * 0.15, NSMinY(lens) + d * 0.15)];
+    [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMinY(inner))];
+    strokePath(path);
 }
 
 static void revealFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) {
-        // a magnifying glass
-        CGFloat d = NSWidth(inner) * 0.7;
-        NSRect lens = NSMakeRect(NSMinX(inner), NSMaxY(inner) - d, d, d);
-        NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect: lens];
+    filledCircleWithClearSymbol(box, revealSymbol);
+}
 
-        [path moveToPoint: NSMakePoint(NSMaxX(lens) - d * 0.15, NSMinY(lens) + d * 0.15)];
-        [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMinY(inner))];
-        strokePath(path);
-    });
+static void invalidDataSymbol(NSRect inner) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+
+    [path moveToPoint: NSMakePoint(NSMidX(inner), NSMaxY(inner))];
+    [path lineToPoint: NSMakePoint(NSMidX(inner), NSMinY(inner) + NSHeight(inner) * 0.35)];
+    strokePath(path);
+    [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMidX(inner) - 1, NSMinY(inner) - 0.5, 2, 2)] fill];
 }
 
 static void invalidDataFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) {
-        NSBezierPath *path = [NSBezierPath bezierPath];
-
-        [path moveToPoint: NSMakePoint(NSMidX(inner), NSMaxY(inner))];
-        [path lineToPoint: NSMakePoint(NSMidX(inner), NSMinY(inner) + NSHeight(inner) * 0.35)];
-        strokePath(path);
-        [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMidX(inner) - 1, NSMinY(inner) - 0.5, 2, 2)] fill];
-    });
+    filledCircleWithClearSymbol(box, invalidDataSymbol);
 }
 
 // A gear: a ring with teeth around it.
@@ -301,8 +318,12 @@ static void gear(NSRect box) {
     [[NSGraphicsContext currentContext] restoreGraphicsState];
 }
 
+static void smartBadgeSymbol(NSRect inner) {
+    gear(NSInsetRect(inner, -1, -1));
+}
+
 static void smartBadge(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) { gear(NSInsetRect(inner, -1, -1)); });
+    filledCircleWithClearSymbol(box, smartBadgeSymbol);
 }
 
 static void columnView(NSRect box) {
@@ -657,6 +678,7 @@ static const NSSystemTemplate systemTemplates[] = {
         {@"NSRefreshTemplate", 11, 15, circularArrow},
         {@"NSRevealFreestandingTemplate", 14, 14, revealFreestanding},
         {@"NSRightFacingTriangleTemplate", 9, 12, rightTriangle},
+        {@"NSSearchGlass", 14, 14, search},
         {@"NSShareTemplate", 11, 16, share},
         {@"NSSlideshowTemplate", 17, 14, slideshow},
         {@"NSSmartBadgeTemplate", 14, 14, smartBadge},
@@ -696,18 +718,26 @@ static NSImage *imageForEntry(const NSSystemTemplate *entry, BOOL isTemplate) {
     NSSize size = NSMakeSize(entry->width, entry->height);
     BOOL touchBar = [entry->name hasPrefix: @"NSTouchBar"];
     NSSystemTemplateDraw draw = entry->draw;
+    NSRect box = NSMakeRect(0, 0, size.width, size.height);
+
+    if (touchBar)
+        box = NSMakeRect(0, floor((size.height - kTouchBarGlyphHeight) / 2), size.width, kTouchBarGlyphHeight);
+#if __BLOCKS__
     NSImage *image = [NSImage imageWithSize: size
                                     flipped: NO
                              drawingHandler: ^BOOL(NSRect rect) {
-        NSRect box = NSMakeRect(0, 0, size.width, size.height);
-
-        if (touchBar)
-            box = NSMakeRect(0, floor((size.height - kTouchBarGlyphHeight) / 2), size.width,
-                             kTouchBarGlyphHeight);
         [[NSColor blackColor] set];
         draw(box);
         return YES;
     }];
+#else
+    // drawn once, at the size of the image
+    NSImage *image = [[[NSImage alloc] initWithSize: size] autorelease];
+    [image lockFocus];
+    [[NSColor blackColor] set];
+    draw(box);
+    [image unlockFocus];
+#endif /* __BLOCKS__ */
 
     [image setTemplate: isTemplate];
     [image setName: entry->name];
@@ -726,7 +756,7 @@ NSImage *NSImageSystemTemplateNamed(NSString *name) {
     size_t templateCount = sizeof(systemTemplates) / sizeof(systemTemplates[0]);
     size_t colorCount = sizeof(systemColorImages) / sizeof(systemColorImages[0]);
 
-    if ([name hasSuffix: @"Template"] || [name hasSuffix: @"SortIndicator"]) {
+    if ([name hasSuffix: @"Template"] || [name hasSuffix: @"SortIndicator"] || [name isEqualToString: @"NSSearchGlass"]) {
         NSImage *image = imageNamedInTable(name, systemTemplates, templateCount, YES);
 
         if (image != nil)

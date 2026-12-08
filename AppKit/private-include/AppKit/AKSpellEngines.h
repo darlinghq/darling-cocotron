@@ -48,7 +48,7 @@ static inline NSArray *AKSpellEngines(void) {
     Class<AKSpellEngineClass> engine = NSClassFromString(@"NSSpellEngine");
 
     if (engine == Nil || ![engine respondsToSelector: @selector(allSpellEngines)])
-        return @[];
+        return [NSArray array];
 
     return [engine allSpellEngines];
 }

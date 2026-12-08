@@ -78,9 +78,11 @@ APPKIT_EXPORT NSString *const NSComboBoxWillPopUpNotification;
 @end
 
 @protocol NSComboBoxDataSource <NSObject>
-
-// TODO
-
+@optional
+- (NSInteger) numberOfItemsInComboBox: (NSComboBox *) comboBox;
+- (nullable id) comboBox: (NSComboBox *) comboBox objectValueForItemAtIndex: (NSInteger) index;
+- (NSUInteger) comboBox: (NSComboBox *) comboBox indexOfItemWithStringValue: (NSString *) string;
+- (nullable NSString *) comboBox: (NSComboBox *) comboBox completedString: (NSString *) string;
 @end
 
 NS_ASSUME_NONNULL_END

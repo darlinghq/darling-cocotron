@@ -34,6 +34,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+// see +_exclusiveColorPanelOwner
+static NSColorWell *exclusiveColorPanelOwner;
+
 @implementation NSColorWell
 
 // Operated at once: the click that activates the window is delivered to it
@@ -128,7 +131,7 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
                    name: _NSColorWellDidBecomeExclusiveNotification
                  object: nil];
 
-    [self registerForDraggedTypes: @[ NSColorPboardType ]];
+    [self registerForDraggedTypes: [NSArray arrayWithObject: NSColorPboardType]];
 
     return self;
 }
@@ -145,7 +148,7 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
                selector: @selector(colorWellDidBecomeExclusive:)
                    name: _NSColorWellDidBecomeExclusiveNotification
                  object: nil];
-    [self registerForDraggedTypes: @[ NSColorPboardType ]];
+    [self registerForDraggedTypes: [NSArray arrayWithObject: NSColorPboardType]];
 }
 
 // The property starts as NSColorWellStyleDefault (the side storage starts zeroed) and any value is stored, one that
@@ -256,8 +259,6 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
     if (_isActive)
         [[NSColorPanel sharedColorPanel] setShowsAlpha: supportsAlpha];
 }
-
-static NSColorWell *exclusiveColorPanelOwner;
 
 // The active popover-style well that has the color panel to itself, or nil. Wells that show the
 // color panel directly are not recorded (observed on macOS 26.7.3).

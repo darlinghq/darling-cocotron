@@ -95,6 +95,19 @@ static const CGFloat DefaultSpacing = 8;
 
 @end
 
+@interface NSStackView ()
+- (NSStackViewEntry *) _entryForView: (NSView *) view;
+- (NSStackViewEntry *) _newEntryForView: (NSView *) view inGravity: (NSStackViewGravity) gravity;
+- (BOOL) _isDetachedByState: (NSStackViewEntry *) entry;
+- (BOOL) _shouldDetach: (NSStackViewEntry *) entry;
+- (void) _arrangeViews;
+- (void) _updateAttachment;
+- (void) _forgetView: (NSView *) view;
+- (BOOL) _constraintArrangementIsActive;
+- (BOOL) _updateDroppedViews;
+- (NSRect) _frameAlignedToPixels: (NSRect) frame;
+@end
+
 @implementation NSStackView
 
 + (instancetype) stackViewWithViews: (NSArray *) views {
@@ -401,31 +414,42 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
 
 #pragma mark - Views and gravity areas
 
-- (NSArray *) _viewsOfEntriesPassing: (BOOL (^)(NSStackViewEntry *)) test {
+// Which entries' views a list holds.
+typedef enum {
+    EntriesAll,
+    EntriesAttached,
+    EntriesDetached,
+    EntriesInGravity, // of the given gravity
+} EntryFilter;
+
+- (NSArray *) _viewsOfEntries: (EntryFilter) filter gravity: (NSStackViewGravity) gravity {
     NSMutableArray *views = [NSMutableArray array];
 
-    for (NSStackViewEntry *entry in _entries)
-        if (test(entry))
+    for (NSStackViewEntry *entry in _entries) {
+        BOOL take = filter == EntriesAll ||
+                    (filter == EntriesAttached && !entry->detached) ||
+                    (filter == EntriesDetached && entry->detached) ||
+                    (filter == EntriesInGravity && entry->gravity == gravity);
+        if (take)
             [views addObject: entry->view];
+    }
     return views;
 }
 
 - (NSArray *) views {
-    return [self _viewsOfEntriesPassing: ^BOOL(NSStackViewEntry *e) { return YES; }];
+    return [self _viewsOfEntries: EntriesAll gravity: 0];
 }
 
 - (NSArray *) arrangedSubviews {
-    return [self _viewsOfEntriesPassing: ^BOOL(NSStackViewEntry *e) { return !e->detached; }];
+    return [self _viewsOfEntries: EntriesAttached gravity: 0];
 }
 
 - (NSArray *) detachedViews {
-    return [self _viewsOfEntriesPassing: ^BOOL(NSStackViewEntry *e) { return e->detached; }];
+    return [self _viewsOfEntries: EntriesDetached gravity: 0];
 }
 
 - (NSArray *) viewsInGravity: (NSStackViewGravity) gravity {
-    return [self _viewsOfEntriesPassing: ^BOOL(NSStackViewEntry *e) {
-        return e->gravity == gravity;
-    }];
+    return [self _viewsOfEntries: EntriesInGravity gravity: gravity];
 }
 
 - (NSStackViewEntry *) _newEntryForView: (NSView *) view inGravity: (NSStackViewGravity) gravity {
@@ -645,6 +669,10 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
     _changingViews = NO;
 
     [self _arrangeViews];
+    // Detaching or reattaching views changes the size this stack view asks for; a stack view that arranges it (a
+    // section inside a pane) has to hear that to arrange again.
+    if ([detach count] != 0 || [reattach count] != 0)
+        [self invalidateIntrinsicContentSize];
     if ([reattach count] != 0 &&
         [_delegate respondsToSelector: @selector(stackView:didReattachViews:)])
         [_delegate stackView: self didReattachViews: reattach];
@@ -1283,7 +1311,7 @@ static const char constraintModeKey;
             entry->tamicSetByStack = NO;
         }
     }
-    objc_setAssociatedObject(self, &constraintModeKey, active ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &constraintModeKey, active ? [NSNumber numberWithBool: YES] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // The constraints of an arranged view can change without telling the stack view.

@@ -114,6 +114,21 @@ int main(void)
     expect([innerHigh nextValidKeyView] == innerLow && [innerLow nextValidKeyView] == outer && [outer nextValidKeyView] == innerHigh,
            "container: its subviews come before the field to its right, whatever their height");
 
+    // The field editor of a field that is being edited is not part of the loop; other subviews of a field are.
+    window = makeWindow();
+    NSTextField *editedA = addField(window, 10, 200), *editedB = addField(window, 10, 150), *editedC = addField(window, 10, 100);
+    NSView *marker = [[[NSView alloc] initWithFrame: NSMakeRect(60, 2, 10, 10)] autorelease];
+    [editedB addSubview: marker];
+    [window makeFirstResponder: editedA];
+    expect([[window firstResponder] isKindOfClass: [NSText class]] && [(NSText *) [window firstResponder] isFieldEditor],
+           "editing: the first field is being edited through the field editor");
+    [window recalculateKeyViewLoop];
+    expect([editedA nextKeyView] == editedB && [editedB nextKeyView] == marker && [marker nextKeyView] == editedC,
+           "editing: the loop skips the field editor and visits another subview of a field");
+    [window makeFirstResponder: window];
+    [window recalculateKeyViewLoop];
+    expect([editedA nextKeyView] == editedB, "editing ended: the same loop");
+
     if (failures == 0)
         puts("ALL PASSED");
     else

@@ -55,6 +55,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
     return stack;
 }
 
+#if __BLOCKS__
 + (void) runAnimationGroup: (void (^)(NSAnimationContext *context)) changes {
     [self runAnimationGroup: changes completionHandler: nil];
 }
@@ -71,6 +72,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
         changes(context);
     [self endGrouping];
 }
+#endif /* __BLOCKS__ */
 
 + (void) beginGrouping {
     NSAnimationContext *outer = [self currentContext];
@@ -87,6 +89,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
         return;
     NSAnimationContext *context = [[stack lastObject] retain];
     [stack removeLastObject];
+#if __BLOCKS__
     // The group's changes have been applied by now; nothing runs after them, so it is over.
     void (^handler)(void) = [[context completionHandler] retain];
     [context setCompletionHandler: nil];
@@ -94,6 +97,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
         handler();
         [handler release];
     }
+#endif /* __BLOCKS__ */
     [context release];
 }
 
@@ -110,6 +114,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
     return context;
 }
 
+#if __BLOCKS__
 - (void) setCompletionHandler: (void (^)(void)) handler {
     void (^copied)(void) = [handler copy];
     [NS_EXTRA(NSAnimationContext, self)->_completionHandler release];
@@ -119,6 +124,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
 - (void (^)(void)) completionHandler {
     return NS_EXTRA(NSAnimationContext, self)->_completionHandler;
 }
+#endif /* __BLOCKS__ */
 
 - (void) setAllowsImplicitAnimation: (BOOL) allows {
     NS_EXTRA(NSAnimationContext, self)->_allowsImplicitAnimation = allows;

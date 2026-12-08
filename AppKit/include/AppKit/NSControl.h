@@ -22,7 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSText.h>
 #import <AppKit/NSView.h>
 
-@class NSCell, NSFont, NSText, NSTextView, NSControlAuxiliary;
+@class NSCell, NSColor, NSFont, NSText, NSTextView, NSControlAuxiliary;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -55,7 +55,10 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
         BOOL _allowsExpansionToolTips;
         BOOL _setsMaxLayoutWidthAtFirstLayout;
         BOOL _allowsLogicalLayoutDirection;
+        BOOL _springLoaded;
+        NSColor *_bezelColorOfSelectedSegment;
         NSControlBorderShape _borderShape;
+        NSInteger _segmentDistributionFromFill; // segmentDistribution - NSSegmentDistributionFill (zero is the default)
         NSTintProminence _tintProminence;
     NS_EXTRA_IVARS_END(NSControl)
 }
