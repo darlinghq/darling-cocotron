@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSButtonCell.h>
+#import <AppKit/NSComboBox.h>
 #import <AppKit/NSComboBoxCell.h>
 #import <AppKit/NSComboBoxWindow.h>
 #import <AppKit/NSGraphicsStyle.h>
@@ -165,10 +166,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setDataSource: value {
     _dataSource = value;
+    [self _updateButtonEnabled];
 }
 
 - (void) setUsesDataSource: (BOOL) value {
     _usesDataSource = value;
+    [self _updateButtonEnabled];
 }
 
 - (void) setButtonBordered: (BOOL) value {
@@ -195,8 +198,74 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _numberOfVisibleItems = value;
 }
 
+#pragma mark - Data source
+
+// With usesDataSource set, the items come from the data source, asked each time. A combo box asks its
+// NSComboBoxDataSource (comboBox: ...), a cell used on its own the NSComboBoxCellDataSource
+// (comboBoxCell: ...); both are documented in the NSComboBox and NSComboBoxCell references.
+- (BOOL) _asksComboBox {
+    return [_controlView isKindOfClass: [NSComboBox class]];
+}
+
+- (BOOL) _dataSourceAnswers: (SEL) boxSelector or: (SEL) cellSelector {
+    return [_dataSource respondsToSelector: [self _asksComboBox] ? boxSelector : cellSelector];
+}
+
+- (NSInteger) _dataSourceCount {
+    SEL box = @selector(numberOfItemsInComboBox:), cell = @selector(numberOfItemsInComboBoxCell:);
+
+    if (![self _dataSourceAnswers: box or: cell])
+        return 0;
+    return [self _asksComboBox] ? [_dataSource numberOfItemsInComboBox: (NSComboBox *) _controlView]
+                                : [_dataSource numberOfItemsInComboBoxCell: self];
+}
+
+- (id) _dataSourceObjectAtIndex: (NSInteger) index {
+    SEL box = @selector(comboBox:objectValueForItemAtIndex:), cell = @selector(comboBoxCell:objectValueForItemAtIndex:);
+
+    if (![self _dataSourceAnswers: box or: cell])
+        return nil;
+    return [self _asksComboBox] ? [_dataSource comboBox: (NSComboBox *) _controlView objectValueForItemAtIndex: index]
+                                : [_dataSource comboBoxCell: self objectValueForItemAtIndex: index];
+}
+
+- (NSInteger) _dataSourceIndexOfItemWithStringValue: (NSString *) string {
+    SEL box = @selector(comboBox:indexOfItemWithStringValue:), cell = @selector(comboBoxCell:indexOfItemWithStringValue:);
+
+    if ([self _dataSourceAnswers: box or: cell])
+        return [self _asksComboBox] ? [_dataSource comboBox: (NSComboBox *) _controlView indexOfItemWithStringValue: string]
+                                    : [_dataSource comboBoxCell: self indexOfItemWithStringValue: string];
+    // Without the method the data source's objects are searched for the string.
+    for (NSInteger i = 0, count = [self _dataSourceCount]; i < count; i++) {
+        id object = [self _dataSourceObjectAtIndex: i];
+
+        if ([object isKindOfClass: [NSString class]] ? [object isEqualToString: string] : NO)
+            return i;
+    }
+    return NSNotFound;
+}
+
+// The items as an array, which is what the list window shows.
+- (NSArray *) _items {
+    if (!_usesDataSource)
+        return _objectValues;
+
+    NSMutableArray *items = [NSMutableArray array];
+
+    for (NSInteger i = 0, count = [self _dataSourceCount]; i < count; i++) {
+        id object = [self _dataSourceObjectAtIndex: i];
+
+        [items addObject: object != nil ? object : (id) [NSNull null]];
+    }
+    return items;
+}
+
+- (void) _updateButtonEnabled {
+    _buttonEnabled = [self numberOfItems] > 0;
+}
+
 - (NSInteger) numberOfItems {
-    return [_objectValues count];
+    return _usesDataSource ? [self _dataSourceCount] : (NSInteger) [_objectValues count];
 }
 
 - (NSArray *) objectValues {
@@ -204,45 +273,59 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - itemObjectValueAtIndex: (NSInteger) index {
+    if (_usesDataSource) {
+        if (index < 0 || index >= [self _dataSourceCount])
+            [NSException raise: NSRangeException
+                        format: @"-[%@ itemObjectValueAtIndex:]: index %ld beyond the %ld items", [self class], (long) index,
+                                (long) [self _dataSourceCount]];
+        return [self _dataSourceObjectAtIndex: index];
+    }
     return [_objectValues objectAtIndex: index];
 }
 
 - (NSInteger) indexOfItemWithObjectValue: (id) object {
+    if (_usesDataSource) {
+        NSInteger index = [object isKindOfClass: [NSString class]] ? [self _dataSourceIndexOfItemWithStringValue: object]
+                                                                  : NSNotFound;
+
+        return index;
+    }
     return [_objectValues indexOfObjectIdenticalTo: object];
 }
 
 - (void) addItemWithObjectValue: (id) object {
     [_objectValues addObject: object];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) addItemsWithObjectValues: (NSArray *) objects {
     [_objectValues addObjectsFromArray: objects];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) removeAllItems {
     [_objectValues removeAllObjects];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) removeItemAtIndex: (NSInteger) index {
     [_objectValues removeObjectAtIndex: index];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) removeItemWithObjectValue: value {
     [_objectValues removeObject: value];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (void) insertItemWithObjectValue: (id) object atIndex: (NSInteger) index {
     [_objectValues insertObject: object atIndex: index];
-    _buttonEnabled = ([_objectValues count] > 0) ? YES : NO;
+    [self _updateButtonEnabled];
 }
 
 - (NSInteger) indexOfSelectedItem {
-    NSInteger index = [_objectValues indexOfObject: [self objectValue]];
+    NSInteger index = _usesDataSource ? [self indexOfItemWithObjectValue: [self objectValue]]
+                                      : (NSInteger) [_objectValues indexOfObject: [self objectValue]];
     return (index != NSNotFound) ? index : -1;
 }
 
@@ -258,10 +341,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) selectItemAtIndex: (NSInteger) index {
-    if (index < 0 || index >= [_objectValues count])
+    if (index < 0 || index >= [self numberOfItems])
         return;
 
-    [self setObjectValue: [_objectValues objectAtIndex: index]];
+    [self setObjectValue: [self itemObjectValueAtIndex: index]];
 }
 
 - (void) selectItemWithObjectValue: value {
@@ -287,20 +370,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) noteNumberOfItemsChanged {
-    NSUnimplementedMethod();
+    [self _updateButtonEnabled];
+    [_controlView setNeedsDisplay: YES];
 }
 
 - (void) reloadData {
-    NSUnimplementedMethod();
+    [self _updateButtonEnabled];
+    [_controlView setNeedsDisplay: YES];
 }
 
 - (NSString *) completedString: (NSString *) string {
     NSInteger i, count = [_objectValues count];
 
-    if (_usesDataSource == YES) // not supported yet, well...
-        if ([_dataSource respondsToSelector: @selector(comboBoxCell:
-                                                     completedString:)] == YES)
-            return [_dataSource comboBoxCell: self completedString: string];
+    if (_usesDataSource) {
+        SEL box = @selector(comboBox:completedString:), cell = @selector(comboBoxCell:completedString:);
+
+        if (![self _dataSourceAnswers: box or: cell])
+            return nil;
+        return [self _asksComboBox] ? [_dataSource comboBox: (NSComboBox *) _controlView completedString: string]
+                                    : [_dataSource comboBoxCell: self completedString: string];
+    }
 
     for (i = 0; i < count; ++i) {
         NSString *stringValue;
@@ -365,10 +454,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSSize size = [self _frameSizeForListAndDrawing];
     NSPoint check = [controlView convertPoint: [event locationInWindow]
                                      fromView: nil];
-    NSUInteger selectedIndex =
-            [_objectValues indexOfObject: [self objectValue]];
+    NSArray *items = [self _items];
+    NSInteger current = [self indexOfSelectedItem];
+    NSUInteger selectedIndex = current < 0 ? NSNotFound : (NSUInteger) current;
 
-    if ([_objectValues count] == 0)
+    if ([items count] == 0)
         return NO;
 
     if ([self isEditable] && !NSMouseInRect(check, [self buttonRectForBounds: cellFrame],
@@ -382,7 +472,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     window = [[NSComboBoxWindow alloc] initWithFrame: (NSRect){origin, size}];
 
-    [window setObjectArray: _objectValues];
+    [window setObjectArray: items];
     [window setSelectedIndex: selectedIndex];
     if ([self font] != nil)
         [window setFont: [self font]];
@@ -395,8 +485,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [window close]; // release when closed=YES
     _buttonPressed = NO;
 
-    if (selectedIndex != NSNotFound && selectedIndex < [_objectValues count]) {
-        id object = [_objectValues objectAtIndex: selectedIndex];
+    if (selectedIndex != NSNotFound && selectedIndex < [items count]) {
+        id object = [items objectAtIndex: selectedIndex];
         [self setObjectValue: object];
         [nc postNotificationName: NSComboBoxSelectionDidChangeNotification object: controlView];
 
