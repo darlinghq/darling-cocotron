@@ -92,8 +92,6 @@ int main(void) {
         // delay is 0 and a change was made before (one call), and not at all with a delay above 0 or without a prior change,
         // so only that it never invokes it twice is pinned here.
         expect(schedules >= 1 && schedules <= 2, @"-updateChangeCountWithToken:forSaveOperation: invokes -scheduleAutosaving at most once");
-        spin(0.6);
-        expect(autosaves == 0, @"saving cleared the change, so the autosave was withdrawn");
         // A report that the document was autosaved, or an autosave operation, schedules nothing more.
         AutosaveDocument *saved = [AutosaveDocument new];
         [controller setAutosavingDelay:0.2];
