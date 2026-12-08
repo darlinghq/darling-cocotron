@@ -206,6 +206,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSView *_maskView;
         // Whether -invalidateIntrinsicContentSize is the only reason for _needsUpdateConstraints.
         BOOL _updateOnlyForIntrinsicSize;
+        BOOL _NSViewOwnsBackingLayer;
     NS_EXTRA_IVARS_END(NSView)
 }
 

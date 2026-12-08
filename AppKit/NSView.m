@@ -243,6 +243,15 @@ static void layoutInputsChanged(NSView *self);
 - (void) _dragImage: (NSImage *) image atWindowLocation: (NSPoint) location offset: (NSSize) offset event: (NSEvent *) event pasteboard: (NSPasteboard *) pasteboard source: (id) source slideBack: (BOOL) slideBack;
 @end
 
+// The view is the delegate of the backing layer it makes. The conformance is declared here and not by the public
+// header, which would have to import QuartzCore: its -frame (a CGRect) would then be what a message to an id
+// resolves to in code for the 32-bit slice, where NSRect and CGRect differ.
+@interface NSView (NSViewLayerDelegate) <CALayerDelegate>
+@end
+
+@implementation NSView (NSViewLayerDelegate)
+@end
+
 @implementation NSView
 
 // QUIRK: a new view needs its constraints updated and needs layout, so the first layout pass over it calls
@@ -858,6 +867,8 @@ typedef struct __VFlags {
     if (NS_EXTRA(NSView, self)->_rectsBeingRedrawn != NULL) {
         NSZoneFree(NULL, NS_EXTRA(NSView, self)->_rectsBeingRedrawn);
     }
+    if ([_layer delegate] == self)
+        [_layer setDelegate: nil];
     [_layer release];
 
     [NS_EXTRA(NSView, self)->_layerContext invalidate];
@@ -2374,7 +2385,7 @@ static int setWindowDepth;
     if (_layer != nil && [view layer] == nil &&
         (NS_EXTRA(NSView, self)->_wantsLayer || [_superview layer] != nil))
         [view _createLayersInTreeIfNeeded];
-    else if (_layer == nil && ![view wantsLayer] && [[view layer] isKindOfClass: [NSViewBackingLayer class]])
+    else if (_layer == nil && ![view wantsLayer] && NS_EXTRA(NSView, view)->_NSViewOwnsBackingLayer)
         [view _removeLayerBackedViewsFromTree];
 
     // A layer added to the superlayer goes to the end, and the layer of a view
@@ -3286,6 +3297,14 @@ static char inputContextKey;
   When turning off layering, we only turn off layers below us which did not want
   a layer Layers which did want a layer are not touched, nor are their children.
  */
+static inline void clearOwnedBackingLayerDelegate(NSView *self) {
+    if (NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer) {
+        NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer = NO;
+        if ([self->_layer delegate] == self)
+            [self->_layer setDelegate: nil];
+    }
+}
+
 - (void) _removeLayerBackedViewsFromTree {
     if (NS_EXTRA(NSView, self)->_wantsLayer) {
         [_layer removeFromSuperlayer];
@@ -3293,10 +3312,8 @@ static char inputContextKey;
     } else {
         [self _removeLayerFromSuperlayer];
 
-        // A backing layer is removed regardless of whether it was set
-        // implicitly or explicitly The distinction appears to be based on the
-        // layers class, not how it was set (host vs. backing)
-        if ([_layer isKindOfClass: [NSViewBackingLayer class]]) {
+        if (NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer) {
+            clearOwnedBackingLayerDelegate(self);
             [_layer release];
             _layer = nil;
         }
@@ -3309,8 +3326,11 @@ static char inputContextKey;
     if (!NSViewLayersEnabled)
         return;
 
+    BOOL createdBackingLayer = NO;
     if (_layer == nil) {
         _layer = [[self makeBackingLayer] retain];
+        createdBackingLayer = (_layer != nil);
+        NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer = createdBackingLayer;
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         configureLayerGeometry(self);
         configureLayerMask(self);
@@ -3318,6 +3338,11 @@ static char inputContextKey;
 
     [self _addLayerToSuperlayer];
     [self _updateLayerVisibility];
+
+    if (createdBackingLayer) {
+        // Per https://developer.apple.com/documentation/appkit/nsview/makebackinglayer() , the view is the delegate of its backing layer.
+        [_layer setDelegate: self];
+    }
 
     [_subviews makeObjectsPerformSelector: _cmd];
 }
@@ -3390,10 +3415,12 @@ static char inputContextKey;
             }
         } else if (value == nil) {
             [self _removeLayerFromSuperlayer];
+            clearOwnedBackingLayerDelegate(self);
             [_layer release];
             _layer = nil;
         } else {
             [[_superview layer] replaceSublayer: _layer with: value];
+            clearOwnedBackingLayerDelegate(self);
             [_layer release];
             _layer = value;
 
