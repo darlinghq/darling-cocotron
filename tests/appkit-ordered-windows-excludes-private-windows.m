@@ -2,9 +2,9 @@
 // (documented). The application's own helper windows (the menu bar window, the image cache windows) are
 // windows of the private style, which -windows never lists; -orderedWindows must not list them either.
 // Needs a window server (DARLING_APPKIT_BACKEND=wayland in a compositor, or x11).
-// guess: the documentation does not say that private helper windows are left out of -orderedWindows; they are kept
-// out because a program that looks its own window up in the list (to find the frontmost window of a document) must not
-// find a helper window.
+// QUIRK test: the documentation does not say that helper windows are left out of -orderedWindows. On macOS 10.14.4 and
+// 26.7.3 (black-box probe) every window in -orderedWindows is also in -windows, and panels and the application's own
+// helper windows are not listed; this pins that for the private-style helper windows here.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -53,6 +53,11 @@ int main(void) {
         expect([ordered containsObject:ordinary], "-orderedWindows lists the ordinary window");
         expect(![ordered containsObject:panel], "-orderedWindows leaves out the panel");
         expect(![ordered containsObject:helper], "-orderedWindows leaves out the helper window");
+        BOOL subset = YES;
+        for (NSWindow *window in ordered)
+            if (![[NSApp windows] containsObject:window])
+                subset = NO;
+        expect(subset, "every window in -orderedWindows is also in -windows");
         NSArray *all = [NSApp windows];
         expect([all containsObject:ordinary] && [all containsObject:panel] && ![all containsObject:helper],
                "-windows lists the ordinary window and the panel, and never the helper window");
