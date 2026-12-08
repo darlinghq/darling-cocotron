@@ -787,6 +787,42 @@ static NSError *UntitledDocumentError(void) {
     return result;
 }
 
+// The open every entry point shares: the document already open for the URL, else one made from the contents, then shown.
+- (NSDocument *) _openDocumentWithContentsOfURL: (NSURL *) url
+                                        display: (BOOL) display
+                                          error: (NSError **) error
+{
+    NSDocument *result = [self documentForURL: url];
+
+    if (result == nil) {
+        NSError *type_error = nil;
+        NSString *type = [self typeForContentsOfURL: url
+                                              error: &type_error];
+
+        if (type_error) {
+            if (error) {
+                *error = type_error;
+            }
+            return result;
+        }
+
+        result = [self makeDocumentWithContentsOfURL: url
+                                              ofType: type
+                                               error: error];
+        if (result != nil) {
+            [self addDocument: result];
+            [result makeWindowControllers];
+            [self noteNewRecentDocument: result];
+        }
+    }
+    if (display)
+        [result showWindows];
+
+    return result;
+}
+
+// Kept for callers of the deprecated method. -openDocumentWithContentsOfFile:display: is the Mac OS 10.3 hook and wins when a
+// subclass overrides it.
 - openDocumentWithContentsOfURL: (NSURL *) url
                         display: (BOOL) display
                           error: (NSError **) error
@@ -799,54 +835,65 @@ static NSError *UntitledDocumentError(void) {
     if ([url isFileURL] && mine != theirs)
         return [self openDocumentWithContentsOfFile: [url path]
                                             display: display];
-    else {
-        NSDocument *result = [self documentForURL: url];
-
-        if (result == nil) {
-            NSError *type_error = nil;
-            NSString *type = [self typeForContentsOfURL: url
-                                                  error: &type_error];
-
-            if (type_error) {
-                if (error) {
-                    *error = type_error;
-                }
-                return result;
-            }
-
-            result = [self makeDocumentWithContentsOfURL: url
-                                                  ofType: type
-                                                   error: error];
-            if (result != nil) {
-                [self addDocument: result];
-                [result makeWindowControllers];
-                [self noteNewRecentDocument: result];
-            }
-        }
-        if (display)
-            [result showWindows];
-
-        return result;
-    }
+    return [self _openDocumentWithContentsOfURL: url display: display error: error];
 }
 
 #if __BLOCKS__
+static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL selector) {
+    return [controller methodForSelector: selector] !=
+           [NSDocumentController instanceMethodForSelector: selector];
+}
+
+// https://developer.apple.com/documentation/appkit/nsdocumentcontroller/opendocument(withcontentsof:display:completionhandler:)
+// For 10.6 compatibility, delegates to -openDocumentWithContentsOfURL:display:error: only when a subclass
+// overrides that method or -openDocumentWithContentsOfFile:display: without overriding this method.
 - (void) openDocumentWithContentsOfURL: (NSURL *) url
                                display: (BOOL) display
                      completionHandler: (void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error)) completionHandler
 {
     BOOL wasAlreadyOpen = url != nil && [self documentForURL: url] != nil;
+    BOOL legacyOverridden =
+            DocumentControllerOverrides(self, @selector(openDocumentWithContentsOfURL:display:error:)) ||
+            DocumentControllerOverrides(self, @selector(openDocumentWithContentsOfFile:display:));
+    BOOL thisOverridden = DocumentControllerOverrides(self, _cmd);
     NSError *error = nil;
-    NSDocument *document = [self openDocumentWithContentsOfURL: url
-                                                       display: display
-                                                         error: &error];
+    NSDocument *document;
+
+    if (legacyOverridden && !thisOverridden)
+        document = [self openDocumentWithContentsOfURL: url display: display error: &error];
+    else
+        document = [self _openDocumentWithContentsOfURL: url display: display error: &error];
     if (document == nil && error == nil)
-        error = [NSError errorWithDomain: NSCocoaErrorDomain
-                                    code: NSFileReadUnknownError
-                                userInfo: nil];
+        error = DocumentOpenFailureError(url);
     if (completionHandler)
         completionHandler(document, document != nil && wasAlreadyOpen,
                           document != nil ? nil : error);
+}
+
+// Opens through the public completion-handler method, so that a subclass's own override of it (or, for a legacy subclass, of
+// the synchronous method) is what runs. The default implementation calls the handler before it returns, which gives the
+// result synchronously.
+// Design choice of this private helper, not an observed behaviour of an Apple API: NSDocumentController has no public
+// -application:openFile: (it is not even answered by the macOS class), so no contract says what a caller gets while an
+// open is still in flight. The helper returns YES then, so that -application:openFile: does not report a failure for a
+// file that is still being opened; the failure block runs when the handler reports one.
+// Test: tests/appkit-document-controller-open-without-sync-method.m (async case).
+- (BOOL) _openDocumentAtURL: (NSURL *) url
+                    display: (BOOL) display
+                    failure: (void (^)(NSError *error)) failure
+{
+    __block BOOL finished = NO;
+    __block BOOL opened = NO;
+
+    [self openDocumentWithContentsOfURL: url
+                                display: display
+                      completionHandler: ^(NSDocument *document, BOOL wasAlreadyOpen, NSError *error) {
+                        finished = YES;
+                        opened = document != nil;
+                        if (document == nil && failure != nil)
+                            failure(error);
+                      }];
+    return finished ? opened : YES;
 }
 #endif /* __BLOCKS__ */
 
@@ -1088,28 +1135,38 @@ static NSError *UntitledDocumentError(void) {
     int tag = [item tag];
 
     if (tag >= 0 && tag < [paths count]) {
-        NSError *error = nil;
         NSURL *url = [NSURL fileURLWithPath: [paths objectAtIndex: tag]];
 
-        if (![self openDocumentWithContentsOfURL: url
-                                         display: YES
-                                           error: &error] ||
-            error) {
-            if ([url isFileURL]) {
-                NSObject<NSApplicationDelegate> *appDelegate = [NSApp delegate];
-                if ([appDelegate respondsToSelector: @selector(application:
-                                                                 openFiles:)]) {
-                    [appDelegate
-                            application: NSApp
-                              openFiles: [NSArray arrayWithObject: [url path]]];
-                } else if ([appDelegate respondsToSelector: @selector
-                                        (application:openFile:)]) {
-                    [appDelegate application: NSApp openFile: [url path]];
-                } else {
-                    [self _presentOpenError: error forURL: url];
-                }
+#if __BLOCKS__
+        [self _openDocumentAtURL: url
+                         display: YES
+                         failure: ^(NSError *error) {
+                           NSObject<NSApplicationDelegate> *appDelegate = [NSApp delegate];
+                           if ([appDelegate respondsToSelector: @selector(application:
+                                                                            openFiles:)]) {
+                               [appDelegate
+                                       application: NSApp
+                                         openFiles: [NSArray arrayWithObject: [url path]]];
+                           } else if ([appDelegate respondsToSelector: @selector
+                                                   (application:openFile:)]) {
+                               [appDelegate application: NSApp openFile: [url path]];
+                           } else {
+                               [self _presentOpenError: error forURL: url];
+                           }
+                         }];
+#else
+        NSError *error = nil;
+        if ([self openDocumentWithContentsOfURL: url display: YES error: &error] == nil) {
+            NSObject<NSApplicationDelegate> *appDelegate = [NSApp delegate];
+            if ([appDelegate respondsToSelector: @selector(application:openFiles:)]) {
+                [appDelegate application: NSApp openFiles: [NSArray arrayWithObject: [url path]]];
+            } else if ([appDelegate respondsToSelector: @selector(application:openFile:)]) {
+                [appDelegate application: NSApp openFile: [url path]];
+            } else {
+                [self _presentOpenError: error forURL: url];
             }
         }
+#endif /* __BLOCKS__ */
     }
 }
 
@@ -1314,18 +1371,32 @@ static NSError *UntitledDocumentError(void) {
         // Documented compatibility rule: an override of the Mac OS 10.3 method is used instead.
         NSArray *files = [self fileNamesFromRunningOpenPanel];
         for (NSString *file in files) {
-            NSError *error = nil;
             NSURL *url = [NSURL fileURLWithPath: file];
 
+#if __BLOCKS__
+            [self _openDocumentAtURL: url
+                             display: YES
+                             failure: ^(NSError *error) {
+                               [self _presentOpenError: error forURL: url];
+                             }];
+#else
+            NSError *error = nil;
             if ([self openDocumentWithContentsOfURL: url display: YES error: &error] == nil)
                 [self _presentOpenError: error forURL: url];
+#endif /* __BLOCKS__ */
         }
         return;
     }
 
 #if __BLOCKS__
     [self beginOpenPanelWithCompletionHandler: ^(NSArray<NSURL *> *urls) {
-      [self _openDocumentsWithContentsOfURLs: urls];
+      for (NSURL *url in urls) {
+          [self _openDocumentAtURL: url
+                           display: YES
+                           failure: ^(NSError *error) {
+                             [self _presentOpenError: error forURL: url];
+                           }];
+      }
     }];
 #else
     // the modal panel of Mac OS X 10.4
@@ -1379,15 +1450,22 @@ static BOOL actionIsDocumentController(SEL selector) {
 }
 
 - (BOOL) application: sender openFile: (NSString *) path {
-    NSError *error = nil;
     NSURL *url = [NSURL fileURLWithPath: path];
-    NSDocument *document = [self openDocumentWithContentsOfURL: url
-                                                       display: YES
-                                                         error: &error];
 
-    if (document == nil)
+#if __BLOCKS__
+    return [self _openDocumentAtURL: url
+                            display: YES
+                            failure: ^(NSError *error) {
+                              [self _presentOpenError: error forURL: url];
+                            }];
+#else
+    NSError *error = nil;
+    if ([self openDocumentWithContentsOfURL: url display: YES error: &error] == nil) {
         [self _presentOpenError: error forURL: url];
-    return (document != nil) ? YES : NO;
+        return NO;
+    }
+    return YES;
+#endif /* __BLOCKS__ */
 }
 
 - (BOOL) closeAllDocuments {
