@@ -20,11 +20,17 @@ static int failures;
 
 // Stands in for NSCustomView in an archive; the constraint it owns has the view itself as item. It is a
 // view, as a constraint relates views and layout guides (+constraintWithItem:... raises for anything else).
-@interface CustomViewStandIn : NSView <NSCoding>
+@interface CustomViewStandIn : NSView <NSCoding> {
+    // Declared: the 32-bit runtime does not synthesize instance variables.
+    NSString *_viewClassName;
+    BOOL _withLayoutState;
+}
 @property(copy) NSString *viewClassName;
 @property BOOL withLayoutState;
 @end
 @implementation CustomViewStandIn
+@synthesize viewClassName = _viewClassName;
+@synthesize withLayoutState = _withLayoutState;
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:self.viewClassName forKey:@"NSClassName"];
     [coder encodeRect:NSMakeRect(1, 2, 30, 40) forKey:@"NSFrame"];
