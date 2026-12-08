@@ -3128,6 +3128,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
+// QUIRK: private, not in any public header or documentation. A SwiftUI hosting view sends it to its window when it joins
+// the window's view hierarchy (seen at run time in a guest, with a flag argument that was YES). A window that does not
+// answer it makes that program abort. Black-box observation on macOS 26.7.3 (tier 2): a window answers it, and with
+// either flag a key view loop that was set by hand stays as it is, on a window that recalculates its loop automatically
+// or not, shown or not, also half a second of run loop time later; the call has no visible effect. So the message is
+// accepted and nothing is done: rebuilding the loop on YES (the reading the name suggests) is not what macOS does.
+// Test: tests/appkit-window-set-key-view-loop-needs-recalc.m
+- (void) _setKeyViewLoopNeedsRecalc: (BOOL) needsRecalc {
+}
+
 - (void) _flushKeyViewLoop {
     if (!NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
         return;

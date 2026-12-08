@@ -7,12 +7,16 @@
 
 // The flat list of one folder shown by the open and save panels: the folder's
 // entries, sorted by name. Which entries are enabled is decided by the entry tester.
+@class NSImage;
+
 @interface _NSFileSystemDataSource : NSObject {
     NSFileManager *_fileManager;
     NSURL *_rootURL;
     NSMutableArray *_entries;
     NSMutableArray *_directoryFlags;
     NSMutableArray *_enabledFlags;
+    NSMutableDictionary *_icons;
+    NSMutableDictionary *_kinds;
     BOOL _showsHiddenFiles;
     id<_NSFileSystemEntryTester> _entryTester;
 }
@@ -31,5 +35,6 @@
 - (NSArray *) entries;
 - (BOOL) isDirectoryEntry: (NSURL *) url;
 - (BOOL) isEnabledEntry: (NSURL *) url;
+- (NSImage *) iconOfEntry: (NSURL *) url;
 
 @end

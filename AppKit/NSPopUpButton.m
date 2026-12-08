@@ -413,10 +413,12 @@ static NSString *popUpItemTitle(id value) {
 // rebuilds it from its own new value and what the other two supply. content is
 // the list of objects, one item each; contentValues are the titles (else the
 // descriptions of the content objects); contentObjects are the objects that
-// selectedObject answers in place of the content objects (see -_selectedObject).
+// selectedObject answers in place of the content objects (see -_selectedObject); when their key path starts with the
+// content key path they are also what the items stand for (the QUIRK below).
 // https://developer.apple.com/library/archive/documentation/Cocoa/Reference/CocoaBindingsRef/BindingsText/NSPopUpButton.html
-// Observed on macOS 26.7.3 and 10.14.4: an item stands for its content object as its representedObject, and each
-// content object gets an item of its own even when two descriptions are equal. contentObjects is documented as
+// Observed on macOS 26.7.3 and 10.14.4 (with a contentObjects that is not bound through the content key path): an item
+// stands for its content object as its representedObject, and each content object gets an item of its own even when
+// two descriptions are equal. contentObjects is documented as
 // available only with content bound (macOS raises when it is bound alone, which is not reproduced); with neither
 // content nor contentValues there is nothing to build items from, so nothing changes.
 // QUIRK: contentValues is honoured next to content only when its key path starts with the content key path
@@ -426,16 +428,31 @@ static NSString *popUpItemTitle(id value) {
 // macOS 26.7.3 (tier 2): content "items" with contentValues "values" gave the descriptions, an array controller's
 // arrangedObjects with arrangedObjects.name gave the names. Test: appkit-popup-button-content-bindings
 // (test_quirk_content_values_need_the_content_key_path_as_prefix).
+// QUIRK: when the key path of contentObjects starts with the content key path, the items stand for its values:
+// each item's representedObject is the contentObjects entry and a bound selectedObject is matched against those
+// (not against the content objects). Not documented. Evidence: black-box observation on macOS 26.1 (arm64, tier 2,
+// probe p27): content "items", contentObjects "items.value", contentValues "items.title", selectedObject "objc"
+// gave "titles=(Swift, "Objective-C") representedObjects=(swift, objc) selectedIndex=1" (no extra item); after
+// the array was replaced by Swift, C, C++ (no "objc") "titles=(Swift, C, "C++", objc) representedObjects=(swift, c,
+// cpp, nil) selectedIndex=3"; after a Rust item was added the extra item stayed last; setting the model
+// value to "c" removed it.
+// The same shape on macOS 26.7.3 and 10.14.4 (tier 2): content "items", contentObjects "items.value", contentValues
+// "items.title", selectedObject "objc" gave the same titles, represented objects and selected indexes, with a model
+// array and with an array controller's arrangedObjects and arrangedObjects.value; a contentObjects bound to a key path
+// that does not start with the content key path ("values", a separate array) left the items standing for the content
+// objects and gave the extra item "objc" at once, so the key path prefix is what separates the two.
+// Test: appkit-popup-button-content-bindings
+// (test_quirk_content_objects_with_the_content_key_path_as_prefix_are_what_the_items_stand_for).
 // Limitation: the other two bindings are read from their destination, so a
 // value transformer or null placeholder on them is not applied.
-// Whether the contentValues binding, if there is one, may name the titles of the items of the content binding.
-- (BOOL) _contentValuesFitContent {
-    id valuesBinder = [self _binderForBinding: @"contentValues"];
-    id contentBinder = [self _binderForBinding: @"content"];
+// Whether the binding named, if there is one, may describe the items of the content binding: its key path starts
+// with the content key path.
+- (BOOL) _binding: (NSString *) name fitsContent: (id) contentBinder {
+    id binder = [self _binderForBinding: name];
 
-    if (valuesBinder == nil || contentBinder == nil)
+    if (binder == nil || contentBinder == nil)
         return YES;
-    return [[valuesBinder keyPath] hasPrefix: [[contentBinder keyPath] stringByAppendingString: @"."]];
+    return [[binder keyPath] hasPrefix: [[contentBinder keyPath] stringByAppendingString: @"."]];
 }
 
 // QUIRK: when the selection binding made first is selectedIndex or selectedTag, the items stand for their
@@ -461,9 +478,12 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
                       objects: (NSArray *) objects
 {
     NSUInteger i;
+    id contentBinder = [self _binderForBinding: @"content"];
 
-    if (content != nil && ![self _contentValuesFitContent])
+    if (content != nil && ![self _binding: @"contentValues" fitsContent: contentBinder])
         values = nil;
+    if (content != nil && ![self _binding: @"contentObjects" fitsContent: contentBinder])
+        objects = nil;
     NSUInteger count = content != nil ? [content count] : [values count];
 
     if (content == nil && values == nil)
@@ -480,10 +500,12 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
         else if (content != nil && i < [content count])
             title = popUpItemTitle([content objectAtIndex: i]);
 
-        // Observed on macOS 26.7.3 and 10.14.4: contentObjects does not change what an item stands for; with
-        // no content bound the title is the object.
+        // Observed on macOS 26.7.3 and 10.14.4: a contentObjects whose key path does not start with the content
+        // key path does not change what an item stands for; with no content bound the title is the object.
         if (itemsStandForIndexes(self))
             represented = [NSNumber numberWithUnsignedInteger: i];
+        else if (content != nil && objects != nil && i < [objects count])
+            represented = [objects objectAtIndex: i];
         else if (content != nil && i < [content count])
             represented = [content objectAtIndex: i];
         else
@@ -566,7 +588,8 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 
 // The object the selected item stands for: its content object, or the matching contentObjects entry when that is
 // bound; for the item of an unmatched selection, the object it was made for. A model value is matched against
-// the content objects only (observed on macOS 26.7.3 and 10.14.4).
+// what the items stand for: the content objects, or the contentObjects when their key path extends the content key
+// path (observed on macOS 26.7.3 and 10.14.4 for the first, 26.1 for the second).
 - (id) _selectedObject {
     NSMenuItem *item = [_cell selectedItem];
 
@@ -574,8 +597,9 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
         return NS_EXTRA(NSPopUpButton, self)->_unmatchedObject;
 
     // GUESS: the reference says selectedObject answers the contentObjects entry for the chosen item when that
-    // binding is made; what macOS answers was not observed (selecting a model value that is a contentObjects
-    // entry did not select the item there, see -_setSelectedObject:).
+    // binding is made; what macOS answers was not observed (with a contentObjects key path that does not extend the
+    // content key path, selecting a model value that is a contentObjects entry did not select the item there, see
+    // -_applySelectedObject:).
     NSArray *objects = [self _popUpArrayOfBinding: @"contentObjects"];
     NSInteger index = [_cell indexOfSelectedItem];
 
