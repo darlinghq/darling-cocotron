@@ -67,12 +67,16 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
 }
 
 - init {
+    NS_EXTRA(CAAnimation, self)->_removedOnCompletion = YES;
+    NS_EXTRA(CAAnimation, self)->_speed = 1.0f;
     NS_EXTRA(CAAnimation, self)->_duration = [CATransaction animationDuration];
     NS_EXTRA(CAAnimation, self)->_timingFunction = [[CATransaction animationTimingFunction] retain];
     return self;
 }
 
 - (void) dealloc {
+    [NS_EXTRA(CAAnimation, self)->_delegate release];
+    [NS_EXTRA(CAAnimation, self)->_fillMode release];
     [NS_EXTRA(CAAnimation, self)->_timingFunction release];
     [NS_EXTRA(CAAnimation, self)->_undefinedKeyValues release];
     NS_EXTRA_FREE(CAAnimation, self);

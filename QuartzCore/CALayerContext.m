@@ -5,6 +5,7 @@
 #import <QuartzCore/CARenderer.h>
 #import <QuartzCore/CAOpenGLLayer.h>
 #import "CALayerInternal.h"
+#import "CAAnimationInternal.h"
 #import <OpenGL/CGLInternal.h>
 #include <math.h>
 
@@ -466,7 +467,9 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
 }
 
 static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
-    if ([[layer animationKeys] count] > 0)
+    if (layer == nil)
+        return NO;
+    if ([layer _hasActiveAnimations])
         return YES;
     // A Metal layer's frames arrive as presents from the app rather than as
     // layer-tree mutations, so the tree stays animation-free between them and the
@@ -481,6 +484,9 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     // synchronous one only draws after -setNeedsDisplay, which starts the timer.
     if ([layer isKindOfClass: [CAOpenGLLayer class]] &&
         [(CAOpenGLLayer *) layer isAsynchronous])
+        return YES;
+    CALayer *mask = [layer mask];
+    if (mask != nil && mask != layer && layerTreeNeedsAnotherFrame(mask))
         return YES;
     for (CALayer *child in layer.sublayers)
         if (layerTreeNeedsAnotherFrame(child))
