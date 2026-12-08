@@ -146,6 +146,12 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 - (void) updateViewConstraints {
 }
 
+- (void) viewWillLayout {
+}
+
+- (void) viewDidLayout {
+}
+
 - (BOOL) isViewLoaded {
     return _view != nil;
 }

@@ -5204,8 +5204,16 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 }
 
 - (void) _layoutSubtreeAfterUpdatingConstraints {
-    if (NS_EXTRA(NSView, self)->_needsLayout)
-        [self layout];
+    if (NS_EXTRA(NSView, self)->_needsLayout) {
+        NSViewController *controller = [NS_EXTRA(NSView, self)->_viewController retain];
+        @try {
+            [controller viewWillLayout];
+            [self layout];
+            [controller viewDidLayout];
+        } @finally {
+            [controller release];
+        }
+    }
     NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout = NO;
     NSArray *children = [_subviews copy];
     @try {
