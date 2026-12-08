@@ -411,6 +411,14 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 // -setStyleMask: hands the new mask here before it stores it. The hinted size is
 // _frame's, so a caller that just resized has to re-issue these.
 - (void) updateSizeHints: (NSUInteger) mask {
+    [self updateSizeHints: mask widenedToFrame: NO];
+}
+
+// With widenToFrame, the limits also include the window's frame, for a resize the program is about to request: the
+// limits bind the user's resizing, not the frame the program sets (the size that Auto Layout constraints ask of a
+// window goes past them), and a window manager clamps or refuses a resize against the hints it has already read.
+// Without it a window that is outside its limits keeps hinting them as they are.
+- (void) updateSizeHints: (NSUInteger) mask widenedToFrame: (BOOL) widenToFrame {
     // The limits CoreGraphics hints to the window manager (ICCCM 4.1.2.3): for a resizable window those NSWindow
     // derives from minSize, maxSize, contentMinSize and contentMaxSize (a zero or unset extent is no limit), for
     // any other the window's size.
@@ -420,6 +428,16 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
         if (_delegate != nil) {
             minimum = [_delegate _minFrameSize];
             maximum = [_delegate _maxFrameSize];
+            if (widenToFrame) {
+                if (minimum.width > _frame.size.width)
+                    minimum.width = _frame.size.width;
+                if (minimum.height > _frame.size.height)
+                    minimum.height = _frame.size.height;
+                if (maximum.width > 0 && maximum.width < _frame.size.width)
+                    maximum.width = _frame.size.width;
+                if (maximum.height > 0 && maximum.height < _frame.size.height)
+                    maximum.height = _frame.size.height;
+            }
         }
     } else {
         minimum = maximum = _frame.size;
@@ -986,7 +1004,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     BOOL sizeChanged = !NSEqualSizes(previousSize, frame.size);
     _frame = frame;
     if (sizeChanged)
-        [self updateSizeHints: _styleMask];
+        [self updateSizeHints: _styleMask widenedToFrame: YES];
     [_cgsWindow setToplevelFrame: NSRectToCGRect(cocoaFrame)];
     // The context compares the size with the one in _frame, which is the new one by now: a size change has to rebuild it.
     [self invalidateContextWithNewSize: frame.size forceRebuild: sizeChanged];
