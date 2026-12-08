@@ -1244,13 +1244,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) setStyleMask: (NSWindowStyleMask) mask {
     NS_EXTRA(NSWindow, self)->_styleMask = mask;
+    // Update the fullscreen menu strip before _updatePlatformTitlebarKindForStyleMask: runs
+    // _updateMenuViewForInvisibleTitlebar with the previous frame size.
+    [self _updateMenuViewForFullScreen];
     [self _updatePlatformTitlebarKindForStyleMask: mask];
     [_platformWindow setStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
     // What the frame adds around the content, and so the frame size limits, depend on the style.
     [self _sizeLimitsChanged];
-
-    // The strip stays while the new style has room for it (see -_updateMenuViewForInvisibleTitlebar).
-    [self _updateMenuViewForFullScreen];
 
     [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
     [_backgroundView setNeedsDisplay: YES]; // FIXME: verify this is done
@@ -1713,6 +1713,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     NSSize moved = NSMakeSize(newFrame.origin.x - _frame.origin.x, newFrame.origin.y - _frame.origin.y);
 
     _frame = newFrame;
+    NS_EXTRA(NSWindow, self)->_clampedPlatformFrameSize = NSZeroSize;
     NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen = YES;
 
     [_backgroundView setFrameSize: _frame.size];
@@ -4753,10 +4754,36 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     } else if (transition == FullScreenIdle && !fullScreen &&
                (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
         // The window system took the window out of full screen on its own.
+        [self _postPendingFullScreenNotification];
+        NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenExiting;
         [self postNotificationName: NSWindowWillExitFullScreenNotification];
         [self setStyleMask: NS_EXTRA(NSWindow, self)->_styleMask & ~NSWindowStyleMaskFullScreen];
+        NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenIdle;
         NS_EXTRA(NSWindow, self)->_fullScreenSized = NO;
         [self _fullScreenChangeConfirmed: NSWindowDidExitFullScreenNotification];
+    } else if (transition == FullScreenIdle && fullScreen &&
+               (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskTitled) &&
+               !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
+        // The window system put a titled window into full screen on its own (exclude
+        // borderless windows promoted by backend fullscreen policies).
+        [self _postPendingFullScreenNotification];
+        NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenEntering;
+        [self postNotificationName: NSWindowWillEnterFullScreenNotification];
+        [self setStyleMask: NS_EXTRA(NSWindow, self)->_styleMask | NSWindowStyleMaskFullScreen];
+        NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenIdle;
+        NS_EXTRA(NSWindow, self)->_fullScreenSized = NO;
+        [self _fullScreenChangeConfirmed: NSWindowDidEnterFullScreenNotification];
+        NSSize clampedSize = NS_EXTRA(NSWindow, self)->_clampedPlatformFrameSize;
+        if (!NSEqualSizes(clampedSize, NSZeroSize) &&
+            window != nil && [window respondsToSelector: @selector(frame)]) {
+            NSRect platformFrame = [window frame];
+            if (NSEqualSizes(platformFrame.size, clampedSize) &&
+                !NSEqualSizes(platformFrame.size, _frame.size)) {
+                [self platformWindow: window
+                        frameChanged: platformFrame
+                             didSize: YES];
+            }
+        }
     }
 }
 
@@ -4912,7 +4939,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         }
     } else if (NS_EXTRA(NSWindow, self)->_menuViewHiddenForFullScreen) {
         NS_EXTRA(NSWindow, self)->_menuViewHiddenForFullScreen = NO;
-        [menuView setHidden: NO];
+        if ([self hasMainMenu])
+            [menuView setHidden: NO];
+        else
+            NS_EXTRA(NSWindow, self)->_menuViewHiddenForInvisibleTitlebar = YES;
     }
 }
 
@@ -5289,13 +5319,18 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     // The same limits the platform window is given (see -_minFrameSize), and the minimum wins over a
     // maximum below it, as in what is sent to the window system. Only a resize is limited: a move
     // reports the size the window has and must not change it (nothing would resize the views).
-    if (didSize) {
+    if (didSize && !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
+        NSSize originalSize = frame.size;
         NSSize maxSize = [self _maxFrameSize];
         frame.size.width = MIN(NSWidth(frame), maxSize.width);
         frame.size.height = MIN(NSHeight(frame), maxSize.height);
         NSSize minSize = [self _minFrameSize];
         frame.size.width = MAX(NSWidth(frame), minSize.width);
         frame.size.height = MAX(NSHeight(frame), minSize.height);
+        NS_EXTRA(NSWindow, self)->_clampedPlatformFrameSize =
+                NSEqualSizes(originalSize, frame.size) ? NSZeroSize : originalSize;
+    } else if (didSize) {
+        NS_EXTRA(NSWindow, self)->_clampedPlatformFrameSize = NSZeroSize;
     }
 
     // We don't want the miniaturized frame.
@@ -5312,13 +5347,23 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [NS_EXTRA(NSWindow, self)->_drawers makeObjectsPerformSelector: @selector(parentWindowDidChangeFrame:)
                               withObject: self];
 
+    BOOL didMove = !NSEqualSizes(moved, NSZeroSize);
+    BOOL notifyMove = ![self isMiniaturized] && (!didSize || didMove);
+    if (didSize || notifyMove)
+        [self saveFrameUsingName: _autosaveFrameName];
+
     if (didSize) {
         // Don't redraw everything unless we really have to.
         [_backgroundView setFrameSize: _frame.size];
         [_backgroundView setNeedsDisplay: YES];
         [self resetCursorRects];
-        [self saveFrameUsingName: _autosaveFrameName];
         [self postNotificationName: NSWindowDidResizeNotification];
+    }
+
+    if (notifyMove)
+        [self postNotificationName: NSWindowDidMoveNotification];
+
+    if (didSize) {
         if (NS_EXTRA(NSWindow, self)->_fullScreenTransition != FullScreenIdle) {
             NS_EXTRA(NSWindow, self)->_fullScreenSized = YES;
             [self _updateOpenGLContextsForFullScreenChange];
@@ -5327,9 +5372,6 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
             [self _updateOpenGLContextsForFullScreenChange];
             [self _postPendingFullScreenNotification];
         }
-    } else {
-        [self saveFrameUsingName: _autosaveFrameName];
-        [self postNotificationName: NSWindowDidMoveNotification];
     }
 }
 

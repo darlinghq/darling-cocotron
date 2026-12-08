@@ -1278,7 +1278,9 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     CGFloat decorationHeight = _clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0;
     union wl_argument min[2] = {{.i = 0}, {.i = 0}};
     union wl_argument max[2] = {{.i = 0}, {.i = 0}};
-    if (!(_styleMask & NSWindowStyleMaskResizable)) {
+    if (_styleMask & NSWindowStyleMaskFullScreen) {
+        // Compositor chooses the fullscreen size; keep windowed limits out of xdg_toplevel.
+    } else if (!(_styleMask & NSWindowStyleMaskResizable)) {
         min[0].i = max[0].i = (int32_t) _frame.size.width + (int32_t) decorationWidth;
         min[1].i = max[1].i = (int32_t) _frame.size.height + (int32_t) decorationHeight;
     } else if ([_delegate respondsToSelector: @selector(_minFrameSize)]) {
@@ -1845,8 +1847,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     BOOL clientDecorated = [self wantsClientDecoration];
     BOOL decorationChanged = clientDecorated != _clientDecorated;
     _clientDecorated = clientDecorated;
-    if (decorationChanged && _configured && !_pendingMaximized && !_pendingFullscreen && !_pendingTiled &&
-        !_pendingResizing && _popupParent == nil) {
+    if (decorationChanged && _configured && !_pendingMaximized && !_pendingFullscreen &&
+        !_fullscreenTracker.active && !_pendingTiled && !_pendingResizing && _popupParent == nil) {
         // The frame keeps its size: the surface gets or loses the client-side frame around it.
         _pendingWidth = (int32_t) ceil(_frame.size.width) + (clientDecorated ? 2 * WaylandBorder : 0);
         _pendingHeight = (int32_t) ceil(_frame.size.height) + (clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0);
@@ -1873,7 +1875,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // size). A compositor may still configure another one, for instance after the work area changed when a
     // layer-shell bar appeared; xdg-shell lets the client choose the surface size, and following the compositor
     // here would draw a window of the new size around content that stays the old size, leaving an unpainted strip.
-    if (_popupParent == nil && !_pendingFullscreen && !_pendingMaximized &&
+    if (_popupParent == nil && !_pendingFullscreen && !leavingFullscreen && !_pendingMaximized &&
         !(_styleMask & NSWindowStyleMaskResizable) && _frame.size.width > 0 && _frame.size.height > 0)
     {
         width = WaylandFullscreenRound(_frame.size.width);
@@ -1936,6 +1938,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _appSizeUncommitted = NO;
         [self syncCGFrame];
         sized = YES;
+        if (!(_styleMask & NSWindowStyleMaskResizable) || decorationChanged)
+            [self updateSizeLimits];
     }
 
     // A fullscreen window is the screen's frame; the compositor places it, a client has no position of its own.

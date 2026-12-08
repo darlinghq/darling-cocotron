@@ -1368,6 +1368,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         [self postStateEvent: kCGSToplevelEventOcclusionChanged state: suspended];
     }
     if (fullscreen != _uiFullscreen) {
+        if (!_uiFullscreenSettling && _uiFullscreenRequested == _uiFullscreen)
+            _uiFullscreenRequested = fullscreen;
         _uiFullscreen = fullscreen;
         [self postStateEvent: kCGSToplevelEventFullscreenChanged state: fullscreen];
     }
