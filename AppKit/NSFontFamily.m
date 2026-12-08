@@ -329,7 +329,7 @@ static NSMutableDictionary *familyByTypefaceName = nil;
         return nil;
 
     NSFontFamily *family =
-            [self fontFamilyWithName: [familyAndStyle objectAtIndex: 0]];
+            [self installedFontFamilyWithName: [familyAndStyle objectAtIndex: 0]];
 
     if ([family typefaceWithName: name] == nil)
         return nil;
