@@ -61,6 +61,16 @@ int main(void) {
 
         NSTextView *view = [[[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)] autorelease];
         expect([view isEditable] && [view isSelectable], "a new text view is editable and selectable");
+        // Drop registration follows a change of -setEditable: for a view in a window (a new view has none, macOS 26.7.3
+        // and 10.14.4).
+        NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 200, 100)
+                                                        styleMask: NSWindowStyleMaskTitled
+                                                          backing: NSBackingStoreBuffered
+                                                            defer: NO] autorelease];
+        [window setReleasedWhenClosed: NO];
+        [[window contentView] addSubview: view];
+        [view setEditable: NO];
+        [view setEditable: YES];
         expect([[view registeredDraggedTypes] count] > 0, "an editable view accepts drops");
         [view setSelectable: NO];
         expect(![view isEditable] && ![view isSelectable], "setSelectable:NO on an editable view clears editable");
