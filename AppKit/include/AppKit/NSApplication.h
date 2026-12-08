@@ -27,6 +27,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSNotification.h>
 #import <Foundation/NSRunLoop.h>
 #import <AppKit/NSAccessibilityProtocols.h>
+#import <AppKit/NSMenu.h>
+#import <AppKit/NSUserInterfaceValidation.h>
 
 @class NSDocument;
 
@@ -148,7 +150,7 @@ typedef NS_OPTIONS(NSUInteger, NSRemoteNotificationType) {
 // struct, never as an ivar.
 typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 
-@interface NSApplication : NSResponder {
+@interface NSApplication : NSResponder <NSMenuItemValidation, NSUserInterfaceValidations> {
     NSEvent *_currentEvent;
     NSMutableArray *_windows;
     NSWindow *_keyWindow;
@@ -287,6 +289,8 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 - (nullable id) targetForAction: (SEL) action to: (nullable id) target from: (nullable id) sender;
 - (BOOL) sendAction: (SEL) action to: (nullable id) target from: (nullable id) sender;
 - (BOOL) tryToPerform: (SEL) selector with: (nullable id) object;
+- (BOOL) validateMenuItem: (NSMenuItem *) menuItem;
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item;
 
 - (void) setWindowsNeedUpdate: (BOOL) value;
 - (void) updateWindows;

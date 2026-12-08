@@ -63,6 +63,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "private-include/AppKit/NSEventTime.h"
 #import <Foundation/NSAppleEventDescriptor.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #import <pthread.h>
 #include <notify.h>
 #include <sys/event.h>
@@ -2460,6 +2461,25 @@ static BOOL responderChainContains(id start, id obj) {
     }
 
     return NO;
+}
+
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    SEL action = [item action];
+
+    if (action != NULL && sel_isEqual(action, @selector(hide:)))
+        return ![self isHidden];
+
+    if (action != NULL && sel_isEqual(action, @selector(unhide:)))
+        return [self isHidden];
+
+    // Black-box observation on macOS 26.1 (arm64): returns YES by default,
+    // including for nil items, NULL/unimplemented actions, and terminate:
+    // while a modal window or sheet is active.
+    return YES;
+}
+
+- (BOOL) validateMenuItem: (NSMenuItem *) menuItem {
+    return [self validateUserInterfaceItem: menuItem];
 }
 
 // The next -nextEventMatchingMask:... in the default or modal panel run loop
