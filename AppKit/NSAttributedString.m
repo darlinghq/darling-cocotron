@@ -847,6 +847,16 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
 {
     NSString *string = [self string];
     NSUInteger length = [string length];
+
+    // QUIRK: an index at or beyond the end of a non-empty string raises NSRangeException here, where
+    // -rangeOfTextList:atIndex: answers {NSNotFound, 0}. Not documented. Evidence: black-box observation on
+    // macOS 26.7.3 and 10.14.4 (tier 2): index == length and index > length of a 50 character string raise on both,
+    // an empty string answers 0 for index 0 and a nil list answers 0.
+    // Test: appkit-attributed-string-text-list (test_quirk_item_number_index_beyond_the_string_raises)
+    if (length > 0 && index >= length)
+        [NSException raise: NSRangeException
+                    format: @"-itemNumberInTextList:atIndex: index %lu beyond string length %lu",
+                            (unsigned long) index, (unsigned long) length];
     if (list == nil || index >= length)
         return 0;
 

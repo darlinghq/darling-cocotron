@@ -1,7 +1,7 @@
 /*
 Regression test for -[NSAttributedString rangeOfTextList:atIndex:] and
--[NSAttributedString itemNumberInTextList:atIndex:], pinned to macOS 26.1.0
-black-box behavior.
+-[NSAttributedString itemNumberInTextList:atIndex:], pinned to macOS 26.7.3 and 10.14.4
+black-box behavior (26.1.0 for the rest).
 */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -100,15 +100,25 @@ int main(void) {
     expect(NSEqualRanges([s rangeOfTextList: listC atIndex: 77], NSMakeRange(77, 6)),
            "trailing Unicode listC range matches end of string");
 
-    // Edge cases: empty string, length, out-of-bounds, nil list (none raise).
+    // Edge cases: empty string, length, out-of-bounds, nil list.
     NSAttributedString *empty = [[[NSAttributedString alloc] initWithString: @""] autorelease];
     expect([empty itemNumberInTextList: listA atIndex: 0] == 0, "empty itemNumber is 0");
     expect(NSEqualRanges([empty rangeOfTextList: listA atIndex: 0], NSMakeRange(NSNotFound, 0)),
            "empty range is {NSNotFound, 0}");
-    expect([s itemNumberInTextList: listA atIndex: [s length]] == 0, "index == length itemNumber is 0");
+    // test_quirk_item_number_index_beyond_the_string_raises: itemNumber raises for an index at or beyond the end of a
+    // non-empty string (macOS 26.7.3 and 10.14.4), while rangeOfTextList: answers not found
+    // (26.7.3; 10.14.4 raises there too, the answer that does not raise is kept).
+    BOOL raisedAtLength = NO, raisedBeyond = NO;
+    @try { (void) [s itemNumberInTextList: listA atIndex: [s length]]; } @catch (NSException *e) {
+        raisedAtLength = [[e name] isEqualToString: NSRangeException];
+    }
+    @try { (void) [s itemNumberInTextList: listA atIndex: [s length] + 5]; } @catch (NSException *e) {
+        raisedBeyond = [[e name] isEqualToString: NSRangeException];
+    }
+    expect(raisedAtLength, "index == length itemNumber raises NSRangeException");
+    expect(raisedBeyond, "index > length itemNumber raises NSRangeException");
     expect(NSEqualRanges([s rangeOfTextList: listA atIndex: [s length]], NSMakeRange(NSNotFound, 0)),
            "index == length range is {NSNotFound, 0}");
-    expect([s itemNumberInTextList: listA atIndex: [s length] + 5] == 0, "index > length itemNumber is 0");
     expect(NSEqualRanges([s rangeOfTextList: listA atIndex: [s length] + 5], NSMakeRange(NSNotFound, 0)),
            "index > length range is {NSNotFound, 0}");
     expect([s itemNumberInTextList: nil atIndex: 6] == 0, "nil list itemNumber is 0");
