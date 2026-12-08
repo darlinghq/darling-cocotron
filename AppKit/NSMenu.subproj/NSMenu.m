@@ -807,6 +807,11 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 // each time, while an action that opens a window listing the menu commands was running; with no method it raised
 // "unrecognized selector" (rung 5 name, rung 3 inference). The meaning is inferred from the name: is the menu up to date,
 // leaving the given content types out of the question.
+// Observed on macOS 26.7.3 (tier 2, a probe that calls the selector through objc_msgSend on public NSMenu objects): the
+// selector exists and answers NO for a new menu with one item, for the same menu after -update, for it as a submenu of
+// the application's main menu and for the main menu itself, with the mask above, an empty mask and a full mask; 10.14.4
+// has no such method. YES is therefore a deliberate difference: the application that sends it was observed to go on and
+// open its window when it is answered YES.
 // A Cocotron menu has nothing it brings up to date later (it has no sideband updaters, see
 // +_setAlwaysCallDelegateBeforeSidebandUpdaters:; items are validated by -update and the delegate is asked when the
 // menu is shown), so it is always up to date. It must not update the menu or ask a delegate from here:
