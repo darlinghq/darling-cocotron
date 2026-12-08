@@ -2993,13 +2993,25 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self setSelectedRange: NSMakeRange(range.location + [astring length], 0)];
 }
 
+// A text view that is editable is also selectable, and one that is not selectable is not editable, the coupling NSCell
+// has (as its reference says). The last setter wins its own side, so -setEditable:YES makes the view selectable,
+// -setSelectable:NO makes it not editable, and -setEditable:NO and -setSelectable:YES leave the other flag alone.
+// Evidence: black-box observation on macOS 26.1 (tier 2, Mac probe P32 section 1): [setEditable:YES, setSelectable:NO]
+// reads back editable 0 selectable 0, [setSelectable:NO, setEditable:YES] reads back 1 1, and with editable 0
+// selectable 1 either order keeps 0 1. Test: appkit-textview-editable-selectable
 - (void) setEditable: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isEditable = flag;
+    if (flag)
+        NS_EXTRA(NSTextView, self)->_isSelectable = YES;
     [self updateDragTypeRegistration];
 }
 
 - (void) setSelectable: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isSelectable = flag;
+    if (!flag) {
+        NS_EXTRA(NSTextView, self)->_isEditable = NO;
+        [self updateDragTypeRegistration];
+    }
 }
 
 - (void) setRichText: (BOOL) flag {
