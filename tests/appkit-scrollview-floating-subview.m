@@ -40,6 +40,12 @@ int main(void) {
     [scrollView setDocumentView: docView];
     [scrollView tile];
 
+    // No container exists before a floating subview is added (observed on macOS 10.14.4 and 26.7.3).
+    NSUInteger plainSubviewCount = [[scrollView subviews] count];
+    CHECK([scrollView _floatingSubviewsContainerForAxis: NSEventGestureAxisHorizontal] == nil);
+    CHECK([scrollView _floatingSubviewsContainerForAxis: NSEventGestureAxisVertical] == nil);
+    CHECK([[scrollView subviews] count] == plainSubviewCount);
+
     FlippedDocView *gutter = [[[FlippedDocView alloc] initWithFrame: NSMakeRect(0, 0, 40, 600)] autorelease];
     [scrollView addFloatingSubview: gutter forAxis: NSEventGestureAxisHorizontal];
 
@@ -49,7 +55,11 @@ int main(void) {
     CHECK(hContainer != scrollView);
     CHECK([hContainer superview] == scrollView);
     CHECK([hContainer clipsToBounds]);
+    CHECK(![hContainer autoresizesSubviews]);
+    CHECK([hContainer isFlipped] == [[scrollView contentView] isFlipped]);
     CHECK(NSEqualRects([hContainer frame], [[scrollView contentView] frame]));
+    CHECK([scrollView _floatingSubviewsContainerForAxis: NSEventGestureAxisVertical] == nil);
+    CHECK([[scrollView subviews] count] == plainSubviewCount + 1);
 
     NSArray *subviews = [scrollView subviews];
     NSUInteger clipIdx = [subviews indexOfObjectIdenticalTo: [scrollView contentView]];

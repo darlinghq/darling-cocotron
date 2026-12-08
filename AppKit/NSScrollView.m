@@ -29,20 +29,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScrollView.h>
 #import <AppKit/NSScroller.h>
 
-@interface _NSScrollViewFloatingContainerView : NSView {
+@interface _NSScrollViewFloatingSubviewsContainerView : NSView {
     NSScrollView *_scrollView;
 }
 - (instancetype) initWithScrollView: (NSScrollView *) scrollView;
 - (void) _clearScrollView;
 @end
 
-@implementation _NSScrollViewFloatingContainerView
+@implementation _NSScrollViewFloatingSubviewsContainerView
 - (instancetype) initWithScrollView: (NSScrollView *) scrollView {
     self = [super initWithFrame: [[scrollView contentView] frame]];
     if (self != nil) {
         _scrollView = scrollView;
         [self setClipsToBounds: YES];
-        [self setAutoresizesSubviews: YES];
+        [self setAutoresizesSubviews: NO];
     }
     return self;
 }
@@ -785,9 +785,9 @@ static Class _rulerViewClass = nil;
     [_horizontalScroller release];
     [_headerClipView release];
     [_cornerView release];
-    [(_NSScrollViewFloatingContainerView *) NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer _clearScrollView];
+    [(_NSScrollViewFloatingSubviewsContainerView *) NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer _clearScrollView];
     [NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer release];
-    [(_NSScrollViewFloatingContainerView *) NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer _clearScrollView];
+    [(_NSScrollViewFloatingSubviewsContainerView *) NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer _clearScrollView];
     [NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer release];
     [NS_EXTRA(NSScrollView, self)->_horizontalRuler release];
     [NS_EXTRA(NSScrollView, self)->_verticalRuler release];
@@ -1829,11 +1829,24 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
                             forAxis: NSEventGestureAxisVertical];
 }
 
-// QUIRK: expose _floatingSubviewsContainerForAxis: as the internal container lookup used by
-// NSScrollView subclasses on macOS (observed at runtime in missing-selector telemetry:
-// ui-dev/runs/docopen-xc-2t11/selectors.txt:15, tier 2; not documented).
+// The container of the floating subviews of one axis, or nil while no floating subview was added for it (or for
+// an axis that is neither horizontal nor vertical). A container is made by -addFloatingSubview:forAxis:, not by this
+// lookup.
+// QUIRK: the lookup is a private message that the scroll view answers; subclasses of the scroll view send it.
+// Not documented. Evidence (tier 2, black-box observation of the public API plus respondsToSelector: on macOS
+// 10.14.4 and 26.7.3): the scroll view answers the message, the answer is the superview of a floating subview,
+// and it is nil for an axis nothing floats on and for NSEventGestureAxisNone.
 // Test: tests/appkit-scrollview-floating-subview.m
 - (NSView *) _floatingSubviewsContainerForAxis: (NSEventGestureAxis) axis {
+    if (axis == NSEventGestureAxisHorizontal)
+        return NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer;
+    if (axis == NSEventGestureAxisVertical)
+        return NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer;
+    return nil;
+}
+
+// The container above the clip view that holds the floating subviews of an axis, made when the first one is added.
+- (NSView *) _makeFloatingSubviewsContainerForAxis: (NSEventGestureAxis) axis {
     NSView **slot = NULL;
     if (axis == NSEventGestureAxisHorizontal)
         slot = &NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer;
@@ -1843,7 +1856,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         return nil;
 
     if (*slot == nil) {
-        *slot = [[_NSScrollViewFloatingContainerView alloc] initWithScrollView: self];
+        *slot = [[_NSScrollViewFloatingSubviewsContainerView alloc] initWithScrollView: self];
         [self addSubview: *slot positioned: NSWindowAbove relativeTo: _clipView];
         [self _syncFloatingContainer: *slot forAxis: axis];
     }
@@ -1853,7 +1866,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
 - (void) addFloatingSubview: (NSView *) view forAxis: (NSEventGestureAxis) axis {
     if (view == nil)
         return;
-    NSView *container = [self _floatingSubviewsContainerForAxis: axis];
+    NSView *container = [self _makeFloatingSubviewsContainerForAxis: axis];
     if (container == nil)
         return;
     [container addSubview: view];
