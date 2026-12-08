@@ -79,6 +79,11 @@ static void set_global_pref(CFStringRef key, CFPropertyListRef val) {
     CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
     [[NSUserDefaults standardUserDefaults] synchronize];
+    // The application derives its appearance from these defaults once and again after
+    // NSUserDefaultsDidChangeNotification or a theme notification; a write that goes round
+    // NSUserDefaults does not post the first.
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSUserDefaultsDidChangeNotification
+                                                        object: [NSUserDefaults standardUserDefaults]];
 }
 
 // Posts a distributed notification from a separate process, the way settingsd does.
