@@ -213,9 +213,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (font == nil)
         return;
     NSFontFamily *family =
-            [NSFontFamily fontFamilyWithTypefaceName: [font fontName]];
-    if (family == nil)
-        family = [NSFontFamily fontFamilyWithName: [font familyName]];
+            [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]]; {
         NSArray *families = [self availableFontFamilies];
         NSString *familyName = [family name];

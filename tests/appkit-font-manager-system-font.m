@@ -3,8 +3,8 @@
 // -[NSFont familyName] used to invent (fontFamilyWithName: invents any family it is asked for). Once -familyName stopped
 // inventing, the family was nil: convertFont:toHaveTrait: logged "failed" and returned the font unchanged, so +boldSystemFontOfSize:
 // and every bold or italic conversion of the system font did nothing. The family is now the one the display draws the name with;
-// the lookup adds no family. The family-count check below holds only because nothing else runs first: -fontDescriptor, NSFontPanel,
-// convertFont:toNotHaveTrait: and toFamily: still invent a family named after the font, and a lookup after them returns that one.
+// the lookup adds no family. -fontDescriptor, convertFont:toNotHaveTrait:, and toFamily: also use the non-inventing
+// lookup, so none of them add a family named after the font either.
 #import <AppKit/AppKit.h>
 #include <stdlib.h>
 
@@ -19,9 +19,8 @@ static void expect(BOOL condition, NSString *message)
 
 int main(void)
 {
-    @autoreleasepool
-    {
-        NSFontManager *fm = [NSFontManager sharedFontManager];
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSFontManager *fm = [NSFontManager sharedFontManager];
         NSFont *system = [NSFont systemFontOfSize:13];
         expect(system != nil, @"there is a system font");
         NSArray *before = [fm availableFontFamilies];
@@ -38,10 +37,18 @@ int main(void)
         expect(italic != system, @"the system font converts to italic (still the same font)");
         expect(([fm traitsOfFont:italic] & NSItalicFontMask) != 0, @"the converted system font has the italic trait");
 
+        expect([system fontDescriptor] != nil, @"fontDescriptor works without inventing a family");
+        expect([fm convertFont:system toNotHaveTrait:NSBoldFontMask] == system,
+               @"convertFont:toNotHaveTrait: leaves plain system font unchanged");
+        (void)[fm convertFont:system toFamily:@"Helvetica"];
+
         NSArray *after = [fm availableFontFamilies];
         expect([after count] == [before count], @"converting the system font adds no family");
-        expect(![after containsObject:@"San"] && ![after containsObject:[system fontName]], @"no family is named after the system font");
+        // A font installation can list a family of that very name already (some do), which proves nothing about invention.
+        BOOL listedBefore = [before containsObject:[system fontName]];
+        expect(![after containsObject:@"San"] && (listedBefore || ![after containsObject:[system fontName]]),
+               @"no family is named after the system font");
         NSLog(@"appkit-font-manager-system-font: ok");
-    }
+    [pool release];
     return 0;
 }

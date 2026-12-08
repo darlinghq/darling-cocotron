@@ -65,15 +65,8 @@ static NSArray *typefacesFromDescriptors(NSArray *descriptors) {
         if (name == nil)
             continue;
 
-        NSFontTraitMask traits = 0;
-        if (symbolic & kCTFontTraitItalic)
-            traits |= NSItalicFontMask;
-        if (symbolic & kCTFontTraitBold)
-            traits |= NSBoldFontMask;
-        if (symbolic & kCTFontTraitCondensed)
-            traits |= NSNarrowFontMask;
-        if (symbolic & kCTFontTraitExpanded)
-            traits |= NSExpandedFontMask;
+        NSFontTraitMask traits =
+                [NSFontFamily _traitsForCoreTextSymbolicTraits: symbolic];
 
         // Faces nearest to regular (or bold) weight and normal width come first, then
         // regular, italic, bold, bold italic: -typefaceWithTraits: takes the first face
@@ -141,6 +134,28 @@ static NSMutableDictionary *familyByTypefaceName = nil;
 
         return sharedList;
     }
+}
+
++ (NSFontTraitMask) _traitsForCoreTextSymbolicTraits: (uint32_t) symbolic {
+    NSFontTraitMask traits = 0;
+    if (symbolic & kCTFontTraitItalic)
+        traits |= NSItalicFontMask;
+    if (symbolic & kCTFontTraitBold)
+        traits |= NSBoldFontMask;
+    if (symbolic & kCTFontTraitCondensed)
+        traits |= NSNarrowFontMask;
+    if (symbolic & kCTFontTraitExpanded)
+        traits |= NSExpandedFontMask;
+    return traits;
+}
+
++ (NSFontTraitMask) _traitsOfFont: (NSFont *) font typeface: (NSFontTypeface *) typeface {
+    if (typeface != nil)
+        return [typeface traits];
+    if (font == nil)
+        return 0;
+
+    return [self _traitsForCoreTextSymbolicTraits: CTFontGetSymbolicTraits((CTFontRef) font)];
 }
 
 + (NSArray *) allFontFamilyNames {

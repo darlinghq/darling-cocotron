@@ -727,10 +727,9 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 - (NSDictionary *) _fontTraitsAsDictionary {
     NSMutableDictionary *traitsDictionary =
             [NSMutableDictionary dictionaryWithCapacity: 4];
-    NSFontFamily *family =
-            [NSFontFamily fontFamilyWithTypefaceName: [self fontName]];
-    NSFontTypeface *typeface = [family typefaceWithName: [self fontName]];
-    NSFontTraitMask symbolicTraits = [typeface traits];
+    NSFontTraitMask symbolicTraits = [NSFontFamily
+            _traitsOfFont: self
+                 typeface: [NSFontFamily fontTypefaceWithName: [self fontName]]];
     [traitsDictionary setObject: [NSNumber numberWithInt: symbolicTraits]
                          forKey: NSFontSymbolicTrait];
     // The weight trait is on CoreText's scale (-1 to 1, 0 for a regular face),
@@ -752,26 +751,23 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 - (NSFontDescriptor *) fontDescriptor {
 
     NSFontFamily *fontFamily =
-            [NSFontFamily fontFamilyWithName: [self familyName]];
+            [NSFontFamily fontFamilyForFontName: [self fontName]];
     NSFontTypeface *typeface = [fontFamily typefaceWithName: [self fontName]];
+    NSString *faceName = [typeface traitName];
 
-    NSDictionary *attributes = [NSDictionary
+    NSMutableDictionary *attributes = [NSMutableDictionary
             dictionaryWithObjectsAndKeys:
                     [self fontName], NSFontNameAttribute, [self familyName],
                     NSFontFamilyAttribute,
                     [NSNumber numberWithDouble: [self pointSize]],
                     NSFontSizeAttribute,
-                    //								[self
-                    // matrix], NSFontMatrixAttribute,
-                    //// currently returns nil
-                    // [self coveredCharacterSet], NSFontCharacterSetAttribute,
-                    // // currently returns nil
                     [self _fontTraitsAsDictionary], NSFontTraitsAttribute,
-                    [typeface traitName], NSFontFaceAttribute,
                     [NSNumber
                             numberWithDouble: [self maximumAdvancement].width],
                     NSFontFixedAdvanceAttribute, [self displayName],
                     NSFontVisibleNameAttribute, nil];
+    if (faceName != nil)
+        [attributes setObject: faceName forKey: NSFontFaceAttribute];
 
     NSFontDescriptor *descriptor =
             [NSFontDescriptor fontDescriptorWithFontAttributes: attributes];
