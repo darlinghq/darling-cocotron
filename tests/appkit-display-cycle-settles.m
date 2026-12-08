@@ -72,6 +72,10 @@ static void spin(NSTimeInterval seconds) {
     }
 }
 
+static BOOL sameFrame(NSRect actual, NSRect expected, BOOL wholeFrame) {
+    return wholeFrame ? NSEqualRects(actual, expected) : NSEqualSizes(actual.size, expected.size);
+}
+
 static void runCase(int mode) {
     gMode = mode;
     hostLayouts = topWillDraws = docDraws = 0;
@@ -103,14 +107,17 @@ static void runCase(int mode) {
 
     [window orderFront: nil];
     spin(1.0);
+    // When the solver sizes the document view (modes 0 to 2) no constraint places it, so its position is ambiguous: only
+    // its size is compared then, as in appkit-layout-superview-layout-after-solve. Where the host's -layout sets the frame
+    // (mode 3) the whole frame is compared.
     NSRect minimum = NSMakeRect(0, 0, 200, 200);
-    CHECK(NSEqualRects([doc frame], mode == 3 ? NSMakeRect(0, 0, 1188, 1124) : minimum), "mode %d shown: %g,%g,%g,%g", mode,
+    CHECK(sameFrame([doc frame], mode == 3 ? NSMakeRect(0, 0, 1188, 1124) : minimum, mode == 3), "mode %d shown: %g,%g,%g,%g", mode,
           [doc frame].origin.x, [doc frame].origin.y, [doc frame].size.width, [doc frame].size.height);
 
     // Not the window system's resize (it answers asynchronously): the content view's size grows by 100 x 100.
     [[window contentView] setFrameSize: NSMakeSize(1400, 1300)];
     spin(1.0);
-    CHECK(NSEqualRects([doc frame], mode == 3 ? NSMakeRect(0, 0, 1288, 1224) : minimum), "mode %d grow: %g,%g,%g,%g", mode,
+    CHECK(sameFrame([doc frame], mode == 3 ? NSMakeRect(0, 0, 1288, 1224) : minimum, mode == 3), "mode %d grow: %g,%g,%g,%g", mode,
           [doc frame].origin.x, [doc frame].origin.y, [doc frame].size.width, [doc frame].size.height);
 
     int layouts = hostLayouts, willDraws = topWillDraws, draws = docDraws;
@@ -119,7 +126,7 @@ static void runCase(int mode) {
     CHECK(hostLayouts == layouts && topWillDraws == willDraws && docDraws == draws,
           "mode %d idle spins changed the counts: layouts %d -> %d, willDraws %d -> %d, draws %d -> %d", mode, layouts,
           hostLayouts, willDraws, topWillDraws, draws, docDraws);
-    CHECK(NSEqualRects([doc frame], mode == 3 ? NSMakeRect(0, 0, 1288, 1224) : minimum), "mode %d idle", mode);
+    CHECK(sameFrame([doc frame], mode == 3 ? NSMakeRect(0, 0, 1288, 1224) : minimum, mode == 3), "mode %d idle", mode);
     [window orderOut: nil];
     [window close];
     [window release];
