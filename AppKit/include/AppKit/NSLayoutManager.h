@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSGlyphGenerator.h>
 #import <Foundation/Foundation.h>
 
 @class NSRulerMarker;
@@ -343,6 +344,11 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 @property(nonatomic) NSImageScaling defaultAttachmentScaling;
 // Stored only (NO by default): the typesetter doesn't hyphenate.
 @property(nonatomic) BOOL usesDefaultHyphenation;
+@end
+
+// NSLayoutManager answers the NSGlyphStorage members. As in the public header, the protocol is listed on a category:
+// +conformsToProtocol: does not report it at run time (observed on macOS 26.7.3 and Mac OS X 10.14.4).
+@interface NSLayoutManager (NSGlyphGeneration) <NSGlyphStorage>
 @end
 
 @protocol NSLayoutManagerDelegate <NSObject>
