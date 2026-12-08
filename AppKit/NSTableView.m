@@ -99,6 +99,19 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 + (CGFloat) _defaultHeight;
 @end
 
+@interface NSTableView ()
+- (BOOL) _selectionIsEmphasized;
+- (void) _finishEditingWithTextMovement: (NSInteger) textMovement;
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
+- (BOOL) _isGroupRow: (NSInteger) row;
+- (void) _resizeColumnsUniformlyBy: (CGFloat) delta;
+- (NSInteger) _dropIndicatorRow;
+- (BOOL) _dropIndicatorIsOn;
+- (BOOL) _dataSourceWritesRows;
+- (BOOL) _dataSourceHasPasteboardWriters;
+- (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row;
+@end
+
 @implementation NSTableView
 
 // Operated at once: the click that activates the window is delivered to it

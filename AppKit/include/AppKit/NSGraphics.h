@@ -169,6 +169,7 @@ NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat width,
                                    NSCompositingOperation operation);
 APPKIT_EXPORT void NSFrameRect(NSRect rect);
 APPKIT_EXPORT void NSDottedFrameRect(NSRect rect);
+APPKIT_EXPORT void NSSetFocusRingStyle(NSFocusRingPlacement placement);
 
 APPKIT_EXPORT void NSDrawButton(NSRect rect, NSRect clipRect);
 APPKIT_EXPORT void NSDrawGrayBezel(NSRect rect, NSRect clipRect);

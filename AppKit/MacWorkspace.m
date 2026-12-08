@@ -338,6 +338,10 @@ static BOOL SetIcnsResourceFork(NSString *path, NSArray *elements) {
 
 @end
 
+@interface MacWorkspace ()
+- (BOOL) _openFile: (nullable NSString *) path withApplication: (NSString *) application andDeactivate: (BOOL) deactivate;
+@end
+
 @implementation MacWorkspace
 
 static NSImage *ImageForGenericIcon(NSString *name);
@@ -1295,11 +1299,11 @@ static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, N
     return waitForApplicationAtURL(applicationURL);
 }
 
+#if __BLOCKS__
 static void runOnConcurrentQueue(dispatch_block_t block) {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), block);
 }
 
-#if __BLOCKS__
 - (void) openApplicationAtURL: (NSURL *) applicationURL
                 configuration: (NSWorkspaceOpenConfiguration *) configuration
             completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler

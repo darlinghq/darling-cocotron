@@ -155,9 +155,11 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     // The link follows the refresh rate of the screen the window is on; the
     // proxy only holds its owner weakly and is owned by the link.
+#if __BLOCKS__
     [link _setRefreshRateProvider:^double {
         return [self refreshRate];
     }];
+#endif /* __BLOCKS__ */
     return link;
 }
 - (void)dealloc {
@@ -185,6 +187,7 @@ static void postViewMovedInWindow(NSView *view) {
         [[NSNotificationCenter defaultCenter] postNotificationName: NSViewMovedInWindowNotification object: view];
 }
 
+#if __BLOCKS__
 @interface _NSViewGeometryObserver : NSObject {
     NSHashTable *_view;
     void (^_block)(NSView *);
@@ -193,7 +196,6 @@ static void postViewMovedInWindow(NSView *view) {
 @end
 
 @implementation _NSViewGeometryObserver
-#if __BLOCKS__
 - (instancetype) initWithView: (NSView *) view block: (void (^)(NSView *)) block {
     if ((self = [super init]) == nil)
         return nil;
@@ -209,7 +211,6 @@ static void postViewMovedInWindow(NSView *view) {
     _block(view);
     return self;
 }
-#endif /* __BLOCKS__ */
 - (void) _changed: (NSNotification *) note {
     NSView *view = [_view anyObject];
     id source = [note object];
@@ -227,6 +228,19 @@ static void postViewMovedInWindow(NSView *view) {
     [_block release];
     [super dealloc];
 }
+@end
+#endif /* __BLOCKS__ */
+
+NSAppearance *NSAppearanceBeginCurrentDrawing(NSAppearance *appearance);
+void NSAppearanceEndCurrentDrawing(NSAppearance *previous);
+static void layoutInputsChanged(NSView *self);
+
+@interface NSView ()
+- (BOOL) _isDetachedLayoutItem: (id) item;
+- (void) _setDefaultLayoutPriorities;
+- (void) _removeFromSuperviewSendingMoveHooks: (BOOL) moveHooks;
+- (CGFloat) _printScaleOfOperation: (NSPrintOperation *) operation;
+- (void) _dragImage: (NSImage *) image atWindowLocation: (NSPoint) location offset: (NSSize) offset event: (NSEvent *) event pasteboard: (NSPasteboard *) pasteboard source: (id) source slideBack: (BOOL) slideBack;
 @end
 
 @implementation NSView
@@ -1433,9 +1447,12 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     [NSGraphicsContext setCurrentContext: context];
     CGContextSaveGState(port);
     CGContextClipToRect(port, rect);
-    [[view effectiveAppearance] performAsCurrentDrawingAppearance: ^{
+    NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
+    @try {
         [view drawRect: rect];
-    }];
+    } @finally {
+        NSAppearanceEndCurrentDrawing(previousAppearance);
+    }
     CGContextRestoreGState(port);
     [NSGraphicsContext restoreGraphicsState];
 
@@ -4043,7 +4060,8 @@ display_subviews:
             [[NSColor yellowColor] set];
             NSRectFill(rect);
         } else {
-            [[self effectiveAppearance] performAsCurrentDrawingAppearance: ^{
+            NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+            @try {
                 if (_layer != nil && [self wantsUpdateLayer]) {
                     [self updateLayer];
                     // A custom backing layer may implement -display (e.g. a Metal
@@ -4055,7 +4073,9 @@ display_subviews:
                 }
                 else
                     [self drawRect: rect];
-            }];
+            } @finally {
+                NSAppearanceEndCurrentDrawing(previousAppearance);
+            }
             if (NSShowAllViews) {
                 [[self _borderColorForNSShowAllViews] set];
                 NSFrameRect(rect);

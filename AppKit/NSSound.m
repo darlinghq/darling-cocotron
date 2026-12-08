@@ -27,7 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSURL.h>
-#import <dispatch/dispatch.h>
+#import "NSMainThreadCall.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -143,6 +143,11 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
     return kAudioFilePermissionsError;
 }
 
+@interface _NSSoundEngine ()
+- (AudioQueueRef) detachQueueLocked;
+- (UInt32) readInto: (float *) output capacity: (UInt32) capacity;
+@end
+
 @implementation _NSSoundEngine
 
 // Opens the sound from the URL (a file read in place) or from the data. Returns nil if the audio is not readable.
@@ -245,20 +250,34 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
 
 // The sound is retained while it plays, so that a sound nobody else holds goes on playing and tells its
 // delegate when it ends. The matching release happens on the main thread with the notification.
-- (void) notifyFinished: (BOOL) successfully releaseHold: (BOOL) hold {
-    NSSound *sound = [owner retain];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        {
-            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-            id<NSSoundDelegate> delegate = [sound delegate];
-            if ([delegate respondsToSelector: @selector(sound:didFinishPlaying:)])
-                [delegate sound: sound didFinishPlaying: successfully];
-            [pool drain];
-        }
-        if (hold)
-            [sound release];
+struct FinishedNotification {
+    NSSound *sound; // retained, and once more when the hold is released
+    BOOL successfully;
+    BOOL hold;
+};
+
+static void notifyFinishedOnMainThread(void *context) {
+    struct FinishedNotification *notification = context;
+    NSSound *sound = notification->sound;
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        id<NSSoundDelegate> delegate = [sound delegate];
+        if ([delegate respondsToSelector: @selector(sound:didFinishPlaying:)])
+            [delegate sound: sound didFinishPlaying: notification->successfully];
+        [pool drain];
+    }
+    if (notification->hold)
         [sound release];
-    });
+    [sound release];
+    free(notification);
+}
+
+- (void) notifyFinished: (BOOL) successfully releaseHold: (BOOL) hold {
+    struct FinishedNotification *notification = malloc(sizeof(struct FinishedNotification));
+    notification->sound = [owner retain];
+    notification->successfully = successfully;
+    notification->hold = hold;
+    NSPerformFunctionOnMainThread(notifyFinishedOnMainThread, notification, NO);
 }
 
 - (void) holdOwnerLocked {
@@ -268,15 +287,16 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
     }
 }
 
+static void releaseOnMainThread(void *object) {
+    [(id) object release];
+}
+
 // Gives up the hold without a notification (pause); the release is deferred to the main thread, because the
 // caller may be a method of the sound itself.
 - (void) dropHoldLocked {
     if (ownerHeld) {
         ownerHeld = NO;
-        NSSound *sound = owner;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [sound release];
-        });
+        NSPerformFunctionOnMainThread(releaseOnMainThread, owner, NO);
     }
 }
 
@@ -284,7 +304,7 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
 
 // Reads up to `capacity` frames from the current position, mixed to interleaved stereo. A looping sound starts
 // over at its end. Sets eof when there is nothing more.
-- (UInt32) readInto: (float *) out capacity: (UInt32) capacity {
+- (UInt32) readInto: (float *) output capacity: (UInt32) capacity {
     UInt32 filled = 0;
     BOOL rewound = NO;
 
@@ -310,7 +330,7 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
             break;
         }
         rewound = NO;
-        float *dst = out + (size_t) filled * 2;
+        float *dst = output + (size_t) filled * 2;
         for (UInt32 i = 0; i < n; i++) {
             const float *s = raw + (size_t) i * channels;
             dst[i * 2] = s[0];
@@ -613,6 +633,22 @@ static void NSSoundBufferDone(void *ctx, AudioQueueRef queue, AudioQueueBufferRe
     [(_NSSoundEngine *) ctx refill: buffer queue: queue];
 }
 
+struct EngineFinish {
+    _NSSoundEngine *engine; // retained
+    uint32_t generation;
+};
+
+static void finishOnMainThread(void *context) {
+    struct EngineFinish *finish = context;
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        [finish->engine finishWithGeneration: finish->generation];
+        [pool drain];
+    }
+    [finish->engine release];
+    free(finish);
+}
+
 static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueuePropertyID property) {
     _NSSoundEngine *engine = ctx;
     UInt32 running = 1, size = sizeof(running);
@@ -622,16 +658,10 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
     if (!__atomic_load_n(&engine->draining, __ATOMIC_SEQ_CST))
         return; // stopped on purpose
 
-    const uint32_t generation = __atomic_load_n(&engine->generation, __ATOMIC_SEQ_CST);
-    [engine retain];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        {
-            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-            [engine finishWithGeneration: generation];
-            [pool drain];
-        }
-        [engine release];
-    });
+    struct EngineFinish *finish = malloc(sizeof(struct EngineFinish));
+    finish->engine = [engine retain];
+    finish->generation = __atomic_load_n(&engine->generation, __ATOMIC_SEQ_CST);
+    NSPerformFunctionOnMainThread(finishOnMainThread, finish, NO);
 }
 
 @implementation NSSound
