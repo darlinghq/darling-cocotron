@@ -579,36 +579,38 @@ private:
             }
         }
         std::map<NSView *, long> decidedHeight;
-        for (const std::vector<Item> *items : {&required, &soft})
-            for (const Item &item : *items) {
-                // The autoresizing constraints of a subview place it inside the view from the view's top edge in this
-                // engine's axis, where macOS places it from the view's origin edge: they decide the view's height only
-                // through its height variable. (Probe 3 of the test: a subview that translates its mask does not size it.)
-                id owner = (id)item.key.owner;
-                bool ofSubview = item.source == nil && [owner isKindOfClass:[NSView class]] &&
-                                 [(NSView *)owner translatesAutoresizingMaskIntoConstraints];
-                std::map<NSView *, std::pair<double, double>> coefficients;
-                std::set<NSView *> hosts;
-                for (const kiwi::Term &term : item.constraint.expression().terms()) {
-                    auto placed = placedIn.find(term.variable());
-                    if (placed != placedIn.end()) hosts.insert(placed->second);
-                    auto found = tracked.find(term.variable());
-                    if (found == tracked.end()) continue;
-                    double &c = found->second.second ? coefficients[found->second.first].second : coefficients[found->second.first].first;
-                    c += term.coefficient();
-                }
-                for (const auto &entry : coefficients) {
-                    NSView *view = entry.first;
-                    double onY = std::fabs(entry.second.first), onHeight = std::fabs(entry.second.second);
-                    // A constraint between the view and one of its own subviews or layout guides names the view's edges in
-                    // the view's own space; any other names them in its superview's space. The edge that is not the origin
-                    // edge of that space (and the centre) is origin + height: the bottom edge in a flipped space, the top
-                    // edge in an unflipped one.
-                    bool flippedSpace = hosts.count(view) ? [view isFlipped] : [[view superview] isFlipped];
-                    bool decides = (ofSubview || flippedSpace) ? onHeight > 1e-9 : std::fabs(onY - onHeight) > 1e-9;
-                    if (decides) decidedHeight[view]++;
-                }
+        auto consider = [&](const Key &key, const kiwi::Constraint &constraint) {
+            // The autoresizing constraints of a subview place it inside the view from the view's top edge in this
+            // engine's axis, where macOS places it from the view's origin edge: they decide the view's height only
+            // through its height variable. (A constraint generated for a view that translates its mask has that view as
+            // its owner; the owner of the others is the constraint they stand for.)
+            id owner = (id)key.owner;
+            bool ofSubview = [owner isKindOfClass:[NSView class]] && [(NSView *)owner translatesAutoresizingMaskIntoConstraints];
+            std::map<NSView *, std::pair<double, double>> coefficients;
+            std::set<NSView *> hosts;
+            for (const kiwi::Term &term : constraint.expression().terms()) {
+                auto placed = placedIn.find(term.variable());
+                if (placed != placedIn.end()) hosts.insert(placed->second);
+                auto found = tracked.find(term.variable());
+                if (found == tracked.end()) continue;
+                double &c = found->second.second ? coefficients[found->second.first].second : coefficients[found->second.first].first;
+                c += term.coefficient();
             }
+            for (const auto &entry : coefficients) {
+                NSView *view = entry.first;
+                double onY = std::fabs(entry.second.first), onHeight = std::fabs(entry.second.second);
+                // A constraint between the view and one of its own subviews or layout guides names the view's edges in
+                // the view's own space; any other names them in its superview's space. The edge that is not the origin
+                // edge of that space (and the centre) is origin + height: the bottom edge in a flipped space, the top
+                // edge in an unflipped one.
+                bool flippedSpace = hosts.count(view) ? [view isFlipped] : [[view superview] isFlipped];
+                bool decides = (ofSubview || flippedSpace) ? onHeight > 1e-9 : std::fabs(onY - onHeight) > 1e-9;
+                if (decides) decidedHeight[view]++;
+            }
+        };
+        for (const Item &item : required) consider(item.key, item.constraint);
+        for (const auto &tier : optional)
+            for (const Soft &item : tier.second) consider(item.key, item.constraint);
         for (NSView *view : traversal) {
             if (view == root || [view translatesAutoresizingMaskIntoConstraints]) continue;
             Geometry &g = geometry.at(view);
