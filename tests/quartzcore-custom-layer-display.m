@@ -10,6 +10,9 @@
 
 @interface CALayer (TestPrivateContext)
 - (id) context;
+// private on macOS, so not in CALayer.h
+@property BOOL allowsGroupBlending;
+@property BOOL needsLayoutOnGeometryChange;
 @end
 
 static int failures = 0;
