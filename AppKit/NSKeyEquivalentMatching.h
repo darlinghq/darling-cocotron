@@ -63,11 +63,11 @@ static inline BOOL NSKeyEquivalentIsLetter(NSString *key) {
 // consistent with Command+B performing Build on a Mac in the menu of a real application that lists Analyze ("b",
 // Command and Shift) before Build ("b", Command), if such an application sets its items as it does under this AppKit
 // (an inference, not part of the probe).
-// CONFLICT: the real-event rows pinned from macOS 26.7.3 (tier 2, events AppKit made from a CGEvent as well) in
-// appkit-menu-key-equivalent-shifted-characters.m say the opposite for an "z" equivalent with Command and Shift (it takes
-// Command+z and not Command+Shift+z). 26.7.3 is the newer system. The source of that older probe is not available here to
-// compare event construction, dispatch path and key window state with p31, so the two are not reconciled; the rows stay
-// because they still describe hand-built events, and P31 should be run on 26.7.3 to settle it.
+// The "real" rows pinned from macOS 26.7.3 in appkit-menu-key-equivalent-shifted-characters.m do not contradict this:
+// they were made by copying the characters and flags of a CGEvent-made event into +keyEventWithType:..., so they describe
+// hand-built events. The same rule for events that really come from a CGEvent was confirmed on macOS 26.7.3 and 10.14.4
+// (tier 2): the test appkit-menu-key-equivalent-cgevents.m passes unchanged on both, and a "z", "b" or "y" item with Command
+// and Shift takes the Command+Shift event and not the Command one, which is the opposite for the hand-built events.
 // Test: appkit-menu-key-equivalent-cgevents.m
 static inline BOOL NSKeyEquivalentMatchesCGEvent(NSString *key, NSUInteger itemMask, NSEvent *event) {
     if (!NSKeyEquivalentIsLetter(key))

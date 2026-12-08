@@ -17,12 +17,11 @@
 // key codes 11 (b) and 16 (y) of a US layout. They are consistent with Command+B performing Build on a Mac in
 // the menu of a real application that lists Analyze ("b", Command and Shift) before Build ("b", Command), if such an
 // application sets its items as it does under this AppKit (an inference, not part of the probe).
-// CONFLICT: the "real" rows pinned from macOS 26.7.3 in appkit-menu-key-equivalent-shifted-characters.m (observations of
-// events AppKit made from a CGEvent as well) say the opposite for an "z" item with Command and Shift (it takes Command+z
-// there). 26.7.3 is the newer system. The source of the older probe is not available here to compare event construction,
-// dispatch path or key window state with p31, so the two are not reconciled; the older rows are built there with
-// +keyEventWithType: and are kept as they are for such events. Whether a +keyEventWithType: event that is posted and
-// dequeued follows the CGEvent rule, and what Caps Lock, Option and Control do to letters, was not probed.
+// The "real" rows pinned from macOS 26.7.3 in appkit-menu-key-equivalent-shifted-characters.m do not contradict these rows:
+// they copy the characters and flags of a CGEvent-made event into +keyEventWithType:..., so they describe hand-built events,
+// which keep the older rule here. This program, compiled for macOS, passes on macOS 26.7.3 and on 10.14.4. Whether a
+// +keyEventWithType: event that is posted and dequeued follows the CGEvent rule, and what Caps Lock, Option and Control
+// do to letters, was not probed.
 // Test: this program (test_quirk_cgevent_key_equivalents_respect_shift_and_skip_disabled)
 // Needs no window server.
 #import <AppKit/AppKit.h>
