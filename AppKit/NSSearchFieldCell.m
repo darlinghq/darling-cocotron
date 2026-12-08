@@ -103,7 +103,11 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 - (id) copyWithZone: (NSZone *) zone {
     NSSearchFieldCell *copy = [super copyWithZone: zone];
     if (copy != nil) {
-        copy->_recentSearches = [_recentSearches copyWithZone: zone];
+        // QUIRK: a copy of a cell has no recent searches, whatever the original holds. Not documented. Evidence:
+        // black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): a copy of a cell that was given two searches
+        // answers an empty array while the original keeps its two.
+        // Test: appkit-search-field-recent-searches
+        copy->_recentSearches = nil;
         copy->_autosaveName = [_autosaveName copyWithZone: zone];
         copy->_searchButtonCell = [_searchButtonCell copyWithZone: zone];
         copy->_cancelButtonCell = [_cancelButtonCell copyWithZone: zone];

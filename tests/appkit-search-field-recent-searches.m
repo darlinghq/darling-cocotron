@@ -6,6 +6,7 @@
 // - a new cell, a new field and a copy of a new cell answer a non-nil empty array;
 // - searches that are set come back unchanged, on the cell and through the field;
 // - setting nil gives an empty array too.
+// A copy of a cell that holds searches has none (observed on macOS 26.7.3 and 10.14.4).
 // Observed on macOS 26.1 (probe p33-search-recents.m): new cell, copy of a new cell, new field, field after an empty array,
 // field after nil and cell after nil all answer a non-nil empty array; two searches come back as two.
 // Build: clang -framework AppKit appkit-search-field-recent-searches.m
@@ -38,8 +39,11 @@ int main(void) {
         CHECK([[cell recentSearches] isEqualToArray: searches]);
         [field setRecentSearches: searches];
         CHECK([[field recentSearches] isEqualToArray: searches]);
+        // a copy does not carry the searches (macOS 26.7.3 and 10.14.4: an empty array; the original keeps them)
         copy = [[cell copy] autorelease];
-        CHECK([[copy recentSearches] isEqualToArray: searches]);
+        CHECK([copy recentSearches] != nil);
+        CHECK([[copy recentSearches] count] == 0);
+        CHECK([[cell recentSearches] isEqualToArray: searches]);
 
         [field setRecentSearches: @[]];
         CHECK([field recentSearches] != nil);
