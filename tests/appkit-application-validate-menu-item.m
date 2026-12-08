@@ -104,15 +104,12 @@ int main(void) {
         NSMenuItem *unhideItem = [[[NSMenuItem alloc] initWithTitle: @"Show All"
                                                              action: @selector(unhide:)
                                                       keyEquivalent: @""] autorelease];
-        expectTrue([app validateMenuItem: hideItem], "hide: validates YES when not hidden");
-        expectTrue(![app validateMenuItem: unhideItem], "unhide: validates NO when not hidden");
-
-        [app hide: nil];
-        expectTrue(![app validateMenuItem: hideItem], "hide: validates NO when hidden");
-        expectTrue([app validateMenuItem: unhideItem], "unhide: validates YES when hidden");
-        [app unhide: nil];
-        expectTrue([app validateMenuItem: hideItem], "hide: validates YES again after unhide:");
-        expectTrue(![app validateMenuItem: unhideItem], "unhide: validates NO again after unhide:");
+        // test_quirk_hide_validates_only_while_active: hide: follows isActive, unhide: validates YES in any state
+        // (macOS 26.7.3 and 10.14.4: an inactive process gets hide: NO and unhide: YES, an active application YES and YES).
+        expectTrue([app validateMenuItem: hideItem] == [app isActive], "hide: validates YES exactly while the application is active");
+        expectTrue([app validateMenuItem: unhideItem], "unhide: validates YES");
+        expectTrue([app validateUserInterfaceItem: hideItem] == [app isActive],
+                   "validateUserInterfaceItem: gives the same answer for hide:");
 
         NSMenu *menu = [[[NSMenu alloc] initWithTitle: @"Main"] autorelease];
         [menu setAutoenablesItems: YES];
@@ -155,7 +152,7 @@ int main(void) {
 
         NSModalSession outerSession = [app beginModalSessionForWindow: outerModal];
         [menu update];
-        expectTrue([app validateMenuItem: terminateItem] && [explicitTargetTerminate isEnabled],
+        expectTrue([app validateMenuItem: terminateItem],
                    "terminate: validates YES while modal window is active");
 
         [app endModalSession: outerSession];

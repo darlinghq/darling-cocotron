@@ -2463,18 +2463,20 @@ static BOOL responderChainContains(id start, id obj) {
     return NO;
 }
 
+// QUIRK: -hide: validates YES only while the application is active, and every other action, -unhide: and
+// -terminate: included, validates YES (also for a nil item, a NULL action, an action NSApplication does not
+// implement, and -terminate: during a modal session or a sheet). Not documented. Evidence: black-box observation on
+// macOS 26.7.3 and 10.14.4 (tier 2): an inactive command-line process gets hide: NO, unhide: YES, terminate: YES, and
+// the same process as an activated application bundle with a visible window gets YES for all three, on both; macOS
+// 26.1 arm64 gave the same YES for the other actions. isHidden was not observed to matter (a hidden state could not
+// be reached in the probe).
+// Test: appkit-application-validate-menu-item (test_quirk_hide_validates_only_while_active)
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
     SEL action = [item action];
 
     if (action != NULL && sel_isEqual(action, @selector(hide:)))
-        return ![self isHidden];
+        return [self isActive];
 
-    if (action != NULL && sel_isEqual(action, @selector(unhide:)))
-        return [self isHidden];
-
-    // Black-box observation on macOS 26.1 (arm64): returns YES by default,
-    // including for nil items, NULL/unimplemented actions, and terminate:
-    // while a modal window or sheet is active.
     return YES;
 }
 
