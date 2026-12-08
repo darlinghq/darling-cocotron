@@ -111,6 +111,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
     CALayer *_layer;
     NS_LEGACY_IVAR_PAD(_NSViewReserved2, 12)
     NS_EXTRA_IVARS_BEGIN(NSView)
+        NSMutableArray *_pendingDecodedConstraints;
         NSMenu *_menu;
         NSView *_nextKeyView;
         NSView *_previousKeyView;
