@@ -2673,15 +2673,31 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         }
     } else {
         // Use the font at the selection point and check if the selection is
-        // using any other font
+        // using any other font. Runs that only differ in other attributes
+        // (underline, colour, ...) are not another font, and a run without a
+        // font attribute uses the view's font.
+        NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+        NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
         NSRange effectiveRange = NSMakeRange(0, 0);
-        NSFont *font = [NS_EXTRA(NSTextView, self)->_textStorage
-                            attribute: NSFontAttributeName
-                              atIndex: selectedRange.location
-                longestEffectiveRange: &effectiveRange
-                              inRange: selectedRange];
-        BOOL isMultiple =
-                NSMaxRange(effectiveRange) < NSMaxRange(selectedRange);
+        NSFont *font = [storage attribute: NSFontAttributeName
+                                  atIndex: selectedRange.location
+                    longestEffectiveRange: &effectiveRange
+                                  inRange: selectedRange];
+        if (font == nil)
+            font = defaultFont;
+        BOOL isMultiple = NO;
+        NSUInteger position = NSMaxRange(effectiveRange);
+        while (isMultiple == NO && position < NSMaxRange(selectedRange)) {
+            NSFont *other = [storage attribute: NSFontAttributeName
+                                       atIndex: position
+                         longestEffectiveRange: &effectiveRange
+                                       inRange: selectedRange];
+            if (other == nil)
+                other = defaultFont;
+            if (other != font && [other isEqual: font] == NO)
+                isMultiple = YES;
+            position = NSMaxRange(effectiveRange);
+        }
         if (font) {
             [[NSFontManager sharedFontManager] setSelectedFont: font
                                                     isMultiple: isMultiple];
