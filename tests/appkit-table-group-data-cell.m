@@ -201,20 +201,32 @@ static void check_table_kind(Class tableClass, const char *kind)
 	[provider->displayColumns removeAllObjects];
 	draw(table);
 
-	snprintf(what, sizeof what, "%s: the group cell is drawn once", kind);
-	expect(groupCellDrawCount(provider) == 1, what);
+	// A display pass can draw a cell more than once (macOS 26.7.3 and 10.14.4 draw each cell twice in one
+	// cacheDisplayInRect), so a cell is counted against the passes of an ordinary row.
+	int passes = columnCellDrawCount(provider, 0, 0);
+	snprintf(what, sizeof what, "%s: the group cell is drawn once per display pass of the other rows", kind);
+	expect(passes >= 1 && groupCellDrawCount(provider) == passes, what);
 	snprintf(what, sizeof what, "%s: the group row's column cells are not drawn", kind);
 	expect(columnCellDrawCount(provider, 0, 1) == 0 && columnCellDrawCount(provider, 1, 1) == 0, what);
-	snprintf(what, sizeof what, "%s: the other rows draw their column cells, once each", kind);
-	expect(columnCellDrawCount(provider, 0, 0) == 1 && columnCellDrawCount(provider, 1, 0) == 1 &&
-	       columnCellDrawCount(provider, 0, 2) == 1 && columnCellDrawCount(provider, 1, 2) == 1, what);
+	snprintf(what, sizeof what, "%s: the other rows draw their column cells, as often as each other", kind);
+	expect(columnCellDrawCount(provider, 1, 0) == passes && columnCellDrawCount(provider, 0, 2) == passes &&
+	       columnCellDrawCount(provider, 1, 2) == passes, what);
 	snprintf(what, sizeof what, "%s: the group cell has the table as control view", kind);
 	expect([provider->groupCell controlView] == table && provider->groupCell->lastControlView == table, what);
 
 	NSRect frame = provider->groupCell->lastFrame;
-	NSRect expected = NSUnionRect([table frameOfCellAtColumn: 0 row: 1], [table frameOfCellAtColumn: 1 row: 1]);
+	// The frames of the row's cells with the intercell spacing around them: the columns' extent (macOS 10.14.4;
+	// macOS 26.7.3 draws the group cell in the cell frames themselves, so this one is the wider of the two).
+	NSSize spacing = [table intercellSpacing];
+	NSRect first = [table frameOfCellAtColumn: 0 row: 1];
+	NSRect second = [table frameOfCellAtColumn: 1 row: 1];
+	first.origin.x -= floor(spacing.width / 2);
+	first.size.width += spacing.width;
+	second.origin.x -= floor(spacing.width / 2);
+	second.size.width += spacing.width;
+	NSRect expected = NSUnionRect(first, second);
 
-	snprintf(what, sizeof what, "%s: the group cell is drawn in the union of the row's cell frames (%s, expected %s)", kind,
+	snprintf(what, sizeof what, "%s: the group cell is drawn across the columns of the row (%s, expected %s)", kind,
 		 [NSStringFromRect(frame) UTF8String], [NSStringFromRect(expected) UTF8String]);
 	expect(NSEqualRects(frame, expected) && NSWidth(frame) > 150, what);
 

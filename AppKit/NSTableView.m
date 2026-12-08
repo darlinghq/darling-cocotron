@@ -3748,11 +3748,20 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     BOOL haveFrame = NO;
     NSInteger column, count = [_tableColumns count];
 
+    // The frame of a column's cell without the intercell spacing around it, as the column occupies the row (the
+    // rectangle of the column, with an outline view's indentation taken from the cell frame). macOS 10.14.4 draws
+    // the group cell across these, from the first column's edge to the last one's; macOS 26.7.3 draws it in the
+    // cell frames themselves, which differs by the spacing (0 to 10 points, the default is 3) at both ends.
+    // Where they differ Mojave's wider frame is used (tier 2, black-box probe with spacings 0, 3 and 10).
+    NSSize spacing = [self intercellSpacing];
+
     for (column = 0; column < count; column++) {
         NSRect cellFrame = [self frameOfCellAtColumn: column row: row];
 
         if (NSIsEmptyRect(cellFrame))
             continue; // a hidden column
+        cellFrame.origin.x -= floor(spacing.width / 2);
+        cellFrame.size.width += spacing.width;
         frame = haveFrame ? NSUnionRect(frame, cellFrame) : cellFrame;
         haveFrame = YES;
     }
