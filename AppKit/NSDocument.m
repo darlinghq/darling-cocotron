@@ -610,11 +610,21 @@ static int untitled_document_number = 0;
 // https://developer.apple.com/documentation/appkit/nsdocument/read(from:oftype:)-22v3a
 // For 10.3 compatibility, invokes -readFromFile:ofType: when that method is overridden and the URL uses the file: scheme;
 // otherwise creates an NSFileWrapper with -initWithURL:options:error: and passes a non-nil wrapper to -readFromFileWrapper:ofType:error:.
+//
+// QUIRK: a URL that is not a file: URL raises NSInternalInconsistencyException (a subclass has to override this method to
+// read such URLs), also when -readFromFile:ofType: is overridden. Not documented. Evidence: black-box observation on
+// macOS 26.7.3 and 10.14.4 (tier 2): a document whose class overrides -readFromData:ofType:error:,
+// -readFromFileWrapper:ofType:error: or -readFromFile:ofType: raises for an https URL on both.
+// Test: appkit-document-read-from-url-missing-file (test_quirk_non_file_url_raises)
 - (BOOL) readFromURL: (NSURL *) url
               ofType: (NSString *) type
                error: (NSError **) error
 {
-    if ([url isFileURL] && [self _isSelectorOverridden: @selector(readFromFile:ofType:)])
+    if (![url isFileURL])
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-readFromURL:ofType:error: must be overridden to support URLs that are not file: URLs"];
+
+    if ([self _isSelectorOverridden: @selector(readFromFile:ofType:)])
         return [self readFromFile: [url path] ofType: type];
 
     NSFileWrapper *fileWrapper = [[[NSFileWrapper alloc]

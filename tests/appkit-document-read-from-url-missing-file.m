@@ -119,7 +119,7 @@ int main(void) {
         BOOL ok = [doc readFromURL: missingURL ofType: @"public.plain-text" error: &error];
         CHECK(!ok);
         CHECK(error != nil);
-        CHECK([[error domain] isEqualToString: NSCocoaErrorDomain]);
+        CHECK([[error domain] isEqualToString: NSCocoaErrorDomain] && [error code] == NSFileReadNoSuchFileError);
         CHECK(doc->_readDataCalls == 0);
         CHECK(!doc->_sawNilData);
 
@@ -136,7 +136,7 @@ int main(void) {
         BOOL ok = [doc readFromURL: missingURL ofType: @"public.plain-text" error: &error];
         CHECK(!ok);
         CHECK(error != nil);
-        CHECK([[error domain] isEqualToString: NSCocoaErrorDomain]);
+        CHECK([[error domain] isEqualToString: NSCocoaErrorDomain] && [error code] == NSFileReadNoSuchFileError);
         CHECK(doc->_readWrapperCalls == 0);
         CHECK(!doc->_sawNilWrapper);
 
@@ -150,18 +150,23 @@ int main(void) {
         CHECK([[initError domain] isEqualToString: NSCocoaErrorDomain]);
     }
 
-    // Non-file URL fails via NSFileWrapper -initWithURL:options:error: with an error and no nil callback.
+    // QUIRK test (test_quirk_non_file_url_raises): a URL that is not a file: URL raises
+    // NSInternalInconsistencyException (macOS 26.7.3 and 10.14.4), and no read method is called.
     {
         NSURL *nonFileURL = [NSURL URLWithString: @"https://example.invalid/document.txt"];
         WrapperProbeDocument *doc = [[[WrapperProbeDocument alloc] init] autorelease];
         NSError *error = nil;
-        BOOL ok = [doc readFromURL: nonFileURL ofType: @"public.plain-text" error: &error];
-        CHECK(!ok);
-        CHECK(error != nil);
+        BOOL raised = NO;
+        @try {
+            (void) [doc readFromURL: nonFileURL ofType: @"public.plain-text" error: &error];
+        } @catch (NSException *e) {
+            raised = [[e name] isEqualToString: NSInternalInconsistencyException];
+        }
+        CHECK(raised);
         CHECK(doc->_readWrapperCalls == 0);
     }
 
-    // Legacy 10.3 -readFromFile:ofType: override is used only for file: URLs.
+    // Legacy 10.3 -readFromFile:ofType: override is used for file: URLs; a non-file URL raises even then.
     {
         LegacyFileProbeDocument *doc = [[[LegacyFileProbeDocument alloc] init] autorelease];
         NSError *error = nil;
@@ -170,19 +175,21 @@ int main(void) {
         CHECK(doc->_readFileCalls == 1);
         CHECK([doc->_lastPath isEqualToString: missingPath]);
 
-        NSURL *nonFileURL = [NSURL URLWithString: @"https://example.invalid/document.txt"];
-        NSError *nonFileError = nil;
-        BOOL okNonFile = [doc readFromURL: nonFileURL ofType: @"public.plain-text" error: &nonFileError];
-        CHECK(!okNonFile);
-        CHECK(nonFileError != nil);
+        BOOL raisedNonFile = NO;
+        @try {
+            (void) [doc readFromURL: [NSURL URLWithString: @"https://example.invalid/document.txt"]
+                             ofType: @"public.plain-text"
+                              error: NULL];
+        } @catch (NSException *e) {
+            raisedNonFile = [[e name] isEqualToString: NSInternalInconsistencyException];
+        }
+        CHECK(raisedNonFile);
         CHECK(doc->_readFileCalls == 1);
     }
 
-    // Existing regular file: verify non-nil NSFileWrapper forwarding through
-    // -readFromFileWrapper:ofType:error: -> -readFromData:ofType:error: (using
-    // an in-memory regular-file NSFileWrapper that does not depend on lsd), and
-    // verify -readFromURL:ofType:error: end-to-end when NSFileWrapper -initWithURL:
-    // succeeds (on upd4-shim without lsd, -initWithURL: returns -10813).
+    // Existing regular file: a non-nil NSFileWrapper is forwarded through
+    // -readFromFileWrapper:ofType:error: to -readFromData:ofType:error:, and
+    // -readFromURL:ofType:error: reads the file end to end.
     {
         NSString *existingPath = [dir stringByAppendingPathComponent: @"hello.txt"];
         NSData *expected = [@"hello" dataUsingEncoding: NSUTF8StringEncoding];
@@ -201,26 +208,15 @@ int main(void) {
         CHECK(fdErr == nil && fdDoc->_readDataCalls == 1 && [fdDoc->_lastData isEqualToData: expected]);
 
         NSURL *existingURL = [NSURL fileURLWithPath: existingPath];
-        NSError *probeWrapperError = nil;
-        NSFileWrapper *probeWrapper = [[[NSFileWrapper alloc]
-                initWithURL: existingURL
-                    options: 0
-                      error: &probeWrapperError] autorelease];
-        if (probeWrapper != nil) {
-            WrapperProbeDocument *wdoc = [[[WrapperProbeDocument alloc] init] autorelease];
-            NSError *werr = nil;
-            CHECK([wdoc readFromURL: existingURL ofType: @"public.plain-text" error: &werr]);
-            CHECK(werr == nil && wdoc->_readWrapperCalls == 1 && wdoc->_lastWrapper != nil);
+        WrapperProbeDocument *wdoc = [[[WrapperProbeDocument alloc] init] autorelease];
+        NSError *werr = nil;
+        CHECK([wdoc readFromURL: existingURL ofType: @"public.plain-text" error: &werr]);
+        CHECK(werr == nil && wdoc->_readWrapperCalls == 1 && wdoc->_lastWrapper != nil);
 
-            DataProbeDocument *ddoc = [[[DataProbeDocument alloc] init] autorelease];
-            NSError *derr = nil;
-            CHECK([ddoc readFromURL: existingURL ofType: @"public.plain-text" error: &derr]);
-            CHECK(derr == nil && ddoc->_readDataCalls == 1 && [ddoc->_lastData isEqualToData: expected]);
-        } else {
-            NSError *underlying = [[probeWrapperError userInfo] objectForKey: NSUnderlyingErrorKey];
-            CHECK(probeWrapperError != nil);
-            CHECK([[underlying domain] isEqualToString: NSOSStatusErrorDomain] && [underlying code] == -10813);
-        }
+        DataProbeDocument *ddoc = [[[DataProbeDocument alloc] init] autorelease];
+        NSError *derr = nil;
+        CHECK([ddoc readFromURL: existingURL ofType: @"public.plain-text" error: &derr]);
+        CHECK(derr == nil && ddoc->_readDataCalls == 1 && [ddoc->_lastData isEqualToData: expected]);
     }
 
     [[NSFileManager defaultManager] removeItemAtPath: dir error: NULL];
