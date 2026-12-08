@@ -861,13 +861,21 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self unmap];
 }
 
-// Clients can't restack or focus toplevels; the compositor decides.
+// Clients can't restack or focus toplevels; the compositor decides the stacking. Ordering next to another window of
+// the application is kept in the order the process knows of its windows (-[NSApplication orderedWindows] and
+// +[NSWindow windowNumbersWithOptions:] list that order), as on the other backends.
 - (void) placeAboveWindow: (NSInteger) otherNumber {
     [self ensureMapped];
+    WaylandWindow *other = otherNumber != 0 ? (WaylandWindow *) [WaylandWindow windowWithWindowNumber: otherNumber] : nil;
+    if ([other isKindOfClass: [WaylandWindow class]] && other != self)
+        [_cgsWindow orderToplevelAbove: other->_cgsWindow];
 }
 
 - (void) placeBelowWindow: (NSInteger) otherNumber {
     [self ensureMapped];
+    WaylandWindow *other = otherNumber != 0 ? (WaylandWindow *) [WaylandWindow windowWithWindowNumber: otherNumber] : nil;
+    if ([other isKindOfClass: [WaylandWindow class]] && other != self)
+        [_cgsWindow orderToplevelBelow: other->_cgsWindow];
 }
 
 // Reports to the NSWindow that this window is the compositor's focus (or the key window of a window

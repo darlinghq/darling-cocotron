@@ -22,6 +22,21 @@
 #import <AppKit/NSSplitViewItem.h>
 #import <objc/runtime.h>
 
+@interface NSSplitView (NSSplitViewControllerSupport)
+- (CGFloat) _leadingEdgeOfDividerAtIndex: (NSUInteger) index;
+- (void) _getRoomStart: (CGFloat *) start
+               length0: (CGFloat *) length0
+               length1: (CGFloat *) length1
+    aroundDividerAtIndex: (NSInteger) index;
+@end
+
+@interface NSSplitViewItem (NSSplitViewControllerSupport)
+- (NSView *) _hostView;
+- (NSView *) _existingHostView;
+@end
+
+static const char applyingLimitsKey;
+
 @implementation NSSplitViewController
 
 // Key names follow GNUstep's NSSplitViewController (libs-gui, LGPL-2.1+).
@@ -60,32 +75,34 @@
 // on macOS 26.7.3 and Mac OS X 10.14.4), and applies the limits of the items:
 // the divider after an item cannot move so that the item or its neighbour is thinner than its minimum or thicker than its
 // maximum thickness. A limit that is NSSplitViewItemUnspecifiedDimension (-1) is no limit.
+//
+// The arranged subviews of the split view are the wrappers of the items' views (NSSplitViewItem), so an item is found by its wrapper.
 - (NSSplitViewItem *) _itemOfSubview: (NSView *) view {
     for (NSSplitViewItem *item in _splitViewItems)
-        if ([[[item viewController] view] isEqual: view])
+        if (view != nil && [item _existingHostView] == view)
             return item;
     return nil;
 }
 
+// The limits of an item hold for a collapsed one too: they decide how far the divider has to go before it comes back
+// (NSSplitView). A collapsed neighbour takes no room, so its maximum does not limit the other item.
 - (CGFloat) splitView: (NSSplitView *) splitView
         constrainMinCoordinate: (CGFloat) proposed
                    ofSubviewAt: (NSInteger) index {
     NSArray *subviews = [splitView subviews];
-    BOOL vertical = [splitView isVertical];
 
     if (index < 0 || index + 1 >= (NSInteger) [subviews count])
         return proposed;
 
-    NSView *view = [subviews objectAtIndex: index], *next = [subviews objectAtIndex: index + 1];
-    NSSplitViewItem *item = [self _itemOfSubview: view], *nextItem = [self _itemOfSubview: next];
-    CGFloat start = vertical ? NSMinX([view frame]) : NSMinY([view frame]);
-    CGFloat nextEnd = vertical ? NSMaxX([next frame]) : NSMaxY([next frame]);
-    CGFloat result = proposed;
+    NSSplitViewItem *item = [self _itemOfSubview: [subviews objectAtIndex: index]];
+    NSSplitViewItem *nextItem = [self _itemOfSubview: [subviews objectAtIndex: index + 1]];
+    CGFloat start, length0, length1, result = proposed;
 
-    if (item != nil && ![item isCollapsed] && [item minimumThickness] >= 0)
+    [splitView _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
+    if (item != nil && [item minimumThickness] >= 0)
         result = MAX(result, start + [item minimumThickness]);
     if (nextItem != nil && ![nextItem isCollapsed] && [nextItem maximumThickness] >= 0)
-        result = MAX(result, nextEnd - [splitView dividerThickness] - [nextItem maximumThickness]);
+        result = MAX(result, start + length0 + length1 - [nextItem maximumThickness]);
     return result;
 }
 
@@ -93,21 +110,19 @@
         constrainMaxCoordinate: (CGFloat) proposed
                    ofSubviewAt: (NSInteger) index {
     NSArray *subviews = [splitView subviews];
-    BOOL vertical = [splitView isVertical];
 
     if (index < 0 || index + 1 >= (NSInteger) [subviews count])
         return proposed;
 
-    NSView *view = [subviews objectAtIndex: index], *next = [subviews objectAtIndex: index + 1];
-    NSSplitViewItem *item = [self _itemOfSubview: view], *nextItem = [self _itemOfSubview: next];
-    CGFloat start = vertical ? NSMinX([view frame]) : NSMinY([view frame]);
-    CGFloat nextEnd = vertical ? NSMaxX([next frame]) : NSMaxY([next frame]);
-    CGFloat result = proposed;
+    NSSplitViewItem *item = [self _itemOfSubview: [subviews objectAtIndex: index]];
+    NSSplitViewItem *nextItem = [self _itemOfSubview: [subviews objectAtIndex: index + 1]];
+    CGFloat start, length0, length1, result = proposed;
 
-    if (item != nil && ![item isCollapsed] && [item maximumThickness] >= 0)
+    [splitView _getRoomStart: &start length0: &length0 length1: &length1 aroundDividerAtIndex: index];
+    if (item != nil && [item maximumThickness] >= 0)
         result = MIN(result, start + [item maximumThickness]);
-    if (nextItem != nil && ![nextItem isCollapsed] && [nextItem minimumThickness] >= 0)
-        result = MIN(result, nextEnd - [splitView dividerThickness] - [nextItem minimumThickness]);
+    if (nextItem != nil && [nextItem minimumThickness] >= 0)
+        result = MIN(result, start + length0 + length1 - [nextItem minimumThickness]);
     return result;
 }
 
@@ -116,8 +131,6 @@
 - (NSRect) splitView: (NSSplitView *) splitView additionalEffectiveRectOfDividerAtIndex: (NSInteger) index {
     return NSZeroRect;
 }
-
-static const char applyingLimitsKey;
 
 // A layout pass (a resize of the window, adding an item) splits the space between the items without looking at their limits, so
 // once it is done every divider is put back where it is: setPosition:ofDividerAtIndex: clamps it to the limits above. The divider
@@ -131,18 +144,38 @@ static const char applyingLimitsKey;
         return;
 
     NSArray *subviews = [splitView subviews];
-    BOOL vertical = [splitView isVertical];
     NSInteger pass, i;
 
     objc_setAssociatedObject(self, &applyingLimitsKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // A subview the split view collapsed (a divider dragged past its minimum) is a collapsed item: the wrapper tells its item
+    // when it is hidden (NSSplitViewItem)
+    // Putting the dividers back never collapses or expands an item (canCollapse is NO meanwhile)
     for (pass = 0; pass < 2; pass++)
         for (i = 0; i + 1 < (NSInteger) [subviews count]; i++) {
-            NSRect frame = [[subviews objectAtIndex: i] frame];
-
-            [splitView setPosition: vertical ? NSMaxX(frame) : NSMaxY(frame) ofDividerAtIndex: (int) i];
+            // A collapsed neighbour takes no room, so there is nothing to put back; and setPosition: would expand it
+            if (![splitView isSubviewCollapsed: [subviews objectAtIndex: i]] &&
+                ![splitView isSubviewCollapsed: [subviews objectAtIndex: i + 1]])
+                [splitView setPosition: [splitView _leadingEdgeOfDividerAtIndex: i] ofDividerAtIndex: (int) i];
             subviews = [splitView subviews];
         }
     objc_setAssociatedObject(self, &applyingLimitsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// The items that can collapse do so when the divider is dragged past their minimum (NSSplitView); an item's canCollapse
+// says which.
+- (BOOL) splitView: (NSSplitView *) splitView canCollapseSubview: (NSView *) subview {
+    if ([objc_getAssociatedObject(self, &applyingLimitsKey) boolValue])
+        return NO;
+    return [[self _itemOfSubview: subview] canCollapse];
+}
+
+// Collapses the first sidebar item, or brings it back.
+- (void) toggleSidebar: (id) sender {
+    for (NSSplitViewItem *item in _splitViewItems)
+        if ([item behavior] == NSSplitViewItemBehaviorSidebar) {
+            [item setCollapsed: ![item isCollapsed]];
+            return;
+        }
 }
 
 - (void) setSplitView: (NSSplitView *) splitView {
@@ -172,15 +205,18 @@ static const char applyingLimitsKey;
     [self insertSplitViewItem: item atIndex: [_splitViewItems count]];
 }
 
+// Adds the wrapper of the item's view to the split view, after the wrapper of the previous item. The wrapper of a collapsed item
+// starts hidden.
 - (void) _addViewOfItemAtIndex: (NSUInteger) index {
     NSSplitView *splitView = [self splitView];
-    NSView *view = [[[_splitViewItems objectAtIndex: index] viewController] view];
-    NSView *previous = index == 0 ? nil
-            : [[[_splitViewItems objectAtIndex: index - 1] viewController] view];
+    NSSplitViewItem *item = [_splitViewItems objectAtIndex: index];
+    NSView *view = [item _hostView];
+    NSView *previous = index == 0 ? nil : [[_splitViewItems objectAtIndex: index - 1] _existingHostView];
 
     if (view == nil)
         return;
     [view removeFromSuperview];
+    [view setHidden: [item isCollapsed]];
     [splitView addSubview: view
                positioned: previous ? NSWindowAbove : NSWindowBelow
                relativeTo: previous];
@@ -225,7 +261,7 @@ static const char applyingLimitsKey;
 
     [item retain];
     if (_view != nil) {
-        [[[item viewController] view] removeFromSuperview];
+        [[item _existingHostView] removeFromSuperview];
         [[self splitView] adjustSubviews];
     }
     [_splitViewItems removeObjectAtIndex: index];

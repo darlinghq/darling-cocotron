@@ -85,9 +85,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 // What the toolbar shows for the group: the view the application set, else the control the group made.
-// Black-box observation on macOS 26.1 (tier 2; probe p39, section C, a factory group of two images): the -view is nil,
-// also after -setSubitems: and -copy, and it does not respond to image, tag or isEnabled; so the control is the
-// toolbar's own, never the group's -view. Test: appkit-toolbaritemgroup-segments.
+// Black-box observation on macOS 26.1 and 26.7.3 (tier 2, a factory group of two images): the -view is nil, also after
+// -setSubitems: and -copy, and it does not respond to image, tag or isEnabled; so the control is the toolbar's own,
+// never the group's -view. Test: appkit-toolbaritemgroup-segments.
 - (NSView *) _contentView {
     NSView *view = [self view];
 
@@ -95,8 +95,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 // QUIRK: a factory group answers tag -1 whatever -setTag: was sent; its image and enabled state are its own, and
-// -setEnabled: does not reach its subitems. Not documented. Evidence: black-box observation on macOS 26.1 (tier 2;
-// probe p39, section C): initial tag -1, enabled 1; after setEnabled:NO setTag:7 setImage: tag -1, enabled 0, image
+// -setEnabled: does not reach its subitems. Not documented. Evidence: black-box observation on macOS 26.1 and 26.7.3
+// (tier 2): initial tag -1, enabled 1; after setEnabled:NO setTag:7 setImage: tag -1, enabled 0, image
 // not nil, subitem 0 still enabled; enabled stays 0 after setSubitems:; a copy is enabled again with tag -1.
 // Not observed: the same for a plain group or a plain item. Test: appkit-toolbaritemgroup-segments.
 - (NSInteger) tag {

@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
 #import <Foundation/NSDictionary.h>
 
+#if __BLOCKS__
 @interface _NSAlertCompletionHandler : NSObject {
     void (^completionHandler)(NSModalResponse returnCode);
 }
@@ -47,13 +48,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation _NSAlertCompletionHandler
 
-#if __BLOCKS__
 - (id) initWithBlock: (void (^)(NSModalResponse returnCode)) handler {
     self = [super init];
     completionHandler = [handler copy];
     return self;
 }
-#endif /* __BLOCKS__ */
 
 - (void) alertDidEnd: (NSAlert *) alert
           returnCode: (NSModalResponse) returnCode
@@ -71,6 +70,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 @end
+#endif /* __BLOCKS__ */
+
+// Gives the buttons in range one size, the largest any of them needs with the given margin at each side of its
+// title, but not less than minimum; returns it.
+static NSSize sizeButtonRange(NSArray *buttons, NSRange range, NSStringDrawer *drawer, CGFloat margin,
+                              NSSize minimum)
+{
+    NSSize result = minimum;
+    NSUInteger end = NSMaxRange(range);
+    for (NSUInteger idx = range.location; idx < end; idx++) {
+        NSButton *check = [buttons objectAtIndex: idx];
+        NSAttributedString *title = [check attributedTitle];
+        NSSize size = [drawer sizeOfAttributedString: title inSize: NSZeroSize];
+        NSEdgeInsets insets = [check alignmentRectInsets];
+        CGFloat minHeight = MAX(size.height + insets.top + insets.bottom,
+                                [[check cell] cellSize].height);
+
+        result.width = MAX(size.width + margin * 2, result.width);
+        result.height = MAX(minHeight, result.height);
+    }
+    for (NSUInteger idx = range.location; idx < end; idx++)
+        [[buttons objectAtIndex: idx] setFrameSize: result];
+    return result;
+}
 
 @implementation NSAlert
 
@@ -360,30 +383,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSSize otherButtonSize = okCancelButtonSize;
     NSSize allButtonsSize = NSZeroSize;
 
-    // Size the buttons, reserving room for rounded bezel alignment insets.
-    NSSize (^sizeButtonRange)(NSRange) = ^(NSRange range) {
-        NSSize result = okCancelButtonSize;
-        NSUInteger end = NSMaxRange(range);
-        for (NSUInteger idx = range.location; idx < end; idx++) {
-            NSButton *check = [_buttons objectAtIndex: idx];
-            NSAttributedString *title = [check attributedTitle];
-            NSSize size = [drawer sizeOfAttributedString: title inSize: NSZeroSize];
-            NSEdgeInsets insets = [check alignmentRectInsets];
-            CGFloat minHeight = MAX(size.height + insets.top + insets.bottom,
-                                    [[check cell] cellSize].height);
-
-            result.width = MAX(size.width + BUTTON_MARGIN * 2, result.width);
-            result.height = MAX(minHeight, result.height);
-        }
-        for (NSUInteger idx = range.location; idx < end; idx++)
-            [[_buttons objectAtIndex: idx] setFrameSize: result];
-        return result;
-    };
-
+    // Size the buttons, reserving room for rounded bezel alignment insets. Both groups start from the minimum size.
+    NSSize minimumButtonSize = okCancelButtonSize;
     if (count > 0)
-        okCancelButtonSize = sizeButtonRange(NSMakeRange(0, MIN(count, (NSUInteger) 2)));
+        okCancelButtonSize = sizeButtonRange(_buttons, NSMakeRange(0, MIN(count, (NSUInteger) 2)), drawer,
+                                             BUTTON_MARGIN, minimumButtonSize);
     if (count > 2)
-        otherButtonSize = sizeButtonRange(NSMakeRange(2, count - 2));
+        otherButtonSize = sizeButtonRange(_buttons, NSMakeRange(2, count - 2), drawer, BUTTON_MARGIN,
+                                          minimumButtonSize);
 
     for (i = 0; i < count; i++) {
         NSButton *button = [_buttons objectAtIndex: i];

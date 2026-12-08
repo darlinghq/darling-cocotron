@@ -195,6 +195,23 @@ bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known)
 	return down;
 }
 
+// ORs the keys of the table into a bitmap of 256 bits (bit n of the map, from the lowest bit of the first byte, is
+// the key code n). The bytes are made by shifts, so the bitmap is the same on little and big endian hosts.
+void _CGEventStateKeyBitmap(int32_t tableId, uint8_t bitmap[32])
+{
+	pthread_mutex_lock(&g_tablesLock);
+
+	StateTable* t = findTableLocked(tableId);
+
+	if (t)
+	{
+		for (int i = 0; i < 32; i++)
+			bitmap[i] |= (uint8_t) (t->keys[i / 8] >> ((i % 8) * 8));
+	}
+
+	pthread_mutex_unlock(&g_tablesLock);
+}
+
 bool _CGEventStateButtonDown(int32_t tableId, CGMouseButton button, bool* known)
 {
 	bool down = false;
@@ -420,6 +437,16 @@ bool CGEventSourceKeyState(CGEventSourceStateID stateID, CGKeyCode key) {
     if (_CGEventStateKeyDown(stateID, key, NULL))
         return true;
     return [connection isKeyDown: key];
+}
+
+// All the keys at once: what CGEventSourceKeyState() says for every key code from 0 to 255, in one question to the
+// window system and one look at the tables instead of a question for each key.
+void _CGEventSourceGetKeyBitmap(CGEventSourceStateID stateID, uint8_t bitmap[32]) {
+    CGSConnection *connection = hardwareStateConnection(stateID);
+
+    memset(bitmap, 0, 32);
+    _CGEventStateKeyBitmap(stateID, bitmap);
+    [connection addKeysDownToBitmap: bitmap];
 }
 
 bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {

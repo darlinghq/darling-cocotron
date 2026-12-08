@@ -296,6 +296,8 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         // The blend function left by the last fill may be a plain copy (opaque paint): pick it for this paint.
         O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);
 
+        BOOL invisible = gState->_textDrawingMode == kO2TextInvisible;
+
         for (i = 0; i < count; i++) {
             // Glyph origin on the pixel grid plus the fractional offset the
             // bitmap is rendered at; without subpixel positioning the origin
@@ -312,7 +314,8 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
             }
             NSInteger originY = (NSInteger) floor(point.y + 0.5);
 
-            O2FreeTypeCachedGlyph *cached =
+            // Invisible text only advances the text position, as when text is measured.
+            O2FreeTypeCachedGlyph *cached = invisible ? nil :
                     [font rasterizeGlyph: glyphs[i]
                                pointSize: fontSize.height
                                   matrix: matrix

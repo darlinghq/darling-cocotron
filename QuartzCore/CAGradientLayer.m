@@ -29,6 +29,12 @@ NSString *const kCAGradientLayerAxial = @"axial";
 NSString *const kCAGradientLayerRadial = @"radial";
 NSString *const kCAGradientLayerConic = @"conic";
 
+// SPI defined below, read when a layer is copied
+@interface CAGradientLayer ()
+- (CGColorSpaceRef) colorSpace;
+- (NSArray *) interpolations;
+@end
+
 @implementation CAGradientLayer
 
 - (void) _setGradientDefaults {
@@ -57,14 +63,14 @@ NSString *const kCAGradientLayerConic = @"conic";
             NS_EXTRA(CAGradientLayer, self)->_endPoint = NS_EXTRA(CAGradientLayer, other)->_endPoint;
             [NS_EXTRA(CAGradientLayer, self)->_type release];
             NS_EXTRA(CAGradientLayer, self)->_type = [NS_EXTRA(CAGradientLayer, other)->_type copy];
-            @autoreleasepool {
-                CGColorSpaceRef otherSpace = [other colorSpace];
-                if (otherSpace != NULL)
-                    objc_setAssociatedObject(self, &gradientColorSpaceKey, (id) otherSpace, OBJC_ASSOCIATION_RETAIN);
-                NSArray *otherInterpolations = [other interpolations];
-                if (otherInterpolations != nil)
-                    objc_setAssociatedObject(self, &gradientInterpolationsKey, otherInterpolations, OBJC_ASSOCIATION_COPY);
-            }
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+            CGColorSpaceRef otherSpace = [other colorSpace];
+            if (otherSpace != NULL)
+                objc_setAssociatedObject(self, &gradientColorSpaceKey, (id) otherSpace, OBJC_ASSOCIATION_RETAIN);
+            NSArray *otherInterpolations = [other interpolations];
+            if (otherInterpolations != nil)
+                objc_setAssociatedObject(self, &gradientInterpolationsKey, otherInterpolations, OBJC_ASSOCIATION_COPY);
+            [pool drain];
         }
     }
     return self;

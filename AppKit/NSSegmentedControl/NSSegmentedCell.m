@@ -228,6 +228,21 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     [[_segments objectAtIndex: segment] setShowsMenuIndicator: flag];
 }
 
+// QUIRK: not in the public headers or documentation. -setAccessibilityLabel:forSegment: was observed at run time, sent to
+// the cell of the segmented control that a SwiftUI segmented Picker creates (see
+// tests/appkit-segmented-cell-accessibility-label.m); its meaning is inferred from the name. NSSegmentedCell answers it,
+// and its getter -accessibilityLabelForSegment:, on macOS 26.7.3 and 10.14.4 (class method lists, tier 2). The label is
+// only stored, per segment; nothing reads it for accessibility yet. A segment without a label answers nil, as on
+// 10.14.4 (macOS 26.7.3 answers the segment's visible label then, and an index out of range raises nothing there; 10.14.4
+// crashes for it); the older behaviour is followed.
+- (void) setAccessibilityLabel: (NSString *) label forSegment: (NSInteger) segment {
+    [[_segments objectAtIndex: segment] setAccessibilityLabel: label];
+}
+
+- (NSString *) accessibilityLabelForSegment: (NSInteger) segment {
+    return [[_segments objectAtIndex: segment] accessibilityLabel];
+}
+
 - (void) setToolTip: (NSString *) string forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setToolTip: string];
 }

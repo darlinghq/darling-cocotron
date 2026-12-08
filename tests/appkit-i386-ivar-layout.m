@@ -12,10 +12,19 @@
 // The expected values are what Mac OS X 10.14.4 reports for the same classes
 // through the public runtime API (class_getInstanceSize, class_copyIvarList,
 // ivar_getOffset; black-box observation, i386). The layout checks only run on
-// the legacy ABI; the extra-state accessors at the end run everywhere.
+// the legacy ABI; the extra-state accessors at the end run everywhere except
+// on ppc.
+//
+// The PowerPC slice is on the same fragile runtime, and the same table applies
+// to it: Objective-C instance variables follow the isa pointer, so even with
+// the PowerPC rule that a double after the first member of a structure is
+// 4-aligned, the offsets and sizes are those of i386. On ppc the test is built
+// with the GCC toolchain (no Blocks, no literals, no @autoreleasepool) and the
+// state check is left out because it uses API of newer AppKit releases.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int failures;
@@ -249,6 +258,7 @@ static void checkLayout(void) {
 }
 #endif
 
+#ifndef __ppc__
 // Classes that keep state beyond Apple's footprint in side storage must still
 // hold it per object.
 static void checkExtraState(void) {
@@ -312,13 +322,21 @@ static void checkExtraState(void) {
     [style release];
 }
 
+#endif
+
 int main(void) {
+#ifdef __ppc__
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    checkLayout();
+    [pool release];
+#else
     @autoreleasepool {
 #if !__LP64__
         checkLayout();
 #endif
         checkExtraState();
     }
+#endif
     if (failures != 0)
         return 1;
     printf("OK\n");

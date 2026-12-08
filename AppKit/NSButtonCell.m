@@ -65,6 +65,16 @@ static BOOL _isDarkDrawingAppearance(void) {
     return [appName isEqualToString: NSAppearanceNameDarkAqua];
 }
 
+// the path of the box of a check box or radio button, see _focusRingPathWithFrame:inView:
+static char toggleFocusRingPathKey;
+
+@interface NSButtonCell ()
+- (void) _applyDefaultHighlightingAndRepeat;
+- (NSColor *) _templateImageColor;
+- (void) _applyStockButtonMetricsToSize: (NSSize *) size titleWidth: (CGFloat) titleWidth;
+- (NSEdgeInsets) _toggleAlignmentInsets;
+@end
+
 @implementation NSButtonCell
 
 + (BOOL) prefersTrackingUntilMouseUp {
@@ -2208,7 +2218,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
 // The ring of a bordered button follows its bezel, the one of a check box or radio button the box (recorded when
 // the box is drawn, see drawImage:withFrame:inView:). The bezel of a rounded-style button is its adjusted frame
 // without the row of shadow below it.
-static char toggleFocusRingPathKey;
 
 - (NSBezierPath *) _focusRingPathWithFrame: (NSRect) frame inView: (NSView *) controlView {
     NSBezierPath *toggle = objc_getAssociatedObject(self, &toggleFocusRingPathKey);

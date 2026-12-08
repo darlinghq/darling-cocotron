@@ -23,7 +23,7 @@
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSWindow.h>
 
-@class NSViewController;
+@class NSView, NSViewController;
 
 typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
     NSSplitViewItemBehaviorDefault,
@@ -57,6 +57,7 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
     BOOL _allowsFullHeightLayout;
     NSTitlebarSeparatorStyle _titlebarSeparatorStyle;
     BOOL _automaticallyAdjustsSafeAreaInsets;
+    NSView *_hostView;
     NS_EXTRA_IVARS_END(NSSplitViewItem)
 }
 
@@ -71,7 +72,9 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
 @property(readonly) NSSplitViewItemBehavior behavior;
 
 @property(retain) NSViewController *viewController;
-// Stored only: the split view doesn't hide or resize a collapsed item's view.
+// The item's own state. The item's view sits in a wrapper view that is the arranged subview of the split view
+// (the controller adds the wrapper, not the view). Collapsing hides that wrapper and the split view lays out
+// without it; the item's view itself is not hidden, and hiding the item's view does not collapse the item.
 @property(getter=isCollapsed) BOOL collapsed;
 @property BOOL canCollapse;
 @property NSLayoutPriority holdingPriority;

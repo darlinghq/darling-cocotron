@@ -139,6 +139,12 @@ static const char NSScrollViewMotionKey;
 }
 @end
 
+@interface NSScrollView ()
++ (NSSize) _frameSizeForContentSize: (NSSize) contentSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
++ (CGFloat) _legacyThicknessOfScrollerClass: (Class) scrollerClass controlSize: (NSControlSize) controlSize scrollerStyle: (NSScrollerStyle) scrollerStyle;
++ (NSSize) _contentSizeForFrameSize: (NSSize) frameSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
+@end
+
 @implementation NSScrollView
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, horizontalScrollElasticity, _horizontalScrollElasticity, NSScrollElasticity, horizontalScrollElasticity, setHorizontalScrollElasticity:)

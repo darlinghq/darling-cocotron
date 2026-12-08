@@ -51,6 +51,8 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPicker =
 @implementation NSTouchBarItem
 
 @synthesize identifier = _identifier;
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSTouchBarItem, visibilityPriority, _visibilityPriority,
+                           NSTouchBarItemPriority, visibilityPriority, setVisibilityPriority:)
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
 {
@@ -70,6 +72,7 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPicker =
 
 - (void) dealloc {
     [_identifier release];
+    NS_EXTRA_FREE(NSTouchBarItem, self);
     [super dealloc];
 }
 

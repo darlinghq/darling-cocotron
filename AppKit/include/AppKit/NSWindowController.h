@@ -60,15 +60,14 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nullable, nonatomic, retain) NSWindow *window;
 @property (nullable, retain) NSViewController *contentViewController;
 
-- (BOOL) isWindowLoaded;
+@property(readonly, getter=isWindowLoaded) BOOL windowLoaded;
 - (void) loadWindow;
 - (void) windowWillLoad;
 - (void) windowDidLoad;
 
 - (void) showWindow: (nullable id) sender;
 
-- (void) setDocument: (null_unspecified NSDocument *) document;
-- (nullable id) document;
+@property(nullable, assign) id document;
 - (void) setDocumentEdited: (BOOL) flag;
 
 - (void) close;

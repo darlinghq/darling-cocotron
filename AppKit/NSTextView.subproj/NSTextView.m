@@ -2673,13 +2673,31 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         }
     } else {
         // Use the font at the selection point and check if the selection is
-        // using any other font
-        NSRange effectiveRange;
-        NSFont *font = [NS_EXTRA(NSTextView, self)->_textStorage attribute: NSFontAttributeName
-                                       atIndex: selectedRange.location
-                                effectiveRange: &effectiveRange];
-        BOOL isMultiple =
-                NSMaxRange(effectiveRange) < NSMaxRange(selectedRange);
+        // using any other font. Runs that only differ in other attributes
+        // (underline, colour, ...) are not another font, and a run without a
+        // font attribute uses the view's font.
+        NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+        NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
+        NSRange effectiveRange = NSMakeRange(0, 0);
+        NSFont *font = [storage attribute: NSFontAttributeName
+                                  atIndex: selectedRange.location
+                    longestEffectiveRange: &effectiveRange
+                                  inRange: selectedRange];
+        if (font == nil)
+            font = defaultFont;
+        BOOL isMultiple = NO;
+        NSUInteger position = NSMaxRange(effectiveRange);
+        while (isMultiple == NO && position < NSMaxRange(selectedRange)) {
+            NSFont *other = [storage attribute: NSFontAttributeName
+                                       atIndex: position
+                         longestEffectiveRange: &effectiveRange
+                                       inRange: selectedRange];
+            if (other == nil)
+                other = defaultFont;
+            if (other != font && [other isEqual: font] == NO)
+                isMultiple = YES;
+            position = NSMaxRange(effectiveRange);
+        }
         if (font) {
             [[NSFontManager sharedFontManager] setSelectedFont: font
                                                     isMultiple: isMultiple];
@@ -3207,16 +3225,19 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
             // Convert before editing, so that nothing is recorded for undo or reported when no run converts.
             NSMutableArray *changes = [NSMutableArray array];
-            [NS_EXTRA(NSTextView, self)->_textStorage
-                    enumerateAttribute: NSFontAttributeName
-                               inRange: range
-                               options: 0
-                            usingBlock: ^(id value, NSRange runRange, BOOL *stop) {
-                                NSFont *font = [sender convertFont: value];
-                                if (font) {
-                                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
-                                }
-                            }];
+            NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+            for (NSUInteger location = range.location; location < NSMaxRange(range);) {
+                NSRange runRange;
+                id value = [storage attribute: NSFontAttributeName
+                                      atIndex: location
+                        longestEffectiveRange: &runRange
+                                      inRange: range];
+                NSFont *font = [sender convertFont: value];
+                if (font) {
+                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
+                }
+                location = NSMaxRange(runRange);
+            }
 
             if ([changes count] > 0) {
                 // One undo step for the whole change.
@@ -3956,7 +3977,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     else if ([item action] == @selector(paste:))
         return NS_EXTRA(NSTextView, self)->_isEditable;
     else if ([item action] == @selector(selectAll:))
-        return NS_EXTRA(NSTextView, self)->_isSelectable && [NS_EXTRA(NSTextView, self)->_textStorage length] > 0;
+        // Enabled in a selectable view whether or not it holds text; disabled in one that is not selectable (observed on
+        // macOS 26.1, mac probe p32-selectall-validation.m, run output sections 1, 3, 5 and 6: an empty plain view and an
+        // empty field editor answer YES, a view that is neither editable nor selectable answers NO).
+        // Test: appkit-textview-selection-commands, appkit-field-editor-select-all (empty_field)
+        return NS_EXTRA(NSTextView, self)->_isSelectable;
     else if ([item action] == @selector(undo:))
         return NS_EXTRA(NSTextView, self)->_allowsUndo ? [[self undoManager] canUndo] : NO;
     else if ([item action] == @selector(redo:))

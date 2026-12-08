@@ -570,7 +570,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // and has a tabbing identifier of its own or prefers tabs.
 @property(nullable, nonatomic, readonly) NSWindowTabGroup *tabGroup;
 
-@property(nullable, nonatomic, weak) id windowController;
+@property(nullable, nonatomic, weak) __kindof NSWindowController *windowController;
 - (null_unspecified NSArray *) drawers;
 
 @property(nonatomic, readonly) NSInteger windowNumber;
@@ -845,6 +845,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (void) window: (NSWindow *) window didDecodeRestorableState: (NSCoder *) state;
 
 - (null_unspecified CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame;
+// Puts the native subwindows of the views (layer-backed views and OpenGL views) in the order of the views, as the
+// window system would draw the views.
+- (void) _restackSubWindows;
 
 @end
 

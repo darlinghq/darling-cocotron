@@ -236,7 +236,7 @@ extern NSSize _NSToolbarIconSizeSmall;
     NS_EXTRA(NSToolbarItem, self)->_minSize = NSZeroSize;
     NS_EXTRA(NSToolbarItem, self)->_maxSize = NSZeroSize;
     NS_EXTRA(NSToolbarItem, self)->_visibilityPriority = NSToolbarItemVisibilityPriorityStandard;
-    NS_EXTRA(NSToolbarItem, self)->_autovalidates = NO;
+    NS_EXTRA(NSToolbarItem, self)->_autovalidates = YES;
     NS_EXTRA(NSToolbarItem, self)->_isEnabled = YES;
     NS_EXTRA(NSToolbarItem, self)->_badge = nil;
     [self _configureAsStandardItemIfNeeded];
@@ -588,14 +588,20 @@ static NSView *copyToolbarItemView(NSView *view) {
 - (void) validate {
     BOOL enabled = NO;
 
+    // Views can be arbitrarily complex - so let's not try to figure out
+    // what they want. Apple docs say validating an item with a custom view is
+    // the job of a subclass overriding this method. The view's own action and
+    // target (-action and -target forward to it) don't make the item validated
+    // by the responder chain either.
+    if ([self view] != nil)
+        return;
+
     id target = [NSApp targetForAction: [self action]
                                     to: [self target]
                                   from: nil];
 
     if ([self action] == nil && [self _contentView] != nil) {
-        // Views can be arbitrarily complex - so let's not try to figure out
-        // what they want. Apple docs say use a subclass to do more
-        // sophisticated validation in this case.
+        // A group shown as its own control, with no action of its own, has nothing to validate against.
         enabled = YES;
     } else if ((target == nil) || ![target respondsToSelector: [self action]]) {
         enabled = NO;

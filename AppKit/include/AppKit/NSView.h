@@ -111,6 +111,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
     CALayer *_layer;
     NS_LEGACY_IVAR_PAD(_NSViewReserved2, 12)
     NS_EXTRA_IVARS_BEGIN(NSView)
+        NSMutableArray *_pendingDecodedConstraints;
         NSMenu *_menu;
         NSView *_nextKeyView;
         NSView *_previousKeyView;
@@ -174,6 +175,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSMutableArray *_constraints;
 
         BOOL _needsLayout;
+        BOOL _hasDescendantNeedsLayout;
         BOOL _needsUpdateConstraints;
         BOOL _clipsToBounds;
         BOOL _hasPreparedContentRect;
@@ -202,6 +204,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         BOOL _hasFrameTransform;
         // Set by -setMaskView:.
         NSView *_maskView;
+        // Whether -invalidateIntrinsicContentSize is the only reason for _needsUpdateConstraints.
+        BOOL _updateOnlyForIntrinsicSize;
     NS_EXTRA_IVARS_END(NSView)
 }
 
@@ -679,8 +683,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
 
 @interface NSView (NSViewSafeAreas)
 
-// No view has a safe area of its own here: the insets are the additional
-// insets and the rect is the bounds inside them.
+// The insets are what the superview's safe area leaves out of the view plus the additional insets; the rect is the
+// bounds inside them.
 @property(readonly) NSEdgeInsets safeAreaInsets;
 @property NSEdgeInsets additionalSafeAreaInsets;
 @property(readonly) NSRect safeAreaRect;

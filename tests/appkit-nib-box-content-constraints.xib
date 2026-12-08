@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="24105" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none" useAutolayout="YES">
+    <dependencies>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="24105" />
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0" />
+    </dependencies>
+    <objects>
+        <customObject id="-2" userLabel="File's Owner" customClass="NSObject">
+            <connections>
+                <outlet property="sideBox" destination="201641" id="201660" />
+                <outlet property="sideView" destination="200779" id="200818" />
+                <outlet property="sideViewRightEdgeConstraint" destination="201698" id="201757" />
+                <outlet property="window" destination="21" id="200725" />
+            </connections>
+        </customObject>
+        <customObject id="-1" userLabel="First Responder" customClass="FirstResponder" />
+        <customObject id="-3" userLabel="Application" customClass="NSObject" />
+        <window title="Window" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" visibleAtLaunch="NO" animationBehavior="default" id="21" userLabel="Window">
+            <windowStyleMask key="styleMask" titled="YES" closable="YES" miniaturizable="YES" resizable="YES" />
+            <windowCollectionBehavior key="collectionBehavior" fullScreenPrimary="YES" />
+            <windowPositionMask key="initialPositionMask" leftStrut="YES" topStrut="YES" />
+            <rect key="contentRect" x="5" y="44" width="971" height="680" />
+            <rect key="screenRect" x="0.0" y="0.0" width="2560" height="1409" />
+            <value key="minSize" type="size" width="500" height="500" />
+            <view key="contentView" autoresizesSubviews="NO" id="2">
+                <rect key="frame" x="0.0" y="0.0" width="971" height="680" />
+                <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                <subviews>
+                    <customView autoresizesSubviews="NO" translatesAutoresizingMaskIntoConstraints="NO" id="196">
+                        <rect key="frame" x="0.0" y="0.0" width="741" height="680" />
+                        
+                    </customView>
+                    <box autoresizesSubviews="NO" borderType="none" title="Box" titlePosition="noTitle" translatesAutoresizingMaskIntoConstraints="NO" id="201641" userLabel="Side Box">
+                        <rect key="frame" x="741" y="0.0" width="230" height="680" />
+                        <view key="contentView" id="TNk-HX-YnA">
+                            <rect key="frame" x="0.0" y="0.0" width="230" height="680" />
+                            <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES" />
+                            <subviews>
+                                <view autoresizesSubviews="NO" translatesAutoresizingMaskIntoConstraints="NO" id="200779" customClass="NSBox">
+                                    <rect key="frame" x="0.0" y="0.0" width="230" height="680" />
+                                    <constraints>
+                                        <constraint firstAttribute="width" relation="greaterThanOrEqual" constant="230" id="201616" />
+                                    </constraints>
+                                    <accessibility description="Side" />
+                                    
+                                </view>
+                            </subviews>
+                        </view>
+                        <constraints>
+                            <constraint firstItem="200779" firstAttribute="leading" secondItem="201641" secondAttribute="leading" id="6gd-d7-FCN" />
+                            <constraint firstAttribute="trailing" secondItem="200779" secondAttribute="trailing" id="DDg-5K-aYa" />
+                            <constraint firstItem="200779" firstAttribute="top" secondItem="201641" secondAttribute="top" id="NaR-Sw-nB6" />
+                            <constraint firstAttribute="bottom" secondItem="200779" secondAttribute="bottom" id="mTo-VL-GES" />
+                        </constraints>
+                    </box>
+                </subviews>
+                <constraints>
+                    <constraint firstAttribute="bottom" secondItem="201641" secondAttribute="bottom" id="201658" />
+                    <constraint firstItem="201641" firstAttribute="trailing" secondItem="2" secondAttribute="trailing" id="201698" />
+                    <constraint firstItem="201641" firstAttribute="leading" secondItem="196" secondAttribute="trailing" id="201699" />
+                    <constraint firstItem="201641" firstAttribute="top" secondItem="2" secondAttribute="top" id="201713" />
+                    <constraint firstItem="196" firstAttribute="leading" secondItem="2" secondAttribute="leading" id="201745" />
+                    <constraint firstItem="196" firstAttribute="top" secondItem="2" secondAttribute="top" id="201747" />
+                    <constraint firstItem="196" firstAttribute="bottom" secondItem="2" secondAttribute="bottom" id="201753" />
+                    <constraint firstItem="196" firstAttribute="centerY" secondItem="2" secondAttribute="centerY" id="tfa-lY-ihj" />
+                    </constraints>
+            </view>
+            <connections>
+                <outlet property="delegate" destination="-2" id="200939" />
+                <outlet property="initialFirstResponder" destination="196" id="200956" />
+            </connections>
+            
+        </window>
+    </objects>
+</document>
