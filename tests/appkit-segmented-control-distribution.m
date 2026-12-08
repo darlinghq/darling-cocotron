@@ -1,6 +1,7 @@
 // NSSegmentedControl has the public property segmentDistribution (macOS 10.13): it reads back the value set, starts
-// at NSSegmentDistributionFit (0), a control with segments accepts every NSSegmentDistribution value, and the value
-// survives changing the segment count. The documentation gives no default; Fit is the first value. Not verified on macOS.
+// at NSSegmentDistributionFill (the public header comment says "Defaults to NSSegmentDistributionFill on 10.13"; a
+// new control answers 1 on macOS 26.7.3 and 10.14.4 as well), a control with segments accepts every
+// NSSegmentDistribution value, and the value survives changing the segment count.
 // The property is reached through the runtime (selectors checked, objc_msgSend) so that this file also builds and
 // reports FAIL, not a compile error, against an AppKit without it.
 #import <AppKit/AppKit.h>
@@ -26,7 +27,7 @@ int main(void)
             fprintf(stderr, "FAIL: segmentDistribution is missing\n");
             return 1;
         }
-        CHECK(((GetFn) objc_msgSend)(control, getter) == 0);
+        CHECK(((GetFn) objc_msgSend)(control, getter) == NSSegmentDistributionFill);
         for (NSInteger value = 3; value >= 0; value--) {
             ((SetFn) objc_msgSend)(control, setter, value);
             CHECK(((GetFn) objc_msgSend)(control, getter) == value);
@@ -47,7 +48,9 @@ int main(void)
         CHECK([control borderShape] == NSControlBorderShapeCapsule);
         // another control keeps its own value
         NSSegmentedControl *other = [[NSSegmentedControl alloc] initWithFrame: NSMakeRect(0, 0, 200, 24)];
-        CHECK(((GetFn) objc_msgSend)(other, getter) == NSSegmentDistributionFit);
+        CHECK(((GetFn) objc_msgSend)(other, getter) == NSSegmentDistributionFill);
+        [other setSegmentCount: 2];
+        CHECK(((GetFn) objc_msgSend)(other, getter) == NSSegmentDistributionFill);
     }
     if (failures == 0) {
         printf("PASS\n");

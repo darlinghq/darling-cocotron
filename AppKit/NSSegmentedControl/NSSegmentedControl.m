@@ -42,21 +42,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
-// QUIRK: the distribution is stored and read back, it does not change how the segments are laid out (every
-// value draws like NSSegmentDistributionFit). The documentation lists the property (macOS 10.13) and the four
-// values (Fit, Fill, FillEqually, FillProportionally) without a default or a description; the default here is
-// Fit (0). Not verified against macOS. Test: tests/appkit-segmented-control-distribution.m
+// The distribution is stored and read back; it does not change how the segments are laid out yet (every value
+// draws like the default). The public header documents the default as NSSegmentDistributionFill on 10.13 (a new
+// control answers it on macOS 26.7.3 and 10.14.4), so the stored number is the distribution minus Fill: a control
+// whose extra state was never written answers the default.
+// Test: tests/appkit-segmented-control-distribution.m
 - (NSSegmentDistribution) segmentDistribution
 {
     @synchronized(self) {
-        return (NSSegmentDistribution) NS_EXTRA(NSControl, self)->_segmentDistribution;
+        return (NSSegmentDistribution) (NS_EXTRA(NSControl, self)->_segmentDistributionFromFill + NSSegmentDistributionFill);
     }
 }
 
 - (void) setSegmentDistribution: (NSSegmentDistribution) value
 {
     @synchronized(self) {
-        NS_EXTRA(NSControl, self)->_segmentDistribution = value;
+        NS_EXTRA(NSControl, self)->_segmentDistributionFromFill = value - NSSegmentDistributionFill;
     }
 }
 
