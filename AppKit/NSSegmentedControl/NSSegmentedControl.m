@@ -42,6 +42,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// The distribution is stored and read back; it does not change how the segments are laid out yet (every value
+// draws like the default). The public header documents the default as NSSegmentDistributionFill on 10.13 (a new
+// control answers it on macOS 26.7.3 and 10.14.4), so the stored number is the distribution minus Fill: a control
+// whose extra state was never written answers the default.
+// Test: tests/appkit-segmented-control-distribution.m
+- (NSSegmentDistribution) segmentDistribution
+{
+    @synchronized(self) {
+        return (NSSegmentDistribution) (NS_EXTRA(NSControl, self)->_segmentDistributionFromFill + NSSegmentDistributionFill);
+    }
+}
+
+- (void) setSegmentDistribution: (NSSegmentDistribution) value
+{
+    @synchronized(self) {
+        NS_EXTRA(NSControl, self)->_segmentDistributionFromFill = value - NSSegmentDistributionFill;
+    }
+}
+
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {

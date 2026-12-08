@@ -56,6 +56,7 @@ typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
 @property(nonatomic) NSInteger segmentCount;
 @property(nonatomic) NSSegmentStyle segmentStyle;
 @property(nonatomic) NSSegmentSwitchTracking trackingMode;
+@property(nonatomic) NSSegmentDistribution segmentDistribution API_AVAILABLE(macos(10.13));
 @property(nonatomic) NSControlBorderShape borderShape API_AVAILABLE(macos(26.0));
 
 - (NSInteger) tagForSegment: (NSInteger) segment;
