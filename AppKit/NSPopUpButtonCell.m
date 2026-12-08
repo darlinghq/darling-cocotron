@@ -462,18 +462,21 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 - (void) setStringValue: (NSString *) value {
 }
 
-// The state of the cell is NSCell's own, not the object value: a button cell derives its state from the object
-// value, which for a pop-up cell is the selected index (NSPopUpButton toggles the state after a selection).
+// The state of the cell follows the selection: 1 with a selected item, 0 without, and setting it or stepping it to the
+// next one changes nothing (an NSPopUpButton toggles the state of its cell after a selection, which must not select
+// again). A button cell would derive the state from the object value, which here is the selected index. Not documented.
+// Evidence: black-box observation of NSPopUpButtonCell and NSPopUpButton on macOS 26.7.3 and 10.14.4 (tier 2): 3 items,
+// fresh: state 1; selectItemAtIndex: 2: state 1; selectItemAtIndex: -1: state 0; with item 0 selected, setState: 0 and
+// setState: 1 both leave state 1 and index 0; toggling the state of a button's cell leaves its index.
+// Test: appkit-popup-cell-set-object-value
 - (NSControlStateValue) state {
-    return ((NSControlStateValue (*) (id, SEL)) [NSCell instanceMethodForSelector: _cmd]) (self, _cmd);
+    return [self _hasSelectedItem];
 }
 
 - (void) setState: (NSControlStateValue) value {
-    ((void (*) (id, SEL, NSControlStateValue)) [NSCell instanceMethodForSelector: _cmd]) (self, _cmd, value);
 }
 
 - (void) setNextState {
-    [self setState: [self nextState]];
 }
 
 // QUIRK: a title that only matches a separator item (an empty title) selects nothing: the index

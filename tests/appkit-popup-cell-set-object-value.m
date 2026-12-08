@@ -5,8 +5,9 @@
  * index for a number, or for a string by the integer value of the string (a title is not looked up), and
  * selects nothing for nil and for an index beyond the items or below 0. The numeric accessors say whether
  * an item is selected (1 or 0, stringValue "1" or "0"), and -setIntValue: and -setStringValue: leave the
- * selection alone when nothing is selected (P39 did not call them with a selection). floatValue, and the state
- * of the cell not following the selection, are our design and not in the probes. A cell-based table gives its pop-up data cell the data source's value this way, so a
+ * selection alone when nothing is selected (P39 did not call them with a selection). floatValue is
+ * not in the probes. The state of the cell is 1 with a selected item and 0 without, and cannot be set (macOS 26.7.3 and
+ * 10.14.4). A cell-based table gives its pop-up data cell the data source's value this way, so a
  * nil value selects nothing instead of item 0.
  *
  * Observed on macOS 26.1 through the public API (tier 2): Mac probe P35, section A rows "1 item,
@@ -171,13 +172,18 @@ int main(void) {
         [c setObjectValue: nil];
         expect([c titleOfSelectedItem] == nil, "setObjectValue:nil leaves no selected item title");
 
-        // the state of the cell is not the selection: a button's click handling toggles it after a selection
+        // the state of the cell is 1 with a selected item and 0 without, and cannot be set (macOS 26.7.3 and 10.14.4)
         c = cellWithItems(3);
-        expect([c state] == NSControlStateValueOff && [c indexOfSelectedItem] == 0,
-               "a cell with a selected item has state off (the state is not derived from the selection)");
+        expect([c state] == NSControlStateValueOn && [c indexOfSelectedItem] == 0,
+               "a cell with a selected item has state on");
         [c selectItemAtIndex: 2];
-        [c setState: ![c state]];
-        expect([c indexOfSelectedItem] == 2 && [c state] == 1, "setState: after selecting item 2 keeps item 2 selected");
+        [c setState: NSControlStateValueOff];
+        expect([c indexOfSelectedItem] == 2 && [c state] == NSControlStateValueOn,
+               "setState: leaves the selection and the state alone");
+        [c setNextState];
+        expect([c indexOfSelectedItem] == 2 && [c state] == NSControlStateValueOn, "setNextState leaves the selection alone");
+        [c selectItemAtIndex: -1];
+        expect([c state] == NSControlStateValueOff, "a cell with no selected item has state off");
         c = [[[NSPopUpButtonCell alloc] initTextCell: @"Foo" pullsDown: NO] autorelease];
         expect([[c title] isEqualToString: @"Foo"] && [c indexOfSelectedItem] == 0 && [c numberOfItems] == 1,
                "a cell made with initTextCell:pullsDown: keeps its title and selects its item");
