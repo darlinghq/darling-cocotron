@@ -79,9 +79,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                         display: (BOOL) display
                           error: (NSError **) error;
 // Opens synchronously, then calls the handler.
+#if __BLOCKS__
 - (void) openDocumentWithContentsOfURL: (NSURL *) url
                                display: (BOOL) display
                      completionHandler: (void (^)(NSDocument *document, BOOL documentWasAlreadyOpen, NSError *error)) completionHandler;
+#endif /* __BLOCKS__ */
 
 - (BOOL) reopenDocumentForURL: (NSURL *) url
             withContentsOfURL: (NSURL *) contentsUL
@@ -111,12 +113,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) URLsFromRunningOpenPanel;
 // Presents an open panel for the types of the document types and calls the handler with the
 // chosen URLs, or nil. Runs -runModalOpenPanel:forTypes: when only that is overridden.
+#if __BLOCKS__
 - (void) beginOpenPanelWithCompletionHandler: (void (^)(NSArray<NSURL *> *_Nullable urls)) completionHandler;
+#endif /* __BLOCKS__ */
 // Shows the (non-modal) panel for the types, which can be content type identifiers or
 // extensions, and calls the handler with how it was dismissed. Override to customize the panel.
+#if __BLOCKS__
 - (void) beginOpenPanel: (NSOpenPanel *) openPanel
                forTypes: (nullable NSArray<NSString *> *) types
       completionHandler: (void (^)(NSInteger result)) completionHandler;
+#endif /* __BLOCKS__ */
 
 - (NSArray *) recentDocumentURLs;
 - (NSArray *) _recentDocumentURLsForKey: (NSString *) key;

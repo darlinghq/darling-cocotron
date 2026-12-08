@@ -154,7 +154,7 @@
 }
 
 - (NSArray *) coalescedTouchesForTouch: (id) touch {
-    return touch != nil ? @[touch] : @[];
+    return touch != nil ? [NSArray arrayWithObject: touch] : [NSArray array];
 }
 
 @end

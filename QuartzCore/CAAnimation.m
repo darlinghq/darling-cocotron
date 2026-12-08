@@ -51,9 +51,9 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
 // removedOnCompletion YES, nil for the rest (duration included).
 + (id) defaultValueForKey: (NSString *) key {
     if ([key isEqualToString: @"speed"])
-        return @1.0f;
+        return [NSNumber numberWithFloat: 1.0f];
     if ([key isEqualToString: @"removedOnCompletion"])
-        return @YES;
+        return [NSNumber numberWithBool: YES];
     return nil;
 }
 

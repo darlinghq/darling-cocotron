@@ -223,7 +223,7 @@ static NSString *monitorNameFromEDID(NSData *edid) {
 + (NSArray *) screens {
     // Without a display (connections to the window system denied) there are no screens.
     NSArray *screens = [[NSDisplay currentDisplay] screens];
-    return screens != nil ? screens : @[];
+    return screens != nil ? screens : [NSArray array];
 }
 
 - (NSWindowDepth) depth {
@@ -409,15 +409,14 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     // The other keys describe the screen as a drawing device: its size in
     // points, 72 dpi per backing scale unit, and 8-bit RGB.
     CGFloat dpi = 72.0 * [self backingScaleFactor];
-    return @{
-        @"NSScreenNumber" :
-                [NSNumber numberWithUnsignedInt: [self cgDirectDisplayID]],
-        NSDeviceSize : [NSValue valueWithSize: NS_EXTRA(NSScreen, self)->_frame.size],
-        NSDeviceResolution : [NSValue valueWithSize: NSMakeSize(dpi, dpi)],
-        NSDeviceIsScreen : @"YES",
-        NSDeviceColorSpaceName : NSCalibratedRGBColorSpace,
-        NSDeviceBitsPerSample : @8,
-    };
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithUnsignedInt: [self cgDirectDisplayID]], @"NSScreenNumber",
+        [NSValue valueWithSize: NS_EXTRA(NSScreen, self)->_frame.size], NSDeviceSize,
+        [NSValue valueWithSize: NSMakeSize(dpi, dpi)], NSDeviceResolution,
+        @"YES", NSDeviceIsScreen,
+        NSCalibratedRGBColorSpace, NSDeviceColorSpaceName,
+        [NSNumber numberWithInt: 8], NSDeviceBitsPerSample,
+    nil];
 }
 
 @end

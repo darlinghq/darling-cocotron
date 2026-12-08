@@ -23,7 +23,7 @@
 // behaviour behind them. The panel owns it (associated object) and sends it
 // every change of the panel's directory.
 @interface _NSSavePanelNavigation
-        : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSOutlineViewDelegate> {
+        : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSOutlineViewDelegate, _NSFileSystemEntryTester> {
     NSSavePanel *_panel; // not retained: the panel owns this object
     NSOutlineView *_list;
     NSTextField *_nameField; // the save panel's, or nil

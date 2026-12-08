@@ -27,6 +27,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/conversions.h>
 
+static void drawPattern(void *info, CGContextRef cgContext);
+static void releasePatternInfo(void *info);
+
 @implementation NSColor_CGColor
 
 - (NSColorType) type {
@@ -656,8 +659,10 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
     return _pattern;
 }
 
+// Get rule: not retained for the caller.
+// Test: tests/appkit-color-cgcolor-ownership.m
 - (CGColorRef) CGColor {
-    return CGColorRetain(_colorRef);
+    return _colorRef;
 }
 
 - (void) setStroke {

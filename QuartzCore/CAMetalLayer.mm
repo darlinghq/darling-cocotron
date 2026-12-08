@@ -1154,6 +1154,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // context.
 - (void)createRenderTexture
 {
+	_texWritten = NO;
 	reportGLErrors();
 	glCreateTextures(GL_TEXTURE_2D, 1, &_tex);
 	reportGLErrors();
@@ -1335,7 +1336,13 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 				// an imported image can be refused by the copy while it imports and reads back fine: look at the copy itself
 				CAMetalZeroCopyClearGLErrors();
 			}
-			glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
+			if (drawable->texture()->usesCPUUpload()) {
+				// glCopyImageSubData fails (GL_INVALID_VALUE/OPERATION) for every texture pair in the legacy 2.1 CGL context
+				// on Asahi/Mesa, so the CPU-upload pixels go straight into the layer texture
+				drawable->texture()->uploadToGL(_tex);
+			} else {
+				glCopyImageSubData(drawable->texture()->glTexture(), GL_TEXTURE_2D, 0, 0, 0, 0, _tex, GL_TEXTURE_2D, 0, 0, 0, 0, _drawableSize.width, _drawableSize.height, 1);
+			}
 			if (shared) {
 				std::string why;
 				if (CAMetalZeroCopyCopyFailed(why)) {
@@ -1343,6 +1350,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 					throw CAMetalZeroCopyFallback();
 				}
 			}
+			_texWritten = YES;
 			reportGLErrors();
 			// The copy is the only read of the drawable's image: give it back to Vulkan.
 			drawable->handBack();
@@ -1431,7 +1439,8 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	if ([self presentsThroughSwapchain])
 		return YES;
 
-	if (_tex == 0)
+	// nothing was copied into _tex yet: it would draw as whatever the driver leaves in a new texture
+	if (_tex == 0 || !_texWritten)
 		return NO;
 
 	reportGLErrors();

@@ -64,7 +64,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     _minXMargin = 6.0;
     _minYMargin = 2.0;
     _visibleItems = [[NSMutableArray alloc] init];
-    [self registerForDraggedTypes: @[ NSToolbarItemIdentifierPboardType ]];
+    [self registerForDraggedTypes: [NSArray arrayWithObject: NSToolbarItemIdentifierPboardType]];
     return self;
 }
 
@@ -132,7 +132,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     [_visibleItems removeAllObjects];
 
     for (NSUInteger i = 0; i < count; i++) {
-        NSToolbarItem *item = items[i];
+        NSToolbarItem *item = [items objectAtIndex: i];
         visible[i] = NO;
         isFlexible[i] = NO;
         notSpace[i] = NO;
@@ -166,7 +166,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     for (NSUInteger i = 0; i < count; i++) {
         NSUInteger at = i;
         while (at > 0 &&
-               [items[order[at - 1]] visibilityPriority] < [items[i] visibilityPriority]) {
+               [[items objectAtIndex: order[at - 1]] visibilityPriority] < [[items objectAtIndex: i] visibilityPriority]) {
             order[at] = order[at - 1];
             at--;
         }
@@ -176,7 +176,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     // Consume available space based on priority.
     for (NSUInteger k = 0; k < count; k++) {
         NSUInteger i = order[k];
-        NSToolbarItem *item = items[i];
+        NSToolbarItem *item = [items objectAtIndex: i];
         if ([item isHidden])
             continue;
         CGFloat availableWidth = desiredWidth - consumedWidth;
@@ -217,7 +217,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         totalConsumers = 0;
         for (NSUInteger i = 0; i < count && consumedWidth < desiredWidth; i++) {
             if (visible[i] && (!isFlexible[i] || useFlexible)) {
-                NSToolbarItem *item = items[i];
+                NSToolbarItem *item = [items objectAtIndex: i];
                 CGFloat attempt = frames[i].size.width + availablePerItem;
                 CGFloat final = [item _expandWidth: attempt];
                 CGFloat consumed = final - frames[i].size.width;
@@ -246,7 +246,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     CGFloat barHeight = setFrame ? resultHeight : NSHeight([self bounds]);
 
     for (NSUInteger i = 0; i < count; i++) {
-        NSToolbarItem *item = items[i];
+        NSToolbarItem *item = [items objectAtIndex: i];
         if (!visible[i]) {
             [[item _enclosingView] removeFromSuperview];
         } else {
@@ -359,7 +359,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
                 // [ Item 0 ] [ Item 1 ] [ Item 2 ]
                 //  0 ] [ Insert 1 ] [ Insert 2 ] ... etc
                 for (i = 0; i < count; i++) {
-                    NSRect frame = [subviews[i] frame];
+                    NSRect frame = [[subviews objectAtIndex: i] frame];
                     frame.origin.x -= floor(frame.size.width / 2);
                     if (NSPointInRect(location, frame))
                         break;
@@ -382,7 +382,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         NSPasteboard *pboard = [NSPasteboard pasteboardWithName: NSDragPboard];
         NSView *subview = [self hitTest: [event locationInWindow]];
         int index = [[self subviews] indexOfObject: subview];
-        NSToolbarItem *item = [[_toolbar items][index] retain];
+        NSToolbarItem *item = [[[_toolbar items] objectAtIndex: index] retain];
         NSRect frame = NSMakeRect(0, 0, [subview frame].size.width + 4,
                                   [subview frame].size.height + 4);
         NSImage *image =
@@ -397,7 +397,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         NSFrameRect(frame);
         [image unlockFocus];
 
-        [pboard declareTypes: @[ NSToolbarItemIdentifierPboardType ]
+        [pboard declareTypes: [NSArray arrayWithObject: NSToolbarItemIdentifierPboardType]
                        owner: nil];
         [pboard setData: data forType: NSToolbarItemIdentifierPboardType];
 

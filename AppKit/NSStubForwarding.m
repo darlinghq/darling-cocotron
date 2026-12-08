@@ -19,18 +19,22 @@
 
 #import "NSStubForwarding-Private.h"
 #import <dispatch/dispatch.h>
+#include <pthread.h>
+
+static NSMutableSet *stubLoggedClasses;
+static pthread_once_t NSStubLogUnimplementedOnceOnce = PTHREAD_ONCE_INIT;
+
+static void NSStubLogUnimplementedOnceInit(void) {
+    stubLoggedClasses = [[NSMutableSet alloc] init];
+}
 
 void NSStubLogUnimplementedOnce(Class cls, SEL selector) {
-    static NSMutableSet *logged;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        logged = [[NSMutableSet alloc] init];
-    });
-    @synchronized(logged) {
-        if ([logged containsObject: cls])
+    pthread_once(&NSStubLogUnimplementedOnceOnce, NSStubLogUnimplementedOnceInit);
+    @synchronized(stubLoggedClasses) {
+        if ([stubLoggedClasses containsObject: cls])
             return;
-        [logged addObject: cls];
+        [stubLoggedClasses addObject: cls];
     }
-    NSLog(@"Stub called: %@ in %@ (further calls to this class are not logged)",
+    NSLog(@"Stub called: %@ in %@ (further calls to this class are not stubLoggedClasses)",
           NSStringFromSelector(selector), cls);
 }

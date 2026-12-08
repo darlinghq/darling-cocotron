@@ -79,10 +79,12 @@ APPKIT_EXPORT const NSAppKitVersion NSAppKitVersionNumber;
 
 typedef id NSModalSession;
 
+// The values of NSModalResponseStop, NSModalResponseAbort and NSModalResponseContinue: those are const variables,
+// which C does not accept as enumerator values
 enum {
-    NSRunStoppedResponse = NSModalResponseStop,
-    NSRunAbortedResponse = NSModalResponseAbort,
-    NSRunContinuesResponse = NSModalResponseContinue
+    NSRunStoppedResponse = -1000,
+    NSRunAbortedResponse = -1001,
+    NSRunContinuesResponse = -1002
 };
 
 typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) {
@@ -443,16 +445,20 @@ APPKIT_EXPORT BOOL NSPerformService(NSString *itemName,
                                     NSPasteboard *pasteboard);
 
 @interface NSApplication (NSWindowEnumeration)
+#if __BLOCKS__
 - (void) enumerateWindowsWithOptions: (NSWindowListOptions) options
                                 usingBlock: (void (NS_NOESCAPE ^)(NSWindow *window, BOOL *stop)) block;
+#endif /* __BLOCKS__ */
 @end
 
 @interface NSApplication (NSWindowRestoration)
 // Asks the restoration class recorded in the window state to recreate the
 // window; NO when the state names no usable class.
+#if __BLOCKS__
 - (BOOL) restoreWindowWithIdentifier: (NSString *) identifier
                                state: (NSCoder *) state
                    completionHandler: (void (^)(NSWindow *_Nullable window, NSError *_Nullable error)) completionHandler;
+#endif /* __BLOCKS__ */
 - (void) extendStateRestoration;
 - (void) completeStateRestoration;
 @end

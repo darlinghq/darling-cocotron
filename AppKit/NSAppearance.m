@@ -225,23 +225,38 @@ static BOOL isDarkAppearanceName(NSAppearanceName name) {
         [thread removeObjectForKey: NSAppearanceThreadKey];
 }
 
+// Makes the appearance the thread's drawing appearance; returns what has to be handed to
+// NSAppearanceEndCurrentDrawing() to put the previous one back.
+__attribute__((visibility("hidden")))
+NSAppearance *NSAppearanceBeginCurrentDrawing(NSAppearance *appearance) {
+    NSMutableDictionary *thread = [[NSThread currentThread] threadDictionary];
+    NSAppearance *previous = [[thread objectForKey: NSAppearanceThreadKey] retain];
+    [thread setObject: appearance forKey: NSAppearanceThreadKey];
+    return previous;
+}
+
+__attribute__((visibility("hidden")))
+void NSAppearanceEndCurrentDrawing(NSAppearance *previous) {
+    NSMutableDictionary *thread = [[NSThread currentThread] threadDictionary];
+    if (previous != nil)
+        [thread setObject: previous forKey: NSAppearanceThreadKey];
+    else
+        [thread removeObjectForKey: NSAppearanceThreadKey];
+    [previous release];
+}
+
+#if __BLOCKS__
 // Blocks nest, and the previous appearance comes back also when the block
 // raises.
 - (void) performAsCurrentDrawingAppearance: (void (^)(void)) block {
-    NSMutableDictionary *thread = [[NSThread currentThread] threadDictionary];
-    NSAppearance *previous =
-            [[thread objectForKey: NSAppearanceThreadKey] retain];
-    [thread setObject: self forKey: NSAppearanceThreadKey];
+    NSAppearance *previous = NSAppearanceBeginCurrentDrawing(self);
     @try {
         block();
     } @finally {
-        if (previous != nil)
-            [thread setObject: previous forKey: NSAppearanceThreadKey];
-        else
-            [thread removeObjectForKey: NSAppearanceThreadKey];
-        [previous release];
+        NSAppearanceEndCurrentDrawing(previous);
     }
 }
+#endif /* __BLOCKS__ */
 
 // How far colorByAdjustingLightnessOfColor:darker: blends towards black or white.
 static const CGFloat NSAppearanceLightnessAdjustment = 0.1;

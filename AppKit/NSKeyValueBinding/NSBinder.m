@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSValueTransformer.h>
+#include <pthread.h>
 
 static void *NSBinderChangeContext;
 
@@ -150,6 +151,22 @@ static BOOL isIndexedBinding(NSString *binding, NSString *base) {
     return YES;
 }
 
+static NSSet *readOnlyBindings = nil;
+static NSSet *viewOnlyContentBindings = nil;
+static pthread_once_t isReadOnlyBindingOnce = PTHREAD_ONCE_INIT;
+
+static void isReadOnlyBindingInit(void) {
+    readOnlyBindings = [[NSSet alloc] initWithObjects:
+        @"title", @"alternateTitle", @"attributedTitle", @"toolTip", @"label",
+        @"font", @"fontBold", @"fontItalic", @"fontName", @"fontSize", @"fontFamilyName",
+        @"textColor", @"backgroundColor", @"image", @"alternateImage",
+        @"minValue", @"maxValue", @"warningValue", @"criticalValue", @"animate",
+        nil];
+    viewOnlyContentBindings = [[NSSet alloc] initWithObjects:
+        @"content", @"contentObjects", @"contentValues", @"contentArray", @"contentSet",
+        nil];
+}
+
 // One-way (model -> view) bindings per Cocoa Bindings Reference: mutating the
 // view property programmatically must never push back into a read-only model
 // key path (e.g. a button's enabled binding to a read-only model property).
@@ -161,24 +178,11 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
         isIndexedBinding(binding, @"displayPatternValue") ||
         isIndexedBinding(binding, @"displayPatternTitle"))
         return YES;
-    static NSSet *readOnly = nil;
-    static NSSet *viewOnlyContent = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        readOnly = [[NSSet alloc] initWithObjects:
-            @"title", @"alternateTitle", @"attributedTitle", @"toolTip", @"label",
-            @"font", @"fontBold", @"fontItalic", @"fontName", @"fontSize", @"fontFamilyName",
-            @"textColor", @"backgroundColor", @"image", @"alternateImage",
-            @"minValue", @"maxValue", @"warningValue", @"criticalValue", @"animate",
-            nil];
-        viewOnlyContent = [[NSSet alloc] initWithObjects:
-            @"content", @"contentObjects", @"contentValues", @"contentArray", @"contentSet",
-            nil];
-    });
-    if ([readOnly containsObject: binding])
+    pthread_once(&isReadOnlyBindingOnce, isReadOnlyBindingInit);
+    if ([readOnlyBindings containsObject: binding])
         return YES;
     // content* bindings are two-way on NSController subclasses and one-way on views.
-    if ([viewOnlyContent containsObject: binding] && ![source isKindOfClass: [NSController class]])
+    if ([viewOnlyContentBindings containsObject: binding] && ![source isKindOfClass: [NSController class]])
         return YES;
     return NO;
 }

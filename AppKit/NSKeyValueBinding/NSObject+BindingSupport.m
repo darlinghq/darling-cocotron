@@ -242,6 +242,9 @@ void NSDetermineBindingDebugLoggingLevel(void) {
 
 - (NSDictionary *) infoForBinding: (id) binding {
     _NSBinder *binder = [self _binderForBinding: binding create: NO];
+    if (binder == nil)
+        return nil;
+
     NSDictionary *result = [NSDictionary
             dictionaryWithObjectsAndKeys: [binder destination],
                                           NSObservedObjectKey, [binder keyPath],

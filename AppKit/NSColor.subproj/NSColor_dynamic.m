@@ -25,14 +25,43 @@
 - (NSColor *) _resolvedColor;
 @end
 
+@class NSColor_dynamic;
+
 // A color from +colorWithName:dynamicProvider:, resolved against the current appearance each time it is used.
+// AppKit's own dynamic colors give a function and an argument for it instead of a Block, so that they exist
+// where Blocks do not (the ppc slice).
+typedef NSColor *(*NSColorDynamicFunction)(NSAppearance *appearance, id argument);
+
 @interface NSColor_dynamic : NSColor {
 #if !__OBJC2__ // NSColor's ivars, see NSColor.h
     NSColorName _colorName;
 #endif
+#if __BLOCKS__
     NSColor *(^_provider)(NSAppearance *);
+#else
+    id _provider;
+#endif
+    NSColorDynamicFunction _function;
+    id _argument;
 }
 @end
+
+@interface NSColor_dynamic ()
+- (NSColor *) _colorForAppearance: (NSAppearance *) appearance;
+@end
+
+static NSColor *lightOrDark(NSAppearance *appearance, id colors) {
+    NSAppearanceName best = [appearance bestMatchFromAppearancesWithNames:
+            [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+    return [colors objectAtIndex: [best isEqualToString: NSAppearanceNameDarkAqua] ? 1 : 0];
+}
+
+// the argument is the dynamic color and the alpha
+static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
+    NSColor_dynamic *color = [argument objectAtIndex: 0];
+    CGFloat alpha = [[argument objectAtIndex: 1] doubleValue];
+    return [[color _colorForAppearance: appearance] colorWithAlphaComponent: alpha];
+}
 
 @implementation NSColor_dynamic
 
@@ -41,20 +70,47 @@
     return NSColorTypeCatalog;
 }
 
+#if __BLOCKS__
 - initWithName: (NSColorName) name provider: (NSColor * (^)(NSAppearance *)) provider {
     _colorName = [name copy];
     _provider = [provider copy];
     return self;
 }
+#endif /* __BLOCKS__ */
+
+- initWithName: (NSColorName) name function: (NSColorDynamicFunction) function argument: (id) argument {
+    _colorName = [name copy];
+    _function = function;
+    _argument = [argument retain];
+    return self;
+}
+
+// A color that is light in the light appearances and dark in the dark ones.
++ (NSColor *) _colorWithName: (NSColorName) name light: (NSColor *) light dark: (NSColor *) dark {
+    return [[[self alloc] initWithName: name
+                              function: lightOrDark
+                              argument: [NSArray arrayWithObjects: light, dark, nil]] autorelease];
+}
 
 - (void) dealloc {
     [_colorName release];
     [_provider release];
+    [_argument release];
     [super dealloc];
 }
 
+- (NSColor *) _colorForAppearance: (NSAppearance *) appearance {
+    if (_function != NULL)
+        return _function(appearance, _argument);
+#if __BLOCKS__
+    return _provider(appearance);
+#else
+    return nil;
+#endif
+}
+
 - (NSColor *) _resolvedColor {
-    NSColor *color = _provider([NSAppearance currentAppearance]);
+    NSColor *color = [self _colorForAppearance: [NSAppearance currentAppearance]];
     if (color == nil)
         [NSException raise: NSInternalInconsistencyException
                     format: @"dynamic color %@: the provider returned nil", _colorName];
@@ -158,11 +214,9 @@
 
 // Stays dynamic: the alpha applies to whatever the provider resolves to.
 - (NSColor *) colorWithAlphaComponent: (CGFloat) alpha {
-    NSColor *(^provider)(NSAppearance *) = _provider;
-    return [NSColor colorWithName: _colorName
-                  dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-                      return [provider(appearance) colorWithAlphaComponent: alpha];
-                  }];
+    NSArray *argument = [NSArray arrayWithObjects: self, [NSNumber numberWithDouble: alpha], nil];
+    return [[[NSColor_dynamic alloc] initWithName: _colorName function: withAlphaComponent argument: argument]
+            autorelease];
 }
 
 - (void) setFill {
