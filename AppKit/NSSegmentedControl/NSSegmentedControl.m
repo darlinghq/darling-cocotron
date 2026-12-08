@@ -29,6 +29,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSSegmentedControl
 
+// springLoaded and its accessors (at the end of this file) keep their state in the extra ivars of NSControl; the ivar the
+// compiler would synthesize, _springLoaded, would clash with the one there.
+@dynamic springLoaded;
+
 - (NSControlBorderShape) borderShape
 {
     @synchronized(self) {
