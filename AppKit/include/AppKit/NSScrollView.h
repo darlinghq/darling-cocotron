@@ -82,6 +82,8 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSScrollerStyle _scrollerStyle;
         BOOL _usesPredominantAxisScrolling;
         NSInteger _allowedPocketEdges;
+        NSView *_horizontalFloatingContainer;
+        NSView *_verticalFloatingContainer;
     NS_EXTRA_IVARS_END(NSScrollView)
 }
 
