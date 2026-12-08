@@ -53,7 +53,11 @@ typedef NS_ENUM(NSInteger, NSSharingContentScope) {
     NSImage *_alternateImage;
     NSString *_menuItemTitle;
     id <NSSharingServiceDelegate> _delegate;
+#if __BLOCKS__
     void (^_handler)(void);
+#else
+    id _handler;
+#endif /* __BLOCKS__ */
     NS_EXTRA_IVARS_END(NSSharingService)
 }
 
@@ -66,7 +70,9 @@ typedef NS_ENUM(NSInteger, NSSharingContentScope) {
 + (NSArray<NSSharingService *> *) sharingServicesForItems: (NSArray *) items;
 + (NSSharingService *) sharingServiceNamed: (NSSharingServiceName) serviceName;
 
+#if __BLOCKS__
 - (instancetype) initWithTitle: (NSString *) title image: (NSImage *) image alternateImage: (NSImage *) alternateImage handler: (void (^)(void)) block;
+#endif /* __BLOCKS__ */
 - (BOOL) canPerformWithItems: (NSArray *) items;
 - (void) performWithItems: (NSArray *) items;
 

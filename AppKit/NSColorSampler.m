@@ -23,6 +23,7 @@
 
 @implementation NSColorSampler
 
+#if __BLOCKS__
 // There is no screen sampling user interface, so the sampler ends at once the
 // way a cancelled one does: the handler gets nil. It runs later on the main
 // queue, as it would after the user's choice, not before this returns.
@@ -38,5 +39,6 @@
         [handler release];
     });
 }
+#endif /* __BLOCKS__ */
 
 @end

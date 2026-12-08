@@ -69,11 +69,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // -[NSDraggingInfo enumerateDraggingItemsWithOptions:forView:classes:searchOptions:usingBlock:], for a drag
 // whose source is dragSource (nil when it comes from another application)
+#if __BLOCKS__
 + (void) _enumerateItemsOfDraggingInfo: (id<NSDraggingInfo>) info
                                 source: (id) dragSource
                                forView: (NSView *) view
                                classes: (NSArray<Class> *) classArray
                          searchOptions: (NSDictionary *) searchOptions
                             usingBlock: (void (^)(NSDraggingItem *item, NSInteger index, BOOL *stop)) block;
+#endif /* __BLOCKS__ */
 
 @end

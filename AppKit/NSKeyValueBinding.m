@@ -80,7 +80,7 @@ NSBindingOption NSValueTransformerNameBindingOption = @"NSValueTransformerName";
 
 - (NSArray<NSString *> *) exposedBindings
 {
-        return @[];
+        return [NSArray array];
 }
 
 @end

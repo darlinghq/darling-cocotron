@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSUserDefaults.h>
 #import <QuartzCore/CALayer.h>
+#include <pthread.h>
 
 // The overlay states a scroller imp pair can be locked in.
 enum {
@@ -136,12 +137,15 @@ typedef NSUInteger NSOverlayScrollerState;
 static CFMutableSetRef allScrollerImpPairs;
 static NSLock *allScrollerImpPairsLock;
 
+static pthread_once_t lockScrollerImpPairsOnce = PTHREAD_ONCE_INIT;
+
+static void lockScrollerImpPairsInit(void) {
+    allScrollerImpPairsLock = [[NSLock alloc] init];
+    allScrollerImpPairs = CFSetCreateMutable(kCFAllocatorDefault, 0, NULL);
+}
+
 static void lockScrollerImpPairs(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        allScrollerImpPairsLock = [[NSLock alloc] init];
-        allScrollerImpPairs = CFSetCreateMutable(kCFAllocatorDefault, 0, NULL);
-    });
+    pthread_once(&lockScrollerImpPairsOnce, lockScrollerImpPairsInit);
     [allScrollerImpPairsLock lock];
 }
 

@@ -231,7 +231,9 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 - (NSInteger) columnForView: (NSView *) view;
 - (nullable __kindof NSView *) viewAtColumn: (NSInteger) column row: (NSInteger) row makeIfNecessary: (BOOL) makeIfNecessary;
 - (nullable __kindof NSTableRowView *) rowViewAtRow: (NSInteger) row makeIfNecessary: (BOOL) makeIfNecessary;
+#if __BLOCKS__
 - (void) enumerateAvailableRowViewsUsingBlock: (void (NS_NOESCAPE ^)(__kindof NSTableRowView *rowView, NSInteger row)) handler;
+#endif /* __BLOCKS__ */
 
 @property(nonatomic) SEL doubleAction;
 
@@ -417,6 +419,9 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         willDisplayCell: (id) cell
          forTableColumn: (nullable NSTableColumn *) tableColumn
                     row: (NSInteger) row;
+- (nullable NSCell *) tableView: (NSTableView *) tableView
+        dataCellForTableColumn: (nullable NSTableColumn *) tableColumn
+                           row: (NSInteger) row;
 - (nullable NSView *) tableView: (NSTableView *) tableView
     viewForTableColumn: (nullable NSTableColumn *) tableColumn
                    row: (NSInteger) row;

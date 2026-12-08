@@ -51,3 +51,10 @@ CGWindowLevel CGWindowLevelForKey(CGWindowLevelKey key)
         return kCGNormalWindowLevel;
     }
 }
+
+// The shield window that CGDisplayCapture() puts over a display sits just below the cursor window, above every other
+// level. macOS 10.14 returns kCGMaximumWindowLevel - 2 (macOS 26 one lower); the older value is used.
+CGWindowLevel CGShieldingWindowLevel(void)
+{
+    return kCGMaximumWindowLevel - 2;
+}

@@ -54,6 +54,7 @@ enum {
 // Some keys for the states dictionary
 static const NSString *kStateDestinationKey = @"destination";
 static const NSString *kStateCharacterBytesCountKey = @"characterBytesCount";
+static const NSString *kStateAttributesKey = @"attributes";
 
 @implementation NSRichTextReader
 
@@ -220,18 +221,27 @@ static NSInteger codePageFromCharset(NSInteger charset) {
 }
 
 - (void) pushState {
-    // Save a copy of the current state on the stack
+    // Save a copy of the current state on the stack. The formatting set in a
+    // group ends with it, so the attributes in effect are kept to be restored.
     NSMutableDictionary *state =
             [[[self currentState] mutableCopy] autorelease];
     if (state == nil) {
         state = [NSMutableDictionary dictionary];
     }
+    [state setObject: [[_currentAttributes copy] autorelease]
+              forKey: kStateAttributesKey];
     [_states addObject: state];
 }
 
 - (void) popState {
     // Pop the current state on the stack
+    NSDictionary *attributes =
+            [[[self currentState] objectForKey: kStateAttributesKey] retain];
     [_states removeLastObject];
+    if (attributes != nil) {
+        [_currentAttributes setDictionary: attributes];
+        [attributes release];
+    }
 }
 
 - (int) currentDestination {
@@ -403,8 +413,10 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                [self isEqualToString: @"footerf"]) {
         // We don't support headers & footers
         [self setCurrentDestination: DESTINATION_IGNORE];
-    } else if ([self isEqualToString: @"comment"]) {
-        // We don't support comments
+    } else if ([self isEqualToString: @"comment"] ||
+               [self isEqualToString: @"info"]) {
+        // Comments and the document information (title, author...) are
+        // not text of the document
         [self setCurrentDestination: DESTINATION_IGNORE];
     } else if ([self isEqualToString: @"plain"]) {
         // \plain resets the character formatting: the font returns to the
@@ -441,9 +453,9 @@ static inline void flushPreviousString(NSRichTextReader *self) {
             unichar c = argument;
             NSString *string = [NSString stringWithCharacters: &c length: 1];
             [self appendStringWithCurrentAttributes: string];
-            // Skip the next substitution chars if needed
-            save.location = NSMaxRange(save);
-            save.length = [self currentUnicodeCharacterBytesCount];
+            // The characters that follow (\ucN of them, a \'hh counting as
+            // one) are for readers without Unicode
+            _unicodeFallbackCount = [self currentUnicodeCharacterBytesCount];
         }
     } else if ([self isEqualToString: @"b"]) {
         NSFont *font = [_currentAttributes objectForKey: NSFontAttributeName];
@@ -527,10 +539,9 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                     font = [NSFont fontWithName: @"Cursive" size: 12];
                 else if ([family isEqualToString: @"symbol"])
                     font = [NSFont fontWithName: @"Symbol" size: 12];
-                else if ([family isEqualToString: @"nil"]) {
-                    font = [NSFont
-                            fontWithName: [info objectForKey: @"fontname"]
-                                    size: 12];
+                else if ([family isEqualToString: @"nil"] &&
+                         [fontname length] > 0) {
+                    font = [NSFont fontWithName: fontname size: 12];
                 }
             }
             if (font == nil) {
@@ -662,8 +673,10 @@ static inline void flushPreviousString(NSRichTextReader *self) {
             } else if (code == '{') {
                 flushPreviousString(self);
                 _state = STATE_SKIPLAST;
+                _unicodeFallbackCount = 0;
                 [self pushState];
             } else if (code == '}') {
+                _unicodeFallbackCount = 0;
                 if ([self activeFontInfo]) {
                     [self flushFontInfo];
                     [self createFontInfo];
@@ -694,7 +707,9 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                 if (_bufferIn == nil) {
                     _bufferIn = [[NSMutableData alloc] init];
                 }
-                if (!NSLocationInRange(position, _attachmentTail))
+                if (_unicodeFallbackCount > 0)
+                    _unicodeFallbackCount--;
+                else if (!NSLocationInRange(position, _attachmentTail))
                     [_bufferIn appendBytes: _bytes + _range.location length: 1];
                 _range.location++;
                 _range.length = 0;
@@ -845,7 +860,10 @@ static inline void flushPreviousString(NSRichTextReader *self) {
                 }
                 _state = STATE_SKIPLAST;
             }
-            if (_state == STATE_CHAR8_XX) {
+            if (_state == STATE_CHAR8_XX && _unicodeFallbackCount > 0) {
+                _unicodeFallbackCount--;
+                _state = STATE_SKIPLAST;
+            } else if (_state == STATE_CHAR8_XX) {
                 if ([self currentDestination] == DESTINATION_STRING &&
                     !NSLocationInRange(position, _attachmentTail)) {
                     if (_bufferIn == nil) {

@@ -27,7 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSURL.h>
-#import <dispatch/dispatch.h>
+#import "NSMainThreadCall.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -46,8 +46,10 @@ enum { SoundBufferCount = 6 };
 
 @class _NSSoundEngine;
 
+#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine below)
 static void NSSoundBufferDone(void *ctx, AudioQueueRef queue, AudioQueueBufferRef buffer);
 static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueuePropertyID property);
+#endif /* __ppc__ */
 
 @interface _NSSoundEngine : NSObject {
 @public
@@ -105,15 +107,31 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
 static char NSSoundDelegateAssociationKey;
 static char NSSoundEngineAssociationKey;
 
-static NSMutableDictionary *NSSoundRegistry(void) {
-    static NSMutableDictionary *registry;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        registry = [[NSMutableDictionary alloc] init];
-    });
-    return registry;
+static NSMutableDictionary *soundRegistry;
+static pthread_once_t NSSoundRegistryOnce = PTHREAD_ONCE_INIT;
+
+static void NSSoundRegistryInit(void) {
+    soundRegistry = [[NSMutableDictionary alloc] init];
 }
 
+static NSMutableDictionary *NSSoundRegistry(void) {
+    pthread_once(&NSSoundRegistryOnce, NSSoundRegistryInit);
+    return soundRegistry;
+}
+
+#ifdef __ppc__
+// AudioToolbox and CoreAudio have no ppc slices yet (they are to be ported for the ppc slice, darlinghq/darling#3067).
+// Until then the ppc slice opens no sound: the engine cannot be made, so NSSound initializers return nil, and no
+// sound file types are listed. Every use of AudioToolbox in this file is in an #ifndef __ppc__ block.
+@implementation _NSSoundEngine
+
+- (id) initWithURL: (NSURL *) url data: (NSData *) soundData owner: (NSSound *) soundOwner {
+    [self release];
+    return nil;
+}
+
+@end
+#else
 static OSStatus NSSoundReadData(void *ctx, SInt64 pos, UInt32 request, void *buffer, UInt32 *actual) {
     _NSSoundEngine *e = ctx;
     if (pos >= e->length) {
@@ -139,6 +157,11 @@ static SInt64 NSSoundDataSize(void *ctx) {
 static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
     return kAudioFilePermissionsError;
 }
+
+@interface _NSSoundEngine ()
+- (AudioQueueRef) detachQueueLocked;
+- (UInt32) readInto: (float *) output capacity: (UInt32) capacity;
+@end
 
 @implementation _NSSoundEngine
 
@@ -242,18 +265,34 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
 
 // The sound is retained while it plays, so that a sound nobody else holds goes on playing and tells its
 // delegate when it ends. The matching release happens on the main thread with the notification.
-- (void) notifyFinished: (BOOL) successfully releaseHold: (BOOL) hold {
-    NSSound *sound = [owner retain];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
-            id<NSSoundDelegate> delegate = [sound delegate];
-            if ([delegate respondsToSelector: @selector(sound:didFinishPlaying:)])
-                [delegate sound: sound didFinishPlaying: successfully];
-        }
-        if (hold)
-            [sound release];
+struct FinishedNotification {
+    NSSound *sound; // retained, and once more when the hold is released
+    BOOL successfully;
+    BOOL hold;
+};
+
+static void notifyFinishedOnMainThread(void *context) {
+    struct FinishedNotification *notification = context;
+    NSSound *sound = notification->sound;
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        id<NSSoundDelegate> delegate = [sound delegate];
+        if ([delegate respondsToSelector: @selector(sound:didFinishPlaying:)])
+            [delegate sound: sound didFinishPlaying: notification->successfully];
+        [pool drain];
+    }
+    if (notification->hold)
         [sound release];
-    });
+    [sound release];
+    free(notification);
+}
+
+- (void) notifyFinished: (BOOL) successfully releaseHold: (BOOL) hold {
+    struct FinishedNotification *notification = malloc(sizeof(struct FinishedNotification));
+    notification->sound = [owner retain];
+    notification->successfully = successfully;
+    notification->hold = hold;
+    NSPerformFunctionOnMainThread(notifyFinishedOnMainThread, notification, NO);
 }
 
 - (void) holdOwnerLocked {
@@ -263,15 +302,16 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
     }
 }
 
+static void releaseOnMainThread(void *object) {
+    [(id) object release];
+}
+
 // Gives up the hold without a notification (pause); the release is deferred to the main thread, because the
 // caller may be a method of the sound itself.
 - (void) dropHoldLocked {
     if (ownerHeld) {
         ownerHeld = NO;
-        NSSound *sound = owner;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [sound release];
-        });
+        NSPerformFunctionOnMainThread(releaseOnMainThread, owner, NO);
     }
 }
 
@@ -279,7 +319,7 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
 
 // Reads up to `capacity` frames from the current position, mixed to interleaved stereo. A looping sound starts
 // over at its end. Sets eof when there is nothing more.
-- (UInt32) readInto: (float *) out capacity: (UInt32) capacity {
+- (UInt32) readInto: (float *) output capacity: (UInt32) capacity {
     UInt32 filled = 0;
     BOOL rewound = NO;
 
@@ -305,7 +345,7 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
             break;
         }
         rewound = NO;
-        float *dst = out + (size_t) filled * 2;
+        float *dst = output + (size_t) filled * 2;
         for (UInt32 i = 0; i < n; i++) {
             const float *s = raw + (size_t) i * channels;
             dst[i * 2] = s[0];
@@ -608,6 +648,22 @@ static void NSSoundBufferDone(void *ctx, AudioQueueRef queue, AudioQueueBufferRe
     [(_NSSoundEngine *) ctx refill: buffer queue: queue];
 }
 
+struct EngineFinish {
+    _NSSoundEngine *engine; // retained
+    uint32_t generation;
+};
+
+static void finishOnMainThread(void *context) {
+    struct EngineFinish *finish = context;
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        [finish->engine finishWithGeneration: finish->generation];
+        [pool drain];
+    }
+    [finish->engine release];
+    free(finish);
+}
+
 static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueuePropertyID property) {
     _NSSoundEngine *engine = ctx;
     UInt32 running = 1, size = sizeof(running);
@@ -617,15 +673,12 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
     if (!__atomic_load_n(&engine->draining, __ATOMIC_SEQ_CST))
         return; // stopped on purpose
 
-    const uint32_t generation = __atomic_load_n(&engine->generation, __ATOMIC_SEQ_CST);
-    [engine retain];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
-            [engine finishWithGeneration: generation];
-        }
-        [engine release];
-    });
+    struct EngineFinish *finish = malloc(sizeof(struct EngineFinish));
+    finish->engine = [engine retain];
+    finish->generation = __atomic_load_n(&engine->generation, __ATOMIC_SEQ_CST);
+    NSPerformFunctionOnMainThread(finishOnMainThread, finish, NO);
 }
+#endif /* __ppc__ */
 
 @implementation NSSound
 
@@ -644,36 +697,43 @@ static _NSSoundEngine *NSSoundGetEngine(NSSound *sound) {
                              OBJC_ASSOCIATION_ASSIGN);
 }
 
+static NSArray *soundUnfilteredTypes;
+static pthread_once_t soundUnfilteredFileTypesOnce = PTHREAD_ONCE_INIT;
+
+static void soundUnfilteredFileTypesInit(void) {
+    NSMutableArray *list = [NSMutableArray array];
+    UInt32 size = sizeof(CFArrayRef);
+    CFArrayRef all = NULL;
+#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine above)
+    if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &all) == noErr &&
+        all != NULL) {
+        for (NSString *extension in (NSArray *) all) {
+            NSString *lower = [extension lowercaseString];
+            if (![list containsObject: lower])
+                [list addObject: lower];
+        }
+        CFRelease(all);
+    }
+#endif /* __ppc__ */
+    soundUnfilteredTypes = [list copy];
+}
+
 // Extensions of the audio files the Audio Toolbox reads
 + (NSArray *) soundUnfilteredFileTypes {
-    static NSArray *types;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableArray *list = [NSMutableArray array];
-        UInt32 size = sizeof(CFArrayRef);
-        CFArrayRef all = NULL;
-        if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &all) == noErr &&
-            all != NULL) {
-            for (NSString *extension in (NSArray *) all) {
-                NSString *lower = [extension lowercaseString];
-                if (![list containsObject: lower])
-                    [list addObject: lower];
-            }
-            CFRelease(all);
-        }
-        types = [list copy];
-    });
-    return types;
+    pthread_once(&soundUnfilteredFileTypesOnce, soundUnfilteredFileTypesInit);
+    return soundUnfilteredTypes;
 }
 
 + (NSArray<NSString *> *) soundUnfilteredTypes {
     NSMutableArray *list = [NSMutableArray array];
     UInt32 size = sizeof(CFArrayRef);
     CFArrayRef all = NULL;
+#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine above)
     if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllUTIs, 0, NULL, &size, &all) == noErr && all != NULL) {
         [list addObjectsFromArray: (NSArray *) all];
         CFRelease(all);
     }
+#endif /* __ppc__ */
     [list addObject: @"com.apple.cocoa.pasteboard.sound"];
     return list;
 }

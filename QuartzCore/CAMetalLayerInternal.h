@@ -60,6 +60,9 @@ namespace IndiumKit {
 	std::shared_ptr<CAMetalDrawableActual> _lastPresentedDrawable;
 
 	GLuint _tex;
+	// Whether _tex holds a frame: a texture that was just made reads as magenta on some drivers (Asahi, Mesa), and is
+	// not drawn until a drawable was copied into it.
+	BOOL _texWritten;
 
 	// Whether the drawables share their images with GL as DMA-BUFs (CAMetalZeroCopy.h): when the path is turned off, the
 	// next render pass makes them again for the CPU path.

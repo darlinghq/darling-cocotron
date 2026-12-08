@@ -6,6 +6,7 @@
 #import <Foundation/NSException.h>
 #import <objc/runtime.h>
 #include "third_party/kiwi/kiwi.h"
+#include "DarlingLayoutCatch.h"
 #include <map>
 #include <set>
 #include <vector>
@@ -264,8 +265,9 @@ private:
             if (read.lastBaseline && [view lastBaselineOffsetFromBottom] != read.lastBaselineOffset)
                 return false;
         }
-        for (NSView *child in [view subviews])
-            if (!unchangedSince(child, since))
+        NSArray *children = [view subviews];
+        for (NSUInteger i = 0; i < [children count]; i++)
+            if (!unchangedSince([children objectAtIndex:i], since))
                 return false;
         return true;
     }
@@ -281,12 +283,15 @@ private:
         seen.insert(view);
         traversal.push_back(view);
         [constraints addObjectsFromArray:[view constraints]];
-        for (NSLayoutGuide *guide in [view layoutGuides]) {
+        NSArray *viewGuides = [view layoutGuides];
+        for (NSUInteger i = 0; i < [viewGuides count]; i++) {
+            NSLayoutGuide *guide = [viewGuides objectAtIndex:i];
             geometry.emplace(guide, Geometry());
             seen.insert(guide);
             guides.push_back(guide);
         }
-        for (NSView *child in [view subviews]) collect(child);
+        NSArray *children = [view subviews];
+        for (NSUInteger i = 0; i < [children count]; i++) collect([children objectAtIndex:i]);
     }
 
     // Maps a rectangle in the root's coordinates to the solver's.
@@ -514,7 +519,8 @@ private:
             add(g.width >= 0.0); add(g.height >= 0.0);
         }
         generatedOwner = nil;
-        for (NSLayoutConstraint *constraint in constraints) {
+        for (NSUInteger i = 0; i < [constraints count]; i++) {
+            NSLayoutConstraint *constraint = [constraints objectAtIndex:i];
             if (![constraint isActive]) continue;
             double priority = [constraint priority];
             if (!std::isfinite(priority) || priority <= 0 || priority > NSLayoutPriorityRequired)
@@ -601,9 +607,7 @@ private:
         scratchRootSize = [root bounds].size;
         for (const Item &item : required) scratchRequired.emplace(item.key, item.constraint);
         auto addRequired = [&](const kiwi::Constraint &constraint, const Item *item) {
-            try {
-                solver.addConstraint(constraint);
-            } catch (const kiwi::UnsatisfiableConstraint &) {
+            if (!DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(constraint); })) {
                 // The root's size is added first, to an empty solver: only a constraint of the item can conflict.
                 broken.emplace(item->key, constraint);
                 auto known = previouslyBroken.find(item->key);
@@ -674,11 +678,22 @@ private:
             // The frames set here are the result of this pass, not new input to the next one.
             NSView *previous = viewBeingPlaced;
             viewBeingPlaced = entry.first;
+            NSRect before = [entry.first frame];
             @try {
                 [entry.first setFrame:entry.second];
             } @finally {
                 viewBeingPlaced = previous;
             }
+            // QUIRK: the superview's -layout runs after a pass gave a view that translates no autoresizing mask a
+            // new frame, also when nothing else marked the superview. Not documented. Evidence (tier 2): black-box
+            // observation on macOS 26.1, P22 prints only frames: a document view with only minimum-size constraints
+            // is at the host's size after every pass when the host's -layout sets it (idle, document-layout and
+            // sibling-constraint passes included), and at the 200 x 200 minimum when nothing does. That the host's
+            // -layout is what runs after each pass is inferred from those frames, not counted. The test passes on
+            // macOS 26.7.3 and Mac OS X 10.14.4 (x86_64).
+            // Test: tests/appkit-layout-superview-layout-after-solve.m
+            if (!NSEqualRects(before, [entry.first frame]))
+                [[entry.first superview] _solverMovedSubview];
         }
         for (NSLayoutGuide *guide : guides) {
             NSView *owner = [guide owningView];
@@ -766,9 +781,11 @@ NSSize DarlingLayoutFittingSize(NSView *root) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::FitMode, &temporary);
     NSSize result = NSZeroSize;
-    try { engine->fit(root, NSZeroSize, NSLayoutPriorityFittingSizeCompression, false, &result); }
-    catch (const std::exception &error) {
-        NSLog(@"Unable to simultaneously satisfy constraints: %s", error.what());
+    std::string message;
+    if (!DarlingLayoutUnlessException([&] {
+            engine->fit(root, NSZeroSize, NSLayoutPriorityFittingSizeCompression, false, &result);
+        }, &message)) {
+        NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
         result = NSZeroSize;
     }
     if (temporary) delete engine;
@@ -779,10 +796,9 @@ NSSize DarlingLayoutFittingSize(NSView *root) {
 void DarlingLayoutSubtree(NSView *root) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::LayoutMode, &temporary);
-    try { engine->layout(root); }
-    catch (const std::exception &error) {
-        NSLog(@"Unable to simultaneously satisfy constraints: %s", error.what());
-    }
+    std::string message;
+    if (!DarlingLayoutUnlessException([&] { engine->layout(root); }, &message))
+        NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
     if (temporary) delete engine;
 }
 
@@ -790,13 +806,12 @@ NSSize DarlingLayoutPreferredSize(NSView *root, NSSize currentSize) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::FitMode, &temporary);
     NSSize result = currentSize;
-    try {
-        if (!engine->fit(root, currentSize, NSLayoutPriorityWindowSizeStayPut, true, &result))
-            result = currentSize;
-    } catch (const std::exception &error) {
-        // The layout pass that follows reports the unsatisfiable constraints.
+    // The layout pass that follows reports the unsatisfiable constraints.
+    if (!DarlingLayoutUnlessException([&] {
+            if (!engine->fit(root, currentSize, NSLayoutPriorityWindowSizeStayPut, true, &result))
+                result = currentSize;
+        }, nullptr))
         result = currentSize;
-    }
     if (temporary) delete engine;
     return result;
 }

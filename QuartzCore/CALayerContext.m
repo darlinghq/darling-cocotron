@@ -2,12 +2,14 @@
 #import <Foundation/NSString.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
-#import <QuartzCore/CAMetalLayer.h>
 #import <QuartzCore/CARenderer.h>
 #import <QuartzCore/CAOpenGLLayer.h>
 #import "CALayerInternal.h"
 #import <OpenGL/CGLInternal.h>
 #include <math.h>
+
+#ifndef __ppc__ // no Metal on ppc
+#import <QuartzCore/CAMetalLayer.h>
 
 // The methods of CAMetalLayer used here. They are implemented for every
 // CAMetalLayer, including subclasses, in QuartzCore's Objective-C++ code.
@@ -15,6 +17,7 @@
 - (BOOL) hasQueuedDrawables;
 - (void) prepareRender;
 @end
+#endif /* __ppc__ */
 
 // A layer can be given its EDR property before the view has a native surface,
 // and a context can be given a new surface while its tree is already set up.
@@ -231,10 +234,12 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
 // call, so walking the tree cannot repeat that per frame.
 - (void) prepareMetalLayersInLayerTree: (CALayer *) layer {
 
+#ifndef __ppc__ // no Metal on ppc
     if ([layer isKindOfClass: [CAMetalLayer class]]) {
         CAMetalLayer* mtl = (CAMetalLayer*)layer;
         [mtl prepareRender];
     }
+#endif /* __ppc__ */
 
     for (CALayer *child in layer.sublayers)
         [self prepareMetalLayersInLayerTree: child];
@@ -424,7 +429,8 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
                 CGRectGetMinY(rect), CGRectGetMaxY(rect), -1, 1);
 
     GLsizei i = 0;
-    GLuint deleteIds[[_deleteTextureIds count]];
+    NSUInteger deleteCount = [_deleteTextureIds count];
+    GLuint deleteIds[deleteCount];
 
     for (NSNumber *number in _deleteTextureIds)
         deleteIds[i++] = [number unsignedIntValue];
@@ -466,9 +472,11 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     // layer-tree mutations, so the tree stays animation-free between them and the
     // animation check alone stops the timer after every present, costing a fresh
     // timer and its first 1/60s delay each time.
+#ifndef __ppc__ // no Metal on ppc
     if ([layer isKindOfClass: [CAMetalLayer class]] &&
         [(CAMetalLayer*)layer hasQueuedDrawables])
         return YES;
+#endif /* __ppc__ */
     // An asynchronous OpenGL layer is asked for a new frame every tick; a
     // synchronous one only draws after -setNeedsDisplay, which starts the timer.
     if ([layer isKindOfClass: [CAOpenGLLayer class]] &&
@@ -559,8 +567,10 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 // displaySyncEnabled set, 0 if none has, and -1 for a tree without Metal layers.
 static GLint metalLayerSwapInterval(CALayer *layer) {
     GLint interval = -1;
+#ifndef __ppc__ // no Metal on ppc
     if ([layer isKindOfClass: [CAMetalLayer class]])
         interval = [(CAMetalLayer *) layer displaySyncEnabled] ? 1 : 0;
+#endif /* __ppc__ */
     for (CALayer *child in layer.sublayers) {
         GLint childInterval = metalLayerSwapInterval(child);
         if (childInterval > interval)

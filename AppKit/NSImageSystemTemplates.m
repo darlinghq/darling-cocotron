@@ -225,7 +225,7 @@ static NSRect circleRect(NSRect box) {
 }
 
 // A filled circle: the "freestanding" images show a symbol cut out of it.
-static void filledCircleWithClearSymbol(NSRect box, void (^symbol)(NSRect inner)) {
+static void filledCircleWithClearSymbol(NSRect box, void (*symbol)(NSRect inner)) {
     NSRect circle = circleRect(box);
 
     [[NSBezierPath bezierPathWithOvalInRect: circle] fill];
@@ -235,49 +235,63 @@ static void filledCircleWithClearSymbol(NSRect box, void (^symbol)(NSRect inner)
     [[NSGraphicsContext currentContext] restoreGraphicsState];
 }
 
+static void stopProgressSymbol(NSRect inner) {
+    stopProgress(inner);
+}
+
 static void stopProgressFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) { stopProgress(inner); });
+    filledCircleWithClearSymbol(box, stopProgressSymbol);
+}
+
+static void refreshSymbol(NSRect inner) {
+    circularArrow(NSInsetRect(inner, -1, -1));
 }
 
 static void refreshFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) { circularArrow(NSInsetRect(inner, -1, -1)); });
+    filledCircleWithClearSymbol(box, refreshSymbol);
+}
+
+static void followLinkSymbol(NSRect inner) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+
+    [path moveToPoint: NSMakePoint(NSMinX(inner), NSMidY(inner))];
+    [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMidY(inner))];
+    [path moveToPoint: NSMakePoint(NSMidX(inner), NSMaxY(inner))];
+    [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMidY(inner))];
+    [path lineToPoint: NSMakePoint(NSMidX(inner), NSMinY(inner))];
+    strokePath(path);
 }
 
 static void followLinkFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) {
-        NSBezierPath *path = [NSBezierPath bezierPath];
+    filledCircleWithClearSymbol(box, followLinkSymbol);
+}
 
-        [path moveToPoint: NSMakePoint(NSMinX(inner), NSMidY(inner))];
-        [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMidY(inner))];
-        [path moveToPoint: NSMakePoint(NSMidX(inner), NSMaxY(inner))];
-        [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMidY(inner))];
-        [path lineToPoint: NSMakePoint(NSMidX(inner), NSMinY(inner))];
-        strokePath(path);
-    });
+static void revealSymbol(NSRect inner) {
+    // a magnifying glass
+    CGFloat d = NSWidth(inner) * 0.7;
+    NSRect lens = NSMakeRect(NSMinX(inner), NSMaxY(inner) - d, d, d);
+    NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect: lens];
+
+    [path moveToPoint: NSMakePoint(NSMaxX(lens) - d * 0.15, NSMinY(lens) + d * 0.15)];
+    [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMinY(inner))];
+    strokePath(path);
 }
 
 static void revealFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) {
-        // a magnifying glass
-        CGFloat d = NSWidth(inner) * 0.7;
-        NSRect lens = NSMakeRect(NSMinX(inner), NSMaxY(inner) - d, d, d);
-        NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect: lens];
+    filledCircleWithClearSymbol(box, revealSymbol);
+}
 
-        [path moveToPoint: NSMakePoint(NSMaxX(lens) - d * 0.15, NSMinY(lens) + d * 0.15)];
-        [path lineToPoint: NSMakePoint(NSMaxX(inner), NSMinY(inner))];
-        strokePath(path);
-    });
+static void invalidDataSymbol(NSRect inner) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+
+    [path moveToPoint: NSMakePoint(NSMidX(inner), NSMaxY(inner))];
+    [path lineToPoint: NSMakePoint(NSMidX(inner), NSMinY(inner) + NSHeight(inner) * 0.35)];
+    strokePath(path);
+    [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMidX(inner) - 1, NSMinY(inner) - 0.5, 2, 2)] fill];
 }
 
 static void invalidDataFreestanding(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) {
-        NSBezierPath *path = [NSBezierPath bezierPath];
-
-        [path moveToPoint: NSMakePoint(NSMidX(inner), NSMaxY(inner))];
-        [path lineToPoint: NSMakePoint(NSMidX(inner), NSMinY(inner) + NSHeight(inner) * 0.35)];
-        strokePath(path);
-        [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMidX(inner) - 1, NSMinY(inner) - 0.5, 2, 2)] fill];
-    });
+    filledCircleWithClearSymbol(box, invalidDataSymbol);
 }
 
 // A gear: a ring with teeth around it.
@@ -301,8 +315,12 @@ static void gear(NSRect box) {
     [[NSGraphicsContext currentContext] restoreGraphicsState];
 }
 
+static void smartBadgeSymbol(NSRect inner) {
+    gear(NSInsetRect(inner, -1, -1));
+}
+
 static void smartBadge(NSRect box) {
-    filledCircleWithClearSymbol(box, ^(NSRect inner) { gear(NSInsetRect(inner, -1, -1)); });
+    filledCircleWithClearSymbol(box, smartBadgeSymbol);
 }
 
 static void columnView(NSRect box) {
@@ -696,18 +714,26 @@ static NSImage *imageForEntry(const NSSystemTemplate *entry, BOOL isTemplate) {
     NSSize size = NSMakeSize(entry->width, entry->height);
     BOOL touchBar = [entry->name hasPrefix: @"NSTouchBar"];
     NSSystemTemplateDraw draw = entry->draw;
+    NSRect box = NSMakeRect(0, 0, size.width, size.height);
+
+    if (touchBar)
+        box = NSMakeRect(0, floor((size.height - kTouchBarGlyphHeight) / 2), size.width, kTouchBarGlyphHeight);
+#if __BLOCKS__
     NSImage *image = [NSImage imageWithSize: size
                                     flipped: NO
                              drawingHandler: ^BOOL(NSRect rect) {
-        NSRect box = NSMakeRect(0, 0, size.width, size.height);
-
-        if (touchBar)
-            box = NSMakeRect(0, floor((size.height - kTouchBarGlyphHeight) / 2), size.width,
-                             kTouchBarGlyphHeight);
         [[NSColor blackColor] set];
         draw(box);
         return YES;
     }];
+#else
+    // drawn once, at the size of the image
+    NSImage *image = [[[NSImage alloc] initWithSize: size] autorelease];
+    [image lockFocus];
+    [[NSColor blackColor] set];
+    draw(box);
+    [image unlockFocus];
+#endif /* __BLOCKS__ */
 
     [image setTemplate: isTemplate];
     [image setName: entry->name];

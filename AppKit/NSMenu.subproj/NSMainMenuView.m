@@ -125,12 +125,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             convertFont: _font
             toHaveTrait: NSBoldFontMask];
 
-    return @{
-        NSFontAttributeName : font,
-        NSForegroundColorAttributeName : selected
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        font, NSFontAttributeName,
+        selected
                 ? [NSColor selectedMenuItemTextColor]
-                : [NSColor menuItemTextColor]
-    };
+                : [NSColor menuItemTextColor], NSForegroundColorAttributeName, nil
+    ];
 }
 
 - (NSSize) textSizeForItem: (NSMenuItem *) item {
@@ -138,7 +138,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSSize size = [[self graphicsStyle] menuItemTextSize: title];
 
     if ([self isApplicationMenuItem: item]) {
-        NSSize normal = [title sizeWithAttributes: @{NSFontAttributeName : _font}];
+        NSSize normal = [title sizeWithAttributes: [NSDictionary dictionaryWithObject: _font forKey: NSFontAttributeName]];
         NSSize bold = [title sizeWithAttributes:
                                      [self boldTitleAttributesSelected: NO]];
 

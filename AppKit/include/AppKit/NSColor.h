@@ -321,8 +321,10 @@ typedef NS_ENUM(NSInteger, NSColorSystemEffect) {
 + (NSColor *) colorNamed: (NSColorName) name bundle: (NSBundle *) bundle;
 
 NS_ASSUME_NONNULL_BEGIN
+#if __BLOCKS__
 + (NSColor *) colorWithName: (nullable NSColorName) colorName
                dynamicProvider: (NSColor * (^)(NSAppearance *appearance)) dynamicProvider;
+#endif /* __BLOCKS__ */
 NS_ASSUME_NONNULL_END
 
 + (NSColor *) colorFromPasteboard: (NSPasteboard *) pasteboard;
