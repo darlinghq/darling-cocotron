@@ -3655,8 +3655,30 @@ static NSView *viewBeingPrinted = nil;
     return NS_EXTRA(NSView, self)->_canDrawConcurrently;
 }
 
+// Sends -viewWillDraw to the views of the subtree that need display themselves, and passes through the ones that
+// do not on the way to a descendant that does.
+// QUIRK: a view that needs no display is not sent -viewWillDraw because a descendant does. Not documented.
+// Evidence: black-box observation on macOS 26.1 (tier 2): a top view whose -viewWillDraw changes the frame of its
+// subview is sent it once at the first display and the call counts stop growing, while the subview is laid out
+// and drawn once more. The same program shows the top view sent it once also when the window grows, which this
+// does not reproduce (the grown view needs display here, whatever macOS keys that on is not known).
+// Test: tests/appkit-display-cycle-settles.m
+- (void) _viewWillDrawDirty {
+    if ([self needsDisplay]) {
+        [self viewWillDraw];
+        return;
+    }
+    NSArray *children = [[_subviews copy] autorelease];
+    for (NSView *child in children)
+        if ([child superview] == self)
+            [child _viewWillDrawDirty];
+}
+
 - (void) viewWillDraw {
-    [_subviews makeObjectsPerformSelector: _cmd];
+    NSArray *children = [[_subviews copy] autorelease];
+    for (NSView *child in children)
+        if ([child superview] == self)
+            [child _viewWillDrawDirty];
 }
 
 - (void) setCanDrawConcurrently: (BOOL) canDraw {
@@ -3982,7 +4004,7 @@ display_subviews:
 }
 
 - (void) displayIfNeeded {
-    [self viewWillDraw];
+    [self _viewWillDrawDirty];
     [self _displayIfNeededWithoutViewWillDraw];
 }
 
@@ -5031,10 +5053,31 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
 }
 
+// The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
+- (NSEdgeInsets) _safeAreaInsetsFromSuperview {
+    NSView *superview = [self superview];
+    if (superview == nil)
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+
+    NSRect bounds = [self bounds];
+    NSRect safe = [self convertRect: [superview safeAreaRect] fromView: superview];
+    CGFloat left = MIN(MAX(NSMinX(safe) - NSMinX(bounds), 0), NSWidth(bounds));
+    CGFloat right = MIN(MAX(NSMaxX(bounds) - NSMaxX(safe), 0), NSWidth(bounds));
+    CGFloat low = MIN(MAX(NSMinY(safe) - NSMinY(bounds), 0), NSHeight(bounds));
+    CGFloat high = MIN(MAX(NSMaxY(bounds) - NSMaxY(safe), 0), NSHeight(bounds));
+    // The top of a flipped view is at its low y end.
+    if ([self isFlipped])
+        return NSEdgeInsetsMake(low, left, high, right);
+    return NSEdgeInsetsMake(high, left, low, right);
+}
+
+// The documentation: the insets "reflect the superview's safe area plus any additional insets you specify". A window
+// gives its content view no safe area yet (a full size content view under the title bar should get one).
 - (NSEdgeInsets) safeAreaInsets {
-    // No screen furniture overlaps views here, so only the additional
-    // insets remain.
-    return [self additionalSafeAreaInsets];
+    NSEdgeInsets inherited = [self _safeAreaInsetsFromSuperview];
+    NSEdgeInsets additional = [self additionalSafeAreaInsets];
+    return NSEdgeInsetsMake(inherited.top + additional.top, inherited.left + additional.left,
+                            inherited.bottom + additional.bottom, inherited.right + additional.right);
 }
 
 - (NSRect) safeAreaRect {

@@ -36,11 +36,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-// Declared by NSDocument subclasses that autosave in place (macOS 10.7).
-@interface NSObject (NSDocumentAutosavesInPlace)
-+ (BOOL) autosavesInPlace;
-@end
-
 // Private: set on the document -duplicateAndReturnError: makes.
 @interface NSDocument (NSDocumentDuplicationPrivate)
 - (void) _setDuplicateBaseName: (NSString *) name contentsURL: (NSURL *) url;
@@ -189,9 +184,30 @@ static int untitled_document_number = 0;
     [NS_EXTRA(NSDocument, self)->_activeEditors release];
     [NS_EXTRA(NSDocument, self)->_displayName release];
     [NS_EXTRA(NSDocument, self)->_duplicateBaseName release];
+    [NS_EXTRA(NSDocument, self)->_presenterQueue release];
 
     NS_EXTRA_FREE(NSDocument, self);
     [super dealloc];
+}
+
+// NSDocument conforms to NSFilePresenter (documented). The protocol requires these two; the other methods are
+// optional. QUIRK: the presented item is the document's file URL (nil for a document that has none). Not documented.
+// The queue is serial: the protocol says only that the presenter must provide one for its notifications.
+// Test: appkit-document-file-presenter
+- (NSURL *) presentedItemURL {
+    @synchronized(self) {
+        return [[NS_EXTRA(NSDocument, self)->_fileURL retain] autorelease];
+    }
+}
+
+- (NSOperationQueue *) presentedItemOperationQueue {
+    @synchronized(self) {
+        if (NS_EXTRA(NSDocument, self)->_presenterQueue == nil) {
+            NS_EXTRA(NSDocument, self)->_presenterQueue = [[NSOperationQueue alloc] init];
+            [NS_EXTRA(NSDocument, self)->_presenterQueue setMaxConcurrentOperationCount: 1];
+        }
+        return NS_EXTRA(NSDocument, self)->_presenterQueue;
+    }
 }
 
 - (NSURL *) autosavedContentsFileURL {
@@ -251,8 +267,11 @@ static int untitled_document_number = 0;
 
 - (void) setFileURL: (NSURL *) url {
     url = [url copy];
-    [NS_EXTRA(NSDocument, self)->_fileURL release];
-    NS_EXTRA(NSDocument, self)->_fileURL = url;
+    // A presenter's queue reads the URL through -presentedItemURL while this runs on the main thread.
+    @synchronized(self) {
+        [NS_EXTRA(NSDocument, self)->_fileURL release];
+        NS_EXTRA(NSDocument, self)->_fileURL = url;
+    }
     // QUIRK: assigning a file URL (or nil) discards a name given with
     // -setDisplayName:, so the name derived from the file shows again.
     // Not documented. Evidence: black-box observation on macOS 26.7.3 and
@@ -449,10 +468,18 @@ static int untitled_document_number = 0;
     NS_EXTRA(NSDocument, self)->_draft = value;
 }
 
+// https://developer.apple.com/documentation/appkit/nsdocument/autosavesinplace
+// Subclasses override it to autosave in place; the default is NO.
++ (BOOL) autosavesInPlace {
+    return NO;
+}
+
 - (void) updateChangeCount: (NSDocumentChangeType) changeType {
     int count = [NS_EXTRA(NSDocument, self)->_windowControllers count];
 
-    switch (changeType) {
+    // GUESS: NSChangeDiscardable is a flag that combines with the other types ("Done | Discardable"); it is taken as the type
+    // alone here, the documentation of what makes a change discardable is not applied.
+    switch ((NSDocumentChangeType) (changeType & ~NSChangeDiscardable)) {
     case NSChangeDone:
         NS_EXTRA(NSDocument, self)->_changeCount++;
         break;
@@ -467,8 +494,12 @@ static int untitled_document_number = 0;
                                             // reverted
         break;
 
-    case NSChangeReadOtherContents:
+    // Autosaving does not change what the document holds, and there is no separate autosaved state here (see
+    // -hasUnautosavedChanges), so nothing is rescheduled either: the document would be autosaved again every delay.
     case NSChangeAutosaved:
+        return;
+
+    case NSChangeReadOtherContents:
         NSUnimplementedMethod();
         break;
 
@@ -481,11 +512,31 @@ static int untitled_document_number = 0;
     while (--count >= 0)
         [[NS_EXTRA(NSDocument, self)->_windowControllers objectAtIndex: count] setDocumentEdited: edited];
 
+    [self scheduleAutosaving];
+}
+
+// https://developer.apple.com/documentation/appkit/nsdocument/scheduleautosaving()
+// "The default implementation of this method checks to see if autosaving is turned on and, if so and if
+// [self hasUnautosavedChanges] returns true, schedules an NSTimer to invoke
+// autosave(withDelegate:didAutosave:contextInfo:) in the future. If [self hasUnautosavedChanges] returns false it
+// unschedules any previously scheduled timer. It takes care not to cause [the autosave] to be invoked before a previous
+// invocation caused by it has finished. [...] You can override this method to control when exactly periodic autosaving
+// happens. It is invoked by updateChangeCount(_:) and updateChangeCount(withToken:for:)."
+// Autosaving is on when the document controller's autosavingDelay is above 0. The timer invokes the private
+// _autosaveAfterDelay, which autosaves through -autosaveWithImplicitCancellability:completionHandler: because
+// -autosaveDocumentWithDelegate:didAutosaveSelector:contextInfo: is not implemented here.
+- (void) scheduleAutosaving {
     NSTimeInterval delay = [[NSDocumentController sharedDocumentController] autosavingDelay];
-    // _changeCount, not -hasUnautosavedChanges: an active editor would reschedule after every save.
-    if (delay > 0 && !NS_EXTRA(NSDocument, self)->_autosaveScheduled && NS_EXTRA(NSDocument, self)->_changeCount != 0) {
+    // The change count must also be non-zero: an active editor keeps -hasUnautosavedChanges true after a save, which would
+    // reschedule an autosave after every save.
+    BOOL wanted = delay > 0 && [self hasUnautosavedChanges] && NS_EXTRA(NSDocument, self)->_changeCount != 0;
+
+    if (wanted && !NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = YES;
         [self performSelector: @selector(_autosaveAfterDelay) withObject: nil afterDelay: delay];
+    } else if (!wanted && NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
+        NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
+        [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_autosaveAfterDelay) object: nil];
     }
 }
 
@@ -519,6 +570,8 @@ static int untitled_document_number = 0;
     NSInteger count = (NSInteger) [NS_EXTRA(NSDocument, self)->_windowControllers count];
     while (--count >= 0)
         [[NS_EXTRA(NSDocument, self)->_windowControllers objectAtIndex: count] setDocumentEdited: edited];
+
+    [self scheduleAutosaving];
 }
 
 - (void) _autosaveAfterDelay {
@@ -1131,8 +1184,7 @@ struct CloseQuestion {
         return;
     }
 
-    BOOL autosavesInPlace = [[self class] respondsToSelector: @selector(autosavesInPlace)] &&
-                            [[self class] autosavesInPlace];
+    BOOL autosavesInPlace = [[self class] autosavesInPlace];
     NSString *name = [self displayName];
     if (name == nil)
         name = [self fileName];
@@ -1808,7 +1860,6 @@ struct CloseQuestion {
     // Documents that autosave in place are saved to their file; otherwise, and
     // with nothing to save, there is no autosave location and nothing is written.
     if ([self hasUnautosavedChanges] && [self fileURL] != nil &&
-        [[self class] respondsToSelector: @selector(autosavesInPlace)] &&
         [[self class] autosavesInPlace]) {
         [self saveToURL: [self fileURL]
                           ofType: [self autosavingFileType]

@@ -389,8 +389,14 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     [self synchronizeTitleAndSelectedItem];
 }
 
+// An index that names no item selects nothing and raises nothing, while -itemAtIndex: raises for it. A table gives its
+// pop-up data cell an index from the data source before the delegate fills the menu.
+// Observed on macOS 26.7.3 and 10.14.4 (tier 2): [1 item] selectItemAtIndex: 1 and -1 and [0 items]
+// selectItemAtIndex: 0 raise nothing and leave the index -1, whereas -itemAtIndex: 1 and -1 raise
+// NSInternalInconsistencyException.
+// Test: appkit-popup-cell-index-beyond-items
 - (void) selectItemAtIndex: (NSInteger) index {
-    NSMenuItem *item = (index < 0) ? nil : [self itemAtIndex: index];
+    NSMenuItem *item = (index < 0 || index >= [_menu numberOfItems]) ? nil : [self itemAtIndex: index];
 
     [self selectItem: item];
 }

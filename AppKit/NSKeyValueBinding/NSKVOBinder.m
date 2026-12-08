@@ -200,6 +200,16 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
 }
 
 - (void) writeDestinationToSource {
+    [self writeDestinationToSourceAfterChangeInPlace: NO];
+}
+
+// inPlace: the destination's value is a collection that was changed by an insertion, removal or replacement of its
+// members; when it is the very object the source already holds, the source still has to hear of it.
+// QUIRK: a bound controller follows a collection changed in place (a tree controller's contentArray bound to an array
+// property that is changed through its indexed accessors). Not documented. Evidence: black-box observation on macOS
+// 26.1 (tier 2), probe p29: "[contentArray] after adding a root through the KVC proxy (an insertion): 'A,B'".
+// Test: tests/appkit-outline-view-navigator.m
+- (void) writeDestinationToSourceAfterChangeInPlace: (BOOL) inPlace {
     NSArray *peersIncludingSelf = [self peerBinders];
     NSInteger i, count = (peersIncludingSelf == nil)
                                  ? 1
@@ -312,7 +322,7 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
         isValidKeyPath = NO;
     }
 
-    if (isValidKeyPath == NO ||
+    if (isValidKeyPath == NO || (inPlace && currentValue == value) ||
         (currentValue != value && [currentValue isEqual: value] == NO)) {
         // Only update the source if the value is actually different
         NSBindingDebugLog(kNSBindingDebugLogLevel2,
@@ -374,7 +384,10 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
     // back values which are read only
 
     if (context == &NSKVOBinderChangeContext) {
-        [self writeDestinationToSource];
+        NSNumber *kind = [change objectForKey: NSKeyValueChangeKindKey];
+
+        [self writeDestinationToSourceAfterChangeInPlace: kind != nil &&
+                                                          [kind unsignedIntegerValue] != NSKeyValueChangeSetting];
     } else {
         NSBindingDebugLog(kNSBindingDebugLogLevel3, @"punting to super");
         [super observeValueForKeyPath: kp
