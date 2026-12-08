@@ -1,12 +1,14 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // -[NSApplication orderedWindows] includes all non-panel, non-private application
-// windows (including never-ordered-in and ordered-out windows, placed after shown
-// and miniaturized windows), and excludes NSPanel and NSAppKitPrivateWindow.
+// windows (including never-ordered-in, ordered-out and miniaturized windows, placed
+// after the windows on screen), and excludes NSPanel and NSAppKitPrivateWindow.
 // Needs a display connection (window server).
 //
 // Documented: https://developer.apple.com/documentation/appkit/nsapplication/orderedwindows
-// Tier-2 black-box evidence: macOS 26.1.0 probe (P42: A0..F2).
+// Tier-2 black-box evidence: the same sequence of calls through the public API on macOS 10.14.4
+// and 26.7.3 (steps A0..F2). A miniaturized window is listed with the off-screen windows on
+// 10.14.4 (D1 below) and ahead of them on 26.7.3; the 10.14.4 order is the one checked.
 // Front-to-back restacking of already-mapped windows (B2, B3, F2) is checked on X11 only;
 // the Wayland backend does not re-stack already-mapped windows in orderFront:.
 //
@@ -92,10 +94,11 @@ int main(void) {
     spin(0.3);
     CHECK([[app orderedWindows] isEqualToArray: @[b, a]]);
 
-    // D1/D2: miniaturize B -> B stays in orderedWindows ahead of unshown A; deminiaturize restores vis=1.
+    // D1/D2: miniaturize B -> B stays in orderedWindows, now off screen like A and so after
+    // it in creation order; deminiaturize puts it in front again.
     [b miniaturize: nil];
     spin(0.3);
-    CHECK([[app orderedWindows] isEqualToArray: @[b, a]]);
+    CHECK([[app orderedWindows] isEqualToArray: @[a, b]]);
     [b deminiaturize: nil];
     spin(0.3);
     CHECK([[app orderedWindows] isEqualToArray: @[b, a]]);

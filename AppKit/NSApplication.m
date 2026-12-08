@@ -1329,8 +1329,13 @@ static BOOL windowCountsInOrderedWindows(NSWindow *window) {
 // utility panel, a borderless window and an open popup menu, -orderedWindows lists the two non-panel windows only,
 // and every window it lists is also in -windows; panels and the application's own helper windows are never in it.
 // Test: appkit-ordered-windows-excludes-private-windows, appkit-ordered-windows-includes-unshown.
-// QUIRK: also includes non-panel windows that have never been ordered in or were ordered out, placed after
-// ordered-in/miniaturized windows (not documented; observed on macOS 26.1.0, tier 2 black-box probe P42).
+// QUIRK: the non-panel windows that are not on screen (never ordered in, ordered out, miniaturized, or closed
+// without being released) are listed too, after the windows on screen, in the order -windows has them. Not
+// documented. Evidence (tier 2, black-box probe of the public API on macOS 10.14.4 and 26.7.3): a window made with
+// defer:YES and never shown is listed behind the shown ones; an ordered-out window moves behind them; four windows
+// that are all off screen are listed in creation order. macOS 26.7.3 keeps a miniaturized window ahead of the
+// off-screen ones, 10.14.4 lists it with them; the older behaviour is followed.
+// Test: tests/appkit-ordered-windows-includes-unshown.m
 - (NSArray *) orderedWindows {
     NSMutableArray *result = [NSMutableArray array];
     NSArray *numbers = [NS_EXTRA(NSApplication, self)->_display orderedWindowNumbers];
@@ -1338,8 +1343,7 @@ static BOOL windowCountsInOrderedWindows(NSWindow *window) {
     for (NSNumber *number in numbers) {
         NSWindow *window = [self windowWithWindowNumber: [number integerValue]];
 
-        if (windowCountsInOrderedWindows(window) &&
-            ([window isVisible] || [window isMiniaturized]))
+        if (windowCountsInOrderedWindows(window) && [window isVisible])
             [result addObject: window];
     }
 
