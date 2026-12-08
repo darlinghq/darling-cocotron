@@ -3,8 +3,9 @@
 extern "C" {
 #endif
 // Solves the constraints of root's subtree and sets the frames of the views in it that are laid
-// out with constraints. The solver is kept with the view, so a pass after a small change only
-// updates what changed.
+// out with constraints. The solver is kept with the view: a pass over the same constraints does
+// not solve again, and one that changed only optional constraints solves the priorities from the
+// first changed one down.
 void DarlingLayoutSubtree(NSView *root);
 // The smallest frame size of root that satisfies the constraints of its subtree;
 // no frame is changed.
@@ -52,6 +53,14 @@ BOOL DarlingLayoutViewAnswersAsRead(NSView *view, NSView *root);
 // Whether the view is in a subtree whose frame a layout pass is setting: the frame changes that
 // result from it are not new input.
 BOOL DarlingLayoutIsPlacing(NSView *view);
+
+// What the solver kept with root's view (the layout one, or the window fit one) has done: passes that reached
+// the solver, rebuilds of the solver from scratch, solves of one
+// priority of optional constraints, and passes that found nothing to solve. A hook for tests, not API.
+typedef struct {
+    uint64_t passes, rebuilds, tierSolves, unchanged;
+} DarlingLayoutSolveCounts;
+DarlingLayoutSolveCounts DarlingLayoutSolveStatistics(NSView *root, DarlingLayoutKind kind);
 #ifdef __cplusplus
 }
 #endif
