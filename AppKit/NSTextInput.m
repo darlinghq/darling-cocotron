@@ -136,6 +136,7 @@ static BOOL isInsertableText(NSString *text) {
     return YES;
 }
 
+#if __BLOCKS__
 // Private variants of -handleEvent:. -handleEvent: runs the input method and
 // then the keyboard layout (key bindings and text insertion); these run one
 // stage each, or both with the result delivered to a block. On macOS 26.7.3
@@ -156,6 +157,7 @@ static BOOL isInsertableText(NSString *text) {
     if (completionHandler != nil)
         completionHandler(NO);
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) handleEventByKeyboardLayout: (NSEvent *) event {
     return [self handleEvent: event];

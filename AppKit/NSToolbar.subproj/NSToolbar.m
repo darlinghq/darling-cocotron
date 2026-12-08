@@ -314,14 +314,14 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSToolbarWillAddItemNotification
                           object: self
-                        userInfo: @{@"item" : item, @"index" : @(index)}];
+                        userInfo: [NSDictionary dictionaryWithObjectsAndKeys: item, @"item", [NSNumber numberWithInteger: index], @"index", nil]];
 
     [_items insertObject: item atIndex: index];
     [_view _insertItem: item atIndex: index];
 }
 
 - (void) _removeItemAtIndex: (NSInteger) index {
-    NSToolbarItem *item = [[_items[index] retain] autorelease];
+    NSToolbarItem *item = [[[_items objectAtIndex: index] retain] autorelease];
 
     [_items removeObjectAtIndex: index];
     [_view _removeItemAtIndex: index];
@@ -329,7 +329,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSToolbarDidRemoveItemNotification
                           object: self
-                        userInfo: @{@"item" : item, @"index" : @(index)}];
+                        userInfo: [NSDictionary dictionaryWithObjectsAndKeys: item, @"item", [NSNumber numberWithInteger: index], @"index", nil]];
 }
 
 - (void) toolbarWillAddItem: (NSNotification *) note {
@@ -340,12 +340,12 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     if (![[toolbar identifier] isEqualToString: _identifier])
         return;
 
-    NSToolbarItem *item = [note userInfo][@"item"];
+    NSToolbarItem *item = [[note userInfo] objectForKey: @"item"];
 
     if ([_items containsObject: item])
         return;
 
-    NSInteger index = [[note userInfo][@"index"] integerValue];
+    NSInteger index = [[[note userInfo] objectForKey: @"index"] integerValue];
     [self _insertItem: item atIndex: index];
 }
 
@@ -357,8 +357,8 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     if (![[toolbar identifier] isEqualToString: _identifier])
         return;
 
-    NSToolbarItem *item = [note userInfo][@"item"];
-    NSInteger index = [[note userInfo][@"index"] integerValue];
+    NSToolbarItem *item = [[note userInfo] objectForKey: @"item"];
+    NSInteger index = [[[note userInfo] objectForKey: @"index"] integerValue];
 
     [self _removeItemAtIndex: index];
 }

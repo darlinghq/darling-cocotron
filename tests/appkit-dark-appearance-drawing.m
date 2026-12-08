@@ -11,6 +11,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// One pixel per point on any display: -bitmapImageRepForCachingDisplayInRect: sizes the bitmap in backing pixels
+// (twice the points with backing scale 2), and the checks below name pixels as points.
+static NSBitmapImageRep *bitmapRepOnePixelPerPoint(NSRect rect) {
+    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                   pixelsWide: (NSInteger) ceil(NSWidth(rect))
+                                                   pixelsHigh: (NSInteger) ceil(NSHeight(rect))
+                                                bitsPerSample: 8
+                                              samplesPerPixel: 4
+                                                     hasAlpha: YES
+                                                     isPlanar: NO
+                                               colorSpaceName: NSDeviceRGBColorSpace
+                                                  bytesPerRow: 0
+                                                 bitsPerPixel: 0] autorelease];
+}
+
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
@@ -42,7 +57,7 @@ static void drawWith(NSAppearanceName name, double *backgroundBrightness, NSStri
     ProbeView *view = [[[ProbeView alloc] initWithFrame: NSMakeRect(0, 0, 200, 120)] autorelease];
     [window setContentView: view];
     CHECK([[[view effectiveAppearance] name] isEqualToString: name]);
-    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect: [view bounds]];
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([view bounds]);
     [view cacheDisplayInRect: [view bounds] toBitmapImageRep: rep];
     CHECK(view->draws > 0);
     *seen = [[view->drawingAppearance copy] autorelease];
@@ -80,7 +95,7 @@ int main(int argc, char **argv) {
     NSButton *help = [[[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 25, 25)] autorelease];
     [help setBezelStyle: NSBezelStyleHelpButton];
     [help setTitle: @""];
-    NSBitmapImageRep *rep = [help bitmapImageRepForCachingDisplayInRect: [help bounds]];
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([help bounds]);
     [help cacheDisplayInRect: [help bounds] toBitmapImageRep: rep];
     CHECK([[rep colorAtX: 0 y: 0] alphaComponent] < 0.1);
     CHECK([[rep colorAtX: 24 y: 24] alphaComponent] < 0.1);

@@ -52,7 +52,9 @@ APPKIT_EXPORT NSString *const NSTextContentStorageUnsupportedAttributeAddedNotif
 - (NSInteger) offsetFromLocation: (id<NSTextLocation>) from
                       toLocation: (id<NSTextLocation>) to;
 
+#if __BLOCKS__
 - (void) performEditingTransactionUsingBlock: (void (^)(void)) transaction;
+#endif /* __BLOCKS__ */
 
 @end
 

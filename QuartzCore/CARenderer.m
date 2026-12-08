@@ -33,6 +33,19 @@
 
 NSString *const kCARendererColorSpace = @"kCARendererColorSpace";
 
+// The order of the positions of sublayers (NSNumbers) by depth; the context is the depths. The array position is the
+// tie-break.
+static NSInteger compareDepths(id a, id b, void *context) {
+    const CGFloat *depths = context;
+    NSUInteger ia = [a unsignedIntegerValue], ib = [b unsignedIntegerValue];
+
+    if (depths[ia] != depths[ib])
+        return depths[ia] < depths[ib] ? NSOrderedAscending : NSOrderedDescending;
+    return ia < ib ? NSOrderedAscending : NSOrderedDescending;
+}
+
+void CATexImage2DCGImage(CGImageRef image);
+
 @implementation CARenderer
 
 - (CGRect) bounds {
@@ -935,6 +948,7 @@ static void roundedRectOutline(CGRect r, CGFloat radius, BOOL continuous,
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 2 * (kRoundedRectPoints + 1));
 }
 
+#ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API)
 // Specifies the bound texture from the surface's pixels. Only the 32-bit
 // formats that map directly onto a GL format are drawn; other surfaces are
 // drawn transparent. Returns the seed the uploaded pixels have.
@@ -970,6 +984,7 @@ static uint32_t texImage2DIOSurface(CGLContextObj context,
         texImage2DTransparent();
     return seed;
 }
+#endif /* __ppc__ */
 
 // Where the selected part of the contents goes in rect (the layer's bounds,
 // relative to their corner, in the layer's own orientation: y = 0 is the
@@ -1034,9 +1049,12 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 
     // Contents can be a CGImage or an IOSurface.
     IOSurfaceRef surface = NULL;
+#ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API)
     if (CFGetTypeID((CFTypeRef) contents) == IOSurfaceGetTypeID())
         surface = (IOSurfaceRef) contents;
-    else if (!isCGImage(contents)) {
+    else
+#endif /* __ppc__ */
+    if (!isCGImage(contents)) {
         logSkippedContents(contents, "-[CARenderer _drawContentsOfLayer:]");
         return;
     }
@@ -1062,9 +1080,11 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     // A surface is drawn by CPU or GPU code that keeps the same object, so
     // its pixels are uploaded again once its seed has moved on.
     BOOL upload = texture == 0 || glIsTexture(texture) == GL_FALSE ||
-                  [layer _textureContents] != contents ||
-                  (surface != NULL &&
-                   IOSurfaceGetSeed(surface) != [layer _textureSeed]);
+                  [layer _textureContents] != contents;
+#ifndef __ppc__
+    if (surface != NULL && IOSurfaceGetSeed(surface) != [layer _textureSeed])
+        upload = YES;
+#endif /* __ppc__ */
 
     glEnable(GL_TEXTURE_2D);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -1073,9 +1093,12 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
         glBindTexture(GL_TEXTURE_2D, texture);
 
     if (upload) {
+#ifndef __ppc__
         if (surface != NULL) {
             [layer _setTextureSeed: texImage2DIOSurface(NS_EXTRA(CARenderer, self)->_cglContext, surface)];
-        } else {
+        } else
+#endif /* __ppc__ */
+        {
             CATexImage2DCGImage((CGImageRef) contents);
         }
         [layer _setTextureContents: contents];
@@ -1098,10 +1121,15 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     // is flipped on screen. The image itself stays upright.
     CGRect part = interpolateRectInLayerKey(layer, @"contentsRect", currentTime);
 
+#ifndef __ppc__
     size_t pixelsWide = surface != NULL ? IOSurfaceGetWidth(surface)
                                         : CGImageGetWidth((CGImageRef) contents);
     size_t pixelsHigh = surface != NULL ? IOSurfaceGetHeight(surface)
                                         : CGImageGetHeight((CGImageRef) contents);
+#else
+    size_t pixelsWide = CGImageGetWidth((CGImageRef) contents);
+    size_t pixelsHigh = CGImageGetHeight((CGImageRef) contents);
+#endif /* __ppc__ */
     CGFloat scale = layer.contentsScale > 0 ? layer.contentsScale : 1;
     CGSize partSize = CGSizeMake(fabs(part.size.width) * pixelsWide / scale,
                                  fabs(part.size.height) * pixelsHigh / scale);
@@ -1535,13 +1563,7 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     }
     // The array position is the tie-break, which makes the result independent of
     // whether the sort itself is stable.
-    [indexes sortUsingComparator: ^NSComparisonResult(NSNumber *a, NSNumber *b) {
-        NSUInteger ia = [a unsignedIntegerValue], ib = [b unsignedIntegerValue];
-
-        if (depths[ia] != depths[ib])
-            return depths[ia] < depths[ib] ? NSOrderedAscending : NSOrderedDescending;
-        return ia < ib ? NSOrderedAscending : NSOrderedDescending;
-    }];
+    [indexes sortUsingFunction: compareDepths context: depths];
 
     NSMutableArray *result = [NSMutableArray arrayWithCapacity: count];
 

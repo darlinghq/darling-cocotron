@@ -8,8 +8,11 @@
 // Every notification has the workspace as its object and the volume's path, URL and name in its userInfo.
 #import "NSWorkspaceVolumeEvents.h"
 #import <Foundation/Foundation.h>
+// The ppc slice does not use DiskArbitration (see MacWorkspace.m) and posts no volume notifications.
+#ifndef __ppc__
 #include <DiskArbitration/DiskArbitration.h>
 #include <dispatch/dispatch.h>
+#include <pthread.h>
 
 static DASessionRef session;
 static NSWorkspace *eventsWorkspace;
@@ -20,16 +23,16 @@ static NSMutableDictionary *mountedVolumes;
 static NSDictionary *volumeInfo(DADiskRef disk)
 {
     NSDictionary *description = [(NSDictionary *) DADiskCopyDescription(disk) autorelease];
-    NSURL *url = description[(NSString *) kDADiskDescriptionVolumePathKey];
+    NSURL *url = [description objectForKey: (NSString *) kDADiskDescriptionVolumePathKey];
     if (url == nil)
         return nil;
     NSString *path = [url path];
-    NSString *name = description[(NSString *) kDADiskDescriptionVolumeNameKey] ?: [path lastPathComponent];
-    return @{
-        @"NSDevicePath": path,
-        NSWorkspaceVolumeURLKey: [NSURL fileURLWithPath: path isDirectory: YES],
-        NSWorkspaceVolumeLocalizedNameKey: name,
-    };
+    NSString *name = [description objectForKey: (NSString *) kDADiskDescriptionVolumeNameKey] ?: [path lastPathComponent];
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        path, @"NSDevicePath",
+        [NSURL fileURLWithPath: path isDirectory: YES], NSWorkspaceVolumeURLKey,
+        name, NSWorkspaceVolumeLocalizedNameKey,
+    nil];
 }
 
 static NSString *diskKey(DADiskRef disk)
@@ -46,9 +49,9 @@ static void post(NSNotificationName name, NSDictionary *info)
 static void diskMounted(DADiskRef disk, NSDictionary *info, BOOL announce)
 {
     NSString *key = diskKey(disk);
-    if (key == nil || mountedVolumes[key] != nil)
+    if (key == nil || [mountedVolumes objectForKey: key] != nil)
         return;
-    mountedVolumes[key] = info;
+    [mountedVolumes setObject: info forKey: key];
     if (announce)
         post(NSWorkspaceDidMountNotification, info);
 }
@@ -56,7 +59,7 @@ static void diskMounted(DADiskRef disk, NSDictionary *info, BOOL announce)
 static void diskUnmounted(DADiskRef disk)
 {
     NSString *key = diskKey(disk);
-    NSDictionary *info = key ? [[mountedVolumes[key] retain] autorelease] : nil;
+    NSDictionary *info = key ? [[[mountedVolumes objectForKey: key] retain] autorelease] : nil;
     if (info == nil)
         return;
     [mountedVolumes removeObjectForKey: key];
@@ -65,65 +68,78 @@ static void diskUnmounted(DADiskRef disk)
 
 static void diskAppeared(DADiskRef disk, void *context)
 {
-    @autoreleasepool {
-        NSDictionary *info = volumeInfo(disk);
-        if (info == nil)
-            return;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSDictionary *info = volumeInfo(disk);
+    if (info != nil) {
         NSDictionary *description = [(NSDictionary *) DADiskCopyDescription(disk) autorelease];
-        NSNumber *appeared = description[@"DAAppearanceTime"];
+        NSNumber *appeared = [description objectForKey: @"DAAppearanceTime"];
         diskMounted(disk, info, appeared != nil && [appeared doubleValue] >= startTime);
     }
+    [pool drain];
 }
 
 static void diskDescriptionChanged(DADiskRef disk, CFArrayRef keys, void *context)
 {
-    @autoreleasepool {
-        NSDictionary *info = volumeInfo(disk);
-        if (info != nil)
-            diskMounted(disk, info, YES);
-        else
-            diskUnmounted(disk);
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSDictionary *info = volumeInfo(disk);
+    if (info != nil)
+        diskMounted(disk, info, YES);
+    else
+        diskUnmounted(disk);
+    [pool drain];
 }
 
 static void diskDisappeared(DADiskRef disk, void *context)
 {
-    @autoreleasepool {
-        diskUnmounted(disk);
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    diskUnmounted(disk);
+    [pool drain];
 }
 
 static DADissenterRef unmountApproval(DADiskRef disk, void *context)
 {
-    @autoreleasepool {
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         NSString *key = diskKey(disk);
-        NSDictionary *info = (key ? mountedVolumes[key] : nil) ?: volumeInfo(disk);
+        NSDictionary *info = (key ? [mountedVolumes objectForKey: key] : nil) ?: volumeInfo(disk);
         if (info != nil)
             post(NSWorkspaceWillUnmountNotification, info);
+        [pool drain];
     }
     return NULL;
 }
 
+static void startVolumeEvents(NSWorkspace *workspace)
+{
+    session = DASessionCreate(kCFAllocatorDefault);
+    if (session == NULL)
+        return;
+    eventsWorkspace = [workspace retain];
+    mountedVolumes = [[NSMutableDictionary alloc] init];
+    startTime = CFAbsoluteTimeGetCurrent();
+
+    CFArrayRef watched = CFArrayCreate(kCFAllocatorDefault, (const void **) &kDADiskDescriptionVolumePathKey, 1,
+        &kCFTypeArrayCallBacks);
+    DARegisterDiskAppearedCallback(session, NULL, diskAppeared, NULL);
+    DARegisterDiskDescriptionChangedCallback(session, NULL, watched, diskDescriptionChanged, NULL);
+    DARegisterDiskDisappearedCallback(session, NULL, diskDisappeared, NULL);
+    DARegisterDiskUnmountApprovalCallback(session, NULL, unmountApproval, NULL);
+    CFRelease(watched);
+    DASessionScheduleWithRunLoop(session, CFRunLoopGetMain(), kCFRunLoopCommonModes);
+}
+
 void NSWorkspaceVolumeEventsStart(NSWorkspace *workspace)
 {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        session = DASessionCreate(kCFAllocatorDefault);
-        if (session == NULL)
-            return;
-        eventsWorkspace = [workspace retain];
-        mountedVolumes = [[NSMutableDictionary alloc] init];
-        startTime = CFAbsoluteTimeGetCurrent();
+    // started once, for the first workspace that asks
+    static BOOL started;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
-        CFArrayRef watched = CFArrayCreate(kCFAllocatorDefault, (const void **) &kDADiskDescriptionVolumePathKey, 1,
-            &kCFTypeArrayCallBacks);
-        DARegisterDiskAppearedCallback(session, NULL, diskAppeared, NULL);
-        DARegisterDiskDescriptionChangedCallback(session, NULL, watched, diskDescriptionChanged, NULL);
-        DARegisterDiskDisappearedCallback(session, NULL, diskDisappeared, NULL);
-        DARegisterDiskUnmountApprovalCallback(session, NULL, unmountApproval, NULL);
-        CFRelease(watched);
-        DASessionScheduleWithRunLoop(session, CFRunLoopGetMain(), kCFRunLoopCommonModes);
-    });
+    pthread_mutex_lock(&lock);
+    if (!started) {
+        started = YES;
+        startVolumeEvents(workspace);
+    }
+    pthread_mutex_unlock(&lock);
 }
 
 void NSWorkspaceVolumeEventsSchedule(CFStringRef mode, BOOL schedule)
@@ -135,3 +151,12 @@ void NSWorkspaceVolumeEventsSchedule(CFStringRef mode, BOOL schedule)
     else
         DASessionUnscheduleFromRunLoop(session, CFRunLoopGetMain(), mode);
 }
+#else
+void NSWorkspaceVolumeEventsStart(NSWorkspace *workspace)
+{
+}
+
+void NSWorkspaceVolumeEventsSchedule(CFStringRef mode, BOOL schedule)
+{
+}
+#endif /* __ppc__ */

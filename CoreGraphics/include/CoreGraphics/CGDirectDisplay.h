@@ -7,6 +7,7 @@
 #import <CoreGraphics/CoreGraphicsExport.h>
 #import <CoreGraphics/CGColorSpace.h>
 #import <CoreGraphics/CGImage.h>
+#import <CoreGraphics/CGWindowLevel.h>
 #import <mach/boolean.h>
 
 typedef uint32_t CGDirectDisplayID;
@@ -134,6 +135,8 @@ COREGRAPHICS_EXPORT id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID d
 #endif
 COREGRAPHICS_EXPORT CGRect CGDisplayBounds(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGError CGDisplayCapture(CGDirectDisplayID display);
+// The level of the window that shields a captured display.
+COREGRAPHICS_EXPORT CGWindowLevel CGShieldingWindowLevel(void);
 COREGRAPHICS_EXPORT CGError CGDisplayRelease(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID display, CGPoint point);
 COREGRAPHICS_EXPORT CGError CGDisplayHideCursor(CGDirectDisplayID display);

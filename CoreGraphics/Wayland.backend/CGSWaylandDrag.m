@@ -805,7 +805,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
     }
 }
 
-- (CGSDragOperation) concludePumping: (void (^)(NSDate *until)) pump {
+- (CGSDragOperation) concludePumping: (void (*)(NSDate *until, void *context)) pump context: (void *) context {
     // The compositor says how the drag ended: the UI layer calls this once it has seen the end, or the release.
     double started;
     if (!monotonicSeconds(&started))
@@ -820,7 +820,7 @@ static void destroyProxy(struct wl_proxy *proxy, uint32_t opcode) {
             [self cancel];
             break;
         }
-        pump([NSDate dateWithTimeIntervalSinceNow: 0.02]);
+        pump([NSDate dateWithTimeIntervalSinceNow: 0.02], context);
     }
     if (_finished && isFinalAction(_action) && (_action & _offeredActions) &&
         (!_localOnly || _completedLocalAction == _action))
