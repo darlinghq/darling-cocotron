@@ -191,9 +191,11 @@ int main(void)
         CHECK(passReads <= 1);
         CHECK_RECT([untouched frame], NSMakeRect(24, 319, 70, 80));
 
-        // 5. A new size of such a view is laid out: the subviews that constraints place in it follow it (its top edge is
-        // placed from its height in a view that is not flipped), and its own -layout is sent. The container sits in a flipped
-        // box so that its height is the application's (an unflipped superview would have macOS solve it to 0).
+        // 5. A new size of such a view is laid out, and the subviews that constraints place in it stay where they are placed. The
+        // container sits in a flipped box so that its height is the application's (an unflipped superview would have macOS
+        // solve it to 0), and its subview is pinned to the container's bottom edge, the origin edge of an unflipped container: a
+        // subview pinned to the other edge decides the container's height, which macOS solves to 0
+        // (appkit-layout-underconstrained-subview-edge).
         NSView *box = place([[FlippedBox alloc] initWithFrame:NSMakeRect(0, 0, 400, 400)], host);
         pin(NSLayoutAttributeLeading, box, host, 0);
         pin(NSLayoutAttributeTop, box, host, 0);
@@ -204,15 +206,16 @@ int main(void)
         pin(NSLayoutAttributeTop, container, box, 20);
         NSView *child = place([[NSView alloc] initWithFrame:NSZeroRect], container);
         pin(NSLayoutAttributeLeading, child, container, 10);
-        pin(NSLayoutAttributeTop, child, container, 10);
+        pin(NSLayoutAttributeBottom, child, container, -10);
         size(NSLayoutAttributeWidth, child, 20);
         size(NSLayoutAttributeHeight, child, 20);
         settle();
-        CHECK_RECT([child frame], NSMakeRect(10, 150 - 10 - 20, 20, 20));
+        CHECK_RECT([container frame], NSMakeRect(300, 20, 100, 150));
+        CHECK_RECT([child frame], NSMakeRect(10, 10, 20, 20));
         [container setFrameSize:NSMakeSize(100, 200)];
         settle();
         CHECK_RECT([container frame], NSMakeRect(300, 20, 100, 200));
-        CHECK_RECT([child frame], NSMakeRect(10, 200 - 10 - 20, 20, 20));
+        CHECK_RECT([child frame], NSMakeRect(10, 10, 20, 20));
 
         [window orderOut:nil];
     }
