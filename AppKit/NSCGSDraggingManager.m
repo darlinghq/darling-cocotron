@@ -160,6 +160,16 @@ static NSCGSDraggingManager *sharedManager;
         _CGSDragSetDestination((CGSWindowID) number, nil);
 }
 
+// Handles the events the drag waits for (see -[CGSDragSession concludePumping:context:]) until the date at the latest.
+static void pumpDragEvents(NSDate *until, void *context) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [[NSDisplay currentDisplay] nextEventMatchingMask: NSCGSDragEventMask
+                                            untilDate: until
+                                               inMode: NSDefaultRunLoopMode
+                                              dequeue: YES];
+    [pool drain];
+}
+
 - (void) dragImage: (NSImage *) image
                 at: (NSPoint) location
             offset: (NSSize) offset
@@ -255,14 +265,7 @@ static NSCGSDraggingManager *sharedManager;
 
         // The window system waits for the destination's answers while it holds the drag, and they arrive as events
         // that have to be handled meanwhile.
-        result = [session concludePumping: ^(NSDate *until) {
-            @autoreleasepool {
-                [[NSDisplay currentDisplay] nextEventMatchingMask: NSCGSDragEventMask
-                                                        untilDate: until
-                                                           inMode: NSDefaultRunLoopMode
-                                                          dequeue: YES];
-            }
-        }];
+        result = [session concludePumping: pumpDragEvents context: NULL];
     } @finally {
         _dragging = NO;
         _localSource = nil;

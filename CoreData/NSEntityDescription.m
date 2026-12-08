@@ -199,7 +199,7 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
                 [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
             }
             if ([property isKindOfClass:[NSRelationshipDescription class]] && [(NSRelationshipDescription *)property isToMany]) {
-                NSArray *selectors = @[[NSString stringWithFormat:@"add%@Object:", upper], [NSString stringWithFormat:@"remove%@Object:", upper], [NSString stringWithFormat:@"add%@:", upper], [NSString stringWithFormat:@"remove%@:", upper]];
+                NSArray *selectors = [NSArray arrayWithObjects: [NSString stringWithFormat:@"add%@Object:", upper], [NSString stringWithFormat:@"remove%@Object:", upper], [NSString stringWithFormat:@"add%@:", upper], [NSString stringWithFormat:@"remove%@:", upper], nil];
                 IMP implementations[] = {(IMP)addObject, (IMP)removeObject, (IMP)addObjectSet, (IMP)removeObjectSet};
                 for (NSUInteger index = 0; index < [selectors count]; index++) {
                     appendMethodToList(managedClass, [selectors objectAtIndex:index], implementations[index], "v@:@", &selector);

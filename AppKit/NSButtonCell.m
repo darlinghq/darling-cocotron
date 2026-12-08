@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphicsStyle.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSParagraphStyle.h>
@@ -63,6 +64,16 @@ static BOOL _isDarkDrawingAppearance(void) {
         bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
     return [appName isEqualToString: NSAppearanceNameDarkAqua];
 }
+
+// the path of the box of a check box or radio button, see _focusRingPathWithFrame:inView:
+static char toggleFocusRingPathKey;
+
+@interface NSButtonCell ()
+- (void) _applyDefaultHighlightingAndRepeat;
+- (NSColor *) _templateImageColor;
+- (void) _applyStockButtonMetricsToSize: (NSSize *) size titleWidth: (CGFloat) titleWidth;
+- (NSEdgeInsets) _toggleAlignmentInsets;
+@end
 
 @implementation NSButtonCell
 
@@ -1363,8 +1374,52 @@ static const CGFloat kImageMargin = 2.;
     return frame;
 }
 
+// Whether the textured rounded bezel is drawn with the macOS 26 look: a program built against the macOS 26 SDK
+// or later gets it, older programs keep the look of macOS 10.14 (the look macOS 26 gives them is not observed).
+// Pop-up buttons keep the old look: their chevrons and on state were not measured.
+- (BOOL) _drawsMacOS26TexturedRoundedBezel {
+    return NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle &&
+           ![self isKindOfClass: [NSPopUpButtonCell class]] && NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_26_0);
+}
+
+// QUIRK: on macOS 26 a textured rounded bezel is flat: a rounded rectangle of radius 5 one point inside the frame on
+// every side (158x20 points in a 160x22 frame), in the on state filled with black at 5% (white at 5% in the dark
+// appearance), in the off state not filled but outlined one point wide inside the same shape in the same colour.
+// There is no gradient, no top light line and no bottom shadow line. Not documented. Evidence: black-box renders of
+// an NSButton (160x22 points, regular control size, title in the 11 point system font, bezel style 11, showsStateBy
+// ChangeGray|ChangeBackground) in a transparent bitmap on macOS 26.1 (tier 2), light and dark appearance at 1x and
+// 2x, state 1 and 0, probe p18-pill.m: every bezel pixel is black (white) with an alpha of 13 of 255 at 2x
+// (10 on the edge rows at 1x), the outline of the off state is two pixels wide at 2x, the corner radius fitted to the
+// 2x coverage is 10 pixels. Measured only at the regular control size and in that frame; the same inset is used for
+// others. The probe's window was not key. A pressed button draws like the on state and a disabled one like an
+// enabled one; neither was measured.
+// Test: tests/appkit-button-cell-textured-rounded-macos26.m
+- (void) _drawMacOS26TexturedRoundedBezelInFrame: (NSRect) frame on: (BOOL) on {
+    NSRect body = NSInsetRect(frame, 1, 1);
+
+    if (NSWidth(body) < 2 || NSHeight(body) < 2)
+        return;
+
+    CGFloat radius = MIN(5, MIN(NSWidth(body), NSHeight(body)) / 2);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
+
+    if (!on) {
+        [path appendBezierPath: [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 1, 1)
+                                                                xRadius: MAX(radius - 1, 0)
+                                                                yRadius: MAX(radius - 1, 0)]];
+        [path setWindingRule: NSEvenOddWindingRule];
+    }
+    [[NSColor colorWithCalibratedWhite: _isDarkDrawingAppearance() ? 1 : 0 alpha: 13 / 255.0] setFill];
+    [path fill];
+}
+
 - (void) _drawAquaToolbarBezelInFrame: (NSRect) frame inView: (NSView *) controlView {
     NSBezelStyle bezel = NS_EXTRA(NSButtonCell, self)->_bezelStyle;
+    if ([self _drawsMacOS26TexturedRoundedBezel]) {
+        // symmetric about the middle of the frame, so a flipped view needs no mirroring
+        [self _drawMacOS26TexturedRoundedBezelInFrame: frame on: [self _aquaBezelOn] || [self _aquaBezelPressed]];
+        return;
+    }
     NSGraphicsStyle *style = [controlView graphicsStyle];
     NSRect art = [self _aquaBezelArtworkRectForFrame: frame inView: controlView];
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
@@ -1629,15 +1684,29 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
         [box transformUsingAffineTransform: toControl];
         objc_setAssociatedObject(self, &toggleFocusRingPathKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [box release];
-    } else if ([image isTemplate])
-        [image _drawTemplateInRect: local color: [self _templateImageColor] fraction: enabled ? 1.0 : 0.5];
-    else
+    } else if ([image isTemplate]) {
+        // The contentTintColor of a borderless button, when set, is the colour of a template image (NSButton);
+        // a bordered button draws its template image as without a tint (macOS 10.14.4 and 26.7.3).
+        NSColor *tint = (![self isBordered] && [controlView isKindOfClass: [NSButton class]])
+                ? [(NSButton *) controlView contentTintColor] : nil;
+        [image _drawTemplateInRect: local color: tint != nil ? tint : [self _templateImageColor] fraction: enabled ? 1.0 : 0.5];
+    } else {
         [[controlView graphicsStyle]
                 drawButtonImage: image
                          inRect: local
                         enabled: enabled
                           mixed: mixed];
+    }
     CGContextRestoreGState(ctx);
+}
+
+// The colour of the title and of a template image on the macOS 26 textured rounded bezel.
+- (NSColor *) _macOS26TexturedRoundedInkOn: (BOOL) on enabled: (BOOL) enabled {
+    if (!enabled)
+        return [NSColor colorWithCalibratedWhite: _isDarkDrawingAppearance() ? 1 : 0 alpha: 0.25];
+    if (_isDarkDrawingAppearance())
+        return [NSColor colorWithCalibratedWhite: 1 alpha: 0.75];
+    return [NSColor colorWithCalibratedWhite: 0 alpha: on ? 0.91 : 0.8];
 }
 
 // QUIRK: the title colour of textured, recessed and round-rect buttons with the light appearance. Textured: black
@@ -1653,6 +1722,14 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
     BOOL enabled = [self isEnabled], pressed = [self _aquaBezelPressed], on = [self _aquaBezelOn];
     BOOL dark = _isDarkDrawingAppearance();
 
+    // QUIRK: on macOS 26 the title of a textured rounded button is black at 80% opacity (91% in the on state) in the
+    // light appearance and white at 75% in the dark one, in both states; disabled titles were not measured and are
+    // drawn at 25% (the disabled value of the old look). Evidence: black-box renders as for
+    // -_drawMacOS26TexturedRoundedBezelInFrame:on: (the solid pixels of the title over the bezel, the on state
+    // compensated for the bezel under it).
+    // Test: tests/appkit-button-cell-textured-rounded-macos26.m
+    if ([self _drawsMacOS26TexturedRoundedBezel])
+        return [self _macOS26TexturedRoundedInkOn: on || pressed enabled: enabled];
     switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
     case NSTexturedRoundedBezelStyle:
     case NSTexturedSquareBezelStyle:
@@ -1683,6 +1760,9 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
 
     if (![self isBordered])
         return [NSColor colorWithCalibratedWhite: white alpha: 0.5];
+    // the image takes the colour of the title on the macOS 26 bezel (the disabled dimming is the caller's)
+    if ([self _drawsMacOS26TexturedRoundedBezel])
+        return [self _macOS26TexturedRoundedInkOn: [self _aquaBezelOn] || [self _aquaBezelPressed] enabled: YES];
     if (textured) {
         if ([self state] && ([self showsStateBy] & NSChangeBackgroundCellMask))
             return _isDarkDrawingAppearance() ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor whiteColor];
@@ -2138,7 +2218,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
 // The ring of a bordered button follows its bezel, the one of a check box or radio button the box (recorded when
 // the box is drawn, see drawImage:withFrame:inView:). The bezel of a rounded-style button is its adjusted frame
 // without the row of shadow below it.
-static char toggleFocusRingPathKey;
 
 - (NSBezierPath *) _focusRingPathWithFrame: (NSRect) frame inView: (NSView *) controlView {
     NSBezierPath *toggle = objc_getAssociatedObject(self, &toggleFocusRingPathKey);

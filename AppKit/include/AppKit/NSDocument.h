@@ -292,30 +292,44 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
                         ofType: (NSString *) type
                  saveOperation: (NSSaveOperationType) operation;
 
+#if __BLOCKS__
 - (void)saveToURL: (NSURL *) url 
            ofType: (NSString *) typeName 
  forSaveOperation: (NSSaveOperationType) saveOperation 
 completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
+#endif /* __BLOCKS__ */
 
+#if __BLOCKS__
 - (void)autosaveWithImplicitCancellability: (BOOL) autosavingIsImplicitlyCancellable 
                          completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
+#endif /* __BLOCKS__ */
 
 // Cocotron has no asynchronous file access: the block runs at once on the
 // calling thread, which also covers a nested call.
+#if __BLOCKS__
 - (void) performSynchronousFileAccessUsingBlock: (void (NS_NOESCAPE ^)(void)) block;
+#endif /* __BLOCKS__ */
 
 // Cocotron has no document activity queue: each block runs at once on the
 // calling thread, and completion handlers passed to it do nothing.
+#if __BLOCKS__
 - (void) continueActivityUsingBlock: (void (^)(void)) block;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (void) performActivityWithSynchronousWaiting: (BOOL) waitSynchronously
                                     usingBlock: (void (^)(void (^activityCompletionHandler)(void))) block;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (void) performAsynchronousFileAccessUsingBlock: (void (^)(void (^fileAccessCompletionHandler)(void))) block;
+#endif /* __BLOCKS__ */
 
 // Saving is synchronous, so there is currently no blocked interaction to resume.
 - (void) unblockUserInteraction;
 // Enqueues work on the main queue; this does not implement document activity
 // serialization or interruption of a blocked activity.
+#if __BLOCKS__
 - (void) continueAsynchronousWorkOnMainThreadUsingBlock: (void (^)(void)) block;
+#endif /* __BLOCKS__ */
 
 // Does nothing: there are no document versions to browse.
 - (void) browseDocumentVersions: (id) sender;
@@ -328,9 +342,11 @@ completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
 - (void) encodeRestorableStateWithCoder: (NSCoder *) coder backgroundQueue: (NSOperationQueue *) queue;
 - (void) restoreStateWithCoder: (NSCoder *) coder;
 // Calls the handler with the document window whose identifier matches, or nil and an error.
+#if __BLOCKS__
 - (void) restoreDocumentWindowWithIdentifier: (NSString *) identifier
                                        state: (NSCoder *) state
                            completionHandler: (void (^)(NSWindow *window, NSError *error)) completionHandler;
+#endif /* __BLOCKS__ */
 
 @end
 

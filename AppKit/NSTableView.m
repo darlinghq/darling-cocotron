@@ -74,6 +74,9 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _setObjectValueOfCellView: (NSView *) view column: (NSTableColumn *) column row: (NSInteger) row;
 - (BOOL) _delegateMakesCellViews;
 - (NSView *) _delegateCellViewForTableColumn: (NSTableColumn *) column row: (NSInteger) row;
+- (NSCell *) _delegateDataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row;
+- (NSCell *) _dataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL *) fromDelegate;
+- (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row;
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
@@ -94,6 +97,19 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 
 @interface NSTableHeaderView (NSTableHeaderViewDefaultHeight)
 + (CGFloat) _defaultHeight;
+@end
+
+@interface NSTableView ()
+- (BOOL) _selectionIsEmphasized;
+- (void) _finishEditingWithTextMovement: (NSInteger) textMovement;
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
+- (BOOL) _isGroupRow: (NSInteger) row;
+- (void) _resizeColumnsUniformlyBy: (CGFloat) delta;
+- (NSInteger) _dropIndicatorRow;
+- (BOOL) _dropIndicatorIsOn;
+- (BOOL) _dataSourceWritesRows;
+- (BOOL) _dataSourceHasPasteboardWriters;
+- (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row;
 @end
 
 @implementation NSTableView
@@ -1259,6 +1275,12 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 // Use this so that KVO/Bindings notifications work automatically
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value {
+    [self _setSelectedRowIndexes: value announce: YES];
+}
+
+// announce NO is for rows that only moved (an outline view expanding or collapsing items above the selected ones): the
+// same items stay selected, so there is no selection change to post.
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce {
     value = [value copy];
     [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
     NS_EXTRA(NSTableView, self)->_selectedRowIndexes = value;
@@ -1279,7 +1301,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         [[NS_EXTRA(NSTableView, self)->_rowViews objectForKey: key]
                 setSelected: [NS_EXTRA(NSTableView, self)->_selectedRowIndexes containsIndex: [key integerValue]]];
 
-    [self noteSelectionDidChange];
+    if (announce)
+        [self noteSelectionDidChange];
+    else
+        [self setNeedsDisplay: YES];
 }
 
 // That's the setter for _selectedRowIndexes.
@@ -1833,15 +1858,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                               row: (NSInteger) row
 {
     NSTableColumn *column = [_tableColumns objectAtIndex: columnNumber];
-    NSCell *dataCell = [column dataCellForRow: row];
+    NSCell *dataCell = [self _dataCellForTableColumn: column row: row fromDelegate: NULL];
 
     [dataCell setControlView: self];
-    id value = [self dataSourceObjectValueForTableColumn: column row: row];
-    if ([dataCell isKindOfClass: [NSPopUpButtonCell class]]) {
-        [(NSPopUpButtonCell *) dataCell selectItemAtIndex: [value intValue]];
-    } else {
-        [dataCell setObjectValue: value];
-    }
+    [self _setObjectValueOfDataCell: dataCell column: column row: row];
 
     if ([dataCell respondsToSelector: @selector(setTextColor:)]) {
         // A selected row keeps the normal text colour while its highlight is the grey, secondary one
@@ -2613,7 +2633,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     NSInteger clickedColumn = NS_EXTRA(NSTableView, self)->_clickedColumn;
     NSTableColumn *clickedColumnObject = clickedColumn >= 0 ? [_tableColumns objectAtIndex: clickedColumn] : nil;
 
-    NSCell *clickedCell = [clickedColumnObject dataCellForRow: NS_EXTRA(NSTableView, self)->_clickedRow];
+    NSCell *clickedCell = clickedColumnObject != nil ? [self _dataCellForTableColumn: clickedColumnObject row: NS_EXTRA(NSTableView, self)->_clickedRow fromDelegate: NULL] : nil;
 
     [clickedCell setControlView: self];
 
@@ -2883,7 +2903,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     CGFloat minWidth = 0.0, width;
 
     for (i = 0; i < numberOfRows; ++i) {
-        NSCell *dataCell = [column dataCellForRow: i];
+        NSCell *dataCell = [self _dataCellForTableColumn: column row: i fromDelegate: NULL];
 
         [dataCell setControlView: self];
         [dataCell setObjectValue:
@@ -3691,6 +3711,34 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return [_delegate tableView: self viewForTableColumn: column row: row];
 }
 
+// A cell-based table draws, edits and measures the cell the delegate gives for a column and row
+// (tableView:dataCellForTableColumn:row:), else the column's data cell. Documented in NSTableViewDelegate.
+// Test: tests/appkit-table-delegate-data-cell.m
+- (NSCell *) _delegateDataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    if (![_delegate respondsToSelector: @selector(tableView:dataCellForTableColumn:row:)])
+        return nil;
+    return [_delegate tableView: self dataCellForTableColumn: column row: row];
+}
+
+- (NSCell *) _dataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL *) fromDelegate {
+    NSCell *cell = [self _delegateDataCellForTableColumn: column row: row];
+
+    if (fromDelegate != NULL)
+        *fromDelegate = cell != nil;
+    return cell != nil ? cell : [column dataCellForRow: row];
+}
+
+// Gives a cell, the delegate's or the column's, the value for its row; with no value method and no bound value that
+// is nil, so the cell is emptied (observed on macOS 26.7.3 and Mac OS X 10.14.4 for both kinds of cell).
+- (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row {
+    id value = [self dataSourceObjectValueForTableColumn: column row: row];
+
+    if ([cell isKindOfClass: [NSPopUpButtonCell class]])
+        [(NSPopUpButtonCell *) cell selectItemAtIndex: [value intValue]];
+    else
+        [cell setObjectValue: value];
+}
+
 // A view-based table gives a new cell view the object value the data source
 // has for its cell, after the delegate made the view (a group row's view gets
 // the value for no column), when the view takes one (NSTableCellView does) and
@@ -3740,6 +3788,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return [self _rowViewForRow: row make: makeIfNecessary];
 }
 
+#if __BLOCKS__
 - (void) enumerateAvailableRowViewsUsingBlock: (void (NS_NOESCAPE ^)(__kindof NSTableRowView *rowView, NSInteger row)) handler {
     NSMutableDictionary *rowViews = NS_EXTRA(NSTableView, self)->_rowViews;
     NSArray *keys = [[rowViews allKeys] sortedArrayUsingSelector: @selector(compare:)];
@@ -3751,6 +3800,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
             handler(rowView, [key integerValue]);
     }
 }
+#endif /* __BLOCKS__ */
 
 // Hands out a view for the identifier: one that left the table earlier, else
 // one made from the nib registered for the identifier, else nil. The caller

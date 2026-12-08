@@ -1,3 +1,4 @@
+#include <pthread.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <objc/runtime.h>
@@ -480,6 +481,7 @@ static BOOL valuesEqual(id a, id b) {
     return NS_EXTRA(CALayer, self)->_contents;
 }
 
+#ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API): contents are images
 static BOOL isIOSurface(id value) {
     return value != nil && CFGetTypeID((CFTypeRef) value) == IOSurfaceGetTypeID();
 }
@@ -511,6 +513,17 @@ static void unuseSurfaceContents(id contents) {
     if (isIOSurface(contents))
         IOSurfaceDecrementUseCount((IOSurfaceRef) contents);
 }
+#else
+static BOOL contentsUnchanged(CALayer *layer, id value) {
+    return value == [layer contents];
+}
+
+static void useSurfaceContents(id contents) {
+}
+
+static void unuseSurfaceContents(id contents) {
+}
+#endif /* __ppc__ */
 
 - (void) setContents: (id) value {
     if (contentsUnchanged(self, value))
@@ -2152,53 +2165,56 @@ static id<CAAction> actionInStyle(NSDictionary *style, NSString *key) {
     return nil;
 }
 
+static NSDictionary *layerDefaults;
+
+static void makeLayerDefaults(void) {
+    CGColorRef black = CGColorCreateGenericRGB(0, 0, 0, 1);
+    layerDefaults = [[NSDictionary alloc] initWithObjectsAndKeys:
+            [NSNumber numberWithFloat: 1.0f], @"opacity",
+            [NSValue valueWithPoint: NSMakePoint(0.5, 0.5)], @"anchorPoint",
+            (id) black, @"borderColor",
+            (id) black, @"shadowColor",
+            [NSValue valueWithSize: NSMakeSize(0, -3)], @"shadowOffset",
+            [NSNumber numberWithDouble: 3.0], @"shadowRadius",
+            [NSValue valueWithRect: NSMakeRect(0, 0, 1, 1)], @"contentsRect",
+            [NSValue valueWithRect: NSMakeRect(0, 0, 1, 1)], @"contentsCenter",
+            [NSNumber numberWithDouble: 1.0], @"contentsScale",
+            kCAGravityResize, @"contentsGravity",
+            kCAContentsFormatRGBA8Uint, @"contentsFormat",
+            kCAFilterLinear, @"minificationFilter",
+            kCAFilterLinear, @"magnificationFilter",
+            [NSNumber numberWithDouble: 1.0], @"rasterizationScale",
+            [NSNumber numberWithInt: 15], @"edgeAntialiasingMask",
+            kCACornerCurveCircular, @"cornerCurve",
+            [NSNumber numberWithInt: 15], @"maskedCorners",
+            [NSNumber numberWithFloat: 1.0f], @"speed",
+            [NSNumber numberWithDouble: INFINITY], @"duration",
+            kCAFillModeRemoved, @"fillMode",
+            [NSNumber numberWithBool: NO], @"hidden",
+            [NSNumber numberWithBool: NO], @"masksToBounds",
+            [NSNumber numberWithBool: YES], @"doubleSided",
+            [NSNumber numberWithBool: NO], @"geometryFlipped",
+            [NSNumber numberWithBool: NO], @"opaque",
+            [NSNumber numberWithBool: NO], @"contentsOpaque",
+            [NSNumber numberWithBool: NO], @"needsDisplayOnBoundsChange",
+            [NSNumber numberWithBool: YES], @"needsLayoutOnGeometryChange",
+            [NSNumber numberWithBool: NO], @"drawsAsynchronously",
+            [NSNumber numberWithBool: YES], @"allowsEdgeAntialiasing",
+            [NSNumber numberWithBool: YES], @"allowsGroupOpacity",
+            [NSNumber numberWithBool: YES], @"allowsGroupBlending",
+            [NSNumber numberWithBool: NO], @"shouldRasterize",
+            [NSNumber numberWithBool: NO], @"wantsExtendedDynamicRangeContent",
+            nil];
+    CGColorRelease(black);
+}
+
 // The default value of each property whose default is not zero or nil; YES/NO properties answer
 // their default either way, and anything else gives nil. Values observed on macOS 26.7.3.
 // Test: tests/quartzcore-kvc-arbitrary-keys.m.
 + (id) defaultValueForKey: (NSString *) key {
-    static NSDictionary *defaults;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        CGColorRef black = CGColorCreateGenericRGB(0, 0, 0, 1);
-        defaults = [@{
-            @"opacity" : @1.0f,
-            @"anchorPoint" : [NSValue valueWithPoint: NSMakePoint(0.5, 0.5)],
-            @"borderColor" : (id) black,
-            @"shadowColor" : (id) black,
-            @"shadowOffset" : [NSValue valueWithSize: NSMakeSize(0, -3)],
-            @"shadowRadius" : @3.0,
-            @"contentsRect" : [NSValue valueWithRect: NSMakeRect(0, 0, 1, 1)],
-            @"contentsCenter" : [NSValue valueWithRect: NSMakeRect(0, 0, 1, 1)],
-            @"contentsScale" : @1.0,
-            @"contentsGravity" : kCAGravityResize,
-            @"contentsFormat" : kCAContentsFormatRGBA8Uint,
-            @"minificationFilter" : kCAFilterLinear,
-            @"magnificationFilter" : kCAFilterLinear,
-            @"rasterizationScale" : @1.0,
-            @"edgeAntialiasingMask" : @15,
-            @"cornerCurve" : kCACornerCurveCircular,
-            @"maskedCorners" : @15,
-            @"speed" : @1.0f,
-            @"duration" : @(INFINITY),
-            @"fillMode" : kCAFillModeRemoved,
-            @"hidden" : @NO,
-            @"masksToBounds" : @NO,
-            @"doubleSided" : @YES,
-            @"geometryFlipped" : @NO,
-            @"opaque" : @NO,
-            @"contentsOpaque" : @NO,
-            @"needsDisplayOnBoundsChange" : @NO,
-            @"needsLayoutOnGeometryChange" : @YES,
-            @"drawsAsynchronously" : @NO,
-            @"allowsEdgeAntialiasing" : @YES,
-            @"allowsGroupOpacity" : @YES,
-            @"allowsGroupBlending" : @YES,
-            @"shouldRasterize" : @NO,
-            @"wantsExtendedDynamicRangeContent" : @NO,
-        } retain];
-        CGColorRelease(black);
-    });
-    return [defaults objectForKey: key];
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, makeLayerDefaults);
+    return [layerDefaults objectForKey: key];
 }
 
 // Whether a change of the property needs the layer redrawn; none of CALayer's own do.

@@ -28,17 +28,27 @@ API_AVAILABLE(macos(10.10))
 // The instance layout (five pointers after isa) is the one macOS has, since segue subclasses compiled for the legacy
 // 32-bit runtime fix their own instance variables behind it.
 @interface NSStoryboardSegue : NSObject {
+#if __BLOCKS__
     void (^_performHandler)(void);
+#else
+    id _performHandler;
+#endif /* __BLOCKS__ */
     NSStoryboardSegueIdentifier _identifier;
     id _sourceController;
     id _destinationController;
+#if __BLOCKS__
     void (^_prepareHandler)(void); // unused: reserves the macOS layout
+#else
+    id _prepareHandler;
+#endif /* __BLOCKS__ */
 }
 
+#if __BLOCKS__
 + (instancetype) segueWithIdentifier: (NSStoryboardSegueIdentifier) identifier
                               source: (id) sourceController
                          destination: (id) destinationController
                       performHandler: (void (^)(void)) performHandler;
+#endif /* __BLOCKS__ */
 
 - (instancetype) initWithIdentifier: (NSStoryboardSegueIdentifier) identifier
                              source: (id) sourceController

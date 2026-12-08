@@ -66,6 +66,154 @@ ONYX2D_STATIC uint8_t *O2ImageRead_G1_to_A8(O2Image *self, NSInteger x, NSIntege
     return alpha;
 }
 
+// Pixels of 16-bit (integer or half-float) and 32-bit float components in gray, RGB or CMYK, with an optional alpha
+// component first or last, and CMYK with 8-bit components. They are read as straight floats and converted to the
+// premultiplied RGB the paint code takes: gray repeats into the three channels, CMYK is converted as the colour
+// conversion for device CMYK colours is, values are clamped to 0...1. 16- and 32-bit components are big-endian
+// unless the byte order says little (the 16 and 32 byte orders mean the same here: they describe each component).
+typedef struct {
+    size_t components;
+    size_t bytesPerComponent;
+    BOOL alphaFirst;
+    BOOL hasAlphaComponent;
+    BOOL premultiplied;
+    BOOL skipsAlpha;
+    BOOL isFloat;
+    BOOL littleEndian;
+} O2WideLayout;
+
+static BOOL wideLayout(O2WideLayout *layout, size_t bitsPerComponent, size_t bitsPerPixel,
+                       O2ColorSpaceRef colorSpace, O2BitmapInfo bitmapInfo)
+{
+    BOOL cmyk;
+
+    if (colorSpace == nil)
+        return NO;
+    switch ([colorSpace type]) {
+    case kO2ColorSpaceModelMonochrome:
+    case kO2ColorSpaceModelRGB:
+        cmyk = NO;
+        break;
+    case kO2ColorSpaceModelCMYK:
+        cmyk = YES;
+        break;
+    default:
+        return NO;
+    }
+    if (!(bitsPerComponent == 16 || bitsPerComponent == 32 || (cmyk && bitsPerComponent == 8)))
+        return NO;
+
+    O2BitmapInfo alpha = bitmapInfo & kO2BitmapAlphaInfoMask;
+    size_t components = O2ColorSpaceGetNumberOfComponents(colorSpace);
+    O2BitmapInfo order = bitmapInfo & kO2BitmapByteOrderMask;
+
+    layout->components = components;
+    layout->bytesPerComponent = bitsPerComponent / 8;
+    layout->alphaFirst = alpha == kO2ImageAlphaFirst || alpha == kO2ImageAlphaPremultipliedFirst ||
+                         alpha == kO2ImageAlphaNoneSkipFirst;
+    layout->hasAlphaComponent = alpha != kO2ImageAlphaNone;
+    layout->premultiplied = alpha == kO2ImageAlphaPremultipliedFirst || alpha == kO2ImageAlphaPremultipliedLast;
+    layout->skipsAlpha = alpha == kO2ImageAlphaNoneSkipFirst || alpha == kO2ImageAlphaNoneSkipLast;
+    layout->isFloat = bitsPerComponent == 32 || (bitmapInfo & kO2BitmapFloatComponents) != 0;
+    layout->littleEndian = order == kO2BitmapByteOrder16Little || order == kO2BitmapByteOrder32Little;
+
+    if (alpha >= kO2ImageAlphaOnly || (bitsPerComponent == 8 && layout->isFloat))
+        return NO;
+    return bitsPerPixel == bitsPerComponent * (components + (layout->hasAlphaComponent ? 1 : 0));
+}
+
+static float wideComponent(const uint8_t *bytes, const O2WideLayout *layout) {
+    uint32_t bits = 0;
+
+    for (size_t i = 0; i < layout->bytesPerComponent; i++)
+        bits = (bits << 8) | bytes[layout->littleEndian ? layout->bytesPerComponent - 1 - i : i];
+
+    float value;
+    if (layout->bytesPerComponent == 1) {
+        value = bits / 255.0f;
+    } else if (layout->bytesPerComponent == 4) {
+        memcpy(&value, &bits, sizeof(value));
+    } else if (layout->isFloat) {
+        // IEEE 754 half precision
+        unsigned exponent = (bits >> 10) & 0x1F, fraction = bits & 0x3FF;
+        float magnitude = exponent == 0   ? ldexpf((float) fraction, -24)
+                          : exponent == 31 ? (fraction ? NAN : INFINITY)
+                                           : ldexpf((float) (1024 + fraction), (int) exponent - 25);
+        value = (bits & 0x8000) ? -magnitude : magnitude;
+    } else {
+        value = bits / 65535.0f;
+    }
+    return value > 0 ? (value < 1 ? value : 1) : 0;
+}
+
+static O2argb32f *readWide_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length) {
+    O2WideLayout layout;
+    const uint8_t *scanline = scanlineAtY(self, y);
+
+    if (scanline == NULL || !wideLayout(&layout, self->_bitsPerComponent, self->_bitsPerPixel, self->_colorSpace,
+                                        self->_bitmapInfo))
+    {
+        memset(span, 0, length * sizeof(O2argb32f));
+        return NULL;
+    }
+
+    size_t step = layout.bytesPerComponent;
+    scanline += x * step * (layout.components + (layout.hasAlphaComponent ? 1 : 0));
+    for (int i = 0; i < length; i++) {
+        float c[4] = {0, 0, 0, 0};
+        float a = 1;
+
+        if (layout.hasAlphaComponent && layout.alphaFirst) {
+            if (!layout.skipsAlpha)
+                a = wideComponent(scanline, &layout);
+            scanline += step;
+        }
+        for (size_t k = 0; k < layout.components; k++, scanline += step)
+            c[k] = wideComponent(scanline, &layout);
+        if (layout.hasAlphaComponent && !layout.alphaFirst) {
+            if (!layout.skipsAlpha)
+                a = wideComponent(scanline, &layout);
+            scanline += step;
+        }
+
+        O2argb32f result;
+        if (layout.components == 4) {
+            result.r = (1 - c[0]) * (1 - c[3]);
+            result.g = (1 - c[1]) * (1 - c[3]);
+            result.b = (1 - c[2]) * (1 - c[3]);
+        } else {
+            result.r = c[0];
+            result.g = layout.components == 1 ? c[0] : c[1];
+            result.b = layout.components == 1 ? c[0] : c[2];
+        }
+        result.a = a;
+        if (!layout.premultiplied) {
+            result.r *= a;
+            result.g *= a;
+            result.b *= a;
+        }
+        *span++ = result;
+    }
+    return NULL;
+}
+
+static O2argb8u *readWide_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length) {
+    O2argb32f floats[64];
+
+    for (int done = 0; done < length; done += 64) {
+        int chunk = length - done < 64 ? length - done : 64;
+
+        readWide_argb32f(self, x + done, y, floats, chunk);
+        for (int i = 0; i < chunk; i++) {
+            span[done + i].r = O2ByteFromFloat(floats[i].r);
+            span[done + i].g = O2ByteFromFloat(floats[i].g);
+            span[done + i].b = O2ByteFromFloat(floats[i].b);
+            span[done + i].a = O2ByteFromFloat(floats[i].a);
+        }
+    }
+    return NULL;
+}
+
 ONYX2D_STATIC BOOL initFunctionsForMonochrome(O2Image *self,
                                               size_t bitsPerComponent,
                                               size_t bitsPerPixel,
@@ -105,25 +253,6 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,
 {
 
     switch (bitsPerComponent) {
-
-    case 32:
-        switch (bitsPerPixel) {
-        case 32:
-            break;
-        case 128:
-            switch (bitmapInfo & kO2BitmapByteOrderMask) {
-            case kO2BitmapByteOrder16Little:
-            case kO2BitmapByteOrder32Little:
-                self->_read_argb32f = O2ImageRead_argb32fLittle_to_argb32f;
-                return YES;
-
-            case kO2BitmapByteOrder16Big:
-            case kO2BitmapByteOrder32Big:
-                self->_read_argb32f = O2ImageRead_argb32fBig_to_argb32f;
-                return YES;
-            }
-        }
-        break;
 
     case 8:
         switch (bitsPerPixel) {
@@ -225,8 +354,7 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,
         switch (bitsPerPixel) {
 
         case 16:
-            if (bitmapInfo ==
-                (kO2BitmapByteOrder16Little | kO2ImageAlphaNoneSkipFirst)) {
+            if ((bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaNoneSkipFirst) {
                 self->_read_argb8u = O2ImageRead_G3B5X1R5G2_to_argb8u;
                 return YES;
             }
@@ -276,30 +404,6 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,
             //  return YES;
 
         case 3:
-            break;
-        }
-        break;
-    }
-    return NO;
-}
-
-ONYX2D_STATIC BOOL initFunctionsForCMYKColorSpace(O2Image *self,
-                                                  size_t bitsPerComponent,
-                                                  size_t bitsPerPixel,
-                                                  O2BitmapInfo bitmapInfo)
-{
-    switch (bitsPerComponent) {
-
-    case 8:
-        switch (bitsPerPixel) {
-
-        case 32:
-            switch (bitmapInfo & kO2BitmapByteOrderMask) {
-            case kO2BitmapByteOrder16Big:
-            case kO2BitmapByteOrder32Big:
-                self->_read_argb8u = O2ImageRead_CMYK8888_to_argb8u;
-                return YES;
-            }
             break;
         }
         break;
@@ -366,6 +470,16 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
         }
     }
 
+    O2WideLayout wide;
+    if (wideLayout(&wide, bitsPerComponent, bitsPerPixel, colorSpace, self->_bitmapInfo)) {
+        // Rows must hold the pixels the readers walk, or the last row would be read past the data.
+        if (self->_width > SIZE_MAX / bitsPerPixel || self->_bytesPerRow < (self->_width * bitsPerPixel + 7) / 8)
+            return NO;
+        self->_read_argb8u = readWide_argb8u;
+        self->_read_argb32f = readWide_argb32f;
+        return YES;
+    }
+
     switch ([colorSpace type]) {
     case kO2ColorSpaceModelMonochrome:
         return initFunctionsForMonochrome(self, bitsPerComponent, bitsPerPixel,
@@ -373,9 +487,6 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     case kO2ColorSpaceModelRGB:
         return initFunctionsForRGBColorSpace(self, bitsPerComponent,
                                              bitsPerPixel, bitmapInfo);
-    case kO2ColorSpaceModelCMYK:
-        return initFunctionsForCMYKColorSpace(self, bitsPerComponent,
-                                              bitsPerPixel, bitmapInfo);
     case kO2ColorSpaceModelIndexed:
         return initFunctionsForIndexedColorSpace(
                 self, bitsPerComponent, bitsPerPixel, colorSpace, bitmapInfo);
@@ -912,102 +1023,6 @@ O2argb32f *O2ImageRead_ANY_to_argb8u_to_argb32f(O2Image *self, int x, int y,
     return NULL;
 }
 
-O2Float32 bytesLittleToFloat(const unsigned char *scanline) {
-    union {
-        unsigned char bytes[4];
-        O2Float32 f;
-    } u;
-
-#ifdef __LITTLE_ENDIAN__
-    u.bytes[0] = scanline[0];
-    u.bytes[1] = scanline[1];
-    u.bytes[2] = scanline[2];
-    u.bytes[3] = scanline[3];
-#else
-    u.bytes[0] = scanline[3];
-    u.bytes[1] = scanline[2];
-    u.bytes[2] = scanline[1];
-    u.bytes[3] = scanline[0];
-#endif
-
-    return u.f;
-}
-
-O2argb32f *O2ImageRead_argb32fLittle_to_argb32f(O2Image *self, int x, int y,
-                                                O2argb32f *span, int length)
-{
-    const uint8_t *scanline = scanlineAtY(self, y);
-    int i;
-
-    if (scanline == NULL)
-        return NULL;
-
-    scanline += x * 16;
-    for (i = 0; i < length; i++) {
-        O2argb32f result;
-
-        result.r = bytesLittleToFloat(scanline);
-        scanline += 4;
-        result.g = bytesLittleToFloat(scanline);
-        scanline += 4;
-        result.b = bytesLittleToFloat(scanline);
-        scanline += 4;
-        result.a = bytesLittleToFloat(scanline);
-        scanline += 4;
-
-        *span++ = result;
-    }
-    return NULL;
-}
-
-O2Float32 bytesBigToFloat(const unsigned char *scanline) {
-    union {
-        unsigned char bytes[4];
-        O2Float32 f;
-    } u;
-
-#ifdef __BIG_ENDIAN__
-    u.bytes[0] = scanline[0];
-    u.bytes[1] = scanline[1];
-    u.bytes[2] = scanline[2];
-    u.bytes[3] = scanline[3];
-#else
-    u.bytes[0] = scanline[3];
-    u.bytes[1] = scanline[2];
-    u.bytes[2] = scanline[1];
-    u.bytes[3] = scanline[0];
-#endif
-
-    return u.f;
-}
-
-O2argb32f *O2ImageRead_argb32fBig_to_argb32f(O2Image *self, int x, int y,
-                                             O2argb32f *span, int length)
-{
-    const uint8_t *scanline = scanlineAtY(self, y);
-    int i;
-
-    if (scanline == NULL)
-        return NULL;
-
-    scanline += x * 16;
-    for (i = 0; i < length; i++) {
-        O2argb32f result;
-
-        result.r = bytesBigToFloat(scanline);
-        scanline += 4;
-        result.g = bytesBigToFloat(scanline);
-        scanline += 4;
-        result.b = bytesBigToFloat(scanline);
-        scanline += 4;
-        result.a = bytesBigToFloat(scanline);
-        scanline += 4;
-
-        *span++ = result;
-    }
-    return NULL;
-}
-
 uint8_t *O2ImageRead_G8_to_A8(O2Image *self, int x, int y, uint8_t *alpha,
                               int length)
 {
@@ -1289,28 +1304,30 @@ O2argb8u *O2ImageRead_XRGB8888_to_argb8u(O2Image *self, int x, int y,
     return NULL;
 }
 
-// kO2BitmapByteOrder16Little|kO2ImageAlphaNoneSkipFirst
+// 5 bits per component, 16 bits per pixel, kO2ImageAlphaNoneSkipFirst: one 16-bit word per pixel, X R G B from the
+// high bit down. Little-endian words for kO2BitmapByteOrder16Little/32Little, big-endian otherwise.
 O2argb8u *O2ImageRead_G3B5X1R5G2_to_argb8u(O2Image *self, int x, int y,
                                            O2argb8u *span, int length)
 {
     const uint8_t *scanline = scanlineAtY(self, y);
+    O2BitmapInfo order = self->_bitmapInfo & kO2BitmapByteOrderMask;
+    BOOL little = order == kO2BitmapByteOrder16Little || order == kO2BitmapByteOrder32Little;
     int i;
 
     if (scanline == NULL)
         return NULL;
 
     scanline += x * 2;
-    for (i = 0; i < length; i++) {
-        unsigned short low = *scanline++;
-        unsigned short high = *scanline;
-        unsigned short value = low | (high << 8);
+    for (i = 0; i < length; i++, scanline += 2) {
+        unsigned short value = little ? (scanline[0] | (scanline[1] << 8)) : ((scanline[0] << 8) | scanline[1]);
+        unsigned r = (value >> 10) & 0x1F, g = (value >> 5) & 0x1F, b = value & 0x1F;
         O2argb8u result;
 
-        result.r = ((value >> 10) & 0x1F) << 3;
-        result.g = ((value >> 5) & 0x1F) << 3;
-        result.b = ((value & 0x1F) << 3);
+        // Widen 5 bits to 8 so that 31 becomes 255.
+        result.r = (r << 3) | (r >> 2);
+        result.g = (g << 3) | (g >> 2);
+        result.b = (b << 3) | (b >> 2);
         result.a = 255;
-        scanline++;
         *span++ = result;
     }
     return NULL;
@@ -1382,34 +1399,6 @@ O2argb8u *O2ImageRead_RGBA2222_to_argb8u(O2Image *self, int x, int y,
         result.b = (*scanline & 0x0C) << 4;
         result.a = (*scanline & 0x03) << 6;
         scanline++;
-        *span++ = result;
-    }
-    return NULL;
-}
-
-O2argb8u *O2ImageRead_CMYK8888_to_argb8u(O2Image *self, int x, int y,
-                                         O2argb8u *span, int length)
-{
-    // poor results
-    const uint8_t *scanline = scanlineAtY(self, y);
-    int i;
-
-    if (scanline == NULL)
-        return NULL;
-
-    scanline += x * 4;
-    for (i = 0; i < length; i++) {
-        O2argb8u result;
-        unsigned char c = *scanline++;
-        unsigned char y = *scanline++;
-        unsigned char m = *scanline++;
-        unsigned char k = *scanline++;
-        unsigned char w = 0xff - k;
-
-        result.r = c > w ? 0 : w - c;
-        result.g = m > w ? 0 : w - m;
-        result.b = y > w ? 0 : w - y;
-        result.a = 1;
         *span++ = result;
     }
     return NULL;
