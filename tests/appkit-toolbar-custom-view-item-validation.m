@@ -3,12 +3,13 @@
 //
 // A toolbar item with a custom view is not validated by the toolbar: its view decides whether it is enabled. An item whose view
 // is a button with an action and no target stays enabled when no responder implements the action, and its target's
-// validateToolbarItem: is not asked. A standard item (no view) whose action nobody implements is still disabled by
-// -validateVisibleItems. An item whose autovalidates is NO is not validated by the toolbar, and autovalidates is YES for a new
-// item. Source: the NSToolbarItem documentation (-validate: "If the toolbar item has a custom view, subclass and override this
-// method"; NSToolbarItemValidation -validateToolbarItem: "is called only if the item isn't a custom view item"; autovalidates:
-// items validate automatically unless it is set to NO).
-// Not yet compared with macOS 26.7.3.
+// validateToolbarItem: is not asked. A standard item (no view) whose action nobody implements is still disabled by the
+// validation. An item whose autovalidates is NO is left out of the window's automatic validation (-[NSWindow update]) but an
+// explicit -validateVisibleItems validates it. autovalidates is YES for a new item and NO for an archived item without the key.
+// Source: the NSToolbarItem documentation (-validate: "If the toolbar item has a custom view, subclass and override this
+// method"; NSToolbarItemValidation -validateToolbarItem: "is called only if the item isn't a custom view item").
+// The explicit-versus-automatic split and the archive default are not documented: QUIRK tests of observed behaviour. Black-box
+// observation with the public API on macOS 10.14.4 and 26.7.3 (this program gives the same results there).
 //
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
@@ -76,20 +77,20 @@ static void expect(BOOL ok, const char *what)
 // Stands in for an item in a keyed archive: it encodes only the autovalidates flag, or no key at all.
 @interface ArchivedItem : NSObject <NSCoding> {
 @public
-    BOOL encodeKey;
+    int encodeKey; // 1: key YES, -1: key NO, 0: no key
 }
 @end
 @implementation ArchivedItem
 - (void) encodeWithCoder: (NSCoder *) coder {
     if (encodeKey)
-        [coder encodeBool: NO forKey: @"NSToolbarItemAutovalidates"];
+        [coder encodeBool: encodeKey > 0 forKey: @"NSToolbarItemAutovalidates"];
 }
 - (id) initWithCoder: (NSCoder *) coder {
     return [super init];
 }
 @end
 
-static NSToolbarItem *decodedItem(BOOL encodeKey)
+static NSToolbarItem *decodedItem(int encodeKey)
 {
     ArchivedItem *stand = [[[ArchivedItem alloc] init] autorelease];
     stand->encodeKey = encodeKey;
@@ -109,7 +110,7 @@ static void spin(NSTimeInterval seconds)
 
 static NSToolbarItem *itemNamed(NSToolbar *toolbar, NSString *identifier)
 {
-    for (NSToolbarItem *item in [toolbar items])
+    for (NSToolbarItem *item in [toolbar visibleItems])
         if ([[item itemIdentifier] isEqualToString: identifier])
             return item;
     return nil;
@@ -119,18 +120,20 @@ int main(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
+    [NSApp setActivationPolicy: NSApplicationActivationPolicyRegular];
 
     Delegate *delegate = [[Delegate alloc] init];
     delegate->validator = [[Validator alloc] init];
     NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier: @"custom-view-validation"];
     [toolbar setDelegate: delegate];
-    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 200)
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 900, 200)
                                                    styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                      backing: NSBackingStoreBuffered
                                                        defer: NO];
     [window setReleasedWhenClosed: NO];
     [window setToolbar: toolbar];
-    [window orderFront: nil];
+    [window makeKeyAndOrderFront: nil];
+    [NSApp activateIgnoringOtherApps: YES];
     spin(1);
 
     NSToolbarItem *button = itemNamed(toolbar, @"button");
@@ -142,18 +145,28 @@ int main(void)
     expect([[toolbar visibleItems] containsObject: button] && [[toolbar visibleItems] containsObject: standard],
         "the items are visible");
 
-    [toolbar validateVisibleItems];
+    [window update];
     spin(0.5);
-    [toolbar validateVisibleItems];
+    [window update];
     expect([button isEnabled], "a custom view item whose action has no target and no responder stays enabled");
     expect([(NSButton *) [button view] isEnabled], "its view stays enabled");
     expect([validated isEnabled], "a custom view item with a target that validates NO stays enabled");
     expect(validatorCalls == 0, "the target's validateToolbarItem: is not asked for a custom view item");
     expect(![standard isEnabled], "a standard item whose action nobody implements is disabled");
-    expect([manual isEnabled], "an item with autovalidates NO is not validated, so it stays enabled");
+    expect([manual isEnabled], "an item with autovalidates NO is left out of the window's automatic validation");
 
-    expect([decodedItem(YES) autovalidates] == NO, "an item decoded with autovalidates NO does not autovalidate");
-    expect([decodedItem(NO) autovalidates] == YES, "an item decoded from an archive without the key autovalidates");
+    [toolbar validateVisibleItems];
+    expect([button isEnabled] && [validated isEnabled] && validatorCalls == 0, "-validateVisibleItems leaves custom view items alone");
+    expect(![manual isEnabled], "-validateVisibleItems validates an item whose autovalidates is NO");
+
+    [button setEnabled: NO];
+    [window update];
+    [toolbar validateVisibleItems];
+    expect(![button isEnabled], "a custom view item that was disabled stays disabled");
+
+    expect([decodedItem(-1) autovalidates] == NO, "an item decoded with autovalidates NO does not autovalidate");
+    expect([decodedItem(1) autovalidates] == YES, "an item decoded with autovalidates YES autovalidates");
+    expect([decodedItem(0) autovalidates] == NO, "an item decoded from an archive without the key does not autovalidate");
 
     [window setToolbar: nil];
     [window release];

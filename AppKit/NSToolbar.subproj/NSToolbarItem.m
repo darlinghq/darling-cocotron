@@ -818,10 +818,8 @@ static NSView *copyToolbarItemView(NSView *view) {
         [self setEnabled: [coder decodeBoolForKey: @"NSToolbarItemEnabled"]];
         [self setTag: [coder decodeIntForKey: @"NSToolbarItemTag"]];
 
-        // initWithItemIdentifier: is not run here, and the toolbar honours the flag: an archive without the key autovalidates
-        [self setAutovalidates: [coder containsValueForKey: @"NSToolbarItemAutovalidates"]
-                        ? [coder decodeBoolForKey: @"NSToolbarItemAutovalidates"]
-                        : YES];
+        [self setAutovalidates: [coder decodeBoolForKey:
+                                                @"NSToolbarItemAutovalidates"]];
         [self setToolTip: [coder decodeObjectForKey: @"NSToolbarItemToolTip"]];
         [self setVisibilityPriority:
                         [coder decodeIntForKey:

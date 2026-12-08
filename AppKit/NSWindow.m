@@ -48,6 +48,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSToolbar.h>
+#import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow-Private.h>
@@ -4069,7 +4070,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // Test: tests/appkit-toolbar-closed-window-validation.m
 - (void) _validateToolbarIfShown {
     if ([self isVisible])
-        [[self toolbar] validateVisibleItems];
+        [[self toolbar] _validateAutovalidatingItems];
 }
 
 - (void) postEvent: (NSEvent *) event atStart: (BOOL) atStart {
@@ -4359,7 +4360,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) update {
-    [[self toolbar] validateVisibleItems];
+    [[self toolbar] _validateAutovalidatingItems];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSWindowDidUpdateNotification
                           object: self];
