@@ -3624,8 +3624,30 @@ static NSView *viewBeingPrinted = nil;
     return NS_EXTRA(NSView, self)->_canDrawConcurrently;
 }
 
+// Sends -viewWillDraw to the views of the subtree that need display themselves, and passes through the ones that
+// do not on the way to a descendant that does.
+// QUIRK: a view that needs no display is not sent -viewWillDraw because a descendant does. Not documented.
+// Evidence: black-box observation on macOS 26.1 (tier 2): a top view whose -viewWillDraw changes the frame of its
+// subview is sent it once at the first display and the call counts stop growing, while the subview is laid out
+// and drawn once more. The same program shows the top view sent it once also when the window grows, which this
+// does not reproduce (the grown view needs display here, whatever macOS keys that on is not known).
+// Test: tests/appkit-display-cycle-settles.m
+- (void) _viewWillDrawDirty {
+    if ([self needsDisplay]) {
+        [self viewWillDraw];
+        return;
+    }
+    NSArray *children = [[_subviews copy] autorelease];
+    for (NSView *child in children)
+        if ([child superview] == self)
+            [child _viewWillDrawDirty];
+}
+
 - (void) viewWillDraw {
-    [_subviews makeObjectsPerformSelector: _cmd];
+    NSArray *children = [[_subviews copy] autorelease];
+    for (NSView *child in children)
+        if ([child superview] == self)
+            [child _viewWillDrawDirty];
 }
 
 - (void) setCanDrawConcurrently: (BOOL) canDraw {
@@ -3951,7 +3973,7 @@ display_subviews:
 }
 
 - (void) displayIfNeeded {
-    [self viewWillDraw];
+    [self _viewWillDrawDirty];
     [self _displayIfNeededWithoutViewWillDraw];
 }
 
