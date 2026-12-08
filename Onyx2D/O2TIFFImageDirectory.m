@@ -241,6 +241,22 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
                                       storedOrientation, 1) == 0) {
             NSLog(@"Couldn't not decode TIFF Image at index %d", directory);
         }
+#ifdef __BIG_ENDIAN__
+        else {
+            // libtiff packs each pixel in a uint32_t as A, B, G, R from the high
+            // byte down, which is the bytes R, G, B, A in memory on a little-endian
+            // machine; here the bytes are written in that order from the values.
+            uint32_t *words = (uint32_t *) pixelBytes;
+            uint8_t *bytes = (uint8_t *) pixelBytes;
+            for (uint32 i = 0; i < width * height; i++) {
+                uint32_t pixel = words[i];
+                bytes[i * 4] = (uint8_t) TIFFGetR(pixel);
+                bytes[i * 4 + 1] = (uint8_t) TIFFGetG(pixel);
+                bytes[i * 4 + 2] = (uint8_t) TIFFGetB(pixel);
+                bytes[i * 4 + 3] = (uint8_t) TIFFGetA(pixel);
+            }
+        }
+#endif
     } else {
         NSLog(@"Couldn't not read TIFF Image dimensions at index %d",
               directory);
