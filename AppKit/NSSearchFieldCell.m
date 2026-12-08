@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSearchFieldCell.h>
 #import <AppKit/NSSearchField.h>
+#import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSTextField.h>
@@ -34,6 +35,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSTextFieldCell (AquaRoundedBezel)
 - (CGFloat) _aquaRoundedBezelHeight;
 - (NSRect) _aquaRoundedBezelRectForFrame: (NSRect) frame inView: (NSView *) control;
+@end
+
+@interface NSSearchFieldCell ()
+- (NSRect) _searchTextRectForBounds: (NSRect) rect;
+- (NSRect) _searchButtonRectForBounds: (NSRect) rect;
 @end
 
 @implementation NSSearchFieldCell

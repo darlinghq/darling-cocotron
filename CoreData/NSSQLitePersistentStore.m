@@ -120,7 +120,7 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
                 [item addObject:[NSNumber numberWithUnsignedInteger:type]];
                 id defaultValue = [(NSAttributeDescription *)property defaultValue];
                 if ([defaultValue isKindOfClass:[NSURL class]]) defaultValue = [defaultValue absoluteString];
-                [item addObject:defaultValue ?: @[]];
+                [item addObject:defaultValue ?: [NSArray array]];
             } else if ([property isKindOfClass:[NSRelationshipDescription class]]) {
                 NSRelationshipDescription *relationship = (NSRelationshipDescription *)property;
                 NSRelationshipDescription *inverse = [relationship inverseRelationship];
@@ -129,11 +129,11 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
                     [inverse inverseRelationship] != relationship || ![entities containsObject:[relationship destinationEntity]] ||
                     [inverse destinationEntity] != entity || [relationship isToMany] == [inverse isToMany])
                     return storeError(error, NSPersistentStoreIncompatibleSchemaError);
-                [item addObjectsFromArray:@[@"relationship", [[relationship destinationEntity] name], [inverse name], [NSNumber numberWithUnsignedInteger:[relationship maxCount]]]];
+                [item addObjectsFromArray:[NSArray arrayWithObjects: @"relationship", [[relationship destinationEntity] name], [inverse name], [NSNumber numberWithUnsignedInteger:[relationship maxCount]], nil]];
             } else return storeError(error, NSPersistentStoreIncompatibleSchemaError);
             [properties addObject:item];
         }
-        [description addObject:@[name, [entity managedObjectClassName], properties]];
+        [description addObject:[NSArray arrayWithObjects: name, [entity managedObjectClassName], properties, nil]];
     }
     _modelDescription = [[NSPropertyListSerialization dataWithPropertyList:description format:NSPropertyListBinaryFormat_v1_0 options:0 error:error] retain];
     return _modelDescription != nil;
@@ -270,7 +270,7 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
     sqlite3_finalize(statement);
     if (!valid) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
     [self setIdentifier:uuid];
-    [self setMetadata:@{NSStoreTypeKey:NSSQLiteStoreType, NSStoreUUIDKey:uuid}];
+    [self setMetadata:[NSDictionary dictionaryWithObjectsAndKeys: NSSQLiteStoreType, NSStoreTypeKey, uuid, NSStoreUUIDKey, nil]];
     return [self _readCache:error];
 }
 

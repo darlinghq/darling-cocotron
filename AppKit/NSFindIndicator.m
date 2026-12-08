@@ -22,7 +22,11 @@
 // Private: the highlight shown over find results. Darling doesn't draw it, so
 // showing one only runs the completion handler.
 @interface NSFindIndicator : NSObject {
+#if __BLOCKS__
     void (^_completionHandler)(void);
+#else
+    id _completionHandler;
+#endif /* __BLOCKS__ */
 }
 @end
 
@@ -50,11 +54,13 @@
 #endif /* __BLOCKS__ */
 
 - (void) pulseAndFade: (BOOL) fade {
+#if __BLOCKS__
     void (^handler)(void) = _completionHandler;
     _completionHandler = nil;
     if (handler != nil)
         handler();
     [handler release];
+#endif /* __BLOCKS__ */
 }
 
 @end

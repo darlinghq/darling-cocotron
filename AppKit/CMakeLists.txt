@@ -258,6 +258,7 @@ set(AppKit_sources
 
 	NSPathControl.m
 	NSSound.m
+	NSMainThreadCall.m
 	NSFontManager.m
 	NSTokenFieldCell.m
 	NSBrowserCell.m
@@ -299,6 +300,7 @@ set(AppKit_sources
 	NSColorSampler.m
 	NSColorSpace.m
 	DarlingLayout.mm
+	DarlingLayoutCatch.cpp
 	NSView.m
 	NSConstraintBasedLayoutHostingView.m
 
@@ -790,6 +792,102 @@ elseif (NOT SWIFT_TOOLCHAIN_FOUND)
 	message(STATUS "AppKit: no Swift toolchain, so no Swift overlay to re-export")
 endif ()
 
+# The ppc slice (opt-in, see cmake/darling_ppc.cmake): the same sources, with the API that takes a Block and what has
+# no ppc slice (UniformTypeIdentifiers, libcompression, DiskArbitration, CoreImage, AudioToolbox for now) left out where
+# it is used. It re-exports the frameworks the other slices re-export. The host headers (FreeType, fontconfig, D-Bus)
+# come after the SDK's.
+if (DARLING_PPC)
+	set(ak_ppc_mirror_root "${CMAKE_CURRENT_BINARY_DIR}/ppc-mirror/cocotron")
+	set(ak_ppc_mirror "${ak_ppc_mirror_root}/AppKit")
+	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
+	set(fnd_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/foundation/ppc-mirror/foundation")
+	set(o2_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/Onyx2D/ppc-mirror/onyx2d")
+	set(cg_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/CoreGraphics/ppc-mirror/coregraphics")
+	set(ct_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/CoreText/ppc-mirror/coretext")
+	set(qc_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/QuartzCore/ppc-mirror/quartzcore")
+	set(cd_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/CoreData/ppc-mirror/coredata")
+	set(uif_ppc_mirror "${CMAKE_BINARY_DIR}/src/private-frameworks/UIFoundation/ppc-mirror/uifoundation")
+	set(appkit_host_ppc_include_options "")
+	foreach (dir IN LISTS FREETYPE_INCLUDE_DIRS PC_FONTCONFIG_INCLUDE_DIRS PC_DBUS_INCLUDE_DIRS)
+		list(APPEND appkit_host_ppc_include_options -idirafter "${dir}")
+	endforeach ()
+	set(appkit_ppc_sources "")
+	foreach (source IN LISTS AppKit_sources)
+		# TextKit 2, which UIFoundation's ppc slice leaves out
+		if (source STREQUAL "NSTextSelection.m")
+			continue ()
+		endif ()
+		if (source MATCHES "\\.cpp$")
+			# plain C++, which the copy leaves out
+			list(APPEND appkit_ppc_sources "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+		else ()
+			list(APPEND appkit_ppc_sources "${ak_ppc_mirror}/${source}")
+		endif ()
+	endforeach ()
+	list(REMOVE_DUPLICATES appkit_ppc_sources)
+	# The Objective-C sources get the headers the other slices force-include (CMAKE_C_FLAGS above); plain C++ does not
+	set(appkit_ppc_objc_sources ${appkit_ppc_sources})
+	list(FILTER appkit_ppc_objc_sources INCLUDE REGEX "\\.mm?$")
+	set_property(SOURCE ${appkit_ppc_objc_sources} APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
+		" -include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h")
+	# Kiwi, the constraint solver, reports what cannot be solved with C++ exceptions (see DarlingLayoutCatch.h); the
+	# libdispatch object types are C types in C++
+	foreach (source IN ITEMS "${ak_ppc_mirror}/DarlingLayout.mm" "${CMAKE_CURRENT_SOURCE_DIR}/DarlingLayoutCatch.cpp")
+		set_property(SOURCE "${source}" APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
+			" -std=gnu++14 -fexceptions -frtti -DOS_OBJECT_USE_OBJC=0")
+	endforeach ()
+	# The X11 backend's ppc slice (below) is compiled from this copy as well, so its sources are byproducts of it too
+	set(x11_backend_ppc_sources X11Display.m X11AppMenu.m X11Window.m X11SubWindow.m X11Event.m)
+	list(TRANSFORM x11_backend_ppc_sources PREPEND "${ak_ppc_mirror}/X11.backend/")
+	# the whole of cocotron, for the sibling directories AppKit includes from (CoreAutoLayout, CoreText)
+	darling_ppc_mirror(appkit_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}/.." "${ak_ppc_mirror_root}"
+		BYPRODUCTS ${appkit_ppc_sources} ${x11_backend_ppc_sources})
+	set(appkit_ppc_include_directories "${ak_ppc_mirror}" "${ak_ppc_mirror_root}" "${ak_ppc_mirror_root}/CoreText"
+		"${ak_ppc_mirror_root}/CoreAutoLayout" "${ak_ppc_mirror}/private-include" "${ak_ppc_mirror}/include")
+	foreach (dir IN ITEMS nib.subproj NSColorPicker.subproj NSMenu.subproj NSTextView.subproj NSEvent.subproj
+			NSColor.subproj RTF.subproj NSToolbar.subproj NSDrawer.subproj X11.backend)
+		list(APPEND appkit_ppc_include_directories "${ak_ppc_mirror}/${dir}")
+	endforeach ()
+	# CoreImage and CoreVideo have no ppc slices; AppKit reads their headers (through QuartzCore's) from these copies
+	set(appkit_ci_ppc_mirror "${CMAKE_CURRENT_BINARY_DIR}/ppc-mirror/coreimage-include")
+	set(appkit_cv_ppc_mirror "${CMAKE_CURRENT_BINARY_DIR}/ppc-mirror/corevideo-include")
+	darling_ppc_mirror(appkit_ci_ppc_mirror_target "${CMAKE_SOURCE_DIR}/src/frameworks/CoreImage/include"
+		"${appkit_ci_ppc_mirror}")
+	darling_ppc_mirror(appkit_cv_ppc_mirror_target "${CMAKE_SOURCE_DIR}/src/frameworks/CoreVideo/include"
+		"${appkit_cv_ppc_mirror}")
+	darling_ppc_library(AppKit
+		SOURCES ${appkit_ppc_sources}
+		COMPILE_DEPENDS "${ak_ppc_mirror_root}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp"
+			"${fnd_ppc_mirror}.stamp" "${o2_ppc_mirror}.stamp" "${cg_ppc_mirror}.stamp" "${ct_ppc_mirror}.stamp"
+			"${qc_ppc_mirror}.stamp" "${cd_ppc_mirror}.stamp" "${uif_ppc_mirror}.stamp"
+			"${appkit_ci_ppc_mirror}.stamp" "${appkit_cv_ppc_mirror}.stamp"
+		DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
+			-DOBJC_OLD_DISPATCH_PROTOTYPES=1 -DQD_NO_CURSOR_TYPEDEF
+		INCLUDE_DIRECTORIES
+			${appkit_ppc_include_directories}
+			"${uif_ppc_mirror}/include" "${qc_ppc_mirror}/include" "${qc_ppc_mirror}/private-include"
+			"${appkit_ci_ppc_mirror}" "${appkit_cv_ppc_mirror}"
+			"${cd_ppc_mirror}/include" "${ct_ppc_mirror}/include" "${cg_ppc_mirror}/include" "${o2_ppc_mirror}/include"
+			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+		COMPILE_OPTIONS
+			${appkit_host_ppc_include_options}
+			-fconstant-cfstrings
+		OUTPUT_NAME AppKit
+		INSTALL_NAME /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+		COMPATIBILITY_VERSION ${DYLIB_COMPAT_VERSION}
+		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
+		REEXPORT CollectionViewCore Foundation ApplicationServices CoreAutoLayout UIFoundation
+		LIBRARIES system cxx CoreFoundation objc Onyx2D CoreText CoreData OpenGL QuartzCore CoreGraphics ImageIO
+			FreeType fontconfig jpeg png tiff CoreServices HIToolbox dbus gcc_s_1
+		STATIC_LIBGCC)
+	add_dependencies(AppKit_ppc appkit_ppc_mirror_target appkit_ci_ppc_mirror_target appkit_cv_ppc_mirror_target
+		uifoundation_ppc_mirror_target quartzcore_ppc_mirror_target
+		coredata_ppc_mirror_target coretext_ppc_mirror_target coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target
+		cf_ppc_mirror foundation_ppc_mirror_target)
+	darling_ppc_merge(AppKit AppKit)
+endif ()
+
 target_include_directories(AppKit_obj PRIVATE
 	private-include
 	# NSLayoutConstraintInternal.h, the view-facing SPI of CoreAutoLayout's constraint class
@@ -854,7 +952,47 @@ add_backend(X11
 		xkbfile
 )
 
+# The X11 backend's ppc slice: its sources come from AppKit's sanitized copy; the X11 headers are the host's
+if (DARLING_PPC)
+	# x11_backend_ppc_sources is set above, next to the copy that makes them
+	set_property(SOURCE ${x11_backend_ppc_sources} APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
+		" -include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h")
+	set(x11_backend_host_ppc_include_options ${appkit_host_ppc_include_options})
+	foreach (dir IN LISTS X11_INCLUDE_DIR)
+		list(APPEND x11_backend_host_ppc_include_options -idirafter "${dir}")
+	endforeach ()
+	darling_ppc_library(X11_backend
+		SOURCES ${x11_backend_ppc_sources}
+		COMPILE_DEPENDS "${ak_ppc_mirror_root}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp"
+			"${fnd_ppc_mirror}.stamp" "${o2_ppc_mirror}.stamp" "${cg_ppc_mirror}.stamp" "${ct_ppc_mirror}.stamp"
+			"${qc_ppc_mirror}.stamp" "${cd_ppc_mirror}.stamp" "${uif_ppc_mirror}.stamp"
+			"${appkit_ci_ppc_mirror}.stamp" "${appkit_cv_ppc_mirror}.stamp"
+		DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
+			-DOBJC_OLD_DISPATCH_PROTOTYPES=1 -DQD_NO_CURSOR_TYPEDEF
+		INCLUDE_DIRECTORIES
+			${appkit_ppc_include_directories}
+			"${uif_ppc_mirror}/include" "${qc_ppc_mirror}/include" "${qc_ppc_mirror}/private-include"
+			"${appkit_ci_ppc_mirror}" "${appkit_cv_ppc_mirror}"
+			"${cd_ppc_mirror}/include" "${ct_ppc_mirror}/include" "${cg_ppc_mirror}/include" "${o2_ppc_mirror}/include"
+			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+		COMPILE_OPTIONS
+			${x11_backend_host_ppc_include_options}
+			-fconstant-cfstrings
+		OUTPUT_NAME X11
+		INSTALL_NAME /System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Backends/X11.backend/Contents/MacOS/X11
+		LIBRARIES objc system CoreFoundation Foundation AppKit Onyx2D CoreGraphics OpenGL QuartzCore X11 Xext XRandR
+			Xcursor fontconfig xkbfile
+		STATIC_LIBGCC)
+	add_dependencies(X11_backend_ppc appkit_ppc_mirror_target appkit_ci_ppc_mirror_target appkit_cv_ppc_mirror_target
+		uifoundation_ppc_mirror_target quartzcore_ppc_mirror_target
+		coredata_ppc_mirror_target coretext_ppc_mirror_target coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target
+		cf_ppc_mirror foundation_ppc_mirror_target)
+	darling_ppc_merge(X11_backend X11_backend)
+endif ()
+
 set_source_files_properties(DarlingLayout.mm PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-std=c++14 -fexceptions")
+set_source_files_properties(DarlingLayoutCatch.cpp PROPERTIES COMPILE_FLAGS "-std=c++14 -fexceptions")
 
 # Wayland backend. It is used when a compositor is advertised unless the backend is chosen
 # explicitly (see WaylandBackendSelected()); otherwise AppKit falls through to X11.

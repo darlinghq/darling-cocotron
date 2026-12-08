@@ -415,6 +415,16 @@ static NSString *labelForControl(NSRect frame, NSArray *labels, BOOL flipped) {
     return best;
 }
 
+// Top to bottom, then left to right; the context says whether the view is flipped.
+static NSInteger compareControlPositions(id a, id b, void *flipped) {
+    NSRect fa = [[a objectForKey: @"frame"] rectValue], fb = [[b objectForKey: @"frame"] rectValue];
+    CGFloat ya = flipped ? NSMinY(fa) : -NSMaxY(fa), yb = flipped ? NSMinY(fb) : -NSMaxY(fb);
+    if (fabs(ya - yb) > 2)
+        return ya < yb ? NSOrderedAscending : NSOrderedDescending;
+    return NSMinX(fa) < NSMinX(fb) ? NSOrderedAscending
+           : NSMinX(fa) > NSMinX(fb) ? NSOrderedDescending : NSOrderedSame;
+}
+
 NSArray *DarlingPortalChoicesForAccessoryView(NSView *view) {
     if (view == nil)
         return nil;
@@ -423,16 +433,8 @@ NSArray *DarlingPortalChoicesForAccessoryView(NSView *view) {
     if (!collectAccessoryControls(view, view, controls, labels) || [controls count] == 0)
         return nil;
 
-    // top to bottom, then left to right
     BOOL flipped = [view isFlipped];
-    [controls sortUsingComparator: ^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        NSRect fa = [[a objectForKey: @"frame"] rectValue], fb = [[b objectForKey: @"frame"] rectValue];
-        CGFloat ya = flipped ? NSMinY(fa) : -NSMaxY(fa), yb = flipped ? NSMinY(fb) : -NSMaxY(fb);
-        if (fabs(ya - yb) > 2)
-            return ya < yb ? NSOrderedAscending : NSOrderedDescending;
-        return NSMinX(fa) < NSMinX(fb) ? NSOrderedAscending
-               : NSMinX(fa) > NSMinX(fb) ? NSOrderedDescending : NSOrderedSame;
-    }];
+    [controls sortUsingFunction: compareControlPositions context: flipped ? (void *) 1 : NULL];
 
     NSMutableArray *choices = [NSMutableArray array];
     for (NSDictionary *entry in controls) {
@@ -844,6 +846,14 @@ static BOOL ownerLeft(DBusMessage *message, NSString *owner) {
 
 #pragma mark - Request
 
+// What a request calls when the dialog closes. Without Blocks (the ppc slice) a request has none: only
+// DarlingPortalRunModal makes requests there.
+#if __BLOCKS__
+typedef void (^DarlingPortalHandler)(NSModalResponse);
+#else
+typedef id DarlingPortalHandler;
+#endif /* __BLOCKS__ */
+
 // One FileChooser call and the wait for its Response signal. All of it runs
 // on the main thread's run loop.
 @interface DarlingPortalRequest : NSObject {
@@ -855,7 +865,7 @@ static BOOL ownerLeft(DBusMessage *message, NSString *owner) {
     // The unique name of the portal that answered the call; only its signals
     // are believed.
     NSString *_portalOwner;
-    void (^_handler)(NSModalResponse);
+    DarlingPortalHandler _handler;
     // The accessory view's controls that were sent as choices, see DarlingPortalChoicesForAccessoryView.
     NSArray *_choices;
     BOOL _finished;
@@ -863,7 +873,7 @@ static BOOL ownerLeft(DBusMessage *message, NSString *owner) {
 }
 - (instancetype) initWithPanel: (NSSavePanel *) panel
                         parent: (NSWindow *) parent
-                       handler: (void (^)(NSModalResponse)) handler;
+                       handler: (DarlingPortalHandler) handler;
 - (BOOL) isFinished;
 - (NSModalResponse) response;
 - (void) readyToRead;
@@ -927,10 +937,9 @@ static DBusConnection *connectToPortal(void) {
 
 static unsigned long long requestCounter;
 
-#if __BLOCKS__
 - (instancetype) initWithPanel: (NSSavePanel *) panel
                         parent: (NSWindow *) parent
-                       handler: (void (^)(NSModalResponse)) handler
+                       handler: (DarlingPortalHandler) handler
 {
     if ((self = [super init]) == nil)
         return nil;
@@ -1046,7 +1055,6 @@ static unsigned long long requestCounter;
     [self processMessages];
     return self;
 }
-#endif /* __BLOCKS__ */
 
 - (void) dealloc {
     [self invalidate];
@@ -1120,12 +1128,14 @@ static unsigned long long requestCounter;
     _finished = YES;
     [self invalidate];
 
-    void (^handler)(NSModalResponse) = _handler;
+    DarlingPortalHandler handler = _handler;
     _handler = nil;
     [self retain];
     [activeRequests() removeObject: self];
     if (handler != nil) {
+#if __BLOCKS__
         handler(response);
+#endif /* __BLOCKS__ */
         [handler release];
     }
     [self release];
@@ -1185,6 +1195,7 @@ static BOOL portalUsable(NSSavePanel *panel) {
            [DarlingPortalUnsupportedFeature(panel) length] == 0;
 }
 
+#if __BLOCKS__
 BOOL DarlingPortalBegin(NSSavePanel *panel, NSWindow *parent,
                         void (^handler)(NSModalResponse response))
 {
@@ -1197,6 +1208,7 @@ BOOL DarlingPortalBegin(NSSavePanel *panel, NSWindow *parent,
     [request autorelease];
     return request != nil;
 }
+#endif /* __BLOCKS__ */
 
 BOOL DarlingPortalRunModal(NSSavePanel *panel, NSModalResponse *response) {
     if (!portalUsable(panel))

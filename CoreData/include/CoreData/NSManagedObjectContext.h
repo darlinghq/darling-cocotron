@@ -87,8 +87,10 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
 
 - (instancetype)initWithConcurrencyType:(NSManagedObjectContextConcurrencyType)type;
 @property(readonly) NSManagedObjectContextConcurrencyType concurrencyType;
+#if __BLOCKS__
 - (void)performBlock:(void (^)(void))block;
 - (void)performBlockAndWait:(void (^)(void))block;
+#endif /* __BLOCKS__ */
 
 - (NSPersistentStoreCoordinator *) persistentStoreCoordinator;
 - (NSUndoManager *) undoManager;

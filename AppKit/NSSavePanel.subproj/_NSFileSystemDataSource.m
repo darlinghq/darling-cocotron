@@ -3,10 +3,16 @@
 #import <AppKit/NSOutlineView.h>
 #import <AppKit/NSTableColumn.h>
 
+// qsort_r's order of positions in the array of names (the thunk)
+static int compareNames(void *names, const void *a, const void *b) {
+    return (int) [[(NSArray *) names objectAtIndex: *(const NSUInteger *) a]
+            localizedStandardCompare: [(NSArray *) names objectAtIndex: *(const NSUInteger *) b]];
+}
+
 @implementation _NSFileSystemDataSource
 
 @synthesize showsHiddenFiles = _showsHiddenFiles;
-@synthesize enabledBlock = _enabledBlock;
+@synthesize entryTester = _entryTester;
 
 - (id) init {
     self = [super init];
@@ -23,7 +29,6 @@
     [_entries release];
     [_directoryFlags release];
     [_enabledFlags release];
-    [_enabledBlock release];
     [super dealloc];
 }
 
@@ -69,10 +74,7 @@
     NSUInteger *position = malloc(sizeof(NSUInteger) * (shown + 1));
     for (NSUInteger i = 0; i < shown; i++)
         position[i] = i;
-    qsort_b(position, shown, sizeof(NSUInteger), ^int(const void *a, const void *b) {
-        return (int) [[names objectAtIndex: *(const NSUInteger *) a]
-                localizedStandardCompare: [names objectAtIndex: *(const NSUInteger *) b]];
-    });
+    qsort_r(position, shown, sizeof(NSUInteger), names, compareNames);
 
     for (NSUInteger i = 0; i < shown; i++) {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -82,8 +84,8 @@
         [_entries addObject: url];
         [_directoryFlags addObject: [NSNumber numberWithBool: isDirectory]];
         [_enabledFlags addObject:
-                [NSNumber numberWithBool: _enabledBlock == nil ||
-                                                  _enabledBlock(url, isDirectory)]];
+                [NSNumber numberWithBool: _entryTester == nil ||
+                                                  [_entryTester _isEnabledURL: url isDirectory: isDirectory]]];
         [pool drain];
     }
     free(position);

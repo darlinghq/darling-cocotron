@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindowController.h>
 #import <CoreServices/CoreServices.h>
 #import <dispatch/dispatch.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 // Declared by NSDocument subclasses that autosave in place (macOS 10.7).
@@ -1096,6 +1097,31 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     }
 }
 
+// The question whether to save a document that is to close: who is told the answer.
+struct CloseQuestion {
+    id delegate;
+    SEL selector;
+    void *info;
+};
+
+// The answer: save, then tell the delegate whether it was saved, or tell it at once whether the document may close.
+- (void) _closeQuestion: (struct CloseQuestion *) question decided: (NSModalResponse) response {
+    if (response == NSAlertFirstButtonReturn)
+        [self saveDocumentWithDelegate: question->delegate didSaveSelector: question->selector contextInfo: question->info];
+    else
+        NSDocumentCanCloseDecided(self, question->delegate, question->selector, response == NSAlertThirdButtonReturn,
+                                  question->info);
+}
+
+- (void) _closeAlertDidEnd: (NSAlert *) alert returnCode: (NSModalResponse) response contextInfo: (void *) info {
+    struct CloseQuestion *question = info;
+
+    [self _closeQuestion: question decided: response];
+    [question->delegate release];
+    free(question);
+    [self release];
+}
+
 - (void) canCloseDocumentWithDelegate: delegate
                   shouldCloseSelector: (SEL) selector
                           contextInfo: (void *) info
@@ -1111,7 +1137,9 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     if (name == nil)
         name = [self fileName];
 
+#if __BLOCKS__
     // A document that autosaves in place and has its file is saved there when it closes, without asking.
+    // (+autosavesInPlace is not in the API of a slice without Blocks.)
     if (autosavesInPlace && [self fileURL] != nil) {
         [self autosaveWithImplicitCancellability: NO
                                completionHandler: ^(NSError *error) {
@@ -1119,6 +1147,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
                                }];
         return;
     }
+#endif /* __BLOCKS__ */
 
     NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
@@ -1151,19 +1180,22 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : @"Don’t Save",
                                                                   nil, bundle, @"")];
 
-    void (^decided)(NSModalResponse) = ^(NSModalResponse response) {
-        if (response == NSAlertFirstButtonReturn)
-            [self saveDocumentWithDelegate: delegate didSaveSelector: selector contextInfo: info];
-        else
-            NSDocumentCanCloseDecided(self, delegate, selector, response == NSAlertThirdButtonReturn, info);
-    };
-
     // The question is a sheet of the document window, or a panel when there is no window to show it on.
     NSWindow *window = [self windowForSheet];
     if (window != nil && [window isVisible]) {
-        [alert beginSheetModalForWindow: window completionHandler: decided];
+        // The document and the delegate are kept until the sheet ends.
+        struct CloseQuestion *question = malloc(sizeof(struct CloseQuestion));
+        question->delegate = [delegate retain];
+        question->selector = selector;
+        question->info = info;
+        [self retain];
+        [alert beginSheetModalForWindow: window
+                          modalDelegate: self
+                         didEndSelector: @selector(_closeAlertDidEnd:returnCode:contextInfo:)
+                            contextInfo: question];
     } else {
-        decided([alert runModal]);
+        struct CloseQuestion question = { delegate, selector, info };
+        [self _closeQuestion: &question decided: [alert runModal]];
     }
 }
 

@@ -57,6 +57,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <HIToolbox/CarbonEvents.h>
 #import <HIToolbox/CarbonEventsCore.h>
 #import <CoreGraphics/CGWindowPrivate.h>
+#import <CoreGraphics/CGSConnection.h>
 #import "NSEventQueue.h"
 #import <Foundation/NSAppleEventManager.h>
 #import "private-include/AppKit/NSEventTime.h"
@@ -157,6 +158,8 @@ NSApplication *NSApp = nil;
 
 @interface NSMenu (private)
 - (NSMenu *) _menuWithName: (NSString *) name;
+- (NSString *) _name;
+- (void) _setMenuName: (NSString *) name;
 @end
 
 @interface NSDockTile (private)
@@ -196,6 +199,19 @@ static NSArray *NSApplicationDocumentsInArguments(NSArray *arguments) {
 
 @interface NSRunningApplication (NSApplicationBundleless)
 - (BOOL) _isOutsideApplicationBundle;
+@end
+
+@interface NSApplication ()
+- (void) _handleInitialEvent: (int) kind paths: (NSArray *) paths;
+- (void) _openURLs: (NSArray *) urls;
+- (BOOL) _openFileNames: (NSArray *) openFiles;
+- (void) _openUntitledFileIfNeeded;
+- (void) _checkForAppActivation;
+- (void) _finishLaunchingIsDefault: (BOOL) isDefault;
+- (void) _updateWindowsIfNeededInMode: (NSRunLoopMode) mode;
+- (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate;
+- (void) _orderFrontStandardAboutPanelWithOptions: (nullable NSDictionary *) options;
+- (void) _resignIfNoWindowIsActive;
 @end
 
 @implementation NSApplication
@@ -370,7 +386,7 @@ static BOOL yieldedHasFocus;
 #if __BLOCKS__
 static dispatch_source_t yieldedSource;
 #else
-static CFFileDescriptorRef yieldedWatch;
+static CFSocketRef yieldedWatch;
 #endif
 
 static void stopWatchingYielded(void) {
@@ -382,7 +398,7 @@ static void stopWatchingYielded(void) {
     }
 #else
     if (yieldedWatch != NULL) {
-        CFFileDescriptorInvalidate(yieldedWatch);
+        CFSocketInvalidate(yieldedWatch);
         CFRelease(yieldedWatch);
         yieldedWatch = NULL;
     }
@@ -400,18 +416,20 @@ static void yieldedProcessExited(void) {
 }
 
 #if !__BLOCKS__
-static void yieldedQueueReady(CFFileDescriptorRef watch, CFOptionFlags flags, void *info) {
+static void yieldedQueueReady(CFSocketRef watch, CFSocketCallBackType type, CFDataRef address, const void *data,
+                              void *info) {
     struct kevent event;
     struct timespec now = {0, 0};
 
-    if (kevent(CFFileDescriptorGetNativeDescriptor(watch), NULL, 0, &event, 1, &now) > 0)
+    if (kevent(CFSocketGetNative(watch), NULL, 0, &event, 1, &now) > 0)
         yieldedProcessExited();
     else
-        CFFileDescriptorEnableCallBacks(watch, kCFFileDescriptorReadCallBack);
+        CFSocketEnableCallBacks(watch, kCFSocketReadCallBack);
 }
 
-// Without libdispatch the exit of the process is a kqueue event, read on the main run loop
-static CFFileDescriptorRef watchProcessExit(pid_t pid) {
+// Without libdispatch the exit of the process is a kqueue event, read on the main run loop. The kqueue is watched as
+// a CFSocket, which closes it when it is invalidated: CoreFoundation's CFFileDescriptor is built on libdispatch.
+static CFSocketRef watchProcessExit(pid_t pid) {
     struct kevent event;
     int queue = kqueue();
 
@@ -422,18 +440,19 @@ static CFFileDescriptorRef watchProcessExit(pid_t pid) {
         close(queue);
         return NULL;
     }
-    CFFileDescriptorRef watch = CFFileDescriptorCreate(NULL, queue, true, yieldedQueueReady, NULL);
+    CFSocketRef watch = CFSocketCreateWithNative(NULL, queue, kCFSocketReadCallBack, yieldedQueueReady, NULL);
     if (watch == NULL) {
         close(queue);
         return NULL;
     }
-    CFRunLoopSourceRef source = CFFileDescriptorCreateRunLoopSource(NULL, watch, 0);
+    // read once per kevent check: the callback enables the next one
+    CFSocketSetSocketFlags(watch, CFSocketGetSocketFlags(watch) & ~kCFSocketAutomaticallyReenableReadCallBack);
+    CFRunLoopSourceRef source = CFSocketCreateRunLoopSource(NULL, watch, 0);
     if (source == NULL) {
-        CFFileDescriptorInvalidate(watch);
+        CFSocketInvalidate(watch);
         CFRelease(watch);
         return NULL;
     }
-    CFFileDescriptorEnableCallBacks(watch, kCFFileDescriptorReadCallBack);
     CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
     CFRelease(source);
     return watch;
@@ -3217,10 +3236,17 @@ static NSTimeInterval lastActivationTime;
 - (void) _windowWillBecomeDeactive: (NSWindow *) window {
     if (![self isActiveExcludingWindow: window] && !resignPending) {
         resignPending = YES;
+#if __BLOCKS__
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
             [self _resignIfNoWindowIsActive];
         });
         CFRunLoopWakeUp(CFRunLoopGetMain());
+#else
+        [self performSelectorOnMainThread: @selector(_resignIfNoWindowIsActive)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif /* __BLOCKS__ */
     }
 }
 

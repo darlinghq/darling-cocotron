@@ -89,6 +89,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
         return;
     NSAnimationContext *context = [[stack lastObject] retain];
     [stack removeLastObject];
+#if __BLOCKS__
     // The group's changes have been applied by now; nothing runs after them, so it is over.
     void (^handler)(void) = [[context completionHandler] retain];
     [context setCompletionHandler: nil];
@@ -96,6 +97,7 @@ static NSMutableArray *NSAnimationContextStack(void) {
         handler();
         [handler release];
     }
+#endif /* __BLOCKS__ */
     [context release];
 }
 

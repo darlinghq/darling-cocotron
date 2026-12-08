@@ -158,22 +158,24 @@ static BOOL _selectMatchingItem(NSPopUpButton *popUp, id repObj, NSString *title
     if ([self rowTypeForRow: rowIndex] != NSRuleEditorRowTypeCompound)
         return [rowTemplate predicateWithSubpredicates: nil];
     NSMutableArray *parts = [NSMutableArray array];
-    [[self subrowIndexesForRow: rowIndex] enumerateIndexesUsingBlock: ^(NSUInteger i, BOOL *stop) {
+    NSIndexSet *subrows = [self subrowIndexesForRow: rowIndex];
+    for (NSUInteger i = [subrows firstIndex]; i != NSNotFound; i = [subrows indexGreaterThanIndex: i]) {
         NSPredicate *part = [self _predicateOfRow: (NSInteger) i];
         if (part)
             [parts addObject: part];
-    }];
+    }
     return [rowTemplate predicateWithSubpredicates: parts];
 }
 
 // The predicate built from top-level rows (single row directly, multiple combined with AND, nil if empty).
 - (NSPredicate *) predicate {
     NSMutableArray *parts = [NSMutableArray array];
-    [[self subrowIndexesForRow: -1] enumerateIndexesUsingBlock: ^(NSUInteger i, BOOL *stop) {
+    NSIndexSet *subrows = [self subrowIndexesForRow: -1];
+    for (NSUInteger i = [subrows firstIndex]; i != NSNotFound; i = [subrows indexGreaterThanIndex: i]) {
         NSPredicate *part = [self _predicateOfRow: (NSInteger) i];
         if (part)
             [parts addObject: part];
-    }];
+    }
     if ([parts count] == 0)
         return nil;
     if ([parts count] == 1)

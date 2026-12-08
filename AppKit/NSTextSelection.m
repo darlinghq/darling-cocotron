@@ -25,6 +25,14 @@
 #import <AppKit/NSTextSelection.h>
 #import <objc/runtime.h>
 
+static NSInteger compareTextRanges(id a, id b, void *context) {
+    NSTextRange *ra = a, *rb = b;
+    NSComparisonResult startCmp = [ra.location compare: rb.location];
+    if (startCmp != NSOrderedSame)
+        return startCmp;
+    return [ra.endLocation compare: rb.endLocation];
+}
+
 // Sorts the ranges and merges the ones that overlap, as the header of the public API describes. Ranges that only
 // touch stay separate. Objects that are not text ranges are stored unchanged.
 static NSArray<NSTextRange *> *normalizedTextRanges(NSArray<NSTextRange *> *textRanges) {
@@ -36,13 +44,7 @@ static NSArray<NSTextRange *> *normalizedTextRanges(NSArray<NSTextRange *> *text
             return [[textRanges copy] autorelease];
     }
 
-    NSArray<NSTextRange *> *sorted = [textRanges sortedArrayUsingComparator:
-            ^NSComparisonResult(NSTextRange *a, NSTextRange *b) {
-        NSComparisonResult startCmp = [a.location compare: b.location];
-        if (startCmp != NSOrderedSame)
-            return startCmp;
-        return [a.endLocation compare: b.endLocation];
-    }];
+    NSArray<NSTextRange *> *sorted = [textRanges sortedArrayUsingFunction: compareTextRanges context: NULL];
 
     NSMutableArray<NSTextRange *> *merged = [NSMutableArray arrayWithCapacity: [sorted count]];
     for (NSTextRange *range in sorted) {

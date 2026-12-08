@@ -3207,16 +3207,19 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
             // Convert before editing, so that nothing is recorded for undo or reported when no run converts.
             NSMutableArray *changes = [NSMutableArray array];
-            [NS_EXTRA(NSTextView, self)->_textStorage
-                    enumerateAttribute: NSFontAttributeName
-                               inRange: range
-                               options: 0
-                            usingBlock: ^(id value, NSRange runRange, BOOL *stop) {
-                                NSFont *font = [sender convertFont: value];
-                                if (font) {
-                                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
-                                }
-                            }];
+            NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+            for (NSUInteger location = range.location; location < NSMaxRange(range);) {
+                NSRange runRange;
+                id value = [storage attribute: NSFontAttributeName
+                                      atIndex: location
+                        longestEffectiveRange: &runRange
+                                      inRange: range];
+                NSFont *font = [sender convertFont: value];
+                if (font) {
+                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
+                }
+                location = NSMaxRange(runRange);
+            }
 
             if ([changes count] > 0) {
                 // One undo step for the whole change.

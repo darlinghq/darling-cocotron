@@ -82,6 +82,9 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (void) dataSourceSetObjectValue: (id) object
                    forTableColumn: (NSTableColumn *) tableColumn
                               row: (NSInteger) row;
+- (void) _proposeDropForPoint: (NSPoint) point;
+- (NSInteger) _dropIndicatorRow;
+- (NSRect) _drawingFrameOfCellAtColumn: (NSInteger) column row: (NSInteger) row;
 
 @end
 
@@ -90,6 +93,11 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
 - (void) _establishBindingsWithDestinationIfUnbound: (id) destination;
 - (void) _boundValuesChanged;
+@end
+
+@interface NSOutlineView ()
+- (void) loadRootItem;
+- (NSArray *) _itemsAtRows: (NSIndexSet *) rows;
 @end
 
 @implementation NSOutlineView
