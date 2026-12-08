@@ -15,8 +15,13 @@
 //   - -application:openFile: answers YES for a file that opened, NO for one that did not.
 // And for a controller that overrides only the synchronous method (or only -openDocumentWithContentsOfFile:display:), the
 // completion-handler method calls it.
-// Note: -application:openFile: and argument launches open through the completion-handler method
-// (returning YES while an async open is still pending, so the caller does not treat an in-flight open as failed).
+// Note: -application:openFile: and argument launches open through the completion-handler method (the helper answers
+// YES while an async open is still pending, so that the caller does not treat an in-flight open as failed).
+// Darling only: the default completion-handler method calls its handler before it returns, which the case checks
+// below rely on; macOS 26.7.3 calls the handler on a later turn of the run loop, and its document controller does not
+// answer -application:openFile:. The documented rule about the legacy synchronous methods is the same on both
+// (checked there: an override of only the synchronous method or of the 10.3 method is called, an override of the
+// completion-handler method too is not subject to it).
 //
 // The test starts itself once per case from a copy of itself placed in a temporary application bundle with a document
 // type, and prints PASS when every child agrees. Needs a display connection.

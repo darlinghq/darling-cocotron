@@ -873,9 +873,11 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
 // Opens through the public completion-handler method, so that a subclass's own override of it (or, for a legacy subclass, of
 // the synchronous method) is what runs. The default implementation calls the handler before it returns, which gives the
 // result synchronously.
-// QUIRK: when an asynchronous override's completion handler is still pending at return, _openDocumentAtURL: returns YES
-// so -application:openFile: does not report a failure while the open is still in flight (conservative behavior; not
-// documented). Test: tests/appkit-document-controller-open-without-sync-method.m (async case).
+// Design choice of this private helper, not an observed behaviour of an Apple API: NSDocumentController has no public
+// -application:openFile: (it is not even answered by the macOS class), so no contract says what a caller gets while an
+// open is still in flight. The helper returns YES then, so that -application:openFile: does not report a failure for a
+// file that is still being opened; the failure block runs when the handler reports one.
+// Test: tests/appkit-document-controller-open-without-sync-method.m (async case).
 - (BOOL) _openDocumentAtURL: (NSURL *) url
                     display: (BOOL) display
                     failure: (void (^)(NSError *error)) failure
