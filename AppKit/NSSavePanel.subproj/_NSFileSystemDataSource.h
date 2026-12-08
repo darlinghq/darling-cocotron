@@ -1,7 +1,12 @@
 #import <Foundation/Foundation.h>
 
+// What decides which entries of the list are enabled.
+@protocol _NSFileSystemEntryTester <NSObject>
+- (BOOL) _isEnabledURL: (NSURL *) url isDirectory: (BOOL) isDirectory;
+@end
+
 // The flat list of one folder shown by the open and save panels: the folder's
-// entries, sorted by name. Which entries are enabled is decided by a block.
+// entries, sorted by name. Which entries are enabled is decided by the entry tester.
 @interface _NSFileSystemDataSource : NSObject {
     NSFileManager *_fileManager;
     NSURL *_rootURL;
@@ -9,7 +14,7 @@
     NSMutableArray *_directoryFlags;
     NSMutableArray *_enabledFlags;
     BOOL _showsHiddenFiles;
-    BOOL (^_enabledBlock)(NSURL *url, BOOL isDirectory);
+    id<_NSFileSystemEntryTester> _entryTester;
 }
 
 // The folder listed; nil lists "/".
@@ -17,8 +22,9 @@
 - (NSURL *) rootURL;
 
 @property(nonatomic) BOOL showsHiddenFiles;
-// Called for every entry when the folder is read, to learn whether the user can select it.
-@property(nonatomic, copy) BOOL (^enabledBlock)(NSURL *url, BOOL isDirectory);
+// Asked for every entry when the folder is read, to learn whether the user can select it; not retained. Without
+// one every entry is enabled.
+@property(nonatomic, assign) id<_NSFileSystemEntryTester> entryTester;
 
 // Reads the folder again.
 - (void) reload;

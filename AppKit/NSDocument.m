@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindowController.h>
 #import <CoreServices/CoreServices.h>
 #import <dispatch/dispatch.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 // Declared by NSDocument subclasses that autosave in place (macOS 10.7).
@@ -51,13 +52,13 @@ static int untitled_document_number = 0;
 
 + (NSArray *) readableTypes {
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
     NSMutableArray *readableTypes = [NSMutableArray array];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         if (documentClass == self && ([typeRole isEqualToString: @"Viewer"] ||
                                       [typeRole isEqualToString: @"Editor"])) {
             [readableTypes addObjectsFromArray: NSDocumentTypeNamesForInfo(typeDict)];
@@ -69,13 +70,13 @@ static int untitled_document_number = 0;
 
 + (NSArray *) writableTypes {
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
     NSMutableArray *writableTypes = [NSMutableArray array];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         if (documentClass == self && [typeRole isEqualToString: @"Editor"]) {
             [writableTypes addObjectsFromArray: NSDocumentTypeNamesForInfo(typeDict)];
         }
@@ -87,12 +88,12 @@ static int untitled_document_number = 0;
 + (BOOL) isNativeType: (NSString *) type {
     BOOL result = NO;
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         result |= documentClass == self &&
                   [typeRole isEqualToString: @"Editor"] &&
                   NSDocumentInfoHasTypeName(typeDict, type);
@@ -131,7 +132,7 @@ static int untitled_document_number = 0;
     if (path != nil) {
         NSDictionary *attributes = [fileManager fileAttributesAtPath: path
                                                         traverseLink: YES];
-        [self setFileModificationDate: attributes[NSFileModificationDate]];
+        [self setFileModificationDate: [attributes objectForKey: NSFileModificationDate]];
     }
 }
 
@@ -1096,6 +1097,31 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     }
 }
 
+// The question whether to save a document that is to close: who is told the answer.
+struct CloseQuestion {
+    id delegate;
+    SEL selector;
+    void *info;
+};
+
+// The answer: save, then tell the delegate whether it was saved, or tell it at once whether the document may close.
+- (void) _closeQuestion: (struct CloseQuestion *) question decided: (NSModalResponse) response {
+    if (response == NSAlertFirstButtonReturn)
+        [self saveDocumentWithDelegate: question->delegate didSaveSelector: question->selector contextInfo: question->info];
+    else
+        NSDocumentCanCloseDecided(self, question->delegate, question->selector, response == NSAlertThirdButtonReturn,
+                                  question->info);
+}
+
+- (void) _closeAlertDidEnd: (NSAlert *) alert returnCode: (NSModalResponse) response contextInfo: (void *) info {
+    struct CloseQuestion *question = info;
+
+    [self _closeQuestion: question decided: response];
+    [question->delegate release];
+    free(question);
+    [self release];
+}
+
 - (void) canCloseDocumentWithDelegate: delegate
                   shouldCloseSelector: (SEL) selector
                           contextInfo: (void *) info
@@ -1111,7 +1137,9 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     if (name == nil)
         name = [self fileName];
 
+#if __BLOCKS__
     // A document that autosaves in place and has its file is saved there when it closes, without asking.
+    // (+autosavesInPlace is not in the API of a slice without Blocks.)
     if (autosavesInPlace && [self fileURL] != nil) {
         [self autosaveWithImplicitCancellability: NO
                                completionHandler: ^(NSError *error) {
@@ -1119,6 +1147,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
                                }];
         return;
     }
+#endif /* __BLOCKS__ */
 
     NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
@@ -1151,19 +1180,22 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : @"Don’t Save",
                                                                   nil, bundle, @"")];
 
-    void (^decided)(NSModalResponse) = ^(NSModalResponse response) {
-        if (response == NSAlertFirstButtonReturn)
-            [self saveDocumentWithDelegate: delegate didSaveSelector: selector contextInfo: info];
-        else
-            NSDocumentCanCloseDecided(self, delegate, selector, response == NSAlertThirdButtonReturn, info);
-    };
-
     // The question is a sheet of the document window, or a panel when there is no window to show it on.
     NSWindow *window = [self windowForSheet];
     if (window != nil && [window isVisible]) {
-        [alert beginSheetModalForWindow: window completionHandler: decided];
+        // The document and the delegate are kept until the sheet ends.
+        struct CloseQuestion *question = malloc(sizeof(struct CloseQuestion));
+        question->delegate = [delegate retain];
+        question->selector = selector;
+        question->info = info;
+        [self retain];
+        [alert beginSheetModalForWindow: window
+                          modalDelegate: self
+                         didEndSelector: @selector(_closeAlertDidEnd:returnCode:contextInfo:)
+                            contextInfo: question];
     } else {
-        decided([alert runModal]);
+        struct CloseQuestion question = { delegate, selector, info };
+        [self _closeQuestion: &question decided: [alert runModal]];
     }
 }
 
@@ -1656,11 +1688,13 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [self updateChangeCount: NSChangeDone];
 }
 
+#if __BLOCKS__
 - (void) performSynchronousFileAccessUsingBlock: (void (NS_NOESCAPE ^)(void)) block {
     // File access is never asynchronous here (saves finish before they return),
     // so there is no earlier access to wait for.
     block();
 }
+#endif /* __BLOCKS__ */
 
 - (NSString *) fileNameExtensionForType: (NSString *) typeName
                           saveOperation: (NSSaveOperationType) saveOperation
@@ -1750,6 +1784,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [self duplicateDocumentWithDelegate: nil didDuplicateSelector: NULL contextInfo: NULL];
 }
 
+#if __BLOCKS__
 - (void) saveToURL: (NSURL *) url
             ofType: (NSString *) typeName
   forSaveOperation: (NSSaveOperationType) saveOperation
@@ -1784,6 +1819,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     if (completionHandler)
         completionHandler(nil);
 }
+#endif /* __BLOCKS__ */
 
 // Block_private.h: the block's type encoding, or NULL when it has none.
 extern const char *_Block_signature(void *block);
@@ -1805,6 +1841,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     return strcmp(stripped, "v@?B") == 0 || strcmp(stripped, "v@?c") == 0;
 }
 
+#if __BLOCKS__
 // Private AppKit entry point that apps call on their document subclasses (seen
 // from Automator's AMDocument). Its signature is not documented. It is taken to
 // mean "check that autosaving is safe, then continue": the argument is a block
@@ -1836,12 +1873,14 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     if (block)
         block();
 }
+#endif /* __BLOCKS__ */
 
 - (void) unblockUserInteraction {
     // Saving is synchronous here: no asynchronous writer is holding the main
     // thread while a subclass creates its document snapshot.
 }
 
+#if __BLOCKS__
 - (void) continueAsynchronousWorkOnMainThreadUsingBlock: (void (^)(void)) block {
     if (block)
         dispatch_async(dispatch_get_main_queue(), block);
@@ -1860,6 +1899,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
         block(^{
         });
 }
+#endif /* __BLOCKS__ */
 
 - (void) browseDocumentVersions: (id) sender {
 }
@@ -1881,6 +1921,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
 - (void) restoreStateWithCoder: (NSCoder *) coder {
 }
 
+#if __BLOCKS__
 - (void) restoreDocumentWindowWithIdentifier: (NSString *) identifier
                                        state: (NSCoder *) state
                            completionHandler: (void (^)(NSWindow *window, NSError *error)) completionHandler
@@ -1897,6 +1938,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     }
     completionHandler(nil, [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil]);
 }
+#endif /* __BLOCKS__ */
 
 @end
 

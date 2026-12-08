@@ -80,7 +80,12 @@ NSString *const NSInvalidatedObjectIDsKey = @"invalidated_objectIDs";
 - (void) _uniqueObjectID: (NSManagedObjectID *) objectID;
 @end
 
+// The queues of the queue-based contexts (NSPrivateQueueConcurrencyType and NSMainQueueConcurrencyType) are
+// dispatch queues, and their API takes Blocks. Without Blocks there are none: such a context works on the
+// caller's thread like a confinement one.
+#if __BLOCKS__
 static char ContextQueueKey;
+#endif /* __BLOCKS__ */
 
 
 // The userInfo of the change and save notifications: only the kinds of change that occurred have a
@@ -213,6 +218,38 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 
 @end
 
+// What a child context asks of its parent, on the parent's queue.
+struct ParentFetch {
+    NSManagedObjectContext *parent;
+    NSFetchRequest *request;
+    NSArray *ids; // retained; nil when the fetch failed
+    NSError *error; // retained
+};
+
+static void fetchInParent(void *argument) {
+    struct ParentFetch *fetch = argument;
+    NSError *error = nil;
+    NSArray *found = [fetch->parent executeFetchRequest: fetch->request error: &error];
+    NSMutableArray *ids = [NSMutableArray array];
+
+    for (NSManagedObject *object in found)
+        [ids addObject: [object objectID]];
+    fetch->ids = found != nil ? [ids retain] : nil;
+    fetch->error = [error retain];
+}
+
+struct ChildSave {
+    NSManagedObjectContext *parent;
+    NSSet *inserted;
+    NSSet *updated;
+    NSSet *deleted;
+};
+
+static void adoptChildSave(void *argument) {
+    struct ChildSave *save = argument;
+    [save->parent _adoptChangesInserted: save->inserted updated: save->updated deleted: save->deleted];
+}
+
 @implementation NSManagedObjectContext
 
 - init {
@@ -229,6 +266,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
         return nil;
     }
     _concurrencyType = type;
+#if __BLOCKS__
     if (type == NSPrivateQueueConcurrencyType) {
         _contextQueue = dispatch_queue_create("org.darling.CoreData.context", DISPATCH_QUEUE_SERIAL);
         dispatch_queue_set_specific(_contextQueue, &ContextQueueKey, self, NULL);
@@ -236,6 +274,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
         _contextQueue = dispatch_get_main_queue();
         dispatch_retain(_contextQueue);
     }
+#endif /* __BLOCKS__ */
     [NSMergePolicy class];
     _mergePolicy = [NSErrorMergePolicy retain];
     _pendingInserted = [NSMutableSet new];
@@ -265,10 +304,15 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 }
 
 - (BOOL)_isOnContextQueue {
+#if __BLOCKS__
     return (_concurrencyType == NSMainQueueConcurrencyType && [NSThread isMainThread]) ||
            dispatch_get_specific(&ContextQueueKey) == self;
+#else
+    return _concurrencyType == NSMainQueueConcurrencyType && [NSThread isMainThread];
+#endif /* __BLOCKS__ */
 }
 
+#if __BLOCKS__
 - (void)performBlock:(void (^)(void))block {
     if (!_contextQueue)
         [NSException raise:NSInvalidArgumentException format:@"A queue-based context is required"];
@@ -294,10 +338,13 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
     else
         dispatch_sync(_contextQueue, work);
 }
+#endif /* __BLOCKS__ */
 
 - (void) dealloc {
+#if __BLOCKS__
     if (_contextQueue)
         dispatch_release(_contextQueue);
+#endif /* __BLOCKS__ */
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_storeCoordinator release];
     [_parentContext release];
@@ -354,11 +401,12 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
     if (_parentContext != nil) {
         if (source != _parentContext) return;
     } else if ([source parentContext] != nil || [source persistentStoreCoordinator] != _storeCoordinator) return;
+#if __BLOCKS__
     if (_contextQueue) {
         // The object IDs are read here, on the posting thread, as before; the queue gets IDs only.
         NSMutableDictionary *info = [NSMutableDictionary dictionary];
 
-        for (NSString *key in @[NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey]) {
+        for (NSString *key in [NSArray arrayWithObjects: NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey, nil]) {
             NSMutableSet *ids = [NSMutableSet set];
 
             for (NSManagedObject *object in [[notification userInfo] objectForKey: key])
@@ -369,8 +417,10 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
         NSNotification *snapshot = [NSNotification notificationWithName: [notification name] object: source userInfo: info];
 
         [self performBlock: ^{ [self mergeChangesFromContextDidSaveNotification: snapshot]; }];
-    } else
-        [self mergeChangesFromContextDidSaveNotification: notification];
+        return;
+    }
+#endif /* __BLOCKS__ */
+    [self mergeChangesFromContextDidSaveNotification: notification];
 }
 
 // Documented: objects updated in the other context are refreshed and newly inserted ones are
@@ -385,7 +435,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 // on top of the refreshed values; a notification without user info changes nothing.
 - (void) mergeChangesFromContextDidSaveNotification: (NSNotification *) notification {
     NSMutableDictionary *identifiers = [NSMutableDictionary dictionary];
-    for (NSString *key in @[NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey]) {
+    for (NSString *key in [NSArray arrayWithObjects: NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey, nil]) {
         NSMutableArray *ids = [NSMutableArray array];
         for (id object in [[notification userInfo] objectForKey:key]) [ids addObject:[object isKindOfClass:[NSManagedObjectID class]] ? object : [object objectID]];
         [identifiers setObject:ids forKey:key];
@@ -417,12 +467,31 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
     return _parentContext != nil ? [_parentContext _coordinator] : _storeCoordinator;
 }
 
-// Runs the block on the context's own queue and waits for it.
-- (void) _performSync: (void (^)(void)) block {
-    if (_contextQueue == NULL || [self _isOnContextQueue])
-        block();
-    else
-        dispatch_sync(_contextQueue, ^{ @autoreleasepool { block(); } });
+struct ContextCall {
+    void (*function)(void *context);
+    void *context;
+};
+
+#if __BLOCKS__
+// A call on the context's queue, in an autorelease pool of its own.
+static void callInPool(void *argument) {
+    struct ContextCall *call = argument;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    call->function(call->context);
+    [pool drain];
+}
+#endif /* __BLOCKS__ */
+
+// Runs the function on the context's own queue and waits for it.
+- (void) _performSync: (void (*)(void *context)) function context: (void *) context {
+#if __BLOCKS__
+    if (_contextQueue != NULL && ![self _isOnContextQueue]) {
+        struct ContextCall call = { function, context };
+        dispatch_sync_f(_contextQueue, &call, callInPool);
+        return;
+    }
+#endif /* __BLOCKS__ */
+    function(context);
 }
 
 - (NSManagedObjectContext *) parentContext {
@@ -455,14 +524,21 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 
 // The values (committed ones with the pending changes laid over them) a child context starts
 // from for an object of this context; nil if this context does not know the object.
-- (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID {
-    __block NSDictionary *result = nil;
+struct SnapshotRequest {
+    NSManagedObjectContext *context;
+    NSManagedObjectID *objectID;
+    NSDictionary *result; // retained
+};
 
-    [self _performSync: ^{
-        NSManagedObject *object = [self objectRegisteredForID: objectID];
+static void takeSnapshot(void *argument) {
+    struct SnapshotRequest *request = argument;
+    NSManagedObjectContext *context = request->context;
+    NSManagedObjectID *objectID = request->objectID;
+    {
+        NSManagedObject *object = [context objectRegisteredForID: objectID];
 
         if (object == nil && ![objectID isTemporaryID])
-            object = [self objectWithID: objectID];
+            object = [context objectWithID: objectID];
         if (object != nil) {
             NSMutableDictionary *values = [NSMutableDictionary dictionaryWithDictionary: [object _committedValues]];
             NSDictionary *changed = [object changedValues];
@@ -475,10 +551,16 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
                 else
                     [values setObject: value forKey: key];
             }
-            result = [values retain];
+            request->result = [values retain];
         }
-    }];
-    return [result autorelease];
+    }
+}
+
+- (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID {
+    struct SnapshotRequest request = { self, objectID, nil };
+
+    [self _performSync: takeSnapshot context: &request];
+    return [request.result autorelease];
 }
 
 - (void) persistentStoresDidChange: (NSNotification *) note {
@@ -513,10 +595,12 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
     if (_parentContext != nil)
         [NSException raise: NSInternalInconsistencyException
                     format: @"Context already has a coordinator;  cannot replace."];
+#if __BLOCKS__
     if (_contextQueue && ![self _isOnContextQueue]) {
         [self performBlockAndWait:^{ [self setPersistentStoreCoordinator:value]; }];
         return;
     }
+#endif /* __BLOCKS__ */
     if (_storeCoordinator != nil) {
         [[NSNotificationCenter defaultCenter]
                 removeObserver: self
@@ -540,10 +624,12 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 }
 
 - (void) setUndoManager: (NSUndoManager *) value {
+#if __BLOCKS__
     if (_contextQueue && ![self _isOnContextQueue]) {
         [self performBlockAndWait:^{ [self setUndoManager:value]; }];
         return;
     }
+#endif /* __BLOCKS__ */
     if (value == _undoManager)
         return;
     value = [value retain];
@@ -553,36 +639,44 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 }
 
 - (void) setRetainsRegisteredObjects: (BOOL) value {
+#if __BLOCKS__
     if (_contextQueue && ![self _isOnContextQueue]) {
         [self performBlockAndWait:^{ [self setRetainsRegisteredObjects:value]; }];
         return;
     }
+#endif /* __BLOCKS__ */
     _retainsRegisteredObjects = value;
     // FIXME: actually release/retain if needed
     NSUnimplementedMethod();
 }
 
 - (void) setPropagatesDeletesAtEndOfEvent: (BOOL) value {
+#if __BLOCKS__
     if (_contextQueue && ![self _isOnContextQueue]) {
         [self performBlockAndWait:^{ [self setPropagatesDeletesAtEndOfEvent:value]; }];
         return;
     }
+#endif /* __BLOCKS__ */
     _propagatesDeletesAtEndOfEvent = value;
 }
 
 - (void) setStalenessInterval: (NSTimeInterval) value {
+#if __BLOCKS__
     if (_contextQueue && ![self _isOnContextQueue]) {
         [self performBlockAndWait:^{ [self setStalenessInterval:value]; }];
         return;
     }
+#endif /* __BLOCKS__ */
     _stalenessInterval = value;
 }
 
 - (void) setMergePolicy: value {
+#if __BLOCKS__
     if (_contextQueue && ![self _isOnContextQueue]) {
         [self performBlockAndWait:^{ [self setMergePolicy:value]; }];
         return;
     }
+#endif /* __BLOCKS__ */
     value = [value retain];
     [_mergePolicy release];
     _mergePolicy = value;
@@ -632,18 +726,22 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 // an object leaves it not updated (and the context without changes); the history is the manager's
 // to keep, so a manager shared with other targets keeps their actions.
 - (void) undo {
+#if __BLOCKS__
     if (_contextQueue && ![self _isOnContextQueue]) {
         [self performBlockAndWait: ^{ [self undo]; }];
         return;
     }
+#endif /* __BLOCKS__ */
     [_undoManager undo];
 }
 
 - (void) redo {
+#if __BLOCKS__
     if (_contextQueue && ![self _isOnContextQueue]) {
         [self performBlockAndWait: ^{ [self redo]; }];
         return;
     }
+#endif /* __BLOCKS__ */
     [_undoManager redo];
 }
 
@@ -856,22 +954,13 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
         // The parent's objects (with its unsaved changes) are what this context sees besides
         // its own changes.
         NSFetchRequest *parentFetch = [[[NSFetchRequest alloc] init] autorelease];
-        __block NSArray *parentIDs = nil;
-        __block NSError *parentError = nil;
+        struct ParentFetch fetch = { _parentContext, parentFetch, nil, nil };
 
         [parentFetch setEntity: requestedEntity];
         [parentFetch setAffectedStores: [fetchRequest affectedStores]];
-        [_parentContext _performSync: ^{
-            NSArray *found = [_parentContext executeFetchRequest: parentFetch error: &parentError];
-            NSMutableArray *ids = [NSMutableArray array];
-
-            for (NSManagedObject *object in found)
-                [ids addObject: [object objectID]];
-            parentIDs = found != nil ? [ids retain] : nil;
-            [parentError retain];
-        }];
-        [parentIDs autorelease];
-        [parentError autorelease];
+        [_parentContext _performSync: fetchInParent context: &fetch];
+        NSArray *parentIDs = [fetch.ids autorelease];
+        NSError *parentError = [fetch.error autorelease];
         if (parentIDs == nil) {
             if (error) *error = parentError;
             return nil;
@@ -884,7 +973,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
         }
     }
 
-    for (NSAtomicStore *store in (_parentContext != nil ? @[] : affectedStores)) {
+    for (NSAtomicStore *store in (_parentContext != nil ? [NSArray array] : affectedStores)) {
         NSSet *nodes = [store cacheNodes];
 
         for (NSAtomicStoreCacheNode *node in nodes) {
@@ -1237,7 +1326,9 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
     if (!_requestedProcessPendingChanges) {
         if (_contextQueue) {
             _requestedProcessPendingChanges = YES;
+#if __BLOCKS__
             dispatch_async(_contextQueue, ^{ [self _processPendingChangesForRequest]; });
+#endif /* __BLOCKS__ */
             return;
         }
         NSRunLoop *runLoop = [NSRunLoop mainRunLoop];
@@ -1394,9 +1485,8 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 
     [pushedDeletes minusSet: _insertedObjects];
     if ([inserted count] || [updated count] || [pushedDeletes count]) {
-        [_parentContext _performSync: ^{
-            [_parentContext _adoptChangesInserted: inserted updated: updated deleted: pushedDeletes];
-        }];
+        struct ChildSave save = { _parentContext, inserted, updated, pushedDeletes };
+        [_parentContext _performSync: adoptChildSave context: &save];
     }
 
     for (NSManagedObject *object in _registeredObjects) {

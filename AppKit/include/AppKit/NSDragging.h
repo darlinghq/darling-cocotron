@@ -79,11 +79,13 @@ typedef NS_OPTIONS(NSUInteger, NSSpringLoadingOptions) {
 @property NSDraggingFormation draggingFormation;
 @property BOOL animatesToDestination;
 @property NSInteger numberOfValidItemsForDrop;
+#if __BLOCKS__
 - (void) enumerateDraggingItemsWithOptions: (NSDraggingItemEnumerationOptions) enumOpts
                                    forView: (NSView *) view
                                    classes: (NSArray<Class> *) classArray
                              searchOptions: (NSDictionary *) searchOptions
                                 usingBlock: (void (^)(NSDraggingItem *draggingItem, NSInteger idx, BOOL *stop)) block;
+#endif /* __BLOCKS__ */
 @property(readonly) NSSpringLoadingHighlight springLoadingHighlight;
 - (void) resetSpringLoading;
 @end

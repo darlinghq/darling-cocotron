@@ -146,10 +146,10 @@ enum {
 };
 
 enum {
-    NSUnderlineStyleNone,
-    NSUnderlineStyleSingle,
-    NSUnderlineStyleThick,
-    NSUnderlineStyleDouble,
+    NSUnderlineStyleNone = 0x00,
+    NSUnderlineStyleSingle = 0x01,
+    NSUnderlineStyleThick = 0x02,
+    NSUnderlineStyleDouble = 0x09,
 };
 
 // Deprecated constants
@@ -275,10 +275,12 @@ typedef NS_ENUM(NSInteger, NSTextScalingType) {
 
 #pragma mark -
 #pragma mark Getting Attribute Data
+#if __BLOCKS__
 - (void)enumerateAttribute: (NSAttributedStringKey) attrName 
                    inRange: (NSRange) enumerationRange 
                    options: (NSAttributedStringEnumerationOptions) opts 
                 usingBlock: (void (^)(id value, NSRange range, BOOL *stop)) block;
+#endif /* __BLOCKS__ */
 
 #pragma mark -
 #pragma mark Testing String Data Sources

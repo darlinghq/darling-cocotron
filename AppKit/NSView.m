@@ -141,23 +141,25 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
     // The provider runs while the link is scheduled, possibly right before the
     // caller drops its last reference to the owner. Keep the autoreleased owner
     // from outliving that release.
-    @autoreleasepool {
-        id owner = [_owner anyObject];
-        NSWindow *window = [owner isKindOfClass:[NSView class]] ? [owner window] : owner;
-        NSScreen *screen = [window screen];
-        if (screen == nil)
-            screen = [NSScreen mainScreen];
-        NSTimeInterval interval = [screen minimumRefreshInterval];
-        return interval > 0 ? 1.0 / interval : 0;
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    id owner = [_owner anyObject];
+    NSWindow *window = [owner isKindOfClass:[NSView class]] ? [owner window] : owner;
+    NSScreen *screen = [window screen];
+    if (screen == nil)
+        screen = [NSScreen mainScreen];
+    NSTimeInterval interval = [screen minimumRefreshInterval];
+    [pool drain];
+    return interval > 0 ? 1.0 / interval : 0;
 }
 - (CADisplayLink *)displayLink {
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     // The link follows the refresh rate of the screen the window is on; the
     // proxy only holds its owner weakly and is owned by the link.
+#if __BLOCKS__
     [link _setRefreshRateProvider:^double {
         return [self refreshRate];
     }];
+#endif /* __BLOCKS__ */
     return link;
 }
 - (void)dealloc {
@@ -185,6 +187,7 @@ static void postViewMovedInWindow(NSView *view) {
         [[NSNotificationCenter defaultCenter] postNotificationName: NSViewMovedInWindowNotification object: view];
 }
 
+#if __BLOCKS__
 @interface _NSViewGeometryObserver : NSObject {
     NSHashTable *_view;
     void (^_block)(NSView *);
@@ -200,8 +203,8 @@ static void postViewMovedInWindow(NSView *view) {
     [_view addObject: view];
     _block = [block copy];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    for (NSString *name in @[NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSViewMovedInWindowNotification,
-                             NSWindowDidResizeNotification])
+    for (NSString *name in [NSArray arrayWithObjects: NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification, NSViewMovedInWindowNotification,
+                             NSWindowDidResizeNotification, nil])
         [center addObserver: self selector: @selector(_changed:) name: name object: nil];
     __atomic_fetch_add(&gGeometryObserverCount, 1, __ATOMIC_RELAXED);
     // The call at the start (QUIRK above).
@@ -226,14 +229,46 @@ static void postViewMovedInWindow(NSView *view) {
     [super dealloc];
 }
 @end
+#endif /* __BLOCKS__ */
+
+NSAppearance *NSAppearanceBeginCurrentDrawing(NSAppearance *appearance);
+void NSAppearanceEndCurrentDrawing(NSAppearance *previous);
+static void layoutInputsChanged(NSView *self);
+
+@interface NSView ()
+- (BOOL) _isDetachedLayoutItem: (id) item;
+- (void) _setDefaultLayoutPriorities;
+- (void) _removeFromSuperviewSendingMoveHooks: (BOOL) moveHooks;
+- (CGFloat) _printScaleOfOperation: (NSPrintOperation *) operation;
+- (void) _dragImage: (NSImage *) image atWindowLocation: (NSPoint) location offset: (NSSize) offset event: (NSEvent *) event pasteboard: (NSPasteboard *) pasteboard source: (id) source slideBack: (BOOL) slideBack;
+@end
 
 @implementation NSView
+
+// QUIRK: a new view needs its constraints updated and needs layout, so the first layout pass over it calls
+// -updateConstraints once and -layout once, with no invalidation by the caller. Apps add their constraints
+// in -updateConstraints and rely on that first call. Not documented. Evidence: black-box observation on
+// macOS 26.1 and 26.7.3 and Mac OS X 10.14.4 (tier 2): a view made with -initWithFrame: or decoded from a keyed
+// archive reports needsUpdateConstraints and needsLayout YES right after creation, in a parent that is not in a
+// window and in a window, and the first layout pass calls each override once and clears both flags; later
+// passes call neither.
+// Test: tests/appkit-view-first-layout-pass.m (first pass counts; passes unchanged on those macOS versions)
+static void markNewViewNeedsLayout(NSView *self) {
+    NS_EXTRA(NSView, self)->_needsUpdateConstraints = YES;
+    NS_EXTRA(NSView, self)->_needsLayout = YES;
+}
 
 // A view that has an identifier and invalidated its restorable state is asked to encode it
 // when the window's state is saved.
 - (void) invalidateRestorableState {
     NS_EXTRA(NSView, self)->_restorableStateInvalidated = YES;
     [super invalidateRestorableState];
+}
+
+// The solver gave a subview of this view a new frame: this view's -layout runs after the solve, for the
+// -layout of a host that sets that subview's frame itself to answer after it.
+- (void) _solverMovedSubview {
+    NS_EXTRA(NSView, self)->_needsLayout = YES;
 }
 
 - (BOOL) _hasInvalidatedRestorableState {
@@ -364,7 +399,7 @@ typedef struct __VFlags {
         unsigned vFlags = 0;
         vFlags |= NS_EXTRA(NSView, self)->_autoresizingMask & 0x3f;
         vFlags |= NS_EXTRA(NSView, self)->_autoresizesSubviews ? 0x100 : 0;
-        vFlags |= NS_EXTRA(NSView, self)->_isHidden ? 0x80000000 : 0;
+        vFlags |= NS_EXTRA(NSView, self)->_NSViewHiddenFlag ? 0x80000000 : 0;
         // TODO: there are almost certainly more vFlags
 
         [coder encodeInt: vFlags forKey: @"NSvFlags"];
@@ -489,6 +524,7 @@ typedef struct __VFlags {
     NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints = YES;
     NS_EXTRA(NSView, self)->_allowedTouchTypes = NSTouchTypeMaskDirect;
     [self _setDefaultLayoutPriorities];
+    markNewViewNeedsLayout(self);
 
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
@@ -519,7 +555,7 @@ typedef struct __VFlags {
         // *** Do not turn off or base on the flags unless you have an
         // alternative for enabling it when it should be.
         NS_EXTRA(NSView, self)->_autoresizesSubviews = YES;
-        NS_EXTRA(NSView, self)->_isHidden = (vFlags & 0x80000000) ? YES : NO;
+        NS_EXTRA(NSView, self)->_NSViewHiddenFlag = (vFlags & 0x80000000) ? YES : NO;
         // An archive without the key leaves the SDK-dependent default.
         if ([keyed containsValueForKey: @"NSViewWantsBestResolutionOpenGLSurface"]) {
             NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface = [keyed
@@ -758,6 +794,7 @@ typedef struct __VFlags {
     NS_EXTRA(NSView, self)->_alphaValue = 1.0;
     NS_EXTRA(NSView, self)->_allowedTouchTypes = NSTouchTypeMaskDirect;
     [self _setDefaultLayoutPriorities];
+    markNewViewNeedsLayout(self);
 
     return self;
 }
@@ -1410,9 +1447,12 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     [NSGraphicsContext setCurrentContext: context];
     CGContextSaveGState(port);
     CGContextClipToRect(port, rect);
-    [[view effectiveAppearance] performAsCurrentDrawingAppearance: ^{
+    NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
+    @try {
         [view drawRect: rect];
-    }];
+    } @finally {
+        NSAppearanceEndCurrentDrawing(previousAppearance);
+    }
     CGContextRestoreGState(port);
     [NSGraphicsContext restoreGraphicsState];
 
@@ -1477,7 +1517,7 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
 }
 
 - (BOOL) isHidden {
-    return NS_EXTRA(NSView, self)->_isHidden;
+    return NS_EXTRA(NSView, self)->_NSViewHiddenFlag;
 }
 
 // Sends -viewDidHide or -viewDidUnhide to a view whose hidden state, its own
@@ -1490,18 +1530,18 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
         [view viewDidUnhide];
 
     for (NSView *subview in [[view->_subviews copy] autorelease])
-        if (!NS_EXTRA(NSView, subview)->_isHidden)
+        if (!NS_EXTRA(NSView, subview)->_NSViewHiddenFlag)
             sendHiddenStateChange(subview, hidden);
 }
 
 - (BOOL) isHiddenOrHasHiddenAncestor {
-    return NS_EXTRA(NSView, self)->_isHidden || [_superview isHiddenOrHasHiddenAncestor];
+    return NS_EXTRA(NSView, self)->_NSViewHiddenFlag || [_superview isHiddenOrHasHiddenAncestor];
 }
 
 - (void) setHidden: (BOOL) flag {
     flag = flag ? YES : NO;
 
-    if (NS_EXTRA(NSView, self)->_isHidden != flag) {
+    if (NS_EXTRA(NSView, self)->_NSViewHiddenFlag != flag) {
         BOOL wasHidden = [self isHiddenOrHasHiddenAncestor];
         NSArray *appearance = [NSViewController
                 _appearanceTransitionsUnder: self
@@ -1512,7 +1552,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
                                  rootHidden: flag];
         [NSViewController _willPerformAppearanceTransitions: appearance];
         invalidateTransform(self);
-        if ((NS_EXTRA(NSView, self)->_isHidden = flag)) {
+        if ((NS_EXTRA(NSView, self)->_NSViewHiddenFlag = flag)) {
             id view = [_window firstResponder];
 
             if ([view isKindOfClass: [NSView class]])
@@ -1656,7 +1696,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) hitTest: (NSPoint) point {
-    if (NS_EXTRA(NSView, self)->_isHidden) {
+    if (NS_EXTRA(NSView, self)->_NSViewHiddenFlag) {
         return nil;
     }
 
@@ -1873,6 +1913,11 @@ static NSRect layerContextClipRect(NSView *self) {
     return clip;
 }
 
+// How many passes are in their -layout calls, after the solve, and how many views the solver sizes are being
+// given a frame by those calls (their subviews' resulting frames are no layout input either). Per thread: a view
+// that is laid out off the main thread has its own phase.
+static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
+
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
 static void layoutInputsChanged(NSView *self) {
@@ -1880,11 +1925,25 @@ static void layoutInputsChanged(NSView *self) {
     [self->_window setViewsNeedDisplay: YES];
 }
 
+// A frame given in the -layout calls of a pass to a view the solver sizes (translatesAutoresizingMaskIntoConstraints = NO),
+// and the frames of the subviews that follow it, are not what the next pass solves from: it solves that view from its
+// constraints again, so the pass that wrote the solver's frame over the one a host's -layout then set would repeat
+// at every display cycle.
+// QUIRK: a frame that the host's -layout gives such a view is not undone by a later pass (macOS 26.1,
+// MAC-EVIDENCE P22 mode 1: the document view is at the host's size after every pass, idle ones included; the
+// test passes on macOS 26.7.3 and Mac OS X 10.14.4, x86_64).
+// Not documented; tier 2. Test: tests/appkit-layout-superview-layout-after-solve.m
+static BOOL frameIsGivenBySolverSizedLayout(NSView *self) {
+    return layoutPhaseDepth > 0 && !NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints;
+}
+
 // The geometry of a view that is in no view tree (no window, superview or subviews) takes part in
 // no other view's layout; a scroll view resizes its removed scrollers, for one. Its own -layout
 // still runs when it is laid out, as its needsLayout is set.
 static BOOL geometryIsLayoutInput(NSView *self) {
     if (DarlingLayoutIsPlacing(self))
+        return NO;
+    if (layoutPhaseSizedDepth > 0)
         return NO;
     return self->_window != nil || self->_superview != nil || [self->_subviews count] != 0;
 }
@@ -1944,7 +2003,8 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     // Test: tests/appkit-layout-repeat-passes.m (frame size change sets needsLayout)
     if (!NSEqualSizes(self->_frame.size, frame.size))
         NS_EXTRA(NSView, self)->_needsLayout = YES;
-    if (geometryIsLayoutInput(self))
+    BOOL givenBySizedLayout = frameIsGivenBySolverSizedLayout(self);
+    if (geometryIsLayoutInput(self) && !givenBySizedLayout)
         frameInputChanged(self);
 
     if (self->_bounds.size.width == 0 || self->_bounds.size.height == 0) {
@@ -1974,7 +2034,14 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
                                                         // tracking areas
 
     if (NS_EXTRA(NSView, self)->_autoresizesSubviews) {
-        [self resizeSubviewsWithOldSize: oldSize];
+        if (givenBySizedLayout)
+            ++layoutPhaseSizedDepth;
+        @try {
+            [self resizeSubviewsWithOldSize: oldSize];
+        } @finally {
+            if (givenBySizedLayout)
+                --layoutPhaseSizedDepth;
+        }
     }
 
     updateLayerContextFrames(self);
@@ -2539,7 +2606,7 @@ static int setWindowDepth;
 }
 
 - (void) _collectTrackingAreasForWindowInto: (NSMutableArray *) collector {
-    if (NS_EXTRA(NSView, self)->_isHidden == NO) {
+    if (NS_EXTRA(NSView, self)->_NSViewHiddenFlag == NO) {
         NSUInteger i, count;
 
         if (!NS_EXTRA(NSView, self)->_validTrackingAreas) {
@@ -2721,7 +2788,7 @@ static char inputContextKey;
     [self _setSuperview: nil];
     // When the view only moves to another superview, the move itself tells
     // it whether its hidden state changed.
-    if (moveHooks && wasHidden && !NS_EXTRA(NSView, self)->_isHidden)
+    if (moveHooks && wasHidden && !NS_EXTRA(NSView, self)->_NSViewHiddenFlag)
         sendHiddenStateChange(self, NO);
     [self _setWindow: nil];
 
@@ -4024,7 +4091,8 @@ display_subviews:
             [[NSColor yellowColor] set];
             NSRectFill(rect);
         } else {
-            [[self effectiveAppearance] performAsCurrentDrawingAppearance: ^{
+            NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+            @try {
                 if (_layer != nil && [self wantsUpdateLayer]) {
                     [self updateLayer];
                     // A custom backing layer may implement -display (e.g. a Metal
@@ -4036,7 +4104,9 @@ display_subviews:
                 }
                 else
                     [self drawRect: rect];
-            }];
+            } @finally {
+                NSAppearanceEndCurrentDrawing(previousAppearance);
+            }
             if (NSShowAllViews) {
                 [[self _borderColorForNSShowAllViews] set];
                 NSFrameRect(rect);
@@ -5111,7 +5181,12 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
         // laid out by the next one.
         generation = DarlingLayoutGeneration();
         DarlingLayoutSubtree(self);
-        [self _layoutSubtreeAfterUpdatingConstraints];
+        ++layoutPhaseDepth;
+        @try {
+            [self _layoutSubtreeAfterUpdatingConstraints];
+        } @finally {
+            --layoutPhaseDepth;
+        }
         if (![self _subtreeNeedsUpdateConstraints])
             break;
     }
@@ -5244,12 +5319,14 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
     [self measureMin: min max: max ideal: ideal];
 }
 
+#if __BLOCKS__
 // A method that is not in the public headers (SwiftUI's hosting view registers one to learn when its geometry in the window changed).
 // The token is retained by the caller; releasing it stops the callbacks. The set of changes that call the block, and the call at the
 // start, are what macOS 26.7.3 does (see _NSViewGeometryObserver). Test: appkit-view-geometry-observer.
 - (id) _observerForChangesInGeometryInWindow: (void (^)(NSView *)) block {
     return [[[_NSViewGeometryObserver alloc] initWithView: self block: block] autorelease];
 }
+#endif /* __BLOCKS__ */
 
 // Methods that are not in the public headers (SwiftUI sets them on the views that render its display list).
 // The frame transform is the transform of the view about its frame origin (see configureLayerFrameTransform). Only the layer of a

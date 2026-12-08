@@ -143,18 +143,26 @@ static void RemoveRunningMarker(void) {
         [[NSFileManager defaultManager] removeItemAtPath: path error: NULL];
 }
 
-static NSData *ArchiveState(BOOL secure, void (^encode)(NSKeyedArchiver *archiver)) {
+// Encodes one object's state with the archiver.
+typedef void (*StateEncoder)(NSKeyedArchiver *archiver, void *context);
+
+static NSData *ArchiveState(BOOL secure, StateEncoder encode, void *context) {
     NSMutableData *data = [NSMutableData data];
     NSKeyedArchiver *archiver = [[NSKeyedArchiver alloc] initForWritingWithMutableData: data];
     [archiver setOutputFormat: NSPropertyListBinaryFormat_v1_0];
     [archiver setRequiresSecureCoding: secure];
     @try {
-        encode(archiver);
+        encode(archiver, context);
         [archiver finishEncoding];
     } @finally {
         [archiver release];
     }
     return data;
+}
+
+// The context is the view, window or application.
+static void encodeRestorableState(NSKeyedArchiver *archiver, void *context) {
+    [(id) context encodeRestorableStateWithCoder: archiver];
 }
 
 // An unarchiver for saved state, or nil when the data is not an archive.
@@ -189,9 +197,7 @@ static void EncodeViews(NSView *view, NSKeyedArchiver *archiver, NSMutableSet *u
     NSString *key = ViewStateKey(view);
     if (key != nil && [view _hasInvalidatedRestorableState] && ![usedKeys containsObject: key]) {
         [usedKeys addObject: key];
-        NSData *data = ArchiveState(secure, ^(NSKeyedArchiver *viewArchiver) {
-            [view encodeRestorableStateWithCoder: viewArchiver];
-        });
+        NSData *data = ArchiveState(secure, encodeRestorableState, view);
         [archiver encodeObject: data forKey: key];
     }
     for (NSView *subview in [[[view subviews] copy] autorelease])
@@ -210,6 +216,19 @@ static void RestoreViews(NSView *view, NSKeyedUnarchiver *archiver, BOOL secure)
     }
     for (NSView *subview in [[[view subviews] copy] autorelease])
         RestoreViews(subview, archiver, secure);
+}
+
+struct WindowEncoding {
+    NSWindow *window;
+    BOOL secure;
+};
+
+// The window's own state, then that of its views.
+static void encodeWindowState(NSKeyedArchiver *archiver, void *context) {
+    struct WindowEncoding *encoding = context;
+
+    [encoding->window encodeRestorableStateWithCoder: archiver];
+    EncodeViews([encoding->window contentView], archiver, [NSMutableSet set], encoding->secure);
 }
 
 // Windows whose state is saved: restorable ones that have not been closed. A window ordered
@@ -255,10 +274,8 @@ static BOOL WindowIsSaved(NSWindow *window) {
     for (NSWindow *window in [[[self windows] copy] autorelease]) {
         if (!WindowIsSaved(window))
             continue;
-        NSData *state = ArchiveState(secure, ^(NSKeyedArchiver *archiver) {
-            [window encodeRestorableStateWithCoder: archiver];
-            EncodeViews([window contentView], archiver, [NSMutableSet set], secure);
-        });
+        struct WindowEncoding encoding = { window, secure };
+        NSData *state = ArchiveState(secure, encodeWindowState, &encoding);
         NSMutableDictionary *entry = [NSMutableDictionary dictionaryWithObject: state forKey: StateStateKey];
         if ([[window identifier] length] > 0)
             [entry setObject: [window identifier] forKey: StateIdentifierKey];
@@ -277,9 +294,7 @@ static BOOL WindowIsSaved(NSWindow *window) {
             [entry setObject: windowSession forKey: StateWindowSessionKey];
         [windows addObject: entry];
     }
-    NSData *application = ArchiveState(secure, ^(NSKeyedArchiver *archiver) {
-        [self encodeRestorableStateWithCoder: archiver];
-    });
+    NSData *application = ArchiveState(secure, encodeRestorableState, self);
 
     NSString *session = [[NSDisplay currentDisplay] windowSessionIdentifier];
     NSMutableDictionary *plist = [NSMutableDictionary dictionaryWithObjectsAndKeys:
@@ -366,6 +381,8 @@ static BOOL WindowIsSaved(NSWindow *window) {
     if (![entries isKindOfClass: [NSArray class]])
         entries = nil;
     pendingWindows = [NSMutableArray new];
+#if __BLOCKS__
+    // Windows are recreated by +restoreWindowWithIdentifier:state:completionHandler:, which takes a Block.
     for (NSDictionary *entry in entries) {
         if (![entry isKindOfClass: [NSDictionary class]])
             continue;
@@ -410,6 +427,7 @@ static BOOL WindowIsSaved(NSWindow *window) {
             sessionName = nil;
         }
     }
+#endif /* __BLOCKS__ */
     if (outstandingRestorations == 0 && [pendingWindows count] == 0)
         [self _postDidFinishRestoringWindowsIfDone];
 }

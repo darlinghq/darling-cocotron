@@ -53,6 +53,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setMaximumNumberOfLines: (NSInteger) value;
 @end
 
+@interface NSTextField ()
+- (void) _setDefaultBackground;
+- (void) _flushCurrentEditor;
+@end
+
 @implementation NSTextField
 
 // Operated at once: the click that activates the window is delivered to it
@@ -800,12 +805,24 @@ static void addAttributeWhereMissing(NSMutableAttributedString *text, NSString *
     [self setNeedsDisplay: YES];
 }
 
+// Store a value of one type in the cell.
+typedef void (*CellStore)(NSCell *cell, const void *value);
+static void storeObject(NSCell *cell, const void *value) { [cell setObjectValue: *(id const *) value]; }
+static void storeString(NSCell *cell, const void *value) { [cell setStringValue: *(NSString *const *) value]; }
+static void storeAttributedString(NSCell *cell, const void *value) {
+    [cell setAttributedStringValue: *(NSAttributedString *const *) value];
+}
+static void storeInt(NSCell *cell, const void *value) { [cell setIntValue: *(const int *) value]; }
+static void storeFloat(NSCell *cell, const void *value) { [cell setFloatValue: *(const float *) value]; }
+static void storeDouble(NSCell *cell, const void *value) { [cell setDoubleValue: *(const double *) value]; }
+static void storeInteger(NSCell *cell, const void *value) { [cell setIntegerValue: *(const NSInteger *) value]; }
+
 // Stores a new value in the cell and shows it in the active field editor without ending editing (NSControl's
 // setters abort editing first). Does nothing and returns NO when there is no editor, and the caller takes the
 // NSControl path. -validateEditing is off while the cell is set: the cell's KVO old-value read goes through
 // -[NSActionCell objectValue], which would flush the editor's previous text into the cell before the new
 // value is stored and write it over the new value.
-- (BOOL) _storeValueKeepingEditor: (void (^)(NSCell *cell)) store {
+- (BOOL) _storeValueKeepingEditor: (CellStore) store value: (const void *) value {
     NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
     if (editor == nil)
         return NO;
@@ -814,7 +831,7 @@ static void addAttributeWhereMissing(NSMutableAttributedString *text, NSString *
     BOOL wasSuppressing = NS_EXTRA(NSTextField, self)->_suppressesEditorFlush;
     NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = YES;
     @try {
-        store([self selectedCell]);
+        store([self selectedCell], value);
         [self _syncCurrentEditorSelectingEntireString: isEntireString previousRange: selectedRange];
     } @finally {
         NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = wasSuppressing;
@@ -825,37 +842,37 @@ static void addAttributeWhereMissing(NSMutableAttributedString *text, NSString *
 // The value setters keep an active field editor and show the new value in it. The -take...ValueFrom: methods
 // stay NSControl's and end editing first.
 - (void) setObjectValue: (id<NSCopying>) object {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setObjectValue: object]; }])
+    if (![self _storeValueKeepingEditor: storeObject value: &object])
         [super setObjectValue: object];
 }
 
 - (void) setStringValue: (NSString *) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setStringValue: value]; }])
+    if (![self _storeValueKeepingEditor: storeString value: &value])
         [super setStringValue: value];
 }
 
 - (void) setAttributedStringValue: (NSAttributedString *) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setAttributedStringValue: value]; }])
+    if (![self _storeValueKeepingEditor: storeAttributedString value: &value])
         [super setAttributedStringValue: value];
 }
 
 - (void) setIntValue: (int) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setIntValue: value]; }])
+    if (![self _storeValueKeepingEditor: storeInt value: &value])
         [super setIntValue: value];
 }
 
 - (void) setFloatValue: (float) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setFloatValue: value]; }])
+    if (![self _storeValueKeepingEditor: storeFloat value: &value])
         [super setFloatValue: value];
 }
 
 - (void) setDoubleValue: (double) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setDoubleValue: value]; }])
+    if (![self _storeValueKeepingEditor: storeDouble value: &value])
         [super setDoubleValue: value];
 }
 
 - (void) setIntegerValue: (NSInteger) value {
-    if (![self _storeValueKeepingEditor: ^(NSCell *cell) { [cell setIntegerValue: value]; }])
+    if (![self _storeValueKeepingEditor: storeInteger value: &value])
         [super setIntegerValue: value];
 }
 

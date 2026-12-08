@@ -41,15 +41,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 void NSColorSetCatalogColor(NSColorListName catalogName, NSColorName colorName, NSColor *color);
 
+// NSColor_dynamic.m
+@interface NSColor_dynamic : NSColor
++ (NSColor *) _colorWithName: (NSColorName) name light: (NSColor *) light dark: (NSColor *) dark;
+@end
+
 // A colour that is dark under DarkAqua (or an appearance derived from it) and light otherwise.
 static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark) {
-    return [NSColor colorWithName: name dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-        if (appearance == nil)
-            appearance = [NSAppearance currentAppearance];
-        NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
-
-        return [match isEqualToString: NSAppearanceNameDarkAqua] ? dark : light;
-    }];
+    return [NSColor_dynamic _colorWithName: name light: light dark: dark];
 }
 
 @implementation DarlingDisplay
@@ -384,7 +383,7 @@ static int compareFontPatterns(const void *a, const void *b) {
 {
     familyName = [self substituteFamilyName: familyName];
     if (familyName == nil) {
-        return @[];
+        return [NSArray array];
     }
     FcPattern *pat = FcPatternCreate();
     FcPatternAddString(pat, FC_FAMILY,

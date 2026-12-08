@@ -59,7 +59,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
                 NS_EXTRA(NSView, newView)->_autoresizingMask = vFlags & 0x3F;
                 NS_EXTRA(NSView, newView)->_autoresizesSubviews = (vFlags & 0x100) ? YES : NO;
-                NS_EXTRA(NSView, newView)->_isHidden = (vFlags & 0x80000000) ? YES : NO;
+                NS_EXTRA(NSView, newView)->_NSViewHiddenFlag = (vFlags & 0x80000000) ? YES : NO;
             }
             // Despite the fact it appears _autoresizesSubviews is encoded in
             // the flags, it should always be on
