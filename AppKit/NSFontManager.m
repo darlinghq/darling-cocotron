@@ -36,6 +36,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 static Class _fontManagerFactory;
 static Class _fontPanelFactory;
+// Associated-object counter preserving subclass ivar layout; tracks -setSelectedFont:isMultiple: calls.
+static const char NSFontManagerSelectionGenerationKey;
 
 + (NSFontManager *) sharedFontManager {
     NSString *name = @"NSFontManager";
@@ -454,7 +456,14 @@ static const char NSFontManagerEnabledKey;
     }
 }
 
+- (NSUInteger) _selectionGeneration {
+    return [objc_getAssociatedObject(self, &NSFontManagerSelectionGenerationKey) unsignedIntegerValue];
+}
+
 - (void) setSelectedFont: (NSFont *) font isMultiple: (BOOL) flag {
+    objc_setAssociatedObject(self, &NSFontManagerSelectionGenerationKey,
+                             [NSNumber numberWithUnsignedInteger: [self _selectionGeneration] + 1],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [_selectedFont autorelease];
     _selectedFont = [font retain];
     _isMultiple = flag;
@@ -667,38 +676,37 @@ static const char NSFontManagerEnabledKey;
     return nil;
 }
 
+- (void) _sendActionAndUpdateSelectedFont {
+    NSUInteger gen = [self _selectionGeneration];
+    [self sendAction];
+    if ([self _selectionGeneration] == gen)
+        [self _udpdateSelectedFont];
+}
+
 - (void) addFontTrait: sender {
     _currentTrait = [sender tag];
     _currentFontAction = NSAddTraitFontAction;
 
-    [self sendAction];
-
-    [self _udpdateSelectedFont];
+    [self _sendActionAndUpdateSelectedFont];
 }
 
 - (void) modifyFont: sender {
     _currentFontAction = [sender tag];
 
-    [self sendAction];
-
-    [self _udpdateSelectedFont];
+    [self _sendActionAndUpdateSelectedFont];
 }
 
 - (void) modifyFontViaPanel: sender {
     _currentFontAction = NSViaPanelFontAction;
 
-    [self sendAction];
-
-    [self _udpdateSelectedFont];
+    [self _sendActionAndUpdateSelectedFont];
 }
 
 - (void) removeFontTrait: sender {
     _currentTrait = [sender tag];
     _currentFontAction = NSRemoveTraitFontAction;
 
-    [self sendAction];
-
-    [self _udpdateSelectedFont];
+    [self _sendActionAndUpdateSelectedFont];
 }
 
 - (void) orderFrontFontPanel: sender {

@@ -2696,6 +2696,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 other = defaultFont;
             if (other != font && [other isEqual: font] == NO)
                 isMultiple = YES;
+            if (effectiveRange.length == 0)
+                break;
             position = NSMaxRange(effectiveRange);
         }
         if (font) {
@@ -3218,65 +3220,87 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (void) changeFont: sender {
+    NSRange range = [self rangeForUserCharacterAttributeChange];
+    if (range.location == NSNotFound) {
+        [self updateFontPanel];
+        return;
+    }
+
     if (![self isRichText]) {
-        NSFont *font = [sender convertFont: [self font]];
-        [self setFont: font];
-    } else {
-        NSRange range = [self rangeForUserCharacterAttributeChange];
-
-        if (range.location == NSNotFound) {
-            // Nothing to do
-            return;
-        }
-
-        // A caret has no text to change: only the typing attributes below.
-        if (range.length > 0) {
-            if (![self shouldChangeTextInRange: range replacementString: nil]) {
-                return;
-            }
-
-            // Convert before editing, so that nothing is recorded for undo or reported when no run converts.
-            NSMutableArray *changes = [NSMutableArray array];
-            NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
-            for (NSUInteger location = range.location; location < NSMaxRange(range);) {
-                NSRange runRange;
-                id value = [storage attribute: NSFontAttributeName
-                                      atIndex: location
-                        longestEffectiveRange: &runRange
-                                      inRange: range];
-                NSFont *font = [sender convertFont: value];
-                if (font) {
-                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
-                }
-                location = NSMaxRange(runRange);
-            }
-
-            if ([changes count] > 0) {
-                // One undo step for the whole change.
-                [self _registerAttributesUndoForRange: range];
-                [NS_EXTRA(NSTextView, self)->_textStorage beginEditing];
-                for (NSArray *change in changes) {
-                    [NS_EXTRA(NSTextView, self)->_textStorage
-                            addAttribute: NSFontAttributeName
-                                   value: [change objectAtIndex: 1]
-                                   range: [[change objectAtIndex: 0] rangeValue]];
-                }
-                [NS_EXTRA(NSTextView, self)->_textStorage endEditing];
-
+        NSFont *oldFont = [self font] ?: [NSFont userFontOfSize: 0];
+        NSFont *font = [sender convertFont: oldFont];
+        if (font != nil && ![font isEqual: oldFont]) {
+            if (range.length == 0) {
+                [self setFont: font];
+            } else if ([self shouldChangeTextInRange: range replacementString: nil]) {
+                [self setFont: font];
                 [self didChangeText];
             }
         }
+        [self updateFontPanel];
+        return;
     }
-    NSFont *font = [[self typingAttributes] objectForKey: NSFontAttributeName];
-    if (font) {
-        font = [sender convertFont: font];
-        if (font) {
+
+    NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
+
+    // A caret has no text to change: only the typing attributes below.
+    if (range.length > 0) {
+        if (![self shouldChangeTextInRange: range replacementString: nil]) {
+            [self updateFontPanel];
+            return;
+        }
+
+        // Convert before editing, so that nothing is recorded for undo or reported when no run converts.
+        NSMutableArray *changes = [NSMutableArray array];
+        NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+        for (NSUInteger location = range.location; location < NSMaxRange(range);) {
+            NSRange runRange;
+            id value = [storage attribute: NSFontAttributeName
+                                  atIndex: location
+                    longestEffectiveRange: &runRange
+                                  inRange: range];
+            NSFont *oldFont = value ?: defaultFont;
+            NSFont *font = [sender convertFont: oldFont];
+            if (font != nil && ![font isEqual: oldFont]) {
+                [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
+            }
+            if (runRange.length == 0)
+                break;
+            location = NSMaxRange(runRange);
+        }
+
+        if ([changes count] > 0) {
+            // One undo step for the whole change.
+            [self _registerAttributesUndoForRange: range];
+            [NS_EXTRA(NSTextView, self)->_textStorage beginEditing];
+            for (NSArray *change in changes) {
+                [NS_EXTRA(NSTextView, self)->_textStorage
+                        addAttribute: NSFontAttributeName
+                               value: [change objectAtIndex: 1]
+                               range: [[change objectAtIndex: 0] rangeValue]];
+            }
+            [NS_EXTRA(NSTextView, self)->_textStorage endEditing];
+
+            [self didChangeText];
+        } else {
+            [self updateFontPanel];
+            return;
+        }
+    }
+
+    NSFont *typingFont = [[self typingAttributes] objectForKey: NSFontAttributeName] ?: defaultFont;
+    if (typingFont) {
+        NSFont *font = [sender convertFont: typingFont];
+        if (font != nil && ![font isEqual: typingFont]) {
             NSMutableDictionary *attributes =
                     [[[self typingAttributes] mutableCopy] autorelease];
+            if (attributes == nil)
+                attributes = [NSMutableDictionary dictionary];
             [attributes setObject: font forKey: NSFontAttributeName];
             [self setTypingAttributes: attributes];
         }
     }
+    [self updateFontPanel];
 }
 
 // Aligns the paragraphs of the selection; plain text has one style for the whole text.
