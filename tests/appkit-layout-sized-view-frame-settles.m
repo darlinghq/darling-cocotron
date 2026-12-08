@@ -46,10 +46,14 @@ static const NSRect appFrame = {{40, 25}, {300, 150}};
 
 // An application that lays its views out by hand when they are about to be drawn: it gives each view its size, and then
 // its place, with two calls (the frame is back where it started when the call ends).
-@interface Host : NSView
+@interface Host : NSView {
+    // Declared: the 32-bit runtime does not synthesize instance variables.
+    NSArray<NSView *> *_handLaidOut;
+}
 @property(nonatomic, strong) NSArray<NSView *> *handLaidOut;
 @end
 @implementation Host
+@synthesize handLaidOut = _handLaidOut;
 - (void)viewWillDraw
 {
     willDraws++;
