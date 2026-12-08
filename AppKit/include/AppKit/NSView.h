@@ -174,6 +174,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSMutableArray *_constraints;
 
         BOOL _needsLayout;
+        BOOL _hasDescendantNeedsLayout;
         BOOL _needsUpdateConstraints;
         BOOL _clipsToBounds;
         BOOL _hasPreparedContentRect;

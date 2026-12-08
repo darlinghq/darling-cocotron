@@ -1917,6 +1917,9 @@ static NSRect layerContextClipRect(NSView *self) {
 // given a frame by those calls (their subviews' resulting frames are no layout input either). Per thread: a view
 // that is laid out off the main thread has its own phase.
 static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
+// View currently calling -setNeedsLayout:YES from applyFrame so -setNeedsLayout: does not re-trigger
+// layoutInputsChanged for that view (applyFrame itself decides whether the resize is a layout input).
+static __thread NSView *applyFrameNeedsLayoutView;
 
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
@@ -1994,15 +1997,8 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
         return NO;
 
     NSSize oldSize = self->_bounds.size;
+    NSSize oldFrameSize = self->_frame.size;
 
-    // QUIRK: a change of the frame size marks the view as needing layout, whether the new size came
-    // from the constraint solver, autoresizing or a direct call, and also outside of a window.
-    // Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2): needsLayout is
-    // YES after -setFrameSize: of a settled view with and without a window, and -layout of a view
-    // is called after constraints change its size.
-    // Test: tests/appkit-layout-repeat-passes.m (frame size change sets needsLayout)
-    if (!NSEqualSizes(self->_frame.size, frame.size))
-        NS_EXTRA(NSView, self)->_needsLayout = YES;
     BOOL givenBySizedLayout = frameIsGivenBySolverSizedLayout(self);
     if (geometryIsLayoutInput(self) && !givenBySizedLayout)
         frameInputChanged(self);
@@ -2028,6 +2024,22 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     // geometry.
     invalidateTransform(self);
     configureLayerGeometry(self);
+
+    // QUIRK: a change of the frame size marks the view as needing layout, whether the new size came
+    // from the constraint solver, autoresizing or a direct call, and also outside of a window.
+    // Not documented. Evidence: black-box observation on macOS 10.14.4 (tier 2): needsLayout is
+    // YES after -setFrameSize: of a settled view with and without a window, and -layout of a view
+    // is called after constraints change its size.
+    // Test: tests/appkit-layout-repeat-passes.m (frame size change sets needsLayout)
+    if (!NSEqualSizes(oldFrameSize, frame.size)) {
+        NSView *prev = applyFrameNeedsLayoutView;
+        applyFrameNeedsLayoutView = self;
+        @try {
+            [self setNeedsLayout: YES];
+        } @finally {
+            applyFrameNeedsLayoutView = prev;
+        }
+    }
 
     [self->_window invalidateCursorRectsForView: self]; // this also
                                                         // invalidates
@@ -2232,6 +2244,10 @@ static int setWindowDepth;
     if (_layer != nil)
         [self _removeLayerFromSuperlayer];
     _superview = superview;
+    if (superview != nil && (NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout)) {
+        for (NSView *p = superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout; p = p->_superview)
+            NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout = YES;
+    }
     // The cached transforms to the window follow the superview chain. -_setWindow: places the native windows
     // of root layers from them (layerContextFrame).
     // Test: tests/appkit-layer-backed-subtree-origin.m
@@ -5121,8 +5137,12 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 
 - (void) setNeedsLayout: (BOOL) flag {
     NS_EXTRA(NSView, self)->_needsLayout = flag;
-    if (flag)
-        layoutInputsChanged(self);
+    if (flag) {
+        for (NSView *p = self->_superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout; p = p->_superview)
+            NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout = YES;
+        if (self != applyFrameNeedsLayoutView)
+            layoutInputsChanged(self);
+    }
 }
 
 - (BOOL) needsUpdateConstraints {
@@ -5194,6 +5214,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
             [controller release];
         }
     }
+    NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout = NO;
     NSArray *children = [_subviews copy];
     @try {
         for (NSView *child in children) {
@@ -5242,14 +5263,18 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 // the layout flags) changed since the last pass over this subtree, so display cycles of an idle
 // window do not lay it out again.
 - (void) layoutSubtreeIfNeeded {
+    BOOL selfOrDescendantNeedsLayout =
+            NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout;
     if (DarlingLayoutLastGeneration(self, DarlingLayoutKindLayout) == DarlingLayoutGeneration() &&
-        !NS_EXTRA(NSView, self)->_needsLayout)
+        !selfOrDescendantNeedsLayout)
         return;
     uint64_t generation = 0;
     for (int pass = 0; pass < 10; ++pass) {
         // Finish the update phase for the whole subtree before laying out any view.
         [self updateConstraintsForSubtreeIfNeeded];
-        if (pass == 0 && !NS_EXTRA(NSView, self)->_needsLayout && !DarlingLayoutPassNeeded(self, DarlingLayoutKindLayout))
+        selfOrDescendantNeedsLayout =
+                NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout;
+        if (pass == 0 && !selfOrDescendantNeedsLayout && !DarlingLayoutPassNeeded(self, DarlingLayoutKindLayout))
             return;
         // Changes made while the pass runs (by -layout, by observers of the new frames) are
         // laid out by the next one.

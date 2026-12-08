@@ -1315,6 +1315,13 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     return result;
 }
 
+// The program's windows, front to back, without panels (documented).
+// QUIRK: windows of the private style (NSAppKitPrivateWindow: the menu bar window, the image cache windows) are left
+// out as well, so that every window listed here is also listed by -windows, which never lists them. Not documented.
+// Evidence (tier 2, black-box probe of the public API on macOS 10.14.4 and 26.7.3): with an ordinary window, a
+// utility panel, a borderless window and an open popup menu, -orderedWindows lists the two non-panel windows only,
+// and every window it lists is also in -windows; panels and the application's own helper windows are never in it.
+// Test: appkit-ordered-windows-excludes-private-windows.
 - (NSArray *) orderedWindows {
     NSMutableArray *result = [NSMutableArray array];
     NSArray *numbers = [NS_EXTRA(NSApplication, self)->_display orderedWindowNumbers];
@@ -1322,7 +1329,7 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     for (NSNumber *number in numbers) {
         NSWindow *window = [self windowWithWindowNumber: [number integerValue]];
 
-        if (window != nil && ![window isKindOfClass: [NSPanel class]])
+        if (window != nil && ![window isKindOfClass: [NSPanel class]] && !([window styleMask] & NSAppKitPrivateWindow))
             [result addObject: window];
     }
 

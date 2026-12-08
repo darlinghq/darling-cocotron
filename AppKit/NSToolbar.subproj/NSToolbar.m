@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSToolbar.h>
+#import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSToolbarCustomizationPalette.h>
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarView.h>
@@ -665,6 +666,22 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
 
     for (i = 0; i < count; i++)
         [[visibleItems objectAtIndex: i] validate];
+}
+
+// QUIRK: an explicit -validateVisibleItems validates every visible item, autovalidates or not; only the automatic
+// validation after events leaves out the items whose autovalidates is NO. Not documented. Evidence (tier 2, black-box
+// probe of the public API on macOS 10.14.4 and 26.7.3): an item with autovalidates NO and an action nobody implements stays
+// enabled while the window runs its automatic validation, and is disabled by an explicit -validateVisibleItems.
+// Test: appkit-toolbar-custom-view-item-validation.
+- (void) _validateAutovalidatingItems {
+    NSArray *visibleItems = [self visibleItems];
+    NSInteger i, count = [visibleItems count];
+
+    for (i = 0; i < count; i++) {
+        NSToolbarItem *item = [visibleItems objectAtIndex: i];
+        if ([item autovalidates])
+            [item validate];
+    }
 }
 
 - (void) didSelectToolbarItem: (NSString *) identifier {
