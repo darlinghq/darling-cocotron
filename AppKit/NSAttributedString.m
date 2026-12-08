@@ -799,11 +799,75 @@ static NSSet *fontAttributeKeys(void) {
 #pragma mark -
 #pragma mark Calculating Ranges
 
+static BOOL isParagraphSeparator(unichar ch) {
+    return ch == '\n' || ch == '\r' || ch == 0x2029;
+}
+
+// Compute paragraph bounds within [0, length) so non-newline-terminated strings never scan past length.
+static NSRange paragraphRangeAtIndex(NSString *string, NSUInteger length, NSUInteger index) {
+    NSUInteger start = index;
+    if (start > 0 && [string characterAtIndex: start] == '\n' &&
+        [string characterAtIndex: start - 1] == '\r') {
+        start--;
+    }
+    while (start > 0 && !isParagraphSeparator([string characterAtIndex: start - 1]))
+        start--;
+
+    NSUInteger end = index;
+    while (end < length && !isParagraphSeparator([string characterAtIndex: end]))
+        end++;
+    if (end < length) {
+        if ([string characterAtIndex: end] == '\r' &&
+            end + 1 < length &&
+            [string characterAtIndex: end + 1] == '\n') {
+            end += 2;
+        } else {
+            end++;
+        }
+    }
+    return NSMakeRange(start, end - start);
+}
+
+static NSArray *textListsAtIndex(NSAttributedString *attributedString,
+                                 NSUInteger location)
+{
+    NSParagraphStyle *style =
+            [attributedString attribute: NSParagraphStyleAttributeName
+                                atIndex: location
+                         effectiveRange: NULL];
+    return [style textLists];
+}
+
+static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
+    return lists != nil && [lists indexOfObjectIdenticalTo: list] != NSNotFound;
+}
+
 - (NSInteger) itemNumberInTextList: (NSTextList *) list
                            atIndex: (NSUInteger) index
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSString *string = [self string];
+    NSUInteger length = [string length];
+    if (list == nil || index >= length)
+        return 0;
+
+    NSRange targetPara = paragraphRangeAtIndex(string, length, index);
+    NSArray *targetLists = textListsAtIndex(self, targetPara.location);
+    if (!paragraphContainsTextList(targetLists, list) ||
+        [targetLists lastObject] != list)
+        return 0;
+
+    NSInteger itemNumber = 1;
+    NSUInteger cursor = targetPara.location;
+    while (cursor > 0) {
+        NSRange prevPara = paragraphRangeAtIndex(string, length, cursor - 1);
+        NSArray *prevLists = textListsAtIndex(self, prevPara.location);
+        if (!paragraphContainsTextList(prevLists, list))
+            break;
+        if ([prevLists lastObject] == list)
+            itemNumber++;
+        cursor = prevPara.location;
+    }
+    return itemNumber;
 }
 
 - (NSRange) rangeOfTextBlock: (NSTextBlock *) block
@@ -814,8 +878,34 @@ static NSSet *fontAttributeKeys(void) {
 }
 
 - (NSRange) rangeOfTextList: (NSTextList *) list atIndex: (NSUInteger) index {
-    NSUnimplementedMethod();
-    return NSMakeRange(0, 0);
+    NSString *string = [self string];
+    NSUInteger length = [string length];
+    if (list == nil || index >= length)
+        return NSMakeRange(NSNotFound, 0);
+
+    NSRange targetPara = paragraphRangeAtIndex(string, length, index);
+    if (!paragraphContainsTextList(textListsAtIndex(self, targetPara.location), list))
+        return NSMakeRange(NSNotFound, 0);
+
+    NSUInteger start = targetPara.location;
+    while (start > 0) {
+        NSRange prevPara = paragraphRangeAtIndex(string, length, start - 1);
+        if (!paragraphContainsTextList(textListsAtIndex(self, prevPara.location), list))
+            break;
+        start = prevPara.location;
+    }
+
+    NSUInteger end = NSMaxRange(targetPara);
+    while (end < length) {
+        NSRange nextPara = paragraphRangeAtIndex(string, length, end);
+        if (nextPara.length == 0)
+            break;
+        if (!paragraphContainsTextList(textListsAtIndex(self, nextPara.location), list))
+            break;
+        end = NSMaxRange(nextPara);
+    }
+
+    return NSMakeRange(start, end - start);
 }
 
 - (NSRange) rangeOfTextTable: (NSTextTable *) table
