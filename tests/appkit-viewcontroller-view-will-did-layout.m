@@ -113,6 +113,81 @@ int main(void) {
     NSArray *expectedChildOnly = @[@"child.will", @"child.layout", @"child.did"];
     CHECK([log isEqualToArray: expectedChildOnly]);
 
+    // Only the view of a controller reports to it: a plain subview dirtied alone lays out
+    // without any callback.
+    ControlledLayoutView *plainView = [[[ControlledLayoutView alloc] initWithFrame: NSMakeRect(100, 0, 50, 50)] autorelease];
+    plainView->_log = [log retain];
+    plainView->_label = [@"plain" retain];
+    [rootView addSubview: plainView];
+    [window layoutIfNeeded];
+    [log removeAllObjects];
+    [plainView setNeedsLayout: YES];
+    [window layoutIfNeeded];
+    NSArray *expectedPlain = @[@"plain.layout"];
+    CHECK([log isEqualToArray: expectedPlain]);
+
+    // A view that is placed by its frame only (no constraints) is laid out, and reported, when
+    // its size changes.
+    [log removeAllObjects];
+    [rootView setFrameSize: NSMakeSize(320, 220)];
+    [rootView layoutSubtreeIfNeeded];
+    NSArray *expectedRootOnly = @[@"root.will", @"root.layout", @"root.did"];
+    CHECK([log isEqualToArray: expectedRootOnly]);
+
+    // Sending -layout directly is not a layout pass: no callbacks.
+    [log removeAllObjects];
+    [rootView layout];
+    NSArray *expectedDirect = @[@"root.layout"];
+    CHECK([log isEqualToArray: expectedDirect]);
+
+    // A view outside any window is laid out, and reported, by -layoutSubtreeIfNeeded.
+    ControlledLayoutView *loneView = [[[ControlledLayoutView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+    loneView->_log = [log retain];
+    loneView->_label = [@"lone" retain];
+    SpyViewController *loneVC = [[[SpyViewController alloc] init] autorelease];
+    loneVC->_log = [log retain];
+    loneVC->_label = [@"lone" retain];
+    [loneVC setView: loneView];
+    [log removeAllObjects];
+    [loneView setNeedsLayout: YES];
+    [loneView layoutSubtreeIfNeeded];
+    NSArray *expectedLone = @[@"lone.will", @"lone.layout", @"lone.did"];
+    CHECK([log isEqualToArray: expectedLone]);
+
+    // The callbacks go to the controller the view currently belongs to.
+    SpyViewController *otherVC = [[[SpyViewController alloc] init] autorelease];
+    otherVC->_log = [log retain];
+    otherVC->_label = [@"other" retain];
+    [otherVC setView: loneView];
+    [log removeAllObjects];
+    [loneView setNeedsLayout: YES];
+    [loneView layoutSubtreeIfNeeded];
+    NSArray *expectedOther = @[@"other.will", @"lone.layout", @"other.did"];
+    CHECK([log isEqualToArray: expectedOther]);
+
+    // The controller of a window's content view is called when the window lays out.
+    ControlledLayoutView *contentView = [[[ControlledLayoutView alloc] initWithFrame: NSMakeRect(0, 0, 120, 80)] autorelease];
+    contentView->_log = [log retain];
+    contentView->_label = [@"content" retain];
+    SpyViewController *contentVC = [[[SpyViewController alloc] init] autorelease];
+    contentVC->_log = [log retain];
+    contentVC->_label = [@"content" retain];
+    [contentVC setView: contentView];
+    NSWindow *window2 = [[[NSWindow alloc]
+            initWithContentRect: NSMakeRect(0, 0, 120, 80)
+                      styleMask: NSWindowStyleMaskTitled
+                        backing: NSBackingStoreBuffered
+                          defer: NO] autorelease];
+    [window2 setContentViewController: contentVC];
+    [log removeAllObjects];
+    [window2 layoutIfNeeded];
+    NSArray *expectedContent = @[@"content.will", @"content.layout", @"content.did"];
+    CHECK([log isEqualToArray: expectedContent]);
+    [log removeAllObjects];
+    [window2 setContentSize: NSMakeSize(200, 100)];
+    [window2 layoutIfNeeded];
+    CHECK([log isEqualToArray: expectedContent]);
+
     // Default NSViewController responds to both selectors without error.
     NSViewController *plainVC = [[[NSViewController alloc] init] autorelease];
     CHECK([plainVC respondsToSelector: @selector(viewWillLayout)]);
