@@ -71,6 +71,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSApplication (AppearancePrivate)
 - (void) _systemAppearanceDidChange;
 - (NSAppearance *) _deriveSystemAppearance;
+- (void) _userDefaultsDidChangeForAppearance: (NSNotification *) note;
 - (void) _captureSystemAppearanceState;
 @end
 
@@ -1122,6 +1123,7 @@ static pthread_mutex_t s_systemAppearanceLock = PTHREAD_MUTEX_INITIALIZER;
 static NSAppearance *s_systemAppearance;
 static CFAbsoluteTime s_systemAppearanceDerivedAt;
 static NSUInteger s_systemAppearanceGeneration;
+static BOOL s_systemAppearanceObserving;
 
 static void invalidateSystemAppearance(void) {
     pthread_mutex_lock(&s_systemAppearanceLock);
@@ -1241,13 +1243,15 @@ static void invalidateSystemAppearance(void) {
     if (_appearance != nil)
         return _appearance;
 
-    static dispatch_once_t observing;
-    dispatch_once(&observing, ^{
-        [[NSNotificationCenter defaultCenter] addObserverForName: NSUserDefaultsDidChangeNotification
-                                                          object: nil
-                                                           queue: nil
-                                                      usingBlock: ^(NSNotification *note) { invalidateSystemAppearance(); }];
-    });
+    pthread_mutex_lock(&s_systemAppearanceLock);
+    BOOL startObserving = !s_systemAppearanceObserving;
+    s_systemAppearanceObserving = YES;
+    pthread_mutex_unlock(&s_systemAppearanceLock);
+    if (startObserving)
+        [[NSNotificationCenter defaultCenter] addObserver: self
+                                                 selector: @selector(_userDefaultsDidChangeForAppearance:)
+                                                     name: NSUserDefaultsDidChangeNotification
+                                                   object: nil];
 
     pthread_mutex_lock(&s_systemAppearanceLock);
     NSAppearance *cached = nil;
@@ -1267,6 +1271,10 @@ static void invalidateSystemAppearance(void) {
     }
     pthread_mutex_unlock(&s_systemAppearanceLock);
     return derived;
+}
+
+- (void) _userDefaultsDidChangeForAppearance: (NSNotification *) note {
+    invalidateSystemAppearance();
 }
 
 - (NSAppearance *) _deriveSystemAppearance {
