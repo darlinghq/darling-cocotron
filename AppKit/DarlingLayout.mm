@@ -44,9 +44,7 @@ void DarlingLayoutInputsChanged(void) {
 }
 
 uint64_t DarlingLayoutFrameChanged(void) {
-    uint64_t generation = __atomic_add_fetch(&layoutGeneration, 1, __ATOMIC_RELAXED);
-    advance(&structuralGeneration, generation);
-    return generation;
+    return __atomic_add_fetch(&layoutGeneration, 1, __ATOMIC_RELAXED);
 }
 
 uint64_t DarlingLayoutIntrinsicSizeInvalidated(void) {
@@ -71,6 +69,11 @@ struct ViewReads {
     CGFloat firstBaselineOffset = 0, lastBaselineOffset = 0;
     // The hugging and compression resistance priorities, by orientation, that came with the intrinsic size.
     NSLayoutPriority hugging[2] = {0, 0}, compression[2] = {0, 0};
+    // The frame the layout pass left a view it sizes, and whether its origin was not solved but kept from the frame the view
+    // had (no constraint mentions it): a later move of a kept origin is no input of the next pass.
+    bool placed = false;
+    NSRect applied = NSZeroRect;
+    bool keptX = false, keptY = false;
 };
 
 struct Geometry {
@@ -298,7 +301,24 @@ private:
     bool unchangedSince(NSView *view, uint64_t since) {
         if ([view _intrinsicInvalidatedAt] > since) {
             auto found = geometry.find(view);
-            if (found == geometry.end() || !readsUnchanged(view, found->second.reads))
+            if (found == geometry.end())
+                return false;
+            const ViewReads &read = found->second.reads;
+            // A frame an application sets on a view the pass sized stays until a pass is made for another reason, as far as it
+            // only moves an origin that no constraint mentions: nothing depends on that origin. A new size, or an origin the
+            // constraints decide, is solved or laid out by the next pass (the view's own -layout and the placing of its subviews
+            // follow its size, and in an unflipped superview the height also sets where its top edge is).
+            // A view the solver sizes that the pass did not place (it ran without constraints) is laid out again.
+            bool solverSized = mode == LayoutMode && ![view translatesAutoresizingMaskIntoConstraints] && geometry.count([view superview]);
+            if (solverSized && !read.placed)
+                return false;
+            if (solverSized) {
+                NSRect now = [view frame];
+                if ((!read.keptX && now.origin.x != read.applied.origin.x) || (!read.keptY && now.origin.y != read.applied.origin.y) ||
+                    now.size.width != read.applied.size.width || now.size.height != read.applied.size.height)
+                    return false;
+            }
+            if (!readsUnchanged(view, read))
                 return false;
         }
         NSArray *children = [view subviews];
@@ -484,7 +504,50 @@ private:
     // position in its superview, which is what macOS 26.7.3 and 10.14.4 give (black-box observation with the test
     // below, tier 2). Scope: only an axis no constraint
     // mentions; one that is mentioned but undetermined (a container pinned only to its own subviews) is not kept.
-    // Test: tests/appkit-layout-underconstrained-origin.m
+    // A width or height that no constraint decides (nothing but the view's own floor >= 0 decides it, see below for the
+    // height) is kept the same way, at the size of the view's frame: no other view's result depends on it, and without it
+    // the pass answers 0 for a size an application gave such a view from its own layout code.
+    // Which height a constraint decides depends on the direction of the space the constraint lives in: the frame origin is
+    // the edge a view's minY names, the BOTTOM edge in an unflipped space and the TOP edge in a flipped one, and an edge
+    // that is not the origin edge (and the centre) is origin + height, so such a constraint decides the height too. A
+    // constraint between the view and one of its own subviews or layout guides lives in the view's own space; any other
+    // in the superview's. A height that only the origin edge, or nothing, mentions is kept; any other is solved, and with
+    // nothing else deciding it ends at 0. The solver's y axis runs downwards, so in an unflipped space a constraint decides
+    // the height when its coefficient on the height differs from the one on y (the bottom edge is y + height, the top edge
+    // is y, the centre y + height / 2), and in a flipped one when it has a coefficient on the height. The autoresizing
+    // constraints of a subview that translates its mask decide the height only through the height variable.
+    // Evidence, macOS 26.1, tier 2. Probe P30 (xcode-mac-requests item 20, ui-dev/runs/p30-undetermined-size/p30-out.txt;
+    // plain unflipped superviews, initial frame (30,20,200,100)):
+    //   - nothing mentions the view (structure=none, lines 1-19): the whole frame is kept, also one the application sets
+    //     once (mode=1, line 10: (40,25,300,150)) or from -viewWillDraw (mode=2, line 15), through idle cycles and a grow;
+    //   - leading + top only (structure=pos mode=0, line 21): doc=(30,1104,200,0): width kept, height 0, y = 1124-20-0;
+    //     with an application frame (mode=1, lines 28-29): set (40,25,300,150), then idle (30,1104,300,0), so origin
+    //     and height are solved again and the width the application gave stays (mode=2, line 34: (30,1104,300,0));
+    //     a subview with an intrinsic size 120 x 40 does not size it (structure=child, line 40: doc=(30,1104,200,0));
+    //   - a width a constraint states wins over the application's (structure=width, line 67: 250, height 0); a width
+    //     that only a sibling's constraint mentions goes to 0 (structure=sibling, line 78), as here (mentioned twice);
+    //   - the counters settle: hostLayouts and docDraws stay flat over idle1/idle2 in every case.
+    // Probe P30b (item 25, ui-dev/runs/p30b-flipped-position/p30b-out.txt), leading + one vertical constraint, the app sets
+    // (40,25,300,150) after "shown", the width stays what the application gave in every row:
+    //   - unflipped: top: height 0, y 1104 (lines 2, 4); bottom: the height is KEPT, y 20 (lines 8, 10: (30,20,300,150));
+    //     centerY: height 0, y 562 (lines 14, 16); no vertical constraint: y and height kept (line 22: (30,25,300,150));
+    //   - flipped: top: height KEPT, y 20 (lines 26, 28); bottom: height 0, y 1104 (lines 32, 34); centerY: height 0,
+    //     y 562 (lines 38, 40); no vertical constraint: kept (line 46).
+    //   - 20 display cycles with a -viewWillDraw that sets the same frame each time make no further Host layout pass
+    //     (structure=none, lines 62-64: hostLayouts 3, 3, 3).
+    // Probe of this change, macOS 26.7.3 (x86_64), tier 2: view and box flipped or not, one subview constrained to the view's
+    // top, bottom, centre or (its top to the view's bottom) edge, or translating its mask: in a flipped box the height is
+    // kept exactly when the subview's constraint names the edge that is not the origin edge of the VIEW's own space (an
+    // unflipped view: bottom = bottom and top = bottom keep it, top = top and the centre decide it; a flipped view: the
+    // reverse), and a subview that translates its mask never decides it; in an unflipped box the view's own top pin
+    // decides it whatever the subview does (tests/appkit-layout-underconstrained-subview-edge.m).
+    // Constraints of every priority count the same; no probe used a priority below required.
+    // Not what macOS does, on purpose: macOS lays the superview out again after an application moves only the origin of a
+    // view no constraint places (P30b "B", lines 50-53: hostLayouts 2, 3, 4, 5 for three origin moves); this engine does
+    // not call for a pass then (see DarlingLayoutPassNeeded), because an application that moves such a view at every
+    // display cycle kept the main thread busy. It does call for one after a size change (line 54: 6).
+    // Test: tests/appkit-layout-underconstrained-origin.m, tests/appkit-layout-underconstrained-size.m,
+    // tests/appkit-layout-underconstrained-subview-edge.m
     void keepUndeterminedOrigins() {
         std::vector<kiwi::Variable> mentioned;
         auto mention = [&](const kiwi::Constraint &constraint) {
@@ -495,12 +558,69 @@ private:
         for (const auto &tier : optional)
             for (const Soft &item : tier.second) mention(item.constraint);
         std::sort(mentioned.begin(), mentioned.end());
-        auto isMentioned = [&](const kiwi::Variable &v) { return std::binary_search(mentioned.begin(), mentioned.end(), v); };
+        auto mentions = [&](const kiwi::Variable &v) {
+            auto range = std::equal_range(mentioned.begin(), mentioned.end(), v);
+            return range.second - range.first;
+        };
+        // The constraints that decide the height of each view the solver sizes (see above), found by the coefficients on the
+        // view's y and height variables of each constraint, and the view each item's variables are placed in.
+        std::map<kiwi::Variable, std::pair<NSView *, bool>> tracked;
+        std::map<kiwi::Variable, NSView *> placedIn;
+        for (auto &entry : geometry) {
+            // Items that left the subtree since the last pass are erased when this pass ends; they may be freed already.
+            if (!seen.count(entry.first)) continue;
+            id item = entry.first;
+            bool isGuide = [item isKindOfClass:[NSLayoutGuide class]];
+            NSView *view = isGuide ? [(NSLayoutGuide *)item owningView] : (NSView *)item;
+            Geometry &g = entry.second;
+            NSView *within = isGuide ? view : [view superview];
+            placedIn[g.x] = within; placedIn[g.y] = within; placedIn[g.width] = within; placedIn[g.height] = within;
+            if (!isGuide && view != root && ![view translatesAutoresizingMaskIntoConstraints]) {
+                tracked[g.y] = {view, false};
+                tracked[g.height] = {view, true};
+            }
+        }
+        std::map<NSView *, long> decidedHeight;
+        auto consider = [&](const Key &key, const kiwi::Constraint &constraint) {
+            // The autoresizing constraints of a subview place it inside the view from the view's top edge in this
+            // engine's axis, where macOS places it from the view's origin edge: they decide the view's height only
+            // through its height variable. (A constraint generated for a view that translates its mask has that view as
+            // its owner; the owner of the others is the constraint they stand for.)
+            id owner = (id)key.owner;
+            bool ofSubview = [owner isKindOfClass:[NSView class]] && [(NSView *)owner translatesAutoresizingMaskIntoConstraints];
+            std::map<NSView *, std::pair<double, double>> coefficients;
+            std::set<NSView *> hosts;
+            for (const kiwi::Term &term : constraint.expression().terms()) {
+                auto placed = placedIn.find(term.variable());
+                if (placed != placedIn.end()) hosts.insert(placed->second);
+                auto found = tracked.find(term.variable());
+                if (found == tracked.end()) continue;
+                double &c = found->second.second ? coefficients[found->second.first].second : coefficients[found->second.first].first;
+                c += term.coefficient();
+            }
+            for (const auto &entry : coefficients) {
+                NSView *view = entry.first;
+                double onY = std::fabs(entry.second.first), onHeight = std::fabs(entry.second.second);
+                // A constraint between the view and one of its own subviews or layout guides names the view's edges in
+                // the view's own space; any other names them in its superview's space. The edge that is not the origin
+                // edge of that space (and the centre) is origin + height: the bottom edge in a flipped space, the top
+                // edge in an unflipped one.
+                bool flippedSpace = hosts.count(view) ? [view isFlipped] : [[view superview] isFlipped];
+                bool decides = (ofSubview || flippedSpace) ? onHeight > 1e-9 : std::fabs(onY - onHeight) > 1e-9;
+                if (decides) decidedHeight[view]++;
+            }
+        };
+        for (const Item &item : required) consider(item.key, item.constraint);
+        for (const auto &tier : optional)
+            for (const Soft &item : tier.second) consider(item.key, item.constraint);
         for (NSView *view : traversal) {
             if (view == root || [view translatesAutoresizingMaskIntoConstraints]) continue;
             Geometry &g = geometry.at(view);
-            bool keepX = !isMentioned(g.x), keepY = !isMentioned(g.y);
-            if (!keepX && !keepY) continue;
+            bool keepX = mentions(g.x) == 0, keepY = mentions(g.y) == 0;
+            // The floor of build() is the one mention of a size nothing else constrains.
+            bool keepWidth = mentions(g.width) == 1;
+            bool keepHeight = decidedHeight[view] == 1;
+            if (!keepX && !keepY && !keepWidth && !keepHeight) continue;
             NSView *parent = [view superview];
             Geometry &p = geometry.at(parent);
             // The inverse of applyResults: the frame less the parent's bounds origin, which a clip view does not add.
@@ -516,6 +636,11 @@ private:
                 else
                     add(p.y + p.height - g.y - g.height == origin.y);
             }
+            if (keepWidth)
+                add(g.width == std::max<double>(0, [view frame].size.width));
+            if (keepHeight)
+                add(g.height == std::max<double>(0, [view frame].size.height));
+            g.reads.keptX = keepX; g.reads.keptY = keepY;
         }
         generatedOwner = nil;
     }
@@ -720,6 +845,9 @@ private:
             } @finally {
                 viewBeingPlaced = previous;
             }
+            ViewReads &reads = geometry.at(entry.first).reads;
+            reads.placed = true;
+            reads.applied = [entry.first frame];
             // QUIRK: the superview's -layout runs after a pass gave a view that translates no autoresizing mask a
             // new frame, also when nothing else marked the superview. Not documented. Evidence (tier 2): black-box
             // observation on macOS 26.1, P22 prints only frames: a document view with only minimum-size constraints

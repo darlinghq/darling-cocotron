@@ -1966,7 +1966,10 @@ static void updateLayerContextFrames(NSView *self) {
 // whose subviews it sizes too, only through the answers of the view's intrinsic size (a label that wraps at the width layout
 // gave it answers a height for it): it does not read the frame itself, nor the bounds of a parent for the frame of an
 // autoresizing subview. The content view is excluded, as the target of the fit is the size of the window. A layout pass
-// reads the frame in any case, as it keeps the position of a view that no constraint places.
+// reads the frame only for the origin that no constraint mentions (it keeps it, and no other view depends on it) and for a
+// size that no constraint decides (see keepUndeterminedOrigins: a height is decided by a constraint on the edge opposite the
+// frame origin or on the centre, not by one on the origin edge), so it is made again for such a frame unless the frame only
+// moved an origin it kept (DarlingLayoutPassNeeded).
 // A view that answers a size that depends on the frame of another view the solver sizes, and does not invalidate its
 // size when that frame changes, is not read again by the fit: the contract of -invalidateIntrinsicContentSize.
 static void frameInputChanged(NSView *self) {
@@ -4823,6 +4826,19 @@ static CGFloat backingScaleFactor(NSView *view) {
     return NS_EXTRA(NSView, self)->_constraints ? [[NS_EXTRA(NSView, self)->_constraints copy] autorelease] : [NSArray array];
 }
 
+- (void) _constraintNamingDidChange {
+}
+
+// Tells the views a constraint names, other than the one that stores it, that they are named or no longer named.
+- (void) _noteItemsOfConstraint: (NSLayoutConstraint *) constraint {
+    id first = [constraint firstItem], second = [constraint secondItem];
+
+    if (first != self && [first isKindOfClass: [NSView class]])
+        [first _constraintNamingDidChange];
+    if (second != self && second != first && [second isKindOfClass: [NSView class]])
+        [second _constraintNamingDidChange];
+}
+
 - (void) addConstraint: (NSLayoutConstraint *) constraint {
     if ([NS_EXTRA(NSView, self)->_constraints containsObject: constraint])
         return;
@@ -4831,6 +4847,7 @@ static CGFloat backingScaleFactor(NSView *view) {
     [NS_EXTRA(NSView, self)->_constraints addObject: constraint];
     [constraint _attachToOwner: self];
     [self setNeedsUpdateConstraints: YES];
+    [self _noteItemsOfConstraint: constraint];
 }
 
 - (void) addConstraints: (NSArray *) constraints {
@@ -4846,6 +4863,7 @@ static CGFloat backingScaleFactor(NSView *view) {
     [NS_EXTRA(NSView, self)->_constraints removeObject: constraint];
     [constraint _detachFromOwner: self];
     [self setNeedsUpdateConstraints: YES];
+    [self _noteItemsOfConstraint: constraint];
 }
 
 // Sent by an installed constraint whose constant or priority changed.
