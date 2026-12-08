@@ -1,6 +1,6 @@
 // -[NSSegmentedCell setAccessibilityLabel:forSegment:] is not in the public headers; a SwiftUI segmented Picker sends it to
 // the cell of the NSSegmentedControl it creates (observed at run time in the guest). It stores one label per segment; this
-// test reaches it through the runtime and reads it back through the internal getter. The label is copied, one segment's
+// test reaches it through the runtime and reads it back through -accessibilityLabelForSegment: (both are methods of NSSegmentedCell on macOS 26.7.3 and 10.14.4). The label is copied, one segment's
 // label does not touch another's, a segment added later has none, an index out of range raises NSRangeException, and
 // setting it does not change the segment's visible label or tool tip. Meaning inferred from the name; not verified on macOS.
 #import <AppKit/AppKit.h>
@@ -22,7 +22,7 @@ int main(void)
         [control setLabel: @"One" forSegment: 0];
         [control setToolTip: @"tip" forSegment: 0];
         id cell = [control cell];
-        SEL setter = sel_registerName("setAccessibilityLabel:forSegment:"), getter = sel_registerName("_accessibilityLabelForSegment:");
+        SEL setter = sel_registerName("setAccessibilityLabel:forSegment:"), getter = sel_registerName("accessibilityLabelForSegment:");
 
         CHECK([cell respondsToSelector: setter]);
         if (![cell respondsToSelector: setter] || ![cell respondsToSelector: getter]) {
