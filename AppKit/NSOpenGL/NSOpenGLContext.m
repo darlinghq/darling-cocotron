@@ -320,6 +320,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
         [self _startObservingPresentation];
         if (attach)
             [self _attachDrawable];
+        [[NS_EXTRA(NSOpenGLContext, self)->_view window] _restackSubWindows];
     } else {
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow setFrame: rect];
         _CGSSetWindowSurfaceSize(NS_EXTRA(NSOpenGLContext, self)->_surfaceID, rect.size);

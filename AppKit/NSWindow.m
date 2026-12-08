@@ -19,6 +19,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSColor.h>
@@ -336,6 +337,14 @@ static BOOL hostsFieldEditor(NSView *view) {
 @end
 
 #if __BLOCKS__
+@interface NSView (NativeSubWindows)
+- (CGSubWindow *) _layerContextSubWindow;
+@end
+
+@interface NSOpenGLContext (NativeSubWindows)
+- (CGSubWindow *) _presentationSubwindow;
+@end
+
 @implementation NSWindowSheetCompletion
 
 - initWithHandler: (void (^)(NSInteger returnCode)) handler {
@@ -5760,6 +5769,30 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) dirtyRect: (NSRect) rect {
     [[self platformWindow] dirtyRect: rect];
+}
+
+// The native subwindows of the views in the tree below view, in the order the views are drawn: the lowest first.
+static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
+    // A layer-backed OpenGL view has both: its own layer is drawn behind the surface of its context.
+    CGSubWindow *subwindow = [view _layerContextSubWindow];
+    if (subwindow != nil)
+        [subwindows addObject: subwindow];
+    if ([view respondsToSelector: @selector(openGLContext)]) {
+        subwindow = [[(NSOpenGLView *) view openGLContext] _presentationSubwindow];
+        if (subwindow != nil)
+            [subwindows addObject: subwindow];
+    }
+    for (NSView *child in [view subviews])
+        collectSubWindows(child, subwindows);
+}
+
+- (void) _restackSubWindows {
+    NSMutableArray *subwindows = [NSMutableArray array];
+
+    if ([self contentView] == nil)
+        return;
+    collectSubWindows([self contentView], subwindows);
+    [[self platformWindow] orderSubWindows: subwindows];
 }
 
 - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {

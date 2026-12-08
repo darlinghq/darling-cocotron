@@ -2239,6 +2239,7 @@ static int setWindowDepth;
             [NS_EXTRA(NSView, self)->_layerContext setClipRect: layerContextClipRect(self)];
             [NS_EXTRA(NSView, self)->_layerContext setSubwindow: [_window _createSubWindowWithFrame: layerContextFrame(self)]];
             [self _updateLayerVisibility];
+            [_window _restackSubWindows];
         } else if (_layer != nil && _window != nil) {
             [self _addLayerToSuperlayer];
         }
@@ -3208,6 +3209,10 @@ static char inputContextKey;
         [child _updateLayerVisibility];
 }
 
+- (CGSubWindow *) _layerContextSubWindow {
+    return [NS_EXTRA(NSView, self)->_layerContext subwindow];
+}
+
 - (void) _createLayerContextIfNeeded {
     if (NS_EXTRA(NSView, self)->_layerContext == nil && [_superview layer] == nil && _window != nil) {
         NS_EXTRA(NSView, self)->_layerContext = [[CALayerContext alloc] initWithFrame: layerContextFrame(self)];
@@ -3216,6 +3221,7 @@ static char inputContextKey;
             [NS_EXTRA(NSView, self)->_layerContext setClipRect: layerContextClipRect(self)];
             [NS_EXTRA(NSView, self)->_layerContext setSubwindow: [_window _createSubWindowWithFrame: layerContextFrame(self)]];
             [self _updateLayerVisibility];
+            [_window _restackSubWindows];
         }
     }
 }
