@@ -4,10 +4,16 @@
 #import <AppKit/NSTableColumn.h>
 #import <AppKit/NSWorkspace.h>
 
+// qsort_r's order of positions in the array of names (the thunk)
+static int compareNames(void *names, const void *a, const void *b) {
+    return (int) [[(NSArray *) names objectAtIndex: *(const NSUInteger *) a]
+            localizedStandardCompare: [(NSArray *) names objectAtIndex: *(const NSUInteger *) b]];
+}
+
 @implementation _NSFileSystemDataSource
 
 @synthesize showsHiddenFiles = _showsHiddenFiles;
-@synthesize enabledBlock = _enabledBlock;
+@synthesize entryTester = _entryTester;
 
 - (id) init {
     self = [super init];
@@ -28,7 +34,6 @@
     [_enabledFlags release];
     [_icons release];
     [_kinds release];
-    [_enabledBlock release];
     [super dealloc];
 }
 
@@ -63,35 +68,32 @@
     NSUInteger *order = malloc(sizeof(NSUInteger) * (count + 1));
     NSUInteger shown = 0;
     for (NSUInteger i = 0; i < count; i++) {
-        @autoreleasepool {
-            NSString *name = [[urls objectAtIndex: i] lastPathComponent];
-            if (!_showsHiddenFiles && [name hasPrefix: @"."])
-                continue;
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSString *name = [[urls objectAtIndex: i] lastPathComponent];
+        if (_showsHiddenFiles || ![name hasPrefix: @"."]) {
             [names addObject: name];
             order[shown++] = i;
         }
+        [pool drain];
     }
     // order holds URL indexes while names holds the shown names in the same sequence; sort by
     // position in names, then translate to URL indexes
     NSUInteger *position = malloc(sizeof(NSUInteger) * (shown + 1));
     for (NSUInteger i = 0; i < shown; i++)
         position[i] = i;
-    qsort_b(position, shown, sizeof(NSUInteger), ^int(const void *a, const void *b) {
-        return (int) [[names objectAtIndex: *(const NSUInteger *) a]
-                localizedStandardCompare: [names objectAtIndex: *(const NSUInteger *) b]];
-    });
+    qsort_r(position, shown, sizeof(NSUInteger), names, compareNames);
 
     for (NSUInteger i = 0; i < shown; i++) {
-        @autoreleasepool {
-            NSURL *url = [urls objectAtIndex: order[position[i]]];
-            BOOL isDirectory = NO;
-            [_fileManager fileExistsAtPath: [url path] isDirectory: &isDirectory];
-            [_entries addObject: url];
-            [_directoryFlags addObject: [NSNumber numberWithBool: isDirectory]];
-            [_enabledFlags addObject:
-                    [NSNumber numberWithBool: _enabledBlock == nil ||
-                                                      _enabledBlock(url, isDirectory)]];
-        }
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSURL *url = [urls objectAtIndex: order[position[i]]];
+        BOOL isDirectory = NO;
+        [_fileManager fileExistsAtPath: [url path] isDirectory: &isDirectory];
+        [_entries addObject: url];
+        [_directoryFlags addObject: [NSNumber numberWithBool: isDirectory]];
+        [_enabledFlags addObject:
+                [NSNumber numberWithBool: _entryTester == nil ||
+                                                  [_entryTester _isEnabledURL: url isDirectory: isDirectory]]];
+        [pool drain];
     }
     free(position);
     free(order);

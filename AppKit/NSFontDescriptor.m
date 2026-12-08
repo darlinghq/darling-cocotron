@@ -244,9 +244,9 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
 
     NSMutableDictionary *attributes =
             [NSMutableDictionary dictionaryWithDictionary: _attributes];
-    [attributes removeObjectsForKeys: @[
+    [attributes removeObjectsForKeys: [NSArray arrayWithObjects:
         NSFontNameAttribute, NSFontVisibleNameAttribute, NSFontFaceAttribute,
-        NSFontFixedAdvanceAttribute
+        NSFontFixedAdvanceAttribute, nil
     ]];
     [attributes setObject: family forKey: NSFontFamilyAttribute];
     NSMutableDictionary *designTraits =

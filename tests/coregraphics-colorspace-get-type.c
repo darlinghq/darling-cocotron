@@ -1,13 +1,11 @@
 // CGColorSpaceGetType, the private integer kind of a colour space.
 // QUIRK: the values were observed black-box on macOS 26.1 (probe p16): device gray 0, device RGB 1,
 // device CMYK 2, calibrated gray 3, calibrated RGB 4, Lab 5, every named or ICC profile space 6,
-// indexed 7, pattern 9. Calibrated, Lab and the generic XYZ space cannot be created here, so their rows
-// are not checked.
+// indexed 7, pattern 9. The generic XYZ space cannot be created here, so its row is not checked.
 #include <CoreGraphics/CoreGraphics.h>
+#include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <stdint.h>
 #include <stdio.h>
-
-extern int32_t CGColorSpaceGetType(CGColorSpaceRef space);
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -71,6 +69,15 @@ int main(void)
     }
     if (sRGB != NULL)
         CGColorSpaceRelease(sRGB);
+
+    const CGFloat white[3] = {0.95, 1.0, 1.09}, black[3] = {0, 0, 0}, gamma[3] = {2.2, 2.2, 2.2};
+    const CGFloat matrix[9] = {0.41, 0.21, 0.02, 0.36, 0.72, 0.12, 0.18, 0.07, 0.95}, range[4] = {-100, 100, -100, 100};
+    CGColorSpaceRef calGray = CGColorSpaceCreateCalibratedGray(white, black, 2.2);
+    CGColorSpaceRef calRGB = CGColorSpaceCreateCalibratedRGB(white, black, gamma, matrix);
+    CGColorSpaceRef lab = CGColorSpaceCreateLab(white, black, range);
+    expectType("CalibratedGray", calGray, 3);
+    expectType("CalibratedRGB", calRGB, 4);
+    expectType("Lab", lab, 5);
 
     const unsigned char palette[6] = {1, 2, 3, 4, 5, 6};
     CGColorSpaceRef indexed = CGColorSpaceCreateIndexed(rgb, 1, palette);

@@ -110,9 +110,11 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
 + (nullable instancetype) imageNamed: (null_unspecified NSString *) name;
 
 - (instancetype) initWithSize: (NSSize) size;
+#if __BLOCKS__
 + (instancetype) imageWithSize: (NSSize) size
                        flipped: (BOOL) flipped
                 drawingHandler: (BOOL (^)(NSRect destinationRect)) handler;
+#endif /* __BLOCKS__ */
 - (nullable instancetype) initWithData: (NSData *) data;
 - (nullable instancetype) initWithContentsOfFile: (NSString *) path;
 - (nullable instancetype) initWithContentsOfURL: (NSURL *) url;

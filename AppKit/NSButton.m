@@ -573,6 +573,7 @@ static char bezelColorKey;
     color = [color copy];
     [NS_EXTRA(NSButton, self)->_contentTintColor release];
     NS_EXTRA(NSButton, self)->_contentTintColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 @end

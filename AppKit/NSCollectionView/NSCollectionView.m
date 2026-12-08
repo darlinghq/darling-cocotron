@@ -270,6 +270,14 @@ static NSInteger compareZIndex(id first, id second, void *context)
             NSInteger cols = [coder decodeIntegerForKey: @"NSMaxNumberOfGridColumns"];
             _maxNumberOfColumns = cols > 0 ? (NSUInteger) cols : 0;
         }
+        // The drag source masks of a view that never set them are archived as -1 (every operation, within the
+        // application) and 0 (none, outside it); observed on macOS 26.1 with the public API.
+        if ([coder containsValueForKey: @"NSDraggingSourceMaskForLocal"])
+            [self setDraggingSourceOperationMask: (NSDragOperation) [coder decodeIntegerForKey: @"NSDraggingSourceMaskForLocal"]
+                                        forLocal: YES];
+        if ([coder containsValueForKey: @"NSDraggingSourceMaskForNonLocal"])
+            [self setDraggingSourceOperationMask: (NSDragOperation) [coder decodeIntegerForKey: @"NSDraggingSourceMaskForNonLocal"]
+                                        forLocal: NO];
         if ([coder containsValueForKey: @"NSItemPrototype"]) {
             id proto = [coder decodeObjectForKey: @"NSItemPrototype"];
             if ([proto isKindOfClass: [NSCollectionViewItem class]])

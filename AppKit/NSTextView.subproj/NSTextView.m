@@ -81,10 +81,14 @@ NSString *const NSTouchBarItemIdentifierTextList =
 @end
 
 @interface NSTextView ()
+// NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
+- (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
+- (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
 - (NSUInteger) _linkedCharacterIndexAtPoint: (NSPoint) point;
 - (NSUInteger) glyphIndexForPoint: (NSPoint) point
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
 - (void) _updateTypingAttributes;
+- (void) _updateTextKit2ObjectsForReplacedContainer; // NSTextKit2.m
 - (void) _setDefaultSettings;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
@@ -668,6 +672,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
             NS_EXTRA(NSTextView, self)->_ownsTextStorage = NO;
         }
         NS_EXTRA(NSTextView, self)->_textStorage = [[NS_EXTRA(NSTextView, self)->_textContainer layoutManager] textStorage];
+        [self _updateTextKit2ObjectsForReplacedContainer];
     }
 }
 
@@ -1114,6 +1119,14 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
 
+    if ([self _drawTextWithTextLayoutManagerInRect: rect usingViewport: NO]) {
+        if (turnedOn)
+            [[self graphicsStyle] drawTextViewInsertionPointInRect: rect
+                                                             color: color];
+        CGContextRestoreGState(context);
+        return;
+    }
+
     glyphRect.origin.x -= NS_EXTRA(NSTextView, self)->_textContainerInset.width;
     glyphRect.origin.y -= NS_EXTRA(NSTextView, self)->_textContainerInset.height;
 
@@ -1143,6 +1156,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 - (NSRect) _viewRectForCharacterRange: (NSRange) range {
     NSPoint origin = [self textContainerOrigin];
     NSRect result;
+
+    if ([self _textLayoutManagerViewRect: &result forCharacterRange: range])
+        return result;
 
     if (range.length == 0) {
         if (range.location >= [NS_EXTRA(NSTextView, self)->_textStorage length]) {
@@ -3191,16 +3207,19 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
             // Convert before editing, so that nothing is recorded for undo or reported when no run converts.
             NSMutableArray *changes = [NSMutableArray array];
-            [NS_EXTRA(NSTextView, self)->_textStorage
-                    enumerateAttribute: NSFontAttributeName
-                               inRange: range
-                               options: 0
-                            usingBlock: ^(id value, NSRange runRange, BOOL *stop) {
-                                NSFont *font = [sender convertFont: value];
-                                if (font) {
-                                    [changes addObject: @[ [NSValue valueWithRange: runRange], font ]];
-                                }
-                            }];
+            NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+            for (NSUInteger location = range.location; location < NSMaxRange(range);) {
+                NSRange runRange;
+                id value = [storage attribute: NSFontAttributeName
+                                      atIndex: location
+                        longestEffectiveRange: &runRange
+                                      inRange: range];
+                NSFont *font = [sender convertFont: value];
+                if (font) {
+                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
+                }
+                location = NSMaxRange(runRange);
+            }
 
             if ([changes count] > 0) {
                 // One undo step for the whole change.
@@ -3209,8 +3228,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 for (NSArray *change in changes) {
                     [NS_EXTRA(NSTextView, self)->_textStorage
                             addAttribute: NSFontAttributeName
-                                   value: change[1]
-                                   range: [change[0] rangeValue]];
+                                   value: [change objectAtIndex: 1]
+                                   range: [[change objectAtIndex: 0] rangeValue]];
                 }
                 [NS_EXTRA(NSTextView, self)->_textStorage endEditing];
 
@@ -3691,8 +3710,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         gRange = [layoutManager glyphRangeForTextContainer: [self textContainer]];
 
     [self drawViewBackgroundInRect: rect];
-    [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
-    [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
+    if (![self _drawTextWithTextLayoutManagerInRect: rect usingViewport: YES]) {
+        [layoutManager drawBackgroundForGlyphRange: gRange atPoint: origin];
+        [layoutManager drawGlyphsForGlyphRange: gRange atPoint: origin];
+    }
     if ([self shouldDrawInsertionPoint]) {
         [self updateInsertionPointStateAndRestartTimer: NO];
         [self drawInsertionPointInRect: NS_EXTRA(NSTextView, self)->_insertionPointRect

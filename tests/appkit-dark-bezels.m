@@ -10,6 +10,21 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
+// One pixel per point on any display: -bitmapImageRepForCachingDisplayInRect: sizes the bitmap in backing pixels
+// (twice the points with backing scale 2), and the checks below name pixels as points.
+static NSBitmapImageRep *bitmapRepOnePixelPerPoint(NSRect rect) {
+    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                   pixelsWide: (NSInteger) ceil(NSWidth(rect))
+                                                   pixelsHigh: (NSInteger) ceil(NSHeight(rect))
+                                                bitsPerSample: 8
+                                              samplesPerPixel: 4
+                                                     hasAlpha: YES
+                                                     isPlanar: NO
+                                               colorSpaceName: NSDeviceRGBColorSpace
+                                                  bytesPerRow: 0
+                                                 bitsPerPixel: 0] autorelease];
+}
+
 static int failures, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fprintf(stderr, "FAIL line %d: %s: ", __LINE__, #c); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); failures++; } } while (0)
 
@@ -56,7 +71,7 @@ static NSBitmapImageRep *render(NSWindow *window, NSView *view) {
     [window setContentSize: [box frame].size];
     [[window contentView] addSubview: box];
     [box displayIfNeeded];
-    NSBitmapImageRep *rep = [box bitmapImageRepForCachingDisplayInRect: [box bounds]];
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([box bounds]);
     [box cacheDisplayInRect: [box bounds] toBitmapImageRep: rep];
     [view removeFromSuperview];
     return rep;

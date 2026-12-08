@@ -100,9 +100,11 @@ static const NSModalResponse NSAlertThirdButtonReturn = 1002;
                     modalDelegate: (nullable id) delegate
                    didEndSelector: (nullable SEL) selector
                       contextInfo: (nullable void *) info;
+#if __BLOCKS__
 - (void) beginSheetModalForWindow: (NSWindow *) sheetWindow
                 completionHandler:
                         (void (^ _Nullable)(NSModalResponse returnCode)) handler;
+#endif /* __BLOCKS__ */
 - (NSModalResponse) runModal;
 
 @end

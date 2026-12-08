@@ -276,18 +276,11 @@ O2argb8u *O2ImageRead_BARG4444_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length);
 O2argb8u *O2ImageRead_RGBA2222_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length);
-O2argb8u *O2ImageRead_CMYK8888_to_argb8u(O2Image *self, int x, int y,
-                                         O2argb8u *span, int length);
 O2argb8u *O2ImageRead_I8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span,
                                    int length);
 
 O2argb32f *O2ImageRead_ANY_to_argb8u_to_argb32f(O2Image *self, int x, int y,
                                                 O2argb32f *span, int length);
-
-O2argb32f *O2ImageRead_argb32fLittle_to_argb32f(O2Image *self, int x, int y,
-                                                O2argb32f *span, int length);
-O2argb32f *O2ImageRead_argb32fBig_to_argb32f(O2Image *self, int x, int y,
-                                             O2argb32f *span, int length);
 
 O2argb8u *O2Image_read_argb8u(O2Image *self, int x, int y, O2argb8u *span,
                               int length);
