@@ -153,6 +153,7 @@ static void setCurrentInstantiatingStoryboard(NSStoryboard *storyboard) {
     return identifier == nil ? nil : [self instantiateControllerWithIdentifier: identifier];
 }
 
+#if __BLOCKS__
 // The creator variants (documented in Apple's public documentation as taking a block that receives the scene's
 // NSCoder and returns the controller, which a nil result leaves to the default initializer).
 // GUESS (not in the public documentation, not observed): a nil block is the plain method (the Swift declaration's
@@ -178,6 +179,7 @@ static void setCurrentInstantiatingStoryboard(NSStoryboard *storyboard) {
     [self _rejectCreator: block selector: _cmd];
     return [self instantiateControllerWithIdentifier: identifier];
 }
+#endif /* __BLOCKS__ */
 
 - (id) instantiateControllerWithIdentifier: (NSStoryboardSceneIdentifier) identifier {
     NSString *nibName = [[NS_EXTRA(NSStoryboard, self)->_info objectForKey: NSStoryboardNibNamesKey] objectForKey: identifier];

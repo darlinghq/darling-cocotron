@@ -69,6 +69,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_label release];
     [_menu release];
     [_toolTip release];
+    [_accessibilityLabel release];
     [super dealloc];
 }
 
@@ -106,6 +107,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSString *) toolTip {
     return _toolTip;
+}
+
+- (NSString *) accessibilityLabel {
+    return _accessibilityLabel;
 }
 
 - (CGFloat) width {
@@ -150,6 +155,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     toolTip = [toolTip copy];
     [_toolTip release];
     _toolTip = toolTip;
+}
+
+- (void) setAccessibilityLabel: (NSString *) label {
+    label = [label copy];
+    [_accessibilityLabel release];
+    _accessibilityLabel = label;
 }
 
 - (void) setWidth: (CGFloat) width {

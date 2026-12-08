@@ -85,6 +85,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 @protocol NSComboBoxCellDataSource <NSObject>
+@optional
+- (NSInteger) numberOfItemsInComboBoxCell: (NSComboBoxCell *) comboBoxCell;
+- (id) comboBoxCell: (NSComboBoxCell *) comboBoxCell objectValueForItemAtIndex: (NSInteger) index;
+- (NSUInteger) comboBoxCell: (NSComboBoxCell *) comboBoxCell indexOfItemWithStringValue: (NSString *) string;
 - (NSString *) comboBoxCell: (NSComboBoxCell *) cell
             completedString: (NSString *) string;
 @end

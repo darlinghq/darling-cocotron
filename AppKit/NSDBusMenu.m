@@ -622,6 +622,8 @@ static NSDictionary *findNode(NSDictionary *node, int identifier) {
             submenu];
 }
 
+static void refreshCallback(CFRunLoopTimerRef timer, void *info);
+
 - (void) menuChanged {
     if (_refreshTimer != NULL || _connection == NULL)
         return;

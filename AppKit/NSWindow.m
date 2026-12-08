@@ -45,6 +45,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSSheetContext.h>
 #import <AppKit/NSTextView.h>
+#import <AppKit/NSClipView.h>
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSToolbar.h>
@@ -194,6 +195,16 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (NSResponder *) _currentFirstResponder;
 - (void) _setCurrentFirstResponder: (NSResponder *) responder;
 
+- (BOOL) hasMainMenu;
+- (NSRect) _restoredFrameFromSavedFrame: (NSRect) saved;
+- (void) _sizeLimitsChanged;
+- (void) _updateMenuViewForFullScreen;
+- (BOOL) _participatesInTabbing;
+- (void) _titlebarVisibilityChanged;
+- (void) textInputFirstResponderChanged;
+- (BOOL) _hasEstablishedKeyViewLoop;
+- (void) _makeFirstResponder: (NSResponder *) responder selecting: (NSSelectionDirection) direction;
+- (void) _passKeyToFrontmostWindow;
 @end
 
 @interface NSApplication (private)
@@ -224,6 +235,37 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 // view of a third row whose extent overlaps only the second member of a row is not part of that row; the
 // subviews of a container are visited before the views that come after the container.
 // Test: appkit-window-recalculate-key-view-loop-order.m
+// Orders of the key view positions; equal ones keep their order in the array before the sort (the context).
+static NSComparisonResult keepOrder(id a, id b, NSArray *before) {
+    NSUInteger ia = [before indexOfObjectIdenticalTo: a], ib = [before indexOfObjectIdenticalTo: b];
+    return ia < ib ? NSOrderedAscending : (ia > ib ? NSOrderedDescending : NSOrderedSame);
+}
+
+static NSInteger compareTops(id a, id b, void *before) {
+    CGFloat top = NSMaxY(((_NSKeyViewPosition *) a)->_rect), otherTop = NSMaxY(((_NSKeyViewPosition *) b)->_rect);
+
+    return top > otherTop ? NSOrderedAscending : (top < otherTop ? NSOrderedDescending : keepOrder(a, b, before));
+}
+
+static NSInteger compareLefts(id a, id b, void *before) {
+    CGFloat left = NSMinX(((_NSKeyViewPosition *) a)->_rect), otherLeft = NSMinX(((_NSKeyViewPosition *) b)->_rect);
+
+    return left < otherLeft ? NSOrderedAscending : (left > otherLeft ? NSOrderedDescending : keepOrder(a, b, before));
+}
+
+// The view a control puts its field editor in while it is edited: the editor itself, or the clip view that holds it. The loop
+// does not visit it, so a loop calculated while a field is being edited links the field to the next one, as it does
+// otherwise. Black-box observation on macOS 10.14.4 (tier 2): a shown window that recalculates its loop automatically
+// and one that is asked with -recalculateKeyViewLoop link a field to the next field while it is the first responder, with
+// the editor inside it, and other subviews of a field (a plain view, a button) are visited. macOS 26.7.3 shows the same for
+// the automatic loop; its text fields also hold subviews of their own that an explicit recalculation visits.
+// Test: appkit-window-recalculate-key-view-loop-order.m (field editor case)
+static BOOL hostsFieldEditor(NSView *view) {
+    if ([view isKindOfClass: [NSClipView class]])
+        view = [(NSClipView *) view documentView];
+    return [view isKindOfClass: [NSText class]] && [(NSText *) view isFieldEditor];
+}
+
 + (void) addKeyViewPositionsWithView: (NSView *) view
                              toArray: (NSMutableArray *) array
 {
@@ -233,16 +275,12 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
                               autorelease]];
 
     for (NSView *child in [view subviews])
-        [remaining addObject: [[[_NSKeyViewPosition alloc] initWithView: child]
-                                      autorelease]];
+        if (!hostsFieldEditor(child))
+            [remaining addObject: [[[_NSKeyViewPosition alloc] initWithView: child]
+                                          autorelease]];
 
     // Highest first; the sort is stable for equal tops.
-    [remaining sortWithOptions: NSSortStable
-               usingComparator: ^NSComparisonResult(_NSKeyViewPosition *a, _NSKeyViewPosition *b) {
-                   CGFloat top = NSMaxY(a->_rect), otherTop = NSMaxY(b->_rect);
-
-                   return top > otherTop ? NSOrderedAscending : (top < otherTop ? NSOrderedDescending : NSOrderedSame);
-               }];
+    [remaining sortUsingFunction: compareTops context: [NSArray arrayWithArray: remaining]];
 
     while ([remaining count] > 0) {
         _NSKeyViewPosition *leader = [remaining objectAtIndex: 0];
@@ -254,12 +292,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
                  NSMaxY(candidate->_rect) > NSMinY(leader->_rect)))
                 [row addObject: candidate];
         [remaining removeObjectsInArray: row];
-        [row sortWithOptions: NSSortStable
-             usingComparator: ^NSComparisonResult(_NSKeyViewPosition *a, _NSKeyViewPosition *b) {
-                 CGFloat left = NSMinX(a->_rect), otherLeft = NSMinX(b->_rect);
-
-                 return left < otherLeft ? NSOrderedAscending : (left > otherLeft ? NSOrderedDescending : NSOrderedSame);
-             }];
+        [row sortUsingFunction: compareLefts context: [NSArray arrayWithArray: row]];
         for (_NSKeyViewPosition *position in row)
             [self addKeyViewPositionsWithView: position->_view toArray: array];
     }
@@ -285,11 +318,13 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 
 @end
 
+#if __BLOCKS__
 // Modal delegate that hands the return code of a sheet to a completion handler.
 @interface NSWindowSheetCompletion : NSObject {
     void (^_handler)(NSInteger returnCode);
 }
 @end
+#endif /* __BLOCKS__ */
 
 @interface NSView (NSWindowBackingProperties)
 - (void) _backingPropertiesDidChange;
@@ -300,15 +335,14 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 + (void) _updateContextsAttachedToWindow: (NSWindow *) window;
 @end
 
+#if __BLOCKS__
 @implementation NSWindowSheetCompletion
 
-#if __BLOCKS__
 - initWithHandler: (void (^)(NSInteger returnCode)) handler {
     if ((self = [super init]))
         _handler = [handler copy];
     return self;
 }
-#endif /* __BLOCKS__ */
 
 - (void) dealloc {
     [_handler release];
@@ -327,6 +361,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 }
 
 @end
+#endif /* __BLOCKS__ */
 
 // The dragging information handed to destinations by an in-process drag
 // (see -_dragImageInProcess:...).
@@ -3107,6 +3142,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return;
     NS_EXTRA(NSWindow, self)->_keyViewLoopPending = YES;
     [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+// QUIRK: private, not in any public header or documentation. A SwiftUI hosting view sends it to its window when it joins
+// the window's view hierarchy (seen at run time in a guest, with a flag argument that was YES). A window that does not
+// answer it makes that program abort. Black-box observation on macOS 26.7.3 (tier 2): a window answers it, and with
+// either flag a key view loop that was set by hand stays as it is, on a window that recalculates its loop automatically
+// or not, shown or not, also half a second of run loop time later; the call has no visible effect. So the message is
+// accepted and nothing is done: rebuilding the loop on YES (the reading the name suggests) is not what macOS does.
+// Test: tests/appkit-window-set-key-view-loop-needs-recalc.m
+- (void) _setKeyViewLoopNeedsRecalc: (BOOL) needsRecalc {
 }
 
 - (void) _flushKeyViewLoop {

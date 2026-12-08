@@ -58,6 +58,8 @@
 // windows are then created opaque straight away.
 static BOOL alphaSurfaceFailed;
 
+static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *event, void *info);
+
 // NSView replaces the user CTM whenever it locks focus, so the backing scale has to
 // live in the device transform, as WaylandDrawingContext does (see
 // AppKit/Wayland.backend/WaylandWindow.m): O2ContextSetCTM rebuilds the device
@@ -1043,12 +1045,26 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // later non-key orderFront would take focus.
     [_cgsWindow cancelToplevelKeyboardFocusRequest];
     _keyRequested = NO;
+#if __BLOCKS__
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
         if (self->_unmapPending)
             [self unmapNow];
     });
     CFRunLoopWakeUp(CFRunLoopGetMain());
+#else
+    [self performSelector: @selector(unmapIfPending)
+               withObject: nil
+               afterDelay: 0
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif /* __BLOCKS__ */
 }
+
+#if !__BLOCKS__
+- (void) unmapIfPending {
+    if (_unmapPending)
+        [self unmapNow];
+}
+#endif /* __BLOCKS__ */
 
 - (void) unmapNow {
     _unmapPending = NO;

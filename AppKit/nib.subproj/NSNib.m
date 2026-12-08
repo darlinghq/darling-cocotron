@@ -49,6 +49,10 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
              memcmp([data bytes], typedstream, sizeof(typedstream) - 1) == 0);
 }
 
+@interface NSNib ()
+- (BOOL) _instantiateWithNameTable;
+@end
+
 @implementation NSNib
 
 - initWithCoder: (NSCoder *) coder {

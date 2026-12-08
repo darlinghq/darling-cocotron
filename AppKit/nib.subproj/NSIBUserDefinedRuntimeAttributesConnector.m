@@ -26,7 +26,7 @@
 
 - (void) establishConnection {
     for (int i = 0; i < [_values count]; i++) {
-        [_object setValue: _values[i] forKeyPath: _keyPaths[i]];
+        [_object setValue: [_values objectAtIndex: i] forKeyPath: [_keyPaths objectAtIndex: i]];
     }
 }
 
@@ -34,23 +34,23 @@
     if (_object == original)
         [self setObject: replacement];
     for (int i = 0; i < [_values count]; i++) {
-        if (_values[i] == original)
-            _values[i] = replacement;
+        if ([_values objectAtIndex: i] == original)
+            [_values replaceObjectAtIndex: i withObject: replacement];
     }
 }
 
 - (void) setLabel: (NSString *) label {
-    _keyPaths[0] = label;
+    [_keyPaths replaceObjectAtIndex: 0 withObject: label];
 }
 - (NSString *) label {
-    return _keyPaths[0];
+    return [_keyPaths objectAtIndex: 0];
 }
 
 - (void) setDestination: (id) destination {
-    _values[0] = destination;
+    [_values setObject: destination atIndexedSubscript: 0];
 }
 - (id) destination {
-    return _values[0];
+    return [_values objectAtIndex: 0];
 }
 
 - (void) setSource: (id) source {
