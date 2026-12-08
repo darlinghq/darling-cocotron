@@ -8,7 +8,7 @@
 // CGBitmapContextCreate. Drawing accumulates coverage in the alpha channel: the context gets alpha, drawn
 // shapes add their alpha, and clearing leaves 0. Also: the context reports 8 bits per pixel, no color space
 // and the alpha-only bitmap info; selecting a font, setting the text drawing mode and measuring text
-// (CGContextShowTextAtPoint with an invisible drawing mode) work on it.
+// (CGContextShowTextAtPoint with an invisible drawing mode, which draws nothing) work on it.
 // Results as on macOS 26.7.3. Prints PASS/FAIL lines; exit status 1 on failure. No ARC.
 #import <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
@@ -67,6 +67,19 @@ int main(void) {
     CGContextShowTextAtPoint(bitmap, 2, 2, "Q", 1);
     CGPoint end = CGContextGetTextPosition(bitmap);
     expect(end.x > 2.0, "invisible text advances the text position");
+    int touched = 0;
+    for (int i = 0; i < W * H; ++i)
+        touched += data[i] != 0;
+    expect(touched == 0, "invisible text draws nothing");
+
+    // Filled text draws coverage, and advances by the same amount
+    CGContextSetTextDrawingMode(bitmap, kCGTextFill);
+    CGContextShowTextAtPoint(bitmap, 2, 2, "Q", 1);
+    touched = 0;
+    for (int i = 0; i < W * H; ++i)
+        touched += data[i] != 0;
+    expect(touched > 5, "filled text draws coverage");
+    expect(CGContextGetTextPosition(bitmap).x == end.x, "filled text advances like invisible text");
     CGContextRelease(bitmap);
     free(data);
     return failures ? 1 : 0;
