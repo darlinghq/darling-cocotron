@@ -189,6 +189,22 @@ int main(void)
         expect([closing tabbedWindows] == nil, "the closed window is on its own");
         [neighbour orderOut:nil];
 
+        // guess: a tab that leaves a shown group through addWindow: also leaves the remaining tab shown.
+        NSWindow *stay = makeWindow(), *leave = makeWindow(), *target = makeWindow();
+        NSWindowTabGroup *leaveGroup = [stay tabGroup];
+        [leaveGroup addWindow:leave];
+        [leave orderFront:nil];
+        [[target tabGroup] addWindow:leave];
+        expect([leaveGroup selectedWindow] == stay && [stay isVisible], "guess: the tab left in a shown group is shown when another leaves it");
+        [stay orderOut:nil];
+        [leave orderOut:nil];
+
+        // A group that was not shown shows nothing when it loses a tab.
+        NSWindow *quiet = makeWindow(), *quietOther = makeWindow();
+        [[quiet tabGroup] addWindow:quietOther];
+        [quiet close];
+        expect(![quietOther isVisible], "a hidden group shows nothing when it loses a tab");
+
         // A window announces that its tab group changed.
         NSWindow *watched = makeWindow(), *host = makeWindow();
         CountObserver *tabGroupObserver = [[CountObserver alloc] init];

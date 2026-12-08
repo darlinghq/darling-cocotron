@@ -212,10 +212,13 @@
     return NO;
 }
 
-// The one place a tab group touches window visibility: of a group with several
-// windows only the selected one is shown, and it is shown when the group was.
+// The one place a tab group touches window visibility: of a group only the
+// selected window is shown, and it is shown when the group was. A group left
+// with one window shows that window. GUESS: the documentation says nothing
+// about visibility; this matches the observed behaviour of tabbed windows,
+// where the remaining tab stays on screen when another tab leaves or closes.
 - (void) _showSelectedWindowIfGroupWasVisible: (BOOL) groupWasVisible {
-    if ([_windows count] < 2)
+    if ([_windows count] == 0)
         return;
     for (NSWindow *window in [NSArray arrayWithArray: _windows]) {
         if (window != _selectedWindow && [window isVisible])
