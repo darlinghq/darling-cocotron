@@ -47,7 +47,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
 // Legacy ObjC ABI (i386): instance size must stay 0x34, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
 // struct, never as an ivar.
-@interface NSDocument : NSObject {
+@interface NSDocument : NSObject <NSFilePresenter> {
     NS_LEGACY_IVAR_PAD(_NSDocumentReserved1, 44)
     NS_EXTRA_IVARS_BEGIN(NSDocument)
         NSMutableArray *_windowControllers;
@@ -68,6 +68,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         BOOL _displayNameReset;
         NSString *_duplicateBaseName; // the name a duplicate's copies are numbered from
         BOOL _removesAutosavedContents; // autosavedContentsFileURL is a temporary file of -duplicateAndReturnError:
+        NSOperationQueue *_presenterQueue; // made when first asked for: -presentedItemOperationQueue
     NS_EXTRA_IVARS_END(NSDocument)
 }
 

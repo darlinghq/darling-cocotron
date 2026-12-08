@@ -189,9 +189,30 @@ static int untitled_document_number = 0;
     [NS_EXTRA(NSDocument, self)->_activeEditors release];
     [NS_EXTRA(NSDocument, self)->_displayName release];
     [NS_EXTRA(NSDocument, self)->_duplicateBaseName release];
+    [NS_EXTRA(NSDocument, self)->_presenterQueue release];
 
     NS_EXTRA_FREE(NSDocument, self);
     [super dealloc];
+}
+
+// NSDocument conforms to NSFilePresenter (documented). The protocol requires these two; the other methods are
+// optional. QUIRK: the presented item is the document's file URL (nil for a document that has none). Not documented.
+// The queue is serial: the protocol says only that the presenter must provide one for its notifications.
+// Test: appkit-document-file-presenter
+- (NSURL *) presentedItemURL {
+    @synchronized(self) {
+        return [[NS_EXTRA(NSDocument, self)->_fileURL retain] autorelease];
+    }
+}
+
+- (NSOperationQueue *) presentedItemOperationQueue {
+    @synchronized(self) {
+        if (NS_EXTRA(NSDocument, self)->_presenterQueue == nil) {
+            NS_EXTRA(NSDocument, self)->_presenterQueue = [[NSOperationQueue alloc] init];
+            [NS_EXTRA(NSDocument, self)->_presenterQueue setMaxConcurrentOperationCount: 1];
+        }
+        return NS_EXTRA(NSDocument, self)->_presenterQueue;
+    }
 }
 
 - (NSURL *) autosavedContentsFileURL {
@@ -251,8 +272,11 @@ static int untitled_document_number = 0;
 
 - (void) setFileURL: (NSURL *) url {
     url = [url copy];
-    [NS_EXTRA(NSDocument, self)->_fileURL release];
-    NS_EXTRA(NSDocument, self)->_fileURL = url;
+    // A presenter's queue reads the URL through -presentedItemURL while this runs on the main thread.
+    @synchronized(self) {
+        [NS_EXTRA(NSDocument, self)->_fileURL release];
+        NS_EXTRA(NSDocument, self)->_fileURL = url;
+    }
     // QUIRK: assigning a file URL (or nil) discards a name given with
     // -setDisplayName:, so the name derived from the file shows again.
     // Not documented. Evidence: black-box observation on macOS 26.7.3 and
