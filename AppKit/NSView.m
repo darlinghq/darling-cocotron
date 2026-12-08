@@ -243,6 +243,15 @@ static void layoutInputsChanged(NSView *self);
 - (void) _dragImage: (NSImage *) image atWindowLocation: (NSPoint) location offset: (NSSize) offset event: (NSEvent *) event pasteboard: (NSPasteboard *) pasteboard source: (id) source slideBack: (BOOL) slideBack;
 @end
 
+// The view is the delegate of the backing layer it makes. The conformance is declared here and not by the public
+// header, which would have to import QuartzCore: its -frame (a CGRect) would then be what a message to an id
+// resolves to in code for the 32-bit slice, where NSRect and CGRect differ.
+@interface NSView (NSViewLayerDelegate) <CALayerDelegate>
+@end
+
+@implementation NSView (NSViewLayerDelegate)
+@end
+
 @implementation NSView
 
 // QUIRK: a new view needs its constraints updated and needs layout, so the first layout pass over it calls
