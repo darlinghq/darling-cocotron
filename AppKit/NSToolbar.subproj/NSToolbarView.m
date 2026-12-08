@@ -138,7 +138,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     if (single != nil)
         [centered addObject: single];
     for (NSUInteger i = 0; i < count; i++) {
-        if (visible[i] && [centered containsObject: [items[i] itemIdentifier]]) {
+        if (visible[i] && [centered containsObject: [[items objectAtIndex: i] itemIdentifier]]) {
             if (first < 0)
                 first = i;
             last = i;
@@ -160,7 +160,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
         if (isFlexible[i])
             give[i] = take[i] = frames[i].size.width;
         else
-            give[i] = MAX(0, frames[i].size.width - [items[i] constrainedSize].width);
+            give[i] = MAX(0, frames[i].size.width - [[items objectAtIndex: i] constrainedSize].width);
         if ((NSInteger) i < first) {
             leftWidth += frames[i].size.width;
             leftGive += give[i];
