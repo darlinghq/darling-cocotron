@@ -44,7 +44,10 @@ int main(void)
 
         NSArray *after = [fm availableFontFamilies];
         expect([after count] == [before count], @"converting the system font adds no family");
-        expect(![after containsObject:@"San"] && ![after containsObject:[system fontName]], @"no family is named after the system font");
+        // A font installation can list a family of that very name already (some do), which proves nothing about invention.
+        BOOL listedBefore = [before containsObject:[system fontName]];
+        expect(![after containsObject:@"San"] && (listedBefore || ![after containsObject:[system fontName]]),
+               @"no family is named after the system font");
         NSLog(@"appkit-font-manager-system-font: ok");
     [pool release];
     return 0;
