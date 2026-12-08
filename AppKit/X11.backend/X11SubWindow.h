@@ -18,6 +18,9 @@
     BOOL _syncsToDisplay;
     // The child windows Metal layers present to, by layer (not retained): Window values.
     NSMapTable *_metalWindows;
+    // All live X11 child Windows created for Metal layers, including detached ones
+    // awaiting deferred destruction after swapchain/VkSurfaceKHR teardown.
+    NSMutableSet *_ownedMetalWindows;
 }
 
 - initWithParentWindow: (X11Window *) parent frame: (CGRect) frame;
