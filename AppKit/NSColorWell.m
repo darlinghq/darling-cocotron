@@ -34,6 +34,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+// see +_exclusiveColorPanelOwner
+static NSColorWell *exclusiveColorPanelOwner;
+
 @implementation NSColorWell
 
 // Operated at once: the click that activates the window is delivered to it
@@ -256,8 +259,6 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
     if (_isActive)
         [[NSColorPanel sharedColorPanel] setShowsAlpha: supportsAlpha];
 }
-
-static NSColorWell *exclusiveColorPanelOwner;
 
 // The active popover-style well that has the color panel to itself, or nil. Wells that show the
 // color panel directly are not recorded (observed on macOS 26.7.3).

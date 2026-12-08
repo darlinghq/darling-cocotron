@@ -46,6 +46,10 @@ static NSString *substituteFamilyName(NSString *name) {
     return family;
 }
 
+static NSInteger compareDistances(id a, id b, void *context) {
+    return [[a objectForKey: @"distance"] compare: [b objectForKey: @"distance"]];
+}
+
 static NSArray *typefacesFromDescriptors(NSArray *descriptors) {
     NSMutableArray *faces = [NSMutableArray array];
     for (id descriptor in descriptors) {
@@ -89,9 +93,7 @@ static NSArray *typefacesFromDescriptors(NSArray *descriptors) {
                 face, @"face", [NSNumber numberWithLong: distance], @"distance", nil]];
         [face release];
     }
-    [faces sortUsingComparator: ^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        return [[a objectForKey: @"distance"] compare: [b objectForKey: @"distance"]];
-    }];
+    [faces sortUsingFunction: compareDistances context: NULL];
     NSMutableArray *result = [NSMutableArray array];
     for (NSDictionary *entry in faces)
         [result addObject: [entry objectForKey: @"face"]];

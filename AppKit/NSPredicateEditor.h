@@ -4,7 +4,8 @@
 @class NSArray;
 
 @interface NSPredicateEditor : NSRuleEditor {
-    NS_LEGACY_IVAR_PAD(_NSPredicateEditorReserved, 36)
+    // 36 bytes after NSRuleEditor on the legacy ABI: 32 reserved, 4 for the extras pointer
+    NS_LEGACY_IVAR_PAD(_NSPredicateEditorReserved, 32)
     NS_EXTRA_IVARS_BEGIN(NSPredicateEditor)
     NSArray *_rowTemplates;
     NS_EXTRA_IVARS_END(NSPredicateEditor)

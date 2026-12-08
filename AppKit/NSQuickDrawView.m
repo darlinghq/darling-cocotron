@@ -148,13 +148,7 @@ static void portFlushed(CFNotificationCenterRef center, void *observer,
     if ([NSThread isMainThread]) {
         [view _portFlushed: dirty];
     } else {
-        [view retain];
-        [dirty retain];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [view _portFlushed: dirty];
-            [dirty release];
-            [view release];
-        });
+        [view performSelectorOnMainThread: @selector(_portFlushed:) withObject: dirty waitUntilDone: NO];
     }
 }
 

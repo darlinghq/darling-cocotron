@@ -2,4 +2,4 @@
 
 NSString *const NSAffectedStoresErrorKey = @"NSAffectedStoresErrorKey";
 NSString *const NSAffectedObjectsErrorKey = @"NSAffectedObjectsErrorKey";
-NSString *const NSDetailedErrorsKey = @"NSDetailedErrorsKey";
+NSString *const NSDetailedErrorsKey = @"NSDetailedErrors";

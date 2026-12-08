@@ -27,6 +27,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/conversions.h>
 
+static void drawPattern(void *info, CGContextRef cgContext);
+static void releasePatternInfo(void *info);
+
 @implementation NSColor_CGColor
 
 - (NSColorType) type {

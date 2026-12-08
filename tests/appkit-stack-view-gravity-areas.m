@@ -360,19 +360,48 @@ static void test_fill_distributions(void)
 }
 
 // QUIRK: frames fall on whole pixels. See -[NSStackView _frameAlignedToPixels:].
+// A pixel is 1 / backingScaleFactor points, so the frames depend on the scale of the screen the window is on:
+// the observed frames (macOS 10.14.4 and 26.7.3 at scale 1) are the exact ones below rounded to whole points,
+// and at scale 2 they would be rounded to half points (the model of -_frameAlignedToPixels:; only scale 1 was
+// observed on macOS, scale 2 is checked on Darling only). The exact frames are the stack view's arithmetic: 300 points,
+// 3 gaps of 8 shared by 40:30:20:50 for the proportional fill, and 3 equal gaps of (300 - 140) / 3 for the
+// equal spacing. Each edge, also the bottom and top one, is rounded to the nearest pixel, as the observed frames are.
+static CGFloat pixelAligned(CGFloat edge, CGFloat scale) { return floor(edge * scale + 0.5) / scale; }
+
 static void test_quirk_pixel_aligned_frames(void)
 {
     NSStackViewDistribution distributions[] = { NSStackViewDistributionFillProportionally, NSStackViewDistributionEqualSpacing };
-    CGFloat frames[2][16] = {
+    // x and width of A B C D as exact values, then the frames observed at scale 1
+    CGFloat exact[2][8] = {
+        { 0, 276.0 * 40 / 140, 8 + 276.0 * 40 / 140, 276.0 * 30 / 140, 16 + 276.0 * 70 / 140, 276.0 * 20 / 140, 24 + 276.0 * 90 / 140, 276.0 * 50 / 140 },
+        { 0, 40, 40 + 160.0 / 3, 30, 70 + 2 * 160.0 / 3, 20, 250, 50 },
+    };
+    CGFloat observed[2][16] = {
         { 0, 5, 79, 20, 87, 5, 59, 20, 154, 10, 39, 10, 201, 5, 99, 20 },
         { 0, 5, 40, 20, 93, 5, 30, 20, 177, 10, 20, 10, 250, 5, 50, 20 },
     };
     for (int i = 0; i < 2; i++) {
         NSStackView *stack = framedStack(300, 30, NSUserInterfaceLayoutOrientationHorizontal);
         NSArray *views = fill(stack, @[ box(@"A", 40, 20), box(@"B", 30, 20), box(@"C", 20, 10), box(@"D", 50, 20) ], @[], @[]);
+        CGFloat scale = [[stack window] backingScaleFactor];
+        CGFloat frames[16];
 
+        if (scale < 1)
+            scale = 1;
+        for (int v = 0; v < 4; v++) {
+            CGFloat left = pixelAligned(exact[i][2 * v], scale), right = pixelAligned(exact[i][2 * v] + exact[i][2 * v + 1], scale);
+            frames[4 * v] = left;
+            CGFloat bottom = pixelAligned(observed[i][4 * v + 1], scale), top = pixelAligned(observed[i][4 * v + 1] + observed[i][4 * v + 3], scale);
+            frames[4 * v + 1] = bottom;
+            frames[4 * v + 2] = right - left;
+            frames[4 * v + 3] = top - bottom;
+            if (scale == 1)
+                CHECK(frames[4 * v] == observed[i][4 * v] && frames[4 * v + 2] == observed[i][4 * v + 2],
+                      "the rounded exact frames are the observed ones: view %d is {%g,%g}, observed {%g,%g}", v,
+                      frames[4 * v], frames[4 * v + 2], observed[i][4 * v], observed[i][4 * v + 2]);
+        }
         [stack setDistribution:distributions[i]];
-        expectFrames(views, frames[i], i ? "equal spacing of four views in 300 points" : "proportional fill of four views in 300 points");
+        expectFrames(views, frames, i ? "equal spacing of four views in 300 points" : "proportional fill of four views in 300 points");
     }
 }
 

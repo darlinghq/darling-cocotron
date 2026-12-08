@@ -48,7 +48,10 @@ NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey = @"label";
 
 @implementation NSDraggingItem
 
-@synthesize item = _item, draggingFrame = _draggingFrame, imageComponentsProvider = _imageComponentsProvider;
+@synthesize item = _item, draggingFrame = _draggingFrame;
+#if __BLOCKS__
+@synthesize imageComponentsProvider = _imageComponentsProvider;
+#endif /* __BLOCKS__ */
 
 - (instancetype) initWithPasteboardWriter: (id<NSPasteboardWriting>) pasteboardWriter {
     if ((self = [super init]))
@@ -63,7 +66,12 @@ NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey = @"label";
 }
 
 - (NSArray<NSDraggingImageComponent *> *) imageComponents {
+#if __BLOCKS__
     return _imageComponentsProvider != nil ? _imageComponentsProvider() : nil;
+#else
+    // without Blocks the instance variable holds the components that setDraggingFrame:contents: made
+    return _imageComponentsProvider;
+#endif
 }
 
 - (void) setDraggingFrame: (NSRect) frame contents: (id) contents {
@@ -75,9 +83,14 @@ NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey = @"label";
     [icon setContents: contents];
     [icon setFrame: NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     NSArray *components = [NSArray arrayWithObject: icon];
+#if __BLOCKS__
     [self setImageComponentsProvider: ^NSArray * {
         return components;
     }];
+#else
+    [_imageComponentsProvider release];
+    _imageComponentsProvider = [components retain];
+#endif
 }
 
 @end
