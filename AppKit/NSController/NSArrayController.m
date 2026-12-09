@@ -456,7 +456,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _flags.selectsInsertedObjects;
 }
 
+// QUIRK: the setters of the selection (-setSelectionIndexes:, -setSelectionIndex:, -addSelectionIndexes:,
+// -removeSelectionIndexes: and the -...SelectedObjects: ones) answer YES also when the selection stays as it is, or the
+// index is out of range. Not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: tests/appkit-controllers-init-and-archive.m (setSelectionIndex: on the selected index answers YES)
 - (BOOL) setSelectionIndexes: (NSIndexSet *) value {
+    [self _changeSelectionIndexes: value];
+    return YES;
+}
+
+// Sets the selection and answers whether it changed.
+- (BOOL) _changeSelectionIndexes: (NSIndexSet *) value {
 
     if (_flags.avoidsEmptySelection && [value count] == 0 &&
         [[self arrangedObjects] count]) {
@@ -486,7 +496,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) addSelectionIndexes: (NSIndexSet *) indices {
     if ([_selectionIndexes containsIndexes: indices] == YES) {
         // they already selected so the selection won't change
-        return NO;
+        return YES;
     }
 
     [self willChangeValueForKey: @"selectionIndexes"];
@@ -506,7 +516,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) removeSelectionIndexes: (NSIndexSet *) indices {
     if ([_selectionIndexes containsIndexes: indices] == NO) {
         // they already deselected so the selection won't change
-        return NO;
+        return YES;
     }
 
     [self willChangeValueForKey: @"selectionIndexes"];
@@ -770,7 +780,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     BOOL selectionChanged = NO;
     if (nextSelection != nil) {
-        selectionChanged = [self setSelectionIndexes: nextSelection];
+        selectionChanged = [self _changeSelectionIndexes: nextSelection];
     }
     if (!selectionChanged && oldCanSelectNext != [self canSelectNext]) {
         [self willChangeValueForKey: @"canSelectNext"];

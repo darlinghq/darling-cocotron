@@ -112,6 +112,11 @@ static void testArrayController(void)
            [[ac arrangedObjects] isEqualToArray: [NSArray arrayWithObject: @"x"]], "addObject inserts into content and arrangedObjects");
     expect([[ac selectionIndexes] isEqualToIndexSet: [NSIndexSet indexSetWithIndex: 0]] &&
            [[ac selectedObjects] isEqualToArray: [NSArray arrayWithObject: @"x"]], "addObject selects x");
+    // The selection setters answer YES also when nothing changes or the index is out of range (macOS 10.14.4 and 26.7.3).
+    expect([ac setSelectionIndex: 0] == YES, "setSelectionIndex: on the selected index answers YES");
+    expect([ac setSelectionIndexes: [NSIndexSet indexSetWithIndex: 0]] == YES, "setSelectionIndexes: with the same set answers YES");
+    expect([ac addSelectionIndexes: [NSIndexSet indexSetWithIndex: 0]] == YES, "addSelectionIndexes: of a selected index answers YES");
+    expect([ac removeSelectionIndexes: [NSIndexSet indexSetWithIndex: 5]] == YES, "removeSelectionIndexes: of an unselected index answers YES");
 
     [ac setContent: nil];
     [ac addObject: @"y"];
