@@ -411,7 +411,9 @@ static const char NSFontManagerEnabledKey;
     return _selectedFont;
 }
 
-- (void) _configureMenu: (NSMenu *) menu forFont: (NSFont *) font {
+- (void) _configureMenu: (NSMenu *) menu
+                forFont: (NSFont *) font
+             isMultiple: (BOOL) isMultiple {
     NSArray *items = [menu itemArray];
     int i, count = [items count];
 
@@ -419,11 +421,14 @@ static const char NSFontManagerEnabledKey;
         NSMenuItem *item = [items objectAtIndex: i];
 
         if ([item hasSubmenu])
-            [self _configureMenu: [item submenu] forFont: font];
+            [self _configureMenu: [item submenu]
+                         forFont: font
+                      isMultiple: isMultiple];
         else if (sel_isEqual([item action], @selector(addFontTrait:)) &&
                  [item target] == self) {
             unsigned tag = [item tag];
-            NSFontTraitMask traits = [self traitsOfFont: font];
+            // A mixed selection offers Bold/Italic rather than Unbold/Unitalic based on only the first run.
+            NSFontTraitMask traits = isMultiple ? 0 : [self traitsOfFont: font];
 
             if (tag & (NSItalicFontMask | NSUnitalicFontMask)) {
                 if (traits & NSItalicFontMask) {
@@ -473,7 +478,7 @@ static const char NSFontManagerEnabledKey;
     _isMultiple = flag;
 
     [[self fontPanel: NO] setPanelFont: font isMultiple: flag];
-    [self _configureMenu: [NSApp mainMenu] forFont: font];
+    [self _configureMenu: [NSApp mainMenu] forFont: font isMultiple: flag];
 }
 
 - (void) setSelectedAttributes: (NSDictionary *) attributes isMultiple: (BOOL) flag {
