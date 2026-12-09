@@ -132,28 +132,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) applyFontTraits: (NSFontTraitMask) traits range: (NSRange) range {
-    unsigned location = range.location;
-    unsigned limit = NSMaxRange(range);
+    if (range.length == 0)
+        return;
 
     [self beginEditing];
+
+    NSUInteger length = [self length];
+    if (range.location > length || range.length > length - range.location)
+        [NSException raise: NSRangeException
+                    format: @"%@: range %@ beyond length %lu",
+                            NSStringFromSelector(_cmd),
+                            NSStringFromRange(range),
+                            (unsigned long) length];
+
+    NSUInteger location = range.location;
+    NSUInteger limit = range.location + range.length;
 
     while (location < limit) {
         NSRange effectiveRange;
         NSMutableDictionary *attributes = [[[self
                 attributesAtIndex: location
                    effectiveRange: &effectiveRange] mutableCopy] autorelease];
+        effectiveRange = NSIntersectionRange(
+                effectiveRange, NSMakeRange(location, limit - location));
+        if (effectiveRange.length == 0)
+            break;
+
         NSFont *font = NSFontAttributeInDictionary(attributes);
 
         font = [[NSFontManager sharedFontManager] convertFont: font
                                                   toHaveTrait: traits];
-        [attributes setObject: font forKey: NSFontAttributeName];
-
-        if (effectiveRange.location < location) {
-            effectiveRange.length = NSMaxRange(effectiveRange) - location;
-            effectiveRange.location = location;
-        }
-        if (NSMaxRange(effectiveRange) > limit)
-            effectiveRange.length = limit - effectiveRange.location;
+        if (font != nil)
+            [attributes setObject: font forKey: NSFontAttributeName];
 
         [self setAttributes: attributes range: effectiveRange];
 
@@ -199,15 +209,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setBaseWritingDirection: (NSWritingDirection) direction
                            range: (NSRange) range
 {
-    NSUInteger end = NSMaxRange(range);
-    if (end > [self length])
+    [self beginEditing];
+
+    NSUInteger length = [self length];
+    if (range.location > length || range.length > length - range.location)
         [NSException raise: NSRangeException
                     format: @"%@: range %@ beyond length %lu",
                             NSStringFromSelector(_cmd),
                             NSStringFromRange(range),
-                            (unsigned long) [self length]];
+                            (unsigned long) length];
 
-    [self beginEditing];
+    NSUInteger end = range.location + range.length;
     NSUInteger location = range.location;
     while (location < end) {
         NSRange effectiveRange;
@@ -216,6 +228,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                    effectiveRange: &effectiveRange];
         effectiveRange = NSIntersectionRange(
                 effectiveRange, NSMakeRange(location, end - location));
+        if (effectiveRange.length == 0)
+            break;
         NSMutableParagraphStyle *changed =
                 [(style ? style : [NSParagraphStyle defaultParagraphStyle])
                         mutableCopy];
