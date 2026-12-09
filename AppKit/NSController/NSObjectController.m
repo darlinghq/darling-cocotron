@@ -206,7 +206,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    [_selection _detachController];
     [_selection release];
+    _selection = nil;
     [_objectClassName release];
     [_content release];
     [_observedKeys release];

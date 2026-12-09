@@ -26,12 +26,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSMutableDictionary *_cachedValues;
     id _observableSelection;
     NSMutableArray *_observationProxies;
+    NSMutableArray *_observedObjects;
+    NSMutableArray *_observedKeyPaths;
     id _cachedKeysForKVO;
     NSUInteger _respondingToSelectionChanges; // use to make sure we don't keep
                                               // talking to the controller while
                                               // it's making changes
 }
 - (id) initWithController: (id) cont;
+- (void) _detachController;
 - (void) controllerWillChange;
 
 - (void) controllerDidChange;

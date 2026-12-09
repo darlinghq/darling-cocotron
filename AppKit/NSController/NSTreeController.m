@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import "NSControllerSelectionProxy.h"
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTreeController.h>
 #import <AppKit/NSTreeNode.h>
@@ -282,8 +283,7 @@ static char ChildrenObservationContext;
 }
 
 - (void) dealloc {
-    // The selection proxy stops observing the selected objects when it goes, and asks this
-    // controller for them: release it while the tree state is still there.
+    [_selection _detachController];
     [_selection release];
     _selection = nil;
     [_childrenKeyPath release];
