@@ -4005,40 +4005,44 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     return [super undoManager];
 }
 
-- (BOOL) validateMenuItem: (NSMenuItem *) item {
-    if ([item action] == @selector(cut:))
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    // A nil item or one without an action is valid, as on macOS 10.14.4 and
+    // 26.7.3 (it falls through to the default answer, YES).
+    // Test: tests/appkit-textview-validate-ui-item.m
+    SEL action = [item action];
+    if (action == @selector(cut:))
         return NS_EXTRA(NSTextView, self)->_isEditable && [self selectedRange].length > 0;
-    else if ([item action] == @selector(copy:))
+    else if (action == @selector(copy:))
         return NS_EXTRA(NSTextView, self)->_isSelectable && [self selectedRange].length > 0;
-    else if ([item action] == @selector(paste:))
+    else if (action == @selector(paste:))
         return NS_EXTRA(NSTextView, self)->_isEditable;
-    else if ([item action] == @selector(selectAll:))
+    else if (action == @selector(selectAll:))
         // Enabled in a selectable view whether or not it holds text; disabled in one that is not selectable (observed on
         // macOS 26.1, mac probe p32-selectall-validation.m, run output sections 1, 3, 5 and 6: an empty plain view and an
         // empty field editor answer YES, a view that is neither editable nor selectable answers NO).
         // Test: appkit-textview-selection-commands, appkit-field-editor-select-all (empty_field)
         return NS_EXTRA(NSTextView, self)->_isSelectable;
-    else if ([item action] == @selector(undo:))
+    else if (action == @selector(undo:))
         return NS_EXTRA(NSTextView, self)->_allowsUndo ? [[self undoManager] canUndo] : NO;
-    else if ([item action] == @selector(redo:))
+    else if (action == @selector(redo:))
         return NS_EXTRA(NSTextView, self)->_allowsUndo ? [[self undoManager] canRedo] : NO;
-    else if ([item action] == @selector(orderFrontFindPanel:))
+    else if (action == @selector(orderFrontFindPanel:))
         return YES;
-    else if ([item action] == @selector(performFindPanelAction:)) {
+    else if (action == @selector(performFindPanelAction:)) {
         NSInteger tag = [item tag];
         if (tag == NSFindPanelActionSetFindString)
             return [self selectedRange].length > 0;
         return YES;
     }
-    else if ([item action] == @selector(toggleContinuousSpellChecking:)) {
-        [item setState: [self isContinuousSpellCheckingEnabled]];
+    else if (action == @selector(toggleContinuousSpellChecking:)) {
+        if ([(id) item respondsToSelector: @selector(setState:)])
+            [(NSMenuItem *) item setState: [self isContinuousSpellCheckingEnabled] ? NSOnState : NSOffState];
     }
 
     // The toggles show their state; they and the commands that change the text
     // or its attributes are only available in an editable view (observed on
     // macOS 10.14.4 and 26.7.3).
     // Test: appkit-textview-editing-api.m (validating menu items)
-    SEL action = [item action];
     if (action == @selector(toggleAutomaticQuoteSubstitution:) ||
         action == @selector(toggleAutomaticDashSubstitution:) ||
         action == @selector(toggleAutomaticLinkDetection:) ||
@@ -4064,7 +4068,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             on = [self smartInsertDeleteEnabled];
         else
             on = [self isGrammarCheckingEnabled];
-        [item setState: on ? NSOnState : NSOffState];
+        if ([(id) item respondsToSelector: @selector(setState:)])
+            [(NSMenuItem *) item setState: on ? NSOnState : NSOffState];
         return NS_EXTRA(NSTextView, self)->_isEditable;
     }
     if (action == @selector(turnOffKerning:) || action == @selector(tightenKerning:) ||
@@ -4077,6 +4082,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         action == @selector(pasteAsRichText:))
         return NS_EXTRA(NSTextView, self)->_isEditable;
     return YES;
+}
+
+- (BOOL) validateMenuItem: (NSMenuItem *) item {
+    return [self validateUserInterfaceItem: item];
 }
 
 - (void) orderFrontFindPanel: (id) sender {
