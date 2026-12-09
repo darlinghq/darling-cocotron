@@ -7,7 +7,8 @@
 @implementation NSDataAsset
 
 - (instancetype)init {
-    [self release];
+    // -init is unavailable: macOS 10.14.4 and 26.7.3 raise NSInvalidArgumentException for it.
+    [self doesNotRecognizeSelector: _cmd];
     return nil;
 }
 
@@ -19,7 +20,13 @@
     if ((self = [super init]) == nil)
         return nil;
 
-    if (name == nil || [name length] == 0) {
+    // A nil name raises NSInternalInconsistencyException on macOS 10.14.4 and 26.7.3; an empty name is just not found.
+    if (name == nil) {
+        [self release];
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"You cannot create an instance of NSDataAsset with a nil name."];
+    }
+    if ([name length] == 0) {
         [self release];
         return nil;
     }

@@ -251,9 +251,21 @@ int main(void) {
         CHECK([[NSDataAsset alloc] initWithName: @"nondata" bundle: bundle] == nil, "non-DATA rendition excluded");
         CHECK([[NSDataAsset alloc] initWithName: @"missing" bundle: bundle] == nil, "missing asset returns nil");
         CHECK([[NSDataAsset alloc] initWithName: @"" bundle: bundle] == nil, "empty name returns nil");
+        // macOS 10.14.4 and 26.7.3: a nil name raises NSInternalInconsistencyException, -init raises NSInvalidArgumentException.
         NSDataAssetName nilName = nil;
-        CHECK([[NSDataAsset alloc] initWithName: nilName bundle: bundle] == nil, "nil name returns nil");
-        CHECK([[NSDataAsset alloc] performSelector: @selector(init)] == nil, "bare init returns nil");
+        BOOL nilNameRaised = NO, initRaised = NO;
+        @try {
+            [[NSDataAsset alloc] initWithName: nilName bundle: bundle];
+        } @catch (NSException *e) {
+            nilNameRaised = [[e name] isEqualToString: NSInternalInconsistencyException];
+        }
+        CHECK(nilNameRaised, "nil name raises NSInternalInconsistencyException");
+        @try {
+            [[NSDataAsset alloc] performSelector: @selector(init)];
+        } @catch (NSException *e) {
+            initRaised = [[e name] isEqualToString: NSInvalidArgumentException];
+        }
+        CHECK(initRaised, "bare init raises NSInvalidArgumentException");
         CHECK([[NSDataAsset alloc] initWithName: @"greeting"] == nil, "missing from mainBundle returns nil");
 
         [fm removeItemAtPath: dir error: NULL];
