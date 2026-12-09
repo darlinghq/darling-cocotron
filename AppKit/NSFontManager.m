@@ -518,13 +518,15 @@ static const char NSFontManagerEnabledKey;
         font = [self convertFont: font toSize: [font pointSize] + 1];
         break;
 
-    case NSSizeDownFontAction: {
-        CGFloat ps = [font pointSize];
-        if (ps > 1) {
-            ps -= 1;
-        }
-        font = [self convertFont: font toSize: ps];
-    } break;
+    // QUIRK: Smaller takes one point off the size and does not stop at 1 point: a
+    // result of 0 or less is passed on and asks for the default size, 12 points,
+    // as +fontWithName:size: does, so a 1 point font becomes a 12 point one. The
+    // documentation does not describe the smallest size. Evidence: black-box
+    // observation on macOS 10.14.4 and 26.7.3 (tier 2), sizes 0.1 to 13.
+    // Test: tests/appkit-fontmanager-size-down.m
+    case NSSizeDownFontAction:
+        font = [self convertFont: font toSize: [font pointSize] - 1];
+        break;
 
     case NSHeavierFontAction:
         font = [self convertWeight: YES ofFont: font];
