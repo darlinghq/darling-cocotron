@@ -131,29 +131,44 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self fixAttributesInRange: range];
 }
 
+// An empty range does nothing and does not start an editing batch. Any other
+// range starts one, and a range whose end (computed as NSMaxRange does, which
+// wraps around) is beyond the string raises NSRangeException with the batch left
+// open (observed on macOS 10.14.4 and 26.7.3).
+// Test: tests/appkit-mutable-attributed-string-ranges.m
 - (void) applyFontTraits: (NSFontTraitMask) traits range: (NSRange) range {
-    unsigned location = range.location;
-    unsigned limit = NSMaxRange(range);
+    if (range.length == 0)
+        return;
 
     [self beginEditing];
+
+    NSUInteger length = [self length];
+    NSUInteger limit = NSMaxRange(range);
+    if (limit > length)
+        [NSException raise: NSRangeException
+                    format: @"%@: range %@ beyond length %lu",
+                            NSStringFromSelector(_cmd),
+                            NSStringFromRange(range),
+                            (unsigned long) length];
+
+    NSUInteger location = range.location;
 
     while (location < limit) {
         NSRange effectiveRange;
         NSMutableDictionary *attributes = [[[self
                 attributesAtIndex: location
                    effectiveRange: &effectiveRange] mutableCopy] autorelease];
+        effectiveRange = NSIntersectionRange(
+                effectiveRange, NSMakeRange(location, limit - location));
+        if (effectiveRange.length == 0)
+            break;
+
         NSFont *font = NSFontAttributeInDictionary(attributes);
 
         font = [[NSFontManager sharedFontManager] convertFont: font
                                                   toHaveTrait: traits];
-        [attributes setObject: font forKey: NSFontAttributeName];
-
-        if (effectiveRange.location < location) {
-            effectiveRange.length = NSMaxRange(effectiveRange) - location;
-            effectiveRange.location = location;
-        }
-        if (NSMaxRange(effectiveRange) > limit)
-            effectiveRange.length = limit - effectiveRange.location;
+        if (font != nil)
+            [attributes setObject: font forKey: NSFontAttributeName];
 
         [self setAttributes: attributes range: effectiveRange];
 
@@ -196,18 +211,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self endEditing];
 }
 
+// Range handling as for -applyFontTraits:range: above.
 - (void) setBaseWritingDirection: (NSWritingDirection) direction
                            range: (NSRange) range
 {
+    if (range.length == 0)
+        return;
+
+    [self beginEditing];
+
+    NSUInteger length = [self length];
     NSUInteger end = NSMaxRange(range);
-    if (end > [self length])
+    if (end > length)
         [NSException raise: NSRangeException
                     format: @"%@: range %@ beyond length %lu",
                             NSStringFromSelector(_cmd),
                             NSStringFromRange(range),
-                            (unsigned long) [self length]];
+                            (unsigned long) length];
 
-    [self beginEditing];
     NSUInteger location = range.location;
     while (location < end) {
         NSRange effectiveRange;
@@ -216,6 +237,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                    effectiveRange: &effectiveRange];
         effectiveRange = NSIntersectionRange(
                 effectiveRange, NSMakeRange(location, end - location));
+        if (effectiveRange.length == 0)
+            break;
         NSMutableParagraphStyle *changed =
                 [(style ? style : [NSParagraphStyle defaultParagraphStyle])
                         mutableCopy];
