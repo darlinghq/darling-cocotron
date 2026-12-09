@@ -71,15 +71,29 @@ static void runCase(Class parentClass) {
         CHECK_RECT([loose frame], NSMakeRect(10, 20, 525, 40));
     }
 
+    // A loose view holding a plain (autoresizing) subview also keeps its full frame across size and margin masks.
+    NSUInteger subMasks[] = {
+        NSViewWidthSizable | NSViewHeightSizable,
+        NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin,
+    };
+    for (int m = 0; m < 2; m++) {
+        NSView *looseWithSub = child(parent, [[[NSView alloc] initWithFrame: NSMakeRect(10, 20, 525, 40)] autorelease]);
+        NSView *sub = [[[NSView alloc] initWithFrame: NSMakeRect(2, 3, 10, 10)] autorelease];
+        [sub setAutoresizingMask: subMasks[m]];
+        [looseWithSub addSubview: sub];
+        [root layoutSubtreeIfNeeded];
+        CHECK_RECT([looseWithSub frame], NSMakeRect(10, 20, 525, 40));
+        [looseWithSub removeFromSuperview];
+    }
+
     // The position: leading and one vertical constraint (tier 2, P30 and P30b). The width stays what the view had. The height
     // stays when the vertical constraint names the origin edge (unflipped: bottom, flipped: top) and is solved, ending at 0,
     // for the other edge and the centre. Rows: P30b lines 2/4 (unflipped top), 8/10 (unflipped bottom), 14/16 (unflipped
     // centerY), 26/28 (flipped top), 32/34 (flipped bottom), 38/40 (flipped centerY), 22/46 (none), P30 line 21 (unflipped top).
     BOOL flipped = [parent isFlipped];
-    // Each kind bare, and the three kinds with a vertical constraint also holding a plain (autoresizing) subview, whose own
-    // constraints do not decide the height (tier 3: inferred, no probe has a subview in the view). Not "none" with a subview:
-    // the subview's constraints mention the view's origin, which this engine then solves instead of keeping (known, separate).
-    for (int round = 0; round < 7; round++) {
+    // Each kind bare and holding a plain (autoresizing) subview, whose own constraints are local to the parent and neither
+    // decide the height nor count as constraining the parent's origin (tier 3: inferred, no probe has a subview in the view).
+    for (int round = 0; round < 8; round++) {
         int kind = round % 4;
         BOOL withSubview = round >= 4;
         static const char *const kindNames[] = {"top", "bottom", "centerY", "none"};
