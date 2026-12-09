@@ -43,6 +43,10 @@ unsigned int kCGDisplayPixelWidth = 8200;
 const CFStringRef kCGDisplayProductNameKey = CFSTR("kCGDisplayProductNameKey");
 const CFStringRef kCGDisplayShowDuplicateLowResolutionModes = CFSTR("kCGDisplayShowDuplicateLowResolutionModes");
 
+// The IOKit flags of the display modes (see modeIOFlags).
+static NSUInteger defaultListedModeIndex(CGDirectDisplayID displayID, NSArray *modes, NSUInteger currentIndex);
+static NSDictionary *modeAddingIOFlags(NSDictionary *mode, BOOL isDefault);
+
 // The displays are the ones the window system connection of this process reports (see
 // -[CGSConnection createScreens]); CoreGraphics knows nothing of the frameworks above it.
 static CGSConnection *displayConnection(void) {
@@ -344,7 +348,14 @@ CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
 CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID displayId) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayId);
 
-    return (CGDisplayModeRef) [[screen currentModeDictionary] retain];
+    NSDictionary *current = [screen currentModeDictionary];
+    if (current == nil)
+        return NULL;
+    NSArray *modes = [screen modes];
+    // The current mode is the default one unless this process changed the display's mode.
+    NSUInteger index = [screen currentMode] >= 0 && (NSUInteger) [screen currentMode] < [modes count] ? (NSUInteger) [screen currentMode] : 0;
+    BOOL isDefault = [modes count] == 0 || index == defaultListedModeIndex(displayId, modes, index);
+    return (CGDisplayModeRef) [modeAddingIOFlags(current, isDefault) retain];
 }
 
 void CGDisplayModeRelease(CGDisplayModeRef mode) {
@@ -407,7 +418,15 @@ CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID displayIndex,
 {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayIndex);
 
-    return (CFArrayRef) [[screen modes] retain];
+    NSArray *modes = [screen modes];
+    if (modes == nil)
+        return NULL;
+    NSUInteger current = [screen currentMode] >= 0 && (NSUInteger) [screen currentMode] < [modes count] ? (NSUInteger) [screen currentMode] : 0;
+    NSUInteger defaultIndex = defaultListedModeIndex(displayIndex, modes, current);
+    NSMutableArray *flagged = [[NSMutableArray alloc] initWithCapacity: [modes count]];
+    for (NSUInteger i = 0; i < [modes count]; i++)
+        [flagged addObject: modeAddingIOFlags([modes objectAtIndex: i], i == defaultIndex)];
+    return (CFArrayRef) flagged;
 }
 
 double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display) {
@@ -716,17 +735,55 @@ CGError CGAssociateMouseAndMouseCursorPosition(boolean_t connected) {
 // format), BitsPerSample, SamplesPerPixel, the framebuffer's pixel size and
 // row size, the refresh rate (0 when the display reports none, as for flat
 // panels) and the mode's index in the list CGDisplayAvailableModes returns.
-// The IOKit flags of a mode that the backend does not describe: the modes of the list are the ones the display can be
-// set to, so they are valid and safe (kDisplayModeValidFlag | kDisplayModeSafeFlag of IOGraphicsTypes.h). A program that
-// looks at the flags to see whether a mode can be used (the key kCGDisplayIOFlags of the legacy mode dictionaries,
-// CGDisplayModeGetIOFlags) otherwise finds none.
-// Not observed on the original: this follows the public IOKit definitions of the flags (tier 5, inference), the key
-// being documented for the mode dictionaries. Test: tests/coregraphics-legacy-display.c (check 39).
-static NSNumber *defaultModeIOFlags(void) {
-    return [NSNumber numberWithUnsignedInt: kDisplayModeValidFlag | kDisplayModeSafeFlag];
+// The IOKit flags of a mode that the backend does not describe (the key kCGDisplayIOFlags of the legacy mode
+// dictionaries, CGDisplayModeGetIOFlags). The modes of the list are the ones the display can be set to, so every mode
+// gets kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeAlwaysShowFlag, and the display's default (native)
+// mode also kDisplayModeDefaultFlag (flag values of the public IOGraphicsTypes.h).
+// QUIRK: the flags of a display mode are not documented for these calls. Evidence: black-box observation on macOS 26.7.3
+// x86_64 (tier 2): the machine's only mode, which is also its current mode, reports 0xF (valid, safe, default, always
+// show). That says nothing about how the flags divide over several modes; that every mode is valid, safe and always
+// shown and that only the default mode carries the default flag is an inference (tier 5) from the flag definitions.
+// Test: tests/coregraphics-legacy-display.c (checks 39-43).
+static NSNumber *modeIOFlags(BOOL isDefault) {
+    uint32_t flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeAlwaysShowFlag;
+    if (isDefault)
+        flags |= kDisplayModeDefaultFlag;
+    return [NSNumber numberWithUnsignedInt: flags];
 }
 
-static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index) {
+static BOOL sameBackendMode(NSDictionary *a, NSDictionary *b);
+static NSMutableDictionary *gDisplayState;
+static NSObject *gDisplayStateLock;
+
+// The index of the display's default mode: the mode it had before this process changed it, else its current mode.
+static NSUInteger defaultListedModeIndex(CGDirectDisplayID displayID, NSArray *modes, NSUInteger currentIndex) {
+    NSDictionary *original = nil;
+    @synchronized(gDisplayStateLock) {
+        original = [[[gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: displayID]] objectForKey: @"original"] retain];
+    }
+    NSUInteger result = currentIndex;
+    if (original) {
+        for (NSUInteger i = 0; i < [modes count]; i++) {
+            if (sameBackendMode([modes objectAtIndex: i], original)) {
+                result = i;
+                break;
+            }
+        }
+        [original release];
+    }
+    return result;
+}
+
+// The mode with its flags, if the backend gave none.
+static NSDictionary *modeAddingIOFlags(NSDictionary *mode, BOOL isDefault) {
+    if ([mode objectForKey: (NSString *) kCGDisplayIOFlags] != nil)
+        return mode;
+    NSMutableDictionary *flagged = [NSMutableDictionary dictionaryWithDictionary: mode];
+    [flagged setObject: modeIOFlags(isDefault) forKey: (NSString *) kCGDisplayIOFlags];
+    return flagged;
+}
+
+static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, BOOL isDefault) {
     NSNumber *depthNumber = [mode objectForKey: @"Depth"];
     unsigned depth = depthNumber ? [depthNumber unsignedIntValue] : 24;
     unsigned bitsPerPixel = (depth == 24) ? 32 : depth;
@@ -750,7 +807,7 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index) 
     if ([legacy objectForKey: @"RefreshRate"] == nil)
         [legacy setObject: [NSNumber numberWithDouble: 0.0] forKey: (NSString *) kCGDisplayRefreshRate];
     if ([legacy objectForKey: (NSString *) kCGDisplayIOFlags] == nil)
-        [legacy setObject: defaultModeIOFlags() forKey: (NSString *) kCGDisplayIOFlags];
+        [legacy setObject: modeIOFlags(isDefault) forKey: (NSString *) kCGDisplayIOFlags];
     return legacy;
 }
 
@@ -780,17 +837,19 @@ static NSDictionary *legacyCurrentMode(CGDirectDisplayID displayID) {
     NSArray *modes = backendModesForDisplay(displayID, &index);
     if ([modes count] == 0)
         return nil;
-    return legacyModeDictionary([modes objectAtIndex: index], index);
+    return legacyModeDictionary([modes objectAtIndex: index], index, index == defaultListedModeIndex(displayID, modes, index));
 }
 
 // Dictionaries with the keys the legacy API documents; see legacyModeDictionary.
 CFArrayRef CGDisplayAvailableModes(CGDirectDisplayID displayIndex) {
-    NSArray *modes = backendModesForDisplay(displayIndex, NULL);
+    NSUInteger current = 0;
+    NSArray *modes = backendModesForDisplay(displayIndex, &current);
     if (!modes)
         return NULL;
+    NSUInteger defaultIndex = defaultListedModeIndex(displayIndex, modes, current);
     NSMutableArray *legacy = [NSMutableArray arrayWithCapacity: [modes count]];
     for (NSUInteger i = 0; i < [modes count]; i++)
-        [legacy addObject: legacyModeDictionary([modes objectAtIndex: i], i)];
+        [legacy addObject: legacyModeDictionary([modes objectAtIndex: i], i, i == defaultIndex)];
     return (CFArrayRef) legacy;
 }
 
@@ -829,13 +888,15 @@ CFDictionaryRef CGDisplayBestModeForParametersAndRefreshRate(
         CGDirectDisplayID display, size_t bitsPerPixel, size_t width,
         size_t height, CGRefreshRate refreshRate, boolean_t *exactMatch)
 {
-    NSArray *modes = backendModesForDisplay(display, NULL);
+    NSUInteger current = 0;
+    NSArray *modes = backendModesForDisplay(display, &current);
     if ([modes count] == 0)
         return NULL;
 
+    NSUInteger defaultIndex = defaultListedModeIndex(display, modes, current);
     NSMutableArray *legacy = [NSMutableArray arrayWithCapacity: [modes count]];
     for (NSUInteger i = 0; i < [modes count]; i++)
-        [legacy addObject: legacyModeDictionary([modes objectAtIndex: i], i)];
+        [legacy addObject: legacyModeDictionary([modes objectAtIndex: i], i, i == defaultIndex)];
 
     // Depth class.
     size_t chosenDepth = 0;
@@ -1274,7 +1335,7 @@ size_t CGDisplayModeGetPixelHeight(CGDisplayModeRef mode) {
 uint32_t CGDisplayModeGetIOFlags(CGDisplayModeRef mode) {
     NSDictionary *dict = (NSDictionary *) mode;
     NSNumber *flags = [dict valueForKey: @"IOFlags"];
-    return [flags ? flags : defaultModeIOFlags() unsignedIntValue];
+    return [flags ? flags : modeIOFlags(NO) unsignedIntValue];
 }
 
 boolean_t CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef mode) {
