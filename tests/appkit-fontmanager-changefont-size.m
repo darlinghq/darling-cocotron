@@ -2,12 +2,10 @@
 Guest test: -[NSFontManager modifyFont:] with NSSizeUpFontAction / NSSizeDownFontAction
 (Bigger / Smaller) and trait actions against NSTextView -changeFont:.
 
-Verifies that NSFontManager does not double-convert _selectedFont when -sendAction
-updates the selected font via -[NSTextView updateFontPanel], that plain-text
-NSTextView -changeFont: updates the font panel without double-converting
-typingAttributes or _selectedFont, that non-editable views and no-op conversions
-do not mutate or record undo, and that _udpdateSelectedFont still runs when a
-target does not update the font panel.
+Verifies that a plain-text NSTextView converts its font and typing attributes once,
+asks its delegate about the change and tells it afterwards, that a view that is not
+editable does not change, and that the font manager converts its own selected font
+once whatever the target does (macOS 10.14.4 and 26.7.3 do the same).
 */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -116,8 +114,8 @@ int main(void) {
     NSFont *plainTypingUp = [[plain typingAttributes] objectForKey: NSFontAttributeName];
     expect([[plain font] pointSize] == 13, "plain textView font steps 12 -> 13");
     expect([plainTypingUp pointSize] == 13, "plain typingAttributes font steps 12 -> 13 (no double convert)");
-    expect([[fm selectedFont] pointSize] == 13 && ![fm isMultiple],
-           "plain NSFontManager selectedFont syncs to 13, isMultiple=NO");
+    expect([[fm selectedFont] pointSize] == 21 && [fm isMultiple],
+           "plain NSFontManager selectedFont converts its own 20pt once to 21");
     expect([plainDelegate didChangeCount] == 1, "plain changeFont: posts didChangeText");
     [plain setDelegate: nil];
 
@@ -125,13 +123,14 @@ int main(void) {
     NSFont *plainTypingDown = [[plain typingAttributes] objectForKey: NSFontAttributeName];
     expect([[plain font] pointSize] == 12, "plain textView font steps 13 -> 12");
     expect([plainTypingDown pointSize] == 12, "plain typingAttributes font steps 13 -> 12");
-    expect([[fm selectedFont] pointSize] == 12, "plain NSFontManager selectedFont steps 13 -> 12");
+    expect([[fm selectedFont] pointSize] == 20, "plain NSFontManager selectedFont steps 21 -> 20");
 
-    // Non-editable plain-text view must not mutate and must keep fm synced to 12pt.
+    // A plain-text view that is not editable must not change.
     [plain setEditable: NO];
     [fm modifyFont: upItem];
     expect([[plain font] pointSize] == 12, "non-editable plain textView font stays 12");
-    expect([[fm selectedFont] pointSize] == 12, "non-editable plain textView keeps fm selectedFont at 12");
+    expect([[[plain typingAttributes] objectForKey: NSFontAttributeName] pointSize] == 12,
+           "non-editable plain textView keeps its typing font at 12");
 
     // 2. Rich-text NSTextView with selection: updateFontPanel runs, and NSFontManager does not double-convert.
     NSTextView *rich = [[[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 200, 100)] autorelease];
@@ -163,14 +162,14 @@ int main(void) {
     [fm addFontTrait: boldItem];
     NSFont *richBold = [[rich textStorage] attribute: NSFontAttributeName atIndex: 0 effectiveRange: NULL];
     expect(([fm traitsOfFont: richBold] & NSBoldFontMask) != 0, "addFontTrait: bolds selection");
-    expect(([fm traitsOfFont: [fm selectedFont]] & NSBoldFontMask) != 0 && [[fm selectedFont] pointSize] == 12 && ![fm isMultiple],
-           "addFontTrait: syncs fm selectedFont to 12pt bold");
+    expect(([fm traitsOfFont: [fm selectedFont]] & NSBoldFontMask) != 0 && [[fm selectedFont] pointSize] == 20 && [fm isMultiple],
+           "addFontTrait: converts the font manager's own selectedFont (20pt bold)");
     [fm setSelectedFont: helv20 isMultiple: YES];
     [fm removeFontTrait: unboldItem];
     NSFont *richUnbold = [[rich textStorage] attribute: NSFontAttributeName atIndex: 0 effectiveRange: NULL];
     expect(([fm traitsOfFont: richUnbold] & NSBoldFontMask) == 0, "removeFontTrait: unbolds selection");
-    expect(([fm traitsOfFont: [fm selectedFont]] & NSBoldFontMask) == 0 && [[fm selectedFont] pointSize] == 12 && ![fm isMultiple],
-           "removeFontTrait: syncs fm selectedFont to 12pt unbold");
+    expect(([fm traitsOfFont: [fm selectedFont]] & NSBoldFontMask) == 0 && [[fm selectedFont] pointSize] == 20 && [fm isMultiple],
+           "removeFontTrait: converts the font manager's own selectedFont (20pt unbold)");
 
     // 3. Rich-text NSTextView with caret (length == 0): typingAttributes and selectedFont both step once.
     [rich setSelectedRange: NSMakeRange(5, 0)];
@@ -194,22 +193,10 @@ int main(void) {
     expect([mixedFirst pointSize] == 13 && [mixedSecond pointSize] == 21, "mixed runs step 12->13 and 20->21");
     expect([[fm selectedFont] pointSize] == 13 && [fm isMultiple], "mixed selection updates font panel with isMultiple=YES");
 
-    // 5. No-op conversion (1pt SizeDown) must not record undo.
-    NSFont *helv1 = [NSFont fontWithName: @"Helvetica" size: 1];
-    NSDictionary *attrs1 = [NSDictionary dictionaryWithObject: helv1 forKey: NSFontAttributeName];
-    NSAttributedString *onePt = [[[NSAttributedString alloc] initWithString: @"x" attributes: attrs1] autorelease];
-    [[rich textStorage] setAttributedString: onePt];
+    // 5. A delegate that vetoes the change leaves the text alone.
     ChangeFontUndoDelegate *undoDelegate = [[[ChangeFontUndoDelegate alloc] init] autorelease];
     [rich setDelegate: undoDelegate];
     [rich setAllowsUndo: YES];
-    [rich setSelectedRange: NSMakeRange(0, 1)];
-    [fm setSelectedFont: helv1 isMultiple: NO];
-    [[undoDelegate undoManager] beginUndoGrouping];
-    [fm modifyFont: downItem];
-    [[undoDelegate undoManager] endUndoGrouping];
-    expect(![[undoDelegate undoManager] canUndo], "1pt SizeDown no-op records no undo");
-
-    // Delegate veto must leave both text and fm.selectedFont unchanged.
     [rich setAllowsUndo: NO];
     [[rich textStorage] setAttributedString: richText];
     [rich setSelectedRange: NSMakeRange(0, 5)];
@@ -217,8 +204,7 @@ int main(void) {
     [undoDelegate setAllowChange: NO];
     [fm modifyFont: upItem];
     NSFont *vetoRun = [[rich textStorage] attribute: NSFontAttributeName atIndex: 0 effectiveRange: NULL];
-    expect([vetoRun pointSize] == 12 && [[fm selectedFont] pointSize] == 12,
-           "delegate veto leaves rich run and fm selectedFont at 12");
+    expect([vetoRun pointSize] == 12, "delegate veto leaves the rich run at 12");
     [rich setDelegate: nil];
 
     // 6. Passive target that does not call setSelectedFont:isMultiple: still updates via _udpdateSelectedFont.

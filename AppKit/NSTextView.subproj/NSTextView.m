@@ -3219,10 +3219,14 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self scrollRectToVisible: rect];
 }
 
+// A change of the font in a plain view applies to the whole text and goes
+// through the delegate like any edit; a view that cannot be edited, or has no
+// editable range, changes nothing (macOS 10.14.4 and 26.7.3). The font
+// manager's own selected font is not touched here: it converts that itself.
+// Test: tests/appkit-fontmanager-changefont-size.m
 - (void) changeFont: sender {
     NSRange range = [self rangeForUserCharacterAttributeChange];
     if (range.location == NSNotFound) {
-        [self updateFontPanel];
         return;
     }
 
@@ -3237,7 +3241,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 [self didChangeText];
             }
         }
-        [self updateFontPanel];
         return;
     }
 
@@ -3246,7 +3249,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     // A caret has no text to change: only the typing attributes below.
     if (range.length > 0) {
         if (![self shouldChangeTextInRange: range replacementString: nil]) {
-            [self updateFontPanel];
             return;
         }
 
@@ -3283,7 +3285,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
             [self didChangeText];
         } else {
-            [self updateFontPanel];
             return;
         }
     }
@@ -3300,7 +3301,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             [self setTypingAttributes: attributes];
         }
     }
-    [self updateFontPanel];
 }
 
 // Aligns the paragraphs of the selection; plain text has one style for the whole text.
