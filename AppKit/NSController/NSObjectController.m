@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSControllerSelectionProxy.h"
 #import "NSObservationProxy.h"
 #import <AppKit/NSObjectController.h>
+#import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSSet.h>
@@ -58,16 +59,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (id) init {
-    if ((self = [super init])) {
-        _selection =
-                [[NSControllerSelectionProxy alloc] initWithController: self];
-    }
-    return self;
+    return [self initWithContent: nil];
 }
 
 - (id) initWithContent: (id) content {
     if ((self = [super init])) {
         _objectClassName = @"NSMutableDictionary";
+        _content = [content retain];
 
         _editable = YES;
         _automaticallyPreparesContent = NO;
@@ -109,7 +107,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return self;
     }
 
-    if ((self = [super init])) {
+    if ((self = [super initWithCoder: coder])) {
 
         _objectClassName =
                 [[coder decodeObjectForKey: @"NSObjectClassName"] copy];
@@ -125,6 +123,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 [[NSControllerSelectionProxy alloc] initWithController: self];
     }
     return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding]) {
+        if (_objectClassName != nil) {
+            [coder encodeObject: _objectClassName forKey: @"NSObjectClassName"];
+        }
+        if (_editable) {
+            [coder encodeBool: YES forKey: @"NSEditable"];
+        }
+        if (_automaticallyPreparesContent) {
+            [coder encodeBool: YES forKey: @"NSAutomaticallyPreparesContent"];
+        }
+    } else {
+        NSUnimplementedMethod();
+    }
 }
 
 - (void) prepareContent {
