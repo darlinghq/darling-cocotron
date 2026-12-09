@@ -1072,6 +1072,19 @@ CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position)
 {
     if (line == NULL)
         return kCFNotFound;
+    CFRange range = CTLineGetStringRange(line);
+    CFIndex end = range.location + range.length;
+    CFDictionaryRef dictionary = KTCoreTextObjectDictionary(line);
+    CFAttributedStringRef attributed = (dictionary != NULL)
+        ? (CFAttributedStringRef)CFDictionaryGetValue(dictionary, KTLineAttributedStringKey)
+        : NULL;
+    if (attributed != NULL) {
+        CFStringRef string = CFAttributedStringGetString(attributed);
+        while (end > range.location && isLineSeparator(CFStringGetCharacterAtIndex(string, end - 1)))
+            --end;
+    }
+    if (end <= range.location)
+        return range.location;
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     for (CFIndex runIndex = 0; runIndex < CFArrayGetCount(runs); ++runIndex) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);
@@ -1080,12 +1093,13 @@ CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position)
         const CFIndex *indices = CTRunGetStringIndicesPtr(run);
         CFIndex count = CTRunGetGlyphCount(run);
         for (CFIndex index = 0; index < count; ++index) {
+            if (indices[index] >= end)
+                return end;
             if (position.x < positions[index].x + advances[index].width / 2)
                 return indices[index];
         }
     }
-    CFRange range = CTLineGetStringRange(line);
-    return range.location + range.length;
+    return end;
 }
 
 CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex,
