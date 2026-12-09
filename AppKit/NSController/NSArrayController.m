@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSSet.h>
 #import <Foundation/NSSortDescriptor.h>
 #import <Foundation/NSString.h>
+#import <objc/runtime.h>
 
 /*
  * Implementation Notes
@@ -519,13 +520,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) canSelectNext {
-    id idxs = [[[self selectionIndexes] mutableCopy] autorelease];
-
-    if (idxs && [idxs lastIndex] < [[self arrangedObjects] count] - 1) {
-        return YES;
+    NSUInteger count = [[self arrangedObjects] count];
+    NSIndexSet *selection = [self selectionIndexes];
+    if ([selection count] == 0) {
+        return NO;
     }
+    NSUInteger last = [selection lastIndex];
 
-    return NO;
+    return count > 0 && last != NSNotFound && last < count - 1;
 }
 
 - (void) selectPrevious: (id) sender {
@@ -542,12 +544,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) canSelectPrevious {
-    id idxs = [[[self selectionIndexes] mutableCopy] autorelease];
-
-    if (idxs && [idxs firstIndex] > 0) {
-        return YES;
+    NSIndexSet *selection = [self selectionIndexes];
+    if ([selection count] == 0) {
+        return NO;
     }
-    return NO;
+    NSUInteger first = [selection firstIndex];
+
+    return first != NSNotFound && first > 0;
 }
 
 #pragma mark -
@@ -696,6 +699,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 
     [self removeObjectsAtArrangedObjectIndexes: [self selectionIndexes]];
+}
+
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    if (item == nil)
+        return NO;
+
+    SEL action = [item action];
+
+    if (action != NULL) {
+        if (sel_isEqual(action, @selector(insert:)))
+            return [self canInsert];
+        if (sel_isEqual(action, @selector(selectNext:)))
+            return [self canSelectNext];
+        if (sel_isEqual(action, @selector(selectPrevious:)))
+            return [self canSelectPrevious];
+    }
+
+    return [super validateUserInterfaceItem: item];
 }
 
 - (void) removeObject: (id) object {

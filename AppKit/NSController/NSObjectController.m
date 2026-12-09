@@ -18,11 +18,13 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSControllerSelectionProxy.h"
 #import "NSObservationProxy.h"
+#import <AppKit/NSMenuItem.h>
 #import <AppKit/NSObjectController.h>
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
+#import <objc/runtime.h>
 
 @interface NSObjectController (forward)
 - (void) _selectionWillChange;
@@ -219,6 +221,42 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) canRemove; {
     return [self isEditable] && [[self selectedObjects] count];
+}
+
+- (void) add: (id) sender {
+    if (![self canAdd])
+        return;
+
+    id object = [self newObject];
+    [self setContent: object];
+    [object release];
+}
+
+- (void) remove: (id) sender {
+    if (![self canRemove])
+        return;
+
+    [self setContent: nil];
+}
+
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    if (item == nil)
+        return NO;
+
+    SEL action = [item action];
+
+    if (action == NULL)
+        return NO;
+    if (sel_isEqual(action, @selector(add:)))
+        return [self canAdd];
+    if (sel_isEqual(action, @selector(remove:)))
+        return [self canRemove];
+
+    return NO;
+}
+
+- (BOOL) validateMenuItem: (NSMenuItem *) menuItem {
+    return [self validateUserInterfaceItem: menuItem];
 }
 
 - (BOOL) isEditable {
