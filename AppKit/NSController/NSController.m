@@ -85,7 +85,9 @@ BOOL NSIsControllerMarker(id object) {
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+    }
 }
 
 - (BOOL) commitEditing {
