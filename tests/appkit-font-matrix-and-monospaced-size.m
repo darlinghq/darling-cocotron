@@ -81,24 +81,29 @@ int main(void) {
     checkMatrixFont([NSFont fontWithName: @"Helvetica" matrix: nanMat],
                     NAN, nanMat, "fontWithName:matrix: {NAN,0,0,NAN,0,0}");
 
+    // The translation part of the matrix is dropped, and the point size is the
+    // vertical scale (macOS 10.14.4 and 26.7.3).
     const CGFloat transMat[6] = { 12, 0, 0, 12, 5, 6 };
+    const CGFloat transExpected[6] = { 12, 0, 0, 12, 0, 0 };
     checkMatrixFont([NSFont fontWithName: @"Helvetica" matrix: transMat],
-                    12, transMat, "fontWithName:matrix: {12,0,0,12,5,6}");
-
+                    12, transExpected, "fontWithName:matrix: {12,0,0,12,5,6} drops the translation");
+    const CGFloat nonUniform[6] = { 12, 0, 0, 24, 0, 0 };
+    checkMatrixFont([NSFont fontWithName: @"Helvetica" matrix: nonUniform],
+                    24, nonUniform, "fontWithName:matrix: {12,0,0,24,0,0} has size 24");
     // Ensure non-scalar matrix fonts did not pollute the size-only cache.
     const CGFloat twelveMat[6] = { 12, 0, 0, 12, 0, 0 };
     checkMatrixFont([NSFont fontWithName: @"Helvetica" size: 0],
                     12, twelveMat, "fontWithName:size: 0 still cached as 12");
-
+    // A nil name gives nil and does not raise (macOS 10.14.4 and 26.7.3).
     BOOL raised = NO;
+    NSFont *nilNameFont = (NSFont *) 1;
     NSString *nilName = nil;
     @try {
-        [NSFont fontWithName: nilName matrix: idLiteral];
+        nilNameFont = [NSFont fontWithName: nilName matrix: idLiteral];
     } @catch (NSException *ex) {
-        raised = [[ex name] isEqualToString: NSInvalidArgumentException];
+        raised = YES;
     }
-    expect(raised, "fontWithName:nil matrix: raises NSInvalidArgumentException");
-
+    expect(!raised && nilNameFont == nil, "fontWithName:nil matrix: returns nil");
     NSFont *fnNan = [NSFont fontWithName: @"Helvetica" size: NAN];
     expect(fnNan != nil && [fnNan pointSize] == 12, "fontWithName:size:NAN -> 12");
     NSFont *sysNan = [NSFont systemFontOfSize: NAN];
