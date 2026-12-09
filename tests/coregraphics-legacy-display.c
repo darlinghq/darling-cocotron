@@ -130,6 +130,18 @@ int main(void) {
     CGPaletteRelease(palette);
     CHECK(38, CGPaletteCreateWithDisplay(display) == NULL);
 
+    // Every mode of the legacy list carries the IOKit flags, and a mode that the display can be set to is valid and safe
+    // (kDisplayModeValidFlag 1, kDisplayModeSafeFlag 2); CGDisplayModeGetIOFlags of the modern API agrees.
+    for (CFIndex i = 0; i < CFArrayGetCount(modes); i++) {
+        long flags = number(CFArrayGetValueAtIndex(modes, i), kCGDisplayIOFlags, &found);
+        CHECK(39, found && (flags & 3) == 3);
+    }
+    CFArrayRef all = CGDisplayCopyAllDisplayModes(display, NULL);
+    CHECK(40, all != NULL && CFArrayGetCount(all) >= 1);
+    for (CFIndex i = 0; i < CFArrayGetCount(all); i++)
+        CHECK(41, (CGDisplayModeGetIOFlags((CGDisplayModeRef) CFArrayGetValueAtIndex(all, i)) & 3) == 3);
+    CFRelease(all);
+
     printf("PASS\n");
     return 0;
 }

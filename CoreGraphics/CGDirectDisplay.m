@@ -716,6 +716,16 @@ CGError CGAssociateMouseAndMouseCursorPosition(boolean_t connected) {
 // format), BitsPerSample, SamplesPerPixel, the framebuffer's pixel size and
 // row size, the refresh rate (0 when the display reports none, as for flat
 // panels) and the mode's index in the list CGDisplayAvailableModes returns.
+// The IOKit flags of a mode that the backend does not describe: the modes of the list are the ones the display can be
+// set to, so they are valid and safe (kDisplayModeValidFlag | kDisplayModeSafeFlag of IOGraphicsTypes.h). A program that
+// looks at the flags to see whether a mode can be used (the key kCGDisplayIOFlags of the legacy mode dictionaries,
+// CGDisplayModeGetIOFlags) otherwise finds none.
+// Not observed on the original: this follows the public IOKit definitions of the flags (tier 5, inference), the key
+// being documented for the mode dictionaries. Test: tests/coregraphics-legacy-display.c (check 39).
+static NSNumber *defaultModeIOFlags(void) {
+    return [NSNumber numberWithUnsignedInt: kDisplayModeValidFlag | kDisplayModeSafeFlag];
+}
+
 static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index) {
     NSNumber *depthNumber = [mode objectForKey: @"Depth"];
     unsigned depth = depthNumber ? [depthNumber unsignedIntValue] : 24;
@@ -739,6 +749,8 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index) 
     [legacy setObject: [NSNumber numberWithUnsignedInt: (unsigned) index] forKey: (NSString *) kCGDisplayMode];
     if ([legacy objectForKey: @"RefreshRate"] == nil)
         [legacy setObject: [NSNumber numberWithDouble: 0.0] forKey: (NSString *) kCGDisplayRefreshRate];
+    if ([legacy objectForKey: (NSString *) kCGDisplayIOFlags] == nil)
+        [legacy setObject: defaultModeIOFlags() forKey: (NSString *) kCGDisplayIOFlags];
     return legacy;
 }
 
@@ -1261,7 +1273,8 @@ size_t CGDisplayModeGetPixelHeight(CGDisplayModeRef mode) {
 
 uint32_t CGDisplayModeGetIOFlags(CGDisplayModeRef mode) {
     NSDictionary *dict = (NSDictionary *) mode;
-    return [[dict valueForKey: @"IOFlags"] unsignedIntValue];
+    NSNumber *flags = [dict valueForKey: @"IOFlags"];
+    return [flags ? flags : defaultModeIOFlags() unsignedIntValue];
 }
 
 boolean_t CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef mode) {
