@@ -95,11 +95,14 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
 + fontDescriptorWithName: (NSString *) name
                   matrix: (NSAffineTransform *) matrix
 {
+    // A nil name gives a descriptor without attributes, as on macOS 10.14.4
+    // and 26.7.3 (test: tests/appkit-font-descriptor-size-number.m).
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-    if (name != nil)
+    if (name != nil) {
         [attributes setObject: name forKey: NSFontNameAttribute];
-    if (matrix != nil)
-        [attributes setObject: matrix forKey: NSFontMatrixAttribute];
+        if (matrix != nil)
+            [attributes setObject: matrix forKey: NSFontMatrixAttribute];
+    }
 
     return [[[self allocWithZone: NULL] initWithFontAttributes: attributes]
             autorelease];
@@ -107,10 +110,11 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
 
 + fontDescriptorWithName: (NSString *) name size: (CGFloat) pointSize {
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-    if (name != nil)
+    if (name != nil) {
         [attributes setObject: name forKey: NSFontNameAttribute];
-    [attributes setObject: [NSNumber numberWithDouble: pointSize]
-                   forKey: NSFontSizeAttribute];
+        [attributes setObject: [NSNumber numberWithDouble: pointSize]
+                       forKey: NSFontSizeAttribute];
+    }
 
     return [[[self allocWithZone: NULL] initWithFontAttributes: attributes]
             autorelease];

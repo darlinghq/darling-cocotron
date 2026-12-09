@@ -3,9 +3,9 @@
 //
 // +[NSFontDescriptor fontDescriptorWithName:size:] and -fontDescriptorWithSize:
 // store NSFontSizeAttribute as an NSNumber (not an NSString) preserving CGFloat
-// precision, +fontDescriptorWithName:size: and +fontDescriptorWithName:matrix:
-// preserve attributes when name is nil, and CTFontCreateWithFontDescriptor
-// reads the descriptor's size.
+// precision, a nil name gives a descriptor without attributes in both
+// +fontDescriptorWithName:size: and +fontDescriptorWithName:matrix:, and
+// CTFontCreateWithFontDescriptor reads the descriptor's size.
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #include <math.h>
@@ -42,15 +42,11 @@ int main(void) {
     CHECK(fabs([sizeAttr doubleValue] - 17.3) < eps);
     CHECK(fabs((double) [named pointSize] - 17.3) < eps);
 
+    // A nil name gives a descriptor without attributes (macOS 10.14.4 and 26.7.3).
     NSFontDescriptor *nameless =
             [NSFontDescriptor fontDescriptorWithName: nil size: 17.3];
-    id namelessSizeAttr = [nameless objectForKey: NSFontSizeAttribute];
     CHECK(nameless != nil);
-    CHECK([nameless objectForKey: NSFontNameAttribute] == nil);
-    CHECK(namelessSizeAttr != nil);
-    CHECK([namelessSizeAttr isKindOfClass: [NSNumber class]]);
-    CHECK(fabs([namelessSizeAttr doubleValue] - 17.3) < eps);
-    CHECK(fabs((double) [nameless pointSize] - 17.3) < eps);
+    CHECK([[nameless fontAttributes] count] == 0);
 
     NSFontDescriptor *resized = [namedExact fontDescriptorWithSize: 17.3];
     id resizedAttr = [resized objectForKey: NSFontSizeAttribute];
@@ -64,10 +60,10 @@ int main(void) {
     NSFontDescriptor *namelessMatrix =
             [NSFontDescriptor fontDescriptorWithName: nil matrix: matrix];
     CHECK(namelessMatrix != nil);
-    CHECK([namelessMatrix objectForKey: NSFontNameAttribute] == nil);
-    CHECK([namelessMatrix matrix] != nil);
-    CHECK([[namelessMatrix objectForKey: NSFontMatrixAttribute]
-            isEqual: matrix]);
+    CHECK([[namelessMatrix fontAttributes] count] == 0);
+    NSFontDescriptor *namedMatrix =
+            [NSFontDescriptor fontDescriptorWithName: @"Helvetica" matrix: matrix];
+    CHECK([[namedMatrix objectForKey: NSFontMatrixAttribute] isEqual: matrix]);
 
     CTFontRef ctNamed = CTFontCreateWithFontDescriptor(
             (CTFontDescriptorRef) named, 0.0, NULL);
@@ -75,14 +71,6 @@ int main(void) {
     if (ctNamed != NULL) {
         CHECK(fabs((double) CTFontGetSize(ctNamed) - 17.3) < eps);
         CFRelease(ctNamed);
-    }
-
-    CTFontRef ctNameless = CTFontCreateWithFontDescriptor(
-            (CTFontDescriptorRef) nameless, 0.0, NULL);
-    CHECK(ctNameless != NULL);
-    if (ctNameless != NULL) {
-        CHECK(fabs((double) CTFontGetSize(ctNameless) - 17.3) < eps);
-        CFRelease(ctNameless);
     }
 
     [pool release];
