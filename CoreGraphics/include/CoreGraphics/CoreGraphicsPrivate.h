@@ -497,6 +497,13 @@ extern bool CGFloatIsValid(CGFloat value);
 extern size_t CGBitmapGetAlignedBytesPerRow(size_t bytesPerRow);
 COREGRAPHICS_EXPORT bool CGImageGetHeadroom(CGImageRef image, float *headroom);
 
+// The pixels of a display for a program that draws into the screen (see CGDisplayBaseAddress). The layer above, QuickDraw,
+// tells the framebuffer its depth (8, 16 or 32 bits per pixel; 0 for the display's own) and, at 8 bits, the colors of the
+// table of its screen device (count entries of 0x00RRGGBB, at most 256). Nothing of the host display changes. Both give
+// kCGErrorNoneAvailable for a program that was linked against SDK 10.6 or later.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel);
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32_t *rgb, uint32_t count);
+
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
 // poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set
 // where CGEventSourceKeyState() is true for the key code n. The same answer as 256 questions, for the price of one.

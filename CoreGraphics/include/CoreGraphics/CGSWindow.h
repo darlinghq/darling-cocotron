@@ -137,6 +137,9 @@ typedef enum {
 	kCGSToplevelKindPopupMenu,
 	kCGSToplevelKindTooltip,
 	kCGSToplevelKindDock,          // a panel of the desktop: on every desktop, above the windows
+	// The background of the desktop: on every desktop, below all windows, without a frame, not taking the focus. Where the
+	// window system has no such role the window is an ordinary toplevel.
+	kCGSToplevelKindDesktop,
 } CGSToplevelKind;
 
 typedef struct {

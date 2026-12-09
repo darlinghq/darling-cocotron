@@ -1880,6 +1880,7 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
 		case kCGSToplevelKindPopupMenu: windowType = "_NET_WM_WINDOW_TYPE_POPUP_MENU"; break;
 		case kCGSToplevelKindTooltip: windowType = "_NET_WM_WINDOW_TYPE_TOOLTIP"; break;
 		case kCGSToplevelKindDock: windowType = "_NET_WM_WINDOW_TYPE_DOCK"; break;
+		case kCGSToplevelKindDesktop: windowType = "_NET_WM_WINDOW_TYPE_DESKTOP"; break;
 		case kCGSToplevelKindNormal: break;
 	}
 	long windowTypeAtom = (long) XInternAtom(_display, windowType, False);
