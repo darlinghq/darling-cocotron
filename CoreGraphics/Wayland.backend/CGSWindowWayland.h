@@ -43,7 +43,10 @@
 #define CGSWINDOWWAYLAND_H
 
 #import <CoreGraphics/CGSWindow.h>
+#import "WaylandLibrary.h"
+#ifdef WAYLAND_HAS_IOSURFACE
 #import <IOSurface/IOSurfaceRef.h>
+#endif
 #import "CGSConnectionWayland.h"
 
 @class CGSSurfaceWayland, WaylandColorManager;
@@ -58,7 +61,9 @@ struct CGSWaylandPresentBuffer {
     struct wl_proxy *buffer;
     void *data;           // wl_shm mapping; NULL for a dma-buf buffer
     size_t size;
+#ifdef WAYLAND_HAS_IOSURFACE
     IOSurfaceRef surface; // the dma-buf's memory, retained while the buffer lives; NULL for wl_shm
+#endif
     int32_t width, height;
     uint32_t format;      // wl_shm format, used to reuse a matching buffer
     BOOL busy;            // attached and not yet released by the compositor

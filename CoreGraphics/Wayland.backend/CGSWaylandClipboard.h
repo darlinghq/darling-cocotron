@@ -41,7 +41,9 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
     NSUInteger _selectionGeneration;
     uint32_t _changeSerial; // Serial of the input that made the pending change; 0 if none.
     BOOL _owned, _needsPublish, _publishQueued, _publishing;
+#ifdef __BLOCKS__
     void (^_hostChangeHandler)(void);
+#endif
     id<CGSSelectionSource> _delegateSource;
 }
 
@@ -58,7 +60,13 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 // The data an offer gives for a MIME type, read from a pipe the offer's owner writes to: nil when it has none, does not
 // answer in a few seconds or is larger than the transfer limit. The caller keeps handling the window system's events
 // while it waits; the read ends as soon as valid answers NO.
-- (NSData *) readFromOffer: (struct wl_proxy *) offer mime: (NSString *) mime whileValid: (BOOL (^)(void)) valid;
+// `valid` is asked with `context`.
+- (NSData *) readFromOffer: (struct wl_proxy *) offer
+                      mime: (NSString *) mime
+                 whileValid: (BOOL (*)(void *)) valid
+                    context: (void *) context;
+// Whether the selection is still the one of that generation (see -readFromOffer:mime:whileValid:context:).
+- (BOOL) selectionGenerationIs: (NSUInteger) generation;
 - (void) handleEvent: (uint32_t) opcode
                 kind: (CGSWaylandObjectKind) kind
                proxy: (struct wl_proxy *) proxy

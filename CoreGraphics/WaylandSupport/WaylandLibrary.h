@@ -24,10 +24,17 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <wayland-client-core.h>
 #include <wayland-cursor.h>
 #include <wayland-egl-core.h>
 #include <xkbcommon/xkbcommon.h>
+
+// IOSurface is of Mac OS X 10.6, and a PowerPC process has none: its window buffers are wl_shm ones, without the dma-buf
+// buffers over an IOSurface the other architectures can present with.
+#if !defined(__ppc__) && !defined(__ppc64__)
+#define WAYLAND_HAS_IOSURFACE 1
+#endif
 
 // libwayland-client, libwayland-cursor and libxkbcommon are Linux libraries. They are
 // loaded with dlopen() when the Wayland backend is selected, so the bundle has no
@@ -151,5 +158,17 @@ int WaylandCreateAnonymousFile(size_t size);
 // match `length`, or when shared memory is unavailable. The caller owns the buffer (wl_buffer.destroy).
 struct wl_proxy *WaylandCreateARGBBuffer(struct wl_proxy *shm, const void *pixels, size_t length,
                                          int32_t width, int32_t height);
+
+// Word `index` of the data of a wl_array that holds 32-bit integers (the keys a keyboard has down, the states of a
+// toplevel). The compositor writes the array in the byte order of the host, which is little-endian; a big-endian client
+// (ppc) reads it swapped. The data may not be aligned for a 32-bit load.
+static inline uint32_t WaylandArrayWord(const struct wl_array *array, size_t index) {
+    uint32_t word;
+    memcpy(&word, (const char *) array->data + index * sizeof(word), sizeof(word));
+#if defined(__BIG_ENDIAN__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+    word = __builtin_bswap32(word);
+#endif
+    return word;
+}
 
 #endif

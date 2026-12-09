@@ -185,7 +185,8 @@ typedef enum {
     // when it was.
     uint32_t _inputSerial;
     CFAbsoluteTime _inputSerialTime;
-    // Blocks to run once the events read are dispatched (see -performAfterDispatch:).
+    // The work to run once the events read are dispatched (see -performAfterDispatch:): blocks, and deferred calls
+    // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
     BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
     // pointer-warp-v1, when the compositor offers it: CGWarpMouseCursorPosition() sends a warp request
@@ -199,7 +200,9 @@ typedef enum {
     uint32_t _cursorShapeManagerName, _fractionalScaleManagerName, _viewporterName;
     // IOPM assertions: the queue that asks IOKit about them, the notify(3) token of their change
     // notification, and whether this process holds one that keeps the display awake.
+#if __BLOCKS__
     dispatch_queue_t _assertionsQueue;
+#endif
     int _assertionsNotifyToken;
     BOOL _assertionsNotifyRegistered, _displaySleepPrevented;
     // The registered global hot keys (CGSWaylandHotKeyEntry), guarded by @synchronized(self).
@@ -214,6 +217,11 @@ typedef enum {
     // libnotify registration for requests to activate this process' windows.
     BOOL _activationRegistered;
     int _activationNotifyToken;
+#if !__BLOCKS__
+    // Without libdispatch the notification arrives as a message on a Mach port, which the main run loop serves.
+    CFMachPortRef _activationPort;
+    CFRunLoopSourceRef _activationSource;
+#endif
 }
 
 - (void) flush;
@@ -232,7 +240,13 @@ typedef enum {
 // Runs the block after the events the connection has read are dispatched: not inside a listener of the
 // compositor's events, where a request that waits for the compositor would nest in the dispatch. Blocks queued by
 // those blocks wait for the next pass. Main thread.
+#if __BLOCKS__
 - (void) performAfterDispatch: (void (^)(void)) block;
+#endif
+// The same for the call [target action: object]  (or [target action: object other: other] for an action that takes two
+// arguments, which is chosen by the number of colons of the action); the arguments are retained until it runs. This is the
+// form of code that cannot use a block.
+- (void) performAfterDispatchTarget: (id) target action: (SEL) action object: (id) object other: (id) other;
 // A toplevel of another client (or of this process) became the activated one, as the compositor lists them. When
 // this process has no window and no keyboard focus, the focus has gone to another client.
 - (void) foreignToplevelActivated;

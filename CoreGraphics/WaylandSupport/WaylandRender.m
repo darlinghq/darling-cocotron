@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#ifdef WAYLAND_HAS_IOSURFACE
 // Private interface between IOSurface.framework and the GPU APIs that use its memory directly.
 // The declaration is local so the backends need no extra header search path; its layout must stay
 // in step with src/frameworks/IOSurface/include/IOSurface/IOSurfacePriv.h.
@@ -29,6 +30,7 @@ typedef struct {
 } WaylandRenderDMABuf;
 extern bool _IOSurfaceGetDMABuf(IOSurfaceRef surface, size_t planeIndex,
                                 WaylandRenderDMABuf *buffer);
+#endif
 
 // The small part of the Linux DRM syncobj ABI used here. The ioctl numbers are encoded locally so
 // the backends build even where the DRM headers are absent.
@@ -611,6 +613,7 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     return NO;
 }
 
+#ifdef WAYLAND_HAS_IOSURFACE
 - (struct wl_proxy *) newBufferForIOSurface: (IOSurfaceRef) surface
                                      format: (uint32_t) format
                                    modifier: (uint64_t) modifier
@@ -679,6 +682,7 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     [_params setObject: Key(buffer) forKey: Key(params)];
     return buffer;
 }
+#endif
 
 - (void) bufferDestroyed: (struct wl_proxy *) buffer {
     if (buffer == NULL)

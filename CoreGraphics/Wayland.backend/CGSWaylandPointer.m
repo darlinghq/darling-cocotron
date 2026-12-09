@@ -49,6 +49,7 @@ enum {
 // notch of a wheel is this many of them, which is also what a source's pixels per line is by default
 // (CGEventSourceSetPixelsPerLine), so that a line delta and a pixel delta of the same movement agree.
 @interface CGSWaylandPointer ()
+- (CGPoint) globalLocationOfSurface: (struct wl_proxy *) surface point: (CGPoint) point;
 - (void) destroyPinch;
 - (void) destroyHold;
 - (void) endHoldWithPhase: (int64_t) phase;
