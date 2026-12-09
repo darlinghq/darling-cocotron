@@ -358,6 +358,7 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 
 + (NSFont *) monospacedSystemFontOfSize: (CGFloat) size
                                  weight: (NSFontWeight) weight {
+    size = sizeOrDefault(size, [self systemFontSize]);
     NSFont *font = [self userFixedPitchFontOfSize: size];
     if (font == nil || fabs(weight - NSFontWeightRegular) < 1e-6)
         return font;
@@ -554,15 +555,16 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     return realFont;
 }
 
-- initWithName: (NSString *) name size: (CGFloat) size {
+- (id) _initWithName: (NSString *) name
+                size: (CGFloat) size
+              matrix: (const CGFloat *) matrix
+            ctMatrix: (CGAffineTransform *) ctMatrix
+              cached: (BOOL) cached
+{
     _name = [name copy];
     _pointSize = size;
-    NS_EXTRA(NSFont, self)->_matrix[0] = _pointSize;
-    NS_EXTRA(NSFont, self)->_matrix[1] = 0;
-    NS_EXTRA(NSFont, self)->_matrix[2] = 0;
-    NS_EXTRA(NSFont, self)->_matrix[3] = _pointSize;
-    NS_EXTRA(NSFont, self)->_matrix[4] = 0;
-    NS_EXTRA(NSFont, self)->_matrix[5] = 0;
+    for (NSInteger i = 0; i < 6; i++)
+        NS_EXTRA(NSFont, self)->_matrix[i] = matrix[i];
 
     if ([_name isEqualToString: @"Symbol"])
         NS_EXTRA(NSFont, self)->_encoding = NSSymbolStringEncoding;
@@ -572,8 +574,9 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     NS_EXTRA(NSFont, self)->_cgFont = CGFontCreateWithFontName((CFStringRef) _name);
     if (NS_EXTRA(NSFont, self)->_cgFont) {
         NS_EXTRA(NSFont, self)->_ctFont = CTFontCreateWithGraphicsFont(
-                NS_EXTRA(NSFont, self)->_cgFont, _pointSize, NULL, NULL);
-        [[self class] addFontToCache: self];
+                NS_EXTRA(NSFont, self)->_cgFont, _pointSize, ctMatrix, NULL);
+        if (cached)
+            [[self class] addFontToCache: self];
         O2FontLog(@"name: %@ _cgFont: %@ _ctFont: %@", name, NS_EXTRA(NSFont, self)->_cgFont,
                   NS_EXTRA(NSFont, self)->_ctFont);
     } else {
@@ -581,6 +584,32 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
         self = nil;
     }
     return self;
+}
+
+- (id) initWithName: (NSString *) name size: (CGFloat) size {
+    const CGFloat matrix[6] = { size, 0, 0, size, 0, 0 };
+    return [self _initWithName: name size: size matrix: matrix ctMatrix: NULL cached: YES];
+}
+
+// The point size of a font made from a matrix is its vertical scale, matrix[3],
+// and the translation part of the matrix is not kept (observed on macOS 10.14.4
+// and 26.7.3; test: tests/appkit-font-matrix-and-monospaced-size.m).
+- (id) initWithName: (NSString *) name matrix: (const CGFloat *) matrix {
+    CGFloat stored[6] = { matrix[0], matrix[1], matrix[2], matrix[3], 0, 0 };
+    CGFloat size = matrix[3];
+    // CoreText applies the transform on top of the size, so hand it the
+    // matrix relative to the size.
+    CGAffineTransform ctMatrix = CGAffineTransformIdentity;
+    BOOL scaled = isfinite(size) && size != 0 && isfinite(matrix[0]) &&
+                  isfinite(matrix[1]) && isfinite(matrix[2]);
+    if (scaled)
+        ctMatrix = CGAffineTransformMake(matrix[0] / size, matrix[1] / size,
+                                         matrix[2] / size, 1, 0, 0);
+    return [self _initWithName: name
+                          size: size
+                        matrix: stored
+                      ctMatrix: scaled ? &ctMatrix : NULL
+                        cached: NO];
 }
 
 - (void) dealloc {
@@ -622,7 +651,18 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 }
 
 + (NSFont *) fontWithName: (NSString *) name matrix: (const CGFloat *) matrix {
-    return [self fontWithName: name size: matrix[0]];
+    static const CGFloat identity[6] = { 1, 0, 0, 1, 0, 0 };
+
+    // A nil name gives nil, not an exception (macOS 10.14.4 and 26.7.3).
+    if (name == nil)
+        return nil;
+
+    const CGFloat *m = (matrix != NULL) ? matrix : identity;
+    if (m[3] > 0 && m[0] == m[3] && m[1] == 0 && m[2] == 0)
+        return [self fontWithName: name size: m[3]];
+
+    name = [O2Font postscriptNameForFontName: name];
+    return [[[NSFont alloc] initWithName: name matrix: m] autorelease];
 }
 
 // A size of 0 or less asks for the descriptor's size, and for the default
