@@ -61,4 +61,89 @@ static inline int32_t WaylandCursorWireScale(int32_t width, int32_t height, int3
         if (width % k == 0 && height % k == 0) return k;
     return 1;
 }
+
+// Tracks the minimum EGL swapchain backbuffer dimensions and committed wp_viewport
+// crop so unsetViewportSource(-1) is only armed across resizes while a smaller
+// pre-resize backbuffer can still swap, rather than on every steady-state frame.
+typedef struct WaylandSwapchainViewportTracker {
+    int32_t targetWidth, targetHeight;
+    int32_t minWidth, minHeight;
+    uint8_t stableSwaps;
+    uint8_t sourceUnsetPending;
+    uint8_t hasCommittedViewport;
+    int32_t committedSrcX, committedSrcY, committedSrcW, committedSrcH;
+    int32_t committedDestW, committedDestH;
+    int32_t committedMaxX, committedMaxY;
+} WaylandSwapchainViewportTracker;
+
+static inline void WaylandViewportTrackerInit(WaylandSwapchainViewportTracker *t,
+                                              int32_t initialW, int32_t initialH) {
+    *t = (WaylandSwapchainViewportTracker){
+        .targetWidth = initialW,
+        .targetHeight = initialH,
+        .minWidth = initialW,
+        .minHeight = initialH,
+    };
+}
+
+static inline int32_t WaylandViewportTrackerFixedCeil64(int64_t fixed) {
+    if (fixed <= 0) return 0;
+    int64_t pixels = (fixed + 255) >> 8;
+    return pixels > INT32_MAX ? INT32_MAX : (int32_t)pixels;
+}
+
+static inline int WaylandViewportTrackerNeedsUnset(const WaylandSwapchainViewportTracker *t) {
+    return t->hasCommittedViewport &&
+        (t->committedMaxX > t->minWidth || t->committedMaxY > t->minHeight);
+}
+
+static inline int WaylandViewportTrackerOnResize(WaylandSwapchainViewportTracker *t,
+                                                 int32_t width, int32_t height) {
+    if (width != t->targetWidth || height != t->targetHeight) {
+        t->targetWidth = width;
+        t->targetHeight = height;
+        t->stableSwaps = 0;
+    }
+    if (t->minWidth == 0 || width < t->minWidth) t->minWidth = width;
+    if (t->minHeight == 0 || height < t->minHeight) t->minHeight = height;
+    return !t->sourceUnsetPending && WaylandViewportTrackerNeedsUnset(t);
+}
+
+static inline void WaylandViewportTrackerOnFlush(
+    WaylandSwapchainViewportTracker *t, int32_t attachedW, int32_t attachedH,
+    int32_t srcX, int32_t srcY, int32_t srcW, int32_t srcH,
+    int32_t destW, int32_t destH, int surfaceStatePending,
+    int *needsViewportCommit, int *needsTrailingUnset) {
+    if (t->minWidth == 0 || attachedW < t->minWidth) t->minWidth = attachedW;
+    if (t->minHeight == 0 || attachedH < t->minHeight) t->minHeight = attachedH;
+    if (attachedW == t->targetWidth && attachedH == t->targetHeight) {
+        if (t->stableSwaps < 4) t->stableSwaps++;
+        if (t->stableSwaps >= 4) {
+            t->minWidth = attachedW;
+            t->minHeight = attachedH;
+        }
+    } else {
+        t->stableSwaps = 0;
+    }
+    int sameGeom = t->hasCommittedViewport &&
+        t->committedSrcX == srcX && t->committedSrcY == srcY &&
+        t->committedSrcW == srcW && t->committedSrcH == srcH &&
+        t->committedDestW == destW && t->committedDestH == destH;
+    *needsViewportCommit = t->sourceUnsetPending || !sameGeom || surfaceStatePending;
+    t->sourceUnsetPending = 0;
+    t->hasCommittedViewport = 1;
+    t->committedSrcX = srcX;
+    t->committedSrcY = srcY;
+    t->committedSrcW = srcW;
+    t->committedSrcH = srcH;
+    t->committedDestW = destW;
+    t->committedDestH = destH;
+    t->committedMaxX = WaylandViewportTrackerFixedCeil64((int64_t)srcX + (int64_t)srcW);
+    t->committedMaxY = WaylandViewportTrackerFixedCeil64((int64_t)srcY + (int64_t)srcH);
+    *needsTrailingUnset = WaylandViewportTrackerNeedsUnset(t);
+}
+
+static inline void WaylandViewportTrackerMarkUnset(WaylandSwapchainViewportTracker *t) {
+    t->sourceUnsetPending = 1;
+}
 #endif

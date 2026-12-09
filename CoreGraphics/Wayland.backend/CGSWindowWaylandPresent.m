@@ -192,8 +192,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 - (void) commitToplevelStateChanges {
     if (!_ui || _surface == NULL || !_shown || _role == CGSWaylandRoleNone || !_uiConfigureApplied)
         return;
-    union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [self commitUISurface];
     [_waylandConnection flush];
 }
 
@@ -452,8 +451,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 
     // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
     buffer->explicitSync = [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
-    union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [self commitUISurface];
     buffer->busy = YES;
     _uiBackingPending = NO;
     _uiBackingDamage = CGRectNull;

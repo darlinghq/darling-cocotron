@@ -162,6 +162,7 @@ typedef enum {
 - (void) updateSubwindows;
 - (void) scheduleSubwindowRedraw;
 - (void) stackSubwindows;
+- (void) commitParentSurface: (struct wl_proxy *) parentSurface;
 - (BOOL) isInvalidated;
 - (BOOL) isMapped;
 - (BOOL) isFullyTransparent;

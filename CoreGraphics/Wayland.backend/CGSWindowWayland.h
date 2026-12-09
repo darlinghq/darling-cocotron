@@ -48,6 +48,11 @@
 
 @class CGSSurfaceWayland, WaylandColorManager;
 
+@protocol CGSWaylandSurfaceCommitObserver <NSObject>
+- (id) willCommitParentSurface;
+- (void) didCommitParentSurface: (id) token;
+@end
+
 // One of the two reusable buffers a UI layer window presents its backing with (see CGSWindowWaylandPresent.m).
 struct CGSWaylandPresentBuffer {
     struct wl_proxy *buffer;
@@ -183,6 +188,7 @@ typedef enum {
     // Fullscreen: what was asked for, what the compositor said, and whether a change waits for its answer.
     BOOL _uiFullscreenRequested, _uiFullscreen, _uiFullscreenSettling;
     NSUInteger _uiSettleToken;
+    id<CGSWaylandSurfaceCommitObserver> _surfaceCommitObserver; // not retained
 }
 
 - (instancetype) initToplevelWithAttributes: (const CGSToplevelAttributes *) attributes
@@ -274,6 +280,8 @@ typedef enum {
 - (void) alphaModifierAvailable;
 // The opacity the window lists in CGWindowListCopyWindowInfo().
 - (CGFloat) listedAlpha;
+- (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer;
+- (void) commitUISurface;
 
 @end
 

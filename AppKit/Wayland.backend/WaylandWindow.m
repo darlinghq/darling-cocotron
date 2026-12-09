@@ -125,6 +125,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return nil;
     }
     [_cgsWindow setToplevelEventProc: WaylandWindowToplevelEvent info: self];
+    [(CGSWindowWayland *) _cgsWindow setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) self];
 
     [_display windowCreated: self];
     return self;
@@ -139,6 +140,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self invalidate];
     [self destroySurface];
     // CoreGraphics destroys the window system's window, with the surface.
+    [(CGSWindowWayland *) _cgsWindow setSurfaceCommitObserver: nil];
     [_cgsWindow setToplevelEventProc: NULL info: NULL];
     [_inputMethod invalidate];
     [_inputMethod release];
@@ -455,6 +457,46 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         }
         below = [child stackMetalSurfacesAbove: below];
     }
+}
+// Drain any subwindow whose off-thread swap left a pending flush or unset viewport crop
+// before committing the parent surface, then re-arm trailing unsets afterward.
+- (NSArray *) preparePendingSubwindowsFlushingStackIfNeeded: (BOOL) restack {
+    NSMutableArray *pendingUnsets = nil;
+    BOOL anyFlushed = NO;
+    for (NSValue *value in [[_subwindows copy] autorelease]) {
+        WaylandSubWindow *child = [value pointerValue];
+        BOOL childNeedsUnset = NO;
+        if ([child flushPendingBeforeParentCommitNeedTrailingUnset: &childNeedsUnset]) {
+            anyFlushed = YES;
+            if (childNeedsUnset) {
+                if (!pendingUnsets)
+                    pendingUnsets = [NSMutableArray array];
+                [pendingUnsets addObject: child];
+            }
+        }
+    }
+    if (restack && anyFlushed)
+        [self stackSubwindows];
+    return pendingUnsets;
+}
+- (void) completeSubwindowsAfterParentCommit: (NSArray *) pendingUnsets {
+    for (WaylandSubWindow *child in pendingUnsets)
+        [child completeAfterParentCommit: YES];
+}
+- (id) willCommitParentSurface {
+    return [self preparePendingSubwindowsFlushingStackIfNeeded: YES];
+}
+- (void) didCommitParentSurface: (id) token {
+    [self completeSubwindowsAfterParentCommit: (NSArray *) token];
+}
+- (void) commitParentSurface: (struct wl_proxy *) parentSurface {
+    if (!parentSurface)
+        return;
+    NSArray *pendingUnsets = [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
+    [self stackSubwindows];
+    union wl_argument none[] = {{.o = NULL}};
+    WaylandMarshal(parentSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [self completeSubwindowsAfterParentCommit: pendingUnsets];
 }
 - (void) updateSubwindows {
     for (NSValue *value in _subwindows)
