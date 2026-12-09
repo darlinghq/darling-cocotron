@@ -1025,23 +1025,34 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
     if (ownsStorage)
         [storage retain];
 
-    if (layoutManager != nil && newContainer != nil) {
+    if (layoutManager != nil) {
         NSUInteger index = [[layoutManager textContainers] indexOfObjectIdenticalTo: old];
-        if (index != NSNotFound) {
-            [layoutManager insertTextContainer: newContainer atIndex: index];
-            [layoutManager removeTextContainerAtIndex: index + 1];
-        } else {
-            [layoutManager addTextContainer: newContainer];
+        if (newContainer != nil) {
+            if (index != NSNotFound) {
+                [layoutManager insertTextContainer: newContainer atIndex: index];
+                [layoutManager removeTextContainerAtIndex: index + 1];
+            } else {
+                [layoutManager addTextContainer: newContainer];
+            }
+        } else if (index != NSNotFound) {
+            [layoutManager removeTextContainerAtIndex: index];
         }
     }
 
     [old setTextView: nil];
     [old setLayoutManager: nil];
-    [newContainer setTextView: self];
+    if (newContainer != nil)
+        [newContainer setTextView: self];
+    else
+        [self setTextContainer: nil];
 
     if (ownsStorage) {
-        NS_EXTRA(NSTextView, self)->_textStorage = storage;
-        NS_EXTRA(NSTextView, self)->_ownsTextStorage = YES;
+        if (storage != nil && [[newContainer layoutManager] textStorage] == storage) {
+            NS_EXTRA(NSTextView, self)->_textStorage = storage;
+            NS_EXTRA(NSTextView, self)->_ownsTextStorage = YES;
+        } else {
+            [storage release];
+        }
     }
     [self invalidateTextContainerOrigin];
 }
