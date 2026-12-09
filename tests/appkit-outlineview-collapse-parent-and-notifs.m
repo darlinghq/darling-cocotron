@@ -205,7 +205,8 @@ int main(void)
     [ov collapseItem:p1];
     expect([[ov selectedRowIndexes] isEqualToIndexSet:[NSIndexSet indexSetWithIndex:3]],
            "collapsing p1 selects collapsed parent row 3 when allowsEmptySelection is NO");
-    expect([obs selChanged] == 1, "collapsing p1 posts SelectionDidChange once");
+    // macOS 26.7.3 posts one SelectionDidChange here, 10.14.4 posts two (one while the rows go, one for the parent).
+    expect([obs selChanged] >= 1 && [obs selChanged] <= 2, "collapsing p1 posts SelectionDidChange once or twice");
     expect([obs willCollapse] == 1 && [obs didCollapse] == 1,
            "collapsing p1 posts WillCollapse and DidCollapse once");
 
