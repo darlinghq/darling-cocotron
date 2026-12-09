@@ -468,16 +468,16 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 {
     BOOL noteNumberOfRowsChanged = NO;
     // The nil root is always expanded; only its children can be expanded.
-    BOOL expandThisItem = item != nil;
+    BOOL expandThisItem = item != nil && !isItemExpanded(self, item);
 
     if (item != nil && ![self isExpandable: item])
-        return YES;
+        return NO;
 
     if (expandThisItem &&
         [_delegate respondsToSelector: @selector(outlineView:
                                                shouldExpandItem:)])
         if ([_delegate outlineView: self shouldExpandItem: item] == NO)
-            expandThisItem = NO;
+            return NO;
 
     if (expandThisItem) {
         NSDictionary *userInfo = [NSDictionary
@@ -511,7 +511,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         }
     }
 
-    return YES;
+    return noteNumberOfRowsChanged;
 }
 
 - _objectValueForTableColumn: (NSTableColumn *) column byItem: (id) item {
@@ -601,7 +601,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 // The selection after the rows under the item at itemRow, through lastRow, go away: the rows after them move up, and a
 // selected row under the item is no longer selected (the item does not become selected instead). Observed on macOS 26.7.3
 // and Mac OS X 10.14.4 (black-box, tests/appkit-outline-view-collapse-selection.m).
-- (NSIndexSet *) _selectionAfterCollapsingRow: (NSInteger) itemRow subtreeEnd: (NSInteger) lastRow {
+- (NSMutableIndexSet *) _selectionAfterCollapsingRow: (NSInteger) itemRow subtreeEnd: (NSInteger) lastRow {
     NSIndexSet *selected = [self selectedRowIndexes];
     NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
 
@@ -615,7 +615,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 - (void) collapseItem: (id) item collapseChildren: (BOOL) collapseChildren {
-    BOOL collapseThisItem = item != nil;
+    BOOL collapseThisItem = item != nil && isItemExpanded(self, item);
 
     if (collapseThisItem &&
         [_delegate respondsToSelector: @selector(outlineView:
@@ -639,7 +639,11 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         if (itemRow >= 0)
             while (lastRow + 1 < [self numberOfRows] && [self levelForRow: lastRow + 1] > itemLevel)
                 lastRow++;
-        NSIndexSet *selection = itemRow >= 0 ? [self _selectionAfterCollapsingRow: itemRow subtreeEnd: lastRow] : nil;
+        NSMutableIndexSet *selection = itemRow >= 0 ? [self _selectionAfterCollapsingRow: itemRow subtreeEnd: lastRow] : nil;
+        NSIndexSet *previousSelection = [self selectedRowIndexes];
+        BOOL announceSelectionChange = selection != nil && [selection count] < [previousSelection count];
+        if (selection != nil && [selection count] == 0 && ![self allowsEmptySelection] && [previousSelection count] > 0 && itemRow >= 0)
+            [selection addIndex: (NSUInteger) itemRow];
 
         retainItem(self, item);
         NSMapInsert(NS_EXTRA(NSOutlineView, self)->_itemToExpansionState, item, (void *) NO);
@@ -648,8 +652,8 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         // Set before the row count is noted: that announces nothing more, as no index is out of range any more. A change
         // is announced only when selected rows went away; rows that only moved keep the same items selected (macOS 26.7.3
         // and Mac OS X 10.14.4 post no selection change then).
-        if (selection != nil && ![selection isEqualToIndexSet: [self selectedRowIndexes]])
-            [self _setSelectedRowIndexes: selection announce: [selection count] < [[self selectedRowIndexes] count]];
+        if (selection != nil && ![selection isEqualToIndexSet: previousSelection])
+            [self _setSelectedRowIndexes: selection announce: announceSelectionChange];
         [self noteNumberOfRowsChanged];
 
         [[NSNotificationCenter defaultCenter]
