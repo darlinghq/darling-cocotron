@@ -989,7 +989,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 }
 
 - (CGSWaylandRole) wantedUIRole {
-    if (_uiHints.kind == kCGSToplevelKindDock && _waylandConnection->_layerShell != NULL)
+    if ((_uiHints.kind == kCGSToplevelKindDock || _uiHints.kind == kCGSToplevelKindDesktop) &&
+        _waylandConnection->_layerShell != NULL)
         return CGSWaylandRoleLayer;
     BOOL popupKind = _uiHints.kind == kCGSToplevelKindDropdownMenu || _uiHints.kind == kCGSToplevelKindPopupMenu ||
                      _uiHints.kind == kCGSToplevelKindTooltip;
@@ -1002,6 +1003,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 // The bar is anchored to the top, left and right edges, as tall as the window is, and keeps that strip free of other
 // windows (the exclusive zone).
 - (void) updateUILayerSize {
+    if (_uiHints.kind == kCGSToplevelKindDesktop)
+        return;   // anchored to all four edges, the compositor gives it the size of the output
     int32_t height = MAX(1, (int32_t) ceil(_uiFrame.size.height));
     union wl_argument size[2] = {{.u = 0}, {.u = (uint32_t) height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
@@ -1010,8 +1013,18 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 }
 
 - (void) createUILayerRole {
-    union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = NULL},
-                                 {.u = WP_LAYER_TOP}, {.s = "menubar"}};
+    // The desktop background: the bottom layer, on the output the frame lies on, over all of it and not moved by the
+    // exclusive zones of other surfaces (-1); the bar is anchored to the top edge.
+    BOOL desktop = _uiHints.kind == kCGSToplevelKindDesktop;
+    struct wl_proxy *output = NULL;
+    if (desktop) {
+        // The frame is in the space of -setToplevelFrame: (y up); the outputs are found in the display space (y down).
+        CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+        output = [_waylandConnection outputProxyForDisplayRect: CGRectMake(_uiFrame.origin.x, mainHeight - CGRectGetMaxY(_uiFrame),
+                                                                           _uiFrame.size.width, _uiFrame.size.height)];
+    }
+    union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = (struct wl_object *) output},
+                                 {.u = desktop ? WP_LAYER_BACKGROUND : WP_LAYER_TOP}, {.s = desktop ? "desktop" : "menubar"}};
     _layerSurface = [_waylandConnection createObject: _waylandConnection->_layerShell
                                               opcode: WP_LAYER_SHELL_GET_LAYER_SURFACE
                                            interface: &zwlr_layer_surface_v1_interface
@@ -1021,9 +1034,17 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     if (_layerSurface == NULL)
         return;
     _role = CGSWaylandRoleLayer;
-    union wl_argument anchor[1] = {{.u = WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT}};
+    union wl_argument anchor[1] = {{.u = desktop ? (WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_BOTTOM | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT)
+                                                 : (WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT)}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_ANCHOR, NULL, 0, anchor);
-    [self updateUILayerSize];
+    if (desktop) {
+        union wl_argument size[2] = {{.u = 0}, {.u = 0}};
+        WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
+        union wl_argument zone[1] = {{.i = -1}};
+        WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
+    } else {
+        [self updateUILayerSize];
+    }
     // The bar never takes the keyboard focus (the protocol default): a compositor that gives an on-demand surface the focus
     // when the pointer is over it would take it from the application's window, which then looks like the application losing
     // the focus, so the bar would hide, and show again once the focus came back, in a loop. The menus the bar opens grab

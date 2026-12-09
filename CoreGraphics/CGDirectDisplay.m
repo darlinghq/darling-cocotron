@@ -22,6 +22,7 @@
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSPointerController.h>
 #import <CoreGraphics/CGSScreen.h>
+#import <CoreGraphics/CGSWindow.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <CoreGraphics/CGDirectDisplay.h>
 #import <CoreGraphics/CGError.h>
@@ -832,12 +833,14 @@ static NSArray *backendModesForDisplay(CGDirectDisplayID displayID, NSUInteger *
     return modes;
 }
 
+static NSDictionary *modeWithFramebufferDepth(CGDirectDisplayID display, NSDictionary *mode);
+
 static NSDictionary *legacyCurrentMode(CGDirectDisplayID displayID) {
     NSUInteger index = 0;
     NSArray *modes = backendModesForDisplay(displayID, &index);
     if ([modes count] == 0)
         return nil;
-    return legacyModeDictionary([modes objectAtIndex: index], index, index == defaultListedModeIndex(displayID, modes, index));
+    return modeWithFramebufferDepth(displayID, legacyModeDictionary([modes objectAtIndex: index], index, index == defaultListedModeIndex(displayID, modes, index)));
 }
 
 // Dictionaries with the keys the legacy API documents; see legacyModeDictionary.
@@ -1235,56 +1238,415 @@ boolean_t CGDisplayIsCaptured(CGDirectDisplayID display) {
 
 #pragma mark - Framebuffer access and palettes
 
-// Displays here are windows or X screens, composited by the window system:
-// applications cannot map the framebuffer. A display's "framebuffer" is a
-// private, zero-filled block of pixel memory of the current mode's size, the
-// same for every query, so code that writes pixels through it works but shows
-// nothing. It stays mapped for the life of the process.
+// Displays here are windows or X screens, composited by the window system: a program cannot map the framebuffer.
+// What CGDisplayBaseAddress gives depends on the SDK the program was linked against.
+//
+// A program linked against SDK 10.6 or later gets a private, zero-filled block of pixel memory of the current mode's
+// size, the same for every query, so that code that writes pixels through it works but shows nothing (that is how
+// the display was observed to behave on macOS 10.14.4, tier 2).
+//
+// A program linked against an earlier SDK (or one that records none) comes from the time when games and Carbon programs
+// drew straight into the screen through CGDisplayBaseAddress and CGDisplayBytesPerRow, which Mac OS X allowed up to about
+// 10.6. The documented contract of those calls is a pointer to the pixels of the display. Such a program gets a block of
+// the size of the display in the pixel layout of its architecture (blue first in memory on little-endian processors,
+// big-endian xRGB and 1-5-5-5 on big-endian ones; 8 bits per pixel are indices of the display's palette), and what it
+// draws there is shown: a timer of the main run loop (about 60 Hz) compares the block with the last frame shown, converts
+// the rows that changed and has a window of the display show them (see presentFramebuffer). The cut-off at 10.6 is a
+// guess, the same as that of the 8-bit screen modes of QuickDraw.
+//
+// Where the window is in the stack: Mac OS X composited direct drawing over the windows of the display, which a program
+// that captured the display relied on (nothing of the desktop was seen). A captured display is covered by the
+// framebuffer window above all other windows; otherwise the window is a desktop window (the lowest level, behind the
+// program's own windows, and for the window system a desktop background, as the desktop was on the Macs of that time), so
+// that a program that draws into the screen and keeps windows shows its windows over what it drew.
+//
+// The depth (bits per pixel) of the block is that of the display unless the layer above (QuickDraw's SetDepth) asked
+// for another with _CGSDisplaySetFramebufferDepth; nothing of the host display changes. A change of depth clears the
+// block, which keeps its address (the one block of the size of a 32-bit display serves every depth, so that a program
+// that still writes through the address it had does no harm).
 typedef struct {
     CGDirectDisplayID display;
-    void *memory;
-    size_t length;
+    void *memory;           // the pixels the program sees
+    size_t length;          // of memory
+    uint32_t depth;         // 0: the display's own
+    uint32_t palette[256];  // 0xAARRGGBB, with alpha 0xFF
+    BOOL paletteSet;
+    BOOL repaint;           // what is shown has to be drawn again as a whole (palette or depth changed)
+    uint8_t *shadow;        // what was last shown, in the layout of memory
+    size_t shadowLength;
+    size_t shownRowBytes;   // the row size of shadow
+    uint32_t shownDepth;
+    CFRunLoopTimerRef timer;
+    CGSWindow *window;
+    BOOL windowCaptured;    // which kind of window the one above is
+    BOOL windowShown;
+    NSMutableData *backing; // what the window shows: BGRA, premultiplied, rows as wide as the display
+    size_t backingWidth, backingHeight;
 } DisplayFramebuffer;
 
 static DisplayFramebuffer gFramebuffers[16];
 static size_t gFramebufferCount;
 static pthread_mutex_t gFramebufferLock = PTHREAD_MUTEX_INITIALIZER;
 
+// The release of the SDK the main program was linked against, packed as 0x00MMmm00 (libdyld; 0 when it has none)
+extern uint32_t dyld_get_program_sdk_version(void);
+
+static BOOL framebufferIsLive(void) {
+    return dyld_get_program_sdk_version() < 0x000A0600;
+}
+
+// With the lock held.
+static DisplayFramebuffer *framebufferEntry(CGDirectDisplayID display, BOOL create) {
+    for (size_t i = 0; i < gFramebufferCount; i++) {
+        if (gFramebuffers[i].display == display)
+            return &gFramebuffers[i];
+    }
+    if (!create || gFramebufferCount >= sizeof gFramebuffers / sizeof *gFramebuffers)
+        return NULL;
+    DisplayFramebuffer *entry = &gFramebuffers[gFramebufferCount++];
+    memset(entry, 0, sizeof *entry);
+    entry->display = display;
+    return entry;
+}
+
+static uint32_t framebufferDepthOverride(CGDirectDisplayID display) {
+    uint32_t depth = 0;
+    if (!framebufferIsLive())
+        return 0;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry != NULL)
+        depth = entry->depth;
+    pthread_mutex_unlock(&gFramebufferLock);
+    return depth;
+}
+
+// The mode dictionary as the program that has chosen another depth sees it: the depth, the samples and the row size of the
+// framebuffer.
+static NSDictionary *modeWithFramebufferDepth(CGDirectDisplayID display, NSDictionary *mode) {
+    uint32_t depth = framebufferDepthOverride(display);
+    if (depth == 0 || mode == nil)
+        return mode;
+    unsigned width = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
+    NSMutableDictionary *changed = [NSMutableDictionary dictionaryWithDictionary: mode];
+    [changed setObject: [NSNumber numberWithUnsignedInt: depth] forKey: (NSString *) kCGDisplayBitsPerPixel];
+    [changed setObject: [NSNumber numberWithUnsignedInt: depth >= 24 ? 8 : (depth == 16 ? 5 : depth)]
+                forKey: (NSString *) kCGDisplayBitsPerSample];
+    [changed setObject: [NSNumber numberWithUnsignedInt: depth > 8 ? 3 : 1] forKey: (NSString *) kCGDisplaySamplesPerPixel];
+    [changed setObject: [NSNumber numberWithUnsignedInt: width * depth / 8] forKey: (NSString *) kCGDisplayBytesPerRow];
+    return changed;
+}
+
+static void presentFramebuffer(CFRunLoopTimerRef timer, void *info);
+
+// With the lock held: the memory of the block, as large as one of the display's pixels at 32 bits needs, kept for the life of
+// the process (a larger mode needs a new block; the old one stays valid for code still using it).
+static BOOL framebufferEnsureMemory(DisplayFramebuffer *entry, size_t length) {
+    if (entry->length >= length)
+        return YES;
+    void *memory = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (memory == MAP_FAILED)
+        return NO;
+    entry->memory = memory;
+    entry->length = length;
+    entry->repaint = YES;
+    return YES;
+}
+
+// With the lock held: starts the timer that shows the block, once.
+static void framebufferStartPresenter(DisplayFramebuffer *entry) {
+    if (entry->timer != NULL)
+        return;
+    CFRunLoopTimerContext context = {0, NULL, NULL, NULL, NULL};
+    context.info = (void *) (uintptr_t) entry->display;
+    entry->timer = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 1.0 / 60.0, 1.0 / 60.0, 0, 0,
+                                        presentFramebuffer, &context);
+    if (entry->timer != NULL)
+        CFRunLoopAddTimer(CFRunLoopGetMain(), entry->timer, kCFRunLoopCommonModes);
+}
+
 void *CGDisplayBaseAddress(CGDirectDisplayID display) {
     // Rows are counted in pixels, which are not points on a scaled display.
     NSDictionary *mode = legacyCurrentMode(display);
-    size_t length = CGDisplayBytesPerRow(display) *
-                    [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedLongValue];
+    unsigned pixelsHigh = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
+    unsigned pixelsWide = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
+    size_t length = CGDisplayBytesPerRow(display) * pixelsHigh;
+    BOOL live = framebufferIsLive();
+    if (live)
+        length = (size_t) pixelsWide * 4 * pixelsHigh;
     if (length == 0)
         return NULL;
 
     void *result = NULL;
     pthread_mutex_lock(&gFramebufferLock);
-    DisplayFramebuffer *entry = NULL;
-    for (size_t i = 0; i < gFramebufferCount; i++) {
-        if (gFramebuffers[i].display == display) {
-            entry = &gFramebuffers[i];
-            break;
-        }
-    }
-    if (entry == NULL && gFramebufferCount < sizeof gFramebuffers / sizeof *gFramebuffers) {
-        entry = &gFramebuffers[gFramebufferCount++];
-        entry->display = display;
-        entry->memory = NULL;
-        entry->length = 0;
-    }
-    if (entry != NULL && entry->length < length) {
-        // A larger mode needs a new block; the old one stays valid for code still using it.
-        void *memory = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-        if (memory != MAP_FAILED) {
-            entry->memory = memory;
-            entry->length = length;
-        }
-    }
-    if (entry != NULL && entry->length >= length)
+    DisplayFramebuffer *entry = framebufferEntry(display, YES);
+    if (entry != NULL && framebufferEnsureMemory(entry, length)) {
         result = entry->memory;
+        if (live)
+            framebufferStartPresenter(entry);
+    }
     pthread_mutex_unlock(&gFramebufferLock);
     return result;
+}
+
+// Sets the depth of the block of the display (8, 16 or 32 bits per pixel; 0 for the display's own) for the program of the
+// era of direct screen access, which the layer above (QuickDraw's SetDepth) does when the program asks for a depth. The block
+// is cleared and shown again as a whole. Nothing of the display changes. kCGErrorNoneAvailable for a program that does
+// not get such a block (see above), kCGErrorIllegalArgument for another depth.
+CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel) {
+    if (!framebufferIsLive())
+        return kCGErrorNoneAvailable;
+    if (bitsPerPixel != 0 && bitsPerPixel != 8 && bitsPerPixel != 16 && bitsPerPixel != 32)
+        return kCGErrorIllegalArgument;
+    if (CGDisplayBaseAddress(display) == NULL)
+        return kCGErrorIllegalArgument;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry != NULL && entry->depth != bitsPerPixel) {
+        entry->depth = bitsPerPixel;
+        memset(entry->memory, 0, entry->length);
+        entry->repaint = YES;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    return kCGErrorSuccess;
+}
+
+// Sets the palette of the block at 8 bits per pixel: count entries (at most 256) of 0x00RRGGBB; the block is shown again
+// with the new colors. The layer above (QuickDraw's SetEntries and AnimateEntries) keeps its own table of the device and
+// tells this one the colors.
+CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32_t *rgb, uint32_t count) {
+    if (!framebufferIsLive())
+        return kCGErrorNoneAvailable;
+    if (rgb == NULL || count > 256)
+        return kCGErrorIllegalArgument;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, YES);
+    if (entry != NULL) {
+        for (uint32_t i = 0; i < count; i++)
+            entry->palette[i] = 0xFF000000u | (rgb[i] & 0x00FFFFFFu);
+        entry->paletteSet = YES;
+        entry->repaint = YES;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
+}
+
+// With the lock held: the palette of an 8-bit block that has none yet is the standard 8-bit table of the Macs of that time.
+static void framebufferDefaultPalette(DisplayFramebuffer *entry) {
+    if (entry->paletteSet)
+        return;
+    CGDirectPaletteRef standard = CGPaletteCreateDefaultColorPalette();
+    for (uint32_t i = 0; i < 256; i++) {
+        CGDeviceColor c = standard != NULL ? CGPaletteGetColorAtIndex(standard, i) : (CGDeviceColor){0, 0, 0};
+        uint32_t r = (uint32_t) (c.red * 255.0f + 0.5f), g = (uint32_t) (c.green * 255.0f + 0.5f),
+                 b = (uint32_t) (c.blue * 255.0f + 0.5f);
+        entry->palette[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
+    }
+    if (standard != NULL)
+        CGPaletteRelease(standard);
+    entry->paletteSet = YES;
+}
+
+// One row of the block converted to BGRA (alpha 0xFF) for the pixels from first to last (exclusive).
+static void framebufferConvertRow(const uint8_t *src, uint8_t *dst, unsigned first, unsigned last, uint32_t depth,
+                                  const uint32_t *palette) {
+    for (unsigned x = first; x < last; x++) {
+        uint8_t *out = dst + (size_t) x * 4;
+        if (depth == 8) {
+            uint32_t c = palette[src[x]];
+            out[0] = (uint8_t) c;
+            out[1] = (uint8_t) (c >> 8);
+            out[2] = (uint8_t) (c >> 16);
+        } else if (depth == 16) {
+            const uint8_t *p = src + (size_t) x * 2;
+#if defined(__BIG_ENDIAN__)
+            unsigned v = ((unsigned) p[0] << 8) | p[1];
+#else
+            unsigned v = ((unsigned) p[1] << 8) | p[0];
+#endif
+            unsigned r = (v >> 10) & 31, g = (v >> 5) & 31, b = v & 31;
+            out[0] = (uint8_t) ((b << 3) | (b >> 2));
+            out[1] = (uint8_t) ((g << 3) | (g >> 2));
+            out[2] = (uint8_t) ((r << 3) | (r >> 2));
+        } else {
+            const uint8_t *p = src + (size_t) x * 4;
+#if defined(__BIG_ENDIAN__)
+            out[0] = p[3]; out[1] = p[2]; out[2] = p[1];
+#else
+            out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
+#endif
+        }
+        out[3] = 0xFF;
+    }
+}
+
+// A window system that decides the size of the window and waits for the client to answer (Wayland) is answered at once: the
+// backing is as large as the display and is shown scaled to the size the window system chose. A window system that asks for
+// the window to be painted again (the window was mapped or uncovered) has the whole block shown again with the next frame.
+static void framebufferWindowEvent(CGSWindow *window, const CGSToplevelEvent *event, void *info) {
+    if (event->kind == kCGSToplevelEventConfigured) {
+        [window toplevelConfigureApplied];
+    } else if (event->kind == kCGSToplevelEventExposed) {
+        pthread_mutex_lock(&gFramebufferLock);
+        DisplayFramebuffer *entry = framebufferEntry((CGDirectDisplayID) (uintptr_t) info, NO);
+        if (entry != NULL && entry->window == window)
+            entry->repaint = YES;
+        pthread_mutex_unlock(&gFramebufferLock);
+    }
+}
+
+// Makes the window that shows the block: a window of the display's size and place, without a frame or focus. Not captured:
+// a window of the desktop kind at the desktop level. Captured: not managed by the window manager, fullscreen, above all.
+static CGSWindow *framebufferMakeWindow(CGDirectDisplayID display, BOOL captured) {
+    CGRect bounds = CGDisplayBounds(display);
+    CGRect main = CGDisplayBounds(CGMainDisplayID());
+    CGSToplevelAttributes attributes;
+    memset(&attributes, 0, sizeof attributes);
+    attributes.frame = CGRectMake(bounds.origin.x, main.size.height - (bounds.origin.y + bounds.size.height), bounds.size.width,
+                                  bounds.size.height);
+    attributes.unmanaged = captured;
+    CGSWindow *window = _CGSNewToplevelWindow(&attributes);
+    if (window == nil)
+        return nil;
+    CGSToplevelHints hints;
+    memset(&hints, 0, sizeof hints);
+    hints.kind = captured ? kCGSToplevelKindNormal : kCGSToplevelKindDesktop;
+    hints.skipsTaskList = YES;
+    [window setToplevelHints: &hints];
+    [window setToplevelTitlebarKind: kCGSToplevelTitlebarNone];
+    [window setToplevelDecorated: NO];
+    [window setToplevelContentsOpaque: YES];
+    [window setToplevelEventProc: framebufferWindowEvent info: (void *) (uintptr_t) display];
+    // The backing has the pixels of the display; the window is as large as the display is in points.
+    CGSize pixels = CGSizeMake((CGFloat) CGDisplayPixelsWide(display), (CGFloat) CGDisplayPixelsHigh(display));
+    CGFloat scale = bounds.size.width > 0 ? pixels.width / bounds.size.width : 1;
+    [window setPresentedBackingScale: (uint32_t) (scale * 120 + 0.5) integerScale: (int32_t) (scale + 0.5) logicalSize: bounds.size];
+    [window setToplevelStacksByLevel: NO];
+    [window setToplevelLevel: captured ? CGShieldingWindowLevel() : kCGDesktopWindowLevel];
+    [window setToplevelFrame: attributes.frame];
+    if (captured)
+        [window setToplevelFullscreen: YES force: NO];
+    return window;
+}
+
+// The timer of the main run loop: shows what the program drew. The rows of the block that differ from the last frame are
+// converted (through the palette at 8 bits) into the backing of the window, which shows the changed part.
+static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
+    CGDirectDisplayID display = (CGDirectDisplayID) (uintptr_t) info;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSDictionary *mode = legacyCurrentMode(display);
+    unsigned width = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
+    unsigned height = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
+    BOOL captured = CGDisplayIsCaptured(display);
+
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry == NULL || entry->memory == NULL || width == 0 || height == 0 || (size_t) width * 4 * height > entry->length) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        [pool release];
+        return;
+    }
+    uint32_t depth = entry->depth != 0 ? entry->depth : 32;
+    size_t rowBytes = (size_t) width * depth / 8;
+    size_t used = rowBytes * height;
+    if (entry->shadow == NULL || entry->shadowLength < used || entry->shownRowBytes != rowBytes || entry->shownDepth != depth) {
+        free(entry->shadow);
+        entry->shadow = calloc(1, entry->length);
+        entry->shadowLength = entry->shadow != NULL ? entry->length : 0;
+        entry->shownRowBytes = rowBytes;
+        entry->shownDepth = depth;
+        entry->repaint = entry->window != nil;
+    }
+    if (entry->shadow == NULL) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        [pool release];
+        return;
+    }
+    if (depth == 8)
+        framebufferDefaultPalette(entry);
+    if (entry->backing == nil || entry->backingWidth != width || entry->backingHeight != height) {
+        [entry->backing release];
+        entry->backing = [[NSMutableData alloc] initWithLength: (size_t) width * 4 * height];
+        entry->backingWidth = width;
+        entry->backingHeight = height;
+        entry->repaint = entry->window != nil;
+    }
+
+    // What changed: the rows, and in them from the first to the last pixel that differs.
+    const uint8_t *memory = entry->memory;
+    uint8_t *shadow = entry->shadow;
+    uint8_t *backing = [entry->backing mutableBytes];
+    size_t bytesPerPixel = depth / 8;
+    BOOL all = entry->repaint;
+    unsigned top = height, bottom = 0, left = width, right = 0;
+    for (unsigned y = 0; y < height; y++) {
+        const uint8_t *row = memory + (size_t) y * rowBytes;
+        uint8_t *shown = shadow + (size_t) y * rowBytes;
+        unsigned first = 0, last = width;
+        if (!all) {
+            if (memcmp(row, shown, rowBytes) == 0)
+                continue;
+            size_t a = 0, b = rowBytes;
+            while (row[a] == shown[a])
+                a++;
+            while (row[b - 1] == shown[b - 1])
+                b--;
+            first = (unsigned) (a / bytesPerPixel);
+            last = (unsigned) ((b + bytesPerPixel - 1) / bytesPerPixel);
+        }
+        memcpy(shown, row, rowBytes);
+        framebufferConvertRow(row, backing + (size_t) y * width * 4, first, last, depth, entry->palette);
+        if (y < top) top = y;
+        bottom = y + 1;
+        if (first < left) left = first;
+        if (last > right) right = last;
+    }
+    entry->repaint = NO;
+    CGSWindow *window = entry->window;
+    BOOL changed = bottom > top;
+    if (!changed && !(window != nil && entry->windowCaptured != captured)) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        [pool release];
+        return;
+    }
+    if (window != nil && entry->windowCaptured != captured) {
+        // The display was captured, or released: the window of the other kind shows the block.
+        [window orderWindow: kCGSOrderOut relativeTo: nil];
+        [window release];
+        entry->window = window = nil;
+        entry->windowShown = NO;
+        top = 0; bottom = height; left = 0; right = width;
+        memset(shadow, 0, entry->shadowLength);
+        entry->repaint = YES;
+    }
+    NSMutableData *owner = [entry->backing retain];
+    if (window == nil) {
+        window = framebufferMakeWindow(display, captured);
+        if (window != nil) {
+            entry->window = [window retain];
+            entry->windowCaptured = captured;
+            // A new window shows the whole block, which includes what was drawn before it existed.
+            top = 0; bottom = height; left = 0; right = width;
+            for (unsigned y = 0; y < height; y++)
+                framebufferConvertRow(memory + (size_t) y * rowBytes, backing + (size_t) y * width * 4, 0, width, depth, entry->palette);
+        }
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    if (window != nil) {
+        if (!entry->windowShown) {
+            [window orderWindow: kCGSOrderIn relativeTo: nil];
+            entry->windowShown = YES;
+        }
+        [window presentBackingBytes: [owner bytes]
+                              width: width
+                             height: height
+                        bytesPerRow: (size_t) width * 4
+                             damage: CGRectMake(left, top, right - left, bottom - top)
+                             opaque: YES
+                              owner: owner];
+    }
+    [owner release];
+    [pool release];
 }
 
 void *CGDisplayAddressForPosition(CGDirectDisplayID display, CGDisplayCoord x, CGDisplayCoord y) {
@@ -1306,14 +1668,28 @@ uint32_t CGDisplayBeamPosition(CGDirectDisplayID display) {
     return 0;
 }
 
-// Only displays with an indexed (8-bit) pixel format have a palette to set,
-// and the modes here are all direct color.
+// Only displays with an indexed (8-bit) pixel format have a palette to set. The modes here are all direct color, except for
+// the program that chose 8 bits for the framebuffer it draws into (see CGDisplayBaseAddress), where the palette is that of
+// the framebuffer.
 boolean_t CGDisplayCanSetPalette(CGDirectDisplayID display) {
-    return FALSE;
+    return framebufferDepthOverride(display) == 8 ? TRUE : FALSE;
 }
 
 CGError CGDisplaySetPalette(CGDirectDisplayID display, const CGDirectPaletteRef palette) {
-    return kCGErrorNoneAvailable;
+    if (framebufferDepthOverride(display) != 8)
+        return kCGErrorNoneAvailable;
+    if (palette == NULL)
+        return kCGErrorIllegalArgument;
+    uint32_t colors[256];
+    CGTableCount count = CGPaletteGetNumberOfSamples(palette);
+    if (count > 256)
+        count = 256;
+    for (CGTableCount i = 0; i < count; i++) {
+        CGDeviceColor c = CGPaletteGetColorAtIndex(palette, i);
+        colors[i] = ((uint32_t) (c.red * 255.0f + 0.5f) << 16) | ((uint32_t) (c.green * 255.0f + 0.5f) << 8) |
+                    (uint32_t) (c.blue * 255.0f + 0.5f);
+    }
+    return _CGSDisplaySetFramebufferPalette(display, colors, (uint32_t) count);
 }
 
 size_t CGDisplayModeGetPixelWidth(CGDisplayModeRef mode) {
