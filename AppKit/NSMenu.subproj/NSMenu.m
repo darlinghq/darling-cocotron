@@ -70,6 +70,10 @@ extern BOOL _NSMenuTrackingCancelRequested(id session);
 
 #import <AppKit/NSFont.h>
 
+@implementation NSMenu
+
+// Every item property can change in a -menuNeedsUpdate: callback. macOS reports more bits than these six; they are
+// the ones of NSMenuProperties.
 static const NSMenuProperties NSMenuAllProperties =
         NSMenuPropertyItemTitle |
         NSMenuPropertyItemAttributedTitle |
@@ -78,10 +82,19 @@ static const NSMenuProperties NSMenuAllProperties =
         NSMenuPropertyItemEnabled |
         NSMenuPropertyItemAccessibilityDescription;
 
-@implementation NSMenu
-
+// QUIRK: outside the delegate's -menuNeedsUpdate: the method raises NSGenericException instead of answering 0 (the
+// documentation says it may only be called from there): also from other menu callbacks such as
+// -menuHasKeyEquivalent:forEvent:target:action:, after -update, and on a copy. Evidence: black-box observation on
+// macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: appkit-menu-properties-to-update (outside a menu callback raises NSGenericException)
 - (NSMenuProperties) propertiesToUpdate {
-    return NS_EXTRA(NSMenu, self)->_propertiesToUpdate;
+    NSMenuProperties properties = NS_EXTRA(NSMenu, self)->_propertiesToUpdate;
+
+    if (properties == 0)
+        [NSException raise: NSGenericException
+                    format: @"The method propertiesToUpdate was called from outside of a menu callback.  "
+                             "This method may only be called from within -menuNeedsUpdate:."];
+    return properties;
 }
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, showsStateColumn, _showsStateColumn, BOOL, showsStateColumn, setShowsStateColumn:)
@@ -507,7 +520,6 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     // black-box observation on macOS 26.7.3 (tier 2). Test: appkit-menu-font-properties
     // (test_quirk_menu_copy_font).
     NS_EXTRA(NSMenu, copy)->_font = nil;
-    NS_EXTRA(NSMenu, copy)->_propertiesToUpdate = 0;
     // QUIRK: a copy of a submenu has no supermenu. Not documented. Evidence: black-box observation on macOS
     // 26.7.3 (tier 2): the supermenu of a copy of a submenu, and of a copy of a menu with a supermenu, was nil.
     // Test: appkit-menu-appearance (test_copy_of_a_hierarchy)
@@ -808,25 +820,27 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 // sent by -update, and a delegate calling -update in -menuNeedsUpdate: is never re-entered.
 // Test: appkit-menu-update-reentrancy
 - (void) update {
-    NSMenuProperties previous = NS_EXTRA(NSMenu, self)->_propertiesToUpdate;
-    NS_EXTRA(NSMenu, self)->_propertiesToUpdate = NSMenuAllProperties;
+    [self _validateItems];
 
-    @try {
-        [self _validateItems];
-
-        for (NSMenuItem *item in [NSArray arrayWithArray: NS_EXTRA(NSMenu, self)->_itemArray])
-            [[item submenu] update];
-    } @finally {
-        NS_EXTRA(NSMenu, self)->_propertiesToUpdate = previous;
-    }
+    for (NSMenuItem *item in [NSArray arrayWithArray: NS_EXTRA(NSMenu, self)->_itemArray])
+        [[item submenu] update];
 }
 
 // The delegate's -menuNeedsUpdate:, which may add, remove or change items.
 static void askDelegateToUpdate(NSMenu *menu) {
     id delegate = NS_EXTRA(NSMenu, menu)->_delegate;
 
-    if ([delegate respondsToSelector: @selector(menuNeedsUpdate:)])
-        [delegate menuNeedsUpdate: menu];
+    if ([delegate respondsToSelector: @selector(menuNeedsUpdate:)]) {
+        // The properties to update are known only during this callback (see -propertiesToUpdate).
+        NSMenuProperties previous = NS_EXTRA(NSMenu, menu)->_propertiesToUpdate;
+
+        NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = NSMenuAllProperties;
+        @try {
+            [delegate menuNeedsUpdate: menu];
+        } @finally {
+            NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = previous;
+        }
+    }
 }
 
 // Brings the enabled state of one item in line with its validation, when the menu enables its items itself,
@@ -849,15 +863,8 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 // The delegates -menuNeedsUpdate: and the validation of this menus own
 // items; a submenu is brought up to date when it is shown.
 - (void) _updateWithoutSubmenus {
-    NSMenuProperties previous = NS_EXTRA(NSMenu, self)->_propertiesToUpdate;
-    NS_EXTRA(NSMenu, self)->_propertiesToUpdate = NSMenuAllProperties;
-
-    @try {
-        askDelegateToUpdate(self);
-        [self _validateItems];
-    } @finally {
-        NS_EXTRA(NSMenu, self)->_propertiesToUpdate = previous;
-    }
+    askDelegateToUpdate(self);
+    [self _validateItems];
 }
 
 // The validation of this menus own items, without asking the delegate.
@@ -900,32 +907,24 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 // equivalent for the event of its own (-menuHasKeyEquivalent:forEvent:target:action:). The first to answer
 // YES has its action sent to its target, from the menu it belongs to, and ends the search.
 - (BOOL) _delegateHandlesKeyEquivalent: (NSEvent *) event {
-    NSMenuProperties previous = NS_EXTRA(NSMenu, self)->_propertiesToUpdate;
-    NS_EXTRA(NSMenu, self)->_propertiesToUpdate =
-            NSMenuPropertyItemKeyEquivalent | NSMenuPropertyItemEnabled;
+    id delegate = NS_EXTRA(NSMenu, self)->_delegate;
 
-    @try {
-        id delegate = NS_EXTRA(NSMenu, self)->_delegate;
+    if ([delegate respondsToSelector: @selector(menuHasKeyEquivalent:forEvent:target:action:)]) {
+        id target = nil;
+        SEL action = NULL;
 
-        if ([delegate respondsToSelector: @selector(menuHasKeyEquivalent:forEvent:target:action:)]) {
-            id target = nil;
-            SEL action = NULL;
-
-            if ([delegate menuHasKeyEquivalent: self forEvent: event target: &target action: &action]) {
-                if (action != NULL)
-                    [NSApp sendAction: action to: target from: self];
-                return YES;
-            }
+        if ([delegate menuHasKeyEquivalent: self forEvent: event target: &target action: &action]) {
+            if (action != NULL)
+                [NSApp sendAction: action to: target from: self];
+            return YES;
         }
-
-        for (NSMenuItem *item in [NSArray arrayWithArray: NS_EXTRA(NSMenu, self)->_itemArray]) {
-            if ([[item submenu] _delegateHandlesKeyEquivalent: event])
-                return YES;
-        }
-        return NO;
-    } @finally {
-        NS_EXTRA(NSMenu, self)->_propertiesToUpdate = previous;
     }
+
+    for (NSMenuItem *item in [NSArray arrayWithArray: NS_EXTRA(NSMenu, self)->_itemArray]) {
+        if ([[item submenu] _delegateHandlesKeyEquivalent: event])
+            return YES;
+    }
+    return NO;
 }
 
 // QUIRK: the search for a key equivalent never sends -menuNeedsUpdate: to the delegates. It asks them for
@@ -937,62 +936,54 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 // is the one the scenarios of the test pin.
 // Test: appkit-menu-key-equivalent-after-update (test_quirk_key_equivalent_search_*)
 - (BOOL) performKeyEquivalent: (NSEvent *) event {
-    NSMenuProperties previous = NS_EXTRA(NSMenu, self)->_propertiesToUpdate;
-    NS_EXTRA(NSMenu, self)->_propertiesToUpdate =
-            NSMenuPropertyItemKeyEquivalent | NSMenuPropertyItemEnabled;
+    if ([self _delegateHandlesKeyEquivalent: event])
+        return YES;
 
-    @try {
-        if ([self _delegateHandlesKeyEquivalent: event])
-            return YES;
+    // The items are validated first, and an action or a validation may change the menu: the walk goes over a copy.
+    NSArray *items = [NSArray arrayWithArray: NS_EXTRA(NSMenu, self)->_itemArray];
 
-        // The items are validated first, and an action or a validation may change the menu: the walk goes over a copy.
-        NSArray *items = [NSArray arrayWithArray: NS_EXTRA(NSMenu, self)->_itemArray];
+    NSMutableArray *validated = [NSMutableArray arrayWithCapacity: [items count]];
 
-        NSMutableArray *validated = [NSMutableArray arrayWithCapacity: [items count]];
+    for (NSMenuItem *item in items)
+        [validated addObject: [NSNumber numberWithBool: validateItem(self, item)]];
 
-        for (NSMenuItem *item in items)
-            [validated addObject: [NSNumber numberWithBool: validateItem(self, item)]];
+    // An event made from a CGEvent follows the rule of NSKeyEquivalentMatchesCGEvent and is not consumed by a letter
+    // equivalent that matches but is disabled; the search goes on.
+    BOOL fromCGEvent = [event _storedCGEvent] != NULL;
 
-        // An event made from a CGEvent follows the rule of NSKeyEquivalentMatchesCGEvent and is not consumed by a letter
-        // equivalent that matches but is disabled; the search goes on.
-        BOOL fromCGEvent = [event _storedCGEvent] != NULL;
+    for (NSMenuItem *item in items) {
+        BOOL matches = fromCGEvent ? NSKeyEquivalentMatchesCGEvent([item keyEquivalent], [item keyEquivalentModifierMask], event)
+                                   : NSKeyEquivalentMatchesEvent([item keyEquivalent], [item keyEquivalentModifierMask], event);
 
-        for (NSMenuItem *item in items) {
-            BOOL matches = fromCGEvent ? NSKeyEquivalentMatchesCGEvent([item keyEquivalent], [item keyEquivalentModifierMask], event)
-                                       : NSKeyEquivalentMatchesEvent([item keyEquivalent], [item keyEquivalentModifierMask], event);
-
-            if (matches) {
-                // With automatic enabling the validation above brought isEnabled in line with it. Without it only
-                // isEnabled counts and validation is not consulted.
-                BOOL enabled = [item isEnabled];
-                if (enabled && NS_EXTRA(NSMenu, self)->_autoenablesItems)
-                    enabled = [[validated objectAtIndex: [items indexOfObjectIdenticalTo: item]] boolValue];
-                if (enabled)
-                    [NSApp sendAction: [item action]
-                                   to: [item target]
-                                 from: item];
-                // QUIRK: an event built with +keyEventWithType:... that matches an item consumes the key equivalent even
-                // when the item is disabled or has no target to perform the action; the result is YES in every case, and
-                // a later enabled item with the same equivalent is not reached. Not documented. Evidence: black-box
-                // observation on macOS 27 (tier 2), recorded as MC11.12 and MC11.13 of the upstreaming evidence notes;
-                // macOS 26.1 (probe p31-keyequiv-matrix.m, "[D:b:c:x E:b:c]" hand Cmd+lo/lo = "!"). An event made from a
-                // CGEvent is not consumed by a disabled match of a letter equivalent, and a later enabled twin takes it (26.1,
-                // same probe, the "real Cmd" column of "[D:b:c:x E:b:c]", "[D:b:c:v E:b:c]" and the lone "[D:b:c:x]" = "."; other
-                // keys were not probed and keep consuming).
-                // Test: appkit-menu-key-equivalents.m (disabled_matching_item_consumes_the_key),
-                // appkit-menu-key-equivalent-cgevents.m
-                if (enabled || !(fromCGEvent && NSKeyEquivalentIsLetter([item keyEquivalent])))
-                    return YES;
-            }
-
-            if ([[item submenu] performKeyEquivalent: event])
+        if (matches) {
+            // With automatic enabling the validation above brought isEnabled in line with it. Without it only
+            // isEnabled counts and validation is not consulted.
+            BOOL enabled = [item isEnabled];
+            if (enabled && NS_EXTRA(NSMenu, self)->_autoenablesItems)
+                enabled = [[validated objectAtIndex: [items indexOfObjectIdenticalTo: item]] boolValue];
+            if (enabled)
+                [NSApp sendAction: [item action]
+                               to: [item target]
+                             from: item];
+            // QUIRK: an event built with +keyEventWithType:... that matches an item consumes the key equivalent even
+            // when the item is disabled or has no target to perform the action; the result is YES in every case, and
+            // a later enabled item with the same equivalent is not reached. Not documented. Evidence: black-box
+            // observation on macOS 27 (tier 2), recorded as MC11.12 and MC11.13 of the upstreaming evidence notes;
+            // macOS 26.1 (probe p31-keyequiv-matrix.m, "[D:b:c:x E:b:c]" hand Cmd+lo/lo = "!"). An event made from a
+            // CGEvent is not consumed by a disabled match of a letter equivalent, and a later enabled twin takes it (26.1,
+            // same probe, the "real Cmd" column of "[D:b:c:x E:b:c]", "[D:b:c:v E:b:c]" and the lone "[D:b:c:x]" = "."; other
+            // keys were not probed and keep consuming).
+            // Test: appkit-menu-key-equivalents.m (disabled_matching_item_consumes_the_key),
+            // appkit-menu-key-equivalent-cgevents.m
+            if (enabled || !(fromCGEvent && NSKeyEquivalentIsLetter([item keyEquivalent])))
                 return YES;
         }
 
-        return NO;
-    } @finally {
-        NS_EXTRA(NSMenu, self)->_propertiesToUpdate = previous;
+        if ([[item submenu] performKeyEquivalent: event])
+            return YES;
     }
+
+    return NO;
 }
 
 - (void) setDelegate: (id<NSMenuDelegate>) object {
