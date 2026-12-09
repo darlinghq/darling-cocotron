@@ -146,6 +146,8 @@ static NSMutableDictionary *familyByTypefaceName = nil;
         traits |= NSNarrowFontMask;
     if (symbolic & kCTFontTraitExpanded)
         traits |= NSExpandedFontMask;
+    if (symbolic & kCTFontTraitMonoSpace)
+        traits |= NSFixedPitchFontMask;
     return traits;
 }
 
