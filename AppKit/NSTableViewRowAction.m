@@ -22,9 +22,10 @@
 #import <AppKit/NSTableViewRowAction.h>
 
 static NSColor *defaultBackgroundColorForStyle(NSTableViewRowActionStyle style) {
+    // The system red and blue are what macOS 10.14.4 and 26.7.3 answer for a new action.
     if (style == NSTableViewRowActionStyleDestructive)
         return [NSColor systemRedColor];
-    return [NSColor systemGrayColor];
+    return [NSColor systemBlueColor];
 }
 
 @implementation NSTableViewRowAction
@@ -70,7 +71,7 @@ static NSColor *defaultBackgroundColorForStyle(NSTableViewRowActionStyle style) 
         NS_EXTRA(NSTableViewRowAction, copy)->_style = NS_EXTRA(NSTableViewRowAction, self)->_style;
         NS_EXTRA(NSTableViewRowAction, copy)->_title = [NS_EXTRA(NSTableViewRowAction, self)->_title copyWithZone:zone];
         NS_EXTRA(NSTableViewRowAction, copy)->_backgroundColor = [NS_EXTRA(NSTableViewRowAction, self)->_backgroundColor copyWithZone:zone];
-        NS_EXTRA(NSTableViewRowAction, copy)->_image = [NS_EXTRA(NSTableViewRowAction, self)->_image retain];
+        // The image is not carried over to a copy (macOS 10.14.4 and 26.7.3).
 #if __BLOCKS__
         NS_EXTRA(NSTableViewRowAction, copy)->_handler = [NS_EXTRA(NSTableViewRowAction, self)->_handler copy];
 #endif

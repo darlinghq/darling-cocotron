@@ -66,8 +66,8 @@ int main(void)
           [regular style] == NSTableViewRowActionStyleRegular);
     reportCheck("title is copied on creation",
           [[regular title] isEqualToString:@"Archive"]);
-    reportCheck("regular default backgroundColor is non-nil",
-          [regular backgroundColor] != nil);
+    reportCheck("regular default backgroundColor is the system blue (macOS 10.14.4 and 26.7.3)",
+          [[regular backgroundColor] isEqual:[NSColor systemBlueColor]]);
     reportCheck("default image is nil", [regular image] == nil);
 
     NSMutableString *nextTitle = [NSMutableString stringWithString:@"Pin"];
@@ -95,8 +95,8 @@ int main(void)
     reportCheck("destructive action style is NSTableViewRowActionStyleDestructive",
           [destructive style] == NSTableViewRowActionStyleDestructive);
     NSColor *destructiveDefault = [[[destructive backgroundColor] retain] autorelease];
-    reportCheck("destructive default backgroundColor differs from regular",
-          destructiveDefault != nil && ![destructiveDefault isEqual:regularDefault]);
+    reportCheck("destructive default backgroundColor is the system red",
+          [destructiveDefault isEqual:[NSColor systemRedColor]]);
     [destructive setBackgroundColor:[NSColor greenColor]];
     [destructive setBackgroundColor:nil];
     reportCheck("setBackgroundColor:nil resets destructive action to destructive default",
@@ -105,12 +105,13 @@ int main(void)
     reportCheck("conforms to NSCopying",
           [NSTableViewRowAction conformsToProtocol:@protocol(NSCopying)]);
     NSTableViewRowAction *copied = [regular copy];
-    reportCheck("copy produces distinct instance with matching properties and image",
+    reportCheck("copy produces distinct instance with matching style, title and color",
           copied != nil && copied != regular &&
           [copied style] == [regular style] &&
           [[copied title] isEqualToString:[regular title]] &&
-          [[copied backgroundColor] isEqual:[regular backgroundColor]] &&
-          [copied image] == img);
+          [[copied backgroundColor] isEqual:[regular backgroundColor]]);
+    // macOS 10.14.4 and 26.7.3 do not carry the image over to a copy.
+    reportCheck("copy has no image", [copied image] == nil);
     [copied setTitle:@"CopyOnly"];
     [copied setBackgroundColor:[NSColor yellowColor]];
     reportCheck("mutating copy does not affect original",
