@@ -632,7 +632,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) canSelectPrevious {
-    if ([[self arrangedObjects] count] == 0) {
+    if ([self _arrangedObjectsCount] == 0) {
         return NO;
     }
 
