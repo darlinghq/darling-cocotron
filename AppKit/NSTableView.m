@@ -1576,12 +1576,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NSUInteger first = indexSet != nil ? [indexSet firstIndex] : NSNotFound;
     NSUInteger row;
 
-    if (first != NSNotFound &&
-        (numberOfRows <= 0 || [indexSet lastIndex] >= (NSUInteger) numberOfRows))
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"Index set %@ out of range (valid are 0 to %ld).",
-                            indexSet, (long) numberOfRows];
-
+    // Indexes outside the table are ignored: neither macOS 10.14 nor 26 raises for them.
     if (numberOfRows <= 0) {
         free(NS_EXTRA(NSTableView, self)->_rowHeights);
         NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
@@ -1606,12 +1601,14 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (_delegate != nil && [_delegate respondsToSelector: @selector
                                        (tableView:heightOfRow:)] == YES) {
         while (row != NSNotFound) {
-            NS_EXTRA(NSTableView, self)->_rowHeights[row] = [_delegate tableView: self heightOfRow: (NSInteger) row];
+            if (row < (NSUInteger) numberOfRows)
+                NS_EXTRA(NSTableView, self)->_rowHeights[row] = [_delegate tableView: self heightOfRow: (NSInteger) row];
             row = [indexSet indexGreaterThanIndex: row];
         }
     } else {
         while (row != NSNotFound) {
-            NS_EXTRA(NSTableView, self)->_rowHeights[row] = [self _effectiveRowHeight];
+            if (row < (NSUInteger) numberOfRows)
+                NS_EXTRA(NSTableView, self)->_rowHeights[row] = [self _effectiveRowHeight];
             row = [indexSet indexGreaterThanIndex: row];
         }
     }

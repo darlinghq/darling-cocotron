@@ -59,13 +59,14 @@ int main(void) {
     NSEnumerator *emptyEnum = [table selectedRowEnumerator];
     expect([[emptyEnum allObjects] count] == 0, "empty table selectedRowEnumerator has 0 objects");
 
+    // macOS 10.14.4 and 26.7.3 do not raise for indexes outside the table; they are ignored.
     BOOL raisedOutOfRangeZero = NO;
     @try {
         [table noteHeightOfRowsWithIndexesChanged: [NSIndexSet indexSetWithIndex: 0]];
     } @catch (NSException *ex) {
-        raisedOutOfRangeZero = [[ex name] isEqual: NSInternalInconsistencyException];
+        raisedOutOfRangeZero = YES;
     }
-    expect(raisedOutOfRangeZero, "noteHeightOfRowsWithIndexesChanged: with index 0 on 0-row table raises NSInternalInconsistencyException");
+    expect(!raisedOutOfRangeZero, "noteHeightOfRowsWithIndexesChanged: with index 0 on 0-row table does not raise");
 
     ds->rows = 5;
     [table reloadData];
@@ -82,9 +83,9 @@ int main(void) {
     @try {
         [table noteHeightOfRowsWithIndexesChanged: [NSIndexSet indexSetWithIndex: 5]];
     } @catch (NSException *ex) {
-        raisedOutOfRangeNonEmpty = [[ex name] isEqual: NSInternalInconsistencyException];
+        raisedOutOfRangeNonEmpty = YES;
     }
-    expect(raisedOutOfRangeNonEmpty, "noteHeightOfRowsWithIndexesChanged: with index 5 on 5-row table raises NSInternalInconsistencyException");
+    expect(!raisedOutOfRangeNonEmpty, "noteHeightOfRowsWithIndexesChanged: with index 5 on 5-row table does not raise");
 
     NSArray *selectedFive = [[table selectedRowEnumerator] allObjects];
     expect([selectedFive count] == 2, "selectedRowEnumerator returns 2 rows for 5-row table");
