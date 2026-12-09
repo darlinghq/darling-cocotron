@@ -548,15 +548,22 @@ private:
     // display cycle kept the main thread busy. It does call for one after a size change (line 54: 6).
     // Test: tests/appkit-layout-underconstrained-origin.m, tests/appkit-layout-underconstrained-size.m,
     // tests/appkit-layout-underconstrained-subview-edge.m
+    bool isAutoresizingConstraint(const Key &key) const {
+        id owner = (id)key.owner;
+        return owner != root && [owner isKindOfClass:[NSView class]] &&
+               [(NSView *)owner translatesAutoresizingMaskIntoConstraints];
+    }
+
     void keepUndeterminedOrigins() {
         std::vector<kiwi::Variable> mentioned;
-        auto mention = [&](const kiwi::Constraint &constraint) {
+        auto mention = [&](const Key &key, const kiwi::Constraint &constraint) {
+            if (isAutoresizingConstraint(key)) return;
             for (const kiwi::Term &term : constraint.expression().terms())
                 if (term.coefficient() != 0) mentioned.push_back(term.variable());
         };
-        for (const Item &item : required) mention(item.constraint);
+        for (const Item &item : required) mention(item.key, item.constraint);
         for (const auto &tier : optional)
-            for (const Soft &item : tier.second) mention(item.constraint);
+            for (const Soft &item : tier.second) mention(item.key, item.constraint);
         std::sort(mentioned.begin(), mentioned.end());
         auto mentions = [&](const kiwi::Variable &v) {
             auto range = std::equal_range(mentioned.begin(), mentioned.end(), v);
@@ -582,12 +589,8 @@ private:
         }
         std::map<NSView *, long> decidedHeight;
         auto consider = [&](const Key &key, const kiwi::Constraint &constraint) {
-            // The autoresizing constraints of a subview place it inside the view from the view's top edge in this
-            // engine's axis, where macOS places it from the view's origin edge: they decide the view's height only
-            // through its height variable. (A constraint generated for a view that translates its mask has that view as
-            // its owner; the owner of the others is the constraint they stand for.)
-            id owner = (id)key.owner;
-            bool ofSubview = [owner isKindOfClass:[NSView class]] && [(NSView *)owner translatesAutoresizingMaskIntoConstraints];
+            // A subview's generated autoresizing constraints are local to the parent and never decide its height.
+            if (isAutoresizingConstraint(key)) return;
             std::map<NSView *, std::pair<double, double>> coefficients;
             std::set<NSView *> hosts;
             for (const kiwi::Term &term : constraint.expression().terms()) {
@@ -606,7 +609,7 @@ private:
                 // edge of that space (and the centre) is origin + height: the bottom edge in a flipped space, the top
                 // edge in an unflipped one.
                 bool flippedSpace = hosts.count(view) ? [view isFlipped] : [[view superview] isFlipped];
-                bool decides = (ofSubview || flippedSpace) ? onHeight > 1e-9 : std::fabs(onY - onHeight) > 1e-9;
+                bool decides = flippedSpace ? onHeight > 1e-9 : std::fabs(onY - onHeight) > 1e-9;
                 if (decides) decidedHeight[view]++;
             }
         };
