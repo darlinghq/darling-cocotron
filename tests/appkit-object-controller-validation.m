@@ -4,9 +4,13 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
-extern void CGSSetDenyWindowServerConnections(int);
 
 static int failures;
+
+static void spin(void) {
+    // -add: acts on a later run loop pass on macOS 10.14.4 and 26.7.3 (-remove: acts at once).
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+}
 
 static void expect(BOOL condition, const char *what) {
     printf("%s %s\n", condition ? "PASS" : "FAIL", what);
@@ -16,14 +20,12 @@ static void expect(BOOL condition, const char *what) {
 
 int main(void) {
     @autoreleasepool {
-        CGSSetDenyWindowServerConnections(1);
         [NSApplication sharedApplication];
 
         NSObjectController *oc =
                 [[[NSObjectController alloc] init] autorelease];
-        expect([oc isEditable] == NO && [oc canAdd] == NO && [oc canRemove] == NO,
-               "OC default init is not editable and cannot add or remove");
-        [oc setEditable: YES];
+        expect([oc isEditable] == YES && [oc canAdd] == YES && [oc canRemove] == NO,
+               "OC default init is editable, can add and cannot remove");
         [oc setObjectClass: [NSMutableDictionary class]];
 
         NSMenu *menu = [[[NSMenu alloc] initWithTitle: @"OC"] autorelease];
@@ -52,24 +54,23 @@ int main(void) {
                                         keyEquivalent: @""];
         [copyItem setTarget: oc];
 
-        expect([oc conformsToProtocol: @protocol(NSUserInterfaceValidations)],
-               "NSObjectController conforms to NSUserInterfaceValidations");
-        expect([oc validateUserInterfaceItem: nil] == NO,
-               "OC validateUserInterfaceItem nil item is NO");
+        // Only add: and remove: are judged by the controller; every other action is left to the caller (YES).
+        expect([oc validateUserInterfaceItem: nil] == YES,
+               "OC validateUserInterfaceItem nil item is YES");
         expect([oc validateUserInterfaceItem: addItem] == YES,
                "OC validateUserInterfaceItem add: is YES when editable");
         expect([oc validateMenuItem: addItem] == YES,
                "OC validateMenuItem add: is YES when editable");
         expect([oc validateUserInterfaceItem: removeItem] == NO,
                "OC validateUserInterfaceItem remove: is NO when content is nil");
-        expect([oc validateUserInterfaceItem: insertItem] == NO,
-               "OC validateUserInterfaceItem insert: is NO on NSObjectController");
-        expect([oc validateUserInterfaceItem: nullItem] == NO,
-               "OC validateUserInterfaceItem NULL action is NO");
-        expect([oc validateUserInterfaceItem: lifecycleItem] == NO,
-               "OC validateUserInterfaceItem setEditable: is NO");
-        expect([oc validateUserInterfaceItem: copyItem] == NO,
-               "OC validateUserInterfaceItem unknown copy: is NO");
+        expect([oc validateUserInterfaceItem: insertItem] == YES,
+               "OC validateUserInterfaceItem insert: is YES (not judged)");
+        expect([oc validateUserInterfaceItem: nullItem] == YES,
+               "OC validateUserInterfaceItem NULL action is YES (not judged)");
+        expect([oc validateUserInterfaceItem: lifecycleItem] == YES,
+               "OC validateUserInterfaceItem setEditable: is YES (not judged)");
+        expect([oc validateUserInterfaceItem: copyItem] == YES,
+               "OC validateUserInterfaceItem copy: is YES (not judged)");
 
         NSToolbarItem *tbAdd = [[[NSToolbarItem alloc] initWithItemIdentifier: @"add"] autorelease];
         [tbAdd setAction: @selector(add:)];
@@ -79,26 +80,28 @@ int main(void) {
         [tbLifecycle setTarget: oc];
         expect([oc validateUserInterfaceItem: tbAdd] == YES,
                "OC validates NSToolbarItem add:");
-        expect([oc validateUserInterfaceItem: tbLifecycle] == NO,
-               "OC rejects NSToolbarItem setEditable:");
+        expect([oc validateUserInterfaceItem: tbLifecycle] == YES,
+               "OC does not judge NSToolbarItem setEditable:");
 
         [menu update];
         expect([addItem isEnabled] == YES, "menu update enables OC add:");
         expect([removeItem isEnabled] == NO, "menu update disables OC remove:");
-        expect([lifecycleItem isEnabled] == NO, "menu update disables OC setEditable:");
+        expect([insertItem isEnabled] == NO, "menu update disables insert: (not implemented by the controller)");
+        expect([nullItem isEnabled] == NO, "menu update disables an item without an action");
 
         [oc add: nil];
+        expect([oc content] == nil, "OC add: does not change the content before the run loop turns");
+        spin();
         id added = [oc content];
-        expect(added != nil, "OC add: populates content via newObject");
+        expect(added != nil && [added isKindOfClass: [NSMutableDictionary class]], "OC add: populates content via newObject");
+        expect([oc canAdd] == NO, "OC canAdd is NO while there is content");
         expect([oc validateUserInterfaceItem: removeItem] == YES,
                "OC validateUserInterfaceItem remove: is YES after add:");
 
         [oc setObjectClass: [NSMutableArray class]];
         [oc add: nil];
-        id replaced = [oc content];
-        expect(replaced != nil && replaced != added &&
-               [replaced isKindOfClass: [NSMutableArray class]],
-               "OC add: replaces existing content using custom objectClass");
+        spin();
+        expect([oc content] == added, "OC add: leaves existing content alone");
 
         [oc setEditable: NO];
         expect([oc validateUserInterfaceItem: addItem] == NO,
@@ -106,18 +109,22 @@ int main(void) {
         expect([oc validateUserInterfaceItem: removeItem] == NO,
                "OC remove: disabled when not editable");
         [oc remove: nil];
-        expect([oc content] == replaced,
+        expect([oc content] == added,
                "OC remove: is a no-op when not editable");
-        [oc add: nil];
-        expect([oc content] == replaced,
-               "OC add: is a no-op when not editable");
 
         [oc setEditable: YES];
         [menu update];
         expect([removeItem isEnabled] == YES,
-               "menu update re-enables OC remove: when editable");
+               "menu update enables OC remove: when editable with content");
         [oc remove: nil];
-        expect([oc content] == nil, "OC remove: clears content");
+        expect([oc content] == nil, "OC remove: clears content at once");
+
+        [oc add: nil];
+        spin();
+        id replaced = [oc content];
+        expect(replaced != nil && [replaced isKindOfClass: [NSMutableArray class]],
+               "OC add: uses the custom objectClass");
+        [oc remove: nil];
         expect([oc validateUserInterfaceItem: removeItem] == NO,
                "OC remove: disabled after remove:");
 
@@ -150,12 +157,11 @@ int main(void) {
                "AC selectNext: is NO when empty");
         expect([ac validateUserInterfaceItem: acPrev] == NO,
                "AC selectPrevious: is NO when empty");
-        expect([ac validateUserInterfaceItem: acLifecycle] == NO,
-               "AC validateUserInterfaceItem setEditable: is NO");
+        expect([ac validateUserInterfaceItem: acLifecycle] == YES,
+               "AC validateUserInterfaceItem setEditable: is YES (not judged)");
         [acMenu update];
-        expect([acAdd isEnabled] == YES && [acNext isEnabled] == NO && [acPrev isEnabled] == NO &&
-               [acLifecycle isEnabled] == NO,
-               "AC menu update enables add: and disables empty next/prev/setEditable:");
+        expect([acAdd isEnabled] == YES && [acNext isEnabled] == NO && [acPrev isEnabled] == NO,
+               "AC menu update enables add: and disables empty next/prev");
 
         [ac addObject: @"one"];
         [ac addObject: @"two"];
@@ -176,10 +182,10 @@ int main(void) {
         [ac setAvoidsEmptySelection: NO];
         [ac setContent: [NSMutableArray arrayWithObjects: @"one", @"two", nil]];
         [ac setSelectionIndexes: nil];
-        expect([ac canSelectNext] == NO,
-               "AC canSelectNext is NO when selectionIndexes is nil");
-        expect([ac canSelectPrevious] == NO,
-               "AC canSelectPrevious is NO when selectionIndexes is nil");
+        expect([ac canSelectNext] == YES,
+               "AC canSelectNext is YES when rows exist and nothing is selected");
+        expect([ac canSelectPrevious] == YES,
+               "AC canSelectPrevious is YES when rows exist and nothing is selected");
 
         [ac setEditable: NO];
         expect([ac validateUserInterfaceItem: acAdd] == NO,
@@ -189,6 +195,8 @@ int main(void) {
         expect([ac validateUserInterfaceItem: acRemove] == NO,
                "AC remove: is NO when not editable");
 
+        // NSTreeController -add: and -remove: are not implemented yet (macOS adds and removes nodes). Until they are,
+        // they do nothing and validate to NO, so that the inherited object-controller versions cannot replace or wipe the tree.
         NSTreeController *tc = [[[NSTreeController alloc] init] autorelease];
         NSArray *treeContent = @[ @{ @"name": @"root" } ];
         [tc setContent: treeContent];

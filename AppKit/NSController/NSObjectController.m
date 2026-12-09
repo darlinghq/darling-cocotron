@@ -231,20 +231,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) canAdd; {
-    return [self isEditable];
+    // The content is a single object: it can be added only while there is none (macOS 10.14.4 and 26.7.3).
+    return [self isEditable] && _content == nil;
 }
 
 - (BOOL) canRemove; {
     return [self isEditable] && [[self selectedObjects] count];
 }
 
+- (void) _performAdd: (id) sender {
+    id object = [self newObject];
+    [self setContent: object];
+    [object release];
+}
+
 - (void) add: (id) sender {
     if (![self canAdd])
         return;
 
-    id object = [self newObject];
-    [self setContent: object];
-    [object release];
+    // The new object appears on a later run loop pass, not inside the call (macOS 10.14.4 and 26.7.3).
+    [self performSelector: @selector(_performAdd:) withObject: sender afterDelay: 0.0];
 }
 
 - (void) remove: (id) sender {
@@ -254,20 +260,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setContent: nil];
 }
 
+// Only add: and remove: are judged here; any other action is left to its own target (YES, also for nil).
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
-    if (item == nil)
-        return NO;
+    SEL action = item != nil ? [item action] : NULL;
 
-    SEL action = [item action];
-
-    if (action == NULL)
-        return NO;
-    if (sel_isEqual(action, @selector(add:)))
+    if (action != NULL && sel_isEqual(action, @selector(add:)))
         return [self canAdd];
-    if (sel_isEqual(action, @selector(remove:)))
+    if (action != NULL && sel_isEqual(action, @selector(remove:)))
         return [self canRemove];
 
-    return NO;
+    return YES;
 }
 
 - (BOOL) validateMenuItem: (NSMenuItem *) menuItem {

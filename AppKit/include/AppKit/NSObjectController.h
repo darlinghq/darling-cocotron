@@ -22,7 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @class NSString, NSPredicate, NSFetchRequest, NSManagedObjectContext,
         NSMenuItem, NSError, NSArray, NSCountedSet;
 
-@interface NSObjectController : NSController <NSUserInterfaceValidations> {
+@interface NSObjectController : NSController {
     NSString *_objectClassName;
     id _content;
     id _selection;

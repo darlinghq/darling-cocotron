@@ -624,12 +624,9 @@ static char ChildrenObservationContext;
 }
 
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
-    if (item == nil)
-        return NO;
-
-    SEL action = [item action];
-    if (action == NULL || sel_isEqual(action, @selector(add:)) ||
-        sel_isEqual(action, @selector(remove:)))
+    SEL action = item != nil ? [item action] : NULL;
+    if (action != NULL && (sel_isEqual(action, @selector(add:)) ||
+                           sel_isEqual(action, @selector(remove:))))
         return NO;
 
     return [super validateUserInterfaceItem: item];

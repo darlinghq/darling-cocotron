@@ -571,6 +571,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// An array controller can add whenever it is editable, with or without content.
+- (BOOL) canAdd {
+    return [self isEditable];
+}
+
 - (BOOL) canSelectNext {
     NSUInteger count = [[self arrangedObjects] count];
     if (count == 0) {
