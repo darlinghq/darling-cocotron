@@ -67,6 +67,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCustomImageRep.h>
 #import <AppKit/NSButtonTouchBarItem.h>
 #import <AppKit/NSCustomTouchBarItem.h>
+#import <AppKit/NSDataAsset.h>
 #import <AppKit/NSDatePicker.h>
 #import <AppKit/NSDatePickerCell.h>
 #import <AppKit/NSDictionaryController.h>
