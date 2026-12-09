@@ -59,7 +59,11 @@ def verify(path):
             if src[0].startswith('-1.'):
                 total_unset_calls += 1
                 s = vp_to_surf.get(vp)
-                if s and attached_commits_at_dest.get(s, 0) >= 4:
+                # The tracker stops arming the trailing unset once four swaps of the target size have
+                # gone through, but the parent commit that follows the last of them still re-arms it, and
+                # how many commits this script has counted by then depends on timing. An unset is steady
+                # state only well after that.
+                if s and attached_commits_at_dest.get(s, 0) >= 8:
                     steady_state_unsets.append((lineno, s, vp))
             continue
         m = RE_ATTACH.search(line)
