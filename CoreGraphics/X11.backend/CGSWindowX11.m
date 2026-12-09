@@ -46,6 +46,8 @@
 // packs two 4-byte ones into one slot (Apple arm64). The host then read the last argument of XCreateImage()
 // (bytes_per_line) and of XPutImage() (height) from the wrong word. Arguments of 8 bytes lie the same in both,
 // so these two calls declare their last arguments as long.
+static BOOL X11HasWindowManager(Display* display);
+
 static XImage* createImage(Display* display, Visual* visual, unsigned depth, char* data, unsigned width,
 	unsigned height, size_t rowBytes)
 {
@@ -311,6 +313,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			return kCGSErrorSuccess;
 		case kCGSOrderIn:
 			XMapWindow(_display, _window);
+			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
 			_miniaturizedKnown = NO;
 			if (_holdsMenuInput)
@@ -319,6 +322,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		case kCGSOrderAbove:
 			// The window system asks for the contents with an expose event once it is shown
 			XMapRaised(_display, _window);
+			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
 			// Another connection (the application's UI layer) grabs the
 			// pointer on the window once it is announced, so it must be
@@ -1242,6 +1246,15 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return kCGSErrorSuccess;
 }
 
+// A window of the desktop kind is the lowest of the windows. A window manager stacks it by the window type it was given
+// (_NET_WM_WINDOW_TYPE_DESKTOP); with none running, nothing does, and a window mapped after the others would cover them,
+// so the window is lowered here as it is mapped.
+-(void) _keepDesktopWindowBelow
+{
+	if (_toplevel && _toplevelKind == kCGSToplevelKindDesktop && !X11HasWindowManager(_display))
+		XLowerWindow(_display, _window);
+}
+
 -(CGError) restackToplevelForLevels
 {
 	if (!_toplevel)
@@ -1762,6 +1775,23 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 -(CGError) setToplevelPrefersClientDecoration:(BOOL) prefers
 {
 	return _toplevel ? kCGSErrorSuccess : kCGErrorIllegalArgument;
+}
+
+// Whether a window manager runs on the display: EWMH has it name a check window on the root window.
+static BOOL X11HasWindowManager(Display* display)
+{
+	Atom type;
+	int format;
+	unsigned long count, after;
+	unsigned char* data = NULL;
+	BOOL found = NO;
+	if (XGetWindowProperty(display, DefaultRootWindow(display), XInternAtom(display, "_NET_SUPPORTING_WM_CHECK", False), 0, 1,
+						   False, XA_WINDOW, &type, &format, &count, &after, &data) == Success &&
+		data != NULL && type == XA_WINDOW && format == 32 && count == 1)
+		found = YES;
+	if (data != NULL)
+		XFree(data);
+	return found;
 }
 
 // Whether the manager lists the atom in _NET_SUPPORTED on the root window (EWMH).
