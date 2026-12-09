@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <math.h>
 #import <objc/runtime.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSClipView.h>
@@ -675,13 +676,14 @@ static Class _rulerViewClass = nil;
 - (NSRect) verticalScrollerFrame {
     NSRect bounds = [self insetBounds];
     NSRect result;
+    NSEdgeInsets insets = NS_EXTRA(NSScrollView, self)->_scrollerInsets;
 
     CGFloat thickness = [self _thicknessOfScroller: _verticalScroller];
 
-    result.origin.x = NSMaxX(bounds) - thickness;
-    result.origin.y = bounds.origin.y;
+    result.origin.x = NSMaxX(bounds) - thickness - insets.right;
+    result.origin.y = bounds.origin.y + insets.top;
     result.size.width = thickness;
-    result.size.height = bounds.size.height - [self _layoutWidthOfHorizontalScroller];
+    result.size.height = bounds.size.height - insets.top - insets.bottom - [self _layoutWidthOfHorizontalScroller];
 
     if ([self _headerView] != nil) {
         result.origin.y += [self headerClipViewFrame].size.height;
@@ -691,6 +693,8 @@ static Class _rulerViewClass = nil;
         result.origin.y += [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
         result.size.height -= [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
     }
+    if (!(result.size.height >= 0))
+        result.size.height = 0;
 
     return result;
 }
@@ -698,18 +702,21 @@ static Class _rulerViewClass = nil;
 - (NSRect) horizontalScrollerFrame {
     NSRect bounds = [self insetBounds];
     NSRect result;
+    NSEdgeInsets insets = NS_EXTRA(NSScrollView, self)->_scrollerInsets;
 
     CGFloat thickness = [self _thicknessOfScroller: _horizontalScroller];
 
-    result.origin.x = bounds.origin.x;
-    result.origin.y = NSMaxY(bounds) - thickness;
-    result.size.width = bounds.size.width - [self _layoutWidthOfVerticalScroller];
+    result.origin.x = bounds.origin.x + insets.left;
+    result.origin.y = NSMaxY(bounds) - thickness - insets.bottom;
+    result.size.width = bounds.size.width - insets.left - insets.right - [self _layoutWidthOfVerticalScroller];
     result.size.height = thickness;
 
     if ([self rulersVisible] && [self hasVerticalRuler]) {
         result.origin.x += [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
         result.size.width -= [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
     }
+    if (!(result.size.width >= 0))
+        result.size.width = 0;
 
     return result;
 }
@@ -1319,6 +1326,22 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     [_clipView setContentInsets: insets];
 }
 
+- (NSEdgeInsets) scrollerInsets {
+    return NS_EXTRA(NSScrollView, self)->_scrollerInsets;
+}
+
+- (void) setScrollerInsets: (NSEdgeInsets) insets {
+    if (!isfinite(insets.top) || !isfinite(insets.left) ||
+        !isfinite(insets.bottom) || !isfinite(insets.right))
+        return;
+    NSEdgeInsets current = NS_EXTRA(NSScrollView, self)->_scrollerInsets;
+    if (current.top == insets.top && current.left == insets.left &&
+        current.bottom == insets.bottom && current.right == insets.right)
+        return;
+    NS_EXTRA(NSScrollView, self)->_scrollerInsets = insets;
+    [self tile];
+}
+
 - (void) setAllowsMagnification: (BOOL) value {
     NS_EXTRA(NSScrollView, self)->_allowsMagnification = value;
 }
@@ -1452,10 +1475,12 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         [self hasHorizontalScroller] && ![_verticalScroller isHidden] && ![_horizontalScroller isHidden])
     {
         NSRect vertical = [_verticalScroller frame], horizontal = [_horizontalScroller frame];
-        NSRect corner = NSMakeRect(NSMinX(vertical), NSMinY(horizontal), NSWidth(vertical), NSHeight(horizontal));
+        if (!NSIsEmptyRect(vertical) && !NSIsEmptyRect(horizontal)) {
+            NSRect corner = NSMakeRect(NSMinX(vertical), NSMinY(horizontal), NSWidth(vertical), NSHeight(horizontal));
 
-        if (NSIntersectsRect(corner, rect))
-            [[self graphicsStyle] drawScrollerCornerInRect: corner flipped: [self isFlipped]];
+            if (NSIntersectsRect(corner, rect))
+                [[self graphicsStyle] drawScrollerCornerInRect: corner flipped: [self isFlipped]];
+        }
     }
 
     switch (NS_EXTRA(NSScrollView, self)->_borderType) {
