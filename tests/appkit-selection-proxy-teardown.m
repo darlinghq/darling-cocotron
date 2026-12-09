@@ -118,9 +118,8 @@ static void testArrayControllerSelectionProxyTeardown(void) {
     CHECK(obsAfter->count == 0);
     [proxy removeObserver: obsAfter forKeyPath: @"name"];
 
-    CHECK([proxy valueForKey: @"name"] == NSNoSelectionMarker);
-    id countVal = [proxy valueForKey: @"@count"];
-    CHECK([countVal isKindOfClass: [NSNumber class]] && [countVal intValue] == 0);
+    CHECK([proxy valueForKey: @"name"] == nil);
+    CHECK([proxy valueForKey: @"@count"] == nil);
     [proxy setValue: @"ignored" forKey: @"name"];
     CHECK([[item name] isEqualToString: @"updated"]);
 
@@ -164,7 +163,7 @@ static void testTreeControllerSelectionProxyTeardown(void) {
     CHECK([child childrenAccessCount] == 0);
 
     [child setName: @"updated-leaf"];
-    CHECK([proxy valueForKey: @"name"] == NSNoSelectionMarker);
+    CHECK([proxy valueForKey: @"name"] == nil);
 
     [proxy release];
     [rootItem release];

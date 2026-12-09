@@ -131,11 +131,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             val = nil;
         return val;
     }
-    if (_controller == nil) {
-        if ([key hasPrefix: @"@"])
-            return [[NSArray array] valueForKeyPath: key];
-        return NSNoSelectionMarker;
-    }
+    // A proxy that outlives its controller answers nil for every key, as on macOS 10.14.4 and 26.7.3.
+    if (_controller == nil)
+        return nil;
     NSArray *selectedObjects = [_controller selectedObjects];
     NSMutableArray *allValues = nil;
 
