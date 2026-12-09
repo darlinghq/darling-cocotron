@@ -742,6 +742,31 @@ static const char forcedTranslatesKey;
 // below the priority at which a window resists resizing: it shares out the room
 // the split view has, and must not make the window grow or shrink to the lengths
 // the panes had when they were added.
+static NSLayoutConstraint *splitViewLengthConstraint(NSView *subview, NSLayoutAttribute length,
+                                                     CGFloat constant, NSLayoutPriority priority,
+                                                     NSString *identifier) {
+    CGFloat clamped = (isfinite(constant) && constant > 0) ? constant : 0;
+    NSLayoutConstraint *constraint = [NSLayoutConstraint constraintWithItem: subview
+                                                                  attribute: length
+                                                                  relatedBy: NSLayoutRelationEqual
+                                                                     toItem: nil
+                                                                  attribute: NSLayoutAttributeNotAnAttribute
+                                                                 multiplier: 1
+                                                                   constant: clamped];
+    [constraint setPriority: priority];
+    if (identifier != nil)
+        [constraint setIdentifier: identifier];
+    return constraint;
+}
+
+static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
+    if (!isfinite(priority) || priority <= 0)
+        return 0;
+    if (priority > NSLayoutPriorityRequired)
+        return NSLayoutPriorityRequired;
+    return priority;
+}
+
 - (void) updateConstraints {
     NSArray *old = objc_getAssociatedObject(self, &arrangedConstraintsKey);
 
@@ -764,13 +789,12 @@ static const char forcedTranslatesKey;
     // constraints on it), creates no constraints and both frames are kept, also after the app sets the split view's frame
     // again and after the window grows (0 constraints on the split view and the pane, S and P (0,0,1188,1124) at first, set
     // and grow). A pane that is itself TAMIC NO with >= 200 constraints is pinned, whatever the split view's mask: with the
-    // mask translated both frames stay, without it the unnamed split view ends 200 wide. Not matched: macOS also adds the
-    // height constraints NSSplitView.PreferredSize.0 and NSSplitView.FallbackSize.0 (== 1124, priority 250), so its height
-    // stays 1124 where the edge pins alone answer 200 (not implemented). A pane that translates its mask but carries
-    // constraints of its own in a split view that no constraint names is pinned as well (macOS 26.7.3: the split view ends
-    // 200 x 200 in the three ways a host can size it, appkit-split-view-no-translate-keeps-size.m, modes set-once, host-layout
-    // and host-setFrameSize).
-    // Test: tests/appkit-split-view-no-translate-keeps-size.m
+    // mask translated both frames stay, without it the unnamed split view ends 200 wide and 1124 tall because macOS also
+    // adds NSSplitView.PreferredSize.0 and NSSplitView.FallbackSize.0 (== 1124, priority 250) on the split axis. A pane
+    // that translates its mask but carries constraints of its own in a split view that no constraint names is pinned as
+    // well (macOS 26.7.3: the split view ends 200 x 200 in the three ways a host can size it,
+    // appkit-split-view-no-translate-keeps-size.m, modes set-once, host-layout and host-setFrameSize).
+    // Test: tests/appkit-split-view-no-translate-keeps-size.m, tests/appkit-splitview-pinned-constraints.m
     BOOL constraintBased = ![self translatesAutoresizingMaskIntoConstraints];
     BOOL subviewTakesPart = NO;
 
@@ -818,8 +842,10 @@ static const char forcedTranslatesKey;
         NSView *tieAnchor = nil;
         CGFloat tieAnchorLength = 0;
 
+        NSLayoutPriority maxPreferred = count > 1 ? tiePriority - 1 : NSLayoutPriorityWindowSizeStayPut - 1;
+
         for (subview in visible) {
-            NSLayoutPriority priority = [self _holdingPriorityOfSubview: subview];
+            NSLayoutPriority priority = splitViewValidPriority([self _holdingPriorityOfSubview: subview]);
 
             if (priority < lowest)
                 lowest = priority;
@@ -828,7 +854,8 @@ static const char forcedTranslatesKey;
         for (i = 0; i < count; ++i) {
             subview = [visible objectAtIndex: i];
             CGFloat subviewLength = [self _preferredLengthOfSubview: subview];
-            NSLayoutPriority priority = [self _holdingPriorityOfSubview: subview];
+            CGFloat clampedLength = (isfinite(subviewLength) && subviewLength > 0) ? subviewLength : 0;
+            NSLayoutPriority priority = splitViewValidPriority([self _holdingPriorityOfSubview: subview]);
 
             [created addObject: [NSLayoutConstraint constraintWithItem: subview attribute: startEdge relatedBy: NSLayoutRelationEqual
                                                                 toItem: i == 0 ? (id) self : [visible objectAtIndex: i - 1]
@@ -843,22 +870,28 @@ static const char forcedTranslatesKey;
                                                                     toItem: self attribute: endEdge multiplier: 1 constant: 0]];
 
             if (priority > lowest) {
-                NSLayoutConstraint *hold = [NSLayoutConstraint constraintWithItem: subview attribute: length relatedBy: NSLayoutRelationEqual
-                                                                           toItem: nil attribute: NSLayoutAttributeNotAnAttribute
-                                                                       multiplier: 1 constant: subviewLength];
-                [hold setPriority: priority];
-                [created addObject: hold];
-            } else if (tieAnchor == nil) {
-                tieAnchor = subview;
-                tieAnchorLength = subviewLength;
+                [created addObject: splitViewLengthConstraint(subview, length, clampedLength, priority, nil)];
             } else {
-                // equal shares when either has no length yet
-                CGFloat ratio = tieAnchorLength > 0 && subviewLength > 0 ? subviewLength / tieAnchorLength : 1;
-                NSLayoutConstraint *tie = [NSLayoutConstraint constraintWithItem: subview attribute: length relatedBy: NSLayoutRelationEqual
-                                                                          toItem: tieAnchor attribute: length
-                                                                      multiplier: ratio constant: 0];
-                [tie setPriority: tiePriority];
-                [created addObject: tie];
+                if (priority > 0) {
+                    NSLayoutPriority prefPriority = MIN(priority, maxPreferred);
+                    NSString *prefID = [NSString stringWithFormat: @"NSSplitView.PreferredSize.%lu", (unsigned long) i];
+                    NSString *fallbackID = [NSString stringWithFormat: @"NSSplitView.FallbackSize.%lu", (unsigned long) i];
+                    [created addObject: splitViewLengthConstraint(subview, length, clampedLength, prefPriority, prefID)];
+                    [created addObject: splitViewLengthConstraint(subview, length, clampedLength, prefPriority, fallbackID)];
+                }
+
+                if (tieAnchor == nil) {
+                    tieAnchor = subview;
+                    tieAnchorLength = clampedLength;
+                } else {
+                    // equal shares when either has no length yet
+                    CGFloat ratio = tieAnchorLength > 0 && clampedLength > 0 ? clampedLength / tieAnchorLength : 1;
+                    NSLayoutConstraint *tie = [NSLayoutConstraint constraintWithItem: subview attribute: length relatedBy: NSLayoutRelationEqual
+                                                                              toItem: tieAnchor attribute: length
+                                                                          multiplier: ratio constant: 0];
+                    [tie setPriority: tiePriority];
+                    [created addObject: tie];
+                }
             }
         }
         [self addConstraints: created];
