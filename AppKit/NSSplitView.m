@@ -767,6 +767,18 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
     return priority;
 }
 
+// Whether a constraint of the subview's own holds it: one it keeps for itself and its subviews, or one that an ancestor
+// keeps and that names it. The constraints this split view created for it are removed before this is asked.
+- (BOOL) _subviewHasConstraints: (NSView *) subview {
+    if ([[subview constraints] count] > 0)
+        return YES;
+    for (NSView *view = [subview superview]; view != nil; view = [view superview])
+        for (NSLayoutConstraint *constraint in [view constraints])
+            if ([constraint firstItem] == subview || [constraint secondItem] == subview)
+                return YES;
+    return NO;
+}
+
 - (void) updateConstraints {
     NSArray *old = objc_getAssociatedObject(self, &arrangedConstraintsKey);
 
@@ -802,10 +814,19 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
         if ([self isSubviewCollapsed: subview])
             continue;
         [visible addObject: subview];
-        if ((![subview translatesAutoresizingMaskIntoConstraints] && objc_getAssociatedObject(subview, &forcedTranslatesKey) == nil) ||
-            [[subview constraints] count] > 0)
+        BOOL hasConstraints = [self _subviewHasConstraints: subview];
+        BOOL forced = objc_getAssociatedObject(subview, &forcedTranslatesKey) != nil;
+        // QUIRK: a pane that opted out of the autoresizing mask but has no constraint of its own is not arranged by
+        // constraints: it is laid out by frame like a plain pane, and the split view turns its autoresizing mask back
+        // on. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2), probes
+        // mac-probes/r1209b-host6/h6b-sv2.m and h6b-sv3.m: after a layout pass such a pane reads
+        // translatesAutoresizingMaskIntoConstraints == YES, the split view has no constraints and the panes keep their
+        // frames (a split view that no constraint names). Test: tests/appkit-splitview-plain-pane.m
+        if (![subview translatesAutoresizingMaskIntoConstraints] && !forced && !hasConstraints)
+            [subview setTranslatesAutoresizingMaskIntoConstraints: YES];
+        if ((![subview translatesAutoresizingMaskIntoConstraints] && !forced) || hasConstraints)
             subviewTakesPart = YES;
-        if (![subview translatesAutoresizingMaskIntoConstraints] || [[subview constraints] count] > 0)
+        if (![subview translatesAutoresizingMaskIntoConstraints] || hasConstraints)
             constraintBased = YES;
     }
     if (!subviewTakesPart && ![self _isSizedByConstraints])
@@ -900,6 +921,16 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
         objc_setAssociatedObject(self, &arrangedConstraintsKey, created, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [super updateConstraints];
+}
+
+// A split view that arranges its subviews by frame fits them to its size in every layout pass, in proportion to
+// the lengths they have (macOS 10.14.4 and 26.7.3: panes added with other sizes fill the split view at the first pass,
+// and panes whose frames the application changed are fitted again at the next one). One that arranges them by
+// constraints leaves that to the solver. Test: tests/appkit-splitview-plain-pane.m
+- (void) layout {
+    [super layout];
+    if (objc_getAssociatedObject(self, &arrangedConstraintsKey) == nil)
+        [self adjustSubviews];
 }
 
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
