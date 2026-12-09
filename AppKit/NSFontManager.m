@@ -273,8 +273,21 @@ static Class _fontPanelFactory;
                        size: (CGFloat) size
 {
     // Note : weight is ignored
+    if (familyName == nil)
+        return nil;
 
-    NSFontFamily *family = [NSFontFamily fontFamilyWithName: familyName];
+    // -fontFamilyWithName: invents any unknown family into availableFontFamilies;
+    // only resolve installed families or standard-family stand-ins.
+    NSFontFamily *family = [NSFontFamily installedFontFamilyWithName: familyName];
+    if (family == nil) {
+        NSString *installed = O2FontCopyInstalledFamilyForStandardFamily(familyName);
+        if (installed == nil)
+            return nil;
+        family = [NSFontFamily installedFontFamilyWithName: [installed autorelease]];
+        if (family == nil)
+            return nil;
+    }
+
     NSArray *typefaces = [family typefaces];
     int i, count = [typefaces count];
     NSString *fontName = nil;
@@ -647,10 +660,11 @@ static const char NSFontManagerEnabledKey;
             [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [fontFamily typefaceWithName: [font fontName]];
     NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
-    return [self fontWithFamily: family
-                         traits: traits
-                         weight: 5
-                           size: [font pointSize]];
+    NSFont *converted = [self fontWithFamily: family
+                                      traits: traits
+                                      weight: 5
+                                        size: [font pointSize]];
+    return converted != nil ? converted : font;
 }
 
 - (NSFont *) convertWeight: (BOOL) heavierNotLighter ofFont: (NSFont *) font {
