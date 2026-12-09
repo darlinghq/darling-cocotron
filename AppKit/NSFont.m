@@ -741,9 +741,13 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     NSNumber *weight = [coreTextTraits objectForKey: (NSString *) kCTFontWeightTrait];
     [traitsDictionary setObject: weight ? weight : [NSNumber numberWithDouble: 0]
                          forKey: NSFontWeightTrait];
-    //	[traitsDictionary setObject: [NSNumber numberWithInt: ??] forKey:
-    // NSFontWidthTrait]; // not sure what's put here
-    [traitsDictionary setObject: [NSNumber numberWithDouble: [self italicAngle]]
+    NSNumber *width =
+            [coreTextTraits objectForKey: (NSString *) kCTFontWidthTrait];
+    [traitsDictionary setObject: width ? width : [NSNumber numberWithDouble: 0]
+                         forKey: NSFontWidthTrait];
+    NSNumber *slant =
+            [coreTextTraits objectForKey: (NSString *) kCTFontSlantTrait];
+    [traitsDictionary setObject: slant ? slant : [NSNumber numberWithDouble: 0]
                          forKey: NSFontSlantTrait];
     return traitsDictionary;
 }

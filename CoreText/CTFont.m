@@ -457,8 +457,6 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
                 hasSlant = YES;
         }
         num = CFDictionaryGetValue(traits, kCTFontWidthTrait);
-        if (num == NULL)
-            num = CFDictionaryGetValue(traits, CFSTR("NSCTFontProportionTrait"));
         if (num != NULL && CFGetTypeID(num) == CFNumberGetTypeID()) {
             if (CFNumberGetValue(num, kCFNumberCGFloatType, &width) && width == width)
                 hasWidth = YES;
