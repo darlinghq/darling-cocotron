@@ -387,25 +387,39 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
     return O2FontRegistrationSucceeded;
 }
 
-// The slant of a face on the scale of kCTFontSlantTrait (-1 to 1, 1 for 30 degrees clockwise), from
-// the italic angle of its 'post' table, which is counter-clockwise from vertical. Zero for an
-// upright face. The files are read once for each face.
-static double normalizedSlantOfFace(const char *hostFile, int faceIndex) {
+// Slant (kCTFontSlantTrait, -1 to 1, 1 for 30 degrees clockwise) and fixed-pitch flag from a face's
+// 'post' table; the italic angle is counter-clockwise from vertical. The files are read once for each face.
+static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *outSlant, BOOL *outFixedPitch) {
     static NSMutableDictionary *cache = nil;
+    double slant = 0;
+    BOOL fixedPitch = NO;
+    if (hostFile == NULL) {
+        if (outSlant != NULL)
+            *outSlant = 0;
+        if (outFixedPitch != NULL)
+            *outFixedPitch = NO;
+        return;
+    }
     NSString *key = [NSString stringWithFormat: @"%s#%d", hostFile, faceIndex];
     @synchronized([O2Font_freetype class]) {
-        NSNumber *cached = [cache objectForKey: key];
-        if (cached != nil)
-            return [cached doubleValue];
+        NSArray *cached = [cache objectForKey: key];
+        if (cached != nil) {
+            if (outSlant != NULL)
+                *outSlant = [[cached objectAtIndex: 0] doubleValue];
+            if (outFixedPitch != NULL)
+                *outFixedPitch = [[cached objectAtIndex: 1] boolValue];
+            return;
+        }
     }
 
-    double slant = 0;
     FT_Face face = NULL;
     // Bits 16 and up of the index of a fontconfig face select a variation instance.
     if (FT_New_Face(O2FontSharedFreeTypeLibrary(), hostFile, faceIndex & 0xFFFF, &face) == 0) {
         TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
-        if (post != NULL)
+        if (post != NULL) {
             slant = -(post->italicAngle / 65536.0) / 30.0;
+            fixedPitch = (post->isFixedPitch != 0);
+        }
         FT_Done_Face(face);
     }
     if (slant > 1)
@@ -416,9 +430,16 @@ static double normalizedSlantOfFace(const char *hostFile, int faceIndex) {
     @synchronized([O2Font_freetype class]) {
         if (cache == nil)
             cache = [[NSMutableDictionary alloc] init];
-        [cache setObject: [NSNumber numberWithDouble: slant] forKey: key];
+        NSArray *pair = [NSArray arrayWithObjects:
+                         [NSNumber numberWithDouble: slant],
+                         [NSNumber numberWithBool: fixedPitch],
+                         nil];
+        [cache setObject: pair forKey: key];
     }
-    return slant;
+    if (outSlant != NULL)
+        *outSlant = slant;
+    if (outFixedPitch != NULL)
+        *outFixedPitch = fixedPitch;
 }
 
 // The width of a face on the scale of kCTFontWidthTrait (-1 condensed to 1 expanded), from its
@@ -429,8 +450,8 @@ static double normalizedWidthOfFace(int width) {
     return (widthClass - 5) / 4.0;
 }
 
-// CTFontSymbolicTraits bits (CTFont.h) of a face, from its fontconfig slant, weight and width.
-static uint32_t symbolicTraitsOfFace(int slant, int weight, int width) {
+// CTFontSymbolicTraits bits (CTFont.h) of a face, from its fontconfig slant, weight, width and 'post' fixed-pitch flag.
+static uint32_t symbolicTraitsOfFace(int slant, int weight, int width, BOOL isFixedPitch) {
     uint32_t traits = 0;
     if (slant == FC_SLANT_ITALIC || slant == FC_SLANT_OBLIQUE)
         traits |= 1 << 0; // kCTFontTraitItalic
@@ -440,6 +461,8 @@ static uint32_t symbolicTraitsOfFace(int slant, int weight, int width) {
         traits |= 1 << 5; // kCTFontTraitExpanded
     else if (width <= FC_WIDTH_SEMICONDENSED)
         traits |= 1 << 6; // kCTFontTraitCondensed
+    if (isFixedPitch)
+        traits |= 1u << 10; // kCTFontTraitMonoSpace
     return traits;
 }
 
@@ -526,6 +549,7 @@ static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, N
     FcObjectSetAdd(objects, FC_SLANT);
     FcObjectSetAdd(objects, FC_WEIGHT);
     FcObjectSetAdd(objects, FC_WIDTH);
+    FcObjectSetAdd(objects, FC_SPACING);
     FcObjectSetAdd(objects, FC_LANG);
 
     for (int i = 0; i < filterCount; i++) {
@@ -561,23 +585,30 @@ static NSArray *copyInstalledFaces(NSString *family, NSString *postScriptName, N
         }
         if (fonts != NULL) {
             int slant = FC_SLANT_ROMAN, weight = FC_WEIGHT_REGULAR, width = FC_WIDTH_NORMAL;
+            int spacing = FC_PROPORTIONAL;
             FcPatternGetInteger(fonts->fonts[i], FC_SLANT, 0, &slant);
             FcPatternGetInteger(fonts->fonts[i], FC_WEIGHT, 0, &weight);
             FcPatternGetInteger(fonts->fonts[i], FC_WIDTH, 0, &width);
-            [face setObject: [NSNumber numberWithUnsignedInt: symbolicTraitsOfFace(slant, weight, width)]
+            FcPatternGetInteger(fonts->fonts[i], FC_SPACING, 0, &spacing);
+            double faceSlant = 0;
+            BOOL isFixedPitch = NO;
+            BOOL needsSlant = (slant == FC_SLANT_ITALIC || slant == FC_SLANT_OBLIQUE);
+            BOOL mayBeFixedPitch = (spacing == FC_MONO || spacing == FC_CHARCELL || spacing == FC_DUAL);
+            FcChar8 *file = NULL;
+            int fileIndex = 0;
+            if ((needsSlant || mayBeFixedPitch) &&
+                FcPatternGetString(fonts->fonts[i], FC_FILE, 0, &file) == FcResultMatch) {
+                FcPatternGetInteger(fonts->fonts[i], FC_INDEX, 0, &fileIndex);
+                postTableTraitsOfFace((const char *) file, fileIndex, &faceSlant, &isFixedPitch);
+                if (!needsSlant)
+                    faceSlant = 0;
+            }
+            [face setObject: [NSNumber numberWithUnsignedInt: symbolicTraitsOfFace(slant, weight, width, isFixedPitch)]
                      forKey: @"symbolicTraits"];
             [face setObject: [NSNumber numberWithDouble: normalizedWeightOfFace(weight)]
                      forKey: @"weight"];
             [face setObject: [NSNumber numberWithDouble: normalizedWidthOfFace(width)]
                      forKey: @"width"];
-            double faceSlant = 0;
-            FcChar8 *file = NULL;
-            int fileIndex = 0;
-            if ((slant == FC_SLANT_ITALIC || slant == FC_SLANT_OBLIQUE) &&
-                FcPatternGetString(fonts->fonts[i], FC_FILE, 0, &file) == FcResultMatch) {
-                FcPatternGetInteger(fonts->fonts[i], FC_INDEX, 0, &fileIndex);
-                faceSlant = normalizedSlantOfFace((const char *) file, fileIndex);
-            }
             [face setObject: [NSNumber numberWithDouble: faceSlant] forKey: @"slant"];
         }
         [result addObject: face];
