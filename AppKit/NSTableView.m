@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCellView.h>
 #import <AppKit/NSImageView.h>
 #import <Foundation/NSKeyedArchiver.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 NSString *const NSTableViewSelectionIsChangingNotification =
         @"NSTableViewSelectionIsChangingNotification";
@@ -265,6 +267,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         else
             NS_EXTRA(NSTableView, self)->_gridStyleMask = NSTableViewGridNone;
     } else {
+        NS_EXTRA(NSTableView, self)->_rowHeightsCount = 0;
+        NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] init];
         NS_EXTRA(NSTableView, self)->_selectedColumns = [[NSMutableArray alloc] init];
         _editedColumn = -1;
@@ -379,7 +383,9 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
-    NSZoneFree(NULL, NS_EXTRA(NSTableView, self)->_rowHeights);
+    free(NS_EXTRA(NSTableView, self)->_rowHeights);
+    NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
+    NS_EXTRA(NSTableView, self)->_rowHeightsCount = 0;
     [_headerView release];
     [_cornerView release];
     [_tableColumns release];
@@ -651,7 +657,8 @@ static CGFloat styledRowHeight(NSTableViewRowSizeStyle style) {
 }
 
 static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
-    if (index < NS_EXTRA(NSTableView, self)->_rowHeightsCount)
+    if (index >= 0 && index < NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+        NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
         return NS_EXTRA(NSTableView, self)->_rowHeights[index];
 
     return [self _effectiveRowHeight];
@@ -945,7 +952,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         // Cocoa doesn't even NSLog() here, instead the table isn't drawn.
         _standardRowHeight = 0.;
 
-    for (i = 0; i < NS_EXTRA(NSTableView, self)->_rowHeightsCount; i++)
+    for (i = 0; i < NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+                NS_EXTRA(NSTableView, self)->_rowHeights != NULL; i++)
         NS_EXTRA(NSTableView, self)->_rowHeights[i] = [self _effectiveRowHeight];
 
     [self tile];
@@ -1439,12 +1447,13 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 // Deprecated in Mac OS X 10.3.
 - (NSEnumerator *) selectedRowEnumerator {
     NSMutableArray *rows = [NSMutableArray array];
-    NSUInteger i, count = [NS_EXTRA(NSTableView, self)->_selectedRowIndexes count];
-    NSUInteger buffer[count];
+    NSIndexSet *selected = NS_EXTRA(NSTableView, self)->_selectedRowIndexes;
+    NSUInteger idx = selected != nil ? [selected firstIndex] : NSNotFound;
 
-    [NS_EXTRA(NSTableView, self)->_selectedRowIndexes getIndexes: buffer maxCount: count inIndexRange: NULL];
-    for (i = 0; i < count; i++)
-        [rows addObject: [NSNumber numberWithInteger: buffer[i]]];
+    while (idx != NSNotFound) {
+        [rows addObject: [NSNumber numberWithInteger: (NSInteger) idx]];
+        idx = [selected indexGreaterThanIndex: idx];
+    }
 
     return [rows objectEnumerator];
 }
@@ -1564,21 +1573,40 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 // This also resizes the row heights cache size as appropriate.
 - (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet {
     NSInteger numberOfRows = [self numberOfRows];
-    NSInteger row;
+    NSUInteger first = indexSet != nil ? [indexSet firstIndex] : NSNotFound;
+    NSUInteger row;
 
-    if ([indexSet firstIndex] != NSNotFound &&
-        ([indexSet firstIndex] < 0 || [indexSet lastIndex] >= numberOfRows))
+    if (first != NSNotFound &&
+        (numberOfRows <= 0 || [indexSet lastIndex] >= (NSUInteger) numberOfRows))
         [NSException raise: NSInternalInconsistencyException
                     format: @"Index set %@ out of range (valid are 0 to %ld).",
                             indexSet, (long) numberOfRows];
 
-    NS_EXTRA(NSTableView, self)->_rowHeights = realloc(NS_EXTRA(NSTableView, self)->_rowHeights, sizeof(CGFloat) * numberOfRows);
+    if (numberOfRows <= 0) {
+        free(NS_EXTRA(NSTableView, self)->_rowHeights);
+        NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
+        NS_EXTRA(NSTableView, self)->_rowHeightsCount = 0;
+        return;
+    }
 
-    row = [indexSet firstIndex];
+    if ((size_t) numberOfRows > SIZE_MAX / sizeof(CGFloat))
+        [NSException raise: NSMallocException
+                    format: @"Row heights allocation overflow for %ld rows.",
+                            (long) numberOfRows];
+
+    CGFloat *resized = realloc(NS_EXTRA(NSTableView, self)->_rowHeights,
+                               (size_t) numberOfRows * sizeof(CGFloat));
+    if (resized == NULL)
+        [NSException raise: NSMallocException
+                    format: @"Failed to allocate row heights for %ld rows.",
+                            (long) numberOfRows];
+    NS_EXTRA(NSTableView, self)->_rowHeights = resized;
+
+    row = first;
     if (_delegate != nil && [_delegate respondsToSelector: @selector
                                        (tableView:heightOfRow:)] == YES) {
         while (row != NSNotFound) {
-            NS_EXTRA(NSTableView, self)->_rowHeights[row] = [_delegate tableView: self heightOfRow: row];
+            NS_EXTRA(NSTableView, self)->_rowHeights[row] = [_delegate tableView: self heightOfRow: (NSInteger) row];
             row = [indexSet indexGreaterThanIndex: row];
         }
     } else {
@@ -1624,8 +1652,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     NS_EXTRA(NSTableView, self)->_numberOfRows = -1;
     NSInteger numberOfRows = [self numberOfRows];
+    NSUInteger rowCount = numberOfRows > 0 ? (NSUInteger) numberOfRows : 0;
 
-    [self _recycleCellViewsOutsideRows: NSMakeRange(0, numberOfRows)];
+    [self _recycleCellViewsOutsideRows: NSMakeRange(0, rowCount)];
 
     // There isn't much point in trying to validate the heights of
     // visible rows only, as the often used -rectOfColumn: needs them all.
@@ -1633,7 +1662,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                     [NSIndexSet
                             indexSetWithIndexesInRange: NSMakeRange(
                                                                 0,
-                                                                numberOfRows)]];
+                                                                rowCount)]];
 
     // if there's any editing going on, we'd better stop it.
     if (_editingCell != nil)
@@ -1665,14 +1694,12 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     NSMutableIndexSet *selection =
             [[NS_EXTRA(NSTableView, self)->_selectedRowIndexes mutableCopy] autorelease];
-    NSInteger count = [selection count];
-    NSUInteger indexes[count];
-    [selection getIndexes: indexes maxCount: count inIndexRange: NULL];
+    NSUInteger idx;
 
-    while (--count >= 0) {
-        if (indexes[count] >= numberOfRows)
-            [selection removeIndex: indexes[count]];
-    }
+    while (selection != nil &&
+           (idx = [selection lastIndex]) != NSNotFound &&
+           (numberOfRows <= 0 || idx >= (NSUInteger) numberOfRows))
+        [selection removeIndex: idx];
 
     /* Do not change the selection if it didnt change. _setSelectedRowIndexes
        posts a notification and doing it unnecessarily can cause performance and
@@ -1684,7 +1711,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
        FIXME: investigate whether _setSelectedRowIndexes: should do this check
        or not.
       */
-    if (![selection isEqualToIndexSet: NS_EXTRA(NSTableView, self)->_selectedRowIndexes])
+    if (selection != nil &&
+        ![selection isEqualToIndexSet: NS_EXTRA(NSTableView, self)->_selectedRowIndexes])
         [self _setSelectedRowIndexes: selection];
 }
 
