@@ -1,183 +1,105 @@
-// -[NSMenu propertiesToUpdate] during -[NSMenu update], -_updateWithoutSubmenus,
-// and -[NSMenu performKeyEquivalent:], plus -copyWithZone: reset,
-// NSUserInterfaceValidations targets, nested same-menu updates, and
-// exception unwinding. Needs no window server. Build without ARC.
+// -[NSMenu propertiesToUpdate] (NSMenuProperties): valid only while the delegate's -menuNeedsUpdate: runs; anywhere
+// else (outside a menu callback, in -menuHasKeyEquivalent:forEvent:target:action:, after -update, on a copy) it raises
+// NSGenericException. Behaviour of macOS 10.14.4 and 26.7.3 through the public API. Build without ARC.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
-@interface NSMenu (PrivateForTest)
-- (void) _updateWithoutSubmenus;
-- (NSMenuProperties) propertiesToUpdate;
-@end
-
 static int failures;
+
 static void expect(BOOL condition, const char *what) {
     printf("%s %s\n", condition ? "PASS" : "FAIL", what);
     if (!condition)
         failures++;
 }
 
-static const NSMenuProperties kAllProps =
-        NSMenuPropertyItemTitle | NSMenuPropertyItemAttributedTitle |
-        NSMenuPropertyItemKeyEquivalent | NSMenuPropertyItemImage |
-        NSMenuPropertyItemEnabled | NSMenuPropertyItemAccessibilityDescription;
-static const NSMenuProperties kKeyProps =
-        NSMenuPropertyItemKeyEquivalent | NSMenuPropertyItemEnabled;
+// -1 when it raised NSGenericException, -2 for another exception, else the mask
+static long long maskOf(NSMenu *menu) {
+    @try {
+        return (long long) [menu propertiesToUpdate];
+    } @catch (NSException *e) {
+        return [[e name] isEqualToString: NSGenericException] ? -1 : -2;
+    }
+}
 
-@interface PropsObserver : NSObject <NSMenuDelegate, NSMenuItemValidation> {
+static const NSMenuProperties kSix = NSMenuPropertyItemTitle | NSMenuPropertyItemAttributedTitle |
+        NSMenuPropertyItemKeyEquivalent | NSMenuPropertyItemImage | NSMenuPropertyItemEnabled |
+        NSMenuPropertyItemAccessibilityDescription;
+
+@interface PropDelegate : NSObject <NSMenuDelegate> {
 @public
-    NSMenuProperties seenInMenuNeedsUpdate, seenInHasKeyEquiv, seenInValidate;
-    NSMenuProperties seenInNestedUpdate, seenAfterNestedUpdate, seenInCopyDuringUpdate;
-    BOOL callNestedSelfUpdateOnce, inNestedSelfUpdate, hasKeyEquivResult;
-    BOOL throwInNeedsUpdate, throwInValidate;
-    int actionCount;
+    long long inNeedsUpdate;
+    int needsUpdateCalls;
+    long long inKeyEquivalent;
+    int keyEquivalentCalls;
 }
 @end
 
-@implementation PropsObserver
+@implementation PropDelegate
 - (void) menuNeedsUpdate: (NSMenu *) menu {
-    seenInMenuNeedsUpdate = [menu propertiesToUpdate];
-    if (throwInNeedsUpdate) {
-        throwInNeedsUpdate = NO;
-        [NSException raise: @"TestMenuException" format: @"menuNeedsUpdate"];
-    }
+    needsUpdateCalls++;
+    inNeedsUpdate = maskOf(menu);
 }
-- (BOOL) menuHasKeyEquivalent: (NSMenu *) menu forEvent: (NSEvent *) event
-                       target: (id *) target action: (SEL *) action {
-    seenInHasKeyEquiv = [menu propertiesToUpdate];
-    if (hasKeyEquivResult) {
-        *target = self;
-        *action = @selector(act:);
-    }
-    return hasKeyEquivResult;
-}
-- (BOOL) validateMenuItem: (NSMenuItem *) item {
-    NSMenu *menu = [item menu];
-    NSMenuProperties current = [menu propertiesToUpdate];
-    if (throwInValidate) {
-        throwInValidate = NO;
-        [NSException raise: @"TestMenuException" format: @"validateMenuItem"];
-    }
-    if (callNestedSelfUpdateOnce) {
-        callNestedSelfUpdateOnce = NO;
-        seenInValidate = current;
-        NSMenu *copied = [[menu copy] autorelease];
-        seenInCopyDuringUpdate = [copied propertiesToUpdate];
-        inNestedSelfUpdate = YES;
-        [menu update];
-        inNestedSelfUpdate = NO;
-        seenAfterNestedUpdate = [menu propertiesToUpdate];
-    } else if (inNestedSelfUpdate) {
-        seenInNestedUpdate = current;
-    } else {
-        seenInValidate = current;
-    }
-    return YES;
-}
-- (void) act: (id) sender { actionCount++; }
-@end
 
-@interface UIValidator : NSObject <NSUserInterfaceValidations> {
-@public
-    NSMenu *menu;
-    NSMenuProperties seenInValidateUI;
+- (void) menuWillOpen: (NSMenu *) menu {
+    [menu performSelector: @selector(cancelTracking)
+               withObject: nil
+               afterDelay: 0.2
+                  inModes: [NSArray arrayWithObjects: NSEventTrackingRunLoopMode, NSDefaultRunLoopMode, nil]];
+}
+
+- (BOOL) menuHasKeyEquivalent: (NSMenu *) menu forEvent: (NSEvent *) event target: (id *) target action: (SEL *) action {
+    keyEquivalentCalls++;
+    inKeyEquivalent = maskOf(menu);
+    return NO;
 }
 @end
 
-@implementation UIValidator
-- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
-    seenInValidateUI = [menu propertiesToUpdate];
-    return YES;
-}
-- (void) uiAct: (id) sender {}
+@interface PropTarget : NSObject
 @end
-
-static NSEvent *keyEvent(NSString *ch, unsigned short code) {
-    return [NSEvent keyEventWithType: NSEventTypeKeyDown location: NSZeroPoint
-                       modifierFlags: NSEventModifierFlagCommand timestamp: 0
-                        windowNumber: 0 context: nil characters: ch
-         charactersIgnoringModifiers: ch isARepeat: NO keyCode: code];
-}
+@implementation PropTarget
+- (void) act: (id) sender {}
+@end
 
 int main(void) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
     @autoreleasepool {
         [NSApplication sharedApplication];
 
-        PropsObserver *mainObs = [[[PropsObserver alloc] init] autorelease];
-        PropsObserver *subObs = [[[PropsObserver alloc] init] autorelease];
-        UIValidator *uiVal = [[[UIValidator alloc] init] autorelease];
+        NSMenu *menu = [[[NSMenu alloc] initWithTitle: @"menu"] autorelease];
+        PropDelegate *delegate = [[[PropDelegate alloc] init] autorelease];
+        PropTarget *target = [[[PropTarget alloc] init] autorelease];
+        [menu setDelegate: delegate];
+        NSMenuItem *item = [menu addItemWithTitle: @"a" action: @selector(act:) keyEquivalent: @"k"];
+        [item setTarget: target];
 
-        NSMenu *menu = [[[NSMenu alloc] initWithTitle: @"Main"] autorelease];
-        NSMenu *submenu = [[[NSMenu alloc] initWithTitle: @"Sub"] autorelease];
-        [menu setDelegate: mainObs];
-        [submenu setDelegate: subObs];
-        uiVal->menu = menu;
-
-        NSMenuItem *item = [menu addItemWithTitle: @"First" action: @selector(act:) keyEquivalent: @"a"];
-        [item setTarget: mainObs];
-        NSMenuItem *uiItem = [menu addItemWithTitle: @"UIItem" action: @selector(uiAct:) keyEquivalent: @""];
-        [uiItem setTarget: uiVal];
-        NSMenuItem *subItem = [submenu addItemWithTitle: @"Inner" action: @selector(act:) keyEquivalent: @"b"];
-        [subItem setTarget: subObs];
-        NSMenuItem *host = [menu addItemWithTitle: @"Sub" action: NULL keyEquivalent: @""];
-        [menu setSubmenu: submenu forItem: host];
-
-        expect([menu propertiesToUpdate] == 0, "initial propertiesToUpdate is 0");
-        expect([submenu propertiesToUpdate] == 0, "initial submenu propertiesToUpdate is 0");
+        expect(maskOf(menu) == -1, "outside a menu callback raises NSGenericException");
 
         [menu update];
-        expect(mainObs->seenInValidate == kAllProps, "update sets all properties on menu");
-        expect(uiVal->seenInValidateUI == kAllProps, "update sets all properties for validateUserInterfaceItem:");
-        expect(subObs->seenInValidate == kAllProps, "update sets all properties on submenu");
-        expect([menu propertiesToUpdate] == 0, "update restores propertiesToUpdate to 0 on menu");
-        expect([submenu propertiesToUpdate] == 0, "update restores propertiesToUpdate to 0 on submenu");
+        expect(maskOf(menu) == -1, "after -update raises NSGenericException");
+        expect(delegate->needsUpdateCalls == 0, "-update does not send -menuNeedsUpdate:");
 
-        mainObs->seenInMenuNeedsUpdate = mainObs->seenInValidate = subObs->seenInMenuNeedsUpdate = uiVal->seenInValidateUI = 0;
-        [menu _updateWithoutSubmenus];
-        expect(mainObs->seenInMenuNeedsUpdate == kAllProps, "_updateWithoutSubmenus sets all properties for menuNeedsUpdate:");
-        expect(mainObs->seenInValidate == kAllProps, "_updateWithoutSubmenus sets all properties for validateMenuItem:");
-        expect(uiVal->seenInValidateUI == kAllProps, "_updateWithoutSubmenus sets all properties for validateUserInterfaceItem:");
-        expect(subObs->seenInMenuNeedsUpdate == 0, "_updateWithoutSubmenus does not touch submenu");
-        expect([menu propertiesToUpdate] == 0, "_updateWithoutSubmenus restores propertiesToUpdate to 0");
+        NSEvent *event = [NSEvent keyEventWithType: NSEventTypeKeyDown
+                                          location: NSZeroPoint
+                                     modifierFlags: NSEventModifierFlagCommand
+                                         timestamp: 0
+                                      windowNumber: 0
+                                           context: nil
+                                        characters: @"k"
+                       charactersIgnoringModifiers: @"k"
+                                         isARepeat: NO
+                                           keyCode: 40];
+        [menu performKeyEquivalent: event];
+        expect(delegate->keyEquivalentCalls >= 1, "the delegate is asked for key equivalents");
+        expect(delegate->inKeyEquivalent == -1, "inside -menuHasKeyEquivalent:... raises NSGenericException");
+        expect(maskOf(menu) == -1, "after -performKeyEquivalent: raises NSGenericException");
 
-        NSEvent *miss = keyEvent(@"z", 6);
-        mainObs->seenInHasKeyEquiv = subObs->seenInHasKeyEquiv = 0;
-        mainObs->seenInValidate = subObs->seenInValidate = uiVal->seenInValidateUI = 0;
-        BOOL handled = [menu performKeyEquivalent: miss];
-        expect(!handled, "unmatched key equivalent returns NO");
-        expect(mainObs->seenInHasKeyEquiv == kKeyProps, "menuHasKeyEquivalent sees key+enabled on menu");
-        expect(subObs->seenInHasKeyEquiv == kKeyProps, "menuHasKeyEquivalent sees key+enabled on submenu");
-        expect(mainObs->seenInValidate == kKeyProps, "performKeyEquivalent validation sees key+enabled on menu");
-        expect(uiVal->seenInValidateUI == kKeyProps, "performKeyEquivalent validateUserInterfaceItem: sees key+enabled");
-        expect(subObs->seenInValidate == kKeyProps, "performKeyEquivalent validation sees key+enabled on submenu");
-        expect([menu propertiesToUpdate] == 0, "performKeyEquivalent miss restores propertiesToUpdate to 0");
-        expect([submenu propertiesToUpdate] == 0, "performKeyEquivalent miss restores submenu propertiesToUpdate to 0");
+        [menu popUpMenuPositioningItem: nil atLocation: NSMakePoint(100, 100) inView: nil];
+        expect(delegate->needsUpdateCalls >= 1, "showing the menu sends -menuNeedsUpdate:");
+        expect(delegate->inNeedsUpdate >= 0 && ((NSMenuProperties) delegate->inNeedsUpdate & kSix) == kSix,
+               "inside -menuNeedsUpdate: every NSMenuPropertyItem flag is set");
+        expect(maskOf(menu) == -1, "after the menu was shown raises NSGenericException");
 
-        NSEvent *hitSub = keyEvent(@"b", 11);
-        mainObs->callNestedSelfUpdateOnce = YES;
-        mainObs->seenInNestedUpdate = mainObs->seenAfterNestedUpdate = 0;
-        mainObs->seenInCopyDuringUpdate = kAllProps;
-        handled = [menu performKeyEquivalent: hitSub];
-        expect(handled, "matched submenu key equivalent returns YES");
-        expect(subObs->actionCount == 1, "submenu item action fires");
-        expect(mainObs->seenInCopyDuringUpdate == 0, "copy during active update has propertiesToUpdate == 0");
-        expect(mainObs->seenInNestedUpdate == kAllProps, "nested same-menu update inside performKeyEquivalent sees all properties");
-        expect(mainObs->seenAfterNestedUpdate == kKeyProps, "nested same-menu update restores outer key+enabled properties");
-        expect([menu propertiesToUpdate] == 0, "performKeyEquivalent hit restores propertiesToUpdate to 0");
-        expect([submenu propertiesToUpdate] == 0, "performKeyEquivalent hit restores submenu propertiesToUpdate to 0");
-
-        mainObs->hasKeyEquivResult = YES;
-        expect([menu performKeyEquivalent: miss], "delegate menuHasKeyEquivalent YES returns YES");
-        expect([menu propertiesToUpdate] == 0, "delegate early return restores propertiesToUpdate to 0");
-        mainObs->hasKeyEquivResult = NO;
-
-        mainObs->throwInNeedsUpdate = YES;
-        @try { [menu _updateWithoutSubmenus]; } @catch (NSException *e) { (void)e; }
-        expect([menu propertiesToUpdate] == 0, "exception in menuNeedsUpdate: restores propertiesToUpdate to 0");
-
-        mainObs->throwInValidate = YES;
-        @try { [menu performKeyEquivalent: miss]; } @catch (NSException *e) { (void)e; }
-        expect([menu propertiesToUpdate] == 0, "exception in performKeyEquivalent: restores propertiesToUpdate to 0");
+        expect(maskOf([[menu copy] autorelease]) == -1, "a copy raises NSGenericException outside a callback");
     }
 
     printf("%s\n", failures == 0 ? "ALL PASSED" : "FAILED");
