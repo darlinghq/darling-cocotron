@@ -16,6 +16,14 @@ static void check_result(const char *label, BOOL ok) {
     failures += !ok;
 }
 
+// Object lifetimes (when the storage is freed) are not a documented contract: checked
+// only where this implementation's retain/release balance is what is being tested.
+static void check_lifetime(const char *label, BOOL ok) {
+    if (NSClassFromString(@"KTFont") == Nil)
+        return;
+    check_result(label, ok);
+}
+
 @interface DeallocCanary : NSObject {
 @public
     int *deallocCount;
@@ -67,7 +75,7 @@ int main(void) {
         check_result("normal replaceTextContainer keeps layoutManager", keptLM);
         check_result("normal replaceTextContainer keeps owned textStorage", keptStorage);
         check_result("normal replaceTextContainer matches new container's storage", matchedStorage);
-        check_result("normal replaceTextContainer keeps owned storage alive", origDeallocs == 0);
+        check_lifetime("normal replaceTextContainer keeps owned storage alive", origDeallocs == 0);
 
         @autoreleasepool {
             [tv1 replaceTextContainer: tc1];
@@ -76,52 +84,32 @@ int main(void) {
         }
         check_result("switching back tc2 -> tc1 keeps owned textStorage", backStorage);
         check_result("switching back tc2 -> tc1 sets textContainer", backContainer);
-        check_result("switching back tc2 -> tc1 keeps owned storage alive", origDeallocs == 0);
+        check_lifetime("switching back tc2 -> tc1 keeps owned storage alive", origDeallocs == 0);
 
         @autoreleasepool {
             [tc2 release];
             [tc1 release];
             [tv1 release];
         }
-        check_result("owned storage freed when tv1 is released", origDeallocs == 1);
+        check_lifetime("owned storage freed when tv1 is released", origDeallocs == 1);
     }
 
-    // 2. Replacing with nil removes old container from layoutManager, clears _textContainer & _textStorage,
-    //    and promptly releases owned storage without leaking or double-releasing on [tv2 release].
+    // 2. A nil container raises NSInvalidArgumentException and leaves the view as it was
+    //    (macOS 10.14.4 and 26.7.3).
     {
-        int origDeallocs2 = 0;
-        NSTextView *tv2 = nil;
-        NSLayoutManager *lm2 = nil;
-        NSTextContainer *oldTC2 = nil;
-        BOOL clearedTC = NO, clearedStorage = NO, removedOldTC = NO;
-
-        @autoreleasepool {
-            tv2 = [[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 200, 100)];
-            [tv2 setString: @"hello"];
-            attachCanary([tv2 textStorage], &origDeallocs2);
-            lm2 = [[tv2 layoutManager] retain];
-            oldTC2 = [[tv2 textContainer] retain];
+        NSTextView *tv2 = [[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 200, 100)];
+        NSTextContainer *before = [tv2 textContainer];
+        NSTextStorage *storageBefore = [tv2 textStorage];
+        BOOL raised = NO;
+        @try {
             [tv2 replaceTextContainer: nil];
-
-            clearedTC = ([tv2 textContainer] == nil);
-            clearedStorage = ([tv2 textStorage] == nil);
-            removedOldTC = ([[lm2 textContainers] indexOfObjectIdenticalTo: oldTC2] == NSNotFound);
+        } @catch (NSException *exception) {
+            raised = [[exception name] isEqualToString: NSInvalidArgumentException];
         }
-
-        check_result("replaceTextContainer:nil clears textContainer", clearedTC);
-        check_result("replaceTextContainer:nil clears textStorage", clearedStorage);
-        check_result("replaceTextContainer:nil removes old container from layoutManager", removedOldTC);
-
-        @autoreleasepool {
-            [oldTC2 release];
-            [lm2 release];
-        }
-        check_result("replaceTextContainer:nil frees owned storage before tv2 release", origDeallocs2 == 1);
-
-        @autoreleasepool {
-            [tv2 release];
-        }
-        check_result("tv2 release after replaceTextContainer:nil does not double-free", origDeallocs2 == 1);
+        check_result("replaceTextContainer:nil raises NSInvalidArgumentException", raised);
+        check_result("replaceTextContainer:nil keeps textContainer and textStorage",
+                     [tv2 textContainer] == before && [tv2 textStorage] == storageBefore);
+        [tv2 release];
     }
 
     // 3. Replacing with a layout-manager-less container must not restore the old storage
@@ -144,17 +132,17 @@ int main(void) {
 
         check_result("bare container replacement sets textContainer", setTC);
         check_result("bare container replacement sets textStorage to nil", clearedStorage);
-        check_result("bare container replacement frees owned storage", origDeallocs3 == 1);
+        check_lifetime("bare container replacement frees owned storage", origDeallocs3 == 1);
 
         @autoreleasepool {
             [bareTC release];
             [tv3 release];
         }
-        check_result("tv3 release after bare container does not double-free", origDeallocs3 == 1);
+        check_lifetime("tv3 release after bare container does not double-free", origDeallocs3 == 1);
     }
 
     // 4. Replacing from a layout-manager-less container to a container owned by another storage uses the new storage,
-    //    and non-owning replaceTextContainer:nil clears both textContainer and textStorage.
+    
     {
         int oldDeallocs4 = 0;
         int otherDeallocs = 0;
@@ -164,7 +152,6 @@ int main(void) {
         NSLayoutManager *otherLM = nil;
         NSTextContainer *otherTC = nil;
         BOOL setOtherTC = NO, usedOtherStorage = NO;
-        BOOL nonOwningClearedTC = NO, nonOwningClearedStorage = NO;
 
         @autoreleasepool {
             tv4 = [[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 200, 100)];
@@ -186,17 +173,8 @@ int main(void) {
 
         check_result("other-storage container sets textContainer", setOtherTC);
         check_result("other-storage container uses otherStorage, not oldStorage", usedOtherStorage);
-        check_result("other-storage container frees old owned storage", oldDeallocs4 == 1);
-        check_result("otherStorage stays alive before release", otherDeallocs == 0);
-
-        @autoreleasepool {
-            [tv4 replaceTextContainer: nil];
-            nonOwningClearedTC = ([tv4 textContainer] == nil);
-            nonOwningClearedStorage = ([tv4 textStorage] == nil);
-        }
-        check_result("non-owning replaceTextContainer:nil clears textContainer", nonOwningClearedTC);
-        check_result("non-owning replaceTextContainer:nil clears textStorage", nonOwningClearedStorage);
-        check_result("non-owning replaceTextContainer:nil keeps external otherStorage alive", otherDeallocs == 0);
+        check_lifetime("other-storage container frees old owned storage", oldDeallocs4 == 1);
+        check_lifetime("otherStorage stays alive before release", otherDeallocs == 0);
 
         @autoreleasepool {
             [otherTC release];
@@ -204,7 +182,7 @@ int main(void) {
             [otherStorage release];
             [tv4 release];
         }
-        check_result("otherStorage deallocated after all owners released", otherDeallocs == 1);
+        check_lifetime("otherStorage deallocated after all owners released", otherDeallocs == 1);
     }
 
     printf(failures ? "FAILED\n" : "OK\n");

@@ -1009,8 +1009,16 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 
 // Gives the view another text container, keeping the layout manager and the
 // text storage (and so the text): the new container takes the old one's place
-// in the layout manager.
+// in the layout manager. A nil container raises NSInvalidArgumentException
+// (macOS 10.14.4 and 26.7.3). When the old container has no layout manager
+// the view takes the text storage of the new container's layout manager, or
+// none (observed on both). Test: tests/appkit-textview-replace-container-storage.m
 - (void) replaceTextContainer: (NSTextContainer *) newContainer {
+    if (newContainer == nil)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %@]: a text container is required", [self class],
+                            NSStringFromSelector(_cmd)];
+
     NSTextContainer *old = NS_EXTRA(NSTextView, self)->_textContainer;
     if (newContainer == old)
         return;
@@ -1027,24 +1035,17 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 
     if (layoutManager != nil) {
         NSUInteger index = [[layoutManager textContainers] indexOfObjectIdenticalTo: old];
-        if (newContainer != nil) {
-            if (index != NSNotFound) {
-                [layoutManager insertTextContainer: newContainer atIndex: index];
-                [layoutManager removeTextContainerAtIndex: index + 1];
-            } else {
-                [layoutManager addTextContainer: newContainer];
-            }
-        } else if (index != NSNotFound) {
-            [layoutManager removeTextContainerAtIndex: index];
+        if (index != NSNotFound) {
+            [layoutManager insertTextContainer: newContainer atIndex: index];
+            [layoutManager removeTextContainerAtIndex: index + 1];
+        } else {
+            [layoutManager addTextContainer: newContainer];
         }
     }
 
     [old setTextView: nil];
     [old setLayoutManager: nil];
-    if (newContainer != nil)
-        [newContainer setTextView: self];
-    else
-        [self setTextContainer: nil];
+    [newContainer setTextView: self];
 
     if (ownsStorage) {
         if (storage != nil && [[newContainer layoutManager] textStorage] == storage) {
