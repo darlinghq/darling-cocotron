@@ -1321,6 +1321,15 @@ static uint32_t framebufferDepthOverride(CGDirectDisplayID display) {
     return depth;
 }
 
+// The size of a row of the block in bytes: whole pixels at 8 bits and more; at 1 bit the pixels are packed (leftmost pixel in
+// the high bit) and a row is a whole number of 16-bit words, which is how Inside Macintosh: Imaging With QuickDraw sizes the
+// rows of a bit map.
+static size_t framebufferRowBytes(unsigned width, uint32_t depth) {
+    if (depth == 1)
+        return (size_t) ((width + 15) / 16) * 2;
+    return (size_t) width * depth / 8;
+}
+
 // The mode dictionary as the program that has chosen another depth sees it: the depth, the samples and the row size of the
 // framebuffer.
 static NSDictionary *modeWithFramebufferDepth(CGDirectDisplayID display, NSDictionary *mode) {
@@ -1333,11 +1342,13 @@ static NSDictionary *modeWithFramebufferDepth(CGDirectDisplayID display, NSDicti
     [changed setObject: [NSNumber numberWithUnsignedInt: depth >= 24 ? 8 : (depth == 16 ? 5 : depth)]
                 forKey: (NSString *) kCGDisplayBitsPerSample];
     [changed setObject: [NSNumber numberWithUnsignedInt: depth > 8 ? 3 : 1] forKey: (NSString *) kCGDisplaySamplesPerPixel];
-    [changed setObject: [NSNumber numberWithUnsignedInt: width * depth / 8] forKey: (NSString *) kCGDisplayBytesPerRow];
+    [changed setObject: [NSNumber numberWithUnsignedInt: (unsigned) framebufferRowBytes(width, depth)]
+                forKey: (NSString *) kCGDisplayBytesPerRow];
     return changed;
 }
 
 static void presentFramebuffer(CFRunLoopTimerRef timer, void *info);
+
 
 // With the lock held: the memory of the block, as large as one of the display's pixels at 32 bits needs, kept for the life of
 // the process (a larger mode needs a new block; the old one stays valid for code still using it).
@@ -1389,14 +1400,14 @@ void *CGDisplayBaseAddress(CGDirectDisplayID display) {
     return result;
 }
 
-// Sets the depth of the block of the display (8, 16 or 32 bits per pixel; 0 for the display's own) for the program of the
+// Sets the depth of the block of the display (1, 8, 16 or 32 bits per pixel; 0 for the display's own) for the program of the
 // era of direct screen access, which the layer above (QuickDraw's SetDepth) does when the program asks for a depth. The block
 // is cleared and shown again as a whole. Nothing of the display changes. kCGErrorNoneAvailable for a program that does
 // not get such a block (see above), kCGErrorIllegalArgument for another depth.
 CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel) {
     if (!framebufferIsLive())
         return kCGErrorNoneAvailable;
-    if (bitsPerPixel != 0 && bitsPerPixel != 8 && bitsPerPixel != 16 && bitsPerPixel != 32)
+    if (bitsPerPixel != 0 && bitsPerPixel != 1 && bitsPerPixel != 8 && bitsPerPixel != 16 && bitsPerPixel != 32)
         return kCGErrorIllegalArgument;
     if (CGDisplayBaseAddress(display) == NULL)
         return kCGErrorIllegalArgument;
@@ -1452,7 +1463,11 @@ static void framebufferConvertRow(const uint8_t *src, uint8_t *dst, unsigned fir
                                   const uint32_t *palette) {
     for (unsigned x = first; x < last; x++) {
         uint8_t *out = dst + (size_t) x * 4;
-        if (depth == 8) {
+        if (depth == 1) {
+            // a set bit is black, a clear bit white (the table of a 1-bit pixel map, Imaging With QuickDraw, Color Tables)
+            uint8_t v = (src[x >> 3] >> (7 - (x & 7))) & 1 ? 0x00 : 0xFF;
+            out[0] = out[1] = out[2] = v;
+        } else if (depth == 8) {
             uint32_t c = palette[src[x]];
             out[0] = (uint8_t) c;
             out[1] = (uint8_t) (c >> 8);
@@ -1547,7 +1562,7 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
         return;
     }
     uint32_t depth = entry->depth != 0 ? entry->depth : 32;
-    size_t rowBytes = (size_t) width * depth / 8;
+    size_t rowBytes = framebufferRowBytes(width, depth);
     size_t used = rowBytes * height;
     if (entry->shadow == NULL || entry->shadowLength < used || entry->shownRowBytes != rowBytes || entry->shownDepth != depth) {
         free(entry->shadow);
@@ -1576,7 +1591,6 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     const uint8_t *memory = entry->memory;
     uint8_t *shadow = entry->shadow;
     uint8_t *backing = [entry->backing mutableBytes];
-    size_t bytesPerPixel = depth / 8;
     BOOL all = entry->repaint;
     unsigned top = height, bottom = 0, left = width, right = 0;
     for (unsigned y = 0; y < height; y++) {
@@ -1591,8 +1605,10 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
                 a++;
             while (row[b - 1] == shown[b - 1])
                 b--;
-            first = (unsigned) (a / bytesPerPixel);
-            last = (unsigned) ((b + bytesPerPixel - 1) / bytesPerPixel);
+            first = (unsigned) (a * 8 / depth);
+            last = (unsigned) ((b * 8 + depth - 1) / depth);
+            if (last > width)
+                last = width;
         }
         memcpy(shown, row, rowBytes);
         framebufferConvertRow(row, backing + (size_t) y * width * 4, first, last, depth, entry->palette);
@@ -1603,7 +1619,9 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     }
     entry->repaint = NO;
     CGSWindow *window = entry->window;
-    BOOL changed = bottom > top;
+    // A 1-bit block that nothing was drawn in is a white screen, which is shown (a program that sets the 1-bit screen expects the
+    // white screen of the Macs of that time); a block of another depth with nothing drawn in it leaves the desktop as it is.
+    BOOL changed = bottom > top || (window == nil && depth == 1);
     if (!changed && !(window != nil && entry->windowCaptured != captured)) {
         pthread_mutex_unlock(&gFramebufferLock);
         [pool release];
@@ -1658,8 +1676,9 @@ void *CGDisplayAddressForPosition(CGDirectDisplayID display, CGDisplayCoord x, C
     char *base = CGDisplayBaseAddress(display);
     if (base == NULL)
         return NULL;
-    size_t bytesPerPixel = [[mode objectForKey: (NSString *) kCGDisplayBitsPerPixel] unsignedLongValue] / 8;
-    return base + (size_t) y * CGDisplayBytesPerRow(display) + (size_t) x * bytesPerPixel;
+    size_t bitsPerPixel = [[mode objectForKey: (NSString *) kCGDisplayBitsPerPixel] unsignedLongValue];
+    // at 1 bit the address is that of the byte that holds the pixel
+    return base + (size_t) y * CGDisplayBytesPerRow(display) + (size_t) x * bitsPerPixel / 8;
 }
 
 // There is no vertical retrace to observe: the position is always 0, as for
