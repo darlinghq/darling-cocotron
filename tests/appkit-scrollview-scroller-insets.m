@@ -32,6 +32,10 @@ int main(void)
     [scrollView setScrollerStyle:NSScrollerStyleLegacy];
     [scrollView setHasVerticalScroller:YES];
     [scrollView setHasHorizontalScroller:YES];
+    // Without a document view macOS leaves the scrollers out of the layout; give it one.
+    NSView *document = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1000, 1000)];
+    [scrollView setDocumentView:document];
+    [document release];
     [scrollView tile];
 
     reportCheck("default scrollerInsets is zero",
@@ -45,6 +49,7 @@ int main(void)
 
     NSEdgeInsets insets = NSEdgeInsetsMake(10, 20, 30, 40);
     [scrollView setScrollerInsets:insets];
+    [scrollView tile]; // macOS needs the explicit layout pass; this implementation also tiles by itself
     reportCheck("scrollerInsets getter returns assigned value",
           insetsEqual([scrollView scrollerInsets], insets));
 
@@ -67,7 +72,8 @@ int main(void)
     reportCheck("contentView frame is unchanged by scrollerInsets",
           NSEqualRects(clipFrame, baseClip));
 
-    // Non-finite insets must be rejected, preserving the prior insets and frames.
+    // Non-finite insets are rejected here, preserving the prior insets and frames. macOS stores them and then fails in
+    // the layer geometry, so this is a safety choice of this implementation, not macOS behaviour.
     [scrollView setScrollerInsets:NSEdgeInsetsMake(NAN, 1, 2, 3)];
     reportCheck("NaN scrollerInsets is rejected",
           insetsEqual([scrollView scrollerInsets], insets));
@@ -91,6 +97,7 @@ int main(void)
 
     // Overlay scrollers do not subtract orthogonal scroller thickness.
     [scrollView setScrollerStyle:NSScrollerStyleOverlay];
+    [scrollView tile]; // macOS needs the explicit layout pass; this implementation also tiles by itself
     NSRect ovV = [[scrollView verticalScroller] frame];
     NSRect ovH = [[scrollView horizontalScroller] frame];
     CGFloat ovVThick = ovV.size.width;
@@ -104,7 +111,9 @@ int main(void)
 
     // NSBezelBorder uses insetBounds (1pt inset on each edge).
     [scrollView setScrollerStyle:NSScrollerStyleLegacy];
+    [scrollView tile]; // macOS needs the explicit layout pass; this implementation also tiles by itself
     [scrollView setBorderType:NSBezelBorder];
+    [scrollView tile]; // macOS needs the explicit layout pass; this implementation also tiles by itself
     NSRect bzV = [[scrollView verticalScroller] frame];
     NSRect bzH = [[scrollView horizontalScroller] frame];
     reportCheck("NSBezelBorder verticalScroller uses insetBounds + scrollerInsets",
@@ -118,7 +127,9 @@ int main(void)
 
     // Negative finite insets expand scrollers outward from insetBounds.
     [scrollView setBorderType:NSNoBorder];
+    [scrollView tile]; // macOS needs the explicit layout pass; this implementation also tiles by itself
     [scrollView setScrollerInsets:NSEdgeInsetsMake(-5, -6, -7, -8)];
+    [scrollView tile]; // macOS needs the explicit layout pass; this implementation also tiles by itself
     NSRect negV = [[scrollView verticalScroller] frame];
     NSRect negH = [[scrollView horizontalScroller] frame];
     reportCheck("negative finite scrollerInsets expands verticalScroller",
@@ -130,13 +141,17 @@ int main(void)
           near(negH.origin.y, 200 - hThick + 7) &&
           near(negH.size.width, 300 + 6 + 8 - vThick));
 
+    // Insets larger than the view: the extents are clamped to 0 here; macOS 10.14.4 and 26.7.3 answer differently (and
+    // differ from each other), so only a non-negative size is part of the contract of this implementation.
     [scrollView setScrollerInsets:NSEdgeInsetsMake(150, 200, 150, 200)];
+    [scrollView tile]; // macOS needs the explicit layout pass; this implementation also tiles by itself
     reportCheck("excessive scrollerInsets clamps vertical height to 0",
           near([[scrollView verticalScroller] frame].size.height, 0));
     reportCheck("excessive scrollerInsets clamps horizontal width to 0",
           near([[scrollView horizontalScroller] frame].size.width, 0));
 
     [scrollView setScrollerInsets:NSEdgeInsetsMake(0, 0, 0, 0)];
+    [scrollView tile]; // macOS needs the explicit layout pass; this implementation also tiles by itself
     reportCheck("resetting scrollerInsets to zero restores verticalScroller frame",
           NSEqualRects([[scrollView verticalScroller] frame], baseV));
     reportCheck("resetting scrollerInsets to zero restores horizontalScroller frame",
