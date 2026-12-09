@@ -459,6 +459,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // -removeSelectionIndexes: and the -...SelectedObjects: ones) answer YES also when the selection stays as it is, or the
 // index is out of range. Not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
 // Test: tests/appkit-controllers-init-and-archive.m (setSelectionIndex: on the selected index answers YES)
+// The number of arranged objects, asked without leaving the arranged array in the caller's autorelease pool: a pool that
+// outlives a -rearrangeObjects would keep the replaced array (and the observations registered on it) alive until it drains.
+- (NSUInteger) _arrangedObjectsCount {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSUInteger count = [[self arrangedObjects] count];
+
+    [pool drain];
+    return count;
+}
+
 - (BOOL) setSelectionIndexes: (NSIndexSet *) value {
     [self _changeSelectionIndexes: value];
     return YES;
@@ -468,7 +478,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) _changeSelectionIndexes: (NSIndexSet *) value {
 
     if (_flags.avoidsEmptySelection && [value count] == 0 &&
-        [[self arrangedObjects] count]) {
+        [self _arrangedObjectsCount]) {
         value = [NSIndexSet indexSetWithIndex: 0];
     }
 
@@ -530,14 +540,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSMutableIndexSet *) _indexesOfArrangedObjects: (NSArray *) objects {
     id set = [NSMutableIndexSet indexSet];
-    int i, count = [objects count];
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    id arranged = [self arrangedObjects];
+    int i;
     for (i = 0; i < [objects count]; i++) {
-        NSUInteger idx = [[self arrangedObjects]
-                indexOfObject: [objects objectAtIndex: i]];
+        NSUInteger idx = [arranged indexOfObject: [objects objectAtIndex: i]];
         if (idx != NSNotFound) {
             [set addIndex: idx];
         }
     }
+    [pool drain];
     return set;
 }
 
@@ -550,7 +562,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) selectedObjects {
     id idxs = [self selectionIndexes];
     if (idxs) {
-        return [[self arrangedObjects] objectsAtIndexes: idxs];
+        // The arranged array does not stay in the caller's autorelease pool (see -_arrangedObjectsCount).
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSArray *selected = [[[self arrangedObjects] objectsAtIndexes: idxs] retain];
+
+        [pool drain];
+        return [selected autorelease];
     }
     return [NSArray array];
 }
@@ -581,7 +598,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) canSelectNext {
-    NSUInteger count = [[self arrangedObjects] count];
+    NSUInteger count = [self _arrangedObjectsCount];
     if (count == 0) {
         return NO;
     }
