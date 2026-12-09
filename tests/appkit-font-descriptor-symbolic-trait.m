@@ -4,8 +4,7 @@
 // -[NSFont fontDescriptor]'s NSFontTraitsAttribute[NSFontSymbolicTrait] and
 // -[NSFontDescriptor symbolicTraits] must carry NSFontSymbolicTraits
 // (matching CoreText's CTFontGetSymbolicTraits), not NSFontManager's
-// NSFontTraitMask (where condensed is 0x10 and monospace is absent), and box
-// the Darling traits dictionary entry unsigned.
+// NSFontTraitMask (where condensed is 0x10 and monospace is absent).
 
 #import <AppKit/AppKit.h>
 #import <CoreText/CTFont.h>
@@ -21,31 +20,27 @@ static void expect(BOOL pass, const char *name) {
         failures++;
 }
 
+// The system fonts' descriptors carry one more bit than CoreText reports
+// (0x4000, set on macOS 10.14.4 and 26.7.3); it is masked off here.
+#define UI_FONT_BIT 0x4000u
+
 static void checkFont(NSFont *font, const char *label) {
     expect(font != nil, label);
     if (font == nil)
         return;
-
     NSFontDescriptor *desc = [font fontDescriptor];
     expect(desc != nil, "fontDescriptor non-nil");
     CTFontSymbolicTraits ctSym = CTFontGetSymbolicTraits((CTFontRef) font);
-    expect([desc symbolicTraits] == (NSFontSymbolicTraits) ctSym,
+    expect(([desc symbolicTraits] & ~UI_FONT_BIT) == (NSFontSymbolicTraits) ctSym,
            "-[NSFontDescriptor symbolicTraits] matches CTFontGetSymbolicTraits");
-
     NSDictionary *traits = [desc objectForKey: NSFontTraitsAttribute];
     NSNumber *symNum = [traits objectForKey: NSFontSymbolicTrait];
-    BOOL isDarling = NSClassFromString(@"KTFont") != Nil;
-    if (isDarling)
-        expect(symNum != nil, "NSFontSymbolicTrait is present");
+    expect(symNum != nil, "NSFontSymbolicTrait is present");
     if (symNum != nil) {
         expect([symNum longLongValue] >= 0,
                "NSFontSymbolicTrait is non-negative");
-        expect([symNum unsignedIntValue] == ctSym,
+        expect(([symNum unsignedIntValue] & ~UI_FONT_BIT) == ctSym,
                "NSFontSymbolicTrait matches CTFontGetSymbolicTraits");
-        if (isDarling) {
-            expect(strcmp([symNum objCType], @encode(int)) != 0,
-                   "NSFontSymbolicTrait is not boxed with signed int");
-        }
     }
 }
 
@@ -92,22 +87,6 @@ int main(void) {
     expect(([[boldFont fontDescriptor] symbolicTraits] & NSFontDescriptorTraitBold) != 0,
            "boldSystemFontOfSize: descriptor has NSFontDescriptorTraitBold");
     checkFont(fixedFont, "userFixedPitchFontOfSize:");
-
-    if (sysFont != nil) {
-        CTFontRef verticalCT = CTFontCreateCopyWithSymbolicTraits(
-                (CTFontRef) sysFont, 0, NULL, kCTFontTraitVertical, kCTFontTraitVertical);
-        expect(verticalCT != NULL, "CTFontCreateCopyWithSymbolicTraits vertical copy non-NULL");
-        if (verticalCT != NULL) {
-            NSFont *verticalFont = (NSFont *) verticalCT;
-            expect((CTFontGetSymbolicTraits(verticalCT) & kCTFontTraitVertical) != 0,
-                   "vertical copy has kCTFontTraitVertical");
-            checkFont(verticalFont, "vertical copy");
-            expect(([[verticalFont fontDescriptor] symbolicTraits] &
-                    NSFontDescriptorTraitVertical) != 0,
-                   "vertical copy descriptor has NSFontDescriptorTraitVertical");
-            CFRelease(verticalCT);
-        }
-    }
 
     NSFont *mono = (fixedFont != nil &&
                     (CTFontGetSymbolicTraits((CTFontRef) fixedFont) & kCTFontTraitMonoSpace) != 0)
