@@ -1081,10 +1081,13 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
         if (outTypeIdentifier != NULL) {
             NSString *typeIdentifier = nil;
             Span utiSpan;
-            if (renditionTLV(best->value, TLVUTI, &utiSpan) && utiSpan.length > 0) {
-                size_t len = strnlen((const char *) utiSpan.bytes, utiSpan.length);
+            // The entry of a catalog compiled by actool: the length of the string (with its NUL) as a little-endian word, a
+            // reserved word, then the string.
+            if (renditionTLV(best->value, TLVUTI, &utiSpan) && utiSpan.length > 8) {
+                size_t declared = le32(utiSpan.bytes), available = utiSpan.length - 8;
+                size_t len = strnlen((const char *) utiSpan.bytes + 8, declared < available ? declared : available);
                 if (len > 0)
-                    typeIdentifier = [[[NSString alloc] initWithBytes: utiSpan.bytes
+                    typeIdentifier = [[[NSString alloc] initWithBytes: utiSpan.bytes + 8
                                                                length: len
                                                              encoding: NSUTF8StringEncoding] autorelease];
             }

@@ -41,8 +41,12 @@ static NSData *makeRendition(const void *payload, size_t payloadLen, const void 
                              const char *magic, uint32_t flags, uint32_t pf, uint16_t layout, uint32_t tlvOverride) {
     NSMutableData *tlv = [NSMutableData data];
     if (utiBytes != NULL) {
+        // The type identifier entry as actool writes it: tag, entry length, then the length of the string, a reserved
+        // word and the string itself (checked against a catalog compiled on macOS 10.14.4 and 26.7.3).
         appendLE32(tlv, 1005); // TLVUTI
+        appendLE32(tlv, (uint32_t)(8 + utiLen));
         appendLE32(tlv, (uint32_t)utiLen);
+        appendLE32(tlv, 0);
         [tlv appendBytes: utiBytes length: utiLen];
     }
 
