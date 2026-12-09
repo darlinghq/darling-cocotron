@@ -282,6 +282,10 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
     // Xutf8LookupString() may not be used with KeyRelease, and needs an input context.
     char buffer[32];
     int length = XLookupString(event, buffer, sizeof(buffer) - 1, keySym, NULL);
+    // The Enter key of the keypad types the Enter character (U+0003), not the Return one the keymap lookup gives: the
+    // characters of keyboard event 76 in macOS (CGEventKeyboardCharacters.m).
+    if (keySym != NULL && *keySym == XK_KP_Enter)
+        return @"\x03";
     if (length <= 0)
         return @"";
     // XLookupString() returns Latin-1.
@@ -419,7 +423,7 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
         }
     }
 
-    uint16_t shortcutCode = (uint16_t) CGSKeySymToUnicode(shortcutKeySym);
+    uint16_t shortcutCode = shortcutKeySym == XK_KP_Enter ? 0x03 : (uint16_t) CGSKeySymToUnicode(shortcutKeySym);
     if (shortcutCode == 0)
         shortcutCode = (uint16_t) DarlingKeysymControlCode((uint32_t) shortcutKeySym);
     NSString *unmodified = shortcutCode != 0 ? [NSString stringWithCharacters: &shortcutCode length: 1] : @"";
