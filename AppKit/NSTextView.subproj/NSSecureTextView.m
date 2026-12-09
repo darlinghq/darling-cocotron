@@ -72,10 +72,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) copy: sender {
 }
 
-- (BOOL) validateMenuItem: (NSMenuItem *) item {
-    if ([item action] == @selector(cut:) || [item action] == @selector(copy:))
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    if (item == nil)
         return NO;
-    return [super validateMenuItem: item];
+    SEL action = [item action];
+    if (action == @selector(cut:) || action == @selector(copy:))
+        return NO;
+    return [super validateUserInterfaceItem: item];
+}
+
+- (BOOL) validateMenuItem: (NSMenuItem *) item {
+    return [self validateUserInterfaceItem: item];
 }
 
 @end
