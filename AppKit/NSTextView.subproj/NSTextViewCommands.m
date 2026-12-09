@@ -1009,8 +1009,16 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 
 // Gives the view another text container, keeping the layout manager and the
 // text storage (and so the text): the new container takes the old one's place
-// in the layout manager.
+// in the layout manager. A nil container raises NSInvalidArgumentException
+// (macOS 10.14.4 and 26.7.3). When the old container has no layout manager
+// the view takes the text storage of the new container's layout manager, or
+// none (observed on both). Test: tests/appkit-textview-replace-container-storage.m
 - (void) replaceTextContainer: (NSTextContainer *) newContainer {
+    if (newContainer == nil)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %@]: a text container is required", [self class],
+                            NSStringFromSelector(_cmd)];
+
     NSTextContainer *old = NS_EXTRA(NSTextView, self)->_textContainer;
     if (newContainer == old)
         return;
@@ -1025,7 +1033,7 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
     if (ownsStorage)
         [storage retain];
 
-    if (layoutManager != nil && newContainer != nil) {
+    if (layoutManager != nil) {
         NSUInteger index = [[layoutManager textContainers] indexOfObjectIdenticalTo: old];
         if (index != NSNotFound) {
             [layoutManager insertTextContainer: newContainer atIndex: index];
@@ -1040,8 +1048,12 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
     [newContainer setTextView: self];
 
     if (ownsStorage) {
-        NS_EXTRA(NSTextView, self)->_textStorage = storage;
-        NS_EXTRA(NSTextView, self)->_ownsTextStorage = YES;
+        if (storage != nil && [[newContainer layoutManager] textStorage] == storage) {
+            NS_EXTRA(NSTextView, self)->_textStorage = storage;
+            NS_EXTRA(NSTextView, self)->_ownsTextStorage = YES;
+        } else {
+            [storage release];
+        }
     }
     [self invalidateTextContainerOrigin];
 }
