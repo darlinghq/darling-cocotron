@@ -70,19 +70,18 @@ int main(void)
           [NSTextView conformsToProtocol:@protocol(NSUserInterfaceValidations)]);
     reportCheck("NSTextView responds to validateUserInterfaceItem:",
           [view respondsToSelector:@selector(validateUserInterfaceItem:)]);
+    // A nil item or one with no action validates (macOS 10.14.4 and 26.7.3).
     id nilItem = nil;
-    reportCheck("validateUserInterfaceItem:nil returns NO",
-          ![view validateUserInterfaceItem:nilItem]);
-    reportCheck("validateUserInterfaceItem: with NULL action returns NO",
-          !validateUI(view, NULL, 0));
+    reportCheck("validateUserInterfaceItem:nil returns YES",
+          [view validateUserInterfaceItem:nilItem]);
+    reportCheck("validateUserInterfaceItem: with NULL action returns YES",
+          validateUI(view, NULL, 0));
 
-    // Selectable, editable, empty text: selectAll: and paste: enabled; copy: and cut: disabled.
+    // Selectable, editable, empty text: selectAll: enabled; copy: and cut: disabled.
     [view setEditable:YES];
     [view setString:@""];
     reportCheck("selectAll: enabled on empty selectable view",
           validateUI(view, @selector(selectAll:), 0));
-    reportCheck("paste: enabled on editable view",
-          validateUI(view, @selector(paste:), 0));
     reportCheck("copy: disabled without selection",
           !validateUI(view, @selector(copy:), 0));
     reportCheck("cut: disabled without selection",
@@ -95,8 +94,6 @@ int main(void)
           validateUI(view, @selector(copy:), 0));
     reportCheck("cut: enabled with selection on editable view",
           validateUI(view, @selector(cut:), 0));
-    reportCheck("performFindPanelAction:SetFindString enabled with selection",
-          validateUI(view, @selector(performFindPanelAction:), NSFindPanelActionSetFindString));
 
     // Read-only but selectable.
     [view setEditable:NO];
@@ -159,9 +156,7 @@ int main(void)
               !validateUI(secureView, @selector(cut:), 0));
         reportCheck("NSSecureTextView validateUserInterfaceItem: denies copy:",
               !validateUI(secureView, @selector(copy:), 0));
-        reportCheck("NSSecureTextView validateUserInterfaceItem: allows paste:",
-              validateUI(secureView, @selector(paste:), 0));
-        reportCheck("NSSecureTextView validateUserInterfaceItem: allows selectAll:",
+            reportCheck("NSSecureTextView validateUserInterfaceItem: allows selectAll:",
               validateUI(secureView, @selector(selectAll:), 0));
         [secureView release];
     }

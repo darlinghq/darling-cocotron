@@ -3982,12 +3982,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
-    if (item == nil)
-        return NO;
-
+    // A nil item or one without an action is valid, as on macOS 10.14.4 and
+    // 26.7.3 (it falls through to the default answer, YES).
+    // Test: tests/appkit-textview-validate-ui-item.m
     SEL action = [item action];
-    if (action == NULL)
-        return NO;
     if (action == @selector(cut:))
         return NS_EXTRA(NSTextView, self)->_isEditable && [self selectedRange].length > 0;
     else if (action == @selector(copy:))

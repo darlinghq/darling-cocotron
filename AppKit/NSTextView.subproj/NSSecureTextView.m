@@ -73,8 +73,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
-    if (item == nil)
-        return NO;
     SEL action = [item action];
     if (action == @selector(cut:) || action == @selector(copy:))
         return NO;
