@@ -184,10 +184,11 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _preferredScale120 = scale120; _needsScaleRedraw = YES; _scaleRedrawRequested = NO;
     if (_scaleUpdatePending) return;
     _scaleUpdatePending = YES;
-    [[_parent waylandDisplay] performAfterDispatch: ^{
-        self->_scaleUpdatePending = NO;
-        if (![self->_parent isInvalidated]) [self updateGeometry];
-    }];
+    [[_parent waylandDisplay] performAfterDispatchTarget: self action: @selector(scaleUpdateDeferred) object: nil other: nil];
+}
+- (void) scaleUpdateDeferred {
+    _scaleUpdatePending = NO;
+    if (![_parent isInvalidated]) [self updateGeometry];
 }
 - (CGSize) drawablePixelSize { return _drawablePixelSize; }
 - (void) updateGeometry {

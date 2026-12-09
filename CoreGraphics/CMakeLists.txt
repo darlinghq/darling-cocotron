@@ -274,6 +274,24 @@ function(add_backend name)
 	endif (BACKEND_RESOURCES)
 endfunction(add_backend)
 
+# The Wayland window-server backend's sources, which the ppc slice builds from the copy as well
+set(CG_WAYLAND_BACKEND_SOURCES
+	CGSConnectionWayland.m
+	CGSWaylandKeyboard.m
+	CGSWaylandForeignToplevels.m
+	CGSWaylandPointer.m
+	CGSWaylandCursor.m
+	CGSWaylandClipboard.m
+	CGSWaylandDrag.m
+	CGSWaylandPortalShortcuts.m
+	CGSWaylandTouch.m
+	CGSWaylandInputMethod.m
+	CGSWaylandTablet.m
+	CGSWaylandKeymap.m
+	CGSWaylandOutputManager.m
+	CGSWindowWayland.m
+	CGSWindowWaylandPresent.m
+	CGSSurfaceWayland.m)
 add_subdirectory(X11.backend)
 add_subdirectory(Wayland.backend)
 
@@ -298,8 +316,17 @@ if (DARLING_PPC)
 			CGSX11InputMethod.m CGSX11Touch.m CGSX11Tablet.m CGSWindowX11.m CGSSurfaceX11.m)
 		list(APPEND x11_backend_ppc_sources "${cg_ppc_mirror}/X11.backend/${source}")
 	endforeach ()
+	# The Wayland backend's: its own sources, the key composition and the client glue it shares with AppKit's backend
+	set(wayland_backend_ppc_sources "")
+	foreach (source IN LISTS CG_WAYLAND_BACKEND_SOURCES)
+		list(APPEND wayland_backend_ppc_sources "${cg_ppc_mirror}/Wayland.backend/${source}")
+	endforeach ()
+	foreach (source IN ITEMS CGSKeyCompose.m WaylandSupport/WaylandLibrary.m WaylandSupport/WaylandColor.m
+			WaylandSupport/WaylandRender.m)
+		list(APPEND wayland_backend_ppc_sources "${cg_ppc_mirror}/${source}")
+	endforeach ()
 	darling_ppc_mirror(coregraphics_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}" "${cg_ppc_mirror}"
-		BYPRODUCTS ${coregraphics_ppc_sources} ${x11_backend_ppc_sources})
+		BYPRODUCTS ${coregraphics_ppc_sources} ${x11_backend_ppc_sources} ${wayland_backend_ppc_sources})
 	darling_ppc_library(CoreGraphics
 		SOURCES ${coregraphics_ppc_sources}
 		COMPILE_DEPENDS "${cg_ppc_mirror}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp" "${fnd_ppc_mirror}.stamp"

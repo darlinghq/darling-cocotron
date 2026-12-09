@@ -81,17 +81,17 @@ static void destroyHandle(struct wl_proxy *handle) {
         struct wl_array *states = args[0].a;
         BOOL activated = NO;
         for (size_t i = 0; i + sizeof(uint32_t) <= states->size; i += sizeof(uint32_t)) {
-            if (*(uint32_t *) ((char *) states->data + i) == WP_FOREIGN_TOPLEVEL_STATE_ACTIVATED)
+            if (WaylandArrayWord(states, i / sizeof(uint32_t)) == WP_FOREIGN_TOPLEVEL_STATE_ACTIVATED)
                 activated = YES;
         }
-        [_pending setObject: @(activated) forKey: key];
+        [_pending setObject: [NSNumber numberWithBool: activated] forKey: key];
     } else if (opcode == WP_FOREIGN_TOPLEVEL_HANDLE_EV_DONE) {
         NSNumber *state = [_pending objectForKey: key];
         BOOL becameActivated = NO;
         if (state != nil) {
             if ([state boolValue]) {
                 becameActivated = [_activated objectForKey: key] == nil;
-                [_activated setObject: @YES forKey: key];
+                [_activated setObject: [NSNumber numberWithBool: YES] forKey: key];
             } else {
                 [_activated removeObjectForKey: key];
             }

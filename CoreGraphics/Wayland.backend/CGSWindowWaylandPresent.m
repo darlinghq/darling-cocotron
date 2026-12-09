@@ -43,8 +43,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     }
     if (buffer->data != NULL)
         munmap(buffer->data, buffer->size);
+#ifdef WAYLAND_HAS_IOSURFACE
     if (buffer->surface != NULL)
         CFRelease(buffer->surface);
+#endif
     memset(buffer, 0, sizeof(*buffer));
 }
 
@@ -235,6 +237,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     // When the compositor advertised a format/modifier it can import, the pixels live in an IOSurface whose memory the host
     // exports as a dma-buf. The same IOSurface backs every frame of the slot, so GPU contents survive between commits and
     // the CPU view the copy writes to stays coherent. Any step that is not available falls back to wl_shm.
+#ifdef WAYLAND_HAS_IOSURFACE
     uint32_t drmFormat = 0;
     uint64_t modifier = 0;
     BOOL needsAlpha = format == WP_SHM_FORMAT_ARGB8888;
@@ -283,6 +286,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
             }
         }
     }
+#endif
 
     if (_waylandConnection->_shm == NULL)
         return NULL;
@@ -374,10 +378,21 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     if (!waiting || _uiReleasePollPending)
         return;
     _uiReleasePollPending = YES;
+#if __BLOCKS__
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        self->_uiReleasePollPending = NO;
-        [self presentBackingIfPossible];
+        [self releasePollExpired];
     });
+#else
+    [self performSelector: @selector(releasePollExpired)
+               withObject: nil
+               afterDelay: 0.004
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif
+}
+
+- (void) releasePollExpired {
+    _uiReleasePollPending = NO;
+    [self presentBackingIfPossible];
 }
 
 // Copies the backing into a buffer and commits it, at most once per frame callback, and only while the window is ready: shown,
@@ -405,6 +420,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     }
 
     // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
+#ifdef WAYLAND_HAS_IOSURFACE
     if (buffer->surface != NULL) {
         if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
             return;
@@ -415,7 +431,9 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                 memcpy(destination + row * destinationStride, pixels + row * sourceStride, width * 4);
         }
         IOSurfaceUnlock(buffer->surface, 0, NULL);
-    } else {
+    } else
+#endif
+    {
         for (size_t row = 0; row < height; row++)
             memcpy((uint8_t *) buffer->data + row * width * 4, pixels + row * sourceStride, width * 4);
     }

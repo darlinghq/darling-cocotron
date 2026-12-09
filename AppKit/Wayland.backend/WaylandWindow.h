@@ -206,6 +206,7 @@ typedef enum {
 - (BOOL) isDecorationPoint: (CGPoint) point;
 // Tells the window system's window where the client-side frame's edges, title bar and buttons are.
 - (void) updateClientDecorationLayout;
+- (NSSize) logicalSurfaceSize;
 
 // Converts a surface-local point (origin top left) to window coordinates.
 - (NSPoint) transformPoint: (CGPoint) surfacePoint;

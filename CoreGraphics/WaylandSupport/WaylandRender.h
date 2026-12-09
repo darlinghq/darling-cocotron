@@ -23,7 +23,10 @@
 #define WAYLAND_RENDER_H
 
 #import <Foundation/Foundation.h>
+#import "WaylandLibrary.h"
+#ifdef WAYLAND_HAS_IOSURFACE
 #import <IOSurface/IOSurfaceRef.h>
+#endif
 #include <wayland-client-core.h>
 #include <wayland-util.h>
 
@@ -96,6 +99,7 @@ typedef NS_ENUM(NSUInteger, WaylandRenderPixelFormat) {
 // Creates a wl_buffer from one plane of an IOSurface. The surface must stay alive at least until
 // the compositor releases the buffer. Returns NULL when the host cannot export the surface or the
 // compositor did not advertise the pair. Call -bufferDestroyed: when the wl_buffer is destroyed.
+#ifdef WAYLAND_HAS_IOSURFACE
 - (struct wl_proxy *) newBufferForIOSurface: (IOSurfaceRef) surface
                                      format: (uint32_t) format
                                    modifier: (uint64_t) modifier
@@ -104,6 +108,7 @@ typedef NS_ENUM(NSUInteger, WaylandRenderPixelFormat) {
                                      height: (int32_t) height
                                      offset: (uint32_t) offset
                                      stride: (uint32_t) stride;
+#endif
 - (void) bufferDestroyed: (struct wl_proxy *) buffer;
 // YES when the compositor rejected a dma-buf created for this buffer. Such a buffer must be
 // destroyed and recreated, preferably with the shm fallback.

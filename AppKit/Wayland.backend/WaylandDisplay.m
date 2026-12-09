@@ -76,6 +76,50 @@ typedef struct { int32_t width, height, refresh, scale; } WaylandOutputState;
 @implementation WaylandOutput
 @end
 
+// A call queued with -performAfterDispatchTarget:action:object:other: (what a Block does where there are none).
+@interface WaylandDeferredCall : NSObject {
+    id _target;
+    SEL _action;
+    id _object;
+    id _other;
+}
+- (id) initWithTarget: (id) target action: (SEL) action object: (id) object other: (id) other;
+- (void) run;
+@end
+
+@implementation WaylandDeferredCall
+- (id) initWithTarget: (id) target action: (SEL) action object: (id) object other: (id) other {
+    if ((self = [super init]) != nil) {
+        _target = [target retain];
+        _action = action;
+        _object = [object retain];
+        _other = [other retain];
+    }
+    return self;
+}
+
+- (void) dealloc {
+    [_target release];
+    [_object release];
+    [_other release];
+    [super dealloc];
+}
+
+- (void) run {
+    const char *name = sel_getName(_action);
+    int arguments = 0;
+    for (; *name != '\0'; name++)
+        if (*name == ':')
+            arguments++;
+    if (arguments == 0)
+        [_target performSelector: _action];
+    else if (arguments == 1)
+        [_target performSelector: _action withObject: _object];
+    else
+        [_target performSelector: _action withObject: _object withObject: _other];
+}
+@end
+
 @interface WaylandDisplay (Private)
 - (void) processPendingEvents;
 - (void) scheduleOutputsDidChange;
@@ -94,7 +138,8 @@ int WaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
     WaylandObjectKind objectKind = (WaylandObjectKind) (uintptr_t) kind;
 
     // An exception can't unwind through libwayland's native frames.
-    @autoreleasepool {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    {
         @try {
             switch (objectKind) {
             case WaylandObjectSurface:
@@ -137,15 +182,16 @@ int WaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
             NSLog(@"%@", exception);
             if (NSApp != nil && [exception isKindOfClass: [NSException class]])
                 // -reportException: can be app code: run it outside libwayland.
-                [(WaylandDisplay *) [NSDisplay currentDisplay]
-                        performAfterDispatch: ^{
-                          [NSApp reportException: exception];
-                        }];
+                [(WaylandDisplay *) [NSDisplay currentDisplay] performAfterDispatchTarget: NSApp
+                                                                                      action: @selector(reportException:)
+                                                                                      object: exception
+                                                                                       other: nil];
         } @catch (...) {
             NSLog(@"Wayland backend: non-Objective-C exception while handling %s",
                   message->name);
         }
     }
+    [pool drain];
     return 0;
 }
 
@@ -453,12 +499,28 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     [_toplevelIcons applicationIconChanged];
 }
 
+#if __BLOCKS__
 - (void) performAfterDispatch: (void (^)(void)) block {
     [_afterDispatch addObject: [[block copy] autorelease]];
 }
 
 - (void) performAfterRunLoopPass: (void (^)(void)) block {
     [self performAfterDispatch: block];
+    [self scheduleAfterDispatchRun];
+}
+#endif
+
+- (void) performAfterDispatchTarget: (id) target action: (SEL) action object: (id) object other: (id) other {
+    WaylandDeferredCall *call = [[WaylandDeferredCall alloc] initWithTarget: target
+                                                                     action: action
+                                                                     object: object
+                                                                      other: other];
+    [_afterDispatch addObject: call];
+    [call release];
+}
+
+- (void) performAfterRunLoopPassTarget: (id) target action: (SEL) action object: (id) object other: (id) other {
+    [self performAfterDispatchTarget: target action: action object: object other: other];
     [self scheduleAfterDispatchRun];
 }
 
@@ -473,8 +535,15 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     NSArray *blocks = [_afterDispatch copy];
     [_afterDispatch removeAllObjects];
     @try {
-        for (void (^block)(void) in blocks)
-            block();
+        for (id entry in blocks) {
+#if __BLOCKS__
+            if (![entry isKindOfClass: [WaylandDeferredCall class]]) {
+                ((void (^)(void)) entry)();
+                continue;
+            }
+#endif
+            [(WaylandDeferredCall *) entry run];
+        }
     } @finally {
         [blocks release];
         if ([_afterDispatch count] > 0)
@@ -489,6 +558,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _afterDispatchRunQueued = YES;
     [self retain];
     CFRunLoopRef loop = CFRunLoopGetMain();
+#if __BLOCKS__
     CFRunLoopPerformBlock(loop, kCFRunLoopCommonModes, ^{
         _afterDispatchRunQueued = NO;
         [self runAfterDispatchBlocks];
@@ -496,8 +566,25 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
             WL.wl_display_flush(_wlDisplay);
         [self release];
     });
+#else
+    [self performSelector: @selector(afterDispatchRunFired)
+               withObject: nil
+               afterDelay: 0
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif
     CFRunLoopWakeUp(loop);
 }
+
+#if !__BLOCKS__
+// The run loop pass -scheduleAfterDispatchRun asked for.
+- (void) afterDispatchRunFired {
+    _afterDispatchRunQueued = NO;
+    [self runAfterDispatchBlocks];
+    if (_wlDisplay != NULL)
+        WL.wl_display_flush(_wlDisplay);
+    [self release];
+}
+#endif
 
 // Reads and dispatches what the compositor has sent, now. CoreGraphics does it for the whole connection
 // and calls back -nativeConnectionDidProcessEvents.
@@ -877,11 +964,13 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     if (_outputsChangePending)
         return;
     _outputsChangePending = YES;
-    [self performAfterDispatch: ^{
-        // CoreGraphics' report of the same change may have been handled meanwhile.
-        if (self->_outputsChangePending)
-            [self outputsDidChange];
-    }];
+    [self performAfterDispatchTarget: self action: @selector(outputsChangeDeferred) object: nil other: nil];
+}
+
+- (void) outputsChangeDeferred {
+    // CoreGraphics' report of the same change may have been handled meanwhile.
+    if (_outputsChangePending)
+        [self outputsDidChange];
 }
 
 // The outputs changed: what depends on them is brought up to date once per pass.
@@ -1013,12 +1102,14 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     WaylandWindow *window = _pointerWindow;
     if (window != nil && !_CGSNativeConnectionPointerLocked() &&
         !(_pressedButtons == 0 && [window isDecorationPoint: _pointerSurfacePoint])) {
-        [self performAfterDispatch: ^{
-            if ([self windowIsKnown: window] && [window isMapped] &&
-                !_CGSNativeConnectionPointerLocked() && [window delegate] != nil)
-                [[window delegate] platformWindowSetCursorEvent: window];
-        }];
+        [self performAfterDispatchTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
     }
+}
+
+- (void) setCursorEventDeferred: (WaylandWindow *) window {
+    if ([self windowIsKnown: window] && [window isMapped] &&
+        !_CGSNativeConnectionPointerLocked() && [window delegate] != nil)
+        [[window delegate] platformWindowSetCursorEvent: window];
 }
 
 - (void) nativeConnectionPointerLeft {
@@ -1027,7 +1118,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _pressedButtons = 0;
     [self consumeDragPress];
     if (left != nil && !_CGSNativeConnectionPointerLocked())
-        [self performAfterDispatch: ^{ [self pointerLeftWindow: left]; }];
+        [self performAfterDispatchTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
     _pointerWindow = nil;
     _pointerEnterSerial = 0;
 }
@@ -1075,11 +1166,13 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     if (_pressedButtons == 0 && [window isDecorationPoint: _pointerSurfacePoint])
         return NO;
 
-    [self performAfterDispatch: ^{
-      if ([window delegate] != nil)
-          [[window delegate] platformWindowSetCursorEvent: window];
-    }];
+    [self performAfterDispatchTarget: self action: @selector(setCursorEventIfDelegate:) object: window other: nil];
     return NO;
+}
+
+- (void) setCursorEventIfDelegate: (WaylandWindow *) window {
+    if ([window delegate] != nil)
+        [[window delegate] platformWindowSetCursorEvent: window];
 }
 
 // A Linux button code of the Cocoa button number of a mouse event, and the mask of it in _pressedButtons.
@@ -1408,8 +1501,8 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     NSArray *screens = [self screens];
     size_t count = 0;
     for (NSUInteger i = 0; i < [outputs count] && i < [screens count] && count < max; i++) {
-        struct wl_proxy *proxy = ((WaylandOutput *) outputs[i])->_proxy;
-        NSSize size = [(NSScreen *) screens[i] frame].size;
+        struct wl_proxy *proxy = ((WaylandOutput *) [outputs objectAtIndex: i])->_proxy;
+        NSSize size = [(NSScreen *) [screens objectAtIndex: i] frame].size;
         result[count] = (WaylandFullscreenOutput) {
             .width = WaylandFullscreenRound(size.width),
             .height = WaylandFullscreenRound(size.height),
@@ -1427,13 +1520,13 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     NSUInteger matches = 0;
     NSRect match = NSZeroRect, enteredMatch = NSZeroRect;
     for (NSUInteger i = 0; i < [outputs count] && i < [screens count]; i++) {
-        NSRect screen = [(NSScreen *) screens[i] frame];
+        NSRect screen = [(NSScreen *) [screens objectAtIndex: i] frame];
         if (WaylandFullscreenRound(screen.size.width) != WaylandFullscreenRound(size.width) ||
             WaylandFullscreenRound(screen.size.height) != WaylandFullscreenRound(size.height))
             continue;
         matches++;
         match = screen;
-        if ([entered containsObject: [NSValue valueWithPointer: ((WaylandOutput *) outputs[i])->_proxy]]) {
+        if ([entered containsObject: [NSValue valueWithPointer: ((WaylandOutput *) [outputs objectAtIndex: i])->_proxy]]) {
             enteredMatch = screen;
             found = YES;
         }
@@ -1633,15 +1726,17 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 // surfaces to another arrives as a loss and a gain in the same dispatch; a loss that no gain follows
 // means another client has it.
 - (void) applicationFocusMayHaveLeft {
-    [self performAfterDispatch: ^{
-        if (_CGSNativeConnectionKeyboardFocus() != NULL)
+    [self performAfterDispatchTarget: self action: @selector(focusLeftDeferred) object: nil other: nil];
+}
+
+- (void) focusLeftDeferred {
+    if (_CGSNativeConnectionKeyboardFocus() != NULL)
+        return;
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++) {
+        if ([(WaylandWindow *) CFArrayGetValueAtIndex(_windows, i) isActivatedByCompositor])
             return;
-        for (CFIndex i = 0; i < CFArrayGetCount(self->_windows); i++) {
-            if ([(WaylandWindow *) CFArrayGetValueAtIndex(self->_windows, i) isActivatedByCompositor])
-                return;
-        }
-        [self keyboardFocusLeftApplication];
-    }];
+    }
+    [self keyboardFocusLeftApplication];
 }
 
 // Another client has the keyboard focus: no window of the application is active any more, including
@@ -1667,9 +1762,13 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     _CGSNativeConnectionPointerLockTargetChanged();
 }
 
+- (void) pointerLockTargetChangedDeferred {
+    _CGSNativeConnectionPointerLockTargetChanged();
+}
+
 - (void) windowUnmapped: (WaylandWindow *) window {
     // The window to lock the pointer to may be another one now (after the window is gone from the list).
-    [self performAfterDispatch: ^{ _CGSNativeConnectionPointerLockTargetChanged(); }];
+    [self performAfterDispatchTarget: self action: @selector(pointerLockTargetChangedDeferred) object: nil other: nil];
     if (_dragPressWindow == window) [self consumeDragPress];
     if (_pointerWindow == window) {
         _pointerWindow = nil;
@@ -1722,22 +1821,24 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     if (decoration == _cursorOverDecoration)
         return;
     _cursorOverDecoration = decoration;
-    [self performAfterDispatch: ^{
-        if (self->_cursorOverDecoration) {
-            CGSCursorRef arrow = CGSCursorCreateWithShape(kCGSCursorShapeArrow);
-            CGSCursorSetCurrent(arrow);
-            CGSCursorRelease(arrow);
+    [self performAfterDispatchTarget: self action: @selector(decorationCursorDeferred) object: nil other: nil];
+}
+
+- (void) decorationCursorDeferred {
+    if (_cursorOverDecoration) {
+        CGSCursorRef arrow = CGSCursorCreateWithShape(kCGSCursorShapeArrow);
+        CGSCursorSetCurrent(arrow);
+        CGSCursorRelease(arrow);
+    } else {
+        // Selects what the application's cursor stack ends in, with the stack as it was.
+        NSCursor *current = [NSCursor currentCursor];
+        if (current != nil) {
+            [current push];
+            [current pop];
         } else {
-            // Selects what the application's cursor stack ends in, with the stack as it was.
-            NSCursor *current = [NSCursor currentCursor];
-            if (current != nil) {
-                [current push];
-                [current pop];
-            } else {
-                CGSCursorSetCurrent(NULL);
-            }
+            CGSCursorSetCurrent(NULL);
         }
-    }];
+    }
 }
 
 #pragma mark - Clipboard, drag and drop, input state and unsupported calls

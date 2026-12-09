@@ -186,13 +186,13 @@
 
         if ([observer respondsToSelector: @selector(nativeConnectionTouchDownWithSerial:)])
             [observer nativeConnectionTouchDownWithSerial: args[0].u];
-        [_fingers setObject: [NSValue valueWithPointer: surface] forKey: @(args[3].i)];
+        [_fingers setObject: [NSValue valueWithPointer: surface] forKey: [NSNumber numberWithInt: args[3].i]];
         [self postPhase: kCGSTouchPhaseBegan identifier: args[3].i surface: surface
                   point: CGPointMake(wl_fixed_to_double(args[4].f), wl_fixed_to_double(args[5].f))];
         break;
     }
     case WP_TOUCH_EV_MOTION: {
-        struct wl_proxy *surface = [[_fingers objectForKey: @(args[1].i)] pointerValue];
+        struct wl_proxy *surface = [[_fingers objectForKey: [NSNumber numberWithInt: args[1].i]] pointerValue];
 
         if (surface == NULL)
             break;
@@ -201,9 +201,9 @@
         break;
     }
     case WP_TOUCH_EV_UP: {
-        struct wl_proxy *surface = [[_fingers objectForKey: @(args[2].i)] pointerValue];
+        struct wl_proxy *surface = [[_fingers objectForKey: [NSNumber numberWithInt: args[2].i]] pointerValue];
 
-        [_fingers removeObjectForKey: @(args[2].i)];
+        [_fingers removeObjectForKey: [NSNumber numberWithInt: args[2].i]];
         if (surface == NULL)
             break;
         // Up carries no position: the finger leaves where it last was.
