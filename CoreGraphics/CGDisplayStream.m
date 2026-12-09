@@ -252,6 +252,8 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     size = IOSurfaceAlignProperty(kIOSurfaceAllocSize, stride * height);
     dimension = (int64_t) width; number = CFNumberCreate(NULL, kCFNumberSInt64Type, &dimension); CFDictionarySetValue(properties, kIOSurfaceWidth, number); CFRelease(number);
     dimension = (int64_t) height; number = CFNumberCreate(NULL, kCFNumberSInt64Type, &dimension); CFDictionarySetValue(properties, kIOSurfaceHeight, number); CFRelease(number);
+    /* Every stream format is 4 bytes per pixel. A surface without kIOSurfaceBytesPerElement has 1 byte per element. */
+    dimension = 4; number = CFNumberCreate(NULL, kCFNumberSInt64Type, &dimension); CFDictionarySetValue(properties, kIOSurfaceBytesPerElement, number); CFRelease(number);
     dimension = (int64_t) stride; number = CFNumberCreate(NULL, kCFNumberSInt64Type, &dimension); CFDictionarySetValue(properties, kIOSurfaceBytesPerRow, number); CFRelease(number);
     dimension = (int64_t) size; number = CFNumberCreate(NULL, kCFNumberSInt64Type, &dimension); CFDictionarySetValue(properties, kIOSurfaceAllocSize, number); CFRelease(number);
     format = (int32_t) pixelFormat; number = CFNumberCreate(NULL, kCFNumberSInt32Type, &format); CFDictionarySetValue(properties, kIOSurfacePixelFormat, number); CFRelease(number);
