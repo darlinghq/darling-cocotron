@@ -13,6 +13,7 @@
 #import "CAKeyedCoding.h"
 #import <QuartzCore/CATransactionPrivate.h>
 #import "CALayerInternal.h"
+#import "CAAnimationInternal.h"
 #import "CAPresentationModifier.h"
 
 NSString *const kCAFilterLinear = @"linear";
@@ -61,6 +62,89 @@ NSString *const CAToneMapModeAutomatic = @"automatic";
 NSString *const CAToneMapModeNever = @"never";
 NSString *const CAToneMapModeIfSupported = @"ifSupported";
 
+static char CALayerAnimationEntriesKey;
+
+@interface _CALayerAnimationEntry : NSObject {
+@public
+    CAAnimation *_animation;
+    BOOL _didStart;
+    BOOL _didStop;
+    NSArray *_holds;
+}
+- (instancetype) initWithAnimation: (CAAnimation *) animation;
+- (void) attachHolds: (NSArray *) holds;
+- (void) invalidateHolds;
+- (void) notifyDidStart;
+- (void) notifyDidStopFinished: (BOOL) finished;
+@end
+
+@implementation _CALayerAnimationEntry
+
+- (instancetype) initWithAnimation: (CAAnimation *) animation {
+    if ((self = [super init]) != nil)
+        _animation = [animation retain];
+    return self;
+}
+
+- (void) dealloc {
+    [self invalidateHolds];
+    [_animation release];
+    [super dealloc];
+}
+
+- (void) attachHolds: (NSArray *) holds {
+    if ([holds count] == 0)
+        return;
+    NSArray *copy = [holds copy];
+    NSArray *old = nil;
+    @synchronized(self) {
+        old = _holds;
+        _holds = copy;
+    }
+    if (old != nil) {
+        [CATransaction _invalidateAnimationHolds: old];
+        [old release];
+    }
+}
+
+- (void) invalidateHolds {
+    NSArray *holds = nil;
+    @synchronized(self) {
+        holds = _holds;
+        _holds = nil;
+    }
+    if (holds != nil) {
+        [CATransaction _invalidateAnimationHolds: holds];
+        [holds release];
+    }
+}
+
+- (void) notifyDidStart {
+    id<CAAnimationDelegate> delegate = [[_animation delegate] retain];
+    if ([delegate respondsToSelector: @selector(animationDidStart:)])
+        [delegate animationDidStart: _animation];
+    [delegate release];
+}
+
+- (void) notifyDidStopFinished: (BOOL) finished {
+    BOOL shouldNotify = NO;
+    @synchronized(self) {
+        if (!_didStop) {
+            _didStop = YES;
+            shouldNotify = YES;
+        }
+    }
+    [self invalidateHolds];
+    if (shouldNotify) {
+        id<CAAnimationDelegate> delegate = [[_animation delegate] retain];
+        if ([delegate respondsToSelector: @selector(animationDidStop:finished:)])
+            [delegate animationDidStop: _animation finished: finished];
+        [delegate release];
+    }
+}
+
+@end
+
 @implementation CALayer
 
 + (instancetype) layer {
@@ -72,13 +156,37 @@ NSString *const CAToneMapModeIfSupported = @"ifSupported";
 }
 
 - (void) _setContext: (CALayerContext *) context {
-    if (NS_EXTRA(CALayer, self)->_context != context) {
-        [NS_EXTRA(CALayer, self)->_context deleteTextureId: NS_EXTRA(CALayer, self)->_textureId];
+    CALayerContext *oldContext = NS_EXTRA(CALayer, self)->_context;
+    if (oldContext != context) {
+        [oldContext deleteTextureId: NS_EXTRA(CALayer, self)->_textureId];
         [NS_EXTRA(CALayer, self)->_textureId release];
         NS_EXTRA(CALayer, self)->_textureId = nil;
     }
 
     NS_EXTRA(CALayer, self)->_context = context;
+    if (oldContext != context) {
+        NSArray *allEntries = nil;
+        @synchronized(self) {
+            NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+            allEntries = [[entries allValues] copy];
+            if (context != nil) {
+                for (_CALayerAnimationEntry *entry in allEntries) {
+                    if (!entry->_didStop && entry->_holds == nil) {
+                        NSArray *holds = [CATransaction _holdsForAnimation];
+                        if (holds != nil)
+                            [entry attachHolds: holds];
+                    }
+                }
+            }
+        }
+        if (context == nil) {
+            for (_CALayerAnimationEntry *entry in allEntries)
+                [entry invalidateHolds];
+        } else if ([allEntries count] > 0) {
+            [self _startContextTimer];
+        }
+        [allEntries release];
+    }
     [NS_EXTRA(CALayer, self)->_sublayers makeObjectsPerformSelector: @selector(_setContext:)
                                 withObject: context];
     [NS_EXTRA(CALayer, self)->_mask _setContext: context];
@@ -1060,6 +1168,15 @@ static BOOL isOpaqueBlack(CGColorRef color) {
     [NS_EXTRA(CALayer, self)->_fillMode release];
     [NS_EXTRA(CALayer, self)->_layoutManager release];
     [NS_EXTRA(CALayer, self)->_constraints release];
+    NSArray *allEntries = nil;
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        allEntries = [[entries allValues] copy];
+        [entries removeAllObjects];
+    }
+    for (_CALayerAnimationEntry *entry in allEntries)
+        [entry invalidateHolds];
+    [allEntries release];
     [NS_EXTRA(CALayer, self)->_animations release];
     [NS_EXTRA(CALayer, self)->_minificationFilter release];
     [NS_EXTRA(CALayer, self)->_magnificationFilter release];
@@ -1469,10 +1586,18 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     // Keep the child alive if its old parent is its only owner. Removing it
     // first also prevents duplicate entries when this is an in-parent move.
     [layer retain];
-    if ([layer superlayer] != nil)
-        [layer removeFromSuperlayer];
-
     NSMutableArray *layers = [NS_EXTRA(CALayer, self)->_sublayers mutableCopy];
+    if ([layer superlayer] == self) {
+        NSUInteger oldIndex = [layers indexOfObjectIdenticalTo: layer];
+        if (oldIndex != NSNotFound) {
+            [layers removeObjectAtIndex: oldIndex];
+            if (oldIndex < index)
+                index--;
+        }
+    } else if ([layer superlayer] != nil) {
+        [layer removeFromSuperlayer];
+    }
+
     if (index > [layers count])
         index = (unsigned int)[layers count];
     [layers insertObject: layer atIndex: index];
@@ -1898,27 +2023,163 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
     [self setNeedsDisplay];
 }
 
+- (NSMutableDictionary *) _animationEntriesCreatingIfNeeded: (BOOL) create {
+    NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+    if (entries == nil && create) {
+        entries = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(self, &CALayerAnimationEntriesKey, entries, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return entries;
+}
+
+- (BOOL) _hasActiveAnimations {
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        for (_CALayerAnimationEntry *entry in [entries allValues]) {
+            if (!entry->_didStop)
+                return YES;
+        }
+        return NO;
+    }
+}
+
+- (void) _stepAnimationForKey: (NSString *) key
+                  currentTime: (CFTimeInterval) currentTime
+            effectiveDuration: (CFTimeInterval) effectiveDuration
+{
+    _CALayerAnimationEntry *entry = nil;
+    BOOL shouldStart = NO;
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        entry = [[entries objectForKey: key] retain];
+        if (entry == nil || entry->_didStop) {
+            [entry release];
+            return;
+        }
+        if (!entry->_didStart) {
+            entry->_didStart = YES;
+            shouldStart = YES;
+        }
+    }
+
+    if (shouldStart)
+        [entry notifyDidStart];
+
+    BOOL shouldStop = NO;
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        if ([entries objectForKey: key] != entry || entry->_didStop) {
+            [entry release];
+            return;
+        }
+        if (isfinite(effectiveDuration) &&
+            currentTime > [entry->_animation beginTime] + effectiveDuration) {
+            if ([entry->_animation isRemovedOnCompletion]) {
+                [entries removeObjectForKey: key];
+                [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
+            }
+            shouldStop = YES;
+        }
+    }
+
+    if (shouldStop)
+        [entry notifyDidStopFinished: YES];
+    [entry release];
+}
+
 - (void) addAnimation: (CAAnimation *) animation forKey: (NSString *) key {
     // The animation is recorded for any layer, also one that is not part of a
     // hosted layer tree; the context, if there is one, starts driving it.
-    [NS_EXTRA(CALayer, self)->_animations setObject: animation forKey: key];
+    if (animation == nil)
+        return;
+
+    NSString *normalizedKey = key != nil ? [[key copy] autorelease] : nil;
+    _CALayerAnimationEntry *entry = [[_CALayerAnimationEntry alloc] initWithAnimation: animation];
+    _CALayerAnimationEntry *replaced = nil;
+
+    @synchronized(self) {
+        if (normalizedKey == nil) {
+            static uint64_t anonSeq = 0;
+            normalizedKey = [NSString stringWithFormat: @"__CAAnimation_%llu", (unsigned long long) ++anonSeq];
+        }
+        NSMutableDictionary *entries = [self _animationEntriesCreatingIfNeeded: YES];
+        replaced = [[entries objectForKey: normalizedKey] retain];
+        if (replaced != nil) {
+            [entries removeObjectForKey: normalizedKey];
+            [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: normalizedKey];
+        }
+    }
+    if (replaced != nil) {
+        [replaced notifyDidStopFinished: NO];
+        [replaced release];
+    }
+
+    _CALayerAnimationEntry *reentrant = nil;
+    @synchronized(self) {
+        NSMutableDictionary *entries = [self _animationEntriesCreatingIfNeeded: YES];
+        reentrant = [[entries objectForKey: normalizedKey] retain];
+        if (reentrant != nil) {
+            [entries removeObjectForKey: normalizedKey];
+            [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: normalizedKey];
+        }
+        [entries setObject: entry forKey: normalizedKey];
+        [NS_EXTRA(CALayer, self)->_animations setObject: animation forKey: normalizedKey];
+        if (NS_EXTRA(CALayer, self)->_context != nil) {
+            NSArray *holds = [CATransaction _holdsForAnimation];
+            if (holds != nil)
+                [entry attachHolds: holds];
+        }
+    }
+    [entry release];
+    if (reentrant != nil) {
+        [reentrant notifyDidStopFinished: NO];
+        [reentrant release];
+    }
     [self _startContextTimer];
 }
 
 - (CAAnimation *) animationForKey: (NSString *) key {
-    return [NS_EXTRA(CALayer, self)->_animations objectForKey: key];
+    if (key == nil)
+        return nil;
+    @synchronized(self) {
+        return [NS_EXTRA(CALayer, self)->_animations objectForKey: key];
+    }
 }
 
 - (void) removeAllAnimations {
-    [NS_EXTRA(CALayer, self)->_animations removeAllObjects];
+    NSArray *allEntries = nil;
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        allEntries = [[entries allValues] copy];
+        [entries removeAllObjects];
+        [NS_EXTRA(CALayer, self)->_animations removeAllObjects];
+    }
+    for (_CALayerAnimationEntry *entry in allEntries)
+        [entry notifyDidStopFinished: NO];
+    [allEntries release];
 }
 
 - (void) removeAnimationForKey: (NSString *) key {
-    [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
+    if (key == nil)
+        return;
+    _CALayerAnimationEntry *entry = nil;
+    @synchronized(self) {
+        NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
+        entry = [[entries objectForKey: key] retain];
+        if (entry != nil)
+            [entries removeObjectForKey: key];
+        [NS_EXTRA(CALayer, self)->_animations removeObjectForKey: key];
+    }
+    if (entry != nil) {
+        [entry notifyDidStopFinished: NO];
+        [entry release];
+    }
 }
 
 - (NSArray *) animationKeys {
-    return [NS_EXTRA(CALayer, self)->_animations allKeys];
+    @synchronized(self) {
+        return [NS_EXTRA(CALayer, self)->_animations allKeys];
+    }
 }
 
 // A layer is a key-value coding container: it keeps a value for any key it has no property for, and

@@ -12,6 +12,7 @@
 #import <QuartzCore/CATransformLayer.h>
 #import <QuartzCore/CASpringAnimation.h>
 #import "CALayerInternal.h"
+#import "CAAnimationInternal.h"
 
 #include <limits.h>
 #include <math.h>
@@ -128,19 +129,52 @@ NS_EXTRA_SYNTHESIZE_RETAIN(CARenderer, layer, _rootLayer, CALayer *, layer, setL
 }
 
 static void startAnimationsInLayer(CALayer *layer, CFTimeInterval currentTime) {
+    if (layer == nil)
+        return;
+
     NSArray *keys = [layer animationKeys];
 
     for (NSString *key in keys) {
-        CAAnimation *check = [layer animationForKey: key];
+        CAAnimation *check = [[[layer animationForKey: key] retain] autorelease];
+        if (check == nil)
+            continue;
 
         if ([check beginTime] == 0.0)
             [check setBeginTime: currentTime];
-        if (currentTime > [check beginTime] + [check duration]) {
-            [layer removeAnimationForKey: key];
+
+        if (currentTime < [check beginTime])
+            continue;
+
+        float speed = [check speed];
+        CFTimeInterval effectiveDuration = INFINITY;
+        if (speed > 0.0f) {
+            CFTimeInterval repeatDuration = [check repeatDuration];
+            if (repeatDuration > 0.0) {
+                if (isfinite(repeatDuration))
+                    effectiveDuration = repeatDuration / (CFTimeInterval) speed;
+            } else {
+                CFTimeInterval duration = [check duration];
+                if (isfinite(duration) && duration >= 0.0) {
+                    CFTimeInterval cycle = [check autoreverses] ? (duration * 2.0) : duration;
+                    float repeatCount = [check repeatCount];
+                    CFTimeInterval total = (repeatCount > 0.0f) ? (cycle * (CFTimeInterval) repeatCount) : cycle;
+                    if (isfinite(total))
+                        effectiveDuration = total / (CFTimeInterval) speed;
+                }
+            }
         }
+
+        [layer _stepAnimationForKey: key
+                        currentTime: currentTime
+                  effectiveDuration: effectiveDuration];
     }
 
-    for (CALayer *child in layer.sublayers)
+    CALayer *mask = [layer mask];
+    if (mask != nil && mask != layer)
+        startAnimationsInLayer(mask, currentTime);
+
+    NSArray *sublayers = [[layer.sublayers copy] autorelease];
+    for (CALayer *child in sublayers)
         startAnimationsInLayer(child, currentTime);
 }
 

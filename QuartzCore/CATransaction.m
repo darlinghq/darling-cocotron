@@ -1,4 +1,5 @@
 #import "CATransactionGroup.h"
+#import "CAAnimationInternal.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSString.h>
@@ -293,11 +294,11 @@ static NSMutableArray *pendingCompletionBlocks(void) {
 // Nothing here tracks animations, so this is the whole delay.
 // Test: quartzcore_commit_handlers (impl/P114-tests), "completion block
 // runs after +commit returns".
-+ (NSArray *) _holdsForNewCompletionItem {
+static NSArray *holdsForOpenTransactions(BOOL allowImplicit) {
     NSArray *stack = transactionStack();
     CATransactionGroup *innermost = [stack lastObject];
 
-    if (innermost == nil || [innermost isImplicit])
+    if (innermost == nil || (!allowImplicit && [innermost isImplicit]))
         return nil;
 
     NSMutableArray *held = [NSMutableArray array];
@@ -319,6 +320,19 @@ static NSMutableArray *pendingCompletionBlocks(void) {
         [held addObject: hold];
     }
     return held;
+}
+
++ (NSArray *) _holdsForNewCompletionItem {
+    return holdsForOpenTransactions(NO);
+}
+
++ (NSArray *) _holdsForAnimation {
+    NSArray *held = holdsForOpenTransactions(YES);
+    return [held count] > 0 ? held : nil;
+}
+
++ (void) _invalidateAnimationHolds: (NSArray *) holds {
+    [holds makeObjectsPerformSelector: @selector(removeItem)];
 }
 
 static void performCompletionBlocks(NSArray *batch) {
