@@ -95,19 +95,26 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
 + fontDescriptorWithName: (NSString *) name
                   matrix: (NSAffineTransform *) matrix
 {
-    NSDictionary *attributes = [NSDictionary
-            dictionaryWithObjectsAndKeys: name, NSFontNameAttribute, matrix,
-                                          NSFontMatrixAttribute, nil];
+    // A nil name gives a descriptor without attributes, as on macOS 10.14.4
+    // and 26.7.3 (test: tests/appkit-font-descriptor-size-number.m).
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    if (name != nil) {
+        [attributes setObject: name forKey: NSFontNameAttribute];
+        if (matrix != nil)
+            [attributes setObject: matrix forKey: NSFontMatrixAttribute];
+    }
+
     return [[[self allocWithZone: NULL] initWithFontAttributes: attributes]
             autorelease];
 }
 
 + fontDescriptorWithName: (NSString *) name size: (CGFloat) pointSize {
-    NSDictionary *attributes = [NSDictionary
-            dictionaryWithObjectsAndKeys: name, NSFontNameAttribute,
-                                          [[NSNumber numberWithFloat: pointSize]
-                                                  stringValue],
-                                          NSFontSizeAttribute, nil];
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    if (name != nil) {
+        [attributes setObject: name forKey: NSFontNameAttribute];
+        [attributes setObject: [NSNumber numberWithDouble: pointSize]
+                       forKey: NSFontSizeAttribute];
+    }
 
     return [[[self allocWithZone: NULL] initWithFontAttributes: attributes]
             autorelease];
@@ -122,7 +129,8 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
 }
 
 - (CGFloat) pointSize {
-    return [[_attributes objectForKey: NSFontSizeAttribute] floatValue];
+    return (CGFloat) [[_attributes objectForKey: NSFontSizeAttribute]
+            doubleValue];
 }
 
 - (NSAffineTransform *) matrix {
@@ -184,7 +192,7 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
     NSMutableDictionary *copy =
             [NSMutableDictionary dictionaryWithDictionary: _attributes];
 
-    [copy setObject: [NSNumber numberWithFloat: pointSize]
+    [copy setObject: [NSNumber numberWithDouble: pointSize]
              forKey: NSFontSizeAttribute];
 
     return [[self class] fontDescriptorWithFontAttributes: copy];
