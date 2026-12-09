@@ -131,6 +131,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self fixAttributesInRange: range];
 }
 
+// An empty range does nothing and does not start an editing batch. Any other
+// range starts one, and a range whose end (computed as NSMaxRange does, which
+// wraps around) is beyond the string raises NSRangeException with the batch left
+// open (observed on macOS 10.14.4 and 26.7.3).
+// Test: tests/appkit-mutable-attributed-string-ranges.m
 - (void) applyFontTraits: (NSFontTraitMask) traits range: (NSRange) range {
     if (range.length == 0)
         return;
@@ -138,7 +143,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self beginEditing];
 
     NSUInteger length = [self length];
-    if (range.location > length || range.length > length - range.location)
+    NSUInteger limit = NSMaxRange(range);
+    if (limit > length)
         [NSException raise: NSRangeException
                     format: @"%@: range %@ beyond length %lu",
                             NSStringFromSelector(_cmd),
@@ -146,7 +152,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                             (unsigned long) length];
 
     NSUInteger location = range.location;
-    NSUInteger limit = range.location + range.length;
 
     while (location < limit) {
         NSRange effectiveRange;
@@ -206,20 +211,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self endEditing];
 }
 
+// Range handling as for -applyFontTraits:range: above.
 - (void) setBaseWritingDirection: (NSWritingDirection) direction
                            range: (NSRange) range
 {
+    if (range.length == 0)
+        return;
+
     [self beginEditing];
 
     NSUInteger length = [self length];
-    if (range.location > length || range.length > length - range.location)
+    NSUInteger end = NSMaxRange(range);
+    if (end > length)
         [NSException raise: NSRangeException
                     format: @"%@: range %@ beyond length %lu",
                             NSStringFromSelector(_cmd),
                             NSStringFromRange(range),
                             (unsigned long) length];
 
-    NSUInteger end = range.location + range.length;
     NSUInteger location = range.location;
     while (location < end) {
         NSRange effectiveRange;

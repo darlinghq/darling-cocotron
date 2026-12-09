@@ -90,14 +90,22 @@ int main(void) {
     }
     expect(raised, "applyFontTraits: out of bounds raises NSRangeException");
 
+    // The end of the range wraps around, as NSMaxRange does: no exception (macOS 10.14.4 and 26.7.3).
     raised = NO;
     @try {
         [str applyFontTraits: NSBoldFontMask range: NSMakeRange(NSUIntegerMax, 1)];
     } @catch (NSException *e) {
-        raised = [[e name] isEqualToString: NSRangeException];
+        raised = YES;
     }
-    expect(raised, "applyFontTraits: overflow range raises NSRangeException");
-
+    expect(!raised, "applyFontTraits: wrapping range does not raise");
+    raised = NO;
+    @try {
+        [str setBaseWritingDirection: NSWritingDirectionRightToLeft
+                               range: NSMakeRange(10, 0)];
+    } @catch (NSException *e) {
+        raised = YES;
+    }
+    expect(!raised, "setBaseWritingDirection: zero length past end does not raise");
     raised = NO;
     @try {
         [str setBaseWritingDirection: NSWritingDirectionRightToLeft
@@ -112,9 +120,9 @@ int main(void) {
         [str setBaseWritingDirection: NSWritingDirectionRightToLeft
                                range: NSMakeRange(2, NSUIntegerMax)];
     } @catch (NSException *e) {
-        raised = [[e name] isEqualToString: NSRangeException];
+        raised = YES;
     }
-    expect(raised, "setBaseWritingDirection: overflow range raises NSRangeException");
+    expect(!raised, "setBaseWritingDirection: wrapping range does not raise");
 
     NSFont *baseFont = [NSFont systemFontOfSize: 12.0];
     if (baseFont != nil) {
