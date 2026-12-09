@@ -212,6 +212,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableHeaderView.h>
 #import <AppKit/NSTableRowView.h>
 #import <AppKit/NSTableView.h>
+#import <AppKit/NSTableViewRowAction.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSTextAttachment.h>
 #import <AppKit/NSTextAttachmentCell.h>
