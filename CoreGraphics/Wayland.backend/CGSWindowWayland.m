@@ -190,10 +190,14 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     return _role == CGSWaylandRoleToplevel && ![self isFloating];
 }
 
-// The window a floating window or a popup belongs to: for a popup the menu bar when it is shown,
-// else the window the user works in; for a floating window that window only. nil for none.
+// The window a floating window or a popup belongs to: for a popup the menu bar when the popup comes out of it, else the
+// window it comes out of (the window under the popup's top left corner: a menu of a window's own menu strip), else the
+// window the user works in; for a floating window that window only. nil for none. The popup is placed relative to the
+// window it is attached to, and a compositor places toplevel windows by itself, so only the window that the popup
+// belongs to puts the popup next to what it comes out of.
 - (CGSWindowWayland *) windowToAttachTo: (BOOL) allowBar {
-    CGSWindowWayland *bar = nil, *active = nil, *any = nil;
+    CGSWindowWayland *bar = nil, *active = nil, *any = nil, *under = nil, *underActive = nil;
+    BOOL popup = _level > kCGMainMenuWindowLevel;
     NSArray *windows = [_waylandConnection copyAllWindows];
     for (CGSWindow *candidate in windows) {
         CGSWindowWayland *window = (CGSWindowWayland *) candidate;
@@ -202,13 +206,28 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
             continue;
         if (window->_role == CGSWaylandRoleLayer) {
             bar = window;
-        } else if (![window isFloating]) {
-            if (window->_activated)
-                active = window;
-            any = window;
+        } else {
+            if (popup && CGRectContainsPoint(window->_frame, _frame.origin)) {
+                under = window;
+                if (window->_activated)
+                    underActive = window;
+            }
+            if (![window isFloating]) {
+                if (window->_activated)
+                    active = window;
+                any = window;
+            }
         }
     }
-    CGSWindowWayland *result = (allowBar && bar != nil) ? bar : active != nil ? active : any;
+    CGSWindowWayland *result;
+    if (allowBar && bar != nil && (under == nil || CGRectIntersectsRect(bar->_frame, _frame)))
+        result = bar;
+    else if (popup && underActive != nil)
+        result = underActive;
+    else if (popup && under != nil)
+        result = under;
+    else
+        result = (allowBar && bar != nil) ? bar : active != nil ? active : any;
     [result retain];
     [windows release];
     return [result autorelease];
