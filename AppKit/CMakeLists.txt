@@ -839,9 +839,15 @@ if (DARLING_PPC)
 	# The X11 backend's and Cocoa's ppc slices are compiled from this copy as well, so their sources are byproducts of it too
 	set(x11_backend_ppc_sources X11Display.m X11AppMenu.m X11Window.m X11SubWindow.m X11Event.m)
 	list(TRANSFORM x11_backend_ppc_sources PREPEND "${ak_ppc_mirror}/X11.backend/")
+	# ... and the Wayland backend's (the glue it shares with CoreGraphics' backend comes from the copy of that directory)
+	set(wayland_backend_ppc_sources WaylandAppMenu.m WaylandCursor.m WaylandDisplay.m WaylandWindow.m
+		WaylandToplevelIcon.m WaylandSubWindow.m)
+	list(TRANSFORM wayland_backend_ppc_sources PREPEND "${ak_ppc_mirror}/Wayland.backend/")
+	list(APPEND wayland_backend_ppc_sources "${ak_ppc_mirror_root}/CoreGraphics/WaylandSupport/WaylandLibrary.m")
 	# the whole of cocotron, for the sibling directories AppKit includes from (CoreAutoLayout, CoreText)
 	darling_ppc_mirror(appkit_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}/.." "${ak_ppc_mirror_root}"
-		BYPRODUCTS ${appkit_ppc_sources} ${x11_backend_ppc_sources} "${ak_ppc_mirror_root}/Cocoa/Cocoa.m")
+		BYPRODUCTS ${appkit_ppc_sources} ${x11_backend_ppc_sources} ${wayland_backend_ppc_sources}
+			"${ak_ppc_mirror_root}/Cocoa/Cocoa.m")
 	set(appkit_ppc_include_directories "${ak_ppc_mirror}" "${ak_ppc_mirror_root}" "${ak_ppc_mirror_root}/CoreText"
 		"${ak_ppc_mirror_root}/CoreAutoLayout" "${ak_ppc_mirror}/private-include" "${ak_ppc_mirror}/include")
 	foreach (dir IN ITEMS nib.subproj NSColorPicker.subproj NSMenu.subproj NSTextView.subproj NSEvent.subproj
@@ -1037,6 +1043,48 @@ if (WAYLAND_PROTOCOLS_USABLE)
 		${WAYLAND_CURSOR_INCLUDE_DIRS}
 		${XKBCOMMON_INCLUDE_DIRS}
 	)
+
+	# The Wayland backend's ppc slice. libwayland-client, libwayland-cursor and libxkbcommon are loaded with dlopen() through
+	# elf_calls, as for the other slices, so nothing is linked; their headers are the host's, after the SDK's.
+	if (DARLING_PPC)
+		set_property(SOURCE ${wayland_backend_ppc_sources} APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
+			" -include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h")
+		set(wayland_backend_host_ppc_include_options -idirafter /usr/include)
+		foreach (dir IN LISTS WAYLAND_CLIENT_INCLUDE_DIRS WAYLAND_CURSOR_INCLUDE_DIRS XKBCOMMON_INCLUDE_DIRS)
+			list(APPEND wayland_backend_host_ppc_include_options -idirafter "${dir}")
+		endforeach ()
+		set(wayland_backend_ppc_protocol_sources ${WAYLAND_PROTOCOL_SOURCES})
+		darling_ppc_library(Wayland_backend
+			SOURCES ${wayland_backend_ppc_sources} ${wayland_backend_ppc_protocol_sources}
+			COMPILE_DEPENDS "${ak_ppc_mirror_root}.stamp" "${cf_ppc_mirror_dir}/corefoundation.stamp"
+				"${fnd_ppc_mirror}.stamp" "${o2_ppc_mirror}.stamp" "${cg_ppc_mirror}.stamp" "${ct_ppc_mirror}.stamp"
+				"${qc_ppc_mirror}.stamp" "${cd_ppc_mirror}.stamp" "${uif_ppc_mirror}.stamp"
+				"${appkit_ci_ppc_mirror}.stamp" "${appkit_cv_ppc_mirror}.stamp"
+			DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
+				-DOBJC_OLD_DISPATCH_PROTOTYPES=1 -DQD_NO_CURSOR_TYPEDEF
+			INCLUDE_DIRECTORIES
+				${appkit_ppc_include_directories}
+				"${ak_ppc_mirror}/Wayland.backend" "${ak_ppc_mirror_root}/CoreGraphics/WaylandSupport"
+				"${CMAKE_SOURCE_DIR}/src/startup/mldr/elfcalls"
+				"${uif_ppc_mirror}/include" "${qc_ppc_mirror}/include" "${qc_ppc_mirror}/private-include"
+				"${appkit_ci_ppc_mirror}" "${appkit_cv_ppc_mirror}"
+				"${cd_ppc_mirror}/include" "${ct_ppc_mirror}/include" "${cg_ppc_mirror}/include" "${o2_ppc_mirror}/include"
+				"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
+				"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
+			COMPILE_OPTIONS
+				${appkit_host_ppc_include_options}
+				${wayland_backend_host_ppc_include_options}
+				-fconstant-cfstrings
+			OUTPUT_NAME Wayland
+			INSTALL_NAME /System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Backends/Wayland.backend/Contents/MacOS/Wayland
+			LIBRARIES objc system CoreFoundation Foundation AppKit Onyx2D CoreGraphics OpenGL QuartzCore
+			STATIC_LIBGCC)
+		add_dependencies(Wayland_backend_ppc appkit_ppc_mirror_target appkit_ci_ppc_mirror_target appkit_cv_ppc_mirror_target
+			uifoundation_ppc_mirror_target quartzcore_ppc_mirror_target
+			coredata_ppc_mirror_target coretext_ppc_mirror_target coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target
+			cf_ppc_mirror foundation_ppc_mirror_target)
+		darling_ppc_merge(Wayland_backend Wayland_backend)
+	endif ()
 else ()
 	message(STATUS "AppKit: not building the Wayland backend (needs wayland-client >= 1.20, "
 		"wayland-cursor, xkbcommon and wayland-protocols headers and wayland-scanner)")
