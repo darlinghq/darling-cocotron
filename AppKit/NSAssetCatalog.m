@@ -59,9 +59,11 @@ enum {
     AttributeGlyphWeight = 26,
     AttributeGlyphSize = 27,
     RenditionLayoutPDF = 9,
+    RenditionLayoutData = 1000,
     RenditionLayoutInternalLink = 1003,
     RenditionLayoutPackedImage = 1004,
     RenditionLayoutColor = 1009,
+    TLVUTI = 1005,
     TLVInternalLink = 1010,
     CompressionNone = 0,
     CompressionRunLength = 1,
@@ -72,6 +74,7 @@ enum {
     PixelFormatPDF = 0x50444620,
     PixelFormatSVG = 0x53564720,
     PixelFormatJPEG = 0x4a504547,
+    PixelFormatDATA = 0x44415441,
     MaxImageSide = 16384,
     RenditionHeaderSize = 184,
     MaxTreeDepth = 32,
@@ -482,7 +485,10 @@ static BOOL renditionTLV(Span rendition, uint32_t tag, Span *out) {
 }
 
 static BOOL renditionData(Span rendition, Span *out) {
-    return spanFrom(rendition, RenditionHeaderSize + (size_t) le32(rendition.bytes + 168), out);
+    Span tlv;
+    if (!spanWithin(rendition, RenditionHeaderSize, le32(rendition.bytes + 168), &tlv))
+        return NO;
+    return spanFrom(rendition, RenditionHeaderSize + tlv.length, out);
 }
 
 static size_t bytesPerPixel(uint32_t pixelFormat) {
@@ -1025,6 +1031,69 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
         }
         [image setTemplate: template];
         return image;
+    }
+}
+
+- (NSData *) dataNamed: (NSString *) name typeIdentifier: (NSString **) outTypeIdentifier {
+    if (name == nil || [name length] == 0)
+        return nil;
+
+    KeyFormat format;
+    if (![self _keyFormat: &format])
+        return nil;
+
+    @synchronized(self) {
+        [self _indexImages];
+        NSNumber *identifier = [_identifiers objectForKey: name];
+        NSArray *renditions = identifier ? [_renditions objectForKey: identifier] : nil;
+
+        NSAssetCatalogRendition *best = nil;
+        unsigned bestRank = UINT_MAX;
+        Span bestPayload = { NULL, 0 };
+
+        for (NSAssetCatalogRendition *rendition in renditions) {
+            uint32_t pixelFormat = le32(rendition->value.bytes + 24);
+            uint16_t layout = le16(rendition->value.bytes + 36);
+            if (pixelFormat != PixelFormatDATA && layout != RenditionLayoutData)
+                continue;
+
+            Span data;
+            if (!renditionData(rendition->value, &data) || data.length < 12 || memcmp(data.bytes, "DWAR", 4) != 0)
+                continue;
+            if (le32(data.bytes + 4) != 0)
+                continue;
+            Span payload;
+            if (!spanWithin(data, 12, le32(data.bytes + 8), &payload))
+                continue;
+
+            unsigned rank = keyAttribute(&format, rendition->key, AttributeAppearance) * 2 +
+                            (keyAttribute(&format, rendition->key, AttributeDisplayGamut) != 0);
+            if (best == nil || rank < bestRank) {
+                best = rendition;
+                bestRank = rank;
+                bestPayload = payload;
+            }
+        }
+
+        if (best == nil)
+            return nil;
+
+        if (outTypeIdentifier != NULL) {
+            NSString *typeIdentifier = nil;
+            Span utiSpan;
+            // The entry of a catalog compiled by actool: the length of the string (with its NUL) as a little-endian word, a
+            // reserved word, then the string.
+            if (renditionTLV(best->value, TLVUTI, &utiSpan) && utiSpan.length > 8) {
+                size_t declared = le32(utiSpan.bytes), available = utiSpan.length - 8;
+                size_t len = strnlen((const char *) utiSpan.bytes + 8, declared < available ? declared : available);
+                if (len > 0)
+                    typeIdentifier = [[[NSString alloc] initWithBytes: utiSpan.bytes + 8
+                                                               length: len
+                                                             encoding: NSUTF8StringEncoding] autorelease];
+            }
+            *outTypeIdentifier = [typeIdentifier length] > 0 ? typeIdentifier : @"public.data";
+        }
+        return [NSData dataWithBytes: bestPayload.bytes length: bestPayload.length];
     }
 }
 
