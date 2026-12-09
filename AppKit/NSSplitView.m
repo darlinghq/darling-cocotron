@@ -842,7 +842,9 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
         NSView *tieAnchor = nil;
         CGFloat tieAnchorLength = 0;
 
-        NSLayoutPriority maxPreferred = count > 1 ? tiePriority - 1 : NSLayoutPriorityWindowSizeStayPut - 1;
+        // A single pane keeps its holding priority on these constraints, also above the priority of the window size
+        // (macOS 10.14.4 and 26.7.3); with several panes they stay below the proportional sharing.
+        NSLayoutPriority maxPreferred = count > 1 ? tiePriority - 1 : NSLayoutPriorityRequired - 1;
 
         for (subview in visible) {
             NSLayoutPriority priority = splitViewValidPriority([self _holdingPriorityOfSubview: subview]);

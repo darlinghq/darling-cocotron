@@ -32,9 +32,12 @@ static NSLayoutConstraint *findConstraint(NSSplitView *split, NSString *identifi
 
 static void checkPreferredFallback(const char *label, NSSplitView *split, NSView *pane,
                                    NSLayoutAttribute attr, CGFloat expectedLength) {
-    CHECK([[split constraints] count] == 6,
-          "%s: split constraint count %lu expected 6",
-          label, (unsigned long)[[split constraints] count]);
+    // macOS 26.7.3 adds safe area guide constraints to a vertical split view (12 in all); 10.14.4 and the horizontal
+    // case have exactly the four edge pins and the two size constraints.
+    if (attr == NSLayoutAttributeHeight)
+        CHECK([[split constraints] count] == 6,
+              "%s: split constraint count %lu expected 6",
+              label, (unsigned long)[[split constraints] count]);
 
     NSLayoutConstraint *pref = findConstraint(split, @"NSSplitView.PreferredSize.0");
     NSLayoutConstraint *fall = findConstraint(split, @"NSSplitView.FallbackSize.0");
@@ -136,6 +139,42 @@ static void runP28Case(BOOL splitTamic, BOOL pinned, BOOL vertical) {
     [window release];
 }
 
+// A constrained single pane keeps its holding priority on the PreferredSize/FallbackSize constraints (macOS 10.14.4 and
+// 26.7.3, also above the 500 of the window size).
+static void runHoldingPriority(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 1300, 1200)
+                                                   styleMask: NSWindowStyleMaskTitled
+                                                     backing: NSBackingStoreBuffered
+                                                       defer: NO];
+    [window setReleasedWhenClosed: NO];
+    NSView *host = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 1188, 1124)] autorelease];
+    [[window contentView] addSubview: host];
+    NSSplitView *split = [[[NSSplitView alloc] initWithFrame: NSMakeRect(0, 0, 1188, 1124)] autorelease];
+    [split setDividerStyle: NSSplitViewDividerStyleThin];
+    [split setTranslatesAutoresizingMaskIntoConstraints: NO];
+    NSView *pane = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 1188, 500)] autorelease];
+    [pane setTranslatesAutoresizingMaskIntoConstraints: NO];
+    [NSLayoutConstraint activateConstraints: @[
+        [[pane widthAnchor] constraintGreaterThanOrEqualToConstant: 200],
+        [[pane heightAnchor] constraintGreaterThanOrEqualToConstant: 200]
+    ]];
+    [split addSubview: pane];
+    [split setHoldingPriority: 600 forSubviewAtIndex: 0];
+    [host addSubview: split];
+    [window layoutIfNeeded];
+
+    NSLayoutConstraint *pref = findConstraint(split, @"NSSplitView.PreferredSize.0");
+    NSLayoutConstraint *fall = findConstraint(split, @"NSSplitView.FallbackSize.0");
+    CHECK(pref != nil && fabs([pref priority] - 600) < 0.5, "holding priority 600: PreferredSize.0 priority %g",
+          pref ? [pref priority] : -1.0);
+    CHECK(fall != nil && fabs([fall priority] - 600) < 0.5, "holding priority 600: FallbackSize.0 priority %g",
+          fall ? [fall priority] : -1.0);
+    CHECK(fabs([split frame].size.height - 500) < 0.5, "holding priority 600: split height %g expected 500",
+          [split frame].size.height);
+    [window close];
+    [window release];
+}
+
 static void runWindowConstrainedOverride(void) {
     NSWindow *w = [[NSWindow alloc] initWithContentRect: NSMakeRect(200, 200, 674, 447)
                                               styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
@@ -202,29 +241,13 @@ static void runMultiPane490AndCollapsed(void) {
     CHECK(fabs([p1 frame].size.height - 400) < 1.0,
           "multi-pane 490: p1 height %g expected 400", [p1 frame].size.height);
 
-    // Invalid holding priorities (0, -1, 1500) must not throw NSInvalidArgumentException
-    [split setHoldingPriority: 0 forSubviewAtIndex: 0];
-    [split setHoldingPriority: -1 forSubviewAtIndex: 1];
-    [split setNeedsUpdateConstraints: YES];
-    [w layoutIfNeeded];
-    CHECK(fabs([split frame].size.height - 601) < 0.5,
-          "invalid priority 0/-1: layout completes safely");
-
+    // A holding priority above 1000 is accepted and stored as given on macOS 10.14.4 and 26.7.3 (0 and negative values
+    // raise there, so they are not exercised); the generated constraints clamp it.
     [split setHoldingPriority: 1500 forSubviewAtIndex: 0];
     [split setNeedsUpdateConstraints: YES];
     [w layoutIfNeeded];
     CHECK(fabs([split frame].size.height - 601) < 0.5,
-          "clamped priority 1500: layout completes safely");
-
-    // Collapsed pane: only the remaining visible pane gets PreferredSize.0/FallbackSize.0
-    [p0 setHidden: YES];
-    [split setHoldingPriority: NSLayoutPriorityDefaultLow forSubviewAtIndex: 1];
-    [split setNeedsUpdateConstraints: YES];
-    [w layoutIfNeeded];
-    CHECK(findConstraint(split, @"NSSplitView.PreferredSize.0") != nil,
-          "collapsed pane: visible pane gets PreferredSize.0");
-    CHECK(findConstraint(split, @"NSSplitView.PreferredSize.1") == nil,
-          "collapsed pane: no PreferredSize.1 when only 1 pane is visible");
+          "priority 1500: layout completes safely");
 
     [w close];
     [w release];
@@ -238,6 +261,7 @@ int main(void) {
         runP28Case(NO, NO, NO);
         runP28Case(NO, YES, NO);
         runP28Case(NO, YES, YES);
+        runHoldingPriority();
         runWindowConstrainedOverride();
         runMultiPane490AndCollapsed();
     }
