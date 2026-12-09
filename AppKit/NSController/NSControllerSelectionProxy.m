@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSControllerSelectionProxy (FwdDecls)
 
+- (void) _observeObject: (id) obj keyPath: (NSString *) key;
 - (void) _startObservingKey: (NSString *) key;
 - (void) _startObservingSelectedObjects;
 - (void) _stopObservingSelectedObjects;
@@ -42,20 +43,37 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _controller = cont; // Don't retain that or we'll get a retain loop with
                             // the controller
         _observationProxies = [NSMutableArray new];
+        _observedObjects = [NSMutableArray new];
+        _observedKeyPaths = [NSMutableArray new];
     }
     return self;
 }
 
 - (id) observableSelection {
+    if (_controller == nil)
+        return [[[_NSControllerArray alloc] init] autorelease];
     if (!_observableSelection)
         _observableSelection = [[_NSControllerArray alloc]
                 initWithArray: [_controller selectedObjects]];
     return _observableSelection;
 }
 
-- (void) dealloc {
+- (void) _detachController {
     [self _stopObservingSelectedObjects];
+    _controller = nil;
+    [_cachedValues removeAllObjects];
+    [_cachedKeysForKVO release];
+    _cachedKeysForKVO = nil;
+    [_observableSelection release];
+    _observableSelection = nil;
+    [_observationProxies removeAllObjects];
+}
 
+- (void) dealloc {
+    [self _detachController];
+
+    [_observedObjects release];
+    [_observedKeyPaths release];
     [_cachedKeysForKVO release];
     [_cachedValues release];
     [_observableSelection release];
@@ -66,16 +84,36 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
+- (void) _observeObject: (id) obj keyPath: (NSString *) key {
+    if (obj == nil || key == nil)
+        return;
+
+    NSUInteger count = [_observedObjects count];
+    NSUInteger i;
+    for (i = 0; i < count; i++) {
+        if ([_observedObjects objectAtIndex: i] == obj &&
+            [[_observedKeyPaths objectAtIndex: i] isEqualToString: key])
+            return;
+    }
+
+    [obj addObserver: self
+            forKeyPath: key
+               options: NSKeyValueObservingOptionOld |
+                        NSKeyValueObservingOptionNew
+               context: nil];
+    [_observedObjects addObject: obj];
+    NSString *copiedKey = [key copy];
+    [_observedKeyPaths addObject: copiedKey];
+    [copiedKey release];
+}
+
 - (void) _startObservingKey: (NSString *) key {
-    // Stop observing all the current selectedObjects for the keys we're
-    // interested in
+    if (_controller == nil)
+        return;
+
     NSArray *selectedObjects = [_controller selectedObjects];
     for (id obj in selectedObjects) {
-        [obj addObserver: self
-                forKeyPath: key
-                   options: NSKeyValueObservingOptionOld |
-                            NSKeyValueObservingOptionNew
-                   context: nil];
+        [self _observeObject: obj keyPath: key];
     }
 }
 
@@ -92,6 +130,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         if (val == nilMarker)
             val = nil;
         return val;
+    }
+    if (_controller == nil) {
+        if ([key hasPrefix: @"@"])
+            return [[NSArray array] valueForKeyPath: key];
+        return NSNoSelectionMarker;
     }
     NSArray *selectedObjects = [_controller selectedObjects];
     NSMutableArray *allValues = nil;
@@ -160,6 +203,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setValue: (id) value forKey: (NSString *) key {
+    if (_controller == nil)
+        return;
     [[self observableSelection] setValue: value forKey: key];
 }
 
@@ -168,27 +213,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) _stopObservingSelectedObjects {
-    // Stop observing all the current selectedObjects for the keys we're
-    // interested in
-    NSArray *selectedObjects = [_controller selectedObjects];
-    for (id obj in selectedObjects) {
-        for (id key in _cachedKeysForKVO) {
+    while ([_observedObjects count] > 0) {
+        NSUInteger lastIndex = [_observedObjects count] - 1;
+        id obj = [[_observedObjects objectAtIndex: lastIndex] retain];
+        NSString *key = [[_observedKeyPaths objectAtIndex: lastIndex] retain];
+        [_observedObjects removeObjectAtIndex: lastIndex];
+        [_observedKeyPaths removeObjectAtIndex: lastIndex];
+        @try {
             [obj removeObserver: self forKeyPath: key];
+        } @finally {
+            [obj release];
+            [key release];
         }
     }
 }
 
 - (void) _startObservingSelectedObjects {
+    if (_controller == nil)
+        return;
+
     // Start observing all the current selectedObjects for the keys we're
     // interested in
     NSArray *selectedObjects = [_controller selectedObjects];
     for (id obj in selectedObjects) {
         for (id key in _cachedKeysForKVO) {
-            [obj addObserver: self
-                    forKeyPath: key
-                       options: NSKeyValueObservingOptionOld |
-                                NSKeyValueObservingOptionNew
-                       context: nil];
+            [self _observeObject: obj keyPath: key];
         }
     }
 }
@@ -285,9 +334,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [proxy release];
 
     if (idx != NSNotFound) {
-        [[self observableSelection]
-                removeObserver: [_observationProxies objectAtIndex: idx]
-                    forKeyPath: keyPath];
+        if (_observableSelection != nil) {
+            [_observableSelection
+                    removeObserver: [_observationProxies objectAtIndex: idx]
+                        forKeyPath: keyPath];
+        }
         [_observationProxies removeObjectAtIndex: idx];
     }
 }
