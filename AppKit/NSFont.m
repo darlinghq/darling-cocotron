@@ -626,16 +626,19 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     [super dealloc];
 }
 
-// A size of 0 or less asks for the default size, 12 points (as on macOS
-// 10.14.4 and 26.7.3). Test: tests/appkit-font-default-size.m
+// A size of 0 or less asks for the default size, 12 points (as on macOS 10.14.4
+// and 26.7.3). Test: tests/appkit-font-default-size.m
+//
+// QUIRK: a nil name gives nil and does not raise. The documentation does not say
+// what a nil name does. Evidence: black-box observation on macOS 10.14.4 and
+// 26.7.3 (tier 2), for every size. Test: tests/appkit-font-nil-name.m
 + (NSFont *) fontWithName: (NSString *) name size: (CGFloat) size {
     NSFont *result;
 
-    size = sizeOrDefault(size, 12.0);
-
     if (name == nil)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %s] name==nil", self, sel_getName(_cmd)];
+        return nil;
+
+    size = sizeOrDefault(size, 12.0);
 
     // Name can be PS name or a display name - internally we want a PS name -
     // that's what Cocoa is doing
