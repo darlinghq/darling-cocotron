@@ -18,12 +18,14 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSControllerSelectionProxy.h"
 #import "NSObservationProxy.h"
+#import <AppKit/NSMenuItem.h>
 #import <AppKit/NSObjectController.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
+#import <objc/runtime.h>
 
 @interface NSObjectController (forward)
 - (void) _selectionWillChange;
@@ -231,11 +233,49 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) canAdd; {
-    return [self isEditable];
+    // The content is a single object: it can be added only while there is none (macOS 10.14.4 and 26.7.3).
+    return [self isEditable] && _content == nil;
 }
 
 - (BOOL) canRemove; {
     return [self isEditable] && [[self selectedObjects] count];
+}
+
+- (void) _performAdd: (id) sender {
+    id object = [self newObject];
+    [self setContent: object];
+    [object release];
+}
+
+- (void) add: (id) sender {
+    if (![self canAdd])
+        return;
+
+    // The new object appears on a later run loop pass, not inside the call (macOS 10.14.4 and 26.7.3).
+    [self performSelector: @selector(_performAdd:) withObject: sender afterDelay: 0.0];
+}
+
+- (void) remove: (id) sender {
+    if (![self canRemove])
+        return;
+
+    [self setContent: nil];
+}
+
+// Only add: and remove: are judged here; any other action is left to its own target (YES, also for nil).
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    SEL action = item != nil ? [item action] : NULL;
+
+    if (action != NULL && sel_isEqual(action, @selector(add:)))
+        return [self canAdd];
+    if (action != NULL && sel_isEqual(action, @selector(remove:)))
+        return [self canRemove];
+
+    return YES;
+}
+
+- (BOOL) validateMenuItem: (NSMenuItem *) menuItem {
+    return [self validateUserInterfaceItem: menuItem];
 }
 
 - (BOOL) isEditable {

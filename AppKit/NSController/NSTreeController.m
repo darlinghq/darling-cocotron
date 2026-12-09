@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSOrderedSet.h>
 #import <Foundation/NSSet.h>
+#import <objc/runtime.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSSortDescriptor.h>
 
@@ -612,6 +613,23 @@ static char ChildrenObservationContext;
 
 - (NSArray *) selectedObjects {
     return [[self selectedNodes] valueForKey: @"representedObject"];
+}
+
+// NSTreeController does not yet implement tree-aware add:/remove:, so do not
+// let NSObjectController's add:/remove: replace or wipe the tree content.
+- (void) add: (id) sender {
+}
+
+- (void) remove: (id) sender {
+}
+
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    SEL action = item != nil ? [item action] : NULL;
+    if (action != NULL && (sel_isEqual(action, @selector(add:)) ||
+                           sel_isEqual(action, @selector(remove:))))
+        return NO;
+
+    return [super validateUserInterfaceItem: item];
 }
 
 @end

@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSSet.h>
 #import <Foundation/NSSortDescriptor.h>
 #import <Foundation/NSString.h>
+#import <objc/runtime.h>
 
 /*
  * Implementation Notes
@@ -597,18 +598,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// An array controller can add whenever it is editable, with or without content.
+- (BOOL) canAdd {
+    return [self isEditable];
+}
+
 - (BOOL) canSelectNext {
     NSUInteger count = [self _arrangedObjectsCount];
     if (count == 0) {
         return NO;
     }
 
-    id idxs = [self selectionIndexes];
-    if (idxs && [idxs lastIndex] < count - 1) {
+    // With rows but no selection, selecting the next row is possible (macOS 10.14.4 and 26.7.3).
+    NSIndexSet *selection = [self selectionIndexes];
+    if ([selection count] == 0) {
         return YES;
     }
 
-    return NO;
+    return [selection lastIndex] < count - 1;
 }
 
 - (void) selectPrevious: (id) sender {
@@ -625,12 +632,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) canSelectPrevious {
-    id idxs = [[[self selectionIndexes] mutableCopy] autorelease];
+    if ([self _arrangedObjectsCount] == 0) {
+        return NO;
+    }
 
-    if (idxs && [idxs firstIndex] > 0) {
+    NSIndexSet *selection = [self selectionIndexes];
+    if ([selection count] == 0) {
         return YES;
     }
-    return NO;
+
+    return [selection firstIndex] > 0;
 }
 
 #pragma mark -
@@ -809,6 +820,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 
     [self removeObjectsAtArrangedObjectIndexes: [self selectionIndexes]];
+}
+
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    if (item == nil)
+        return NO;
+
+    SEL action = [item action];
+
+    if (action != NULL) {
+        if (sel_isEqual(action, @selector(insert:)))
+            return [self canInsert];
+        if (sel_isEqual(action, @selector(selectNext:)))
+            return [self canSelectNext];
+        if (sel_isEqual(action, @selector(selectPrevious:)))
+            return [self canSelectPrevious];
+    }
+
+    return [super validateUserInterfaceItem: item];
 }
 
 - (void) removeObject: (id) object {

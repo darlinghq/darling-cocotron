@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSController.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSUserInterfaceValidation.h>
 @class NSString, NSPredicate, NSFetchRequest, NSManagedObjectContext,
         NSMenuItem, NSError, NSArray, NSCountedSet;
 
@@ -58,9 +59,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) canAdd;
 - (BOOL) canRemove;
-//-(void)add:sender;
+- (void) add: (id) sender;
 //-(void)fetch:sender;
-//-(void)remove:sender;
+- (void) remove: (id) sender;
 //-(void)removeObject:object;
 
 - (void) prepareContent;
@@ -68,6 +69,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 //-(BOOL)fetchWithRequest:(NSFetchRequest *)fetchRequest merge:(BOOL)merge
 // error:(NSError **)error;
 
-//-(BOOL)validateMenuItem:(NSMenuItem *)menuItem;
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item;
+- (BOOL) validateMenuItem: (NSMenuItem *) menuItem;
 
 @end
