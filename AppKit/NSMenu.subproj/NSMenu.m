@@ -72,6 +72,31 @@ extern BOOL _NSMenuTrackingCancelRequested(id session);
 
 @implementation NSMenu
 
+// Every item property can change in a -menuNeedsUpdate: callback. macOS reports more bits than these six; they are
+// the ones of NSMenuProperties.
+static const NSMenuProperties NSMenuAllProperties =
+        NSMenuPropertyItemTitle |
+        NSMenuPropertyItemAttributedTitle |
+        NSMenuPropertyItemKeyEquivalent |
+        NSMenuPropertyItemImage |
+        NSMenuPropertyItemEnabled |
+        NSMenuPropertyItemAccessibilityDescription;
+
+// QUIRK: outside the delegate's -menuNeedsUpdate: the method raises NSGenericException instead of answering 0 (the
+// documentation says it may only be called from there): also from other menu callbacks such as
+// -menuHasKeyEquivalent:forEvent:target:action:, after -update, and on a copy. Evidence: black-box observation on
+// macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: appkit-menu-properties-to-update (outside a menu callback raises NSGenericException)
+- (NSMenuProperties) propertiesToUpdate {
+    NSMenuProperties properties = NS_EXTRA(NSMenu, self)->_propertiesToUpdate;
+
+    if (properties == 0)
+        [NSException raise: NSGenericException
+                    format: @"The method propertiesToUpdate was called from outside of a menu callback.  "
+                             "This method may only be called from within -menuNeedsUpdate:."];
+    return properties;
+}
+
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, showsStateColumn, _showsStateColumn, BOOL, showsStateColumn, setShowsStateColumn:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, allowsContextMenuPlugIns, _allowsContextMenuPlugIns, BOOL, allowsContextMenuPlugIns, setAllowsContextMenuPlugIns:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, automaticallyInsertsWritingToolsItems, _automaticallyInsertsWritingToolsItems, BOOL, automaticallyInsertsWritingToolsItems, setAutomaticallyInsertsWritingToolsItems:)
@@ -805,8 +830,17 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 static void askDelegateToUpdate(NSMenu *menu) {
     id delegate = NS_EXTRA(NSMenu, menu)->_delegate;
 
-    if ([delegate respondsToSelector: @selector(menuNeedsUpdate:)])
-        [delegate menuNeedsUpdate: menu];
+    if ([delegate respondsToSelector: @selector(menuNeedsUpdate:)]) {
+        // The properties to update are known only during this callback (see -propertiesToUpdate).
+        NSMenuProperties previous = NS_EXTRA(NSMenu, menu)->_propertiesToUpdate;
+
+        NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = NSMenuAllProperties;
+        @try {
+            [delegate menuNeedsUpdate: menu];
+        } @finally {
+            NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = previous;
+        }
+    }
 }
 
 // Brings the enabled state of one item in line with its validation, when the menu enables its items itself,

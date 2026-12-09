@@ -75,6 +75,7 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
         BOOL _allowsContextMenuPlugIns;
         BOOL _automaticallyInsertsWritingToolsItems;
         id _menuRepresentation;
+        NSMenuProperties _propertiesToUpdate;
     NS_EXTRA_IVARS_END(NSMenu)
 }
 
@@ -145,6 +146,8 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 - (void) setSubmenu: (nullable NSMenu *) submenu forItem: (NSMenuItem *) item;
 
 - (void) update;
+
+@property(readonly) NSMenuProperties propertiesToUpdate;
 
 - (void) itemChanged: (NSMenuItem *) item;
 - (void) performActionForItemAtIndex: (NSInteger) index;
