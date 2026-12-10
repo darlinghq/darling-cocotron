@@ -264,6 +264,20 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	return surface;
 }
 
+// With a window manager the map is carried out by the manager, after the request: the window is viewable some time later.
+// The wait is bounded, as the manager may refuse to map the window at all.
+-(BOOL) _waitUntilViewable
+{
+	for (int i = 0; i < 500; i++)
+	{
+		XSync(_display, False);
+		if (isViewable(_display, _window))
+			return YES;
+		usleep(2000);
+	}
+	return NO;
+}
+
 -(CGError) orderWindow:(CGSWindowOrderingMode) place relativeTo:(CGSWindow*) window
 {
 	if (window != nil)
@@ -274,23 +288,31 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 				@"window of another backend", (int) self.windowId);
 			return kCGErrorIllegalArgument;
 		}
-
-		// Restacking needs a viewable sibling on either side; ordering an unmapped
-		// window is refused by the server as a BadMatch.
-		Window sibling = ((CGSWindowX11*) window)->_window;
-		if (!isViewable(_display, _window) || !isViewable(_display, sibling))
-		{
-			NSLog(@"CoreGraphics X11 backend: both CGS windows have to be mapped before "
-				"one can be ordered relative to the other");
+		if (place != kCGSOrderAbove && place != kCGSOrderBelow)
 			return kCGErrorIllegalArgument;
-		}
 
-		XWindowChanges changes = {
-			.sibling = sibling,
-			.stack_mode = (place == kCGSOrderBelow) ? Below : Above,
-		};
-		XConfigureWindow(_display, _window, CWSibling | CWStackMode, &changes);
-		return kCGSErrorSuccess;
+		// A window is ordered relative to another one that is on the screen. A window that is not on the screen yet
+		// is shown first, and put in its place once the window manager has mapped it (a manager stacks a window it
+		// has not mapped by itself, so the request is only carried out for a viewable window). Relative to a window
+		// that is not on the screen there is no place: the window is just shown.
+		BOOL siblingViewable = isViewable(_display, ((CGSWindowX11*) window)->_window);
+		if (!isViewable(_display, _window))
+		{
+			CGError shown = [self orderWindow: kCGSOrderIn relativeTo: nil];
+			if (shown != kCGSErrorSuccess || !siblingViewable)
+				return shown;
+			if (![self _waitUntilViewable])
+				return kCGSErrorSuccess;
+		}
+		else if (!siblingViewable)
+			return kCGSErrorSuccess;
+
+		// With a window manager the two windows live in frames of their own and are not siblings:
+		// _stackRelativeTo:mode: makes the ICCCM request for that case.
+		CGError stacked = [self _stackRelativeTo: window mode: (place == kCGSOrderBelow) ? Below : Above];
+		// The request is for the window manager: sent now, not with the next request that happens to flush the connection
+		XFlush(_display);
+		return stacked;
 	}
 
 	switch (place)
