@@ -1269,6 +1269,7 @@ typedef struct {
     void *memory;           // the pixels the program sees
     size_t length;          // of memory
     uint32_t depth;         // 0: the display's own
+    BOOL callerMemory;      // memory belongs to the layer above (_CGSDisplaySetFramebufferMemory); it is of a fixed size
     uint32_t palette[256];  // 0xAARRGGBB, with alpha 0xFF
     BOOL paletteSet;
     BOOL repaint;           // what is shown has to be drawn again as a whole (palette or depth changed)
@@ -1391,7 +1392,15 @@ void *CGDisplayBaseAddress(CGDirectDisplayID display) {
     void *result = NULL;
     pthread_mutex_lock(&gFramebufferLock);
     DisplayFramebuffer *entry = framebufferEntry(display, YES);
-    if (entry != NULL && framebufferEnsureMemory(entry, length)) {
+    if (entry != NULL && entry->callerMemory) {
+        // The memory the layer above gave is not replaced; the block is there while the rows of the depth fit in it.
+        size_t needed = framebufferRowBytes(pixelsWide, entry->depth != 0 ? entry->depth : 32) * pixelsHigh;
+        if (needed <= entry->length) {
+            result = entry->memory;
+            if (live)
+                framebufferStartPresenter(entry);
+        }
+    } else if (entry != NULL && framebufferEnsureMemory(entry, length)) {
         result = entry->memory;
         if (live)
             framebufferStartPresenter(entry);
@@ -1409,10 +1418,21 @@ CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsP
         return kCGErrorNoneAvailable;
     if (bitsPerPixel != 0 && bitsPerPixel != 1 && bitsPerPixel != 8 && bitsPerPixel != 16 && bitsPerPixel != 32)
         return kCGErrorIllegalArgument;
-    if (CGDisplayBaseAddress(display) == NULL)
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *held = framebufferEntry(display, NO);
+    BOOL ownMemory = held != NULL && held->callerMemory;
+    pthread_mutex_unlock(&gFramebufferLock);
+    // Memory the layer above gave has a size of its own; with the display's own memory there is a block to be had or not.
+    if (!ownMemory && CGDisplayBaseAddress(display) == NULL)
         return kCGErrorIllegalArgument;
     pthread_mutex_lock(&gFramebufferLock);
     DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry != NULL && entry->callerMemory &&
+        framebufferRowBytes((unsigned) CGDisplayPixelsWide(display), bitsPerPixel != 0 ? bitsPerPixel : 32) *
+                CGDisplayPixelsHigh(display) > entry->length) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        return kCGErrorRangeCheck;
+    }
     if (entry != NULL && entry->depth != bitsPerPixel) {
         entry->depth = bitsPerPixel;
         memset(entry->memory, 0, entry->length);
@@ -1420,6 +1440,35 @@ CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsP
     }
     pthread_mutex_unlock(&gFramebufferLock);
     return kCGErrorSuccess;
+}
+
+// Places the block of the display in memory of the caller's: length bytes at memory (which must stay valid and be at least as
+// large as the rows of the depth in use need; the 1-bit block of the display is the smallest). The layer above that runs a
+// program whose address space is smaller than the display's block (24-bit addressing) uses it to put the block where the
+// program can reach it. The block is cleared and shown again as a whole; the memory the block had before stays mapped for code
+// still holding its address. A depth that does not fit in the memory is refused with kCGErrorRangeCheck, and the block is not
+// there (CGDisplayBaseAddress gives NULL) until a depth that fits is set. kCGErrorNoneAvailable for a program that does not get
+// such a block, kCGErrorIllegalArgument for no memory or memory too small for 1 bit.
+CGError _CGSDisplaySetFramebufferMemory(CGDirectDisplayID display, void *memory, size_t length) {
+    if (!framebufferIsLive())
+        return kCGErrorNoneAvailable;
+    size_t smallest = framebufferRowBytes((unsigned) CGDisplayPixelsWide(display), 1) * CGDisplayPixelsHigh(display);
+    if (memory == NULL || smallest == 0 || length < smallest)
+        return kCGErrorIllegalArgument;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, YES);
+    if (entry != NULL) {
+        entry->memory = memory;
+        entry->length = length;
+        entry->callerMemory = YES;
+        memset(memory, 0, length);
+        free(entry->shadow);
+        entry->shadow = NULL;
+        entry->shadowLength = 0;
+        entry->repaint = YES;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
 }
 
 // Sets the palette of the block at 8 bits per pixel: count entries (at most 256) of 0x00RRGGBB; the block is shown again
@@ -1556,7 +1605,9 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
 
     pthread_mutex_lock(&gFramebufferLock);
     DisplayFramebuffer *entry = framebufferEntry(display, NO);
-    if (entry == NULL || entry->memory == NULL || width == 0 || height == 0 || (size_t) width * 4 * height > entry->length) {
+    uint32_t blockDepth = entry != NULL && entry->depth != 0 ? entry->depth : 32;
+    if (entry == NULL || entry->memory == NULL || width == 0 || height == 0 ||
+        framebufferRowBytes(width, blockDepth) * height > entry->length) {
         pthread_mutex_unlock(&gFramebufferLock);
         [pool release];
         return;

@@ -502,6 +502,10 @@ COREGRAPHICS_EXPORT bool CGImageGetHeadroom(CGImageRef image, float *headroom);
 // table of its screen device (count entries of 0x00RRGGBB, at most 256). Nothing of the host display changes. Both give
 // kCGErrorNoneAvailable for a program that was linked against SDK 10.6 or later.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel);
+// Places the block of the display in memory the caller owns (length bytes at memory, at least as large as the 1-bit block):
+// for a program that can address only the low part of the address space. The block is cleared; a depth whose rows do not
+// fit gives kCGErrorRangeCheck. Same SDK condition as the two calls here.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferMemory(CGDirectDisplayID display, void *memory, size_t length);
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32_t *rgb, uint32_t count);
 
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
