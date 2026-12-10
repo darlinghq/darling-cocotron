@@ -1765,6 +1765,10 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     BOOL documentTypes = [self _declaresDocumentTypes];
 
     for (NSString *document in documents) {
+        // An empty word names no document; a document location made from it is not valid.
+        if ([document length] == 0)
+            continue;
+
         NSArray *one = [NSArray arrayWithObject: document];
 
         if ([_delegate respondsToSelector: @selector(application:openFiles:)]) {
