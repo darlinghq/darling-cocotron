@@ -205,6 +205,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStoryboardSegue.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSSwitch.h>
+#import <AppKit/NSTabViewController.h>
 #import <AppKit/NSTabView.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSTableCellView.h>

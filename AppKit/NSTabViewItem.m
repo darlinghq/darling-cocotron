@@ -56,6 +56,9 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 + (instancetype) tabViewItemWithViewController: (NSViewController *) viewController {
     NSTabViewItem *item = [[[self alloc] initWithIdentifier: nil] autorelease];
     [item setViewController: viewController];
+    // QUIRK: items made for controllers titled Alpha, Beta and Gamma were labelled with those titles (macOS 26.1, Mac probe P23).
+    if ([viewController title] != nil)
+        [item setLabel: [viewController title]];
     return item;
 }
 
