@@ -577,11 +577,17 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         break;
     }
 
-    case WP_KEYBOARD_EV_LEAVE:
+    case WP_KEYBOARD_EV_LEAVE: {
         [self releaseHeldHotKeys];
         _focus = NULL;
         [self stopKeyRepeat];
         [self resetKeyboardModifiers];
+        // The compositor sends the releases to the surface with the keyboard focus only: the keys down now stay
+        // down in the key state tables for ever if the focus is not given back before they are let go. A key held
+        // until the next enter is in the array of that event, and is reported down by the fallback of -isKeyDown:.
+        [self clearKeysDown];
+        const uint8_t none[32] = { 0 };
+        _CGSEventStreamSyncKeys(none);
         if ([observer respondsToSelector: @selector(nativeConnectionKeyboardFocusChanged:)])
             [observer nativeConnectionKeyboardFocusChanged: NULL];
         // The focus leaving a surface that the process unmapped or destroyed (its last window was closed or
@@ -605,6 +611,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
                                           other: nil];
 #endif
         break;
+    }
 
     case WP_KEYBOARD_EV_KEY: {
         if (![_keymap isUsable] || _focus == NULL)

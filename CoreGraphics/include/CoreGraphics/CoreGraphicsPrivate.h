@@ -543,6 +543,11 @@ extern uint32_t CGEventGetEventRecordSize(CGEventRef event);
 // _CGSEventStreamPost() is for the window system: it enters the event at the first tap, as an
 // event of the hardware, and retains it until it has been delivered.
 extern void _CGSEventStreamPost(CGEventRef event);
+// For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
+// bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
+// map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the
+// hardware and combined key states. Keys that were posted with CGEventPost() are left alone.
+extern void _CGSEventStreamSyncKeys(const uint8_t bitmap[32]);
 // The oldest event, which the caller releases, or NULL once the stream is empty. A reader that was
 // woken has to call this until it returns NULL: the source is signalled again only after that.
 extern CGEventRef _CGSEventStreamCopyNextEvent(void);

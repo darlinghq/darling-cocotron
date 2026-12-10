@@ -45,6 +45,9 @@ extern void _CGEventStateReleasePrivateTable(int32_t tableId);
 // Records an event the system is about to deliver in the table named by the event's state ID
 // (and the combined one for the HID state).
 extern void _CGEventStateRecordEvent(CGEventRef event);
+extern void _CGEventStateSyncWindowSystemKeys(const uint8_t bitmap[32]);
+extern void _CGEventStateBeginWindowSystemPost(void);
+extern void _CGEventStateEndWindowSystemPost(void);
 extern bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known);
 extern void _CGEventStateKeyBitmap(int32_t tableId, uint8_t bitmap[32]);
 extern bool _CGEventStateButtonDown(int32_t tableId, CGMouseButton button, bool* known);
