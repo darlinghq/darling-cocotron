@@ -172,47 +172,40 @@ O2AffineTransform O2PDFPageGetDrawingTransform(O2PDFPageRef self, O2PDFBox box,
                                                bool preserveAspectRatio)
 {
 
-    O2AffineTransform result = O2AffineTransformIdentity;
-    O2Rect boxRect, mediaBoxRect;
+    O2Rect pageBox;
+    if (![self getRect: &pageBox forBox: box] ||
+        pageBox.size.width <= 0 || pageBox.size.height <= 0)
+        return O2AffineTransformIdentity;
 
-    if (![self getRect: &boxRect forBox: box]) {
-        return result;
+    // macOS uses the unrotated box if the requested angle is not a quarter turn.
+    int turns = 0;
+    if (clockwiseDegrees % 90 == 0) {
+        turns = ([self rotationAngle] / 90 % 4 + clockwiseDegrees / 90 % 4 + 8) % 4;
     }
 
-    if ([self getRect: &mediaBoxRect forBox: kO2PDFMediaBox]) {
-        boxRect = O2RectIntersection(boxRect, mediaBoxRect);
-    }
+    O2Float sourceWidth = turns % 2 ? pageBox.size.height : pageBox.size.width;
+    O2Float sourceHeight = turns % 2 ? pageBox.size.width : pageBox.size.height;
 
-    // TODO: rotation
+    // macOS shrinks an oversized page to fit and centers a smaller page at
+    // its original size. The two axes are constrained independently.
+    O2Float scaleX = fmin(1, rect.size.width / sourceWidth);
+    O2Float scaleY = fmin(1, rect.size.height / sourceHeight);
+    if (preserveAspectRatio)
+        scaleX = scaleY = fmin(scaleX, scaleY);
 
-    O2Float scaleX = rect.size.width / boxRect.size.width;
-    O2Float scaleY = rect.size.height / boxRect.size.height;
-
-    if (preserveAspectRatio) {
-        if (scaleX < scaleY)
-            scaleY = scaleX;
-        if (scaleY < scaleX)
-            scaleX = scaleY;
-    }
-
-    // Move the origin to the center of the target rect.
-    result = O2AffineTransformTranslate(result, rect.origin.x, rect.origin.y);
-    result = O2AffineTransformTranslate(result, rect.size.width / 2,
-                                        rect.size.height / 2);
-    // From here on, the task is to render the page scaled & centered at the
-    // origin.
-
-    // Apply the scale.
+    static const O2AffineTransform clockwise[] = {
+        { 1,  0,  0,  1, 0, 0},
+        { 0, -1,  1,  0, 0, 0},
+        {-1,  0,  0, -1, 0, 0},
+        { 0,  1, -1,  0, 0, 0},
+    };
+    O2AffineTransform result = O2AffineTransformMakeTranslation(
+        rect.origin.x + rect.size.width / 2, rect.origin.y + rect.size.height / 2);
     result = O2AffineTransformScale(result, scaleX, scaleY);
-    // From here on, the task is to render the page at the origin, unscaled.
-
-    // ...
-    result = O2AffineTransformTranslate(result, -boxRect.origin.x,
-                                        -boxRect.origin.y);
-    result = O2AffineTransformTranslate(result, -boxRect.size.width / 2,
-                                        -boxRect.size.height / 2);
-
-    return result;
+    result = O2AffineTransformConcat(clockwise[turns], result);
+    return O2AffineTransformTranslate(result,
+        -(pageBox.origin.x + pageBox.size.width / 2),
+        -(pageBox.origin.y + pageBox.size.height / 2));
 }
 
 - (void) drawInContext: (O2Context *) context {
