@@ -508,6 +508,22 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID dis
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferMemory(CGDirectDisplayID display, void *memory, size_t length);
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32_t *rgb, uint32_t count);
 
+// Makes a window of the process (wid of the connection cid, which the caller made and shows) the main display for this process,
+// as the one screen a program of the classic Mac OS owned: the active displays are that display alone, of `size` points at (0, 0)
+// of the global space, with one mode of that size; its framebuffer block (CGDisplayBaseAddress, whatever SDK the program has) is
+// that size and is shown in the window; and the pointer is in that space (the location of the window system's pointer events,
+// that of CGEventCreate(NULL), the point of CGWarpMouseCursorPosition): the top left of the window's content is (0, 0). A size as
+// large as the display makes the window fullscreen. wid 0 gives the displays of the window system back.
+// kCGErrorIllegalArgument for a display that is not the main one or a window that is not the connection's, kCGErrorRangeCheck
+// for a size below one point or larger than the display, kCGErrorInvalidConnection without a connection.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID cid, CGSWindowID wid, CGSize size);
+// Shows the screen in a window (above) at an integer scale, 1 (as set by _CGSDisplaySetScreenWindow) to 8: each pixel of the
+// screen is a square of scale by scale pixels of the window, and the pointer's position in the window is divided by the scale.
+// The display, its framebuffer and the pointer keep the screen's size and coordinates; the window should be scale times the
+// screen's size. kCGErrorIllegalArgument without a screen window on the display, kCGErrorRangeCheck for a scale out of range or
+// one at which the screen is larger than the display.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale);
+
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
 // poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set
 // where CGEventSourceKeyState() is true for the key code n. The same answer as 256 questions, for the price of one.
