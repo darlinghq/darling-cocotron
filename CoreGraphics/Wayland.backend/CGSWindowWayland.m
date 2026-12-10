@@ -1721,9 +1721,13 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         return kCGErrorNotImplemented;
     }
     if (window != nil) {
-        // Wayland gives a client no say in how its toplevels stack.
-        NSLog(@"CoreGraphics Wayland backend: relative window ordering is not "
-              @"available on Wayland");
+        // Wayland gives a client no say in how its toplevels stack: the caller shows the window instead (the Carbon
+        // Window Manager does, which asks for a place relative to another window whenever it shows one). Said once.
+        static BOOL said;
+        if (!said) {
+            said = YES;
+            NSLog(@"CoreGraphics Wayland backend: relative window ordering is not available on Wayland");
+        }
         return kCGErrorNotImplemented;
     }
 
