@@ -66,6 +66,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <pthread.h>
 #include <notify.h>
+#include <LaunchServices/LaunchServices.h>
 #include <sys/event.h>
 #import "NSNotifyRunLoop.h"
 #include <mach-o/dyld_priv.h>
@@ -525,6 +526,29 @@ static void observeMenuBarOwnership(void) {
 #endif
 }
 
+// QUIRK: an application bundle is registered with LaunchServices while NSApplication starts, also
+// when its executable was run directly instead of being opened through LaunchServices. Its
+// declarations (document types, exported and imported types) are then known in every process; for
+// example NSURLIsPackageKey is true for a directory with the extension of an exported type that
+// conforms to com.apple.package, in the application and in other processes. A program that does
+// not create NSApp is not registered. Not documented. Evidence: black-box observation on macOS
+// 26.7.3 (tier 2) with a bundle declaring such a type: in the application, NSURLIsPackageKey is
+// false before +sharedApplication and true after it; lsregister -dump lists the bundle from then on,
+// and other processes get true; a Foundation-only executable of the same bundle changes nothing.
+// LSRegisterURL is the public way to register, and works with whichever LaunchServices is loaded.
+// Test: tests/appkit-launch-registration.m.
+static void registerApplicationBundle(void) {
+    NSString *path = [[NSBundle mainBundle] bundlePath];
+
+    if ([[path pathExtension] caseInsensitiveCompare: @"app"] != NSOrderedSame)
+        return;
+    CFURLRef url = CFURLCreateWithFileSystemPath(NULL, (CFStringRef) path, kCFURLPOSIXPathStyle, true);
+    if (url != NULL) {
+        LSRegisterURL(url, false);
+        CFRelease(url);
+    }
+}
+
 - (instancetype) init {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
@@ -536,6 +560,7 @@ static void observeMenuBarOwnership(void) {
     _CGSSetProcessActivationPolicy((int) [self activationPolicy]);
     observeProcessCommands(self);
     observeMenuBarOwnership();
+    registerApplicationBundle();
 
     _windows = [NSMutableArray new];
     _mainMenu = nil;
