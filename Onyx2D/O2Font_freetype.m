@@ -1264,7 +1264,27 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
                 *targets[i] = face->glyph->metrics.horiBearingY;
         }
     }
-    _italicAngle = 0;
+    TT_Postscript *post = FT_Get_Sfnt_Table(face, FT_SFNT_POST);
+    _italicAngle = post != NULL ? (O2Float) ((int32_t) post->italicAngle / 65536.0) : 0;
+    if (FT_HAS_MULTIPLE_MASTERS(face)) {
+        FT_MM_Var *master = NULL;
+        if (FT_Get_MM_Var(face, &master) == 0 && master != NULL) {
+            FT_Fixed *coords = master->num_axis > 0
+                    ? calloc(master->num_axis, sizeof(FT_Fixed)) : NULL;
+            if (coords != NULL &&
+                FT_Get_Var_Design_Coordinates(face, master->num_axis, coords) == 0) {
+                for (FT_UInt i = 0; i < master->num_axis; i++) {
+                    if (master->axis[i].tag == FT_MAKE_TAG('s', 'l', 'n', 't') &&
+                        coords[i] != 0) {
+                        _italicAngle = (O2Float) ((int32_t) coords[i] / 65536.0);
+                        break;
+                    }
+                }
+            }
+            free(coords);
+            FT_Done_MM_Var(O2FontSharedFreeTypeLibrary(), master);
+        }
+    }
     _stemV = 0;
     _bbox.origin.x = face->bbox.xMin;
     _bbox.origin.y = face->bbox.yMin;

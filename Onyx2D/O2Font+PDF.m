@@ -90,8 +90,8 @@ O2PDFArray *O2FontCreatePDFWidthsWithEncoding(O2FontRef self,
     bbox[3] = bRect.size.height;
     [result setObjectForKey: "FontBBox"
                       value: [O2PDFArray pdfArrayWithNumbers: bbox count: 4]];
-    [result setIntegerForKey: "ItalicAngle"
-                       value: O2FontGetItalicAngle(self) / unitsPerEm * size];
+    [result setNumberForKey: "ItalicAngle"
+                      value: O2FontGetItalicAngle(self)];
     [result setIntegerForKey: "Ascent"
                        value: O2FontGetAscent(self) / unitsPerEm * size];
     [result setIntegerForKey: "Descent"
