@@ -615,18 +615,7 @@ void CAMetalDrawableTexture::build() {
 	}
 
 	if (_usesCPUUpload) {
-		CAMetalDrawableGLClearErrors();
-
-		GLint prevTex = 0;
-		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
-
-		_textureID = CAMetalDrawableGLCreateUploadTexture(_size.width, _size.height);
-		if (_textureID == 0) {
-			destroyVulkanObjects();
-			throw std::runtime_error("Failed to allocate the GL texture of a drawable");
-		}
-
-		glBindTexture(GL_TEXTURE_2D, prevTex);
+		// the pixels are uploaded into the layer's texture (uploadToGL), so the drawable owns no GL texture
 	} else if (_usesDMABuf) {
 		//
 		// import the DMA-BUF into an OpenGL texture, after checking (once per format and modifier) that the whole chain gives the right pixels

@@ -114,27 +114,4 @@ static inline const char* CAMetalDrawableGLMissingExtension(const char* const* r
 	return missing;
 }
 
-// Makes the RGBA8 texture that a drawable's pixels are uploaded to. Returns
-// 0, with no texture left behind, when the context cannot make it.
-static inline GLuint CAMetalDrawableGLCreateUploadTexture(GLsizei width, GLsizei height) {
-	GLuint texture = 0;
-	glCreateTextures(GL_TEXTURE_2D, 1, &texture);
-	if (texture == 0) {
-		return 0;
-	}
-	glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_REPEAT);
-
-	// Only what the allocation itself raises says that it failed.
-	CAMetalDrawableGLClearErrors();
-	glTextureStorage2D(texture, 1, GL_RGBA8, width, height);
-	if (glGetError() != GL_NO_ERROR) {
-		glDeleteTextures(1, &texture);
-		return 0;
-	}
-	return texture;
-}
-
 #endif
