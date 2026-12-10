@@ -27,6 +27,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <dlfcn.h>
 
 @interface NSRunningApplication (LaunchLookup)
 + (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL;
@@ -482,12 +483,25 @@ static NSImage *ImageForGenericIcon(NSString *name) {
     return path ? [[[NSImage alloc] initWithContentsOfFile: path] autorelease] : nil;
 }
 
+static CFURLRef (*CopyIconURLForContentType)(CFStringRef);
+static pthread_once_t CopyIconURLOnce = PTHREAD_ONCE_INIT;
+
+static void CopyIconURLLookup(void) {
+    CopyIconURLForContentType = (CFURLRef (*)(CFStringRef)) dlsym(RTLD_DEFAULT, "_LSCopyIconURLForContentType");
+}
+
 // The icon the applications declare for a type, which LaunchServices locates; nil when none does.
 static NSImage *DeclaredIconForType(NSString *identifier) {
     if (identifier == nil)
         return nil;
 
-    NSURL *url = (NSURL *) _LSCopyIconURLForContentType((CFStringRef) identifier);
+    // A LaunchServices imported from macOS has no such call (the registry of declared icons is Darling's); looking
+    // it up here instead of binding it lazily keeps the file panel from aborting where the call is missing.
+    pthread_once(&CopyIconURLOnce, CopyIconURLLookup);
+    if (CopyIconURLForContentType == NULL)
+        return nil;
+
+    NSURL *url = (NSURL *) CopyIconURLForContentType((CFStringRef) identifier);
     if (url == nil)
         return nil;
 
