@@ -400,8 +400,8 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 + (void) _setAlwaysCallDelegateBeforeSidebandUpdaters: (BOOL) flag {
 }
 // about it, so this cannot honour it: it accepts the call and does nothing.
-// Cocotron has no window tabbing (-[NSWindow tabbedWindows] returns nil), so a
-// menu has no window-tab items to install.
+// Window tabs have no tab bar here, so a menu has no window-tab items to
+// install.
 + (void) _setAlwaysInstallWindowTabItems: (BOOL) flag {
 }
 

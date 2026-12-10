@@ -22,11 +22,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// The windows shown as tabs of one window (macOS 10.13). Window tabbing is not
-// implemented, so a group holds only the window it belongs to, its tab bar is
-// never visible, and adding or removing windows has no effect.
+// The windows shown as tabs of one window (macOS 10.13): an ordered list and
+// the selected one. windows and selectedWindow are key-value observing
+// compliant. No tab bar is drawn, so tabBarVisible is always NO.
 @interface NSWindowTabGroup : NSObject {
-    NSWindow *_window;
+    // Neither is retained: every member window holds its group.
+    NSMutableArray<NSWindow *> *_windows;
+    NSWindow *_selectedWindow;
     NSWindowTabbingIdentifier _identifier;
     BOOL _overviewVisible;
 }

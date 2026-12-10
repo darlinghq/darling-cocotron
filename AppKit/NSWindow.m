@@ -1153,7 +1153,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     for (NSUInteger i = 0; i < 3; i++)
         [NS_EXTRA(NSWindow, self)->_standardWindowButtons[i] release];
     [NS_EXTRA(NSWindow, self)->_animations release];
-    [NS_EXTRA(NSWindow, self)->_tabGroup _windowWillDeallocate];
+    [NS_EXTRA(NSWindow, self)->_tabGroup _windowWillDeallocate: self];
     [NS_EXTRA(NSWindow, self)->_tabGroup release];
     [NS_EXTRA(NSWindow, self)->_separatorTrackingAdapters release];
     [NS_EXTRA(NSWindow, self)->_tabbingIdentifier release];
@@ -2142,9 +2142,56 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (NSArray<NSWindow *> *) tabbedWindows {
-    // Windows without a tab bar have no tab group. Cocotron does not yet
-    // provide native window tabbing.
-    return nil;
+    NSArray<NSWindow *> *windows = [[self tabGroup] windows];
+
+    return [windows count] > 1 ? windows : nil;
+}
+
+// GUESS: the group is made even when the window would not have one by itself
+// (no tabbing identifier of its own, or tabbing disallowed), so that adding a
+// tab always works.
+- (NSWindowTabGroup *) _tabGroupCreatingIfNeeded {
+    NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
+
+    if (group == nil) {
+        group = [[NSWindowTabGroup alloc] _initWithWindow: self];
+        if ([self _participatesInTabbing]) {
+            // The value -tabGroup returns does not change, so this is no change
+            // to observe; an observer that asks for the old value would recurse here.
+            NS_EXTRA(NSWindow, self)->_tabGroup = group;
+        } else {
+            [self _setTabGroup: group];
+            [group release];
+        }
+    }
+    return group;
+}
+
+- (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered {
+    if (window == nil || window == self)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[NSWindow addTabbedWindow:ordered:]: the window must be another window"];
+
+    NSWindowTabGroup *group = [self _tabGroupCreatingIfNeeded];
+    NSMutableArray<NSWindow *> *others = [NSMutableArray arrayWithArray: [group windows]];
+
+    // The index counts the list without the window, which may be a member already.
+    [others removeObjectIdenticalTo: window];
+    // GUESS: NSWindowOut, which is no position, counts as NSWindowAbove.
+    NSUInteger index = [others indexOfObjectIdenticalTo: self] + (ordered == NSWindowBelow ? 0 : 1);
+
+    [group insertWindow: window atIndex: index];
+}
+
+- (void) _selectTabAtOffset: (NSInteger) offset {
+    NSWindowTabGroup *group = [self tabGroup];
+    NSArray<NSWindow *> *windows = [group windows];
+    NSUInteger count = [windows count];
+    NSUInteger selected = [windows indexOfObjectIdenticalTo: [group selectedWindow]];
+
+    if (count < 2 || selected == NSNotFound)
+        return;
+    [group setSelectedWindow: [windows objectAtIndex: (selected + offset + count) % count]];
 }
 
 - (BOOL) bottomCornerRounded {
@@ -2161,11 +2208,24 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (NSWindowTabGroup *) tabGroup {
     NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
 
-    if (group == nil && [self _participatesInTabbing]) {
-        group = [[NSWindowTabGroup alloc] _initWithWindow: self];
-        NS_EXTRA(NSWindow, self)->_tabGroup = group;
-    }
+    if (group == nil && [self _participatesInTabbing])
+        group = [self _tabGroupCreatingIfNeeded];
     return group;
+}
+
+// tabGroup has no setter, so it notifies by hand and only from here.
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    if ([key isEqualToString: @"tabGroup"])
+        return NO;
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
+- (void) _setTabGroup: (NSWindowTabGroup *) group {
+    [self willChangeValueForKey: @"tabGroup"];
+    [group retain];
+    [NS_EXTRA(NSWindow, self)->_tabGroup release];
+    NS_EXTRA(NSWindow, self)->_tabGroup = group;
+    [self didChangeValueForKey: @"tabGroup"];
 }
 
 - (BOOL) _participatesInTabbing {
@@ -3576,6 +3636,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
       which causes some platformWindow messages to be ignored. Ones that would
       crash the app.
     */
+    // Closing a tab takes it out of its group, which shows the neighbour.
+    if ([self tabbedWindows] != nil)
+        [[self tabGroup] removeWindow: self];
     [self orderOut: nil];
 
     [NS_EXTRA(NSWindow, self)->_childWindows makeObjectsPerformSelector: @selector(_parentWindowDidClose:)
@@ -3700,6 +3763,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             [self _passKeyToFrontmostWindow];
         break;
     }
+
+    // Ordering a tab front makes it the selected one; after the switch the
+    // window is shown already, so the group does not order it a second time.
+    if (place == NSWindowAbove)
+        [NS_EXTRA(NSWindow, self)->_tabGroup setSelectedWindow: self];
 
     [self _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: appearance];
@@ -6270,15 +6338,43 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
 }
 
 - (void) selectNextTab: (id) sender {
-    // No tab UI: nothing to select.
+    [self _selectTabAtOffset: 1];
 }
 
 - (void) selectPreviousTab: (id) sender {
-    // No tab UI: nothing to select.
+    [self _selectTabAtOffset: -1];
 }
 
 - (void) moveTabToNewWindow: (id) sender {
-    // A window that is the only tab of its group is already in its own window.
+    NSWindowTabGroup *group = [self tabGroup];
+    BOOL groupVisible = NO;
+
+    if ([[group windows] count] < 2)
+        return;
+    for (NSWindow *tab in [group windows])
+        groupVisible = groupVisible || [tab isVisible];
+    [group removeWindow: self];
+    // The new window takes the place on screen that its tab had.
+    if (groupVisible)
+        [self orderFront: nil];
+}
+
+// GUESS: only shown windows that allow tabbing and share the receiver's tabbing
+// identifier are merged; a hidden window is not "open".
+- (void) mergeAllWindows: (id) sender {
+    if ([self tabbingMode] == NSWindowTabbingModeDisallowed)
+        return;
+
+    NSWindowTabGroup *group = [self _tabGroupCreatingIfNeeded];
+    NSString *identifier = [self tabbingIdentifier];
+
+    for (NSWindow *window in [NSArray arrayWithArray: [NSApp windows]]) {
+        if (window == self || ![window isVisible] || [window tabbingMode] == NSWindowTabbingModeDisallowed ||
+            ![[window tabbingIdentifier] isEqual: identifier] ||
+            [[group windows] indexOfObjectIdenticalTo: window] != NSNotFound)
+            continue;
+        [group addWindow: window];
+    }
 }
 
 - (void) toggleTabBar: (id) sender {
@@ -6286,7 +6382,9 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
 }
 
 - (void) toggleTabOverview: (id) sender {
-    // No tab overview to show or hide.
+    NSWindowTabGroup *group = [self tabGroup];
+
+    [group setOverviewVisible: ![group isOverviewVisible]];
 }
 
 #if __BLOCKS__
