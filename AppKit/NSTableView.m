@@ -738,25 +738,20 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     CGFloat height = 0.;
 
     for (i = 0; i < numberOfRows; i++) {
-        if (height + rowHeightAtIndex(self, i) + _intercellSpacing.height >
-            rect.origin.y)
+        CGFloat step = rowHeightAtIndex(self, i) + _intercellSpacing.height;
+        if (height + step > rect.origin.y)
             break;
-        else
-            height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
+        height += step;
     }
     if (i < numberOfRows) {
+        CGFloat maxY = rect.origin.y + rect.size.height;
+        if (height >= maxY)
+            return range;
         range.location = i;
 
-        for (; i < numberOfRows; i++) {
-            if (height > rect.origin.y + rect.size.height)
-                break;
-            else
-                height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
-        }
-        if (i < numberOfRows)
-            range.length = i - range.location + 1;
-        else
-            range.length = numberOfRows - range.location;
+        for (; i < numberOfRows && height < maxY; i++)
+            height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
+        range.length = i - range.location;
     }
 
     return range; // returns 0,0 if not found, not NSNotFound
@@ -799,14 +794,22 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (NSInteger) rowAtPoint: (NSPoint) point {
-    NSInteger row = -1;
-    NSRange range;
+    NSInteger numberOfRows;
+    NSInteger i;
+    CGFloat height;
 
-    range = [self rowsInRect: NSMakeRect(point.x, point.y, 0., 0.)];
-    if (range.length != 0)
-        row = range.location;
+    if (point.y < 0.0)
+        return -1;
 
-    return row;
+    numberOfRows = [self numberOfRows];
+    height = 0.;
+    for (i = 0; i < numberOfRows; i++) {
+        height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
+        if (point.y < height)
+            return i;
+    }
+
+    return -1;
 }
 
 - (NSInteger) columnAtPoint: (NSPoint) point {
