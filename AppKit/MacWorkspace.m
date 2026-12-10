@@ -1194,7 +1194,7 @@ static NSSet *DeclaredPackageExtensions(void) {
             NSMutableDictionary *declaredParents = [NSMutableDictionary dictionary];
             NSMutableDictionary *declaredExtensions = [NSMutableDictionary dictionary];
 
-            for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) {
+            for (NSString *key in [NSArray arrayWithObjects: @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations", nil]) {
                 id declarations = [info objectForKey: key];
                 if (![declarations isKindOfClass: [NSArray class]])
                     continue;
