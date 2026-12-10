@@ -77,15 +77,26 @@ static CGSScreen *screenForDisplayID(NSArray<CGSScreen *> *screens, CGDirectDisp
 // - the pointer is in that display's space: the location of the events of the window system, the location CGEventCreate()
 //   gives and the point CGWarpMouseCursorPosition() takes are those of the window's content, its top left at (0, 0).
 // The window itself is the caller's (a CGS window it made, titled and shown by it). It is put fullscreen when the size is
-// that of the display itself.
+// that of the display itself. The screen can be shown at an integer scale (_CGSDisplaySetScreenWindowScale): each of its
+// pixels is then a square of scale by scale pixels of the window (nearest neighbour), and the pointer's position in the
+// window is divided by the scale; the display, its framebuffer and the pointer keep the screen's own size and coordinates.
 static pthread_mutex_t gScreenWindowLock = PTHREAD_MUTEX_INITIALIZER;
 static CGSWindow *gScreenWindow;            // retained; nil while the displays are the window system's
 static CGDirectDisplayID gScreenDisplay;
 static CGSize gScreenSize;
+static unsigned gScreenScale = 1;
+
+static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, unsigned *scale);
 
 // The screen window, retained, and its display and size; nil when there is none.
 static CGSWindow *copyScreenWindow(CGDirectDisplayID *display, CGSize *size) {
+    return copyScreenWindowScaled(display, size, NULL);
+}
+
+static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, unsigned *scale) {
     pthread_mutex_lock(&gScreenWindowLock);
+    if (scale != NULL)
+        *scale = gScreenScale;
     CGSWindow *window = [gScreenWindow retain];
     if (display != NULL)
         *display = gScreenDisplay;
@@ -129,9 +140,10 @@ static NSArray<CGSScreen *> *activeScreens(BOOL *connected) {
     return [NSArray arrayWithObject: screen];
 }
 
-// The top left of the screen window's content in the window system's global space, or NO when there is no screen window.
-static BOOL screenWindowOrigin(CGPoint *origin) {
-    CGSWindow *window = copyScreenWindow(NULL, NULL);
+// The top left of the screen window's content in the window system's global space and the scale it shows the screen at, or NO
+// when there is no screen window.
+static BOOL screenWindowOrigin(CGPoint *origin, unsigned *scale) {
+    CGSWindow *window = copyScreenWindowScaled(NULL, NULL, scale);
     CGRect frame;
     BOOL known = window != nil && [window getRect: &frame] == kCGSErrorSuccess;
     [window release];
@@ -144,18 +156,20 @@ static BOOL screenWindowOrigin(CGPoint *origin) {
 // screen window's content while there is one). NO, and the point as it is, when there is no screen window.
 __attribute__((visibility("hidden"))) BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint *point) {
     CGPoint origin;
+    unsigned scale;
     *point = global;
-    if (!screenWindowOrigin(&origin))
+    if (!screenWindowOrigin(&origin, &scale))
         return NO;
-    *point = CGPointMake(global.x - origin.x, global.y - origin.y);
+    *point = CGPointMake(floor((global.x - origin.x) / scale), floor((global.y - origin.y) / scale));
     return YES;
 }
 
 static CGPoint globalFromScreenWindowPoint(CGPoint point) {
     CGPoint origin;
-    if (!screenWindowOrigin(&origin))
+    unsigned scale;
+    if (!screenWindowOrigin(&origin, &scale))
         return point;
-    return CGPointMake(point.x + origin.x, point.y + origin.y);
+    return CGPointMake(point.x * scale + origin.x, point.y * scale + origin.y);
 }
 
 static void framebufferScreenWindowChanged(CGDirectDisplayID display);
@@ -194,11 +208,40 @@ CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID ci
     gScreenWindow = window;
     gScreenDisplay = display;
     gScreenSize = size;
+    gScreenScale = 1;
     pthread_mutex_unlock(&gScreenWindowLock);
     [old release];
     // A screen as large as the display is the display: the window covers it, without a frame of the window system.
     if (size.width == available.width && size.height == available.height)
         [window setToplevelFullscreen: YES force: YES];
+    framebufferScreenWindowChanged(display);
+    return kCGErrorSuccess;
+}
+
+CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale) {
+    if (scale < 1 || scale > 8)
+        return kCGErrorRangeCheck;
+    BOOL connected;
+    NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);
+    CGSScreen *real = [screens count] > 0 ? [screens objectAtIndex: 0] : nil;
+    CGDirectDisplayID screenDisplay;
+    CGSize size;
+    CGSWindow *window = copyScreenWindow(&screenDisplay, &size);
+    if (window == nil || real == nil || screenDisplay != display || [real displayID] != display) {
+        [window release];
+        return kCGErrorIllegalArgument;
+    }
+    CGSize available = [real bounds].size;
+    if (size.width * scale > available.width || size.height * scale > available.height) {
+        [window release];
+        return kCGErrorRangeCheck;
+    }
+    pthread_mutex_lock(&gScreenWindowLock);
+    gScreenScale = scale;
+    pthread_mutex_unlock(&gScreenWindowLock);
+    if (size.width * scale == available.width && size.height * scale == available.height)
+        [window setToplevelFullscreen: YES force: YES];
+    [window release];
     framebufferScreenWindowChanged(display);
     return kCGErrorSuccess;
 }
@@ -1502,14 +1545,29 @@ static void releaseImageBytes(void *info, const void *data, size_t size) {
     free((void *) data);
 }
 
-// The part of the backing (BGRA rows `width` pixels wide) in `rect`, as an image of its own.
-static CGImageRef framebufferCreateImage(const uint8_t *backing, size_t width, CGRect rect) {
+// The part of the backing (BGRA rows `width` pixels wide) in `rect`, as an image of its own, each pixel a square of scale by
+// scale pixels (nearest neighbour).
+static CGImageRef framebufferCreateImage(const uint8_t *backing, size_t width, CGRect rect, unsigned scale) {
     size_t w = (size_t) rect.size.width, h = (size_t) rect.size.height, x = (size_t) rect.origin.x, y = (size_t) rect.origin.y;
-    uint8_t *bytes = malloc(w * 4 * h);
+    size_t sw = w * scale, sh = h * scale;
+    uint8_t *bytes = malloc(sw * 4 * sh);
     if (bytes == NULL)
         return NULL;
-    for (size_t row = 0; row < h; row++)
-        memcpy(bytes + row * w * 4, backing + ((y + row) * width + x) * 4, w * 4);
+    for (size_t row = 0; row < h; row++) {
+        const uint32_t *from = (const uint32_t *) (backing + ((y + row) * width + x) * 4);
+        uint32_t *to = (uint32_t *) (bytes + row * scale * sw * 4);
+        if (scale == 1) {
+            memcpy(to, from, w * 4);
+            continue;
+        }
+        for (size_t col = 0; col < w; col++)
+            for (unsigned k = 0; k < scale; k++)
+                to[col * scale + k] = from[col];
+        for (unsigned k = 1; k < scale; k++)
+            memcpy(to + k * sw, to, sw * 4);
+    }
+    w = sw;
+    h = sh;
     CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, bytes, w * 4 * h, releaseImageBytes);
     if (provider == NULL) {
         free(bytes);
@@ -1853,7 +1911,8 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
         if (last > right) right = last;
     }
     entry->repaint = NO;
-    CGSWindow *screenWindow = copyScreenWindow(NULL, NULL);
+    unsigned scale = 1;
+    CGSWindow *screenWindow = copyScreenWindowScaled(NULL, NULL, &scale);
     if (screenWindow != nil) {
         // The screen in a window (see _CGSDisplaySetScreenWindow): the block is shown in that window, and the framebuffer's own
         // window is not used.
@@ -1862,14 +1921,14 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
         entry->windowShown = NO;
         CGImageRef image = NULL;
         if (bottom > top && right > left)
-            image = framebufferCreateImage(backing, width, CGRectMake(left, top, right - left, bottom - top));
+            image = framebufferCreateImage(backing, width, CGRectMake(left, top, right - left, bottom - top), scale);
         pthread_mutex_unlock(&gFramebufferLock);
         if (own != nil) {
             [own orderWindow: kCGSOrderOut relativeTo: nil];
             [own release];
         }
         if (image != NULL) {
-            [screenWindow drawImage: image atPoint: CGPointMake(left, top)];
+            [screenWindow drawImage: image atPoint: CGPointMake(left * scale, top * scale)];
             CGImageRelease(image);
         }
         [screenWindow release];

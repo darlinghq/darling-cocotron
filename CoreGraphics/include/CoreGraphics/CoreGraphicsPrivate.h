@@ -517,6 +517,12 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID d
 // kCGErrorIllegalArgument for a display that is not the main one or a window that is not the connection's, kCGErrorRangeCheck
 // for a size below one point or larger than the display, kCGErrorInvalidConnection without a connection.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID cid, CGSWindowID wid, CGSize size);
+// Shows the screen in a window (above) at an integer scale, 1 (as set by _CGSDisplaySetScreenWindow) to 8: each pixel of the
+// screen is a square of scale by scale pixels of the window, and the pointer's position in the window is divided by the scale.
+// The display, its framebuffer and the pointer keep the screen's size and coordinates; the window should be scale times the
+// screen's size. kCGErrorIllegalArgument without a screen window on the display, kCGErrorRangeCheck for a scale out of range or
+// one at which the screen is larger than the display.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale);
 
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
 // poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set

@@ -4,7 +4,8 @@
  */
 // The screen in a window (_CGSDisplaySetScreenWindow): a window of the process is the main display for it, of the size given,
 // at (0, 0); its framebuffer block is that size and is shown in the window; the pointer is in that display's space. Needs a
-// display (X11 or Wayland). The pointer check needs a window system that can move the pointer (X11); elsewhere it is skipped.
+// display (X11 or Wayland). Then the same screen at scale 2 (_CGSDisplaySetScreenWindowScale) in a window twice its size: the
+// display keeps the screen's size, and each pixel of the screen is 2 by 2 pixels of the window. The pointer check needs a window system that can move the pointer (X11); elsewhere it is skipped.
 // Exit code 0 is success, otherwise the number of the failed check.
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -87,6 +88,41 @@ int main(void) {
         const char *backend = getenv("DARLING_APPKIT_BACKEND");
         if (backend == NULL || strcmp(backend, "wayland") != 0)
             CHECK(18, at.x == 15 && at.y == 25);
+    }
+
+    // scale 2: the window is twice the screen's size, the display stays the screen's
+    CHECK(21, _CGSDisplaySetScreenWindowScale(display, 0) == kCGErrorRangeCheck);
+    CHECK(22, _CGSDisplaySetScreenWindowScale(display, 8) == kCGErrorRangeCheck || real.size.width >= 320 * 8);
+    CGRect doubled = CGRectMake(40, 60, 640, 400);
+    CHECK(23, CGSNewRegionWithRect(&doubled, &region) == kCGErrorSuccess && CGSSetWindowShape(cid, wid, 0, 0, region) == kCGErrorSuccess);
+    CGSRegionRelease(region);
+    CHECK(24, _CGSDisplaySetScreenWindowScale(display, 2) == kCGErrorSuccess);
+    CHECK(25, CGDisplayPixelsWide(display) == 320 && CGDisplayPixelsHigh(display) == 200);
+    spin(0.5);
+    shown = _CGSWindowCopyContents(cid, wid);
+    CHECK(26, shown != NULL && CGImageGetWidth(shown) >= 640 && CGImageGetHeight(shown) >= 400);
+    iw = CGImageGetWidth(shown);
+    ih = CGImageGetHeight(shown);
+    all = calloc(iw * ih, 4);
+    space = CGColorSpaceCreateDeviceRGB();
+    probe = CGBitmapContextCreate(all, iw, ih, 8, iw * 4, space, kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(probe, CGRectMake(0, 0, iw, ih), shown);
+    CGContextRelease(probe);
+    CGColorSpaceRelease(space);
+    CGImageRelease(shown);
+    memcpy(pixels, all + (2 * 59 * iw + 2 * 119 + 1) * 4, 4);   // the last pixel of the block, scaled
+    memcpy(pixels + 4, all + (2 * 61 * iw + 2 * 121) * 4, 4);   // just past it
+    free(all);
+    CHECK(27, pixels[0] < 0x20 && pixels[1] < 0x20 && pixels[2] < 0x20);
+    CHECK(28, pixels[4] > 0xE0 && pixels[5] > 0xE0 && pixels[6] > 0xE0);
+    if (CGWarpMouseCursorPosition(CGPointMake(15, 25)) == kCGErrorSuccess) {
+        spin(0.3);
+        CGEventRef now = CGEventCreate(NULL);
+        CGPoint at = CGEventGetLocation(now);
+        CFRelease(now);
+        const char *backend = getenv("DARLING_APPKIT_BACKEND");
+        if (backend == NULL || strcmp(backend, "wayland") != 0)
+            CHECK(29, at.x == 15 && at.y == 25);
     }
 
     // the displays of the window system come back
