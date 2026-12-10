@@ -72,10 +72,6 @@ typedef struct CANativeSurface {
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame;
 
-// The layer is done with its surface; the provider destroys it. Called on the
-// thread that created it, only after the swapchain on it is gone.
-- (void) destroyMetalSurfaceForLayer: (CAMetalLayer *) layer;
-
 // Detaches and hides the layer's current surface from the layer mapping without
 // destroying the underlying native surface object (wl_surface / X11 Window), so
 // the layer can create a replacement surface while a retiring Vulkan swapchain

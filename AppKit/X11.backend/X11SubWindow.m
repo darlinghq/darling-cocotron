@@ -371,17 +371,4 @@ static BOOL validSubWindowFrame(CGRect frame) {
     [self releaseMetalWindow: surface destroyWindow: YES];
 }
 
-- (void) destroyMetalSurfaceForLayer: (CAMetalLayer *) layer {
-    CANativeSurface surface = {};
-    @synchronized(self) {
-        NSNumber *handle = [_metalWindows objectForKey: layer];
-        if (handle == nil)
-            return;
-        surface.kind = CANativeSurfaceKindXlib;
-        surface.display = _display;
-        surface.window = [handle unsignedLongValue];
-    }
-    [self releaseMetalWindow: surface destroyWindow: YES];
-}
-
 @end

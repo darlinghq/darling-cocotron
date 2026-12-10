@@ -807,16 +807,4 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
     [self releaseMetalSurface: surface destroySurface: YES];
 }
 
-- (void) destroyMetalSurfaceForLayer: (CAMetalLayer *) layer {
-    CANativeSurface surface = {};
-    @synchronized(self) {
-        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
-        if (metal == nil || metal->surface == NULL)
-            return;
-        surface.kind = CANativeSurfaceKindWayland;
-        surface.surface = metal->surface;
-    }
-    [self releaseMetalSurface: surface destroySurface: YES];
-}
-
 @end
