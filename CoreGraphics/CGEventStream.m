@@ -209,8 +209,15 @@ void _CGSEventStreamPost(CGEventRef event)
 		mapPointerLocation(event);
 		// What the keyboard and pointer of the machine would have delivered
 		_CGSVirtualHIDPost(event);
+		_CGEventStateBeginWindowSystemPost();
 		_CGEventPostToPipeline(event, kCGHIDEventTap, 0, false);
+		_CGEventStateEndWindowSystemPost();
 	}
+}
+
+void _CGSEventStreamSyncKeys(const uint8_t bitmap[32])
+{
+	_CGEventStateSyncWindowSystemKeys(bitmap);
 }
 
 void _CGSEventSetClientData(CGEventRef event, CFTypeRef data)

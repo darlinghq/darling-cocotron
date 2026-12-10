@@ -1892,6 +1892,11 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	if (_processingEvents || !pthread_main_np())
 		return;
 	[self processPendingEvents];
+	// The server sends key releases to the window with the keyboard focus only: a key let go while another
+	// program had the focus is still down for the events the process has seen. The keyboard map is the truth.
+	uint8_t down[32] = { 0 };
+	[self addKeysDownToBitmap: down];
+	_CGSEventStreamSyncKeys(down);
 }
 
 +(int) nativeConnectionKind
