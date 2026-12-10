@@ -79,6 +79,12 @@ int main(void) {
             ],
             @"UTImportedTypeDeclarations" : @[
                 @{
+                    // Declared as Xcode declares its project type: conforming to several types, with several extensions.
+                    @"UTTypeIdentifier" : @"com.example.xcodeproject",
+                    @"UTTypeConformsTo" : @[ @"public.composite-content", @"com.apple.package" ],
+                    @"UTTypeTagSpecification" : @{ @"public.filename-extension" : @[ @"xcodeproj", @"xcode" ] },
+                },
+                @{
                     @"UTTypeIdentifier" : @"com.example.imppkg",
                     @"UTTypeConformsTo" : @[ @"com.apple.bundle" ],
                     @"UTTypeTagSpecification" : @{ @"public.filename-extension" : @[ @"imppkg" ] },
@@ -96,13 +102,14 @@ int main(void) {
         NSString *impPkg = [root stringByAppendingPathComponent: @"Imp.imppkg"];
         NSString *tagPkg = [root stringByAppendingPathComponent: @"Tag.tagpkg"];
         NSString *childPkg = [root stringByAppendingPathComponent: @"Child.childpkg"];
+        NSString *xcodeProject = [root stringByAppendingPathComponent: @"App.xcodeproj"];
         NSString *regFile = [root stringByAppendingPathComponent: @"Regular.mydocpkg"];
         NSString *linkStd = [root stringByAppendingPathComponent: @"Link.bundle"];
         NSString *linkCustom = [root stringByAppendingPathComponent: @"Link.mydocpkg"];
         NSString *missing = [root stringByAppendingPathComponent: @"Missing.mydocpkg"];
 
         for (NSString *dir in @[ stdBundle, stdRtfd, frameworkDir, plainDir, nonPkgDir,
-                                myPkg, expPkg, impPkg, tagPkg, childPkg ]) {
+                                myPkg, expPkg, impPkg, tagPkg, childPkg, xcodeProject ]) {
             [fm createDirectoryAtPath: dir withIntermediateDirectories: YES attributes: nil error: NULL];
         }
         [@"x" writeToFile: regFile atomically: NO encoding: NSUTF8StringEncoding error: NULL];
@@ -119,6 +126,7 @@ int main(void) {
         CHECK([ws isFilePackageAtPath: impPkg], "UTImportedTypeDeclarations com.apple.bundle is a package");
         CHECK([ws isFilePackageAtPath: tagPkg], "LSTypeIsPackage via LSItemContentTypes is a package");
         CHECK([ws isFilePackageAtPath: childPkg], "multi-hop UTI inheritance resolves package");
+        CHECK([ws isFilePackageAtPath: xcodeProject], "a type conforming to several types, one of them com.apple.package, is a package");
         CHECK(![ws isFilePackageAtPath: regFile], "regular file with package extension is not a package");
         CHECK(![ws isFilePackageAtPath: linkStd], "symlink to .bundle is not a package");
         CHECK(![ws isFilePackageAtPath: [linkStd stringByAppendingString: @"//"]],

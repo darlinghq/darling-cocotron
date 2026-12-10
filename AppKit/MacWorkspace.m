@@ -27,6 +27,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <dlfcn.h>
 
 @interface NSRunningApplication (LaunchLookup)
 + (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL;
@@ -1145,6 +1146,110 @@ static BOOL eject_request_wait(struct eject_request *request) {
 - (void) noteUserDefaultsChanged {
 }
 
+// The lowercased strings of a property list value that is a string or an array of strings.
+static NSArray *PackageDeclarationStrings(id value) {
+    NSMutableArray *result = [NSMutableArray array];
+    NSArray *items = [value isKindOfClass: [NSArray class]] ? value : (value != nil ? [NSArray arrayWithObject: value] : nil);
+
+    for (id item in items) {
+        if ([item isKindOfClass: [NSString class]] && [item length] > 0)
+            [result addObject: [item lowercaseString]];
+    }
+    return result;
+}
+
+// Whether a type declared by the program conforms, directly or through other declared types, to com.apple.package or
+// com.apple.bundle. An ancestor the program does not declare is not looked up: the imported LaunchServices has no
+// registry to ask.
+static BOOL PackageTypeConformsToPackage(NSString *type, NSDictionary *declaredParents, NSMutableSet *visited) {
+    if ([visited containsObject: type] || [visited count] >= 32)
+        return NO;
+    [visited addObject: type];
+    if ([type isEqualToString: @"com.apple.package"] || [type isEqualToString: @"com.apple.bundle"])
+        return YES;
+
+    for (NSString *parent in [declaredParents objectForKey: type]) {
+        if (PackageTypeConformsToPackage(parent, declaredParents, visited))
+            return YES;
+    }
+    return NO;
+}
+
+// The name extensions of the directories that are packages according to what the running program declares in its
+// Info.plist (document types with LSTypeIsPackage, and types that conform to com.apple.package or com.apple.bundle),
+// and the system's package extensions. Worked out again when the Info.plist dictionary object changes.
+static NSSet *DeclaredPackageExtensions(void) {
+    static NSDictionary *cachedInfo = nil;
+    static NSSet *cachedExtensions = nil;
+
+    @synchronized([MacWorkspace class]) {
+        NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+        if (cachedExtensions != nil && cachedInfo == info)
+            return [[cachedExtensions retain] autorelease];
+
+        NSMutableSet *extensions = [NSMutableSet setWithObjects: @"app", @"bundle", @"plugin", @"kext", @"xpc", @"appex",
+                @"rtfd", @"pkg", @"mpkg", @"prefpane", @"qlgenerator", @"saver", @"wdgt", nil];
+
+        if ([info isKindOfClass: [NSDictionary class]]) {
+            NSMutableDictionary *declaredParents = [NSMutableDictionary dictionary];
+            NSMutableDictionary *declaredExtensions = [NSMutableDictionary dictionary];
+
+            for (NSString *key in @[ @"UTExportedTypeDeclarations", @"UTImportedTypeDeclarations" ]) {
+                id declarations = [info objectForKey: key];
+                if (![declarations isKindOfClass: [NSArray class]])
+                    continue;
+                for (id declaration in declarations) {
+                    if (![declaration isKindOfClass: [NSDictionary class]])
+                        continue;
+                    NSArray *identifier = PackageDeclarationStrings([declaration objectForKey: @"UTTypeIdentifier"]);
+                    id tags = [declaration objectForKey: @"UTTypeTagSpecification"];
+                    if ([identifier count] != 1)
+                        continue;
+                    [declaredParents setObject: PackageDeclarationStrings([declaration objectForKey: @"UTTypeConformsTo"])
+                                        forKey: [identifier objectAtIndex: 0]];
+                    [declaredExtensions setObject: PackageDeclarationStrings([tags isKindOfClass: [NSDictionary class]]
+                                                           ? [tags objectForKey: @"public.filename-extension"] : nil)
+                                           forKey: [identifier objectAtIndex: 0]];
+                }
+            }
+            for (NSString *identifier in declaredExtensions) {
+                if (PackageTypeConformsToPackage(identifier, declaredParents, [NSMutableSet set]))
+                    [extensions addObjectsFromArray: [declaredExtensions objectForKey: identifier]];
+            }
+
+            id documentTypes = [info objectForKey: @"CFBundleDocumentTypes"];
+            if ([documentTypes isKindOfClass: [NSArray class]]) {
+                for (id documentType in documentTypes) {
+                    if (![documentType isKindOfClass: [NSDictionary class]])
+                        continue;
+                    id isPackage = [documentType objectForKey: @"LSTypeIsPackage"];
+                    if (!([isPackage isKindOfClass: [NSNumber class]] || [isPackage isKindOfClass: [NSString class]]) ||
+                        ![isPackage boolValue])
+                        continue;
+                    [extensions addObjectsFromArray: PackageDeclarationStrings([documentType objectForKey: @"CFBundleTypeExtensions"])];
+                    for (NSString *identifier in PackageDeclarationStrings([documentType objectForKey: @"LSItemContentTypes"])) {
+                        [extensions addObjectsFromArray: [declaredExtensions objectForKey: identifier]];
+                    }
+                }
+            }
+        }
+
+        [cachedInfo release];
+        cachedInfo = [info retain];
+        [cachedExtensions release];
+        cachedExtensions = [extensions copy];
+        return [[cachedExtensions retain] autorelease];
+    }
+}
+
+// Darling's CoreFoundation asks LaunchServices whether a directory is a package, and LaunchServices answers from
+// the type registry and the running program's own declarations. A CoreFoundation and LaunchServices imported from
+// macOS have no registry here and cannot know the program's declarations, so NSURLIsPackageKey is false for
+// every package type but the ones that macOS builds in (.app) and the answer comes from the declarations.
+static BOOL CoreFoundationAsksLaunchServicesForPackages(void) {
+    return dlsym(RTLD_DEFAULT, "_CFURLSetPackageProvider") != NULL;
+}
+
 // A package is a folder that is presented as one file. This is the same answer
 // as NSURLIsPackageKey, which LaunchServices gives from the type registry and the
 // running program's own type declarations; an item that cannot be read, and a symbolic
@@ -1165,11 +1270,14 @@ static BOOL eject_request_wait(struct eject_request *request) {
 
     NSNumber *isPackage = nil;
     NSURL *url = [NSURL fileURLWithPath: trimmed isDirectory: YES];
-    if (![url getResourceValue: &isPackage
-                        forKey: NSURLIsPackageKey
-                         error: NULL])
+    if ([url getResourceValue: &isPackage
+                       forKey: NSURLIsPackageKey
+                        error: NULL] &&
+        [isPackage boolValue])
+        return YES;
+    if (CoreFoundationAsksLaunchServicesForPackages())
         return NO;
-    return [isPackage boolValue];
+    return [DeclaredPackageExtensions() containsObject: [[trimmed pathExtension] lowercaseString]];
 }
 
 - (NSString *) absolutePathForAppBundleWithIdentifier: (NSString *) identifier {
