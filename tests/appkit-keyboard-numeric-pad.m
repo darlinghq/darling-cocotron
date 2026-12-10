@@ -9,6 +9,8 @@
 // events until the key "q" comes up or 25 seconds have passed, and checks, by virtual key code:
 //   keypad +, 1 and =, left arrow    the flag on the key down and key up, in the event tap and in AppKit
 //   1 and = of the main block        no flag
+//   keypad Enter (key code 76)        the Enter character U+0003, not Return's U+000D, in the tap's Unicode
+//                                     string and in AppKit's characters and charactersIgnoringModifiers
 // Usage: appkit-keyboard-numeric-pad (no arguments)
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
@@ -20,6 +22,9 @@ typedef struct {
     CGEventType type;
     int keyCode;
     uint64_t flags;
+    unichar tapChar;       // the first character of the event's Unicode string, 0 if none
+    unichar nsChars;       // AppKit: the first character of characters, 0 if none
+    unichar nsPlainChars;  // AppKit: the first character of charactersIgnoringModifiers, 0 if none
 } Seen;
 
 static Seen tapSeen[256], nsSeen[256];
@@ -32,6 +37,10 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
         seen->type = type;
         seen->keyCode = (int) CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
         seen->flags = CGEventGetFlags(event);
+        UniChar chars[4];
+        UniCharCount length = 0;
+        CGEventKeyboardGetUnicodeString(event, 4, &length, chars);
+        seen->tapChar = length > 0 ? chars[0] : 0;
     }
     return event;
 }
@@ -47,6 +56,9 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
         seen->type = (CGEventType) type;
         seen->keyCode = [event keyCode];
         seen->flags = [event modifierFlags];
+        NSString *chars = [event characters], *plain = [event charactersIgnoringModifiers];
+        seen->nsChars = [chars length] > 0 ? [chars characterAtIndex: 0] : 0;
+        seen->nsPlainChars = [plain length] > 0 ? [plain characterAtIndex: 0] : 0;
         if (type == NSEventTypeKeyUp && [event keyCode] == kVK_ANSI_Q)
             quit = YES;
     }
@@ -86,6 +98,27 @@ static void checkKey(int keyCode, const char *name, BOOL numericPad) {
            [NSString stringWithFormat: @"%s: AppKit's key up %s NSEventModifierFlagNumericPad", name, what]);
 }
 
+// Checks that every key down of the key carries the character in the tap and in AppKit, and that there is one of each
+static void checkKeyCharacter(int keyCode, const char *name, unichar character) {
+    BOOL tapFound = NO, tapOk = YES, nsFound = NO, nsOk = YES, plainOk = YES;
+    for (int i = 0; i < tapCount; i++) {
+        if (tapSeen[i].type != kCGEventKeyDown || tapSeen[i].keyCode != keyCode)
+            continue;
+        tapFound = YES;
+        tapOk = tapOk && tapSeen[i].tapChar == character;
+    }
+    for (int i = 0; i < nsCount; i++) {
+        if (nsSeen[i].type != (CGEventType) NSEventTypeKeyDown || nsSeen[i].keyCode != keyCode)
+            continue;
+        nsFound = YES;
+        nsOk = nsOk && nsSeen[i].nsChars == character;
+        plainOk = plainOk && nsSeen[i].nsPlainChars == character;
+    }
+    expect(tapFound && tapOk, [NSString stringWithFormat: @"%s: the tap's Unicode string is U+%04X", name, character]);
+    expect(nsFound && nsOk, [NSString stringWithFormat: @"%s: AppKit's characters are U+%04X", name, character]);
+    expect(nsFound && plainOk, [NSString stringWithFormat: @"%s: AppKit's charactersIgnoringModifiers are U+%04X", name, character]);
+}
+
 int main(void) {
     @autoreleasepool {
         KeyApplication *app = (KeyApplication *) [KeyApplication sharedApplication];
@@ -123,11 +156,11 @@ int main(void) {
         }
         printf("tap events %d, NSEvents %d\n", tapCount, nsCount);
         for (int i = 0; i < tapCount; i++)
-            printf("  tap: type %d key %3d flags %#llx\n", (int) tapSeen[i].type, tapSeen[i].keyCode,
-                   (unsigned long long) tapSeen[i].flags);
+            printf("  tap: type %d key %3d flags %#llx char U+%04X\n", (int) tapSeen[i].type, tapSeen[i].keyCode,
+                   (unsigned long long) tapSeen[i].flags, tapSeen[i].tapChar);
         for (int i = 0; i < nsCount; i++)
-            printf("  ns:  type %d key %3d flags %#llx\n", (int) nsSeen[i].type, nsSeen[i].keyCode,
-                   (unsigned long long) nsSeen[i].flags);
+            printf("  ns:  type %d key %3d flags %#llx chars U+%04X plain U+%04X\n", (int) nsSeen[i].type,
+                   nsSeen[i].keyCode, (unsigned long long) nsSeen[i].flags, nsSeen[i].nsChars, nsSeen[i].nsPlainChars);
 
         checkKey(kVK_ANSI_KeypadPlus, "keypad +", YES);
         checkKey(kVK_ANSI_Keypad1, "keypad 1", YES);
@@ -135,6 +168,8 @@ int main(void) {
         checkKey(kVK_LeftArrow, "left arrow", YES);
         checkKey(kVK_ANSI_1, "1 of the main block", NO);
         checkKey(kVK_ANSI_Equal, "= of the main block", NO);
+        checkKey(kVK_ANSI_KeypadEnter, "keypad Enter", YES);
+        checkKeyCharacter(kVK_ANSI_KeypadEnter, "keypad Enter", 0x0003);
         expect(quit, @"the key q ended the run");
     }
     printf(failures ? "FAILED %d\n" : "ALL PASSED\n", failures);

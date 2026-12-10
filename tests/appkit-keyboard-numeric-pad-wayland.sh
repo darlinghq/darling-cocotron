@@ -22,7 +22,7 @@ swaymsg -q '[title="kbd-numpad"] focus'
 sleep 0.5
 
 # Every wtype run is a new virtual keyboard: see appkit-keyboard-cgevents-wayland.sh
-for key in KP_Add KP_1 KP_Equal Left; do
+for key in KP_Add KP_1 KP_Equal Left KP_Enter; do
     wtype -s 300 -k $key
     sleep 0.3
 done

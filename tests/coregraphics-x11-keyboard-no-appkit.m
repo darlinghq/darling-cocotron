@@ -11,6 +11,7 @@
 //   Shift_L + a        the left Shift key, then a key with the modifier in effect
 //   Shift_R            the right Shift key
 //   s held             key repeat
+//   Enter of the keypad   the Enter character (U+0003), as the keyboard event of that key has it in macOS
 //   q                  the end
 // Usage: coregraphics-x11-keyboard-no-appkit (no arguments)
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
@@ -27,7 +28,7 @@ extern void *_CGSNativeWindowForID(CGSConnectionID cid, CGSWindowID wid);
 extern void *_CGSNativeDisplay(CGSConnectionID cid);
 
 // X11 key codes of the virtual keys the harness types (HIToolbox/Events.h)
-enum { kA = 0, kS = 1, kShift = 56, kRightShift = 60 };
+enum { kA = 0, kS = 1, kShift = 56, kRightShift = 60, kKeypadEnter = 76 };
 enum { DeviceLeftShift = 0x2, DeviceRightShift = 0x4 };
 
 typedef struct {
@@ -162,6 +163,9 @@ int main(void) {
                 repeats++;
         }
         expect(sDown >= 0 && seen[sDown].autorepeat == 0 && repeats >= 3, "a held key: a first press and autorepeat key downs");
+        int enterDown = findKey(0, kCGEventKeyDown, kKeypadEnter, 0x03);
+        expect(enterDown >= 0, "the Enter key of the keypad: key code 76 and the character U+0003, not Return's U+000D");
+        expect(findKey(enterDown + 1, kCGEventKeyUp, kKeypadEnter, 0x03) >= 0, "the Enter key of the keypad coming up has the same character");
         expect(CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) == 0 && !CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, kS),
                "after the keys went up, the flags state is empty and no key is down");
     }
