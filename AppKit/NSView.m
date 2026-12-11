@@ -1300,16 +1300,17 @@ static inline void buildTransformsIfNeeded(NSView *self) {
     NS_EXTRA(NSView, self)->_semanticContext = context;
 }
 
-// QUIRK: SwiftUI's NSHostingView sends this while inferring its environment. The selector came from a
-// runtime exception and the meaning is inferred from the name: -_semanticContext does not inherit, so the
-// effective value is the view's own when set, else the nearest ancestor's, else 0.
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. -_semanticContext does not
+// inherit; the effective value is the view's own when set (not 0), else the nearest ancestor's, else 1. Observed on macOS
+// 26.7.3 (black-box, evidence tier 2): a tree of plain views answers 1 everywhere; setting 3 on the root gives 3/3/3
+// down the tree and then 5 on the middle view 3/5/5. Test: tests/appkit-view-effective-semantic-context.m
 - (NSInteger) _effectiveSemanticContext {
     for (NSView *view = self; view != nil; view = view->_superview) {
         NSInteger context = [view _semanticContext];
         if (context != 0)
             return context;
     }
-    return 0;
+    return 1;
 }
 
 // QUIRK: the four selectors below are sent by SwiftUI's NSHostingView while inferring its environment. They

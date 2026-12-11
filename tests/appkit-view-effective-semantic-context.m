@@ -2,7 +2,7 @@
 //
 // SwiftUI's NSHostingView sends the private -[NSView _effectiveSemanticContext] (seen as an unrecognized
 // selector, darlinghq/darling#1733). -_semanticContext does not inherit, so the effective value is inferred
-// from the name: the view's own value when set, else the nearest ancestor's, else 0. Needs no window server.
+// from macOS 26.7.3: the view's own value when set, else the nearest ancestor's, else 1. Needs no window server.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -25,7 +25,7 @@ int main(void) {
         NSInteger (*eff)(id, SEL) = (NSInteger (*)(id, SEL)) [leaf methodForSelector: sel];
         if (eff == NULL) return 1;
 
-        CHECK(eff(leaf, sel) == 0);
+        CHECK(eff(leaf, sel) == 1);     // nothing set anywhere: 1 on macOS 26.7.3
         top._semanticContext = 8;
         CHECK(eff(top, sel) == 8);
         CHECK(eff(leaf, sel) == 8);     // inherited from the grandparent
