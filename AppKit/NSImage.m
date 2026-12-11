@@ -2579,6 +2579,15 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     return nil;
 }
 
+// Private spelling of imageWithSystemSymbolName:accessibilityDescription: (selector observed in a runtime
+// exception raised by an application's menu builder); same lookup, nil for a name that is not a symbol.
+// Test: tests/appkit-private-system-symbol-image.m
++ (instancetype) imageWithPrivateSystemSymbolName: (NSString *) name
+                         accessibilityDescription: (NSString *) description
+{
+    return [self imageWithSystemSymbolName: name accessibilityDescription: description];
+}
+
 + (instancetype) _imageWithSystemSymbolName: (NSString *) name {
     return [self imageWithSystemSymbolName: name accessibilityDescription: nil];
 }
