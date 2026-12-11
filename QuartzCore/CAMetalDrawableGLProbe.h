@@ -1,7 +1,8 @@
 // The OpenGL calls of a CAMetalDrawable's CPU upload path that only depend on the
-// current OpenGL context. Included after the OpenGL headers, by CAMetalDrawable.mm
-// and by tests/quartzcore-metal-drawable-gl-host.c, which runs them on a host
-// context without Darling.
+// current OpenGL context. Included after the OpenGL headers, by CAMetalDrawable.mm,
+// by tests/quartzcore-metal-drawable-gl-host.c, which runs them on a host context
+// without Darling, and by tests/quartzcore-metal-drawable-gl-legacy-host.c, which
+// runs them against fake GL calls of a legacy 2.1 context.
 
 #ifndef CA_METAL_DRAWABLE_GL_PROBE_H
 #define CA_METAL_DRAWABLE_GL_PROBE_H
@@ -84,6 +85,22 @@ static inline const char* CAMetalDrawableGLFirstMissingExtension(const char* con
 	return NULL;
 }
 
+// The same for the space-separated extension string of glGetString(GL_EXTENSIONS). A name matches only as a whole
+// token, so GL_EXT_memory_object is not found inside GL_EXT_memory_object_fd.
+static inline const char* CAMetalDrawableGLFirstMissingExtensionInList(const char* list, const char* const* required, size_t requiredCount) {
+	for (size_t r = 0; r < requiredCount; ++r) {
+		size_t length = strlen(required[r]);
+		bool found = false;
+		for (const char* at = list; length > 0 && !found && (at = strstr(at, required[r])) != NULL; at += length) {
+			found = (at == list || at[-1] == ' ') && (at[length] == ' ' || at[length] == '\0');
+		}
+		if (!found) {
+			return required[r];
+		}
+	}
+	return NULL;
+}
+
 // The first extension of `required` that the current context lacks, or NULL when it has them all. A context that
 // lists no extensions at all (none is current) has nothing to say, sets `*queried` to false and returns NULL.
 static inline const char* CAMetalDrawableGLMissingExtension(const char* const* required, size_t requiredCount, bool* queried) {
@@ -96,7 +113,16 @@ static inline const char* CAMetalDrawableGLMissingExtension(const char* const* r
 	glGetIntegerv(GL_NUM_EXTENSIONS, &count);
 	if (glGetError() != GL_NO_ERROR || count <= 0) {
 		CAMetalDrawableGLClearErrors();
-		return NULL;
+		// A legacy 2.1 context has no GL_NUM_EXTENSIONS or glGetStringi (GL 3.0), only the old extension string.
+		const char* list = (const char*)glGetString(GL_EXTENSIONS);
+		CAMetalDrawableGLClearErrors();
+		if (!list) {
+			return NULL;
+		}
+		if (queried) {
+			*queried = true;
+		}
+		return CAMetalDrawableGLFirstMissingExtensionInList(list, required, requiredCount);
 	}
 	const char** have = (const char**)malloc((size_t)count * sizeof(*have));
 	if (!have) {
