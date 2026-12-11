@@ -1,6 +1,7 @@
 #import <CoreText/CTRun.h>
 #import <Foundation/NSException.h>
 #import "KTCoreTextInternal.h"
+#import "CTFontSPI.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -202,6 +203,17 @@ static CGColorRef runForegroundColor(CFDictionaryRef attributes)
     return color != NULL ? color : colorFromValue(CFDictionaryGetValue(attributes, CFSTR("NSColor")));
 }
 
+// The colour the run's glyphs and lines are drawn in, or NULL for the context's fill colour: the run's colour, unless
+// kCTForegroundColorFromContextAttributeName is true.
+static CGColorRef runDrawColor(CFDictionaryRef attributes)
+{
+    CGColorRef color = runForegroundColor(attributes);
+    CFTypeRef fromContext = CFDictionaryGetValue(attributes, kCTForegroundColorFromContextAttributeName);
+    BOOL contextColor = fromContext != NULL && CFGetTypeID(fromContext) == CFBooleanGetTypeID() &&
+                        CFBooleanGetValue((CFBooleanRef)fromContext);
+    return contextColor ? NULL : color;
+}
+
 void CTRunDraw(CTRunRef run, CGContextRef context, CFRange range)
 {
     if (run == NULL || context == NULL)
@@ -228,11 +240,8 @@ void CTRunDraw(CTRunRef run, CGContextRef context, CFRange range)
     // existing drawing tests rely on. The graphics state is only saved when the
     // colour changes, so CTFontDrawGlyphs' own font state handling is untouched
     // for uncoloured runs.
-    CGColorRef color = runForegroundColor(attributes);
-    CFTypeRef fromContext = CFDictionaryGetValue(attributes, kCTForegroundColorFromContextAttributeName);
-    BOOL useRunColor = color != NULL &&
-                       !(fromContext != NULL && CFGetTypeID(fromContext) == CFBooleanGetTypeID() &&
-                         CFBooleanGetValue((CFBooleanRef)fromContext));
+    CGColorRef color = runDrawColor(attributes);
+    BOOL useRunColor = color != NULL;
     if (useRunColor) {
         CGContextSaveGState(context);
         CGContextSetFillColorWithColor(context, color);
@@ -249,4 +258,90 @@ CGSize CTRunGetInitialAdvance(CTRunRef run)
     // Darling's layout places the first glyph of a run at the run's start (no
     // glyph is offset from its pen position), so the initial advance is zero.
     return CGSizeZero;
+}
+
+// Underline and strikethrough. Public semantics: the style is an NSUnderlineStyle value (CTStringAttributes.h: single 0x01,
+// thick 0x02, double 0x09, patterns 0x100 dot, 0x200 dash, 0x300 dash-dot, 0x400 dash-dot-dot); a missing or zero style
+// draws nothing. The underline is centred on the baseline plus CTFontGetUnderlinePosition with the font's underline
+// thickness (thick doubles it); the strikethrough is centred at half the x-height with the same thickness. The colour is the
+// line's own colour, else the run's colour, else the context's fill colour (what CTRunDraw draws the glyphs in).
+// The dash lengths and the gap of a double line are not documented: dashes and gaps are one or three line thicknesses,
+// and the gap between the two lines of a double is one thickness. Not drawn: by-word (NSUnderlineByWord) lines skip no
+// spaces, the whole range is drawn. AppKit has no line drawing to share (grep of
+// underlinePosition finds NSFont's accessor only). Test: coretext-run-draw-decorations.m
+enum { KTDecorationStyleMask = 0x0F, KTDecorationPatternMask = 0x700, KTDecorationDouble = 0x09, KTDecorationThick = 0x02 };
+
+static void drawDecoration(CGContextRef context, CFDictionaryRef attributes, CFStringRef styleKey, CFStringRef colorKey,
+                           CGColorRef defaultColor, CGFloat x0, CGFloat x1, CGFloat y, CGFloat thickness)
+{
+    CFTypeRef value = CFDictionaryGetValue(attributes, styleKey);
+    if (value == NULL || ![(id)value respondsToSelector:@selector(longValue)])
+        return;
+    long style = [(id)value longValue];
+    if ((style & KTDecorationStyleMask) == 0 || thickness <= 0 || x1 <= x0)
+        return;
+    BOOL isDouble = (style & KTDecorationStyleMask) == KTDecorationDouble;
+    if ((style & KTDecorationStyleMask) == KTDecorationThick)
+        thickness *= 2;
+    CGColorRef color = colorFromValue(CFDictionaryGetValue(attributes, colorKey));
+    if (color == NULL)
+        color = defaultColor;
+    CGFloat dashes[6];
+    size_t dashCount = 0;
+    switch (style & KTDecorationPatternMask) {
+    case 0x100: dashes[0] = thickness; dashes[1] = thickness; dashCount = 2; break;
+    case 0x200: dashes[0] = 3 * thickness; dashes[1] = thickness; dashCount = 2; break;
+    case 0x300: dashes[0] = 3 * thickness; dashes[1] = thickness; dashes[2] = thickness; dashes[3] = thickness; dashCount = 4; break;
+    case 0x400:
+        dashes[0] = 3 * thickness; dashes[1] = thickness; dashes[2] = thickness; dashes[3] = thickness;
+        dashes[4] = thickness; dashes[5] = thickness; dashCount = 6; break;
+    default: break;
+    }
+    CGContextSaveGState(context);
+    if (color != NULL)
+        CGContextSetFillColorWithColor(context, color);
+    for (int line = 0; line < (isDouble ? 2 : 1); ++line) {
+        CGFloat lineY = y - line * 2 * thickness - thickness / 2;
+        if (dashCount == 0) {
+            CGContextFillRect(context, CGRectMake(x0, lineY, x1 - x0, thickness));
+            continue;
+        }
+        // Dashes are filled, so every pattern uses the fill colour as the solid line does.
+        size_t step = 0;
+        for (CGFloat x = x0; x < x1; x += dashes[step++ % dashCount]) {
+            CGFloat length = dashes[step % dashCount];
+            if (step % 2 == 0)
+                CGContextFillRect(context, CGRectMake(x, lineY, MIN(length, x1 - x), thickness));
+        }
+    }
+    CGContextRestoreGState(context);
+}
+
+void CTRunDrawDecorations(CTRunRef run, CGContextRef context, CFRange range)
+{
+    if (run == NULL || context == NULL)
+        return;
+    range = normalizedRange(run, range);
+    if (range.length == 0)
+        return;
+    CFDictionaryRef attributes = CTRunGetAttributes(run);
+    CTFontRef font = (CTFontRef)CFDictionaryGetValue(attributes, kCTFontAttributeName);
+    if (font == NULL)
+        return;
+    const CGPoint *positions = CTRunGetPositionsPtr(run) + range.location;
+    const CGSize *advances = CTRunGetAdvancesPtr(run) + range.location;
+    CGFloat x0 = positions[0].x;
+    CGFloat x1 = positions[range.length - 1].x + advances[range.length - 1].width;
+    CGFloat baseline = positions[0].y;
+    CGFloat thickness = CTFontGetUnderlineThickness(font);
+    CGColorRef color = runDrawColor(attributes);
+
+    // Glyph positions are text space, as for CTRunDraw: the lines go through the text matrix too.
+    CGContextSaveGState(context);
+    CGContextConcatCTM(context, CGContextGetTextMatrix(context));
+    drawDecoration(context, attributes, kCTUnderlineStyleAttributeName, CFSTR("NSUnderlineColor"), color, x0, x1,
+                   baseline + CTFontGetUnderlinePosition(font), thickness);
+    drawDecoration(context, attributes, CFSTR("NSStrikethrough"), CFSTR("NSStrikethroughColor"), color, x0, x1,
+                   baseline + CTFontGetXHeight(font) / 2, thickness);
+    CGContextRestoreGState(context);
 }
