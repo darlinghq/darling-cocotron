@@ -10,6 +10,13 @@ static int g_failures;
         if (!(cond)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #cond); g_failures++; } \
     } while (0)
 
+@interface MarkerModel : NSObject
+@property(strong) id name;
+@property(strong) id flag;
+@end
+@implementation MarkerModel
+@end
+
 int main(void) {
     @autoreleasepool {
         Class markerClass = NSClassFromString(@"NSBindingSelectionMarker");
@@ -57,6 +64,59 @@ int main(void) {
             raised = [[e name] isEqual: NSInvalidArgumentException];
         }
         EXPECT(raised);
+
+        // A bound control shows the class-wide default when the binding has no placeholder option, and the option wins.
+        [NSBindingSelectionMarker setDefaultPlaceholder: @"Many" forMarker: multiple onClass: field withBinding: NSValueBinding];
+        [NSBindingSelectionMarker setDefaultPlaceholder: @"Nothing" forMarker: none onClass: field withBinding: NSValueBinding];
+        [NSBindingSelectionMarker setDefaultPlaceholder: @"Empty" forMarker: nil onClass: field withBinding: NSValueBinding];
+        MarkerModel *model = [[[MarkerModel alloc] init] autorelease];
+        NSTextField *plain = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 80, 20)] autorelease];
+        [plain bind: NSValueBinding toObject: model withKeyPath: @"name" options: nil];
+        EXPECT([[plain stringValue] isEqual: @"Empty"]);
+        [model setName: NSMultipleValuesMarker];
+        EXPECT([[plain stringValue] isEqual: @"Many"]);
+        [model setName: NSNoSelectionMarker];
+        EXPECT([[plain stringValue] isEqual: @"Nothing"]);
+        [NSBindingSelectionMarker setDefaultPlaceholder: @"NA" forMarker: na onClass: field withBinding: NSValueBinding];
+        [model setName: NSNotApplicableMarker];
+        EXPECT([[plain stringValue] isEqual: @"NA"]);
+        [plain unbind: NSValueBinding];
+        NSTextField *withOption = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 80, 20)] autorelease];
+        [model setName: NSMultipleValuesMarker];
+        [withOption bind: NSValueBinding toObject: model withKeyPath: @"name"
+                 options: @{NSMultipleValuesPlaceholderBindingOption: @"Option"}];
+        EXPECT([[withOption stringValue] isEqual: @"Option"]);
+        [withOption unbind: NSValueBinding];
+        [model setName: NSNotApplicableMarker];
+        [withOption bind: NSValueBinding toObject: model withKeyPath: @"name"
+                 options: @{NSNotApplicablePlaceholderBindingOption: @"NAOption"}];
+        EXPECT([[withOption stringValue] isEqual: @"NAOption"]);
+        [withOption unbind: NSValueBinding];
+        NSButton *other = [[[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 80, 20)] autorelease];
+        [other bind: NSTitleBinding toObject: model withKeyPath: @"name" options: nil];
+        EXPECT(![[other title] isEqual: @"Many"]);
+        [other unbind: NSTitleBinding];
+        [NSBindingSelectionMarker setDefaultPlaceholder: nil forMarker: multiple onClass: field withBinding: NSValueBinding];
+        [NSBindingSelectionMarker setDefaultPlaceholder: nil forMarker: none onClass: field withBinding: NSValueBinding];
+        [NSBindingSelectionMarker setDefaultPlaceholder: nil forMarker: nil onClass: field withBinding: NSValueBinding];
+        [NSBindingSelectionMarker setDefaultPlaceholder: nil forMarker: na onClass: field withBinding: NSValueBinding];
+
+        // Combined binders (hidden is the OR of hidden, hidden2): a not-applicable value counts as hidden.
+        // QUIRK: inferred from the markers no longer being NSStrings, not documented.
+        MarkerModel *one = [[[MarkerModel alloc] init] autorelease];
+        MarkerModel *two = [[[MarkerModel alloc] init] autorelease];
+        NSTextField *box = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 20, 20)] autorelease];
+        [one setFlag: @NO];
+        [two setFlag: @NO];
+        [box bind: NSHiddenBinding toObject: one withKeyPath: @"flag" options: nil];
+        [box bind: @"hidden2" toObject: two withKeyPath: @"flag" options: nil];
+        EXPECT(![box isHidden]);
+        [one setFlag: NSNotApplicableMarker];
+        EXPECT([box isHidden]);
+        [one setFlag: @NO];
+        EXPECT(![box isHidden]);
+        [box unbind: NSHiddenBinding];
+        [box unbind: @"hidden2"];
     }
     if (g_failures == 0) printf("PASS: NSBindingSelectionMarker\n");
     return g_failures ? 1 : 0;

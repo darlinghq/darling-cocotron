@@ -97,6 +97,10 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
 
             editable = NO;
             isPlaceholder = YES;
+        } else if (newValue == NSNotApplicableMarker && [self notApplicablePlaceholder] != nil) {
+            newValue = [self notApplicablePlaceholder];
+
+            isPlaceholder = YES;
         } else if (!newValue || newValue == [NSNull null]) {
             newValue = [self nullPlaceholder];
 
