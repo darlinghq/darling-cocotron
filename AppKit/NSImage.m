@@ -540,6 +540,9 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         // The size is stored when it is not the one of the representations
         if (!NSEqualSizes(_size, NSZeroSize))
             [coder encodeSize: _size forKey: @"NSImageExplicitSize"];
+        // Private key (ours, not an Apple archive key): keeps -_isSymbolImage across a round trip.
+        if (NS_EXTRA(NSImage, self)->_symbolName != nil)
+            [coder encodeObject: NS_EXTRA(NSImage, self)->_symbolName forKey: @"DarlingSymbolName"];
         return;
     }
     NSUnimplementedMethod();
@@ -582,6 +585,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         [NS_EXTRA(NSImage, self)->_representations addObjectsFromArray: reps];
         if ([keyed containsValueForKey: @"NSImageExplicitSize"])
             _size = [keyed decodeSizeForKey: @"NSImageExplicitSize"];
+        if ([keyed containsValueForKey: @"DarlingSymbolName"])
+            NS_EXTRA(NSImage, self)->_symbolName = [[keyed decodeObjectOfClass: [NSString class] forKey: @"DarlingSymbolName"] copy];
     } else {
         NSInteger version = [coder versionForClassName: @"NSImage"];
 

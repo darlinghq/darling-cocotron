@@ -2,7 +2,7 @@
 //
 // -[NSImage _isSymbolImage] (private; selector name taken from the runtime exception "unrecognized selector"
 // an application raised while building its main menu): YES for an image made from a symbol name, NO for any
-// other image, also after copying.
+// other image, also after copying and after a keyed archive round trip.
 // Build: clang -framework AppKit appkit-nsimage-is-symbol-image.m (no ARC)
 // Exit codes: 1 a check failed (named on stderr), 0 pass.
 #import <AppKit/AppKit.h>
@@ -23,6 +23,15 @@ int main(void) {
         if (sym != nil) {
             CHECK([sym _isSymbolImage]);
             CHECK([[sym copy] autorelease] != nil && [[[sym copy] autorelease] _isSymbolImage]);
+
+            // The symbol name is archived under a private key, so an unarchived image is still a symbol image.
+            NSData *data = [NSKeyedArchiver archivedDataWithRootObject: sym requiringSecureCoding: NO error: NULL];
+            NSImage *decoded = data != nil ? [NSKeyedUnarchiver unarchivedObjectOfClass: [NSImage class] fromData: data error: NULL] : nil;
+            CHECK(decoded != nil);
+            CHECK([decoded _isSymbolImage]);
+            NSData *plainData = [NSKeyedArchiver archivedDataWithRootObject: plain requiringSecureCoding: NO error: NULL];
+            NSImage *plainDecoded = plainData != nil ? [NSKeyedUnarchiver unarchivedObjectOfClass: [NSImage class] fromData: plainData error: NULL] : nil;
+            CHECK(plainDecoded == nil || ![plainDecoded _isSymbolImage]);
         }
     }
 
