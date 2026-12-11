@@ -1,6 +1,6 @@
 // AppKit.tbd in the macOS SDK lists these string constants, so a binary linked against the SDK imports them. No
-// header or documentation gives their values; each is the constant's own name, except that an NSImageName drops
-// "ImageName" like NSAddTemplate does.
+// header or documentation gives their values; the expected strings are what the constants hold on macOS 26.7.3
+// (read through dlsym there).
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -10,6 +10,12 @@ static NSString *expected(const char *name)
 {
     if (strcmp(name, "NSImageNameAudioOutputVolumeHighTemplate") == 0)
         return @"NSAudioOutputVolumeHighTemplate";
+    if (strcmp(name, "NSAccessibilityContentIdentifier") == 0)
+        return @"AXContent";
+    if (strcmp(name, "NSAccessibilitySectionObjectKey") == 0)
+        return @"SectionObject";
+    if (strcmp(name, "NSAccessibilitySectionUniqueIDKey") == 0)
+        return @"SectionUniqueID";
     return [NSString stringWithUTF8String: name];
 }
 

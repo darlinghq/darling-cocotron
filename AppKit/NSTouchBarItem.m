@@ -32,7 +32,8 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCandidateList =
         @"NSTouchBarItemIdentifierCandidateList";
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPicker =
         @"NSTouchBarItemIdentifierCharacterPicker";
-// QUIRK: AppKit.tbd lists the name, no header or documentation gives the value; it is the constant's own name.
+// AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
+// macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierSystemCloseButton =
         @"NSTouchBarItemIdentifierSystemCloseButton";
 
