@@ -27,6 +27,7 @@ static NSData *makeModel(void)
     scratch.name = @"scratch";
     scratch.attributeType = NSStringAttributeType;
     scratch.transient = YES;
+    scratch.optional = NO;
 
     NSEntityDescription *entry = [[[NSEntityDescription alloc] init] autorelease];
     entry.name = @"Entry";
