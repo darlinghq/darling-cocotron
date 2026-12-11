@@ -1297,7 +1297,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
     NS_EXTRA(NSTableView, self)->_selectedRowIndexes = value;
 
-    if ([NS_EXTRA(NSTableView, self)->_selectedRowIndexes count] == 0 && !NS_EXTRA(NSTableView, self)->_allowsEmptySelection) {
+    if ([NS_EXTRA(NSTableView, self)->_selectedRowIndexes count] == 0 &&
+        !NS_EXTRA(NSTableView, self)->_allowsEmptySelection &&
+        [self numberOfRows] > 0) {
         [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] initWithIndex: 0];
     }
@@ -1708,8 +1710,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
        FIXME: investigate whether _setSelectedRowIndexes: should do this check
        or not.
       */
+    // An empty selection regains row 0 once rows appear and empty selection is disallowed, unless columns are selected (macOS).
     if (selection != nil &&
-        ![selection isEqualToIndexSet: NS_EXTRA(NSTableView, self)->_selectedRowIndexes])
+        (![selection isEqualToIndexSet: NS_EXTRA(NSTableView, self)->_selectedRowIndexes] ||
+         ([selection count] == 0 && !NS_EXTRA(NSTableView, self)->_allowsEmptySelection && numberOfRows > 0 &&
+          [NS_EXTRA(NSTableView, self)->_selectedColumns count] == 0)))
         [self _setSelectedRowIndexes: selection];
 }
 
