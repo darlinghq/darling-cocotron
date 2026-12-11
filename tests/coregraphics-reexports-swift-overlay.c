@@ -73,6 +73,14 @@ int main(void)
 		printf("FAIL: %s not found through CoreGraphics: %s\n", sym, dlerror());
 		failures++;
 	}
+	/* CGColor.components, the getter the shared cache's SwiftUICore binds to. A dlsym alone passes even without the
+	 * LC_REEXPORT_DYLIB (it sees plain dependencies); the load-command check above is the one that catches a slot where
+	 * the cache's own copy stays bound and reads a Darling CGColor as an Apple one. */
+	const char *getter = "$sSo10CGColorRefa12CoreGraphicsE10componentsSayAC7CGFloatVGSgvg";
+	if (!dlsym(cg, getter)) {
+		printf("FAIL: %s not found through CoreGraphics: %s\n", getter, dlerror());
+		failures++;
+	}
 #endif
 	if (failures == 0)
 		printf("PASS: CoreGraphics re-exports the Swift overlay\n");

@@ -224,8 +224,14 @@ InstallSymlink("Versions/Current/Resources" "${CMAKE_INSTALL_PREFIX}/libexec/dar
 # when a client links CoreGraphics, so the Swift dylib install-name map in cmake/swift_dylib_map.cmake (-dylib_file)
 # is applied to the framework's link.
 #
-# Without a Swift toolchain there is no overlay to re-export, so CoreGraphics is built without the re-export.
-if (SWIFT_TOOLCHAIN_FOUND AND BUILD_TARGET_64BIT)
+# Without a Swift toolchain this build installs no overlay, so CoreGraphics is built without the re-export unless the
+# overlay is provided some other way (the overlay built from source in a separate build, as in a mixed slot): set
+# COREGRAPHICS_REEXPORT_SWIFT_OVERLAY=ON then. The re-export is a non-weak load command, so only turn it on when the
+# overlay is installed at its install name. Without the re-export dyld cannot override a shared-cache image's import
+# of an overlay symbol (such as the CGColor.components getter) with Darling's, because it only searches CoreGraphics
+# and what CoreGraphics re-exports; the cache's own copy then reads a Darling CGColor as an Apple one.
+option(COREGRAPHICS_REEXPORT_SWIFT_OVERLAY "Re-export the Swift overlay even without a Swift toolchain in this build" OFF)
+if ((SWIFT_TOOLCHAIN_FOUND OR COREGRAPHICS_REEXPORT_SWIFT_OVERLAY) AND BUILD_TARGET_64BIT)
 	set(DYLIB_INSTALL_NAME "/usr/lib/swift/libswiftCoreGraphics.dylib")
 	set(DARLING_LIB_64BIT_ONLY TRUE)
 	add_darling_library(swiftCoreGraphics_placeholder SHARED swift_overlay_placeholder.c)
@@ -240,8 +246,8 @@ if (SWIFT_TOOLCHAIN_FOUND AND BUILD_TARGET_64BIT)
 		reexport(CoreGraphics_${arch} swiftCoreGraphics_placeholder
 			"${CMAKE_CURRENT_BINARY_DIR}/libswiftCoreGraphics_placeholder.dylib")
 	endforeach ()
-elseif (NOT SWIFT_TOOLCHAIN_FOUND)
-	message(STATUS "CoreGraphics: no Swift toolchain, so no Swift overlay to re-export")
+elseif (NOT SWIFT_TOOLCHAIN_FOUND AND NOT COREGRAPHICS_REEXPORT_SWIFT_OVERLAY)
+	message(STATUS "CoreGraphics: no Swift toolchain and COREGRAPHICS_REEXPORT_SWIFT_OVERLAY is OFF, so no Swift overlay re-export")
 endif ()
 
 function(add_backend name)
