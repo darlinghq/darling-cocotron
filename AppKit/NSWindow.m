@@ -5044,6 +5044,13 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return [NSApp isActive] && [self isKeyWindow];
 }
 
+// QUIRK: sent by SwiftUI's NSHostingView while inferring its environment. The selector came from a runtime
+// exception and nothing but its name is known: presumably whether the window lets any responder, even one that
+// refuses first-responder status, take focus. NO keeps the documented behavior (-acceptsFirstResponder decides).
+- (BOOL) _allowsAnyValidResponder {
+    return NO;
+}
+
 - (void) _setVisible: (BOOL) visible {
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;

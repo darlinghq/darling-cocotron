@@ -54,6 +54,11 @@ int main(void) {
         CHECK([w respondsToSelector: keySel]);
         BOOL (*hasKey)(id, SEL) = (BOOL (*)(id, SEL)) [w methodForSelector: keySel];
 
+        SEL anySel = NSSelectorFromString(@"_allowsAnyValidResponder");
+        CHECK([w respondsToSelector: anySel]);
+        BOOL (*allowsAny)(id, SEL) = (BOOL (*)(id, SEL)) [w methodForSelector: anySel];
+        CHECK(allowsAny != NULL && !allowsAny(w, anySel));   // default: -acceptsFirstResponder decides
+
         appActive = YES;
         w->main = YES; w->key = NO;
         CHECK(has(w, sel));       // main, not key: still active
