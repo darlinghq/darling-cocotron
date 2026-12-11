@@ -5038,6 +5038,12 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return [NSApp isActive] && [self isMainWindow];
 }
 
+// QUIRK: sent by SwiftUI's NSHostingView next to -hasMainAppearance; same provenance, inferred meaning: the
+// key window of an active application.
+- (BOOL) hasKeyAppearance {
+    return [NSApp isActive] && [self isKeyWindow];
+}
+
 - (void) _setVisible: (BOOL) visible {
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;

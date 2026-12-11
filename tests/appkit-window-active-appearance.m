@@ -3,7 +3,7 @@
 // Xcode sends the private -[NSWindow _hasActiveAppearanceIgnoringKeyFocus] to its windows (seen as an
 // unrecognized selector, darlinghq/darling#1733). The meaning is inferred from the name: the window draws
 // as active when the application is active and the window is main, or a sheet or child of the main window,
-// whether or not it is key. -hasMainAppearance (same source) is true for the main window of an active application. Needs no window server: the application and the window relations are stubbed.
+// whether or not it is key. -hasMainAppearance (same source) is true for the main window of an active application, -hasKeyAppearance for its key window. Needs no window server: the application and the window relations are stubbed.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -50,17 +50,24 @@ int main(void) {
         CHECK([w respondsToSelector: mainSel]);
         BOOL (*hasMain)(id, SEL) = (BOOL (*)(id, SEL)) [w methodForSelector: mainSel];
 
+        SEL keySel = NSSelectorFromString(@"hasKeyAppearance");
+        CHECK([w respondsToSelector: keySel]);
+        BOOL (*hasKey)(id, SEL) = (BOOL (*)(id, SEL)) [w methodForSelector: keySel];
+
         appActive = YES;
         w->main = YES; w->key = NO;
         CHECK(has(w, sel));       // main, not key: still active
         CHECK(hasMain(w, mainSel));
         CHECK(!hasMain(child, mainSel));   // only the main window itself
+        CHECK(!hasKey(w, keySel));         // main but not key
         CHECK(has(child, sel));   // child of the main window
         CHECK(has(sheet, sel));   // sheet of the main window
         CHECK(has(grandchild, sel));
         CHECK(has(both, sel));
         CHECK(!has(orphan, sel));
         w->main = NO; w->key = YES;
+        CHECK(hasKey(w, keySel));
+        CHECK(!hasKey(child, keySel));
         CHECK(!has(w, sel));      // key but not main
         CHECK(!has(child, sel));
         CHECK(!has(sheet, sel));
@@ -70,6 +77,8 @@ int main(void) {
         w->main = YES;
         CHECK(!has(w, sel));      // inactive application
         CHECK(!hasMain(w, mainSel));
+        w->key = YES;
+        CHECK(!hasKey(w, keySel));         // inactive application
         CHECK(!has(child, sel));
     }
     if (failures) return 1;
