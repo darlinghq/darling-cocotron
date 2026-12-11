@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Write GuideView.nib for appkit-nib-view-layout-guides.m: a 200x100 view that archives a layout guide under
-NSViewLayoutGuides, a 10x10 subview, and constraints that place the guide (left 20, width 40, full height) and
-centre the subview on it.
+"""Write GuideView.nib for appkit-nib-view-layout-guides.m: a 200x100 view that archives a layout guide
+(identifier GuideIdentifier) under NSViewLayoutGuides, a 10x10 subview, and constraints that place the guide
+(left 20, width 40, full height) and centre the subview on it.
 usage: appkit-nib-view-layout-guides.py OUTPUT_DIR"""
 import os
 import sys
@@ -20,7 +20,8 @@ def constraint(a, first, first_attribute, second=None, second_attribute=0, const
 
 
 def build(a, owner):
-    guide = a.obj("NSLayoutGuide", ["NSObject"], NSFrame=a.add("{{0, 0}, {0, 0}}"))
+    guide = a.obj("NSLayoutGuide", ["NSObject"], NSFrame=a.add("{{0, 0}, {0, 0}}"),
+                  NSLayoutGuideIdentifier=a.add("GuideIdentifier"))
     child = a.obj("NSView", RESPONDER, NSFrame=a.add("{{0, 0}, {10, 10}}"), NSDoNotTranslateAutoresizingMask=True)
     parent = a.add(None)
     constraints = [

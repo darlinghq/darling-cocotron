@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
     NSLayoutGuide *guide = [guides count] == 1 ? [guides objectAtIndex: 0] : nil;
     expect(guide != nil, "the archived layout guide is one of the view's layout guides");
     expect([guide owningView] == parent, "the guide's owning view is the view it was archived under");
+    expect([[guide identifier] isEqual: @"GuideIdentifier"], "the guide keeps its archived identifier");
 
     NSString *raised = nil;
     @try {
