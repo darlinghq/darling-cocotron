@@ -186,6 +186,11 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
            (_level > kCGNormalWindowLevel && _level < kCGMainMenuWindowLevel);
 }
 
+// A modal dialog or sheet: the level of the Window Manager's modal classes.
+- (BOOL) isModalLevel {
+    return _level >= kCGModalPanelWindowLevel && _level < kCGMainMenuWindowLevel;
+}
+
 - (BOOL) isDocumentLike {
     return _role == CGSWaylandRoleToplevel && ![self isFloating];
 }
@@ -198,6 +203,9 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 - (CGSWindowWayland *) windowToAttachTo: (BOOL) allowBar {
     CGSWindowWayland *bar = nil, *active = nil, *any = nil, *under = nil, *underActive = nil;
     BOOL popup = _level > kCGMainMenuWindowLevel;
+    // A modal dialog or sheet is in front of every window of the program, the floating ones too, so it belongs to
+    // the window the user works in whatever its kind, and not to a document window below a floating one.
+    BOOL modal = [self isModalLevel];
     NSArray *windows = [_waylandConnection copyAllWindows];
     for (CGSWindow *candidate in windows) {
         CGSWindowWayland *window = (CGSWindowWayland *) candidate;
@@ -212,7 +220,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                 if (window->_activated)
                     underActive = window;
             }
-            if (![window isFloating]) {
+            if (![window isFloating] || (modal && ![window isModalLevel])) {
                 if (window->_activated)
                     active = window;
                 any = window;
@@ -1794,6 +1802,13 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
             NSArray *windows = [_waylandConnection copyAllWindows];
             for (CGSWindowWayland *window in windows)
                 if (window != self && !window->_ui && window->_role == CGSWaylandRoleToplevel)
+                    [window updateLevelParent];
+            [windows release];
+        } else if (![self isModalLevel]) {
+            // A modal dialog that was shown before the floating window it now belongs to gets that parent too.
+            NSArray *windows = [_waylandConnection copyAllWindows];
+            for (CGSWindowWayland *window in windows)
+                if (window != self && !window->_ui && window->_role == CGSWaylandRoleToplevel && [window isModalLevel])
                     [window updateLevelParent];
             [windows release];
         }
