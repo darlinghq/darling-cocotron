@@ -178,8 +178,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) awakeFromNib {
     if (![self automaticallyPreparesContent])
         return;
-    // GUESS: the content of a bound controller comes from the binding (nibs connect bindings before awakeFromNib),
-    // so neither prepareContent nor the fetch replaces it. Apple does not document when awakeFromNib skips preparing.
+    // Observed on macOS 26.1: awakeFromNib leaves the content of a bound controller as the binding set it (nibs
+    // connect bindings before awakeFromNib), with or without a context. GUESS: the test is the binding, not content.
     if ([self infoForBinding: NSContentBinding] != nil || [self infoForBinding: NSContentArrayBinding] != nil ||
         [self infoForBinding: NSContentObjectBinding] != nil || [self infoForBinding: NSContentSetBinding] != nil)
         return;
