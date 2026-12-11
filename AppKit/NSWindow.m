@@ -5031,6 +5031,13 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
            (owner != nil && [owner _hasActiveAppearanceIgnoringKeyFocus]);
 }
 
+// QUIRK: SwiftUI's NSHostingView sends this when it infers its environment. Not in the public headers; found
+// from an unrecognized selector exception, so the meaning is inferred from the name: the window draws as the
+// main window, i.e. it is the main window of an active application.
+- (BOOL) hasMainAppearance {
+    return [NSApp isActive] && [self isMainWindow];
+}
+
 - (void) _setVisible: (BOOL) visible {
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;

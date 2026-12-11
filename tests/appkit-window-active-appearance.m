@@ -3,7 +3,7 @@
 // Xcode sends the private -[NSWindow _hasActiveAppearanceIgnoringKeyFocus] to its windows (seen as an
 // unrecognized selector, darlinghq/darling#1733). The meaning is inferred from the name: the window draws
 // as active when the application is active and the window is main, or a sheet or child of the main window,
-// whether or not it is key. Needs no window server: the application and the window relations are stubbed.
+// whether or not it is key. -hasMainAppearance (same source) is true for the main window of an active application. Needs no window server: the application and the window relations are stubbed.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -46,9 +46,15 @@ int main(void) {
         BOOL (*has)(id, SEL) = (BOOL (*)(id, SEL)) [w methodForSelector: sel];
         if (has == NULL) return 1;
 
+        SEL mainSel = NSSelectorFromString(@"hasMainAppearance");
+        CHECK([w respondsToSelector: mainSel]);
+        BOOL (*hasMain)(id, SEL) = (BOOL (*)(id, SEL)) [w methodForSelector: mainSel];
+
         appActive = YES;
         w->main = YES; w->key = NO;
         CHECK(has(w, sel));       // main, not key: still active
+        CHECK(hasMain(w, mainSel));
+        CHECK(!hasMain(child, mainSel));   // only the main window itself
         CHECK(has(child, sel));   // child of the main window
         CHECK(has(sheet, sel));   // sheet of the main window
         CHECK(has(grandchild, sel));
@@ -63,6 +69,7 @@ int main(void) {
         appActive = NO;
         w->main = YES;
         CHECK(!has(w, sel));      // inactive application
+        CHECK(!hasMain(w, mainSel));
         CHECK(!has(child, sel));
     }
     if (failures) return 1;
