@@ -37,6 +37,7 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
         id _unmatchedObject;                 // the bound selectedObject it stands for
         NSMutableArray *_selectionBindings;  // names of the selection bindings, in the order they were made
         NSInteger _boundChangeDepth;         // above zero while a binding is changing the items or the selection
+        NSInteger _sizingBehavior;
     NS_EXTRA_IVARS_END(NSPopUpButton)
 }
 - (instancetype) initWithFrame: (NSRect) frame pullsDown: (BOOL) pullsDown;

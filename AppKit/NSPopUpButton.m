@@ -33,7 +33,16 @@ NSString *const NSPopUpButtonWillPopUpNotification =
 static NSString *const NSPopUpButtonBindingObservationContext =
         @"NSPopUpButtonBindingObservationContext";
 
+// QUIRK: -setSizingBehavior: is sent by SwiftUI's popup button adaptor but is in no public header. The name
+// is from runtime observation and the semantics are inferred: how the button sizes itself. It is stored for
+// the getter only; Darling sizes the button the one way. Test: tests/appkit-popup-button-sizing-behavior.m
+@interface NSPopUpButton ()
+@property NSInteger sizingBehavior;
+@end
+
 @implementation NSPopUpButton
+
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInteger, sizingBehavior, setSizingBehavior:)
 
 + (Class) cellClass {
     return [NSPopUpButtonCell class];
