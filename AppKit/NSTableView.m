@@ -731,30 +731,31 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return rect;
 }
 
+// A row counts once the rect reaches 1 pt into it (macOS 26.1 probes p13, p15: 0.5 pt excludes, 1.0 pt includes).
 - (NSRange) rowsInRect: (NSRect) rect {
-    NSRange range = NSMakeRange(0, 0);
     NSInteger numberOfRows = [self numberOfRows];
-    NSInteger i;
-    CGFloat height = 0.;
+    NSInteger i, first = -1, last = -1;
+    CGFloat top = 0., maxY = rect.origin.y + rect.size.height;
+    CGFloat firstY = MAX(rect.origin.y, 0.), lastY = MAX(maxY - 1., 0.);
+
+    if (rect.size.height <= 0. || maxY <= 0.)
+        return NSMakeRange(0, 0);
 
     for (i = 0; i < numberOfRows; i++) {
-        CGFloat step = rowHeightAtIndex(self, i) + _intercellSpacing.height;
-        if (height + step > rect.origin.y)
+        top += rowHeightAtIndex(self, i) + _intercellSpacing.height;
+        if (first < 0 && firstY < top)
+            first = i;
+        if (last < 0 && lastY < top)
+            last = i;
+        if (first >= 0 && last >= 0)
             break;
-        height += step;
-    }
-    if (i < numberOfRows) {
-        CGFloat maxY = rect.origin.y + rect.size.height;
-        if (height >= maxY)
-            return range;
-        range.location = i;
-
-        for (; i < numberOfRows && height < maxY; i++)
-            height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
-        range.length = i - range.location;
     }
 
-    return range; // returns 0,0 if not found, not NSNotFound
+    if (first < 0)
+        return NSMakeRange(0, 0); // returns 0,0 if not found, not NSNotFound
+    if (last < 0)
+        last = numberOfRows - 1;
+    return NSMakeRange(first, MAX(last - first + 1, 0));
 }
 
 // The columns that the rect touches, as one range: it starts at the first column that is not hidden and ends
@@ -2043,7 +2044,8 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
         fillBackgroundRect([rowColors objectAtIndex: 0], clipRect);
     } else {
         NSInteger numberOfRows = [self numberOfRows];
-        NSRange rangeOfRows = [self rowsInRect: clipRect];
+        // Integral: rowsInRect: skips a sliver under 1 pt, which painting must still cover
+        NSRange rangeOfRows = [self rowsInRect: NSIntegralRect(clipRect)];
         NSInteger i;
 
         for (i = rangeOfRows.location; i < NSMaxRange(rangeOfRows); i++) {
@@ -2107,7 +2109,8 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
     if ((NS_EXTRA(NSTableView, self)->_gridStyleMask & NSTableViewSolidHorizontalGridLineMask) ==
         NSTableViewSolidHorizontalGridLineMask) {
-        NSRange rangeOfRows = [self rowsInRect: clipRect];
+        // Integral: rowsInRect: skips a sliver under 1 pt, which painting must still cover
+        NSRange rangeOfRows = [self rowsInRect: NSIntegralRect(clipRect)];
         n = rangeOfRows.location + rangeOfRows.length;
         y = -0.5;
         for (i = rangeOfRows.location; i < n; i++) {
@@ -2487,7 +2490,8 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     if (numberOfRows > 0) {
         [self highlightSelectionInClipRect: clipRect];
 
-        visibleRows = [self rowsInRect: clipRect];
+        // Integral: rowsInRect: skips a sliver under 1 pt, which painting must still cover
+        visibleRows = [self rowsInRect: NSIntegralRect(clipRect)];
         if (visibleRows.length > 0) {
             drawThisRow = visibleRows.location;
 
@@ -2501,7 +2505,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
     if ([self _delegateMakesCellViews]) {
         // Views of rows that are no longer visible leave the table for the reuse queue
-        [self _recycleCellViewsOutsideRows: [self rowsInRect: [self visibleRect]]];
+        [self _recycleCellViewsOutsideRows: [self rowsInRect: NSIntegralRect([self visibleRect])]];
     } else if ([_delegate respondsToSelector: @selector(tableView:toolTipForCell:rect:tableColumn:row:mouseLocation:)]) {
         [self _updateToolTipAreas];
     }
@@ -3379,7 +3383,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // Every visible cell of a cell-based table gets a tool tip area, which is
 // rebuilt when the visible cells change.
 - (void) _updateToolTipAreas {
-    NSRect visible = [self visibleRect];
+    NSRect visible = NSIntegralRect([self visibleRect]);
     NSRange rows = [self rowsInRect: visible], columns = [self columnsInRect: visible];
     CGFloat widths = 0;
 
