@@ -1617,6 +1617,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                     format: @"Failed to allocate row heights for %ld rows.",
                             (long) numberOfRows];
     NS_EXTRA(NSTableView, self)->_rowHeights = resized;
+    // The cache holds one height for every row; rows it did not hold before start at the standard height (the cache
+    // count was never raised, so rowHeightAtIndex() ignored the heights the delegate gave).
+    for (NSInteger i = NS_EXTRA(NSTableView, self)->_rowHeightsCount; i < numberOfRows; i++)
+        NS_EXTRA(NSTableView, self)->_rowHeights[i] = [self _effectiveRowHeight];
+    NS_EXTRA(NSTableView, self)->_rowHeightsCount = numberOfRows;
 
     row = first;
     if (_delegate != nil && [_delegate respondsToSelector: @selector
