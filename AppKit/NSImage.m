@@ -540,6 +540,9 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         // The size is stored when it is not the one of the representations
         if (!NSEqualSizes(_size, NSZeroSize))
             [coder encodeSize: _size forKey: @"NSImageExplicitSize"];
+        // Private key (ours, not an Apple archive key): keeps -_isSymbolImage across a round trip.
+        if (NS_EXTRA(NSImage, self)->_symbolName != nil)
+            [coder encodeObject: NS_EXTRA(NSImage, self)->_symbolName forKey: @"DarlingSymbolName"];
         return;
     }
     NSUnimplementedMethod();
@@ -582,6 +585,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         [NS_EXTRA(NSImage, self)->_representations addObjectsFromArray: reps];
         if ([keyed containsValueForKey: @"NSImageExplicitSize"])
             _size = [keyed decodeSizeForKey: @"NSImageExplicitSize"];
+        if ([keyed containsValueForKey: @"DarlingSymbolName"])
+            NS_EXTRA(NSImage, self)->_symbolName = [[keyed decodeObjectOfClass: [NSString class] forKey: @"DarlingSymbolName"] copy];
     } else {
         NSInteger version = [coder versionForClassName: @"NSImage"];
 
@@ -2579,8 +2584,25 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     return nil;
 }
 
+// Private spelling of imageWithSystemSymbolName:accessibilityDescription: (selector observed in a runtime
+// exception raised by an application's menu builder); same lookup, nil for a name that is not a symbol.
+// Test: tests/appkit-private-system-symbol-image.m
++ (instancetype) imageWithPrivateSystemSymbolName: (NSString *) name
+                         accessibilityDescription: (NSString *) description
+{
+    return [self imageWithSystemSymbolName: name accessibilityDescription: description];
+}
+
 + (instancetype) _imageWithSystemSymbolName: (NSString *) name {
     return [self imageWithSystemSymbolName: name accessibilityDescription: nil];
+}
+
+// Private: YES for an image made from a symbol name (system symbol or catalog symbol), NO otherwise.
+// Selector observed in a runtime exception; semantics follow its name only.
+// Test: tests/appkit-nsimage-is-symbol-image.m
+- (BOOL) _isSymbolImage
+{
+    return NS_EXTRA(NSImage, self)->_symbolName != nil;
 }
 
 - (NSImage *) imageWithSymbolConfiguration:
