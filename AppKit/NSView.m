@@ -1300,6 +1300,18 @@ static inline void buildTransformsIfNeeded(NSView *self) {
     NS_EXTRA(NSView, self)->_semanticContext = context;
 }
 
+// QUIRK: SwiftUI's NSHostingView sends this while inferring its environment. The selector came from a
+// runtime exception and the meaning is inferred from the name: -_semanticContext does not inherit, so the
+// effective value is the view's own when set, else the nearest ancestor's, else 0.
+- (NSInteger) _effectiveSemanticContext {
+    for (NSView *view = self; view != nil; view = view->_superview) {
+        NSInteger context = [view _semanticContext];
+        if (context != 0)
+            return context;
+    }
+    return 0;
+}
+
 - (BOOL) _drawnByAncestor {
     for (NSView *view = _superview; view != nil; view = view->_superview)
         if (NS_EXTRA(NSView, view)->_drawsOwnDescendants)
