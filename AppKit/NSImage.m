@@ -2592,6 +2592,14 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     return [self imageWithSystemSymbolName: name accessibilityDescription: nil];
 }
 
+// Private: YES for an image made from a symbol name (system symbol or catalog symbol), NO otherwise.
+// Selector observed in a runtime exception; semantics follow its name only.
+// Test: tests/appkit-nsimage-is-symbol-image.m
+- (BOOL) _isSymbolImage
+{
+    return NS_EXTRA(NSImage, self)->_symbolName != nil;
+}
+
 - (NSImage *) imageWithSymbolConfiguration:
         (NSImageSymbolConfiguration *) configuration
 {
