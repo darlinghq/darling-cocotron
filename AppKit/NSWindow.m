@@ -5017,36 +5017,70 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_isActive;
 }
 
+// Walks the parent and sheet-owner relations upward from a window (itself included) and answers whether any
+// window on the way is main. Iterative with a visited list and a depth cap: addChildWindow: only rejects
+// child == self, so the relations can form a cycle.
+static BOOL windowOrOwnerIsMain(NSWindow *start) {
+    enum { Cap = 32 };
+    NSWindow *pending[Cap], *seen[Cap];
+    int npending = 0, nseen = 0;
+    pending[npending++] = start;
+    while (npending > 0) {
+        NSWindow *w = pending[--npending];
+        BOOL visited = NO;
+        for (int i = 0; i < nseen; i++)
+            if (seen[i] == w) visited = YES;
+        if (visited || nseen == Cap)
+            continue;
+        seen[nseen++] = w;
+        if ([w isMainWindow])
+            return YES;
+        NSWindow *relatives[2] = { [w parentWindow], [w sheetParent] };
+        for (int i = 0; i < 2; i++)
+            if (relatives[i] != nil && npending < Cap)
+                pending[npending++] = relatives[i];
+    }
+    return NO;
+}
+
 // QUIRK: SwiftUI/AppKit-based clients (Xcode's window chrome) send this selector; it was found from an
 // unrecognized selector exception, so the meaning is inferred from the name: the window draws as active
 // when the application is active and the window is main, or is a sheet or child window of one that is,
 // whether or not it is the key window.
 - (BOOL) _hasActiveAppearanceIgnoringKeyFocus {
-    if (![NSApp isActive])
-        return NO;
-    if ([self isMainWindow])
-        return YES;
-    NSWindow *parent = [self parentWindow], *owner = [self sheetParent];
-    return (parent != nil && [parent _hasActiveAppearanceIgnoringKeyFocus]) ||
-           (owner != nil && [owner _hasActiveAppearanceIgnoringKeyFocus]);
+    return [NSApp isActive] && windowOrOwnerIsMain(self);
 }
 
 // QUIRK: SwiftUI's NSHostingView sends this when it infers its environment. Not in the public headers; found
 // from an unrecognized selector exception, so the meaning is inferred from the name: the window draws as the
-// main window, i.e. it is the main window of an active application.
+// main window, i.e. the main window of an active application or a sheet or child window of it (the same owner
+// walk as -_hasActiveAppearanceIgnoringKeyFocus).
 - (BOOL) hasMainAppearance {
-    return [NSApp isActive] && [self isMainWindow];
+    return [self _hasActiveAppearanceIgnoringKeyFocus];
 }
 
 // QUIRK: sent by SwiftUI's NSHostingView next to -hasMainAppearance; same provenance, inferred meaning: the
-// key window of an active application.
+// key window of an active application, or a window whose attached sheet or child window is key (the sheet
+// has the keyboard focus while its owner stays drawn as key).
 - (BOOL) hasKeyAppearance {
-    return [NSApp isActive] && [self isKeyWindow];
+    if (![NSApp isActive])
+        return NO;
+    if ([self isKeyWindow])
+        return YES;
+    NSWindow *sheet = [self attachedSheet];
+    if (sheet != nil && [sheet isKeyWindow])
+        return YES;
+    for (NSWindow *child in [self childWindows])
+        if ([child isKeyWindow])
+            return YES;
+    return NO;
 }
 
 // QUIRK: sent by SwiftUI's NSHostingView while inferring its environment. The selector came from a runtime
 // exception and nothing but its name is known: presumably whether the window lets any responder, even one that
 // refuses first-responder status, take focus. NO keeps the documented behavior (-acceptsFirstResponder decides).
+// The other reading to revisit if focus misbehaves: Full Keyboard Access (-[NSApplication
+// isFullKeyboardAccessEnabled], NSApplication.m), where any control may take focus.
 - (BOOL) _allowsAnyValidResponder {
     return NO;
 }

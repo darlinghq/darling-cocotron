@@ -3,7 +3,10 @@
 // Xcode sends the private -[NSWindow _hasActiveAppearanceIgnoringKeyFocus] to its windows (seen as an
 // unrecognized selector, darlinghq/darling#1733). The meaning is inferred from the name: the window draws
 // as active when the application is active and the window is main, or a sheet or child of the main window,
-// whether or not it is key. -hasMainAppearance (same source) is true for the main window of an active application, -hasKeyAppearance for its key window. Needs no window server: the application and the window relations are stubbed.
+// whether or not it is key. -hasMainAppearance (same source) answers the same for the main window and its
+// sheets and children, -hasKeyAppearance is true for the key window of an active application and for the
+// owner of a key sheet or child window. Parent and sheet cycles must terminate.
+// Needs no window server: the application and the window relations are stubbed.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -21,7 +24,8 @@ static BOOL appActive;
 @interface FakeWindow : NSWindow {
 @public
     BOOL main, key;
-    NSWindow *parent, *sheetOwner;
+    NSWindow *parent, *sheetOwner, *sheet;
+    NSArray *children;
 }
 @end
 @implementation FakeWindow
@@ -29,6 +33,8 @@ static BOOL appActive;
 - (BOOL) isKeyWindow { return key; }
 - (NSWindow *) parentWindow { return parent; }
 - (NSWindow *) sheetParent { return sheetOwner; }
+- (NSWindow *) attachedSheet { return sheet; }
+- (NSArray *) childWindows { return children; }
 @end
 
 int main(void) {
@@ -63,7 +69,10 @@ int main(void) {
         w->main = YES; w->key = NO;
         CHECK(has(w, sel));       // main, not key: still active
         CHECK(hasMain(w, mainSel));
-        CHECK(!hasMain(child, mainSel));   // only the main window itself
+        CHECK(hasMain(child, mainSel));    // child, sheet and descendants of the main window
+        CHECK(hasMain(sheet, mainSel));
+        CHECK(hasMain(grandchild, mainSel));
+        CHECK(!hasMain(orphan, mainSel));
         CHECK(!hasKey(w, keySel));         // main but not key
         CHECK(has(child, sel));   // child of the main window
         CHECK(has(sheet, sel));   // sheet of the main window
@@ -73,11 +82,22 @@ int main(void) {
         w->main = NO; w->key = YES;
         CHECK(hasKey(w, keySel));
         CHECK(!hasKey(child, keySel));
+        w->key = NO; sheet->key = YES; w->sheet = sheet;
+        CHECK(hasKey(w, keySel));          // owner of a key sheet
+        CHECK(hasKey(sheet, keySel));
+        sheet->key = NO; child->key = YES; w->children = @[child];
+        CHECK(hasKey(w, keySel));          // owner of a key child window
+        child->key = NO; w->sheet = nil; w->children = nil; w->key = YES;
         CHECK(!has(w, sel));      // key but not main
         CHECK(!has(child, sel));
         CHECK(!has(sheet, sel));
         CHECK(!has(grandchild, sel));
         CHECK(!has(both, sel));
+        FakeWindow *loopA = [FakeWindow alloc], *loopB = [FakeWindow alloc];
+        loopA->parent = loopB; loopB->parent = loopA; loopA->sheetOwner = loopB;
+        CHECK(!has(loopA, sel));           // cycle terminates and finds no main window
+        loopB->main = YES;
+        CHECK(has(loopA, sel));
         appActive = NO;
         w->main = YES;
         CHECK(!has(w, sel));      // inactive application
