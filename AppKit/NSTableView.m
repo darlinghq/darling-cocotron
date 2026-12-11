@@ -3984,6 +3984,28 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 
 @end
 
+@implementation NSTableView (NSTableViewSwiftUISupport)
+
+// QUIRK: -_totalHeightOfTableView and -_styleData are sent by SwiftUI's outline list view (an NSOutlineView
+// subclass) to size itself, but are in no public header. The names are from runtime observation and the
+// meanings are inferred: the height of all rows, and an opaque style record. The height is the sum of the
+// row heights and the intercell spacing, which is what -rectOfRow: lays out; the style record is nil.
+// Test: tests/appkit-table-view-total-height.m
+- (CGFloat) _totalHeightOfTableView {
+    CGFloat height = 0.;
+    NSInteger rows = [self numberOfRows];
+
+    for (NSInteger i = 0; i < rows; i++)
+        height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
+    return height;
+}
+
+- (id) _styleData {
+    return nil;
+}
+
+@end
+
 @implementation NSTableView (Bindings)
 
 @end
