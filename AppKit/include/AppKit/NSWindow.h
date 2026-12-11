@@ -423,6 +423,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSWindowTabGroup *_tabGroup;
         // Views that told the window where their scrolled content is (SPI).
         NSMutableSet *_separatorTrackingAdapters;
+        // Set by the private -_setFullScreenPresentationOptions:; zero by default.
+        NSApplicationPresentationOptions _fullScreenPresentationOptions;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 

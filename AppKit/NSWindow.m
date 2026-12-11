@@ -3164,6 +3164,18 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) _setKeyViewLoopNeedsRecalc: (BOOL) needsRecalc {
 }
 
+// QUIRK: sent to Xcode's Welcome and other windows while they are shown. The selector names came from runtime
+// observation and the meanings are inferred from the names; no vendor code was read. Darling's focus handling is the
+// classic key view loop, so the window does not use a separate focus system, and key view redirection is not
+// disabled (the default).
+- (BOOL) _wantsFocusSystem {
+    return NO;
+}
+
+- (BOOL) _keyViewRedirectionDisabled {
+    return NO;
+}
+
 - (void) _flushKeyViewLoop {
     if (!NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
         return;
@@ -5015,6 +5027,27 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (BOOL) _isActive {
     return NS_EXTRA(NSWindow, self)->_isActive;
+}
+
+// QUIRK: sent to Xcode's workspace window while it is shown. The selector names came from runtime observation and the
+// meanings are inferred from the names; no vendor code was read. The full screen presentation options are kept as set
+// (zero by default); the other three are accepted and ignored because Darling has no full height sidebars, content
+// separators or titlebar accessory layout to configure.
+- (NSApplicationPresentationOptions) _fullScreenPresentationOptions {
+    return NS_EXTRA(NSWindow, self)->_fullScreenPresentationOptions;
+}
+
+- (void) _setFullScreenPresentationOptions: (NSApplicationPresentationOptions) options {
+    NS_EXTRA(NSWindow, self)->_fullScreenPresentationOptions = options;
+}
+
+- (void) _setTabbedFullHeightSidebarsAreIndependent: (BOOL) independent {
+}
+
+- (void) setShowsContentSeparator: (BOOL) shows forEdge: (NSRectEdge) edge {
+}
+
+- (void) setPrefersFullWidthTitlebarWhenAccessoriesVisible: (BOOL) prefers {
 }
 
 - (void) _setVisible: (BOOL) visible {
