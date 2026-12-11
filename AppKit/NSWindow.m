@@ -5017,6 +5017,41 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_isActive;
 }
 
+// QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it
+// infers its environment. They are not in the public headers; their answers were read from macOS 26.7.3 (black-box
+// observation, evidence tier 2) over these window states: key and main; key only (a panel, a window made key
+// beside the main one); main only (the owner of a sheet, a window made main with makeMainWindow while another is
+// key); a sheet and its owner; a child window and its parent; unrelated windows; hidden windows. A window that is
+// key counts as key, a window that is main but not key counts as main, and a window is active when it is either.
+// Sheets, child windows and parents get no appearance from their relatives: only the window's own main and key
+// state matters. Not observed: an inactive application. Test: tests/appkit-window-active-appearance.m
+- (BOOL) _hasActiveAppearanceIgnoringKeyFocus {
+    return [self isMainWindow] || [self isKeyWindow];
+}
+
+- (BOOL) hasMainAppearance {
+    return [self isMainWindow] && ![self isKeyWindow];
+}
+
+- (BOOL) hasKeyAppearance {
+    return [self isKeyWindow];
+}
+
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. It answered NO in every window
+// state probed on macOS 26.7.3 (key, main, panel, sheet, child window, borderless, hidden; black-box observation,
+// evidence tier 2). NO also keeps the documented behavior: -acceptsFirstResponder decides.
+// Test: tests/appkit-window-active-appearance.m
+- (BOOL) _allowsAnyValidResponder {
+    return NO;
+}
+
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. NO in every window state probed
+// on macOS 26.7.3 (black-box observation, evidence tier 2); Darling has no window sharing.
+// Test: tests/appkit-window-shows-sharing-titlebar-button.m
+- (BOOL) showsWindowSharingTitlebarButton {
+    return NO;
+}
+
 - (void) _setVisible: (BOOL) visible {
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;
