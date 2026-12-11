@@ -1312,6 +1312,28 @@ static inline void buildTransformsIfNeeded(NSView *self) {
     return 0;
 }
 
+// QUIRK: the four selectors below are sent by SwiftUI's NSHostingView while inferring its environment. They
+// came from runtime exceptions and the meanings are inferred from the names only. Darling draws no glass or
+// Solarium (Liquid Glass) appearance and has no vibrancy styles, so each answers the neutral value, 0 or NO.
+// -_vibrantBlendingStyleForSubtree: the public SDK AppKit.tbd (lines 5181-5182) exports a Swift property of
+// that name on NSGlassEffectView whose type is NSViewVibrantBlendingStyle. Nothing documents the enum values,
+// so the integer 0 is returned as the none/default value.
+- (NSInteger) _effectiveGlassMaterialContext {
+    return 0;
+}
+
+- (NSInteger) effectiveContentStyle {
+    return 0;
+}
+
+- (NSInteger) _vibrantBlendingStyleForSubtree {
+    return 0;
+}
+
+- (BOOL) _hasSolariumAppearance {
+    return NO;
+}
+
 - (BOOL) _drawnByAncestor {
     for (NSView *view = _superview; view != nil; view = view->_superview)
         if (NS_EXTRA(NSView, view)->_drawsOwnDescendants)
