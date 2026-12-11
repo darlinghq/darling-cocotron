@@ -990,6 +990,19 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
     return nil;
 }
 
+// Documented as "whether your application should suppress HDR content based on established policy"
+// (https://developer.apple.com/documentation/appkit/nsapplication/applicationshouldsuppresshighdynamicrangecontent).
+// Darling has no HDR display and posts no begin/end suppression notification, so the policy never asks for it.
+- (BOOL) applicationShouldSuppressHighDynamicRangeContent {
+    return NO;
+}
+
+// QUIRK: SwiftUI's environment setup sends this shorter, undocumented name to the application (seen at run time
+// on Xcode's IDEApplication, darlinghq/darling#1733); it is taken to mean the documented property.
+- (BOOL) applicationShouldSuppressHDRContent {
+    return [self applicationShouldSuppressHighDynamicRangeContent];
+}
+
 - (BOOL) isActiveExcludingWindow: (NSWindow *) exclude {
     int count = [_windows count];
 
