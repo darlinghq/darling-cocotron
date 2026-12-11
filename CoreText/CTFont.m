@@ -404,6 +404,17 @@ static CTFontRef copyBestFontInFamilyWithFallbacks(CTFontRef base, CGFloat size,
 // kCTFontTraitsAttribute, kCTFontCSSWeightAttribute, kCTFontCSSWidthAttribute, and
 // kCTFontStyleNameAttribute. Returns an owned font (or CFRetain(base) when nothing
 // better is needed or found).
+// Reads a trait number that holds a double. CFNumberGetValue() reports a lossy conversion as failure, which a 32-bit CGFloat
+// (a float) makes of nearly every fraction, so the value is read as a double and narrowed.
+static BOOL CFNumberGetValueAsCGFloat(CFNumberRef number, CGFloat *out)
+{
+    double value = 0;
+    if (!CFNumberGetValue(number, kCFNumberDoubleType, &value) || value != value)
+        return NO;
+    *out = (CGFloat) value;
+    return YES;
+}
+
 // QUIRK: asking a family for a slant trait gives its italic face when the requested slant is nearer to the
 // italic face's slant than to zero, so the boundary is half of the italic face's slant trait (Helvetica 0.034,
 // Times 0.045, Menlo 0.031, Verdana 0.037, Avenir 0.023 on both macOS 26.7.3 and 10.14.4, probed with slant
@@ -480,17 +491,17 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
         }
         num = CFDictionaryGetValue(traits, kCTFontWeightTrait);
         if (num != NULL && CFGetTypeID(num) == CFNumberGetTypeID()) {
-            if (CFNumberGetValue(num, kCFNumberCGFloatType, &weight) && weight == weight)
+            if (CFNumberGetValueAsCGFloat(num, &weight))
                 hasWeight = YES;
         }
         num = CFDictionaryGetValue(traits, kCTFontSlantTrait);
         if (num != NULL && CFGetTypeID(num) == CFNumberGetTypeID()) {
-            if (CFNumberGetValue(num, kCFNumberCGFloatType, &slant) && slant == slant)
+            if (CFNumberGetValueAsCGFloat(num, &slant))
                 hasSlant = YES;
         }
         num = CFDictionaryGetValue(traits, kCTFontWidthTrait);
         if (num != NULL && CFGetTypeID(num) == CFNumberGetTypeID()) {
-            if (CFNumberGetValue(num, kCFNumberCGFloatType, &width) && width == width)
+            if (CFNumberGetValueAsCGFloat(num, &width))
                 hasWidth = YES;
         }
         CFRelease(traits);
