@@ -220,7 +220,7 @@ set(AppKit_sources
 	NSController/NSArrayController.m
 	NSController/NSTreeController.m
 	NSController/NSDictionaryController.m
-	NSController/NSControllerMarker.m
+	NSController/NSBindingSelectionMarker.m
 	NSController/NSUserDefaultsControllerProxy.m
 	NSController/NSObservationProxy.m
 	NSController/NSObjectController.m

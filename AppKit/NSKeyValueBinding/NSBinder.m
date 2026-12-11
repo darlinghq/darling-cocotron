@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSBinder.h"
 #import "NSObject+BindingSupport.h"
 #import <AppKit/NSController.h>
+#import <AppKit/NSKeyValueBinding.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSEnumerator.h>
@@ -65,28 +66,35 @@ static void *NSBinderChangeContext;
             boolValue];
 }
 
-- (id) multipleValuesPlaceholder {
-    id ret = [_options objectForKey: NSMultipleValuesPlaceholderBindingOption];
+// An option on the binding wins; without one, the class-wide default registered with
+// +[NSBindingSelectionMarker setDefaultPlaceholder:forMarker:onClass:withBinding:] applies (nil marker: null).
+- (id) placeholderForOption: (NSString *) option marker: (NSBindingSelectionMarker *) marker {
+    id ret = [_options objectForKey: option];
 
-    // nil or whatever the was configured is fine
-
+    if (ret == nil && _source != nil && _binding != nil)
+        ret = [NSBindingSelectionMarker defaultPlaceholderForMarker: marker
+                                                            onClass: [_source class]
+                                                        withBinding: _binding];
     return ret;
+}
+
+- (id) multipleValuesPlaceholder {
+    return [self placeholderForOption: NSMultipleValuesPlaceholderBindingOption
+                               marker: [NSBindingSelectionMarker multipleValuesSelectionMarker]];
 }
 
 - (id) noSelectionPlaceholder {
-    id ret = [_options objectForKey: NSNoSelectionPlaceholderBindingOption];
+    return [self placeholderForOption: NSNoSelectionPlaceholderBindingOption
+                               marker: [NSBindingSelectionMarker noSelectionMarker]];
+}
 
-    // nil or whatever the was configured is fine
-
-    return ret;
+- (id) notApplicablePlaceholder {
+    return [self placeholderForOption: NSNotApplicablePlaceholderBindingOption
+                               marker: [NSBindingSelectionMarker notApplicableSelectionMarker]];
 }
 
 - (id) nullPlaceholder {
-    id ret = [_options objectForKey: NSNullPlaceholderBindingOption];
-
-    // nil or whatever the was configured is fine
-
-    return ret;
+    return [self placeholderForOption: NSNullPlaceholderBindingOption marker: nil];
 }
 
 - valueTransformer {

@@ -243,6 +243,9 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
             dstValue = [binder noSelectionPlaceholder];
             isEditable = NO;
             containsPlaceholder = isPlaceholder = YES;
+        } else if (dstValue == NSNotApplicableMarker && [binder notApplicablePlaceholder] != nil) {
+            dstValue = [binder notApplicablePlaceholder];
+            containsPlaceholder = isPlaceholder = YES;
         } else if (!dstValue || dstValue == [NSNull null]) {
             if ((dstValue = [binder nullPlaceholder]) != nil)
                 containsPlaceholder = isPlaceholder = YES;
