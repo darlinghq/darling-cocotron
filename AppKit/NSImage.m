@@ -718,6 +718,32 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
 }
 #endif /* __BLOCKS__ */
 
+// QUIRK: Xcode's DVTIcon creates menu images with this private initializer (darlinghq/darling#1733). The
+// argument is an IconServices ISIcon, which Darling cannot render, so it is never asked for an image. Observed
+// at run time: the argument is an ISBundleIcon with -url (NSURL, always Xcode.app) and -type (NSString, a UTI
+// such as com.apple.xcode.project). The workspace icon of that type stands in, else that of an existing file
+// URL; an icon with neither gives a blank image, as callers only need a non-nil image of a plausible size.
+- initWithISIcon: icon {
+    NSImage *stand = nil;
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+    if ([icon respondsToSelector: @selector(type)]) {
+        NSString *type = [icon performSelector: @selector(type)];
+        if ([type isKindOfClass: [NSString class]] && [type length] > 0)
+            stand = [workspace iconForFileType: type];
+    }
+    if (stand == nil && [icon respondsToSelector: @selector(url)]) {
+        NSURL *url = [icon performSelector: @selector(url)];
+        if ([url isKindOfClass: [NSURL class]] && [url isFileURL] &&
+            [[NSFileManager defaultManager] fileExistsAtPath: [url path]])
+            stand = [workspace iconForFile: [url path]];
+    }
+    if (stand != nil) {
+        [self release];
+        return [stand copy];
+    }
+    return [self initWithSize: NSMakeSize(32, 32)];
+}
+
 - initWithSize: (NSSize) size {
     _name = nil;
     _size = size;
