@@ -163,6 +163,10 @@ NSImageName const NSImageNameTouchBarAudioOutputMuteTemplate =
         @"NSTouchBarAudioOutputMuteTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeHighTemplate =
         @"NSTouchBarAudioOutputVolumeHighTemplate";
+// AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
+// macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
+NSImageName const NSImageNameAudioOutputVolumeHighTemplate =
+        @"NSAudioOutputVolumeHighTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeLowTemplate =
         @"NSTouchBarAudioOutputVolumeLowTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeMediumTemplate =
