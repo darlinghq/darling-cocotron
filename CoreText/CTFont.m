@@ -404,6 +404,38 @@ static CTFontRef copyBestFontInFamilyWithFallbacks(CTFontRef base, CGFloat size,
 // kCTFontTraitsAttribute, kCTFontCSSWeightAttribute, kCTFontCSSWidthAttribute, and
 // kCTFontStyleNameAttribute. Returns an owned font (or CFRetain(base) when nothing
 // better is needed or found).
+// QUIRK: asking a family for a slant trait gives its italic face when the requested slant is nearer to the
+// italic face's slant than to zero, so the boundary is half of the italic face's slant trait (Helvetica 0.034,
+// Times 0.045, Menlo 0.031, Verdana 0.037, Avenir 0.023 on both macOS 26.7.3 and 10.14.4, probed with slant
+// requests from 0 to 0.12; black-box observation, evidence tier 2). A family with no slanted face has no
+// boundary of its own; 1.5 degrees on the -angle/180 trait scale stands in. Test: tests/appkit-font-italic-angle.m
+static CGFloat slantThresholdForFamily(CFStringRef family)
+{
+    CGFloat italicSlant = 0;
+    CFArrayRef faces = copyInstalledFaceDescriptorsForFamily(family);
+    for (CFIndex i = 0; faces != NULL && i < CFArrayGetCount(faces); i++) {
+        CTFontDescriptorRef face = (CTFontDescriptorRef) CFArrayGetValueAtIndex(faces, i);
+        CFStringRef faceName = CTFontDescriptorCopyAttribute(face, kCTFontNameAttribute);
+        if (faceName == NULL)
+            continue;
+        CTFontRef candidate = CTFontCreateWithName(faceName, 12, NULL);
+        CFRelease(faceName);
+        if (candidate == NULL)
+            continue;
+        CFDictionaryRef traits = CTFontCopyTraits(candidate);
+        CFNumberRef number = traits != NULL ? (CFNumberRef) CFDictionaryGetValue(traits, kCTFontSlantTrait) : NULL;
+        double value = 0;
+        if (number != NULL && CFNumberGetValue(number, kCFNumberDoubleType, &value) && fabs(value) > italicSlant)
+            italicSlant = fabs(value);
+        if (traits != NULL)
+            CFRelease(traits);
+        CFRelease(candidate);
+    }
+    if (faces != NULL)
+        CFRelease(faces);
+    return italicSlant > 0 ? italicSlant / 2 : 1.5 / 180.0;
+}
+
 static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescriptorRef descriptor,
                                                   CFStringRef explicitFamily, CGFloat size,
                                                   const CGAffineTransform *matrix, BOOL hadExplicitName)
@@ -536,8 +568,8 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
     } else {
         if (hasSlant) {
             compared |= kCTFontTraitItalic;
-            // 1.5 degrees on the -angle/180 trait scale.
-            if (fabs(slant) > 1.5 / 180.0)
+            CFStringRef slantFamily = explicitFamily != NULL ? explicitFamily : resolvedFamily;
+            if (fabs(slant) > slantThresholdForFamily(slantFamily))
                 wanted |= kCTFontTraitItalic;
         } else {
             compared |= kCTFontTraitItalic;

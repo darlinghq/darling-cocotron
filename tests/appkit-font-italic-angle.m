@@ -138,6 +138,71 @@ static void checkFixture(const char *path) {
     free(copy);
 }
 
+// QUIRK test (CoreText/CTFont.m, slantThresholdForFamily): a request for a slant trait gives the italic face when it is
+// nearer to the italic face's slant than to zero (macOS 26.7.3 and 10.14.4: Helvetica switches at 0.034, half of its
+// italic face's 0.0667). For each installed family with an upright and a slanted face, 0.4 of the slanted face's
+// slant gives an upright font and 0.6 of it an italic one.
+static int checkSlantMatching(CFArrayRef descriptors) {
+    NSMutableDictionary *italicSlant = [NSMutableDictionary dictionary];
+    NSMutableSet *hasUpright = [NSMutableSet set];
+    CFIndex n = CFArrayGetCount(descriptors);
+    int tested = 0;
+
+    for (CFIndex i = 0; i < n; i++) {
+        CTFontDescriptorRef d = (CTFontDescriptorRef) CFArrayGetValueAtIndex(descriptors, i);
+        CFStringRef family = (CFStringRef) CTFontDescriptorCopyAttribute(d, kCTFontFamilyNameAttribute);
+        CFDictionaryRef traits = (CFDictionaryRef) CTFontDescriptorCopyAttribute(d, kCTFontTraitsAttribute);
+        BOOL found = NO;
+        double slant = slantFromTraits(traits, &found);
+        CTFontSymbolicTraits sym = 0;
+        CFNumberRef symNumber = traits != NULL ? (CFNumberRef) CFDictionaryGetValue(traits, kCTFontSymbolicTrait) : NULL;
+        if (symNumber != NULL) {
+            int value = 0;
+            CFNumberGetValue(symNumber, kCFNumberIntType, &value);
+            sym = (CTFontSymbolicTraits) value;
+        }
+        if (family != NULL && found) {
+            if (fabs(slant) < 1e-6 && !(sym & kCTFontTraitItalic) && !(sym & kCTFontTraitBold))
+                [hasUpright addObject: (NSString *) family];
+            else if (fabs(slant) > 0.05 && fabs(slant) < 0.2 && (sym & kCTFontTraitItalic) && !(sym & kCTFontTraitBold))
+                [italicSlant setObject: [NSNumber numberWithDouble: fabs(slant)] forKey: (NSString *) family];
+        }
+        if (traits != NULL)
+            CFRelease(traits);
+        if (family != NULL)
+            CFRelease(family);
+    }
+    for (NSString *family in italicSlant) {
+        if (![hasUpright containsObject: family] || tested >= 12)
+            continue;
+        double s = [[italicSlant objectForKey: family] doubleValue];
+        for (int below = 0; below < 2; below++) {
+            double requested = s * (below ? 0.4 : 0.6);
+            CFNumberRef slantNumber = CFNumberCreate(NULL, kCFNumberDoubleType, &requested);
+            CFMutableDictionaryRef traits = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFDictionarySetValue(traits, kCTFontSlantTrait, slantNumber);
+            CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFDictionarySetValue(attrs, kCTFontFamilyNameAttribute, family);
+            CFDictionarySetValue(attrs, kCTFontTraitsAttribute, traits);
+            CTFontDescriptorRef query = CTFontDescriptorCreateWithAttributes(attrs);
+            CTFontRef font = CTFontCreateWithFontDescriptor(query, 12.0, NULL);
+            BOOL italic = font != NULL && (CTFontGetSymbolicTraits(font) & kCTFontTraitItalic) != 0;
+            if (italic == (below != 0)) {
+                fprintf(stderr, "FAIL family %s, italic face slant %g, requested %g: italic=%d\n", [family UTF8String], s, requested, italic);
+                g_failures++;
+            }
+            if (font != NULL)
+                CFRelease(font);
+            CFRelease(query);
+            CFRelease(attrs);
+            CFRelease(traits);
+            CFRelease(slantNumber);
+        }
+        tested++;
+    }
+    return tested;
+}
+
 int main(int argc, char **argv) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     CTFontCollectionRef collection = CTFontCollectionCreateFromAvailableFonts(NULL);
@@ -239,8 +304,14 @@ int main(int argc, char **argv) {
     else
         printf("SKIP: no italic font installed (italic checks not exercised)\n");
 
-    if (descriptors != NULL)
+    if (descriptors != NULL) {
+        int matched = checkSlantMatching(descriptors);
+        if (matched == 0)
+            printf("SKIP: no family with an upright and an italic face (slant matching not exercised)\n");
+        else
+            printf("slant matching checked for %d families\n", matched);
         CFRelease(descriptors);
+    }
     if (collection != NULL)
         CFRelease(collection);
     [pool release];
