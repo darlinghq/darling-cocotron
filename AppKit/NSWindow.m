@@ -5029,6 +5029,27 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_isActive;
 }
 
+// QUIRK: sent to Xcode's workspace window while it is shown. The selector names came from runtime observation and the
+// meanings are inferred from the names; no vendor code was read. The full screen presentation options are kept as set
+// (zero by default); the other three are accepted and ignored because Darling has no full height sidebars, content
+// separators or titlebar accessory layout to configure.
+- (NSApplicationPresentationOptions) _fullScreenPresentationOptions {
+    return NS_EXTRA(NSWindow, self)->_fullScreenPresentationOptions;
+}
+
+- (void) _setFullScreenPresentationOptions: (NSApplicationPresentationOptions) options {
+    NS_EXTRA(NSWindow, self)->_fullScreenPresentationOptions = options;
+}
+
+- (void) _setTabbedFullHeightSidebarsAreIndependent: (BOOL) independent {
+}
+
+- (void) setShowsContentSeparator: (BOOL) shows forEdge: (NSRectEdge) edge {
+}
+
+- (void) setPrefersFullWidthTitlebarWhenAccessoriesVisible: (BOOL) prefers {
+}
+
 - (void) _setVisible: (BOOL) visible {
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;
