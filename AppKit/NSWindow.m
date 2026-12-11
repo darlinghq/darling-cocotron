@@ -3164,6 +3164,18 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) _setKeyViewLoopNeedsRecalc: (BOOL) needsRecalc {
 }
 
+// QUIRK: sent to Xcode's Welcome and other windows while they are shown. The selector names came from runtime
+// observation and the meanings are inferred from the names; no vendor code was read. Darling's focus handling is the
+// classic key view loop, so the window does not use a separate focus system, and key view redirection is not
+// disabled (the default).
+- (BOOL) _wantsFocusSystem {
+    return NO;
+}
+
+- (BOOL) _keyViewRedirectionDisabled {
+    return NO;
+}
+
 - (void) _flushKeyViewLoop {
     if (!NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
         return;
