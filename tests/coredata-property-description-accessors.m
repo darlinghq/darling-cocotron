@@ -25,6 +25,9 @@ int main(void) {
     @autoreleasepool {
         NSAttributeDescription *attribute = [[[NSAttributeDescription alloc] init] autorelease];
         [attribute setName:@"title"];
+        CHECK([attribute isOptional]);
+        [attribute setOptional:NO];
+        CHECK(![attribute isOptional]);
 
         /* nothing set yet. OBSERVED: an empty dictionary, not nil, and empty arrays */
         CHECK([attribute userInfo] != nil && [[attribute userInfo] count] == 0);
