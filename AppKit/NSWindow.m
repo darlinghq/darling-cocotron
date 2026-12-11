@@ -5017,10 +5017,11 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_isActive;
 }
 
-// Walks the parent and sheet-owner relations upward from a window (itself included) and answers whether any
-// window on the way is main. Iterative with a visited list and a depth cap: addChildWindow: only rejects
-// child == self, so the relations can form a cycle.
-static BOOL windowOrOwnerIsMain(NSWindow *start) {
+// Walks the window relations from a window (itself included): upward through parentWindow and sheetParent
+// looking for a main window, or downward through attachedSheet and childWindows looking for a key window.
+// Iterative with a visited list and a depth cap: addChildWindow: only rejects child == self, so the
+// relations can form a cycle.
+static BOOL windowRelationsMatch(NSWindow *start, BOOL downward) {
     enum { Cap = 32 };
     NSWindow *pending[Cap], *seen[Cap];
     int npending = 0, nseen = 0;
@@ -5033,12 +5034,24 @@ static BOOL windowOrOwnerIsMain(NSWindow *start) {
         if (visited || nseen == Cap)
             continue;
         seen[nseen++] = w;
-        if ([w isMainWindow])
+        if (downward ? [w isKeyWindow] : [w isMainWindow])
             return YES;
-        NSWindow *relatives[2] = { [w parentWindow], [w sheetParent] };
-        for (int i = 0; i < 2; i++)
-            if (relatives[i] != nil && npending < Cap)
-                pending[npending++] = relatives[i];
+        NSMutableArray *relatives = [NSMutableArray array];
+        if (downward) {
+            NSWindow *sheet = [w attachedSheet];
+            if (sheet != nil)
+                [relatives addObject: sheet];
+            [relatives addObjectsFromArray: [w childWindows]];
+        } else {
+            NSWindow *parent = [w parentWindow], *owner = [w sheetParent];
+            if (parent != nil)
+                [relatives addObject: parent];
+            if (owner != nil)
+                [relatives addObject: owner];
+        }
+        for (NSWindow *r in relatives)
+            if (npending < Cap)
+                pending[npending++] = r;
     }
     return NO;
 }
@@ -5048,7 +5061,7 @@ static BOOL windowOrOwnerIsMain(NSWindow *start) {
 // when the application is active and the window is main, or is a sheet or child window of one that is,
 // whether or not it is the key window.
 - (BOOL) _hasActiveAppearanceIgnoringKeyFocus {
-    return [NSApp isActive] && windowOrOwnerIsMain(self);
+    return [NSApp isActive] && windowRelationsMatch(self, NO);
 }
 
 // QUIRK: SwiftUI's NSHostingView sends this when it infers its environment. Not in the public headers; found
@@ -5060,20 +5073,10 @@ static BOOL windowOrOwnerIsMain(NSWindow *start) {
 }
 
 // QUIRK: sent by SwiftUI's NSHostingView next to -hasMainAppearance; same provenance, inferred meaning: the
-// key window of an active application, or a window whose attached sheet or child window is key (the sheet
-// has the keyboard focus while its owner stays drawn as key).
+// key window of an active application, or a window that owns the key window through its sheet and child
+// window chain (the sheet has the keyboard focus while its owner stays drawn as key).
 - (BOOL) hasKeyAppearance {
-    if (![NSApp isActive])
-        return NO;
-    if ([self isKeyWindow])
-        return YES;
-    NSWindow *sheet = [self attachedSheet];
-    if (sheet != nil && [sheet isKeyWindow])
-        return YES;
-    for (NSWindow *child in [self childWindows])
-        if ([child isKeyWindow])
-            return YES;
-    return NO;
+    return [NSApp isActive] && windowRelationsMatch(self, YES);
 }
 
 // QUIRK: sent by SwiftUI's NSHostingView while inferring its environment. The selector came from a runtime

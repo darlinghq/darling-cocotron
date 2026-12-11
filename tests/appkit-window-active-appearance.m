@@ -87,7 +87,10 @@ int main(void) {
         CHECK(hasKey(sheet, keySel));
         sheet->key = NO; child->key = YES; w->children = @[child];
         CHECK(hasKey(w, keySel));          // owner of a key child window
-        child->key = NO; w->sheet = nil; w->children = nil; w->key = YES;
+        child->key = NO; w->sheet = nil; child->sheet = sheet; sheet->key = YES;
+        CHECK(hasKey(w, keySel));          // key sheet of a child window: transitive
+        child->sheet = nil; sheet->key = NO;
+        w->sheet = nil; w->children = nil; w->key = YES;
         CHECK(!has(w, sel));      // key but not main
         CHECK(!has(child, sel));
         CHECK(!has(sheet, sel));
@@ -95,6 +98,8 @@ int main(void) {
         CHECK(!has(both, sel));
         FakeWindow *loopA = [FakeWindow alloc], *loopB = [FakeWindow alloc];
         loopA->parent = loopB; loopB->parent = loopA; loopA->sheetOwner = loopB;
+        loopA->sheet = loopB; loopB->children = @[loopA];
+        CHECK(!hasKey(loopA, keySel));     // downward cycle terminates too
         CHECK(!has(loopA, sel));           // cycle terminates and finds no main window
         loopB->main = YES;
         CHECK(has(loopA, sel));
