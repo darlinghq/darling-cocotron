@@ -3,6 +3,7 @@
 #import "KTCoreTextInternal.h"
 #import "CTFontSPI.h"
 #include <string.h>
+#include <math.h>
 #include <stdlib.h>
 
 static CFRange normalizedRange(CTRunRef run, CFRange range)
@@ -263,16 +264,53 @@ CGSize CTRunGetInitialAdvance(CTRunRef run)
 // Underline and strikethrough. Public semantics: the style is an NSUnderlineStyle value (CTStringAttributes.h: single 0x01,
 // thick 0x02, double 0x09, patterns 0x100 dot, 0x200 dash, 0x300 dash-dot, 0x400 dash-dot-dot); a missing or zero style
 // draws nothing. The underline is centred on the baseline plus CTFontGetUnderlinePosition with the font's underline
-// thickness (thick doubles it); the strikethrough is centred at half the x-height with the same thickness. The colour is the
-// line's own colour, else the run's colour, else the context's fill colour (what CTRunDraw draws the glyphs in).
-// The dash lengths and the gap of a double line are not documented: dashes and gaps are one or three line thicknesses,
-// and the gap between the two lines of a double is one thickness. Not drawn: by-word (NSUnderlineByWord) lines skip no
-// spaces, the whole range is drawn. AppKit has no line drawing to share (grep of
-// underlinePosition finds NSFont's accessor only). Test: coretext-run-draw-decorations.m
+// thickness T; the strikethrough is centred at half the x-height with the same thickness. The colour is the line's own
+// colour, else the run's colour, else the context's fill colour (what CTRunDraw draws the glyphs in).
+//
+// QUIRK: the shapes below are not documented. They were measured on macOS 26.7.3 by drawing runs of Helvetica at 20, 40
+// and 80 points into a bitmap and reading the pixels (black-box observation, evidence tier 2):
+//  - thick: height 2T; an underline keeps the top edge of the single line and grows downward, a strikethrough stays
+//    centred;
+//  - double: an underline is two lines of 0.75T with a gap of 0.75T, the first sharing the top edge of the single line; a
+//    strikethrough is two lines of T with a gap of T, centred on the single line's centre;
+//  - patterns use a unit U = round(T) (at least 1): dot 3U on, 3U off; dash 10U on, 5U off; dash-dot a dash, 3U off, a dot
+//    and 3U off; dash-dot-dot a dash, 3U off, two dots each followed by 3U off. Each period starts with its first "on"
+//    part at user-space x = 0 (a multiple of the period), not at the start of the line, so the same pattern shows through
+//    wherever a run starts; the line only shows the part of the pattern inside its extent;
+//  - by-word underlining (NSUnderlineByWord) draws the whole range.
+// Test: tests/coretext-run-draw-decorations.m
 enum { KTDecorationStyleMask = 0x0F, KTDecorationPatternMask = 0x700, KTDecorationDouble = 0x09, KTDecorationThick = 0x02 };
 
+// Fills the part of a line [x0, x1) x [bottom, bottom + height) that the pattern shows; the pattern repeats from x = 0 in
+// user space, `userOffset` being the user-space x of text x = 0.
+static void fillPattern(CGContextRef context, CGFloat x0, CGFloat x1, CGFloat bottom, CGFloat height,
+                        const CGFloat *segments, size_t segmentCount, CGFloat userOffset)
+{
+    if (segmentCount == 0) {
+        CGContextFillRect(context, CGRectMake(x0, bottom, x1 - x0, height));
+        return;
+    }
+    CGFloat period = 0;
+    for (size_t i = 0; i < segmentCount; i++)
+        period += segments[i];
+    CGFloat start = floor((x0 + userOffset) / period) * period - userOffset;
+    for (CGFloat periodStart = start; periodStart < x1; periodStart += period) {
+        CGFloat x = periodStart;
+        for (size_t i = 0; i < segmentCount && x < x1; i++) {
+            if (i % 2 == 0) {
+                CGFloat from = MAX(x, x0), to = MIN(x + segments[i], x1);
+                if (to > from)
+                    CGContextFillRect(context, CGRectMake(from, bottom, to - from, height));
+            }
+            x += segments[i];
+        }
+    }
+}
+
+// top: the top edge of the single line; centre: the single line's centre. Underlines pass isUnderline.
 static void drawDecoration(CGContextRef context, CFDictionaryRef attributes, CFStringRef styleKey, CFStringRef colorKey,
-                           CGColorRef defaultColor, CGFloat x0, CGFloat x1, CGFloat y, CGFloat thickness)
+                           CGColorRef defaultColor, CGFloat x0, CGFloat x1, CGFloat centre, CGFloat thickness,
+                           BOOL isUnderline, CGFloat userOffset)
 {
     CFTypeRef value = CFDictionaryGetValue(attributes, styleKey);
     if (value == NULL || ![(id)value respondsToSelector:@selector(longValue)])
@@ -281,38 +319,39 @@ static void drawDecoration(CGContextRef context, CFDictionaryRef attributes, CFS
     if ((style & KTDecorationStyleMask) == 0 || thickness <= 0 || x1 <= x0)
         return;
     BOOL isDouble = (style & KTDecorationStyleMask) == KTDecorationDouble;
-    if ((style & KTDecorationStyleMask) == KTDecorationThick)
-        thickness *= 2;
+    BOOL isThick = (style & KTDecorationStyleMask) == KTDecorationThick;
     CGColorRef color = colorFromValue(CFDictionaryGetValue(attributes, colorKey));
     if (color == NULL)
         color = defaultColor;
-    CGFloat dashes[6];
-    size_t dashCount = 0;
+    CGFloat unit = MAX(1.0, floor(thickness + 0.5));
+    CGFloat segments[6];
+    size_t segmentCount = 0;
     switch (style & KTDecorationPatternMask) {
-    case 0x100: dashes[0] = thickness; dashes[1] = thickness; dashCount = 2; break;
-    case 0x200: dashes[0] = 3 * thickness; dashes[1] = thickness; dashCount = 2; break;
-    case 0x300: dashes[0] = 3 * thickness; dashes[1] = thickness; dashes[2] = thickness; dashes[3] = thickness; dashCount = 4; break;
+    case 0x100: segments[0] = 3 * unit; segments[1] = 3 * unit; segmentCount = 2; break;
+    case 0x200: segments[0] = 10 * unit; segments[1] = 5 * unit; segmentCount = 2; break;
+    case 0x300:
+        segments[0] = 10 * unit; segments[1] = 3 * unit; segments[2] = 3 * unit; segments[3] = 3 * unit;
+        segmentCount = 4; break;
     case 0x400:
-        dashes[0] = 3 * thickness; dashes[1] = thickness; dashes[2] = thickness; dashes[3] = thickness;
-        dashes[4] = thickness; dashes[5] = thickness; dashCount = 6; break;
+        segments[0] = 10 * unit; segments[1] = 3 * unit; segments[2] = 3 * unit; segments[3] = 3 * unit;
+        segments[4] = 3 * unit; segments[5] = 3 * unit; segmentCount = 6; break;
     default: break;
     }
+    CGFloat top = centre + thickness / 2;
     CGContextSaveGState(context);
     if (color != NULL)
         CGContextSetFillColorWithColor(context, color);
-    for (int line = 0; line < (isDouble ? 2 : 1); ++line) {
-        CGFloat lineY = y - line * 2 * thickness - thickness / 2;
-        if (dashCount == 0) {
-            CGContextFillRect(context, CGRectMake(x0, lineY, x1 - x0, thickness));
-            continue;
-        }
-        // Dashes are filled, so every pattern uses the fill colour as the solid line does.
-        size_t step = 0;
-        for (CGFloat x = x0; x < x1; x += dashes[step++ % dashCount]) {
-            CGFloat length = dashes[step % dashCount];
-            if (step % 2 == 0)
-                CGContextFillRect(context, CGRectMake(x, lineY, MIN(length, x1 - x), thickness));
-        }
+    // Dashes are filled, so every pattern uses the fill colour as the solid line does.
+    if (isDouble) {
+        CGFloat lineHeight = isUnderline ? 0.75 * thickness : thickness;
+        CGFloat firstTop = isUnderline ? top : centre + lineHeight / 2 + lineHeight;
+        fillPattern(context, x0, x1, firstTop - lineHeight, lineHeight, segments, segmentCount, userOffset);
+        fillPattern(context, x0, x1, firstTop - 3 * lineHeight, lineHeight, segments, segmentCount, userOffset);
+    } else if (isThick) {
+        CGFloat bottom = isUnderline ? top - 2 * thickness : centre - thickness;
+        fillPattern(context, x0, x1, bottom, 2 * thickness, segments, segmentCount, userOffset);
+    } else {
+        fillPattern(context, x0, x1, centre - thickness / 2, thickness, segments, segmentCount, userOffset);
     }
     CGContextRestoreGState(context);
 }
@@ -338,10 +377,11 @@ void CTRunDrawDecorations(CTRunRef run, CGContextRef context, CFRange range)
 
     // Glyph positions are text space, as for CTRunDraw: the lines go through the text matrix too.
     CGContextSaveGState(context);
-    CGContextConcatCTM(context, CGContextGetTextMatrix(context));
+    CGAffineTransform textMatrix = CGContextGetTextMatrix(context);
+    CGContextConcatCTM(context, textMatrix);
     drawDecoration(context, attributes, kCTUnderlineStyleAttributeName, CFSTR("NSUnderlineColor"), color, x0, x1,
-                   baseline + CTFontGetUnderlinePosition(font), thickness);
+                   baseline + CTFontGetUnderlinePosition(font), thickness, YES, textMatrix.tx);
     drawDecoration(context, attributes, CFSTR("NSStrikethrough"), CFSTR("NSStrikethroughColor"), color, x0, x1,
-                   baseline + CTFontGetXHeight(font) / 2, thickness);
+                   baseline + CTFontGetXHeight(font) / 2, thickness, NO, textMatrix.tx);
     CGContextRestoreGState(context);
 }

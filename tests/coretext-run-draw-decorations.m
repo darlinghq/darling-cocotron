@@ -4,7 +4,10 @@
  * CTRunDrawDecorations (private; called by Xcode and SwiftUI as (run, context, {0,0})): draws the underline and the
  * strikethrough of a run, from its attributes, and no glyphs. The geometry is the public CoreText one (underline at
  * CTFontGetUnderlinePosition with CTFontGetUnderlineThickness, strikethrough at half the x-height); the pixel
- * tolerances below allow for antialiasing. Not checked against macOS: dash lengths and the gap of a double line.
+ * tolerances below allow for antialiasing. QUIRK tests (CoreText/CTRun.m): the thick, double and dash shapes are the
+ * ones measured on macOS 26.7.3 (thick = 2T, the underline growing downward from the single line's top edge; double
+ * underline = two lines of 0.75T with a gap of 0.75T from that top edge; patterns in units of round(T) anchored at
+ * user-space x = 0).
  */
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -12,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 CORETEXT_EXPORT void CTRunDrawDecorations(CTRunRef run, CGContextRef context, CFRange range);
 
@@ -166,28 +170,92 @@ int main(void)
 	CHECK(pixel(c, 15 + LeftX, 35 + BaselineY)[3] == 0, "the text matrix leaked into the caller's CTM");
 	CGContextRelease(c); CFRelease(keep);
 
-	/* Thick: about twice the thickness. */
+	/* Single underline band, for reference: the top edge the thick and double underlines share. */
+	c = bitmap();
+	run = makeRun(font, NULL, 1, NULL, 0, &keep);
+	CTRunDrawDecorations(run, c, CFRangeMake(0, 0));
+	b = bands(c, (int)width / 2);
+	int singleTop = b.count == 1 ? b.high[0] : 0;
+	CGContextRelease(c); CFRelease(keep);
+
+	/* QUIRK (macOS 26.7.3): thick is twice the thickness; the underline keeps the single line's top edge. */
 	c = bitmap();
 	run = makeRun(font, NULL, 2, NULL, 0, &keep);
 	CTRunDrawDecorations(run, c, CFRangeMake(0, 0));
 	b = bands(c, (int)width / 2);
 	CHECK(b.count == 1 && near(b.high[0] - b.low[0] + 1, 2 * thick, 1.5), "thick underline: %d bands, height %d, expected %g", b.count, b.count ? b.high[0] - b.low[0] + 1 : 0, 2 * thick);
+	CHECK(b.count == 1 && near(b.high[0], singleTop, 1), "thick underline top %d, single line top %d", b.count ? b.high[0] : 0, singleTop);
 	CGContextRelease(c); CFRelease(keep);
 
-	/* Double: two lines. */
+	/* QUIRK (macOS 26.7.3): double underline = two lines of 0.75T with a gap of 0.75T, the first on the single line's top edge. */
 	c = bitmap();
 	run = makeRun(font, NULL, 9, NULL, 0, &keep);
 	CTRunDrawDecorations(run, c, CFRangeMake(0, 0));
 	b = bands(c, (int)width / 2);
 	CHECK(b.count == 2, "double underline: %d bands", b.count);
+	if (b.count == 2) {
+		CHECK(near(b.high[1], singleTop, 1), "double underline top %d, single line top %d", b.high[1], singleTop);
+		CHECK(near(b.high[1] - b.low[1] + 1, 0.75 * thick, 1.5) && near(b.high[0] - b.low[0] + 1, 0.75 * thick, 1.5),
+		      "double underline line heights %d, %d, expected %g", b.high[0] - b.low[0] + 1, b.high[1] - b.low[1] + 1, 0.75 * thick);
+		CHECK(near(b.low[1] - b.high[0], 0.75 * thick, 2), "double underline gap %d, expected %g", b.low[1] - b.high[0], 0.75 * thick);
+	}
 	CGContextRelease(c); CFRelease(keep);
 
-	/* Dashed: the line is broken into several segments. */
+	/* QUIRK (macOS 26.7.3): patterns in units of round(T), each period starting at user-space x = 0. */
+	{
+		double unit = floor(thick + 0.5);
+		static const struct { long style; int count; double seg[6]; } patterns[] = {
+			{ 0x101, 2, { 3, 3 } },
+			{ 0x201, 2, { 10, 5 } },
+			{ 0x301, 4, { 10, 3, 3, 3 } },
+			{ 0x401, 6, { 10, 3, 3, 3, 3, 3 } },
+		};
+		for (int k = 0; k < 4; k++) {
+			c = bitmap();
+			run = makeRun(font, NULL, patterns[k].style, NULL, 0, &keep);
+			CTRunDrawDecorations(run, c, CFRangeMake(0, 0));
+			double period = 0;
+			for (int i = 0; i < patterns[k].count; i++)
+				period += patterns[k].seg[i] * unit;
+			int row = BaselineY + (int)pos, mismatches = 0, edgeBand = 2;
+			for (int x = LeftX + 2; x < LeftX + (int)width - 2; x++) {
+				double phase = fmod(x + 0.5, period);
+				int on = 0;
+				double at = 0;
+				for (int i = 0; i < patterns[k].count; i++) {
+					double next = at + patterns[k].seg[i] * unit;
+					if (phase >= at && phase < next) on = (i % 2 == 0);
+					at = next;
+				}
+				int near_edge = 0;
+				for (int d = -edgeBand; d <= edgeBand; d++) {
+					double ph = fmod(x + 0.5 + d + 10 * period, period);
+					int on2 = 0; double at2 = 0;
+					for (int i = 0; i < patterns[k].count; i++) {
+						double next = at2 + patterns[k].seg[i] * unit;
+						if (ph >= at2 && ph < next) on2 = (i % 2 == 0);
+						at2 = next;
+					}
+					if (on2 != on) near_edge = 1;
+				}
+				int ink = pixel(c, x, row)[3] > 128;
+				if (!near_edge && ink != on) mismatches++;
+			}
+			CHECK(mismatches == 0, "pattern 0x%lx: %d pixels differ from the pattern of unit %g anchored at x = 0", patterns[k].style, mismatches, unit);
+			CGContextRelease(c); CFRelease(keep);
+		}
+	}
+
+	/* Double strikethrough: two lines of T with a gap of T, centred on the single line. */
 	c = bitmap();
-	run = makeRun(font, NULL, 1 | 0x200, NULL, 0, &keep);
+	run = makeRun(font, NULL, 0, NULL, 9, &keep);
 	CTRunDrawDecorations(run, c, CFRangeMake(0, 0));
-	extent(c, BaselineY + (int)pos, &b);
-	CHECK(b.segments > 3, "dashed underline has %d segments", b.segments);
+	b = bands(c, (int)width / 2);
+	CHECK(b.count == 2, "double strikethrough: %d bands", b.count);
+	if (b.count == 2) {
+		CHECK(near((b.low[0] + b.high[1]) / 2, BaselineY + xh / 2, 1.5), "double strikethrough centre %d, expected %g", (b.low[0] + b.high[1]) / 2, BaselineY + xh / 2);
+		CHECK(near(b.low[1] - b.high[0], thick, 2), "double strikethrough gap %d, expected %g", b.low[1] - b.high[0], thick);
+	}
 	CGContextRelease(c); CFRelease(keep);
 
 	/* Strikethrough crosses at half the x-height; no underline is drawn for it. */
