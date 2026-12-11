@@ -66,9 +66,8 @@ int main(void)
     [table reloadData];
 
     // 3 rows: [0, 20), [20, 40), [40, 60)
-    // Probe-backed (macOS 26.1.0, p12-out.txt): rects entirely above row 0 give {0, 0}. The cases on
-    // exact row edges, including the zero-height rect at row 0's top, are inferred from half-open
-    // row geometry consistent with rectOfRow:, not from a probe.
+    // Probe-backed (macOS 26.1.0, p12-out.txt, and macOS 26.7.3, probe r3b/p1712b.m for the cases on exact row
+    // edges): rects entirely above row 0 give {0, 0}; the edges are half-open like rectOfRow:.
     expectRange([table rowsInRect: NSMakeRect(0, -10, 100, 5)], NSMakeRange(0, 0),
                 "rowsInRect above table {0,-10,100,5}");
     expectRange([table rowsInRect: NSMakeRect(0, 0, 100, 0)], NSMakeRange(0, 0),
@@ -93,7 +92,52 @@ int main(void)
     expectRow([table rowAtPoint: NSMakePoint(10, 59)], 2, "rowAtPoint y=59");
     expectRow([table rowAtPoint: NSMakePoint(10, 60)], -1, "rowAtPoint y=60");
 
+    // Observed on macOS 26.7.3 (probe r3b/p1712b.m): an empty rect overlaps no row, wherever it is, and the rows
+    // span the width of the shown columns only.
+    expectRange([table rowsInRect: NSMakeRect(0, 21, 100, 0)], NSMakeRange(0, 0),
+                "rowsInRect zero-height inside the second row {0,21,100,0}");
+    expectRange([table rowsInRect: NSMakeRect(0, 20, 100, 0)], NSMakeRange(0, 0),
+                "rowsInRect zero-height on a row edge {0,20,100,0}");
+    expectRange([table rowsInRect: NSMakeRect(0, 25, 0, 2)], NSMakeRange(0, 0),
+                "rowsInRect zero-width {0,25,0,2}");
+    expectRange([table rowsInRect: NSMakeRect(0, 42, 100, 1)], NSMakeRange(2, 1),
+                "rowsInRect one point in the third row {0,42,100,1}");
+    expectRange([table rowsInRect: NSMakeRect(0, -100, 100, 1000)], NSMakeRange(0, 3),
+                "rowsInRect around the whole table {0,-100,100,1000}");
+    expectRange([table rowsInRect: NSMakeRect(-50, 0, 10, 20)], NSMakeRange(0, 0),
+                "rowsInRect left of the rows {-50,0,10,20}");
+    expectRange([table rowsInRect: NSMakeRect(500, 0, 10, 20)], NSMakeRange(0, 0),
+                "rowsInRect right of the rows {500,0,10,20}");
+    expectRange([table rowsInRect: NSMakeRect(100, 0, 10, 20)], NSMakeRange(0, 0),
+                "rowsInRect from the row width on {100,0,10,20}");
+    expectRow([table rowAtPoint: NSMakePoint(-5, 10)], -1, "rowAtPoint x=-5");
+    expectRow([table rowAtPoint: NSMakePoint(500, 10)], -1, "rowAtPoint x=500");
+    expectRow([table rowAtPoint: NSMakePoint(100, 10)], -1, "rowAtPoint x=100 (the width)");
+    expectRow([table rowAtPoint: NSMakePoint(99.9, 10)], 0, "rowAtPoint x=99.9");
+
+    // Intercell spacing 3x2: a row's rect is 22 high and 103 wide and takes the gap below it (macOS 26.7.3, same probe).
+    [table setIntercellSpacing: NSMakeSize(3.0, 2.0)];
+    [table reloadData];
+    expectRange([table rowsInRect: NSMakeRect(0, 0, 100, 22)], NSMakeRange(0, 1),
+                "spacing: rowsInRect exact first row with its gap {0,0,100,22}");
+    expectRange([table rowsInRect: NSMakeRect(0, 0, 100, 23)], NSMakeRange(0, 2),
+                "spacing: rowsInRect one point into the second row {0,0,100,23}");
+    expectRange([table rowsInRect: NSMakeRect(0, 20, 100, 20)], NSMakeRange(0, 2),
+                "spacing: rowsInRect over the gap of the first row {0,20,100,20}");
+    expectRange([table rowsInRect: NSMakeRect(0, 60, 100, 10)], NSMakeRange(2, 1),
+                "spacing: rowsInRect in the third row's gap {0,60,100,10}");
+    expectRange([table rowsInRect: NSMakeRect(0, 66, 100, 10)], NSMakeRange(0, 0),
+                "spacing: rowsInRect below the last row {0,66,100,10}");
+    expectRow([table rowAtPoint: NSMakePoint(10, 19)], 0, "spacing: rowAtPoint y=19");
+    expectRow([table rowAtPoint: NSMakePoint(10, 21)], 0, "spacing: rowAtPoint y=21 (the gap)");
+    expectRow([table rowAtPoint: NSMakePoint(10, 22)], 1, "spacing: rowAtPoint y=22");
+    expectRow([table rowAtPoint: NSMakePoint(10, 65)], 2, "spacing: rowAtPoint y=65");
+    expectRow([table rowAtPoint: NSMakePoint(10, 66)], -1, "spacing: rowAtPoint y=66");
+    expectRow([table rowAtPoint: NSMakePoint(100, 10)], 0, "spacing: rowAtPoint x=100 (inside the 103 wide row)");
+    expectRow([table rowAtPoint: NSMakePoint(103, 10)], -1, "spacing: rowAtPoint x=103");
+
     // 0-row table
+    [table setIntercellSpacing: NSMakeSize(0.0, 0.0)];
     ds->_rowCount = 0;
     [table reloadData];
     expectRange([table rowsInRect: NSMakeRect(0, 0, 100, 20)], NSMakeRange(0, 0),

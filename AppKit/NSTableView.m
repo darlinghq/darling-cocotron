@@ -731,11 +731,28 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return rect;
 }
 
+// The width of a row: the space taken by the shown columns. A rect or point beyond it (or before 0) is on no row.
+- (CGFloat) _widthOfRows {
+    CGFloat width = 0.;
+    NSInteger i, count = [_tableColumns count];
+
+    for (i = 0; i < count; i++)
+        width += [self _spaceTakenByColumn: [_tableColumns objectAtIndex: i]];
+    return width;
+}
+
+// The rows whose rect (rectOfRow:, including the intercell spacing) the rect overlaps. An empty rect overlaps no
+// row, wherever it is, and a rect left or right of the rows overlaps none.
+// Observed on macOS 26.7.3 (tests/appkit-tableview-rows-in-rect.m, spacing 0 and 3x2): zero-height rects inside a
+// row, at a row edge or above the table give {0, 0}; rects left of 0 or from the row width on give {0, 0}.
 - (NSRange) rowsInRect: (NSRect) rect {
     NSRange range = NSMakeRange(0, 0);
     NSInteger numberOfRows = [self numberOfRows];
     NSInteger i;
     CGFloat height = 0.;
+
+    if (NSIsEmptyRect(rect) || NSMaxX(rect) <= 0. || rect.origin.x >= [self _widthOfRows])
+        return range;
 
     for (i = 0; i < numberOfRows; i++) {
         CGFloat step = rowHeightAtIndex(self, i) + _intercellSpacing.height;
@@ -798,7 +815,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NSInteger i;
     CGFloat height;
 
-    if (point.y < 0.0)
+    // macOS: the row rects span the whole width of the shown columns, the half-open way as in y (x of the width
+    // itself is on no row)
+    if (point.y < 0.0 || point.x < 0.0 || point.x >= [self _widthOfRows])
         return -1;
 
     numberOfRows = [self numberOfRows];
