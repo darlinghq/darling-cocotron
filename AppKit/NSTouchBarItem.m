@@ -32,6 +32,9 @@ NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCandidateList =
         @"NSTouchBarItemIdentifierCandidateList";
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPicker =
         @"NSTouchBarItemIdentifierCharacterPicker";
+// QUIRK: AppKit.tbd lists the name, no header or documentation gives the value; it is the constant's own name.
+NSTouchBarItemIdentifier const NSTouchBarItemIdentifierSystemCloseButton =
+        @"NSTouchBarItemIdentifierSystemCloseButton";
 
 @interface NSColorPickerTouchBarItem : NSTouchBarItem {
     NS_LEGACY_IVAR_PAD(_NSColorPickerTouchBarItemReserved, 64)

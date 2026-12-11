@@ -163,6 +163,10 @@ NSImageName const NSImageNameTouchBarAudioOutputMuteTemplate =
         @"NSTouchBarAudioOutputMuteTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeHighTemplate =
         @"NSTouchBarAudioOutputVolumeHighTemplate";
+// QUIRK: AppKit.tbd lists the name, no header or documentation gives the value; like the other image names it is
+// the constant's name without "ImageName" (as NSAddTemplate is).
+NSImageName const NSImageNameAudioOutputVolumeHighTemplate =
+        @"NSAudioOutputVolumeHighTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeLowTemplate =
         @"NSTouchBarAudioOutputVolumeLowTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeMediumTemplate =

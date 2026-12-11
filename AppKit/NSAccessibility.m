@@ -1018,6 +1018,11 @@ NSString *const NSAccessibilitySearchResultRangeKey = @"AXSearchResultRange";
 NSString *const NSAccessibilitySearchResultsLimitKey = @"AXResultsLimit";
 NSString *const NSAccessibilitySearchTextKey = @"AXSearchText";
 NSString *const NSAccessibilitySectionListSubrole = @"AXSectionList";
+// QUIRK: the SDK AppKit.tbd lists these three names but no header or documentation gives their values; each
+// string is the constant's own name.
+NSString *const NSAccessibilityContentIdentifier = @"NSAccessibilityContentIdentifier";
+NSString *const NSAccessibilitySectionObjectKey = @"NSAccessibilitySectionObjectKey";
+NSString *const NSAccessibilitySectionUniqueIDKey = @"NSAccessibilitySectionUniqueIDKey";
 NSString *const NSAccessibilitySharedFocusElementsAttribute = @"AXSharedFocusElements";
 NSString *const NSAccessibilityStaticTextSearchKey = @"AXStaticTextSearchKey";
 NSString *const NSAccessibilityStyleChangeSearchKey = @"AXStyleChangeSearchKey";
