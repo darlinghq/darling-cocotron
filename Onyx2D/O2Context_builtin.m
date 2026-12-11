@@ -877,6 +877,12 @@ ONYX2D_STATIC BOOL drawImagePixelForPixel(O2Context_builtin *self,
     O2Surface *surface = self->_surface;
     const O2Float epsilon = 1.0e-4;
 
+#ifdef __BIG_ENDIAN__
+    /* The loops below handle a pixel as one 32-bit value and know where its
+       channels lie in that value on a little-endian host. On a big-endian one
+       they lie elsewhere: the general path draws the image. */
+    return NO;
+#endif
     if (O2ImageGetMask(image) != NULL || O2ImageIsMask(image) ||
         O2ImageGetDecode(image) != NULL || self->_clipMask != nil ||
         [self->_layerStack count] > 0 || gState->_alpha != 1 ||
