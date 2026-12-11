@@ -243,6 +243,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTouch.h>
 #import <AppKit/NSTouchBar.h>
 #import <AppKit/NSTextContent.h>
+#import <AppKit/NSTintConfiguration.h>
 #import <AppKit/NSTouchBarItem.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
