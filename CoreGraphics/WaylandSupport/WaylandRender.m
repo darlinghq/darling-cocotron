@@ -293,9 +293,13 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
         _legacyModifiers = [NSMutableArray new];
         _surfaceObjects = [NSMutableDictionary new];
         _buffers = [NSMutableDictionary new];
-        _params = [NSMutableDictionary new];
+        _rejectedFormats = [NSMutableSet new];
     }
     return self;
+}
+
+- (void) setDisplay: (struct wl_display *) display {
+    _display = display;
 }
 
 - (void) dealloc {
@@ -306,7 +310,7 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     [_legacyModifiers release];
     [_surfaceObjects release];
     [_buffers release];
-    [_params release];
+    [_rejectedFormats release];
     [super dealloc];
 }
 
@@ -355,11 +359,6 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     [_feedbackOwners removeAllObjects];
     [_legacyFormats removeAllObjects];
     [_legacyModifiers removeAllObjects];
-    // create_immed has no success event, so params objects are kept until failure or teardown.
-    NSArray *paramsKeys = [[_params allKeys] copy];
-    for (NSValue *key in paramsKeys)
-        [self destroyParams: (struct wl_proxy *) [key pointerValue]];
-    [paramsKeys release];
     if (_dmabuf != NULL)
         WaylandMarshal(_dmabuf, WP_DMABUF_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
     if (_syncobjManager != NULL)
@@ -370,19 +369,6 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
                        WL_MARSHAL_FLAG_DESTROY, NULL);
     _dmabuf = _syncobjManager = _fifoManager = NULL;
     _dmabufVersion = _dmabufName = _syncobjManagerName = _fifoManagerName = 0;
-}
-
-// Releases a params object and forgets the buffer it was creating. The protocol lets the object
-// stay alive after create_immed; keeping it lets the failure event still reach its dispatcher.
-- (void) destroyParams: (struct wl_proxy *) params {
-    if (params == NULL)
-        return;
-    [_params removeObjectForKey: Key(params)];
-    if (_dmabuf != NULL)
-        WaylandMarshal(params, WP_DMABUF_PARAMS_DESTROY, NULL,
-                       WL_MARSHAL_FLAG_DESTROY, NULL);
-    else
-        WL.wl_proxy_destroy(params);
 }
 
 - (void) bindDMABuf: (struct wl_proxy *) proxy version: (uint32_t) version name: (uint32_t) name {
@@ -424,11 +410,6 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
         if (_defaultFeedback != NULL)
             WL.wl_proxy_destroy(_defaultFeedback);
         _defaultFeedback = NULL;
-        // The global already destroyed its children; release our proxies without further requests.
-        NSArray *paramsKeys = [[_params allKeys] copy];
-        for (NSValue *key in paramsKeys)
-            [self destroyParams: (struct wl_proxy *) [key pointerValue]];
-        [paramsKeys release];
         [_feedbacks removeAllObjects];
         [_feedbackOwners removeAllObjects];
         [_legacyFormats removeAllObjects];
@@ -625,9 +606,12 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
 {
     if (_dmabuf == NULL || surface == NULL || width <= 0 || height <= 0 || stride == 0)
         return NULL;
-    // create_immed, added in version 4, returns the wl_buffer with the request. Older versions
-    // answer asynchronously with a created event; callers fall back to shm instead.
-    if (_dmabufVersion < 4 || ![self supportsFormat: format modifier: modifier forSurface: target])
+    // params.create answers with created or failed on every compositor. create_immed would make a rejected import fatal
+    // (a protocol error, or a wl_buffer that is already gone when the frame attaches it).
+    if (_display == NULL || ![self supportsFormat: format modifier: modifier forSurface: target])
+        return NULL;
+    NSString *pair = [NSString stringWithFormat: @"%u:%llu", format, (unsigned long long) modifier];
+    if ([_rejectedFormats containsObject: pair])
         return NULL;
 
     WaylandRenderDMABuf dmabuf = {.version = 1};
@@ -639,13 +623,18 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     if (fd < 0)
         return NULL;
 
+    struct wl_event_queue *queue = WL.wl_display_create_queue(_display);
     union wl_argument args[1] = {{.o = NULL}};
-    struct wl_proxy *params = WaylandMarshal(_dmabuf, WP_DMABUF_CREATE_PARAMS,
-                                             &zwp_linux_buffer_params_v1_interface, 0, args);
+    struct wl_proxy *params = queue == NULL ? NULL :
+            WaylandMarshal(_dmabuf, WP_DMABUF_CREATE_PARAMS, &zwp_linux_buffer_params_v1_interface, 0, args);
     if (params == NULL) {
         close(fd);
+        if (queue != NULL)
+            WL.wl_event_queue_destroy(queue);
         return NULL;
     }
+    // Only the answer to this request is waited for; the other events stay on the default queue.
+    WL.wl_proxy_set_queue(params, queue);
     WL.wl_proxy_add_dispatcher(params, ELFCALLS_STRIP(_dispatcher),
                                (void *) (uintptr_t) WaylandRenderObjectParams, self);
     // IOSurface can round the row stride up; the compositor must get the stride of the exported
@@ -658,28 +647,43 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
     WaylandMarshal(params, WP_DMABUF_PARAMS_ADD, NULL, 0, plane);
     close(fd);
 
-    union wl_argument create[5] = {
-        {.o = NULL}, {.i = width}, {.i = height}, {.u = format}, {.u = 0},
-    };
-    struct wl_proxy *buffer =
-            WaylandMarshal(params, WP_DMABUF_PARAMS_CREATE_IMMED, &wl_buffer_interface, 0, create);
-    if (buffer == NULL) {
-        [self destroyParams: params];
+    union wl_argument create[4] = {{.i = width}, {.i = height}, {.u = format}, {.u = 0}};
+    _createdBuffer = NULL;
+    _createFailed = NO;
+    WaylandMarshal(params, WP_DMABUF_PARAMS_CREATE, NULL, 0, create);
+    int status = WL.wl_display_roundtrip_queue(_display, queue);
+    struct wl_proxy *buffer = _createdBuffer;
+    BOOL failed = _createFailed;
+    _createdBuffer = NULL;
+    _createFailed = NO;
+    WaylandMarshal(params, WP_DMABUF_PARAMS_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+    // The buffer was created on the private queue; its release events belong on the default one.
+    if (buffer != NULL)
+        WL.wl_proxy_set_queue(buffer, NULL);
+    WL.wl_event_queue_destroy(queue);
+
+    if (status < 0)
+        NSLog(@"CoreGraphics Wayland backend: the compositor connection failed during a dma-buf import (error %d)",
+              WL.wl_display_get_error(_display));
+    else if (failed) {
+        NSLog(@"CoreGraphics Wayland backend: the compositor rejected a dma-buf window buffer (format 0x%x, "
+              @"modifier 0x%llx); using shared memory", format, (unsigned long long) modifier);
+        [_rejectedFormats addObject: pair];
+    }
+    if (status < 0 || failed || buffer == NULL) {
+        if (buffer != NULL)
+            WaylandMarshal(buffer, WP_BUFFER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
         return NULL;
     }
 
     WaylandRenderBuffer *state = [WaylandRenderBuffer new];
     if (state == nil) {
-        WL.wl_proxy_destroy(buffer);
-        [self destroyParams: params];
+        WaylandMarshal(buffer, WP_BUFFER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
         return NULL;
     }
     state->_releasePoint = 1;
     [_buffers setObject: state forKey: Key(buffer)];
     [state release];
-    // create_immed has no success event; the params object stays alive so its failed event can
-    // still be delivered. It is released on failure or when the manager shuts down.
-    [_params setObject: Key(buffer) forKey: Key(params)];
     return buffer;
 }
 #endif
@@ -698,11 +702,6 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
         state->_timeline = NULL;
     }
     [_buffers removeObjectForKey: key];
-    NSArray *paramsKeys = [[_params allKeys] copy];
-    for (NSValue *paramsKey in paramsKeys)
-        if ([[_params objectForKey: paramsKey] isEqual: key])
-            [self destroyParams: (struct wl_proxy *) [paramsKey pointerValue]];
-    [paramsKeys release];
 }
 
 - (BOOL) bufferCreationFailed: (struct wl_proxy *) buffer {
@@ -848,15 +847,10 @@ static BOOL CreateTimeline(int *deviceFD, int *timelineFD, uint32_t *handle) {
         return;
     }
     if (kind == WaylandRenderObjectParams) {
-        if (opcode == WP_DMABUF_PARAMS_EV_FAILED) {
-            NSValue *bufferKey = [_params objectForKey: Key(proxy)];
-            if (bufferKey != nil) {
-                WaylandRenderBuffer *state = [_buffers objectForKey: bufferKey];
-                if (state != nil)
-                    state->_failed = YES;
-            }
-            [self destroyParams: proxy];
-        }
+        if (opcode == WP_DMABUF_PARAMS_EV_CREATED)
+            _createdBuffer = args[0].o;
+        else if (opcode == WP_DMABUF_PARAMS_EV_FAILED)
+            _createFailed = YES;
         return;
     }
     if (kind != WaylandRenderObjectFeedback)

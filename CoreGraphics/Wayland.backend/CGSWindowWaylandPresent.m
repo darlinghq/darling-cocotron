@@ -207,7 +207,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     WaylandRenderManager *render = [_waylandConnection renderManager];
     for (int i = 0; i < 2; i++) {
         struct CGSWaylandPresentBuffer *buffer = &_uiBuffers[i];
-        // A dma-buf the compositor rejected cannot be attached again; rebuild it as shm.
+        // A dma-buf that can no longer be presented is rebuilt as shm.
         if (buffer->buffer != NULL && [render bufferCreationFailed: buffer->buffer])
             discardBuffer(_waylandConnection, buffer);
         if (buffer->busy) {
@@ -272,7 +272,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                                                                 offset: 0
                                                                 stride: (uint32_t) pitch];
                 if (proxy != NULL) {
-                    // create_immed has no dispatcher of its own. Without explicit synchronization the compositor still
+                    // The buffer has no dispatcher of its own. Without explicit synchronization the compositor still
                     // sends wl_buffer.release, which frees this slot.
                     [_waylandConnection attachDispatcherTo: proxy kind: CGSWaylandObjectPresentBuffer object: self];
                     reusable->buffer = proxy;
