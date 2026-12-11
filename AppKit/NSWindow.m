@@ -5017,6 +5017,20 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_isActive;
 }
 
+// QUIRK: SwiftUI/AppKit-based clients (Xcode's window chrome) send this selector; it was found from an
+// unrecognized selector exception, so the meaning is inferred from the name: the window draws as active
+// when the application is active and the window is main, or is a sheet or child window of one that is,
+// whether or not it is the key window.
+- (BOOL) _hasActiveAppearanceIgnoringKeyFocus {
+    if (![NSApp isActive])
+        return NO;
+    if ([self isMainWindow])
+        return YES;
+    NSWindow *parent = [self parentWindow], *owner = [self sheetParent];
+    return (parent != nil && [parent _hasActiveAppearanceIgnoringKeyFocus]) ||
+           (owner != nil && [owner _hasActiveAppearanceIgnoringKeyFocus]);
+}
+
 - (void) _setVisible: (BOOL) visible {
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;
