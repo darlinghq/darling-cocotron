@@ -28,6 +28,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation O2DataProvider
 
 - initWithData: (NSData *) data {
+    // No data, no provider (CGDataProviderCreateWithCFData(NULL) returns NULL)
+    if (data == nil) {
+        [self release];
+        return nil;
+    }
     // Owned outright: a convenience constructor would also leave the stream (and the data or
     // file it holds) in the autorelease pool until the pool drains, after the provider is gone.
     _inputStream = [[NSInputStream alloc] initWithData: data];
