@@ -97,7 +97,27 @@ enum {
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"%@ requires keyed coding", [self class]];
+
+    [coder encodeObject: (_entity ? (id) _entity : _entityName) forKey: @"NSEntity"];
+    [coder encodeObject: _predicate forKey: @"NSPredicate"];
+    [coder encodeObject: _sortDescriptors forKey: @"NSSortDescriptors"];
+    [coder encodeObject: _propertiesToFetch forKey: @"NSValuesToFetch"];
+    [coder encodeObject: _relationshipKeyPathsForPrefetching forKey: @"NSRelationshipKeyPathsForPrefetching"];
+
+    [coder encodeInteger: _fetchLimit forKey: @"NSFetchLimit"];
+    [coder encodeInteger: _fetchBatchSize forKey: @"NSBatchSize"];
+    [coder encodeInteger: _fetchOffset forKey: @"NSFetchOffset"];
+    [coder encodeInteger: _resultType forKey: @"NSResultType"];
+
+    int flags = (_returnsDistinctResults ? FetchRequestDistinctResults : 0) |
+            (_includesSubentities ? FetchRequestIncludesSubentities : 0) |
+            (_includesPropertyValues ? FetchRequestIncludesPropertyValues : 0) |
+            (_returnsObjectsAsFaults ? FetchRequestReturnsFaults : 0) |
+            (_includesPendingChanges ? FetchRequestIncludesPendingChanges : 0);
+    [coder encodeBool: YES forKey: @"NSHasFetchRequestFlags"];
+    [coder encodeInt: flags forKey: @"NSFetchRequestFlags"];
 }
 
 - copyWithZone: (NSZone *) zone {
