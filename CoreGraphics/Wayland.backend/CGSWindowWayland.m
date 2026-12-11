@@ -1906,6 +1906,9 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 
     if (!CGSizeEqualToSize(rect.size, _frame.size)) {
         _frame.size = rect.size;
+        // A window of a fixed size may be no other size than it is now: the limits follow the new size
+        if (_styleFlags & kCGSWindowStyleFixedSize)
+            [self applyToplevelStyle: kCGSWindowStyleFixedSize];
         [_surfaceObject windowResizedTo: rect.size];
         [self resizeContentsTo: rect.size];
     }
