@@ -5017,80 +5017,37 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_isActive;
 }
 
-// Walks the window relations from a window (itself included): upward through parentWindow and sheetParent
-// looking for a main window, or downward through attachedSheet and childWindows looking for a key window.
-// Iterative with a visited list and a depth cap: addChildWindow: only rejects child == self, so the
-// relations can form a cycle.
-static BOOL windowRelationsMatch(NSWindow *start, BOOL downward) {
-    enum { Cap = 32 };
-    NSWindow *pending[Cap], *seen[Cap];
-    int npending = 0, nseen = 0;
-    pending[npending++] = start;
-    while (npending > 0) {
-        NSWindow *w = pending[--npending];
-        BOOL visited = NO;
-        for (int i = 0; i < nseen; i++)
-            if (seen[i] == w) visited = YES;
-        if (visited || nseen == Cap)
-            continue;
-        seen[nseen++] = w;
-        if (downward ? [w isKeyWindow] : [w isMainWindow])
-            return YES;
-        NSMutableArray *relatives = [NSMutableArray array];
-        if (downward) {
-            NSWindow *sheet = [w attachedSheet];
-            if (sheet != nil)
-                [relatives addObject: sheet];
-            [relatives addObjectsFromArray: [w childWindows]];
-        } else {
-            NSWindow *parent = [w parentWindow], *owner = [w sheetParent];
-            if (parent != nil)
-                [relatives addObject: parent];
-            if (owner != nil)
-                [relatives addObject: owner];
-        }
-        for (NSWindow *r in relatives)
-            if (npending < Cap)
-                pending[npending++] = r;
-    }
-    return NO;
-}
-
-// QUIRK: SwiftUI/AppKit-based clients (Xcode's window chrome) send this selector; it was found from an
-// unrecognized selector exception, so the meaning is inferred from the name: the window draws as active
-// when the application is active and the window is main, or is a sheet or child window of one that is,
-// whether or not it is the key window.
+// QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it
+// infers its environment. They are not in the public headers; their answers were read from macOS 26.7.3 (black-box
+// observation, evidence tier 2) over these window states: key and main; key only (a panel, a window made key
+// beside the main one); main only (the owner of a sheet, a window made main with makeMainWindow while another is
+// key); a sheet and its owner; a child window and its parent; unrelated windows; hidden windows. A window that is
+// key counts as key, a window that is main but not key counts as main, and a window is active when it is either.
+// Sheets, child windows and parents get no appearance from their relatives: only the window's own main and key
+// state matters. Not observed: an inactive application. Test: tests/appkit-window-active-appearance.m
 - (BOOL) _hasActiveAppearanceIgnoringKeyFocus {
-    return [NSApp isActive] && windowRelationsMatch(self, NO);
+    return [self isMainWindow] || [self isKeyWindow];
 }
 
-// QUIRK: SwiftUI's NSHostingView sends this when it infers its environment. Not in the public headers; found
-// from an unrecognized selector exception, so the meaning is inferred from the name: the window draws as the
-// main window, i.e. the main window of an active application or a sheet or child window of it (the same owner
-// walk as -_hasActiveAppearanceIgnoringKeyFocus).
 - (BOOL) hasMainAppearance {
-    return [self _hasActiveAppearanceIgnoringKeyFocus];
+    return [self isMainWindow] && ![self isKeyWindow];
 }
 
-// QUIRK: sent by SwiftUI's NSHostingView next to -hasMainAppearance; same provenance, inferred meaning: the
-// key window of an active application, or a window that owns the key window through its sheet and child
-// window chain (the sheet has the keyboard focus while its owner stays drawn as key).
 - (BOOL) hasKeyAppearance {
-    return [NSApp isActive] && windowRelationsMatch(self, YES);
+    return [self isKeyWindow];
 }
 
-// QUIRK: sent by SwiftUI's NSHostingView while inferring its environment. The selector came from a runtime
-// exception and nothing but its name is known: presumably whether the window lets any responder, even one that
-// refuses first-responder status, take focus. NO keeps the documented behavior (-acceptsFirstResponder decides).
-// The other reading to revisit if focus misbehaves: Full Keyboard Access (-[NSApplication
-// isFullKeyboardAccessEnabled], NSApplication.m), where any control may take focus.
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. It answered NO in every window
+// state probed on macOS 26.7.3 (key, main, panel, sheet, child window, borderless, hidden; black-box observation,
+// evidence tier 2). NO also keeps the documented behavior: -acceptsFirstResponder decides.
+// Test: tests/appkit-window-active-appearance.m
 - (BOOL) _allowsAnyValidResponder {
     return NO;
 }
 
-// QUIRK: sent by SwiftUI's NSHostingView while inferring its environment. The selector came from a runtime
-// exception and the meaning is inferred from the name: whether the titlebar shows the window-sharing button.
-// Darling has no window sharing, so NO.
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. NO in every window state probed
+// on macOS 26.7.3 (black-box observation, evidence tier 2); Darling has no window sharing.
+// Test: tests/appkit-window-shows-sharing-titlebar-button.m
 - (BOOL) showsWindowSharingTitlebarButton {
     return NO;
 }
