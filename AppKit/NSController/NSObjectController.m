@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObjectContext.h>
+#import "_NSManagedProxy.h"
 
 @interface NSObjectController (forward)
 - (void) _selectionWillChange;
@@ -98,14 +99,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             NSInteger version = [coder versionForClassName: @"NSObjectController"];
 
             // Class name, the editable and automatically-prepares-content bytes; from
-            // version 1 an object (a Core Data proxy holder, not used here) and a byte of
-            // unknown meaning.
+            // version 1 an object (the _NSManagedProxy of an entity mode controller, else
+            // nil) and a byte of unknown meaning.
             char editable = 1, automaticallyPreparesContent = 0;
             id className = [[coder decodeObject] retain];
             [coder decodeValuesOfObjCTypes: "cc", &editable, &automaticallyPreparesContent];
+            id proxy = nil;
             if (version >= 1) {
                 char unknownByte;
-                [coder decodeObject];
+                proxy = [coder decodeObject];
                 [coder decodeValuesOfObjCTypes: "c", &unknownByte];
             }
 
@@ -115,6 +117,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 _objectClassName = @"NSMutableDictionary";
             _editable = editable != 0;
             _automaticallyPreparesContent = automaticallyPreparesContent != 0;
+            if ([proxy isKindOfClass: [_NSManagedProxy class]]) {
+                NS_EXTRA(NSObjectController, self)->_entityName = [[(_NSManagedProxy *) proxy entityName] copy];
+                NS_EXTRA(NSObjectController, self)->_fetchPredicate = [[(_NSManagedProxy *) proxy fetchPredicate] retain];
+            }
             _observedKeys = [[NSCountedSet alloc] init];
             _selection = [[NSControllerSelectionProxy alloc] initWithController: self];
         }
@@ -131,6 +137,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _editable = [coder decodeBoolForKey: @"NSEditable"];
         _automaticallyPreparesContent =
                 [coder decodeBoolForKey: @"NSAutomaticallyPreparesContent"];
+        // Observed on macOS 26.1 (an archived entity mode controller): the entity name and fetch predicate are
+        // archived in the object under _NSManagedProxy, lazy fetching on the controller as _NSUsesLazyFetching.
+        id proxy = [coder decodeObjectForKey: @"_NSManagedProxy"];
+        if ([proxy isKindOfClass: [_NSManagedProxy class]]) {
+            NS_EXTRA(NSObjectController, self)->_entityName = [[(_NSManagedProxy *) proxy entityName] copy];
+            NS_EXTRA(NSObjectController, self)->_fetchPredicate = [[(_NSManagedProxy *) proxy fetchPredicate] retain];
+        }
+        NS_EXTRA(NSObjectController, self)->_usesLazyFetching = [coder decodeBoolForKey: @"_NSUsesLazyFetching"];
 
         _observedKeys = [[NSCountedSet alloc] init];
         _selection =
