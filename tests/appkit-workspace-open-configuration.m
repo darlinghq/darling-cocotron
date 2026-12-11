@@ -89,6 +89,8 @@ int main(void) {
             cfg.arguments = @[@"--alpha", @"beta"];
             cfg.environment = @{@"WS_OPEN_TEST_KEY": @"hello_world"};
             // LaunchServices passes the caller's window system variables on unless requested.
+            const char *savedDisplay = getenv("DISPLAY");
+            char *originalDisplay = savedDisplay ? strdup(savedDisplay) : NULL;
             setenv("DISPLAY", "ws-open-test:9", 1);
 
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
@@ -113,6 +115,12 @@ int main(void) {
                 check_result("case1 merges caller DISPLAY", [out containsString: @"\nDISPLAY=ws-open-test:9\n"]);
             } else {
                 allWaitsSucceeded = NO;
+            }
+            if (originalDisplay) {
+                setenv("DISPLAY", originalDisplay, 1);
+                free(originalDisplay);
+            } else {
+                unsetenv("DISPLAY");
             }
         }
 
