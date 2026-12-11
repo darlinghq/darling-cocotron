@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Darling developers
 //
 // CGFontGetItalicAngle, CTFontGetSlantAngle, and -[NSFont italicAngle] read the
-// face's SFNT 'post' italicAngle (and variable 'slnt' axis when set): 0.0 for
-// upright faces, non-zero for italic/oblique faces.
+// face's SFNT 'post' italicAngle: 0.0 for upright faces, non-zero for italic/oblique
+// faces. The slant trait is -angle/180 (mac probe p14, macOS 26.1).
 // Two parts:
 //  1. Fixture check (always runs): the DejaVu Sans file reads 0.0, and a copy whose
 //     'post' italicAngle is overwritten with -12.5 (16.16 fixed, 0xFFF38000) reads
@@ -42,6 +42,20 @@ static double slantFromTraits(CFDictionaryRef traits, BOOL *found) {
     if (num != NULL && CFNumberGetValue(num, kCFNumberDoubleType, &value))
         *found = YES;
     return value;
+}
+
+static void checkSlantTrait(CGFontRef font, double expected) {
+    CTFontRef ct = CTFontCreateWithGraphicsFont(font, 12.0, NULL, NULL);
+    CFDictionaryRef traits = ct != NULL ? CTFontCopyTraits(ct) : NULL;
+    BOOL found = NO;
+    double value = slantFromTraits(traits, &found);
+
+    CHECK(found);
+    CHECK(fabs(value - expected) < 1e-6);
+    if (traits != NULL)
+        CFRelease(traits);
+    if (ct != NULL)
+        CFRelease(ct);
 }
 
 static CGFontRef createFontFromBytes(const unsigned char *bytes, size_t length) {
@@ -97,6 +111,7 @@ static void checkFixture(const char *path) {
     CHECK(upright != NULL);
     if (upright != NULL) {
         CHECK(fabs((double) CGFontGetItalicAngle(upright)) < 1e-6);
+        checkSlantTrait(upright, 0.0);
         CFRelease(upright);
     }
 
@@ -117,6 +132,7 @@ static void checkFixture(const char *path) {
             CHECK(fabs((double) CTFontGetSlantAngle(ct) - (-12.5)) < 1e-6);
             CFRelease(ct);
         }
+        checkSlantTrait(slanted, 12.5 / 180.0);
         CFRelease(slanted);
     }
     free(copy);
@@ -158,6 +174,7 @@ int main(int argc, char **argv) {
         CFDictionaryRef ctTraits = NULL;
         BOOL hasCtSlant = NO;
         double ctSlant = 0.0;
+        BOOL isVariable = NO;
         CGFloat cgAngle;
         CGFloat ctAngle;
         CGFloat nsAngle;
@@ -166,8 +183,6 @@ int main(int argc, char **argv) {
         descSlant = slantFromTraits(descTraits, &hasDescSlant);
         if (descTraits != NULL)
             CFRelease(descTraits);
-        if (hasDescSlant && fabs(descSlant) > 1e-6)
-            nonZeroSlantDescriptors++;
 
         ct = CTFontCreateWithFontDescriptor(desc, 12.0, NULL);
         CHECK(ct != NULL);
@@ -182,6 +197,16 @@ int main(int argc, char **argv) {
 
         cg = CTFontCopyGraphicsFont(ct, NULL);
         CHECK(cg != NULL);
+        if (cg != NULL) {
+            // Variable faces may carry slant only in a 'slnt' coordinate, not the post angle.
+            CFArrayRef axes = CGFontCopyVariationAxes(cg);
+            if (axes != NULL) {
+                isVariable = YES;
+                CFRelease(axes);
+            }
+        }
+        if (!isVariable && hasDescSlant && fabs(descSlant) > 1e-6)
+            nonZeroSlantDescriptors++;
 
         nsFromDesc = [NSFont fontWithDescriptor: (NSFontDescriptor *) desc size: 12.0];
         CHECK(nsFromDesc != nil);
@@ -202,7 +227,9 @@ int main(int argc, char **argv) {
                 CFRelease(psName);
             }
 
-            if (fabs(ctSlant) < 1e-6) {
+            if (isVariable) {
+                // trait and post angle can legitimately disagree
+            } else if (fabs(ctSlant) < 1e-6) {
                 CHECK(fabs((double) cgAngle) < 1e-4);
                 uprightTested++;
             } else {
