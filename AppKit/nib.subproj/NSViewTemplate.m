@@ -89,7 +89,9 @@ static void decodeSize(NSCoder *coder, NSSize *size)
 // so it has to be told that it sits in the template's superview. Without it a text view
 // of a scroll view is not drawn through its clip view.
 - (id) awakeAfterUsingCoder: (NSCoder *) coder {
-    NSView *real = [[self createRealObject] autorelease];
+    // The substitute is returned owned, as an initializer returns its object: the unarchivers take
+    // ownership of the object this returns in place of the one they decoded.
+    NSView *real = [self createRealObject];
 
     [real _setSuperview: [self superview]];
     return real;

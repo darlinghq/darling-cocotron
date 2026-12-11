@@ -323,6 +323,7 @@ set(AppKit_sources
 	UIFont.m
 	NSLocalizedUserInterface.m
 	NSProgressIndicator.m
+	NSPSMatrix.m
 	NSQuickDrawView.m
 	NSFontCollection.m
 	NSFontDescriptor.m
