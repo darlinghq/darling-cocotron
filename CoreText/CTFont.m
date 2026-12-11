@@ -536,7 +536,8 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
     } else {
         if (hasSlant) {
             compared |= kCTFontTraitItalic;
-            if (fabs(slant) > 0.05)
+            // 1.5 degrees on the -angle/180 trait scale.
+            if (fabs(slant) > 1.5 / 180.0)
                 wanted |= kCTFontTraitItalic;
         } else {
             compared |= kCTFontTraitItalic;
@@ -1360,9 +1361,9 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
     if (widthClass > 5)
         traits |= kCTFontTraitExpanded;
 
-    // The slant trait is 1.0 for 30 degrees clockwise; the post table
-    // gives the angle counter-clockwise from vertical.
-    *slant = -italicAngle / 30.0;
+    // QUIRK: kCTFontSlantTrait is -angle/180, not the documented 30-degree scale (macOS 26.1
+    // probe p14: Helvetica-Oblique -12 degrees -> 0.066667); a few faces differ.
+    *slant = -italicAngle / 180.0;
     if (*slant > 1)
         *slant = 1;
     if (*slant < -1)
