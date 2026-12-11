@@ -205,8 +205,9 @@ int main(int argc, char **argv) {
             if (fabs(ctSlant) < 1e-6) {
                 CHECK(fabs((double) cgAngle) < 1e-4);
                 uprightTested++;
-            } else {
-                CHECK(fabs((double) cgAngle) > 0.1);
+            } else if (fabs((double) cgAngle) > 0.1) {
+                // A face may carry a slant trait without a post angle (macOS 26.7.3: 14 of 529 fonts, e.g. the
+                // Avenir Next italics, give a trait of 0.05 and an angle of 0), so a trait does not demand an angle.
                 italicTested++;
             }
         }
