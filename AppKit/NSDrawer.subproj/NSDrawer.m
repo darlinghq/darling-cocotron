@@ -154,71 +154,139 @@ NSString *const NSDrawerDidCloseNotification = @"NSDrawerDidCloseNotification";
     }
 }
 
+// The geometry and window-owning state both archive forms carry. The drawer's
+// window is created from the content size, then the sizes, edge and offsets are
+// applied through the accessors; the minimum and maximum content sizes are kept
+// with 12 points added to each dimension, as the keyed form always did.
+- (void) _finishDecodingWithContentSize: (NSSize) contentSize
+                          minContentSize: (NSSize) minContentSize
+                          maxContentSize: (NSSize) maxContentSize
+                           preferredEdge: (NSRectEdge) preferredEdge
+                           leadingOffset: (CGFloat) leadingOffset
+                          trailingOffset: (CGFloat) trailingOffset
+                            parentWindow: (NSWindow *) parentWindow
+                                delegate: delegate
+                           hasMinSize: (BOOL) hasMinSize
+                           hasMaxSize: (BOOL) hasMaxSize
+{
+    _contentSize = contentSize;
+    _state = 0;
+    _edge = 0;
+    [self setPreferredEdge: preferredEdge];
+    [self setLeadingOffset: leadingOffset];
+    [self setTrailingOffset: trailingOffset];
+
+    _drawerWindow = [[[NSDrawerWindow alloc]
+            initWithContentRect: NSMakeRect(0, 0, _contentSize.width,
+                                            _contentSize.height)
+                      styleMask: NSDrawerWindowMask
+                        backing: NSBackingStoreBuffered
+                          defer: NO] retain];
+    [_drawerWindow setDrawer: self];
+    [self setContentSize: _contentSize];
+
+    _parentWindow = _nextParentWindow = nil;
+    if (parentWindow != nil)
+        [self setParentWindow: parentWindow];
+
+    if (delegate != nil)
+        [self setDelegate: delegate];
+    else
+        _delegate = nil;
+
+    if (hasMinSize) {
+        [self setMinContentSize: minContentSize];
+        _minContentSize.width += 12.0;
+        _minContentSize.height += 12.0;
+    } else
+        _minContentSize = NSZeroSize;
+
+    if (hasMaxSize) {
+        [self setMaxContentSize: maxContentSize];
+        _maxContentSize.width += 12.0;
+        _maxContentSize.height += 12.0;
+    } else
+        _maxContentSize = NSZeroSize;
+}
+
 - (id) initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
 
     if (self && [coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
 
+        NSSize contentSize = NSZeroSize, minSize = NSZeroSize, maxSize = NSZeroSize;
         if ([keyed containsValueForKey: @"NSContentSize"])
-            _contentSize = [keyed decodeSizeForKey: @"NSContentSize"];
-        else
-            _contentSize = NSZeroSize;
+            contentSize = [keyed decodeSizeForKey: @"NSContentSize"];
+        if ([keyed containsValueForKey: @"NSMinContentSize"])
+            minSize = [keyed decodeSizeForKey: @"NSMinContentSize"];
+        if ([keyed containsValueForKey: @"NSMaxContentSize"])
+            maxSize = [keyed decodeSizeForKey: @"NSMaxContentSize"];
 
-        _state = 0;
-        _edge = 0;
-        if ([keyed containsValueForKey: @"NSPreferredEdge"])
-            [self setPreferredEdge:
-                            [keyed decodeIntForKey: @"NSPreferredEdge"]];
-        else
-            _preferredEdge = 0;
+        [self _finishDecodingWithContentSize: contentSize
+                              minContentSize: minSize
+                              maxContentSize: maxSize
+                               preferredEdge: [keyed containsValueForKey: @"NSPreferredEdge"]
+                                                      ? [keyed decodeIntForKey: @"NSPreferredEdge"]
+                                                      : 0
+                               leadingOffset: [keyed containsValueForKey: @"NSLeadingOffset"]
+                                                      ? [keyed decodeFloatForKey: @"NSLeadingOffset"]
+                                                      : 0
+                              trailingOffset: [keyed containsValueForKey: @"NSTrailingOffset"]
+                                                      ? [keyed decodeFloatForKey: @"NSTrailingOffset"]
+                                                      : 0
+                                parentWindow: [keyed containsValueForKey: @"NSParentWindow"]
+                                                      ? [keyed decodeObjectForKey: @"NSParentWindow"]
+                                                      : nil
+                                    delegate: [keyed containsValueForKey: @"NSDelegate"]
+                                                      ? [keyed decodeObjectForKey: @"NSDelegate"]
+                                                      : nil
+                                  hasMinSize: [keyed containsValueForKey: @"NSMinContentSize"]
+                                  hasMaxSize: [keyed containsValueForKey: @"NSMaxContentSize"]];
+    } else if (self) {
+        // Version 1 of the archive, after the responder part: the content,
+        // minimum and maximum content sizes, the preferred edge and one more
+        // unsigned (a state), the leading and trailing offsets and three
+        // objects. The objects are the parent window, the content view and the
+        // delegate in some order, and are told apart by their kind.
+        float cw, ch, minw, minh, maxw, maxh, leading, trailing;
+        unsigned int preferredEdge, state;
+        id objects[3];
 
-        if ([keyed containsValueForKey: @"NSLeadingOffset"])
-            [self setLeadingOffset:
-                            [keyed decodeFloatForKey: @"NSLeadingOffset"]];
-        else
-            _leadingOffset = 0;
+        [coder decodeValuesOfObjCTypes: "ff", &cw, &ch];
+        [coder decodeValuesOfObjCTypes: "ff", &minw, &minh];
+        [coder decodeValuesOfObjCTypes: "ff", &maxw, &maxh];
+        [coder decodeValuesOfObjCTypes: "IIff", &preferredEdge, &state, &leading, &trailing];
+        [coder decodeValuesOfObjCTypes: "@", &objects[0]];
+        [coder decodeValuesOfObjCTypes: "@", &objects[1]];
+        [coder decodeValuesOfObjCTypes: "@", &objects[2]];
 
-        if ([keyed containsValueForKey: @"NSTrailingOffset"])
-            [self setTrailingOffset:
-                            [keyed decodeFloatForKey: @"NSTrailingOffset"]];
-        else
-            _trailingOffset = 0;
+        NSWindow *parentWindow = nil;
+        NSView *contentView = nil;
+        id delegate = nil;
+        for (int i = 0; i < 3; i++) {
+            if ([objects[i] isKindOfClass: [NSWindow class]])
+                parentWindow = objects[i];
+            else if ([objects[i] isKindOfClass: [NSView class]])
+                contentView = objects[i];
+            else if (objects[i] != nil)
+                delegate = objects[i];
+        }
 
-        _drawerWindow = [[[NSDrawerWindow alloc]
-                initWithContentRect: NSMakeRect(0, 0, _contentSize.width,
-                                                _contentSize.height)
-                          styleMask: NSDrawerWindowMask
-                            backing: NSBackingStoreBuffered
-                              defer: NO] retain];
-        [_drawerWindow setDrawer: self];
-        [self setContentSize: _contentSize];
-
-        _parentWindow = _nextParentWindow = nil;
-        if ([keyed containsValueForKey: @"NSParentWindow"])
-            [self setParentWindow:
-                            [keyed decodeObjectForKey: @"NSParentWindow"]];
-
-        if ([keyed containsValueForKey: @"NSDelegate"])
-            [self setDelegate: [keyed decodeObjectForKey: @"NSDelegate"]];
-        else
-            _delegate = nil;
-
-        if ([keyed containsValueForKey: @"NSMinContentSize"]) {
-            [self setMinContentSize:
-                            [keyed decodeSizeForKey: @"NSMinContentSize"]];
-            _minContentSize.width += 12.0;
-            _minContentSize.height += 12.0;
-        } else
-            _minContentSize = NSZeroSize;
-
-        if ([keyed containsValueForKey: @"NSMaxContentSize"]) {
-            [self setMaxContentSize:
-                            [keyed decodeSizeForKey: @"NSMaxContentSize"]];
-            _maxContentSize.width += 12.0;
-            _maxContentSize.height += 12.0;
-        } else
-            _maxContentSize = NSZeroSize;
+        [self _finishDecodingWithContentSize: NSMakeSize(cw, ch)
+                              minContentSize: NSMakeSize(minw, minh)
+                              maxContentSize: NSMakeSize(maxw, maxh)
+                               preferredEdge: preferredEdge
+                               leadingOffset: leading
+                              trailingOffset: trailing
+                                parentWindow: parentWindow
+                                    delegate: delegate
+                                  hasMinSize: YES
+                                  hasMaxSize: YES];
+        if (contentView != nil)
+            [self setContentView: contentView];
+        for (int i = 0; i < 3; i++)
+            [objects[i] release];
     }
 
     return self;
