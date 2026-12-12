@@ -651,6 +651,7 @@ typedef struct __VFlags {
         // TODO: NSViewLayoutGuides, ...
 
         NS_EXTRA(NSView, self)->_needsDisplay = YES;
+        NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
         NS_EXTRA(NSView, self)->_invalidRectCount = 0;
         NS_EXTRA(NSView, self)->_invalidRects = NULL;
         NS_EXTRA(NSView, self)->_trackingAreas = [[NSMutableArray alloc] init];
@@ -670,8 +671,9 @@ typedef struct __VFlags {
             [self _synchronizeSublayerOrder];
         }
 
-        NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy =
-                [keyed decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"];
+        if ([keyed containsValueForKey: @"NSViewLayerContentsRedrawPolicy"])
+            NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy =
+                    [keyed decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"];
 
         NS_EXTRA(NSView, self)->_contentFilters =
                 [[keyed decodeObjectForKey: @"NSViewContentFilters"] retain];
@@ -812,6 +814,7 @@ typedef struct __VFlags {
     NS_EXTRA(NSView, self)->_tag = -1; // according to the docs - loading from a nib gets a default of
                // 0.
     NS_EXTRA(NSView, self)->_needsDisplay = YES;
+    NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
     NS_EXTRA(NSView, self)->_invalidRectCount = 0;
     NS_EXTRA(NSView, self)->_invalidRects = NULL;
     NS_EXTRA(NSView, self)->_trackingAreas = [[NSMutableArray alloc] init];
@@ -3377,6 +3380,8 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
     if (createdBackingLayer) {
         // Per https://developer.apple.com/documentation/appkit/nsview/makebackinglayer() , the view is the delegate of its backing layer.
         [_layer setDelegate: self];
+        // A new layer starts clean; a custom one displays only when invalidated.
+        [self _setCustomLayerNeedsDisplayInRect: NSZeroRect whole: YES];
     }
 
     [_subviews makeObjectsPerformSelector: _cmd];
@@ -3668,6 +3673,23 @@ static NSView *displayRootView(NSView *view) {
     return root;
 }
 
+// A layer that -makeBackingLayer returned and that is not the backing layer AppKit makes (SwiftUI's drawing views,
+// Metal blit layers) draws itself, so invalidating the view has to invalidate it too, unless the view's
+// layerContentsRedrawPolicy is NSViewLayerContentsRedrawNever (leave the layer's contents alone). The backing layer
+// AppKit made has no drawing of its own and is redrawn through the view. A layer set with -setLayer: (layer-hosting
+// view) belongs to the client, whose contents (an image, a video) must not be rebuilt, so the view must own its layer.
+- (void) _setCustomLayerNeedsDisplayInRect: (NSRect) rect whole: (BOOL) whole {
+    if (_layer == nil || !NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer ||
+        [_layer isKindOfClass: [NSViewBackingLayer class]])
+        return;
+    if (NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy == NSViewLayerContentsRedrawNever)
+        return;
+    if (whole)
+        [_layer setNeedsDisplay];
+    else
+        [_layer setNeedsDisplayInRect: [self convertRectToLayer: rect]];
+}
+
 - (void) setNeedsDisplay: (BOOL) flag {
     NS_EXTRA(NSView, self)->_needsDisplay = flag;
 
@@ -3683,10 +3705,13 @@ static NSView *displayRootView(NSView *view) {
         if (target != self)
             [target setNeedsDisplayInRect: [self convertRect: [self visibleRect] toView: target]];
         [[self window] setViewsNeedDisplay: YES];
+        [self _setCustomLayerNeedsDisplayInRect: NSZeroRect whole: YES];
     }
 }
 
 - (void) setNeedsDisplayInRect: (NSRect) rect {
+    NSRect layerRect = rect;
+
     // We only add rects if its not the entire view
     if (!NS_EXTRA(NSView, self)->_needsDisplay || NS_EXTRA(NSView, self)->_invalidRects != NULL) {
         NSRect visibleRect = [self visibleRect];
@@ -3719,6 +3744,7 @@ static NSView *displayRootView(NSView *view) {
 
     NS_EXTRA(NSView, self)->_needsDisplay = YES;
     [[self window] setViewsNeedDisplay: YES];
+    [self _setCustomLayerNeedsDisplayInRect: layerRect whole: NO];
 }
 
 // The ring is drawn by the superview, around the mask, so the area to redraw is the rectangle in the superview
@@ -4235,12 +4261,6 @@ display_subviews:
             @try {
                 if (_layer != nil && [self wantsUpdateLayer]) {
                     [self updateLayer];
-                    // A custom backing layer may implement -display (e.g. a Metal
-                    // blit layer). View invalidation must also invalidate that layer.
-                    // The backing layer AppKit made has no drawing of its own, and
-                    // displaying it would replace what -updateLayer set as contents.
-                    if (![_layer isKindOfClass: [NSViewBackingLayer class]])
-                        [_layer setNeedsDisplay];
                 }
                 else
                     [self drawRect: rect];
