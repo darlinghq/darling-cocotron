@@ -46,6 +46,7 @@ int main(void) {
         NSSearchFieldCell *plainCell = [plain cell];
         NSRect defaultText = [plainCell searchTextRectForBounds: [plain bounds]];
         CHECK(NSEqualRects([plainCell titleRectForBounds: [plain bounds]], defaultText));
+        CHECK(NSEqualRects([plainCell drawingRectForBounds: [plain bounds]], defaultText));
         CHECK(NSMinX(defaultText) == 20 && NSWidth(defaultText) == 200 - 20 - 22);
 
         ShiftedSearchField *shifted = [[ShiftedSearchField alloc] initWithFrame: frame];
@@ -54,15 +55,19 @@ int main(void) {
         CHECK(NSMinX(text) == NSMinX(defaultText) + 30);
         CHECK(NSEqualRects([cell titleRectForBounds: [shifted bounds]], text));
 
+        CHECK(NSEqualRects([cell drawingRectForBounds: [shifted bounds]], text));
+
         // another frame: the cell's own layout
         NSRect other = NSMakeRect(5, 0, 120, 22);
         CHECK(NSMinX([cell titleRectForBounds: other]) == 5 + 20);
         CHECK(NSWidth([cell titleRectForBounds: other]) == 120 - 20 - 22);
+        CHECK(NSEqualRects([cell drawingRectForBounds: other], [cell titleRectForBounds: other]));
 
         // a cell that has no field
         NSSearchFieldCell *loose = [[NSSearchFieldCell alloc] initTextCell: @""];
         CHECK(NSEqualRects([loose titleRectForBounds: frame], defaultText));
         CHECK(NSEqualRects([loose searchTextRectForBounds: frame], defaultText));
+        CHECK(NSEqualRects([loose drawingRectForBounds: frame], defaultText));
         [loose release];
 
         // the cell always asks with centered YES

@@ -333,6 +333,11 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
     return [self _searchTextRectForBounds: rect];
 }
 
+// macOS 26.1 black-box probe: same rect as titleRectForBounds: (plain 240x22 field: {{22,3},{193,16}}).
+- (NSRect) drawingRectForBounds: (NSRect) rect {
+    return [self titleRectForBounds: rect];
+}
+
 - (BOOL) trackMouse: (NSEvent *) event
               inRect: (NSRect) frame
               ofView: (NSView *) view
