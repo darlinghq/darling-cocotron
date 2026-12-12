@@ -89,9 +89,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
             [newView setWantsLayer: [coder decodeBoolForKey:
                                                     @"NSViewIsLayerTreeHost"]];
-            [newView setLayerContentsRedrawPolicy:
-                             [coder decodeIntegerForKey: @"NSViewLayerContentsR"
-                                                         @"edrawPolicy"]];
+            if ([coder containsValueForKey: @"NSViewLayerContentsRedrawPolicy"])
+                [newView setLayerContentsRedrawPolicy:
+                                 [coder decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"]];
             [self release];
             return (NSCustomView*)newView;
         }
