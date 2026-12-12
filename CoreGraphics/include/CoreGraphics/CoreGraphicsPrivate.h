@@ -517,6 +517,11 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID d
 // kCGErrorIllegalArgument for a display that is not the main one or a window that is not the connection's, kCGErrorRangeCheck
 // for a size below one point or larger than the display, kCGErrorInvalidConnection without a connection.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID cid, CGSWindowID wid, CGSize size);
+// The window that shows the framebuffer of a display that is not captured (CGDisplayBaseAddress) shows a 1-bit block that nothing was drawn in as a
+// white screen, covering the desktop: the screen of the Macs of the time. A program that shares the screen with others and has its windows in the
+// window system does not have the screen to itself; with shown false the block is not shown until something is drawn in it. Per process; the default
+// is true.
+COREGRAPHICS_EXPORT void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID display, boolean_t shown);
 // Shows the screen in a window (above) at an integer scale, 1 (as set by _CGSDisplaySetScreenWindow) to 8: each pixel of the
 // screen is a square of scale by scale pixels of the window, and the pointer's position in the window is divided by the scale.
 // The display, its framebuffer and the pointer keep the screen's size and coordinates; the window should be scale times the
