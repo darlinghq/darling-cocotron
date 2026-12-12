@@ -66,6 +66,19 @@ static NSArray<CGSScreen *> *windowSystemScreens(BOOL *connected) {
 
 static CGSScreen *screenForDisplayID(NSArray<CGSScreen *> *screens, CGDirectDisplayID displayID);
 
+// Counts the changes of what the display calls give for the framebuffer of a display: its depth, its memory, the screen window
+// and its scale, and the mode of a display. A layer that keeps those values (the classic screen) asks for them again only when
+// the count has changed, as building them costs a round trip to the window system each time.
+static uint32_t gFramebufferGeneration = 1;
+
+static void framebufferChanged(void) {
+    __atomic_add_fetch(&gFramebufferGeneration, 1, __ATOMIC_SEQ_CST);
+}
+
+__attribute__((visibility("default"))) uint32_t _CGSDisplayFramebufferGeneration(void) {
+    return __atomic_load_n(&gFramebufferGeneration, __ATOMIC_SEQ_CST);
+}
+
 #pragma mark - The screen in a window
 
 // A program written for a machine with one screen that it owns (the screen of the classic Mac OS, Inside Macintosh: Imaging
@@ -1263,6 +1276,7 @@ static CGError changeBackendMode(CGDirectDisplayID displayID, NSDictionary *mode
     initDisplayState();
     CGDisplayPostReconfiguration(displayID, kCGDisplayBeginConfigurationFlag);
     BOOL changed = [connection changeMode: mode forScreen: displayID - 1];
+    framebufferChanged();
     CGDisplayChangeSummaryFlags flags = 0;
     if (changed) {
         flags = kCGDisplaySetModeFlag;
@@ -1600,6 +1614,7 @@ static BOOL framebufferEnsureMemory(DisplayFramebuffer *entry, size_t length) {
     entry->memory = memory;
     entry->length = length;
     entry->repaint = YES;
+    framebufferChanged();
     return YES;
 }
 
@@ -1654,6 +1669,7 @@ static void framebufferScreenWindowChanged(CGDirectDisplayID display) {
     DisplayFramebuffer *entry = framebufferEntry(display, NO);
     if (entry != NULL)
         entry->repaint = YES;
+    framebufferChanged();
     pthread_mutex_unlock(&gFramebufferLock);
     CGDisplayBaseAddress(display);
 }
@@ -1686,6 +1702,7 @@ CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsP
         entry->depth = bitsPerPixel;
         memset(entry->memory, 0, entry->length);
         entry->repaint = YES;
+        framebufferChanged();
     }
     pthread_mutex_unlock(&gFramebufferLock);
     return kCGErrorSuccess;
@@ -1715,6 +1732,7 @@ CGError _CGSDisplaySetFramebufferMemory(CGDirectDisplayID display, void *memory,
         entry->shadow = NULL;
         entry->shadowLength = 0;
         entry->repaint = YES;
+        framebufferChanged();
     }
     pthread_mutex_unlock(&gFramebufferLock);
     return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
