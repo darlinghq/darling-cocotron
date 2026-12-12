@@ -320,6 +320,14 @@ int main(void)
         expect(!raises(^{ [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]]; }),
                @"taking the context away drops the pending fetch");
 
+        // automaticallyPreparesContent set in code survives keyed archiving of an array controller.
+        NSArrayController *archived = [[NSArrayController alloc] init];
+        [archived setAutomaticallyPreparesContent:YES];
+        NSData *archive = [NSKeyedArchiver archivedDataWithRootObject:archived];
+        NSArrayController *unarchived = archive ? [NSKeyedUnarchiver unarchiveObjectWithData:archive] : nil;
+        expect([unarchived isKindOfClass:[NSArrayController class]] && [unarchived automaticallyPreparesContent],
+               @"array controller: automaticallyPreparesContent survives keyed archiving");
+
         // A bound content is not replaced by awakeFromNib (GUESS, see NSObjectController.m).
         NSMutableArray *model = [NSMutableArray arrayWithObject:@"Model"];
         NSMutableDictionary *holder = [NSMutableDictionary dictionaryWithObject:model forKey:@"items"];

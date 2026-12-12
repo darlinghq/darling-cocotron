@@ -31,7 +31,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSUInteger preservesSelection : 1;
         NSUInteger selectsInsertedObjects : 1;
         NSUInteger alwaysUsesMultipleValuesMarker : 1;
-        NSUInteger automaticallyPreparesContent : 1;
         NSUInteger automaticallyRearrangesObjects : 1;
     } _flags;
     NSMutableIndexSet *_selectionIndexes;
@@ -53,12 +52,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) arrangeObjects: (NSArray *) objects;
 - (id) arrangedObjects;
 - (void) rearrangeObjects;
-
-#pragma mark -
-#pragma mark Managing Content
-
-- (void) setAutomaticallyPreparesContent: (BOOL) flag;
-- (BOOL) automaticallyPreparesContent;
 
 #pragma mark -
 #pragma mark Selection Attributes

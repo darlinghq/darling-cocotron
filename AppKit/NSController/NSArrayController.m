@@ -149,8 +149,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [filterPredicate release];
             _selectionIndexes = [[NSMutableIndexSet alloc] init];
 
-            // The array controller keeps its own flag; awakeFromNib prepares or fetches the content
-            _flags.automaticallyPreparesContent = _automaticallyPreparesContent;
+            // awakeFromNib prepares or fetches the content
             [self _setContentArray: [NSMutableArray array]];
         }
         return self;
@@ -173,8 +172,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         id declaredKeys = [coder decodeObjectForKey: @"NSDeclaredKeys"];
         _selectionIndexes = [[NSMutableIndexSet alloc] init];
 
-        // The array controller keeps its own flag; awakeFromNib prepares or fetches the content
-        _flags.automaticallyPreparesContent = _automaticallyPreparesContent;
+        // awakeFromNib prepares or fetches the content
         [self _setContentArray: [NSMutableArray array]];
     }
     return self;
@@ -376,14 +374,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) _setContentSet: (NSSet *) set {
     [self setContent: [set allObjects]];
-}
-
-- (void) setAutomaticallyPreparesContent: (BOOL) flag {
-    _flags.automaticallyPreparesContent = flag;
-}
-
-- (BOOL) automaticallyPreparesContent {
-    return _flags.automaticallyPreparesContent;
 }
 
 - (BOOL) _holdsMultipleObjects {
