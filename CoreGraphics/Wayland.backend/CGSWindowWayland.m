@@ -2010,6 +2010,11 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     // that surface: a buffer of the window's drawn contents would replace what it drew
     if (_surfaceObject != nil)
         return;
+    // A toplevel is mapped by its first committed buffer, so a window that was never ordered in (or was ordered out) is not presented: what it
+    // has drawn is shown when it is ordered in (-orderWindow:relativeTo: with kCGSOrderIn presents the contents). A window that is not shown
+    // stays off the screen, as it does on the X11 backend.
+    if (!_shown && !_ui)
+        return;
     if (_waylandConnection->_shm == NULL || _surface == NULL || ![self ensureRole])
         return;
     // A buffer follows the configure that answers the initial commit.

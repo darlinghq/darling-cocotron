@@ -218,6 +218,13 @@ CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID ci
     return kCGErrorSuccess;
 }
 
+// Whether a 1-bit block that nothing was drawn in is shown as a white screen (see presentFramebuffer).
+static BOOL gBlankFramebufferShown = YES;
+
+void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID display, boolean_t shown) {
+    gBlankFramebufferShown = shown ? YES : NO;
+}
+
 CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale) {
     if (scale < 1 || scale > 8)
         return kCGErrorRangeCheck;
@@ -1937,8 +1944,9 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     }
     CGSWindow *window = entry->window;
     // A 1-bit block that nothing was drawn in is a white screen, which is shown (a program that sets the 1-bit screen expects the
-    // white screen of the Macs of that time); a block of another depth with nothing drawn in it leaves the desktop as it is.
-    BOOL changed = bottom > top || (window == nil && depth == 1);
+    // white screen of the Macs of that time) unless the program asked for the desktop to be left alone (it has its windows in the window
+    // system: _CGDisplaySetBlankFramebufferShown); a block of another depth with nothing drawn in it leaves the desktop as it is.
+    BOOL changed = bottom > top || (window == nil && depth == 1 && gBlankFramebufferShown);
     if (!changed && !(window != nil && entry->windowCaptured != captured)) {
         pthread_mutex_unlock(&gFramebufferLock);
         [pool release];
