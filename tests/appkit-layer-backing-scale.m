@@ -12,12 +12,26 @@
 
 static size_t drawnPixelsWide, drawnPixelsHigh;
 static double drawnCTMScale;
+static int drawCount;
+static int drawsAtNotification = -1;
+
+@interface Observer : NSObject
+@end
+@implementation Observer
+- (void) changed: (NSNotification *) note {
+    if (drawsAtNotification < 0)
+        drawsAtNotification = drawCount;
+    printf("NOTIFY backing scale changed, draws so far %d\n", drawCount);
+}
+@end
 
 @interface ProbeView : NSView
 @end
 @implementation ProbeView
 - (void) drawRect: (NSRect) rect {
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    drawCount++;
+    printf("DRAW %d window scale %g\n", drawCount, [[self window] backingScaleFactor]);
     drawnPixelsWide = CGBitmapContextGetWidth(context);
     drawnPixelsHigh = CGBitmapContextGetHeight(context);
     CGAffineTransform ctm = CGContextGetCTM(context);
@@ -41,8 +55,46 @@ int main(int argc, char **argv) {
         ProbeView *view = [[ProbeView alloc] initWithFrame: NSMakeRect(0, 0, 120, 60)];
         [view setWantsLayer: YES];
         [window setContentView: view];
+        Observer *observer = [Observer new];
+        [[NSNotificationCenter defaultCenter] addObserver: observer selector: @selector(changed:)
+                                                     name: NSWindowDidChangeBackingPropertiesNotification object: window];
         [window orderFront: nil];
-        [view display];
+        // The Wayland backend learns the output scale from wl_surface.enter after the window maps, so wait for it.
+        NSDate *until = [NSDate dateWithTimeIntervalSinceNow: 5];
+        while ([window backingScaleFactor] != expected && [until timeIntervalSinceNow] > 0) {
+            NSEvent *event = [NSApp nextEventMatchingMask: NSAnyEventMask
+                                                untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]
+                                                   inMode: NSDefaultRunLoopMode
+                                                  dequeue: YES];
+            if (event)
+                [NSApp sendEvent: event];
+        }
+        // No explicit redisplay: the scale change itself must make the layer-backed view draw again.
+        NSDate *settle = [NSDate dateWithTimeIntervalSinceNow: 1];
+        while ([settle timeIntervalSinceNow] > 0) {
+            NSEvent *event = [NSApp nextEventMatchingMask: NSAnyEventMask
+                                                untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]
+                                                   inMode: NSDefaultRunLoopMode
+                                                  dequeue: YES];
+            if (event)
+                [NSApp sendEvent: event];
+        }
+        if (drawCount == 0) {
+            printf("FAIL the view never drew\n");
+            failures++;
+        }
+        if (expected != 1) {
+            if (drawsAtNotification < 0) {
+                printf("FAIL precondition: the scale never changed\n");
+                failures++;
+            } else if (drawsAtNotification == 0) {
+                printf("FAIL precondition: no draw before the scale change\n");
+                failures++;
+            } else if (drawCount <= drawsAtNotification) {
+                printf("FAIL no draw after the scale change (%d draws, %d at the notification)\n", drawCount, drawsAtNotification);
+                failures++;
+            }
+        }
 
         double scale = [window backingScaleFactor];
         if (scale != expected) {
