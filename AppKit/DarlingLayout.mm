@@ -661,8 +661,24 @@ private:
                 } else {
                     NSRect bounds = [root bounds];
                     add(g.x == bounds.origin.x); add(g.y == ([root isFlipped] ? bounds.origin.y : 0.0));
-                    rootSize.push_back(g.width == bounds.size.width);
-                    rootSize.push_back(g.height == bounds.size.height);
+                    // The pass holds the root at its bounds unless the root has a required constraint on its own size
+                    // (height == 15 on a view that lays itself out while its frame says another height): that
+                    // one wins in the solve, so the subviews follow it, and the root's frame stays as it is.
+                    // Evidence (tier 2): macOS 26.1 probe X2, no conflict logged, root frame 100x40 kept and a subview
+                    // pinned to its four edges ends 100x15.
+                    // Test: tests/appkit-layout-root-own-size-constraint.m
+                    // Only an equality on the root's width or height, with no other item, decides the root's size; an
+                    // inequality or an edge leaves the bounds pin required (macOS X2 measured equalities only).
+                    bool widthYields = false, heightYields = false;
+                    for (NSLayoutConstraint *own in constraints) {
+                        if (![own isActive] || [own priority] != NSLayoutPriorityRequired || [own relation] != NSLayoutRelationEqual ||
+                            [own firstItem] != root || ([own secondItem] != nil && [own secondItem] != root))
+                            continue;
+                        if ([own firstAttribute] == NSLayoutAttributeWidth) widthYields = true;
+                        if ([own firstAttribute] == NSLayoutAttributeHeight) heightYields = true;
+                    }
+                    rootSize.push_back((g.width == bounds.size.width) | (widthYields ? kiwi::strength::strong : kiwi::strength::required));
+                    rootSize.push_back((g.height == bounds.size.height) | (heightYields ? kiwi::strength::strong : kiwi::strength::required));
                 }
             } else if ([view translatesAutoresizingMaskIntoConstraints] && [view superview] &&
                        seen.count([view superview])) {
