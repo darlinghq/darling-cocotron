@@ -170,7 +170,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// Documented, and observed on macOS 26.1: the content becomes one new object of the object class (newObject).
 - (void) prepareContent {
+    id object = [self newObject];
+    [self setContent: object];
+    [object release];
 }
 
 // Documented: with automaticallyPreparesContent and a managed object context the initial content is fetched
