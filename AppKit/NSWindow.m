@@ -3610,13 +3610,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         screen = [screens objectAtIndex: 0];
     }
 
-    NSRect screenFrame = [screen frame];
-
+    // Observed on macOS 26.1: centred across the visible frame, and three quarters of the way up the room left
+    // in it; a frame taller than the visible frame has its top at the top of it.
+    // Test: tests/appkit-window-center-placement.m
+    NSRect visible = [screen visibleFrame];
     NSRect frame = [self frame];
-    frame.origin.x = floor(screenFrame.origin.x + screenFrame.size.width / 2 -
-                           frame.size.width / 2);
-    frame.origin.y = floor(screenFrame.origin.y + screenFrame.size.height / 2 -
-                           frame.size.height / 2);
+    frame.origin.x = floor(NSMinX(visible) + (visible.size.width - frame.size.width) / 2);
+    if (frame.size.height <= visible.size.height)
+        frame.origin.y = floor(NSMinY(visible) + (visible.size.height - frame.size.height) * 3 / 4);
+    else
+        frame.origin.y = NSMaxY(visible) - frame.size.height;
 
     [self setFrame: frame display: YES];
 }
