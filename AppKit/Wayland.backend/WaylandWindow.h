@@ -138,7 +138,8 @@ typedef enum {
     BOOL _scaleUpdatePending, _subwindowRedrawPending, _subwindowRedrawNeeded;
     BOOL _clientDecorated, _pendingClientDecorated, _decorationForcedClient;
     int _titlebarKind; // the CGSToplevelTitlebarKind NSWindow asked for
-    BOOL _maximized, _pendingMaximized;
+    BOOL _maximized, _pendingMaximized, _reportForced;
+    NSSize _unmaximizedSize;
     // What the configure being applied said of fullscreen, what the last one applied said (told to the delegate), and the
     // size to go back to. Asking the compositor for fullscreen, the wait for its answer and the state the compositor holds
     // are the window system window's (see -[CGSWindow setToplevelFullscreen:force:]).

@@ -569,6 +569,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @protocol NSWindowPlatformWindowQueries <NSObject>
 @optional
 - (BOOL) isFullScreen;
+- (BOOL) frameSizeIsForced;
 - (BOOL) takeKeyRequest;
 - (BOOL) awaitsActivation;
 - (BOOL) isFullyTransparent;
@@ -5364,7 +5365,11 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     // The same limits the platform window is given (see -_minFrameSize), and the minimum wins over a
     // maximum below it, as in what is sent to the window system. Only a resize is limited: a move
     // reports the size the window has and must not change it (nothing would resize the views).
-    if (didSize && !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
+    // A size the window system forces on the window (a maximized window on Wayland) is not limited either: the
+    // window and its views have it, as on macOS when the system sets the frame, and nothing is left unpainted.
+    BOOL forced = [(id) window respondsToSelector: @selector(frameSizeIsForced)] &&
+                  [(id<NSWindowPlatformWindowQueries>) window frameSizeIsForced];
+    if (didSize && !forced && !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
         NSSize originalSize = frame.size;
         NSSize maxSize = [self _maxFrameSize];
         frame.size.width = MIN(NSWidth(frame), maxSize.width);
