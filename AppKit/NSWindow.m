@@ -3602,8 +3602,13 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) center {
     NSScreen *screen = [self screen];
-    if (screen == nil)
-        screen = [[NSScreen screens] objectAtIndex: 0];
+    if (screen == nil) {
+        NSArray *screens = [NSScreen screens];
+        // With no screen yet (connections denied, or a compositor that has not described its outputs), stay put.
+        if ([screens count] == 0)
+            return;
+        screen = [screens objectAtIndex: 0];
+    }
 
     NSRect screenFrame = [screen frame];
 

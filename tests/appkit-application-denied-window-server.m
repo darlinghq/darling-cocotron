@@ -37,6 +37,22 @@ int main(void) {
         }
         CHECK(screens != nil && screens.count == 0, "+[NSScreen screens] is an empty array");
 
+        // With no screens, -center leaves the window where it is (Darling used to index an empty screen list).
+        NSRect start = NSMakeRect(10, 20, 300, 200);
+        NSWindow *window = nil;
+        @try {
+            window = [[NSWindow alloc] initWithContentRect: start
+                                                 styleMask: NSWindowStyleMaskTitled
+                                                   backing: NSBackingStoreBuffered
+                                                     defer: YES];
+            NSRect before = window.frame;
+            [window center];
+            CHECK(NSEqualRects(window.frame, before), "-center without screens leaves the frame alone");
+        } @catch (NSException *e) {
+            printf("center raised %s: %s\n", e.name.UTF8String, e.reason.UTF8String);
+            CHECK(NO, "-center without screens leaves the frame alone");
+        }
+
         CHECK(CGSSetDenyWindowServerConnections(0) == 0, "connections can be allowed again");
     }
     printf("%s\n", failures ? "FAILED" : "ALL PASSED");
