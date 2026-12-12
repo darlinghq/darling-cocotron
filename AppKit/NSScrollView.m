@@ -175,7 +175,17 @@ static const char NSScrollViewMotionKey;
 + (NSSize) _contentSizeForFrameSize: (NSSize) frameSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
 @end
 
+// QUIRK: -setAutoforwardsScrollWheelEvents: is sent by Xcode to its scroll views but is in no public header.
+// The name is from runtime observation and the semantics are inferred: whether wheel events the scroll view
+// cannot use are forwarded up the responder chain. It is only stored for the getter; Darling's wheel
+// handling does not read it. Test: tests/appkit-scroll-view-autoforwards-wheel-events.m
+@interface NSScrollView ()
+@property BOOL autoforwardsScrollWheelEvents;
+@end
+
 @implementation NSScrollView
+
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, autoforwardsScrollWheelEvents, _autoforwardsScrollWheelEvents, BOOL, autoforwardsScrollWheelEvents, setAutoforwardsScrollWheelEvents:)
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, horizontalScrollElasticity, _horizontalScrollElasticity, NSScrollElasticity, horizontalScrollElasticity, setHorizontalScrollElasticity:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, verticalScrollElasticity, _verticalScrollElasticity, NSScrollElasticity, verticalScrollElasticity, setVerticalScrollElasticity:)
