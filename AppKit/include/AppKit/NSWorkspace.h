@@ -27,6 +27,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 APPKIT_EXPORT NSString *const NSWorkspaceApplicationKey;
 
+typedef NSString *NSWorkspaceDesktopImageOptionKey NS_TYPED_ENUM;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageScalingKey;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageAllowClippingKey;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey;
+
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 
 APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;

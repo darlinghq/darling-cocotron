@@ -32,6 +32,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
 
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageScalingKey =
+        @"NSWorkspaceDesktopImageScalingKey";
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageAllowClippingKey =
+        @"NSWorkspaceDesktopImageAllowClippingKey";
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey =
+        @"NSWorkspaceDesktopImageFillColorKey";
+
 NSString *const NSWorkspaceWillPowerOffNotification =
         @"NSWorkspaceWillPowerOffNotification";
 
