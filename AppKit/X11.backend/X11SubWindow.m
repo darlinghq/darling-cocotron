@@ -78,6 +78,7 @@ static BOOL validSubWindowFrame(CGRect frame) {
 
 - (void) dealloc {
     // the child windows go with this one
+    [_ownedMetalWindows release];
     [_metalWindows release];
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     if (_usingParentDrawable)
@@ -113,9 +114,13 @@ static BOOL validSubWindowFrame(CGRect frame) {
 // it cannot do for a child window. Any other subwindow keeps its own drawable.
 - (void *) sharedCGLWindow {
     CGSize parentSize = [_parent frame].size;
+    BOOL hasMetalWindows = NO;
+    @synchronized(self) {
+        hasMetalWindows = [_metalWindows count] > 0;
+    }
     // A Metal layer's window is a child of this one, which has to stay mapped for it to show.
     BOOL coversParent =
-            _allowsParentDrawable && _visible && [_metalWindows count] == 0 &&
+            _allowsParentDrawable && _visible && !hasMetalWindows &&
             !([_parent styleMask] & NSWindowStyleMaskTitled) &&
             CGRectEqualToRect(_drawableFrame,
                               CGRectMake(0, 0, parentSize.width, parentSize.height));
@@ -260,10 +265,18 @@ static BOOL validSubWindowFrame(CGRect frame) {
 - (BOOL) createMetalSurface: (CANativeSurface *) surface
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame {
-    if (_metalWindows == nil)
-        _metalWindows = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
-    if ([_metalWindows objectForKey: layer] != nil)
+    NSNumber *existing = nil;
+    @synchronized(self) {
+        if (_metalWindows == nil)
+            _metalWindows = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
+        if (_ownedMetalWindows == nil)
+            _ownedMetalWindows = [[NSMutableSet alloc] init];
+        existing = [_metalWindows objectForKey: layer];
+    }
+    if (existing != nil)
         return [self updateMetalSurface: surface forLayer: layer frame: frame];
+    if ([_parent windowHandle] == None || !validSubWindowFrame(frame))
+        return NO;
 
     O2Rect device = [self metalDeviceRectForFrame: frame];
     Window window = XCreateSimpleWindow(_display, _window, device.origin.x, device.origin.y,
@@ -276,7 +289,11 @@ static BOOL validSubWindowFrame(CGRect frame) {
     // the Vulkan surface is made for a window the server knows
     XSync(_display, False);
 
-    [_metalWindows setObject: [NSNumber numberWithUnsignedLong: window] forKey: layer];
+    NSNumber *handle = [NSNumber numberWithUnsignedLong: window];
+    @synchronized(self) {
+        [_metalWindows setObject: handle forKey: layer];
+        [_ownedMetalWindows addObject: handle];
+    }
     [self describeMetalWindow: window device: device surface: surface];
     return YES;
 }
@@ -284,11 +301,17 @@ static BOOL validSubWindowFrame(CGRect frame) {
 - (BOOL) updateMetalSurface: (CANativeSurface *) surface
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame {
-    NSNumber *handle = [_metalWindows objectForKey: layer];
-    if (handle == nil)
+    NSNumber *handle = nil;
+    @synchronized(self) {
+        handle = [[_metalWindows objectForKey: layer] retain];
+    }
+    if (handle == nil || [_parent windowHandle] == None || !validSubWindowFrame(frame)) {
+        [handle release];
         return NO;
+    }
 
     Window window = [handle unsignedLongValue];
+    [handle release];
     O2Rect device = [self metalDeviceRectForFrame: frame];
     XMoveResizeWindow(_display, window, device.origin.x, device.origin.y,
                       device.size.width, device.size.height);
@@ -296,12 +319,56 @@ static BOOL validSubWindowFrame(CGRect frame) {
     return YES;
 }
 
-- (void) destroyMetalSurfaceForLayer: (CAMetalLayer *) layer {
-    NSNumber *handle = [_metalWindows objectForKey: layer];
-    if (handle == nil)
+- (void) clearMetalSurfaceLayer: (CAMetalLayer *) layer {
+    @synchronized(self) {
+        [_metalWindows removeObjectForKey: layer];
+    }
+}
+
+- (void) releaseMetalWindow: (CANativeSurface) surface destroyWindow: (BOOL) destroyWindow {
+    if (surface.kind != CANativeSurfaceKindXlib || surface.window == None)
         return;
-    XDestroyWindow(_display, [handle unsignedLongValue]);
-    [_metalWindows removeObjectForKey: layer];
+    NSNumber *handle = [NSNumber numberWithUnsignedLong: surface.window];
+    @synchronized(self) {
+        if (![_ownedMetalWindows containsObject: handle])
+            return;
+        if (destroyWindow)
+            [_ownedMetalWindows removeObject: handle];
+        if ([_metalWindows count] > 0) {
+            for (CAMetalLayer *layer in [[_metalWindows keyEnumerator] allObjects]) {
+                if ([[_metalWindows objectForKey: layer] unsignedLongValue] == surface.window)
+                    [_metalWindows removeObjectForKey: layer];
+            }
+        }
+    }
+    if ([_parent windowHandle] != None) {
+        if (destroyWindow)
+            XDestroyWindow(_display, surface.window);
+        else
+            XUnmapWindow(_display, surface.window);
+        XFlush(_display);
+    }
+}
+
+- (void) detachMetalSurface: (CANativeSurface) surface {
+    [self releaseMetalWindow: surface destroyWindow: NO];
+}
+
+- (void) detachMetalSurfaceForLayer: (CAMetalLayer *) layer {
+    CANativeSurface surface = {};
+    @synchronized(self) {
+        NSNumber *handle = [_metalWindows objectForKey: layer];
+        if (handle == nil)
+            return;
+        surface.kind = CANativeSurfaceKindXlib;
+        surface.display = _display;
+        surface.window = [handle unsignedLongValue];
+    }
+    [self releaseMetalWindow: surface destroyWindow: NO];
+}
+
+- (void) destroyMetalSurface: (CANativeSurface) surface {
+    [self releaseMetalWindow: surface destroyWindow: YES];
 }
 
 @end
