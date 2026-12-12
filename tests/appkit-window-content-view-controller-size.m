@@ -61,6 +61,14 @@ int main(void) {
     expect(NSEqualSizes(contentRect(plain).size, NSMakeSize(100, 100)), "-setContentView: keeps the window's size");
     expect(NSEqualSizes([[plain contentView] frame].size, NSMakeSize(100, 100)), "-setContentView: resizes the view");
 
+    NSWindow *made = [NSWindow windowWithContentViewController: controllerWithViewSize(NSMakeSize(744, 568))];
+    NSWindow *centred = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 744, 568)
+                                                     styleMask: [made styleMask]
+                                                       backing: NSBackingStoreBuffered
+                                                         defer: YES] autorelease];
+    [centred center];
+    expect(NSEqualRects([made frame], [centred frame]), "+windowWithContentViewController: centres the window");
+
     printf("window content view controller size checks=%d failures=%d\n", checks, failures);
     [pool release];
     return failures != 0;

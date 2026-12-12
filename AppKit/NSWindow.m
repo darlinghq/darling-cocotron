@@ -1963,6 +1963,8 @@ static NSArray *onScreenWindowDescriptions(void) {
                         backing: NSBackingStoreBuffered
                           defer: YES] autorelease];
     [window setContentViewController: controller];
+    // Observed on macOS 26.1: the window comes up where -center would put it.
+    [window center];
     if ([controller title] != nil)
         [window setTitle: [controller title]];
     return window;
