@@ -77,18 +77,27 @@ set(QuartzCore_sources
 	CAScrollLayer.m
 	CAOpenGLLayer.m
 	CAPresentationModifier.m
-	CAMetalLayer.mm
 	CAEAGLLayer.m
-	CAMetalDrawable.mm
-	CAMetalZeroCopy.mm
-	CAMetalZeroCopyEGL.mm
-	CAMetalZeroCopySelfTest.mm
 	CASpringAnimation.m
 	CATransformLayer.m
 	CAChameleonLayer.m
 )
 
 #set_source_files_properties(${QuartzCore_sources} LANGUAGE C)
+
+# The Metal-backed layers are built with Metal: they include indium's private headers, and
+# indium is only built (and only linked in, below) when BUILD_METAL is set. Without it the
+# class still has to exist, because a layer context asks any layer whether it is one.
+if (BUILD_METAL)
+	list(APPEND QuartzCore_sources
+		CAMetalLayer.mm
+		CAMetalDrawable.mm
+		CAMetalZeroCopy.mm
+		CAMetalZeroCopyEGL.mm
+		CAMetalZeroCopySelfTest.mm)
+else ()
+	list(APPEND QuartzCore_sources CAMetalLayerUnavailable.mm)
+endif ()
 
 set(DYLIB_COMPAT_VERSION "1.2.0")
 set(DYLIB_CURRENT_VERSION "1.11.0")
