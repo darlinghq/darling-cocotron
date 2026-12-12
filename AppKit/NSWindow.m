@@ -1954,9 +1954,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 + (instancetype) windowWithContentViewController: (NSViewController *) controller {
-    NSSize size = [controller preferredContentSize];
-    if (NSEqualSizes(size, NSZeroSize))
-        size = [[controller view] frame].size;
+    // Observed on macOS 26.1: the window is sized to the view's frame; preferredContentSize does not change it.
+    NSSize size = [[controller view] frame].size;
     NSWindow *window = [[[self alloc]
             initWithContentRect: NSMakeRect(0, 0, size.width, size.height)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask |
@@ -1977,8 +1976,18 @@ static NSArray *onScreenWindowDescriptions(void) {
     [controller retain];
     [NS_EXTRA(NSWindow, self)->_contentViewController release];
     NS_EXTRA(NSWindow, self)->_contentViewController = controller;
-    if (controller != nil)
-        [self setContentView: [controller view]];
+    if (controller != nil) {
+        // Observed on macOS 26.1: the content takes the size of the controller's view frame, keeping its top edge,
+        // even a 0x0 frame and whatever preferredContentSize says.
+        // Test: tests/appkit-window-content-view-controller-size.m
+        NSView *view = [controller view];
+        NSSize size = [view frame].size;
+        NSRect content = [self contentRectForFrameRect: [self frame]];
+        content.origin.y += content.size.height - size.height;
+        content.size = size;
+        [self setFrame: [self frameRectForContentRect: content] display: NO];
+        [self setContentView: view];
+    }
 }
 
 - (void) setContentView: (NSView *) view {
