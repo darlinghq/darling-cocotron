@@ -25,9 +25,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSKeyboardBindingManager.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSUserActivity.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+
+// Value observed on macOS; name from NSUserActivity.h.
+NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
 
 @interface NSResponder (NSTextInputClientInsertion)
 - (void) insertText: (id) string replacementRange: (NSRange) range;

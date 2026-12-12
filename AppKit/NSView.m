@@ -91,6 +91,8 @@ NSString *const NSViewBoundsDidChangeNotification =
         @"NSViewBoundsDidChangeNotification";
 NSString *const NSViewFocusDidChangeNotification =
         @"NSViewFocusDidChangeNotification";
+// Value observed on macOS; name from NSView.h.
+NSNotificationName NSViewDidUpdateTrackingAreasNotification = @"NSViewDidUpdateTrackingAreasNotification";
 const NSNotificationName NSViewGlobalFrameDidChangeNotification =
         @"NSViewGlobalFrameDidChangeNotification";
 

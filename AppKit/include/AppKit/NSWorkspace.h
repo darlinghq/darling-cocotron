@@ -43,6 +43,9 @@ APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationArguments;
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationEnvironment;
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationArchitecture;
 
+typedef NSString *NSWorkspaceDesktopImageOptionKey NS_TYPED_ENUM;
+APPKIT_EXPORT const NSWorkspaceDesktopImageOptionKey NSWorkspaceDesktopImageFillColorKey;
+
 APPKIT_EXPORT NSString *const NSWorkspaceActiveSpaceDidChangeNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceDidDeactivateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceDidWakeNotification;
