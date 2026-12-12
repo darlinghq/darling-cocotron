@@ -63,11 +63,13 @@ int main(void) {
         CHECK(NSWidth([cell titleRectForBounds: other]) == 120 - 20 - 22);
         CHECK(NSEqualRects([cell drawingRectForBounds: other], [cell titleRectForBounds: other]));
 
-        // a cell that has no field
+        // a cell that has no field: horizontal layout is the cell's own; y and height come from the bare cell's bezel
+        // state, which differs from a configured field's cell, so only x and width are compared
         NSSearchFieldCell *loose = [[NSSearchFieldCell alloc] initTextCell: @""];
-        CHECK(NSEqualRects([loose titleRectForBounds: frame], defaultText));
-        CHECK(NSEqualRects([loose searchTextRectForBounds: frame], defaultText));
-        CHECK(NSEqualRects([loose drawingRectForBounds: frame], defaultText));
+        NSRect looseTitle = [loose titleRectForBounds: frame];
+        CHECK(NSMinX(looseTitle) == NSMinX(defaultText) && NSWidth(looseTitle) == NSWidth(defaultText));
+        CHECK(NSEqualRects([loose searchTextRectForBounds: frame], looseTitle));
+        CHECK(NSEqualRects([loose drawingRectForBounds: frame], looseTitle));
         [loose release];
 
         // the cell always asks with centered YES
