@@ -79,6 +79,10 @@ typedef NS_OPTIONS(NSUInteger, NSLineBreakStrategy) {
     BOOL _usesDefaultHyphenation; \
     BOOL _allowsDefaultTighteningForTruncation; \
     NSLineBreakStrategy _lineBreakStrategy; \
+    NSInteger _compositionLanguage; \
+    BOOL _fullyJustified; \
+    NSLineBreakMode _secondaryLineBreakMode; \
+    BOOL _spansAllLines; \
     NS_EXTRA_IVARS_END(NSParagraphStyle)
 
 @interface NSParagraphStyle : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
@@ -121,6 +125,13 @@ typedef NS_OPTIONS(NSUInteger, NSLineBreakStrategy) {
 @property (readonly, NS_NONATOMIC_IOSONLY) BOOL allowsDefaultTighteningForTruncation;
 
 @property (readonly, NS_NONATOMIC_IOSONLY) NSLineBreakStrategy lineBreakStrategy;
+
+// Private, stored only (nothing here typesets with them). Types are inference: an integer composition language, two
+// BOOLs and a line break mode, going by the names. Defaults 0, NO, NSLineBreakByWordWrapping's value 0, NO.
+@property (readonly, NS_NONATOMIC_IOSONLY) NSInteger compositionLanguage;
+@property (readonly, NS_NONATOMIC_IOSONLY) BOOL fullyJustified;
+@property (readonly, NS_NONATOMIC_IOSONLY) NSLineBreakMode secondaryLineBreakMode;
+@property (readonly, NS_NONATOMIC_IOSONLY) BOOL spansAllLines;
 
 @end
 
