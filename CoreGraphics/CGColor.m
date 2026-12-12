@@ -20,6 +20,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGColor.h>
 #import <Onyx2D/O2Color.h>
 #import <Onyx2D/O2ColorSpace.h>
+#import <objc/runtime.h>
+#import "CGContentHeadroom.h"
+
+// Content headroom is an associated object on the O2Color; none means unspecified.
+// GUESS: Apple's docs for both functions have no prose, so every rule here is a guess.
+static const char headroomKey;
+
+// Raw stored value; 0 is unspecified.
+static float colorHeadroom(CGColorRef color) {
+    NSNumber *n = objc_getAssociatedObject((id) color, &headroomKey);
+    return n != nil ? [n floatValue] : 0.0f;
+}
+
+static void setColorHeadroom(CGColorRef color, float headroom) {
+    if (color != NULL && headroom != 0.0f)
+        objc_setAssociatedObject((id) color, &headroomKey,
+                                 [NSNumber numberWithFloat: headroom],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 // CGColorRef is an O2Color; give it CGColor's type ID for CFGetTypeID.
 @implementation O2Color (CGColorTypeID)
@@ -84,8 +103,12 @@ CGColorRef CGColorCreateCopyByMatchingToColorSpace(CGColorSpaceRef colorSpace,
                                                    CGColorRef color,
                                                    CFDictionaryRef options)
 {
-    return (CGColorRef)O2ColorCreateCopyByMatchingToColorSpace(
+    CGColorRef copy = (CGColorRef)O2ColorCreateCopyByMatchingToColorSpace(
             (O2ColorSpaceRef)colorSpace, (O2ColorRef)color);
+    // GUESS: converting to another space keeps the headroom.
+    if (copy != NULL && copy != color)
+        setColorHeadroom(copy, colorHeadroom(color));
+    return copy;
 }
 
 CGColorRef CGColorCreateCopy(CGColorRef self) {
@@ -93,11 +116,38 @@ CGColorRef CGColorCreateCopy(CGColorRef self) {
 }
 
 CGColorRef CGColorCreateCopyWithAlpha(CGColorRef self, CGFloat a) {
-    return (CGColorRef)O2ColorCreateCopyWithAlpha((O2ColorRef)self, a);
+    CGColorRef copy = (CGColorRef)O2ColorCreateCopyWithAlpha((O2ColorRef)self, a);
+    setColorHeadroom(copy, colorHeadroom(self));
+    return copy;
 }
 
 bool CGColorEqualToColor(CGColorRef self, CGColorRef other) {
-    return O2ColorEqualToColor((O2ColorRef)self, (O2ColorRef)other);
+    return O2ColorEqualToColor((O2ColorRef)self, (O2ColorRef)other) &&
+           colorHeadroom(self) == colorHeadroom(other);
+}
+
+// GUESS: NULL only for a NULL space or one without 3 components. A headroom
+// CGImage would reject (NaN, negative, 0 < h < 1) is stored as 0, unspecified;
+// extended-range is not required.
+CGColorRef CGColorCreateWithContentHeadroom(float headroom, CGColorSpaceRef space,
+                                            CGFloat red, CGFloat green,
+                                            CGFloat blue, CGFloat alpha) {
+    if (space == NULL || CGColorSpaceGetNumberOfComponents(space) != 3)
+        return NULL;
+    if (!CGContentHeadroomIsAllowed(headroom))
+        headroom = 0.0f;
+    const CGFloat components[] = { red, green, blue, alpha };
+    CGColorRef color = CGColorCreate(space, components);
+    setColorHeadroom(color, headroom);
+    return color;
+}
+
+// GUESS: like CGImageGetContentHeadroom, 1 (SDR) when unspecified, 0 for NULL.
+float CGColorGetContentHeadroom(CGColorRef color) {
+    if (color == NULL)
+        return 0.0f;
+    float headroom = colorHeadroom(color);
+    return headroom > 0.0f ? headroom : 1.0f;
 }
 
 CGColorSpaceRef CGColorGetColorSpace(CGColorRef self) {

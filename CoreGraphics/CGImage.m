@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreGraphics/CGImage.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
+#import "CGContentHeadroom.h"
 #import <Foundation/NSString.h>
 #import <Onyx2D/O2Image.h>
 #include <math.h>
@@ -73,12 +74,6 @@ CGImageRef CGImageCreateWithImageInRect(CGImageRef self, CGRect rect) {
 // the 203 nit reference white of ITU-R BT.2408.
 float kCGDefaultHDRImageContentHeadroom = 1000.0f / 203.0f;
 
-static bool contentHeadroomIsAllowed(float headroom) {
-    // Zero means unknown; anything else must be at least one (this also
-    // rejects NaN).
-    return headroom == 0 || headroom >= 1;
-}
-
 static bool colorSpaceAllowsContentHeadroom(CGColorSpaceRef space) {
     return space != NULL &&
            (CGColorSpaceUsesExtendedRange(space) ||
@@ -88,7 +83,7 @@ static bool colorSpaceAllowsContentHeadroom(CGColorSpaceRef space) {
 CGImageRef CGImageCreateCopyWithContentHeadroom(float headroom,
                                                 CGImageRef image)
 {
-    if (image == NULL || !contentHeadroomIsAllowed(headroom) ||
+    if (image == NULL || !CGContentHeadroomIsAllowed(headroom) ||
         !colorSpaceAllowsContentHeadroom(CGImageGetColorSpace(image)))
         return NULL;
 
@@ -103,7 +98,7 @@ CGImageRef CGImageCreateWithContentHeadroom(
         const CGFloat *decode, bool interpolate,
         CGColorRenderingIntent renderingIntent)
 {
-    if (!contentHeadroomIsAllowed(headroom) ||
+    if (!CGContentHeadroomIsAllowed(headroom) ||
         !colorSpaceAllowsContentHeadroom(colorSpace))
         return NULL;
 
