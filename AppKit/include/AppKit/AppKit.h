@@ -248,6 +248,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSTreeController.h>
 #import <AppKit/NSTreeNode.h>
+#import <AppKit/NSUserActivity.h>
 #import <AppKit/NSUserDefaultsController.h>
 #import <AppKit/NSUserInterfaceCompressionOptions.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>

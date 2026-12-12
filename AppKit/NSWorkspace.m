@@ -39,6 +39,9 @@ NSString *const NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
 NSString *const NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
 NSString *const NSWorkspaceMoveOperation = @"move";
 
+// Value observed on macOS; name from NSWorkspace.h.
+const NSWorkspaceDesktopImageOptionKey NSWorkspaceDesktopImageFillColorKey = @"NSWorkspaceDesktopImageFillColorKey";
+
 // Not declared in a public header.
 APPKIT_EXPORT const NSNotificationName
         NSWorkspaceAccessibilityFocusedElementDidChangeNotification;
