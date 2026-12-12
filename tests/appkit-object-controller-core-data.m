@@ -205,8 +205,8 @@ int main(void)
         expect([names([deferred content]) isEqualToArray:allFolders], @"fetch: fetches in the next run loop iteration");
         expect(raises(^{ [noContext fetch:nil]; }), @"no context and no entity name: fetch: raises");
 
-        // awakeFromNib: with automaticallyPreparesContent and a context the content is fetched; without a context
-        // prepareContent runs.
+        // awakeFromNib: with automaticallyPreparesContent and a context the content is fetched one run-loop turn
+        // later; without a context prepareContent runs (observed on macOS 26.1).
         CountingTreeController *awake = [[CountingTreeController alloc] init];
         [awake setAutomaticallyPreparesContent:YES];
         [awake awakeFromNib];
@@ -215,7 +215,9 @@ int main(void)
         [awake setEntityName:@"Folder"];
         [awake awakeFromNib];
         expect(awake.prepareCalls == 1, @"a context: awakeFromNib does not call prepareContent");
-        expect([names([awake content]) isEqualToArray:allFolders], @"a context: awakeFromNib fetches the content");
+        expect([[awake content] count] == 0, @"a context: nothing is fetched before the run loop turns");
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+        expect([names([awake content]) isEqualToArray:allFolders], @"a context: the content is fetched in the next run loop turn");
         CountingTreeController *quiet = [[CountingTreeController alloc] init];
         [quiet setManagedObjectContext:context];
         [quiet setEntityName:@"Folder"];
@@ -234,19 +236,89 @@ int main(void)
         [plain awakeFromNib];
         expect([[plain content] isKindOfClass:[NSMutableDictionary class]], @"context, no entity name: the content is one new object of the object class");
 
-        // A real array controller: the content is fetched or prepared once, at awakeFromNib.
+        // A real array controller: the content is fetched (one run-loop turn later) or prepared once.
         NSArrayController *realArray = [[NSArrayController alloc] init];
         [realArray setAutomaticallyPreparesContent:YES];
         [realArray setManagedObjectContext:context];
         [realArray setEntityName:@"Folder"];
         [realArray awakeFromNib];
-        expect([names([realArray content]) isEqualToArray:allFolders], @"array controller, entity and context: awakeFromNib fetches");
+        expect([[realArray content] count] == 0, @"array controller, entity and context: not fetched at awakeFromNib");
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+        expect([names([realArray content]) isEqualToArray:allFolders], @"array controller, entity and context: fetched in the next run loop turn");
         NSArrayController *realNoEntity = [[NSArrayController alloc] init];
         [realNoEntity setAutomaticallyPreparesContent:YES];
         [realNoEntity setManagedObjectContext:context];
         [realNoEntity awakeFromNib];
         expect([[realNoEntity content] isKindOfClass:[NSArray class]] && [[realNoEntity content] count] == 1,
                @"array controller, context, no entity name: awakeFromNib prepares exactly one object");
+
+        // Observed on macOS 26.1: with an entity name but no context awakeFromNib leaves the content empty; a context
+        // set afterwards, with automaticallyPreparesContent, empties the content and fetches one run-loop turn later
+        // (raising then without an entity name); without automaticallyPreparesContent nothing is fetched.
+        NSArrayController *late = [[NSArrayController alloc] init];
+        [late setAutomaticallyPreparesContent:YES];
+        [late setEntityName:@"Folder"];
+        [late awakeFromNib];
+        expect([[late content] isKindOfClass:[NSArray class]] && [[late content] count] == 0,
+               @"array controller, entity name, no context: awakeFromNib leaves the content empty");
+        [late setManagedObjectContext:context];
+        expect([[late content] count] == 0, @"a context set after awakeFromNib is not fetched at once");
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+        expect([names([late content]) isEqualToArray:allFolders], @"a context set after awakeFromNib is fetched in the next turn");
+        NSObjectController *lateObject = [[NSObjectController alloc] initWithContent:nil];
+        [lateObject setAutomaticallyPreparesContent:YES];
+        [lateObject setEntityName:@"Folder"];
+        [lateObject awakeFromNib];
+        expect([lateObject content] == nil, @"object controller, entity name, no context: no content after awakeFromNib");
+        [lateObject setManagedObjectContext:context];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+        expect([[lateObject content] isKindOfClass:[NSManagedObject class]], @"object controller: a later context fetches one object");
+        NSArrayController *lateQuiet = [[NSArrayController alloc] init];
+        [lateQuiet setEntityName:@"Folder"];
+        [lateQuiet awakeFromNib];
+        [lateQuiet setManagedObjectContext:context];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+        expect([[lateQuiet content] count] == 0, @"automaticallyPreparesContent off: a later context fetches nothing");
+
+        NSArrayController *lateNoEntity = [[NSArrayController alloc] init];
+        [lateNoEntity setAutomaticallyPreparesContent:YES];
+        [lateNoEntity awakeFromNib];
+        expect([[lateNoEntity content] count] == 1, @"no entity name, no context: awakeFromNib prepares one object");
+        expect(!raises(^{ [lateNoEntity setManagedObjectContext:context]; }), @"no entity name: the context setter does not raise");
+        expect([[lateNoEntity content] isKindOfClass:[NSArray class]] && [[lateNoEntity content] count] == 0,
+               @"a context set after awakeFromNib empties the content");
+        expect(raises(^{ [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]]; }),
+               @"no entity name: the fetch raises in the next run loop turn");
+        NSArrayController *afterRaise = [[NSArrayController alloc] init];
+        [afterRaise setAutomaticallyPreparesContent:YES];
+        [afterRaise setEntityName:@"Folder"];
+        [afterRaise awakeFromNib];
+        [afterRaise setManagedObjectContext:context];
+        [afterRaise setManagedObjectContext:nil];
+        [afterRaise setManagedObjectContext:context];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+        expect([names([afterRaise content]) isEqualToArray:allFolders], @"after a raise the run loop still runs the fetch of a context set, unset and set again");
+
+        // GUESS (see NSObjectController.m): a later context leaves a bound content alone, and taking the context away
+        // drops the pending fetch.
+        NSMutableArray *boundModel = [NSMutableArray arrayWithObject:@"Model"];
+        NSMutableDictionary *boundHolder = [NSMutableDictionary dictionaryWithObject:boundModel forKey:@"items"];
+        NSArrayController *boundLate = [[NSArrayController alloc] init];
+        [boundLate bind:NSContentArrayBinding toObject:boundHolder withKeyPath:@"items" options:nil];
+        [boundLate setAutomaticallyPreparesContent:YES];
+        [boundLate setEntityName:@"Folder"];
+        [boundLate awakeFromNib];
+        [boundLate setManagedObjectContext:context];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+        expect([[boundLate content] isEqual:boundModel], @"a context set after awakeFromNib leaves a bound content alone");
+        NSArrayController *withdrawn = [[NSArrayController alloc] init];
+        [withdrawn setAutomaticallyPreparesContent:YES];
+        [withdrawn setEntityName:@"Folder"];
+        [withdrawn awakeFromNib];
+        [withdrawn setManagedObjectContext:context];
+        [withdrawn setManagedObjectContext:nil];
+        expect(!raises(^{ [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]]; }),
+               @"taking the context away drops the pending fetch");
 
         // A bound content is not replaced by awakeFromNib (GUESS, see NSObjectController.m).
         NSMutableArray *model = [NSMutableArray arrayWithObject:@"Model"];

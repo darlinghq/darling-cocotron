@@ -37,6 +37,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSString *_entityName;
         NSPredicate *_fetchPredicate;
         BOOL _usesLazyFetching;
+        BOOL _awokeFromNib;
     NS_EXTRA_IVARS_END(NSObjectController)
 }
 - (void) setContent: (id) content;

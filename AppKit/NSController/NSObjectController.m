@@ -44,6 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) _holdsMultipleObjects;
 - (void) _setFetchedObjects: (NSArray *) objects merge: (BOOL) merge;
 - (void) _performFetch;
+- (BOOL) _contentIsBound;
 @end
 
 @implementation NSObjectController
@@ -180,23 +181,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Documented: with automaticallyPreparesContent and a managed object context the initial content is fetched
 // from the context with the fetch predicate; without a context (or entity name) prepareContent creates it.
 - (void) awakeFromNib {
+    NS_EXTRA(NSObjectController, self)->_awokeFromNib = YES;
     if (![self automaticallyPreparesContent])
         return;
     // Observed on macOS 26.1: awakeFromNib leaves the content of a bound controller as the binding set it (nibs
     // connect bindings before awakeFromNib), with or without a context. GUESS: the test is the binding, not content.
-    if ([self infoForBinding: NSContentBinding] != nil || [self infoForBinding: NSContentArrayBinding] != nil ||
-        [self infoForBinding: NSContentObjectBinding] != nil || [self infoForBinding: NSContentSetBinding] != nil)
+    if ([self _contentIsBound])
         return;
-    // Observed on macOS 26.1: with a context but no entity name the content is prepared, nothing is fetched or
-    // raised; every other fetch without an entity name raises.
-    if (NS_EXTRA(NSObjectController, self)->_managedObjectContext != nil && NS_EXTRA(NSObjectController, self)->_entityName != nil) {
-        NSError *error = nil;
-        if (![self fetchWithRequest: nil merge: NO error: &error])
-            [NSException raise: NSInternalInconsistencyException
-                        format: @"%@: the initial fetch failed: %@", [self class], error];
+    // Observed on macOS 26.1: with a context and an entity name the fetch runs one run-loop turn later; with an
+    // entity name but no context the content stays empty; with a context but no entity name the content is
+    // prepared, nothing is fetched or raised. Every other fetch without an entity name raises.
+    // Test: tests/appkit-object-controller-core-data.m
+    if (NS_EXTRA(NSObjectController, self)->_entityName != nil) {
+        if (NS_EXTRA(NSObjectController, self)->_managedObjectContext != nil)
+            [self performSelector: @selector(_performFetch) withObject: nil afterDelay: 0.0];
     } else {
         [self prepareContent];
     }
+}
+
+- (BOOL) _contentIsBound {
+    return [self infoForBinding: NSContentBinding] != nil || [self infoForBinding: NSContentArrayBinding] != nil ||
+           [self infoForBinding: NSContentObjectBinding] != nil || [self infoForBinding: NSContentSetBinding] != nil;
+}
+
+// The content a context change empties before its fetch.
+- (void) _clearContentForFetch {
+    [self setContent: nil];
 }
 
 - (id) content {
@@ -375,6 +386,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (context != NS_EXTRA(NSObjectController, self)->_managedObjectContext) {
         [NS_EXTRA(NSObjectController, self)->_managedObjectContext release];
         NS_EXTRA(NSObjectController, self)->_managedObjectContext = [context retain];
+        // Observed on macOS 26.1: a context set after awakeFromNib, with automaticallyPreparesContent, empties the
+        // content and fetches one run-loop turn later (raising then if there is no entity name); the setter itself
+        // neither fetches nor raises. Without automaticallyPreparesContent nothing is fetched.
+        // GUESS (not probed): a bound content is left alone, as awakeFromNib does, and taking the context away drops
+        // a pending automatic fetch.
+        if (NS_EXTRA(NSObjectController, self)->_awokeFromNib && [self automaticallyPreparesContent] &&
+            ![self _contentIsBound]) {
+            if (context != nil) {
+                [self _clearContentForFetch];
+                [self performSelector: @selector(_performFetch) withObject: nil afterDelay: 0.0];
+            } else {
+                [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_performFetch) object: nil];
+            }
+        }
     }
 }
 

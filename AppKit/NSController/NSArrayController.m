@@ -360,6 +360,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setContent: value];
 }
 
+// An array controller's emptied content is an empty array (observed on macOS 26.1), not nil.
+- (void) _clearContentForFetch {
+    [self _setContentArray: [NSMutableArray array]];
+}
+
 - (id) _contentArray {
     id result = [self content];
     return result;
