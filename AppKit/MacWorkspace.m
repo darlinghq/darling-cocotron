@@ -973,7 +973,47 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
                         files: (NSArray *) files
                           tag: (NSInteger *) tag
 {
-    NSUnimplementedMethod();
+    if (![operation isEqualToString: NSWorkspaceCopyOperation]) {
+        NSUnimplementedMethod();
+        return NO;
+    }
+
+    if (tag != NULL)
+        *tag = -1;
+    if (![source isAbsolutePath] || ![destination isAbsolutePath] || files == nil)
+        return NO;
+
+    for (NSString *name in files) {
+        if (![name isKindOfClass: [NSString class]] || [name length] == 0 ||
+            [name rangeOfString: @"/"].location != NSNotFound ||
+            [name isEqualToString: @"."] || [name isEqualToString: @".."])
+            return NO;
+    }
+
+    NSFileManager *fileManager = [[[NSFileManager alloc] init] autorelease];
+    BOOL succeeded = YES;
+    BOOL copiedAny = NO;
+    for (NSString *name in files) {
+        NSString *sourcePath = [source stringByAppendingPathComponent: name];
+        NSString *destinationPath = [destination stringByAppendingPathComponent: name];
+        if (![fileManager copyItemAtPath: sourcePath toPath: destinationPath error: NULL]) {
+            succeeded = NO;
+            break;
+        }
+        copiedAny = YES;
+    }
+
+    if (succeeded && tag != NULL)
+        *tag = 0;
+    if (copiedAny) {
+        // QUIRK: one copy completion notification uses operation number 1, even if a later item failed.
+        // Evidence: public API observation on macOS 26.7.3 (tier 2).
+        // Test: nsworkspace-copy.m.
+        [[self notificationCenter] postNotificationName: NSWorkspaceDidPerformFileOperationNotification
+                                                 object: self
+                                               userInfo: @{ @"NSOperationNumber": @1 }];
+    }
+    return succeeded;
 }
 
 - (BOOL) getFileSystemInfoForPath: (NSString *) path

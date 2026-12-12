@@ -42,6 +42,7 @@ NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey =
 NSString *const NSWorkspaceWillPowerOffNotification =
         @"NSWorkspaceWillPowerOffNotification";
 
+NSString *const NSWorkspaceCopyOperation = @"copy";
 NSString *const NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
 NSString *const NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
 NSString *const NSWorkspaceMoveOperation = @"move";
@@ -69,6 +70,8 @@ const NSNotificationName NSWorkspaceDidWakeNotification =
         @"NSWorkspaceDidWakeNotification";
 NSString *const NSWorkspaceDidLaunchApplicationNotification =
         @"NSWorkspaceDidLaunchApplicationNotification";
+const NSNotificationName NSWorkspaceDidPerformFileOperationNotification =
+        @"NSWorkspaceDidPerformFileOperationNotification";
 NSString *const NSWorkspaceDidTerminateApplicationNotification =
         @"NSWorkspaceDidTerminateApplicationNotification";
 const NSNotificationName NSWorkspaceScreensDidSleepNotification =
