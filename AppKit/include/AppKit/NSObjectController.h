@@ -29,7 +29,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _editable;
     BOOL _automaticallyPreparesContent;
     NSCountedSet *_observedKeys;
-    NS_LEGACY_IVAR_PAD(_NSObjectControllerReserved, 12)
+    // Legacy ObjC ABI (i386): the pointer to the extras below takes one word of the 12 reserved bytes, so the
+    // instance size is unchanged. Add new state to the extras, never as an ivar.
+    NS_LEGACY_IVAR_PAD(_NSObjectControllerReserved, 8)
+    NS_EXTRA_IVARS_BEGIN(NSObjectController)
+        NSManagedObjectContext *_managedObjectContext;
+        NSString *_entityName;
+        NSPredicate *_fetchPredicate;
+        BOOL _usesLazyFetching;
+    NS_EXTRA_IVARS_END(NSObjectController)
 }
 - (void) setContent: (id) content;
 - (id) content;
@@ -40,16 +48,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initWithContent: (id) content;
 
 - (Class) objectClass;
-//-(NSString *)entityName;
-//-(NSPredicate *)fetchPredicate;
-//-(NSManagedObjectContext *)managedObjectContext;
+- (NSString *) entityName;
+- (NSPredicate *) fetchPredicate;
+- (NSManagedObjectContext *) managedObjectContext;
+- (BOOL) usesLazyFetching;
 - (BOOL) isEditable;
 - (BOOL) automaticallyPreparesContent;
 
 - (void) setObjectClass: (Class) objectClass;
-//-(void)setEntityName:(NSString *)name;
-//-(void)setFetchPredicate:(NSPredicate *)predicate;
-//-(void)setManagedObjectContext:(NSManagedObjectContext *)context;
+- (void) setEntityName: (NSString *) name;
+- (void) setFetchPredicate: (NSPredicate *) predicate;
+- (void) setManagedObjectContext: (NSManagedObjectContext *) context;
+- (void) setUsesLazyFetching: (BOOL) flag;
 - (void) setEditable: (BOOL) flag;
 - (void) setAutomaticallyPreparesContent: (BOOL) flag;
 
@@ -60,14 +70,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) canAdd;
 - (BOOL) canRemove;
 - (void) add: (id) sender;
-//-(void)fetch:sender;
+- (void) fetch: (id) sender;
 - (void) remove: (id) sender;
 //-(void)removeObject:object;
 
 - (void) prepareContent;
 
-//-(BOOL)fetchWithRequest:(NSFetchRequest *)fetchRequest merge:(BOOL)merge
-// error:(NSError **)error;
+- (NSFetchRequest *) defaultFetchRequest;
+- (BOOL) fetchWithRequest: (NSFetchRequest *) fetchRequest
+                    merge: (BOOL) merge
+                    error: (NSError **) error;
 
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item;
 - (BOOL) validateMenuItem: (NSMenuItem *) menuItem;
