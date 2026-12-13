@@ -76,7 +76,8 @@ int main(void)
 		failures++;
 	}
 	/* The NSLayoutPriority conformance descriptor, which Xcode built with the macOS 14 SDK binds to AppKit.
-	 * Through the RTLD_FIRST handle this dlsym fails without the LC_REEXPORT_DYLIB (a slot where the overlay is installed but AppKit does not re-export it). */
+	 * Through the RTLD_FIRST handle this dlsym fails without the LC_REEXPORT_DYLIB (a slot where the overlay is
+	 * installed but AppKit does not re-export it). */
 	const char *conf = "$sSo16NSLayoutPrioritya6AppKit01_cdD23NumericRawRepresentableACMc";
 	if (!dlsym(ak, conf)) {
 		printf("FAIL: %s not found through AppKit: %s\n", conf, dlerror());

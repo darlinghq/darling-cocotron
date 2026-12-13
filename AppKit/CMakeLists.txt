@@ -777,10 +777,10 @@ endforeach ()
 #
 # Without a Swift toolchain this build installs no overlay, so AppKit is built without the re-export unless the overlay
 # is provided some other way (the overlay built from source in a separate build, as in a mixed slot): set
-# DARLING_REEXPORT_SWIFT_OVERLAYS=ON (declared in the top-level cocotron CMakeLists.txt) then. The re-export is a non-weak load command, so only turn it on when the overlay
-# is installed at its install name. Without the re-export, symbols that applications bind to AppKit (such as the
-# NSLayoutPriority _NumericRawRepresentable conformance descriptor) are not found, and the shared cache's own copies
-# stay bound where Darling's should override them.
+# DARLING_REEXPORT_SWIFT_OVERLAYS=ON (declared in the top-level cocotron CMakeLists.txt) then. The re-export is a
+# non-weak load command, so only turn it on when the overlay is installed at its install name. Without the re-export,
+# symbols that applications bind to AppKit (such as the NSLayoutPriority _NumericRawRepresentable conformance
+# descriptor) are not found, and the shared cache's own copies stay bound where Darling's should override them.
 if ((SWIFT_TOOLCHAIN_FOUND OR DARLING_REEXPORT_SWIFT_OVERLAYS) AND BUILD_TARGET_64BIT)
 	set(DYLIB_INSTALL_NAME "/usr/lib/swift/libswiftAppKit.dylib")
 	set(DARLING_LIB_64BIT_ONLY TRUE)

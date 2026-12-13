@@ -226,10 +226,11 @@ InstallSymlink("Versions/Current/Resources" "${CMAKE_INSTALL_PREFIX}/libexec/dar
 #
 # Without a Swift toolchain this build installs no overlay, so CoreGraphics is built without the re-export unless the
 # overlay is provided some other way (the overlay built from source in a separate build, as in a mixed slot): set
-# DARLING_REEXPORT_SWIFT_OVERLAYS=ON (declared in the top-level cocotron CMakeLists.txt) then. The re-export is a non-weak load command, so only turn it on when the
-# overlay is installed at its install name. Without the re-export dyld cannot override a shared-cache image's import
-# of an overlay symbol (such as the CGColor.components getter) with Darling's, because it only searches CoreGraphics
-# and what CoreGraphics re-exports; the cache's own copy then reads a Darling CGColor as an Apple one.
+# DARLING_REEXPORT_SWIFT_OVERLAYS=ON (declared in the top-level cocotron CMakeLists.txt) then. The re-export is a
+# non-weak load command, so only turn it on when the overlay is installed at its install name. Without the re-export
+# dyld cannot override a shared-cache image's import of an overlay symbol (such as the CGColor.components getter) with
+# Darling's, because it only searches CoreGraphics and what CoreGraphics re-exports; the cache's own copy then reads a
+# Darling CGColor as an Apple one.
 if ((SWIFT_TOOLCHAIN_FOUND OR DARLING_REEXPORT_SWIFT_OVERLAYS) AND BUILD_TARGET_64BIT)
 	set(DYLIB_INSTALL_NAME "/usr/lib/swift/libswiftCoreGraphics.dylib")
 	set(DARLING_LIB_64BIT_ONLY TRUE)
