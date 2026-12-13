@@ -364,6 +364,8 @@ static NSString *const NSPopUpButtonBindingObservationContext =
 // QUIRK: the popup bindings can be made on the NSPopUpButtonCell: the binding is held by the cell (the button's
 // infoForBinding: is nil) and builds the button's items and selection; a programmatic selection does not write
 // back to the model. Not documented. Evidence: black-box observation on macOS 26.1 (cl-probes X7).
+// Limitation: a user's choice writing back to the model for selection bindings held by the cell is neither
+// implemented nor observed (X7 had no click path); nothing writes back on this path.
 // Test: appkit-popup-button-cell-bindings
 - (id) _popUpBinderForBinding: (NSString *) name {
     id binder = [self _binderForBinding: name];
@@ -810,7 +812,8 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 @end
 
 // The cell side of the popup bindings: the cell holds the binder and applies each value through the button
-// that shows it. A cell that is in no pop-up button has nothing to apply them to.
+// that shows it. A cell that is in no pop-up button has nothing to apply them to, and a cell bound before it is
+// put into a pop-up button (no control view yet) is not re-synced by a later -setCell:.
 // Test: appkit-popup-button-cell-bindings
 @implementation NSPopUpButtonCell (BindingSupport)
 
@@ -850,8 +853,11 @@ static NSArray *popUpCellBindings(void) {
 }
 
 - (void) unbind: (NSString *) binding {
+    BOOL held = [self _binderForBinding: binding] != nil;
+
     [super unbind: binding];
-    [[self _popUpButton] _noteUnbinding: binding];
+    if (held)
+        [[self _popUpButton] _noteUnbinding: binding];
 }
 
 // What the binder sets on its source (a key with no getter: the cell does not answer -valueForKey: for them).

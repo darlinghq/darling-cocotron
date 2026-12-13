@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSMatrix.h>
+#import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSEvent.h>
@@ -481,6 +482,8 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (void) dealloc {
+    // Binders are kept by cell address and observe the model: a freed cell must leave them.
+    [self _unbindAllBindings];
     [NS_EXTRA(NSCell, self)->_font release];
     [NS_EXTRA(NSCell, self)->_objectValue release];
     [NS_EXTRA(NSCell, self)->_image release];
