@@ -37,27 +37,20 @@
     return nil;
 }
 
-// What NSColor_dynamic's primitives, archiving and alpha variant all resolve through; fails where the
-// subclass gives no color.
-- (NSColor *) _resolvedColor {
-    NSColor *color = [self resolvedColor];
-    if (color == nil || color == self)
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"%@ %@: -resolvedColor returned %@", [self class], _colorName, color ? @"itself" : @"nil"];
-    return [color _resolvedColor];
-}
-
+// NSColor_dynamic's primitives, archiving and alpha variant all resolve through this; a color that resolves
+// to itself would recurse. A nil result is raised on by NSColor_dynamic.
 - (NSColor *) _colorForAppearance: (NSAppearance *) appearance {
-    return [self resolvedColor];
+    NSColor *color = [self resolvedColor];
+    if (color == self)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"%@ %@: -resolvedColor returned itself", [self class], _colorName];
+    return color;
 }
 
 - (NSString *) description {
-    return [NSString stringWithFormat: @"<%@ name: %@ resolved: %@>", [self class], _colorName, [self resolvedColor]];
-}
-
-// The list NSColor_dynamic archives under.
-- (NSColorListName) catalogNameComponent {
-    return @"#$customDynamic";
+    NSColor *color = [self resolvedColor];
+    return [NSString stringWithFormat: @"<%@ name: %@ resolved: %@>", [self class], _colorName,
+            color == self ? @"itself" : (id)color];
 }
 
 // Follows a subclass's -colorSpace, which its -getComponents: fills.

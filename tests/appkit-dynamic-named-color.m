@@ -19,7 +19,7 @@
 
 // NSDynamicNamedColor subclasses (Xcode's _DVTDynamicColor) override -resolvedColor; the color's value is that color.
 #import <AppKit/AppKit.h>
-#import <AppKit/NSDynamicNamedColor.h>
+#import <AppKit/NSDynamicNamedColor.h> // private header, found through the AppKit source dir
 
 @interface TestDynamicColor : NSDynamicNamedColor
 @end
@@ -29,12 +29,38 @@
 }
 @end
 
-// A subclass that leaves the name nil, as Xcode's may, and resolves to another dynamic color.
-@interface NilNameColor : NSDynamicNamedColor
+// Leaves the name nil, as Xcode's subclasses may. An sRGB color is tagged NSNamedColorSpace, which is what made
+// -encodeWithCoder: reach the abstract -catalogNameComponent when the class reported itself a catalog color.
+@interface SRGBColor : NSDynamicNamedColor
 @end
-@implementation NilNameColor
+@implementation SRGBColor
+- (NSColor *) resolvedColor {
+    return [NSColor colorWithSRGBRed: 1 green: 0 blue: 0 alpha: 1];
+}
+@end
+
+// Like _DVTDynamicColor, overrides -colorSpace; -numberOfComponents has to follow it (gray: 1 + alpha).
+@interface GrayColorSpaceColor : TestDynamicColor
+@end
+@implementation GrayColorSpaceColor
+- (NSColorSpace *) colorSpace {
+    return [NSColorSpace genericGrayColorSpace];
+}
+@end
+
+@interface NestedColor : NSDynamicNamedColor
+@end
+@implementation NestedColor
 - (NSColor *) resolvedColor {
     return [[[TestDynamicColor alloc] initWithName: @"inner"] autorelease];
+}
+@end
+
+@interface SelfColor : NSDynamicNamedColor
+@end
+@implementation SelfColor
+- (NSColor *) resolvedColor {
+    return self;
 }
 @end
 
@@ -43,8 +69,19 @@
 @implementation NoResolveColor
 @end
 
+static int failures = 0;
+#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static BOOL raises(NSColor *c) {
+    @try {
+        [c colorUsingColorSpaceName: NSCalibratedRGBColorSpace device: nil];
+    } @catch (NSException *e) {
+        return YES;
+    }
+    return NO;
+}
+
 int main(void) {
-    int failures = 0;
     @autoreleasepool {
         [NSApplication sharedApplication];
         NSColor *c = [[[TestDynamicColor alloc] initWithName: @"test"] autorelease];
@@ -52,57 +89,41 @@ int main(void) {
         @try {
             rgb = [c colorUsingColorSpaceName: NSCalibratedRGBColorSpace device: nil];
         } @catch (NSException *e) {
-            printf("FAIL: colorUsingColorSpaceName:device: raised %s\n", [[e reason] UTF8String]);
-            failures++;
+            CHECK(0, "colorUsingColorSpaceName:device: raised %s", [[e reason] UTF8String]);
         }
         CGFloat r = -1, g = -1, b = -1, a = -1;
         [rgb getRed: &r green: &g blue: &b alpha: &a];
-        if (rgb == nil || r != 1 || g != 0 || b != 0 || a != 1) {
-            printf("FAIL: components %g %g %g %g\n", r, g, b, a);
-            failures++;
-        }
+        CHECK(rgb != nil && r == 1 && g == 0 && b == 0 && a == 1, "components %g %g %g %g", r, g, b, a);
         @try {
             [c set];
         } @catch (NSException *e) {
-            printf("FAIL: -set raised %s\n", [[e reason] UTF8String]);
-            failures++;
+            CHECK(0, "-set raised %s", [[e reason] UTF8String]);
         }
-        if (![[c colorNameComponent] isEqualToString: @"test"] || [c type] != NSColorTypeCatalog ||
-            [c numberOfComponents] != 4 || [c CGColor] == NULL) {
-            printf("FAIL: name/type/numberOfComponents/CGColor\n");
-            failures++;
-        }
-        NSColor *nilName = [[[NilNameColor alloc] init] autorelease];
-        if ([nilName colorNameComponent] != nil || [[nilName description] length] == 0 ||
-            [nilName redComponent] != 1 || [nilName alphaComponent] != 1) {
-            printf("FAIL: nil-name color\n");
-            failures++;
-        }
-        // Archiving and the catalog names must not raise (the resolved sRGB color is tagged NSNamedColorSpace)
+        CHECK([[c colorNameComponent] isEqualToString: @"test"], "name");
+        CHECK([c type] == NSColorTypeCatalog, "type");
+        CHECK([c numberOfComponents] == 4 && [c CGColor] != NULL, "numberOfComponents/CGColor");
+
+        NSColor *gray = [[[GrayColorSpaceColor alloc] initWithName: @"gray"] autorelease];
+        CHECK([gray numberOfComponents] == 2, "numberOfComponents follows colorSpace: %d", (int)[gray numberOfComponents]);
+
+        NSColor *nested = [[[NestedColor alloc] init] autorelease];
+        CHECK([nested colorNameComponent] == nil && [[nested description] length] > 0, "nil name");
+        CHECK([nested redComponent] == 1 && [nested alphaComponent] == 1, "nested dynamic color");
+
+        // Archiving a nil-named color that resolves to sRGB must not raise, and decodes to the resolved color.
+        NSColor *srgb = [[[SRGBColor alloc] init] autorelease];
         @try {
-            NSData *data = [NSKeyedArchiver archivedDataWithRootObject: nilName requiringSecureCoding: NO error: NULL];
+            NSData *data = [NSKeyedArchiver archivedDataWithRootObject: srgb requiringSecureCoding: NO error: NULL];
             NSColor *back = [NSKeyedUnarchiver unarchivedObjectOfClass: [NSColor class] fromData: data error: NULL];
             CGFloat br = -1;
             [[back colorUsingColorSpaceName: NSCalibratedRGBColorSpace] getRed: &br green: NULL blue: NULL alpha: NULL];
-            if (br != 1) {
-                printf("FAIL: archive round trip red %g\n", br);
-                failures++;
-            }
-            (void)[c localizedCatalogNameComponent];
+            CHECK(br == 1, "archive round trip red %g", br);
         } @catch (NSException *e) {
-            printf("FAIL: archive/catalog name raised %s\n", [[e reason] UTF8String]);
-            failures++;
+            CHECK(0, "archiving raised %s", [[e reason] UTF8String]);
         }
-        BOOL raised = NO;
-        @try {
-            [[[[NoResolveColor alloc] initWithName: @"none"] autorelease] colorUsingColorSpaceName: NSCalibratedRGBColorSpace device: nil];
-        } @catch (NSException *e) {
-            raised = YES;
-        }
-        if (!raised) {
-            printf("FAIL: no resolved color did not raise\n");
-            failures++;
-        }
+
+        CHECK(raises([[[NoResolveColor alloc] init] autorelease]), "no resolved color did not raise");
+        CHECK(raises([[[SelfColor alloc] init] autorelease]), "self-resolving color did not raise");
     }
     if (failures) {
         printf("FAIL: %d failure(s)\n", failures);

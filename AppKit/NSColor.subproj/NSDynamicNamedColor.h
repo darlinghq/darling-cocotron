@@ -21,7 +21,7 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSColor_dynamic.h>
 
-// A named color whose value is its -resolvedColor, which a subclass overrides. It shares NSColor_dynamic's
+// Private: not shipped in the SDK headers. A named color whose value is its -resolvedColor, which a subclass overrides. It shares NSColor_dynamic's
 // forwarding of the NSColor primitives and its archiving.
 // Superclass: unverified. The 2021 stub had NSCatalogColor; no macOS host was available to observe Apple's chain.
 @interface NSDynamicNamedColor : NSColor_dynamic
