@@ -153,6 +153,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPasteboardItem.h>
 #import <AppKit/NSPathCell.h>
 #import <AppKit/NSPathComponentCell.h>
+#import <AppKit/NSPathControlItem.h>
 #import <AppKit/NSPathControl.h>
 #import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSPopUpButtonCell.h>

@@ -256,6 +256,7 @@ set(AppKit_sources
 	NSGlassEffectView.m
 	NSMenu.subproj/NSCarbonMenuImpl.m
 
+	NSPathControlItem.m
 	NSPathControl.m
 	NSSound.m
 	NSMainThreadCall.m
