@@ -262,28 +262,32 @@ static pthread_once_t frontProcessWatchOnce = PTHREAD_ONCE_INIT;
     return _notificationCenter;
 }
 
-// Increase Contrast is the increaseContrast preference of com.apple.universalaccess. Nothing else of the
-// accessibility display options is bridged yet, so those report the standard, unmodified display mode.
+// Increase Contrast is the increaseContrast preference of com.apple.universalaccess. The other unbridged
+// accessibility display options report the standard, unmodified display mode (see showToolbarButtonShapes below).
 // QUIRK: reading the preference is what +accessibilityDisplayShouldIncreaseContrast does here; macOS asks its
 // accessibility server, which this preference drives.
 // Evidence: black-box reads on macOS 10.14.4 and 26.7.3 (tier 2): writing increaseContrast in
 // com.apple.universalaccess and starting a new process flips the property, and removing the key flips it back.
 // Test: tests/appkit-appearance-theme.m
-BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
-    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("increaseContrast"), CFSTR("com.apple.universalaccess"));
+static BOOL NSUniversalAccessFlag(CFStringRef key) {
+    CFPropertyListRef value = CFPreferencesCopyAppValue(key, CFSTR("com.apple.universalaccess"));
     BOOL result = NO;
 
     if (value != NULL) {
         if (CFGetTypeID(value) == CFBooleanGetTypeID())
             result = CFBooleanGetValue(value) ? YES : NO;
         else if (CFGetTypeID(value) == CFNumberGetTypeID()) {
-            int n = 0;
-            CFNumberGetValue(value, kCFNumberIntType, &n);
-            result = n != 0;
+            double n = 0.0;
+            if (CFNumberGetValue(value, kCFNumberDoubleType, &n))
+                result = (n != 0.0) && (n == n);
         }
         CFRelease(value);
     }
     return result;
+}
+
+BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
+    return NSUniversalAccessFlag(CFSTR("increaseContrast"));
 }
 - (BOOL) accessibilityDisplayShouldDifferentiateWithoutColor { return NO; }
 - (BOOL) accessibilityDisplayShouldIncreaseContrast {
@@ -294,6 +298,12 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 - (BOOL) accessibilityDisplayShouldReduceMotion { return NO; }
 // Not in the public NSWorkspace documentation (GUESS: NO, the unmodified display mode, like its siblings); Mac Catalyst clients ask for it.
 - (BOOL) accessibilityDisplayShouldUseGrayscale { return NO; }
+// GUESS: the preference key. The property is documented in Apple's public developer documentation,
+// so the key name is by analogy with increaseContrast; absent or unset reads NO, the unmodified display mode.
+// Test: tests/appkit-workspace-toolbar-shapes.m
+- (BOOL) accessibilityDisplayShouldShowToolbarButtonShapes {
+    return NSUniversalAccessFlag(CFSTR("showToolbarButtonShapes"));
+}
 
 // No assistive-technology client exists on this platform, so VoiceOver and Switch Control are never running.
 - (BOOL) isVoiceOverEnabled { return NO; }
