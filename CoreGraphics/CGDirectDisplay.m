@@ -1488,8 +1488,12 @@ typedef struct {
     NSMutableData *backing; // what the window shows: BGRA, premultiplied, rows as wide as the display
     size_t backingWidth, backingHeight;
     CGSFramebufferDamageHandler damageHandler; // told what the program wrote (_CGSDisplaySetFramebufferDamageHandler)
-    uint8_t *before;        // the rows of shadow as they were before the last frame, for the handler
-    size_t beforeLength;
+    uint8_t *reported;      // the block as the handler last heard of it (zero at first: the block is cleared when it is made)
+    uint8_t *snapshot;      // the part of the block that is being reported, as it was when it was compared
+    size_t reportedLength;
+    size_t reportedRowBytes;
+    uint32_t reportedDepth;
+    unsigned modeWidth, modeHeight; // the size of the display that the last frame saw
 } DisplayFramebuffer;
 
 static DisplayFramebuffer gFramebuffers[16];
@@ -1752,6 +1756,15 @@ CGError _CGSDisplaySetFramebufferDamageHandler(CGDirectDisplayID display, CGSFra
     return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
 }
 
+static void framebufferReportDamage(CGDirectDisplayID display, CGRect area);
+
+CGError _CGSDisplayCollectFramebufferDamage(CGDirectDisplayID display, CGRect area) {
+    if (!framebufferIsLive())
+        return kCGErrorNoneAvailable;
+    framebufferReportDamage(display, area);
+    return kCGErrorSuccess;
+}
+
 // Sets the palette of the block at 2, 4 or 8 bits per pixel: count entries (at most 256) of 0x00RRGGBB; the block is shown again
 // with the new colors. The layer above (QuickDraw's SetEntries and AnimateEntries) keeps its own table of the device and
 // tells this one the colors.
@@ -1881,6 +1894,110 @@ static CGSWindow *framebufferMakeWindow(CGDirectDisplayID display, BOOL captured
     return window;
 }
 
+// What the program wrote into the block inside `area` (display pixels; the part outside the display is ignored) since it was last
+// reported, told to the handler of _CGSDisplaySetFramebufferDamageHandler now, on the calling thread: the rectangle of the pixels
+// that differ and the block as it was before. The frame of the presenter reports the whole block; the layer above asks for a part
+// (_CGSDisplayCollectFramebufferDamage) before it draws there. A call from the handler itself does nothing.
+static void framebufferReportDamage(CGDirectDisplayID display, CGRect area) {
+    static __thread BOOL inHandler;
+    static pthread_mutex_t reportLock = PTHREAD_MUTEX_INITIALIZER;
+    if (inHandler || framebufferInScreenWindow())
+        return;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry == NULL || entry->damageHandler == NULL || entry->memory == NULL) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        return;
+    }
+    if (entry->modeWidth == 0 || entry->modeHeight == 0) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSDictionary *mode = legacyCurrentMode(display);
+        unsigned w = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
+        unsigned h = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
+        [pool release];
+        pthread_mutex_lock(&gFramebufferLock);
+        entry = framebufferEntry(display, NO);
+        if (entry == NULL || entry->damageHandler == NULL || entry->memory == NULL) {
+            pthread_mutex_unlock(&gFramebufferLock);
+            return;
+        }
+        entry->modeWidth = w;
+        entry->modeHeight = h;
+    }
+    unsigned width = entry->modeWidth, height = entry->modeHeight;
+    uint32_t depth = entry->depth != 0 ? entry->depth : 32;
+    size_t rowBytes = framebufferRowBytes(width, depth);
+    if (width == 0 || height == 0 || rowBytes * height > entry->length) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        return;
+    }
+    if (entry->reported == NULL || entry->reportedLength != entry->length || entry->reportedRowBytes != rowBytes ||
+        entry->reportedDepth != depth) {
+        // a block of another layout is a cleared one
+        free(entry->reported);
+        free(entry->snapshot);
+        entry->reported = calloc(1, entry->length);
+        entry->snapshot = calloc(1, entry->length);
+        entry->reportedLength = entry->reported != NULL && entry->snapshot != NULL ? entry->length : 0;
+        entry->reportedRowBytes = rowBytes;
+        entry->reportedDepth = depth;
+    }
+    if (entry->reportedLength == 0) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        return;
+    }
+    CGSFramebufferDamageHandler handler = entry->damageHandler;
+    const uint8_t *memory = entry->memory;
+    uint8_t *reported = entry->reported, *snapshot = entry->snapshot;
+    // the part of the block to compare: rows y0 to y1, in each the bytes of the pixels x0 to x1
+    CGRect clipped = CGRectIntersection(area, CGRectMake(0, 0, width, height));
+    if (CGRectIsNull(clipped) || CGRectIsEmpty(clipped)) {
+        pthread_mutex_unlock(&gFramebufferLock);
+        return;
+    }
+    unsigned y0 = (unsigned) clipped.origin.y, y1 = (unsigned) ceil(clipped.origin.y + clipped.size.height);
+    unsigned x0 = (unsigned) clipped.origin.x, x1 = (unsigned) ceil(clipped.origin.x + clipped.size.width);
+    size_t b0 = (size_t) x0 * depth / 8, b1 = ((size_t) x1 * depth + 7) / 8;
+    if (b1 > rowBytes)
+        b1 = rowBytes;
+    unsigned dTop = height, dBottom = 0, dLeft = width, dRight = 0;
+    for (unsigned y = y0; y < y1; y++) {
+        const uint8_t *row = memory + (size_t) y * rowBytes;
+        uint8_t *old = reported + (size_t) y * rowBytes, *snap = snapshot + (size_t) y * rowBytes;
+        memcpy(snap + b0, row + b0, b1 - b0);
+        if (memcmp(snap + b0, old + b0, b1 - b0) == 0)
+            continue;
+        size_t a = b0, b = b1;
+        while (snap[a] == old[a])
+            a++;
+        while (snap[b - 1] == old[b - 1])
+            b--;
+        unsigned first = (unsigned) (a * 8 / depth), last = (unsigned) ((b * 8 + depth - 1) / depth);
+        if (last > width)
+            last = width;
+        if (y < dTop) dTop = y;
+        dBottom = y + 1;
+        if (first < dLeft) dLeft = first;
+        if (last > dRight) dRight = last;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    if (dBottom > dTop && dRight > dLeft) {
+        pthread_mutex_lock(&reportLock);
+        inHandler = YES;
+        handler(display, CGRectMake(dLeft, dTop, dRight - dLeft, dBottom - dTop), reported, rowBytes);
+        inHandler = NO;
+        pthread_mutex_unlock(&reportLock);
+        // what was compared is what the handler has been told about
+        pthread_mutex_lock(&gFramebufferLock);
+        entry = framebufferEntry(display, NO);
+        if (entry != NULL && entry->reported == reported && entry->snapshot == snapshot)
+            for (unsigned y = dTop; y < dBottom; y++)
+                memcpy(reported + (size_t) y * rowBytes + b0, snapshot + (size_t) y * rowBytes + b0, b1 - b0);
+        pthread_mutex_unlock(&gFramebufferLock);
+    }
+}
+
 // The timer of the main run loop: shows what the program drew. The rows of the block that differ from the last frame are
 // converted (through the palette at 2, 4 and 8 bits) into the backing of the window, which shows the changed part.
 static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
@@ -1890,6 +2007,15 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     unsigned width = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
     unsigned height = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
     BOOL captured = CGDisplayIsCaptured(display);
+
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *known = framebufferEntry(display, NO);
+    if (known != NULL) {
+        known->modeWidth = width;
+        known->modeHeight = height;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    framebufferReportDamage(display, CGRectMake(0, 0, width, height));
 
     pthread_mutex_lock(&gFramebufferLock);
     DisplayFramebuffer *entry = framebufferEntry(display, NO);
@@ -1932,47 +2058,22 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     uint8_t *backing = [entry->backing mutableBytes];
     BOOL all = entry->repaint;
     unsigned top = height, bottom = 0, left = width, right = 0;
-    // What the program wrote since the last frame, apart from what is shown again as a whole (a change of the palette): the damage
-    unsigned dTop = height, dBottom = 0, dLeft = width, dRight = 0;
-    if (entry->damageHandler != NULL && (entry->before == NULL || entry->shadowLength != entry->beforeLength)) {
-        free(entry->before);
-        entry->before = malloc(entry->shadowLength);
-        entry->beforeLength = entry->before != NULL ? entry->shadowLength : 0;
-    }
-    uint8_t *before = entry->damageHandler != NULL ? entry->before : NULL;
     for (unsigned y = 0; y < height; y++) {
         const uint8_t *row = memory + (size_t) y * rowBytes;
         uint8_t *shown = shadow + (size_t) y * rowBytes;
         unsigned first = 0, last = width;
-        BOOL differs = memcmp(row, shown, rowBytes) != 0;
-        if (!differs && !all) {
-            // a row between changed ones is in the rectangle of the damage: the block before is what it is now
-            if (before != NULL && dBottom > 0)
-                memcpy(before + (size_t) y * rowBytes, shown, rowBytes);
-            continue;
-        }
-        if (!differs && before != NULL)
-            memcpy(before + (size_t) y * rowBytes, shown, rowBytes);
-        if (differs) {
+        if (!all) {
+            if (memcmp(row, shown, rowBytes) == 0)
+                continue;
             size_t a = 0, b = rowBytes;
             while (row[a] == shown[a])
                 a++;
             while (row[b - 1] == shown[b - 1])
                 b--;
-            unsigned dFirst = (unsigned) (a * 8 / depth);
-            unsigned dLast = (unsigned) ((b * 8 + depth - 1) / depth);
-            if (dLast > width)
-                dLast = width;
-            if (!all) {
-                first = dFirst;
-                last = dLast;
-            }
-            if (before != NULL)
-                memcpy(before + (size_t) y * rowBytes, shown, rowBytes);
-            if (y < dTop) dTop = y;
-            dBottom = y + 1;
-            if (dFirst < dLeft) dLeft = dFirst;
-            if (dLast > dRight) dRight = dLast;
+            first = (unsigned) (a * 8 / depth);
+            last = (unsigned) ((b * 8 + depth - 1) / depth);
+            if (last > width)
+                last = width;
         }
         memcpy(shown, row, rowBytes);
         framebufferConvertRow(row, backing + (size_t) y * width * 4, first, last, depth, entry->palette);
@@ -2006,8 +2107,6 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
         [pool release];
         return;
     }
-    CGSFramebufferDamageHandler damageHandler = before != NULL ? entry->damageHandler : NULL;
-    CGRect damage = dBottom > dTop && dRight > dLeft ? CGRectMake(dLeft, dTop, dRight - dLeft, dBottom - dTop) : CGRectZero;
     CGSWindow *window = entry->window;
     // A 1-bit block that nothing was drawn in is a white screen, which is shown (a program that sets the 1-bit screen expects the
     // white screen of the Macs of that time) unless the program asked for the desktop to be left alone (it has its windows in the window
@@ -2041,8 +2140,6 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
         }
     }
     pthread_mutex_unlock(&gFramebufferLock);
-    if (damageHandler != NULL && !CGRectIsEmpty(damage))
-        damageHandler(display, damage, before, rowBytes);
     if (window != nil) {
         if (!entry->windowShown) {
             [window orderWindow: kCGSOrderIn relativeTo: nil];
