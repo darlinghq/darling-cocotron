@@ -19,8 +19,14 @@
 
 #import <AppKit/AppKitExport.h>
 #import <Foundation/Foundation.h>
-#import <AppKit/NSCatalogColor.h>
+#import <AppKit/NSColor.h>
 
-@interface NSDynamicNamedColor : NSCatalogColor
+// A named color whose value is its -resolvedColor, which a subclass overrides.
+@interface NSDynamicNamedColor : NSColor {
+    NSColorName _dynamicName;
+}
+
+- (instancetype) initWithName: (NSColorName) name;
+- (NSColor *) resolvedColor;
 
 @end
