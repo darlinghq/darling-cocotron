@@ -101,6 +101,28 @@ static unsigned gScreenScale = 1;
 
 static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, unsigned *scale);
 
+// The logical screen (_CGSDisplaySetLogicalSize): a screen of the process that is not a window of its own. The display is
+// of the size given at (0, 0) of the global space of the process, and the windows of the process stay windows of the
+// window system. The screen is at gLogicalOrigin in the window system's global space (centred on the real display), which
+// is what the pointer and the windows are offset by. Guarded by gScreenWindowLock.
+static BOOL gLogicalSet;
+static CGDirectDisplayID gLogicalDisplay;
+static CGSize gLogicalSize;
+static CGPoint gLogicalOrigin;
+
+static BOOL copyLogicalScreen(CGDirectDisplayID *display, CGSize *size, CGPoint *origin) {
+    pthread_mutex_lock(&gScreenWindowLock);
+    BOOL set = gLogicalSet;
+    if (display != NULL)
+        *display = gLogicalDisplay;
+    if (size != NULL)
+        *size = gLogicalSize;
+    if (origin != NULL)
+        *origin = gLogicalOrigin;
+    pthread_mutex_unlock(&gScreenWindowLock);
+    return set;
+}
+
 // The screen window, retained, and its display and size; nil when there is none.
 static CGSWindow *copyScreenWindow(CGDirectDisplayID *display, CGSize *size) {
     return copyScreenWindowScaled(display, size, NULL);
@@ -125,9 +147,12 @@ static NSArray<CGSScreen *> *activeScreens(BOOL *connected) {
     CGDirectDisplayID display;
     CGSize size;
     CGSWindow *window = copyScreenWindow(&display, &size);
-    if (window == nil)
-        return screens;
-    [window release];
+    if (window == nil) {
+        if (!copyLogicalScreen(&display, &size, NULL))
+            return screens;
+    } else {
+        [window release];
+    }
     CGSScreen *real = screenForDisplayID(screens, display);
     if (real == nil)
         return screens;
@@ -157,6 +182,10 @@ static NSArray<CGSScreen *> *activeScreens(BOOL *connected) {
 // when there is no screen window.
 static BOOL screenWindowOrigin(CGPoint *origin, unsigned *scale) {
     CGSWindow *window = copyScreenWindowScaled(NULL, NULL, scale);
+    if (window == nil && copyLogicalScreen(NULL, NULL, origin)) {
+        *scale = 1;
+        return YES;
+    }
     CGRect frame;
     BOOL known = window != nil && [window getRect: &frame] == kCGSErrorSuccess;
     [window release];
@@ -217,6 +246,12 @@ CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID ci
         return kCGErrorIllegalArgument;
 
     pthread_mutex_lock(&gScreenWindowLock);
+    if (gLogicalSet) {
+        // the display of the process is the logical screen (_CGSDisplaySetLogicalSize)
+        pthread_mutex_unlock(&gScreenWindowLock);
+        [window release];
+        return kCGErrorIllegalArgument;
+    }
     CGSWindow *old = gScreenWindow;
     gScreenWindow = window;
     gScreenDisplay = display;
@@ -263,6 +298,53 @@ CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scal
         [window setToplevelFullscreen: YES force: YES];
     [window release];
     framebufferScreenWindowChanged(display);
+    return kCGErrorSuccess;
+}
+
+CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display, CGSize size) {
+    if (size.width == 0 && size.height == 0) {
+        pthread_mutex_lock(&gScreenWindowLock);
+        CGDirectDisplayID old = gLogicalDisplay;
+        BOOL was = gLogicalSet;
+        gLogicalSet = NO;
+        pthread_mutex_unlock(&gScreenWindowLock);
+        if (was)
+            framebufferScreenWindowChanged(old);
+        return kCGErrorSuccess;
+    }
+    BOOL connected;
+    NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);
+    if (!connected)
+        return kCGErrorInvalidConnection;
+    CGSScreen *real = [screens count] > 0 ? [screens objectAtIndex: 0] : nil;
+    if (real == nil || [real displayID] != display)
+        return kCGErrorIllegalArgument;
+    CGSWindow *window = copyScreenWindow(NULL, NULL);
+    [window release];
+    if (window != nil)
+        return kCGErrorIllegalArgument;
+    CGRect available = [real bounds];
+    size = CGSizeMake(floor(size.width), floor(size.height));
+    if (size.width < 1 || size.height < 1 || size.width > available.size.width || size.height > available.size.height)
+        return kCGErrorRangeCheck;
+    pthread_mutex_lock(&gScreenWindowLock);
+    gLogicalSet = YES;
+    gLogicalDisplay = display;
+    gLogicalSize = size;
+    gLogicalOrigin = CGPointMake(available.origin.x + floor((available.size.width - size.width) / 2),
+                                 available.origin.y + floor((available.size.height - size.height) / 2));
+    pthread_mutex_unlock(&gScreenWindowLock);
+    framebufferScreenWindowChanged(display);
+    return kCGErrorSuccess;
+}
+
+CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin) {
+    CGDirectDisplayID logical;
+    CGPoint where;
+    if (!copyLogicalScreen(&logical, NULL, &where) || logical != display)
+        return kCGErrorNoneAvailable;
+    if (origin != NULL)
+        *origin = where;
     return kCGErrorSuccess;
 }
 
@@ -1869,6 +1951,16 @@ static CGSWindow *framebufferMakeWindow(CGDirectDisplayID display, BOOL captured
     memset(&attributes, 0, sizeof attributes);
     attributes.frame = CGRectMake(bounds.origin.x, main.size.height - (bounds.origin.y + bounds.size.height), bounds.size.width,
                                   bounds.size.height);
+    CGPoint logicalOrigin;
+    if (copyLogicalScreen(NULL, NULL, &logicalOrigin)) {
+        // The logical screen is a part of the real display: the window is there, not at the display's origin.
+        BOOL connected;
+        NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);
+        CGSScreen *real = [screens count] > 0 ? [screens objectAtIndex: 0] : nil;
+        if (real != nil)
+            attributes.frame = CGRectMake(logicalOrigin.x, [real bounds].size.height - (logicalOrigin.y + bounds.size.height),
+                                          bounds.size.width, bounds.size.height);
+    }
     attributes.unmanaged = captured;
     CGSWindow *window = _CGSNewToplevelWindow(&attributes);
     if (window == nil)

@@ -545,6 +545,21 @@ COREGRAPHICS_EXPORT void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID di
 // one at which the screen is larger than the display.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale);
 
+// Gives this process a display of its own size, as a screen smaller than the real one: the active displays are that display alone,
+// of `size` points at (0, 0) of the global space, with one mode of that size, a framebuffer block (CGDisplayBaseAddress, whatever SDK
+// the program has) of that size and the pointer in its space (the location of the window system's pointer events, that of
+// CGEventCreate(NULL) and the point of CGWarpMouseCursorPosition). Unlike _CGSDisplaySetScreenWindow the screen is not a window:
+// the process keeps its windows of the window system, whose frames stay in the window system's own space, and the screen is the
+// part of the real display, centred on it, that is at the origin that _CGSDisplayGetLogicalOrigin gives. The layer that makes the
+// windows adds the origin to the places it gives them and subtracts it from the ones it is told. A size of (0, 0) gives the real
+// displays back. kCGErrorIllegalArgument for a display that is not the main one or while a screen window is set (and
+// _CGSDisplaySetScreenWindow, while a logical screen is set), kCGErrorRangeCheck
+// for a size below one point or larger than the display, kCGErrorInvalidConnection without a connection.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display, CGSize size);
+// The top left of the logical screen of the display (above) in the window system's global space; kCGErrorNoneAvailable when the
+// display has none.
+COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin);
+
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
 // poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set
 // where CGEventSourceKeyState() is true for the key code n. The same answer as 256 questions, for the price of one.
