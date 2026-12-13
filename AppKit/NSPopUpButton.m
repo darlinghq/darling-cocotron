@@ -364,8 +364,12 @@ static NSString *const NSPopUpButtonBindingObservationContext =
 // QUIRK: the popup bindings can be made on the NSPopUpButtonCell: the binding is held by the cell (the button's
 // infoForBinding: is nil) and builds the button's items and selection; a programmatic selection does not write
 // back to the model. Not documented. Evidence: black-box observation on macOS 26.1 (cl-probes X7).
-// Limitation: a user's choice writing back to the model for selection bindings held by the cell is neither
-// implemented nor observed (X7 had no click path); nothing writes back on this path.
+// QUIRK: a selection binding held by the cell is not written back to the model by a programmatic selection plus
+// -sendAction:to:, nor by the cell's own -selectItemAtIndex:, while the same binding held by the button is. Not
+// documented. Evidence: black-box observation on macOS 26.1 (cl-probes X8, paths b, b2 and c).
+// Test: appkit-popup-button-cell-bindings (test_quirk_a_send_action_does_not_write_a_cell_held_selection_back)
+// Limitation: a real user click writing back for selection bindings held by the cell is neither implemented nor
+// observed (X7 and X8 had no click path).
 // Test: appkit-popup-button-cell-bindings
 - (id) _popUpBinderForBinding: (NSString *) name {
     id binder = [self _binderForBinding: name];
@@ -763,7 +767,10 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
     [self _noteUnbinding: binding];
 }
 
+// The name stays in the order while the button or its cell still holds the binding.
 - (void) _noteUnbinding: (NSString *) binding {
+    if ([self _popUpBinderForBinding: binding] != nil)
+        return;
     [NS_EXTRA(NSPopUpButton, self)->_selectionBindings removeObject: binding];
 }
 
