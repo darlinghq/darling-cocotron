@@ -14,6 +14,9 @@
 //   (f) the hierarchy of (a) and (b) built without wantsLayer,
 //   (g) -displayIfNeeded called on the dirty leaf itself, not on the window,
 //   (h) (a) and (b) with 50 and with 400 leaves, to see whether the fixed cost grows with the layer count.
+// Case that FAILS when an unlayered view's invalidation stops at a layer-backed ancestor:
+//   (j) a view without a layer inside a layer-backed container draws into the window's backing store, so
+//       its invalidation must redraw the ancestors behind it, not only the container.
 // Usage: appkit-layer-draw-cost. Prints the numbers, then PASS/FAIL.
 #import <AppKit/AppKit.h>
 #include <mach/mach_time.h>
@@ -21,7 +24,7 @@
 
 enum { kPanes = 4, kStacksPerPane = 5, kLeavesPerStack = 10, kLeafCount = kPanes * kStacksPerPane * kLeavesPerStack };
 
-static int leafDraws, containerDraws;
+static int leafDraws, containerDraws, plainDraws;
 
 @interface LeafView : NSView
 @end
@@ -38,6 +41,18 @@ static int leafDraws, containerDraws;
 @implementation ContainerView
 - (void) drawRect: (NSRect) rect {
     containerDraws++;
+}
+@end
+
+// A view that cannot have a backing layer, so it draws into the window backing store.
+@interface PlainView : NSView
+@end
+@implementation PlainView
+- (CALayer *) makeBackingLayer {
+    return nil;
+}
+- (void) drawRect: (NSRect) rect {
+    plainDraws++;
 }
 @end
 
@@ -207,6 +222,25 @@ int main(int argc, char **argv) {
         printf("(g) [leaf displayIfNeeded] on the dirty leaf: %.2f ms, %d leaf draws, %d container draws\n",
                direct, leafDraws, containerDraws);
         timedDisplay(window, ^{}, &leaves, &containers);
+
+        // (j) a view without a layer draws into the window backing, so more than its container redraws.
+        {
+            NSView *stack = [sampleLeaf superview];
+            PlainView *plain = [[[PlainView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
+            [stack addSubview: plain];
+            timedDisplay(window, ^{}, &leaves, &containers);
+            plainDraws = 0;
+            timedDisplay(window, ^{ [plain setNeedsDisplay: YES]; }, &leaves, &containers);
+            printf("(j) setNeedsDisplay: on a view without a layer: %d plain draws, %d container draws\n", plainDraws, containers);
+            if (plain.layer != nil) {
+                printf("FAIL (j) the view got a layer, so the case does not test what it should\n");
+                failures++;
+            } else if (plainDraws == 0 || containers < 2) {
+                printf("FAIL (j) the view without a layer drew %d times with %d containers, expected its ancestors to redraw\n", plainDraws, containers);
+                failures++;
+            }
+            [plain removeFromSuperview];
+        }
         [window orderOut: nil];
 
         // (f) the same hierarchy without layers.

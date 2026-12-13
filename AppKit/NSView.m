@@ -3658,7 +3658,14 @@ static void clearNeedsDisplay(NSView *self) {
     return link;
 }
 
+// The view that draws what `view` invalidates. A view with a layer draws into that layer, so it is its own
+// root and nothing behind it needs redrawing. A view without a layer draws into the window's backing
+// store, so it escalates to the nearest opaque ancestor, or the top of the hierarchy, to have what is
+// behind it repainted.
+// Test: tests/appkit-layer-draw-cost.m
 static NSView *displayRootView(NSView *view) {
+    if (view->_layer != nil)
+        return view;
     NSView *opaque = [view opaqueAncestor];
     if (opaque != nil)
         return opaque;
