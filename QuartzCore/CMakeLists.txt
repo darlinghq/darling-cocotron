@@ -42,6 +42,7 @@ set(QuartzCore_sources
 	CAKeyedCoding.m
 	CALayer.m
 	CALayerHost.m
+	CARemoteLayer.m
 	CATextLayer.m
 	CAMediaTimingFunction.m
 	CAPropertyAnimation.m

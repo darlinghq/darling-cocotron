@@ -444,6 +444,13 @@ static BOOL allowsCGSConnections = YES;
     [super dealloc];
 }
 
+- (mach_port_t) _copyLayerContextPort {
+    mach_port_t port = NS_EXTRA(CAContext, self)->_port;
+    if (!MACH_PORT_VALID(port) || mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
+        return MACH_PORT_NULL;
+    return port;
+}
+
 - (CAContextID) contextId {
     return NS_EXTRA(CAContext, self)->_contextId;
 }
