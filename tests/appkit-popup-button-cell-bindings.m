@@ -5,7 +5,7 @@
 // exposes content, contentValues, contentObjects and selectedIndex; binding content and selectedIndex on the cell does
 // not raise and gives the button its items and selection; the cell holds the binding (infoForBinding: on the cell is a
 // dictionary, on the button nil); a new array rebuilds the items and keeps the index; a programmatic selection does
-// not write back to the model; -valueForKey:@"content" on the cell raises (it is a binding, not a key).
+// not write back to the model (nothing writes back on this path; a user click was not observed); -valueForKey:@"content" on the cell raises (it is a binding, not a key).
 // Build: clang -framework AppKit appkit-popup-button-cell-bindings.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -15,13 +15,21 @@ static int failures;
 
 @interface Model : NSObject {
     NSArray *_things;
+    NSArray *_titles;
     id _index;
+    id _selected;
+    id _value;
+    id _tag;
 }
 @property(retain) NSArray *things;
+@property(retain) NSArray *titles;
 @property(retain) id index;
+@property(retain) id selected;
+@property(retain) id value;
+@property(retain) id tag;
 @end
 @implementation Model
-@synthesize things = _things, index = _index;
+@synthesize things = _things, titles = _titles, index = _index, selected = _selected, value = _value, tag = _tag;
 @end
 
 static NSPopUpButton *makeButton(void) {
@@ -76,7 +84,7 @@ static void test_a_new_array_rebuilds_the_items_and_keeps_the_index(void) {
     CHECK([[model index] isEqual: [NSNumber numberWithInt: 1]]);
 }
 
-static void test_quirk_a_programmatic_selection_does_not_write_back(void) {
+static void test_quirk_nothing_writes_back_to_the_model(void) {
     NSPopUpButton *button = makeButton();
     Model *model = makeModel();
 
@@ -89,11 +97,91 @@ static void test_quirk_a_programmatic_selection_does_not_write_back(void) {
 
 static void test_exposed_bindings_of_the_cell(void) {
     NSArray *names = [[makeButton() cell] exposedBindings];
+    NSSet *expected = [NSSet setWithObjects: @"font", @"selectedValue", @"selectedObject", @"onStateImage", @"fontBold",
+            @"editable", @"offStateImage", @"mixedStateImage", @"fontItalic", @"selectedTag", @"fontFamilyName",
+            @"enabled", @"contentObjects", @"contentValues", @"fontSize", @"fontName", @"selectedIndex", @"content", nil];
 
     CHECK([names containsObject: NSContentBinding]);
     CHECK([names containsObject: NSContentValuesBinding]);
     CHECK([names containsObject: NSContentObjectsBinding]);
     CHECK([names containsObject: NSSelectedIndexBinding]);
+    CHECK([names count] == 18);
+    CHECK([[NSSet setWithArray: names] isEqual: expected]);
+}
+
+static void test_unbinding_on_the_cell_stops_the_items_following_the_model(void) {
+    NSPopUpButton *button = makeButton();
+    NSPopUpButtonCell *cell = [button cell];
+    Model *model = makeModel();
+
+    bindBoth(button, model);
+    [cell unbind: NSContentBinding];
+    CHECK([cell infoForBinding: NSContentBinding] == nil);
+    CHECK([cell infoForBinding: NSSelectedIndexBinding] != nil);
+    model.things = [NSArray arrayWithObjects: @"Gamma", @"Delta", @"Epsilon", nil];
+    CHECK([button numberOfItems] == 2);
+}
+
+// The other popup bindings on the cell mirror the button path (tests/appkit-popup-button-content-bindings.m); X7 only
+// observed content and selectedIndex.
+static void test_the_other_popup_bindings_take_effect_on_the_cell(void) {
+    NSPopUpButton *values = makeButton();
+    Model *valuesModel = makeModel();
+
+    valuesModel.titles = [NSArray arrayWithObjects: @"A", @"B", @"C", nil];
+    valuesModel.value = @"C";
+    [[values cell] bind: NSContentValuesBinding toObject: valuesModel withKeyPath: @"titles" options: nil];
+    [[values cell] bind: NSSelectedValueBinding toObject: valuesModel withKeyPath: @"value" options: nil];
+    CHECK((([[values itemTitles] isEqual: [NSArray arrayWithObjects: @"A", @"B", @"C", nil]])));
+    CHECK([values indexOfSelectedItem] == 2);
+
+    NSPopUpButton *objects = makeButton();
+    Model *objectsModel = makeModel();
+
+    objectsModel.selected = @"Beta";
+    objectsModel.titles = [NSArray arrayWithObjects: @"x", @"y", nil];
+    [[objects cell] bind: NSContentBinding toObject: objectsModel withKeyPath: @"things" options: nil];
+    [[objects cell] bind: NSContentObjectsBinding toObject: objectsModel withKeyPath: @"titles" options: nil];
+    [[objects cell] bind: NSSelectedObjectBinding toObject: objectsModel withKeyPath: @"selected" options: nil];
+    CHECK([objects numberOfItems] == 2);
+    CHECK([[objects cell] infoForBinding: NSContentObjectsBinding] != nil);
+    CHECK([objects indexOfSelectedItem] == 1);
+
+    NSPopUpButton *tagged = makeButton();
+    Model *taggedModel = makeModel();
+
+    taggedModel.tag = [NSNumber numberWithInt: 0];
+    [[tagged cell] bind: NSContentBinding toObject: taggedModel withKeyPath: @"things" options: nil];
+    [[tagged cell] bind: NSSelectedTagBinding toObject: taggedModel withKeyPath: @"tag" options: nil];
+    CHECK([tagged indexOfSelectedItem] == 0);
+    taggedModel.tag = [NSNumber numberWithInt: 1];
+    CHECK([tagged indexOfSelectedItem] == 1);
+}
+
+// The binders are kept by cell address, so a cell freed with its bindings made would be messaged on a model change.
+static void test_a_freed_cell_is_not_messaged_by_its_model(void) {
+    Model *model = makeModel();
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    NSPopUpButton *button = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 22) pullsDown: NO];
+
+    bindBoth(button, model);
+    [button release];
+    [pool release];
+    model.things = [NSArray arrayWithObjects: @"Gamma", @"Delta", @"Epsilon", nil];
+    model.index = [NSNumber numberWithInt: 2];
+    CHECK([model.things count] == 3);
+}
+
+static void test_a_cell_that_outlives_its_button_has_no_control_view(void) {
+    NSPopUpButton *button = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 22) pullsDown: NO];
+    NSPopUpButtonCell *cell = [[button cell] retain];
+    Model *model = makeModel();
+
+    bindBoth(button, model);
+    [button release];
+    CHECK([cell controlView] == nil);
+    model.things = [NSArray arrayWithObjects: @"Gamma", @"Delta", @"Epsilon", nil];
+    [cell release];
 }
 
 static void test_quirk_content_is_a_binding_not_a_key_of_the_cell(void) {
@@ -115,9 +203,13 @@ int main(void) {
     RUN(test_bindings_on_the_cell_give_items_and_selection());
     RUN(test_the_cell_holds_the_binding());
     RUN(test_a_new_array_rebuilds_the_items_and_keeps_the_index());
-    RUN(test_quirk_a_programmatic_selection_does_not_write_back());
+    RUN(test_quirk_nothing_writes_back_to_the_model());
     RUN(test_exposed_bindings_of_the_cell());
+    RUN(test_unbinding_on_the_cell_stops_the_items_following_the_model());
+    RUN(test_the_other_popup_bindings_take_effect_on_the_cell());
     RUN(test_quirk_content_is_a_binding_not_a_key_of_the_cell());
+    RUN(test_a_cell_that_outlives_its_button_has_no_control_view());
+    RUN(test_a_freed_cell_is_not_messaged_by_its_model());
     if (failures == 0)
         printf("PASS appkit-popup-button-cell-bindings\n");
     else
