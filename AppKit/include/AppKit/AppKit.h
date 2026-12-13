@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSBackgroundExtensionView.h>
 #import <AppKit/NSBox.h>
 #import <AppKit/NSBrowser.h>
 #import <AppKit/NSBrowserCell.h>
