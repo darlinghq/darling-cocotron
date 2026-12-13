@@ -17,38 +17,8 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/NSAppearance.h>
-#import <AppKit/NSColor.h>
+#import <AppKit/NSColor_dynamic.h>
 #import <Foundation/NSUUID.h>
-
-@interface NSColor (NSAppKitPrivate)
-- (NSColor *) _resolvedColor;
-@end
-
-@class NSColor_dynamic;
-
-// A color from +colorWithName:dynamicProvider:, resolved against the current appearance each time it is used.
-// AppKit's own dynamic colors give a function and an argument for it instead of a Block, so that they exist
-// where Blocks do not (the ppc slice).
-typedef NSColor *(*NSColorDynamicFunction)(NSAppearance *appearance, id argument);
-
-@interface NSColor_dynamic : NSColor {
-#if !__OBJC2__ // NSColor's ivars, see NSColor.h
-    NSColorName _colorName;
-#endif
-#if __BLOCKS__
-    NSColor *(^_provider)(NSAppearance *);
-#else
-    id _provider;
-#endif
-    NSColorDynamicFunction _function;
-    id _argument;
-}
-@end
-
-@interface NSColor_dynamic ()
-- (NSColor *) _colorForAppearance: (NSAppearance *) appearance;
-@end
 
 static NSColor *lightOrDark(NSAppearance *appearance, id colors) {
     NSAppearanceName best = [appearance bestMatchFromAppearancesWithNames:

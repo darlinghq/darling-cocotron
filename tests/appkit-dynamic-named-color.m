@@ -29,6 +29,15 @@
 }
 @end
 
+// A subclass that leaves the name nil, as Xcode's may, and resolves to another dynamic color.
+@interface NilNameColor : NSDynamicNamedColor
+@end
+@implementation NilNameColor
+- (NSColor *) resolvedColor {
+    return [[[TestDynamicColor alloc] initWithName: @"inner"] autorelease];
+}
+@end
+
 @interface NoResolveColor : NSDynamicNamedColor
 @end
 @implementation NoResolveColor
@@ -56,6 +65,32 @@ int main(void) {
             [c set];
         } @catch (NSException *e) {
             printf("FAIL: -set raised %s\n", [[e reason] UTF8String]);
+            failures++;
+        }
+        if (![[c colorNameComponent] isEqualToString: @"test"] || [c type] != NSColorTypeCatalog ||
+            [c numberOfComponents] != 4 || [c CGColor] == NULL) {
+            printf("FAIL: name/type/numberOfComponents/CGColor\n");
+            failures++;
+        }
+        NSColor *nilName = [[[NilNameColor alloc] init] autorelease];
+        if ([nilName colorNameComponent] != nil || [[nilName description] length] == 0 ||
+            [nilName redComponent] != 1 || [nilName alphaComponent] != 1) {
+            printf("FAIL: nil-name color\n");
+            failures++;
+        }
+        // Archiving and the catalog names must not raise (the resolved sRGB color is tagged NSNamedColorSpace)
+        @try {
+            NSData *data = [NSKeyedArchiver archivedDataWithRootObject: nilName requiringSecureCoding: NO error: NULL];
+            NSColor *back = [NSKeyedUnarchiver unarchivedObjectOfClass: [NSColor class] fromData: data error: NULL];
+            CGFloat br = -1;
+            [[back colorUsingColorSpaceName: NSCalibratedRGBColorSpace] getRed: &br green: NULL blue: NULL alpha: NULL];
+            if (br != 1) {
+                printf("FAIL: archive round trip red %g\n", br);
+                failures++;
+            }
+            (void)[c localizedCatalogNameComponent];
+        } @catch (NSException *e) {
+            printf("FAIL: archive/catalog name raised %s\n", [[e reason] UTF8String]);
             failures++;
         }
         BOOL raised = NO;
