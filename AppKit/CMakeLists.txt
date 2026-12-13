@@ -525,6 +525,7 @@ set(AppKit_sources
 	NSDataAsset.m
 	NSSwitch.m
 	NSBackgroundExtensionView.m
+	NSStepperTouchBarItem.m
 	NSTextFinder.m
 	NSScrubber.m
 	NSScrubberItemView.m
