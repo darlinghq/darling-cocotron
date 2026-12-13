@@ -19,7 +19,7 @@
 
 // NSDynamicNamedColor subclasses (Xcode's _DVTDynamicColor) override -resolvedColor; the color's value is that color.
 #import <AppKit/AppKit.h>
-#import <AppKit/NSDynamicNamedColor.h> // private header, found through the AppKit source dir
+#import <AppKit/NSDynamicNamedColor+Private.h> // private header, found through the AppKit source dir
 
 @interface TestDynamicColor : NSDynamicNamedColor
 @end

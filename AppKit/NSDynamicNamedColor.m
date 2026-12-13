@@ -17,7 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/NSDynamicNamedColor.h>
+#import <AppKit/NSDynamicNamedColor+Private.h>
 
 #import <AppKit/NSColorSpace.h>
 #import <dispatch/dispatch.h>
