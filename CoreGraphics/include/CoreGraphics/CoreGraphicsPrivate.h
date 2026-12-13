@@ -507,6 +507,17 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID dis
 // fit gives kCGErrorRangeCheck. Same SDK condition as the two calls here.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferMemory(CGDirectDisplayID display, void *memory, size_t length);
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32_t *rgb, uint32_t count);
+// Tells the layer above what the program drew into the block of a display (see CGDisplayBaseAddress): the handler is called, on
+// the thread of the main run loop that finds the change (about 60 times a second at most), with the rectangle of display pixels that
+// holds the pixels that differ from what the last call reported (rows from the first to the last that changed, in each row from the
+// first to the last pixel that changed), and with the block as it was before, in the same layout and with the same row size (the
+// rows of the rectangle are valid), so that the layer above can tell the pixels that changed from the ones in between. It is not called
+// for a change of the palette or the depth, nor for a block shown in a window made the screen by _CGSDisplaySetScreenWindow, which
+// shows the block itself. The layer above uses it for what belongs to its own windows: on a Mac a window's pixels were in the screen's
+// memory, so what was written there showed over the window. NULL removes the handler. kCGErrorNoneAvailable for a program linked
+// against SDK 10.6 or later (its block shows nothing).
+typedef void (*CGSFramebufferDamageHandler)(CGDirectDisplayID display, CGRect damage, const void *before, size_t rowBytes);
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDamageHandler(CGDirectDisplayID display, CGSFramebufferDamageHandler handler);
 
 // Makes a window of the process (wid of the connection cid, which the caller made and shows) the main display for this process,
 // as the one screen a program of the classic Mac OS owned: the active displays are that display alone, of `size` points at (0, 0)
