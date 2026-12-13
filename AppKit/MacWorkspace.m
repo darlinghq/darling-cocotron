@@ -1011,7 +1011,7 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
         // Test: nsworkspace-copy.m.
         [[self notificationCenter] postNotificationName: NSWorkspaceDidPerformFileOperationNotification
                                                  object: self
-                                               userInfo: @{ @"NSOperationNumber": @1 }];
+                                               userInfo: [NSDictionary dictionaryWithObject: [NSNumber numberWithInt: 1] forKey: @"NSOperationNumber"]];
     }
     return succeeded;
 }
