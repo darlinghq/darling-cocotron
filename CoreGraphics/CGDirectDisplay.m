@@ -1536,10 +1536,10 @@ static uint32_t framebufferDepthOverride(CGDirectDisplayID display) {
 
 // The size of a row of the block in bytes: whole pixels at 8 bits and more; at 1 bit the pixels are packed (leftmost pixel in
 // the high bit) and a row is a whole number of 16-bit words, which is how Inside Macintosh: Imaging With QuickDraw sizes the
-// rows of a bit map.
+// rows of a bit map; the pixels of 2 and 4 bits are packed the same way, the leftmost in the high bits.
 static size_t framebufferRowBytes(unsigned width, uint32_t depth) {
-    if (depth == 1)
-        return (size_t) ((width + 15) / 16) * 2;
+    if (depth < 8)
+        return (size_t) (((size_t) width * depth + 15) / 16) * 2;
     return (size_t) width * depth / 8;
 }
 
@@ -1674,14 +1674,14 @@ static void framebufferScreenWindowChanged(CGDirectDisplayID display) {
     CGDisplayBaseAddress(display);
 }
 
-// Sets the depth of the block of the display (1, 8, 16 or 32 bits per pixel; 0 for the display's own) for the program of the
+// Sets the depth of the block of the display (1, 2, 4, 8, 16 or 32 bits per pixel; 0 for the display's own) for the program of the
 // era of direct screen access, which the layer above (QuickDraw's SetDepth) does when the program asks for a depth. The block
 // is cleared and shown again as a whole. Nothing of the display changes. kCGErrorNoneAvailable for a program that does
 // not get such a block (see above), kCGErrorIllegalArgument for another depth.
 CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel) {
     if (!framebufferIsLive())
         return kCGErrorNoneAvailable;
-    if (bitsPerPixel != 0 && bitsPerPixel != 1 && bitsPerPixel != 8 && bitsPerPixel != 16 && bitsPerPixel != 32)
+    if (bitsPerPixel != 0 && bitsPerPixel != 1 && bitsPerPixel != 2 && bitsPerPixel != 4 && bitsPerPixel != 8 && bitsPerPixel != 16 && bitsPerPixel != 32)
         return kCGErrorIllegalArgument;
     pthread_mutex_lock(&gFramebufferLock);
     DisplayFramebuffer *held = framebufferEntry(display, NO);
@@ -1738,7 +1738,7 @@ CGError _CGSDisplaySetFramebufferMemory(CGDirectDisplayID display, void *memory,
     return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
 }
 
-// Sets the palette of the block at 8 bits per pixel: count entries (at most 256) of 0x00RRGGBB; the block is shown again
+// Sets the palette of the block at 2, 4 or 8 bits per pixel: count entries (at most 256) of 0x00RRGGBB; the block is shown again
 // with the new colors. The layer above (QuickDraw's SetEntries and AnimateEntries) keeps its own table of the device and
 // tells this one the colors.
 CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32_t *rgb, uint32_t count) {
@@ -1783,6 +1783,13 @@ static void framebufferConvertRow(const uint8_t *src, uint8_t *dst, unsigned fir
             // a set bit is black, a clear bit white (the table of a 1-bit pixel map, Imaging With QuickDraw, Color Tables)
             uint8_t v = (src[x >> 3] >> (7 - (x & 7))) & 1 ? 0x00 : 0xFF;
             out[0] = out[1] = out[2] = v;
+        } else if (depth == 2 || depth == 4) {
+            // an index into the palette, packed with the leftmost pixel in the high bits of a byte
+            unsigned bit = x * depth;
+            uint32_t c = palette[(src[bit >> 3] >> (8 - depth - (bit & 7))) & ((1u << depth) - 1)];
+            out[0] = (uint8_t) c;
+            out[1] = (uint8_t) (c >> 8);
+            out[2] = (uint8_t) (c >> 16);
         } else if (depth == 8) {
             uint32_t c = palette[src[x]];
             out[0] = (uint8_t) c;
@@ -1861,7 +1868,7 @@ static CGSWindow *framebufferMakeWindow(CGDirectDisplayID display, BOOL captured
 }
 
 // The timer of the main run loop: shows what the program drew. The rows of the block that differ from the last frame are
-// converted (through the palette at 8 bits) into the backing of the window, which shows the changed part.
+// converted (through the palette at 2, 4 and 8 bits) into the backing of the window, which shows the changed part.
 static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
     CGDirectDisplayID display = (CGDirectDisplayID) (uintptr_t) info;
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -1895,7 +1902,7 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
         [pool release];
         return;
     }
-    if (depth == 8)
+    if (depth == 2 || depth == 4 || depth == 8)
         framebufferDefaultPalette(entry);
     if (entry->backing == nil || entry->backingWidth != width || entry->backingHeight != height) {
         [entry->backing release];
