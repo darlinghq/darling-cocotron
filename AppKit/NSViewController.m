@@ -278,10 +278,18 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     NSString *path = [NS_EXTRA(NSViewController, self)->_storyboard _pathForNibNamed: name];
     if (path == nil)
         path = [bundle pathForResource: name ofType: @"nib"];
-    if (path == nil && !named)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] nibName is nil and %@ has no nib named %@",
-                            [self class], NSStringFromSelector(_cmd), bundle, name];
+    // Observed on macOS 26.1: with a nil nibName and no nib named after the class, the view is a plain NSView of
+    // 500x500 points and nothing is raised (also for NSViewController itself and when a subclass's -loadView calls
+    // super); a nib named explicitly that does not exist raises NSInternalInconsistencyException.
+    // Test: tests/viewcontroller-default-nib.m
+    if (path == nil && !named) {
+        [self setView: [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 500, 500)] autorelease]];
+        return;
+    }
+    if (path == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[NSNib _initWithNibNamed:bundle:options:] could not load the nib '%@' in bundle %@",
+                            name, bundle];
 
     NSMutableDictionary *nameTable = [NSMutableDictionary dictionaryWithObject: self forKey: NSNibOwner];
     NSDictionary *external = NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading;
@@ -290,10 +298,6 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
         id object = [external objectForKey: key];
         [nameTable setObject: object == [NSNull null] ? self : object forKey: key];
     }
-
-    if (path == nil)
-        NSLog(@"NSViewController unable to find nib named %@, bundle=%@", name,
-              bundle);
 
     // The path is resolved already; the bundle still supplies the nib's resources.
     [bundle _loadNibAtPath: path externalNameTable: nameTable withZone: NULL];
