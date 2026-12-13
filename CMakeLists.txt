@@ -3,8 +3,9 @@ project(cocotron)
 # CoreGraphics and AppKit re-export their Swift overlay when this build has a Swift toolchain (the overlay is then
 # built and installed alongside). Set this ON to re-export it without one, when the overlay is installed at its install
 # name by another build (a mixed slot). The re-export is a non-weak load command, so leave it OFF unless it is.
-# CoreText (CoreText/CMakeLists.txt) and Network (darling) keep the toolchain gate alone for now: no observed need.
-option(DARLING_REEXPORT_SWIFT_OVERLAYS "Re-export the CoreGraphics and AppKit Swift overlays even without a Swift toolchain in this build" OFF)
+# Darling's Network framework (src/frameworks/Network) reads it too. CoreText (CoreText/CMakeLists.txt) keeps the
+# toolchain gate alone for now: no observed need.
+option(DARLING_REEXPORT_SWIFT_OVERLAYS "Re-export the CoreGraphics, AppKit and Network Swift overlays even without a Swift toolchain in this build" OFF)
 
 # Drawing, text and view display all run on the CPU here, and unoptimized
 # they are several times slower, so build them optimized even when no build
