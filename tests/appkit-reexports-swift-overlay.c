@@ -74,6 +74,14 @@ int main(void)
 		printf("FAIL: %s not found through AppKit: %s\n", sym, dlerror());
 		failures++;
 	}
+	/* The NSLayoutPriority conformance descriptor, which Xcode built with the macOS 14 SDK binds to AppKit. A dlsym alone
+	 * passes even without the LC_REEXPORT_DYLIB (it sees plain dependencies); the load-command check above is the one
+	 * that catches a slot where the overlay is installed but AppKit does not re-export it. */
+	const char *conf = "$sSo16NSLayoutPrioritya6AppKit01_cdD23NumericRawRepresentableACMc";
+	if (!dlsym(ak, conf)) {
+		printf("FAIL: %s not found through AppKit: %s\n", conf, dlerror());
+		failures++;
+	}
 #endif
 	if (failures == 0)
 		printf("PASS: AppKit re-exports the Swift overlay\n");

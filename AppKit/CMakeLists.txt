@@ -771,10 +771,18 @@ endforeach ()
 # toolchain is available (cmake/swift_toolchain.cmake). The same arrangement as CoreGraphics and CoreText: the
 # overlay links against AppKit, so AppKit re-exports an empty placeholder dylib that carries the overlay's install
 # name, and the Swift dylib install-name map (cmake/swift_dylib_map.cmake) points that install name at the
-# placeholder inside the build. The overlay exists for the 64-bit slices only; without a Swift toolchain AppKit is
-# built without the re-export. The placeholder is an Objective-C file because this directory prefixes every C file with
-# Foundation/Foundation.h (CMAKE_C_FLAGS above), which a plain C file cannot parse.
-if (SWIFT_TOOLCHAIN_FOUND AND BUILD_TARGET_64BIT)
+# placeholder inside the build. The overlay exists for the 64-bit slices only. The placeholder is an Objective-C file
+# because this directory prefixes every C file with Foundation/Foundation.h (CMAKE_C_FLAGS above), which a plain C file
+# cannot parse.
+#
+# Without a Swift toolchain this build installs no overlay, so AppKit is built without the re-export unless the overlay
+# is provided some other way (the overlay built from source in a separate build, as in a mixed slot): set
+# APPKIT_REEXPORT_SWIFT_OVERLAY=ON then. The re-export is a non-weak load command, so only turn it on when the overlay
+# is installed at its install name. Without the re-export, symbols that applications bind to AppKit (such as the
+# NSLayoutPriority _NumericRawRepresentable conformance descriptor) are not found, and the shared cache's own copies
+# stay bound where Darling's should override them.
+option(APPKIT_REEXPORT_SWIFT_OVERLAY "Re-export the Swift overlay even without a Swift toolchain in this build" OFF)
+if ((SWIFT_TOOLCHAIN_FOUND OR APPKIT_REEXPORT_SWIFT_OVERLAY) AND BUILD_TARGET_64BIT)
 	set(DYLIB_INSTALL_NAME "/usr/lib/swift/libswiftAppKit.dylib")
 	set(DARLING_LIB_64BIT_ONLY TRUE)
 	add_darling_library(swiftAppKit_placeholder SHARED swift_overlay_placeholder.m)
@@ -789,8 +797,8 @@ if (SWIFT_TOOLCHAIN_FOUND AND BUILD_TARGET_64BIT)
 		reexport(AppKit_${arch} swiftAppKit_placeholder
 			"${CMAKE_CURRENT_BINARY_DIR}/libswiftAppKit_placeholder.dylib")
 	endforeach ()
-elseif (NOT SWIFT_TOOLCHAIN_FOUND)
-	message(STATUS "AppKit: no Swift toolchain, so no Swift overlay to re-export")
+elseif (NOT SWIFT_TOOLCHAIN_FOUND AND NOT APPKIT_REEXPORT_SWIFT_OVERLAY)
+	message(STATUS "AppKit: no Swift toolchain and APPKIT_REEXPORT_SWIFT_OVERLAY is OFF, so no Swift overlay re-export")
 endif ()
 
 # The ppc slice (opt-in, see cmake/darling_ppc.cmake): the same sources, with the API that takes a Block and what has
