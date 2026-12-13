@@ -492,6 +492,7 @@ set(AppKit_sources
 	NSCollectionViewGridLayout.m
 	NSCollectionViewCompositionalLayout.m
 
+	NSSharingCollaborationModeRestriction.m
 	NSSharingService.m
 	NSUserInterfaceCompressionOptions.m
 	NSPrivateFunctions.m
