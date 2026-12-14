@@ -25,6 +25,26 @@ typedef NSString* NSBindingName NS_TYPED_EXTENSIBLE_ENUM;
 typedef NSString* NSBindingOption NS_TYPED_ENUM;
 
 typedef NSString* NSBindingInfoKey NS_TYPED_ENUM;
+
+API_AVAILABLE(macos(10.14))
+@interface NSBindingSelectionMarker : NSObject <NSCopying>
+
+- (instancetype) init NS_UNAVAILABLE;
+
+@property(class, readonly, strong) NSBindingSelectionMarker *noSelectionMarker NS_SWIFT_NAME(noSelection);
+@property(class, readonly, strong) NSBindingSelectionMarker *multipleValuesSelectionMarker NS_SWIFT_NAME(multipleValues);
+@property(class, readonly, strong) NSBindingSelectionMarker *notApplicableSelectionMarker NS_SWIFT_NAME(notApplicable);
+
++ (void) setDefaultPlaceholder: (nullable id) placeholder
+                      forMarker: (nullable NSBindingSelectionMarker *) marker
+                        onClass: (Class) objectClass
+                    withBinding: (NSBindingName) binding API_AVAILABLE(macos(10.15));
++ (nullable id) defaultPlaceholderForMarker: (nullable NSBindingSelectionMarker *) marker
+                                     onClass: (Class) objectClass
+                                 withBinding: (NSBindingName) binding API_AVAILABLE(macos(10.15));
+
+@end
+
 APPKIT_EXPORT NSBindingInfoKey NSObservedObjectKey;
 APPKIT_EXPORT NSBindingInfoKey NSObservedKeyPathKey;
 APPKIT_EXPORT NSBindingInfoKey NSOptionsKey;

@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSBinder.h"
 #import "NSObject+BindingSupport.h"
 #import <AppKit/NSController.h>
+#import <AppKit/NSKeyValueBinding.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSEnumerator.h>
@@ -66,27 +67,21 @@ static void *NSBinderChangeContext;
 }
 
 - (id) multipleValuesPlaceholder {
-    id ret = [_options objectForKey: NSMultipleValuesPlaceholderBindingOption];
-
-    // nil or whatever the was configured is fine
-
-    return ret;
+    return [_options objectForKey: NSMultipleValuesPlaceholderBindingOption] ?:
+            [NSBindingSelectionMarker defaultPlaceholderForMarker: NSMultipleValuesMarker
+                    onClass: [_source class] withBinding: _binding];
 }
 
 - (id) noSelectionPlaceholder {
-    id ret = [_options objectForKey: NSNoSelectionPlaceholderBindingOption];
-
-    // nil or whatever the was configured is fine
-
-    return ret;
+    return [_options objectForKey: NSNoSelectionPlaceholderBindingOption] ?:
+            [NSBindingSelectionMarker defaultPlaceholderForMarker: NSNoSelectionMarker
+                    onClass: [_source class] withBinding: _binding];
 }
 
 - (id) nullPlaceholder {
-    id ret = [_options objectForKey: NSNullPlaceholderBindingOption];
-
-    // nil or whatever the was configured is fine
-
-    return ret;
+    return [_options objectForKey: NSNullPlaceholderBindingOption] ?:
+            [NSBindingSelectionMarker defaultPlaceholderForMarker: nil
+                    onClass: [_source class] withBinding: _binding];
 }
 
 - valueTransformer {
