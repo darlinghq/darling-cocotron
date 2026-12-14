@@ -19,7 +19,11 @@
 
 #import <AppKit/NSSharingCollaborationModeRestriction.h>
 
-// alertDismissButtonTitle defaults to "OK", as the public header documents. The restriction is a value object; NSSharingServicePicker does not consume it yet.
+// The restriction is a value object; NSSharingServicePicker does not consume it yet.
+// QUIRK: only the three-argument initializer (title and message) gives the dismiss button the title "OK"; -initWithDisabledMode:,
+// the four-argument and the six-argument initializers keep the dismiss title they were given, nil included, and -init
+// is allowed and gives mode 0 with every string nil. Not documented. Evidence: black-box observation on macOS 26.7.3
+// (tier 2). Test: tests/appkit-sharing-collaboration-mode-restriction.m (test_quirk_dismiss_title_default)
 // The public initializers take nonnull strings, as the SDK header does; this one accepts nil so the
 // shorter initializers and decoding can omit the optional strings.
 @interface NSSharingCollaborationModeRestriction ()
@@ -45,7 +49,7 @@ alertRecoverySuggestionButtonLaunchURL: (nullable NSURL *) alertRecoverySuggesti
 - (instancetype) initWithDisabledMode: (NSSharingCollaborationMode) disabledMode
                            alertTitle: (NSString *) alertTitle
                          alertMessage: (NSString *) alertMessage {
-    return [self _initWithDisabledMode: disabledMode alertTitle: alertTitle alertMessage: alertMessage alertDismissButtonTitle: nil
+    return [self _initWithDisabledMode: disabledMode alertTitle: alertTitle alertMessage: alertMessage alertDismissButtonTitle: @"OK"
     alertRecoverySuggestionButtonTitle: nil alertRecoverySuggestionButtonLaunchURL: nil];
 }
 
@@ -80,7 +84,7 @@ alertRecoverySuggestionButtonLaunchURL: (NSURL *) alertRecoverySuggestionButtonL
         _disabledMode = disabledMode;
         _alertTitle = [alertTitle copy];
         _alertMessage = [alertMessage copy];
-        _alertDismissButtonTitle = [(alertDismissButtonTitle != nil ? alertDismissButtonTitle : @"OK") copy];
+        _alertDismissButtonTitle = [alertDismissButtonTitle copy];
         _alertRecoverySuggestionButtonTitle = [alertRecoverySuggestionButtonTitle copy];
         _alertRecoverySuggestionButtonLaunchURL = [alertRecoverySuggestionButtonLaunchURL copy];
     }
@@ -88,10 +92,9 @@ alertRecoverySuggestionButtonLaunchURL: (NSURL *) alertRecoverySuggestionButtonL
 }
 
 - (instancetype) init {
-    [self release];
-    [NSException raise: NSInvalidArgumentException
-                format: @"-init is unavailable; use -initWithDisabledMode:"];
-    return nil;
+    return [self _initWithDisabledMode: NSSharingCollaborationModeSendCopy alertTitle: nil alertMessage: nil
+               alertDismissButtonTitle: nil alertRecoverySuggestionButtonTitle: nil
+alertRecoverySuggestionButtonLaunchURL: nil];
 }
 
 - (void) dealloc {

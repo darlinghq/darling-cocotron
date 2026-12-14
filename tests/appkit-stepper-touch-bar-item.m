@@ -30,6 +30,13 @@ int main(void) {
         [item setMinValue: -5]; [item setMaxValue: 20]; [item setIncrement: 2.5]; [item setValue: 7];
         CHECK([item minValue] == -5 && [item maxValue] == 20 && [item increment] == 2.5 && [item value] == 7);
 
+        // test_quirk_value_is_clamped (macOS 26.7.3): the value stays inside [min, max]; the minimum wins an inverted range
+        [item setValue: -9]; CHECK([item value] == -5);
+        [item setValue: 99]; CHECK([item value] == 20);
+        [item setMaxValue: 10]; CHECK([item value] == 10);
+        [item setMinValue: 15]; CHECK([item value] == 15 && [item maxValue] == 10);
+        [item setMinValue: -5]; [item setMaxValue: 20]; [item setValue: 7];
+
         Target *target = [[[Target alloc] init] autorelease];
         [item setTarget: target];
         [item setAction: @selector(go:)];

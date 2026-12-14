@@ -23,7 +23,7 @@
 // range, target/action, label, and the formatter or drawing handler it was created with.
 // Defaults come from the public NSStepperTouchBarItem.h and documentation: maxValue 59.0, minValue 0.0,
 // increment 1.0, customizationLabel empty string. Neither documents a default for value, so it is left
-// at the zero the allocation gives it.
+// at the zero the allocation gives it (inside the default range).
 @implementation NSStepperTouchBarItem
 
 - (instancetype) initWithIdentifier: (NSTouchBarItemIdentifier) identifier {
@@ -57,14 +57,22 @@
     [super dealloc];
 }
 
+// The value always lies inside [minValue, maxValue] (the minimum wins if the range is inverted): setting it, and
+// moving either end of the range, clamp it.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2): value -5 with minimum 0 reads 0; maximum 10 with value 30
+// leaves 10; then minimum 20 leaves 20. Test: tests/appkit-stepper-touch-bar-item.m (test_quirk_value_is_clamped)
+- (void) _clampValue {
+    _value = MAX(_minValue, MIN(_maxValue, _value));
+}
+
 - (double) maxValue { return _maxValue; }
-- (void) setMaxValue: (double) maxValue { _maxValue = maxValue; }
+- (void) setMaxValue: (double) maxValue { _maxValue = maxValue; [self _clampValue]; }
 - (double) minValue { return _minValue; }
-- (void) setMinValue: (double) minValue { _minValue = minValue; }
+- (void) setMinValue: (double) minValue { _minValue = minValue; [self _clampValue]; }
 - (double) increment { return _increment; }
 - (void) setIncrement: (double) increment { _increment = increment; }
 - (double) value { return _value; }
-- (void) setValue: (double) value { _value = value; }
+- (void) setValue: (double) value { _value = value; [self _clampValue]; }
 - (id) target { return _target; }
 - (void) setTarget: (id) target { _target = target; }
 - (SEL) action { return _action; }

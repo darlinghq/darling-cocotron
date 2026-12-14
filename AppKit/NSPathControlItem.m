@@ -21,14 +21,16 @@
 #import <AppKit/NSPathControlItem-Private.h>
 #import <AppKit/NSImage.h>
 
-// title and attributedTitle describe the same text: setting either updates the other. The header
-// requires nonnull values, so a new item starts with an empty title (the documentation gives no default).
+// title and attributedTitle describe the same text: setting either updates the other. The header requires nonnull
+// values, so a nil title is taken as the empty string (macOS raises NSInternalInconsistencyException for it).
+// QUIRK: a new item answers the title "Field" until one is set. Not documented. Evidence: black-box observation on
+// macOS 26.7.3 and Mojave 10.14.4 (tier 2). Test: tests/appkit-path-control-item.m (test_quirk_default_title_is_field)
 @implementation NSPathControlItem
 
 - (instancetype) init {
     if ((self = [super init]) != nil) {
-        _title = @"";
-        _attributedTitle = [[NSAttributedString alloc] initWithString: @""];
+        _title = @"Field";
+        _attributedTitle = [[NSAttributedString alloc] initWithString: @"Field"];
     }
     return self;
 }

@@ -22,7 +22,15 @@ int main(void) {
         NSSharingCollaborationModeRestriction *bare = [[[cls alloc] initWithDisabledMode: NSSharingCollaborationModeCollaborate] autorelease];
         CHECK([bare disabledMode] == NSSharingCollaborationModeCollaborate);
         CHECK([bare alertTitle] == nil && [bare alertMessage] == nil);
-        CHECK([[bare alertDismissButtonTitle] isEqualToString: @"OK"]);
+        // test_quirk_dismiss_title_default (macOS 26.7.3): only the title-and-message initializer defaults the dismiss title
+        CHECK([bare alertDismissButtonTitle] == nil);
+        NSSharingCollaborationModeRestriction *titled =
+            [[[cls alloc] initWithDisabledMode: NSSharingCollaborationModeSendCopy alertTitle: @"T" alertMessage: @"M"] autorelease];
+        CHECK([[titled alertDismissButtonTitle] isEqualToString: @"OK"]);
+        NSSharingCollaborationModeRestriction *four =
+            [[[cls alloc] initWithDisabledMode: NSSharingCollaborationModeSendCopy alertTitle: @"T" alertMessage: @"M"
+                       alertDismissButtonTitle: (NSString *) nil] autorelease];
+        CHECK([four alertDismissButtonTitle] == nil);
         CHECK([bare alertRecoverySuggestionButtonTitle] == nil && [bare alertRecoverySuggestionButtonLaunchURL] == nil);
 
         NSMutableString *title = [NSMutableString stringWithString: @"Title"];
@@ -64,9 +72,10 @@ int main(void) {
         id badObj = [[[cls alloc] initWithCoder: badIn] autorelease];
         CHECK(badObj == nil && [badIn error] != nil);
 
-        BOOL raised = NO;
-        @try { [[[cls alloc] init] autorelease]; } @catch (NSException *e) { raised = YES; }
-        CHECK(raised);
+        // -init is allowed on macOS 26.7.3: mode 0, every string nil
+        NSSharingCollaborationModeRestriction *plain = [[[cls alloc] init] autorelease];
+        CHECK(plain != nil && [plain disabledMode] == NSSharingCollaborationModeSendCopy && [plain alertTitle] == nil &&
+              [plain alertMessage] == nil && [plain alertDismissButtonTitle] == nil);
     }
     printf(g_failures ? "FAIL\n" : "PASS\n");
     return g_failures ? 1 : 0;

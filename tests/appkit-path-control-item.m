@@ -18,7 +18,8 @@ int main(void) {
         CHECK(cls != Nil);
         if (cls == Nil) { printf("FAIL\n"); return 1; }
         NSPathControlItem *item = [[[cls alloc] init] autorelease];
-        CHECK([[item title] isEqualToString: @""]);
+        // test_quirk_default_title_is_field: a new item answers "Field" (macOS 26.7.3 and Mojave 10.14.4)
+        CHECK([[item title] isEqualToString: @"Field"] && [[[item attributedTitle] string] isEqualToString: @"Field"]);
         CHECK([item image] == nil);
         CHECK([item URL] == nil);
         CHECK(![item respondsToSelector: @selector(setURL:)]);
