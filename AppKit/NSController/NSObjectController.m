@@ -435,18 +435,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSObjectController, self)->_usesLazyFetching = flag;
 }
 
-// GUESS (the documentation does not say): an entity the context's model does not have (or a nil context) raises;
-// the default request is not made up.
+// Black-box probes on macOS 26.7.3 (tier 2): without a context the default request raises
+// NSInternalInconsistencyException "Cannot perform operation without a managed object context"; with a context but no
+// entity name, or a name the model does not have, it raises NSInternalInconsistencyException "Cannot perform operation
+// since entity with name '<name>' cannot be found" ((null) for no name).
+// Test: tests/appkit-object-controller-core-data.m
 - (NSFetchRequest *) defaultFetchRequest {
-    // Observed on macOS 26.1: no entity name raises NSInternalInconsistencyException with this reason.
-    if (NS_EXTRA(NSObjectController, self)->_entityName == nil)
+    if (NS_EXTRA(NSObjectController, self)->_managedObjectContext == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"Cannot perform operation since entity with name '%@' cannot be found", NS_EXTRA(NSObjectController, self)->_entityName];
-    NSEntityDescription *entity = [NSEntityDescription entityForName: NS_EXTRA(NSObjectController, self)->_entityName
-                                              inManagedObjectContext: NS_EXTRA(NSObjectController, self)->_managedObjectContext];
+                    format: @"Cannot perform operation without a managed object context"];
+    NSString *name = NS_EXTRA(NSObjectController, self)->_entityName;
+    NSEntityDescription *entity = name == nil ? nil : [NSEntityDescription entityForName: name
+                                                                  inManagedObjectContext: NS_EXTRA(NSObjectController, self)->_managedObjectContext];
     if (entity == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"%@: the managed object context has no entity named %@", [self class], NS_EXTRA(NSObjectController, self)->_entityName];
+                    format: @"Cannot perform operation since entity with name '%@' cannot be found", name];
     NSFetchRequest *request = [[[NSFetchRequest alloc] init] autorelease];
     [request setEntity: entity];
     [request setPredicate: NS_EXTRA(NSObjectController, self)->_fetchPredicate];
@@ -476,7 +479,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 // Documented: "performs a number of actions that you cannot reproduce"; the ones here are the request, the
-// execution on the context and the content update. GUESS: a nil request is the default fetch request.
+// execution on the context and the content update. A nil request is the default fetch request (probed on macOS 26.7.3).
 - (BOOL) fetchWithRequest: (NSFetchRequest *) request
                     merge: (BOOL) merge
                     error: (NSError **) error
@@ -494,9 +497,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 // Documented: the fetch happens in the next iteration of the run loop. GUESS: a failed fetch raises there
-// (the documentation says the error is presented as a sheet), and a missing context or entity name raises at once.
+// (the documentation says the error is presented as a sheet), and a missing context or entity name raises there too.
 - (void) fetch: (id) sender {
-    (void) [self defaultFetchRequest];
+    // Probed on macOS 26.7.3: nothing is raised here, not even without a context or an entity name; the fetch (and its
+    // raise) happens when the run loop turns.
     [self performSelector: @selector(_performFetch) withObject: nil afterDelay: 0.0];
 }
 

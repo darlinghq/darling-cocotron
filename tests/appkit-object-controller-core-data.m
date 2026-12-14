@@ -146,7 +146,9 @@ int main(void)
             expect([[exception name] isEqualToString:NSInternalInconsistencyException], @"no entity name: NSInternalInconsistencyException");
             expect([[exception reason] isEqualToString:@"Cannot perform operation since entity with name '(null)' cannot be found"], @"no entity name: the reason");
         }
-        expect(raises(^{ [bare fetch:nil]; }), @"context but no entity name: fetch: raises");
+        expect(!raises(^{ [bare fetch:nil]; }), @"context but no entity name: fetch: does not raise at once (macOS 26.7.3)");
+        expect(raises(^{ [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]]; }),
+               @"context but no entity name: the fetch raises when the run loop turns");
         expect(raises(^{ [bare fetchWithRequest:nil merge:NO error:NULL]; }), @"context but no entity name: fetchWithRequest raises");
         [bare setEntityName:@"NoSuchEntity"];
         expect(raises(^{ (void)[bare defaultFetchRequest]; }), @"an entity the model does not have: the default request raises");
@@ -203,7 +205,9 @@ int main(void)
         expect([[deferred content] count] == 0, @"fetch: does not fetch before the run loop turns");
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
         expect([names([deferred content]) isEqualToArray:allFolders], @"fetch: fetches in the next run loop iteration");
-        expect(raises(^{ [noContext fetch:nil]; }), @"no context and no entity name: fetch: raises");
+        expect(!raises(^{ [noContext fetch:nil]; }), @"no context and no entity name: fetch: does not raise at once");
+        expect(raises(^{ [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]]; }),
+               @"no context and no entity name: the fetch raises when the run loop turns");
 
         // awakeFromNib: with automaticallyPreparesContent and a context the content is fetched one run-loop turn
         // later; without a context prepareContent runs (observed on macOS 26.1).
