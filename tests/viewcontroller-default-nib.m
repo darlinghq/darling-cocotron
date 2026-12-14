@@ -38,13 +38,17 @@ int main(int argc, char **argv) {
                "view loads from DefaultNibViewController.nib");
 
         NoNibViewController *missing = [[NoNibViewController alloc] initWithNibName: nil bundle: bundle];
-        NSString *raised = nil;
+        NSString *raised = nil, *reason = nil;
         @try {
             [missing view];
         } @catch (NSException *exception) {
             raised = [exception name];
+            reason = [exception reason];
         }
-        expect([raised isEqual: NSInvalidArgumentException], "no class-named nib raises");
+        expect([raised isEqual: NSInternalInconsistencyException],
+               "no class-named nib raises NSInternalInconsistencyException");
+        expect([reason isEqual: @"-[NoNibViewController loadView] could not load the \"(null)\" nib."],
+               "the reason names the class and the nil nib");
 
         printf("default nib checks=%d failures=%d\n", checks, failures);
         return failures != 0;

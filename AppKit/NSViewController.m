@@ -278,10 +278,11 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     NSString *path = [NS_EXTRA(NSViewController, self)->_storyboard _pathForNibNamed: name];
     if (path == nil)
         path = [bundle pathForResource: name ofType: @"nib"];
+    // A nil nibName with no nib named after the class raises NSInternalInconsistencyException (reported on
+    // darling-cocotron#1735 for macOS 26.7.3 and 10.14.4). Test: tests/viewcontroller-default-nib.m
     if (path == nil && !named)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %@] nibName is nil and %@ has no nib named %@",
-                            [self class], NSStringFromSelector(_cmd), bundle, name];
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[%@ loadView] could not load the \"(null)\" nib.", [self class]];
 
     NSMutableDictionary *nameTable = [NSMutableDictionary dictionaryWithObject: self forKey: NSNibOwner];
     NSDictionary *external = NS_EXTRA(NSViewController, self)->_externalObjectsTableForViewLoading;
