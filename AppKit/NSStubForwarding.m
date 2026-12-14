@@ -38,3 +38,16 @@ void NSStubLogUnimplementedOnce(Class cls, SEL selector) {
     NSLog(@"Stub called: %@ in %@ (further calls to this class are not stubLoggedClasses)",
           NSStringFromSelector(selector), cls);
 }
+
+NSMethodSignature *NSStubSignatureForSelector(SEL selector) {
+    const char *name = sel_getName(selector);
+    NSUInteger colons = 0;
+    for (const char *c = name; *c != '\0'; c++)
+        if (*c == ':')
+            colons++;
+    // "@@:" is an object result, self and _cmd, then one object per argument.
+    NSMutableString *types = [NSMutableString stringWithString: @"@@:"];
+    for (NSUInteger i = 0; i < colons; i++)
+        [types appendString: @"@"];
+    return [NSMethodSignature signatureWithObjCTypes: [types UTF8String]];
+}
