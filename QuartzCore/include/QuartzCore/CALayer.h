@@ -150,6 +150,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _hidden;
         id _textureContents;
         uint32_t _textureSeed;
+        CGSize _texturePixelSize;
         BOOL _needsDisplayOnBoundsChange;
         NSString *_name;
         id _layoutManager;

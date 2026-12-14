@@ -47,6 +47,16 @@ static NSInteger compareDepths(id a, id b, void *context) {
 
 void CATexImage2DCGImage(CGImageRef image);
 
+// What NSImage contents answer. -layerContentsForContentsScale: gives the image for a layer's
+// scale; -CGImageForProposedRect:context:hints: is NSImage's public way to produce a CGImage.
+// Whether SwiftUI's private proxy image object answers either is unverified.
+@protocol CARendererImageSource
+- (id) layerContentsForContentsScale: (CGFloat) scale;
+- (CGImageRef) CGImageForProposedRect: (NSRect *) proposedDestRect
+                              context: (id) referenceContext
+                                hints: (NSDictionary *) hints;
+@end
+
 @implementation CARenderer
 
 - (CGRect) bounds {
@@ -619,6 +629,27 @@ static BOOL isCGImage(id object) {
     return object != nil && CFGetTypeID((CFTypeRef) object) == CGImageGetTypeID();
 }
 
+// The CGImage that contents stand for at the layer's scale, or NULL. Not retained: the contents
+// object owns it (or it is autoreleased).
+static CGImageRef imageForContents(id contents, CGFloat scale, CGSize pointSize) {
+    if (contents == nil)
+        return NULL;
+    if (CFGetTypeID((CFTypeRef) contents) == CGImageGetTypeID())
+        return (CGImageRef) contents;
+
+    id image = nil;
+    if ([contents respondsToSelector: @selector(layerContentsForContentsScale:)])
+        image = [(id<CARendererImageSource>) contents layerContentsForContentsScale: scale];
+    if ((image == nil || CFGetTypeID((CFTypeRef) image) != CGImageGetTypeID()) &&
+        [contents respondsToSelector: @selector(CGImageForProposedRect:context:hints:)]) {
+        NSRect rect = NSMakeRect(0, 0, ceil(pointSize.width * scale), ceil(pointSize.height * scale));
+        image = (id) [(id<CARendererImageSource>) contents CGImageForProposedRect: &rect
+                                                                          context: nil
+                                                                            hints: nil];
+    }
+    return image != nil && CFGetTypeID((CFTypeRef) image) == CGImageGetTypeID() ? (CGImageRef) image : NULL;
+}
+
 static void logSkippedContents(id object, const char *site) {
     static NSMutableSet *logged;
     NSString *name = NSStringFromClass([object class]);
@@ -629,7 +660,7 @@ static void logSkippedContents(id object, const char *site) {
             return;
         [logged addObject: name];
     }
-    NSLog(@"CARenderer: %s draws nothing for an object of class %@, which is not a CGImage or an IOSurface", site, name);
+    NSLog(@"CARenderer: %s draws nothing for an object of class %@, which is not a CGImage or an IOSurface and gives no CGImage", site, name);
 }
 
 void CATexImage2DCGImage(CGImageRef image) {
@@ -1081,18 +1112,13 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     if (contents == nil)
         return;
 
-    // Contents can be a CGImage or an IOSurface.
+    // Contents can be a CGImage, an IOSurface, or an object that gives a CGImage (NSImage).
+    CGImageRef image = NULL;
     IOSurfaceRef surface = NULL;
 #ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API)
     if (CFGetTypeID((CFTypeRef) contents) == IOSurfaceGetTypeID())
         surface = (IOSurfaceRef) contents;
-    else
 #endif /* __ppc__ */
-    if (!isCGImage(contents)) {
-        logSkippedContents(contents, "-[CARenderer _drawContentsOfLayer:]");
-        return;
-    }
-
     // Layout and display code runs inside -render, after the layer's context named the tree, so a
     // sublayer it added has no texture yet. Drawing it without one would upload into whatever texture
     // is bound and replace that picture. A layer with no context is left as it was: its context is
@@ -1120,6 +1146,18 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
         upload = YES;
 #endif /* __ppc__ */
 
+    // The cache keys on the contents object: an NSImage changed in place keeps its old texture
+    // until the contents are set again. The image is resolved (NSImage may rasterize one) only
+    // for an upload.
+    if (surface == NULL && upload) {
+        CGFloat contentsScale = layer.contentsScale > 0 ? layer.contentsScale : 1;
+        image = imageForContents(contents, contentsScale, rect.size);
+        if (image == NULL) {
+            logSkippedContents(contents, "-[CARenderer _drawContentsOfLayer:]");
+            return;
+        }
+    }
+
     glEnable(GL_TEXTURE_2D);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 
@@ -1133,7 +1171,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
         } else
 #endif /* __ppc__ */
         {
-            CATexImage2DCGImage((CGImageRef) contents);
+            CATexImage2DCGImage(image);
+            [layer _setTexturePixelSize: CGSizeMake(CGImageGetWidth(image), CGImageGetHeight(image))];
         }
         [layer _setTextureContents: contents];
 
@@ -1157,12 +1196,12 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 
 #ifndef __ppc__
     size_t pixelsWide = surface != NULL ? IOSurfaceGetWidth(surface)
-                                        : CGImageGetWidth((CGImageRef) contents);
+                                        : [layer _texturePixelSize].width;
     size_t pixelsHigh = surface != NULL ? IOSurfaceGetHeight(surface)
-                                        : CGImageGetHeight((CGImageRef) contents);
+                                        : [layer _texturePixelSize].height;
 #else
-    size_t pixelsWide = CGImageGetWidth((CGImageRef) contents);
-    size_t pixelsHigh = CGImageGetHeight((CGImageRef) contents);
+    size_t pixelsWide = [layer _texturePixelSize].width;
+    size_t pixelsHigh = [layer _texturePixelSize].height;
 #endif /* __ppc__ */
     CGFloat scale = layer.contentsScale > 0 ? layer.contentsScale : 1;
     CGSize partSize = CGSizeMake(fabs(part.size.width) * pixelsWide / scale,

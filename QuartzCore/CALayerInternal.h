@@ -36,6 +36,9 @@
 // The seed of the IOSurface contents at their last upload.
 - (uint32_t) _textureSeed;
 - (void) _setTextureSeed: (uint32_t) value;
+// The pixel size of the image contents at their last upload.
+- (CGSize) _texturePixelSize;
+- (void) _setTexturePixelSize: (CGSize) value;
 // For a layer whose content is not a CGImage (CAMetalLayer draws a texture the
 // GPU filled in), draws the content into the current GL context. Called before
 // the contents-based path, so a layer with a NULL contents is not skipped.

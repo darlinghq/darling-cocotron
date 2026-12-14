@@ -2550,6 +2550,14 @@ static void makeLayerDefaults(void) {
     NS_EXTRA(CALayer, self)->_textureSeed = value;
 }
 
+- (CGSize) _texturePixelSize {
+    return NS_EXTRA(CALayer, self)->_texturePixelSize;
+}
+
+- (void) _setTexturePixelSize: (CGSize) value {
+    NS_EXTRA(CALayer, self)->_texturePixelSize = value;
+}
+
 - (BOOL) _drawsOwnContent {
     return NO;
 }
