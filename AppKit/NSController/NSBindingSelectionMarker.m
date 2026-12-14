@@ -21,11 +21,15 @@
 #import <AppKit/NSKeyValueBinding.h>
 #import <AppKit/NSController.h>
 #import <AppKit/NSRaise.h>
+#import <objc/runtime.h>
 
-// Public SDK header NSKeyValueBinding.h:23-34. QUIRK: the header does not say how the placeholder table is keyed,
-// so a placeholder is stored per exact class and binding name (no superclass lookup), with marker nil as its own slot.
-// -description and valueForKey: are ours: the former names the marker, the latter keeps a key path through a marker
-// answering the marker (as the earlier string-based marker did).
+// Public SDK header NSKeyValueBinding.h:23-34. The placeholder table is keyed by marker (nil is the null placeholder),
+// class and binding name. Black-box probes on macOS 26.7.3 (tier 2): a lookup for a class that has no entry of its own
+// answers the entry of its nearest superclass; a nil binding name or a Nil class answers nil; a table entry for
+// NSTextField / NSValueBinding exists from the start ("Multiple Values", "No Selection", "Not Applicable"), none for
+// NSControl; a marker that is not one of the shared ones raises NSInvalidArgumentException; -description names the
+// marker as "<MULTIPLE VALUES MARKER>", "<NO SELECTION MARKER>" and "<NOT APPLICABLE MARKER>"; valueForKey: answers the
+// marker (a key path through a marker stays the marker).
 // Test: tests/appkit-binding-selection-marker.m
 @implementation NSBindingSelectionMarker {
     NSString *_name;
@@ -34,7 +38,7 @@
 static NSBindingSelectionMarker *markers[3];
 static NSMutableDictionary *placeholders;
 
-static NSString *const markerNames[3] = {@"NSMultipleValuesMarker", @"NSNoSelectionMarker", @"NSNotApplicableMarker"};
+static NSString *const markerNames[3] = {@"<MULTIPLE VALUES MARKER>", @"<NO SELECTION MARKER>", @"<NOT APPLICABLE MARKER>"};
 
 - (instancetype) initWithName: (NSString *) name {
     if ((self = [super init]) != nil) {
@@ -43,13 +47,20 @@ static NSString *const markerNames[3] = {@"NSMultipleValuesMarker", @"NSNoSelect
     return self;
 }
 
+// The ppc slice has no Blocks, so no dispatch_once: the markers and the table are made under a lock.
 + (NSBindingSelectionMarker *) markerAtIndex: (NSUInteger) index {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        for (NSUInteger i = 0; i < 3; i++)
-            markers[i] = [[NSBindingSelectionMarker alloc] initWithName: markerNames[i]];
-        placeholders = [[NSMutableDictionary alloc] init];
-    });
+    @synchronized([NSBindingSelectionMarker class]) {
+        if (placeholders == nil) {
+            for (NSUInteger i = 0; i < 3; i++)
+                markers[i] = [[NSBindingSelectionMarker alloc] initWithName: markerNames[i]];
+            placeholders = [[NSMutableDictionary alloc] init];
+            // The built-in entries are keyed by class name: this runs from +load, before NSTextField need be set up.
+            NSArray *builtin = [NSArray arrayWithObjects: @"Multiple Values", @"No Selection", @"Not Applicable", nil];
+            for (NSUInteger i = 0; i < 3; i++)
+                [placeholders setObject: [builtin objectAtIndex: i]
+                                 forKey: [NSString stringWithFormat: @"%lu|NSTextField|%@", (unsigned long) (i + 1), NSValueBinding]];
+        }
+    }
     return markers[index];
 }
 
@@ -107,11 +118,19 @@ static NSString *const markerNames[3] = {@"NSMultipleValuesMarker", @"NSNoSelect
 + (id) defaultPlaceholderForMarker: (NSBindingSelectionMarker *) marker
                            onClass: (Class) objectClass
                        withBinding: (NSBindingName) binding {
-    NSString *key = [self placeholderKeyForMarker: marker onClass: objectClass withBinding: binding];
+    if (objectClass == Nil || binding == nil)
+        return nil;
+    for (Class cls = objectClass; cls != Nil; cls = class_getSuperclass(cls)) {
+        NSString *key = [self placeholderKeyForMarker: marker onClass: cls withBinding: binding];
 
-    @synchronized(placeholders) {
-        return [[[placeholders objectForKey: key] retain] autorelease];
+        @synchronized(placeholders) {
+            id found = [placeholders objectForKey: key];
+
+            if (found != nil)
+                return [[found retain] autorelease];
+        }
     }
+    return nil;
 }
 
 - (id) copyWithZone: (NSZone *) zone {
