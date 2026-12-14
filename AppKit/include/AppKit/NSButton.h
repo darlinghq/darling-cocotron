@@ -34,6 +34,7 @@ NS_ASSUME_NONNULL_BEGIN
         NSColor *_contentTintColor;
         BOOL _hasDestructiveAction;
         NSImageSymbolConfiguration *_symbolConfiguration;
+        NSView *_contentView;
     NS_SIDE_IVARS_END(NSButton)
 }
 

@@ -207,6 +207,7 @@ static char bezelColorKey;
     if (NS_EXTRA_ALLOCATED(NSButton, self)) {
         [NS_EXTRA(NSButton, self)->_contentTintColor release];
         [NS_EXTRA(NSButton, self)->_symbolConfiguration release];
+        [NS_EXTRA(NSButton, self)->_contentView release];
     }
     [super dealloc];
 }
@@ -623,6 +624,34 @@ static char bezelColorKey;
 
 - (void) setHasDestructiveAction: (BOOL) value {
     NS_EXTRA(NSButton, self)->_hasDestructiveAction = value;
+}
+
+@end
+
+// Not in the public SDK headers or documentation: SwiftUI's button subclass sends -setContentView: to put its
+// own view in the button. Black-box probe on macOS 26.7.3 (tier 2): the view becomes a subview with the frame and
+// autoresizing mask it had (it is neither moved nor resized, and does not follow the button's size), a new view
+// replaces the old one, which leaves the button, and nil removes it. Test: tests/appkit-button-content-view.m
+@implementation NSButton (NSButtonContentView)
+
+- (NSView *) contentView {
+    return NS_EXTRA(NSButton, self)->_contentView;
+}
+
+- (void) setContentView: (NSView *) view {
+    NSView *old = NS_EXTRA(NSButton, self)->_contentView;
+    if (view == old)
+        return;
+    [view retain];
+    [old removeFromSuperview];
+    [old release];
+    NS_EXTRA(NSButton, self)->_contentView = view;
+    if (view != nil) {
+        [view removeFromSuperview];
+        [self addSubview: view];
+    }
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
 }
 
 @end
