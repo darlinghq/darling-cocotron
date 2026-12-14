@@ -1174,6 +1174,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, nil);
     [_backgroundView setNextResponder: nil];
     [_backgroundView _setWindow: nil];
+    [self _dropPendingCursorRects];
     [_backgroundView release];
     [NS_EXTRA(NSWindow, self)->_menu release];
     [NS_EXTRA(NSWindow, self)->_menuView release];
@@ -3479,14 +3480,56 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) resetCursorRects {
+    [self _dropPendingCursorRects];
     [self discardCursorRects];
     [self _resetCursorRectsInView: _backgroundView];
     [self _invalidateTrackingAreas];
 }
 
+- (void) _dropPendingCursorRects {
+    if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil)
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
+    [NS_EXTRA(NSWindow, self)->_cursorRectRoots release];
+    NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
+}
+
+// A frame change of one view, or a view joining another, asks for new cursor rects; a split view resize asks for every
+// subview, many times a turn, and Xcode's marked scrollers answered that about 470 times a second. The window collects the
+// views and resets their subtrees once, when the run loop turn ends (same mechanism as the key view loop above), or when
+// the tracking areas are next needed.
+// Black-box, macOS 26.1 (probe X12b, non-key window): setFrameSize: and addSubview: reset nothing at once; one run loop
+// turn later each affected view was reset once, however many calls came.
+// Test: tests/appkit-cursor-rects-deferred.m
 - (void) invalidateCursorRectsForView: (NSView *) view {
-    [view discardCursorRects];
-    [self _resetCursorRectsInView: view];
+    if (view == nil)
+        return;
+    if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil) {
+        NS_EXTRA(NSWindow, self)->_cursorRectRoots = [[NSMutableSet alloc] init];
+        [self performSelector: @selector(_flushCursorRects) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+    }
+    [NS_EXTRA(NSWindow, self)->_cursorRectRoots addObject: view];
+}
+
+- (void) _flushCursorRects {
+    NSMutableSet *roots = NS_EXTRA(NSWindow, self)->_cursorRectRoots;
+    if (roots == nil)
+        return;
+    NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
+    // A reset may ask for more; that goes into a new set and its own turn.
+    for (NSView *root in roots) {
+        if ([root window] != self)
+            continue;
+        BOOL covered = NO;
+        for (NSView *up = [root superview]; up != nil && !covered; up = [up superview])
+            covered = [roots containsObject: up];
+        if (covered)
+            continue;
+        [root discardCursorRects];
+        [self _resetCursorRectsInView: root];
+    }
+    [roots release];
     [self _invalidateTrackingAreas];
 }
 
@@ -3504,6 +3547,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 // Never send this directly, except you actually need _trackingAreas.
 - (void) _resetTrackingAreas {
+    [self _flushCursorRects];
     if (NS_EXTRA(NSWindow, self)->_trackingAreas != nil) {
         return;
     }
