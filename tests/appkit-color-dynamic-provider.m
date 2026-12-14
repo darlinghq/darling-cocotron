@@ -59,6 +59,9 @@ int main(void)
         expect([mine type] == NSColorTypeCatalog, @"type is catalog (2)");
         expect([[mine colorSpaceName] isEqual:NSNamedColorSpace], @"colorSpaceName is NSNamedColorSpace");
         expect([[mine catalogNameComponent] isEqual:@"#$customDynamic"], @"catalogNameComponent");
+        // test_quirk_custom_dynamic_color_is_a_dynamic_named_color (macOS 26.7.3: NSCustomDynamicColor > NSDynamicNamedColor)
+        expect([mine isKindOfClass:NSClassFromString(@"NSDynamicNamedColor")], @"a custom dynamic color is an NSDynamicNamedColor");
+        expect([mine respondsToSelector:NSSelectorFromString(@"resolvedColor")], @"it answers -resolvedColor");
         expect([[mine localizedCatalogNameComponent] isEqual:@"#$customDynamic"], @"localizedCatalogNameComponent");
         expect([[mine colorNameComponent] isEqual:@"MyColor"], @"colorNameComponent");
         expect([[mine localizedColorNameComponent] isEqual:@"MyColor"], @"localizedColorNameComponent");

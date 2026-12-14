@@ -18,6 +18,7 @@
 */
 
 #import <AppKit/NSColor_dynamic.h>
+#import <AppKit/NSDynamicNamedColor+Private.h>
 #import <Foundation/NSUUID.h>
 
 static NSColor *lightOrDark(NSAppearance *appearance, id colors) {
@@ -70,6 +71,10 @@ static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
 }
 
 - (NSColor *) _colorForAppearance: (NSAppearance *) appearance {
+    return [self _providedColorForAppearance: appearance];
+}
+
+- (NSColor *) _providedColorForAppearance: (NSAppearance *) appearance {
     if (_function != NULL)
         return _function(appearance, _argument);
 #if __BLOCKS__
@@ -241,20 +246,13 @@ static NSColor *returnArgument(NSAppearance *appearance, id color) {
     return [_colorName hash];
 }
 
-// A catalog color has no components of its own; the reason text is Apple's.
-- (void) _raiseNotValid: (const char *) selector {
-    [NSException raise: NSInvalidArgumentException
-                format: @"*** %s not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",
-                        selector, [self catalogNameComponent], _colorName];
+// The value is what the provider returns; NSDynamicNamedColor's components raise like those of a catalog color.
+- (NSColor *) resolvedColor {
+    return [self _providedColorForAppearance: [NSAppearance currentAppearance]];
 }
 
-- (NSInteger) numberOfComponents {
-    [self _raiseNotValid: "-numberOfComponents"];
-    return 0;
-}
-
-- (void) getComponents: (CGFloat *) components {
-    [self _raiseNotValid: "-getComponents:"];
+- (NSColor *) _colorForAppearance: (NSAppearance *) appearance {
+    return [self _providedColorForAppearance: appearance];
 }
 
 @end

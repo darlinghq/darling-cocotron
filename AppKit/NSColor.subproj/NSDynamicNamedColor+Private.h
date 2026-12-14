@@ -31,3 +31,10 @@
 - (NSColor *) resolvedColor;
 
 @end
+
+// What +colorWithName:dynamicProvider: returns: a named color whose value comes from the provider it was made with.
+// QUIRK: a subclass of NSDynamicNamedColor, as on macOS 26.7.3 (class chain NSCustomDynamicColor > NSDynamicNamedColor),
+// so that a check for NSDynamicNamedColor holds. Evidence: black-box observation (tier 2, mac-probes p1788).
+// Test: tests/appkit-color-dynamic-provider.m (test_quirk_custom_dynamic_color_is_a_dynamic_named_color)
+@interface NSCustomDynamicColor : NSDynamicNamedColor
+@end
