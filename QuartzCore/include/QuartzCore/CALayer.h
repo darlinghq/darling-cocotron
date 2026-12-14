@@ -209,8 +209,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 // How contents maps onto the layer: contentsScale is the ratio of contents
 // pixels to layer points, contentsCenter the stretchable region of the
 // contents in unit coordinates. Stored and defaulted per the documented
-// behaviour, but CARenderer still draws contents unscaled and unstretched,
-// the way masksToBounds is stored without clipping yet.
+// behaviour. CARenderer divides the contents' pixel size by contentsScale to
+// get its size in points, and applies contentsCenter as the nine-part stretch.
 @property CGFloat contentsScale;
 @property CGRect contentsCenter;
 @property(copy) CALayerContentsFormat contentsFormat;

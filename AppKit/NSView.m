@@ -99,6 +99,8 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptio
 const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens =
         @"NSFullScreenModeAllScreens";
 
+static CGFloat backingScaleFactor(NSView *view);
+
 @interface NSView (NSView_forward)
 - (CGAffineTransform) transformFromWindow;
 - (CGAffineTransform) transformToWindow;
@@ -3837,14 +3839,19 @@ static NSView *viewBeingPrinted = nil;
 
 - (void) _lockFocusInContext: (NSGraphicsContext *) context {
     NSGraphicsContext *windowContext = [_window graphicsContext];
+    BOOL ownsLayerBitmap = NO;
 
     if (context == nil) {
         if (viewBeingPrinted != nil) {
             context = [[NSPrintOperation currentOperation] context];
         } else if (_layer != nil) {
             CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-            CGFloat width = _frame.size.width;
-            CGFloat height = _frame.size.height;
+            // The bitmap has the window's pixel density, so that text drawn into a layer is
+            // rasterized at the output's resolution instead of being scaled up afterwards.
+            CGFloat scale = backingScaleFactor(self);
+            size_t width = (size_t) ceil(_frame.size.width * scale);
+            size_t height = (size_t) ceil(_frame.size.height * scale);
+            ownsLayerBitmap = YES;
             CGContextRef graphicsPort = CGBitmapContextCreate(
                     NULL, width, height, 8, 0, colorSpace,
                     kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
@@ -3895,6 +3902,10 @@ static NSView *viewBeingPrinted = nil;
         NSView *targetView = viewBeingPrinted == nil ? self : viewBeingPrinted;
         transform = CGAffineTransformConcat(transform,
                                             [targetView transformToLayer]);
+        if (ownsLayerBitmap) {
+            CGFloat scale = backingScaleFactor(self);
+            transform = CGAffineTransformConcat(transform, CGAffineTransformMakeScale(scale, scale));
+        }
         CGContextSetCTM(graphicsPort, transform);
     }
 
@@ -3939,6 +3950,7 @@ static NSView *viewBeingPrinted = nil;
 
     if (viewBeingPrinted == nil && [self _viewDrawingBecomesLayerContents]) {
         CGImageRef image = CGBitmapContextCreateImage(context);
+        [_layer setContentsScale: backingScaleFactor(self)];
         [_layer setContents:(id)image];
         CGImageRelease(image);
     }
