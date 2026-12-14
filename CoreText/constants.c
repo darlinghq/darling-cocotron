@@ -29,6 +29,9 @@ const CFStringRef kCTForegroundColorAttributeName = CFSTR("CTForegroundColor");
 const CFStringRef kCTParagraphStyleAttributeName = CFSTR("NSParagraphStyle");
 const CFStringRef kCTGlyphInfoAttributeName = CFSTR("NSGlyphInfo");
 const CFStringRef kCTKernAttributeName = CFSTR("CTKernAttributeName");
+// Values printed from the constants of macOS's own CoreText; names from the public SDK headers.
+const CFStringRef kCTBackgroundColorAttributeName = CFSTR("CTBackgroundColor");
+const CFStringRef kCTUnderlineColorAttributeName = CFSTR("CTUnderlineColor");
 // the string values of the next two are those of macOS 10.14.4 and 26.7.3 (printed from the constants)
 const CFStringRef kCTLanguageAttributeName = CFSTR("NSLanguage");
 const CFStringRef kCTTypesetterOptionForcedEmbeddingLevel = CFSTR("CTTypesetterOptionForcedEmbeddingLevel");
