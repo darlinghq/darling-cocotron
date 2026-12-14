@@ -2292,8 +2292,10 @@ static int setWindowDepth;
 
         [_subviews makeObjectsPerformSelector: _cmd withObject: window];
         NS_EXTRA(NSView, self)->_validTrackingAreas = NO;
-        [_window invalidateCursorRectsForView: self]; // this also invalidates
-                                                      // tracking areas
+        // A view that joins a window resets the cursor rects of its superview's subtree (macOS, probe X12b: addSubview:
+        // reset the parent, its other subviews and the new view). The subviews recurse and ask for their superview too.
+        [_window invalidateCursorRectsForView: _superview ?: self]; // this also invalidates
+                                                                    // tracking areas
 
         if (windowRecalulatesKeyViewLoop)
             [_window _scheduleKeyViewLoopRecalculation];

@@ -357,6 +357,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _defaultButtonCellKeyEquivalentDisabled;
         BOOL _autorecalculatesKeyViewLoop;
         BOOL _keyViewLoopPending;
+        NSMutableSet *_cursorRectRoots; // views whose cursor rects wait for the end of the run loop turn; nil when none
         BOOL _hasBeenOnScreen;
 
         BOOL _isInLiveResize;
