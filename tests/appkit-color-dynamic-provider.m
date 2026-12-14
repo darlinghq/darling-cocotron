@@ -53,6 +53,32 @@ int main(void)
         }
         expect(raised, @"a nil result raises");
 
+        // Observed on macOS 26.1 (colorWithName:@"MyColor" dynamicProvider:).
+        NSColor *mine = [NSColor colorWithName:@"MyColor" dynamicProvider:^NSColor *(NSAppearance *a) { return [NSColor redColor]; }];
+        expect([mine type] == NSColorTypeCatalog, @"type is catalog (2)");
+        expect([[mine colorSpaceName] isEqual:NSNamedColorSpace], @"colorSpaceName is NSNamedColorSpace");
+        expect([[mine catalogNameComponent] isEqual:@"#$customDynamic"], @"catalogNameComponent");
+        expect([[mine localizedCatalogNameComponent] isEqual:@"#$customDynamic"], @"localizedCatalogNameComponent");
+        expect([[mine colorNameComponent] isEqual:@"MyColor"], @"colorNameComponent");
+        expect([[mine localizedColorNameComponent] isEqual:@"MyColor"], @"localizedColorNameComponent");
+
+        NSString *expected = @"*** -numberOfComponents not valid for the NSColor Catalog color: #$customDynamic MyColor; need to first convert colorspace.";
+        for (int dark = 0; dark < 2; dark++)
+        {
+            [NSAppearance setCurrentAppearance:[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
+            NSString *reason = nil, *name = nil, *reason2 = nil;
+            @try { [mine numberOfComponents]; } @catch (NSException *e) { name = [e name]; reason = [e reason]; }
+            expect([name isEqual:NSInvalidArgumentException] && [reason isEqual:expected], @"numberOfComponents raises");
+            CGFloat buffer[8];
+            @try { [mine getComponents:buffer]; } @catch (NSException *e) { reason2 = [e reason]; }
+            expect([reason2 isEqual:[expected stringByReplacingOccurrencesOfString:@"-numberOfComponents" withString:@"-getComponents:"]], @"getComponents: raises");
+        }
+
+        // A color made without a name is named by a generated UUID.
+        NSColor *anonymous = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *a) { return [NSColor redColor]; }];
+        expect([[anonymous colorNameComponent] length] == 36 && [NSUUID.alloc initWithUUIDString:[anonymous colorNameComponent]] != nil, @"nil name is a UUID");
+        expect([[anonymous localizedColorNameComponent] isEqual:[anonymous colorNameComponent]], @"localized UUID name");
+
         NSLog(@"PASS appkit-color-dynamic-provider");
     }
     return 0;

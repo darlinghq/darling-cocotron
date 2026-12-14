@@ -50,3 +50,8 @@ typedef NSColor *(*NSColorDynamicFunction)(NSAppearance *appearance, id argument
 - initWithName: (NSColorName) name function: (NSColorDynamicFunction) function argument: (id) argument;
 - (NSColor *) _colorForAppearance: (NSAppearance *) appearance;
 @end
+
+// What +colorWithName:dynamicProvider: returns. Observed on macOS 26.1 to be an NSDynamicNamedColor; here it is
+// a sibling of NSDynamicNamedColor so that the subclasses of that class keep their own behavior.
+@interface NSCustomDynamicColor : NSColor_dynamic
+@end

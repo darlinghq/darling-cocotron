@@ -198,3 +198,40 @@ static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
 }
 
 @end
+
+// Evidence for everything below: black-box observation of +colorWithName:dynamicProvider: colors on macOS 26.1
+// (NSCustomDynamicColor, probe ui-p4.m). Tests: tests/appkit-color-dynamic-provider.m
+@implementation NSCustomDynamicColor
+
+#if __BLOCKS__
+// A color made without a name is named by a generated UUID (observed).
+- initWithName: (NSColorName) name provider: (NSColor * (^)(NSAppearance *)) provider {
+    return [super initWithName: name ? name : [[NSUUID UUID] UUIDString] provider: provider];
+}
+#endif
+
+- (NSColorListName) catalogNameComponent {
+    return @"#$customDynamic";
+}
+
+- (NSColorSpaceName) colorSpaceName {
+    return NSNamedColorSpace;
+}
+
+// A catalog color has no components of its own; the reason text is Apple's.
+- (void) _raiseNotValid: (const char *) selector {
+    [NSException raise: NSInvalidArgumentException
+                format: @"*** %s not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",
+                        selector, [self catalogNameComponent], _colorName];
+}
+
+- (NSInteger) numberOfComponents {
+    [self _raiseNotValid: "-numberOfComponents"];
+    return 0;
+}
+
+- (void) getComponents: (CGFloat *) components {
+    [self _raiseNotValid: "-getComponents:"];
+}
+
+@end

@@ -50,6 +50,9 @@ NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsD
 - (NSColor *) _colorForAppearance: (NSAppearance *) appearance;
 @end
 
+@interface NSCustomDynamicColor : NSColor_dynamic
+@end
+
 // NSColor_assetCatalog.m
 @interface NSColor (NSAssetCatalog)
 + (NSColor *) _colorNamedInAssetCatalog: (NSString *) name bundle: (NSBundle *) bundle;
@@ -1396,7 +1399,7 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
 + (NSColor *) colorWithName: (NSColorName) colorName dynamicProvider: (NSColor * (^)(NSAppearance *)) dynamicProvider {
     if (dynamicProvider == nil)
         [NSException raise: NSInvalidArgumentException format: @"+[NSColor colorWithName:dynamicProvider:]: nil provider"];
-    return [[[NSColor_dynamic alloc] initWithName: colorName provider: dynamicProvider] autorelease];
+    return [[[NSCustomDynamicColor alloc] initWithName: colorName provider: dynamicProvider] autorelease];
 }
 #endif /* __BLOCKS__ */
 
