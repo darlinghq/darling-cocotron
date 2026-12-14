@@ -45,6 +45,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setFetchedObjects: (NSArray *) objects merge: (BOOL) merge;
 - (void) _performFetch;
 - (BOOL) _contentIsBound;
+- (void) _contentWasSet;
 @end
 
 @implementation NSObjectController
@@ -214,6 +215,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [[_content retain] autorelease];
 }
 
+// Hook for the controllers that arrange their content: called once the content is stored (also when the same content
+// is set again, without notifications), before "content" is posted, so an observer of "content" sees the new arrangement.
+// Evidence: black-box observation on macOS 26.1 (tier 2), probe P32: arrangedObjects already hold the new content inside
+// the one "content" callback. Test: tests/appkit-controller-content-arranged.m
+- (void) _contentWasSet {
+}
+
 - (void) setContent: (id) value {
     if (value != _content) {
         [self willChangeValueForKey: @"content"];
@@ -223,7 +231,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _content = [value retain];
 
         [self _selectionDidChange];
+        [self _contentWasSet];
         [self didChangeValueForKey: @"content"];
+    } else {
+        [self _contentWasSet];
     }
 }
 
