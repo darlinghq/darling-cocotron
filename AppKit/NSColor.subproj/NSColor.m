@@ -51,6 +51,7 @@ NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsD
 @end
 
 @interface NSCustomDynamicColor : NSColor_dynamic
++ (NSColor *) _colorWithArchivedName: (NSColorName) name fallbackColor: (NSColor *) fallback;
 @end
 
 // NSColor_assetCatalog.m
@@ -467,9 +468,12 @@ void NSColorInitializeDynamicSystemColors(void);
                                             &color];
         }
 
-        result = [NSColor_catalog colorWithArchivedCatalogName: catalogName
-                                                     colorName: colorName
-                                                 fallbackColor: color];
+        if ([catalogName isEqualToString: @"#$customDynamic"] && colorName != nil && color != nil)
+            result = [NSCustomDynamicColor _colorWithArchivedName: colorName fallbackColor: color];
+        else
+            result = [NSColor_catalog colorWithArchivedCatalogName: catalogName
+                                                         colorName: colorName
+                                                     fallbackColor: color];
     } break;
     case 9: // oldSystemColor
     {

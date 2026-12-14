@@ -200,8 +200,12 @@ static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
 @end
 
 // Evidence for everything below: black-box observation of +colorWithName:dynamicProvider: colors on macOS 26.1
-// (NSCustomDynamicColor, probe ui-p4.m). Tests: tests/appkit-color-dynamic-provider.m
+// (NSCustomDynamicColor). Tests: tests/appkit-color-dynamic-provider.m
 @implementation NSCustomDynamicColor
+
+static NSColor *returnArgument(NSAppearance *appearance, id color) {
+    return color;
+}
 
 #if __BLOCKS__
 // A color made without a name is named by a generated UUID (observed).
@@ -209,6 +213,14 @@ static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
     return [super initWithName: name ? name : [[NSUUID UUID] UUIDString] provider: provider];
 }
 #endif
+
+// What -initWithCoder: makes of the archive of a color of this class: a color fixed to the archived (resolved)
+// color, isEqual: to the original through the name. Observed on macOS 26.1: a color made with a nil name does
+// exactly this. A color made with a name stays dynamic there; that is NOT reproduced, since the archive holds no
+// provider and how Apple finds it again is unknown. Apple's class is NSDecodedCustomDynamicColor.
++ (NSColor *) _colorWithArchivedName: (NSColorName) name fallbackColor: (NSColor *) fallback {
+    return [[[NSCustomDynamicColor alloc] initWithName: name function: returnArgument argument: fallback] autorelease];
+}
 
 - (NSColorListName) catalogNameComponent {
     return @"#$customDynamic";
