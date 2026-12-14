@@ -176,6 +176,16 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return [[_segments objectAtIndex: segment] isSelected];
 }
 
+// QUIRK: a momentary control draws no selected segment at rest. Evidence: black-box draw on macOS 26.1 (probe X5):
+// momentary with selectedSegment 1 has the unselected fill in all styles and appearances. While pressed, the segment
+// under the pointer that the press began on draws highlighted: inferred, not probed on macOS. isSelected toggles
+// during tracking, so the momentary rule must not depend on it. Test: appkit-segment-momentary-highlight
+- (BOOL) _drawsSegmentSelected: (NSInteger) segment {
+    if (_trackingMode == NSSegmentSwitchTrackingMomentary)
+        return segment == [self _trackingSegment] && segment == _firstTrackingSegmentIndex;
+    return [self isSelectedForSegment: segment];
+}
+
 - (void) setSegmentCount: (NSInteger) count {
     int currentCount = [_segments count];
     if (count == currentCount)
@@ -316,7 +326,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     [cell setControlSize: [self controlSize]];
     [cell setFont: [self _aquaFont]];
 
-    [cell setHighlighted: [segment isSelected]];
+    [cell setHighlighted: [self _drawsSegmentSelected: idx]];
 
     // The control is enabled/disabled as a whole
     [cell setEnabled: [self isEnabled]];
@@ -529,7 +539,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     for (i = 0; i < count; i++) {
         NSRect segmentFrame = NSMakeRect(x, NSMinY(strip), widths[i], NSHeight(strip));
 
-        if ([self isSelectedForSegment: i]) {
+        if ([self _drawsSegmentSelected: i]) {
             selected = i;
             [style drawSelectedTabInRect: segmentFrame stripRect: strip active: active];
         }
