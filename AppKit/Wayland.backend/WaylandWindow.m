@@ -850,6 +850,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _pendingFullscreen = _fullscreenRecheckPending = NO;
     _appSizeUncommitted = NO;
     _fullscreenReported = NO;
+    _maximized = NO;
+    _unmaximizedSize = NSZeroSize;
     [self updateShortcutsInhibitor];
     [self updateContentType];
     [_display windowUnmapped: self];
@@ -1936,6 +1938,11 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _pendingWidth = (int32_t) ceil(_frame.size.width) + (clientDecorated ? 2 * WaylandBorder : 0);
         _pendingHeight = (int32_t) ceil(_frame.size.height) + (clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0);
     }
+    // The size a window had before it was forced to another one comes back when it is neither maximized nor
+    // fullscreen any more (also through fullscreen, which the tracker would restore to the forced size).
+    if (!_maximized && _pendingMaximized && !_fullscreenReported && !_pendingFullscreen && _unmaximizedSize.width == 0)
+        _unmaximizedSize = _frame.size;
+    BOOL restoring = _unmaximizedSize.width > 0 && !_pendingMaximized && !_pendingFullscreen;
     _maximized = _pendingMaximized;
     // A window that is neither tiled nor maximized any more may be refused a size again later (see -setFrame:).
     if (!_pendingTiled && !_pendingMaximized)
@@ -1958,11 +1965,13 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // size). A compositor may still configure another one, for instance after the work area changed when a
     // layer-shell bar appeared; xdg-shell lets the client choose the surface size, and following the compositor
     // here would draw a window of the new size around content that stays the old size, leaving an unpainted strip.
-    if (_popupParent == nil && !_pendingFullscreen && !leavingFullscreen && !_pendingMaximized &&
+    if (_popupParent == nil && !_pendingFullscreen && (!leavingFullscreen || restoring) && !_pendingMaximized &&
         !(_styleMask & NSWindowStyleMaskResizable) && _frame.size.width > 0 && _frame.size.height > 0)
     {
-        width = WaylandFullscreenRound(_frame.size.width);
-        height = WaylandFullscreenRound(_frame.size.height);
+        // Back from maximized it goes to the size it had, not to the size forced on it.
+        NSSize keep = restoring ? _unmaximizedSize : _frame.size;
+        width = WaylandFullscreenRound(keep.width);
+        height = WaylandFullscreenRound(keep.height);
     }
     BOOL firstConfigure = !_configured;
     _configured = YES;
@@ -2006,7 +2015,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     CGSize committed = [_cgsWindow presentedBackingLogicalSize];
     BOOL known = committed.width > 0 && _pendingWidth == (int32_t) committed.width && _pendingHeight == (int32_t) committed.height;
     BOOL appSizeNewer = !binding && _pendingOlderThanAppSize;
-    BOOL notARequest = !binding && (_pendingAnswersDecoration || known || appSizeNewer);
+    BOOL notARequest = !binding && !restoring && (_pendingAnswersDecoration || known || appSizeNewer);
     _pendingAnswersDecoration = _pendingOlderThanAppSize = NO;
     if (width > 0 && height > 0 && !notARequest &&
         (width != WaylandFullscreenRound(_frame.size.width) ||
@@ -2022,7 +2031,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _appSizeUncommitted = NO;
         [self syncCGFrame];
         sized = YES;
-        if (!(_styleMask & NSWindowStyleMaskResizable) || decorationChanged)
+        if ((!(_styleMask & NSWindowStyleMaskResizable) && !_pendingMaximized) || decorationChanged)
             [self updateSizeLimits];
     }
 
@@ -2069,17 +2078,20 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
                                       object: [NSNumber numberWithUnsignedInteger: (firstConfigure ? 1 : 0) | (sized ? 2 : 0) |
                                                       (moved ? 4 : 0) | (activationChanged ? 8 : 0) |
                                                       (decorationChanged ? 16 : 0) | (reportsActivation ? 32 : 0) |
+                                                      (_pendingMaximized || _pendingFullscreen ? 128 : 0) |
                                                       (activated ? 64 : 0)]
                                        other: nil];
     }
 
     // The window system window may show the backing again: the size the compositor chose is applied.
+    if (restoring)
+        _unmaximizedSize = NSZeroSize;
     [_cgsWindow toplevelConfigureApplied];
 }
 
 // What -applyConfigure tells the window and the delegate once the events are dispatched. `flags` holds the
 // conditions that were known there: first configure 1, sized 2, moved 4, activation changed 8, decoration changed 16,
-// reports activation 32, activated 64.
+// reports activation 32, activated 64, forced size (maximized or fullscreen) 128.
 - (void) configureReportDeferred: (NSNumber *) flags {
     NSUInteger mask = [flags unsignedIntegerValue];
     BOOL firstConfigure = (mask & 1) != 0, sized = (mask & 2) != 0, moved = (mask & 4) != 0;
@@ -2090,10 +2102,13 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     NSWindow *delegate = _delegate;
     if (delegate == nil)
         return;
-    if (sized || moved)
+    if (sized || moved) {
+        _reportForced = (mask & 128) != 0;
         [delegate platformWindow: self
                     frameChanged: _frame
                          didSize: sized];
+        _reportForced = NO;
+    }
     if (firstConfigure || sized)
         [delegate platformWindowExposed: self
                                  inRect: NSMakeRect(0, 0,
@@ -2114,6 +2129,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
                     checkForAppDeactivation: NO];
         [_display applicationFocusMayHaveLeft];
     }
+}
+
+// Whether the frame being reported is a size the compositor forces (xdg-shell: maximized and fullscreen sizes are
+// binding), as the configure it comes from had it; only true while -configureReportDeferred: reports it.
+- (BOOL) frameSizeIsForced {
+    return _reportForced;
 }
 
 // Whether the compositor currently holds the window fullscreen.

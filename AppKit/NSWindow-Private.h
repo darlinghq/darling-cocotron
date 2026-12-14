@@ -72,6 +72,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     cursor: (NSCursor *) cursor
                       view: (NSView *) view;
 - (void) _discardCursorRectsForView: (NSView *) view;
+- (void) _flushCursorRects;
 - (void) _discardTrackingRectsForView: (NSView *) view
                          toolTipsOnly: (BOOL) toolTipsOnly;
 - (NSTrackingRectTag) _addTrackingRect: (NSRect) rect

@@ -256,6 +256,7 @@ set(AppKit_sources
 	NSGlassEffectView.m
 	NSMenu.subproj/NSCarbonMenuImpl.m
 
+	NSPathControlItem.m
 	NSPathControl.m
 	NSSound.m
 	NSMainThreadCall.m
@@ -491,6 +492,7 @@ set(AppKit_sources
 	NSCollectionViewGridLayout.m
 	NSCollectionViewCompositionalLayout.m
 
+	NSSharingCollaborationModeRestriction.m
 	NSSharingService.m
 	NSUserInterfaceCompressionOptions.m
 	NSPrivateFunctions.m
@@ -524,9 +526,12 @@ set(AppKit_sources
 	NSHaptics.m
 	NSDataAsset.m
 	NSSwitch.m
+	NSBackgroundExtensionView.m
+	NSStepperTouchBarItem.m
 	NSTextFinder.m
 	NSScrubber.m
 	NSScrubberItemView.m
+	NSScrubberLayoutAttributes.m
 	NSUserInterfaceItemIdentification.m
 )
 

@@ -507,6 +507,22 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID dis
 // fit gives kCGErrorRangeCheck. Same SDK condition as the two calls here.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferMemory(CGDirectDisplayID display, void *memory, size_t length);
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32_t *rgb, uint32_t count);
+// Tells the layer above what the program drew into the block of a display (see CGDisplayBaseAddress): the handler is called with the
+// rectangle of display pixels that holds the pixels that differ from what the last call reported (rows from the first to the last that
+// changed, in each row from the first to the last pixel that changed), and with the block as it was before, in the same layout and
+// with the same row size (the rows of the rectangle are valid), so that the layer above can tell the pixels that changed from the ones
+// in between. It is called on the thread of the main run loop that finds the change (about 60 times a second at most), and on the
+// calling thread by _CGSDisplayCollectFramebufferDamage below. It is not called for a change of the palette or the depth, nor for a
+// block shown in a window made the screen by _CGSDisplaySetScreenWindow, which shows the block itself. The layer above uses it for
+// what belongs to its own windows: on a Mac a window's pixels were in the screen's memory, so what was written there showed over
+// the window. NULL removes the handler. kCGErrorNoneAvailable for a program linked against SDK 10.6 or later (its block shows nothing).
+typedef void (*CGSFramebufferDamageHandler)(CGDirectDisplayID display, CGRect damage, const void *before, size_t rowBytes);
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferDamageHandler(CGDirectDisplayID display, CGSFramebufferDamageHandler handler);
+// Reports now, to the handler and on the calling thread, what the program wrote inside `area` (display pixels) since it was last
+// reported, instead of at the next frame: the layer above calls it before it draws into a window so that what the program wrote
+// earlier is applied first and the drawing that follows replaces it, as the order in time decides on a Mac. Only the part of the
+// block inside the area is compared, so the cost follows the size of the area. No handler, no report: kCGErrorSuccess.
+COREGRAPHICS_EXPORT CGError _CGSDisplayCollectFramebufferDamage(CGDirectDisplayID display, CGRect area);
 
 // Makes a window of the process (wid of the connection cid, which the caller made and shows) the main display for this process,
 // as the one screen a program of the classic Mac OS owned: the active displays are that display alone, of `size` points at (0, 0)
@@ -517,12 +533,32 @@ COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID d
 // kCGErrorIllegalArgument for a display that is not the main one or a window that is not the connection's, kCGErrorRangeCheck
 // for a size below one point or larger than the display, kCGErrorInvalidConnection without a connection.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID cid, CGSWindowID wid, CGSize size);
+// The window that shows the framebuffer of a display that is not captured (CGDisplayBaseAddress) shows a 1-bit block that nothing was drawn in as a
+// white screen, covering the desktop: the screen of the Macs of the time. A program that shares the screen with others and has its windows in the
+// window system does not have the screen to itself; with shown false the block is not shown until something is drawn in it. Per process; the default
+// is true.
+COREGRAPHICS_EXPORT void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID display, boolean_t shown);
 // Shows the screen in a window (above) at an integer scale, 1 (as set by _CGSDisplaySetScreenWindow) to 8: each pixel of the
 // screen is a square of scale by scale pixels of the window, and the pointer's position in the window is divided by the scale.
 // The display, its framebuffer and the pointer keep the screen's size and coordinates; the window should be scale times the
 // screen's size. kCGErrorIllegalArgument without a screen window on the display, kCGErrorRangeCheck for a scale out of range or
 // one at which the screen is larger than the display.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale);
+
+// Gives this process a display of its own size, as a screen smaller than the real one: the active displays are that display alone,
+// of `size` points at (0, 0) of the global space, with one mode of that size, a framebuffer block (CGDisplayBaseAddress, whatever SDK
+// the program has) of that size and the pointer in its space (the location of the window system's pointer events, that of
+// CGEventCreate(NULL) and the point of CGWarpMouseCursorPosition). Unlike _CGSDisplaySetScreenWindow the screen is not a window:
+// the process keeps its windows of the window system, whose frames stay in the window system's own space, and the screen is the
+// part of the real display, centred on it, that is at the origin that _CGSDisplayGetLogicalOrigin gives. The layer that makes the
+// windows adds the origin to the places it gives them and subtracts it from the ones it is told. A size of (0, 0) gives the real
+// displays back. kCGErrorIllegalArgument for a display that is not the main one or while a screen window is set (and
+// _CGSDisplaySetScreenWindow, while a logical screen is set), kCGErrorRangeCheck
+// for a size below one point or larger than the display, kCGErrorInvalidConnection without a connection.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display, CGSize size);
+// The top left of the logical screen of the display (above) in the window system's global space; kCGErrorNoneAvailable when the
+// display has none.
+COREGRAPHICS_EXPORT CGError _CGSDisplayGetLogicalOrigin(CGDirectDisplayID display, CGPoint *origin);
 
 // The state of the keys for all the key codes at once, for the frameworks that report the keyboard to programs that
 // poll it (Carbon GetKeys()): bit n of the 256 bit map, counted from the lowest bit of the first byte, is set

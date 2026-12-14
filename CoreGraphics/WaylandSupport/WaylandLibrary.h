@@ -59,6 +59,10 @@
     X(wl_display_cancel_read)                                                  \
     X(wl_display_flush)                                                        \
     X(wl_display_roundtrip)                                                    \
+    X(wl_display_create_queue)                                                 \
+    X(wl_display_roundtrip_queue)                                              \
+    X(wl_event_queue_destroy)                                                  \
+    X(wl_proxy_set_queue)                                                      \
     X(wl_proxy_marshal_array_flags)                                            \
     X(wl_proxy_add_dispatcher)                                                 \
     X(wl_proxy_get_user_data)                                                  \

@@ -52,6 +52,9 @@ static char bezelColorKey;
 
 @implementation NSButton
 
+// springLoaded keeps its state in the extra ivars of NSControl; the ivar the compiler would synthesize clashes.
+@dynamic springLoaded;
+
 - (NSColor *) bezelColor {
     return objc_getAssociatedObject(self, &bezelColorKey);
 }
@@ -593,6 +596,21 @@ static char bezelColorKey;
     configuration = [configuration copy];
     [NS_EXTRA(NSButton, self)->_symbolConfiguration release];
     NS_EXTRA(NSButton, self)->_symbolConfiguration = configuration;
+}
+
+@end
+
+@implementation NSButton (NSSpringLoaded)
+
+// The flag lives in the extra ivars of NSControl, as for NSSegmentedControl.
+// QUIRK: spring loading is stored only; a drag hovering over the button does not fire its action, because
+// the drag destination machinery has no spring-loading hook (see NSCGSDropSession) yet.
+- (BOOL) isSpringLoaded {
+    return NS_EXTRA(NSControl, self)->_springLoaded;
+}
+
+- (void) setSpringLoaded: (BOOL) flag {
+    NS_EXTRA(NSControl, self)->_springLoaded = flag;
 }
 
 @end

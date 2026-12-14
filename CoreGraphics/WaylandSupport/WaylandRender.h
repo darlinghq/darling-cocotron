@@ -71,10 +71,15 @@ typedef NS_ENUM(NSUInteger, WaylandRenderPixelFormat) {
     NSMutableArray *_legacyModifiers;  // modifiers from the pre-v3 events
     NSMutableDictionary *_surfaceObjects; // surface key -> per-surface protocol objects
     NSMutableDictionary *_buffers;      // wl_buffer -> per-buffer timeline objects
-    NSMutableDictionary *_params;       // params proxy -> wl_buffer, pending create_immed failure
+    struct wl_display *_display;
+    NSMutableSet *_rejectedFormats;     // "format:modifier" pairs the compositor refused to import
+    struct wl_proxy *_createdBuffer;    // outcome of the params.create being waited for
+    BOOL _createFailed;
 }
 
 - (instancetype) initWithDispatcher: (wl_dispatcher_func_t) dispatcher;
+// The connection the dma-buf imports are confirmed on; set once it is connected.
+- (void) setDisplay: (struct wl_display *) display;
 - (void) bindDMABuf: (struct wl_proxy *) proxy version: (uint32_t) version name: (uint32_t) name;
 - (void) bindSyncobjManager: (struct wl_proxy *) proxy name: (uint32_t) name;
 - (void) bindFifoManager: (struct wl_proxy *) proxy name: (uint32_t) name;
@@ -97,8 +102,10 @@ typedef NS_ENUM(NSUInteger, WaylandRenderPixelFormat) {
               pixelFormat: (WaylandRenderPixelFormat) pixelFormat;
 
 // Creates a wl_buffer from one plane of an IOSurface. The surface must stay alive at least until
-// the compositor releases the buffer. Returns NULL when the host cannot export the surface or the
-// compositor did not advertise the pair. Call -bufferDestroyed: when the wl_buffer is destroyed.
+// the compositor releases the buffer. Returns NULL when the host cannot export the surface, the
+// compositor did not advertise the pair or it refused to import it (remembered for that pair).
+// Waits for the compositor's answer, so an import failure is known before the buffer is attached.
+// Call -bufferDestroyed: when the wl_buffer is destroyed.
 #ifdef WAYLAND_HAS_IOSURFACE
 - (struct wl_proxy *) newBufferForIOSurface: (IOSurfaceRef) surface
                                      format: (uint32_t) format

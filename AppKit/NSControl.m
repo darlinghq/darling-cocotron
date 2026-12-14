@@ -220,6 +220,8 @@ static NSMutableDictionary *cellClassDictionary = nil;
 - (void) dealloc {
     // Don't do anything with the cell until we've cleared the bindings!
     [self _unbindAllBindings];
+    if ([_cell controlView] == self)
+        [_cell setControlView: nil];
     [_aux release];
     [_cell release];
     if (NS_EXTRA_ALLOCATED(NSControl, self))

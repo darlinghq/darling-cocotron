@@ -359,6 +359,24 @@ static NSString *const NSPopUpButtonBindingObservationContext =
 
 @implementation NSPopUpButton (BindingSupport)
 
+// The binder of a popup binding, wherever it is held: a nib binds the popup bindings on the button's cell (a
+// DVTPopUpButtonCell in Xcode's case) and the cell hands them on to the button's own item and selection code.
+// QUIRK: the popup bindings can be made on the NSPopUpButtonCell: the binding is held by the cell (the button's
+// infoForBinding: is nil) and builds the button's items and selection; a programmatic selection does not write
+// back to the model. Not documented. Evidence: black-box observation on macOS 26.1 (cl-probes X7).
+// QUIRK: a selection binding held by the cell is not written back to the model by a programmatic selection plus
+// -sendAction:to:, nor by the cell's own -selectItemAtIndex:, while the same binding held by the button is. Not
+// documented. Evidence: black-box observation on macOS 26.1 (cl-probes X8, paths b, b2 and c).
+// Test: appkit-popup-button-cell-bindings (test_quirk_a_send_action_does_not_write_a_cell_held_selection_back)
+// Limitation: a real user click writing back for selection bindings held by the cell is neither implemented nor
+// observed (X7 and X8 had no click path).
+// Test: appkit-popup-button-cell-bindings
+- (id) _popUpBinderForBinding: (NSString *) name {
+    id binder = [self _binderForBinding: name];
+
+    return binder != nil ? binder : [_cell _binderForBinding: name];
+}
+
 // A bound value that is not an array (a single string, or the placeholder the
 // binder substitutes for "no selection") must not be handed on as a
 // collection: it counts as a one-item list. nil is no items.
@@ -383,7 +401,7 @@ static NSString *popUpItemTitle(id value) {
 // The array another content binding currently supplies, or nil when that
 // binding is not made.
 - (NSArray *) _popUpArrayOfBinding: (NSString *) name {
-    id binder = [self _binderForBinding: name];
+    id binder = [self _popUpBinderForBinding: name];
 
     if (binder == nil)
         return nil;
@@ -400,7 +418,7 @@ static NSString *popUpItemTitle(id value) {
 // Test: appkit-popup-button-content-bindings (test_quirk_first_bound_selection_wins_on_content_change)
 - (void) _reapplyBoundSelection {
     for (NSString *name in NS_EXTRA(NSPopUpButton, self)->_selectionBindings) {
-        id binder = [self _binderForBinding: name];
+        id binder = [self _popUpBinderForBinding: name];
 
         if ([binder respondsToSelector: @selector(syncUp)]) {
             [binder performSelector: @selector(syncUp)];
@@ -448,7 +466,7 @@ static NSString *popUpItemTitle(id value) {
 // Whether the binding named, if there is one, may describe the items of the content binding: its key path starts
 // with the content key path.
 - (BOOL) _binding: (NSString *) name fitsContent: (id) contentBinder {
-    id binder = [self _binderForBinding: name];
+    id binder = [self _popUpBinderForBinding: name];
 
     if (binder == nil || contentBinder == nil)
         return YES;
@@ -478,7 +496,7 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
                       objects: (NSArray *) objects
 {
     NSUInteger i;
-    id contentBinder = [self _binderForBinding: @"content"];
+    id contentBinder = [self _popUpBinderForBinding: @"content"];
 
     if (content != nil && ![self _binding: @"contentValues" fitsContent: contentBinder])
         values = nil;
@@ -693,6 +711,30 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
     NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
+// A selection binding made on the button or its cell joins the order in which they were made.
+- (void) _noteBinding: (NSString *) binding {
+    if ([binding isEqualToString: NSSelectedObjectBinding] || [binding isEqualToString: NSSelectedValueBinding] ||
+        [binding isEqualToString: NSSelectedTagBinding] || [binding isEqualToString: NSSelectedIndexBinding]) {
+        NSMutableArray *order = NS_EXTRA(NSPopUpButton, self)->_selectionBindings;
+
+        if (order == nil)
+            order = NS_EXTRA(NSPopUpButton, self)->_selectionBindings = [[NSMutableArray alloc] init];
+        [order removeObject: binding];
+        [order addObject: binding];
+        if ([order count] == 1 && itemsStandForIndexes(self) &&
+            ([self _popUpBinderForBinding: @"content"] != nil || [self _popUpBinderForBinding: @"contentValues"] != nil)) {
+            NSMenuItem *unmatched = NS_EXTRA(NSPopUpButton, self)->_unmatchedItem;
+            NSInteger index = 0;
+
+            for (NSMenuItem *item in [self itemArray]) {
+                if (item != unmatched)
+                    [item setRepresentedObject: [NSNumber numberWithInteger: index]];
+                index++;
+            }
+        }
+    }
+}
+
 - (void) bind: (NSString *) binding
            toObject: (id) observable
         withKeyPath: (NSString *) keyPath
@@ -717,30 +759,18 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
             withKeyPath: keyPath
                 options: options];
 
-    if ([binding isEqualToString: NSSelectedObjectBinding] || [binding isEqualToString: NSSelectedValueBinding] ||
-        [binding isEqualToString: NSSelectedTagBinding] || [binding isEqualToString: NSSelectedIndexBinding]) {
-        NSMutableArray *order = NS_EXTRA(NSPopUpButton, self)->_selectionBindings;
-
-        if (order == nil)
-            order = NS_EXTRA(NSPopUpButton, self)->_selectionBindings = [[NSMutableArray alloc] init];
-        [order removeObject: binding];
-        [order addObject: binding];
-        if ([order count] == 1 && itemsStandForIndexes(self) &&
-            ([self _binderForBinding: @"content"] != nil || [self _binderForBinding: @"contentValues"] != nil)) {
-            NSMenuItem *unmatched = NS_EXTRA(NSPopUpButton, self)->_unmatchedItem;
-            NSInteger index = 0;
-
-            for (NSMenuItem *item in [self itemArray]) {
-                if (item != unmatched)
-                    [item setRepresentedObject: [NSNumber numberWithInteger: index]];
-                index++;
-            }
-        }
-    }
+    [self _noteBinding: binding];
 }
 
 - (void) unbind: (NSString *) binding {
     [super unbind: binding];
+    [self _noteUnbinding: binding];
+}
+
+// The name stays in the order while the button or its cell still holds the binding.
+- (void) _noteUnbinding: (NSString *) binding {
+    if ([self _popUpBinderForBinding: binding] != nil)
+        return;
     [NS_EXTRA(NSPopUpButton, self)->_selectionBindings removeObject: binding];
 }
 
@@ -786,4 +816,84 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
                               context: context];
     }
 }
+@end
+
+// The cell side of the popup bindings: the cell holds the binder and applies each value through the button
+// that shows it. A cell that is in no pop-up button has nothing to apply them to, and a cell bound before it is
+// put into a pop-up button (no control view yet) is not re-synced by a later -setCell:.
+// Test: appkit-popup-button-cell-bindings
+@implementation NSPopUpButtonCell (BindingSupport)
+
+static NSArray *popUpCellBindings(void) {
+    static NSArray *names;
+
+    if (names == nil)
+        names = [[NSArray alloc] initWithObjects: NSContentBinding, NSContentValuesBinding, NSContentObjectsBinding,
+                                                  NSSelectedIndexBinding, NSSelectedValueBinding,
+                                                  NSSelectedObjectBinding, NSSelectedTagBinding, nil];
+    return names;
+}
+
+- (NSPopUpButton *) _popUpButton {
+    id view = [self controlView];
+
+    return [view isKindOfClass: [NSPopUpButton class]] ? view : nil;
+}
+
+// QUIRK: the cell exposes the popup bindings and the bindings of its own state. Not documented. Evidence:
+// black-box observation on macOS 26.1 (cl-probes X7): 18 names, among them editable and the state images that
+// the button does not list. Test: appkit-popup-button-cell-bindings (test_exposed_bindings_of_the_cell)
+- (NSArray *) exposedBindings {
+    return [popUpCellBindings() arrayByAddingObjectsFromArray: [NSArray arrayWithObjects: @"enabled", @"editable",
+            @"font", @"fontName", @"fontSize", @"fontBold", @"fontItalic", @"fontFamilyName", @"onStateImage",
+            @"offStateImage", @"mixedStateImage", nil]];
+}
+
+- (void) bind: (NSString *) binding
+           toObject: (id) observable
+        withKeyPath: (NSString *) keyPath
+            options: (NSDictionary *) options
+{
+    [super bind: binding toObject: observable withKeyPath: keyPath options: options];
+    if ([popUpCellBindings() containsObject: binding])
+        [[self _popUpButton] _noteBinding: binding];
+}
+
+- (void) unbind: (NSString *) binding {
+    BOOL held = [self _binderForBinding: binding] != nil;
+
+    [super unbind: binding];
+    if (held)
+        [[self _popUpButton] _noteUnbinding: binding];
+}
+
+// What the binder sets on its source (a key with no getter: the cell does not answer -valueForKey: for them).
+- (void) _setContent: (id) content {
+    [[self _popUpButton] _setContent: content];
+}
+
+- (void) _setContentValues: (id) values {
+    [[self _popUpButton] _setContentValues: values];
+}
+
+- (void) _setContentObjects: (id) objects {
+    [[self _popUpButton] _setContentObjects: objects];
+}
+
+- (void) _setSelectedIndex: (NSUInteger) idx {
+    [[self _popUpButton] _setSelectedIndex: idx];
+}
+
+- (void) _setSelectedValue: (id) value {
+    [[self _popUpButton] _setSelectedValue: value];
+}
+
+- (void) _setSelectedObject: (id) object {
+    [[self _popUpButton] _setSelectedObject: object];
+}
+
+- (void) _setSelectedTag: (NSInteger) tag {
+    [[self _popUpButton] _setSelectedTag: tag];
+}
+
 @end

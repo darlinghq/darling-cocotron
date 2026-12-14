@@ -1,7 +1,7 @@
 /*
  This file is part of Darling.
 
- Copyright (C) 2021 Lubos Dolezel
+ Copyright (C) 2026 Lubos Dolezel
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -17,10 +17,19 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/AppKitExport.h>
-#import <Foundation/Foundation.h>
-#import <AppKit/NSCatalogColor.h>
+#import <AppKit/NSView.h>
 
-@interface NSDynamicNamedColor : NSCatalogColor
+NS_ASSUME_NONNULL_BEGIN
+
+// Public API: macOS 26. Behaviour from the public NSBackgroundExtensionView.h and documentation.
+@interface NSBackgroundExtensionView : NSView {
+    NSView *_contentView;
+    BOOL _automaticallyPlacesContentView;
+}
+
+@property(nullable, strong) NSView *contentView;
+@property(nonatomic, assign) BOOL automaticallyPlacesContentView;
 
 @end
+
+NS_ASSUME_NONNULL_END

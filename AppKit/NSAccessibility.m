@@ -1018,6 +1018,12 @@ NSString *const NSAccessibilitySearchResultRangeKey = @"AXSearchResultRange";
 NSString *const NSAccessibilitySearchResultsLimitKey = @"AXResultsLimit";
 NSString *const NSAccessibilitySearchTextKey = @"AXSearchText";
 NSString *const NSAccessibilitySectionListSubrole = @"AXSectionList";
+// The SDK AppKit.tbd lists these three names but no header or documentation gives their values. The strings
+// are what the constants hold on macOS 26.7.3, read through dlsym (black-box observation, evidence tier 2).
+// Test: tests/appkit-tbd-string-constants.m
+NSString *const NSAccessibilityContentIdentifier = @"AXContent";
+NSString *const NSAccessibilitySectionObjectKey = @"SectionObject";
+NSString *const NSAccessibilitySectionUniqueIDKey = @"SectionUniqueID";
 NSString *const NSAccessibilitySharedFocusElementsAttribute = @"AXSharedFocusElements";
 NSString *const NSAccessibilityStaticTextSearchKey = @"AXStaticTextSearchKey";
 NSString *const NSAccessibilityStyleChangeSearchKey = @"AXStyleChangeSearchKey";

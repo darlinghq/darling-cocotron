@@ -408,6 +408,7 @@ static const CGEventFlags kHotKeyModifierMask =
         [self release];
         return nil;
     }
+    [_render setDisplay: _wlDisplay];
 
     union wl_argument args[1] = {{.o = NULL}};
     _registry = [self createObject: (struct wl_proxy *) _wlDisplay

@@ -148,6 +148,12 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
                             byteOrder == kO2BitmapByteOrder32Little;
         BOOL bigEndian = littleEndian == NO;
         int bytesPerPixel = _bitsPerPixel / 8;
+        // A one component image of 8 bits per component is written as it is (one byte per pixel, the color
+        // space of the image dictionary is the gray one): the stream then has the width by height bytes that the
+        // dictionary says. The pixels of other color spaces are written as RGB.
+        BOOL grayPixels = _colorSpace != nil &&
+                          O2ColorSpaceGetNumberOfComponents(_colorSpace) == 1 &&
+                          _bitsPerComponent == 8 && bytesPerPixel >= 1;
         for (int i = 0; i < _height; i++, ptr += _bytesPerRow) {
             const uint8_t *linePtr = ptr;
             for (int j = 0; j < _width; j++, linePtr += bytesPerPixel) {
@@ -168,7 +174,9 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
                     // Skip the alpha
                     ++pixelPtr;
                 }
-                if (bigEndian) {
+                if (grayPixels) {
+                    in[idx++] = *pixelPtr;
+                } else if (bigEndian) {
                     r = *pixelPtr++;
                     g = *pixelPtr++;
                     b = *pixelPtr++;
@@ -177,9 +185,11 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
                     g = *pixelPtr++;
                     r = *pixelPtr++;
                 }
-                in[idx++] = r;
-                in[idx++] = g;
-                in[idx++] = b;
+                if (!grayPixels) {
+                    in[idx++] = r;
+                    in[idx++] = g;
+                    in[idx++] = b;
+                }
                 BOOL flush =
                         (i == _height - 1 && j == _width - 1) || (idx > CHUNK);
                 if (flush) {

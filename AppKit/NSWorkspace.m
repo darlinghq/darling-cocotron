@@ -32,9 +32,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
 
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageScalingKey =
+        @"NSWorkspaceDesktopImageScalingKey";
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageAllowClippingKey =
+        @"NSWorkspaceDesktopImageAllowClippingKey";
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey =
+        @"NSWorkspaceDesktopImageFillColorKey";
+
 NSString *const NSWorkspaceWillPowerOffNotification =
         @"NSWorkspaceWillPowerOffNotification";
 
+NSString *const NSWorkspaceCopyOperation = @"copy";
 NSString *const NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
 NSString *const NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
 NSString *const NSWorkspaceMoveOperation = @"move";
@@ -62,6 +70,8 @@ const NSNotificationName NSWorkspaceDidWakeNotification =
         @"NSWorkspaceDidWakeNotification";
 NSString *const NSWorkspaceDidLaunchApplicationNotification =
         @"NSWorkspaceDidLaunchApplicationNotification";
+const NSNotificationName NSWorkspaceDidPerformFileOperationNotification =
+        @"NSWorkspaceDidPerformFileOperationNotification";
 NSString *const NSWorkspaceDidTerminateApplicationNotification =
         @"NSWorkspaceDidTerminateApplicationNotification";
 const NSNotificationName NSWorkspaceScreensDidSleepNotification =
@@ -650,3 +660,6 @@ NSString * const NSWorkspaceVolumeOldLocalizedNameKey = @"NSWorkspaceVolumeOldLo
 NSString * const NSWorkspaceVolumeOldURLKey = @"NSWorkspaceVolumeOldURLKey";
 NSNotificationName const NSWorkspaceDidRenameVolumeNotification = @"NSWorkspaceDidRenameVolumeNotification";
 NSNotificationName const NSWorkspaceDidChangeFileLabelsNotification = @"NSWorkspaceDidChangeFileLabelsNotification";
+// AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
+// macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
+NSNotificationName const NSWorkspaceMenuBarAppearanceDidChangeNotification = @"NSWorkspaceMenuBarAppearanceDidChangeNotification";

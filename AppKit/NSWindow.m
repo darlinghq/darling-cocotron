@@ -569,6 +569,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @protocol NSWindowPlatformWindowQueries <NSObject>
 @optional
 - (BOOL) isFullScreen;
+- (BOOL) frameSizeIsForced;
 - (BOOL) takeKeyRequest;
 - (BOOL) awaitsActivation;
 - (BOOL) isFullyTransparent;
@@ -1174,6 +1175,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, nil);
     [_backgroundView setNextResponder: nil];
     [_backgroundView _setWindow: nil];
+    [self _dropPendingCursorRects];
     [_backgroundView release];
     [NS_EXTRA(NSWindow, self)->_menu release];
     [NS_EXTRA(NSWindow, self)->_menuView release];
@@ -3491,14 +3493,56 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) resetCursorRects {
+    [self _dropPendingCursorRects];
     [self discardCursorRects];
     [self _resetCursorRectsInView: _backgroundView];
     [self _invalidateTrackingAreas];
 }
 
+- (void) _dropPendingCursorRects {
+    if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil)
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
+    [NS_EXTRA(NSWindow, self)->_cursorRectRoots release];
+    NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
+}
+
+// A frame change of one view, or a view joining another, asks for new cursor rects; a split view resize asks for every
+// subview, many times a turn, and Xcode's marked scrollers answered that about 470 times a second. The window collects the
+// views and resets their subtrees once, when the run loop turn ends (same mechanism as the key view loop above), or when
+// the tracking areas are next needed.
+// Black-box, macOS 26.1 (probe X12b, non-key window): setFrameSize: and addSubview: reset nothing at once; one run loop
+// turn later each affected view was reset once, however many calls came.
+// Test: tests/appkit-cursor-rects-deferred.m
 - (void) invalidateCursorRectsForView: (NSView *) view {
-    [view discardCursorRects];
-    [self _resetCursorRectsInView: view];
+    if (view == nil)
+        return;
+    if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil) {
+        NS_EXTRA(NSWindow, self)->_cursorRectRoots = [[NSMutableSet alloc] init];
+        [self performSelector: @selector(_flushCursorRects) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+    }
+    [NS_EXTRA(NSWindow, self)->_cursorRectRoots addObject: view];
+}
+
+- (void) _flushCursorRects {
+    NSMutableSet *roots = NS_EXTRA(NSWindow, self)->_cursorRectRoots;
+    if (roots == nil)
+        return;
+    NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
+    // A reset may ask for more; that goes into a new set and its own turn.
+    for (NSView *root in roots) {
+        if ([root window] != self)
+            continue;
+        BOOL covered = NO;
+        for (NSView *up = [root superview]; up != nil && !covered; up = [up superview])
+            covered = [roots containsObject: up];
+        if (covered)
+            continue;
+        [root discardCursorRects];
+        [self _resetCursorRectsInView: root];
+    }
+    [roots release];
     [self _invalidateTrackingAreas];
 }
 
@@ -3516,6 +3560,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 // Never send this directly, except you actually need _trackingAreas.
 - (void) _resetTrackingAreas {
+    [self _flushCursorRects];
     if (NS_EXTRA(NSWindow, self)->_trackingAreas != nil) {
         return;
     }
@@ -5050,6 +5095,41 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 - (void) setPrefersFullWidthTitlebarWhenAccessoriesVisible: (BOOL) prefers {
 }
 
+// QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it
+// infers its environment. They are not in the public headers; their answers were read from macOS 26.7.3 (black-box
+// observation, evidence tier 2) over these window states: key and main; key only (a panel, a window made key
+// beside the main one); main only (the owner of a sheet, a window made main with makeMainWindow while another is
+// key); a sheet and its owner; a child window and its parent; unrelated windows; hidden windows. A window that is
+// key counts as key, a window that is main but not key counts as main, and a window is active when it is either.
+// Sheets, child windows and parents get no appearance from their relatives: only the window's own main and key
+// state matters. Not observed: an inactive application. Test: tests/appkit-window-active-appearance.m
+- (BOOL) _hasActiveAppearanceIgnoringKeyFocus {
+    return [self isMainWindow] || [self isKeyWindow];
+}
+
+- (BOOL) hasMainAppearance {
+    return [self isMainWindow] && ![self isKeyWindow];
+}
+
+- (BOOL) hasKeyAppearance {
+    return [self isKeyWindow];
+}
+
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. It answered NO in every window
+// state probed on macOS 26.7.3 (key, main, panel, sheet, child window, borderless, hidden; black-box observation,
+// evidence tier 2). NO also keeps the documented behavior: -acceptsFirstResponder decides.
+// Test: tests/appkit-window-active-appearance.m
+- (BOOL) _allowsAnyValidResponder {
+    return NO;
+}
+
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. NO in every window state probed
+// on macOS 26.7.3 (black-box observation, evidence tier 2); Darling has no window sharing.
+// Test: tests/appkit-window-shows-sharing-titlebar-button.m
+- (BOOL) showsWindowSharingTitlebarButton {
+    return NO;
+}
+
 - (void) _setVisible: (BOOL) visible {
     NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
     NS_EXTRA(NSWindow, self)->_isVisible = visible;
@@ -5362,7 +5442,11 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     // The same limits the platform window is given (see -_minFrameSize), and the minimum wins over a
     // maximum below it, as in what is sent to the window system. Only a resize is limited: a move
     // reports the size the window has and must not change it (nothing would resize the views).
-    if (didSize && !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
+    // A size the window system forces on the window (a maximized window on Wayland) is not limited either: the
+    // window and its views have it, as on macOS when the system sets the frame, and nothing is left unpainted.
+    BOOL forced = [(id) window respondsToSelector: @selector(frameSizeIsForced)] &&
+                  [(id<NSWindowPlatformWindowQueries>) window frameSizeIsForced];
+    if (didSize && !forced && !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
         NSSize originalSize = frame.size;
         NSSize maxSize = [self _maxFrameSize];
         frame.size.width = MIN(NSWidth(frame), maxSize.width);

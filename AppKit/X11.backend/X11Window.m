@@ -377,7 +377,8 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
         .transientFor = parent != nil ? parent->_cgsWindow : nil,
     };
     [_cgsWindow setToplevelHints: &hints];
-    [self updateSizeHints: _styleMask];
+    // Mapping can reissue these hints after the application has set an out-of-limits frame.
+    [self updateSizeHints: _styleMask widenedToFrame: YES];
 }
 
 // The window's presentation can change while it is on screen (its collection behavior): the window manager
@@ -403,7 +404,8 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
 - (void) sizeLimitsChanged {
     if (_window == 0)
         return;
-    [self updateSizeHints: _styleMask];
+    // The setter changes the limits for later resizes. Keep a frame that was already set outside them.
+    [self updateSizeHints: _styleMask widenedToFrame: YES];
     XFlush(_display);
 }
 
