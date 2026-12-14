@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -41,6 +42,7 @@ static char kMenuItemSubtitleKey;
 static char kMenuItemAutoLocKey;
 static char kMenuItemAutoMirrorKey;
 static char kMenuItemMatchImageKey;
+static char kMenuItemAlternateNonmatchingKey;
 
 @implementation NSMenuItem
 
@@ -264,6 +266,10 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NSNumber *matchImage = objc_getAssociatedObject(self, &kMenuItemMatchImageKey);
     if (matchImage != nil)
         objc_setAssociatedObject(copy, &kMenuItemMatchImageKey, matchImage,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSNumber *alternateNonmatching = objc_getAssociatedObject(self, &kMenuItemAlternateNonmatchingKey);
+    if (alternateNonmatching != nil)
+        objc_setAssociatedObject(copy, &kMenuItemAlternateNonmatchingKey, alternateNonmatching,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // QUIRK: a copy keeps the accessibility label that was set on the original and none of the
     // other accessibility values. Not documented. Evidence: black-box observation on macOS 26.7.3
@@ -745,6 +751,20 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
 
 - (void) _setMatchImageToControlSize: (BOOL) flag {
     objc_setAssociatedObject(self, &kMenuItemMatchImageKey,
+                             [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Private (not in the public documentation or headers). SwiftUI's NSMenuItem subclass sends the setter while sizing a Picker
+// pop-up. GUESS (not confirmed on a Mac): the flag marks an alternate item whose key equivalent modifiers differ from those of
+// the item it alternates with. Menus here do not swap alternates by modifiers, so the flag is only stored.
+- (BOOL) _isAlternateDespiteNonmatchingModifiers {
+    NSNumber *v = objc_getAssociatedObject(self, &kMenuItemAlternateNonmatchingKey);
+    return v != nil ? [v boolValue] : NO;
+}
+
+- (void) _setIsAlternateDespiteNonmatchingModifiers: (BOOL) flag {
+    objc_setAssociatedObject(self, &kMenuItemAlternateNonmatchingKey,
                              [NSNumber numberWithBool: flag],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
