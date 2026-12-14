@@ -113,6 +113,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dirtyRect: (NSRect) rect;
 // The restoration class that -encodeRestorableStateWithCoder: recorded in state, or Nil.
 + (Class) _restorationClassFromState: (NSCoder *) state;
+// Sent by SwiftUI while it sets up a window (GUESS: names a first-responder change); Darling has nothing to announce.
++ (void) _postActiveFirstResponderChanged;
 @end
 
 // Sent by NSWindow to a platform window that implements it when one of the size limits changed.

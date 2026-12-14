@@ -785,6 +785,12 @@ static void _usesInWindowMenuBarInit(void) {
     return usesInWindowMenuBar;
 }
 
+// Private (not in the public documentation or headers). SwiftUI's AppKit focus bridge sends it to the class when the key window's first
+// responder changed. Darling posts no notification for that and nothing here observes it, so there is nothing to announce. GUESS (not
+// confirmed on a Mac): it only re-announces the key window's first responder to observers.
++ (void) _postActiveFirstResponderChanged {
+}
+
 /* This method is Cococtron specific and can be override by subclasses, do not
  * change method name */
 + (BOOL) hasMainMenuForStyleMask: (NSWindowStyleMask) styleMask {
