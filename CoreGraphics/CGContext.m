@@ -701,6 +701,13 @@ uint32_t CGContextGetFontSmoothingStyle(CGContextRef context) {
     return O2ContextGetFontSmoothingStyle((O2ContextRef) context);
 }
 
+// Private. Xcode's SourceEditor calls it while drawing. The style is a CGFontRenderingStyle (uint32_t, the
+// kCGFontRenderingStyle* flags declared in WebKit's PAL CoreGraphicsSPI.h). It is kept in the graphics state and
+// Onyx2D's text drawing does not read it. Not observed, GUESS: the argument layout (WebKit declares only the type).
+void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style) {
+    O2ContextSetFontRenderingStyle((O2ContextRef) context, style);
+}
+
 // Private. Calendar imports it. The prototype, void (CGContextRef, CGColorRef), is the one Mozilla's
 // gfx/2d/CGTextDrawing.h:21 (gecko-dev revision 137940f2af78) calls through dlsym; its use there: the color is the
 // background that font smoothing assumes the text is drawn on. A real Mac returns for a color and for a NULL color

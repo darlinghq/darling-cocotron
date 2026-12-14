@@ -1037,6 +1037,13 @@ uint32_t O2ContextGetFontSmoothingStyle(O2ContextRef self) {
     return [O2ContextCurrentGState(self) fontSmoothingStyle];
 }
 
+void O2ContextSetFontRenderingStyle(O2ContextRef self, uint32_t style) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setFontRenderingStyle: style];
+}
+
 void O2ContextSetLineWidth(O2ContextRef self, O2Float width) {
     if (self == nil)
         return;

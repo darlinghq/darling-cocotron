@@ -258,6 +258,7 @@ extern bool CGContextGetAllowsFontSmoothing(CGContextRef context);
 extern bool CGContextGetShouldSmoothFonts(CGContextRef context);
 extern uint32_t CGContextGetFontSmoothingStyle(CGContextRef context);
 extern void CGContextSetFontSmoothingStyle(CGContextRef context, uint32_t style);
+extern void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style);
 
 // Display details beyond the public CGDisplay* API, for the frameworks above CoreGraphics that describe displays
 // (AppKit's NSScreen). The display is a CGDirectDisplayID.

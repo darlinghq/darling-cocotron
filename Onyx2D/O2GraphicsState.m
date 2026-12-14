@@ -492,6 +492,10 @@ void O2GStateSetTextHorizontalScaling(O2GState *self, O2Float value) {
     _fontSmoothingStyle = style;
 }
 
+- (void) setFontRenderingStyle: (uint32_t) style {
+    _fontRenderingStyle = style;
+}
+
 void O2GStateSetLineWidth(O2GState *self, O2Float width) {
     self->_lineWidth = width;
 }
