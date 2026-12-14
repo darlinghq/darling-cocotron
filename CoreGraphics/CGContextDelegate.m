@@ -496,9 +496,9 @@ bool CGGStateGetShouldDrawBitmapRuns(CGGStateRef gstate) {
     return false;
 }
 
+// Not observed, GUESS: the default is 0 and CGContextSetFontRenderingStyle stores the value as given.
 uint32_t CGGStateGetFontRenderingStyle(CGGStateRef gstate) {
-    (void) gstate;
-    return 0;
+    return gstate != NULL ? ((O2GState *) gstate)->_fontRenderingStyle : 0;
 }
 
 uint32_t CGGStateGetFontSmoothingStyle(CGGStateRef gstate) {
