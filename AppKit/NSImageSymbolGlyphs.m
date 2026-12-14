@@ -222,7 +222,7 @@ static void drawSquareDashed(NSRect box, CGFloat line) {
 }
 
 // Two boxes, the back one drawn only where the front one does not cover it; extra is 1 for a plus in the front
-// box, 2 for a slash over both.
+// box, 2 for a slash over both, 3 for a picture (two filled peaks and a sun) in the front box.
 static void drawOverlap(NSRect box, CGFloat line, int extra) {
     NSBezierPath *back = strokePath(line);
     [back moveToPoint: at(box, 0.3, 0.3)];
@@ -237,10 +237,21 @@ static void drawOverlap(NSRect box, CGFloat line, int extra) {
         strokeLine(box, line, 0.5, 0.35, 0.8, 0.35);
     } else if (extra == 2) {
         strokeLine(box, line, 0, 0, 1, 1);
+    } else if (extra == 3) {
+        NSBezierPath *peaks = [NSBezierPath bezierPath];
+        [peaks moveToPoint: at(box, 0.38, 0.08)];
+        [peaks lineToPoint: at(box, 0.55, 0.36)];
+        [peaks lineToPoint: at(box, 0.66, 0.22)];
+        [peaks lineToPoint: at(box, 0.76, 0.34)];
+        [peaks lineToPoint: at(box, 0.92, 0.08)];
+        [peaks closePath];
+        [peaks fill];
+        [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.7, 0.46, 0.82, 0.58)] fill];
     }
 }
 
 static void drawOverlapPlain(NSRect box, CGFloat line) { drawOverlap(box, line, 0); }
+static void drawOverlapPicture(NSRect box, CGFloat line) { drawOverlap(box, line, 3); }
 static void drawOverlapPlus(NSRect box, CGFloat line) { drawOverlap(box, line, 1); }
 static void drawOverlapSlash(NSRect box, CGFloat line) { drawOverlap(box, line, 2); }
 
@@ -698,6 +709,101 @@ static void drawBoltHorizontal(NSRect box, CGFloat line) {
     [polyline(box, line, bolt, 6, YES) fill];
 }
 
+// A path that fills a disc in circle; shapes appended to it are cut out of the disc (even odd rule).
+static NSBezierPath *discPath(NSRect circle) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path setWindingRule: NSEvenOddWindingRule];
+    [path appendBezierPathWithOvalInRect: circle];
+    return path;
+}
+
+// A box outline cut into columns and rows by lines.
+static void strokeGrid(NSRect rect, CGFloat line, int columns, int rows) {
+    strokeBox(rect, line);
+    for (int i = 1; i < columns; i++)
+        strokeLine(rect, line, (CGFloat) i / columns, 0, (CGFloat) i / columns, 1);
+    for (int i = 1; i < rows; i++)
+        strokeLine(rect, line, 0, (CGFloat) i / rows, 1, (CGFloat) i / rows);
+}
+
+// The outline of a capsule of radius r (a fraction of the shorter side of box) round the axis from (x0, y0) to (x1, y1).
+static NSBezierPath *capsulePath(NSRect box, CGFloat line, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1, CGFloat r) {
+    NSPoint from = at(box, x0, y0), to = at(box, x1, y1);
+    CGFloat radius = r * MIN(NSWidth(box), NSHeight(box));
+    CGFloat angle = atan2(to.y - from.y, to.x - from.x) * 180.0 / M_PI;
+    NSBezierPath *path = strokePath(line);
+    [path appendBezierPathWithArcWithCenter: to radius: radius startAngle: angle - 90 endAngle: angle + 90 clockwise: NO];
+    [path appendBezierPathWithArcWithCenter: from radius: radius startAngle: angle + 90 endAngle: angle + 270 clockwise: NO];
+    [path closePath];
+    return path;
+}
+
+// A check mark over an empty box, each with a line beside it.
+static void drawChecklist(NSRect box, CGFloat line) {
+    static const CGFloat check[3][2] = {{0.03, 0.8}, {0.14, 0.68}, {0.3, 0.92}};
+    [polyline(box, line, check, 3, NO) stroke];
+    strokeBox(part(box, 0, 0.06, 0.3, 0.36), line);
+    strokeLine(box, line, 0.5, 0.79, 0.92, 0.79);
+    strokeLine(box, line, 0.5, 0.21, 0.92, 0.21);
+}
+
+// A filled disc with three clear dots in a row, in circle.
+static void fillDiscDots(NSRect circle) {
+    NSBezierPath *path = discPath(circle);
+    for (int i = 0; i < 3; i++) {
+        CGFloat x = 0.25 + 0.25 * i;
+        [path appendBezierPathWithOvalInRect: part(circle, x - 0.09, 0.41, x + 0.09, 0.59)];
+    }
+    [path fill];
+}
+
+static void drawEllipsisCircleFill(NSRect box, CGFloat line) { fillDiscDots(squareOf(box)); }
+
+// Two chain links along a rising diagonal, with a filled badge at the lower right that has a plus cut out of it.
+static void drawLinkBadgePlus(NSRect box, CGFloat line) {
+    static const CGFloat plus[12][2] = {{0.41, 0.8}, {0.59, 0.8}, {0.59, 0.59}, {0.8, 0.59}, {0.8, 0.41}, {0.59, 0.41},
+                                        {0.59, 0.2}, {0.41, 0.2}, {0.41, 0.41}, {0.2, 0.41}, {0.2, 0.59}, {0.41, 0.59}};
+    [capsulePath(box, line, 0.18, 0.2, 0.38, 0.4, 0.16) stroke];
+    [capsulePath(box, line, 0.5, 0.52, 0.7, 0.72, 0.16) stroke];
+    NSRect circle = part(box, 0.58, 0, 1, 0.42);
+    NSBezierPath *badge = discPath(circle);
+    [badge appendBezierPath: polyline(circle, line, plus, 12, YES)];
+    [badge fill];
+}
+
+// A filled disc with a head and a pair of shoulders cut out of it.
+static void drawPersonCircleFill(NSRect box, CGFloat line) {
+    static const CGFloat shoulders[6][2] = {{0.28, 0.16}, {0.72, 0.16}, {0.7, 0.24}, {0.62, 0.31}, {0.38, 0.31}, {0.3, 0.24}};
+    NSRect circle = squareOf(box);
+    NSBezierPath *path = discPath(circle);
+    [path appendBezierPathWithOvalInRect: part(circle, 0.36, 0.44, 0.64, 0.72)];
+    [path appendBezierPath: polyline(circle, line, shoulders, 6, YES)];
+    [path fill];
+}
+
+// A grid of two columns and three rows.
+static void drawTableCells(NSRect box, CGFloat line) { strokeGrid(box, line, 2, 3); }
+
+// The grid with its lower right corner behind a filled disc that has three dots cut out of it.
+static void drawTableCellsEllipsis(NSRect box, CGFloat line) {
+    strokeGrid(part(box, 0, 0.16, 0.8, 1), line, 2, 3);
+    fillDiscDots(part(box, 0.58, 0, 1, 0.42));
+}
+
+// A capital A beside a small a (a ring with a stem on its right).
+static void drawTextformatAlt(NSRect box, CGFloat line) {
+    strokeLetterA(box, line, 0, 0.46, 0.84);
+    strokeOval(part(box, 0.58, 0.08, 0.86, 0.52), line);
+    strokeLine(box, line, 0.86, 0.08, 0.86, 0.6);
+}
+
+// Six upright bars of different lengths, centred on the middle line: a sound wave.
+static void drawWaveform(NSRect box, CGFloat line) {
+    static const CGFloat bars[6][2] = {{0.096, 0.14}, {0.25, 0.34}, {0.4, 0.46}, {0.56, 0.22}, {0.71, 0.38}, {0.87, 0.2}};
+    for (int i = 0; i < 6; i++)
+        strokeLine(box, line, bars[i][0], 0.5 - bars[i][1], bars[i][0], 0.5 + bars[i][1]);
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
@@ -725,12 +831,14 @@ static const struct {
     { "car", drawCar },
     { "character.textbox", drawCharacterTextbox },
     { "chart.bar", drawBarChart },
+    { "checklist", drawChecklist },
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
     { "creditcard", drawCreditCard },
     { "doc.text.magnifyingglass", drawDocMagnifier },
     { "document.viewfinder.fill", drawDocViewfinderFill },
     { "eject.fill", drawEjectFill },
+    { "ellipsis.circle.fill", drawEllipsisCircleFill },
     { "filemenu.and.selection", drawMenuSelection },
     { "folder", drawFolder },
     { "folder.fill", drawFolderFill },
@@ -740,6 +848,7 @@ static const struct {
     { "inset.filled.lefthalf.topright.bottomright.rectangle", drawPanelLeftSplit },
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "laptopcomputer", drawLaptop },
+    { "link.badge.plus", drawLinkBadgePlus },
     { "location", drawLocation },
     { "macbook.and.vision.pro", drawLaptopHeadset },
     { "macwindow", drawMacWindow },
@@ -748,6 +857,8 @@ static const struct {
     { "network", drawNetwork },
     { "number", drawNumber },
     { "paintbrush.pointed", drawBrush },
+    { "person.crop.circle.fill", drawPersonCircleFill },
+    { "photo.on.rectangle", drawOverlapPicture },
     { "playpause", drawPlayPause },
     { "plus.rectangle.on.rectangle", drawOverlapPlus },
     { "plus.square", drawPlusSquare },
@@ -765,10 +876,14 @@ static const struct {
     { "square.stack.3d.down.right", drawOverlapPlain },
     { "switch.2", drawSwitches },
     { "tabbar.top.rectangle", drawTabbar },
+    { "tablecells", drawTableCells },
+    { "tablecells.badge.ellipsis", drawTableCellsEllipsis },
     { "text.document", drawPageText },
+    { "textformat.alt", drawTextformatAlt },
     { "textformat.size.larger", drawSizeLarger },
     { "textformat.size.smaller", drawSizeSmaller },
     { "tray", drawTray },
+    { "waveform", drawWaveform },
     { "xmark.circle.fill", drawXmarkCircleFill },
     { "xmark.diamond", drawXDiamond },
     { "xmark.seal", drawXSeal },
