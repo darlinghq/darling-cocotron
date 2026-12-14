@@ -72,7 +72,58 @@ extern BOOL _NSMenuTrackingCancelRequested(id session);
 
 @interface NSApplication (ModalActionSearch)
 - (id) _searchForAction: (SEL) action window: (NSWindow *) window sender: (id) sender;
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window;
 @end
+
+static BOOL isInMainMenu(NSMenuItem *item) {
+    NSMenu *menu = [item menu];
+
+    while ([menu supermenu] != nil)
+        menu = [menu supermenu];
+    return menu != nil && menu == [NSApp mainMenu];
+}
+
+static NSWindow *windowOfTarget(id target) {
+    if ([target isKindOfClass: [NSWindow class]])
+        return target;
+    if ([target isKindOfClass: [NSView class]])
+        return [target window];
+    if ([target isKindOfClass: [NSWindowController class]])
+        return [target window];
+    if ([target isKindOfClass: [NSViewController class]])
+        return [[target view] window];
+    return nil;
+}
+
+// While a modal session runs, an item of the main menu is usable only when its action lands in the modal window (or a
+// sheet on it, or a window that works when modal). Returns whether the gate applies to the item; *target is then the
+// receiver that passes it (nil when none does). A nil target is looked up in the responder chain of the key window
+// when that is such a window, else of the modal window, never in the application, its delegate or the documents.
+static BOOL modalGateTarget(NSMenuItem *item, id *target) {
+    NSWindow *modalWindow = [NSApp modalWindow];
+
+    if (modalWindow == nil || !isInMainMenu(item))
+        return NO;
+
+    id explicit = [item target];
+
+    if (explicit == nil) {
+        NSWindow *key = [NSApp keyWindow];
+        BOOL keyWorks = key != nil && ([NSApp _isModalWindowOrItsSheet: key] || [key worksWhenModal]);
+
+        *target = [NSApp _searchForAction: [item action] window: keyWorks ? key : modalWindow sender: item];
+        return YES;
+    }
+
+    NSWindow *window = windowOfTarget(explicit);
+
+    if ((window != nil && [NSApp _isModalWindowOrItsSheet: window]) ||
+        ([explicit respondsToSelector: @selector(worksWhenModal)] && [explicit worksWhenModal]))
+        *target = explicit;
+    else
+        *target = nil;
+    return YES;
+}
 
 @implementation NSMenu
 
@@ -795,20 +846,10 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     if ([item action] != NULL) {
         id target = [item target];
 
-        NSWindow *modalWindow = [NSApp modalWindow];
-
-        // While a modal session runs, an item stays usable only when its action lands in the modal window: a nil
-        // target is looked up in the modal window's responder chain alone, an explicit one must work when modal.
-        if (modalWindow != nil) {
-            if (target == nil)
-                target = [NSApp _searchForAction: [item action] window: modalWindow sender: item];
-            else if (![target respondsToSelector: @selector(worksWhenModal)] || ![target worksWhenModal])
-                target = nil;
-        } else {
+        if (!modalGateTarget(item, &target))
             target = [NSApp targetForAction: [item action]
                                          to: [item target]
                                        from: nil];
-        }
 
         if ((target == nil) || ![target respondsToSelector: [item action]]) {
             enabled = NO;
@@ -976,6 +1017,9 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
             BOOL enabled = [item isEnabled];
             if (enabled && NS_EXTRA(NSMenu, self)->_autoenablesItems)
                 enabled = [[validated objectAtIndex: [items indexOfObjectIdenticalTo: item]] boolValue];
+            id gated = nil;
+            if (enabled && modalGateTarget(item, &gated) && gated == nil)
+                enabled = NO;
             if (enabled)
                 [NSApp sendAction: [item action]
                                to: [item target]

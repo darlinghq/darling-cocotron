@@ -2744,6 +2744,10 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     return NO;
 }
 
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window {
+    return isModalWindowOrItsSheet(window, [self modalWindow]);
+}
+
 // Processes the events that arrive until the date; returns the stop code. runModalSession: passes the current date
 // (poll), runModalForWindow: a short time ahead, so that a modal loop sleeps between events instead of spinning.
 - (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate {
