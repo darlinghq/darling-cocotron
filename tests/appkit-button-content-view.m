@@ -16,11 +16,14 @@ static int failures;
 - (void)setContentView:(NSView *)view;
 @end
 
-@interface ClickTarget : NSObject
+@interface ClickTarget : NSObject {
+    int _clicks;
+}
 @property int clicks;
 - (void)fire:(id)sender;
 @end
 @implementation ClickTarget
+@synthesize clicks = _clicks;
 - (void)fire:(id)sender { self.clicks++; }
 @end
 
