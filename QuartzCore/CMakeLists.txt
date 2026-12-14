@@ -33,6 +33,7 @@ set(QuartzCore_sources
 	CABasicAnimation.m
 	CAKeyframeAnimation.m
 	CAContext.m
+	CARemoteLayerServer.m
 	CAEDRMetadata.m
 	CAEmitterCell.m
 	CAEmitterLayer.m
