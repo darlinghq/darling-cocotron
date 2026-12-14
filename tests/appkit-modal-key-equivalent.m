@@ -107,7 +107,7 @@ static int run(const Case* c)
 	NSMenuItem* top = [main addItemWithTitle:@"File" action:NULL keyEquivalent:@""];
 	NSMenu* sub = [[NSMenu alloc] initWithTitle:@"File"];
 	[sub setAutoenablesItems:c->autoenables];
-	NSMenuItem* item = [sub addItemWithTitle:@"Item" action:c->action keyEquivalent:c->key];
+	NSMenuItem* item = [sub addItemWithTitle:@"Item" action:c->action keyEquivalent:c->mainWindow ? @"" : c->key];
 	[item setTarget:c->target];
 	[item setEnabled:YES];
 	[top setSubmenu:sub];
@@ -124,7 +124,8 @@ static int run(const Case* c)
 		[mainWin makeMainWindow];
 	}
 
-	gWin = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, 300, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+	// With a main window the modal window is a panel, which cannot become main, so the main window stays main.
+	gWin = [[(c->mainWindow ? [NSPanel class] : [NSWindow class]) alloc] initWithContentRect:NSMakeRect(200, 200, 300, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
 	[gWin setReleasedWhenClosed:NO];
 	if (c->firstResponder) {
 		ActionView* v = [[ActionView alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
@@ -185,7 +186,7 @@ int main(void)
 			{ "(d) target with worksWhenModal fires", @"o", works, @selector(hit:), YES, YES, NO, NO, NO, Press, 1, 0 },
 			{ "(e1) nil target only the app delegate implements: not under modal", @"o", nil, @selector(open:), YES, YES, NO, NO, NO, Press, 0, 0 },
 			{ "(e2) same without modal fires", @"o", nil, @selector(open:), YES, NO, NO, NO, NO, Press, 1, 0 },
-			{ "(f) non-modal main window gets no key equivalent under modal", @"o", plain, @selector(hit:), YES, YES, NO, NO, YES, Press, 0, 0 },
+			{ "(f) non-modal main window gets no key equivalent under modal (no menu item has the key)", @"z", plain, @selector(hit:), YES, YES, NO, NO, YES, Press, 0, 0 },
 			{ "(g) pop up button items in the modal window stay enabled", @"o", plain, @selector(hit:), YES, YES, NO, NO, NO, Popup, 2, 0 },
 			{ "(h) nil target resolved by a sheet's first responder fires", @"k", nil, @selector(kill:), YES, YES, NO, YES, NO, Press, 1, 0 },
 			{ "(i) autoenablesItems NO with the app delegate target under modal", @"o", delegate, @selector(open:), NO, YES, NO, NO, NO, Press, 0, 0 },

@@ -91,7 +91,7 @@ static NSWindow *windowOfTarget(id target) {
     if ([target isKindOfClass: [NSWindowController class]])
         return [target window];
     if ([target isKindOfClass: [NSViewController class]])
-        return [[target view] window];
+        return [target isViewLoaded] ? [[target view] window] : nil;
     return nil;
 }
 
@@ -1018,11 +1018,13 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
             if (enabled && NS_EXTRA(NSMenu, self)->_autoenablesItems)
                 enabled = [[validated objectAtIndex: [items indexOfObjectIdenticalTo: item]] boolValue];
             id gated = nil;
-            if (enabled && modalGateTarget(item, &gated) && gated == nil)
+            if (enabled && !modalGateTarget(item, &gated))
+                gated = nil;
+            else if (enabled && gated == nil)
                 enabled = NO;
             if (enabled)
                 [NSApp sendAction: [item action]
-                               to: [item target]
+                               to: gated != nil ? gated : [item target]
                              from: item];
             // QUIRK: an event built with +keyEventWithType:... that matches an item consumes the key equivalent even
             // when the item is disabled or has no target to perform the action; the result is YES in every case, and
