@@ -36,6 +36,12 @@ NSNotificationName NSFontSetChangedNotification =
 NSNotificationName NSAntialiasThresholdChangedNotification =
         @"NSAntialiasThresholdChangedNotification";
 
+// Intel macOS uses the same 11-point semibold system font for sidebar
+// group labels across the ordinary sidebar row sizes.
+FOUNDATION_EXPORT NSFont *NSSidebarGroupRowFont(void) {
+    return [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+}
+
 FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,
                                           NSUInteger length, BOOL lossy,
                                           NSUInteger *resultLength,
