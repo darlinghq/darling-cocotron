@@ -53,9 +53,29 @@
             color == self ? @"itself" : (id)color];
 }
 
-// Follows a subclass's -colorSpace, which its -getComponents: fills.
+// QUIRK: the color has no components of its own: -numberOfComponents and -getComponents: raise
+// NSInvalidArgumentException as for every catalog color, also when a subclass overrides -colorSpace, and
+// -catalogNameComponent of a subclass that does not name a list is nil. -colorUsingColorSpace:, the -getRed: family
+// and -CGColor go through the resolved color. Not documented. Evidence: black-box observation on macOS 26.7.3 and
+// Mojave 10.14.4 (tier 2), a subclass overriding -resolvedColor and -colorSpace (mac-probes p1788, p1788b).
+// Test: tests/appkit-dynamic-named-color.m (test_quirk_components_raise_like_a_catalog_color)
+- (NSColorListName) catalogNameComponent {
+    return nil;
+}
+
+- (void) _raiseComponentsNotValid: (const char *) selector {
+    [NSException raise: NSInvalidArgumentException
+                format: @"*** %s not valid for the NSColor Catalog color: %@ %@; need to first convert colorspace.",
+                        selector, [self catalogNameComponent], _colorName];
+}
+
 - (NSInteger) numberOfComponents {
-    return [[self colorSpace] numberOfColorComponents] + 1;
+    [self _raiseComponentsNotValid: "-numberOfComponents"];
+    return 0;
+}
+
+- (void) getComponents: (CGFloat *) components {
+    [self _raiseComponentsNotValid: "-getComponents:"];
 }
 
 @end
