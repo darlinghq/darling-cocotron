@@ -83,6 +83,7 @@ APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextStyle;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextAlignment;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextColorPicker;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextList;
+APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextFormat;
 
 @class NSUndoTyping;
 

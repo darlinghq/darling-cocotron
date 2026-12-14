@@ -34,6 +34,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 APPKIT_EXPORT NSString *const NSAppleMenuName;
 NSString *const NSAppleMenuName = @"NSAppleMenu";
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSMenuItemImportFromDeviceIdentifier = @"NSMenuItemImportFromDeviceIdentifier";
+
 @interface NSMenuItemCell : NSButtonCell
 @end
 

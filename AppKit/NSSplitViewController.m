@@ -21,6 +21,10 @@
 #import <AppKit/NSSplitViewController.h>
 #import <AppKit/NSSplitViewItem.h>
 #import <objc/runtime.h>
+#include <float.h>
+
+// Value observed on macOS 26.1 (black-box probe of the public constants): -FLT_MAX stored as a double.
+const CGFloat NSSplitViewControllerAutomaticDimension = -FLT_MAX;
 
 @interface NSSplitView (NSSplitViewControllerSupport)
 - (CGFloat) _leadingEdgeOfDividerAtIndex: (NSUInteger) index;
