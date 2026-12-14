@@ -7,11 +7,15 @@
 // Decoding rejects an unknown kind and a colored kind without a color; a nil color raises.
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
-@interface FakeTint : NSObject <NSSecureCoding>
+@interface FakeTint : NSObject <NSSecureCoding> {
+    NSInteger _kind;
+    NSColor *_color;
+}
 @property NSInteger kind;
 @property(strong) NSColor *color;
 @end
 @implementation FakeTint
+@synthesize kind = _kind, color = _color;
 + (BOOL)supportsSecureCoding { return YES; }
 - (BOOL)supportsSecureCoding { return YES; }
 - (instancetype)initWithCoder:(NSCoder *)c { return nil; }
