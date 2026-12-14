@@ -79,6 +79,13 @@ int main(void)
         expect([[anonymous colorNameComponent] length] == 36 && [NSUUID.alloc initWithUUIDString:[anonymous colorNameComponent]] != nil, @"nil name is a UUID");
         expect([[anonymous localizedColorNameComponent] isEqual:[anonymous colorNameComponent]], @"localized UUID name");
 
+        // Observed on macOS 26.1: the same name is equal with an equal hash; nil names are never equal.
+        NSColor *mine2 = [NSColor colorWithName:@"MyColor" dynamicProvider:^NSColor *(NSAppearance *a) { return [NSColor redColor]; }];
+        expect([mine isEqual:mine] && [mine isEqual:mine2] && [mine hash] == [mine2 hash], @"same name is equal");
+        expect(![mine isEqual:[NSColor colorWithName:@"Other" dynamicProvider:^NSColor *(NSAppearance *a) { return [NSColor redColor]; }]], @"other name differs");
+        NSColor *anonymous2 = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *a) { return [NSColor redColor]; }];
+        expect([anonymous isEqual:anonymous] && ![anonymous isEqual:anonymous2] && [anonymous hash] != [anonymous2 hash], @"nil names are not equal");
+
         NSLog(@"PASS appkit-color-dynamic-provider");
     }
     return 0;

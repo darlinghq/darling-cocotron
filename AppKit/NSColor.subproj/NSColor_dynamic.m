@@ -218,6 +218,17 @@ static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
     return NSNamedColorSpace;
 }
 
+// Equal by name alone (observed: a second color with the same name and an identical block is equal, with an equal
+// hash; the block is not compared). Colors made without a name differ by their generated names.
+- (BOOL) isEqual: (id) other {
+    return self == other ||
+           ([other isKindOfClass: [NSCustomDynamicColor class]] && [_colorName isEqual: ((NSCustomDynamicColor *) other)->_colorName]);
+}
+
+- (NSUInteger) hash {
+    return [_colorName hash];
+}
+
 // A catalog color has no components of its own; the reason text is Apple's.
 - (void) _raiseNotValid: (const char *) selector {
     [NSException raise: NSInvalidArgumentException
