@@ -3643,7 +3643,7 @@ int NSApplicationMain(int argc, const char *argv[]) {
 }
 
 void NSUpdateDynamicServices(void) {
-    NSUnimplementedFunction();
+    // No-op: Darling has no Services registry to rescan, and the function returns nothing.
 }
 
 BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard) {
