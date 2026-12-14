@@ -31,9 +31,7 @@
 // marker as "<MULTIPLE VALUES MARKER>", "<NO SELECTION MARKER>" and "<NOT APPLICABLE MARKER>"; valueForKey: answers the
 // marker (a key path through a marker stays the marker).
 // Test: tests/appkit-binding-selection-marker.m
-@implementation NSBindingSelectionMarker {
-    NSString *_name;
-}
+@implementation NSBindingSelectionMarker
 
 static NSBindingSelectionMarker *markers[3];
 static NSMutableDictionary *placeholders;

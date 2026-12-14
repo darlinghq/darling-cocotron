@@ -29,7 +29,10 @@ typedef NSString* NSBindingOption NS_TYPED_ENUM;
 
 // Public SDK header NSKeyValueBinding.h:23-34. The three markers are shared objects and are also the values of the NSMultipleValuesMarker,
 // NSNoSelectionMarker and NSNotApplicableMarker globals (NSController.h).
-@interface NSBindingSelectionMarker : NSObject <NSCopying>
+@interface NSBindingSelectionMarker : NSObject <NSCopying> {
+    // in the header, not the @implementation: the i386 slice (legacy runtime) has no ivars in an @implementation
+    NSString *_name;
+}
 - (instancetype) init NS_UNAVAILABLE;
 
 @property(class, readonly, strong) NSBindingSelectionMarker *multipleValuesSelectionMarker;
