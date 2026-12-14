@@ -20,7 +20,6 @@
 #import <AppKit/NSDynamicNamedColor+Private.h>
 
 #import <AppKit/NSColorSpace.h>
-#import <dispatch/dispatch.h>
 
 @implementation NSDynamicNamedColor
 
@@ -30,10 +29,10 @@
 
 // Observed (Xcode's _DVTDynamicColor) to override -resolvedColor; the base has no value to give.
 - (NSColor *) resolvedColor {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    // logged once; no Block, because the ppc slice is built without them
+    static int logged;
+    if (__sync_bool_compare_and_swap(&logged, 0, 1))
         NSLog(@"%@ does not override -resolvedColor", [self class]);
-    });
     return nil;
 }
 
