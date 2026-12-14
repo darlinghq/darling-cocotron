@@ -39,7 +39,7 @@
 }
 @end
 
-// Like _DVTDynamicColor, overrides -colorSpace; -numberOfComponents has to follow it (gray: 1 + alpha).
+// Overrides -colorSpace: -numberOfComponents still raises as for any catalog color (macOS 26.7.3 and Mojave).
 @interface GrayColorSpaceColor : TestDynamicColor
 @end
 @implementation GrayColorSpaceColor
@@ -101,10 +101,25 @@ int main(void) {
         }
         CHECK([[c colorNameComponent] isEqualToString: @"test"], "name");
         CHECK([c type] == NSColorTypeCatalog, "type");
-        CHECK([c numberOfComponents] == 4 && [c CGColor] != NULL, "numberOfComponents/CGColor");
+        CHECK([c CGColor] != NULL, "CGColor");
+        // test_quirk_components_raise_like_a_catalog_color
+        {
+            BOOL raisedCount = NO, raisedComponents = NO;
+            NSString *reason = nil;
+            @try { [c numberOfComponents]; } @catch (NSException *e) { raisedCount = [[e name] isEqualToString: NSInvalidArgumentException]; reason = [e reason]; }
+            CGFloat components[8];
+            @try { [c getComponents: components]; } @catch (NSException *e) { raisedComponents = [[e name] isEqualToString: NSInvalidArgumentException]; }
+            CHECK(raisedCount && raisedComponents, "numberOfComponents and getComponents: raise NSInvalidArgumentException");
+            CHECK([reason isEqualToString: @"*** -numberOfComponents not valid for the NSColor Catalog color: (null) test; need to first convert colorspace."], "reason: %s", [reason UTF8String]);
+            CHECK([c catalogNameComponent] == nil, "catalogNameComponent is nil");
+        }
 
         NSColor *gray = [[[GrayColorSpaceColor alloc] initWithName: @"gray"] autorelease];
-        CHECK([gray numberOfComponents] == 2, "numberOfComponents follows colorSpace: %d", (int)[gray numberOfComponents]);
+        {
+            BOOL raised = NO;
+            @try { [gray numberOfComponents]; } @catch (NSException *e) { raised = YES; }
+            CHECK(raised, "numberOfComponents of a color that overrides colorSpace raises too");
+        }
 
         NSColor *nested = [[[NestedColor alloc] init] autorelease];
         CHECK([nested colorNameComponent] == nil && [[nested description] length] > 0, "nil name");
