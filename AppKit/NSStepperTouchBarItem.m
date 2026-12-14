@@ -43,12 +43,14 @@
     return item;
 }
 
+#if __BLOCKS__
 + (instancetype) stepperTouchBarItemWithIdentifier: (NSTouchBarItemIdentifier) identifier
                                     drawingHandler: (void (^)(NSRect rect, double value)) drawingHandler {
     NSStepperTouchBarItem *item = [[[self alloc] initWithIdentifier: identifier] autorelease];
     item->_drawingHandler = [drawingHandler copy];
     return item;
 }
+#endif
 
 - (void) dealloc {
     [_formatter release];

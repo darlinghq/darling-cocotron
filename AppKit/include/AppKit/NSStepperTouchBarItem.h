@@ -26,7 +26,11 @@ NS_ASSUME_NONNULL_BEGIN
 // Public API: macOS 10.15. Behaviour from the public NSStepperTouchBarItem.h header and documentation.
 @interface NSStepperTouchBarItem : NSTouchBarItem {
     NSFormatter *_formatter;
+#if __BLOCKS__
     void (^_drawingHandler)(NSRect rect, double value);
+#else // the ppc slice is built without Blocks; the ivar keeps its size
+    id _drawingHandler;
+#endif
     double _maxValue;
     double _minValue;
     double _increment;
@@ -38,8 +42,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (instancetype) stepperTouchBarItemWithIdentifier: (NSTouchBarItemIdentifier) identifier
                                          formatter: (NSFormatter *) formatter;
+#if __BLOCKS__
 + (instancetype) stepperTouchBarItemWithIdentifier: (NSTouchBarItemIdentifier) identifier
                                     drawingHandler: (void (^)(NSRect rect, double value)) drawingHandler;
+#endif
 
 @property double maxValue;
 @property double minValue;
