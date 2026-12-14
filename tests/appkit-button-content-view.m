@@ -1,8 +1,8 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // test_quirk_button_content_view: SwiftUI's button, an NSButton subclass, sends -setContentView: to the
-// button, which the public headers do not declare. The view becomes a subview that fills the button and
-// follows its size; nil removes it; the getter returns it.
+// button, which the public headers do not declare. The view becomes a subview that keeps the frame it had (macOS
+// 26.7.3 neither fills the button nor follows its size); nil removes it; the getter returns it.
 //
 // Build: clang -fobjc-arc -framework AppKit appkit-button-content-view.m
 #import <AppKit/AppKit.h>
@@ -38,9 +38,10 @@ static void test_quirk_button_content_view(void) {
     [button setContentView:content];
     CHECK([button contentView] == content);
     CHECK([content superview] == button);
-    CHECK(NSEqualRects([content frame], [button bounds]));
+    CHECK(NSEqualRects([content frame], NSMakeRect(5, 5, 10, 10)));
+    CHECK([content autoresizingMask] == NSViewNotSizable);
     [button setFrameSize:NSMakeSize(140, 40)];
-    CHECK(NSEqualRects([content frame], NSMakeRect(0, 0, 140, 40)));
+    CHECK(NSEqualRects([content frame], NSMakeRect(5, 5, 10, 10)));
     NSView *second = [[NSView alloc] initWithFrame:NSZeroRect];
     [button setContentView:second];
     CHECK([content superview] == nil);
@@ -50,8 +51,8 @@ static void test_quirk_button_content_view(void) {
     CHECK([second superview] == nil);
 }
 
-// The content view covers the button, so a click lands on it; it passes the click up the responder chain to the
-// button, which sends its action.
+// A content view that covers the button gets the click; it passes it up the responder chain to the button, which
+// sends its action.
 static void test_button_content_view_click(void) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 200, 100)
                                                    styleMask:NSWindowStyleMaskTitled
@@ -61,7 +62,7 @@ static void test_button_content_view_click(void) {
     ClickTarget *target = [[ClickTarget alloc] init];
     [button setTarget:target];
     [button setAction:@selector(fire:)];
-    [button setContentView:[[NSView alloc] initWithFrame:NSZeroRect]];
+    [button setContentView:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 30)]];
     [[window contentView] addSubview:button];
     NSPoint centre = [button convertPoint:NSMakePoint(50, 15) toView:nil];
     NSEvent *(^event)(NSEventType) = ^NSEvent *(NSEventType type) {
