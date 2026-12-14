@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSMutableDictionary *_properties;
     NSMutableDictionary *_subentities;
     NSArray *_subentityOrder;
+    NSArray *_indexes;
     NSEntityDescription *_superentity;
     NSDictionary *_userInfo;
     id _versionHashModifier;
@@ -52,6 +53,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSArray *) properties;
 - (NSArray *) subentities;
 - (NSDictionary *) userInfo;
+// The indexes of a compiled model, as NSFetchIndexDescriptions; they are recorded, not used by the stores.
+- (NSArray *) indexes;
+- (void) setIndexes: (NSArray *) value;
 
 - (void) setName: (NSString *) value;
 - (void) setAbstract: (BOOL) value;

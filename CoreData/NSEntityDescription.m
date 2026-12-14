@@ -21,6 +21,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectModel.h>
+#import <CoreData/NSFetchIndexDescription.h>
+
+@interface NSFetchIndexDescription (Owner)
+- (void) _setEntity: (NSEntityDescription *) entity;
+@end
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <CoreData/NSPropertyDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
@@ -228,11 +233,25 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     _versionHashModifier =
             [[coder decodeObjectForKey: @"NSVersionHashModifier"] retain];
 
+    [self setIndexes: [coder decodeObjectForKey: @"NSFetchIndexDescriptions"]];
+
     _selectorPropertyMap = [[NSMutableDictionary alloc] init];
 
     _hasBeenInstantiated = NO;
 
     return self;
+}
+
+- (NSArray *) indexes {
+    return _indexes ? _indexes : [NSArray array];
+}
+
+- (void) setIndexes: (NSArray *) value {
+    NSArray *copy = [value copy];
+    [_indexes release];
+    _indexes = copy;
+    for (NSFetchIndexDescription *index in _indexes)
+        [index _setEntity: self];
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -242,6 +261,10 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     copy->_isAbstract = _isAbstract;
     copy->_userInfo = [_userInfo copyWithZone: zone];
     copy->_versionHashModifier = [_versionHashModifier copyWithZone: zone];
+    NSMutableArray *indexes = [NSMutableArray array];
+    for (NSFetchIndexDescription *index in _indexes)
+        [indexes addObject: [[index copy] autorelease]];
+    [copy setIndexes: indexes];
     copy->_properties = [_properties mutableCopyWithZone: zone];
     copy->_subentities = [_subentities mutableCopyWithZone: zone];
     copy->_superentity = _superentity;
