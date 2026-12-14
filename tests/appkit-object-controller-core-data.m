@@ -29,11 +29,14 @@ static BOOL raises(void (^block)(void))
     return NO;
 }
 
-@interface CountingTreeController : NSTreeController
+@interface CountingTreeController : NSTreeController {
+    int _prepareCalls;
+}
 @property (nonatomic) int prepareCalls;
 @end
 
 @implementation CountingTreeController
+@synthesize prepareCalls = _prepareCalls;
 - (void)prepareContent
 {
     self.prepareCalls++;
