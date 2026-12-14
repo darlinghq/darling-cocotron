@@ -11,6 +11,7 @@
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSFetchRequestExpression.h>
 #import <CoreData/NSFetchedPropertyDescription.h>
+#import <CoreData/NSFetchedResultsController.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectID.h>
