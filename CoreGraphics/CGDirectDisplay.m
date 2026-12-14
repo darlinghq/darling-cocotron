@@ -2111,6 +2111,21 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
 
     pthread_mutex_lock(&gFramebufferLock);
     DisplayFramebuffer *entry = framebufferEntry(display, NO);
+    if (entry != NULL && entry->damageHandler != NULL && !framebufferInScreenWindow()) {
+        // The layer above has taken over what the program writes (_CGSDisplaySetFramebufferDamageHandler): it shows it in the
+        // program's own windows, so the block has no window of its own. One would show a second copy of the screen next to them
+        // (on the Wayland backend a background surface at the output's origin, which is not one of the program's windows).
+        CGSWindow *own = entry->window;
+        entry->window = nil;
+        entry->windowShown = NO;
+        pthread_mutex_unlock(&gFramebufferLock);
+        if (own != nil) {
+            [own orderWindow: kCGSOrderOut relativeTo: nil];
+            [own release];
+        }
+        [pool release];
+        return;
+    }
     uint32_t blockDepth = entry != NULL && entry->depth != 0 ? entry->depth : 32;
     if (entry == NULL || entry->memory == NULL || width == 0 || height == 0 ||
         framebufferRowBytes(width, blockDepth) * height > entry->length) {
