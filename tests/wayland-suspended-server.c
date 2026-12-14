@@ -5,6 +5,13 @@
 // compositor does for a toplevel it stops repainting: it suspends each toplevel two seconds after the toplevel's
 // first configure was acknowledged (and whenever the client asks to be minimized), and lifts the suspension three
 // seconds later. Prints SUSPENDED and RESUMED lines. Usage: wayland-suspended-server <socket name>
+// With "<socket name> <width> <height> maximized|sequence|fullscreen|plain" it instead sends each toplevel one more
+// configure of that size after the first one is acknowledged, with that state or none, and prints CONFIGURED. The
+// maximized and sequence toplevels are then configured further, each step after the client acknowledged the last
+// configure and committed a surface of that width: maximized, then 0x0 without states (UNMAXIMIZED); sequence:
+// maximized, fullscreen, maximized, then 0x0 without states (sequence: or 500 ms after the
+// acknowledgement, whichever comes first; maximized: 500 ms after the last commit, restarted by every commit). It never suspends. Every commit of a shm buffer prints
+// COMMIT <width> <height>, and a commit without a new shm buffer prints COMMIT-NOBUF.
 // Build: cc wayland-suspended-server.c xdg-shell-server.c -lwayland-server (xdg-shell-server-protocol.h and
 // xdg-shell-server.c come from wayland-scanner server-header and private-code on xdg-shell.xml)
 #include <stdio.h>
@@ -15,6 +22,12 @@
 #include "xdg-shell-server-protocol.h"
 
 static struct wl_display *display;
+static int forced_width, forced_height;
+static uint32_t forced_state;
+static const uint32_t *later_steps; // after the first forced configure; 0 is the unmaximize configure of 0x0
+static int later_count, later_next, last_acked;
+static uint32_t last_serial;
+static struct toplevel *current;
 
 struct toplevel {
     struct wl_resource *surface, *toplevel;
@@ -37,8 +50,39 @@ static void send_state(struct toplevel *t, int suspended) {
     wl_array_release(&states);
 }
 
+static void send_forced_size(struct toplevel *t, int32_t width, int32_t height, uint32_t forced_state) {
+    struct wl_array states;
+    wl_array_init(&states);
+    uint32_t *state = wl_array_add(&states, sizeof(uint32_t));
+    uint32_t count = 0;
+    if (forced_state != 0) {
+        *state = forced_state;
+        count = 1;
+    }
+    states.size = count * sizeof(uint32_t);
+    xdg_toplevel_send_configure(t->toplevel, width, height, &states);
+    last_serial = wl_display_next_serial(display);
+    last_acked = 0;
+    xdg_surface_send_configure(t->surface, last_serial);
+    wl_array_release(&states);
+    printf(width != 0 ? "CONFIGURED\n" : "UNMAXIMIZED\n");
+    fflush(stdout);
+}
+
+static void send_forced_size(struct toplevel *t, int32_t width, int32_t height, uint32_t forced_state);
+static void next_step(struct toplevel *t) {
+    if (current == t && last_acked && later_next < later_count) {
+        uint32_t step = later_steps[later_next++];
+        send_forced_size(t, step ? forced_width : 0, step ? forced_height : 0, step);
+    }
+}
+
 static int timer_fired(void *data) {
     struct toplevel *t = data;
+    if (forced_width > 0) { // forced-size mode: the timer only advances the steps
+        next_step(t);
+        return 0;
+    }
     if (t->phase == 1) {
         t->phase = 2;
         send_state(t, 1);
@@ -58,7 +102,30 @@ static void noop(struct wl_client *client, struct wl_resource *resource) {}
 static void destroy_request(struct wl_client *client, struct wl_resource *resource) { wl_resource_destroy(resource); }
 
 // wl_surface: every request is accepted and ignored.
-static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y) {}
+static struct wl_resource *attached;
+static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y) {
+    attached = b;
+}
+static void surface_commit(struct wl_client *c, struct wl_resource *r) {
+    struct wl_shm_buffer *buffer = attached ? wl_shm_buffer_get(attached) : NULL;
+    if (buffer) {
+        printf("COMMIT %d %d\n", wl_shm_buffer_get_width(buffer), wl_shm_buffer_get_height(buffer));
+        fflush(stdout);
+        if (current && last_acked && later_next < later_count && wl_shm_buffer_get_width(buffer) == forced_width) {
+            if (later_count == 1) // maximized: step only after 500 ms without a commit, so the forced size stays up
+                wl_event_source_timer_update(current->timer, 500);
+            else {
+                uint32_t step = later_steps[later_next++];
+                send_forced_size(current, step ? forced_width : 0, step ? forced_height : 0, step);
+            }
+        }
+    }
+    else {
+        printf("COMMIT-NOBUF\n"); // a commit without a new shm attach (for example the restore after an unmaximize)
+        fflush(stdout);
+    }
+    attached = NULL;
+}
 static void surface_damage(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
 static void surface_frame(struct wl_client *c, struct wl_resource *r, uint32_t callback) {
     struct wl_resource *cb = wl_resource_create(c, &wl_callback_interface, 1, callback);
@@ -69,7 +136,7 @@ static void surface_region(struct wl_client *c, struct wl_resource *r, struct wl
 static void surface_int(struct wl_client *c, struct wl_resource *r, int32_t value) {}
 static const struct wl_surface_interface surface_impl = {
     .destroy = destroy_request, .attach = surface_attach, .damage = surface_damage, .frame = surface_frame,
-    .set_opaque_region = surface_region, .set_input_region = surface_region, .commit = noop,
+    .set_opaque_region = surface_region, .set_input_region = surface_region, .commit = surface_commit,
     .set_buffer_transform = surface_int, .set_buffer_scale = surface_int, .damage_buffer = surface_damage,
 };
 
@@ -105,6 +172,8 @@ static void toplevel_destroyed(struct wl_resource *r) {
     struct toplevel *t = wl_resource_get_user_data(r);
     if (t->timer)
         wl_event_source_remove(t->timer);
+    if (current == t)
+        current = NULL;
     free(t);
 }
 static void toplevel_set_minimized(struct wl_client *c, struct wl_resource *r) {
@@ -141,14 +210,21 @@ static void xdg_surface_get_toplevel(struct wl_client *c, struct wl_resource *r,
     wl_resource_set_implementation(t->toplevel, &toplevel_impl, t, toplevel_destroyed);
     t->timer = wl_event_loop_add_timer(wl_display_get_event_loop(display), timer_fired, t);
     wl_resource_set_user_data(r, t);
+    current = t;
     send_state(t, 0);
 }
 static void xdg_surface_ack(struct wl_client *c, struct wl_resource *r, uint32_t serial) {
     struct toplevel *t = wl_resource_get_user_data(r);
+    if (serial == last_serial)
+        last_acked = 1;
     if (t != NULL && t->phase == 0) {
         t->phase = 1;
-        wl_event_source_timer_update(t->timer, 2000);
-    }
+        if (forced_width > 0) {
+            send_forced_size(t, forced_width, forced_height, forced_state);
+        } else
+            wl_event_source_timer_update(t->timer, 2000);
+    } else if (t != NULL && later_count >= 1 && last_acked && later_next < later_count)
+        wl_event_source_timer_update(t->timer, 500); // a step that leaves the size unchanged gets no commit; maximized restarts this on every commit
 }
 static void xdg_surface_geometry(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w,
                                  int32_t h) {}
@@ -171,9 +247,24 @@ static void bind_wm(struct wl_client *c, void *data, uint32_t version, uint32_t 
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2) {
-        fprintf(stderr, "usage: %s <socket name>\n", argv[0]);
+    if (argc != 2 && argc != 5) {
+        fprintf(stderr, "usage: %s <socket name> [<width> <height> maximized|sequence|fullscreen|plain]\n", argv[0]);
         return 2;
+    }
+    if (argc == 5) {
+        forced_width = atoi(argv[2]);
+        forced_height = atoi(argv[3]);
+        static const uint32_t unmaximize[] = {0}, sequence[] = {XDG_TOPLEVEL_STATE_FULLSCREEN,
+                                                                 XDG_TOPLEVEL_STATE_MAXIMIZED, 0};
+        forced_state = !strcmp(argv[4], "maximized") || !strcmp(argv[4], "sequence") ? XDG_TOPLEVEL_STATE_MAXIMIZED
+                       : !strcmp(argv[4], "fullscreen") ? XDG_TOPLEVEL_STATE_FULLSCREEN : 0;
+        if (!strcmp(argv[4], "maximized")) {
+            later_steps = unmaximize;
+            later_count = 1;
+        } else if (!strcmp(argv[4], "sequence")) {
+            later_steps = sequence;
+            later_count = 3;
+        }
     }
     display = wl_display_create();
     if (!display || wl_display_add_socket(display, argv[1]) != 0) {
