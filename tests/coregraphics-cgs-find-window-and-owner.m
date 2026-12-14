@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static void check(BOOL condition, const char *description)
+static void requireCondition(BOOL condition, const char *description)
 {
     if (!condition) {
         fprintf(stderr, "FAIL: %s\n", description);
@@ -33,32 +33,32 @@ int main(void)
         CGSWindowID backID = (CGSWindowID) [back windowNumber];
         CGSWindowID frontID = (CGSWindowID) [front windowNumber];
         CGRect frontBounds, backBounds;
-        check(connection != 0 && frontID != 0 && backID != 0 && frontID != backID, "distinct registered windows");
-        check(CGSGetScreenRectForWindow(connection, frontID, &frontBounds) == kCGErrorSuccess &&
+        requireCondition(connection != 0 && frontID != 0 && backID != 0 && frontID != backID, "distinct registered windows");
+        requireCondition(CGSGetScreenRectForWindow(connection, frontID, &frontBounds) == kCGErrorSuccess &&
               CGSGetScreenRectForWindow(connection, backID, &backBounds) == kCGErrorSuccess, "window bounds");
         CGRect overlap = CGRectIntersection(frontBounds, backBounds);
-        check(!CGRectIsEmpty(overlap), "overlapping window bounds");
+        requireCondition(!CGRectIsEmpty(overlap), "overlapping window bounds");
         CGPoint screenPoint = CGPointMake((int) CGRectGetMidX(overlap), (int) CGRectGetMidY(overlap));
         CGPoint local;
         CGSWindowID result;
         CGSConnectionID owner;
 
-        check(CGSFindWindowAndOwner(connection, 0, kCGSOrderAbove, 0, &screenPoint, &local, &result, &owner)
+        requireCondition(CGSFindWindowAndOwner(connection, 0, kCGSOrderAbove, 0, &screenPoint, &local, &result, &owner)
               == kCGErrorSuccess && result == frontID && owner == connection, "frontmost window and owner");
-        check(CGPointEqualToPoint(local, CGPointMake(screenPoint.x - frontBounds.origin.x,
+        requireCondition(CGPointEqualToPoint(local, CGPointMake(screenPoint.x - frontBounds.origin.x,
                                                      screenPoint.y - frontBounds.origin.y)), "window-local point");
-        check(CGSFindWindowAndOwner(connection, frontID, kCGSOrderBelow, 0, &screenPoint, &local, &result, &owner)
+        requireCondition(CGSFindWindowAndOwner(connection, frontID, kCGSOrderBelow, 0, &screenPoint, &local, &result, &owner)
               == kCGErrorSuccess && result == backID && owner == connection, "strictly below the reference");
-        check(CGSFindWindowAndOwner(connection, backID, kCGSOrderAbove, 0, &screenPoint, &local, &result, NULL)
+        requireCondition(CGSFindWindowAndOwner(connection, backID, kCGSOrderAbove, 0, &screenPoint, &local, &result, NULL)
               == kCGErrorSuccess && result == backID, "inclusive anchor and optional owner");
-        check(CGSFindWindowAndOwner(connection, UINT32_MAX, kCGSOrderBelow, 0, &screenPoint, &local, &result, &owner)
+        requireCondition(CGSFindWindowAndOwner(connection, UINT32_MAX, kCGSOrderBelow, 0, &screenPoint, &local, &result, &owner)
               == kCGErrorSuccess && result == frontID && owner == connection, "unknown reference starts at the front");
 
         CGPoint outside = CGPointMake(100000, 100000);
-        check(CGSFindWindowAndOwner(connection, 0, kCGSOrderAbove, 0, &outside, &local, &result, &owner)
+        requireCondition(CGSFindWindowAndOwner(connection, 0, kCGSOrderAbove, 0, &outside, &local, &result, &owner)
               == kCGErrorSuccess && result == 0 && owner == 0 && CGPointEqualToPoint(outside, local),
               "empty hit preserves the screen point");
-        check(CGSFindWindowAndOwner(0, 0, kCGSOrderAbove, 0, &screenPoint, &local, &result, &owner)
+        requireCondition(CGSFindWindowAndOwner(0, 0, kCGSOrderAbove, 0, &screenPoint, &local, &result, &owner)
               == kCGErrorFailure, "invalid connection");
         [front close];
         [back close];
