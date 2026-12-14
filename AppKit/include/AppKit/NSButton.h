@@ -60,6 +60,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSAttributedString *attributedTitle;
 @property(nonatomic, copy) NSAttributedString *attributedAlternateTitle;
 @property(nonatomic) BOOL showsBorderOnlyWhileMouseInside;
+@property(getter=isSpringLoaded) BOOL springLoaded API_AVAILABLE(macos(10.10.3));
 @property(nonatomic) BOOL imageHugsTitle;
 - (void) getPeriodicDelay: (float *) delay interval: (float *) interval;
 
