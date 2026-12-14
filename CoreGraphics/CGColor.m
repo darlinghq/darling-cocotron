@@ -24,7 +24,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "CGContentHeadroom.h"
 
 // Content headroom is an associated object on the O2Color; none means unspecified.
-// GUESS: Apple's docs for both functions have no prose, so every rule here is a guess.
 static const char headroomKey;
 
 // Raw stored value; 0 is unspecified.
@@ -105,9 +104,8 @@ CGColorRef CGColorCreateCopyByMatchingToColorSpace(CGColorSpaceRef colorSpace,
 {
     CGColorRef copy = (CGColorRef)O2ColorCreateCopyByMatchingToColorSpace(
             (O2ColorSpaceRef)colorSpace, (O2ColorRef)color);
-    // GUESS: converting to another space keeps the headroom.
-    if (copy != NULL && copy != color)
-        setColorHeadroom(copy, colorHeadroom(color));
+    // Black-box probe on macOS 26.7.3 (tier 2): a color matched to sRGB reports the SDR headroom 1 whatever the
+    // source had, so the headroom is not carried across a color space change.
     return copy;
 }
 
@@ -126,28 +124,35 @@ bool CGColorEqualToColor(CGColorRef self, CGColorRef other) {
            colorHeadroom(self) == colorHeadroom(other);
 }
 
-// GUESS: NULL only for a NULL space or one without 3 components. A headroom
-// CGImage would reject (NaN, negative, 0 < h < 1) is stored as 0, unspecified;
-// extended-range is not required.
+// Black-box probes on macOS 26.7.3 (tier 2), public API only: NULL for a NULL space or one without 3 components; NULL
+// for NaN, a negative value and 0 < headroom < 1; a space that is not extended range (sRGB) takes 0 or 1 only, an extended
+// range one also larger values and infinity. The same rule as CGImage's, which also admits the ITU-R 2100 spaces.
+// Test: tests/coregraphics-color-content-headroom.m
 CGColorRef CGColorCreateWithContentHeadroom(float headroom, CGColorSpaceRef space,
                                             CGFloat red, CGFloat green,
                                             CGFloat blue, CGFloat alpha) {
     if (space == NULL || CGColorSpaceGetNumberOfComponents(space) != 3)
         return NULL;
     if (!CGContentHeadroomIsAllowed(headroom))
-        headroom = 0.0f;
+        return NULL;
+    if (headroom > 1 && !CGColorSpaceUsesExtendedRange(space) && !CGColorSpaceUsesITUR_2100TF(space))
+        return NULL;
     const CGFloat components[] = { red, green, blue, alpha };
     CGColorRef color = CGColorCreate(space, components);
     setColorHeadroom(color, headroom);
     return color;
 }
 
-// GUESS: like CGImageGetContentHeadroom, 1 (SDR) when unspecified, 0 for NULL.
+// Probed on macOS 26.7.3: 0 for NULL; an unspecified headroom reads 1 (SDR) for a space that is not extended range and
+// 0 for an extended range one.
 float CGColorGetContentHeadroom(CGColorRef color) {
     if (color == NULL)
         return 0.0f;
     float headroom = colorHeadroom(color);
-    return headroom > 0.0f ? headroom : 1.0f;
+    if (headroom > 0.0f)
+        return headroom;
+    CGColorSpaceRef space = CGColorGetColorSpace(color);
+    return space != NULL && CGColorSpaceUsesExtendedRange(space) ? 0.0f : 1.0f;
 }
 
 CGColorSpaceRef CGColorGetColorSpace(CGColorRef self) {

@@ -85,17 +85,27 @@ int main(void)
             CGColorRef other = create(4.0f, ext, b[0], b[1], b[2], b[3]);
             expect(other != NULL && !CGColorEqualToColor(c2, other), "different headroom not equal");
             CGColorRef matched = CGColorCreateCopyByMatchingToColorSpace(srgb, kCGRenderingIntentDefault, c2, NULL);
-            expect(matched != NULL && get(matched) == 2.0f, "matching to a color space keeps headroom");
+            expect(matched != NULL && get(matched) == 1.0f, "matching to sRGB reports the SDR headroom");
             expect(get(NULL) == 0.0f, "NULL color headroom is 0");
 
-            // GUESS rules: invalid headroom is stored as unspecified, not rejected.
-            float bad[] = {0.5f, -1.0f, NAN};
-            for (int i = 0; i < 3; i++)
+            // macOS 26.7.3: an invalid headroom (NaN, negative, between 0 and 1) gives NULL, and so does a headroom
+            // above 1 in a space that is not extended range.
+            float bad[] = {0.5f, -1.0f, NAN, INFINITY, 1.5f};
+            for (int i = 0; i < 5; i++)
             {
                 CGColorRef c = create(bad[i], srgb, a[0], a[1], a[2], a[3]);
-                expect(c != NULL && get(c) == 1.0f, "invalid headroom becomes unspecified");
+                expect(c == NULL, "invalid headroom gives NULL");
                 CGColorRelease(c);
             }
+            CGColorRef inf = create(INFINITY, ext, b[0], b[1], b[2], b[3]);
+            expect(inf != NULL && get(inf) == INFINITY, "extended range accepts infinity");
+            CGColorRelease(inf);
+            CGColorRef one = create(1.0f, srgb, a[0], a[1], a[2], a[3]);
+            expect(one != NULL && get(one) == 1.0f, "sRGB accepts 1");
+            CGColorRelease(one);
+            CGColorRef unspec = create(0.0f, ext, b[0], b[1], b[2], b[3]);
+            expect(unspec != NULL && get(unspec) == 0.0f, "extended range unspecified reads 0");
+            CGColorRelease(unspec);
             CGColorSpaceRef gray = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
             CGColorSpaceRef cmyk = CGColorSpaceCreateWithName(kCGColorSpaceGenericCMYK);
             expect(create(2.0f, NULL, a[0], a[1], a[2], a[3]) == NULL, "NULL space gives NULL");
