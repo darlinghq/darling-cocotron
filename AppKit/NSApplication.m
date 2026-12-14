@@ -2206,7 +2206,8 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
 
         if ([[self keyWindow] performKeyEquivalent: event])
             return YES;
-        if ([[self mainWindow] performKeyEquivalent: event])
+        // The main window is not modal, so it gets no key equivalent during a modal session.
+        if ([self modalWindow] == nil && [[self mainWindow] performKeyEquivalent: event])
             return YES;
         if ([[self mainMenu] performKeyEquivalent: event])
             return YES;

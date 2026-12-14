@@ -70,6 +70,10 @@ extern BOOL _NSMenuTrackingCancelRequested(id session);
 
 #import <AppKit/NSFont.h>
 
+@interface NSApplication (ModalActionSearch)
+- (id) _searchForAction: (SEL) action window: (NSWindow *) window sender: (id) sender;
+@end
+
 @implementation NSMenu
 
 // Every item property can change in a -menuNeedsUpdate: callback. macOS reports more bits than these six; they are
@@ -791,9 +795,20 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     if ([item action] != NULL) {
         id target = [item target];
 
-        target = [NSApp targetForAction: [item action]
-                                     to: [item target]
-                                   from: nil];
+        NSWindow *modalWindow = [NSApp modalWindow];
+
+        // While a modal session runs, an item stays usable only when its action lands in the modal window: a nil
+        // target is looked up in the modal window's responder chain alone, an explicit one must work when modal.
+        if (modalWindow != nil) {
+            if (target == nil)
+                target = [NSApp _searchForAction: [item action] window: modalWindow sender: item];
+            else if (![target respondsToSelector: @selector(worksWhenModal)] || ![target worksWhenModal])
+                target = nil;
+        } else {
+            target = [NSApp targetForAction: [item action]
+                                         to: [item target]
+                                       from: nil];
+        }
 
         if ((target == nil) || ![target respondsToSelector: [item action]]) {
             enabled = NO;
