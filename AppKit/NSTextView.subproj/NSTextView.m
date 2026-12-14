@@ -1324,10 +1324,11 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     [self setSelectedRange: NSMakeRange(0, [[self string] length])];
 }
 
-- (void) _textDidEndWithMovement: (NSInteger) movement {
+// YES when editing ended (the delegate may refuse).
+- (BOOL) _textDidEndWithMovement: (NSInteger) movement {
     if ([NS_EXTRA(NSTextView, self)->_delegate respondsToSelector: @selector(textShouldEndEditing:)]) {
         if ([NS_EXTRA(NSTextView, self)->_delegate textShouldEndEditing: self] == NO) {
-            return;
+            return NO;
         }
     }
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
@@ -1348,6 +1349,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     [[NSNotificationCenter defaultCenter] postNotification: note];
 
     NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = NO;
+    return YES;
 }
 
 - (void) insertTab: sender {
@@ -1385,7 +1387,18 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 
 - (void) insertNewline: sender {
     if (NS_EXTRA(NSTextView, self)->_isFieldEditor) {
-        [self _textDidEndWithMovement: NSReturnTextMovement];
+        // The field takes Return first (its action, validation, end-editing notification); once editing has
+        // ended, Return is also the window's default button. UNVERIFIED on a Mac: that the field's action runs
+        // before the default button (a Mac probe is filed). The action may close the window or end a sheet,
+        // which already answered Return, so the button is not clicked then.
+        NSWindow *window = [[self window] retain];
+        BOOL wasVisible = [window isVisible];
+        if ([self _textDidEndWithMovement: NSReturnTextMovement]) {
+            NSButtonCell *defaultCell = [window defaultButtonCell];
+            if (defaultCell != nil && [defaultCell isEnabled] && (!wasVisible || [window isVisible]))
+                [window insertNewline: sender];
+        }
+        [window release];
         return;
     }
 
