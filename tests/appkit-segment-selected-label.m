@@ -18,7 +18,9 @@ enum { StyleSeparated = 8 }; // NSSegmentStyleSeparated, newer than the SDK head
 // real labels measured 239-600 pixels. Both renders use the same fixed segment width (segment widths otherwise follow
 // the labels); 3 x SegmentWidth fits the 280 point control frame.
 enum { SegmentWidth = 90 };
-enum { MinLabelInk = 100 };
+// Ink is counted in bitmap pixels, so the threshold is for a backing scale of 2 and is divided by the square of 2 / scale:
+// at scale 1 (X11, or Wayland without scaling) the same label adds 69 to 113 pixels, which the fixed 100 failed.
+enum { MinLabelInkAtScale2 = 100 };
 
 // Darling-private (NSSegmentedCell.m); not in the SDK headers.
 @interface NSSegmentedCell (DarlingSegmentRect)
@@ -100,6 +102,7 @@ int main(int argc, char **argv) {
                 for (int m = 0; m < 2; m++)
                     for (int z = 0; z < 2; z++) {
                         int ink[2][3]; // [0] with labels, [1] with empty labels (baseline)
+                        double scale = 1; // pixels per point of the bitmaps
                         for (int labelled = 1; labelled >= 0; labelled--) {
                             NSSegmentedControl *control = [[NSSegmentedControl alloc] initWithFrame: NSMakeRect(10, 10, 280, 28)];
                             [control setSegmentCount: 3];
@@ -118,6 +121,7 @@ int main(int argc, char **argv) {
 
                             NSBitmapImageRep *rep = [control bitmapImageRepForCachingDisplayInRect: [control bounds]];
                             [control cacheDisplayInRect: [control bounds] toBitmapImageRep: rep];
+                            scale = (double) [rep pixelsWide] / NSWidth([control bounds]);
                             NSCell *cell = [control cell];
                             for (int i = 0; i < 3; i++)
                                 ink[1 - labelled][i] = inkPixels(rep, control, [(NSSegmentedCell *) cell rectForSegment: i inFrame: [control bounds]]);
@@ -125,11 +129,12 @@ int main(int argc, char **argv) {
                             [control release];
                         }
                         int extra[3];
+                        int minInk = (int) (MinLabelInkAtScale2 * (scale / 2) * (scale / 2));
                         for (int i = 0; i < 3; i++)
                             extra[i] = ink[0][i] - ink[1][i];
 
                         // the selected label must add ink over the empty-label baseline; the unselected ones too, on Darling (see above)
-                        BOOL ok = extra[1] > MinLabelInk && (!darling || (extra[0] > MinLabelInk && extra[2] > MinLabelInk));
+                        BOOL ok = extra[1] > minInk && (!darling || (extra[0] > minInk && extra[2] > minInk));
                         printf("%s %s %-15s %-9s %-7s extra ink selected %4d unselected %4d %4d\n", ok ? "PASS" : "FAIL",
                                a ? "dark " : "light", styleNames[s], m ? "Momentary" : "SelectOne",
                                z ? "small" : "regular", extra[1], extra[0], extra[2]);
