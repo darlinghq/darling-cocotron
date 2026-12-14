@@ -2635,6 +2635,14 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     return NS_EXTRA(NSImage, self)->_symbolName != nil;
 }
 
+// Private (selector seen in a runtime exception from SwiftUI's resolvedAccessibilityDescription). Darling has
+// no symbol-to-label table and a user-set accessibilityDescription is not a default, so always nil.
+// Test: tests/appkit-image-default-accessibility-description.m
+- (NSString *) _defaultAccessibilityDescription
+{
+    return nil;
+}
+
 - (NSImage *) imageWithSymbolConfiguration:
         (NSImageSymbolConfiguration *) configuration
 {
