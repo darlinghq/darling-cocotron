@@ -670,7 +670,9 @@ private:
                     // Only an equality on the root's width or height, with no other item, decides the root's size; an
                     // inequality or an edge leaves the bounds pin required (macOS X2 measured equalities only).
                     bool widthYields = false, heightYields = false;
-                    for (NSLayoutConstraint *own in constraints) {
+                    // no for...in: the ppc slice has no fast enumeration
+                    for (NSUInteger index = 0; index < [constraints count]; index++) {
+                        NSLayoutConstraint *own = [constraints objectAtIndex: index];
                         if (![own isActive] || [own priority] != NSLayoutPriorityRequired || [own relation] != NSLayoutRelationEqual ||
                             [own firstItem] != root || ([own secondItem] != nil && [own secondItem] != root))
                             continue;
