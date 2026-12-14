@@ -53,7 +53,10 @@ static int inkPixels(NSBitmapImageRep *rep, NSView *view, NSRect rect) {
 
 int main(int argc, char **argv) {
     BOOL key = argc > 1 && strcmp(argv[1], "key") == 0;
-    // macOS draws no label pixels in the unselected segments (probe X5), so that check only runs on Darling.
+    // The unselected segments are only checked on Darling. On macOS they draw their labels too (Mojave in every style and
+    // appearance, macOS 26.7.3 in dark appearance and the Separated style); only a windowless light-appearance draw on
+    // 26.7.3 shows none there, because the label color does not resolve without a window, so this bitmap measure would
+    // be unreliable there.
     BOOL darling = access("/Volumes/SystemRoot", F_OK) == 0;
     if (![NSSegmentedCell instancesRespondToSelector: @selector(rectForSegment:inFrame:)]) {
         // the selector is Darling-private: absent off Darling is a skip, absent on Darling is a failure
@@ -125,7 +128,7 @@ int main(int argc, char **argv) {
                         for (int i = 0; i < 3; i++)
                             extra[i] = ink[0][i] - ink[1][i];
 
-                        // the selected label must add ink over the empty-label baseline; the unselected ones too, on Darling
+                        // the selected label must add ink over the empty-label baseline; the unselected ones too, on Darling (see above)
                         BOOL ok = extra[1] > MinLabelInk && (!darling || (extra[0] > MinLabelInk && extra[2] > MinLabelInk));
                         printf("%s %s %-15s %-9s %-7s extra ink selected %4d unselected %4d %4d\n", ok ? "PASS" : "FAIL",
                                a ? "dark " : "light", styleNames[s], m ? "Momentary" : "SelectOne",
