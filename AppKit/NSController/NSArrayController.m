@@ -149,11 +149,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [filterPredicate release];
             _selectionIndexes = [[NSMutableIndexSet alloc] init];
 
-            if ([self automaticallyPreparesContent]) {
-                [self prepareContent];
-            } else {
-                [self _setContentArray: [NSMutableArray array]];
-            }
+            // awakeFromNib prepares or fetches the content
+            [self _setContentArray: [NSMutableArray array]];
         }
         return self;
     }
@@ -175,11 +172,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         id declaredKeys = [coder decodeObjectForKey: @"NSDeclaredKeys"];
         _selectionIndexes = [[NSMutableIndexSet alloc] init];
 
-        if ([self automaticallyPreparesContent]) {
-            [self prepareContent];
-        } else {
-            [self _setContentArray: [NSMutableArray array]];
-        }
+        // awakeFromNib prepares or fetches the content
+        [self _setContentArray: [NSMutableArray array]];
     }
     return self;
 }
@@ -235,6 +229,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) awakeFromNib {
+    [super awakeFromNib];
     [self _selectionWillChange];
     [self _selectionDidChange];
 }
@@ -363,6 +358,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setContent: value];
 }
 
+// An array controller's emptied content is an empty array (observed on macOS 26.1), not nil.
+- (void) _clearContentForFetch {
+    [self _setContentArray: [NSMutableArray array]];
+}
+
 - (id) _contentArray {
     id result = [self content];
     return result;
@@ -376,12 +376,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setContent: [set allObjects]];
 }
 
-- (void) setAutomaticallyPreparesContent: (BOOL) flag {
-    _flags.automaticallyPreparesContent = flag;
-}
-
-- (BOOL) automaticallyPreparesContent {
-    return _flags.automaticallyPreparesContent;
+- (BOOL) _holdsMultipleObjects {
+    return YES;
 }
 
 - (void) prepareContent {

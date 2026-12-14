@@ -391,6 +391,10 @@ static char ChildrenObservationContext;
 
 #pragma mark Content
 
+- (BOOL) _holdsMultipleObjects {
+    return YES;
+}
+
 - (void) setContent: (id) content {
     [super setContent: content];
     [self rearrangeObjects];
