@@ -139,6 +139,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
 - (void) dealloc {
     [NS_EXTRA(NSSplitView, self)->_autosaveName release];
     [NS_EXTRA(NSSplitView, self)->_explicitArranged release];
+    [NS_EXTRA(NSSplitView, self)->_dividerColorOverride release];
     NS_EXTRA_FREE(NSSplitView, self);
     [super dealloc];
 }
@@ -558,9 +559,27 @@ static const char preferredLengthKey;
 // is a clear color for both, and drawDividerInRect: fills a thick divider with an overridden red dividerColor
 // but not a pane splitter. Test: tests/appkit-split-view-divider-drawing.m
 - (NSColor *) dividerColor {
+    NSColor *override = NS_EXTRA(NSSplitView, self)->_dividerColorOverride;
+
+    if (override != nil)
+        return override;
     if (NS_EXTRA(NSSplitView, self)->_dividerStyle == NSSplitViewDividerStyleThin)
         return [NSColor separatorColor];
     return [NSColor clearColor];
+}
+
+// QUIRK: -setDividerColor: is not in the public NSSplitView.h (dividerColor is read-only there). Xcode's
+// DVTSplitView sends it to a stock NSSplitView, seen as an unrecognized selector. The name is from runtime
+// observation and the semantics are inferred: it stores the color -dividerColor returns, and
+// -drawDividerInRect: fills with it, except for NSSplitViewDividerStylePaneSplitter, which keeps ignoring the
+// color as before. The SDK declares dividerColor as a read-only, overridable property (NSSplitView.h:55).
+// Test: tests/appkit-split-view-set-divider-color.m
+- (void) setDividerColor: (NSColor *) color {
+    NSColor *old = NS_EXTRA(NSSplitView, self)->_dividerColorOverride;
+
+    NS_EXTRA(NSSplitView, self)->_dividerColorOverride = [color copy];
+    [old release];
+    [self setNeedsDisplay: YES];
 }
 
 // The dimple is a disc 6 points across in the middle of the divider, its position rounded down in window

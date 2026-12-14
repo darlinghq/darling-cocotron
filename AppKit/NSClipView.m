@@ -35,6 +35,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSClipView
 
+// QUIRK: -_isAnimatingScroll is sent by Xcode to its clip views but is in no public header. The name is from
+// runtime observation and the meaning is inferred: a scroll animation is running. Darling scrolls without
+// animating a clip view, so NO. Test: tests/appkit-scroller-clipview-private-state.m
+- (BOOL) _isAnimatingScroll {
+    return NO;
+}
+
 - (void) encodeWithCoder: (NSCoder *) coder {
     NSUnimplementedMethod();
 }

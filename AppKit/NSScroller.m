@@ -345,6 +345,13 @@ NSScrollerStyle _NSRecommendedScrollerStyle(void) {
 
 @implementation NSScroller
 
+// QUIRK: -_overlayScrollerState is sent by Xcode's DVTMarkedScroller to its scroller but is in no public
+// header. The name is from runtime observation and the meaning is inferred: the overlay scroller's visibility
+// state. Darling has no overlay scroller animation state to report, so 0. Test: tests/appkit-scroller-clipview-private-state.m
+- (NSInteger) _overlayScrollerState {
+    return 0;
+}
+
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {

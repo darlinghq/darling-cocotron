@@ -85,6 +85,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSView *_horizontalFloatingContainer;
         NSView *_verticalFloatingContainer;
         NSEdgeInsets _scrollerInsets;
+        BOOL _autoforwardsScrollWheelEvents;
     NS_EXTRA_IVARS_END(NSScrollView)
 }
 
