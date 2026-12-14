@@ -43,7 +43,9 @@ enum {
 
 + (NSTintConfiguration *) configurationOfKind: (NSInteger) kind color: (NSColor *) color {
     if ((kind == TintKindPreferredColor || kind == TintKindFixedColor) && color == nil)
-        [NSException raise: NSInvalidArgumentException format: @"a tint configuration needs a non-nil color"];
+        // Observed on macOS 26.7.3 (black-box probe, both constructors): a nil color raises
+        // NSInternalInconsistencyException. Test: tests/appkit-tint-configuration.m
+        [NSException raise: NSInternalInconsistencyException format: @"a tint configuration needs a non-nil color"];
 
     NSTintConfiguration *configuration = [[self alloc] init];
 
@@ -52,24 +54,24 @@ enum {
     return [configuration autorelease];
 }
 
-+ (NSTintConfiguration *) defaultTintConfiguration {
-    static NSTintConfiguration *configuration;
-    static dispatch_once_t once;
+// The two shared configurations are made when the class is first used (+initialize runs once, and the ppc slice has
+// no Blocks for dispatch_once).
+static NSTintConfiguration *defaultConfiguration;
+static NSTintConfiguration *monochromeConfiguration;
 
-    dispatch_once(&once, ^{
-        configuration = [[self configurationOfKind: TintKindDefault color: nil] retain];
-    });
-    return configuration;
++ (void) initialize {
+    if (self == [NSTintConfiguration class]) {
+        defaultConfiguration = [[self configurationOfKind: TintKindDefault color: nil] retain];
+        monochromeConfiguration = [[self configurationOfKind: TintKindMonochrome color: nil] retain];
+    }
+}
+
++ (NSTintConfiguration *) defaultTintConfiguration {
+    return defaultConfiguration;
 }
 
 + (NSTintConfiguration *) monochromeTintConfiguration {
-    static NSTintConfiguration *configuration;
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-        configuration = [[self configurationOfKind: TintKindMonochrome color: nil] retain];
-    });
-    return configuration;
+    return monochromeConfiguration;
 }
 
 + (instancetype) tintConfigurationWithPreferredColor: (NSColor *) color {

@@ -71,9 +71,9 @@ int main(void) {
 
         BOOL raised = NO, raisedFixed = NO;
         @try { [NSTintConfiguration tintConfigurationWithPreferredColor:nil]; }
-        @catch (NSException *e) { raised = [e.name isEqual:NSInvalidArgumentException]; }
+        @catch (NSException *e) { raised = [e.name isEqual:NSInternalInconsistencyException]; }
         @try { [NSTintConfiguration tintConfigurationWithFixedColor:nil]; }
-        @catch (NSException *e) { raisedFixed = [e.name isEqual:NSInvalidArgumentException]; }
+        @catch (NSException *e) { raisedFixed = [e.name isEqual:NSInternalInconsistencyException]; }
         CHECK(raised && raisedFixed);
     }
     if (failures == 0) printf("PASS: NSTintConfiguration\n");
