@@ -126,10 +126,11 @@ typedef NS_OPTIONS(NSUInteger, NSLineBreakStrategy) {
 
 @property (readonly, NS_NONATOMIC_IOSONLY) NSLineBreakStrategy lineBreakStrategy;
 
-// Private, stored only (nothing here typesets with them). Types are inference: an integer composition language, two
+// Private, stored only (nothing here typesets with them). macOS 26.7.3 (probe, tier 2) names the getter -isFullyJustified and
+// the three others as declared here; the types match. Types are inference: an integer composition language, two
 // BOOLs and a line break mode, going by the names. Defaults 0, NO, NSLineBreakByWordWrapping's value 0, NO.
 @property (readonly, NS_NONATOMIC_IOSONLY) NSInteger compositionLanguage;
-@property (readonly, NS_NONATOMIC_IOSONLY) BOOL fullyJustified;
+@property (readonly, NS_NONATOMIC_IOSONLY, getter=isFullyJustified) BOOL fullyJustified;
 @property (readonly, NS_NONATOMIC_IOSONLY) NSLineBreakMode secondaryLineBreakMode;
 @property (readonly, NS_NONATOMIC_IOSONLY) BOOL spansAllLines;
 
