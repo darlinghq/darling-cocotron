@@ -73,6 +73,11 @@ COREGRAPHICS_EXPORT size_t CGColorGetNumberOfComponents(CGColorRef self);
 COREGRAPHICS_EXPORT const CGFloat *CGColorGetComponents(CGColorRef self);
 COREGRAPHICS_EXPORT CGFloat CGColorGetAlpha(CGColorRef self);
 
+COREGRAPHICS_EXPORT CGColorRef CGColorCreateWithContentHeadroom(
+    float headroom, CGColorSpaceRef space, CGFloat red, CGFloat green,
+    CGFloat blue, CGFloat alpha);
+COREGRAPHICS_EXPORT float CGColorGetContentHeadroom(CGColorRef color);
+
 COREGRAPHICS_EXPORT CGPatternRef CGColorGetPattern(CGColorRef self);
 
 COREGRAPHICS_EXPORT CGColorRef CGColorGetConstantColor(CFStringRef colorName);
