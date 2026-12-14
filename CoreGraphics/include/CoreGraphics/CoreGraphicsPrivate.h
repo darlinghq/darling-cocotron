@@ -796,6 +796,8 @@ typedef bool (^CGPDFAnnotationDrawCallbackType)(CGContextRef context, CGPDFPageR
 typedef void *CGPDFAnnotationDrawCallbackType;
 #endif
 extern void CGContextDrawPDFPageWithAnnotations(CGContextRef context, CGPDFPageRef page, CGPDFAnnotationDrawCallbackType callback);
+extern CGColorSpaceRef CGPDFPageGetColorSpace(CGPDFPageRef page);
+extern bool CGPDFPageContainsWideGamutContent(CGPDFPageRef page);
 
 // More private context functions, as WebKit (BSD licensed,
 // Source/WebCore/PAL/pal/spi/cg/CoreGraphicsSPI.h) declares them.
