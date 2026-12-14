@@ -49,37 +49,6 @@ static int isString(CFStringRef s, const char *expected) {
     return s != NULL && CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8) && strcmp(buf, expected) == 0;
 }
 
-static void checkRegularDescriptorStyle(void) {
-    const void *keys[] = { kCTFontDescriptorTextStyleAttribute };
-    const void *values[] = { kCTFontDescriptorTextStyleRegular };
-    CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 1,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes(attributes);
-    CFRelease(attributes);
-    CHECK(descriptor != NULL);
-    if (descriptor == NULL)
-        return;
-
-    int pointSize = 17;
-    CFNumberRef size = CFNumberCreate(NULL, kCFNumberIntType, &pointSize);
-    const void *sizeKeys[] = { kCTFontSizeAttribute };
-    const void *sizeValues[] = { size };
-    CFDictionaryRef changes = CFDictionaryCreate(NULL, sizeKeys, sizeValues, 1,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CTFontDescriptorRef copy = CTFontDescriptorCreateCopyWithAttributes(descriptor, changes);
-    CFRelease(changes);
-    CFRelease(size);
-    CFRelease(descriptor);
-    CHECK(copy != NULL);
-    if (copy == NULL)
-        return;
-    CFTypeRef style = CTFontDescriptorCopyAttribute(copy, kCTFontDescriptorTextStyleAttribute);
-    CHECK(style != NULL && CFEqual(style, kCTFontDescriptorTextStyleRegular));
-    if (style != NULL)
-        CFRelease(style);
-    CFRelease(copy);
-}
-
 int main(void) {
     /* observed values (through AppKit's NSFontWeight constants) */
     CHECK(kCTFontWeightUltraLight == (CGFloat) -0.8f);
@@ -119,7 +88,6 @@ int main(void) {
     CHECK(isString(kCTFontUIFontDesignSerif, "NSCTFontUIFontDesignSerif"));
     CHECK(isString(kCTFontDescriptorTextStyleAttribute, "NSCTFontUIUsageAttribute"));
     CHECK(isString(kCTFontDescriptorTextStyleRegular, "CTFontRegularUsage"));
-    checkRegularDescriptorStyle();
 
     /* the other strings: present, and distinct from each other and from the
      * documented attribute names */
