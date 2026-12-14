@@ -1956,9 +1956,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 + (instancetype) windowWithContentViewController: (NSViewController *) controller {
-    NSSize size = [controller preferredContentSize];
-    if (NSEqualSizes(size, NSZeroSize))
-        size = [[controller view] frame].size;
+    // Observed on macOS 26.1: the window is sized to the view's frame; preferredContentSize does not change it.
+    NSSize size = [[controller view] frame].size;
     NSWindow *window = [[[self alloc]
             initWithContentRect: NSMakeRect(0, 0, size.width, size.height)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask |
@@ -1966,6 +1965,8 @@ static NSArray *onScreenWindowDescriptions(void) {
                         backing: NSBackingStoreBuffered
                           defer: YES] autorelease];
     [window setContentViewController: controller];
+    // Observed on macOS 26.1: the window comes up where -center would put it.
+    [window center];
     if ([controller title] != nil)
         [window setTitle: [controller title]];
     return window;
@@ -1979,8 +1980,18 @@ static NSArray *onScreenWindowDescriptions(void) {
     [controller retain];
     [NS_EXTRA(NSWindow, self)->_contentViewController release];
     NS_EXTRA(NSWindow, self)->_contentViewController = controller;
-    if (controller != nil)
-        [self setContentView: [controller view]];
+    if (controller != nil) {
+        // Observed on macOS 26.1: the content takes the size of the controller's view frame, keeping its top edge,
+        // even a 0x0 frame and whatever preferredContentSize says.
+        // Test: tests/appkit-window-content-view-controller-size.m
+        NSView *view = [controller view];
+        NSSize size = [view frame].size;
+        NSRect content = [self contentRectForFrameRect: [self frame]];
+        content.origin.y += content.size.height - size.height;
+        content.size = size;
+        [self setFrame: [self frameRectForContentRect: content] display: NO];
+        [self setContentView: view];
+    }
 }
 
 - (void) setContentView: (NSView *) view {
@@ -3636,16 +3647,24 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) center {
     NSScreen *screen = [self screen];
-    if (screen == nil)
-        screen = [[NSScreen screens] objectAtIndex: 0];
+    if (screen == nil) {
+        NSArray *screens = [NSScreen screens];
+        // With no screen yet (connections denied, or a compositor that has not described its outputs), stay put.
+        if ([screens count] == 0)
+            return;
+        screen = [screens objectAtIndex: 0];
+    }
 
-    NSRect screenFrame = [screen frame];
-
+    // Observed on macOS 26.1: centred across the visible frame, and three quarters of the way up the room left
+    // in it; a frame taller than the visible frame has its top at the top of it.
+    // Test: tests/appkit-window-center-placement.m
+    NSRect visible = [screen visibleFrame];
     NSRect frame = [self frame];
-    frame.origin.x = floor(screenFrame.origin.x + screenFrame.size.width / 2 -
-                           frame.size.width / 2);
-    frame.origin.y = floor(screenFrame.origin.y + screenFrame.size.height / 2 -
-                           frame.size.height / 2);
+    frame.origin.x = floor(NSMinX(visible) + (visible.size.width - frame.size.width) / 2);
+    if (frame.size.height <= visible.size.height)
+        frame.origin.y = floor(NSMinY(visible) + (visible.size.height - frame.size.height) * 3 / 4);
+    else
+        frame.origin.y = NSMaxY(visible) - frame.size.height;
 
     [self setFrame: frame display: YES];
 }
