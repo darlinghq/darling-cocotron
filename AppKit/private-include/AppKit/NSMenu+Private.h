@@ -19,8 +19,9 @@
 
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSMenuItem.h>
 
-@class NSAppearance, NSFont, NSMenuItem, NSView;
+@class NSAppearance, NSFont, NSView;
 
 // The appearance a menu is drawn in: the nearest menu up the supermenu chain that has one set, else the
 // application's (see the NSAppearanceCustomization documentation).
