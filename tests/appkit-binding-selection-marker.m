@@ -10,11 +10,15 @@ static int g_failures;
         if (!(cond)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #cond); g_failures++; } \
     } while (0)
 
-@interface MarkerModel : NSObject
+@interface MarkerModel : NSObject {
+    id _name;
+    id _flag;
+}
 @property(strong) id name;
 @property(strong) id flag;
 @end
 @implementation MarkerModel
+@synthesize name = _name, flag = _flag;
 @end
 
 int main(void) {
