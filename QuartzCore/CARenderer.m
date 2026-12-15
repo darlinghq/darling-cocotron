@@ -1712,7 +1712,7 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
         // A layer that draws its own content (CAMetalLayer draws the texture the GPU
         // filled in) opts out of the contents path, which would otherwise upload
         // into the same texture it just drew from.
-        if (![layer _drawLayerContents: bounds opacity: opacity])
+        if (![layer _drawLayerContents: bounds opacity: opacity flipped: flipped])
             [self _drawContentsOfLayer: layer
                                 bounds: bounds
                                opacity: opacity
