@@ -5352,6 +5352,11 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     NS_EXTRA(NSView, self)->_needsLayout = NO;
 }
 
+// Whether this view or a descendant still has a layout pending (a request that arrived after its turn in a pass).
+- (BOOL) _subtreeNeedsLayout {
+    return NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout;
+}
+
 - (void) _layoutSubtreeAfterUpdatingConstraints {
     if (NS_EXTRA(NSView, self)->_needsLayout) {
         NSViewController *controller = [NS_EXTRA(NSView, self)->_viewController retain];

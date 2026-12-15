@@ -80,6 +80,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "private-include/AppKit/NSEventTime.h"
 #include <pthread.h>
 
+@interface NSView (DarlingLayoutWakeup)
+- (BOOL) _subtreeNeedsLayout;
+@end
+
 const NSNotificationName NSWindowDidBecomeKeyNotification =
         @"NSWindowDidBecomeKeyNotification";
 const NSNotificationName NSWindowDidResignKeyNotification =
@@ -3411,11 +3415,43 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // Test: tests/appkit-collection-view-scroll-position-none.m (a collection view set up before the window is ordered
 // front gets its content size).
 - (void) _layoutAndDisplayIfNeeded {
-    if ([self isVisible] && ![self isMiniaturized]) {
-        [self _fitContentSizeToConstraints];
-        [_backgroundView layoutSubtreeIfNeeded];
+    BOOL laysOut = [self isVisible] && ![self isMiniaturized];
+    BOOL completed = NO;
+    @try {
+        if (laysOut) {
+            [self _fitContentSizeToConstraints];
+            [_backgroundView layoutSubtreeIfNeeded];
+        }
+        [self displayIfNeeded];
+        completed = YES;
+    } @finally {
+        if (laysOut)
+            [self _wakeForLayoutRequestedDuringPass: !completed];
     }
-    [self displayIfNeeded];
+}
+
+// A -setNeedsLayout: that arrives while the pass runs (from a -layout or drawRect: or a display-time hook) finds
+// viewsNeedDisplay already YES, so it queues no wakeup, and displayIfNeeded then clears the flag: the view would keep
+// needsLayout until some unrelated event. An exception in the pass leaves the flag YES for the same effect. After the
+// pass, a layout still pending (or a pass that failed) queues the wakeup again. Bounded: a view that asks for a layout
+// in every -layout gets kMaxLayoutRearms extra passes per request, then waits for the next request (one pass per
+// run-loop turn, never a busy loop). Not documented; AppKit's own pass has a feedback-loop cutoff too.
+// Test: tests/appkit-layout-wakeup.m
+- (void) _wakeForLayoutRequestedDuringPass: (BOOL) failed {
+    static const NSUInteger kMaxLayoutRearms = 8;
+    NSUInteger *rearms = &NS_EXTRA(NSWindow, self)->_layoutRearms;
+    if (!failed && ![_backgroundView _subtreeNeedsLayout]) {
+        *rearms = 0;
+        return;
+    }
+    if (*rearms >= kMaxLayoutRearms) {
+        *rearms = 0;
+        return;
+    }
+    ++*rearms;
+    // Off then on, so the NO to YES transition queues the performer even when the flag is stale-YES.
+    [self setViewsNeedDisplay: NO];
+    [self setViewsNeedDisplay: YES];
 }
 
 - (void) layoutIfNeeded {

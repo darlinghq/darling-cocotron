@@ -340,6 +340,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _hiddenForDeactivate;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
+        // Layout wakeups queued in a row by -_layoutAndDisplayIfNeeded for requests that came in during its own pass.
+        NSUInteger _layoutRearms;
         BOOL _flushNeeded;
         BOOL _isFlushWindowDisabled;
         BOOL _isAutodisplay;
