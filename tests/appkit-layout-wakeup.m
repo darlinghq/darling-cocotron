@@ -3,9 +3,9 @@
 // wakeup is only queued on the NO to YES change of viewsNeedDisplay; a request made during the cycle used to find the flag
 // already YES and the end of the cycle then cleared it, and an exception in the cycle left it YES for good. The flag is now
 // cleared before the cycle, so requests queue the next one. A view that asks for a layout in every -layout would then
-// cost a cycle per run-loop turn; the cycles in a row are capped at one chained cycle per event, as on macOS 26.1 (Mac probe X37).
+// cost a cycle per run-loop turn; the cycles in a row are capped at one chained cycle per outside request, as on macOS 26.1 (Mac probe X37).
 // macOS gives 1 draw for setNeedsDisplay: on itself inside drawRect:; ours may give 2, because the chained cycle redraws it
-// (not asserted). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2). Checks that pass on master and only guard
+// (not asserted). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2), (h). Checks that pass on master and only guard
 // the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass).
 // Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would
 // then pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
@@ -76,9 +76,10 @@ static void spin(NSTimeInterval seconds) {
 // Asks a layout of itself in every -layout.
 @interface Forever : NSView
 @property int layoutCalls;
+@property BOOL stop;
 @end
 @implementation Forever
-- (void)layout { self.layoutCalls++; [super layout]; [self setNeedsLayout:YES]; }
+- (void)layout { self.layoutCalls++; [super layout]; if (!self.stop) [self setNeedsLayout:YES]; }
 @end
 
 // A window on screen and laid out, then a Forever view added to it: its own window, so no cycle count of an earlier check
@@ -192,6 +193,32 @@ int main(void) {
         // the capped cycle still lays out once per wakeup; a cap that restarts at each wakeup costs about 2 per fire
         CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= fires + 2);
         [wg orderOut:nil];
+
+        // (h) a window held at the cap by an always-dirty view still serves requests from outside any cycle, and those requests'
+        // own in-cycle requests, with no event: the count of chained cycles starts over at an outside request
+        NSWindow *wh;
+        Forever *fh = foreverInFreshWindow(&wh, 1000);
+        spin(1.0);
+        CHECK("forever view reached the cap", fh.layoutCalls == 2);
+        fh.stop = YES;
+        spin(0.5);
+        NSView *content3 = [wh contentView];
+        Counting *other = [[Counting alloc] initWithFrame:NSMakeRect(0, 50, 50, 50)];
+        Sibling *sibling3 = [[Sibling alloc] initWithFrame:NSMakeRect(60, 50, 50, 50)];
+        sibling3.target = other;
+        [content3 addSubview:other]; [content3 addSubview:sibling3];
+        spin(1.0);
+        int beforeOther = other.layoutCalls;
+        [other setNeedsLayout:YES];
+        spin(1.0);
+        CHECK("outside request in a window held at the cap gets a pass", other.layoutCalls > beforeOther && ![other needsLayout]);
+        beforeOther = other.layoutCalls;
+        sibling3.armed = YES;
+        [sibling3 setNeedsLayout:YES];
+        spin(1.0);
+        CHECK("sibling -layout ran in a window held at the cap", !sibling3.armed);
+        CHECK("its in-cycle request gets a pass", other.layoutCalls > beforeOther && ![other needsLayout]);
+        [wh orderOut:nil];
 
         // (d) after a pass that throws every time and the cap on chained cycles is reached, a new request still gets a pass. Its own window,
         // so its cycle count starts at 0. The passes are run by hand (the run loop performer is cancelled each time), 2 of
