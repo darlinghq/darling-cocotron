@@ -670,6 +670,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 - (void) setTextContainer: (NSTextContainer *) container {
     if (container != NS_EXTRA(NSTextView, self)->_textContainer) {
         container = [container retain];
+        // Darling's choice (not probed): the old container stops naming this view, so its stack no longer reaches it.
+        if ([NS_EXTRA(NSTextView, self)->_textContainer textView] == self)
+            [NS_EXTRA(NSTextView, self)->_textContainer setTextView: nil];
         [NS_EXTRA(NSTextView, self)->_textContainer release];
         NS_EXTRA(NSTextView, self)->_textContainer = container;
 

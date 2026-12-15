@@ -111,8 +111,6 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
     // Without Blocks UIFoundation has no TextKit 2 (its API takes Blocks throughout): the view stays on TextKit 1.
     return;
 #else
-    if ([self _usesClientTextKit2Stack])
-        return; // the client's stack is not pointed at the view's storage, unlike the view's own objects below
     if (objc_getAssociatedObject(self, &textKit2RequestedKey) == nil)
         return;
     NSTextLayoutManager *layoutManager = objc_getAssociatedObject(self, &textLayoutManagerKey);

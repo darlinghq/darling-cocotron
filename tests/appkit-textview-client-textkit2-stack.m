@@ -167,6 +167,69 @@ static void checkStorageLifetime(void)
     expect(storagesFreed == before + 3, "the view did not keep the storage after it was released");
 }
 
+// What the view retains is its own: the content storage can drop a storage without telling the view (the container no
+// longer names it), and the view's text is still there; it is freed with the view.
+static void checkRetainedStorage(void)
+{
+    NSTextContentStorage *content = [[[NSTextContentStorage alloc] init] autorelease];
+    NSTextLayoutManager *layout = [[[NSTextLayoutManager alloc] init] autorelease];
+    [content addTextLayoutManager:layout];
+    NSTextContainer *container = [[[NotesContainer alloc] initWithContainerSize:NSMakeSize(300, 1e6)] autorelease];
+    [layout setTextContainer:container];
+    int before = storagesFreed;
+    NSTextStorage *held = newStorage(@"held");
+    [content setTextStorage:held];
+    [held release];
+    NSTextView *view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) textContainer:container];
+    [container setTextView:nil];
+    NSTextStorage *other = newStorage(@"other");
+    [content setTextStorage:other];
+    [other release];
+    expect(storagesFreed == before, "the view keeps the storage the content storage dropped");
+    if (storagesFreed == before)
+        expect([[view string] isEqualToString:@"held"], "and still reads it");
+    [view release];
+    expect(storagesFreed == before + 1, "the storage is freed with the view");
+    [content setTextStorage:nil];
+}
+
+// A client stack adopted by -setTextContainer:, on a TextKit 1 view and on a view made for TextKit 2.
+static void checkSetTextContainer(void)
+{
+    NSTextContentStorage *content = [[[NSTextContentStorage alloc] init] autorelease];
+    NSTextLayoutManager *layout = [[[NSTextLayoutManager alloc] init] autorelease];
+    [content addTextLayoutManager:layout];
+    NSTextContainer *container = [[[NotesContainer alloc] initWithContainerSize:NSMakeSize(300, 1e6)] autorelease];
+    [layout setTextContainer:container];
+    NSTextStorage *storage = newStorage(@"set");
+    [content setTextStorage:storage];
+    [storage release];
+
+    NSTextView *plain = [[[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)] autorelease];
+    expect([plain textLayoutManager] == nil, "setTextContainer: a TextKit 1 view starts without a text layout manager");
+    [plain setTextContainer:container];
+    [container setTextView:plain];
+    expect([plain textLayoutManager] == layout && [plain textContentStorage] == content, "setTextContainer: adopts the client's layout manager and content storage");
+    expect([plain textStorage] == storage && [[plain string] isEqualToString:@"set"], "setTextContainer: takes the content storage's storage");
+    NSTextStorage *next = newStorage(@"next");
+    [content setTextStorage:next];
+    expect([plain textStorage] == next, "setTextContainer: the view follows the content storage");
+    [plain setTextContainer:[[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(300, 1e6)] autorelease]];
+    expect([plain textLayoutManager] == nil, "setTextContainer: a container without a layout manager ends it");
+    [content setTextStorage:nil];
+    [next release];
+
+    // A view made for TextKit 2 gives up its own objects for the client's, and does not make them again after it leaves.
+    NSTextView *factory = [NSTextView textViewUsingTextLayoutManager:YES];
+    NSTextLayoutManager *own = [factory textLayoutManager];
+    expect(own != nil && own != layout, "a view made for TextKit 2 starts with its own layout manager");
+    [factory setTextContainer:container];
+    expect([factory textLayoutManager] == layout, "it adopts the client's layout manager");
+    NSTextContainer *bare = [[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(300, 1e6)] autorelease];
+    [factory setTextContainer:bare];
+    expect([factory textLayoutManager] == nil && [factory textContentStorage] == nil, "and has none after it leaves, not its own again");
+}
+
 // A container without a text layout manager makes (or leaves the view as) a TextKit 1 view.
 static void checkBareContainer(void)
 {
@@ -198,10 +261,18 @@ static void checkBareContainer(void)
     expect([clientView textLayoutManager] == layout, "the view starts on the client's stack");
     int before = storagesFreed;
     [clientView setTextContainer:bare];
+    [bare setTextView:clientView];
     expect([clientView textLayoutManager] == nil && [clientView textContentStorage] == nil, "leaving: no text layout manager and no content storage");
     expect([clientView textStorage] == bareStorage && [clientView layoutManager] == bareLayout, "leaving: the bare container's storage and layout manager");
-    [content setTextStorage:nil];
+    expect(storagesFreed == before, "leaving: the content storage still holds the client's storage");
+    // The old stack no longer reaches the view (Darling's choice).
+    NSTextStorage *later = newStorage(@"q");
+    [content setTextStorage:later];
+    [later release];
+    expect([clientView textStorage] == bareStorage, "leaving: a new storage in the old content storage does not reach the view");
     expect(storagesFreed == before + 1, "leaving: the view let go of the client's storage");
+    [content setTextStorage:nil];
+    expect(storagesFreed == before + 2, "leaving: the old content storage let go of the new one");
     [clientView release];
 }
 
@@ -218,6 +289,8 @@ int main(void)
             checkStack("notes shape (no -layoutManager, KVO)", [NotesContainer class], NO, YES);
             checkStack("notes shape with a preset storage", [NotesContainer class], YES, YES);
             checkStorageLifetime();
+            checkRetainedStorage();
+            checkSetTextContainer();
         }
     }
     printf(failures ? "%d failures\n" : "all passed\n", failures);
