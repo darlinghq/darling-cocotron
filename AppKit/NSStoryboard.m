@@ -206,6 +206,8 @@ static void setCurrentInstantiatingStoryboard(NSStoryboard *storyboard) {
     if (controller == nil)
         [NSException raise: NSInternalInconsistencyException
                     format: @"Storyboard scene %@ has no top-level controller", nibName];
+    if ([controller isKindOfClass: [NSWindowController class]])
+        [controller _installStoryboardContentViewController];
     return controller;
 }
 
