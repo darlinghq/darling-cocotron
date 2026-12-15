@@ -38,9 +38,8 @@ typedef NS_ENUM(NSUInteger, NSFetchedResultsChangeType) {
 @end
 
 // Fetches with its request, groups the result into sections by sectionNameKeyPath, and re-fetches
-// when its context changes. Not kept: the cache (cacheName is recorded only), and the
-// per-object and per-section change callbacks; the delegate gets controllerWillChangeContent: and
-// controllerDidChangeContent: around each re-fetch.
+// when a change touches its entity, and reports the difference to the delegate (willChange, objects, sections,
+// didChange). Not kept: the cache (cacheName is recorded only).
 @interface NSFetchedResultsController<ResultType : id<NSFetchRequestResult>> : NSObject {
     NSFetchRequest *_fetchRequest;
     NSManagedObjectContext *_context;
