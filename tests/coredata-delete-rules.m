@@ -127,6 +127,32 @@ int main(void) {
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
 
+        // one undo restores a deleted object with what the delete rules did to others, whatever group they ran in
+        for (int cascade = 0; cascade < 2; cascade++) {
+            context = makeContext(cascade ? NSCascadeDeleteRule : NSNullifyDeleteRule);
+            owner = seed(context, &items);
+            NSUndoManager *undoManager = [[[NSUndoManager alloc] init] autorelease];
+            [undoManager setGroupsByEvent: NO];
+            [context setUndoManager: undoManager];
+            [undoManager beginUndoGrouping];
+            [context deleteObject: owner];
+            [undoManager endUndoGrouping];   // the checkpoint processes the pending changes into this group
+            CHECK([owner isDeleted]);
+            for (NSManagedObject *item in items) CHECK(cascade ? [item isDeleted] : [item valueForKey: @"owner"] == nil);
+            CHECK([undoManager canUndo]);
+            [undoManager undo];
+            CHECK(![owner isDeleted]);
+            for (NSManagedObject *item in items) {
+                CHECK(![item isDeleted]);
+                CHECK([item valueForKey: @"owner"] == owner);
+            }
+            CHECK([[owner valueForKey: @"items"] count] == 2);
+            CHECK(![undoManager canUndo] && [undoManager canRedo]);
+            [undoManager redo];
+            CHECK([owner isDeleted]);
+            for (NSManagedObject *item in items) CHECK(cascade ? [item isDeleted] : [item valueForKey: @"owner"] == nil);
+        }
+
         // a save validates what it inserts
         context = makeContext(NSNullifyDeleteRule);
         NSManagedObject *strict = [NSEntityDescription insertNewObjectForEntityForName: @"Strict" inManagedObjectContext: context];
