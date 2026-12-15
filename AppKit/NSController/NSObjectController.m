@@ -225,12 +225,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setContent: (id) value {
     if (value != _content) {
         [self willChangeValueForKey: @"content"];
-        [self _selectionWillChange];
+        if (![self _holdsMultipleObjects])
+            [self _selectionWillChange];
 
         [_content release];
         _content = [value retain];
 
-        [self _selectionDidChange];
+        if (![self _holdsMultipleObjects])
+            [self _selectionDidChange];
         [self _contentWasSet];
         [self didChangeValueForKey: @"content"];
     } else {
