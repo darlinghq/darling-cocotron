@@ -6,7 +6,7 @@
 // cost a cycle per run-loop turn; the cycles in a row are capped at one chained cycle per outside request, as on macOS 26.1 (Mac probe X37).
 // macOS gives 1 draw for setNeedsDisplay: on itself inside drawRect:; ours may give 2, because the chained cycle redraws it
 // (not asserted). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2), (h). Checks that pass on master and only guard
-// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass; it passes on master). (j) fails on master too. (i): its first check (displayIfNeeded lays out) fails on master, whose displayIfNeeded never laid out; "not lost afterwards" passes there.
+// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass; it passes on master). (j) fails on master too. (i): its first check (displayIfNeeded lays out) fails on master, whose displayIfNeeded never laid out; "not lost afterwards" passes there. (b2) guards the !completed recovery; (k) guards the post-layout visibility check before draw.
 // Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would
 // then pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
 #import <AppKit/AppKit.h>
@@ -83,6 +83,14 @@ static void spin(NSTimeInterval seconds) {
 - (void)layout { self.layoutCalls++; [super layout]; if (!self.stop) [self setNeedsLayout:YES]; }
 @end
 
+// Orders its window out from -layout once, to check that drawing is skipped afterwards.
+@interface Hider : NSView
+@property BOOL armed;
+@end
+@implementation Hider
+- (void)layout { [super layout]; if (self.armed) { self.armed = NO; [self.window orderOut:nil]; } }
+@end
+
 // A window on screen and laid out, then a Forever view added to it: its own window, so no cycle count of an earlier check
 // carries over.
 static Forever *foreverInFreshWindow(NSWindow **windowOut, CGFloat x) {
@@ -146,6 +154,22 @@ int main(void) {
         spin(2.0);
         CHECK("layout requested after a failed pass gets a pass", target.layoutCalls > before && ![target needsLayout]);
 
+        // (b2) an unvisited sibling dirtied before a failed pass gets a pass without any new request (guards !completed recovery)
+        Counting *unvisited = [[Counting alloc] initWithFrame:NSMakeRect(250, 0, 40, 40)];
+        [content addSubview:unvisited];
+        spin(0.5);
+        int beforeUnvisited = unvisited.layoutCalls;
+        sibling.throwOnce = YES;
+        [sibling setNeedsLayout:YES];
+        [unvisited setNeedsLayout:YES];
+        [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
+        BOOL threwUnvisited = NO;
+        @try { [NSApp _displayAllWindowsIfNeeded]; } @catch (NSException *e) { threwUnvisited = YES; }
+        CHECK("the pass threw before the unvisited sibling", threwUnvisited && unvisited.layoutCalls == beforeUnvisited);
+        spin(2.0);
+        CHECK("unvisited sibling dirtied before a failed pass gets a pass without a new request", unvisited.layoutCalls > beforeUnvisited && ![unvisited needsLayout]);
+        [unvisited removeFromSuperview];
+
         // (c) a view that asks for a layout in every -layout is laid out twice in all and then not again, as on macOS 26.1 (X37)
         NSWindow *wc;
         Forever *fc = foreverInFreshWindow(&wc, 400);
@@ -191,7 +215,7 @@ int main(void) {
             [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
         [timer invalidate];
         printf("forever passes in 1 s with a 10 ms timer: %d, timer fires: %d\n", fg.layoutCalls, fires);
-        // the capped cycle still lays out once per wakeup; X37 gives 2 and then none; a cap that restarts at each wakeup, or a layout at each wakeup, costs about 5 per fire
+        // X37 gives 2 and then none; a cap that restarts at each wakeup, or a layout at each wakeup, costs about 5 per fire
         CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= 4);
         [wg orderOut:nil];
 
@@ -236,6 +260,43 @@ int main(void) {
         [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
         [window display];
         CHECK("display lays the window out before it returns", target.layoutCalls > before && ![target needsLayout]);
+
+        // (k) a -layout that orders the window out must not be followed by drawing in displayIfNeeded or display
+        NSWindow *wk = [[NSWindow alloc] initWithContentRect:NSMakeRect(600, 300, 200, 100) styleMask:NSWindowStyleMaskTitled
+                                                     backing:NSBackingStoreBuffered defer:NO];
+        NSView *ck = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+        Hider *hider = [[Hider alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+        Counting *ckDraw = [[Counting alloc] initWithFrame:NSMakeRect(60, 0, 50, 50)];
+        [ck addSubview:hider]; [ck addSubview:ckDraw];
+        [wk setContentView:ck];
+        [wk orderFront:nil];
+        spin(0.5);
+        int beforeKDraw = ckDraw.drawCalls;
+        hider.armed = YES;
+        [hider setNeedsLayout:YES];
+        [ckDraw setNeedsDisplay:YES];
+        [wk displayIfNeeded];
+        CHECK("displayIfNeeded skips drawing when -layout orders the window out", ![wk isVisible] && ckDraw.drawCalls == beforeKDraw);
+        [wk orderFront:nil];
+        spin(0.5);
+        CHECK("deferred draw after orderOut in -layout runs once the window is shown again", ckDraw.drawCalls > beforeKDraw);
+        beforeKDraw = ckDraw.drawCalls;
+        hider.armed = YES;
+        [hider setNeedsLayout:YES];
+        [ckDraw setNeedsDisplay:YES];
+        [wk display];
+        CHECK("display skips drawing when -layout orders the window out", ![wk isVisible] && ckDraw.drawCalls == beforeKDraw);
+        [wk orderFront:nil];
+        spin(0.5);
+        CHECK("deferred draw after orderOut in -display runs once the window is shown again", ckDraw.drawCalls > beforeKDraw);
+        [wk orderOut:nil];
+
+        // (j2) drawRect: inside an explicit [window display] requesting layout wakes up a follow-up pass without an event
+        before = target.layoutCalls;
+        drawer.armed = YES;
+        [window display];
+        spin(1.0);
+        CHECK("layout requested from drawRect: inside -display gets a pass without an event", target.layoutCalls > before && ![target needsLayout]);
 
         // (d) after a pass that throws every time and the cap on chained cycles is reached, a new request still gets a pass. Its own window,
         // so its cycle count starts at 0. The passes are run by hand (the run loop performer is cancelled each time), 2 of
