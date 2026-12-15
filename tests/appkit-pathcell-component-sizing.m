@@ -1,16 +1,18 @@
-// Regression test for NSPathComponentCell -cellSize -> -cellSizeForBounds:
-// delegation and NSPathCell -rectOfPathComponentCell:withFrame:inView:.
+// Regression test for NSTextFieldCell / NSPathComponentCell -cellSize ->
+// -cellSizeForBounds: delegation and NSPathCell -rectOfPathComponentCell:withFrame:inView:.
 //
 // Matches macOS 26.1 black-box behavior:
-//   1. -[NSPathComponentCell cellSize] calls -cellSizeForBounds: with
-//      {{0, 0}, {40000, 40000}}, so subclasses overriding only -cellSizeForBounds:
-//      drive both -cellSize and -[NSPathCell rectOfPathComponentCell:withFrame:inView:].
+//   1. -[NSTextFieldCell cellSize] (inherited by NSPathComponentCell, NSComboBoxCell,
+//      NSSearchFieldCell) calls -cellSizeForBounds: with {{0, 0}, {40000, 40000}}, so
+//      subclasses overriding only -cellSizeForBounds: drive both -cellSize and
+//      -[NSPathCell rectOfPathComponentCell:withFrame:inView:].
 //   2. Subclasses overriding -cellSize directly keep their -cellSize width without
 //      invoking -cellSizeForBounds:, and rect height follows frame.size.height.
 //   3. In NSPathStylePopUp, only the last component cell receives a non-zero rect
 //      (preceding cells return NSZeroRect and are not drawn).
 //   4. Stock NSPathComponentCell returns bounded width/height in -cellSizeForBounds:
-//      and unbounded height 40000 in -cellSize.
+//      and unbounded height 40000 in -cellSize; NSTextFieldCell, NSComboBoxCell, and
+//      NSSearchFieldCell clamp narrow/non-positive/NaN bounds and do not recurse.
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
@@ -76,6 +78,55 @@ static BOOL rectClose(NSRect a, NSRect b) {
     _boundsCalls++;
     NSSize sz = [super cellSizeForBounds: rect];
     return NSMakeSize(sz.width + 10.0, sz.height);
+}
+@end
+
+@interface BoundsOnlyTextFieldCell : NSTextFieldCell {
+    int _boundsCalls;
+    NSRect _lastBounds;
+}
+- (int) boundsCalls;
+- (NSRect) lastBounds;
+@end
+
+@implementation BoundsOnlyTextFieldCell
+- (int) boundsCalls { return _boundsCalls; }
+- (NSRect) lastBounds { return _lastBounds; }
+- (NSSize) cellSizeForBounds: (NSRect) rect {
+    _boundsCalls++;
+    _lastBounds = rect;
+    return NSMakeSize(123, 25);
+}
+@end
+
+@interface SuperCallingTextFieldCell : NSTextFieldCell {
+    int _boundsCalls;
+}
+- (int) boundsCalls;
+@end
+
+@implementation SuperCallingTextFieldCell
+- (int) boundsCalls { return _boundsCalls; }
+- (NSSize) cellSizeForBounds: (NSRect) rect {
+    _boundsCalls++;
+    NSSize sz = [super cellSizeForBounds: rect];
+    return NSMakeSize(sz.width + 6.0, sz.height);
+}
+@end
+
+@interface BoundsOnlyComboBoxCell : NSComboBoxCell
+@end
+@implementation BoundsOnlyComboBoxCell
+- (NSSize) cellSizeForBounds: (NSRect) rect {
+    return NSMakeSize(111, 26);
+}
+@end
+
+@interface BoundsOnlySearchFieldCell : NSSearchFieldCell
+@end
+@implementation BoundsOnlySearchFieldCell
+- (NSSize) cellSizeForBounds: (NSRect) rect {
+    return NSMakeSize(122, 22);
 }
 @end
 
@@ -288,6 +339,52 @@ int main(void) {
         [pc drawWithFrame: frame inView: nil];
         expect([nanCell drawCalls] == 0 && [negCell drawCalls] == 0 && [infCell drawCalls] == 0 && [okCell drawCalls] == 1,
                "Standard drawWithFrame: skips empty/sanitized cells and draws valid cells");
+
+        // (5) NSTextFieldCell subclass overriding ONLY -cellSizeForBounds: (macOS 26.1 X44b step 3)
+        BoundsOnlyTextFieldCell *btf = [[[BoundsOnlyTextFieldCell alloc] initTextCell: @"hello"] autorelease];
+        NSSize btfSz = [btf cellSize];
+        expect([btf boundsCalls] == 1 &&
+               rectClose([btf lastBounds], NSMakeRect(0, 0, 40000, 40000)) &&
+               fabs(btfSz.width - 123.0) < 0.5 && fabs(btfSz.height - 25.0) < 0.5,
+               "BoundsOnlyTextFieldCell -cellSize delegates to -cellSizeForBounds:{{0,0},{40000,40000}}");
+        [pc setPathStyle: NSPathStyleStandard];
+        [pc setPathComponentCells: [NSArray arrayWithObjects: (NSPathComponentCell *) btf, okCell, nil]];
+        NSRect btfR = [pc rectOfPathComponentCell: (NSPathComponentCell *) btf withFrame: frame inView: nil];
+        NSRect afterBtfR = [pc rectOfPathComponentCell: okCell withFrame: frame inView: nil];
+        expect(rectClose(btfR, NSMakeRect(0, 0, 123, 27)) && rectClose(afterBtfR, NSMakeRect(123, 0, 60, 27)),
+               "NSPathCell uses BoundsOnlyTextFieldCell -cellSizeForBounds: width without overlap");
+
+        // Super-calling NSTextFieldCell subclasses (wraps NO and YES) must not recurse, and
+        // negative/NaN bounds return NSZeroSize.
+        SuperCallingTextFieldCell *stf = [[[SuperCallingTextFieldCell alloc] initTextCell: @"Hello"] autorelease];
+        [stf setWraps: NO];
+        NSSize stfNoWrap = [stf cellSize];
+        NSSize stfZeroH = [stf cellSizeForBounds: NSMakeRect(0, 0, 200, 0)];
+        [stf setWraps: YES];
+        NSSize stfWrap = [stf cellSize];
+        NSSize stfBad = [stf cellSizeForBounds: NSMakeRect(0, 0, -5, NAN)];
+        expect([stf boundsCalls] == 4 && stfNoWrap.width > 6.0 && stfWrap.width > 6.0 &&
+               stfZeroH.width > 6.0 && fabs(stfZeroH.height) < 0.5 &&
+               fabs(stfBad.width - 6.0) < 0.5 && fabs(stfBad.height) < 0.5,
+               "NSTextFieldCell super -cellSizeForBounds: does not recurse (wraps NO/YES), clamps per-axis, and guards negative/NaN");
+
+        // NSComboBoxCell and NSSearchFieldCell clamp narrow/negative/NaN bounds and delegate -cellSize.
+        NSComboBoxCell *combo = [[[NSComboBoxCell alloc] initTextCell: @"Hello World"] autorelease];
+        NSSize comboNarrow = [combo cellSizeForBounds: NSMakeRect(0, 0, 20, 10)];
+        NSSize comboBad = [combo cellSizeForBounds: NSMakeRect(0, 0, -4, NAN)];
+        NSSearchFieldCell *search = [[[NSSearchFieldCell alloc] initTextCell: @"Hello World"] autorelease];
+        NSSize searchNarrow = [search cellSizeForBounds: NSMakeRect(0, 0, 20, 10)];
+        NSSize searchBad = [search cellSizeForBounds: NSMakeRect(0, 0, -4, NAN)];
+        BoundsOnlyComboBoxCell *bcombo = [[[BoundsOnlyComboBoxCell alloc] initTextCell: @"x"] autorelease];
+        BoundsOnlySearchFieldCell *bsearch = [[[BoundsOnlySearchFieldCell alloc] initTextCell: @"x"] autorelease];
+        expect(fabs(comboNarrow.width - 20.0) < 0.5 && fabs(comboNarrow.height - 10.0) < 0.5 &&
+               fabs(comboBad.width) < 0.5 && fabs(comboBad.height) < 0.5 &&
+               fabs([bcombo cellSize].width - 111.0) < 0.5,
+               "NSComboBoxCell clamps narrow/negative/NaN bounds and delegates -cellSize");
+        expect(fabs(searchNarrow.width - 20.0) < 0.5 && fabs(searchNarrow.height - 10.0) < 0.5 &&
+               fabs(searchBad.width) < 0.5 && fabs(searchBad.height) < 0.5 &&
+               fabs([bsearch cellSize].width - 122.0) < 0.5,
+               "NSSearchFieldCell clamps narrow/negative/NaN bounds and delegates -cellSize");
 
         [stock release];
         [dpc release];
