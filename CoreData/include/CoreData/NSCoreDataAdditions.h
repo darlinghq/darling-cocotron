@@ -163,7 +163,7 @@ typedef NS_ENUM(NSInteger, NSPersistentHistoryResultType) {
 
 // MARK: constants
 
-extern const double NSCoreDataVersionNumber;
+extern double NSCoreDataVersionNumber;
 extern NSString *const NSPersistentStoreURLKey;
 extern NSString *const NSPersistentStoreForceDestroyOption;
 extern NSString *const NSPersistentStoreUnlinkDestroyOption;
