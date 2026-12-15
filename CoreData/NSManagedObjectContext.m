@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <objc/message.h>
 #import "NSEntityDescription-Private.h"
 #import "NSSQLitePersistentStore.h"
 #import <CoreData/NSMergePolicy.h>
@@ -1167,38 +1168,55 @@ static void takeSnapshot(void *argument) {
     [self _requestProcessPendingChanges];
 }
 
-// Deleting applies the delete rules of the object's relationships (NSDeleteRule): no action leaves the relationship
-// alone, nullify clears it (and so the inverse), cascade deletes the destination objects too, and deny is checked by
-// the save (NSValidationRelationshipDeniedDeleteError while a destination that stays is left).
+// Deleting marks the object; the delete rules of its relationships (NSDeleteRule) are propagated by
+// processPendingChanges (so at save, or when called): no action leaves the relationship alone, nullify clears it (and
+// so the inverse), cascade deletes the destination objects too, and deny is checked by the save
+// (NSValidationRelationshipDeniedDeleteError while a destination that stays is left).
 - (void) deleteObject: (NSManagedObject *) object {
     if ([object managedObjectContext] != self)
         [NSException raise:NSInvalidArgumentException format:@"The object belongs to another context."];
     if ([_deletedObjects containsObject: object])
         return;
-    NSMutableArray *cascaded = [NSMutableArray array];
-    for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
-        id value = [object primitiveValueForKey: [relationship name]];
-        switch ([relationship deleteRule]) {
-        case NSNoActionDeleteRule:
-        case NSDenyDeleteRule:
-            break;
-        case NSCascadeDeleteRule:
-            if ([relationship isToMany])
-                [cascaded addObjectsFromArray: [value allObjects]];
-            else if (value != nil)
-                [cascaded addObject: value];
-            break;
-        case NSNullifyDeleteRule:
-            [object setValue:([relationship isToMany] ? (id)[NSSet set] : nil) forKey:[relationship name]];
-            break;
-        default:
-            [NSException raise:NSInvalidArgumentException format:@"Unsupported delete rule."];
+    [self _markDeleted:object];
+    [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+}
+
+// The delete rules of the objects deleted since the last processing, including the ones a cascade deletes in turn.
+// The destinations are read through -valueForKey:, which gives objects (the primitive values hold object ids).
+- (void) _propagateDeletes {
+    if (_mergingChanges)
+        return;
+    NSMutableSet *done = [NSMutableSet set];
+    for (;;) {
+        NSMutableArray *todo = [NSMutableArray array];
+        for (NSManagedObject *object in _pendingDeleted)
+            if (![done containsObject: object])
+                [todo addObject: object];
+        if ([todo count] == 0)
+            return;
+        for (NSManagedObject *object in todo) {
+            [done addObject: object];
+            for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
+                switch ([relationship deleteRule]) {
+                case NSNoActionDeleteRule:
+                case NSDenyDeleteRule:
+                    break;
+                case NSCascadeDeleteRule: {
+                    id value = [object valueForKey: [relationship name]];
+                    NSArray *destinations = [relationship isToMany] ? [value allObjects] : (value != nil ? [NSArray arrayWithObject: value] : nil);
+                    for (NSManagedObject *destination in destinations)
+                        [self deleteObject: destination];
+                    break;
+                }
+                case NSNullifyDeleteRule:
+                    [object setValue: ([relationship isToMany] ? (id) [NSSet set] : nil) forKey: [relationship name]];
+                    break;
+                default:
+                    [NSException raise:NSInvalidArgumentException format:@"Unsupported delete rule."];
+                }
+            }
         }
     }
-    [self _markDeleted:object];   // before the cascade, so that a cascade that comes back to the object stops
-    for (NSManagedObject *destination in cascaded)
-        [self deleteObject: destination];
-    [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
 }
 
 // The undo and redo of insertions and deletions (see -undo). Undoing an insertion forgets the
@@ -1370,6 +1388,7 @@ static void takeSnapshot(void *argument) {
 
 - (void) _processPendingChanges {
     _requestedProcessPendingChanges = NO;
+    [self _propagateDeletes];
     if ([_pendingInserted count] || [_pendingUpdated count] || [_pendingDeleted count] || [_pendingRefreshed count]) {
         NSDictionary *changes = _DarlingChangeNotificationInfo(_pendingInserted, _pendingUpdated, _pendingDeleted, _pendingRefreshed);
         [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects]; [_pendingRefreshed removeAllObjects];
@@ -1505,6 +1524,8 @@ static void takeSnapshot(void *argument) {
     [inserted minusSet: _deletedObjects];
     [updated minusSet: _deletedObjects];
     [updated minusSet: _insertedObjects];
+    if (![self _validateForSave: inserted error: error])
+        return NO;
 
     // Objects that were inserted and deleted again never existed for the parent.
     NSMutableSet *pushedDeletes = [NSMutableSet setWithSet: deleted];
@@ -1542,22 +1563,28 @@ static void takeSnapshot(void *argument) {
 // NSValidationMultipleErrorsError that lists them under NSDetailedErrorsKey.
 - (BOOL) _validateForSave: (NSSet *) inserted error: (NSError **) error {
     NSMutableArray *errors = [NSMutableArray array];
-    NSError *failure = nil;
+
+    // A validateFor... that says NO without an error still counts: a generic validation error stands for it.
+    void (^validate)(NSManagedObject *, SEL) = ^(NSManagedObject *object, SEL validation) {
+        NSError *failure = nil;
+        BOOL (*call)(id, SEL, NSError **) = (BOOL (*)(id, SEL, NSError **)) objc_msgSend;
+        if (call(object, validation, &failure))
+            return;
+        [errors addObject: failure != nil ? failure
+                                          : [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectValidationError
+                                                            userInfo: [NSDictionary dictionaryWithObject: object forKey: NSValidationObjectErrorKey]]];
+    };
 
     for (NSManagedObject *object in inserted)
-        if (![object validateForInsert: &failure] && failure != nil)
-            [errors addObject: failure];
-    for (NSManagedObject *object in _updatedObjects) {
-        if ([_insertedObjects containsObject: object] || [_deletedObjects containsObject: object])
-            continue;
-        failure = nil;
-        if (![object validateForUpdate: &failure] && failure != nil)
-            [errors addObject: failure];
-    }
+        validate(object, @selector(validateForInsert:));
+    for (NSManagedObject *object in _updatedObjects)
+        if (![_insertedObjects containsObject: object] && ![_deletedObjects containsObject: object])
+            validate(object, @selector(validateForUpdate:));
     for (NSManagedObject *object in _deletedObjects) {
         if ([_insertedObjects containsObject: object])
             continue;
-        if ((failure = [object _deniedDeleteFailure]) != nil)
+        NSError *failure = [object _deniedDeleteFailure];
+        if (failure != nil)
             [errors addObject: failure];
     }
     if ([errors count] == 0)

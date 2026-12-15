@@ -726,7 +726,7 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
 
         if ([relationship deleteRule] != NSDenyDeleteRule)
             continue;
-        id value = [self primitiveValueForKey: [relationship name]];
+        id value = [self valueForKey: [relationship name]];   // objects; the primitive values hold object ids
         NSArray *destinations = [relationship isToMany] ? [value allObjects] : (value != nil ? [NSArray arrayWithObject: value] : nil);
         for (NSManagedObject *destination in destinations)
             if (![destination isDeleted])
