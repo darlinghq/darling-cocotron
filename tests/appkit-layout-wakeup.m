@@ -67,6 +67,7 @@ static void spin(NSTimeInterval seconds) {
 @implementation Sibling
 - (void)layout {
     [super layout];
+    if (self.throwAlways) [self setNeedsLayout:YES];   // in-cycle, so the next cycle is a chained one
     if (self.throwAlways) @throw [NSException exceptionWithName:@"LayoutTest" reason:@"always" userInfo:nil];
     if (self.throwOnce) { self.throwOnce = NO; @throw [NSException exceptionWithName:@"LayoutTest" reason:@"once" userInfo:nil]; }
     if (self.armed) { self.armed = NO; [self.target setNeedsLayout:YES]; }
@@ -234,9 +235,10 @@ int main(void) {
         spin(1.0);
         before = target2.layoutCalls;
         sibling2.throwAlways = YES;
-        // the first throwing cycle is chained, the second is the capped one and must end with the flag clear.
+        // The first call follows an outside request and is the chained one; the sibling asks for its own layout again from
+        // inside it, so the second call needs no outside request and is the capped one: it must end with the flag clear.
+        [sibling2 setNeedsLayout:YES];
         for (int i = 0; i < 2; ++i) {
-            [sibling2 setNeedsLayout:YES];
             [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
             @try { [NSApp _displayAllWindowsIfNeeded]; } @catch (NSException *e) {}
         }
