@@ -1,0 +1,117 @@
+// Copyright (C) 2026 Lubos Dolezel
+// A layout requested while a layout/display pass runs must get a pass of its own, without an event: the window's
+// wakeup is only queued on the NO to YES change of viewsNeedDisplay, and a request made during the pass finds the flag
+// already YES, and the end of displayIfNeeded then clears it. An exception in the pass leaves the flag YES for good.
+// Wakeups requested from inside the pass are bounded: a view that asks for a layout in every -layout cannot spin forever.
+// Expected on macOS: all PASS (a view laid out after setNeedsLayout: without any event).
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+@interface NSApplication (Test)
+- (void)_displayAllWindowsIfNeeded;
+@end
+
+static int failures;
+#define CHECK(name, cond) do { if (cond) printf("PASS %s\n", name); else { printf("FAIL %s\n", name); ++failures; } fflush(stdout); } while (0)
+
+static void spin(NSTimeInterval seconds) {
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+}
+
+@interface Counting : NSView
+@property int layoutCalls;
+@end
+@implementation Counting
+- (void)layout { self.layoutCalls++; [super layout]; }
+@end
+
+// Asks a layout of `target` from its drawRect:, once.
+@interface Drawer : NSView
+@property (assign) NSView *target;
+@property BOOL armed;
+@end
+@implementation Drawer
+- (void)drawRect:(NSRect)rect {
+    if (self.armed) { self.armed = NO; [self.target setNeedsLayout:YES]; }
+}
+@end
+
+// Asks a layout of `target` (laid out earlier in the same pass) from its -layout, once; or throws once.
+@interface Sibling : NSView
+@property (assign) NSView *target;
+@property BOOL armed, throwOnce;
+@end
+@implementation Sibling
+- (void)layout {
+    [super layout];
+    if (self.throwOnce) { self.throwOnce = NO; @throw [NSException exceptionWithName:@"LayoutTest" reason:@"once" userInfo:nil]; }
+    if (self.armed) { self.armed = NO; [self.target setNeedsLayout:YES]; }
+}
+@end
+
+// Asks a layout of itself in every -layout.
+@interface Forever : NSView
+@property int layoutCalls;
+@end
+@implementation Forever
+- (void)layout { self.layoutCalls++; [super layout]; [self setNeedsLayout:YES]; }
+@end
+
+int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
+                                                          backing:NSBackingStoreBuffered defer:NO];
+        NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+        Counting *target = [[Counting alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        Drawer *drawer = [[Drawer alloc] initWithFrame:NSMakeRect(100, 0, 100, 100)];
+        Sibling *sibling = [[Sibling alloc] initWithFrame:NSMakeRect(200, 0, 50, 50)];
+        Forever *forever = [[Forever alloc] initWithFrame:NSMakeRect(200, 100, 50, 50)];
+        drawer.target = target; sibling.target = target;
+        // the sibling comes after the target, so its request reaches a view the pass has already laid out
+        [content addSubview:target]; [content addSubview:drawer]; [content addSubview:sibling];
+        [window setContentView:content];
+        [window orderFront:nil];
+        spin(1.0);
+        CHECK("window visible", [window isVisible]);
+        CHECK("initial pass laid the target out", target.layoutCalls >= 1 && ![target needsLayout]);
+
+        // (a1) a request made from drawRect:
+        int before = target.layoutCalls;
+        drawer.armed = YES;
+        [drawer setNeedsDisplay:YES];
+        spin(2.0);
+        CHECK("drawRect: was called", !drawer.armed);
+        CHECK("layout requested from drawRect: gets a pass without an event", target.layoutCalls > before && ![target needsLayout]);
+
+        // (a2) a request made from a later sibling's -layout in the same pass
+        before = target.layoutCalls;
+        sibling.armed = YES;
+        [sibling setNeedsLayout:YES];
+        spin(2.0);
+        CHECK("sibling -layout ran", !sibling.armed);
+        CHECK("layout requested from a sibling -layout gets a pass without an event", target.layoutCalls > before && ![target needsLayout]);
+
+        // (b) an exception in the pass must not leave the window unable to queue a pass. The performer that
+        // the run loop would have fired is taken out and the pass is run by hand under @try.
+        before = target.layoutCalls;
+        sibling.throwOnce = YES;
+        [sibling setNeedsLayout:YES];
+        [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
+        BOOL threw = NO;
+        @try { [NSApp _displayAllWindowsIfNeeded]; } @catch (NSException *e) { threw = YES; }
+        CHECK("the pass threw", threw);
+        [target setNeedsLayout:YES];
+        spin(2.0);
+        CHECK("layout requested after a failed pass gets a pass", target.layoutCalls > before && ![target needsLayout]);
+
+        // (c) a view that asks for a layout in every -layout is laid out a bounded number of times
+        [content addSubview:forever];
+        spin(2.0);
+        CHECK("layout feedback loop is bounded", forever.layoutCalls >= 1 && forever.layoutCalls <= 30);
+    }
+    printf(failures ? "FAILED\n" : "ALL-PASS\n");
+    return failures ? 1 : 0;
+}
