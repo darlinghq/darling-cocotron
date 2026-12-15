@@ -570,6 +570,13 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     return [self drawsBackground] && [NS_EXTRA(NSTextView, self)->_backgroundColor alphaComponent] >= 1.0;
 }
 
+// Private, no argument (v16@0:8). Black-box observation on macOS 26.1 (tier 2, probe P41): implemented on NSTextView and
+// not on its superclasses; it sends the public -setNeedsLayout: with YES, once. Apple Notes sends it from a main-queue block.
+// Test: tests/appkit-textview-private-set-needs-layout.m
+- (void) _setNeedsLayout {
+    [self setNeedsLayout: YES];
+}
+
 - (BOOL) acceptsFirstResponder {
     return YES;
 }
