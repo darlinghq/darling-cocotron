@@ -3337,7 +3337,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) displayIfNeeded {
-    // Like AppKit's, a display lays the window out before it draws.
+    // A display lays the window out before it draws (unverified on macOS; Mac probe X38 pending).
     [self _layoutAndDisplayIfNeeded];
 }
 

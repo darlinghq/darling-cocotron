@@ -6,7 +6,7 @@
 // cost a cycle per run-loop turn; the cycles in a row are capped at one chained cycle per outside request, as on macOS 26.1 (Mac probe X37).
 // macOS gives 1 draw for setNeedsDisplay: on itself inside drawRect:; ours may give 2, because the chained cycle redraws it
 // (not asserted). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2), (h). Checks that pass on master and only guard
-// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass; it passes on master). (i) passes on master too: it guards displayIfNeeded laying out.
+// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass; it passes on master). (i): its first check (displayIfNeeded lays out) fails on master, whose displayIfNeeded never laid out; "not lost afterwards" passes there.
 // Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would
 // then pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
 #import <AppKit/AppKit.h>
@@ -221,7 +221,7 @@ int main(void) {
         CHECK("its in-cycle request gets a pass", other.layoutCalls > beforeOther && ![other needsLayout]);
         [wh orderOut:nil];
 
-        // (i) a display called directly, before any run-loop turn, lays out before it draws (as on macOS)
+        // (i) a display called directly, before any run-loop turn, lays out before it draws (unverified on macOS; Mac probe X38 pending)
         before = target.layoutCalls;
         [target setNeedsLayout:YES];
         [window displayIfNeeded];
