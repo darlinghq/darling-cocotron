@@ -187,6 +187,30 @@ int main(void) {
         [outliving endUndoGrouping];
         [outliving release];
 
+        // the undo manager checkpoints inside a change of a to-many relationship (its undo registration), with a delete
+        // pending: the delete rules must wait until the change has returned, and the inverse sets stay right. Run it with
+        // MallocScribble=1 to make a use of freed memory show.
+        for (int round = 0; round < 3; round++) {
+            context = makeContext(round == 0 ? NSNullifyDeleteRule : (round == 1 ? NSCascadeDeleteRule : NSNoActionDeleteRule));
+            NSUndoManager *live = [[[NSUndoManager alloc] init] autorelease];
+            [live setGroupsByEvent: round == 2];   // an explicit group, and the group that an event opens
+            [context setUndoManager: live];
+            if (round != 2) [live beginUndoGrouping];
+            owner = seed(context, &items);
+            NSManagedObject *other = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
+            NSManagedObject *spare = [NSEntityDescription insertNewObjectForEntityForName: @"Item" inManagedObjectContext: context];
+            [context deleteObject: [items objectAtIndex: 0]];   // a pending delete
+            [spare setValue: owner forKey: @"owner"];            // to-one change: the inverse set of owner grows
+            [[owner mutableSetValueForKey: @"items"] addObject: [items objectAtIndex: 1]];
+            [spare setValue: other forKey: @"owner"];            // moves it: owner's set shrinks, other's grows
+            CHECK([[other valueForKey: @"items"] containsObject: spare]);
+            CHECK(![[owner valueForKey: @"items"] containsObject: spare]);
+            CHECK([[owner valueForKey: @"items"] containsObject: [items objectAtIndex: 1]]);
+            if (round != 2) [live endUndoGrouping];
+            [context processPendingChanges];
+            CHECK([[items objectAtIndex: 0] isDeleted]);
+        }
+
         // a save validates what it inserts
         context = makeContext(NSNullifyDeleteRule);
         NSManagedObject *strict = [NSEntityDescription insertNewObjectForEntityForName: @"Strict" inManagedObjectContext: context];
