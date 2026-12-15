@@ -2005,6 +2005,9 @@ static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
 // View currently calling -setNeedsLayout:YES from applyFrame so -setNeedsLayout: does not re-trigger
 // layoutInputsChanged for that view (applyFrame itself decides whether the resize is a layout input).
 static __thread NSView *applyFrameNeedsLayoutView;
+// Tracks whether displayRectIgnoringOpacity: already recorded narrow damage so -_lockFocusInContext: only marks
+// visibleRect dirty for direct lockFocus callers.
+static __thread BOOL lockFocusDamageTracked;
 
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
@@ -3901,6 +3904,11 @@ static NSView *viewBeingPrinted = nil;
     if (context == windowContext) {
         CGContextSetCTM(graphicsPort, [self transformToWindow]);
         CGContextClipToRect(graphicsPort, [self visibleRect]);
+        if (!lockFocusDamageTracked) {
+            NSRect windowDirty = [self convertRect: [self visibleRect] toView: nil];
+            if (!NSIsEmptyRect(windowDirty))
+                [_window dirtyRect: windowDirty];
+        }
     } else {
         CGAffineTransform transform = CGAffineTransformIdentity;
         if (viewBeingPrinted != nil) {
@@ -4257,12 +4265,23 @@ display_subviews:
     if ([self canDraw]) {
         // This view must be locked/unlocked prior to drawing subviews otherwise
         // gState changes may affect subviews.
-        [self lockFocus];
+        BOOL previousDamageTracked = lockFocusDamageTracked;
+        lockFocusDamageTracked = YES;
+        @try {
+            [self lockFocus];
+        } @finally {
+            lockFocusDamageTracked = previousDamageTracked;
+        }
 
         NSGraphicsContext *context = [NSGraphicsContext currentContext];
         CGContextRef graphicsPort = [context graphicsPort];
 
         shouldFlush = [context isDrawingToScreen];
+        if (shouldFlush && context == [_window graphicsContext]) {
+            NSRect windowDirty = [self convertRect: rect toView: nil];
+            if (!NSIsEmptyRect(windowDirty))
+                [_window dirtyRect: windowDirty];
+        }
 
         CGContextClipToRect(graphicsPort, rect);
 
@@ -4316,7 +4335,13 @@ display_subviews:
         releaseSubviewSnapshot(&snapshot);
 
         if (anySubviewShowsFocusRing(self)) {
-            [self lockFocus];
+            BOOL previousDamageTracked = lockFocusDamageTracked;
+            lockFocusDamageTracked = YES;
+            @try {
+                [self lockFocus];
+            } @finally {
+                lockFocusDamageTracked = previousDamageTracked;
+            }
             CGContextRef port = [[NSGraphicsContext currentContext] graphicsPort];
 
             CGContextClipToRect(port, rect);
