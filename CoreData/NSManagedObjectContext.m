@@ -664,7 +664,22 @@ static void takeSnapshot(void *argument) {
 // Only the delete rules are propagated (they register undo actions, which belong in the closing group); the
 // change notification is left to the end of the event, a save or processPendingChanges, so a checkpoint posts nothing.
 - (void) _undoManagerCheckpoint: (NSNotification *) note {
+    if (_mutationDepth > 0) {
+        _deferredCheckpoint = YES;   // inside a change of a value: run when it has returned
+        return;
+    }
     [self _propagateDeletes];
+}
+
+- (void) _beginMutation {
+    _mutationDepth++;
+}
+
+- (void) _endMutation {
+    if (--_mutationDepth == 0 && _deferredCheckpoint) {
+        _deferredCheckpoint = NO;
+        [self _propagateDeletes];
+    }
 }
 
 - (void) setRetainsRegisteredObjects: (BOOL) value {
@@ -1201,8 +1216,13 @@ static void takeSnapshot(void *argument) {
         [NSException raise:NSInvalidArgumentException format:@"The object belongs to another context."];
     if ([_deletedObjects containsObject: object])
         return;
-    [self _markDeleted:object];
-    [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+    _mutationDepth++;
+    @try {
+        [self _markDeleted:object];
+        [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+    } @finally {
+        [self _endMutation];
+    }
 }
 
 // The delete rules of the objects deleted since the last processing, including the ones a cascade deletes in turn.
