@@ -159,10 +159,10 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
 - (void)_prepareAccessors {
     Class managedClass = NSClassFromString([self managedObjectClassName]);
     // A class that is not there (a model compiled for Swift names its classes by module, as XcodeCloudKit.BuildEntity)
-    // gets plain NSManagedObjects, as +insertNewObjectForEntityForName:inManagedObjectContext: already makes them; the
-    // properties are then reached by key.
+    // gets plain NSManagedObjects, as -[NSManagedObject initWithObjectID:managedObjectContext:] makes them: the entity
+    // is prepared exactly as for the class name NSManagedObject.
     if (!managedClass)
-        return;
+        managedClass = [NSManagedObject class];
     if (![managedClass isSubclassOfClass:[NSManagedObject class]])
         [NSException raise:NSInvalidArgumentException format:@"The managed class must exist and inherit NSManagedObject."];
     @synchronized(managedClass) {
