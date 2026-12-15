@@ -43,6 +43,8 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
 - (NSArray *) _arrangedList;
 - (CGFloat) _lengthOfSubview: (NSView *) view;
 - (void) _restoreDividerPositions;
+- (NSString *) _currentArrangement;
+- (void) _recordArrangement;
 - (CGFloat) _leadingEdgeOfDividerAtIndex: (NSUInteger) index;
 - (void) _getRoomStart: (CGFloat *) start length0: (CGFloat *) length0 length1: (CGFloat *) length1 aroundDividerAtIndex: (NSInteger) index;
 @end
@@ -140,6 +142,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
     [NS_EXTRA(NSSplitView, self)->_autosaveName release];
     [NS_EXTRA(NSSplitView, self)->_explicitArranged release];
     [NS_EXTRA(NSSplitView, self)->_dividerColorOverride release];
+    [NS_EXTRA(NSSplitView, self)->_arrangement release];
     NS_EXTRA_FREE(NSSplitView, self);
     [super dealloc];
 }
@@ -534,8 +537,26 @@ static const char preferredLengthKey;
     [self _postNoteWillResize];
 
     [self _adjustSubviewLengths];
+    [self _recordArrangement];
     [self setNeedsDisplay: YES];
     [self _postNoteDidResize];
+}
+
+// What -layout compares: the size of the split view, the divider thickness and the frame and collapsed state of every
+// arranged subview.
+- (NSString *) _currentArrangement {
+    NSMutableString *result = [NSMutableString stringWithFormat: @"%@|%g", NSStringFromSize([self bounds].size), [self dividerThickness]];
+
+    for (NSView *subview in [self _arrangedList])
+        [result appendFormat: @"|%@%d", NSStringFromRect([subview frame]), (int) [self isSubviewCollapsed: subview]];
+    return result;
+}
+
+- (void) _recordArrangement {
+    NSString *current = [self _currentArrangement];
+
+    [NS_EXTRA(NSSplitView, self)->_arrangement release];
+    NS_EXTRA(NSSplitView, self)->_arrangement = [current retain];
 }
 
 // The thicknesses of the divider styles, as macOS 10.14.4 and 26.7.3 report
@@ -942,14 +963,29 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
     [super updateConstraints];
 }
 
-// A split view that arranges its subviews by frame fits them to its size in every layout pass, in proportion to
+// A split view that arranges its subviews by frame fits them to its size in a layout pass, in proportion to
 // the lengths they have (macOS 10.14.4 and 26.7.3: panes added with other sizes fill the split view at the first pass,
 // and panes whose frames the application changed are fitted again at the next one). One that arranges them by
-// constraints leaves that to the solver. Test: tests/appkit-splitview-plain-pane.m
+// constraints leaves that to the solver.
+//
+// QUIRK: it fits only when the arrangement changed since the split view last arranged the panes itself (a pane frame
+// changed from outside, or the split view resized or its divider changed thickness); a pass over an unchanged arrangement neither calls adjustSubviews nor
+// posts the resize notifications, even when the panes do not fill the split view. Not documented. Evidence: black-box
+// probe x35-split-layout-adjust.m on macOS 26.1 (tier 2): 5 passes over fitting panes call adjustSubviews 0 times, 5
+// passes after the application set a pane width call it once each, and zero-width panes stay unfitted. The probe never
+// resized the split view or changed the divider; those two are by analogy (a resize records in
+// -resizeSubviewsWithOldSize:), not observed. A subclass whose
+// adjustSubviews rearranges the panes (Xcode's DVTSplitView) would otherwise be called again by every pass.
+// Tests: tests/appkit-splitview-plain-pane.m, tests/appkit-splitview-layout-adjusts-only-when-changed.m
 - (void) layout {
     [super layout];
-    if (objc_getAssociatedObject(self, &arrangedConstraintsKey) == nil)
-        [self adjustSubviews];
+    if (objc_getAssociatedObject(self, &arrangedConstraintsKey) != nil)
+        return;
+    if ([[self _currentArrangement] isEqualToString: NS_EXTRA(NSSplitView, self)->_arrangement])
+        return;
+    [self adjustSubviews];
+    // An adjustSubviews override may arrange the panes itself, after or instead of super
+    [self _recordArrangement];
 }
 
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
@@ -974,6 +1010,8 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
         // Apple docs say just call adjustSubviews
         [self adjustSubviews];
     }
+    // The delegate arranged the panes itself; -layout must not undo that
+    [self _recordArrangement];
 }
 
 - (NSRect) dividerRectAtIndex: (unsigned) index {
@@ -1412,6 +1450,7 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
         }
     }
 
+    [self _recordArrangement];
     [self _recordPreferredLengths];
     [self setNeedsDisplay: YES];
     [self _autosaveSubviewLayoutIfNecessary];
