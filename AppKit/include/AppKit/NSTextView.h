@@ -265,6 +265,14 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 - (void) orderFrontListPanel: (nullable id) sender;
 - (void) orderFrontTablePanel: (nullable id) sender;
 
+// Writing direction commands
+- (void) makeBaseWritingDirectionNatural: (nullable id) sender;
+- (void) makeBaseWritingDirectionLeftToRight: (nullable id) sender;
+- (void) makeBaseWritingDirectionRightToLeft: (nullable id) sender;
+- (void) makeTextWritingDirectionNatural: (nullable id) sender;
+- (void) makeTextWritingDirectionLeftToRight: (nullable id) sender;
+- (void) makeTextWritingDirectionRightToLeft: (nullable id) sender;
+
 // Override points
 - (void) drawViewBackgroundInRect: (NSRect) rect;
 - (void) updateDragTypeRegistration;
