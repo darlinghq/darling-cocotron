@@ -3337,8 +3337,14 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) displayIfNeeded {
-    // A display lays the window out before it draws (unverified on macOS; Mac probe X38 pending).
+    // A display lays the window out before it draws (macOS 26.1, Mac probe X38).
     [self _layoutAndDisplayIfNeeded];
+}
+
+// The window's layout phase: the fit to its constraints, then the view tree.
+- (void) _layoutPhase {
+    [self _fitContentSizeToConstraints];
+    [_backgroundView layoutSubtreeIfNeeded];
 }
 
 - (void) _displayViews {
@@ -3431,8 +3437,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (!limited)
         [self setViewsNeedDisplay: NO];
     @try {
-        [self _fitContentSizeToConstraints];
-        [_backgroundView layoutSubtreeIfNeeded];
+        [self _layoutPhase];
         [self _displayViews];
         completed = YES;
     } @finally {
@@ -3464,6 +3469,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         // If we were asked to display and weren't visible, mark it for display
         [_backgroundView setNeedsDisplay: YES];
         return;
+    }
+    // Lays out first, as the cycle does (macOS 26.1, Mac probe X38: -layout runs inside -display); a call from inside a cycle
+    // (setFrame:display: in the fit) leaves that to the cycle.
+    if (![self isMiniaturized] && !NS_EXTRA(NSWindow, self)->_inDisplayCycle) {
+        NS_EXTRA(NSWindow, self)->_inDisplayCycle = YES;
+        @try {
+            [self _layoutPhase];
+        } @finally {
+            NS_EXTRA(NSWindow, self)->_inDisplayCycle = NO;
+        }
     }
     {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
