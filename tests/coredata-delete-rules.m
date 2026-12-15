@@ -18,7 +18,7 @@ static int failures;
 
 static NSManagedObjectContext *makeContext(NSDeleteRule rule) {
     NSAttributeDescription *label = [[[NSAttributeDescription alloc] init] autorelease];
-    [label setName: @"label"]; [label setAttributeType: NSStringAttributeType]; [label setOptional: YES];
+    [label setName: @"label"]; [label setAttributeType: NSStringAttributeType];   // optional by default
     NSAttributeDescription *required = [[[NSAttributeDescription alloc] init] autorelease];
     [required setName: @"required"]; [required setAttributeType: NSStringAttributeType]; [required setOptional: NO];
     NSEntityDescription *owner = [[[NSEntityDescription alloc] init] autorelease];
@@ -27,10 +27,10 @@ static NSManagedObjectContext *makeContext(NSDeleteRule rule) {
     [item setName: @"Item"];
     NSRelationshipDescription *items = [[[NSRelationshipDescription alloc] init] autorelease];
     [items setName: @"items"]; [items setDestinationEntity: item]; [items setMinCount: 0]; [items setMaxCount: 0];
-    [items setOptional: YES]; [items setDeleteRule: rule];
+    [items setDeleteRule: rule];
     NSRelationshipDescription *itemOwner = [[[NSRelationshipDescription alloc] init] autorelease];
     [itemOwner setName: @"owner"]; [itemOwner setDestinationEntity: owner]; [itemOwner setMinCount: 0]; [itemOwner setMaxCount: 1];
-    [itemOwner setOptional: YES]; [itemOwner setDeleteRule: NSNullifyDeleteRule];
+    [itemOwner setDeleteRule: NSNullifyDeleteRule];
     [items setInverseRelationship: itemOwner]; [itemOwner setInverseRelationship: items];
     [owner setProperties: @[label, items]];
     [item setProperties: @[label, itemOwner]];
@@ -83,6 +83,10 @@ int main(void) {
         NSManagedObjectContext *context;
         NSManagedObject *owner;
 
+        // the documented defaults: a property is optional
+        CHECK([[[[NSAttributeDescription alloc] init] autorelease] isOptional]);
+        CHECK([[[[NSRelationshipDescription alloc] init] autorelease] isOptional]);
+
         // nullify: the items stay and lose their owner
         context = makeContext(NSNullifyDeleteRule);
         owner = seed(context, &items);
@@ -95,6 +99,8 @@ int main(void) {
         context = makeContext(NSCascadeDeleteRule);
         owner = seed(context, &items);
         [context deleteObject: owner];
+        for (NSManagedObject *item in items) CHECK(![item isDeleted]);   // propagated by processPendingChanges, not by deleteObject:
+        [context processPendingChanges];
         for (NSManagedObject *item in items) CHECK([item isDeleted]);
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
@@ -103,6 +109,7 @@ int main(void) {
         context = makeContext(NSNoActionDeleteRule);
         owner = seed(context, &items);
         [context deleteObject: owner];
+        [context processPendingChanges];
         for (NSManagedObject *item in items) CHECK(![item isDeleted]);
         CHECK([context save: &error]);
         CHECK(countOf(context, @"Owner") == 0);
