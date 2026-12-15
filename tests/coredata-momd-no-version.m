@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // Opening a compiled model package whose VersionInfo.plist has no NSManagedObjectModel_CurrentVersionName,
 // as momc writes it for a model of one version (XcodeCloudKit's XcodeCloudCoreDataModel.momd has this

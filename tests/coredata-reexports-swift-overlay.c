@@ -1,10 +1,8 @@
-/*
- * Copyright (C) 2026 Lubos Dolezel
- *
- * CoreData.framework re-exports /usr/lib/swift/libswiftCoreData.dylib, so a symbol of the Swift
- * CoreData overlay resolves when looked up through the CoreData image, and loading CoreData
- * loads the overlay image. Run in the x86_64 and arm64 guests alike.
- */
+// SPDX-License-Identifier: MIT
+//
+// CoreData.framework re-exports /usr/lib/swift/libswiftCoreData.dylib, so a symbol of the Swift
+// CoreData overlay resolves when looked up through the CoreData image, and loading CoreData
+// loads the overlay image. Run in the x86_64 and arm64 guests alike.
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>

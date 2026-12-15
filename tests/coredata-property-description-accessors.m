@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // NSPropertyDescription userInfo, validationPredicates, validationWarnings, setUserInfo: and
 // setValidationPredicates:withValidationWarnings:, from the documented contract:

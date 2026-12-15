@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // NSEntityDescription setSubentities:, subentities, subentitiesByName and superentity, from the
 // documented contract:

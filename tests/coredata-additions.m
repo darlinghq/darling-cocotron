@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // The classes CoreData gained for the clients of macOS CoreData (public API, from its documentation): the state each holds,
 // the requests' types, the defaults of the migration policy, and the honest failures of what Darling has no service
@@ -9,6 +9,7 @@
 #import <CoreData/CoreData.h>
 #include <stdio.h>
 
+extern NSString *const _NSManagedObjectContextObjectsDidChangePrivateNotification;
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
@@ -92,7 +93,41 @@ int main(void) {
         CHECK([fm fileExistsAtPath: [b stringByAppendingString: @"-wal"]]);
         CHECK([psc destroyPersistentStoreAtURL: [NSURL fileURLWithPath: a] withType: NSSQLiteStoreType options: nil error: &error]);
         CHECK(![fm fileExistsAtPath: a] && ![fm fileExistsAtPath: [a stringByAppendingString: @"-wal"]]);
+        // the same file as source and destination is refused and kept
+        error = nil;
+        CHECK(![psc replacePersistentStoreAtURL: [NSURL fileURLWithPath: b] destinationOptions: nil
+                withPersistentStoreFromURL: [NSURL fileURLWithPath: b] sourceOptions: nil storeType: NSSQLiteStoreType error: &error] && error != nil);
+        CHECK([fm fileExistsAtPath: b]);
+        // a directory at the store's path is not removed
+        NSString *folder = [dir stringByAppendingPathComponent: @"folder.sqlite"];
+        [fm createDirectoryAtPath: folder withIntermediateDirectories: YES attributes: nil error: NULL];
+        [@"keep" writeToFile: [folder stringByAppendingPathComponent: @"f"] atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        error = nil;
+        CHECK(![psc destroyPersistentStoreAtURL: [NSURL fileURLWithPath: folder] withType: NSSQLiteStoreType options: nil error: &error] && error != nil);
+        CHECK([fm fileExistsAtPath: [folder stringByAppendingPathComponent: @"f"]]);
+        // destroying a store that is added removes it from the coordinator first
+        NSError *addError = nil;
+        NSString *c = [dir stringByAppendingPathComponent: @"c.sqlite"];
+        NSPersistentStore *added = [psc addPersistentStoreWithType: NSSQLiteStoreType configuration: nil URL: [NSURL fileURLWithPath: c]
+                                                           options: nil error: &addError];
+        CHECK(added != nil);
+        if (added != nil) {
+            CHECK([[psc persistentStores] count] == 1);
+            CHECK([psc destroyPersistentStoreAtURL: [NSURL fileURLWithPath: c] withType: NSSQLiteStoreType options: nil error: &error]);
+            CHECK([[psc persistentStores] count] == 0 && ![fm fileExistsAtPath: c]);
+        }
         [fm removeItemAtPath: dir error: NULL];
+
+        // values observed on macOS 26.1 (X24)
+        CHECK([_NSManagedObjectContextObjectsDidChangePrivateNotification isEqual: @"_NSObjectsChangedInManagingContextPrivateNotification"]);
+        CHECK([NSXPCStoreType isEqual: @"NSXPCStore"] && NSCoreDataVersionNumber == 1522.1);
+        CHECK([NSStoreTypeKey isEqual: @"NSStoreType"] && [NSStoreUUIDKey isEqual: @"NSStoreUUID"]);
+        CHECK([NSSQLiteStoreType isEqual: @"SQLite"] && [NSInMemoryStoreType isEqual: @"InMemory"] && [NSBinaryStoreType isEqual: @"Binary"]);
+        CHECK([NSPersistentStoreRemoteChangeNotificationPostOptionKey isEqual: @"NSPersistentStoreRemoteChangeNotificationOptionKey"]);
+        CHECK([NSPersistentStoreRemoteChangeNotification isEqual: @"NSPersistentStoreRemoteChangeNotification"]);
+        CHECK([NSPersistentHistoryTrackingKey isEqual: @"NSPersistentHistoryTrackingKey"]);
+        CHECK([NSManagedObjectContextDidSaveObjectIDsNotification isEqual: @"NSManagedObjectContextDidSaveObjectIDsNotification"]);
+        CHECK([NSManagedObjectContextDidMergeChangesObjectIDsNotification isEqual: @"NSManagedObjectContextDidMergeChangesObjectIDsNotification"]);
     }
     if (failures == 0) puts("PASS");
     return failures;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // Every export of macOS CoreData that the clients of the dyld shared cache bind (a census taken in a guest with
 // dyld's verbose output; 243 names, the metaclasses are implied by the classes) resolves in Darling's CoreData image

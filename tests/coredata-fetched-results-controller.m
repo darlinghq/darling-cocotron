@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 //
 // NSFetchedResultsController (class and delegate protocol from the public documentation) over an
 // in-memory store, and the fetch index descriptions of an entity. Documented: sections are the values
@@ -18,11 +18,23 @@ static int failures;
 @interface Watcher : NSObject <NSFetchedResultsControllerDelegate> {
 @public
     int will, did;
+    NSMutableArray *log;
 }
 @end
 @implementation Watcher
-- (void) controllerWillChangeContent: (NSFetchedResultsController *) c { will++; }
-- (void) controllerDidChangeContent: (NSFetchedResultsController *) c { did++; }
+- (id) init { if ((self = [super init])) log = [[NSMutableArray alloc] init]; return self; }
+- (void) controllerWillChangeContent: (NSFetchedResultsController *) c { will++; [log addObject: @"will"]; }
+- (void) controllerDidChangeContent: (NSFetchedResultsController *) c { did++; [log addObject: @"did"]; }
+- (void) controller: (NSFetchedResultsController *) c didChangeObject: (id) o atIndexPath: (NSIndexPath *) from
+      forChangeType: (NSFetchedResultsChangeType) type newIndexPath: (NSIndexPath *) to {
+    static const char *kinds[] = { "", "insert", "delete", "move", "update" };
+    [log addObject: [NSString stringWithFormat: @"%s %@ -> %@", kinds[type], from ? [NSString stringWithFormat: @"%lu.%lu", (unsigned long) [from indexAtPosition: 0], (unsigned long) [from indexAtPosition: 1]] : @"-",
+        to ? [NSString stringWithFormat: @"%lu.%lu", (unsigned long) [to indexAtPosition: 0], (unsigned long) [to indexAtPosition: 1]] : @"-"]];
+}
+- (void) controller: (NSFetchedResultsController *) c didChangeSection: (id<NSFetchedResultsSectionInfo>) info atIndex: (NSUInteger) i
+      forChangeType: (NSFetchedResultsChangeType) type {
+    [log addObject: [NSString stringWithFormat: @"section %s %lu", type == NSFetchedResultsChangeInsert ? "insert" : "delete", (unsigned long) i]];
+}
 @end
 
 int main(void) {
@@ -48,7 +60,12 @@ int main(void) {
         CHECK([[[itemCopy indexes] objectAtIndex: 0] entity] == itemCopy && [index entity] == item);
 
         NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
-        [model setEntities: @[item]];
+        NSAttributeDescription *otherName = [[[NSAttributeDescription alloc] init] autorelease];
+        [otherName setName: @"name"]; [otherName setAttributeType: NSStringAttributeType]; [otherName setOptional: YES];
+        NSEntityDescription *other = [[[NSEntityDescription alloc] init] autorelease];
+        [other setName: @"Other"];
+        [other setProperties: @[otherName]];
+        [model setEntities: @[item, other]];
         NSPersistentStoreCoordinator *psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
         NSError *error = nil;
         CHECK([psc addPersistentStoreWithType: NSInMemoryStoreType configuration: nil URL: nil options: nil error: &error] != nil);
@@ -92,8 +109,33 @@ int main(void) {
         NSManagedObject *added = [NSEntityDescription insertNewObjectForEntityForName: @"Item" inManagedObjectContext: context];
         [added setValue: @"d1" forKey: @"name"]; [added setValue: @"D" forKey: @"group"];
         CHECK([context save: &error]);
-        CHECK(watcher->will >= 1 && watcher->did >= 1 && watcher->will == watcher->did);
+        // the order is will, objects, sections, did (D sorts last: a new row 0 of a new section 3)
+        NSArray *expected = @[@"will", @"insert - -> 3.0", @"section insert 3", @"did"];
+        CHECK([watcher->log isEqual: expected]);
+        if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
         CHECK([[frc fetchedObjects] count] == 5 && [[frc sections] count] == 4);
+
+        // a change to an unrelated entity makes no callback
+        [watcher->log removeAllObjects];
+        NSManagedObject *unrelated = [NSEntityDescription insertNewObjectForEntityForName: @"Other" inManagedObjectContext: context];
+        [unrelated setValue: @"x" forKey: @"name"];
+        CHECK([context save: &error]);
+        CHECK([watcher->log count] == 0);
+
+        // an update in place
+        [added setValue: @"d0" forKey: @"name"];
+        CHECK([context save: &error]);
+        expected = @[@"will", @"update 3.0 -> -", @"did"];
+        CHECK([watcher->log isEqual: expected]);
+        if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
+
+        // a delete takes its section along
+        [watcher->log removeAllObjects];
+        [context deleteObject: added];
+        CHECK([context save: &error]);
+        expected = @[@"will", @"delete 3.0 -> -", @"section delete 3", @"did"];
+        CHECK([watcher->log isEqual: expected]);
+        if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
 
         // no section key path: one section, even for an empty result
         NSFetchRequest *none = [NSFetchRequest fetchRequestWithEntityName: @"Item"];
