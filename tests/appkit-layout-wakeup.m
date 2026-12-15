@@ -181,14 +181,15 @@ int main(void) {
         // (g) the same woken by a 10 ms timer and no events: the cap must hold across wakeups, not restart at each one
         NSWindow *wg;
         Forever *fg = foreverInFreshWindow(&wg, 800);
-        NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:0.01 target:[NSNull null] selector:@selector(description)
-                                                        userInfo:nil repeats:YES];
+        __block int fires = 0;
+        NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:0.01 repeats:YES block:^(NSTimer *t) { ++fires; }];
         NSDate *until = [NSDate dateWithTimeIntervalSinceNow:1.0];
         while ([until timeIntervalSinceNow] > 0)
             [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
         [timer invalidate];
-        printf("forever passes in 1 s with a 10 ms timer: %d\n", fg.layoutCalls);
-        CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= 30);
+        printf("forever passes in 1 s with a 10 ms timer: %d, timer fires: %d\n", fg.layoutCalls, fires);
+        // the capped cycle still lays out once per wakeup; a cap that restarts at each wakeup costs about 9 per fire
+        CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= fires + 10);
         [wg orderOut:nil];
 
         // (d) after a pass that throws every time and the cap on chained cycles is reached, a new request still gets a pass. Its own window,
