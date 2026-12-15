@@ -196,10 +196,11 @@ static const char *const names[] = {
 // Prints the file the CoreData image was loaded from, to tell which build ran.
 static void printCoreDataImage(void) {
     Dl_info info;
-    if (dladdr((const void *) &NSStoreTypeKey, &info) && info.dli_fname)
-        printf("CoreData image: %s\n", info.dli_fname);
-    else
-        printf("CoreData image: unknown\n");
+    void *symbol = (void *) &NSStoreTypeKey;
+    void *method = (void *) class_getMethodImplementation(NSClassFromString(@"NSManagedObjectModel"), @selector(entities));
+    printf("CoreData image: %s (symbol %p, method %p)\n",
+           dladdr(symbol, &info) && info.dli_fname ? info.dli_fname :
+           (dladdr(method, &info) && info.dli_fname ? info.dli_fname : "unknown"), symbol, method);
 }
 
 int main(void) {
