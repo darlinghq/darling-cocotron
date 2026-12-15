@@ -87,11 +87,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             // constraints of a view are decoded with their items resolving to newView.
             [newView _decodeAutoLayoutStateFromKeyedCoder: (NSKeyedUnarchiver *) coder];
 
-            [newView setWantsLayer: [coder decodeBoolForKey:
-                                                    @"NSViewIsLayerTreeHost"]];
             if ([coder containsValueForKey: @"NSViewLayerContentsRedrawPolicy"])
                 [newView setLayerContentsRedrawPolicy:
                                  [coder decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"]];
+            [newView setWantsLayer: [coder decodeBoolForKey:
+                                                    @"NSViewIsLayerTreeHost"]];
             [self release];
             return (NSCustomView*)newView;
         }
