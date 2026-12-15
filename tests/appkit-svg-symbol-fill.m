@@ -117,6 +117,20 @@ static NSData *buildTestCatalog(void) {
             "</g></svg>"
         },
         {
+            "invis", 4, 4, 2, 8, 8,
+            "<svg version=\"1.1\" viewBox=\"0 0 7.8 7.8\">"
+            "<g transform=\"matrix(0.13 0 0 0.13 0 7.8)\">"
+            "<rect x=\"0\" y=\"-60\" width=\"60\" height=\"60\" fill=\"none\" stroke=\"none\"/>"
+            "</g></svg>"
+        },
+        {
+            "zerostroke", 5, 4, 2, 8, 8,
+            "<svg version=\"1.1\" viewBox=\"0 0 7.8 7.8\">"
+            "<g transform=\"matrix(0.13 0 0 0.13 0 7.8)\">"
+            "<path d=\"M0 0L60 0L60-60L0-60Z\" fill=\"none\" stroke=\"black\" stroke-width=\"0\"/>"
+            "</g></svg>"
+        },
+        {
             "solid", 6, 4, 2, 8, 8,
             "<svg version=\"1.1\" viewBox=\"0 0 7.8 7.8\">"
             "<g transform=\"matrix(0.13 0 0 0.13 0 7.8)\">"
@@ -128,6 +142,35 @@ static NSData *buildTestCatalog(void) {
             "<svg version=\"1.1\" viewBox=\"0 0 20 20\">"
             "<rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"black\" stroke-width=\"2\"/>"
             "</svg>"
+        },
+        {
+            "defaultsw", 8, 4, 2, 8, 8,
+            "<svg version=\"1.1\" viewBox=\"0 0 7.8 7.8\">"
+            "<g transform=\"matrix(0.13 0 0 0.13 0 7.8)\">"
+            "<path d=\"M0 0L60 0L60-60L0-60Z\" fill=\"none\" stroke=\"black\"/>"
+            "</g></svg>"
+        },
+        {
+            "negsw", 9, 4, 2, 8, 8,
+            "<svg version=\"1.1\" viewBox=\"0 0 7.8 7.8\">"
+            "<g transform=\"matrix(0.13 0 0 0.13 0 7.8)\">"
+            "<path d=\"M0 0L60 0L60-60L0-60Z\" fill=\"none\" stroke=\"black\" stroke-width=\"-1\"/>"
+            "</g></svg>"
+        },
+        {
+            "evenodd", 10, 4, 2, 8, 8,
+            "<svg version=\"1.1\" viewBox=\"0 0 7.88 7.88\">"
+            "<g transform=\"matrix(0.13 0 0 0.13 0.04 7.84)\">"
+            "<path d=\"M0 0L60 0L60-60L0-60Z M12-12L48-12L48-48L12-48Z\" "
+            "fill=\"none\" fill-rule=\"evenodd\" stroke=\"black\" stroke-width=\"0.078\"/>"
+            "</g></svg>"
+        },
+        {
+            "halfalpha", 11, 4, 2, 8, 8,
+            "<svg version=\"1.1\" viewBox=\"0 0 7.8 7.8\">"
+            "<g transform=\"matrix(0.13 0 0 0.13 0 7.8)\">"
+            "<path d=\"M0 0L60 0L60-60L0-60Z\" fill=\"none\" stroke=\"black\" stroke-opacity=\"0.5\"/>"
+            "</g></svg>"
         },
     };
     size_t count = sizeof(entries) / sizeof(entries[0]);
@@ -224,10 +267,10 @@ static NSBitmapImageRep *renderImage2x(NSImage *img) {
                        bitsPerSample: 8 samplesPerPixel: 4 hasAlpha: YES isPlanar: NO
                       colorSpaceName: NSDeviceRGBColorSpace
                          bytesPerRow: pw * 4 bitsPerPixel: 32] autorelease];
-    [rep setSize: sz];
+    [rep setSize: NSMakeSize(pw, ph)];
     [NSGraphicsContext saveGraphicsState];
     [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithBitmapImageRep: rep]];
-    [img drawInRect: NSMakeRect(0, 0, sz.width, sz.height) fromRect: NSZeroRect
+    [img drawInRect: NSMakeRect(0, 0, pw, ph) fromRect: NSZeroRect
           operation: NSCompositeSourceOver fraction: 1.0];
     [NSGraphicsContext restoreGraphicsState];
     return rep;
@@ -295,6 +338,62 @@ static void test_main_bundle(void) {
         CHECK(nz == 0 && maxA == 0);
     }
 
+    // 4. Invisible rect (fill="none" stroke="none"): stays invisible
+    NSImage *invis = [NSImage imageWithSymbolName: @"invis" variableValue: 1.0];
+    CHECK(invis != nil);
+    NSBitmapImageRep *iRep = renderImage2x(invis);
+    CHECK(iRep != nil);
+    if (iRep != nil) {
+        scanAlpha(iRep, &nz, &maxA);
+        CHECK(nz == 0 && maxA == 0);
+    }
+
+    // 5. Explicitly zeroed or negative stroke-width with fill="none": stays invisible
+    NSImage *zs = [NSImage imageWithSymbolName: @"zerostroke" variableValue: 1.0];
+    CHECK(zs != nil);
+    NSBitmapImageRep *zRep = renderImage2x(zs);
+    CHECK(zRep != nil);
+    if (zRep != nil) {
+        scanAlpha(zRep, &nz, &maxA);
+        CHECK(nz == 0 && maxA == 0);
+    }
+
+    NSImage *ns = [NSImage imageWithSymbolName: @"negsw" variableValue: 1.0];
+    CHECK(ns != nil);
+    NSBitmapImageRep *nRep = renderImage2x(ns);
+    CHECK(nRep != nil);
+    if (nRep != nil) {
+        scanAlpha(nRep, &nz, &maxA);
+        CHECK(nz == 0 && maxA == 0);
+    }
+
+    // 6. Omitted stroke-width defaults to 1.0 (filled), evenodd winding and stroke-opacity honored
+    NSImage *dsw = [NSImage imageWithSymbolName: @"defaultsw" variableValue: 1.0];
+    CHECK(dsw != nil);
+    NSBitmapImageRep *dRep = renderImage2x(dsw);
+    CHECK(dRep != nil);
+    if (dRep != nil) {
+        CHECK(alphaAt(dRep, [dRep pixelsWide] / 2, [dRep pixelsHigh] / 2) > 240);
+    }
+
+    NSImage *eo = [NSImage imageWithSymbolName: @"evenodd" variableValue: 1.0];
+    CHECK(eo != nil);
+    NSBitmapImageRep *eoRep = renderImage2x(eo);
+    CHECK(eoRep != nil);
+    if (eoRep != nil) {
+        scanAlpha(eoRep, &nz, &maxA);
+        CHECK(maxA > 240);
+        CHECK(alphaAt(eoRep, [eoRep pixelsWide] / 2, [eoRep pixelsHigh] / 2) == 0);
+    }
+
+    NSImage *ha = [NSImage imageWithSymbolName: @"halfalpha" variableValue: 1.0];
+    CHECK(ha != nil);
+    NSBitmapImageRep *haRep = renderImage2x(ha);
+    CHECK(haRep != nil);
+    if (haRep != nil) {
+        int midA = alphaAt(haRep, [haRep pixelsWide] / 2, [haRep pixelsHigh] / 2);
+        CHECK(midA > 100 && midA < 155);
+    }
 
     // 7. Normal filled symbol still renders solid
     NSImage *solid = [NSImage imageWithSymbolName: @"solid" variableValue: 1.0];
