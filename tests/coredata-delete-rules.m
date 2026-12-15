@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT
+//
+// The delete rules of a relationship (NSDeleteRule, from the public documentation), applied by -deleteObject: and
+// checked by -save:. Owner.items has the rule under test and Item.owner is its inverse: no action leaves the
+// items alone, nullify clears Item.owner, cascade deletes the items, deny makes the save fail with
+// NSValidationRelationshipDeniedDeleteError while an item that stays is left. Also: a save validates the inserted
+// objects (a required attribute that is missing fails it). Prints PASS when everything holds; the exit code is the
+// number of failed checks.
+
+#import <Foundation/Foundation.h>
+#import <CoreData/CoreData.h>
+#include <stdio.h>
+#include <dlfcn.h>
+#import <objc/runtime.h>
+
+static int failures;
+#define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
+
+static NSManagedObjectContext *makeContext(NSDeleteRule rule) {
+    NSAttributeDescription *label = [[[NSAttributeDescription alloc] init] autorelease];
+    [label setName: @"label"]; [label setAttributeType: NSStringAttributeType]; [label setOptional: YES];
+    NSAttributeDescription *required = [[[NSAttributeDescription alloc] init] autorelease];
+    [required setName: @"required"]; [required setAttributeType: NSStringAttributeType]; [required setOptional: NO];
+    NSEntityDescription *owner = [[[NSEntityDescription alloc] init] autorelease];
+    [owner setName: @"Owner"];
+    NSEntityDescription *item = [[[NSEntityDescription alloc] init] autorelease];
+    [item setName: @"Item"];
+    NSRelationshipDescription *items = [[[NSRelationshipDescription alloc] init] autorelease];
+    [items setName: @"items"]; [items setDestinationEntity: item]; [items setMinCount: 0]; [items setMaxCount: 0];
+    [items setOptional: YES]; [items setDeleteRule: rule];
+    NSRelationshipDescription *itemOwner = [[[NSRelationshipDescription alloc] init] autorelease];
+    [itemOwner setName: @"owner"]; [itemOwner setDestinationEntity: owner]; [itemOwner setMinCount: 0]; [itemOwner setMaxCount: 1];
+    [itemOwner setOptional: YES]; [itemOwner setDeleteRule: NSNullifyDeleteRule];
+    [items setInverseRelationship: itemOwner]; [itemOwner setInverseRelationship: items];
+    [owner setProperties: @[label, items]];
+    [item setProperties: @[label, itemOwner]];
+    NSEntityDescription *strict = [[[NSEntityDescription alloc] init] autorelease];
+    [strict setName: @"Strict"];
+    [strict setProperties: @[required]];
+    NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
+    [model setEntities: @[owner, item, strict]];
+    NSPersistentStoreCoordinator *psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
+    [psc addPersistentStoreWithType: NSInMemoryStoreType configuration: nil URL: nil options: nil error: NULL];
+    NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
+    [context setPersistentStoreCoordinator: psc];
+    return context;
+}
+
+static NSUInteger countOf(NSManagedObjectContext *context, NSString *entity) {
+    return [[context executeFetchRequest: [NSFetchRequest fetchRequestWithEntityName: entity] error: NULL] count];
+}
+
+// an owner with two items, saved
+static NSManagedObject *seed(NSManagedObjectContext *context, NSArray **itemsOut) {
+    NSManagedObject *owner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
+    NSMutableArray *made = [NSMutableArray array];
+    for (int i = 0; i < 2; i++) {
+        NSManagedObject *item = [NSEntityDescription insertNewObjectForEntityForName: @"Item" inManagedObjectContext: context];
+        [item setValue: owner forKey: @"owner"];
+        [made addObject: item];
+    }
+    *itemsOut = made;
+    NSError *error = nil;
+    CHECK([context save: &error]);
+    return owner;
+}
+
+// Prints the file the CoreData image was loaded from, to tell which build ran.
+static void printCoreDataImage(void) {
+    Dl_info info;
+    void *symbol = (void *) &NSStoreTypeKey;
+    void *method = (void *) class_getMethodImplementation(NSClassFromString(@"NSManagedObjectModel"), @selector(entities));
+    printf("CoreData image: %s (symbol %p, method %p)\n",
+           dladdr(symbol, &info) && info.dli_fname ? info.dli_fname :
+           (dladdr(method, &info) && info.dli_fname ? info.dli_fname : "unknown"), symbol, method);
+}
+
+int main(void) {
+    printCoreDataImage();
+    @autoreleasepool {
+        NSError *error = nil;
+        NSArray *items;
+        NSManagedObjectContext *context;
+        NSManagedObject *owner;
+
+        // nullify: the items stay and lose their owner
+        context = makeContext(NSNullifyDeleteRule);
+        owner = seed(context, &items);
+        [context deleteObject: owner];
+        CHECK([context save: &error]);
+        CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 2);
+        for (NSManagedObject *item in items) CHECK([item valueForKey: @"owner"] == nil);
+
+        // cascade: the items go with the owner
+        context = makeContext(NSCascadeDeleteRule);
+        owner = seed(context, &items);
+        [context deleteObject: owner];
+        for (NSManagedObject *item in items) CHECK([item isDeleted]);
+        CHECK([context save: &error]);
+        CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
+
+        // no action: nothing is done to the items, and the save goes through
+        context = makeContext(NSNoActionDeleteRule);
+        owner = seed(context, &items);
+        [context deleteObject: owner];
+        for (NSManagedObject *item in items) CHECK(![item isDeleted]);
+        CHECK([context save: &error]);
+        CHECK(countOf(context, @"Owner") == 0);
+
+        // deny: the save fails while an item is left, and goes through once the items are gone
+        context = makeContext(NSDenyDeleteRule);
+        owner = seed(context, &items);
+        [context deleteObject: owner];
+        error = nil;
+        CHECK(![context save: &error]);
+        CHECK(error != nil && [error code] == NSValidationRelationshipDeniedDeleteError);
+        CHECK([[[error userInfo] objectForKey: NSValidationKeyErrorKey] isEqual: @"items"]);
+        for (NSManagedObject *item in items) [context deleteObject: item];
+        error = nil;
+        CHECK([context save: &error]);
+        CHECK(countOf(context, @"Owner") == 0 && countOf(context, @"Item") == 0);
+
+        // a save validates what it inserts
+        context = makeContext(NSNullifyDeleteRule);
+        NSManagedObject *strict = [NSEntityDescription insertNewObjectForEntityForName: @"Strict" inManagedObjectContext: context];
+        error = nil;
+        CHECK(![context save: &error] && [error code] == NSValidationMissingMandatoryPropertyError);
+        [strict setValue: @"now" forKey: @"required"];
+        CHECK([context save: &error]);
+    }
+    if (failures == 0) puts("PASS");
+    return failures;
+}
