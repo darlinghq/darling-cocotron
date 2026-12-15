@@ -3,6 +3,8 @@
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSBatchDeleteRequest.h>
+#import <CoreData/NSCoreDataAdditions.h>
+#import <CoreData/NSCoreDataMigration.h>
 #import <CoreData/NSBatchUpdateRequest.h>
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSEntityMapping.h>
