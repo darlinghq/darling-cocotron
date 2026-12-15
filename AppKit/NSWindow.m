@@ -3268,6 +3268,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) setViewsNeedDisplay: (BOOL) viewsNeedDisplay {
+    if (viewsNeedDisplay && !NS_EXTRA(NSWindow, self)->_inDisplayCycle)
+        NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
     if (viewsNeedDisplay == NS_EXTRA(NSWindow, self)->_viewsNeedDisplay) {
         // the desired state is already the active one; do nothing
         return;
@@ -3342,10 +3344,6 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // Cleared before the views draw, so a request made while they draw queues a new cycle.
     [self setViewsNeedDisplay: NO];
     [self _displayViews];
-}
-
-- (void) _resetChainedDisplayCycles {
-    NS_EXTRA(NSWindow, self)->_chainedDisplayCycles = 0;
 }
 
 - (void) _displayViews {
@@ -3425,16 +3423,22 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NSUInteger *chained = &NS_EXTRA(NSWindow, self)->_chainedDisplayCycles;
     // viewsNeedDisplay is cleared before the cycle, not after it, so a request made during it (setNeedsLayout:, setNeedsDisplay:,
     // a constraint or intrinsic size change, from a -layout, drawRect: or hook) queues the next cycle through the NO to YES
-    // edge; left set, it was a no-op and was then wiped. A cycle that throws sets it again. One chained cycle per event, as
-    // on macOS 26.1 (Mac probe X37: a sibling dirtied from -layout or drawRect: gets one extra layout with no event; a view
-    // that re-dirties itself in -layout gets 2 -layout calls in total, then none). After kMaxChainedCycles the flag stays set
-    // during the next cycle, whose requests are no-ops, and the count is kept until the next dequeued event
-    // (_resetChainedDisplayCycles): an always-dirty view stops costing cycles at each run-loop wakeup. While a window is
-    // held at the cap, other views' in-cycle requests in it also wait for the next event.
+    // edge; left set, it was a no-op and was then wiped. A cycle that throws sets it again. One chained cycle per outside
+    // request, as on macOS 26.1 (Mac probe X37: a sibling dirtied from -layout or drawRect: gets one extra layout; a view
+    // that re-dirties itself in -layout gets 2 -layout calls in total, then none). A cycle is chained when no request came
+    // from outside a cycle since the last one (a timer, an event or the direct call in -nextEventMatchingMask: that finds
+    // only what a cycle left); an outside request starts the count over. After kMaxChainedCycles the flag stays set during
+    // the next cycle, whose requests are no-ops, so an always-dirty view stops costing cycles at each wakeup. While a window
+    // is held at the cap, other views' in-cycle requests in it wait for the next outside request.
     // Test: tests/appkit-layout-wakeup.m
+    if (NS_EXTRA(NSWindow, self)->_requestedOutsideCycle) {
+        NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = NO;
+        *chained = 0;
+    }
     BOOL limited = *chained >= kMaxChainedCycles;
     BOOL dirty = [self viewsNeedDisplay];
     BOOL completed = NO;
+    NS_EXTRA(NSWindow, self)->_inDisplayCycle = YES;
     if (!limited)
         [self setViewsNeedDisplay: NO];
     @try {
@@ -3451,6 +3455,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
                 [self setViewsNeedDisplay: YES];
             *chained = [self viewsNeedDisplay] ? *chained + 1 : 0;
         }
+        NS_EXTRA(NSWindow, self)->_inDisplayCycle = NO;
     }
 }
 

@@ -2302,8 +2302,6 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
     } while (nextEvent == nil && [untilDate timeIntervalSinceNow] > 0);
 
     if (nextEvent != nil) {
-        // A real event ends the cap on chained display cycles (see -[NSWindow _layoutAndDisplayIfNeeded]).
-        [[self windows] makeObjectsPerformSelector: @selector(_resetChainedDisplayCycles)];
         nextEvent = [nextEvent retain];
 
         pthread_mutex_lock(NS_EXTRA(NSApplication, self)->_lock);
