@@ -218,6 +218,19 @@ static NSArray *NSApplicationDocumentsInArguments(NSArray *arguments) {
 - (void) _resignIfNoWindowIsActive;
 @end
 
+// Makes the application the handler of a standard Apple event unless the program has a handler for it already
+static void _installStandardAppleEventHandler(id application, SEL selector, AEEventClass eventClass, AEEventID eventID) {
+    AEEventHandlerUPP existing = NULL;
+    SRefCon refcon = 0;
+
+    if (AEGetEventHandler(eventClass, eventID, &existing, &refcon, false) == noErr && existing != NULL)
+        return;
+    [[NSAppleEventManager sharedAppleEventManager] setEventHandler: application
+                                                       andSelector: selector
+                                                     forEventClass: eventClass
+                                                        andEventID: eventID];
+}
+
 @implementation NSApplication
 
 NS_EXTRA_DEALLOC(NSApplication)
@@ -608,36 +621,14 @@ static void registerApplicationBundle(void) {
 
     [self _showSplashImage];
 
-    // URLs opened for the application's schemes arrive as kAEGetURL events. An application that
-    // installs its own handler for the event replaces this one.
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleGetURLEvent:withReplyEvent:)
-              forEventClass: kInternetEventClass
-                 andEventID: kAEGetURL];
-
-    // Documents opened or printed through Launch Services arrive as kAEOpenDocuments and
-    // kAEPrintDocuments events.
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleOpenDocumentsEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEOpenDocuments];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handlePrintDocumentsEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEPrintDocuments];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleOpenApplicationEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEOpenApplication];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleReopenApplicationEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEReopenApplication];
+    // The standard handlers of the events that open the application's URLs and documents. A handler that the
+    // program installed before (a Carbon program that uses Navigation Services or another part of the toolkit
+    // reaches here with its own) is kept: the program decides what these events do.
+    _installStandardAppleEventHandler(self, @selector(_handleGetURLEvent:withReplyEvent:), kInternetEventClass, kAEGetURL);
+    _installStandardAppleEventHandler(self, @selector(_handleOpenDocumentsEvent:withReplyEvent:), kCoreEventClass, kAEOpenDocuments);
+    _installStandardAppleEventHandler(self, @selector(_handlePrintDocumentsEvent:withReplyEvent:), kCoreEventClass, kAEPrintDocuments);
+    _installStandardAppleEventHandler(self, @selector(_handleOpenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEOpenApplication);
+    _installStandardAppleEventHandler(self, @selector(_handleReopenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEReopenApplication);
 
     return NSApp;
 }
