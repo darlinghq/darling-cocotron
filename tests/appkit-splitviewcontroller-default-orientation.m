@@ -27,7 +27,7 @@ int main(void) {
         NSSplitViewController *controller = [[NSSplitViewController alloc] init];
         NSSplitView *split = [controller splitView];
         CHECK([split isVertical]);
-        CHECK([controller view] == split);   // loading the view makes it the split view, so items add their views to it
+        CHECK([split superview] == [controller view]);   // loading the view puts the split view in the controller's container view
 
         NSViewController *first = controllerWithView();
         NSViewController *second = controllerWithView();
