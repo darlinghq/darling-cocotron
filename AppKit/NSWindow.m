@@ -3421,15 +3421,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) _layoutAndDisplayIfNeeded {
     if (![self isVisible] || [self isMiniaturized])
         return;
-    static const NSUInteger kMaxChainedCycles = 8;
+    static const NSUInteger kMaxChainedCycles = 1;
     NSUInteger *chained = &NS_EXTRA(NSWindow, self)->_chainedDisplayCycles;
     // viewsNeedDisplay is cleared before the cycle, not after it, so a request made during it (setNeedsLayout:, setNeedsDisplay:,
     // a constraint or intrinsic size change, from a -layout, drawRect: or hook) queues the next cycle through the NO to YES
-    // edge; left set, it was a no-op and was then wiped. A cycle that throws sets it again. After kMaxChainedCycles in a row
-    // the flag stays set during one more cycle, whose requests are no-ops as before, and the count is kept: an always-dirty
-    // view then waits for the next dequeued event (_resetChainedDisplayCycles), as it did before this change, instead of
-    // costing cycles on every run-loop wakeup. Meanwhile other views' in-cycle requests in that window wait for
-    // the next event too. The 8 is a Darling choice, pending a Mac observation of such a loop (X37).
+    // edge; left set, it was a no-op and was then wiped. A cycle that throws sets it again. One chained cycle per event, as
+    // on macOS 26.1 (Mac probe X37: a sibling dirtied from -layout or drawRect: gets one extra layout with no event; a view
+    // that re-dirties itself in -layout gets 2 -layout calls in total, then none). After kMaxChainedCycles the flag stays set
+    // during the next cycle, whose requests are no-ops, and the count is kept until the next dequeued event
+    // (_resetChainedDisplayCycles): an always-dirty view stops costing cycles at each run-loop wakeup. While a window is
+    // held at the cap, other views' in-cycle requests in it also wait for the next event.
     // Test: tests/appkit-layout-wakeup.m
     BOOL limited = *chained >= kMaxChainedCycles;
     BOOL dirty = [self viewsNeedDisplay];
