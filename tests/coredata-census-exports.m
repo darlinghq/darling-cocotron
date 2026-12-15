@@ -8,6 +8,7 @@
 
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <CoreData/CoreData.h>
 #include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
@@ -192,7 +193,17 @@ static const char *const names[] = {
     "OBJC_CLASS_$_NSXPCStoreServerRequestHandlingPolicy",
 };
 
+// Prints the file the CoreData image was loaded from, to tell which build ran.
+static void printCoreDataImage(void) {
+    Dl_info info;
+    if (dladdr((const void *) &NSStoreTypeKey, &info) && info.dli_fname)
+        printf("CoreData image: %s\n", info.dli_fname);
+    else
+        printf("CoreData image: unknown\n");
+}
+
 int main(void) {
+    printCoreDataImage();
     void *image = dlopen("/System/Library/Frameworks/CoreData.framework/CoreData", RTLD_LAZY);
     if (!image) {
         printf("FAIL: dlopen CoreData: %s\n", dlerror());

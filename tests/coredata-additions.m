@@ -8,12 +8,23 @@
 #import <Foundation/Foundation.h>
 #import <CoreData/CoreData.h>
 #include <stdio.h>
+#include <dlfcn.h>
 
 extern NSString *const _NSManagedObjectContextObjectsDidChangePrivateNotification;
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
+// Prints the file the CoreData image was loaded from, to tell which build ran.
+static void printCoreDataImage(void) {
+    Dl_info info;
+    if (dladdr((const void *) &NSStoreTypeKey, &info) && info.dli_fname)
+        printf("CoreData image: %s\n", info.dli_fname);
+    else
+        printf("CoreData image: unknown\n");
+}
+
 int main(void) {
+    printCoreDataImage();
     @autoreleasepool {
         NSExpressionDescription *expression = [[[NSExpressionDescription alloc] init] autorelease];
         [expression setName: @"total"];

@@ -55,6 +55,14 @@ int main(void)
 		printf("FAIL: dlopen CoreData: %s\n", dlerror());
 		return 1;
 	}
+	{
+		Dl_info info;
+		void *symbol = dlsym(ct, "NSStoreTypeKey");
+		if (symbol && dladdr(symbol, &info) && info.dli_fname)
+			printf("CoreData image: %s\n", info.dli_fname);
+		else
+			printf("CoreData image: unknown\n");
+	}
 #ifdef __LP64__
 	/* The Swift overlays are built for 64-bit only; the 32-bit CoreData must merely keep loading. */
 	if (!image_loaded("/usr/lib/swift/libswiftCoreData.dylib")) {
