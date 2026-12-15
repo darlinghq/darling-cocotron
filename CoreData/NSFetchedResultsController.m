@@ -127,25 +127,72 @@ static NSIndexPath *pathOf(NSUInteger section, NSUInteger row) {
     return [NSIndexPath indexPathWithIndexes: path length: 2];
 }
 
-// Reacts only to changes to the request's entity or its subentities, and tells the delegate what changed between the
-// previous and the new result: willChange, then the objects (delete, insert, move, update), then the sections, then
-// didChange; nothing at all when nothing changed. INFERRED: a move is reported when an object changes section or its
-// rank among the objects that stay; the order of the callbacks is the documented one.
+// Maps the objects of the sections to their index paths by identity.
+static NSMapTable *pathsOfSections(NSArray *sections) {
+    NSMapTable *paths = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
+                                              valueOptions: NSPointerFunctionsStrongMemory];
+    NSUInteger s = 0;
+    for (_NSFetchedResultsSection *section in sections) {
+        NSUInteger row = 0;
+        for (id object in [section objects])
+            [paths setObject: pathOf(s, row++) forKey: object];
+        s++;
+    }
+    return paths;
+}
+
+// The positions (indexes into values) of a longest strictly increasing subsequence of values, by patience sorting.
+static NSIndexSet *longestIncreasingSubsequence(NSArray *values) {
+    NSUInteger n = [values count];
+    NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
+    if (n == 0)
+        return result;
+    NSUInteger *tails = calloc(n, sizeof(NSUInteger));   // tails[k]: position of the smallest tail of a run of length k+1
+    NSInteger *previous = calloc(n, sizeof(NSInteger));
+    NSUInteger length = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        NSUInteger value = [[values objectAtIndex: i] unsignedIntegerValue];
+        NSUInteger low = 0, high = length;
+        while (low < high) {
+            NSUInteger mid = (low + high) / 2;
+            if ([[values objectAtIndex: tails[mid]] unsignedIntegerValue] < value)
+                low = mid + 1;
+            else
+                high = mid;
+        }
+        previous[i] = low > 0 ? (NSInteger) tails[low - 1] : -1;
+        tails[low] = i;
+        if (low == length)
+            length++;
+    }
+    for (NSInteger at = (NSInteger) tails[length - 1]; at >= 0; at = previous[at])
+        [result addIndex: (NSUInteger) at];
+    free(tails);
+    free(previous);
+    return result;
+}
+
+// Reacts only to changes to the request's entity or its subentities (a reset, which invalidates everything, always
+// counts) and tells the delegate what changed between the previous and the new result: willChange, then the objects
+// (delete, insert, move, update), then the sections, then didChange; nothing at all when nothing changed. A reset is
+// reported as a full reload: every old object and section deleted, every new one inserted. INFERRED: a move is
+// reported for the objects outside a longest increasing subsequence of the kept objects' old positions (the minimal
+// set), and for an object whose section changed; the order of the callbacks is the documented one.
 - (void) _contextDidChange: (NSNotification *) note {
     NSEntityDescription *requested = [self _requestEntity];
-    NSMutableSet *touched = [NSMutableSet set], *updated = [NSMutableSet set];
+    NSMutableSet *updated = [NSMutableSet set];
     BOOL relevant = NO;
+    BOOL reset = [[note userInfo] objectForKey: NSInvalidatedAllObjectsKey] != nil;
     for (NSString *key in [NSArray arrayWithObjects: NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey,
                                                       NSRefreshedObjectsKey, NSInvalidatedObjectsKey, nil])
         for (id object in [[note userInfo] objectForKey: key]) {
             if (requested != nil && !entityIsKindOf([object entity], requested))
                 continue;
             relevant = YES;
-            [touched addObject: object];
             if (key == NSUpdatedObjectsKey || key == NSRefreshedObjectsKey)
                 [updated addObject: object];
         }
-    if (!relevant)
+    if (!relevant && !reset)
         return;
 
     NSArray *oldObjects = [[_fetchedObjects retain] autorelease];
@@ -153,56 +200,83 @@ static NSIndexPath *pathOf(NSUInteger section, NSUInteger row) {
     if (![self _loadWithError: NULL])
         return;
 
-    NSMutableArray *events = [NSMutableArray array];   // @[type, object, oldPath|NSNull, newPath|NSNull]
+    NSMutableArray *events = [NSMutableArray array];         // @[type, object, oldPath|NSNull, newPath|NSNull]
     NSMutableArray *sectionEvents = [NSMutableArray array];  // @[type, section, index]
     void (^event)(NSFetchedResultsChangeType, id, NSIndexPath *, NSIndexPath *) = ^(NSFetchedResultsChangeType type, id object, NSIndexPath *from, NSIndexPath *to) {
         [events addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: type], object,
                                 from ?: (id) [NSNull null], to ?: (id) [NSNull null], nil]];
     };
+    NSMapTable *oldPaths = pathsOfSections(oldSections), *newPaths = pathsOfSections(_sections);
 
-    NSMutableArray *common = [NSMutableArray array];
-    for (id object in oldObjects)
-        if ([_fetchedObjects indexOfObjectIdenticalTo: object] != NSNotFound)
-            [common addObject: object];
-    NSMutableArray *commonNew = [NSMutableArray array];
-    for (id object in _fetchedObjects)
-        if ([oldObjects indexOfObjectIdenticalTo: object] != NSNotFound)
-            [commonNew addObject: object];
-
-    // paths in the old and new layout
-    NSMapTable *oldPaths = [NSMapTable mapTableWithStrongToStrongObjects];
-    NSUInteger s = 0;
-    for (_NSFetchedResultsSection *section in oldSections) {
-        NSUInteger row = 0;
-        for (id object in [section objects])
-            [oldPaths setObject: pathOf(s, row++) forKey: object];
-        s++;
-    }
-    for (id object in oldObjects)
-        if ([_fetchedObjects indexOfObjectIdenticalTo: object] == NSNotFound)
+    if (reset) {
+        for (id object in oldObjects)
             event(NSFetchedResultsChangeDelete, object, [oldPaths objectForKey: object], nil);
-    for (id object in _fetchedObjects) {
-        NSIndexPath *to = [self indexPathForObject: object];
-        NSIndexPath *from = [oldPaths objectForKey: object];
-        if (from == nil)
-            event(NSFetchedResultsChangeInsert, object, nil, to);
-        else if ([from indexAtPosition: 0] != [to indexAtPosition: 0] ||
-                 [common indexOfObjectIdenticalTo: object] != [commonNew indexOfObjectIdenticalTo: object])
-            event(NSFetchedResultsChangeMove, object, from, to);
-        else if ([updated containsObject: object])
-            event(NSFetchedResultsChangeUpdate, object, from, nil);
-    }
-
-    if (_sectionNameKeyPath != nil) {
-        NSArray *oldNames = [oldSections valueForKey: @"name"], *newNames = [_sections valueForKey: @"name"];
-        for (NSUInteger i = 0; i < [oldNames count]; i++)
-            if (![newNames containsObject: [oldNames objectAtIndex: i]])
+        for (id object in _fetchedObjects)
+            event(NSFetchedResultsChangeInsert, object, nil, [newPaths objectForKey: object]);
+        if (_sectionNameKeyPath != nil) {
+            for (NSUInteger i = 0; i < [oldSections count]; i++)
                 [sectionEvents addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: NSFetchedResultsChangeDelete],
                                            [oldSections objectAtIndex: i], [NSNumber numberWithUnsignedInteger: i], nil]];
-        for (NSUInteger i = 0; i < [newNames count]; i++)
-            if (![oldNames containsObject: [newNames objectAtIndex: i]])
+            for (NSUInteger i = 0; i < [_sections count]; i++)
                 [sectionEvents addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: NSFetchedResultsChangeInsert],
                                            [_sections objectAtIndex: i], [NSNumber numberWithUnsignedInteger: i], nil]];
+        }
+    } else {
+        NSMapTable *oldIndex = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
+                                                     valueOptions: NSPointerFunctionsStrongMemory];
+        NSUInteger i = 0;
+        for (id object in oldObjects)
+            [oldIndex setObject: [NSNumber numberWithUnsignedInteger: i++] forKey: object];
+        NSMapTable *newIndex = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
+                                                     valueOptions: NSPointerFunctionsStrongMemory];
+        i = 0;
+        for (id object in _fetchedObjects)
+            [newIndex setObject: [NSNumber numberWithUnsignedInteger: i++] forKey: object];
+
+        for (id object in oldObjects)
+            if ([newIndex objectForKey: object] == nil)
+                event(NSFetchedResultsChangeDelete, object, [oldPaths objectForKey: object], nil);
+
+        // the kept objects in their new order, as their old positions: what is not in a longest increasing run moved
+        NSMutableArray *kept = [NSMutableArray array], *keptOldPositions = [NSMutableArray array];
+        for (id object in _fetchedObjects) {
+            NSNumber *old = [oldIndex objectForKey: object];
+            if (old != nil) {
+                [kept addObject: object];
+                [keptOldPositions addObject: old];
+            }
+        }
+        NSIndexSet *stays = longestIncreasingSubsequence(keptOldPositions);
+        NSMapTable *staying = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality
+                                                    valueOptions: NSPointerFunctionsStrongMemory];
+        [stays enumerateIndexesUsingBlock: ^(NSUInteger at, BOOL *stop) { [staying setObject: @YES forKey: [kept objectAtIndex: at]]; }];
+
+        for (id object in _fetchedObjects) {
+            NSIndexPath *from = [oldPaths objectForKey: object], *to = [newPaths objectForKey: object];
+            if (from == nil) {
+                event(NSFetchedResultsChangeInsert, object, nil, to);
+                continue;
+            }
+            BOOL sectionChanged = _sectionNameKeyPath != nil &&
+                    ![[[oldSections objectAtIndex: [from indexAtPosition: 0]] name]
+                            isEqualToString: [[_sections objectAtIndex: [to indexAtPosition: 0]] name]];
+            if (sectionChanged || [staying objectForKey: object] == nil)
+                event(NSFetchedResultsChangeMove, object, from, to);
+            else if ([updated containsObject: object])
+                event(NSFetchedResultsChangeUpdate, object, from, nil);
+        }
+
+        if (_sectionNameKeyPath != nil) {
+            NSArray *oldNames = [oldSections valueForKey: @"name"], *newNames = [_sections valueForKey: @"name"];
+            for (NSUInteger k = 0; k < [oldNames count]; k++)
+                if (![newNames containsObject: [oldNames objectAtIndex: k]])
+                    [sectionEvents addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: NSFetchedResultsChangeDelete],
+                                               [oldSections objectAtIndex: k], [NSNumber numberWithUnsignedInteger: k], nil]];
+            for (NSUInteger k = 0; k < [newNames count]; k++)
+                if (![oldNames containsObject: [newNames objectAtIndex: k]])
+                    [sectionEvents addObject: [NSArray arrayWithObjects: [NSNumber numberWithUnsignedInteger: NSFetchedResultsChangeInsert],
+                                               [_sections objectAtIndex: k], [NSNumber numberWithUnsignedInteger: k], nil]];
+        }
     }
     if ([events count] == 0 && [sectionEvents count] == 0)
         return;
