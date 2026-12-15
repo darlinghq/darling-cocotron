@@ -426,6 +426,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSMutableSet *_separatorTrackingAdapters;
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.
         NSApplicationPresentationOptions _fullScreenPresentationOptions;
+        // Guards against reentrant [window display] during -[NSWindow display]'s layout phase.
+        BOOL _inDisplayLayout;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 

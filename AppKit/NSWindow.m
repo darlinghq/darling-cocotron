@@ -3419,10 +3419,17 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 // Lays out the entire window view tree (including titlebar/toolbar views under _backgroundView,
 // as observed on macOS 26.1 in Mac probe X39). Constraint updates run via _fitContentSizeToConstraints
-// and layoutSubtreeIfNeeded only when layout inputs changed, keeping idle display cycles O(1).
+// (or directly when _contentView is nil or the window is miniaturized) and layoutSubtreeIfNeeded only
+// when layout inputs changed, keeping idle display cycles O(1).
 - (void) layoutIfNeeded {
+    NSView *root = _backgroundView != nil ? _backgroundView : _contentView;
     [self _fitContentSizeToConstraints];
-    [(_backgroundView != nil ? _backgroundView : _contentView) layoutSubtreeIfNeeded];
+    if ((_contentView == nil || [self isMiniaturized]) &&
+        root != nil &&
+        DarlingLayoutLastGeneration(root, DarlingLayoutKindLayout) != DarlingLayoutGeneration()) {
+        [self updateConstraintsIfNeeded];
+    }
+    [root layoutSubtreeIfNeeded];
 }
 
 - (void) display {
@@ -3438,10 +3445,22 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return;
     }
     // macOS 26.1 (Mac probe X39): -[NSWindow display] runs -layoutIfNeeded before drawing.
-    [self layoutIfNeeded];
-    if (![self isVisible] || [self isMiniaturized]) {
-        [_backgroundView setNeedsDisplay: YES];
-        return;
+    // Guard against reentrant [window display] from -layout or resize observers; clear any
+    // viewsNeedDisplay set during layout (e.g. from _fitContentSizeToConstraints) right before
+    // drawing so no extra cycle stays queued while preserving requests made inside -drawRect:.
+    BOOL enteredLayout = !NS_EXTRA(NSWindow, self)->_inDisplayLayout;
+    if (enteredLayout) {
+        NS_EXTRA(NSWindow, self)->_inDisplayLayout = YES;
+        @try {
+            [self layoutIfNeeded];
+        } @finally {
+            NS_EXTRA(NSWindow, self)->_inDisplayLayout = NO;
+        }
+        if (![self isVisible] || [self isMiniaturized]) {
+            [_backgroundView setNeedsDisplay: YES];
+            return;
+        }
+        [self setViewsNeedDisplay: NO];
     }
     {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -5289,13 +5308,16 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
             setWindowBorderType: NSWindowSheetBorderType];
 
     [self _setSheetOrigin];
-    NSRect sheetFrame = [sheet frame];
+    NSSize initialSheetSize = [sheet frame].size;
 
     NSArray *sheetAppearance = [sheet _willChangeViewAppearanceForVisible: YES];
     NS_EXTRA(NSWindow, sheet)->_isVisible = YES;
     [sheet _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: sheetAppearance];
     [sheet display];
+    if (!NSEqualSizes([sheet frame].size, initialSheetSize))
+        [self _setSheetOrigin];
+    NSRect sheetFrame = [sheet frame];
     [[sheet platformWindow] sheetOrderFrontFromFrame: sheetFrame
                                          aboveWindow: [self platformWindow]];
     [sheet makeKeyWindow];
