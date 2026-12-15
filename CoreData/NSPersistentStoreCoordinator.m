@@ -27,8 +27,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/NSRaise.h>
 
-NSString *const NSStoreTypeKey = @"NSStoreTypeKey";
-NSString *const NSStoreUUIDKey = @"NSStoreUUIDKey";
+NSString *const NSStoreTypeKey = @"NSStoreType";
+NSString *const NSStoreUUIDKey = @"NSStoreUUID";
 
 NSString *const NSXMLStoreType = @"XML";
 NSString *const NSInMemoryStoreType = @"InMemory";
@@ -264,6 +264,24 @@ static NSArray *storeFileSuffixes(NSString *storeType) {
     return [NSArray arrayWithObject: @""];
 }
 
+static BOOL storeFailure(NSError **error, NSInteger code, NSString *message) {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: code
+                                 userInfo: [NSDictionary dictionaryWithObject: message forKey: NSLocalizedDescriptionKey]];
+    return NO;
+}
+
+static NSString *canonicalStorePath(NSURL *url) {
+    return [[[url path] stringByStandardizingPath] stringByResolvingSymlinksInPath];
+}
+
+// None of the store types here is directory-based, so a directory at a store's path is not the store's file and is
+// never removed or copied.
+static BOOL isDirectoryAtPath(NSString *path) {
+    BOOL isDirectory = NO;
+    return [[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &isDirectory] && isDirectory;
+}
+
 - (BOOL) destroyPersistentStoreAtURL: (NSURL *) url
                             withType: (NSString *) storeType
                              options: (NSDictionary *) options
@@ -272,7 +290,16 @@ static NSArray *storeFileSuffixes(NSString *storeType) {
     if ([storeType isEqualToString: NSInMemoryStoreType])
         return YES;
     NSFileManager *fm = [NSFileManager defaultManager];
-    for (NSString *suffix in storeFileSuffixes(storeType)) {
+    NSArray *suffixes = storeFileSuffixes(storeType);
+    for (NSString *suffix in suffixes)
+        if (isDirectoryAtPath([[url path] stringByAppendingString: suffix]))
+            return storeFailure(error, NSFileWriteUnknownError,
+                    [NSString stringWithFormat: @"%@ is a directory, not the file of a %@ store.", [url path], storeType]);
+
+    NSPersistentStore *added = [self persistentStoreForURL: url];
+    if (added != nil && ![self removePersistentStore: added error: error])
+        return NO;
+    for (NSString *suffix in suffixes) {
         NSString *path = [[url path] stringByAppendingString: suffix];
         if ([fm fileExistsAtPath: path] && ![fm removeItemAtPath: path error: error])
             return NO;
@@ -287,10 +314,18 @@ static NSArray *storeFileSuffixes(NSString *storeType) {
                            storeType: (NSString *) storeType
                                error: (NSError **) error
 {
+    if ([canonicalStorePath(destinationURL) isEqualToString: canonicalStorePath(sourceURL)])
+        return storeFailure(error, NSFileWriteInvalidFileNameError,
+                @"The source and the destination of a persistent store replacement are the same file.");
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *suffixes = storeFileSuffixes(storeType);
+    for (NSString *suffix in suffixes)
+        if (isDirectoryAtPath([[sourceURL path] stringByAppendingString: suffix]))
+            return storeFailure(error, NSFileWriteUnknownError,
+                    [NSString stringWithFormat: @"%@ is a directory, not the file of a %@ store.", [sourceURL path], storeType]);
     if (![self destroyPersistentStoreAtURL: destinationURL withType: storeType options: destinationOptions error: error])
         return NO;
-    NSFileManager *fm = [NSFileManager defaultManager];
-    for (NSString *suffix in storeFileSuffixes(storeType)) {
+    for (NSString *suffix in suffixes) {
         NSString *from = [[sourceURL path] stringByAppendingString: suffix];
         if ([fm fileExistsAtPath: from] &&
             ![fm copyItemAtPath: from toPath: [[destinationURL path] stringByAppendingString: suffix] error: error])
