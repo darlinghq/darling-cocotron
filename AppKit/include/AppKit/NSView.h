@@ -216,6 +216,7 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         BOOL _NSViewOwnsBackingLayer;
         // Set by -_setInternalAppIntentsIntelligenceProvider:.
         id _appIntentsIntelligenceProvider;
+        BOOL _hasExplicitLayerContentsRedrawPolicy;
     NS_EXTRA_IVARS_END(NSView)
 }
 
