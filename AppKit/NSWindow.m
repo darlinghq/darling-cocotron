@@ -80,10 +80,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "private-include/AppKit/NSEventTime.h"
 #include <pthread.h>
 
-@interface NSView (DarlingLayoutWakeup)
-- (BOOL) _subtreeNeedsLayout;
-@end
-
 const NSNotificationName NSWindowDidBecomeKeyNotification =
         @"NSWindowDidBecomeKeyNotification";
 const NSNotificationName NSWindowDidResignKeyNotification =
@@ -3343,7 +3339,12 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         ![self viewsNeedDisplay]) {
         return;
     }
+    // Cleared before the views draw, so a request made while they draw queues a new cycle.
+    [self setViewsNeedDisplay: NO];
+    [self _displayViews];
+}
 
+- (void) _displayViews {
     {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         if ([NSGraphicsContext quartzDebuggingIsEnabled]) {
@@ -3360,7 +3361,6 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [_backgroundView displayIfNeeded];
         [self enableFlushWindow];
         [self flushWindowIfNeeded];
-        [self setViewsNeedDisplay: NO];
         [pool drain];
     }
 }
@@ -3415,47 +3415,37 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // Test: tests/appkit-collection-view-scroll-position-none.m (a collection view set up before the window is ordered
 // front gets its content size).
 - (void) _layoutAndDisplayIfNeeded {
-    BOOL laysOut = [self isVisible] && ![self isMiniaturized];
+    if (![self isVisible] || [self isMiniaturized])
+        return;
+    static const NSUInteger kMaxChainedCycles = 8;
+    NSUInteger *chained = &NS_EXTRA(NSWindow, self)->_layoutRearms;
+    // viewsNeedDisplay is cleared before the cycle, not after it, so a request made during it (setNeedsLayout:, setNeedsDisplay:,
+    // a constraint or intrinsic size change, from a -layout, drawRect: or hook) queues the next cycle through the NO to YES
+    // edge; left set, it was a no-op and was then wiped. A cycle that throws sets it again. After kMaxChainedCycles in a row
+    // the flag stays set for one more cycle, whose requests are no-ops as before, so a view that asks for a layout in every
+    // -layout costs 9 cycles per event instead of one per run-loop turn forever. The 8 is a Darling choice.
+    // Test: tests/appkit-layout-wakeup.m
+    BOOL limited = *chained >= kMaxChainedCycles;
+    BOOL dirty = [self viewsNeedDisplay];
     BOOL completed = NO;
+    if (!limited)
+        [self setViewsNeedDisplay: NO];
     @try {
-        if (laysOut) {
-            [self _fitContentSizeToConstraints];
-            [_backgroundView layoutSubtreeIfNeeded];
-        }
-        [self displayIfNeeded];
+        [self _fitContentSizeToConstraints];
+        [_backgroundView layoutSubtreeIfNeeded];
+        if (dirty || [self viewsNeedDisplay])
+            [self _displayViews];
         completed = YES;
     } @finally {
-        if (laysOut)
-            [self _wakeForLayoutRequestedDuringPass: !completed];
+        if (limited) {
+            *chained = 0;
+            [self setViewsNeedDisplay: NO];
+        } else {
+            if (!completed)
+                [self setViewsNeedDisplay: YES];
+            *chained = [self viewsNeedDisplay] ? *chained + 1 : 0;
+        }
     }
-}
-
-// A -setNeedsLayout: that arrives while the pass runs (from a -layout or drawRect: or a display-time hook) finds
-// viewsNeedDisplay already YES, so it queues no wakeup, and displayIfNeeded then clears the flag: the view would keep
-// needsLayout until some unrelated event. An exception in the pass leaves the flag YES for the same effect. After the
-// pass, a layout still pending (or a pass that failed) queues the wakeup again. Bounded: after kMaxLayoutRearms
-// consecutive dirty passes (a view that asks for a layout in every -layout, or a pass that always throws) it gives up and
-// waits for the next request; one pass per run-loop turn, never a busy loop. The 8 is a Darling choice, not a documented
-// AppKit value. A subclass -layout that does not call super never clears needsLayout (AppKit's docs require the call), so
-// it stays dirty and costs the whole bound per trigger.
-// Test: tests/appkit-layout-wakeup.m
-- (void) _wakeForLayoutRequestedDuringPass: (BOOL) failed {
-    static const NSUInteger kMaxLayoutRearms = 8;
-    NSUInteger *rearms = &NS_EXTRA(NSWindow, self)->_layoutRearms;
-    if (!failed && ![_backgroundView _subtreeNeedsLayout]) {
-        *rearms = 0;
-        return;
-    }
-    if (*rearms >= kMaxLayoutRearms) {
-        *rearms = 0;
-        // After a throw the flag is still YES (displayIfNeeded's clear never ran); leave it NO so the next request queues.
-        [self setViewsNeedDisplay: NO];
-        return;
-    }
-    ++*rearms;
-    // Off then on, so the NO to YES transition queues the performer even when the flag is stale-YES.
-    [self setViewsNeedDisplay: NO];
-    [self setViewsNeedDisplay: YES];
 }
 
 - (void) layoutIfNeeded {
