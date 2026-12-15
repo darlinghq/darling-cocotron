@@ -448,11 +448,76 @@ static void testResetState(void) {
     CGColorSpaceRelease(rgb);
 }
 
+// An entry the way RenderBox lays it out: the kind in the low 32 bits of the
+// first word, the callback in the second.
+typedef struct {
+    uint64_t kind;
+    CGContextDelegateCallback callback;
+} CallbackEntry;
+
+static void testSetCallbacks(void) {
+    TestState st;
+    memset(&st, 0, sizeof(st));
+    CGContextDelegateRef delegate = CGContextDelegateCreate(&st);
+    CGContextRef ctx = CGContextCreateWithDelegate(delegate, kCGContextTypeUnknown, NULL, NULL);
+
+    CallbackEntry valid[2] = {
+        {deDrawPath, (CGContextDelegateCallback) onDrawPath},
+        {deDrawGlyphs, (CGContextDelegateCallback) onDrawGlyphs},
+    };
+    CGContextDelegateSetCallbacks(delegate, valid, 2);
+    CGContextFillRect(ctx, CGRectMake(0, 0, 10, 10));
+    CGGlyph glyph = 3;
+    CGPoint pos = CGPointZero;
+    CGContextShowGlyphsAtPositions(ctx, &glyph, &pos, 1);
+    CHECK(st.paths == 1 && st.glyphs == 1, "a valid table installs both callbacks");
+
+    // Entry 0 is fine but entry 1 is not: the whole table is refused, so the
+    // alternate path callback must not replace onDrawPath.
+    CallbackEntry invalid[2] = {
+        {deDrawPath, (CGContextDelegateCallback) onDrawPathAlt},
+        {200, (CGContextDelegateCallback) onDrawImage},
+    };
+    CGContextDelegateSetCallbacks(delegate, invalid, 2);
+    CGContextFillRect(ctx, CGRectMake(0, 0, 10, 10));
+    CHECK(st.altPaths == 0 && st.paths == 2, "a table with kind 200 installs nothing");
+
+    // Only the low 32 bits of the first word are the kind.
+    CallbackEntry highBits[1] = {{(1ULL << 32) | deDrawPath, (CGContextDelegateCallback) onDrawPathAlt}};
+    CGContextDelegateSetCallbacks(delegate, highBits, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, 10, 10));
+    CHECK(st.altPaths == 1, "high bits of the kind word are ignored");
+    CGContextDelegateSetCallbacks(delegate, valid, 1);
+
+    // Fewer than 64 kinds exist, so a larger count is not a table.
+    CallbackEntry big[65];
+    for (int i = 0; i < 65; i++) {
+        big[i].kind = deDrawPath;
+        big[i].callback = (CGContextDelegateCallback) onDrawPathAlt;
+    }
+    CGContextDelegateSetCallbacks(delegate, big, 65);
+    CGContextFillRect(ctx, CGRectMake(0, 0, 10, 10));
+    CHECK(st.altPaths == 1 && st.paths == 3, "a count above 64 installs nothing");
+
+    CallbackEntry nullCallback[1] = {{deDrawPath, NULL}};
+    CGContextDelegateSetCallbacks(delegate, nullCallback, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, 10, 10));
+    CHECK(st.paths == 4, "a table with a NULL callback installs nothing");
+
+    CGContextDelegateSetCallbacks(NULL, valid, 2);
+    CGContextDelegateSetCallbacks(delegate, NULL, 2);
+    CGContextDelegateSetCallbacks(delegate, valid, 0);
+
+    CGContextRelease(ctx);
+    CGContextDelegateRelease(delegate);
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     testLifecycleAndCallbacks();
     testGStateAndContextGetters();
     testNullSafetyAndRenderingState();
+    testSetCallbacks();
     testResetState();
     [pool drain];
     if (failures == 0)
