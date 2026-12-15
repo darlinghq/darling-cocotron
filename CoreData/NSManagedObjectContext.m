@@ -195,6 +195,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 @end
 
 @interface NSManagedObjectContext (DarlingUndo)
+- (void) _registerUndoWithSelector: (SEL) selector object: (id) object;
 - (void) _undoInsertOfObject: (NSManagedObject *) object;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
 - (void) _undoDeleteOfObject: (NSManagedObject *) object;
@@ -208,6 +209,14 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
     id object = [change objectForKey: @"object"];
     id value = [change objectForKey: @"value"];
 
+    // A relationship is not observed like an attribute: the inverse step (the redo of an undo, the undo of a redo) is
+    // recorded here, from the value it has now.
+    if ([[[object entity] relationshipsByName] objectForKey: [change objectForKey: @"key"]] != nil) {
+        id current = [object valueForKey: [change objectForKey: @"key"]];
+        [[object managedObjectContext] _registerUndoWithSelector: @selector(undoChange:)
+                object: [NSDictionary dictionaryWithObjectsAndKeys: object, @"object", [change objectForKey: @"key"], @"key",
+                                      ([current isKindOfClass: [NSSet class]] ? [[current copy] autorelease] : current) ?: (id) [NSNull null], @"value", nil]];
+    }
     [object setValue: (value == [NSNull null] ? nil : value) forKey: [change objectForKey: @"key"]];
     [[object managedObjectContext] _objectDidChangeThroughUndo: object];
 }
@@ -292,6 +301,8 @@ static void adoptChildSave(void *argument) {
     // (tier 2): undoManager is not nil and groups by event; macOS 26.7.3 answers nil. The older
     // behaviour is kept (widest). Test: tests/coredata-context-undo.m, "default undo manager".
     _undoManager = [[NSUndoManager alloc] init];
+    [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(_undoManagerCheckpoint:)
+                                                 name: NSUndoManagerCheckpointNotification object: _undoManager];
     _undoTarget = [[DarlingContextUndoTarget alloc] init];
     _registeredObjects = [[NSMutableSet alloc] init];
     _insertedObjects = [[NSMutableSet alloc] init];
@@ -639,8 +650,19 @@ static void takeSnapshot(void *argument) {
         return;
     value = [value retain];
     [_undoManager removeAllActionsWithTarget: _undoTarget];
+    if (_undoManager != nil)
+        [[NSNotificationCenter defaultCenter] removeObserver: self name: NSUndoManagerCheckpointNotification object: _undoManager];
     [_undoManager release];
     _undoManager = value;
+    if (_undoManager != nil)
+        [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(_undoManagerCheckpoint:)
+                                                     name: NSUndoManagerCheckpointNotification object: _undoManager];
+}
+
+// The undo manager closes a group: the pending changes (the delete rules of the objects deleted in it) are processed
+// first, so that their undo actions land in the same group (the documented end-of-event processPendingChanges).
+- (void) _undoManagerCheckpoint: (NSNotification *) note {
+    [self processPendingChanges];
 }
 
 - (void) setRetainsRegisteredObjects: (BOOL) value {
@@ -1208,9 +1230,15 @@ static void takeSnapshot(void *argument) {
                         [self deleteObject: destination];
                     break;
                 }
-                case NSNullifyDeleteRule:
+                case NSNullifyDeleteRule: {
+                    id previous = [object valueForKey: [relationship name]];
+                    if ([relationship isToMany] ? [previous count] > 0 : previous != nil)
+                        [self _registerUndoWithSelector: @selector(undoChange:)
+                                object: [NSDictionary dictionaryWithObjectsAndKeys: object, @"object", [relationship name], @"key",
+                                                      ([relationship isToMany] ? [[previous copy] autorelease] : previous), @"value", nil]];
                     [object setValue: ([relationship isToMany] ? (id) [NSSet set] : nil) forKey: [relationship name]];
                     break;
+                }
                 default:
                     [NSException raise:NSInvalidArgumentException format:@"Unsupported delete rule."];
                 }
