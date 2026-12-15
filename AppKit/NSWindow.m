@@ -3471,7 +3471,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return;
     }
     // Lays out first, as the cycle does (macOS 26.1, Mac probe X38: -layout runs inside -display); a call from inside a cycle
-    // (setFrame:display: in the fit) leaves that to the cycle.
+    // (e.g. a view's -layout calling [window display]) leaves that to the cycle.
     if (![self isMiniaturized] && !NS_EXTRA(NSWindow, self)->_inDisplayCycle) {
         NS_EXTRA(NSWindow, self)->_inDisplayCycle = YES;
         @try {
