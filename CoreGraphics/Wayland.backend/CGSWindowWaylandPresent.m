@@ -32,8 +32,13 @@
 #import <sys/mman.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
+#include <math.h>
 #include <string.h>
 #include <unistd.h>
+
+static inline CGRect unionDirtyRect(CGRect existing, CGRect added) {
+    return CGRectIsNull(existing) ? added : CGRectUnion(existing, added);
+}
 
 static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPresentBuffer *buffer) {
     if (buffer->buffer != NULL) {
@@ -130,6 +135,11 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         width > INT32_MAX / 4 || height > INT32_MAX / (width * 4) || rowBytes < width * 4)
         return NO;
 
+    BOOL backingReplaced = (_uiBacking == nil || _uiBacking != owner ||
+                            _uiBackingBytes != bytes || _uiBackingWidth != width ||
+                            _uiBackingHeight != height || _uiBackingRowBytes != rowBytes ||
+                            _uiBackingOpaque != opaque);
+
     [owner retain];
     [_uiBacking release];
     _uiBacking = owner;
@@ -139,10 +149,25 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     _uiBackingRowBytes = rowBytes;
     _uiBackingOpaque = opaque;
 
-    CGRect part = CGRectIntersection(CGRectIntegral(damage), CGRectMake(0, 0, width, height));
-    if (!CGRectIsNull(part) && part.size.width >= 1 && part.size.height >= 1) {
-        _uiBackingDamage = _uiBackingPending ? CGRectUnion(_uiBackingDamage, part) : part;
+    CGRect full = CGRectMake(0, 0, width, height);
+    if (backingReplaced) {
+        for (int i = 0; i < 2; i++)
+            if (_uiBuffers[i].buffer != NULL)
+                _uiBuffers[i].dirty = full;
+        _uiBackingDamage = full;
         _uiBackingPending = YES;
+    } else {
+        CGRect part = CGRectNull;
+        if (isfinite(damage.origin.x) && isfinite(damage.origin.y) &&
+            isfinite(damage.size.width) && isfinite(damage.size.height))
+            part = CGRectIntersection(CGRectIntegral(damage), full);
+        if (!CGRectIsNull(part) && part.size.width >= 1 && part.size.height >= 1) {
+            _uiBackingDamage = _uiBackingPending ? CGRectUnion(_uiBackingDamage, part) : part;
+            _uiBackingPending = YES;
+            for (int i = 0; i < 2; i++)
+                if (_uiBuffers[i].buffer != NULL)
+                    _uiBuffers[i].dirty = unionDirtyRect(_uiBuffers[i].dirty, part);
+        }
     }
     [self presentBackingIfPossible];
     return YES;
@@ -280,6 +305,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                     reusable->width = width;
                     reusable->height = height;
                     reusable->format = format;
+                    reusable->dirty = CGRectMake(0, 0, width, height);
                     return reusable;
                 }
                 CFRelease(surface);
@@ -333,6 +359,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     reusable->width = width;
     reusable->height = height;
     reusable->format = format;
+    reusable->dirty = CGRectMake(0, 0, width, height);
     return reusable;
 }
 
@@ -419,23 +446,54 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
         return;
     }
 
-    // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
+    CGRect full = CGRectMake(0, 0, width, height);
+    CGRect copyRect = CGRectIsNull(buffer->dirty) ? CGRectNull : CGRectIntersection(CGRectIntegral(buffer->dirty), full);
+    if (!CGRectIsNull(copyRect) && !CGRectIsEmpty(copyRect) &&
+        copyRect.origin.x >= 0 && copyRect.origin.y >= 0 &&
+        copyRect.size.width >= 1 && copyRect.size.height >= 1) {
+        size_t x0 = (size_t) copyRect.origin.x;
+        size_t y0 = (size_t) copyRect.origin.y;
+        size_t cw = (size_t) copyRect.size.width;
+        size_t ch = (size_t) copyRect.size.height;
+        if (x0 < width && y0 < height) {
+            if (cw > width - x0)
+                cw = width - x0;
+            if (ch > height - y0)
+                ch = height - y0;
+            size_t xOffset = x0 * 4;
+            size_t rowCopyBytes = cw * 4;
+            BOOL copied = NO;
+            // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
 #ifdef WAYLAND_HAS_IOSURFACE
-    if (buffer->surface != NULL) {
-        if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
-            return;
-        uint8_t *destination = (uint8_t *) IOSurfaceGetBaseAddressOfPlane(buffer->surface, 0);
-        size_t destinationStride = IOSurfaceGetBytesPerRowOfPlane(buffer->surface, 0);
-        if (destination != NULL && destinationStride >= width * 4) {
-            for (size_t row = 0; row < height; row++)
-                memcpy(destination + row * destinationStride, pixels + row * sourceStride, width * 4);
-        }
-        IOSurfaceUnlock(buffer->surface, 0, NULL);
-    } else
+            if (buffer->surface != NULL) {
+                if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
+                    return;
+                uint8_t *destination = (uint8_t *) IOSurfaceGetBaseAddressOfPlane(buffer->surface, 0);
+                size_t destinationStride = IOSurfaceGetBytesPerRowOfPlane(buffer->surface, 0);
+                if (destination != NULL && destinationStride >= width * 4) {
+                    for (size_t row = y0; row < y0 + ch; row++)
+                        memcpy(destination + row * destinationStride + xOffset,
+                               pixels + row * sourceStride + xOffset, rowCopyBytes);
+                    copied = YES;
+                }
+                IOSurfaceUnlock(buffer->surface, 0, NULL);
+            } else
 #endif
-    {
-        for (size_t row = 0; row < height; row++)
-            memcpy((uint8_t *) buffer->data + row * width * 4, pixels + row * sourceStride, width * 4);
+            {
+                size_t destinationStride = width * 4;
+                for (size_t row = y0; row < y0 + ch; row++)
+                    memcpy((uint8_t *) buffer->data + row * destinationStride + xOffset,
+                           pixels + row * sourceStride + xOffset, rowCopyBytes);
+                copied = YES;
+            }
+            if (!copied)
+                return;
+            buffer->dirty = CGRectNull;
+        } else {
+            buffer->dirty = CGRectNull;
+        }
+    } else {
+        buffer->dirty = CGRectNull;
     }
 
     uint32_t compositorVersion = WL.wl_proxy_get_version(_waylandConnection->_compositor);
@@ -454,9 +512,12 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 
     union wl_argument damage[4] = {{.i = 0}, {.i = 0}, {.i = logicalWidth}, {.i = logicalHeight}};
     if (compositorVersion >= 4) {
-        CGRect part = CGRectIntersection(_uiBackingDamage, CGRectMake(0, 0, width, height));
-        if (CGRectIsNull(part))
-            part = CGRectMake(0, 0, width, height);
+        CGRect part = full;
+        if (CGSizeEqualToSize(_uiCommittedSize, CGSizeMake(logicalWidth, logicalHeight))) {
+            part = CGRectIntersection(_uiBackingDamage, full);
+            if (CGRectIsNull(part) || part.size.width < 1 || part.size.height < 1)
+                part = full;
+        }
         damage[0].i = (int32_t) part.origin.x;
         damage[1].i = (int32_t) part.origin.y;
         damage[2].i = (int32_t) part.size.width;
