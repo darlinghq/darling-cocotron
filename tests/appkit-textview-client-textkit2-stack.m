@@ -6,10 +6,13 @@
  * container without a text layout manager makes a TextKit 1 view as before. Before, the view took the storage of the
  * container's -layoutManager (nil for a container that answers none), so it had no text storage and no TextKit 2 objects.
  *
- * Shapes and results: macOS 26.1 black-box probe P37, cases 3 (empty content storage) and 4 (a storage already set).
+ * Shapes and results: macOS 26.1 black-box probe P37, cases 3 (empty content storage) and 4 (a storage already set),
+ * and probe P43 (moving the layout manager between content storages via removeTextLayoutManager:, addTextLayoutManager:
+ * and replaceTextContentManager:, plus empty string when textStorage is nil).
  * Darling's own choices, not probed on macOS: the notes shape (a container subclass whose -layoutManager is nil, observed
- * with KVO), a nil storage on the content storage, setTextContainer: with a container without a layout manager, and the
- * view's -layoutManager when the container answers none.
+ * with KVO), a nil storage on the content storage, setTextContainer: with a container without a layout manager, the
+ * view's -layoutManager when the container answers none, releasing the content storage while the view holds the layout
+ * manager, moving to a plain NSTextContentManager, and direct addTextLayoutManager: across content storages.
  *
  * The cases need -[NSTextContainer textLayoutManager] (UIFoundation); without it they print SKIP.
  */
@@ -320,6 +323,122 @@ static void checkBareContainer(void)
     [clientView release];
 }
 
+// Moving the layout manager across content storages (Notes note switch: macOS 26.1 probe P43).
+static void checkSwitchContentStorage(void)
+{
+    NSTextContentStorage *a = [[NSTextContentStorage alloc] init];
+    NSTextContentStorage *b = [[NSTextContentStorage alloc] init];
+    NSTextContentStorage *c = [[NSTextContentStorage alloc] init];
+    NSTextLayoutManager *tlm = [[NSTextLayoutManager alloc] init];
+    NSTextContainer *container = [[NotesContainer alloc] initWithContainerSize:NSMakeSize(300, 1e6)];
+    Observer *observer = [[Observer alloc] init];
+    [container addObserver:observer forKeyPath:@"lineFragmentPadding" options:0 context:NULL];
+
+    int before = storagesFreed;
+    NSTextView *view = nil;
+    @autoreleasepool {
+        NSTextStorage *s1 = newStorage(@"abc");
+        [a setTextStorage:s1];
+        [s1 release];
+        [a addTextLayoutManager:tlm];
+        [tlm setTextContainer:container];
+        view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) textContainer:container];
+        expect([view textLayoutManager] == tlm, "P43 A1: view.textLayoutManager == tlm");
+        expect([view textContentStorage] == a, "P43 A2: view.textContentStorage == a");
+        expect([view textStorage] == s1, "P43 A3: view.textStorage == s1");
+        expect([[view string] isEqualToString:@"abc"], "P43 A3: view.string == abc");
+    }
+
+    @autoreleasepool {
+        [a removeTextLayoutManager:tlm];
+        expect([tlm textContentManager] == nil, "P43 B1: remove clears tlm.textContentManager");
+        expect([view textLayoutManager] == tlm, "P43 B2: remove keeps view.textLayoutManager");
+        expect([view textContentStorage] == nil, "P43 B2: remove clears view.textContentStorage");
+        expect([view textStorage] == nil, "P43 B2: remove clears view.textStorage");
+        expect([view string] != nil && [[view string] isEqualToString:@""], "P43 B2: remove leaves view.string empty");
+        [a setTextStorage:nil];
+    }
+    expectFreed(before, 1, "P43 B2: view released s1 when tlm was removed from a");
+
+    // Re-attach to a with s1b, then move to b with s2 so typing checks both s2 mutated and s1b untouched.
+    NSTextStorage *s1b = newStorage(@"abc");
+    NSTextStorage *s2 = newStorage(@"xyz");
+    @autoreleasepool {
+        [a setTextStorage:s1b];
+        [a addTextLayoutManager:tlm];
+        [a removeTextLayoutManager:tlm];
+        [b setTextStorage:s2];
+        [b addTextLayoutManager:tlm];
+        expect([tlm textContentManager] == b, "P43 C1: add sets tlm.textContentManager to b");
+        expect([view textLayoutManager] == tlm, "P43 C2: add keeps view.textLayoutManager");
+        expect([view textContentStorage] == b, "P43 C3: add updates view.textContentStorage to b");
+        expect([view textStorage] == s2, "P43 C4: add updates view.textStorage to s2");
+        expect([[view string] isEqualToString:@"xyz"], "P43 C5: add updates view.string to xyz");
+
+        [view setEditable:YES];
+        [view setSelectedRange:NSMakeRange(3, 0)];
+        [view insertText:@"!" replacementRange:NSMakeRange(NSNotFound, 0)];
+        expect([[s2 string] isEqualToString:@"xyz!"], "P43 C6: insertText writes into s2");
+        expect([[s1b string] isEqualToString:@"abc"], "P43 C6: old storage s1b is untouched");
+    }
+
+    @autoreleasepool {
+        NSTextStorage *s3 = newStorage(@"q");
+        [c setTextStorage:s3];
+        [s3 release];
+        [tlm replaceTextContentManager:c];
+        expect([tlm textContentManager] == c, "P43 D1: replaceTextContentManager sets tlm.textContentManager to c");
+        expect([view textContentStorage] == c, "P43 D1: replaceTextContentManager updates view.textContentStorage to c");
+        expect([view textStorage] == s3, "P43 D1: replaceTextContentManager updates view.textStorage to s3");
+        expect([[view string] isEqualToString:@"q"], "P43 D2: replaceTextContentManager updates view.string to q");
+
+        // Darling's choice: direct addTextLayoutManager: while still attached to b moves cleanly and clamps selection.
+        [b addTextLayoutManager:tlm];
+        [view setSelectedRange:NSMakeRange(4, 0)];
+        [c addTextLayoutManager:tlm];
+        expect([tlm textContentManager] == c && [[b textLayoutManagers] indexOfObjectIdenticalTo:tlm] == NSNotFound,
+               "Darling's choice: direct addTextLayoutManager: detaches tlm from b");
+        expect([view textContentStorage] == c && [view textStorage] == s3 && [[view string] isEqualToString:@"q"],
+               "Darling's choice: direct addTextLayoutManager: moves view to c and s3");
+        expect([view selectedRange].location <= 1 && [view selectedRange].length == 0,
+               "Darling's choice: direct addTextLayoutManager: clamps selection to shorter storage");
+    }
+
+    int beforeC = storagesFreed;
+    @autoreleasepool {
+        [c release];
+        c = nil;
+    }
+    expectFreed(beforeC, 1, "Darling's choice: releasing c while view holds tlm frees s3");
+    @autoreleasepool {
+        expect([tlm textContentManager] == nil, "Darling's choice: releasing c clears tlm.textContentManager");
+        expect([view textContentStorage] == nil, "Darling's choice: releasing c clears view.textContentStorage");
+        expect([view textStorage] == nil, "Darling's choice: releasing c clears view.textStorage");
+        expect([view string] != nil && [[view string] isEqualToString:@""], "Darling's choice: releasing c leaves view.string empty");
+
+        // Darling's choice: moving to a plain NSTextContentManager (not an NSTextContentStorage) clears view storage.
+        [b addTextLayoutManager:tlm];
+        NSTextContentManager *plain = [[NSTextContentManager alloc] init];
+        [plain addTextLayoutManager:tlm];
+        expect([tlm textContentManager] == plain, "Darling's choice: plain NSTextContentManager sets tlm.textContentManager");
+        expect([view textContentStorage] == nil && [view textStorage] == nil,
+               "Darling's choice: plain NSTextContentManager clears view.textContentStorage and view.textStorage");
+        expect([view string] != nil && [[view string] isEqualToString:@""],
+               "Darling's choice: plain NSTextContentManager leaves view.string empty");
+        [plain release];
+    }
+
+    [container removeObserver:observer forKeyPath:@"lineFragmentPadding"];
+    [view release];
+    [observer release];
+    [container release];
+    [tlm release];
+    [s2 release];
+    [b release];
+    [s1b release];
+    [a release];
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -335,6 +454,7 @@ int main(void)
             checkStorageLifetime();
             checkRetainedStorage();
             checkSetTextContainer();
+            checkSwitchContentStorage();
         }
     }
     printf(failures ? "%d failures\n" : "all passed\n", failures);

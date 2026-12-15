@@ -162,10 +162,8 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
     [self _makeTextKit2ObjectsIfNeeded];
 }
 
-// A client-built TextKit 2 stack: a text container that a text layout manager works on (-textLayoutManager, not nil) makes
-// the view use that layout manager, its content storage and the text storage the content storage holds, and keep following
-// the content storage when the client gives it another one. Observed on macOS 26.1 (black-box probe P37, cases 3 and 4:
-// -initWithFrame:textContainer: with such a container; a container without a layout manager is TextKit 1).
+// A client-built TextKit 2 stack: a container with a -textLayoutManager makes the view use that layout manager, derive its
+// content storage live from it, and follow storage or content-manager switches (macOS 26.1 probes P37 cases 3-4 and P43).
 // Test: tests/appkit-textview-client-textkit2-stack.m
 - (BOOL) _usesClientTextKit2Stack {
     return objc_getAssociatedObject(self, &textKit2ClientStackKey) != nil;
@@ -182,11 +180,9 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
     NSTextLayoutManager *layoutManager = [container textLayoutManager];
     if (layoutManager == nil)
         return NO;
-    id contentManager = [layoutManager textContentManager];
-    NSTextContentStorage *contentStorage = [contentManager isKindOfClass: [NSTextContentStorage class]] ? contentManager : nil;
     objc_setAssociatedObject(self, &textKit2RequestedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, &textLayoutManagerKey, layoutManager, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(self, &textContentStorageKey, contentStorage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &textContentStorageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, &textKit2ClientStackKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return YES;
 #endif /* __BLOCKS__ */
@@ -229,6 +225,13 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
 }
 
 - (NSTextContentStorage *) textContentStorage {
+#if __BLOCKS__
+    if ([self _usesClientTextKit2Stack]) {
+        NSTextLayoutManager *layoutManager = objc_getAssociatedObject(self, &textLayoutManagerKey);
+        id contentManager = [layoutManager textContentManager];
+        return [contentManager isKindOfClass: [NSTextContentStorage class]] ? contentManager : nil;
+    }
+#endif /* __BLOCKS__ */
     [self _makeTextKit2ObjectsIfNeeded];
     return objc_getAssociatedObject(self, &textContentStorageKey);
 }
