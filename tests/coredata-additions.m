@@ -154,7 +154,8 @@ int main(void) {
         NSPersistentStoreCoordinator *oldPsc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
         NSError *oldError = nil;
         [oldPsc addPersistentStoreWithType: nil configuration: nil URL: [NSURL fileURLWithPath: @"/nonexistent/old-keys"] options: nil error: &oldError];
-        CHECK(oldError == nil || [oldError code] != NSPersistentStoreInvalidTypeError);
+        // OldKeysStore was chosen and its load: ran
+        CHECK(oldError != nil && [oldError code] == NSFeatureUnsupportedError);
 
         // values observed on macOS 26.1 (X24)
         CHECK([_NSManagedObjectContextObjectsDidChangePrivateNotification isEqual: @"_NSObjectsChangedInManagingContextPrivateNotification"]);

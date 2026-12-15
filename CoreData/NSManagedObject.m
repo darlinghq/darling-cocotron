@@ -229,9 +229,9 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     Class class = NSClassFromString(className);
 
     if (class == Nil) {
-        NSLog(@"Unable to find class %@ specified by entity %@ in the runtime, "
-              @"using NSManagedObject,objectID=%@",
-              className, [entity name], objectID);
+        NSLog(@"CoreData: warning: Unable to load class named '%@' for entity '%@'.  "
+              @"Class not found, using default NSManagedObject instead.",
+              className, [entity name]);
 
         class = [NSManagedObject class];
     }
