@@ -3,8 +3,9 @@
 // wakeup is only queued on the NO to YES change of viewsNeedDisplay; a request made during the cycle used to find the flag
 // already YES and the end of the cycle then cleared it, and an exception in the cycle left it YES for good. The flag is now
 // cleared before the cycle, so requests queue the next one. A view that asks for a layout in every -layout would then
-// cost a cycle per run-loop turn; the cycles in a row are capped (8, a Darling choice) until the next dequeued event.
-// Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2). Checks that pass on master and only guard
+// cost a cycle per run-loop turn; the cycles in a row are capped at one chained cycle per event, as on macOS 26.1 (Mac probe X37).
+// macOS gives 1 draw for setNeedsDisplay: on itself inside drawRect:; ours may give 2, because the chained cycle redraws it
+// (not asserted). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2). Checks that pass on master and only guard
 // the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass).
 // Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would
 // then pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
@@ -143,11 +144,11 @@ int main(void) {
         spin(2.0);
         CHECK("layout requested after a failed pass gets a pass", target.layoutCalls > before && ![target needsLayout]);
 
-        // (c) a view that asks for a layout in every -layout is laid out a bounded number of times (passes on master too)
+        // (c) a view that asks for a layout in every -layout is laid out twice in all and then not again, as on macOS 26.1 (X37)
         NSWindow *wc;
         Forever *fc = foreverInFreshWindow(&wc, 400);
         spin(2.0);
-        CHECK("layout feedback loop is bounded", fc.layoutCalls >= 1 && fc.layoutCalls <= 30);
+        CHECK("layout feedback loop is laid out twice", fc.layoutCalls == 2);
         [wc orderOut:nil];
 
         // (e1, e2) other requests made during the cycle: a constraint update, and a redisplay of a view already drawn in the cycle
@@ -175,7 +176,7 @@ int main(void) {
                                                inMode:NSDefaultRunLoopMode dequeue:YES];
         (void)event;
         printf("forever passes in 2 s under nextEventMatchingMask: %d\n", ff.layoutCalls);
-        CHECK("layout feedback loop under nextEventMatchingMask: is bounded", ff.layoutCalls >= 1 && ff.layoutCalls <= 30);
+        CHECK("layout feedback loop under nextEventMatchingMask: is laid out twice", ff.layoutCalls == 2);
         [wf orderOut:nil];
 
         // (g) the same woken by a 10 ms timer and no events: the cap must hold across wakeups, not restart at each one
@@ -188,13 +189,13 @@ int main(void) {
             [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
         [timer invalidate];
         printf("forever passes in 1 s with a 10 ms timer: %d, timer fires: %d\n", fg.layoutCalls, fires);
-        // the capped cycle still lays out once per wakeup; a cap that restarts at each wakeup costs about 9 per fire
-        CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= fires + 10);
+        // the capped cycle still lays out once per wakeup; a cap that restarts at each wakeup costs about 2 per fire
+        CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= fires + 2);
         [wg orderOut:nil];
 
         // (d) after a pass that throws every time and the cap on chained cycles is reached, a new request still gets a pass. Its own window,
-        // so its cycle count starts at 0. The passes are run by hand (the run loop performer is cancelled each time), 9 of
-        // them: 8 chained cycles, then the capped one.
+        // so its cycle count starts at 0. The passes are run by hand (the run loop performer is cancelled each time), 2 of
+        // them: one chained cycle, then the capped one.
         NSWindow *window2 = [[NSWindow alloc] initWithContentRect:NSMakeRect(400, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
                                                            backing:NSBackingStoreBuffered defer:NO];
         NSView *content2 = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
@@ -206,8 +207,8 @@ int main(void) {
         spin(1.0);
         before = target2.layoutCalls;
         sibling2.throwAlways = YES;
-        // 8 chained cycles, then the 9th, capped one, which must end with the flag clear.
-        for (int i = 0; i < 9; ++i) {
+        // the first throwing cycle is chained, the second is the capped one and must end with the flag clear.
+        for (int i = 0; i < 2; ++i) {
             [sibling2 setNeedsLayout:YES];
             [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
             @try { [NSApp _displayAllWindowsIfNeeded]; } @catch (NSException *e) {}
