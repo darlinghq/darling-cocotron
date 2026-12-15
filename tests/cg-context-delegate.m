@@ -512,6 +512,16 @@ static void testSetCallbacks(void) {
     CGContextDelegateRelease(delegate);
 }
 
+static void testPathIsPrimitive(void) {
+    CGMutablePathRef rect = CGPathCreateMutable();
+    CGPathAddRect(rect, NULL, CGRectMake(0, 0, 10, 10));
+    CHECK(!CGPathIsPrimitive(rect), "a rectangle path is not primitive");
+    CGPathRelease(rect);
+    CGMutablePathRef empty = CGPathCreateMutable();
+    CHECK(!CGPathIsPrimitive(empty), "an empty path is not primitive");
+    CGPathRelease(empty);
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     testLifecycleAndCallbacks();
@@ -519,6 +529,7 @@ int main(void) {
     testNullSafetyAndRenderingState();
     testSetCallbacks();
     testResetState();
+    testPathIsPrimitive();
     [pool drain];
     if (failures == 0)
         printf("PASS: cg-context-delegate\n");
