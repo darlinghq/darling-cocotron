@@ -155,6 +155,38 @@ int main(void) {
             for (NSManagedObject *item in items) CHECK(cascade ? [item isDeleted] : [item valueForKey: @"owner"] == nil);
         }
 
+        // an undo manager checkpoint posts no change notification, and processPendingChanges posts nothing when nothing
+        // is pending
+        context = makeContext(NSNullifyDeleteRule);
+        __block int posted = 0;
+        id token = [[NSNotificationCenter defaultCenter] addObserverForName: NSManagedObjectContextObjectsDidChangeNotification
+                object: context queue: nil usingBlock: ^(NSNotification *n) { posted++; }];
+        [context processPendingChanges];
+        CHECK(posted == 0);
+        NSUndoManager *quiet = [[[NSUndoManager alloc] init] autorelease];
+        [quiet setGroupsByEvent: NO];
+        [context setUndoManager: quiet];
+        NSManagedObject *pendingOwner = [NSEntityDescription insertNewObjectForEntityForName: @"Owner" inManagedObjectContext: context];
+        (void) pendingOwner;
+        [quiet beginUndoGrouping];
+        [quiet endUndoGrouping];
+        CHECK(posted == 0);
+        [context processPendingChanges];
+        CHECK(posted == 1);
+        [context processPendingChanges];
+        CHECK(posted == 1);
+        [[NSNotificationCenter defaultCenter] removeObserver: token];
+
+        // a context that is gone while its undo manager lives on: later checkpoints must not reach it
+        NSUndoManager *outliving = [[NSUndoManager alloc] init];
+        [outliving setGroupsByEvent: NO];
+        NSManagedObjectContext *gone = [[NSManagedObjectContext alloc] init];
+        [gone setUndoManager: outliving];
+        [gone release];
+        [outliving beginUndoGrouping];
+        [outliving endUndoGrouping];
+        [outliving release];
+
         // a save validates what it inserts
         context = makeContext(NSNullifyDeleteRule);
         NSManagedObject *strict = [NSEntityDescription insertNewObjectForEntityForName: @"Strict" inManagedObjectContext: context];
