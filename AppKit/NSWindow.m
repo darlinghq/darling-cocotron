@@ -3344,6 +3344,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self _displayViews];
 }
 
+- (void) _resetChainedDisplayCycles {
+    NS_EXTRA(NSWindow, self)->_chainedDisplayCycles = 0;
+}
+
 - (void) _displayViews {
     {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -3418,12 +3422,13 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (![self isVisible] || [self isMiniaturized])
         return;
     static const NSUInteger kMaxChainedCycles = 8;
-    NSUInteger *chained = &NS_EXTRA(NSWindow, self)->_layoutRearms;
+    NSUInteger *chained = &NS_EXTRA(NSWindow, self)->_chainedDisplayCycles;
     // viewsNeedDisplay is cleared before the cycle, not after it, so a request made during it (setNeedsLayout:, setNeedsDisplay:,
     // a constraint or intrinsic size change, from a -layout, drawRect: or hook) queues the next cycle through the NO to YES
     // edge; left set, it was a no-op and was then wiped. A cycle that throws sets it again. After kMaxChainedCycles in a row
-    // the flag stays set for one more cycle, whose requests are no-ops as before, so a view that asks for a layout in every
-    // -layout costs 9 cycles per event instead of one per run-loop turn forever. The 8 is a Darling choice.
+    // the flag stays set during one more cycle, whose requests are no-ops as before, and the count is kept: an always-dirty
+    // view then waits for the next dequeued event (_resetChainedDisplayCycles), as it did before this change, instead of
+    // costing cycles on every run-loop wakeup. The 8 is a Darling choice, pending a Mac observation of such a loop (X37).
     // Test: tests/appkit-layout-wakeup.m
     BOOL limited = *chained >= kMaxChainedCycles;
     BOOL dirty = [self viewsNeedDisplay];
@@ -3438,7 +3443,6 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         completed = YES;
     } @finally {
         if (limited) {
-            *chained = 0;
             [self setViewsNeedDisplay: NO];
         } else {
             if (!completed)

@@ -340,8 +340,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _hiddenForDeactivate;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
-        // Layout wakeups queued in a row by -_layoutAndDisplayIfNeeded for requests that came in during its own pass.
-        NSUInteger _layoutRearms;
+        // Display cycles in a row that ended with a new request made during them; zeroed by a clean cycle and when an
+        // event is dequeued. At the cap the cycle's requests are no-ops, so an always-dirty view stops costing cycles.
+        NSUInteger _chainedDisplayCycles;
         BOOL _flushNeeded;
         BOOL _isFlushWindowDisabled;
         BOOL _isAutodisplay;
