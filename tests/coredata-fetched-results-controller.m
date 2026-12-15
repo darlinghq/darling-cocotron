@@ -148,6 +148,51 @@ int main(void) {
         CHECK([watcher->log isEqual: expected]);
         if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
 
+        // moves: the objects that keep their relative order do not move (a row 0 going to the end is one move), and
+        // a change of section is a move
+        NSFetchRequest *flatRequest = [NSFetchRequest fetchRequestWithEntityName: @"Item"];
+        [flatRequest setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"name" ascending: YES]]];
+        NSFetchedResultsController *flat = [[[NSFetchedResultsController alloc] initWithFetchRequest: flatRequest
+                managedObjectContext: context sectionNameKeyPath: nil cacheName: nil] autorelease];
+        Watcher *flatWatcher = [[[Watcher alloc] init] autorelease];
+        [flat setDelegate: flatWatcher];
+        CHECK([flat performFetch: &error]);
+        NSManagedObject *(^itemNamed)(NSString *) = ^NSManagedObject *(NSString *n) {
+            for (NSManagedObject *o in [flat fetchedObjects]) if ([[o valueForKey: @"name"] isEqual: n]) return o;
+            return nil;
+        };
+        [watcher->log removeAllObjects];
+        [itemNamed(@"a1") setValue: @"z" forKey: @"name"];
+        CHECK([context save: &error]);
+        expected = @[@"will", @"move 0.0 -> 0.3", @"did"];
+        CHECK([flatWatcher->log isEqual: expected]);
+        if (![flatWatcher->log isEqual: expected]) NSLog(@"%@", flatWatcher->log);
+        // in the grouped controller z is still in section A, behind a2: one move in the section
+        NSUInteger moves = 0;
+        for (NSString *entry in watcher->log) if ([entry hasPrefix: @"move"]) moves++;
+        CHECK(moves == 1 && [watcher->log count] <= 4);
+
+        [watcher->log removeAllObjects];
+        [itemNamed(@"a2") setValue: @"C" forKey: @"group"];
+        CHECK([context save: &error]);
+        expected = @[@"will", @"move 0.0 -> 2.0", @"did"];
+        CHECK([watcher->log isEqual: expected]);
+        if (![watcher->log isEqual: expected]) NSLog(@"%@", watcher->log);
+
+        // a reset is a full reload: will, every object out and in, every section out and in, did
+        [watcher->log removeAllObjects];
+        [context reset];
+        NSUInteger deletes = 0, inserts = 0, sectionDeletes = 0, sectionInserts = 0;
+        for (NSString *entry in watcher->log) {
+            if ([entry hasPrefix: @"delete"]) deletes++;
+            if ([entry hasPrefix: @"insert"]) inserts++;
+            if ([entry hasPrefix: @"section delete"]) sectionDeletes++;
+            if ([entry hasPrefix: @"section insert"]) sectionInserts++;
+        }
+        CHECK(deletes == 4 && inserts == 4 && sectionDeletes == 3 && sectionInserts == 3);
+        CHECK([[watcher->log firstObject] isEqual: @"will"] && [[watcher->log lastObject] isEqual: @"did"]);
+        CHECK([[frc fetchedObjects] count] == 4);
+
         // no section key path: one section, even for an empty result
         NSFetchRequest *none = [NSFetchRequest fetchRequestWithEntityName: @"Item"];
         [none setPredicate: [NSPredicate predicateWithFormat: @"name == 'zzz'"]];

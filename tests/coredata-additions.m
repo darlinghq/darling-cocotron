@@ -11,6 +11,15 @@
 #include <dlfcn.h>
 
 extern NSString *const _NSManagedObjectContextObjectsDidChangePrivateNotification;
+// A store class whose metadata uses the keys earlier Darling builds wrote (the constants' names).
+@interface OldKeysStore : NSPersistentStore
+@end
+@implementation OldKeysStore
++ (NSDictionary *) metadataForPersistentStoreWithURL: (NSURL *) url error: (NSError **) error {
+    return @{@"NSStoreTypeKey": @"OldKeys", @"NSStoreUUIDKey": @"u"};
+}
+@end
+
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
@@ -128,6 +137,13 @@ int main(void) {
             CHECK([[psc persistentStores] count] == 0 && ![fm fileExistsAtPath: c]);
         }
         [fm removeItemAtPath: dir error: NULL];
+
+        // a store type is found from metadata that has the previous keys, read only
+        [NSPersistentStoreCoordinator registerStoreClass: [OldKeysStore class] forStoreType: @"OldKeys"];
+        NSPersistentStoreCoordinator *oldPsc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
+        NSError *oldError = nil;
+        [oldPsc addPersistentStoreWithType: nil configuration: nil URL: [NSURL fileURLWithPath: @"/nonexistent/old-keys"] options: nil error: &oldError];
+        CHECK(oldError == nil || [oldError code] != NSPersistentStoreInvalidTypeError);
 
         // values observed on macOS 26.1 (X24)
         CHECK([_NSManagedObjectContextObjectsDidChangePrivateNotification isEqual: @"_NSObjectsChangedInManagingContextPrivateNotification"]);
