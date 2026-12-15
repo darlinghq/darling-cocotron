@@ -185,6 +185,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         NSMutableArray *_presentationModifiers;
         BOOL _allowsGroupBlending;
         BOOL _needsLayoutOnGeometryChange;
+        BOOL _hasAnimations;
     NS_EXTRA_IVARS_END(CALayer)
 }
 
