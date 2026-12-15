@@ -115,22 +115,32 @@ int main(void) {
         CHECK("layout feedback loop is bounded", forever.layoutCalls >= 1 && forever.layoutCalls <= 30);
         [forever removeFromSuperview];
 
-        // (d) after a pass that throws every time and the wakeups give up, a new request still gets a pass. The passes are
-        // run by hand (the run loop performer is cancelled each time), 9 of them, the bound of the wakeups.
-        before = target.layoutCalls;
-        sibling.throwAlways = YES;
+        // (d) after a pass that throws every time and the wakeups give up, a new request still gets a pass. Its own window,
+        // so the re-arm counter starts at 0 whatever (c) left. The passes are run by hand (the run loop performer is
+        // cancelled each time), 9 of them, the bound of the wakeups.
+        NSWindow *window2 = [[NSWindow alloc] initWithContentRect:NSMakeRect(400, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
+                                                           backing:NSBackingStoreBuffered defer:NO];
+        NSView *content2 = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
+        Counting *target2 = [[Counting alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        Sibling *sibling2 = [[Sibling alloc] initWithFrame:NSMakeRect(200, 0, 50, 50)];
+        [content2 addSubview:target2]; [content2 addSubview:sibling2];
+        [window2 setContentView:content2];
+        [window2 orderFront:nil];
+        spin(1.0);
+        before = target2.layoutCalls;
+        sibling2.throwAlways = YES;
         // 8 re-arms, then the 9th failed pass gives up; the last call must be that one.
         for (int i = 0; i < 9; ++i) {
-            [sibling setNeedsLayout:YES];
+            [sibling2 setNeedsLayout:YES];
             [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
             @try { [NSApp _displayAllWindowsIfNeeded]; } @catch (NSException *e) {}
         }
-        sibling.throwAlways = NO;
+        sibling2.throwAlways = NO;
         [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
-        [sibling setNeedsLayout:NO];
-        [target setNeedsLayout:YES];
+        [sibling2 setNeedsLayout:NO];
+        [target2 setNeedsLayout:YES];
         spin(2.0);
-        CHECK("a new request after the wakeups gave up gets a pass", target.layoutCalls > before && ![target needsLayout]);
+        CHECK("a new request after the wakeups gave up gets a pass", target2.layoutCalls > before && ![target2 needsLayout]);
     }
     printf(failures ? "FAILED\n" : "ALL-PASS\n");
     return failures ? 1 : 0;
