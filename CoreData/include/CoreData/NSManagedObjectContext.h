@@ -79,7 +79,7 @@ typedef NS_ENUM(NSUInteger, NSManagedObjectContextConcurrencyType) {
     NSMapTable *_objectIdToObject;
 
     BOOL _hasChanges;
-    BOOL _automaticallyMergesChangesFromParent, _mergingChanges;
+    BOOL _automaticallyMergesChangesFromParent, _mergingChanges, _propagatingDeletes;
 
     //
     BOOL _requestedProcessPendingChanges;

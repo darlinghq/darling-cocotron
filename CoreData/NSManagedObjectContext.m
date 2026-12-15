@@ -215,7 +215,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
         id current = [object valueForKey: [change objectForKey: @"key"]];
         [[object managedObjectContext] _registerUndoWithSelector: @selector(undoChange:)
                 object: [NSDictionary dictionaryWithObjectsAndKeys: object, @"object", [change objectForKey: @"key"], @"key",
-                                      ([current isKindOfClass: [NSSet class]] ? [[current copy] autorelease] : current) ?: (id) [NSNull null], @"value", nil]];
+                                      (current != nil && [(NSRelationshipDescription *) [[[object entity] relationshipsByName] objectForKey: [change objectForKey: @"key"]] isToMany] ? [NSSet setWithSet: current] : current) ?: (id) [NSNull null], @"value", nil]];
     }
     [object setValue: (value == [NSNull null] ? nil : value) forKey: [change objectForKey: @"key"]];
     [[object managedObjectContext] _objectDidChangeThroughUndo: object];
@@ -661,8 +661,10 @@ static void takeSnapshot(void *argument) {
 
 // The undo manager closes a group: the pending changes (the delete rules of the objects deleted in it) are processed
 // first, so that their undo actions land in the same group (the documented end-of-event processPendingChanges).
+// Only the delete rules are propagated (they register undo actions, which belong in the closing group); the
+// change notification is left to the end of the event, a save or processPendingChanges, so a checkpoint posts nothing.
 - (void) _undoManagerCheckpoint: (NSNotification *) note {
-    [self processPendingChanges];
+    [self _propagateDeletes];
 }
 
 - (void) setRetainsRegisteredObjects: (BOOL) value {
@@ -1206,8 +1208,17 @@ static void takeSnapshot(void *argument) {
 // The delete rules of the objects deleted since the last processing, including the ones a cascade deletes in turn.
 // The destinations are read through -valueForKey:, which gives objects (the primitive values hold object ids).
 - (void) _propagateDeletes {
-    if (_mergingChanges)
-        return;
+    if (_mergingChanges || _propagatingDeletes)
+        return;   // not re-entered: registering the undo actions below makes the undo manager checkpoint again
+    _propagatingDeletes = YES;
+    @try {
+        [self _propagateDeletesLoop];
+    } @finally {
+        _propagatingDeletes = NO;
+    }
+}
+
+- (void) _propagateDeletesLoop {
     NSMutableSet *done = [NSMutableSet set];
     for (;;) {
         NSMutableArray *todo = [NSMutableArray array];
@@ -1235,7 +1246,7 @@ static void takeSnapshot(void *argument) {
                     if ([relationship isToMany] ? [previous count] > 0 : previous != nil)
                         [self _registerUndoWithSelector: @selector(undoChange:)
                                 object: [NSDictionary dictionaryWithObjectsAndKeys: object, @"object", [relationship name], @"key",
-                                                      ([relationship isToMany] ? [[previous copy] autorelease] : previous), @"value", nil]];
+                                                      ([relationship isToMany] ? [NSSet setWithSet: previous] : previous), @"value", nil]];
                     [object setValue: ([relationship isToMany] ? (id) [NSSet set] : nil) forKey: [relationship name]];
                     break;
                 }
