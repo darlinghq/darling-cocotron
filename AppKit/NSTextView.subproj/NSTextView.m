@@ -89,6 +89,11 @@ NSString *const NSTouchBarItemIdentifierTextList =
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
 - (void) _updateTypingAttributes;
 - (void) _updateTextKit2ObjectsForReplacedContainer; // NSTextKit2.m
+// NSTextKit2.m: a view on a TextKit 2 stack that a client built (its container has a text layout manager).
+- (BOOL) _usesClientTextKit2Stack;
+- (void) _retainClientTextKit2Storage: (NSTextStorage *) storage;
+- (NSTextStorage *) _textStorageOfContainer: (NSTextContainer *) container;
+- (NSLayoutManager *) _clientTextKit2LayoutManager;
 - (void) _setDefaultSettings;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
@@ -303,8 +308,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 }
 
 - (void) _setTextStorage: (NSTextStorage *) storage {
-    if (storage == nil)
+    if (storage == nil && ![self _usesClientTextKit2Stack])
         return;
+    [self _retainClientTextKit2Storage: storage];
     // A view that owns its text network keeps owning it when the storage changes.
     if (NS_EXTRA(NSTextView, self)->_ownsTextStorage) {
         [storage retain];
@@ -492,7 +498,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
             retain];
     [self _setDefaultSettings];
 
-    [self _setTextStorage: [[container layoutManager] textStorage]];
+    [self _setTextStorage: [self _textStorageOfContainer: container]];
 
     [self setBoundsOrigin: NSMakePoint(-NS_EXTRA(NSTextView, self)->_textContainerInset.width,
                                        -NS_EXTRA(NSTextView, self)->_textContainerInset.height)];
@@ -614,7 +620,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 }
 
 - (NSLayoutManager *) layoutManager {
-    return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager];
+    return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager] ?: [self _clientTextKit2LayoutManager];
 }
 
 - (NSTextStorage *) textStorage {

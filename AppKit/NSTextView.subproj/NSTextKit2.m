@@ -28,6 +28,7 @@
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSTextContentManager.h>
+#import <AppKit/NSTextContainer.h>
 #import <AppKit/NSTextLayoutManager.h>
 #import <AppKit/NSTextView.h>
 #import <objc/runtime.h>
@@ -35,6 +36,14 @@
 @interface NSTextLayoutManager (NSTextViewAdoption)
 // Provided by UIFoundation: works for the view's own layout manager and container instead of making its own.
 - (void) _adoptLayoutManager: (NSLayoutManager *) layoutManager textContainer: (NSTextContainer *) container;
+// Provided by UIFoundation: the NSLayoutManager a client-built layout manager makes for its container.
+- (NSLayoutManager *) _textKit1LayoutManager;
+@end
+
+@interface NSTextContainer (NSTextViewClientStack)
+// Provided by UIFoundation: the client-built layout manager that works on the container; nil for a container of a text
+// view that made its own (+textViewUsingTextLayoutManager:).
+- (NSTextLayoutManager *) textLayoutManager;
 @end
 
 // The TextKit 2 API the drawing below uses, from the public documentation; UIFoundation implements it.
@@ -75,6 +84,15 @@ enum { NSTextLayoutFragmentEnumerationOptionsEnsuresLayout = 1 << 2 };
 static const char textKit2RequestedKey;
 static const char textContentStorageKey;
 static const char textLayoutManagerKey;
+static const char textKit2ClientStackKey;   // set while the view works on a stack a client built (see below)
+static const char textKit2ClientStorageKey; // the view's retained text storage in that mode
+
+@interface NSTextView (NSTextKit2Hooks)
+- (void) _setTextStorage: (NSTextStorage *) storage; // NSTextView.m
+- (BOOL) _usesClientTextKit2Stack;
+- (BOOL) _adoptClientTextKit2StackOfContainer: (NSTextContainer *) container;
+- (void) _leaveClientTextKit2Stack;
+@end
 
 @implementation NSTextView (NSTextKit2)
 
@@ -93,6 +111,8 @@ static const char textLayoutManagerKey;
     // Without Blocks UIFoundation has no TextKit 2 (its API takes Blocks throughout): the view stays on TextKit 1.
     return;
 #else
+    if ([self _usesClientTextKit2Stack])
+        return; // the client's stack is not pointed at the view's storage, unlike the view's own objects below
     if (objc_getAssociatedObject(self, &textKit2RequestedKey) == nil)
         return;
     NSTextLayoutManager *layoutManager = objc_getAssociatedObject(self, &textLayoutManagerKey);
@@ -123,6 +143,15 @@ static const char textLayoutManagerKey;
 // -setTextContainer: with a container of another layout manager and text storage: textLayoutManager is nil afterwards).
 // Test: tests/appkit-textview-text-layout-manager-replace-container.m
 - (void) _updateTextKit2ObjectsForReplacedContainer {
+    if ([self _adoptClientTextKit2StackOfContainer: [self textContainer]]) {
+        [self _setTextStorage: [[self textContentStorage] textStorage]];
+        return;
+    }
+    if ([self _usesClientTextKit2Stack]) {
+        // Darling's choice (not probed): a container without a text layout manager takes the view back to TextKit 1.
+        [self _leaveClientTextKit2Stack];
+        return;
+    }
     if (objc_getAssociatedObject(self, &textLayoutManagerKey) == nil)
         return;
     NSTextContentStorage *contentStorage = objc_getAssociatedObject(self, &textContentStorageKey);
@@ -133,6 +162,67 @@ static const char textLayoutManagerKey;
         return;
     }
     [self _makeTextKit2ObjectsIfNeeded];
+}
+
+// A client-built TextKit 2 stack: a text container that a text layout manager works on (-textLayoutManager, not nil) makes
+// the view use that layout manager, its content storage and the text storage the content storage holds, and keep following
+// the content storage when the client gives it another one. Observed on macOS 26.1 (black-box probe P37, cases 3 and 4:
+// -initWithFrame:textContainer: with such a container; a container without a layout manager is TextKit 1).
+// Test: tests/appkit-textview-client-textkit2-stack.m
+- (BOOL) _usesClientTextKit2Stack {
+    return objc_getAssociatedObject(self, &textKit2ClientStackKey) != nil;
+}
+
+// YES, and the view is in client stack mode, when the container has a client-built layout manager. The view's own factory
+// objects (textKit2RequestedKey) are given up: the client's stack is the view's from now on.
+- (BOOL) _adoptClientTextKit2StackOfContainer: (NSTextContainer *) container {
+#if !__BLOCKS__
+    return NO;
+#else
+    if (![container respondsToSelector: @selector(textLayoutManager)])
+        return NO;
+    NSTextLayoutManager *layoutManager = [container textLayoutManager];
+    if (layoutManager == nil)
+        return NO;
+    id contentManager = [layoutManager textContentManager];
+    NSTextContentStorage *contentStorage = [contentManager isKindOfClass: [NSTextContentStorage class]] ? contentManager : nil;
+    objc_setAssociatedObject(self, &textKit2RequestedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &textLayoutManagerKey, layoutManager, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &textContentStorageKey, contentStorage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &textKit2ClientStackKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return YES;
+#endif /* __BLOCKS__ */
+}
+
+// For -initWithFrame:textContainer: in place of the container's layout manager's storage, which is nil for a container that
+// answers no layout manager (as the one Apple Notes makes).
+- (NSTextStorage *) _textStorageOfContainer: (NSTextContainer *) container {
+    if ([self _adoptClientTextKit2StackOfContainer: container])
+        return [[self textContentStorage] textStorage];
+    return [[container layoutManager] textStorage];
+}
+
+- (void) _leaveClientTextKit2Stack {
+    objc_setAssociatedObject(self, &textKit2ClientStackKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &textKit2ClientStorageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &textLayoutManagerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &textContentStorageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// For -_setTextStorage: in client stack mode: the view keeps the storage the content storage holds, so the reads of the
+// view's storage do not dangle when the client lets go of it. Called for every assignment, nil included (the client may
+// give the content storage none; Darling's choice, not probed). Does nothing in other views.
+- (void) _retainClientTextKit2Storage: (NSTextStorage *) storage {
+    if ([self _usesClientTextKit2Stack])
+        objc_setAssociatedObject(self, &textKit2ClientStorageKey, storage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// For -layoutManager when the container answers none: the one the client's layout manager makes for the container, so that
+// hit-testing, line moves and sizing work. Darling approximates P37 case 6 (-layoutManager of a TextKit 2 view makes it a
+// TextKit 1 view) without the switch.
+- (NSLayoutManager *) _clientTextKit2LayoutManager {
+    NSTextLayoutManager *layoutManager = [self _usesClientTextKit2Stack] ? objc_getAssociatedObject(self, &textLayoutManagerKey) : nil;
+    return [layoutManager respondsToSelector: @selector(_textKit1LayoutManager)] ? [layoutManager _textKit1LayoutManager] : nil;
 }
 
 - (NSTextLayoutManager *) textLayoutManager {
