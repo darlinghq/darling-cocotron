@@ -28,6 +28,12 @@
                length0: (CGFloat *) length0
                length1: (CGFloat *) length1
     aroundDividerAtIndex: (NSInteger) index;
+- (void) _setHoldingPriority: (NSLayoutPriority) priority
+                  forSubview: (NSView *) subview
+            recordingLengths: (BOOL) recordLengths;
+- (void) _setPosition: (CGFloat) position
+     ofDividerAtIndex: (int) index
+     recordingLengths: (BOOL) recordLengths;
 @end
 
 @interface NSSplitViewItem (NSSplitViewControllerSupport)
@@ -57,6 +63,10 @@ static const char applyingLimitsKey;
     [_splitView release];
     [_splitViewItems release];
     [super dealloc];
+}
+
+- (BOOL) _managesSplitView: (NSSplitView *) splitView {
+    return _splitView == splitView;
 }
 
 - (NSSplitView *) splitView {
@@ -142,6 +152,9 @@ static const char applyingLimitsKey;
 
     if (splitView == nil || splitView != _splitView || [objc_getAssociatedObject(self, &applyingLimitsKey) boolValue])
         return;
+    CGFloat boundsLength = [splitView isVertical] ? NSWidth([splitView bounds]) : NSHeight([splitView bounds]);
+    if (boundsLength <= 0)
+        return;
 
     NSArray *subviews = [splitView subviews];
     NSInteger pass, i;
@@ -149,13 +162,16 @@ static const char applyingLimitsKey;
     objc_setAssociatedObject(self, &applyingLimitsKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // A subview the split view collapsed (a divider dragged past its minimum) is a collapsed item: the wrapper tells its item
     // when it is hidden (NSSplitViewItem)
-    // Putting the dividers back never collapses or expands an item (canCollapse is NO meanwhile)
+    // Putting the dividers back never collapses or expands an item (canCollapse is NO meanwhile), and does not overwrite
+    // preferred lengths (clamping after a resize is not a user drag).
     for (pass = 0; pass < 2; pass++)
         for (i = 0; i + 1 < (NSInteger) [subviews count]; i++) {
             // A collapsed neighbour takes no room, so there is nothing to put back; and setPosition: would expand it
             if (![splitView isSubviewCollapsed: [subviews objectAtIndex: i]] &&
                 ![splitView isSubviewCollapsed: [subviews objectAtIndex: i + 1]])
-                [splitView setPosition: [splitView _leadingEdgeOfDividerAtIndex: i] ofDividerAtIndex: (int) i];
+                [splitView _setPosition: [splitView _leadingEdgeOfDividerAtIndex: i]
+                       ofDividerAtIndex: (int) i
+                       recordingLengths: NO];
             subviews = [splitView subviews];
         }
     objc_setAssociatedObject(self, &applyingLimitsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -205,9 +221,10 @@ static const char applyingLimitsKey;
     [self insertSplitViewItem: item atIndex: [_splitViewItems count]];
 }
 
-// Adds the wrapper of the item's view to the split view, after the wrapper of the previous item. The wrapper of a collapsed item
-// starts hidden.
-- (void) _addViewOfItemAtIndex: (NSUInteger) index {
+// Attaches the wrapper of the item's view to the split view, after the wrapper of the previous item,
+// and forwards the item's holdingPriority without clobbering existing preferred lengths.
+// The wrapper of a collapsed item starts hidden.
+- (void) _attachViewOfItemAtIndex: (NSUInteger) index {
     NSSplitView *splitView = [self splitView];
     NSSplitViewItem *item = [_splitViewItems objectAtIndex: index];
     NSView *view = [item _hostView];
@@ -220,7 +237,14 @@ static const char applyingLimitsKey;
     [splitView addSubview: view
                positioned: previous ? NSWindowAbove : NSWindowBelow
                relativeTo: previous];
-    [splitView adjustSubviews];
+    [splitView _setHoldingPriority: [item holdingPriority]
+                        forSubview: view
+                  recordingLengths: NO];
+}
+
+- (void) _addViewOfItemAtIndex: (NSUInteger) index {
+    [self _attachViewOfItemAtIndex: index];
+    [[self splitView] adjustSubviews];
 }
 
 - (void) insertSplitViewItem: (NSSplitViewItem *) item
@@ -291,7 +315,9 @@ static const char applyingLimitsKey;
 - (void) loadView {
     [self setView: [self splitView]];
     for (NSUInteger i = 0; i < [_splitViewItems count]; i++)
-        [self _addViewOfItemAtIndex: i];
+        [self _attachViewOfItemAtIndex: i];
+    if ([_splitViewItems count] > 0)
+        [[self splitView] adjustSubviews];
 }
 
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
