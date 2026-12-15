@@ -918,6 +918,11 @@ extern void *CGContextGetContentToneMappingInfo(CGContextRef context);
 extern CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context);
 extern CGColorSpaceRef CGContextGetStrokeColorSpace(CGContextRef context);
 
+// Restores the graphics state a new context starts with: saved states are
+// dropped and the current state is a fresh one in the same device space. Does
+// nothing while a transparency layer is open.
+extern void CGContextResetState(CGContextRef context);
+
 __END_DECLS
 
 #endif

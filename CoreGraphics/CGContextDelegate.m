@@ -308,6 +308,10 @@ static CGContextDelegateCallback callbackFor(CGContextDelegateRef delegate,
     [self beginLayerInRect: O2ContextGetClipBoundingBox(self) info: info];
 }
 
+- (BOOL) hasOpenTransparencyLayer {
+    return _layerDepth > 0;
+}
+
 - (void) endTransparencyLayer {
     if (_layerDepth == 0)
         return;

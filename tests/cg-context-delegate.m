@@ -8,6 +8,7 @@
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <Foundation/Foundation.h>
 #include <math.h>
+#include <objc/runtime.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -359,11 +360,100 @@ static void testNullSafetyAndRenderingState(void) {
     CHECK(CGContextGetContentToneMappingInfo(NULL) == NULL && CGContextGetFillColorSpace(NULL) == NULL && CGContextGetStrokeColorSpace(NULL) == NULL, "NULL context color spaces");
 }
 
+static NSUInteger savedStateDepth(CGContextRef ctx) {
+    Ivar iv = class_getInstanceVariable(object_getClass((id) ctx), "_stateStack");
+    return [(NSArray *) object_getIvar((id) ctx, iv) count];
+}
+
+// Painted pixels in one column of a 4x4 bitmap; columns do not depend on the row order.
+static int paintedInColumn(CGContextRef ctx, size_t x) {
+    const uint8_t *data = CGBitmapContextGetData(ctx);
+    int n = 0;
+    for (size_t y = 0; y < 4; y++)
+        n += data[y * CGBitmapContextGetBytesPerRow(ctx) + x * 4 + 3] != 0;
+    return n;
+}
+
+static void testResetState(void) {
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef fresh = CGBitmapContextCreate(NULL, 4, 4, 8, 0, rgb, kCGImageAlphaPremultipliedLast);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, 4, 4, 8, 0, rgb, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRef cmyk = CGColorSpaceCreateDeviceCMYK();
+    NSUInteger base = savedStateDepth(ctx);
+    CHECK(base == savedStateDepth(fresh), "fresh contexts start at the same depth");
+
+    CGContextSetFillColorSpace(ctx, cmyk);
+    CGContextSetLineWidth(ctx, 9.0);
+    CGContextSaveGState(ctx);
+    CGContextSetLineWidth(ctx, 5.0);
+    CGContextSaveGState(ctx);
+    CHECK(savedStateDepth(ctx) == base + 2, "two saves deepen the stack");
+
+    CGContextResetState(ctx);
+    CHECK(savedStateDepth(ctx) == base, "reset drops saved states");
+    CHECK(nearVal(CGContextGetLineWidth(ctx), CGContextGetLineWidth(fresh)), "reset restores default line width");
+    CHECK(CGColorSpaceGetModel(CGContextGetFillColorSpace(ctx)) == CGColorSpaceGetModel(CGContextGetFillColorSpace(fresh)),
+          "reset restores default fill colour space");
+    CHECK(CGAffineTransformEqualToTransform(CGContextGetUserSpaceToDeviceSpaceTransform(ctx),
+                                            CGContextGetUserSpaceToDeviceSpaceTransform(fresh)),
+          "reset keeps the device space");
+
+    CGContextSaveGState(ctx);
+    CGContextRestoreGState(ctx);
+    CHECK(savedStateDepth(ctx) == base, "save and restore still balance after reset");
+    CGContextResetState(NULL);
+
+    // The bottom state's CTM is live: a scale at depth 0 must not survive a reset.
+    CGContextScaleCTM(ctx, 2, 2);
+    CGContextResetState(ctx);
+    CGAffineTransform ctm = CGContextGetCTM(ctx), freshCtm = CGContextGetCTM(fresh);
+    CHECK(CGAffineTransformEqualToTransform(ctm, freshCtm), "reset undoes a scale made at depth 0");
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, CGRectMake(1, 1, 1, 1));
+    CHECK(paintedInColumn(ctx, 1) == 1 && paintedInColumn(ctx, 2) == 0 && paintedInColumn(ctx, 3) == 0, "a 1x1 fill after reset lands on its own pixel");
+    CGContextClearRect(ctx, CGRectMake(0, 0, 4, 4));
+
+    // The rasterizer's clip is dropped too.
+    CGContextClipToRect(ctx, CGRectMake(0, 0, 1, 1));
+    CGContextResetState(ctx);
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, 4, 4));
+    CHECK(paintedInColumn(ctx, 0) == 4 && paintedInColumn(ctx, 3) == 4, "a full fill after reset ignores the old clip");
+
+    // With a layer open the reset is refused, so ending the layer stays balanced.
+    CGContextBeginTransparencyLayer(ctx, NULL);
+    NSUInteger inLayer = savedStateDepth(ctx);
+    CGContextResetState(ctx);
+    CHECK(savedStateDepth(ctx) == inLayer, "reset does nothing while a layer is open");
+    CGContextEndTransparencyLayer(ctx);
+    CHECK(savedStateDepth(ctx) == base, "ending the layer after a refused reset is balanced");
+    CGContextResetState(NULL);
+
+    // A delegate context counts its layers on its own, apart from the base class.
+    CGContextDelegateRef delegate = CGContextDelegateCreate(NULL);
+    CGContextRef dctx = CGContextCreateWithDelegate(delegate, kCGContextTypeUnknown, NULL, NULL);
+    NSUInteger dbase = savedStateDepth(dctx);
+    CGContextBeginTransparencyLayer(dctx, NULL);
+    NSUInteger dInLayer = savedStateDepth(dctx);
+    CGContextResetState(dctx);
+    CHECK(dInLayer == dbase + 1 && savedStateDepth(dctx) == dInLayer, "delegate context refuses a reset while a layer is open");
+    CGContextEndTransparencyLayer(dctx);
+    CHECK(savedStateDepth(dctx) == dbase, "ending a delegate layer after a refused reset is balanced");
+    CGContextRelease(dctx);
+    CGContextDelegateRelease(delegate);
+
+    CGColorSpaceRelease(cmyk);
+    CGContextRelease(ctx);
+    CGContextRelease(fresh);
+    CGColorSpaceRelease(rgb);
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     testLifecycleAndCallbacks();
     testGStateAndContextGetters();
     testNullSafetyAndRenderingState();
+    testResetState();
     [pool drain];
     if (failures == 0)
         printf("PASS: cg-context-delegate\n");
