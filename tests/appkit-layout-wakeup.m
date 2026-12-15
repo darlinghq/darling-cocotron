@@ -6,7 +6,7 @@
 // cost a cycle per run-loop turn; the cycles in a row are capped at one chained cycle per outside request, as on macOS 26.1 (Mac probe X37).
 // macOS gives 1 draw for setNeedsDisplay: on itself inside drawRect:; ours may give 2, because the chained cycle redraws it
 // (not asserted). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2), (h). Checks that pass on master and only guard
-// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass).
+// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass; it passes on master). (i) passes on master too: it guards displayIfNeeded laying out.
 // Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would
 // then pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
 #import <AppKit/AppKit.h>
@@ -191,8 +191,8 @@ int main(void) {
             [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
         [timer invalidate];
         printf("forever passes in 1 s with a 10 ms timer: %d, timer fires: %d\n", fg.layoutCalls, fires);
-        // the capped cycle still lays out once per wakeup; a cap that restarts at each wakeup costs about 2 per fire
-        CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= fires + 2);
+        // the capped cycle still lays out once per wakeup; X37 gives 2 and then none; a cap that restarts at each wakeup, or a layout at each wakeup, costs about 5 per fire
+        CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= 4);
         [wg orderOut:nil];
 
         // (h) a window held at the cap by an always-dirty view still serves requests from outside any cycle, and those requests'
@@ -220,6 +220,14 @@ int main(void) {
         CHECK("sibling -layout ran in a window held at the cap", !sibling3.armed);
         CHECK("its in-cycle request gets a pass", other.layoutCalls > beforeOther && ![other needsLayout]);
         [wh orderOut:nil];
+
+        // (i) a display called directly, before any run-loop turn, lays out before it draws (as on macOS)
+        before = target.layoutCalls;
+        [target setNeedsLayout:YES];
+        [window displayIfNeeded];
+        CHECK("displayIfNeeded lays the window out", target.layoutCalls > before && ![target needsLayout]);
+        spin(0.5);
+        CHECK("and the layout is not lost afterwards", target.layoutCalls > before && ![target needsLayout]);
 
         // (d) after a pass that throws every time and the cap on chained cycles is reached, a new request still gets a pass. Its own window,
         // so its cycle count starts at 0. The passes are run by hand (the run loop performer is cancelled each time), 2 of
