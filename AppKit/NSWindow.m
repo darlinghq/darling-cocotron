@@ -3428,7 +3428,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // edge; left set, it was a no-op and was then wiped. A cycle that throws sets it again. After kMaxChainedCycles in a row
     // the flag stays set during one more cycle, whose requests are no-ops as before, and the count is kept: an always-dirty
     // view then waits for the next dequeued event (_resetChainedDisplayCycles), as it did before this change, instead of
-    // costing cycles on every run-loop wakeup. The 8 is a Darling choice, pending a Mac observation of such a loop (X37).
+    // costing cycles on every run-loop wakeup. Meanwhile other views' in-cycle requests in that window wait for
+    // the next event too. The 8 is a Darling choice, pending a Mac observation of such a loop (X37).
     // Test: tests/appkit-layout-wakeup.m
     BOOL limited = *chained >= kMaxChainedCycles;
     BOOL dirty = [self viewsNeedDisplay];
