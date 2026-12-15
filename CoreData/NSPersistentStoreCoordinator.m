@@ -113,7 +113,8 @@ static NSMutableDictionary *_storeTypes = nil;
             NSDictionary *metadata =
                     [class metadataForPersistentStoreWithURL: storeURL
                                                        error: nil];
-            if ((storeType = [metadata objectForKey: NSStoreTypeKey]) != nil)
+            // Read only: metadata written by earlier Darling builds used the constants' names as the keys.
+            if ((storeType = [metadata objectForKey: NSStoreTypeKey] ?: [metadata objectForKey: @"NSStoreTypeKey"]) != nil)
                 break;
         }
     }
