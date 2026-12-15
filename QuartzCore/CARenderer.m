@@ -142,50 +142,55 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval currentTime) {
     if (layer == nil)
         return;
 
-    NSArray *keys = [layer animationKeys];
+    if ([layer _hasAnyAnimations]) {
+        NSArray *keys = [layer animationKeys];
 
-    for (NSString *key in keys) {
-        CAAnimation *check = [[[layer animationForKey: key] retain] autorelease];
-        if (check == nil)
-            continue;
+        for (NSString *key in keys) {
+            CAAnimation *check = [[[layer animationForKey: key] retain] autorelease];
+            if (check == nil)
+                continue;
 
-        if ([check beginTime] == 0.0)
-            [check setBeginTime: currentTime];
+            if ([check beginTime] == 0.0)
+                [check setBeginTime: currentTime];
 
-        if (currentTime < [check beginTime])
-            continue;
+            if (currentTime < [check beginTime])
+                continue;
 
-        float speed = [check speed];
-        CFTimeInterval effectiveDuration = INFINITY;
-        if (speed > 0.0f) {
-            CFTimeInterval repeatDuration = [check repeatDuration];
-            if (repeatDuration > 0.0) {
-                if (isfinite(repeatDuration))
-                    effectiveDuration = repeatDuration / (CFTimeInterval) speed;
-            } else {
-                CFTimeInterval duration = [check duration];
-                if (isfinite(duration) && duration >= 0.0) {
-                    CFTimeInterval cycle = [check autoreverses] ? (duration * 2.0) : duration;
-                    float repeatCount = [check repeatCount];
-                    CFTimeInterval total = (repeatCount > 0.0f) ? (cycle * (CFTimeInterval) repeatCount) : cycle;
-                    if (isfinite(total))
-                        effectiveDuration = total / (CFTimeInterval) speed;
+            float speed = [check speed];
+            CFTimeInterval effectiveDuration = INFINITY;
+            if (speed > 0.0f) {
+                CFTimeInterval repeatDuration = [check repeatDuration];
+                if (repeatDuration > 0.0) {
+                    if (isfinite(repeatDuration))
+                        effectiveDuration = repeatDuration / (CFTimeInterval) speed;
+                } else {
+                    CFTimeInterval duration = [check duration];
+                    if (isfinite(duration) && duration >= 0.0) {
+                        CFTimeInterval cycle = [check autoreverses] ? (duration * 2.0) : duration;
+                        float repeatCount = [check repeatCount];
+                        CFTimeInterval total = (repeatCount > 0.0f) ? (cycle * (CFTimeInterval) repeatCount) : cycle;
+                        if (isfinite(total))
+                            effectiveDuration = total / (CFTimeInterval) speed;
+                    }
                 }
             }
-        }
 
-        [layer _stepAnimationForKey: key
-                        currentTime: currentTime
-                  effectiveDuration: effectiveDuration];
+            [layer _stepAnimationForKey: key
+                            currentTime: currentTime
+                      effectiveDuration: effectiveDuration];
+        }
     }
 
     CALayer *mask = [layer mask];
     if (mask != nil && mask != layer)
         startAnimationsInLayer(mask, currentTime);
 
-    NSArray *sublayers = [[layer.sublayers copy] autorelease];
-    for (CALayer *child in sublayers)
-        startAnimationsInLayer(child, currentTime);
+    NSArray *layerSublayers = layer.sublayers;
+    if ([layerSublayers count] > 0) {
+        NSArray *sublayers = [[layerSublayers copy] autorelease];
+        for (CALayer *child in sublayers)
+            startAnimationsInLayer(child, currentTime);
+    }
 }
 
 - (void) beginFrameAtTime: (CFTimeInterval) currentTime
@@ -387,12 +392,17 @@ static double pointDistance(id a, id b) {
 }
 
 static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key,
+                                          BOOL hasAnimations,
+                                          CGFloat defaultValue,
                                           CFTimeInterval currentTime)
 {
+    if (!hasAnimations)
+        return defaultValue;
+
     CAAnimation *animation = [layer animationForKey: key];
 
     if (animation == nil)
-        return [[layer valueForKey: key] floatValue];
+        return defaultValue;
 
     if ([animation isKindOfClass: [CABasicAnimation class]]) {
         CABasicAnimation *basic = (CABasicAnimation *) animation;
@@ -400,11 +410,8 @@ static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key,
         id fromValue = [basic fromValue];
         id toValue = [basic toValue];
 
-        if (toValue == nil)
-            toValue = [layer valueForKey: key];
-
         CGFloat fromFloat = [fromValue floatValue];
-        CGFloat toFloat = [toValue floatValue];
+        CGFloat toFloat = toValue != nil ? [toValue floatValue] : defaultValue;
 
         CGFloat resultFloat;
         double timingScale = mediaTimingScale(animation, currentTime);
@@ -423,19 +430,24 @@ static CGFloat interpolateFloatInLayerKey(CALayer *layer, NSString *key,
             return [from floatValue] +
                    ([to floatValue] - [from floatValue]) * fraction;
         // a keyframe animation this renderer does not interpolate
-        return [[layer valueForKey: key] floatValue];
+        return defaultValue;
     }
 
     return 0;
 }
 
 static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key,
+                                          BOOL hasAnimations,
+                                          CGPoint defaultValue,
                                           CFTimeInterval currentTime)
 {
+    if (!hasAnimations)
+        return defaultValue;
+
     CAAnimation *animation = [layer animationForKey: key];
 
     if (animation == nil)
-        return [[layer valueForKey: key] pointValue];
+        return defaultValue;
 
     if ([animation isKindOfClass: [CABasicAnimation class]]) {
         CABasicAnimation *basic = (CABasicAnimation *) animation;
@@ -443,11 +455,8 @@ static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key,
         id fromValue = [basic fromValue];
         id toValue = [basic toValue];
 
-        if (toValue == nil)
-            toValue = [layer valueForKey: key];
-
         CGPoint fromPoint = [fromValue pointValue];
-        CGPoint toPoint = [toValue pointValue];
+        CGPoint toPoint = toValue != nil ? [toValue pointValue] : defaultValue;
 
         CGPoint resultPoint;
         double timingScale = mediaTimingScale(animation, currentTime);
@@ -469,20 +478,24 @@ static CGPoint interpolatePointInLayerKey(CALayer *layer, NSString *key,
                                a.y + (b.y - a.y) * fraction);
         }
         // a keyframe animation this renderer does not interpolate
-        return [[layer valueForKey: key] pointValue];
+        return defaultValue;
     }
 
     return CGPointMake(0, 0);
 }
 
 static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key,
+                                        BOOL hasAnimations,
+                                        CGRect defaultValue,
                                         CFTimeInterval currentTime)
 {
+    if (!hasAnimations)
+        return defaultValue;
+
     CAAnimation *animation = [layer animationForKey: key];
 
-    if (animation == nil) {
-        return [[layer valueForKey: key] rectValue];
-    }
+    if (animation == nil)
+        return defaultValue;
 
     if ([animation isKindOfClass: [CABasicAnimation class]]) {
         CABasicAnimation *basic = (CABasicAnimation *) animation;
@@ -490,11 +503,8 @@ static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key,
         id fromValue = [basic fromValue];
         id toValue = [basic toValue];
 
-        if (toValue == nil)
-            toValue = [layer valueForKey: key];
-
         CGRect fromRect = [fromValue rectValue];
-        CGRect toRect = [toValue rectValue];
+        CGRect toRect = toValue != nil ? [toValue rectValue] : defaultValue;
 
         double timingScale = mediaTimingScale(animation, currentTime);
 
@@ -529,7 +539,7 @@ static CGRect interpolateRectInLayerKey(CALayer *layer, NSString *key,
                               a.size.height + (b.size.height - a.size.height) * fraction);
         }
         // a keyframe animation this renderer does not interpolate
-        return [[layer valueForKey: key] rectValue];
+        return defaultValue;
     }
 
     return CGRectMake(0, 0, 0, 0);
@@ -965,13 +975,26 @@ static void roundedRectOutline(CGRect r, CGFloat radius, BOOL continuous,
     if (!setPremultipliedColor(layer.backgroundColor, opacity))
         return;
 
+    CGFloat radius = layer.cornerRadius;
+    CACornerMask corners = layer.maskedCorners;
+    if (radius <= 0 || corners == 0) {
+        const GLfloat quad[4 * 2] = {
+            0, 0,
+            bounds.size.width, 0,
+            0, bounds.size.height,
+            bounds.size.width, bounds.size.height,
+        };
+        glVertexPointer(2, GL_FLOAT, 0, quad);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        return;
+    }
+
     GLfloat fan[2 * (kRoundedRectPoints + 2)];
     CGRect rect = CGRectMake(0, 0, bounds.size.width, bounds.size.height);
 
     fan[0] = CGRectGetMidX(rect);
     fan[1] = CGRectGetMidY(rect);
-    roundedRectOutline(rect, layer.cornerRadius, hasContinuousCorners(layer),
-                       layer.maskedCorners, fan + 2);
+    roundedRectOutline(rect, radius, hasContinuousCorners(layer), corners, fan + 2);
     fan[2 * (kRoundedRectPoints + 1)] = fan[2];
     fan[2 * (kRoundedRectPoints + 1) + 1] = fan[3];
 
@@ -993,13 +1016,31 @@ static void roundedRectOutline(CGRect r, CGFloat radius, BOOL continuous,
     if (innerRect.size.width < 0 || innerRect.size.height < 0)
         innerRect = CGRectMake(CGRectGetMidX(outerRect), CGRectGetMidY(outerRect), 0, 0);
 
+    CGFloat radius = layer.cornerRadius;
+    CACornerMask corners = layer.maskedCorners;
+    if (radius <= 0 || corners == 0) {
+        GLfloat ox0 = CGRectGetMinX(outerRect), ox1 = CGRectGetMaxX(outerRect);
+        GLfloat oy0 = CGRectGetMinY(outerRect), oy1 = CGRectGetMaxY(outerRect);
+        GLfloat ix0 = CGRectGetMinX(innerRect), ix1 = CGRectGetMaxX(innerRect);
+        GLfloat iy0 = CGRectGetMinY(innerRect), iy1 = CGRectGetMaxY(innerRect);
+        const GLfloat strip[10 * 2] = {
+            ox0, oy0, ix0, iy0,
+            ox1, oy0, ix1, iy0,
+            ox1, oy1, ix1, iy1,
+            ox0, oy1, ix0, iy1,
+            ox0, oy0, ix0, iy0,
+        };
+        glVertexPointer(2, GL_FLOAT, 0, strip);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 10);
+        return;
+    }
+
     GLfloat outer[2 * kRoundedRectPoints], inner[2 * kRoundedRectPoints];
     GLfloat strip[2 * 2 * (kRoundedRectPoints + 1)];
 
-    roundedRectOutline(outerRect, layer.cornerRadius, hasContinuousCorners(layer),
-                       layer.maskedCorners, outer);
-    roundedRectOutline(innerRect, MAX(0, layer.cornerRadius - width),
-                       hasContinuousCorners(layer), layer.maskedCorners, inner);
+    roundedRectOutline(outerRect, radius, hasContinuousCorners(layer), corners, outer);
+    roundedRectOutline(innerRect, MAX(0, radius - width),
+                       hasContinuousCorners(layer), corners, inner);
 
     for (int i = 0; i <= kRoundedRectPoints; i++) {
         int j = i % kRoundedRectPoints;
@@ -1104,6 +1145,7 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
                        bounds: (CGRect) bounds
                       opacity: (CGFloat) opacity
                       flipped: (BOOL) flipped
+                hasAnimations: (BOOL) hasAnimations
                        atTime: (CFTimeInterval) currentTime
 {
     CGRect rect = CGRectMake(0, 0, bounds.size.width, bounds.size.height);
@@ -1192,7 +1234,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     // contents. Its y = 0 is the image edge at the layer's bounds origin:
     // the bottom of the image, or its top when the layer's coordinate space
     // is flipped on screen. The image itself stays upright.
-    CGRect part = interpolateRectInLayerKey(layer, @"contentsRect", currentTime);
+    CGRect part = interpolateRectInLayerKey(layer, @"contentsRect", hasAnimations,
+                                            layer.contentsRect, currentTime);
 
 #ifndef __ppc__
     size_t pixelsWide = surface != NULL ? IOSurfaceGetWidth(surface)
@@ -1213,7 +1256,8 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
     // by contentsScale), the edges stretch along their length and the centre in
     // both directions to fill what is left of rect. Corners that don't fit shrink
     // in proportion. The default, the unit rectangle, stretches everything.
-    CGRect center = interpolateRectInLayerKey(layer, @"contentsCenter", currentTime);
+    CGRect center = interpolateRectInLayerKey(layer, @"contentsCenter", hasAnimations,
+                                              layer.contentsCenter, currentTime);
     center = CGRectIntersection(CGRectStandardize(center), CGRectMake(0, 0, 1, 1));
     if (CGRectIsNull(center))
         center = CGRectMake(0, 0, 1, 1);
@@ -1601,7 +1645,8 @@ static CGFloat pixelsPerUnit(void) {
 // The depth of a sublayer as used for ordering siblings. A NaN counts as 0, the default
 // zPosition, so every layer has a comparable depth.
 static CGFloat siblingDepth(CALayer *child, CFTimeInterval currentTime) {
-    CGFloat depth = interpolateFloatInLayerKey(child, @"zPosition", currentTime);
+    CGFloat depth = interpolateFloatInLayerKey(child, @"zPosition", [child _hasAnyAnimations],
+                                               child.zPosition, currentTime);
 
     return isnan(depth) ? 0 : depth;
 }
@@ -1613,6 +1658,10 @@ static CGFloat siblingDepth(CALayer *child, CFTimeInterval currentTime) {
 static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime) {
     NSArray *sublayers = layer.sublayers;
     NSUInteger count = [sublayers count];
+    if (count == 0)
+        return nil;
+    if (count == 1)
+        return sublayers;
     BOOL inOrder = YES;
     CGFloat previous = 0;
 
@@ -1658,13 +1707,19 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     if (layer.hidden)
         return;
 
+    BOOL hasAnims = [layer _hasAnyAnimations];
     CGPoint anchorPoint =
-            interpolatePointInLayerKey(layer, @"anchorPoint", currentTime);
+            interpolatePointInLayerKey(layer, @"anchorPoint", hasAnims,
+                                       layer.anchorPoint, currentTime);
     CGPoint position =
-            interpolatePointInLayerKey(layer, @"position", currentTime);
-    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", currentTime);
+            interpolatePointInLayerKey(layer, @"position", hasAnims,
+                                       layer.position, currentTime);
+    CGRect bounds =
+            interpolateRectInLayerKey(layer, @"bounds", hasAnims,
+                                      layer.bounds, currentTime);
     CGFloat opacity =
-            interpolateFloatInLayerKey(layer, @"opacity", currentTime) *
+            interpolateFloatInLayerKey(layer, @"opacity", hasAnims,
+                                       layer.opacity, currentTime) *
             parentOpacity;
 
     if (opacity <= 0)
@@ -1717,6 +1772,7 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
                                 bounds: bounds
                                opacity: opacity
                                flipped: flipped
+                         hasAnimations: hasAnims
                                 atTime: currentTime];
     }
 
@@ -1813,11 +1869,15 @@ static CGRect unionOfRects(CGRect a, CGRect b) {
 static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
                                  CFTimeInterval currentTime, CGRect *frame)
 {
+    BOOL hasAnims = [layer _hasAnyAnimations];
     CGPoint anchorPoint =
-            interpolatePointInLayerKey(layer, @"anchorPoint", currentTime);
+            interpolatePointInLayerKey(layer, @"anchorPoint", hasAnims,
+                                       layer.anchorPoint, currentTime);
     CGPoint position =
-            interpolatePointInLayerKey(layer, @"position", currentTime);
-    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", currentTime);
+            interpolatePointInLayerKey(layer, @"position", hasAnims,
+                                       layer.position, currentTime);
+    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", hasAnims,
+                                              layer.bounds, currentTime);
     CATransform3D toRoot = CATransform3DConcat(
             layerToSuperlayer(position, anchorPoint, bounds, layer.transform,
                               layer.geometryFlipped),
@@ -1829,7 +1889,8 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
         *frame = ownFrame;
 
     if (layer.hidden ||
-        interpolateFloatInLayerKey(layer, @"opacity", currentTime) <= 0)
+        interpolateFloatInLayerKey(layer, @"opacity", hasAnims,
+                                   layer.opacity, currentTime) <= 0)
         return CGRectNull;
 
     // A layer of zero area draws nothing itself, and a transform layer draws
@@ -1883,11 +1944,14 @@ static void displayLayerTreeIfNeeded(CALayer *layer) {
 
     [layer displayIfNeeded];
 
-    // Copied: drawing code may add or remove sublayers.
-    NSArray *sublayers = [layer.sublayers copy];
-    for (CALayer *child in sublayers)
-        displayLayerTreeIfNeeded(child);
-    [sublayers release];
+    NSArray *layerSublayers = layer.sublayers;
+    if ([layerSublayers count] > 0) {
+        // Copied: drawing code may add or remove sublayers.
+        NSArray *sublayers = [layerSublayers copy];
+        for (CALayer *child in sublayers)
+            displayLayerTreeIfNeeded(child);
+        [sublayers release];
+    }
 }
 
 - (void) render {
