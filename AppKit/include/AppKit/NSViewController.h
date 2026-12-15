@@ -39,6 +39,7 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
         NSMutableArray *_editors; // registered via objectDidBeginEditing:
         id _autounbinder;
         BOOL _appeared; // between -viewWillAppear and -viewWillDisappear
+        NSArray *_segueTemplates;
     NS_EXTRA_IVARS_END(NSViewController)
 }
 
