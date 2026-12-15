@@ -258,6 +258,47 @@ static NSMutableDictionary *_storeTypes = nil;
     return [check metadataForPersistentStoreWithURL: url error: error];
 }
 
+static NSArray *storeFileSuffixes(NSString *storeType) {
+    if ([storeType isEqualToString: NSSQLiteStoreType])
+        return [NSArray arrayWithObjects: @"", @"-wal", @"-shm", nil];
+    return [NSArray arrayWithObject: @""];
+}
+
+- (BOOL) destroyPersistentStoreAtURL: (NSURL *) url
+                            withType: (NSString *) storeType
+                             options: (NSDictionary *) options
+                               error: (NSError **) error
+{
+    if ([storeType isEqualToString: NSInMemoryStoreType])
+        return YES;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *suffix in storeFileSuffixes(storeType)) {
+        NSString *path = [[url path] stringByAppendingString: suffix];
+        if ([fm fileExistsAtPath: path] && ![fm removeItemAtPath: path error: error])
+            return NO;
+    }
+    return YES;
+}
+
+- (BOOL) replacePersistentStoreAtURL: (NSURL *) destinationURL
+                  destinationOptions: (NSDictionary *) destinationOptions
+          withPersistentStoreFromURL: (NSURL *) sourceURL
+                       sourceOptions: (NSDictionary *) sourceOptions
+                           storeType: (NSString *) storeType
+                               error: (NSError **) error
+{
+    if (![self destroyPersistentStoreAtURL: destinationURL withType: storeType options: destinationOptions error: error])
+        return NO;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *suffix in storeFileSuffixes(storeType)) {
+        NSString *from = [[sourceURL path] stringByAppendingString: suffix];
+        if ([fm fileExistsAtPath: from] &&
+            ![fm copyItemAtPath: from toPath: [[destinationURL path] stringByAppendingString: suffix] error: error])
+            return NO;
+    }
+    return YES;
+}
+
 - (NSPersistentStore *) _persistentStoreWithIdentifier: (NSString *) identifier
 {
     for (NSPersistentStore *check in _stores)

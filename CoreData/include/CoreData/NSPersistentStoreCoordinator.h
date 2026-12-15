@@ -95,4 +95,18 @@ COREDATA_EXPORT NSString *const NSPersistentStoreTimeoutOption;
                                                 URL: (NSURL *) url
                                               error: (NSError **) error;
 
+// Removes the files of a store of the SQLite or binary type (the SQLite one with its -wal and -shm files); an
+// in-memory store has none.
+- (BOOL) destroyPersistentStoreAtURL: (NSURL *) url
+                            withType: (NSString *) storeType
+                             options: (NSDictionary *) options
+                               error: (NSError **) error;
+// Replaces the store at url with a copy of the store at sourceURL (files copied, as for destroy).
+- (BOOL) replacePersistentStoreAtURL: (NSURL *) destinationURL
+                  destinationOptions: (NSDictionary *) destinationOptions
+          withPersistentStoreFromURL: (NSURL *) sourceURL
+                       sourceOptions: (NSDictionary *) sourceOptions
+                           storeType: (NSString *) storeType
+                               error: (NSError **) error;
+
 @end
