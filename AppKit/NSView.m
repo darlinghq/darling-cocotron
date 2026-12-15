@@ -82,6 +82,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSGestureRecognizer-Private.h"
 #import "DarlingLayout.h"
 #import "NSGraphics-Private.h"
+#import <AppKit/NSPrivateConstants.h>
 
 @class IBMetricsTable;
 
@@ -5624,3 +5625,8 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSOcclusionDetectionViewDidBecomeOccludedNotification = @"NSOcclusionDetectionViewDidBecomeOccluded";
+NSString *const NSOcclusionDetectionViewDidBecomeUnoccludedNotification = @"NSOcclusionDetectionViewDidBecomeUnoccluded";
+NSString *const NSViewDidChangeBackingScaleNotification = @"NSViewDidChangeBackingScaleNotification";

@@ -79,6 +79,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSGestureRecognizer-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
 #include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 const NSNotificationName NSWindowDidBecomeKeyNotification =
         @"NSWindowDidBecomeKeyNotification";
@@ -6520,3 +6521,17 @@ static char windowContentLayoutGuideKey;
 @end
 
 NSString * const NSBackingPropertyOldColorSpaceKey = @"NSBackingPropertyOldColorSpaceKey";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSTabBarDraggedTransparentTabFillColor = @"_NSTabBarDraggedTransparentTabFillColor";
+NSString *const _NSTabBarInactiveTabHoverColor = @"_NSTabBarInactiveTabHoverColor";
+NSString *const _NSTabBarInactiveTabMouseDownEndColor = @"_NSTabBarInactiveTabMouseDownEndColor";
+NSString *const _NSTabBarOpaqueBorderColor = @"_NSTabBarOpaqueBorderColor";
+NSString *const _NSTabBarSemitransparentBottomBorderColor = @"_NSTabBarSemitransparentBottomBorderColor";
+NSString *const _NSTabBarSemitransparentDividerColor = @"_NSTabBarSemitransparentDividerColor";
+NSString *const _NSTabBarTabFillColorActiveWindow = @"_NSTabBarTabFillColorActiveWindow";
+NSString *const _NSTabBarTabPickerThumbnailBackgroundColor = @"_NSTabBarTabPickerThumbnailBackgroundColor";
+NSString *const _NSWindowDidBecomeVisible = @"_NSWindowDidBecomeVisible";
+NSString *const _NSWindowDidChangeWindowNumber = @"_NSWindowDidChangeWindowNumber";
+NSString *const NSWindowDidOrderOffScreenAndFinishAnimatingNotification = @"NSWindowDidOrderOffScreenAndFinishAnimatingNotification";
+NSString *const NSWindowDidOrderOnScreenAndFinishAnimatingNotification = @"NSWindowDidOrderOnScreenAndFinishAnimatingNotification";
