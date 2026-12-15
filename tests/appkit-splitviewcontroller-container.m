@@ -14,6 +14,33 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
+// The four pins of X26: split view first for leading and top, container first for trailing and bottom (S.leading == c.leading,
+// c.trailing == S.trailing, S.top == c.top, c.bottom == S.bottom), all equal, multiplier 1, constant 0, priority 749, owned by the container.
+static void checkPins(NSView *container, NSView *split, NSUInteger expectedCount) {
+    NSDictionary *spec = @{@"NSSplitViewController.SplitView.Leading": @[@(NSLayoutAttributeLeading), @YES],
+                           @"NSSplitViewController.SplitView.Trailing": @[@(NSLayoutAttributeTrailing), @NO],
+                           @"NSSplitViewController.SplitView.Top": @[@(NSLayoutAttributeTop), @YES],
+                           @"NSSplitViewController.SplitView.Bottom": @[@(NSLayoutAttributeBottom), @NO]};
+    NSMutableSet *seen = [NSMutableSet set];
+    NSUInteger count = 0;
+    for (NSLayoutConstraint *pin in [container constraints]) {
+        NSString *identifier = [pin identifier];
+        if (![identifier hasPrefix: @"NSSplitViewController.SplitView."])
+            continue;
+        count++;
+        NSArray *want = spec[identifier];
+        CHECK(want != nil);
+        if (want == nil)
+            continue;
+        [seen addObject: identifier];
+        BOOL splitFirst = [want[1] boolValue];
+        CHECK([pin firstAttribute] == (NSLayoutAttribute)[want[0] integerValue] && [pin secondAttribute] == [pin firstAttribute]);
+        CHECK([pin firstItem] == (splitFirst ? split : container) && [pin secondItem] == (splitFirst ? container : split));
+        CHECK([pin relation] == NSLayoutRelationEqual && [pin multiplier] == 1 && [pin constant] == 0 && [pin priority] == 749);
+    }
+    CHECK(count == expectedCount && [seen count] == expectedCount);
+}
+
 int main(void) {
     @autoreleasepool {
         NSSplitViewController *svc = [[NSSplitViewController alloc] init];
@@ -22,21 +49,10 @@ int main(void) {
         CHECK(container != split);
         CHECK([split superview] == container);
         CHECK([container translatesAutoresizingMaskIntoConstraints]);
-        CHECK([container autoresizingMask] == 0);
         CHECK(![split translatesAutoresizingMaskIntoConstraints]);
+        CHECK([split autoresizingMask] == (NSViewWidthSizable | NSViewHeightSizable));   // 18, as macOS 26.1 reports (X26)
 
-        NSMutableSet *ids = [NSMutableSet set];
-        for (NSLayoutConstraint *pin in [container constraints]) {
-            NSString *identifier = [pin identifier];
-            if (![identifier hasPrefix: @"NSSplitViewController.SplitView."])
-                continue;
-            [ids addObject: identifier];
-            CHECK([pin priority] == 749);
-            CHECK([pin constant] == 0);
-        }
-        NSSet *expected = [NSSet setWithObjects: @"NSSplitViewController.SplitView.Leading", @"NSSplitViewController.SplitView.Trailing",
-                           @"NSSplitViewController.SplitView.Top", @"NSSplitViewController.SplitView.Bottom", nil];
-        CHECK([ids isEqualToSet: expected]);
+        checkPins(container, split, 4);
 
         // A pane with a >= 200 minimum, as in Xcode's editor area.
         NSViewController *pane = [[NSViewController alloc] init];
@@ -53,6 +69,32 @@ int main(void) {
             [[content heightAnchor] constraintGreaterThanOrEqualToConstant: 200]]];
         [pane setView: paneView];
         [svc addSplitViewItem: [NSSplitViewItem splitViewItemWithViewController: pane]];
+
+        // A split view set after the view loaded replaces the old one: the old one leaves the container with its pins, the new
+        // one is inside it with exactly four pins and the item wrappers moved into it.
+        NSView *wrapper = paneView;
+        while (wrapper != nil && [wrapper superview] != split)
+            wrapper = [wrapper superview];
+        CHECK(wrapper != nil);
+        NSSplitView *second = [[NSSplitView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];
+        [svc setSplitView: second];
+        CHECK([svc splitView] == second && [svc view] == container);
+        CHECK([split superview] == nil && [second superview] == container);
+        CHECK([wrapper superview] == second);
+        checkPins(container, second, 4);
+        for (NSLayoutConstraint *pin in [container constraints])
+            CHECK([pin firstItem] != split && [pin secondItem] != split);
+        // the view set to the split view itself is never put inside itself
+        NSSplitViewController *own = [[NSSplitViewController alloc] init];
+        NSSplitView *self_ = [own splitView];
+        [own setView: self_];
+        [own setSplitView: [[NSSplitView alloc] initWithFrame: NSZeroRect]];
+        CHECK([self_ superview] == nil && [[self_ subviews] count] == 0);
+        [own setSplitView: self_];
+        CHECK([self_ superview] == nil && [[self_ subviews] count] == 0);
+        [svc setSplitView: split];
+        CHECK([split superview] == container && [second superview] == nil);
+        checkPins(container, split, 4);
 
         NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 1500, 1000) styleMask: NSWindowStyleMaskTitled
                                                          backing: NSBackingStoreBuffered defer: NO];

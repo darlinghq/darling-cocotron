@@ -185,8 +185,9 @@ static const char applyingLimitsKey;
     NSSplitView *previous = _splitView;
     _splitView = splitView;
     [_splitView setDelegate: self];
-    // A split view set after the view loaded replaces the one in the container.
-    if (_view != nil && previous != splitView) {
+    // A split view set after the view loaded replaces the one in the container (not when either is the view itself, which
+    // -setView: can make). The replaced split view keeps tamic NO: no source says macOS restores it.
+    if (_view != nil && previous != splitView && previous != _view && splitView != _view) {
         NSView *container = _view;
         for (NSLayoutConstraint *pin in [[[container constraints] copy] autorelease])
             if ([[pin identifier] hasPrefix: @"NSSplitViewController.SplitView."])
@@ -316,6 +317,10 @@ static NSString *const splitViewEdgeIdentifiers[4] = {
     NSSplitView *splitView = [self splitView];
     NSLayoutAttribute edges[4] = {NSLayoutAttributeLeading, NSLayoutAttributeTrailing, NSLayoutAttributeTop, NSLayoutAttributeBottom};
 
+    // The mask is what macOS 26.1 reports for the controller's split view (width | height sizable, probe X26); with tamic NO
+    // it takes no part in layout. The container's first frame is the split view's frame here: macOS gives it a frame of its own
+    // that X26 cannot tell from one inherited from the split view, so this is unverified.
+    [splitView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     [splitView setTranslatesAutoresizingMaskIntoConstraints: NO];
     [container addSubview: splitView];
     NSMutableArray *pins = [NSMutableArray array];
