@@ -1,10 +1,13 @@
 // Copyright (C) 2026 Lubos Dolezel
-// A layout requested while a layout/display pass runs must get a pass of its own, without an event: the window's
-// wakeup is only queued on the NO to YES change of viewsNeedDisplay, and a request made during the pass finds the flag
-// already YES, and the end of displayIfNeeded then clears it. An exception in the pass leaves the flag YES for good.
-// Wakeups requested from inside the pass are bounded: a view that asks for a layout in every -layout cannot spin forever.
-// Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would then
-// pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
+// A layout requested while a layout/display cycle runs must get a cycle of its own, without an event. The window's
+// wakeup is only queued on the NO to YES change of viewsNeedDisplay; a request made during the cycle used to find the flag
+// already YES and the end of the cycle then cleared it, and an exception in the cycle left it YES for good. The flag is now
+// cleared before the cycle, so requests queue the next one. A view that asks for a layout in every -layout would then
+// cost a cycle per run-loop turn; the cycles in a row are capped (8, a Darling choice) until the next dequeued event.
+// Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2). Checks that pass on master and only guard
+// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass).
+// Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would
+// then pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,6 +80,21 @@ static void spin(NSTimeInterval seconds) {
 - (void)layout { self.layoutCalls++; [super layout]; [self setNeedsLayout:YES]; }
 @end
 
+// A window on screen and laid out, then a Forever view added to it: its own window, so no cycle count of an earlier check
+// carries over.
+static Forever *foreverInFreshWindow(NSWindow **windowOut, CGFloat x) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(x, 300, 200, 100) styleMask:NSWindowStyleMaskTitled
+                                                 backing:NSBackingStoreBuffered defer:NO];
+    NSView *c = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    [w setContentView:c];
+    [w orderFront:nil];
+    spin(0.5);
+    Forever *f = [[Forever alloc] initWithFrame:NSMakeRect(0, 0, 50, 50)];
+    [c addSubview:f];
+    *windowOut = w;
+    return f;
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
@@ -87,7 +105,6 @@ int main(void) {
         Counting *target = [[Counting alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
         Drawer *drawer = [[Drawer alloc] initWithFrame:NSMakeRect(100, 0, 100, 100)];
         Sibling *sibling = [[Sibling alloc] initWithFrame:NSMakeRect(200, 0, 50, 50)];
-        Forever *forever = [[Forever alloc] initWithFrame:NSMakeRect(200, 100, 50, 50)];
         drawer.target = target; sibling.target = target;
         // the sibling comes after the target, so its request reaches a view the pass has already laid out
         [content addSubview:target]; [content addSubview:drawer]; [content addSubview:sibling];
@@ -126,14 +143,14 @@ int main(void) {
         spin(2.0);
         CHECK("layout requested after a failed pass gets a pass", target.layoutCalls > before && ![target needsLayout]);
 
-        // (c) a view that asks for a layout in every -layout is laid out a bounded number of times
-        [content addSubview:forever];
+        // (c) a view that asks for a layout in every -layout is laid out a bounded number of times (passes on master too)
+        NSWindow *wc;
+        Forever *fc = foreverInFreshWindow(&wc, 400);
         spin(2.0);
-        // (c) only guards the bound: it passes on master too (master never re-arms).
-        CHECK("layout feedback loop is bounded", forever.layoutCalls >= 1 && forever.layoutCalls <= 30);
-        [forever removeFromSuperview];
+        CHECK("layout feedback loop is bounded", fc.layoutCalls >= 1 && fc.layoutCalls <= 30);
+        [wc orderOut:nil];
 
-        // (e) other requests made during the cycle: a constraint update, and a redisplay of a view already drawn in the cycle
+        // (e1, e2) other requests made during the cycle: a constraint update, and a redisplay of a view already drawn in the cycle
         Requester *req = [[Requester alloc] initWithFrame:NSMakeRect(200, 150, 40, 40)];
         req.target = target;
         [content addSubview:req];
@@ -151,19 +168,32 @@ int main(void) {
         CHECK("setNeedsDisplay: of a drawn view from a pass is drawn", req.kind == 0 && target.drawCalls > draws + 1);
         [req removeFromSuperview];
 
-        // (f) a view that asks for a layout in every -layout, under a real event loop: bounded passes, not one per turn
-        [content addSubview:forever];
-        forever.layoutCalls = 0;
+        // (f) the same under a real event loop (passes on master too)
+        NSWindow *wf;
+        Forever *ff = foreverInFreshWindow(&wf, 600);
         NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:2.0]
                                                inMode:NSDefaultRunLoopMode dequeue:YES];
         (void)event;
-        printf("forever passes in 2 s: %d\n", forever.layoutCalls);
-        CHECK("layout feedback loop under nextEventMatchingMask: is bounded", forever.layoutCalls >= 1 && forever.layoutCalls <= 30);
-        [forever removeFromSuperview];
+        printf("forever passes in 2 s under nextEventMatchingMask: %d\n", ff.layoutCalls);
+        CHECK("layout feedback loop under nextEventMatchingMask: is bounded", ff.layoutCalls >= 1 && ff.layoutCalls <= 30);
+        [wf orderOut:nil];
 
-        // (d) after a pass that throws every time and the wakeups give up, a new request still gets a pass. Its own window,
-        // so the re-arm counter starts at 0 whatever (c) left. The passes are run by hand (the run loop performer is
-        // cancelled each time), 9 of them, the bound of the wakeups.
+        // (g) the same woken by a 10 ms timer and no events: the cap must hold across wakeups, not restart at each one
+        NSWindow *wg;
+        Forever *fg = foreverInFreshWindow(&wg, 800);
+        NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:0.01 target:[NSNull null] selector:@selector(description)
+                                                        userInfo:nil repeats:YES];
+        NSDate *until = [NSDate dateWithTimeIntervalSinceNow:1.0];
+        while ([until timeIntervalSinceNow] > 0)
+            [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
+        [timer invalidate];
+        printf("forever passes in 1 s with a 10 ms timer: %d\n", fg.layoutCalls);
+        CHECK("layout feedback loop is bounded across timer wakeups", fg.layoutCalls >= 1 && fg.layoutCalls <= 30);
+        [wg orderOut:nil];
+
+        // (d) after a pass that throws every time and the cap on chained cycles is reached, a new request still gets a pass. Its own window,
+        // so its cycle count starts at 0. The passes are run by hand (the run loop performer is cancelled each time), 9 of
+        // them: 8 chained cycles, then the capped one.
         NSWindow *window2 = [[NSWindow alloc] initWithContentRect:NSMakeRect(400, 0, 300, 200) styleMask:NSWindowStyleMaskTitled
                                                            backing:NSBackingStoreBuffered defer:NO];
         NSView *content2 = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
@@ -175,7 +205,7 @@ int main(void) {
         spin(1.0);
         before = target2.layoutCalls;
         sibling2.throwAlways = YES;
-        // 8 re-arms, then the 9th failed pass gives up; the last call must be that one.
+        // 8 chained cycles, then the 9th, capped one, which must end with the flag clear.
         for (int i = 0; i < 9; ++i) {
             [sibling2 setNeedsLayout:YES];
             [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
@@ -186,7 +216,7 @@ int main(void) {
         [sibling2 setNeedsLayout:NO];
         [target2 setNeedsLayout:YES];
         spin(2.0);
-        CHECK("a new request after the wakeups gave up gets a pass", target2.layoutCalls > before && ![target2 needsLayout]);
+        CHECK("a new request after the cap was reached gets a pass", target2.layoutCalls > before && ![target2 needsLayout]);
     }
     printf(failures ? "FAILED\n" : "ALL-PASS\n");
     return failures ? 1 : 0;
