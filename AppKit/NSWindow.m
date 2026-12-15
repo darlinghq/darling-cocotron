@@ -3417,7 +3417,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // Test: tests/appkit-collection-view-scroll-position-none.m (a collection view set up before the window is ordered
 // front gets its content size).
 - (void) _layoutAndDisplayIfNeeded {
-    if (![self isVisible] || [self isMiniaturized])
+    // A cycle runs for a window that has asked for one. NSApplication calls this at every return of its event loop for every
+    // window; a view whose request was dropped at the cap (needsLayout still YES) must not be laid out again by each of them.
+    if (![self isVisible] || [self isMiniaturized] || ![self viewsNeedDisplay])
         return;
     static const NSUInteger kMaxChainedCycles = 1;
     NSUInteger *chained = &NS_EXTRA(NSWindow, self)->_chainedDisplayCycles;
@@ -3436,7 +3438,6 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         *chained = 0;
     }
     BOOL limited = *chained >= kMaxChainedCycles;
-    BOOL dirty = [self viewsNeedDisplay];
     BOOL completed = NO;
     NS_EXTRA(NSWindow, self)->_inDisplayCycle = YES;
     if (!limited)
@@ -3444,8 +3445,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     @try {
         [self _fitContentSizeToConstraints];
         [_backgroundView layoutSubtreeIfNeeded];
-        if (dirty || [self viewsNeedDisplay])
-            [self _displayViews];
+        [self _displayViews];
         completed = YES;
     } @finally {
         if (limited) {
