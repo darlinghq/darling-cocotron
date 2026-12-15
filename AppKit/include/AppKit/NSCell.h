@@ -89,8 +89,8 @@ typedef NS_ENUM(NSUInteger, NSControlSize) {
     NSControlSizeRegular = 0,
     NSControlSizeSmall = 1,
     NSControlSizeMini = 2,
-    NSControlSizeLarge = 3,
-    NSControlSizeExtraLarge = 4
+    NSControlSizeLarge API_AVAILABLE(macos(11.0)) = 3,
+    NSControlSizeExtraLarge API_AVAILABLE(macos(26.0)) = 4
 } NS_SWIFT_NAME(NSControl.ControlSize);
 
 // Macros rather than constants so they still work as case labels.
