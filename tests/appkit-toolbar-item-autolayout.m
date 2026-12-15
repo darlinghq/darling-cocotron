@@ -6,8 +6,11 @@
 // intrinsicContentSize and min/max item sizes (matching Xcode's IDEKit.WindowTitleView);
 // (3) item with a label (view centered above label) and IconOnly mode (centered in full height);
 // (4) setting tamic = NO after setView:; (5) stale large initial frame and NSZeroRect initial frame;
-// (6) toggling tamic YES -> NO and NO -> YES after initial layout; (7) window resize keeps views
-// centered inside their item views.
+// (6) toggling tamic YES -> NO and NO -> YES (restoring displaced frame); (7) explicit-size height
+// non-stretch when maxSize.height is unbounded (minSize only) or taller than intrinsic height, plus
+// flexible width expansion (maxSize.width > intrinsic.width); (8) @1000 view size beats @997 item
+// target size without conflict; (9) _sizeFollowsView (no explicit min/max) + invalidateIntrinsicContentSize;
+// (10) setView: replacement/nil and item removal/re-insertion; (11) window resize.
 // Build (no ARC): clang -framework AppKit appkit-toolbar-item-autolayout.m
 #import <AppKit/AppKit.h>
 #include <math.h>
@@ -56,6 +59,11 @@ static void addPinnedChild(NSView *v) {
     IntrinsicView *_staleView;
     IntrinsicView *_zeroView;
     IntrinsicView *_toggleView;
+    IntrinsicView *_minOnlyView;
+    IntrinsicView *_wideFlexView;
+    IntrinsicView *_priorityView;
+    IntrinsicView *_followsView;
+    NSToolbarItem *_replaceItem;
 }
 @property (retain) IntrinsicView *titleView;
 @property (retain) IntrinsicView *flexView;
@@ -64,6 +72,11 @@ static void addPinnedChild(NSView *v) {
 @property (retain) IntrinsicView *staleView;
 @property (retain) IntrinsicView *zeroView;
 @property (retain) IntrinsicView *toggleView;
+@property (retain) IntrinsicView *minOnlyView;
+@property (retain) IntrinsicView *wideFlexView;
+@property (retain) IntrinsicView *priorityView;
+@property (retain) IntrinsicView *followsView;
+@property (retain) NSToolbarItem *replaceItem;
 @end
 
 @implementation ToolbarAutoLayoutDelegate
@@ -74,6 +87,11 @@ static void addPinnedChild(NSView *v) {
 @synthesize staleView = _staleView;
 @synthesize zeroView = _zeroView;
 @synthesize toggleView = _toggleView;
+@synthesize minOnlyView = _minOnlyView;
+@synthesize wideFlexView = _wideFlexView;
+@synthesize priorityView = _priorityView;
+@synthesize followsView = _followsView;
+@synthesize replaceItem = _replaceItem;
 
 - (void)dealloc {
     [_titleView release];
@@ -83,17 +101,25 @@ static void addPinnedChild(NSView *v) {
     [_staleView release];
     [_zeroView release];
     [_toggleView release];
+    [_minOnlyView release];
+    [_wideFlexView release];
+    [_priorityView release];
+    [_followsView release];
+    [_replaceItem release];
     [super dealloc];
 }
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
     return @[ NSToolbarFlexibleSpaceItemIdentifier, @"TitleItem", @"FlexItem", @"LabeledItem",
-              @"LateItem", @"StaleItem", @"ZeroItem", @"ToggleItem" ];
+              @"LateItem", @"StaleItem", @"ZeroItem", @"ToggleItem", @"MinOnlyItem",
+              @"WideFlexItem", @"PriorityItem", @"FollowsItem", @"ReplaceItem" ];
 }
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
     return @[ NSToolbarFlexibleSpaceItemIdentifier, @"TitleItem", @"FlexItem", @"LabeledItem",
-              @"LateItem", @"StaleItem", @"ZeroItem", @"ToggleItem", NSToolbarFlexibleSpaceItemIdentifier ];
+              @"LateItem", @"StaleItem", @"ZeroItem", @"ToggleItem", @"MinOnlyItem",
+              @"WideFlexItem", @"PriorityItem", @"FollowsItem", @"ReplaceItem",
+              NSToolbarFlexibleSpaceItemIdentifier ];
 }
 
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar
@@ -170,6 +196,53 @@ static void addPinnedChild(NSView *v) {
         [item setMinSize:NSMakeSize(60, 24)];
         [item setMaxSize:NSMakeSize(60, 24)];
         self.toggleView = v;
+    } else if ([ident isEqualToString:@"MinOnlyItem"]) {
+        // Only setMinSize: called (maxSize stays {0,0}); intrinsic height 22 must not stretch to 40.
+        IntrinsicView *v = [[[IntrinsicView alloc] initWithFrame:NSMakeRect(0, 0, 80, 22)] autorelease];
+        [v setTranslatesAutoresizingMaskIntoConstraints:NO];
+        v.intrinsic = NSMakeSize(80, 22);
+        addPinnedChild(v);
+        [item setView:v];
+        [item setMinSize:NSMakeSize(80, 22)];
+        self.minOnlyView = v;
+    } else if ([ident isEqualToString:@"WideFlexItem"]) {
+        // Flexible width > intrinsic (maxSize 180 > intrinsic 80), maxSize.height 40 > intrinsic 22.
+        IntrinsicView *v = [[[IntrinsicView alloc] initWithFrame:NSMakeRect(0, 0, 80, 22)] autorelease];
+        [v setTranslatesAutoresizingMaskIntoConstraints:NO];
+        v.intrinsic = NSMakeSize(80, 22);
+        addPinnedChild(v);
+        [item setView:v];
+        [item setMinSize:NSMakeSize(80, 22)];
+        [item setMaxSize:NSMakeSize(180, 40)];
+        self.wideFlexView = v;
+    } else if ([ident isEqualToString:@"PriorityItem"]) {
+        // View @1000 size (92x20) differs from item target (120x30): @1000 must win over @997.
+        IntrinsicView *v = [[[IntrinsicView alloc] initWithFrame:NSMakeRect(0, 0, 92, 20)] autorelease];
+        [v setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [[v widthAnchor] constraintEqualToConstant:92].active = YES;
+        [[v heightAnchor] constraintEqualToConstant:20].active = YES;
+        addPinnedChild(v);
+        [item setView:v];
+        [item setMinSize:NSMakeSize(120, 30)];
+        [item setMaxSize:NSMakeSize(120, 30)];
+        self.priorityView = v;
+    } else if ([ident isEqualToString:@"FollowsItem"]) {
+        // No explicit minSize/maxSize (_sizeFollowsView == YES).
+        IntrinsicView *v = [[[IntrinsicView alloc] initWithFrame:NSZeroRect] autorelease];
+        [v setTranslatesAutoresizingMaskIntoConstraints:NO];
+        v.intrinsic = NSMakeSize(70, 24);
+        addPinnedChild(v);
+        [item setView:v];
+        self.followsView = v;
+    } else if ([ident isEqualToString:@"ReplaceItem"]) {
+        IntrinsicView *v = [[[IntrinsicView alloc] initWithFrame:NSMakeRect(0, 0, 56, 22)] autorelease];
+        [v setTranslatesAutoresizingMaskIntoConstraints:NO];
+        v.intrinsic = NSMakeSize(56, 22);
+        addPinnedChild(v);
+        [item setView:v];
+        [item setMinSize:NSMakeSize(56, 22)];
+        [item setMaxSize:NSMakeSize(56, 22)];
+        self.replaceItem = item;
     }
     return item;
 }
@@ -213,7 +286,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         [NSApplication sharedApplication];
-        NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1200, 400)
+        NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1600, 400)
                                                     styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable)
                                                       backing:NSBackingStoreBuffered
                                                         defer:NO];
@@ -277,29 +350,87 @@ int main(void) {
               centeredInSuperviewX(tog) && insideSuperviewBounds(tog) && insideWindowBounds(tog, win));
 
         [tog setTranslatesAutoresizingMaskIntoConstraints:YES];
+        // Displace frame before layout so NO->YES restore must actively re-center it.
+        [tog setFrameOrigin:NSMakePoint(45, -18)];
         layoutFullWindow(win);
-        CHECK("ToggleItem NO->YES removes toolbar item view constraints cleanly",
+        CHECK("ToggleItem NO->YES removes constraints and restores centered frame",
               [[[tog superview] constraints] count] == 0 && centeredInSuperviewX(tog) && insideSuperviewBounds(tog));
 
-        // (7) IconOnly display mode: no label strip, so view centers vertically on full superview height.
+        // (7) Explicit-size height non-stretch & flexible width expansion
+        IntrinsicView *mo = del.minOnlyView;
+        CHECK("MinOnlyItem keeps natural height 22 (not stretched to toolbar height)",
+              fabs([mo frame].size.height - 22.0) < 0.5 && fabs([mo frame].size.width - 80.0) < 0.5 &&
+              centeredInSuperviewX(mo) && insideSuperviewBounds(mo));
+        IntrinsicView *wf = del.wideFlexView;
+        CHECK("WideFlexItem expands width beyond intrinsic 80 while keeping height 22",
+              [wf frame].size.width > 80.5 && [wf frame].size.width <= 180.5 &&
+              fabs([wf frame].size.height - 22.0) < 0.5 && centeredInSuperviewX(wf) && insideSuperviewBounds(wf));
+
+        // (8) Required @1000 view size beats @997 item target size without conflict
+        IntrinsicView *pv = del.priorityView;
+        CHECK("PriorityItem @1000 size 92x20 beats @997 target 120x30 and stays centered",
+              fabs([pv frame].size.width - 92.0) < 0.5 && fabs([pv frame].size.height - 20.0) < 0.5 &&
+              centeredInSuperviewX(pv) && insideSuperviewBounds(pv));
+
+        // (9) _sizeFollowsView (no explicit min/max) + invalidateIntrinsicContentSize
+        IntrinsicView *fol = del.followsView;
+        CHECK("FollowsItem sizes to intrinsic 70x24 and centers",
+              fabs([fol frame].size.width - 70.0) < 0.5 && fabs([fol frame].size.height - 24.0) < 0.5 &&
+              centeredInSuperviewX(fol) && insideSuperviewBounds(fol));
+        fol.intrinsic = NSMakeSize(110, 28);
+        [fol invalidateIntrinsicContentSize];
+        layoutFullWindow(win);
+        CHECK("FollowsItem tracks invalidateIntrinsicContentSize to 110x28",
+              fabs([fol frame].size.width - 110.0) < 0.5 && fabs([fol frame].size.height - 28.0) < 0.5 &&
+              centeredInSuperviewX(fol) && insideSuperviewBounds(fol));
+
+        // (10) setView: replacement, setView:nil, and toolbar item removal + re-insertion
+        NSToolbarItem *repItem = del.replaceItem;
+        NSView *repEnc = [[repItem view] superview];
+        IntrinsicView *rep2 = [[[IntrinsicView alloc] initWithFrame:NSZeroRect] autorelease];
+        [rep2 setTranslatesAutoresizingMaskIntoConstraints:NO];
+        rep2.intrinsic = NSMakeSize(56, 22);
+        addPinnedChild(rep2);
+        [repItem setView:rep2];
+        layoutFullWindow(win);
+        CHECK("setView: replacement centers new tamic=NO view cleanly",
+              [rep2 superview] == repEnc && fabs([rep2 frame].size.width - 56.0) < 0.5 &&
+              centeredInSuperviewX(rep2) && insideSuperviewBounds(rep2));
+        [repItem setView:nil];
+        layoutFullWindow(win);
+        CHECK("setView:nil removes all enclosing view constraints",
+              [[repEnc constraints] count] == 0);
+        NSUInteger titleIdx = [[tb items] indexOfObjectPassingTest:^BOOL(NSToolbarItem *it, NSUInteger idx, BOOL *stop) {
+            return [[it itemIdentifier] isEqualToString:@"TitleItem"];
+        }];
+        [tb removeItemAtIndex:titleIdx];
+        [tb insertItemWithItemIdentifier:@"TitleItem" atIndex:titleIdx];
+        layoutFullWindow(win);
+        tv = del.titleView;
+        CHECK("Removed and re-inserted TitleItem re-centers cleanly",
+              tv != nil && fabs([tv frame].size.width - 146.0) < 0.5 &&
+              centeredInSuperviewX(tv) && insideSuperviewBounds(tv) && insideWindowBounds(tv, win));
+
+        // (11) IconOnly display mode: no label strip, so view centers vertically on full superview height.
         [tb setDisplayMode:NSToolbarDisplayModeIconOnly];
         layoutFullWindow(win);
         CHECK("IconOnly mode centers TitleItem vertically in superview",
               centeredInSuperviewX(tv) && centeredInSuperviewY(tv) && insideSuperviewBounds(tv));
 
-        // (8) Resize window wider and narrower (triggering full _backgroundView layout)
-        [win setContentSize:NSMakeSize(1400, 400)];
+        // (12) Resize window wider and narrower (triggering full _backgroundView layout)
+        [win setContentSize:NSMakeSize(1750, 400)];
         layoutFullWindow(win);
         CHECK("After widen TitleItem/FlexItem/LateItem stay centered and inside window",
               centeredInSuperviewX(tv) && centeredInSuperviewY(tv) && insideWindowBounds(tv, win) &&
               centeredInSuperviewX(fv) && centeredInSuperviewY(fv) && insideWindowBounds(fv, win) &&
               centeredInSuperviewX(late) && centeredInSuperviewY(late) && insideWindowBounds(late, win));
 
-        [win setContentSize:NSMakeSize(650, 400)];
+        [win setContentSize:NSMakeSize(1100, 400)];
         layoutFullWindow(win);
-        CHECK("After narrow FlexItem stays centered and within [128, 146]",
+        CHECK("After narrow FlexItem and ToggleItem stay centered and inside window",
               [fv frame].size.width >= 127.5 && [fv frame].size.width <= 146.5 &&
-              centeredInSuperviewX(fv) && centeredInSuperviewY(fv) && insideWindowBounds(fv, win));
+              centeredInSuperviewX(fv) && centeredInSuperviewY(fv) && insideWindowBounds(fv, win) &&
+              centeredInSuperviewX(tog) && centeredInSuperviewY(tog) && insideWindowBounds(tog, win));
 
         [win close];
         [win setToolbar:nil];
