@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The classes CoreData gained for the clients of macOS CoreData (public API, from its documentation): the state each holds,
+// the requests' types, the defaults of the migration policy, and the honest failures of what Darling has no service
+// for (a store migration, CloudKit, an incremental store without a subclass). Prints PASS when everything holds; the
+// exit code is the number of failed checks.
+
+#import <Foundation/Foundation.h>
+#import <CoreData/CoreData.h>
+#include <stdio.h>
+
+static int failures;
+#define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
+
+int main(void) {
+    @autoreleasepool {
+        NSExpressionDescription *expression = [[[NSExpressionDescription alloc] init] autorelease];
+        [expression setName: @"total"];
+        [expression setExpression: [NSExpression expressionForKeyPath: @"amount"]];
+        [expression setExpressionResultType: NSDoubleAttributeType];
+        CHECK([[expression name] isEqualToString: @"total"] && [expression expressionResultType] == NSDoubleAttributeType);
+
+        NSBatchInsertRequest *insert = [NSBatchInsertRequest batchInsertRequestWithEntityName: @"Item"
+                                                                                    objects: @[@{@"name": @"a"}]];
+        CHECK([[insert entityName] isEqualToString: @"Item"] && [[insert objectsToInsert] count] == 1);
+        CHECK([insert requestType] == NSBatchInsertRequestType);
+        [insert setResultType: NSBatchInsertRequestResultTypeCount];
+        CHECK([insert resultType] == NSBatchInsertRequestResultTypeCount);
+
+        NSSaveChangesRequest *save = [[[NSSaveChangesRequest alloc] initWithInsertedObjects: [NSSet setWithObject: @"i"]
+                updatedObjects: nil deletedObjects: nil lockedObjects: nil] autorelease];
+        CHECK([save requestType] == NSSaveRequestType && [[save insertedObjects] count] == 1);
+
+        NSFetchRequest *fetch = [NSFetchRequest fetchRequestWithEntityName: @"Item"];
+        NSAsynchronousFetchRequest *async = [[[NSAsynchronousFetchRequest alloc] initWithFetchRequest: fetch
+                completionBlock: ^(NSAsynchronousFetchResult *result) {}] autorelease];
+        CHECK([async fetchRequest] == fetch && [async completionBlock] != nil);
+
+        NSManagedObjectModelReference *ref = [[[NSManagedObjectModelReference alloc] initWithModel: [[[NSManagedObjectModel alloc] init] autorelease]
+                versionChecksum: @"sum"] autorelease];
+        NSCustomMigrationStage *custom = [[[NSCustomMigrationStage alloc] initMigratingFromModel: ref toModel: ref] autorelease];
+        CHECK([custom currentModel] == ref && [custom nextModel] == ref);
+        NSLightweightMigrationStage *light = [[[NSLightweightMigrationStage alloc] initWithVersionChecksums: @[@"a", @"b"]] autorelease];
+        [light setLabel: @"stage"];
+        CHECK([[light versionChecksums] count] == 2 && [[light label] isEqualToString: @"stage"]);
+        NSStagedMigrationManager *staged = [[[NSStagedMigrationManager alloc] initWithMigrationStages: @[light, custom]] autorelease];
+        CHECK([[staged stages] count] == 2);
+
+        NSEntityMigrationPolicy *policy = [[[NSEntityMigrationPolicy alloc] init] autorelease];
+        NSError *error = nil;
+        CHECK([policy beginEntityMapping: nil manager: nil error: &error] && [policy endEntityMapping: nil manager: nil error: &error]);
+
+        NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
+        NSMigrationManager *manager = [[[NSMigrationManager alloc] initWithSourceModel: model destinationModel: model] autorelease];
+        CHECK([manager sourceModel] == model && [manager usesStoreSpecificMigrationManager]);
+        error = nil;
+        CHECK(![manager migrateStoreFromURL: [NSURL fileURLWithPath: @"/nonexistent"] type: NSSQLiteStoreType options: nil
+                withMappingModel: nil toDestinationURL: [NSURL fileURLWithPath: @"/nonexistent2"] destinationType: NSSQLiteStoreType
+                destinationOptions: nil error: &error] && error != nil);
+
+        NSIncrementalStoreNode *node = [[[NSIncrementalStoreNode alloc] initWithObjectID: nil withValues: @{@"name": @"x"} version: 1] autorelease];
+        NSAttributeDescription *name = [[[NSAttributeDescription alloc] init] autorelease];
+        [name setName: @"name"];
+        CHECK([[node valueForPropertyDescription: name] isEqual: @"x"] && [node version] == 1);
+        [node updateWithValues: @{@"name": @"y"} version: 2];
+        CHECK([[node valueForPropertyDescription: name] isEqual: @"y"] && [node version] == 2);
+
+        NSConstraintConflict *conflict = [[[NSConstraintConflict alloc] initWithConstraint: @[@"name"] databaseObject: nil
+                databaseSnapshot: nil conflictingObjects: @[] conflictingSnapshots: @[]] autorelease];
+        CHECK([[conflict constraint] count] == 1 && [[conflict constraintValues] count] == 0);
+
+        NSPersistentCloudKitContainer *cloud = [NSPersistentCloudKitContainer persistentContainerWithName: @"c"];
+        error = nil;
+        CHECK(![cloud initializeCloudKitSchemaWithOptions: 0 error: &error] && error != nil);
+
+        CHECK([NSQueryGenerationToken currentQueryGenerationToken] != nil);
+        CHECK([NSPersistentHistoryChangeRequest fetchHistoryAfterDate: [NSDate date]] != nil);
+        CHECK(NSCoreDataVersionNumber > 0);
+
+        // destroy and replace: the SQLite files go and come
+        NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent: [NSString stringWithFormat: @"cd-additions-%d", (int) getpid()]];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        [fm createDirectoryAtPath: dir withIntermediateDirectories: YES attributes: nil error: NULL];
+        NSString *a = [dir stringByAppendingPathComponent: @"a.sqlite"], *b = [dir stringByAppendingPathComponent: @"b.sqlite"];
+        [@"A" writeToFile: a atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        [@"A-wal" writeToFile: [a stringByAppendingString: @"-wal"] atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        [@"B" writeToFile: b atomically: NO encoding: NSUTF8StringEncoding error: NULL];
+        NSPersistentStoreCoordinator *psc = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: model] autorelease];
+        CHECK([psc replacePersistentStoreAtURL: [NSURL fileURLWithPath: b] destinationOptions: nil
+                withPersistentStoreFromURL: [NSURL fileURLWithPath: a] sourceOptions: nil storeType: NSSQLiteStoreType error: &error]);
+        CHECK([[NSString stringWithContentsOfFile: b encoding: NSUTF8StringEncoding error: NULL] isEqual: @"A"]);
+        CHECK([fm fileExistsAtPath: [b stringByAppendingString: @"-wal"]]);
+        CHECK([psc destroyPersistentStoreAtURL: [NSURL fileURLWithPath: a] withType: NSSQLiteStoreType options: nil error: &error]);
+        CHECK(![fm fileExistsAtPath: a] && ![fm fileExistsAtPath: [a stringByAppendingString: @"-wal"]]);
+        [fm removeItemAtPath: dir error: NULL];
+    }
+    if (failures == 0) puts("PASS");
+    return failures;
+}
