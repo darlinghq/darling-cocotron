@@ -3,7 +3,7 @@
 // CALayerGetDelegate, a private QuartzCore function that SwiftUICore imports and calls at launch. It is not documented and
 // no SDK header declares it; the macOS QuartzCore tbd exports it. The expectation is the C form of -[CALayer delegate]:
 // the delegate that was set, nil for a layer without one, nil for NULL, not retained and not changed by the call.
-// The signature and the NULL result are inferred (see QuartzCore/CAPrivateNames.m), not observed.
+// Observed on macOS 26.1 (probe X27): the results above and the +0 return. Only the signature (a CALayer in) is inferred (see QuartzCore/CAPrivateNames.m).
 // Build: clang -framework QuartzCore -framework Foundation quartzcore-private-layer-delegate.m (no ARC)
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
