@@ -34,10 +34,15 @@ static void expect(BOOL ok, const char *what)
 - (NSLayoutManager *)layoutManager { return nil; }
 @end
 
-@interface Observer : NSObject
+@interface Observer : NSObject {
+@public
+    int textDidChangeCount;
+}
+- (void)textDidChange:(NSNotification *)note;
 @end
 @implementation Observer
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {}
+- (void)textDidChange:(NSNotification *)note { textDidChangeCount++; }
 @end
 
 // Set on a storage (as an associated object) to learn when the storage is deallocated.
@@ -135,7 +140,22 @@ static void checkStack(const char *tag, Class containerClass, BOOL preset, BOOL 
     EXPECT([view textStorage] == nil, "the view has no storage when the content storage has none");
     NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:[view bounds]];
     [view cacheDisplayInRect:[view bounds] toBitmapImageRep:rep];
+    observer->textDidChangeCount = 0;
+    [[NSNotificationCenter defaultCenter] addObserver:observer
+                                             selector:@selector(textDidChange:)
+                                                 name:NSTextDidChangeNotification
+                                               object:view];
     [view insertText:@"z"];
+    EXPECT(NSEqualRanges([view selectedRange], NSMakeRange(0, 0)), "insertText: without a storage keeps selectedRange at {0, 0}");
+    [view insertText:@"z" replacementRange:NSMakeRange(NSNotFound, 0)];
+    EXPECT(NSEqualRanges([view selectedRange], NSMakeRange(0, 0)), "insertText:replacementRange: (NSNotFound) without a storage keeps selectedRange at {0, 0}");
+    [view insertText:@"z" replacementRange:NSMakeRange(0, 0)];
+    EXPECT(NSEqualRanges([view selectedRange], NSMakeRange(0, 0)), "insertText:replacementRange: ({0, 0}) without a storage keeps selectedRange at {0, 0}");
+    [view setMarkedText:@"m" selectedRange:NSMakeRange(0, 1) replacementRange:NSMakeRange(NSNotFound, 0)];
+    EXPECT(![view hasMarkedText], "setMarkedText: without a storage leaves hasMarkedText NO");
+    EXPECT(NSEqualRanges([view selectedRange], NSMakeRange(0, 0)), "setMarkedText: without a storage keeps selectedRange at {0, 0}");
+    [[NSNotificationCenter defaultCenter] removeObserver:observer name:NSTextDidChangeNotification object:view];
+    EXPECT(observer->textDidChangeCount == 0, "editing without a storage posts no NSTextDidChangeNotification");
     EXPECT(YES, "drawing and typing without a storage do not crash");
     EXPECT([[storage string] isEqualToString:@"abcxy"], "and do not reach the old storage");
 
