@@ -19,6 +19,8 @@ static int failures;
 static NSManagedObjectContext *makeContext(NSDeleteRule rule) {
     NSAttributeDescription *label = [[[NSAttributeDescription alloc] init] autorelease];
     [label setName: @"label"]; [label setAttributeType: NSStringAttributeType];   // optional by default
+    NSAttributeDescription *itemLabel = [[[NSAttributeDescription alloc] init] autorelease];   // a property has one entity
+    [itemLabel setName: @"label"]; [itemLabel setAttributeType: NSStringAttributeType];
     NSAttributeDescription *required = [[[NSAttributeDescription alloc] init] autorelease];
     [required setName: @"required"]; [required setAttributeType: NSStringAttributeType]; [required setOptional: NO];
     NSEntityDescription *owner = [[[NSEntityDescription alloc] init] autorelease];
@@ -33,7 +35,7 @@ static NSManagedObjectContext *makeContext(NSDeleteRule rule) {
     [itemOwner setDeleteRule: NSNullifyDeleteRule];
     [items setInverseRelationship: itemOwner]; [itemOwner setInverseRelationship: items];
     [owner setProperties: @[label, items]];
-    [item setProperties: @[label, itemOwner]];
+    [item setProperties: @[itemLabel, itemOwner]];
     NSEntityDescription *strict = [[[NSEntityDescription alloc] init] autorelease];
     [strict setName: @"Strict"];
     [strict setProperties: @[required]];
