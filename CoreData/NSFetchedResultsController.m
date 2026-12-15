@@ -108,11 +108,11 @@
 }
 
 - (NSEntityDescription *) _requestEntity {
-    NSEntityDescription *entity = [_fetchRequest entity];
-    if (entity == nil && [_fetchRequest entityName] != nil)
-        entity = [[[[_context persistentStoreCoordinator] managedObjectModel] entitiesByName]
+    // -entity raises for a request made with a name until a context has used it, so the name is looked up first
+    if ([_fetchRequest entityName] != nil)
+        return [[[[_context persistentStoreCoordinator] managedObjectModel] entitiesByName]
                 objectForKey: [_fetchRequest entityName]];
-    return entity;
+    return [_fetchRequest entity];
 }
 
 static BOOL entityIsKindOf(NSEntityDescription *entity, NSEntityDescription *base) {
