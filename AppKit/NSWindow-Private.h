@@ -99,7 +99,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _fitContentSizeToConstraints;
 - (void) _layoutAndDisplayIfNeeded;
 - (void) _displayViews;
-- (void) _layoutPhase;
 - (void) _hideMenuViewIfNeeded;
 - (void) _showMenuViewIfNeeded;
 - (void) _updateMenuViewForInvisibleTitlebar;

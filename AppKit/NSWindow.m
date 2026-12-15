@@ -3341,10 +3341,18 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self _layoutAndDisplayIfNeeded];
 }
 
-// The window's layout phase: the fit to its constraints, then the view tree.
-- (void) _layoutPhase {
+// Runs the window's constraint fit and view-tree layout, stopping early if either hides
+// or miniaturizes the window. Returns YES if the window is still visible and not miniaturized.
+- (BOOL) _layoutPhaseClearingAfterFit: (BOOL) clearAfterFit {
     [self _fitContentSizeToConstraints];
+    if (![self isVisible] || [self isMiniaturized])
+        return NO;
+    // Absorb any setViewsNeedDisplay:YES from _fitContentSizeToConstraints's resize;
+    // layoutSubtreeIfNeeded and drawing right after serve it in this cycle.
+    if (clearAfterFit)
+        [self setViewsNeedDisplay: NO];
     [_backgroundView layoutSubtreeIfNeeded];
+    return [self isVisible] && ![self isMiniaturized];
 }
 
 - (void) _displayViews {
@@ -3437,11 +3445,17 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (!limited)
         [self setViewsNeedDisplay: NO];
     @try {
-        [self _layoutPhase];
+        if (![self _layoutPhaseClearingAfterFit: !limited])
+            return;
         [self _displayViews];
         completed = YES;
     } @finally {
-        if (limited) {
+        BOOL hidden = ![self isVisible] || [self isMiniaturized];
+        if (hidden) {
+            // Preserve viewsNeedDisplay so orderFront:/deminiaturize drains skipped layout/draw without bumping *chained.
+            if (!completed)
+                [self setViewsNeedDisplay: YES];
+        } else if (limited) {
             [self setViewsNeedDisplay: NO];
         } else {
             if (!completed)
@@ -3465,22 +3479,26 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // fix is to not display when we aren't visible, displayIfNeeded does this
     // already so it makes sense. The underlying problem should be fixed too
     // though.
-    if (![self isVisible]) {
-        // If we were asked to display and weren't visible, mark it for display
+    if (![self isVisible] || [self isMiniaturized]) {
+        // If we were asked to display while hidden or miniaturized, mark it for display.
         [_backgroundView setNeedsDisplay: YES];
         return;
     }
     // Lays out first, as the cycle does (macOS 26.1, Mac probe X38: -layout runs inside -display); a call from inside a cycle
-    // (e.g. a view's -layout calling [window display]) leaves that to the cycle.
-    if (![self isMiniaturized] && !NS_EXTRA(NSWindow, self)->_inDisplayCycle) {
+    // (e.g. a view's -layout or -drawRect: calling [window display]) leaves layout and cycle accounting to the outer cycle.
+    BOOL enteredCycle = !NS_EXTRA(NSWindow, self)->_inDisplayCycle;
+    BOOL completed = NO;
+    if (enteredCycle) {
+        NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = NO;
+        NS_EXTRA(NSWindow, self)->_chainedDisplayCycles = 0;
         NS_EXTRA(NSWindow, self)->_inDisplayCycle = YES;
-        @try {
-            [self _layoutPhase];
-        } @finally {
-            NS_EXTRA(NSWindow, self)->_inDisplayCycle = NO;
-        }
+        [self setViewsNeedDisplay: NO];
     }
-    {
+    @try {
+        if (enteredCycle && ![self _layoutPhaseClearingAfterFit: YES]) {
+            [_backgroundView setNeedsDisplay: YES];
+            return;
+        }
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         if ([NSGraphicsContext quartzDebuggingIsEnabled]) {
             // Show all the views getting redrawn.
@@ -3497,6 +3515,20 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self enableFlushWindow];
         [self flushWindowIfNeeded];
         [pool drain];
+        completed = YES;
+    } @finally {
+        if (enteredCycle) {
+            BOOL hidden = ![self isVisible] || [self isMiniaturized];
+            if (hidden) {
+                if (!completed)
+                    [self setViewsNeedDisplay: YES];
+            } else {
+                if (!completed)
+                    [self setViewsNeedDisplay: YES];
+                NS_EXTRA(NSWindow, self)->_chainedDisplayCycles = [self viewsNeedDisplay] ? 1 : 0;
+            }
+            NS_EXTRA(NSWindow, self)->_inDisplayCycle = NO;
+        }
     }
 }
 
@@ -5326,13 +5358,16 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
             setWindowBorderType: NSWindowSheetBorderType];
 
     [self _setSheetOrigin];
-    NSRect sheetFrame = [sheet frame];
+    NSSize initialSheetSize = [sheet frame].size;
 
     NSArray *sheetAppearance = [sheet _willChangeViewAppearanceForVisible: YES];
     NS_EXTRA(NSWindow, sheet)->_isVisible = YES;
     [sheet _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: sheetAppearance];
     [sheet display];
+    if (!NSEqualSizes([sheet frame].size, initialSheetSize))
+        [self _setSheetOrigin];
+    NSRect sheetFrame = [sheet frame];
     [[sheet platformWindow] sheetOrderFrontFromFrame: sheetFrame
                                          aboveWindow: [self platformWindow]];
     [sheet makeKeyWindow];
