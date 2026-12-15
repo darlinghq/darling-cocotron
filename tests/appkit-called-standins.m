@@ -6,7 +6,7 @@
 
 NSInteger NSColorGetUserAccentColor(void);
 NSInteger NSViewGetEffectiveVibrantBlendingStyle(NSView *view);
-id _NSUpdateCycleRegisterIdleObserver(id block);
+id _NSUpdateCycleRegisterIdleObserver(id observer);
 
 static int fails;
 #define CHECK(c, msg) do { if (!(c)) { printf("FAIL: %s\n", msg); fails++; } } while (0)
@@ -28,7 +28,10 @@ int main(void) {
         v.blendingMode = NSVisualEffectBlendingModeWithinWindow;
         CHECK(NSViewGetEffectiveVibrantBlendingStyle(v) == 2, "within-window == 2");
         void (^b)(void) = ^{};
-        CHECK(_NSUpdateCycleRegisterIdleObserver(b) != nil, "idle observer returns non-nil");
+        CHECK(_NSUpdateCycleRegisterIdleObserver(b) == (id) b, "idle observer returns the block itself");
+        NSObject *o = [[NSObject alloc] init]; // like SwiftUI.ScrollViewHelper: not copyable
+        CHECK(_NSUpdateCycleRegisterIdleObserver(o) == o, "idle observer returns a non-copyable observer unchanged");
+        [o release];
         const char *s1 = "_$sSo17NSGlassEffectViewC6AppKitE10LegibilityO5apply2toy7SwiftUI17EnvironmentValuesVz_tFZ";
         const char *s2 = "_$sSo11NSTableViewC6AppKitE36_appIntentsDataSourcePayloadProvider21UIIntelligenceSupport012IntelligencecfghI9Providing_pSgvs";
         CHECK(dlsym(RTLD_DEFAULT, s1 + 1) != NULL, "dlsym Legibility.apply");
