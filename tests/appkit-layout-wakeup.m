@@ -6,7 +6,7 @@
 // cost a cycle per run-loop turn; the cycles in a row are capped at one chained cycle per outside request, as on macOS 26.1 (Mac probe X37).
 // macOS gives 1 draw for setNeedsDisplay: on itself inside drawRect:; ours may give 2, because the chained cycle redraws it
 // (not asserted). Checks that detect the bug (fail on master): (a1), (a2), (b), (d), (e2), (h). Checks that pass on master and only guard
-// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass; it passes on master). (i): its first check (displayIfNeeded lays out) fails on master, whose displayIfNeeded never laid out; "not lost afterwards" passes there.
+// the cap: (c), (f), (g), and (e1) (setNeedsUpdateConstraints: from a pass; it passes on master). (j) fails on master too. (i): its first check (displayIfNeeded lays out) fails on master, whose displayIfNeeded never laid out; "not lost afterwards" passes there.
 // Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would
 // then pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
 #import <AppKit/AppKit.h>
@@ -221,13 +221,21 @@ int main(void) {
         CHECK("its in-cycle request gets a pass", other.layoutCalls > beforeOther && ![other needsLayout]);
         [wh orderOut:nil];
 
-        // (i) a display called directly, before any run-loop turn, lays out before it draws (unverified on macOS; Mac probe X38 pending)
+        // (i) a display called directly, before any run-loop turn, lays out before it draws (macOS 26.1, Mac probe X38)
         before = target.layoutCalls;
         [target setNeedsLayout:YES];
         [window displayIfNeeded];
         CHECK("displayIfNeeded lays the window out", target.layoutCalls > before && ![target needsLayout]);
         spin(0.5);
         CHECK("and the layout is not lost afterwards", target.layoutCalls > before && ![target needsLayout]);
+
+        // (j) -display lays out too (macOS 26.1, Mac probe X38: -layout runs inside it); fails without the layout in -display
+        before = target.layoutCalls;
+        [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
+        [target setNeedsLayout:YES];
+        [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
+        [window display];
+        CHECK("display lays the window out before it returns", target.layoutCalls > before && ![target needsLayout]);
 
         // (d) after a pass that throws every time and the cap on chained cycles is reached, a new request still gets a pass. Its own window,
         // so its cycle count starts at 0. The passes are run by hand (the run loop performer is cancelled each time), 2 of
