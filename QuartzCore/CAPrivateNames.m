@@ -54,3 +54,12 @@ NSString *const kCAContentsFormatRGBA8ColorRGBA8LinearGlyphMask = @"RGBA8ColorRG
 __attribute__((visibility("default"))) CALayer *CALayerGetSuperlayer(CALayer *layer) {
     return [layer superlayer];
 }
+
+// Private function (cached SwiftUICore imports it; GOT-miss tracer), not in the public documentation. GUESS, rung 6:
+// nothing public declares it (no SDK header declares it). The signature is id (CALayer *) and the
+// result is [layer delegate], unretained (+0), nil for a nil layer. Implemented rather than left failing loudly because
+// the name maps 1:1 onto the public -[CALayer delegate] accessor, like CALayerGetSuperlayer above.
+// Test: tests/quartzcore-calayer-get-delegate.m
+__attribute__((visibility("default"))) id CALayerGetDelegate(CALayer *layer) {
+    return [layer delegate];
+}
