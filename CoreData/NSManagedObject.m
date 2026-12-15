@@ -716,6 +716,25 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     return DarlingReportErrors(errors, error);
 }
 
+// What a save checks of a deleted object: a deny rule fails while the relationship still has a destination that is
+// not itself deleted (the nullify and cascade rules were applied when the object was deleted).
+- (NSError *) _deniedDeleteFailure {
+    NSDictionary *relationships = [[self entity] relationshipsByName];
+
+    for (NSString *name in [[relationships allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
+        NSRelationshipDescription *relationship = [relationships objectForKey: name];
+
+        if ([relationship deleteRule] != NSDenyDeleteRule)
+            continue;
+        id value = [self primitiveValueForKey: [relationship name]];
+        NSArray *destinations = [relationship isToMany] ? [value allObjects] : (value != nil ? [NSArray arrayWithObject: value] : nil);
+        for (NSManagedObject *destination in destinations)
+            if (![destination isDeleted])
+                return DarlingValidationError(NSValidationRelationshipDeniedDeleteError, self, [relationship name], value);
+    }
+    return nil;
+}
+
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
     // FIXME: Doc.s for NSManagedObject state this returns YES for unmodeled
     // properties.

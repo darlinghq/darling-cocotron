@@ -250,6 +250,10 @@ static void adoptChildSave(void *argument) {
     [save->parent _adoptChangesInserted: save->inserted updated: save->updated deleted: save->deleted];
 }
 
+@interface NSManagedObject (DarlingDeleteRules)
+- (NSError *) _deniedDeleteFailure;
+@end
+
 @implementation NSManagedObjectContext
 
 - init {
@@ -1163,15 +1167,37 @@ static void takeSnapshot(void *argument) {
     [self _requestProcessPendingChanges];
 }
 
+// Deleting applies the delete rules of the object's relationships (NSDeleteRule): no action leaves the relationship
+// alone, nullify clears it (and so the inverse), cascade deletes the destination objects too, and deny is checked by
+// the save (NSValidationRelationshipDeniedDeleteError while a destination that stays is left).
 - (void) deleteObject: (NSManagedObject *) object {
     if ([object managedObjectContext] != self)
         [NSException raise:NSInvalidArgumentException format:@"The object belongs to another context."];
+    if ([_deletedObjects containsObject: object])
+        return;
+    NSMutableArray *cascaded = [NSMutableArray array];
     for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
-        if ([relationship deleteRule] != NSNullifyDeleteRule)
+        id value = [object primitiveValueForKey: [relationship name]];
+        switch ([relationship deleteRule]) {
+        case NSNoActionDeleteRule:
+        case NSDenyDeleteRule:
+            break;
+        case NSCascadeDeleteRule:
+            if ([relationship isToMany])
+                [cascaded addObjectsFromArray: [value allObjects]];
+            else if (value != nil)
+                [cascaded addObject: value];
+            break;
+        case NSNullifyDeleteRule:
+            [object setValue:([relationship isToMany] ? (id)[NSSet set] : nil) forKey:[relationship name]];
+            break;
+        default:
             [NSException raise:NSInvalidArgumentException format:@"Unsupported delete rule."];
-        [object setValue:([relationship isToMany] ? (id)[NSSet set] : nil) forKey:[relationship name]];
+        }
     }
-    [self _markDeleted:object];
+    [self _markDeleted:object];   // before the cascade, so that a cascade that comes back to the object stops
+    for (NSManagedObject *destination in cascaded)
+        [self deleteObject: destination];
     [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
 }
 
@@ -1511,6 +1537,42 @@ static void takeSnapshot(void *argument) {
     return YES;
 }
 
+// What a save checks before it writes: validateForInsert: of the inserted objects, validateForUpdate: of the updated
+// ones and the deny delete rule of the deleted ones; one failure is the error, several are an
+// NSValidationMultipleErrorsError that lists them under NSDetailedErrorsKey.
+- (BOOL) _validateForSave: (NSSet *) inserted error: (NSError **) error {
+    NSMutableArray *errors = [NSMutableArray array];
+    NSError *failure = nil;
+
+    for (NSManagedObject *object in inserted)
+        if (![object validateForInsert: &failure] && failure != nil)
+            [errors addObject: failure];
+    for (NSManagedObject *object in _updatedObjects) {
+        if ([_insertedObjects containsObject: object] || [_deletedObjects containsObject: object])
+            continue;
+        failure = nil;
+        if (![object validateForUpdate: &failure] && failure != nil)
+            [errors addObject: failure];
+    }
+    for (NSManagedObject *object in _deletedObjects) {
+        if ([_insertedObjects containsObject: object])
+            continue;
+        if ((failure = [object _deniedDeleteFailure]) != nil)
+            [errors addObject: failure];
+    }
+    if ([errors count] == 0)
+        return YES;
+    if (error != NULL) {
+        if ([errors count] == 1)
+            *error = [errors objectAtIndex: 0];
+        else
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSValidationMultipleErrorsError
+                                     userInfo: [NSDictionary dictionaryWithObjectsAndKeys: errors, NSDetailedErrorsKey,
+                                                @"Multiple validation errors occurred.", NSLocalizedDescriptionKey, nil]];
+    }
+    return NO;
+}
+
 - (BOOL)save:(NSError **)error {
     if (_parentContext != nil)
         return [self _saveToParent: error];
@@ -1518,6 +1580,7 @@ static void takeSnapshot(void *argument) {
     [self processPendingChanges];
     NSMutableSet *inserted = [NSMutableSet setWithSet:_insertedObjects];
     [inserted minusSet:_deletedObjects];
+    if (![self _validateForSave: inserted error: error]) return NO;
     if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
     NSDictionary *changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, _deletedObjects, nil);
     BOOL success = YES;
