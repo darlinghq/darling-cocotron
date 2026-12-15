@@ -99,7 +99,12 @@ static inline Cursor X11CreateImageCursor(Display* display, CGSCursor* cursor, d
 	CGPoint hotSpot = [cursor hotSpot];
 	ximage->xhot = (XcursorDim) fmin(fmax(floor(hotSpot.x * scale), 0.0), (double) width - 1);
 	ximage->yhot = (XcursorDim) fmin(fmax(floor(hotSpot.y * scale), 0.0), (double) height - 1);
-	memcpy(ximage->pixels, [pixels bytes], width * height * sizeof(XcursorPixel));
+	// The pixels are premultiplied ARGB stored as little-endian 32-bit words; an XcursorPixel is the ARGB value itself,
+	// so a big-endian process (a PowerPC guest) composes each one from its bytes rather than copying them.
+	const uint8_t* source = [pixels bytes];
+	for (size_t i = 0; i < width * height; i++)
+		ximage->pixels[i] = (XcursorPixel) source[4 * i] | (XcursorPixel) source[4 * i + 1] << 8 |
+			(XcursorPixel) source[4 * i + 2] << 16 | (XcursorPixel) source[4 * i + 3] << 24;
 
 	Cursor result = XcursorImageLoadCursor(display, ximage);
 	XcursorImageDestroy(ximage);
