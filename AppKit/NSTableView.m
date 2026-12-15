@@ -673,7 +673,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (NSRect) rectOfRow: (NSInteger) row {
     NSRect rect = _bounds;
-    NSInteger i, count;
+    NSInteger i;
 
     if (row < 0 || row >= [self numberOfRows]) {
         return NSZeroRect;
@@ -684,10 +684,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     for (i = 0; i < row; i++)
         rect.origin.y += rowHeightAtIndex(self, i) + _intercellSpacing.height;
 
-    rect.size.width = 0.;
-    count = [_tableColumns count];
-    for (i = 0; i < count; i++)
-        rect.size.width += [self _spaceTakenByColumn: [_tableColumns objectAtIndex: i]];
+    rect.size.width = [self _widthOfRows];
     rect.size.height = rowHeightAtIndex(self, row) + _intercellSpacing.height;
 
     return rect;
@@ -731,14 +728,19 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return rect;
 }
 
-// The width of a row: the space taken by the shown columns. A rect or point beyond it (or before 0) is on no row.
-- (CGFloat) _widthOfRows {
+- (CGFloat) _widthOfColumns {
     CGFloat width = 0.;
     NSInteger i, count = [_tableColumns count];
 
     for (i = 0; i < count; i++)
         width += [self _spaceTakenByColumn: [_tableColumns objectAtIndex: i]];
     return width;
+}
+
+// Rows span the full table width (at least the shown columns' width), so rects and clicks
+// beside narrow columns still hit the row (macOS 26.1 probe P19 Part A).
+- (CGFloat) _widthOfRows {
+    return MAX([self _widthOfColumns], NSWidth(_bounds));
 }
 
 // The rows from the one holding max(top, 0) to the one holding max(bottom - 1 pt, 0), clamped to the last row,
@@ -814,7 +816,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NSInteger i;
     CGFloat height;
 
-    // macOS: the row rects span the whole width of the shown columns, the half-open way as in y (x of the width
+    // macOS: the row rects span the full row width (_widthOfRows), the half-open way as in y (x of the width
     // itself is on no row)
     if (point.y < 0.0 || point.x < 0.0 || point.x >= [self _widthOfRows])
         return -1;
@@ -1693,8 +1695,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (_editingCell != nil)
         [self _finishEditingWithTextMovement: NSIllegalTextMovement];
 
-    if (numberOfRows > 0) {
-        size.width = [self rectOfRow: 0].size.width;
+    if ([_tableColumns count] > 0) {
+        size.width = [self _widthOfColumns];
     }
     // The height of the rows, as -rectOfColumn: gives it for a shown column; not read from the rectangle of
     // column 0, which is NSZeroRect when that column is hidden.
