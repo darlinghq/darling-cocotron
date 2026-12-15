@@ -46,6 +46,17 @@ static int storagesFreed;
 @end
 static const char flagKey;
 
+// Storages freed since `before` is `delta`. Each step that frees a storage runs in its own autorelease pool: a getter on the
+// way (-[NSLayoutManager textStorage] returns the storage retained and autoreleased) would otherwise keep it alive to the
+// end of main's pool and look like a leak.
+static void expectFreed(int before, int delta, const char *what)
+{
+    int freed = storagesFreed - before;
+    if (freed != delta)
+        printf("     storages freed since the start of the case: %d, expected %d\n", freed, delta);
+    expect(freed == delta, what);
+}
+
 static NSTextStorage *newStorage(NSString *string)
 {
     NSTextStorage *storage = [[NSTextStorage alloc] initWithString:string];
@@ -145,26 +156,40 @@ static void checkStorageLifetime(void)
     NSTextView *view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) textContainer:container];
 
     int before = storagesFreed;
-    NSTextStorage *first = newStorage(@"first");
-    [content setTextStorage:first];
-    [first release]; // the client lets go; the content storage and the view hold it
-    expect([[view string] isEqualToString:@"first"], "a storage the client released is still the view's text");
-    NSTextStorage *second = newStorage(@"second");
-    [content setTextStorage:second];
-    [second release];
-    expect([[view string] isEqualToString:@"second"], "the view follows the second storage");
-    expect(storagesFreed == before + 1, "the first storage is freed once the content storage and the view let go of it");
-    [content setTextStorage:nil];
-    expect(storagesFreed == before + 2, "the view lets go of a storage the content storage gave up");
+    @autoreleasepool {
+        NSTextStorage *first = newStorage(@"first");
+        [content setTextStorage:first];
+        [first release]; // the client lets go; the content storage and the view hold it
+    }
+    @autoreleasepool {
+        expect([[view string] isEqualToString:@"first"], "a storage the client released is still the view's text");
+    }
+    @autoreleasepool {
+        NSTextStorage *second = newStorage(@"second");
+        [content setTextStorage:second];
+        [second release];
+        expect([[view string] isEqualToString:@"second"], "the view follows the second storage");
+    }
+    expectFreed(before, 1, "the first storage is freed once the content storage and the view let go of it");
+    @autoreleasepool {
+        [content setTextStorage:nil];
+    }
+    expectFreed(before, 2, "the view lets go of a storage the content storage gave up");
 
     // A view that is released lets go of its storage.
-    NSTextStorage *third = newStorage(@"third");
-    [content setTextStorage:third];
-    [third release];
-    [view release];
-    expect(storagesFreed == before + 2, "the content storage still holds the storage after the view is gone");
-    [content setTextStorage:nil];
-    expect(storagesFreed == before + 3, "the view did not keep the storage after it was released");
+    @autoreleasepool {
+        NSTextStorage *third = newStorage(@"third");
+        [content setTextStorage:third];
+        [third release];
+    }
+    @autoreleasepool {
+        [view release];
+    }
+    expectFreed(before, 2, "the content storage still holds the storage after the view is gone");
+    @autoreleasepool {
+        [content setTextStorage:nil];
+    }
+    expectFreed(before, 3, "the view did not keep the storage after it was released");
 }
 
 // What the view retains is its own: the content storage can drop a storage without telling the view (the container no
@@ -177,20 +202,30 @@ static void checkRetainedStorage(void)
     NSTextContainer *container = [[[NotesContainer alloc] initWithContainerSize:NSMakeSize(300, 1e6)] autorelease];
     [layout setTextContainer:container];
     int before = storagesFreed;
-    NSTextStorage *held = newStorage(@"held");
-    [content setTextStorage:held];
-    [held release];
-    NSTextView *view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) textContainer:container];
-    [container setTextView:nil];
-    NSTextStorage *other = newStorage(@"other");
-    [content setTextStorage:other];
-    [other release];
-    expect(storagesFreed == before, "the view keeps the storage the content storage dropped");
-    if (storagesFreed == before)
-        expect([[view string] isEqualToString:@"held"], "and still reads it");
-    [view release];
-    expect(storagesFreed == before + 1, "the storage is freed with the view");
-    [content setTextStorage:nil];
+    NSTextView *view;
+    @autoreleasepool {
+        NSTextStorage *held = newStorage(@"held");
+        [content setTextStorage:held];
+        [held release];
+        view = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) textContainer:container];
+        [container setTextView:nil];
+        NSTextStorage *other = newStorage(@"other");
+        [content setTextStorage:other];
+        [other release];
+    }
+    expectFreed(before, 0, "the view keeps the storage the content storage dropped");
+    if (storagesFreed == before) {
+        @autoreleasepool {
+            expect([[view string] isEqualToString:@"held"], "and still reads it");
+        }
+    }
+    @autoreleasepool {
+        [view release];
+    }
+    expectFreed(before, 1, "the storage is freed with the view");
+    @autoreleasepool {
+        [content setTextStorage:nil];
+    }
 }
 
 // A client stack adopted by -setTextContainer:, on a TextKit 1 view and on a view made for TextKit 2.
@@ -254,25 +289,34 @@ static void checkBareContainer(void)
     [content addTextLayoutManager:layout];
     NSTextContainer *container = [[[NotesContainer alloc] initWithContainerSize:NSMakeSize(300, 1e6)] autorelease];
     [layout setTextContainer:container];
-    NSTextStorage *client = newStorage(@"client");
-    [content setTextStorage:client];
-    [client release];
-    NSTextView *clientView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) textContainer:container];
-    expect([clientView textLayoutManager] == layout, "the view starts on the client's stack");
+    NSTextView *clientView;
     int before = storagesFreed;
-    [clientView setTextContainer:bare];
-    [bare setTextView:clientView];
+    @autoreleasepool {
+        NSTextStorage *client = newStorage(@"client");
+        [content setTextStorage:client];
+        [client release];
+        clientView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200) textContainer:container];
+    }
+    expect([clientView textLayoutManager] == layout, "the view starts on the client's stack");
+    @autoreleasepool {
+        [clientView setTextContainer:bare];
+        [bare setTextView:clientView];
+    }
     expect([clientView textLayoutManager] == nil && [clientView textContentStorage] == nil, "leaving: no text layout manager and no content storage");
     expect([clientView textStorage] == bareStorage && [clientView layoutManager] == bareLayout, "leaving: the bare container's storage and layout manager");
-    expect(storagesFreed == before, "leaving: the content storage still holds the client's storage");
+    expectFreed(before, 0, "leaving: the content storage still holds the client's storage");
     // The old stack no longer reaches the view (Darling's choice).
-    NSTextStorage *later = newStorage(@"q");
-    [content setTextStorage:later];
-    [later release];
+    @autoreleasepool {
+        NSTextStorage *later = newStorage(@"q");
+        [content setTextStorage:later];
+        [later release];
+    }
     expect([clientView textStorage] == bareStorage, "leaving: a new storage in the old content storage does not reach the view");
-    expect(storagesFreed == before + 1, "leaving: the view let go of the client's storage");
-    [content setTextStorage:nil];
-    expect(storagesFreed == before + 2, "leaving: the old content storage let go of the new one");
+    expectFreed(before, 1, "leaving: the view let go of the client's storage");
+    @autoreleasepool {
+        [content setTextStorage:nil];
+    }
+    expectFreed(before, 2, "leaving: the old content storage let go of the new one");
     [clientView release];
 }
 
