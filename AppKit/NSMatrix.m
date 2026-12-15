@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSBrowser.h>
+#import <AppKit/NSButtonCell.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -193,6 +194,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_protoCell release];
     NS_EXTRA_FREE(NSMatrix, self);
     [super dealloc];
+}
+
+// See -[NSControl canBecomeKeyView]: radio, check and push button matrices only; text cell matrices and forms stay in the loop.
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    NSUInteger i, count = [_cells count];
+
+    if ([_cellClass isSubclassOfClass: [NSButtonCell class]] || [_protoCell isKindOfClass: [NSButtonCell class]])
+        return YES;
+    for (i = 0; i < count; i++)
+        if ([[_cells objectAtIndex: i] isKindOfClass: [NSButtonCell class]])
+            return YES;
+    return NO;
 }
 
 - (BOOL) resignFirstResponder {
