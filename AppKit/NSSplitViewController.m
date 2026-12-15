@@ -317,8 +317,8 @@ static NSString *const splitViewEdgeIdentifiers[4] = {
     NSSplitView *splitView = [self splitView];
     NSLayoutAttribute edges[4] = {NSLayoutAttributeLeading, NSLayoutAttributeTrailing, NSLayoutAttributeTop, NSLayoutAttributeBottom};
 
-    // The mask is what macOS 26.1 reports for the controller's split view (width | height sizable, probe X26); with tamic NO
-    // it takes no part in layout. The container's first frame is the split view's frame here: macOS gives it a frame of its own
+    // The mask is what macOS 26.1 reports for the controller's split view (width | height sizable, probe X26); it matches the pins
+    // while the split view starts at the container's frame (cocotron autoresizes subviews whatever tamic says). The container's first frame is the split view's frame here: macOS gives it a frame of its own
     // that X26 cannot tell from one inherited from the split view, so this is unverified.
     [splitView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     [splitView setTranslatesAutoresizingMaskIntoConstraints: NO];

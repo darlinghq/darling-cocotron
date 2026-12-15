@@ -42,7 +42,7 @@ static NSSplitViewController *makeController(NSSplitViewItem *sidebar, NSSplitVi
 	[split addSplitViewItem:sidebar];
 	[split addSplitViewItem:content];
 	(void) split.view;
-	NSSplitView *sv = split.splitView;
+		NSSplitView *sv = split.splitView;
 	[sv setFrame:NSMakeRect(0, 0, 600, 300)];
 	[sv adjustSubviews];
 	return split;
