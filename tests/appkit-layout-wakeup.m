@@ -3,7 +3,8 @@
 // wakeup is only queued on the NO to YES change of viewsNeedDisplay, and a request made during the pass finds the flag
 // already YES, and the end of displayIfNeeded then clears it. An exception in the pass leaves the flag YES for good.
 // Wakeups requested from inside the pass are bounded: a view that asks for a layout in every -layout cannot spin forever.
-// Expected on macOS: all PASS (a view laid out after setNeedsLayout: without any event).
+// Not run on macOS: (b) drives the private -_displayAllWindowsIfNeeded, which may not exist there (the "threw" check would then
+// pass on an unrecognized selector). The checks state what Darling must do, not a verified macOS observation.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,10 +21,27 @@ static void spin(NSTimeInterval seconds) {
 }
 
 @interface Counting : NSView
-@property int layoutCalls;
+@property int layoutCalls, updateCalls, drawCalls;
 @end
 @implementation Counting
 - (void)layout { self.layoutCalls++; [super layout]; }
+- (void)updateConstraints { self.updateCalls++; [super updateConstraints]; }
+- (void)drawRect:(NSRect)rect { self.drawCalls++; }
+@end
+
+// Makes one kind of request on `target` from inside the pass, once: from -layout (a view laid out after the target).
+@interface Requester : NSView
+@property (assign) Counting *target;
+@property int kind;   // 1 updateConstraints (from -layout), 3 display (from drawRect:)
+@end
+@implementation Requester
+- (void)layout {
+    [super layout];
+    if (self.kind == 1) { self.kind = 0; [self.target setNeedsUpdateConstraints:YES]; }
+}
+- (void)drawRect:(NSRect)rect {
+    if (self.kind == 3) { self.kind = 0; [self.target setNeedsDisplay:YES]; }
+}
 @end
 
 // Asks a layout of `target` from its drawRect:, once.
@@ -113,6 +131,34 @@ int main(void) {
         spin(2.0);
         // (c) only guards the bound: it passes on master too (master never re-arms).
         CHECK("layout feedback loop is bounded", forever.layoutCalls >= 1 && forever.layoutCalls <= 30);
+        [forever removeFromSuperview];
+
+        // (e) other requests made during the cycle: a constraint update, and a redisplay of a view already drawn in the cycle
+        Requester *req = [[Requester alloc] initWithFrame:NSMakeRect(200, 150, 40, 40)];
+        req.target = target;
+        [content addSubview:req];
+        spin(0.5);
+        int updates = target.updateCalls;
+        req.kind = 1;
+        [req setNeedsLayout:YES];
+        spin(2.0);
+        CHECK("setNeedsUpdateConstraints: from a pass gets a pass", req.kind == 0 && target.updateCalls > updates);
+        int draws = target.drawCalls;
+        [target setNeedsDisplay:YES];
+        req.kind = 3;
+        [req setNeedsDisplay:YES];
+        spin(2.0);
+        CHECK("setNeedsDisplay: of a drawn view from a pass is drawn", req.kind == 0 && target.drawCalls > draws + 1);
+        [req removeFromSuperview];
+
+        // (f) a view that asks for a layout in every -layout, under a real event loop: bounded passes, not one per turn
+        [content addSubview:forever];
+        forever.layoutCalls = 0;
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:2.0]
+                                               inMode:NSDefaultRunLoopMode dequeue:YES];
+        (void)event;
+        printf("forever passes in 2 s: %d\n", forever.layoutCalls);
+        CHECK("layout feedback loop under nextEventMatchingMask: is bounded", forever.layoutCalls >= 1 && forever.layoutCalls <= 30);
         [forever removeFromSuperview];
 
         // (d) after a pass that throws every time and the wakeups give up, a new request still gets a pass. Its own window,
