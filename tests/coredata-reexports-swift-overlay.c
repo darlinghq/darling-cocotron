@@ -10,14 +10,17 @@
 #include <string.h>
 
 #ifdef __LP64__
+/* Matches by file name: DYLD_LIBRARY_PATH can load the overlay from another directory than its install name. */
 static int image_loaded(const char *suffix)
 {
 	size_t sl = strlen(suffix);
 	for (uint32_t i = 0; i < _dyld_image_count(); i++) {
 		const char *n = _dyld_get_image_name(i);
 		size_t nl = n ? strlen(n) : 0;
-		if (nl >= sl && strcmp(n + nl - sl, suffix) == 0)
+		if (nl >= sl && strcmp(n + nl - sl, suffix) == 0) {
+			printf("image: %s\n", n);
 			return 1;
+		}
 	}
 	return 0;
 }
@@ -65,7 +68,7 @@ int main(void)
 	}
 #ifdef __LP64__
 	/* The Swift overlays are built for 64-bit only; the 32-bit CoreData must merely keep loading. */
-	if (!image_loaded("/usr/lib/swift/libswiftCoreData.dylib")) {
+	if (!image_loaded("/libswiftCoreData.dylib")) {
 		printf("FAIL: libswiftCoreData.dylib was not loaded with CoreData\n");
 		failures++;
 	}

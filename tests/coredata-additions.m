@@ -19,6 +19,11 @@ extern NSString *const _NSManagedObjectContextObjectsDidChangePrivateNotificatio
 + (NSDictionary *) metadataForPersistentStoreWithURL: (NSURL *) url error: (NSError **) error {
     return @{@"NSStoreTypeKey": @"OldKeys", @"NSStoreUUIDKey": @"u"};
 }
+- (BOOL) load: (NSError **) error {
+    // the store type was found; there is nothing to load
+    if (error) *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil];
+    return NO;
+}
 @end
 
 static int failures;
@@ -74,6 +79,9 @@ int main(void) {
         CHECK([policy beginEntityMapping: nil manager: nil error: &error] && [policy endEntityMapping: nil manager: nil error: &error]);
 
         NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
+        NSEntityDescription *thing = [[[NSEntityDescription alloc] init] autorelease];
+        [thing setName: @"Thing"];
+        [model setEntities: @[thing]];
         NSMigrationManager *manager = [[[NSMigrationManager alloc] initWithSourceModel: model destinationModel: model] autorelease];
         CHECK([manager sourceModel] == model && [manager usesStoreSpecificMigrationManager]);
         error = nil;
@@ -92,7 +100,8 @@ int main(void) {
                 databaseSnapshot: nil conflictingObjects: @[] conflictingSnapshots: @[]] autorelease];
         CHECK([[conflict constraint] count] == 1 && [[conflict constraintValues] count] == 0);
 
-        NSPersistentCloudKitContainer *cloud = [NSPersistentCloudKitContainer persistentContainerWithName: @"c"];
+        NSPersistentCloudKitContainer *cloud = [NSPersistentCloudKitContainer persistentContainerWithName: @"c" managedObjectModel: model];
+        CHECK(cloud != nil);
         error = nil;
         CHECK(![cloud initializeCloudKitSchemaWithOptions: 0 error: &error] && error != nil);
 
