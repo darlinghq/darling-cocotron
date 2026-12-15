@@ -40,11 +40,12 @@ static void spin(NSTimeInterval seconds) {
 // Asks a layout of `target` (laid out earlier in the same pass) from its -layout, once; or throws once.
 @interface Sibling : NSView
 @property (assign) NSView *target;
-@property BOOL armed, throwOnce;
+@property BOOL armed, throwOnce, throwAlways;
 @end
 @implementation Sibling
 - (void)layout {
     [super layout];
+    if (self.throwAlways) @throw [NSException exceptionWithName:@"LayoutTest" reason:@"always" userInfo:nil];
     if (self.throwOnce) { self.throwOnce = NO; @throw [NSException exceptionWithName:@"LayoutTest" reason:@"once" userInfo:nil]; }
     if (self.armed) { self.armed = NO; [self.target setNeedsLayout:YES]; }
 }
@@ -110,7 +111,26 @@ int main(void) {
         // (c) a view that asks for a layout in every -layout is laid out a bounded number of times
         [content addSubview:forever];
         spin(2.0);
+        // (c) only guards the bound: it passes on master too (master never re-arms).
         CHECK("layout feedback loop is bounded", forever.layoutCalls >= 1 && forever.layoutCalls <= 30);
+        [forever removeFromSuperview];
+
+        // (d) after a pass that throws every time and the wakeups give up, a new request still gets a pass. The passes are
+        // run by hand (the run loop performer is cancelled each time), 9 of them, the bound of the wakeups.
+        before = target.layoutCalls;
+        sibling.throwAlways = YES;
+        // 8 re-arms, then the 9th failed pass gives up; the last call must be that one.
+        for (int i = 0; i < 9; ++i) {
+            [sibling setNeedsLayout:YES];
+            [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
+            @try { [NSApp _displayAllWindowsIfNeeded]; } @catch (NSException *e) {}
+        }
+        sibling.throwAlways = NO;
+        [[NSRunLoop currentRunLoop] cancelPerformSelector:@selector(_displayAllWindowsIfNeeded) target:NSApp argument:nil];
+        [sibling setNeedsLayout:NO];
+        [target setNeedsLayout:YES];
+        spin(2.0);
+        CHECK("a new request after the wakeups gave up gets a pass", target.layoutCalls > before && ![target needsLayout]);
     }
     printf(failures ? "FAILED\n" : "ALL-PASS\n");
     return failures ? 1 : 0;

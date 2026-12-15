@@ -3433,9 +3433,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // A -setNeedsLayout: that arrives while the pass runs (from a -layout or drawRect: or a display-time hook) finds
 // viewsNeedDisplay already YES, so it queues no wakeup, and displayIfNeeded then clears the flag: the view would keep
 // needsLayout until some unrelated event. An exception in the pass leaves the flag YES for the same effect. After the
-// pass, a layout still pending (or a pass that failed) queues the wakeup again. Bounded: a view that asks for a layout
-// in every -layout gets kMaxLayoutRearms extra passes per request, then waits for the next request (one pass per
-// run-loop turn, never a busy loop). Not documented; AppKit's own pass has a feedback-loop cutoff too.
+// pass, a layout still pending (or a pass that failed) queues the wakeup again. Bounded: after kMaxLayoutRearms
+// consecutive dirty passes (a view that asks for a layout in every -layout, or a pass that always throws) it gives up and
+// waits for the next request; one pass per run-loop turn, never a busy loop. The 8 is a Darling choice, not a documented
+// AppKit value. A subclass -layout that does not call super never clears needsLayout (AppKit's docs require the call), so
+// it stays dirty and costs the whole bound per trigger.
 // Test: tests/appkit-layout-wakeup.m
 - (void) _wakeForLayoutRequestedDuringPass: (BOOL) failed {
     static const NSUInteger kMaxLayoutRearms = 8;
@@ -3446,6 +3448,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
     if (*rearms >= kMaxLayoutRearms) {
         *rearms = 0;
+        // After a throw the flag is still YES (displayIfNeeded's clear never ran); leave it NO so the next request queues.
+        [self setViewsNeedDisplay: NO];
         return;
     }
     ++*rearms;
