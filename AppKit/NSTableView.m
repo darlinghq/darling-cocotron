@@ -1072,15 +1072,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self setNeedsDisplay: YES];
 }
 
-// The row views of a view-based table follow the selection state of the table: they draw the highlight in the
-// style it has, and hand their cell views the interior background style that goes with it.
+// The row views of a view-based table follow the emphasis state of the table.
 - (void) _syncRowViewsEmphasisWithState: (BOOL) emphasized {
-    NSTableViewSelectionHighlightStyle style = [self selectionHighlightStyle];
-
-    for (NSTableRowView *rowView in [NS_EXTRA(NSTableView, self)->_rowViews allValues]) {
+    for (NSTableRowView *rowView in [NS_EXTRA(NSTableView, self)->_rowViews allValues])
         [rowView setEmphasized: emphasized];
-        [rowView setSelectionHighlightStyle: style];
-    }
 }
 
 - (void) _syncRowViewsEmphasis {
@@ -1090,7 +1085,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (void) setSelectionHighlightStyle: (NSTableViewSelectionHighlightStyle) value
 {
     NS_EXTRA(NSTableView, self)->_selectionHighlightStyle = value;
-    [self _syncRowViewsEmphasis];
+    for (NSTableRowView *rowView in [NS_EXTRA(NSTableView, self)->_rowViews allValues])
+        [rowView setSelectionHighlightStyle: value];
     [self setNeedsDisplay: YES];
 }
 
@@ -1535,6 +1531,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         [self willChangeValueForKey: @"selectedRowIndexes"];
         [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] init];
+        for (NSTableRowView *rowView in [NS_EXTRA(NSTableView, self)->_rowViews allValues])
+            [rowView setSelected: NO];
         [self didChangeValueForKey: @"selectedRowIndexes"];
     }
 
@@ -1949,6 +1947,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NSInteger row, column;
     NSInteger numberOfRows = [self numberOfRows];
 
+    // For view-based tables, per-row selection is drawn in -drawRow:clipRect:
+    // using each NSTableRowView's selected/emphasized/selectionHighlightStyle state.
+    if ([self _delegateMakesCellViews])
+        return;
+
     if ([self selectionHighlightStyle] == NSTableViewSelectionHighlightStyleNone)
         return;
 
@@ -2023,9 +2026,21 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
         [self _viewWillDrawViewsOfRow: row];
 
-        if ([self isRowSelected: row] &&
-            [self selectionHighlightStyle] != NSTableViewSelectionHighlightStyleNone) {
-            [[self _selectionHighlightColor] setFill];
+        NSTableRowView *rowView = [self rowViewAtRow: row makeIfNecessary: NO];
+        BOOL rowSelected = rowView != nil ? [rowView isSelected] : [self isRowSelected: row];
+        NSTableViewSelectionHighlightStyle highlightStyle =
+                rowView != nil ? [rowView selectionHighlightStyle] : [self selectionHighlightStyle];
+        BOOL customRowSelection = rowView != nil &&
+                [rowView methodForSelector: @selector(drawSelectionInRect:)] !=
+                [NSTableRowView instanceMethodForSelector: @selector(drawSelectionInRect:)];
+        if (rowSelected &&
+            highlightStyle != NSTableViewSelectionHighlightStyleNone &&
+            !customRowSelection) {
+            BOOL emphasized = rowView != nil ? [rowView isEmphasized] : [self _selectionIsEmphasized];
+            NSColor *highlightColor = emphasized
+                    ? [NSColor alternateSelectedControlColor]
+                    : [NSColor secondarySelectedControlColor];
+            [highlightColor setFill];
             NSRectFill([self rectOfRow: row]);
         }
 
@@ -3762,11 +3777,13 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
         return nil;
 
     rowView = [self _delegateRowViewForRow: row];
+    BOOL delegateProvided = (rowView != nil);
     if (rowView == nil)
         rowView = [[[NSTableRowView alloc] initWithFrame: frame] autorelease];
     [rowView setFrame: frame];
     [rowView setGroupRowStyle: [self _isGroupRow: row]];
-    [rowView setSelectionHighlightStyle: [self selectionHighlightStyle]];
+    if (!delegateProvided || [rowView selectionHighlightStyle] == NSTableViewSelectionHighlightStyleRegular)
+        [rowView setSelectionHighlightStyle: [self selectionHighlightStyle]];
     [rowView setEmphasized: [self _selectionIsEmphasized]];
     [rowView setSelected: [self isRowSelected: row]];
     [NS_EXTRA(NSTableView, self)->_rowViews setObject: rowView forKey: key];
