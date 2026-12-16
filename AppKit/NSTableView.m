@@ -636,14 +636,23 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     return nil;
 }
 
-// Apple gives no heights for the small, medium and large styles; use the line
-// height of the system font for the matching control size. Only the laid-out
-// rows follow the style: -rowHeight is not tied to it (a table keeps reporting
-// the height that was set, as on macOS).
-static CGFloat styledRowHeight(NSTableViewRowSizeStyle style) {
-    // NSFont has no larger control size to offer, so the large style uses the
-    // regular system font like the medium one.
-    NSControlSize size = style == NSTableViewRowSizeStyleSmall
+// Source-list row heights follow the macOS 26.7.3 NSTableViewStyleData metrics
+// (24 / 28 / 32 pt for Small / Medium / Large); plain tables keep the system
+// font line height. Only the laid-out rows follow the style: -rowHeight is not
+// tied to it (a table keeps reporting the height that was set, as on macOS).
+static CGFloat styledRowHeightForStyle(NSTableViewRowSizeStyle rowSizeStyle,
+                                       NSTableViewStyle tableStyle) {
+    if (tableStyle == NSTableViewStyleSourceList) {
+        switch (rowSizeStyle) {
+        case NSTableViewRowSizeStyleSmall:
+            return 24.0;
+        case NSTableViewRowSizeStyleLarge:
+            return 32.0;
+        default:
+            return 28.0;
+        }
+    }
+    NSControlSize size = rowSizeStyle == NSTableViewRowSizeStyleSmall
                                  ? NSSmallControlSize
                                  : NSRegularControlSize;
 
@@ -654,6 +663,37 @@ static CGFloat styledRowHeight(NSTableViewRowSizeStyle style) {
 - (CGFloat) _effectiveRowHeight {
     return NS_EXTRA(NSTableView, self)->_rowSizeStyle == NSTableViewRowSizeStyleCustom ? _standardRowHeight
                                                           : NS_EXTRA(NSTableView, self)->_styledRowHeight;
+}
+
+- (void) _updateLayoutForStyledRowHeightChange {
+    if (NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom)
+        NS_EXTRA(NSTableView, self)->_styledRowHeight =
+                styledRowHeightForStyle([self effectiveRowSizeStyle], [self style]);
+    if (NS_EXTRA(NSTableView, self)->_rowHeights != NULL &&
+        !(_delegate != nil && [_delegate respondsToSelector: @selector(tableView:heightOfRow:)])) {
+        CGFloat height = [self _effectiveRowHeight];
+        for (NSInteger i = 0; i < NS_EXTRA(NSTableView, self)->_rowHeightsCount; i++)
+            NS_EXTRA(NSTableView, self)->_rowHeights[i] = height;
+    }
+    NSInteger numberOfRows = NS_EXTRA(NSTableView, self)->_rowHeights != NULL
+            ? NS_EXTRA(NSTableView, self)->_rowHeightsCount
+            : NS_EXTRA(NSTableView, self)->_numberOfRows;
+    if (numberOfRows > 0 && [_tableColumns count] > 0) {
+        NSSize size = [self frame].size;
+        size.height = NSMaxY([self rectOfRow: numberOfRows - 1]);
+        if ([[self superview] isKindOfClass: [NSClipView class]])
+            size.height = MAX(size.height, [[self superview] bounds].size.height);
+        [self setFrameSize: size];
+    }
+    NSMutableDictionary *rowViews = NS_EXTRA(NSTableView, self)->_rowViews;
+    for (NSNumber *key in rowViews) {
+        NSInteger row = [key integerValue];
+        if (row >= 0 && row < numberOfRows)
+            [[rowViews objectForKey: key] setFrame: [self rectOfRow: row]];
+    }
+    [[self enclosingScrollView]
+            setVerticalLineScroll: [self _effectiveRowHeight] + _intercellSpacing.height];
+    [self setNeedsDisplay: YES];
 }
 
 static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
@@ -1085,7 +1125,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (void) setRowSizeStyle: (NSTableViewRowSizeStyle) style {
     NS_EXTRA(NSTableView, self)->_rowSizeStyle = style;
     if (style != NSTableViewRowSizeStyleCustom)
-        NS_EXTRA(NSTableView, self)->_styledRowHeight = styledRowHeight([self effectiveRowSizeStyle]);
+        NS_EXTRA(NSTableView, self)->_styledRowHeight =
+                styledRowHeightForStyle([self effectiveRowSizeStyle], [self style]);
     [self tile];
 }
 
@@ -4024,16 +4065,21 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 
 @implementation NSTableView (NSTableViewStyle)
 
-// Cocotron draws rows in the plain style only, so the style is stored purely so
-// the getter round-trips a value set by a nib or a delegate. Deliberately does
-// not reloadData: that notifies numberOfRows, driving a bound NSArrayController
-// to re-apply a selection against rows it has not rebuilt, which raises.
+// Cocotron draws rows in the plain style only, so the style is stored to
+// round-trip the value and drive styled row heights without calling
+// -reloadData or querying numberOfRows (which can make a bound
+// NSArrayController re-apply selection before rows are rebuilt).
 - (NSTableViewStyle) style {
     return NS_EXTRA(NSTableView, self)->_style == NSTableViewStyleAutomatic ? NSTableViewStylePlain : NS_EXTRA(NSTableView, self)->_style;
 }
 
 - (void) setStyle: (NSTableViewStyle) style {
+    NSTableViewStyle oldStyle = [self style];
     NS_EXTRA(NSTableView, self)->_style = style;
+    if (oldStyle != [self style] &&
+        NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom) {
+        [self _updateLayoutForStyledRowHeightChange];
+    }
 }
 
 // Private AppKit: the insets a table view style adds around its rows. Cocotron
