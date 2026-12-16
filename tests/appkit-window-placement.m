@@ -9,10 +9,12 @@
 //   placement  independent windows (the steps below)
 //   owned      windows that belong to another window: "own-a" (titled, 400 x 300 content, top left corner at
 //              100,100), a child window (150 x 80 at 300,200, added with -addChildWindow:ordered: above), a floating
-//              utility panel (100 x 60 at 150,150) and a child window ordered below its owner (80 x 50 at 120,120).
+//              utility panel (100 x 60 at 150,150) and a child window ordered below its owner (80 x 50 at 130,150).
 //              The windows have title bars; with the server-side decorations the placement server offers, the owner's
 //              surface is its content and the others draw their own frames (6 points border, 28 title). Then the
-//              above child moves to 320,230.
+//              above child moves to 320,230. A fifth, "child-outside" (150 x 80 at 450,150), reaches past the owner's right
+//              edge (the owner's content ends at 500): it cannot be attached. At the end the above child is moved to
+//              480,150, past that edge too (CROSSED).
 //              The line SHOWN follows the first showing and MOVED the move.
 //   1. "place-a" (300 x 200, top left corner at 200,100 in the displays' space, y down) is shown
 //   2. "place-b" (250 x 150, top left corner at 500,350) is shown
@@ -77,7 +79,7 @@ static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat 
 
 @interface OwnedDriver : NSObject {
 @public
-    NSWindow *owner, *child, *below;
+    NSWindow *owner, *child, *below, *outside;
     NSPanel *panel;
     int stage;
 }
@@ -94,7 +96,9 @@ static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat 
     case 2:
         [owner addChildWindow: child ordered: NSWindowAbove];
         [owner addChildWindow: below ordered: NSWindowBelow];
+        [owner addChildWindow: outside ordered: NSWindowAbove];
         [child orderFront: nil];
+        [outside orderFront: nil];
         [below orderFront: nil];
         [panel orderFront: nil];
         puts("SHOWN");
@@ -102,6 +106,11 @@ static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat 
     case 5:
         [child setFrameOrigin: NSMakePoint(320, screenHeight - 230 - [child frame].size.height)];
         puts("MOVED");
+        break;
+    case 8:
+        // Past the owner's right edge: the window cannot stay attached to it
+        [child setFrameOrigin: NSMakePoint(480, screenHeight - 150 - [child frame].size.height)];
+        puts("CROSSED");
         break;
     default:
         break;
@@ -119,7 +128,8 @@ int main(int argc, char **argv) {
             OwnedDriver *driver = [OwnedDriver new];
             driver->owner = makeWindow(@"own-a", 100, 100, 400, 300, NSWindowStyleMaskTitled);
             driver->child = makeWindow(@"child-above", 300, 200, 150, 80, NSWindowStyleMaskTitled);
-            driver->below = makeWindow(@"child-below", 120, 120, 80, 50, NSWindowStyleMaskTitled);
+            driver->below = makeWindow(@"child-below", 130, 150, 80, 50, NSWindowStyleMaskTitled);
+            driver->outside = makeWindow(@"child-outside", 450, 150, 150, 80, NSWindowStyleMaskTitled);
             driver->panel = [[NSPanel alloc] initWithContentRect: [makeWindow(@"panel", 150, 150, 100, 60,
                                                                               NSWindowStyleMaskTitled) frame]
                                                        styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskUtilityWindow

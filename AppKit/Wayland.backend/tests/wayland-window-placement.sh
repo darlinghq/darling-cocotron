@@ -88,7 +88,7 @@ positions() { grep "^POSITION $1 " "$server_out" | sed 's/^POSITION [^ ]* //'; }
 
 wait_for "$guest_out" '^SHOWN' || { echo "FAIL: the windows never appeared"; cat "$guest_out" "$server_out"; exit 1; }
 if [ "$mode" = owned ]; then
-    wait_for "$guest_out" '^MOVED' || fail "the program never got to the move"
+    wait_for "$guest_out" '^CROSSED' || fail "the program never got to the crossing"
 else
     wait_for "$guest_out" '^RESIZED' || fail "the program never got to the resize"
 fi
@@ -101,9 +101,14 @@ subsurface)
     # of its content. The offsets are in the owner's surface, the sizes those of the windows' buffers.
     expect "child above" '^SUBSURFACE own-a 194 66 162x120 above$' "$(subsurfaces | grep ' 162x120 ' | sed -n 1p)"
     expect "child above after the move" '^SUBSURFACE own-a 214 96 162x120 above$' "$(subsurfaces | grep ' 162x120 ' | tail -1)"
-    expect "child below" '^SUBSURFACE own-a 14 -14 92x90 below$' "$(subsurfaces | grep ' 92x90 ' | tail -1)"
+    expect "child below" '^SUBSURFACE own-a 24 16 92x90 below$' "$(subsurfaces | grep ' 92x90 ' | tail -1)"
     expect "floating panel" '^SUBSURFACE own-a 44 16 112x100 above$' "$(subsurfaces | grep ' 112x100 ' | tail -1)"
-    expect "only the owner is a toplevel" '^TOPLEVEL own-a$' "$(grep '^TOPLEVEL' "$server_out")"
+    # A window that reaches past its owner is a toplevel of its own, stacked with its owner (set_parent); so is a window that
+    # was attached and is moved past the owner's edge, with a new surface (so no subsurface is made for it before the move
+    # only: the lines above are from before it).
+    expect "the toplevels" '^TOPLEVEL own-a TOPLEVEL child-outside TOPLEVEL child-above$' "$(grep '^TOPLEVEL' "$server_out" | tr '\n' ' ' | sed 's/ $//')"
+    expect "the window outside is related to its owner" '^PARENT child-outside own-a$' "$(grep '^PARENT child-outside' "$server_out" | head -1)"
+    expect "the window moved outside is related to its owner" '^PARENT child-above own-a$' "$(grep '^PARENT child-above' "$server_out" | head -1)"
     [ -z "$(grep '^POSITION' "$server_out")" ] && echo "PASS: no plasma position" || fail "a plasma position was sent"
     ;;
 owned-plasma)

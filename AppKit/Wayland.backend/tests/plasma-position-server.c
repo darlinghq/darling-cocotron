@@ -12,6 +12,7 @@
 //   SUBSURFACE <owner title> <x> <y> <w>x<h> <above|below>   a subsurface of that toplevel's surface got this place
 //                              when the toplevel committed, with the size of the buffer it shows and its stacking
 //                              next to the owner (above unless place_below named the owner)
+//   PARENT <title> <parent title>   xdg_toplevel.set_parent (the parent's title is - for none)
 //   TOPLEVEL <title>           a toplevel's first commit with no plasma request pending (printed for every
 //                              toplevel, so that a test can tell "no position sent" from "never shown")
 // The output lies at (output-x, output-y) in the compositor's layout, which is where the client's display
@@ -219,13 +220,20 @@ static void toplevel_set_title(struct wl_client *c, struct wl_resource *r, const
     toplevel->title = strdup(title);
 }
 
+static void toplevel_set_parent(struct wl_client *c, struct wl_resource *r, struct wl_resource *parent) {
+    struct toplevel *toplevel = wl_resource_get_user_data(r);
+    struct toplevel *other = parent != NULL ? wl_resource_get_user_data(parent) : NULL;
+    printf("PARENT %s %s\n", toplevel->title ? toplevel->title : "?", other != NULL && other->title ? other->title : "-");
+    fflush(stdout);
+}
+
 static void toplevel_destroy_request(struct wl_client *c, struct wl_resource *r) {
     wl_resource_destroy(r);
 }
 
 static const struct xdg_toplevel_interface toplevel_impl = {
     .destroy = toplevel_destroy_request,
-    .set_parent = noop,
+    .set_parent = toplevel_set_parent,
     .set_title = toplevel_set_title,
     .set_app_id = noop,
     .show_window_menu = noop,
