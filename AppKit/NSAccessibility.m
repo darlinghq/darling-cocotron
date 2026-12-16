@@ -1044,3 +1044,9 @@ NSString *const NSAccessibilityUnvisitedLinkSearchKey = @"AXUnvisitedLinkSearchK
 NSString *const NSAccessibilityVisitedAttribute = @"AXVisited";
 NSString *const NSAccessibilityVisitedLinkSearchKey = @"AXVisitedLinkSearchKey";
 NSString *const NSAccessibilityWebAreaRole = @"AXWebArea";
+
+// Darling has no protected-content support, so no element can be marked.
+// GUESS: YES (the documented success value); the flag is accepted and ignored.
+BOOL NSAccessibilitySetMayContainProtectedContent(BOOL flag) {
+    return YES;
+}
