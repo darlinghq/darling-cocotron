@@ -59,6 +59,9 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
 
 - (instancetype) initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
+    // Layer-back the toolbar so sibling item views composite in their own
+    // backing layers instead of letting copy-mode draws punch through views behind them.
+    [self setWantsLayer: YES];
     [self setAutoresizesSubviews: YES];
     [self setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
     _minXMargin = 6.0;
