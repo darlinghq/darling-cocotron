@@ -5304,22 +5304,56 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
 }
 
+static CGFloat safeAreaStripOverlap(NSView *view, NSView *superview, NSRect bounds, NSRect strip, BOOL horizontal) {
+    NSRect overlap = NSIntersectionRect(bounds, [view convertRect: strip fromView: superview]);
+    if (NSIsEmptyRect(overlap))
+        return 0;
+    return horizontal ? NSWidth(overlap) : NSHeight(overlap);
+}
+
 // The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
 - (NSEdgeInsets) _safeAreaInsetsFromSuperview {
     NSView *superview = [self superview];
     if (superview == nil)
         return NSEdgeInsetsMake(0, 0, 0, 0);
 
+    NSEdgeInsets parentInsets = [superview safeAreaInsets];
+    if (parentInsets.top <= 0 && parentInsets.left <= 0 &&
+        parentInsets.bottom <= 0 && parentInsets.right <= 0)
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+
     NSRect bounds = [self bounds];
-    NSRect safe = [self convertRect: [superview safeAreaRect] fromView: superview];
-    CGFloat left = MIN(MAX(NSMinX(safe) - NSMinX(bounds), 0), NSWidth(bounds));
-    CGFloat right = MIN(MAX(NSMaxX(bounds) - NSMaxX(safe), 0), NSWidth(bounds));
-    CGFloat low = MIN(MAX(NSMinY(safe) - NSMinY(bounds), 0), NSHeight(bounds));
-    CGFloat high = MIN(MAX(NSMaxY(bounds) - NSMaxY(safe), 0), NSHeight(bounds));
-    // The top of a flipped view is at its low y end.
-    if ([self isFlipped])
-        return NSEdgeInsetsMake(low, left, high, right);
-    return NSEdgeInsetsMake(high, left, low, right);
+    NSRect superBounds = [superview bounds];
+    if (NSIsEmptyRect(bounds) || NSIsEmptyRect(superBounds))
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+
+    CGFloat w = NSWidth(superBounds);
+    CGFloat h = NSHeight(superBounds);
+    CGFloat leftInset = parentInsets.left > 0 ? MIN(parentInsets.left, w) : 0;
+    CGFloat rightInset = parentInsets.right > 0 ? MIN(parentInsets.right, w) : 0;
+    CGFloat topInset = parentInsets.top > 0 ? MIN(parentInsets.top, h) : 0;
+    CGFloat bottomInset = parentInsets.bottom > 0 ? MIN(parentInsets.bottom, h) : 0;
+    BOOL superFlipped = [superview isFlipped];
+
+    CGFloat left = leftInset > 0
+                           ? safeAreaStripOverlap(self, superview, bounds,
+                                                  NSMakeRect(NSMinX(superBounds), NSMinY(superBounds), leftInset, h), YES)
+                           : 0;
+    CGFloat right = rightInset > 0
+                            ? safeAreaStripOverlap(self, superview, bounds,
+                                                   NSMakeRect(NSMaxX(superBounds) - rightInset, NSMinY(superBounds), rightInset, h), YES)
+                            : 0;
+    CGFloat topY = superFlipped ? NSMinY(superBounds) : NSMaxY(superBounds) - topInset;
+    CGFloat top = topInset > 0
+                          ? safeAreaStripOverlap(self, superview, bounds,
+                                                 NSMakeRect(NSMinX(superBounds), topY, w, topInset), NO)
+                          : 0;
+    CGFloat bottomY = superFlipped ? NSMaxY(superBounds) - bottomInset : NSMinY(superBounds);
+    CGFloat bottom = bottomInset > 0
+                             ? safeAreaStripOverlap(self, superview, bounds,
+                                                    NSMakeRect(NSMinX(superBounds), bottomY, w, bottomInset), NO)
+                             : 0;
+    return NSEdgeInsetsMake(top, left, bottom, right);
 }
 
 // The documentation: the insets "reflect the superview's safe area plus any additional insets you specify". A window
