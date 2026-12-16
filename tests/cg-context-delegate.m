@@ -456,6 +456,11 @@ typedef struct {
 } CallbackEntry;
 
 static void testSetCallbacks(void) {
+#if !__LP64__
+    // The callback table of this SPI is made of two 64-bit words per entry (kind, function pointer); the SPI exists in
+    // 64-bit processes only, so the i386 slice has nothing to check here.
+    return;
+#endif
     TestState st;
     memset(&st, 0, sizeof(st));
     CGContextDelegateRef delegate = CGContextDelegateCreate(&st);
