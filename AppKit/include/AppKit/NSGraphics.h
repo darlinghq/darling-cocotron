@@ -188,6 +188,10 @@ APPKIT_EXPORT void NSDrawWindowBackground(NSRect rect);
 APPKIT_EXPORT NSRect NSDrawTiledRects(NSRect bounds, NSRect clip,
                                       const NSRectEdge *sides,
                                       const CGFloat *grays, int count);
+APPKIT_EXPORT NSRect NSDrawColorTiledRects(NSRect boundsRect, NSRect clipRect,
+                                           const NSRectEdge *_Nonnull sides,
+                                           NSColor *_Nonnull *_Nonnull colors,
+                                           NSInteger count);
 
 APPKIT_EXPORT void NSHighlightRect(NSRect rect);
 APPKIT_EXPORT void NSCopyBits(int gState, NSRect rect, NSPoint point);

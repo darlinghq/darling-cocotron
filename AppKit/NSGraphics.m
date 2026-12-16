@@ -621,6 +621,32 @@ NSRect NSDrawTiledRects(NSRect bounds, NSRect clip, const NSRectEdge *sides,
     return bounds;
 }
 
+NSRect NSDrawColorTiledRects(NSRect boundsRect, NSRect clipRect,
+                             const NSRectEdge *_Nonnull sides,
+                             NSColor *_Nonnull *_Nonnull colors,
+                             NSInteger count)
+{
+    if (count <= 0 || sides == NULL || colors == NULL ||
+        NSIsEmptyRect(boundsRect))
+        return boundsRect;
+
+    CGContextRef context = NSCurrentGraphicsPort();
+    for (NSInteger i = 0; i < count; i++) {
+        NSRect slice = NSZeroRect;
+        NSDivideRect(boundsRect, &slice, &boundsRect, 1.0, sides[i]);
+
+        NSRect drawRect = NSIntersectionRect(slice, clipRect);
+        if (context != NULL && !NSIsEmptyRect(drawRect) && colors[i] != nil) {
+            [NSGraphicsContext saveGraphicsState];
+            [colors[i] setFill];
+            NSRectFill(drawRect);
+            [NSGraphicsContext restoreGraphicsState];
+        }
+    }
+
+    return boundsRect;
+}
+
 void NSHighlightRect(NSRect rect) {
     [[NSColor highlightColor] setFill];
     CGContextFillRect(NSCurrentGraphicsPort(), rect);
