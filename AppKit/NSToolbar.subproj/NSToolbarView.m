@@ -279,10 +279,10 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     // nearest the trailing edge are the first to overflow. An insertion sort is stable.
     NSUInteger order[count];
     for (NSUInteger i = 0; i < count; i++) {
+        NSInteger itemPriority = [(NSToolbarItem *)[items objectAtIndex: i] visibilityPriority];
         NSUInteger at = i;
         while (at > 0 &&
-               [(NSToolbarItem *) [items objectAtIndex: order[at - 1]] visibilityPriority] <
-                       [(NSToolbarItem *) [items objectAtIndex: i] visibilityPriority]) {
+               [(NSToolbarItem *)[items objectAtIndex: order[at - 1]] visibilityPriority] < itemPriority) {
             order[at] = order[at - 1];
             at--;
         }
@@ -363,6 +363,7 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
 
     CGFloat x = leftMargin;
     CGFloat barHeight = setFrame ? resultHeight : NSHeight([self bounds]);
+    NSView *previousView = nil;
 
     for (NSUInteger i = 0; i < count; i++) {
         NSToolbarItem *item = [items objectAtIndex: i];
@@ -373,10 +374,17 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
             // Items lower than the toolbar are centred vertically in it, like their views.
             frames[i].origin.y = floor((barHeight - frames[i].size.height) / 2);
             [item _setItemViewFrame: frames[i]];
-            if ([item _enclosingView] != self) {
-                [self addSubview: [item _enclosingView]];
+            NSView *enclosing = [item _enclosingView];
+            if (enclosing != nil) {
+                if ([enclosing superview] != self) {
+                    if (previousView != nil)
+                        [self addSubview: enclosing positioned: NSWindowAbove relativeTo: previousView];
+                    else
+                        [self addSubview: enclosing positioned: NSWindowBelow relativeTo: nil];
+                }
+                [enclosing setToolTip: [item toolTip]];
+                previousView = enclosing;
             }
-            [[item _enclosingView] setToolTip: [item toolTip]];
 
             x += frames[i].size.width;
         }
