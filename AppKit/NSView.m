@@ -1694,18 +1694,31 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
     return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_nextKeyView);
 }
 
-- (NSView *) nextValidKeyView {
-    NSView *result = [self nextKeyView];
+// The first view after start in the key view chain that can become key view, or nil. A chain can enter a cycle that
+// does not hold start, so the walk also stops at any view it has seen twice.
+static NSView *validKeyView(NSView *start, BOOL forward) {
+    NSView *result = forward ? [start nextKeyView] : [start previousKeyView];
+    CFMutableSetRef visited = NULL;
 
     while (result != nil && ![result canBecomeKeyView]) {
-        // prevent an infinite loop
-        if (result == self)
-            return nil;
+        if (result == start || (visited != NULL && CFSetContainsValue(visited, result))) {
+            result = nil;
+            break;
+        }
+        if (visited == NULL)
+            visited = CFSetCreateMutable(NULL, 0, NULL);
+        CFSetAddValue(visited, result);
 
-        result = [result nextKeyView];
+        result = forward ? [result nextKeyView] : [result previousKeyView];
     }
+    if (visited != NULL)
+        CFRelease(visited);
 
     return result;
+}
+
+- (NSView *) nextValidKeyView {
+    return validKeyView(self, YES);
 }
 
 - (NSView *) previousKeyView {
@@ -1714,16 +1727,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) previousValidKeyView {
-    NSView *result = [self previousKeyView];
-
-    while (result != nil && ![result canBecomeKeyView]) {
-        // prevent an infinite loop
-        if (result == self)
-            return nil;
-        result = [result previousKeyView];
-    }
-
-    return result;
+    return validKeyView(self, NO);
 }
 
 - (NSMenu *) menu {
