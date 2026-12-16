@@ -170,7 +170,8 @@ int main(void)
                   "case 2 bothYFlexTracker=%s", [NSStringFromRect([bothYFlexTracker frame]) UTF8String]);
         }
 
-        // Case 3: Flipped superview, NSViewNotSizable and NSViewMinYMargin on shrink 41 -> 27.
+        // Case 3: Flipped superview, asymmetric geometry (shrink 41 -> 27) distinguishing
+        // NSViewNotSizable, NSViewMinYMargin, and NSViewMaxYMargin from unflipped branches.
         {
             NSWindow *win = makeHostWindow();
             NSView *content = [win contentView];
@@ -179,12 +180,15 @@ int main(void)
             [parent setTranslatesAutoresizingMaskIntoConstraints:NO];
             [content addSubview:parent];
 
-            NSView *fixedChild = makeChild(NSMakeRect(1, 0, 30, 27), NSViewNotSizable);
-            NSView *minYFlexChild = makeChild(NSMakeRect(40, 14, 30, 27), NSViewMinYMargin);
+            NSView *fixedChild = makeChild(NSMakeRect(1, 3, 30, 20), NSViewNotSizable);
+            NSView *minYFlexChild = makeChild(NSMakeRect(40, 14, 30, 20), NSViewMinYMargin);
+            NSView *maxYFlexChild = makeChild(NSMakeRect(80, 3, 30, 20), NSViewMaxYMargin);
             [parent addSubview:fixedChild];
             [parent addSubview:minYFlexChild];
+            [parent addSubview:maxYFlexChild];
             NSView *fixedTracker = makeTracker(parent, fixedChild, 10);
             NSView *minYFlexTracker = makeTracker(parent, minYFlexChild, 10);
+            NSView *maxYFlexTracker = makeTracker(parent, maxYFlexChild, 10);
 
             [NSLayoutConstraint activateConstraints:@[
                 [[parent leadingAnchor] constraintEqualToAnchor:[content leadingAnchor]],
@@ -195,10 +199,12 @@ int main(void)
 
             [win layoutIfNeeded];
 
-            CHECK(approxRect([fixedTracker frame], NSMakeRect(31, 0, 10, 27)),
+            CHECK(approxRect([fixedTracker frame], NSMakeRect(31, 3, 10, 20)),
                   "case 3 fixedTracker=%s", [NSStringFromRect([fixedTracker frame]) UTF8String]);
-            CHECK(approxRect([minYFlexTracker frame], NSMakeRect(70, 0, 10, 27)),
+            CHECK(approxRect([minYFlexTracker frame], NSMakeRect(70, 0, 10, 20)),
                   "case 3 minYFlexTracker=%s", [NSStringFromRect([minYFlexTracker frame]) UTF8String]);
+            CHECK(approxRect([maxYFlexTracker frame], NSMakeRect(110, 3, 10, 20)),
+                  "case 3 maxYFlexTracker=%s", [NSStringFromRect([maxYFlexTracker frame]) UTF8String]);
         }
 
         // Case 4: Unflipped superview, X axis NSViewNotSizable and NSViewMinXMargin on shrink 200 -> 120.
