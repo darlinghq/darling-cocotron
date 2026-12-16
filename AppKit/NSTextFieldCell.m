@@ -284,6 +284,17 @@ static BOOL isSystemTextColor(NSColor *color) {
            [color isEqual: [NSColor alternateSelectedControlTextColor]];
 }
 
+// A cell that draws a fully transparent background (such as [NSColor clearColor]) leaves
+// the emphasized selection behind it visible, just as when drawsBackground is NO.
+static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
+    if (![cell drawsBackground])
+        return NO;
+    NSColor *bg = [cell backgroundColor];
+    if (bg == nil)
+        return YES;
+    return [bg alphaComponent] > 0.0;
+}
+
 - (NSAttributedString *) attributedStringValue {
     // Reading the value validates the editing, as NSActionCell's readers do: this override replaces NSActionCell's.
     [self _validateEditing];
@@ -291,7 +302,7 @@ static BOOL isSystemTextColor(NSColor *color) {
     // On an emphasized (dark) background, as in a selected row of a table, a borderless, transparent cell
     // draws its system text colour as the selected text colour.
     BOOL onDarkBackground = [self isEnabled] && [self backgroundStyle] == NSBackgroundStyleEmphasized &&
-                            ![self isBezeled] && ![self drawsBackground];
+                            ![self isBezeled] && !drawsOpaqueBackground(self);
     NSColor *textColor = _textColor;
 
     if (onDarkBackground && isSystemTextColor(textColor))
