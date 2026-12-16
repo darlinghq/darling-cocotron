@@ -498,6 +498,7 @@ set(AppKit_sources
 	NSSharingService.m
 	NSUserInterfaceCompressionOptions.m
 	NSPrivateFunctions.m
+	AppKitSwiftStubs.m
 	MacWorkspace.m
 	NSCoder+AppKit.m
 
