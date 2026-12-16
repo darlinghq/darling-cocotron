@@ -858,6 +858,17 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
     return NO;
 }
 
+- (void) _didChangeHiddenStateOfSubview: (NSView *) subview {
+    if ([[self _arrangedList] indexOfObjectIdenticalTo: subview] == NSNotFound)
+        return;
+    if (objc_getAssociatedObject(self, &arrangedConstraintsKey) != nil ||
+        ![self translatesAutoresizingMaskIntoConstraints] ||
+        ![subview translatesAutoresizingMaskIntoConstraints] ||
+        [self _subviewHasConstraints: subview]) {
+        [self setNeedsUpdateConstraints: YES];
+    }
+}
+
 - (void) updateConstraints {
     NSArray *old = objc_getAssociatedObject(self, &arrangedConstraintsKey);
 
