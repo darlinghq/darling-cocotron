@@ -81,6 +81,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return rect;
 }
 
+static CGFloat clampToolbarDimension(CGFloat value, CGFloat minDim, CGFloat maxDim, CGFloat available) {
+    if (maxDim > 0 && value > maxDim)
+        value = maxDim;
+    if (minDim > 0 && value < minDim)
+        value = minDim;
+    return MAX((CGFloat) 0.0, MIN(value, available));
+}
+
 - (void) _layoutSubview {
     if (NSIsEmptyRect([self bounds]))
         return;
@@ -94,30 +102,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         // An item that has no sizes of its own makes its view the size it asks for;
         // explicit-size items resize flexible subviews directly from availableRect
         // (clamped to min/max) rather than letting superview autoresizing compound.
+        NSSize minSize = [_toolbarItem minSize];
+        NSSize maxSize = [_toolbarItem maxSize];
         if ([_toolbarItem _sizeFollowsView]) {
-            viewRect.size = [_toolbarItem _viewSize];
+            viewRect.size = minSize;
+            if (maxSize.width > minSize.width) {
+                viewRect.size.width = clampToolbarDimension(NSWidth(availableRect),
+                                                            minSize.width, maxSize.width, NSWidth(availableRect));
+            }
         } else {
-            NSSize minSize = [_toolbarItem minSize];
-            NSSize maxSize = [_toolbarItem maxSize];
             NSUInteger mask = [view autoresizingMask];
 
             // An item whose sizes allow a range of widths is flexible: its view fills the item (between the
             // sizes) whatever its autoresizing mask says.
             if ((mask & NSViewWidthSizable) || maxSize.width > minSize.width) {
-                CGFloat targetW = NSWidth(availableRect);
-                if (maxSize.width > 0 && targetW > maxSize.width)
-                    targetW = maxSize.width;
-                if (minSize.width > 0 && targetW < minSize.width)
-                    targetW = minSize.width;
-                viewRect.size.width = MAX(0.f, MIN(targetW, NSWidth(availableRect)));
+                viewRect.size.width = clampToolbarDimension(NSWidth(availableRect),
+                                                            minSize.width, maxSize.width, NSWidth(availableRect));
             }
             if (mask & NSViewHeightSizable) {
-                CGFloat targetH = NSHeight(availableRect);
-                if (maxSize.height > 0 && targetH > maxSize.height)
-                    targetH = maxSize.height;
-                if (minSize.height > 0 && targetH < minSize.height)
-                    targetH = minSize.height;
-                viewRect.size.height = MAX(0.f, MIN(targetH, NSHeight(availableRect)));
+                viewRect.size.height = clampToolbarDimension(NSHeight(availableRect),
+                                                             minSize.height, maxSize.height, NSHeight(availableRect));
             }
         }
 
