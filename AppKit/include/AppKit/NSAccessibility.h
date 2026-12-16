@@ -10,6 +10,9 @@
 // array of action names out) is from the open-source OpenSwiftUI shim for AppKit's private API. A call prints its
 // name and aborts.
 APPKIT_EXPORT NSArray *NSAccessibilityEntryPointActionNames(id element);
+
+// Private: AppKit SPI entry points absent from public macOS SDK headers; signatures inferred from the
+// corresponding NSObject (NSAccessibility) methods.
 APPKIT_EXPORT BOOL NSAccessibilityEntryPointIsAttributeSettable(id element,
                                                                NSAccessibilityAttributeName attribute);
 APPKIT_EXPORT BOOL NSAccessibilityEntryPointIsAttributeSupported(id element,

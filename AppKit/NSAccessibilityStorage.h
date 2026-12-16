@@ -39,6 +39,7 @@ __attribute__((visibility("hidden"))) NSString *_NSAccessibilityDefaultDocument(
 // subclass overriding either kind is seen by both.
 __attribute__((visibility("hidden"))) NSArray *_NSAccessibilityLegacyAttributeNames(void);
 __attribute__((visibility("hidden"))) id _NSAccessibilityLegacyAttributeValue(id element, NSString *attribute);
+__attribute__((visibility("hidden"))) SEL _NSAccessibilityModernSetterForAttribute(NSString *attribute);
 __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeValue(id element, NSString *attribute, id value);
 
 // Keys for properties without an attribute constant of their own.

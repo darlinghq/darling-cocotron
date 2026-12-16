@@ -88,8 +88,9 @@ static int failures;
 
 - (void) accessibilityPerformAction: (NSString *) action {
     _performActionCalls++;
+    NSString *copy = [action copy];
     [_lastAction release];
-    _lastAction = [action copy];
+    _lastAction = copy;
 }
 
 @end
@@ -123,8 +124,123 @@ static int failures;
 
 - (void) accessibilityPerformAction: (NSString *) action {
     _performActionCalls++;
+    NSString *copy = [action copy];
     [_lastAction release];
-    _lastAction = [action copy];
+    _lastAction = copy;
+}
+
+@end
+
+@interface AXModernButtonMock : NSObject <NSAccessibilityButton> {
+    NSInteger _pressCalls;
+    NSInteger _incrementCalls;
+    BOOL _allowPress;
+}
+- (void) setAllowPress: (BOOL) allow;
+- (NSInteger) pressCalls;
+- (NSInteger) incrementCalls;
+- (BOOL) accessibilityPerformIncrement;
+@end
+
+@implementation AXModernButtonMock
+
+- (id) init {
+    self = [super init];
+    if (self != nil)
+        _allowPress = YES;
+    return self;
+}
+
+- (void) setAllowPress: (BOOL) allow {
+    _allowPress = allow;
+}
+
+- (NSInteger) pressCalls {
+    return _pressCalls;
+}
+
+- (NSInteger) incrementCalls {
+    return _incrementCalls;
+}
+
+- (NSRect) accessibilityFrame {
+    return NSMakeRect(0, 0, 10, 10);
+}
+
+- (id) accessibilityParent {
+    return nil;
+}
+
+- (NSString *) accessibilityLabel {
+    return @"ModernButton";
+}
+
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector {
+    if (selector == @selector(accessibilityPerformPress))
+        return _allowPress;
+    return YES;
+}
+
+- (BOOL) accessibilityPerformPress {
+    _pressCalls++;
+    return YES;
+}
+
+- (BOOL) accessibilityPerformIncrement {
+    _incrementCalls++;
+    return YES;
+}
+
+@end
+
+@interface AXModernSettableMock : NSObject {
+    BOOL _focused;
+    BOOL _selected;
+    id _value;
+    BOOL _allowFocusedSetter;
+}
+- (void) setAllowFocusedSetter: (BOOL) allow;
+- (void) setAccessibilityFocused: (BOOL) focused;
+- (void) setAccessibilityValue: (id) value;
+- (void) setAccessibilitySelected: (BOOL) selected;
+@end
+
+@implementation AXModernSettableMock
+
+- (id) init {
+    self = [super init];
+    if (self != nil)
+        _allowFocusedSetter = YES;
+    return self;
+}
+
+- (void) dealloc {
+    [_value release];
+    [super dealloc];
+}
+
+- (void) setAllowFocusedSetter: (BOOL) allow {
+    _allowFocusedSetter = allow;
+}
+
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector {
+    if (selector == @selector(setAccessibilityFocused:))
+        return _allowFocusedSetter;
+    return YES;
+}
+
+- (void) setAccessibilityFocused: (BOOL) focused {
+    _focused = focused;
+}
+
+- (void) setAccessibilityValue: (id) value {
+    id retained = [value retain];
+    [_value release];
+    _value = retained;
+}
+
+- (void) setAccessibilitySelected: (BOOL) selected {
+    _selected = selected;
 }
 
 @end
@@ -150,8 +266,6 @@ static int failures;
 
 int main(void) {
     @autoreleasepool {
-        [NSApplication sharedApplication];
-
         CHECK(dlsym(RTLD_DEFAULT, "NSAccessibilityEntryPointIsAttributeSettable") != NULL);
         CHECK(dlsym(RTLD_DEFAULT, "NSAccessibilityEntryPointIsAttributeSupported") != NULL);
         CHECK(dlsym(RTLD_DEFAULT, "NSAccessibilityEntryPointPerformAction") != NULL);
@@ -217,6 +331,35 @@ int main(void) {
         CHECK([view performActionCalls] == 2);
         CHECK([[view lastAction] isEqualToString: NSAccessibilityConfirmAction]);
 
+        // Modern NSAccessibilityButton protocol mock and NSSwitch control.
+        AXModernButtonMock *modernBtn = [[[AXModernButtonMock alloc] init] autorelease];
+        NSAccessibilityEntryPointPerformAction(modernBtn, NSAccessibilityPressAction);
+        CHECK([modernBtn pressCalls] == 1);
+        NSAccessibilityEntryPointPerformAction(modernBtn, NSAccessibilityIncrementAction);
+        CHECK([modernBtn incrementCalls] == 1);
+        [modernBtn setAllowPress: NO];
+        NSAccessibilityEntryPointPerformAction(modernBtn, NSAccessibilityPressAction);
+        CHECK([modernBtn pressCalls] == 1);
+
+        NSSwitch *switchCtrl = [[[NSSwitch alloc] initWithFrame: NSMakeRect(0, 0, 40, 24)] autorelease];
+        CHECK([switchCtrl state] == NSControlStateValueOff);
+        NSAccessibilityEntryPointPerformAction(switchCtrl, NSAccessibilityPressAction);
+        CHECK([switchCtrl state] == NSControlStateValueOn);
+        CHECK([[switchCtrl accessibilityValue] integerValue] == 1);
+        NSAccessibilityEntryPointPerformAction(switchCtrl, NSAccessibilityPressAction);
+        CHECK([switchCtrl state] == NSControlStateValueOff);
+        CHECK([[switchCtrl accessibilityValue] integerValue] == 0);
+
+        // Modern settable protocol properties without accessibilityIsAttributeSettable:.
+        AXModernSettableMock *modernSettable = [[[AXModernSettableMock alloc] init] autorelease];
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(modernSettable, NSAccessibilityFocusedAttribute) == YES);
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(modernSettable, NSAccessibilityValueAttribute) == YES);
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(modernSettable, NSAccessibilitySelectedAttribute) == YES);
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(modernSettable, NSAccessibilityRoleAttribute) == NO);
+        [modernSettable setAllowFocusedSetter: NO];
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(modernSettable, NSAccessibilityFocusedAttribute) == NO);
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(modernSettable, NSAccessibilityValueAttribute) == YES);
+
         // NSAccessibilityElement subclass and plain NSView defaults.
         AXEntryPointTestElement *axElem = [[[AXEntryPointTestElement alloc] init] autorelease];
         CHECK(NSAccessibilityEntryPointIsAttributeSupported(axElem, NSAccessibilityRoleAttribute) == YES);
@@ -229,6 +372,8 @@ int main(void) {
 
         NSView *defaultView = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
         CHECK(NSAccessibilityEntryPointIsAttributeSupported(defaultView, NSAccessibilityRoleAttribute) == YES);
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(defaultView, NSAccessibilityFocusedAttribute) == YES);
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(defaultView, NSAccessibilityValueAttribute) == YES);
         CHECK(NSAccessibilityEntryPointIsAttributeSettable(defaultView, NSAccessibilityRoleAttribute) == NO);
 
         // Nil accessibilityAttributeNames array returns NO safely.

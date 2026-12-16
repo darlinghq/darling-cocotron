@@ -145,11 +145,32 @@ id _NSAccessibilityLegacyAttributeValue(id element, NSString *attribute) {
     return nil;
 }
 
-void _NSAccessibilityLegacySetAttributeValue(id element, NSString *attribute, id value) {
+SEL _NSAccessibilityModernSetterForAttribute(NSString *attribute) {
     if ([attribute isEqualToString: NSAccessibilityFocusedAttribute])
+        return @selector(setAccessibilityFocused:);
+    if ([attribute isEqualToString: NSAccessibilityValueAttribute])
+        return @selector(setAccessibilityValue:);
+    if ([attribute isEqualToString: NSAccessibilitySelectedAttribute])
+        return @selector(setAccessibilitySelected:);
+    if ([attribute isEqualToString: NSAccessibilitySelectedChildrenAttribute])
+        return @selector(setAccessibilitySelectedChildren:);
+    if ([attribute isEqualToString: NSAccessibilityExpandedAttribute])
+        return @selector(setAccessibilityExpanded:);
+    return NULL;
+}
+
+void _NSAccessibilityLegacySetAttributeValue(id element, NSString *attribute, id value) {
+    SEL setter = _NSAccessibilityModernSetterForAttribute(attribute);
+    if (setter == @selector(setAccessibilityFocused:))
         [element setAccessibilityFocused: [value boolValue]];
-    else if ([attribute isEqualToString: NSAccessibilityValueAttribute])
+    else if (setter == @selector(setAccessibilityValue:))
         [element setAccessibilityValue: value];
+    else if (setter == @selector(setAccessibilitySelected:))
+        [element setAccessibilitySelected: [value boolValue]];
+    else if (setter == @selector(setAccessibilitySelectedChildren:))
+        [element setAccessibilitySelectedChildren: value];
+    else if (setter == @selector(setAccessibilityExpanded:))
+        [element setAccessibilityExpanded: [value boolValue]];
 }
 
 // The children of a view: its shown subviews, each ignored one replaced by its own
