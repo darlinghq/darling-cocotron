@@ -66,6 +66,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontFallbackOptionAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontCSSWeightAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontCSSWidthAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDescriptorTextStyleAttribute;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorTextStyleRegular;
 CORETEXT_EXPORT const CFStringRef kCTFontGradeTrait;
 CORETEXT_EXPORT const CFStringRef kCTFontIgnoreLegibilityWeightAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontSizeCategoryAttribute;

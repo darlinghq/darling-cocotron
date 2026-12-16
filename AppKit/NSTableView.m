@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCellView.h>
 #import <AppKit/NSImageView.h>
 #import <Foundation/NSKeyedArchiver.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -82,7 +83,10 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _setTextColorOfDataCell: (NSCell *) dataCell selected: (BOOL) selected;
 - (void) _willDisplayCell: (NSCell *) cell forTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row;
+- (CGFloat) _widthOfRows;
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row;
+- (BOOL) _delegateSuppliesRowHeights;
+- (CGFloat) _delegateHeightOfRow: (NSInteger) row;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (NSTableRowView *) _rowViewForRow: (NSInteger) row make: (BOOL) make;
@@ -479,7 +483,16 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - (void) setUsesAutomaticRowHeights: (BOOL) value {
+    value = value != NO;
+    BOOL old = NS_EXTRA(NSTableView, self)->_usesAutomaticRowHeights;
     NS_EXTRA(NSTableView, self)->_usesAutomaticRowHeights = value;
+    if (old != value && NS_EXTRA(NSTableView, self)->_rowHeights != NULL &&
+        NS_EXTRA(NSTableView, self)->_rowHeightsCount > 0) {
+        NSInteger count = [self numberOfRows];
+        if (count > 0)
+            [self noteHeightOfRowsWithIndexesChanged:
+                          [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, (NSUInteger) count)]];
+    }
 }
 
 - (BOOL) floatsGroupRows {
@@ -673,7 +686,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (NSRect) rectOfRow: (NSInteger) row {
     NSRect rect = _bounds;
-    NSInteger i, count;
+    NSInteger i;
 
     if (row < 0 || row >= [self numberOfRows]) {
         return NSZeroRect;
@@ -684,10 +697,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     for (i = 0; i < row; i++)
         rect.origin.y += rowHeightAtIndex(self, i) + _intercellSpacing.height;
 
-    rect.size.width = 0.;
-    count = [_tableColumns count];
-    for (i = 0; i < count; i++)
-        rect.size.width += [self _spaceTakenByColumn: [_tableColumns objectAtIndex: i]];
+    rect.size.width = [self _widthOfRows];
     rect.size.height = rowHeightAtIndex(self, row) + _intercellSpacing.height;
 
     return rect;
@@ -731,14 +741,19 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return rect;
 }
 
-// The width of a row: the space taken by the shown columns. A rect or point beyond it (or before 0) is on no row.
-- (CGFloat) _widthOfRows {
+- (CGFloat) _widthOfColumns {
     CGFloat width = 0.;
     NSInteger i, count = [_tableColumns count];
 
     for (i = 0; i < count; i++)
         width += [self _spaceTakenByColumn: [_tableColumns objectAtIndex: i]];
     return width;
+}
+
+// Rows span the full table width (at least the shown columns' width), so rects and clicks
+// beside narrow columns still hit the row (macOS 26.1 probe P19 Part A).
+- (CGFloat) _widthOfRows {
+    return MAX([self _widthOfColumns], NSWidth(_bounds));
 }
 
 // The rows from the one holding max(top, 0) to the one holding max(bottom - 1 pt, 0), clamped to the last row,
@@ -814,7 +829,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NSInteger i;
     CGFloat height;
 
-    // macOS: the row rects span the whole width of the shown columns, the half-open way as in y (x of the width
+    // macOS: the row rects span the full row width (_widthOfRows), the half-open way as in y (x of the width
     // itself is on no row)
     if (point.y < 0.0 || point.x < 0.0 || point.x >= [self _widthOfRows])
         return -1;
@@ -1626,20 +1641,60 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NS_EXTRA(NSTableView, self)->_rowHeightsCount = numberOfRows;
 
     row = first;
-    if (_delegate != nil && [_delegate respondsToSelector: @selector
-                                       (tableView:heightOfRow:)] == YES) {
+    if ([self _delegateSuppliesRowHeights]) {
         while (row != NSNotFound) {
-            if (row < (NSUInteger) numberOfRows)
-                NS_EXTRA(NSTableView, self)->_rowHeights[row] = [_delegate tableView: self heightOfRow: (NSInteger) row];
+            if (row < (NSUInteger) numberOfRows) {
+                CGFloat h = [self _delegateHeightOfRow: (NSInteger) row];
+                if (!isfinite(h) || h <= 0.)
+                    h = [self _effectiveRowHeight];
+
+                if (row < (NSUInteger) NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+                    NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
+                    NS_EXTRA(NSTableView, self)->_rowHeights[row] = h;
+            }
             row = [indexSet indexGreaterThanIndex: row];
         }
     } else {
         while (row != NSNotFound) {
-            if (row < (NSUInteger) numberOfRows)
+            if (row < (NSUInteger) numberOfRows &&
+                row < (NSUInteger) NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+                NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
                 NS_EXTRA(NSTableView, self)->_rowHeights[row] = [self _effectiveRowHeight];
             row = [indexSet indexGreaterThanIndex: row];
         }
     }
+
+    numberOfRows = [self numberOfRows];
+    if (numberOfRows > 0 && [_tableColumns count] > 0) {
+        CGFloat newHeight = NSMaxY([self rectOfRow: numberOfRows - 1]);
+
+        if ([[self superview] isKindOfClass: [NSClipView class]])
+            newHeight = MAX(newHeight, [[self superview] bounds].size.height);
+        if (newHeight != [self frame].size.height)
+            [self setFrameSize: NSMakeSize([self frame].size.width, newHeight)];
+    }
+
+    for (NSNumber *key in [NS_EXTRA(NSTableView, self)->_rowViews allKeys]) {
+        NSInteger r = [key integerValue];
+
+        if (r >= 0 && r < numberOfRows) {
+            NSTableRowView *rv = [NS_EXTRA(NSTableView, self)->_rowViews objectForKey: key];
+            NSRect rFrame = [self rectOfRow: r];
+
+            if (rv != nil && !NSEqualRects([rv frame], rFrame))
+                [rv setFrame: rFrame];
+        }
+    }
+    for (NSNumber *key in [NS_EXTRA(NSTableView, self)->_cellViews allKeys]) {
+        unsigned long long raw = [key unsignedLongLongValue];
+        NSInteger r = (NSInteger) (raw >> 24);
+        NSInteger col = (NSInteger) (raw & 0xFFFFFF);
+
+        if (r >= 0 && r < numberOfRows &&
+            (col == 0xFFFFFF || (col >= 0 && col < (NSInteger) [_tableColumns count])))
+            [self _cellViewAtColumn: (col == 0xFFFFFF ? 0 : col) row: r make: NO];
+    }
+    [self setNeedsDisplay: YES];
 }
 
 - (void) beginUpdates {
@@ -1693,8 +1748,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (_editingCell != nil)
         [self _finishEditingWithTextMovement: NSIllegalTextMovement];
 
-    if (numberOfRows > 0) {
-        size.width = [self rectOfRow: 0].size.width;
+    if ([_tableColumns count] > 0) {
+        size.width = [self _widthOfColumns];
     }
     // The height of the rows, as -rectOfColumn: gives it for a shown column; not read from the rectangle of
     // column 0, which is NSZeroRect when that column is hidden.
@@ -3663,6 +3718,15 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     if ([_delegate respondsToSelector: @selector(tableView:rowViewForRow:)])
         return [_delegate tableView: self rowViewForRow: row];
     return nil;
+}
+
+- (BOOL) _delegateSuppliesRowHeights {
+    return ![self usesAutomaticRowHeights] && _delegate != nil &&
+           [_delegate respondsToSelector: @selector(tableView:heightOfRow:)];
+}
+
+- (CGFloat) _delegateHeightOfRow: (NSInteger) row {
+    return [_delegate tableView: self heightOfRow: row];
 }
 
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {

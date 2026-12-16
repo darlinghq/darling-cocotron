@@ -214,6 +214,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [[self selectedCell] rectOfTickMarkAtIndex: index];
 }
 
+// See -[NSControl canBecomeKeyView].
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    return YES;
+}
+
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
     return YES;
 }

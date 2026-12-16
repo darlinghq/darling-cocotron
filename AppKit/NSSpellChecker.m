@@ -31,6 +31,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <dispatch/dispatch.h>
 #import <Foundation/NSUserDefaults.h>
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSSpellCheckerDidChangeAutomaticTextCompletionNotification = @"NSSpellCheckerDidChangeAutomaticTextCompletionNotification";
 NSString *const NSSpellCheckerDidChangeAutomaticTextReplacementNotification =
         @"NSSpellCheckerDidChangeAutomaticTextReplacementNotification";
 NSString *const NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification =

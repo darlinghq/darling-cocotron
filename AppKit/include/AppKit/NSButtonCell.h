@@ -42,8 +42,8 @@ typedef NS_ENUM(NSUInteger, NSButtonType) {
     NSButtonTypeMomentaryChange = 5,
     NSButtonTypeOnOff = 6,
     NSButtonTypeMomentaryPushIn = 7,
-    NSButtonTypeAccelerator = 8,
-    NSButtonTypeMultiLevelAccelerator = 9,
+    NSButtonTypeAccelerator API_AVAILABLE(macos(10.10.3)) = 8,
+    NSButtonTypeMultiLevelAccelerator API_AVAILABLE(macos(10.10.3)) = 9,
 };
 
 // Names used before the modern spellings; plain constants, so Swift does not see them.
@@ -60,22 +60,32 @@ enum {
     NSMomentaryLight = 7,
 };
 
+// Values, names and availability of the macOS 26.2 SDK. The modern names come first; the older spellings follow as aliases of the
+// same values (the SDK deprecates them in favour of the modern ones; ThickSquare and ThickerSquare are not in the SDK enum and
+// stay plain constants below).
 typedef NS_ENUM(NSUInteger, NSBezelStyle) {
-    NSBezelStyleRounded = 1,
-    NSBezelStyleRegularSquare = 2,
-    NSBezelStyleThickSquare = 3,
-    NSBezelStyleThickerSquare = 4,
+    NSBezelStyleAutomatic API_AVAILABLE(macos(14.0)) = 0,
+    NSBezelStylePush = 1,
+    NSBezelStyleFlexiblePush = 2,
     NSBezelStyleDisclosure = 5,
-    NSBezelStyleShadowlessSquare = 6,
     NSBezelStyleCircular = 7,
-    NSBezelStyleTexturedSquare = 8,
     NSBezelStyleHelpButton = 9,
     NSBezelStyleSmallSquare = 10,
-    NSBezelStyleTexturedRounded = 11,
-    NSBezelStyleRoundRect = 12,
-    NSBezelStyleRecessed = 13,
-    NSBezelStyleRoundedDisclosure = 14,
-    NSBezelStyleInline = 15,
+    NSBezelStyleToolbar = 11,
+    NSBezelStyleAccessoryBarAction = 12,
+    NSBezelStyleAccessoryBar = 13,
+    NSBezelStylePushDisclosure = 14,
+    NSBezelStyleBadge API_AVAILABLE(macos(10.7)) = 15,
+    NSBezelStyleGlass API_AVAILABLE(macos(26.0)) = 16,
+    NSBezelStyleShadowlessSquare = 6,
+    NSBezelStyleTexturedSquare = 8,
+    NSBezelStyleRounded = NSBezelStylePush,
+    NSBezelStyleRegularSquare = NSBezelStyleFlexiblePush,
+    NSBezelStyleTexturedRounded = NSBezelStyleToolbar,
+    NSBezelStyleRoundRect = NSBezelStyleAccessoryBarAction,
+    NSBezelStyleRecessed = NSBezelStyleAccessoryBar,
+    NSBezelStyleRoundedDisclosure = NSBezelStylePushDisclosure,
+    NSBezelStyleInline = NSBezelStyleBadge,
 };
 
 // Names used before the modern spellings; plain constants, so Swift does not see them.
@@ -93,8 +103,8 @@ enum {
     NSRecessedBezelStyle = NSBezelStyleRecessed,
     NSRoundedDisclosureBezelStyle = NSBezelStyleRoundedDisclosure,
     NSInlineBezelStyle = NSBezelStyleInline,
-    NSThickSquareBezelStyle = NSBezelStyleThickSquare,
-    NSThickerSquareBezelStyle = NSBezelStyleThickerSquare,
+    NSThickSquareBezelStyle = 3,
+    NSThickerSquareBezelStyle = 4,
 };
 
 typedef NS_ENUM(NSUInteger, NSGradientType) {

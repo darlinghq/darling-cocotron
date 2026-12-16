@@ -2197,7 +2197,8 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
 
         if ([[self keyWindow] performKeyEquivalent: event])
             return YES;
-        if ([[self mainWindow] performKeyEquivalent: event])
+        // The main window is not modal, so it gets no key equivalent during a modal session.
+        if ([self modalWindow] == nil && [[self mainWindow] performKeyEquivalent: event])
             return YES;
         if ([[self mainMenu] performKeyEquivalent: event])
             return YES;
@@ -2734,6 +2735,10 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     return NO;
 }
 
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window {
+    return isModalWindowOrItsSheet(window, [self modalWindow]);
+}
+
 // Processes the events that arrive until the date; returns the stop code. runModalSession: passes the current date
 // (poll), runModalForWindow: a short time ahead, so that a modal loop sleeps between events instead of spinning.
 - (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate {
@@ -2953,7 +2958,11 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) reportException: (NSException *) exception {
-    NSLog(@"NSApplication got exception: %@", exception);
+    // macOS logs "*** <reason>" and then the stack to the unified log; NSLog keeps both on stderr.
+    NSLog(@"*** %@", [exception reason]);
+    NSArray *symbols = [exception callStackSymbols];
+    if ([symbols count] > 0)
+        NSLog(@"%@", symbols);
 }
 
 - (void) _attentionTimer: (NSTimer *) timer {
@@ -3771,3 +3780,13 @@ NSAboutPanelOptionKey const NSAboutPanelOptionVersion = @"Version";
 NSAboutPanelOptionKey const NSAboutPanelOptionApplicationVersion = @"ApplicationVersion";
 NSString * const NSApplicationLaunchRemoteNotificationKey = @"NSApplicationLaunchRemoteNotificationKey";
 NSNotificationName const NSApplicationDidChangeOcclusionStateNotification = @"NSApplicationDidChangeOcclusionStateNotification";
+
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: called with a block, returns that same object, which did not fire within 0.5 s.
+// SwiftUI calls it with an observer object (SwiftUI.ScrollViewHelper, which does not implement copying), so the
+// argument is returned as is (+0), never copied. GUESS: the real semantics (idle-time callback, token for
+// _NSUpdateCycleUnregisterIdleObserver) are unknown, so nothing is scheduled or fired.
+id _NSUpdateCycleRegisterIdleObserver(id observer) {
+    return observer;
+}
