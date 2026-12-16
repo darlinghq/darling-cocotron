@@ -276,6 +276,10 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 // No assistive-technology client exists on this platform, so VoiceOver and Switch Control are never running.
 - (BOOL) isVoiceOverEnabled { return NO; }
 - (BOOL) isSwitchControlEnabled { return NO; }
+// Not in the public NSWorkspace documentation (GUESS: NO, like isVoiceOverEnabled and isSwitchControlEnabled;
+// no assistive-technology full keyboard access service exists on this platform). SwiftUI accessibility
+// settings queries it on the shared workspace (for example when opening Settings).
+- (BOOL) isAccessibilityFullKeyboardAccessEnabled { return NO; }
 
 - (NSImage *) iconForFile: (NSString *) path {
     NSInvalidAbstractInvocation();
