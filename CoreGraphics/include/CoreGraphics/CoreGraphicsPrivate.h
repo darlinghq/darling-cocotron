@@ -499,6 +499,15 @@ extern void CGContextSetOwnerIdentity(CGContextRef context, task_id_token_t owne
 extern bool CGFloatIsValid(CGFloat value);
 extern size_t CGBitmapGetAlignedBytesPerRow(size_t bytesPerRow);
 COREGRAPHICS_EXPORT bool CGImageGetHeadroom(CGImageRef image, float *headroom);
+// Private CGImage SPI; every signature is a GUESS (see CGImage.m).
+COREGRAPHICS_EXPORT uint64_t CGImageGetIdentifier(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageGetMask(CGImageRef image);
+COREGRAPHICS_EXPORT const CGFloat *CGImageGetMaskingColors(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageGetMatte(CGImageRef image);
+COREGRAPHICS_EXPORT CFTypeRef CGImageGetProperty(CGImageRef image, CFStringRef key);
+COREGRAPHICS_EXPORT void CGImageSetProperty(CGImageRef image, CFStringRef key, CFTypeRef value);
+COREGRAPHICS_EXPORT bool CGImageIsSubimage(CGImageRef image);
+COREGRAPHICS_EXPORT CGImageRef CGImageCopyHeadroomFromOriginal(CGImageRef image, CGImageRef original);
 
 // The pixels of a display for a program that draws into the screen (see CGDisplayBaseAddress). The layer above, QuickDraw,
 // tells the framebuffer its depth (8, 16 or 32 bits per pixel; 0 for the display's own) and, at 8 bits, the colors of the

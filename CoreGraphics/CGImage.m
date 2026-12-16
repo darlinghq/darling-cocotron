@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "CGContentHeadroom.h"
 #import <Foundation/NSString.h>
 #import <Onyx2D/O2Image.h>
+#import <objc/runtime.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,8 +67,19 @@ CGImageRef CGImageCreateCopyWithColorSpace(CGImageRef self,
     return (CGImageRef)O2ImageCreateCopyWithColorSpace((O2ImageRef)self, (O2ColorSpaceRef)colorSpace);
 }
 
+// Marks images made by CGImageCreateWithImageInRect (see CGImageIsSubimage).
+static const char subimageKey;
+
 CGImageRef CGImageCreateWithImageInRect(CGImageRef self, CGRect rect) {
-    return (CGImageRef)O2ImageCreateWithImageInRect((O2ImageRef)self, rect);
+    CGImageRef sub = (CGImageRef)O2ImageCreateWithImageInRect((O2ImageRef)self, rect);
+
+    if (sub != NULL) {
+        // alloc/init, not the autoreleased constructor: CG callers may have no pool (O2Image.m:833).
+        NSNumber *yes = [[NSNumber alloc] initWithBool: YES];
+        objc_setAssociatedObject((id) sub, &subimageKey, yes, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [yes release];
+    }
+    return sub;
 }
 
 // A typical headroom for PQ and HLG content: 1000 nits of peak brightness over
@@ -149,6 +161,88 @@ bool CGImageGetHeadroom(CGImageRef image, float *headroom) {
     if (headroom != NULL)
         *headroom = value;
     return value > 0.0f;
+}
+
+// Private SPI used by SwiftUICore. Darling must define them: otherwise dyld binds them to the macOS cache's CoreGraphics,
+// which runs on Darling's image layout. No header declares them; names come from SwiftUICore's imports, everything else
+// below is black-box reasoning.
+
+// The state lives in associated objects, so Onyx2D's O2Image layout is unchanged. Creation and mutation of the
+// associations is serialized with @synchronized(image); nothing is global except the identifier counter.
+static const char identifierKey, propertiesKey;
+
+// GUESS: returns a nonzero 64-bit id, stable for the image's life, distinct per image; 0 for NULL.
+uint64_t CGImageGetIdentifier(CGImageRef image) {
+    static uint64_t counter;
+
+    if (image == NULL)
+        return 0;
+    @synchronized((id) image) {
+        NSNumber *n = objc_getAssociatedObject((id) image, &identifierKey);
+        if (n == nil) {
+            n = [[NSNumber alloc] initWithUnsignedLongLong: __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED)];
+            objc_setAssociatedObject((id) image, &identifierKey, n, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [n release];
+        }
+        return [n unsignedLongLongValue];
+    }
+}
+
+// GUESS: CGImageRef(CGImageRef), the mask set on the image (not retained). CGImageCreateWithMask exists but only logs
+// via O2UnimplementedMethod, so no mask is ever stored and this is NULL in practice.
+CGImageRef CGImageGetMask(CGImageRef image) {
+    return (CGImageRef)O2ImageGetMask((O2ImageRef)image);
+}
+
+// GUESS: const CGFloat *(CGImageRef), the colors given to CGImageCreateWithMaskingColors, or NULL. Darling does not
+// implement that creator, so always NULL.
+const CGFloat *CGImageGetMaskingColors(CGImageRef image) {
+    return NULL;
+}
+
+// GUESS: CGImageRef(CGImageRef), a matte image; Darling has no mattes, so NULL.
+CGImageRef CGImageGetMatte(CGImageRef image) {
+    return NULL;
+}
+
+// GUESS: (CGImageRef, CFStringRef key) -> CFTypeRef, not retained, NULL when unset.
+CFTypeRef CGImageGetProperty(CGImageRef image, CFStringRef key) {
+    if (image == NULL || key == NULL)
+        return NULL;
+    @synchronized((id) image) {
+        NSMutableDictionary *d = objc_getAssociatedObject((id) image, &propertiesKey);
+        return (CFTypeRef)[d objectForKey: (id) key];
+    }
+}
+
+// GUESS: (CGImageRef, CFStringRef key, CFTypeRef value), value retained by the image; NULL value removes the key.
+void CGImageSetProperty(CGImageRef image, CFStringRef key, CFTypeRef value) {
+    if (image == NULL || key == NULL)
+        return;
+    @synchronized((id) image) {
+        NSMutableDictionary *d = objc_getAssociatedObject((id) image, &propertiesKey);
+        if (value == NULL) {
+            [d removeObjectForKey: (id) key];
+            return;
+        }
+        if (d == nil) {
+            d = [[NSMutableDictionary alloc] init];
+            objc_setAssociatedObject((id) image, &propertiesKey, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [d release];
+        }
+        [d setObject: (id) value forKey: (id) key];
+    }
+}
+
+// GUESS: bool(CGImageRef), true for an image made by CGImageCreateWithImageInRect.
+bool CGImageIsSubimage(CGImageRef image) {
+    return image != NULL && objc_getAssociatedObject((id) image, &subimageKey) != nil;
+}
+
+// GUESS (signature and behavior): CGImageRef(CGImageRef image, CGImageRef original), a +1 result per the CF Copy rule.
+// Darling keeps no per-image headroom distinct from CGImageGetHeadroom, so the image is returned as-is; NULL for NULL.
+CGImageRef CGImageCopyHeadroomFromOriginal(CGImageRef image, CGImageRef original) {
+    return CGImageRetain(image);
 }
 
 CGImageRef
