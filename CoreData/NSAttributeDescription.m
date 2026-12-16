@@ -24,6 +24,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSAttributeDescription
 
+- init {
+    self = [super init];
+    if (self)
+        _optional = YES;
+    return self;
+}
+
 - initWithCoder: (NSCoder *) coder {
     if (![coder allowsKeyedCoding])
         [NSException raise: NSInvalidArgumentException
@@ -42,6 +49,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSLog(@"UNIMPLEMENTED _valueTransformerName=%@", _valueTransformerName);
 
     return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [self _encodePropertyWithCoder: coder];
+    [coder encodeInt: _attributeType forKey: @"NSAttributeType"];
+    [coder encodeObject: _valueClassName forKey: @"NSAttributeValueClassName"];
+    [coder encodeObject: _defaultValue forKey: @"NSDefaultValue"];
+    [coder encodeObject: _valueTransformerName forKey: @"NSValueTransformerName"];
 }
 
 - copyWithZone: (NSZone *) zone {

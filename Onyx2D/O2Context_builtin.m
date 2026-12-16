@@ -64,18 +64,15 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 }
 
 - (void) reallocateForSurface {
-    size_t width = O2ImageGetWidth(_surface);
-
-    if (self->_winding != NULL)
-        free(self->_winding);
-    // +1 is so we can modify the the next winding value without a bounds check
-    self->_winding = calloc((width * MAX_SAMPLES) + 1, sizeof(int));
-    if (self->_increase != NULL)
-        free(self->_increase);
-    self->_increase = malloc(width * sizeof(int));
-    int i;
-    for (i = 0; i < width; i++)
-        self->_increase[i] = INT_MAX;
+    free(self->_winding);
+    self->_winding = NULL;
+    self->_windingCount = 0;
+    free(self->_windingCarry);
+    self->_windingCarry = NULL;
+    self->_windingCarryCount = 0;
+    free(self->_increase);
+    self->_increase = NULL;
+    self->_increaseCount = 0;
 }
 
 - initWithSurface: (O2Surface *) surface flipped: (BOOL) flipped {
@@ -113,7 +110,6 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 
     O2RasterizerSetViewport(self, 0, 0, O2ImageGetWidth(_surface),
                             O2ImageGetHeight(_surface));
-    [self reallocateForSurface];
     return self;
 }
 
@@ -1906,7 +1902,9 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         if (maxY + 1 < ylimit)
             ylimit = MAX(firstY, (int) ceil(maxY) + 1);
         // one pixel more than the rightmost vertex for the pixel it lies in
-        if (maxX + 2 < xlimit)
+        if (maxX <= (O2Float) self->_vpx - 2)
+            xlimit = self->_vpx;
+        else if (maxX + 2 < xlimit)
             xlimit = MAX(self->_vpx, (int) ceil(maxX) + 2);
     }
 
@@ -1915,6 +1913,9 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
     // lowest point took a good part of the time of filling the many small paths
     // of strokes.
     ylimit = MAX(ylimit, firstY);
+    if (edgeCount == 0 || ylimit <= firstY || xlimit <= self->_vpx || xlimit <= 0)
+        return;
+
     int rows = ylimit - firstY;
     if (rows + 2 > self->_rowEdgeEndCount) {
         free(self->_rowEdgeEnd);
@@ -1947,17 +1948,45 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 
     int scany;
 
-    // a value for every sample of every pixel up to the right of the viewport
-    size_t carryCount = (size_t) (self->_vpx + self->_vpwidth)
-                        << self->sampleSizeShift;
+    // A value for every sample of every pixel up to xlimit, sized to the active
+    // fill width and current sample count instead of width * MAX_SAMPLES.
+    size_t increaseCount = (size_t) xlimit;
+    if (increaseCount > (SIZE_MAX / sizeof(int) - 1) >> self->sampleSizeShift)
+        return;
+    size_t carryCount = increaseCount << self->sampleSizeShift;
+    // +1 so callers can address one past the last sample without a bounds check
+    size_t windingCount = carryCount + 1;
+
+    if (windingCount > self->_windingCount) {
+        free(self->_winding);
+        self->_winding = calloc(windingCount, sizeof(int));
+        if (self->_winding == NULL) {
+            self->_windingCount = 0;
+            return;
+        }
+        self->_windingCount = windingCount;
+    }
+
     if (carryCount > self->_windingCarryCount) {
         free(self->_windingCarry);
         self->_windingCarry = calloc(carryCount, sizeof(int));
-        self->_windingCarryCount = carryCount;
         if (self->_windingCarry == NULL) {
             self->_windingCarryCount = 0;
             return;
         }
+        self->_windingCarryCount = carryCount;
+    }
+
+    if (increaseCount > self->_increaseCount) {
+        free(self->_increase);
+        self->_increase = malloc(increaseCount * sizeof(int));
+        if (self->_increase == NULL) {
+            self->_increaseCount = 0;
+            return;
+        }
+        for (size_t i = 0; i < increaseCount; i++)
+            self->_increase[i] = INT_MAX;
+        self->_increaseCount = increaseCount;
     }
 
     int *winding = self->_winding;
@@ -2083,7 +2112,7 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
             O2Float pcxnormal = (scanx - edge->v0.x) * normalX -
                                 (scany - edge->v0.y) * normalY;
 
-            int *windptr = winding + (scanx << shiftNumberOfSamples);
+            int *windptr = winding + ((size_t) scanx << shiftNumberOfSamples);
 
             for (;; pcxnormal += normalX, windptr += numberOfSamples) {
 
@@ -2101,8 +2130,8 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                     if (belowY == 0 && aboveY == numberOfSamples)
                         increase[scanx] += direction;
                     else {
-                        int *carry =
-                                windingCarry + (scanx << shiftNumberOfSamples);
+                        int *carry = windingCarry +
+                                     ((size_t) scanx << shiftNumberOfSamples);
                         int idx;
 
                         for (idx = belowY; idx < aboveY; idx++)
