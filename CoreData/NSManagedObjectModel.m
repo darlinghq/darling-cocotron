@@ -17,9 +17,12 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSEntityDescription.h>
+#import <CoreData/NSFetchedPropertyDescription.h>
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSManagedObjectModel.h>
+#import <CoreData/NSRelationshipDescription.h>
 
+#import <Foundation/NSBundle.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSPredicate.h>
@@ -28,6 +31,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSURL.h>
 #import "NSEntityDescription-Private.h"
 #import "NSManagedObjectModel-Private.h"
+
+@interface NSRelationshipDescription (ModelMergePrivate)
+- (NSString *) _destinationEntityName;
+- (NSString *) _inverseRelationshipName;
+@end
 
 static NSMutableSet *LiveModels;
 
@@ -71,14 +79,121 @@ static NSMutableSet *LiveModels;
 }
 
 + (NSManagedObjectModel *) modelByMergingModels: (NSArray *) models {
-    NSManagedObjectModel *result = [[NSManagedObjectModel alloc] init];
+    NSManagedObjectModel *result = [[[NSManagedObjectModel alloc] init] autorelease];
     NSMutableArray *entities = [NSMutableArray array];
+    NSMutableArray *sourceEntities = [NSMutableArray array];
+    NSMutableDictionary *entityByName = [NSMutableDictionary dictionary];
 
     for (NSManagedObjectModel *merge in models) {
-        [entities addObjectsFromArray: [merge entities]];
+        for (NSEntityDescription *entity in [merge entities]) {
+            NSEntityDescription *copied = [[entity copy] autorelease];
+            NSString *name = [copied name];
+            if ([name length] && [entityByName objectForKey: name] == nil)
+                [entityByName setObject: copied forKey: name];
+            [entities addObject: copied];
+            [sourceEntities addObject: entity];
+        }
     }
 
     [result setEntities: entities];
+
+    for (NSUInteger i = 0; i < [sourceEntities count]; i++) {
+        NSEntityDescription *src = [sourceEntities objectAtIndex: i];
+        NSEntityDescription *dst = [entities objectAtIndex: i];
+        NSArray *srcSubs = [src subentities];
+        if ([srcSubs count] > 0) {
+            NSMutableArray *mappedSubs =
+                    [NSMutableArray arrayWithCapacity: [srcSubs count]];
+            for (NSEntityDescription *sub in srcSubs) {
+                NSString *subName = [sub name];
+                NSEntityDescription *mappedSub =
+                        [subName length] ? [entityByName objectForKey: subName] : nil;
+                if (mappedSub != nil)
+                    [mappedSubs addObject: mappedSub];
+            }
+            if ([mappedSubs count] > 0)
+                [dst setSubentities: mappedSubs];
+        }
+
+        NSDictionary *srcRels = [src relationshipsByName];
+        NSDictionary *dstRels = [dst relationshipsByName];
+        for (NSString *relName in srcRels) {
+            NSRelationshipDescription *srcRel = [srcRels objectForKey: relName];
+            NSRelationshipDescription *dstRel = [dstRels objectForKey: relName];
+            NSString *destName = [[srcRel destinationEntity] name];
+            if (![destName length])
+                destName = [srcRel _destinationEntityName];
+            NSEntityDescription *mappedDest =
+                    [destName length] ? [entityByName objectForKey: destName] : nil;
+            if (mappedDest != nil)
+                [dstRel setDestinationEntity: mappedDest];
+        }
+
+        for (NSPropertyDescription *prop in [dst properties]) {
+            if ([prop isKindOfClass: [NSFetchedPropertyDescription class]]) {
+                NSFetchedPropertyDescription *fetched =
+                        (NSFetchedPropertyDescription *) prop;
+                NSFetchRequest *req = [fetched fetchRequest];
+                NSString *entName = [req entityName];
+                NSEntityDescription *mappedEnt =
+                        [entName length] ? [entityByName objectForKey: entName] : nil;
+                if (mappedEnt != nil)
+                    [req setEntity: mappedEnt];
+            }
+        }
+    }
+
+    for (NSUInteger i = 0; i < [sourceEntities count]; i++) {
+        NSEntityDescription *src = [sourceEntities objectAtIndex: i];
+        NSEntityDescription *dst = [entities objectAtIndex: i];
+        NSDictionary *srcRels = [src relationshipsByName];
+        NSDictionary *dstRels = [dst relationshipsByName];
+        for (NSString *relName in srcRels) {
+            NSRelationshipDescription *srcRel = [srcRels objectForKey: relName];
+            NSRelationshipDescription *dstRel = [dstRels objectForKey: relName];
+            NSEntityDescription *mappedDest = [dstRel destinationEntity];
+            NSString *invName = [[srcRel inverseRelationship] name];
+            if (![invName length])
+                invName = [srcRel _inverseRelationshipName];
+            if (mappedDest != nil && [invName length]) {
+                NSRelationshipDescription *mappedInv = nil;
+                for (NSEntityDescription *e = mappedDest;
+                     e != nil && mappedInv == nil;
+                     e = [e superentity]) {
+                    mappedInv = [[e relationshipsByName] objectForKey: invName];
+                }
+                if (mappedInv != nil)
+                    [dstRel setInverseRelationship: mappedInv];
+            }
+        }
+    }
+
+    for (NSManagedObjectModel *merge in models) {
+        for (NSString *tplName in merge->_fetchRequestTemplates) {
+            NSFetchRequest *req =
+                    [[[merge->_fetchRequestTemplates objectForKey: tplName] copy] autorelease];
+            NSString *entName = [req entityName];
+            NSEntityDescription *mappedEnt =
+                    [entName length] ? [entityByName objectForKey: entName] : nil;
+            if (mappedEnt != nil)
+                [req setEntity: mappedEnt];
+            [result setFetchRequestTemplate: req forName: tplName];
+        }
+        for (NSString *cfg in [merge configurations]) {
+            NSMutableArray *mergedCfg = [NSMutableArray array];
+            NSArray *existingCfg = [result entitiesForConfiguration: cfg];
+            if (existingCfg != nil)
+                [mergedCfg addObjectsFromArray: existingCfg];
+            for (NSEntityDescription *ent in [merge entitiesForConfiguration: cfg]) {
+                NSString *entName = [ent name];
+                NSEntityDescription *mapped =
+                        [entName length] ? [entityByName objectForKey: entName] : nil;
+                if (mapped != nil && ![mergedCfg containsObject: mapped])
+                    [mergedCfg addObject: mapped];
+            }
+            [result setEntities: mergedCfg forConfiguration: cfg];
+        }
+    }
 
     return result;
 }
@@ -90,10 +205,17 @@ static NSMutableSet *LiveModels;
         bundles = [NSArray arrayWithObject: [NSBundle mainBundle]];
 
     for (NSBundle *bundle in bundles) {
+        NSMutableArray *paths = [NSMutableArray array];
+        NSArray *momds = [bundle pathsForResourcesOfType: @"momd"
+                                             inDirectory: nil];
+        if (momds != nil)
+            [paths addObjectsFromArray: momds];
         NSArray *moms = [bundle pathsForResourcesOfType: @"mom"
                                             inDirectory: nil];
+        if (moms != nil)
+            [paths addObjectsFromArray: moms];
 
-        for (NSString *path in moms) {
+        for (NSString *path in paths) {
             NSURL *url = [NSURL fileURLWithPath: path];
             NSManagedObjectModel *model =
                     [[NSManagedObjectModel alloc] initWithContentsOfURL: url];
@@ -102,8 +224,10 @@ static NSMutableSet *LiveModels;
                 NSLog(@"-[%@ initWithContentsOfURL:] failed. url=%@", self,
                       url);
 
-            if (model != nil)
+            if (model != nil) {
                 [models addObject: model];
+                [model release];
+            }
         }
     }
 

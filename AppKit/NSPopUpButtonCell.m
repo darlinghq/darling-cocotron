@@ -38,22 +38,12 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 
 @implementation NSPopUpButtonCell
 
-- init {
-    self = [super init];
-    NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = NO;
-    _menu = [[NSMenu alloc] init];
-    _selectedIndex = -1;
-    NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = NSPopUpArrowAtCenter;
-    NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = NSMaxYEdge;
-    NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = YES;
-    NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = YES;
-    // QUIRK: a new pop-up or pull-down button has the rounded bezel style. Not documented. Evidence:
-    // black-box observation on macOS 10.14.4 (tier 2): -bezelStyle of a new NSPopUpButton is 1
-    // (NSRoundedBezelStyle). Test: appkit-popup-aqua.m
-    NS_EXTRA(NSButtonCell, self)->_bezelStyle = NSRoundedBezelStyle;
-    // QUIRK: left aligned title, as in -initTextCell:pullsDown: (test_quirk_popup_title_left_aligned).
-    [self setAlignment: NSTextAlignmentLeft];
-    return self;
+- (instancetype) init {
+    return [self initTextCell: @"" pullsDown: NO];
+}
+
+- (instancetype) initTextCell: (NSString *) string {
+    return [self initTextCell: string pullsDown: NO];
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -105,7 +95,9 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - initTextCell: (NSString *) string pullsDown: (BOOL) pullDown {
-    self = [super initTextCell: string];
+    self = [super initTextCell: string ?: @""];
+    if (self == nil)
+        return nil;
     _menu = [[NSMenu alloc] initWithTitle: string ?: @""];
     // The title becomes the first item; an empty title adds none.
     if ([string length] > 0) {
@@ -119,6 +111,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = pullDown;
     NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = YES;
     NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = YES;
+    NS_EXTRA(NSPopUpButtonCell, self)->_matchMenuItemImageSizeToPopUp = NO;
     // QUIRK: the title of a new pop-up or pull-down button is left aligned (a plain button's is centered). Not
     // documented. Evidence: black-box observation on macOS 10.14.4 (tier 2): -alignment is 0 and the rendered title
     // starts at the title area's left edge. Test: tests/appkit-popup-title-rect.m (test_quirk_popup_title_left_aligned)
@@ -544,13 +537,16 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 - (void) synchronizeTitleAndSelectedItem {
     NSMenuItem *item = [self _displayedItem];
     // With no items the title is the empty string rather than nil.
-    NSString *oldTitle = [[self title] retain];
+    NSAttributedString *oldAttr = [[self attributedTitle] retain];
 
-    [super setTitle: item != nil ? [item title] : @""];
+    if (item != nil && [item attributedTitle] != nil)
+        [super setAttributedTitle: [item attributedTitle]];
+    else
+        [super setTitle: item != nil ? ([item title] ?: @"") : @""];
     // The size of a pop-up button follows the title it shows.
-    if (![oldTitle isEqual: [self title]])
+    if (![oldAttr isEqualToAttributedString: [self attributedTitle]])
         [[self controlView] invalidateIntrinsicContentSize];
-    [oldTitle release];
+    [oldAttr release];
     // For a redraw of the control
     [(NSControl *) [self controlView] updateCell: self];
 }
@@ -775,14 +771,33 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 - (NSSize) cellSize {
     NSSize result = [super cellSize];
 
-    if (!NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown && [[self itemArray] count] > 0) {
+    BOOL usesMenu = NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu;
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown &&
+        (usesMenu ? [[self itemArray] count] > 0 : [self menuItem] != nil)) {
         CGFloat extra = 32;
 
         if ([self controlSize] == NSSmallControlSize)
             extra = 28;
         else if ([self controlSize] == NSMiniControlSize)
             extra = 33;
-        CGFloat fitted = ceil([self _widestItemWidthForPopUp] + extra);
+        CGFloat contentWidth;
+        if (usesMenu) {
+            contentWidth = [self _widestItemWidthForPopUp];
+        } else {
+            NSMenuItem *item = [self menuItem];
+            NSAttributedString *attr = [item attributedTitle];
+            if (attr != nil) {
+                contentWidth = [attr size].width;
+            } else {
+                NSFont *font = [self font];
+                NSDictionary *attributes = font != nil ? [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName] : nil;
+                contentWidth = [[item title] sizeWithAttributes: attributes].width;
+            }
+            NSImage *image = [item image];
+            if (image != nil)
+                contentWidth += [image size].width + 4;
+        }
+        CGFloat fitted = ceil(contentWidth + extra);
 
         result.width = MAX(result.width, fitted);
     } else if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown &&
@@ -1000,6 +1015,16 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 
 - (void) setDelegate: (id) delegate {
     objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate, delegate);
+}
+
+// Not in the public NSPopUpButtonCell documentation (GUESS: stored BOOL flag defaulting to NO).
+// SwiftUI's AppKitPopUpAdaptor sets it when creating a popup button cell (for example in Settings).
+- (BOOL) matchMenuItemImageSizeToPopUp {
+    return NS_EXTRA(NSPopUpButtonCell, self)->_matchMenuItemImageSizeToPopUp;
+}
+
+- (void) setMatchMenuItemImageSizeToPopUp: (BOOL) flag {
+    NS_EXTRA(NSPopUpButtonCell, self)->_matchMenuItemImageSizeToPopUp = flag ? YES : NO;
 }
 
 @end

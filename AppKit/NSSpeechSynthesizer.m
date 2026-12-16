@@ -23,6 +23,11 @@
 NSVoiceGenderName const NSVoiceGenderFemale = @"VoiceGenderFemale";
 NSVoiceGenderName const NSVoiceGenderMale = @"VoiceGenderMale";
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSVoiceGenderName const NSVoiceGenderNeuter = @"VoiceGenderNeuter";
+NSVoiceAttributeKey const NSVoiceIdentifier = @"VoiceIdentifier";
+NSVoiceAttributeKey const NSVoiceLanguage = @"VoiceLanguage";
+
 NSVoiceAttributeKey const NSVoiceName = @"VoiceName";
 NSVoiceAttributeKey const NSVoiceGender = @"VoiceGender";
 NSVoiceAttributeKey const NSVoiceDemoText = @"VoiceDemoText";

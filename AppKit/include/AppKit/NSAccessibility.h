@@ -32,6 +32,7 @@ APPKIT_EXPORT void NSAccessibilityRaiseBadArgumentException(id element,
 
 APPKIT_EXPORT NSString *NSAccessibilityActionDescription(NSAccessibilityActionName action);
 
+APPKIT_EXPORT BOOL NSAccessibilitySetMayContainProtectedContent(BOOL flag);
 APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(id element);
 APPKIT_EXPORT id NSAccessibilityUnignoredDescendant(id element);
 APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildren);

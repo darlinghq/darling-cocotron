@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSColor.h>
+#import <AppKit/NSWindow.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
@@ -692,6 +693,43 @@ NSWindowDepth NSBestDepth(NSColorSpaceName colorSpace, NSInteger bitsPerSample,
     }
 
     return best;
+}
+
+// The SDK header deprecates both in favour of +[NSWindow windowNumbersWithOptions:]. They cover the calling
+// application only (macOS 26.7.3, black box: with one and two windows ordered in, NSCountWindows is 1 and 2 while
+// the all-applications list is longer, and NSWindowList lists the same numbers as options 0, front to back).
+// Test: tests/appkit-public-functions-batch2.m
+void NSCountWindows(NSInteger *count) {
+    *count = [[NSWindow windowNumbersWithOptions: 0] count];
+}
+
+void NSWindowList(NSInteger size, NSInteger list[]) {
+    if (size <= 0 || list == NULL)
+        return;
+
+    NSArray *numbers = [NSWindow windowNumbersWithOptions: 0];
+    NSInteger i, n = MIN(size, (NSInteger) [numbers count]);
+
+    for (i = 0; i < n; i++)
+        list[i] = [[numbers objectAtIndex: i] integerValue];
+}
+
+// GUESS: the documentation does not state the result for NamedColorSpace
+// (one catalog colour) or for names it does not know; 1 and 0 respectively.
+NSInteger NSNumberOfColorComponents(NSColorSpaceName colorSpaceName) {
+    if ([colorSpaceName isEqualToString: NSCalibratedWhiteColorSpace] ||
+        [colorSpaceName isEqualToString: NSDeviceWhiteColorSpace] ||
+        [colorSpaceName isEqualToString: NSCalibratedBlackColorSpace] ||
+        [colorSpaceName isEqualToString: NSDeviceBlackColorSpace] ||
+        [colorSpaceName isEqualToString: NSNamedColorSpace])
+        return 1;
+    if ([colorSpaceName isEqualToString: NSCalibratedRGBColorSpace] ||
+        [colorSpaceName isEqualToString: NSDeviceRGBColorSpace])
+        return 3;
+    if ([colorSpaceName isEqualToString: NSDeviceCMYKColorSpace])
+        return 4;
+
+    return 0;
 }
 
 void NSBeep(void) {

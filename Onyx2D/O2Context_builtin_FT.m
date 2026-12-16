@@ -245,7 +245,6 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         FT_Face face = [font face];
 
         NSUInteger i;
-        FT_Error ftError;
 
         if (face == NULL) {
             NSLog(@"face is NULL");
@@ -255,9 +254,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
             return;
         }
 
-        if ((ftError =
-                     FT_Set_Char_Size(face, 0, fontSize.height * 64, 72.0, 72.0))) {
-            NSLog(@"FT_Set_Char_Size returned %d", ftError);
+        if (!(fontSize.height > 0 && isfinite(fontSize.height))) {
             O2PaintRelease(paint);
             O2SurfaceUnlock(_surface);
             free(defaultAdvances);
@@ -315,19 +312,21 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
             NSInteger originY = (NSInteger) floor(point.y + 0.5);
 
             // Invisible text only advances the text position, as when text is measured.
+            BOOL ownedGlyph = NO;
             O2FreeTypeCachedGlyph *cached = invisible ? nil :
-                    [font rasterizeGlyph: glyphs[i]
-                               pointSize: fontSize.height
-                                  matrix: matrix
-                                 options: antialias ? O2FreeTypeGlyphAntialiased : 0
-                               smoothing: smoothing
-                           subpixelIndex: subpixelIndex
-                           subpixelSteps: (unsigned) steps];
+                    O2FontFreeTypeRasterizeGlyphLocked(
+                            font, glyphs[i], fontSize.height, matrix,
+                            antialias ? O2FreeTypeGlyphAntialiased : 0,
+                            smoothing, subpixelIndex, (unsigned) steps,
+                            &ownedGlyph);
 
-            if (cached != nil)
+            if (cached != nil) {
                 renderFreeTypeBitmap(self, _surface, &cached->bitmap,
                                      originX + cached->left,
                                      originY - cached->top, paint);
+                if (ownedGlyph)
+                    [cached release];
+            }
 
             if (advances != NULL) {
                 // Advances are in text space, so only the linear part of Trm
