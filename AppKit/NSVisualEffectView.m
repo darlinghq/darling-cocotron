@@ -54,3 +54,16 @@
 }
 
 @end
+
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: 2 for an NSVisualEffectView with the sidebar material or within-window blending,
+// 1 for plain views, labels and window content views. Other effect views were not probed (GUESS: 1).
+NSInteger NSViewGetEffectiveVibrantBlendingStyle(NSView *view) {
+    if ([view isKindOfClass: [NSVisualEffectView class]]) {
+        NSVisualEffectView *v = (NSVisualEffectView *)view;
+        if (v.material == NSVisualEffectMaterialSidebar || v.blendingMode == NSVisualEffectBlendingModeWithinWindow)
+            return 2;
+    }
+    return 1;
+}

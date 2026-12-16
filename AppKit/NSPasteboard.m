@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreFoundation/CFPasteboard_Private.h>
 #import <objc/runtime.h>
 #include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 // The pasteboard types. The UTI names are what macOS uses for NSPasteboardTypeXxx; the older
 // NSXxxPboardType names are the 10.0 - 10.5 strings (see NSPasteboardAliases.h).
@@ -1322,3 +1323,7 @@ static NSPasteboardType typedFileContentsType(NSString *extension) {
 NSPasteboardType const NSPasteboardTypeSound = @"com.apple.cocoa.pasteboard.sound";
 NSPasteboardType const NSPasteboardTypeTextFinderOptions = @"com.apple.cocoa.pasteboard.find-panel-search-options";
 NSPasteboardType const NSPasteboardTypeFindPanelSearchOptions = @"com.apple.cocoa.pasteboard.find-panel-search-options";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSPasteboardReadingSkipPromisesKey = @"NSPasteboardReadingSkipPromisesKey";
+NSString *const NSPasteboardURLReadingSecurityScopedFileURLsKey = @"NSPasteboardURLReadingSecurityScopedFileURLsKey";

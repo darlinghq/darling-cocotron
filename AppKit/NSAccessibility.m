@@ -6,6 +6,7 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
 #include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSAccessibilityChildrenAttribute =
         @"AXChildren";
@@ -1044,3 +1045,63 @@ NSString *const NSAccessibilityUnvisitedLinkSearchKey = @"AXUnvisitedLinkSearchK
 NSString *const NSAccessibilityVisitedAttribute = @"AXVisited";
 NSString *const NSAccessibilityVisitedLinkSearchKey = @"AXVisitedLinkSearchKey";
 NSString *const NSAccessibilityWebAreaRole = @"AXWebArea";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSAccessibilityAnimationOccurred = @"AXAnimationOccurredNotification";
+NSString *const NSAccessibilityAnimationTypeKey = @"AXAnimationTypeKey";
+NSString *const NSAccessibilityAnimationTypeShake = @"AXAnimationTypeShake";
+NSString *const NSAccessibilityAssistiveTechnologyFullKeyboardAccessIdentifier = @"NSAccessibilityAssistiveTechnologyFullKeyboardAccessIdentifier";
+NSString *const NSAccessibilityAssistiveTechnologyKey = @"NSAccessibilityAssistiveTechnologyKey";
+NSString *const NSAccessibilityAssistiveTechnologySwitchControlIdentifier = @"NSAccessibilityAssistiveTechnologySwitchControlIdentifier";
+NSString *const NSAccessibilityAssistiveTechnologyVoiceOverIdentifier = @"NSAccessibilityAssistiveTechnologyVoiceOverIdentifier";
+NSString *const NSAccessibilityAttributedUserInputLabelsAttribute = @"AXAttributedUserInputLabels";
+NSString *const NSAccessibilityAttributedValueForStringAttributeParameterizedAttribute = @"AXAttributedValueForStringAttribute";
+NSString *const NSAccessibilityAuditIssueBackgroundColorKey = @"AXAuditIssueBackgroundColor";
+NSString *const NSAccessibilityAuditIssueElementKey = @"AXAuditIssueElementKey";
+NSString *const NSAccessibilityAuditIssueElementRectKey = @"AXAuditIssueElementRectKey";
+NSString *const NSAccessibilityAuditIssueFontSizeKey = @"AXAuditIssueFontSize";
+NSString *const NSAccessibilityAuditIssueForegroundColorKey = @"AXAuditIssueForegroundColor";
+NSString *const NSAccessibilityAuditIssuesAttribute = @"AXAuditIssues";
+NSString *const NSAccessibilityAuditIssueTypeKey = @"AXAuditIssueTypeKey";
+NSString *const NSAccessibilityBrailleMapAttribute = @"AXBrailleMap";
+NSString *const NSAccessibilityBrailleRendererElementFrameAttribute = @"AXBrailleRendererElementFrame";
+NSString *const NSAccessibilityChartDescriptorAttribute = @"AXAudiograph";
+NSString *const NSAccessibilityContainerTypeAttribute = @"AXContainerType";
+NSString *const NSAccessibilityContentSiblingAboveAttribute = @"AXContentSiblingAbove";
+NSString *const NSAccessibilityContentSiblingBelowAttribute = @"AXContentSiblingBelow";
+NSString *const NSAccessibilityContentSizeAttribute = @"AXContentSize";
+NSString *const _NSAccessibilityCustomActionsAttribute = @"AXCustomActions";
+NSString *const NSAccessibilityCustomContentAttribute = @"AXCustomContent";
+NSString *const NSAccessibilityCustomRotorsAttribute = @"AXCustomRotors";
+NSString *const NSAccessibilityFirstContentSiblingAttribute = @"AXFirstContentSibling";
+NSString *const _NSAccessibilityFrameAttribute = @"AXFrame";
+NSString *const NSAccessibilityFullScreenAttribute = @"AXFullScreen";
+NSString *const NSAccessibilityFunctionRowTopLevelElementRole = @"AXFunctionRowTopLevelElement";
+NSString *const NSAccessibilityIsAccessibilityElementAttribute = @"AXIsElement";
+NSString *const NSAccessibilityLastContentSiblingAttribute = @"AXLastContentSibling";
+NSString *const NSAccessibilityNextContentSiblingAttribute = @"AXNextContentSibling";
+NSString *const NSAccessibilityPasscodeBoxSubrole = @"AXPasscodeBox";
+NSString *const NSAccessibilityPreviousContentSiblingAttribute = @"AXPreviousContentSibling";
+NSString *const NSAccessibilityReplacementRangeKey = @"AXReplacementRange";
+NSString *const NSAccessibilityReplacementTextKey = @"AXReplacementText";
+NSString *const NSAccessibilityReplaceRangeWithTextParameterizedAttribute = @"AXReplaceRangeWithText";
+NSString *const NSAccessibilityScreenChangedKey = @"AXScreenChanged";
+NSString *const NSAccessibilityScrollDownByPageAction = @"AXScrollDownByPage";
+NSString *const NSAccessibilityScrollLeftByPageAction = @"AXScrollLeftByPage";
+NSString *const NSAccessibilityScrollRightByPageAction = @"AXScrollRightByPage";
+NSString *const NSAccessibilityScrollToShowDescendantParameterizedAttributeAction = @"AXScrollToShowDescendant";
+NSString *const NSAccessibilityScrollUpByPageAction = @"AXScrollUpByPage";
+NSString *const NSAccessibilityScrubberItemRole = @"AXScrubberItem";
+NSString *const NSAccessibilityScrubberRole = @"AXScrubber";
+NSString *const NSAccessibilitySectionDescriptionKey = @"SectionDescription";
+NSString *const NSAccessibilitySectionsAttribute = @"AXSections";
+NSString *const NSAccessibilityTableCellTextAttribute = @"AXTextTableCell";
+NSString *const NSAccessibilityTableCellTextAttributeColKey = @"AXCol";
+NSString *const NSAccessibilityTableCellTextAttributeRowKey = @"AXRow";
+NSString *const NSAccessibilityTableTextAttribute = @"AXTextTable";
+NSString *const NSAccessibilityUserInputLabelsAttribute = @"AXUserInputLabels";
+// Darling has no protected-content support, so no element can be marked.
+// GUESS: YES (the documented success value); the flag is accepted and ignored.
+BOOL NSAccessibilitySetMayContainProtectedContent(BOOL flag) {
+    return YES;
+}

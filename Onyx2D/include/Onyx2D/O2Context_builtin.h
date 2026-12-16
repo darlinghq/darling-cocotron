@@ -107,13 +107,16 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask,
     int *_rowEdgeEnd;
     int _rowEdgeEndCount;
 
+    // Rasterizer scanline buffers, allocated lazily on the first fill that
+    // needs them and sized to the fill's active width and sample count.
     int *_winding;
+    size_t _windingCount;
     // The winding that edges add, in a row, to a pixel and to every pixel to its
-    // right: numSamples values per pixel, like _winding. Allocated by the first
-    // fill that needs more than _windingCarryCount values.
+    // right: numSamples values per pixel, like _winding.
     int *_windingCarry;
     size_t _windingCarryCount;
     int *_increase;
+    size_t _increaseCount;
 
     int sampleSizeShift;
     int numSamples;

@@ -89,7 +89,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (id) copyWithZone: (NSZone *) zone {
-    return [self retain];
+    NSPropertyDescription *copy = [[[self class] allocWithZone: zone] init];
+    if (copy) {
+        copy->_entity = nil;
+        copy->_propertyName = [_propertyName copyWithZone: zone];
+        copy->_optional = _optional;
+        copy->_transient = _transient;
+        copy->_userInfo = [_userInfo copyWithZone: zone];
+        copy->_validationPredicates = [_validationPredicates copyWithZone: zone];
+        copy->_validationWarnings = [_validationWarnings copyWithZone: zone];
+    }
+    return copy;
 }
 
 - (NSEntityDescription *) entity {

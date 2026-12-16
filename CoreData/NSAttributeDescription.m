@@ -60,7 +60,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - copyWithZone: (NSZone *) zone {
-    return [self retain];
+    NSAttributeDescription *copy = [super copyWithZone: zone];
+    if (copy) {
+        copy->_attributeType = _attributeType;
+        copy->_valueClassName = [_valueClassName copyWithZone: zone];
+        copy->_defaultValue =
+                [_defaultValue respondsToSelector: @selector(copyWithZone:)]
+                        ? [_defaultValue copyWithZone: zone]
+                        : [_defaultValue retain];
+        copy->_valueTransformerName = [_valueTransformerName copyWithZone: zone];
+    }
+    return copy;
 }
 
 - (void) dealloc {

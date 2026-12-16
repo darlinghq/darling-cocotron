@@ -33,14 +33,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [self release];
         return nil;
     }
-    // Owned outright: a convenience constructor would also leave the stream (and the data or
-    // file it holds) in the autorelease pool until the pool drains, after the provider is gone.
-    _inputStream = [[NSInputStream alloc] initWithData: data];
-    [_inputStream open];
+    // _inputStream is opened lazily in -inputStream; bitmap/image providers rarely need a stream.
+    _inputStream = nil;
     _data = [data retain];
     _isDirectAccess = YES;
     _bytes = [data bytes];
     _length = [data length];
+    _wrapsExternalBytes = NO;
     return self;
 }
 
@@ -48,8 +47,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSData *data = [[NSData alloc] initWithBytesNoCopy: (void *) bytes
                                         length: length
                                   freeWhenDone: NO];
-    id result = [self initWithData: data];
+    O2DataProvider *result = [self initWithData: data];
     [data release];
+    if (result != nil)
+        result->_wrapsExternalBytes = YES;
     return result;
 }
 
@@ -137,8 +138,6 @@ O2DataProviderRef O2DataProviderCreateSequential(void *info, const O2DataProvide
     if (!_sequential || _data != nil)
         return;
     _data = [self _copySequentialContent];
-    _inputStream = [[NSInputStream alloc] initWithData: _data];
-    [_inputStream open];
     _isDirectAccess = YES;
     _bytes = [_data bytes];
     _length = [_data length];
@@ -172,11 +171,13 @@ CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
     // Every copy of a sequential provider's data is a fresh pass over the callbacks.
     if (self->_sequential)
         return (CFDataRef) [self _copySequentialContent];
-    if (self->_data != nil)
-        return (CFDataRef) [[NSData alloc] initWithBytes: [self->_data bytes]
-                                                length: [self->_data length]];
-    else
-        return (CFDataRef) [[NSData alloc] initWithContentsOfFile: self->_path];
+    if (self->_data != nil) {
+        if (self->_wrapsExternalBytes)
+            return (CFDataRef) [[NSData alloc] initWithBytes: [self->_data bytes]
+                                                    length: [self->_data length]];
+        return (CFDataRef) [self->_data copy];
+    }
+    return (CFDataRef) [[NSData alloc] initWithContentsOfFile: self->_path];
 }
 
 - (void) dealloc {
@@ -197,7 +198,14 @@ CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
 
 - (NSInputStream *) inputStream {
     [self _materialize];
-    return _inputStream;
+    @synchronized(self) {
+        if (_inputStream == nil && _data != nil) {
+            NSInputStream *stream = [[NSInputStream alloc] initWithData: _data];
+            [stream open];
+            _inputStream = stream;
+        }
+        return _inputStream;
+    }
 }
 
 - (BOOL) isDirectAccess {
@@ -222,6 +230,8 @@ CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
 
 - (void) rewind {
     [self _materialize];
+    if (_inputStream == nil)
+        return;
     NSNumber *number = [[NSNumber alloc] initWithInt: 0];
 
     [_inputStream setProperty: number forKey: NSStreamFileCurrentOffsetKey];

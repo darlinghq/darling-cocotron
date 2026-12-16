@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScreen.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 
 const NSNotificationName NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotification";
 const NSNotificationName NSMenuDidSendActionNotification = @"NSMenuDidSendActionNotification";
@@ -69,6 +70,7 @@ extern void _NSMenuTrackingEnd(id session);
 extern BOOL _NSMenuTrackingCancelRequested(id session);
 
 #import <AppKit/NSFont.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSApplication (ModalActionSearch)
 - (id) _searchForAction: (SEL) action window: (NSWindow *) window sender: (id) sender;
@@ -1068,6 +1070,22 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 - (void) _setHasPadding: (BOOL) hasPadding onEdge: (NSInteger) edge {
 }
 
+// Private AppKit menu plugin mask (macOS 26.1 probe P47, fitted to 8 set values + default):
+// defaults to all bits set, keeps low 2 bits; stored only. Test: tests/appkit-menu-private-plugin-types.m.
+static const char menuPluginTypesKey;
+
+- (NSUInteger) _menuPluginTypes {
+    NSNumber *stored = objc_getAssociatedObject(self, &menuPluginTypesKey);
+    return stored != nil ? [stored unsignedIntegerValue] : ~(NSUInteger)0;
+}
+
+- (void) _setMenuPluginTypes: (NSUInteger) types {
+    NSUInteger masked = (~(NSUInteger)3) | (types & (NSUInteger)3);
+    objc_setAssociatedObject(self, &menuPluginTypesKey,
+                             [NSNumber numberWithUnsignedInteger: masked],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 - (NSMenu *) _menuWithName: (NSString *) name {
     if ([NS_EXTRA(NSMenu, self)->_name isEqual: name])
         return self;
@@ -1163,3 +1181,12 @@ static NSMenuItem *shownItemOfGroup(NSArray *group, NSEventModifierFlags flags) 
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSMenuDidCloseNotification = @"NSMenuDidCloseNotification";
+NSString *const _NSMenuItemSelectedNotification = @"NSMenuItemSelectedNotification";
+NSString *const _NSMenuWillOpenNotification = @"NSMenuWillOpenNotification";
+NSString *const NSRecentDocumentsMenuName = @"NSRecentDocumentsMenu";
+NSString *const NSRevertDocumentMenuName = @"NSRevertDocumentMenuName";
+NSString *const NSServicesMenuName = @"NSServicesMenu";
+NSString *const NSShareDocumentMenuName = @"NSShareDocumentMenu";

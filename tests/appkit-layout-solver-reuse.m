@@ -216,7 +216,7 @@ int main(void) {
     CHECK(after.rebuilds - before.rebuilds == 0);
     CHECK(after.tierSolves - before.tierSolves == 2 * 4);
 
-    // The root's size is required input: the solver is made again, with the frames of a tree of that size.
+    // Root size changes also reuse the solver incrementally via rootSize replacement.
     NSArray *narrow = laidOut(1190, CellWidth, CellWidth);
     before = counts(tree->host);
     [tree->host setFrameSize: NSMakeSize(1190, HostHeight)];
@@ -227,7 +227,9 @@ int main(void) {
     CHECK(hasFrames(tree, start, "back to the first size"));
     after = counts(tree->host);
     STEP("size changes");
-    CHECK(after.rebuilds - before.rebuilds == 2);
+    CHECK(after.passes - before.passes == 2);
+    CHECK(after.rebuilds - before.rebuilds == 0);
+    CHECK(after.tierSolves - before.tierSolves == 2 * 5);
 
     [pool drain];
     if (failures) {

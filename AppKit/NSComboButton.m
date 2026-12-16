@@ -30,6 +30,11 @@ static const CGFloat kMenuSegmentWidth = 20.0;
 
 @implementation NSComboButton
 
+// See -[NSControl canBecomeKeyView].
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    return YES;
+}
+
 + (Class) cellClass
 {
     return [NSButtonCell class];

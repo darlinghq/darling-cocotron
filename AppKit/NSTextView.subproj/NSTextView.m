@@ -57,6 +57,7 @@
 #import "NSRulerMarker+NSTextExtensions.h"
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSOldSelectedCharacterRange = @"NSOldSelectedCharacterRange";
 NSString *const NSTouchBarItemIdentifierTextStyle =
@@ -67,6 +68,9 @@ NSString *const NSTouchBarItemIdentifierTextColorPicker =
         @"NSTouchBarItemIdentifierTextColorPicker";
 NSString *const NSTouchBarItemIdentifierTextList =
         @"NSTouchBarItemIdentifierTextList";
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSTouchBarItemIdentifierTextFormat =
+        @"NSTouchBarItemIdentifierTextFormat";
 
 @interface NSLayoutManager (NSLayoutManager_visualKeyboardMovement)
 - (NSRange) _softLineRangeForCharacterAtIndex: (NSUInteger) location;
@@ -89,6 +93,11 @@ NSString *const NSTouchBarItemIdentifierTextList =
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
 - (void) _updateTypingAttributes;
 - (void) _updateTextKit2ObjectsForReplacedContainer; // NSTextKit2.m
+// NSTextKit2.m: a view on a TextKit 2 stack that a client built (its container has a text layout manager).
+- (BOOL) _usesClientTextKit2Stack;
+- (void) _retainClientTextKit2Storage: (NSTextStorage *) storage;
+- (NSTextStorage *) _textStorageOfContainer: (NSTextContainer *) container;
+- (NSLayoutManager *) _clientTextKit2LayoutManager;
 - (void) _setDefaultSettings;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
@@ -303,8 +312,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 }
 
 - (void) _setTextStorage: (NSTextStorage *) storage {
-    if (storage == nil)
+    if (storage == nil && ![self _usesClientTextKit2Stack])
         return;
+    [self _retainClientTextKit2Storage: storage];
     // A view that owns its text network keeps owning it when the storage changes.
     if (NS_EXTRA(NSTextView, self)->_ownsTextStorage) {
         [storage retain];
@@ -492,7 +502,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
             retain];
     [self _setDefaultSettings];
 
-    [self _setTextStorage: [[container layoutManager] textStorage]];
+    [self _setTextStorage: [self _textStorageOfContainer: container]];
 
     [self setBoundsOrigin: NSMakePoint(-NS_EXTRA(NSTextView, self)->_textContainerInset.width,
                                        -NS_EXTRA(NSTextView, self)->_textContainerInset.height)];
@@ -570,6 +580,13 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     return [self drawsBackground] && [NS_EXTRA(NSTextView, self)->_backgroundColor alphaComponent] >= 1.0;
 }
 
+// Private, no argument (v16@0:8). Black-box observation on macOS 26.1 (tier 2, probe P41): implemented on NSTextView and
+// not on its superclasses; it sends the public -setNeedsLayout: with YES, once. Apple Notes sends it from a main-queue block.
+// Test: tests/appkit-textview-private-set-needs-layout.m
+- (void) _setNeedsLayout {
+    [self setNeedsLayout: YES];
+}
+
 - (BOOL) acceptsFirstResponder {
     return YES;
 }
@@ -614,7 +631,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 }
 
 - (NSLayoutManager *) layoutManager {
-    return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager];
+    return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager] ?: [self _clientTextKit2LayoutManager];
 }
 
 - (NSTextStorage *) textStorage {
@@ -664,6 +681,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 - (void) setTextContainer: (NSTextContainer *) container {
     if (container != NS_EXTRA(NSTextView, self)->_textContainer) {
         container = [container retain];
+        // Darling's choice (not probed): the old container stops naming this view, so its stack no longer reaches it.
+        if ([NS_EXTRA(NSTextView, self)->_textContainer textView] == self)
+            [NS_EXTRA(NSTextView, self)->_textContainer setTextView: nil];
         [NS_EXTRA(NSTextView, self)->_textContainer release];
         NS_EXTRA(NSTextView, self)->_textContainer = container;
 
@@ -2527,7 +2547,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (NSString *) string {
-    return [NS_EXTRA(NSTextView, self)->_textStorage string];
+    NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
+    return string != nil ? string : @"";
 }
 
 - (NSData *) RTFFromRange: (NSRange) range {
@@ -2714,12 +2735,38 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
                         autorelease];
         [style setAlignment: NS_EXTRA(NSTextView, self)->_textAlignment];
+        NSTextStorage *storage = [self textStorage];
+        NSUInteger length = [storage length];
+        NSParagraphStyle *existingStyle = nil;
+        NSArray *writingDirection = nil;
+        if (length > 0) {
+            NSRange sel = [self selectedRange];
+            NSUInteger index = (sel.location == NSNotFound) ? 0 : sel.location;
+            if (index > 0 && sel.length == 0)
+                index--;
+            if (index >= length)
+                index = length - 1;
+            existingStyle = [storage attribute: NSParagraphStyleAttributeName
+                                       atIndex: index
+                                effectiveRange: NULL];
+            writingDirection = [storage attribute: NSWritingDirectionAttributeName
+                                          atIndex: index
+                                   effectiveRange: NULL];
+        } else {
+            NSDictionary *current = [self typingAttributes];
+            existingStyle = [current objectForKey: NSParagraphStyleAttributeName];
+            writingDirection = [current objectForKey: NSWritingDirectionAttributeName];
+        }
+        if (existingStyle != nil)
+            [style setBaseWritingDirection: [existingStyle baseWritingDirection]];
         NSFont *font = NS_EXTRA(NSTextView, self)->_font ?: [NSFont userFontOfSize: 0];
         NSMutableDictionary *attributes =
                 [NSMutableDictionary dictionaryWithObject: style
                                                    forKey: NSParagraphStyleAttributeName];
         if (font != nil)
             [attributes setObject: font forKey: NSFontAttributeName];
+        if (writingDirection != nil)
+            [attributes setObject: writingDirection forKey: NSWritingDirectionAttributeName];
         if ([attributes isEqualToDictionary: [self typingAttributes]] == NO) {
             [self setTypingAttributes: attributes];
         }
@@ -2824,6 +2871,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                useTypingAttributes: (BOOL) useTypingAttributes
             allowsTypingCoalescing: (BOOL) allowsTypingCoalescing
 {
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        if (!NS_EXTRA(NSTextView, self)->_updatingMarkedText)
+            [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
+
     if (range.location == NSNotFound || range.location > [NS_EXTRA(NSTextView, self)->_textStorage length])
         range = NSMakeRange([NS_EXTRA(NSTextView, self)->_textStorage length], 0);
     if (range.location + range.length > [NS_EXTRA(NSTextView, self)->_textStorage length])
@@ -3478,6 +3532,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (NS_EXTRA(NSTextView, self)->_rangeForUserCompletion.location != NSNotFound) {
         [self endUserCompletion];
     }
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
     // object can be either a string or an attributed string
     // Both will be inserted using the current typing attributes
     NSString *replacementString = object;
@@ -3508,6 +3567,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 - (void) insertText: (id) object replacementRange: (NSRange) replacementRange {
     if (![self isEditable])
         return;
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
     if (replacementRange.location == NSNotFound) {
         [self insertText: object];
         return;
@@ -3592,9 +3656,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (![self isEditable])
         return;
 
+    NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+    if (storage == nil) {
+        [self _clearMarkedText];
+        return;
+    }
     NSString *plain = [string isKindOfClass: [NSAttributedString class]]
             ? [string string] : (NSString *) string;
-    NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
     NSUInteger length = [storage length];
     BOOL hadMarked = NS_EXTRA(NSTextView, self)->_hasMarkedText;
     NSRange target;
@@ -5378,6 +5446,8 @@ enum {
         selection.location <= NSMaxRange(range)) {
         NSMutableDictionary *attributes =
                 [[[self typingAttributes] mutableCopy] autorelease];
+        if (attributes == nil)
+            attributes = [NSMutableDictionary dictionary];
         NSParagraphStyle *style =
                 [attributes objectForKey: NSParagraphStyleAttributeName];
         NSMutableParagraphStyle *changed =
@@ -5439,3 +5509,13 @@ enum {
 
 @end
 
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSTextFormattingViewControllerFontAttributesBoldComponentKey = @"_NSTextFormattingViewControllerFontAttributesBoldComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesItalicComponentKey = @"_NSTextFormattingViewControllerFontAttributesItalicComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesStrikethroughComponentKey = @"_NSTextFormattingViewControllerFontAttributesStrikethroughComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesUnderlineComponentKey = @"_NSTextFormattingViewControllerFontAttributesUnderlineComponent";
+NSString *const _NSTextFormattingViewControllerFontPickerComponentKey = @"_NSTextFormattingViewControllerFontPickerComponent";
+NSString *const _NSTextFormattingViewControllerFontPointSizeComponentKey = @"_NSTextFormattingViewControllerFontPointSizeComponent";
+NSString *const _NSTextFormattingViewControllerLineHeightComponentKey = @"_NSTextFormattingViewControllerLineHeightComponent";
+NSString *const _NSTextFormattingViewControllerTextAlignmentAndJustificationComponentKey = @"_NSTextFormattingViewControllerTextAlignmentAndJustificationComponent";
+NSString *const _NSTextFormattingViewControllerTextColorComponentKey = @"_NSTextFormattingViewControllerTextColorComponent";

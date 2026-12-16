@@ -24,6 +24,8 @@ Typedefs:
   SwiftName: NSApplication.AboutPanelOptionKey
 - Name: NSFontTextStyle
   SwiftName: NSFont.TextStyle
+- Name: NSFontTextStyleOptionKey
+  SwiftName: NSFont.TextStyleOptionKey
 - Name: NSPrintInfoAttributeKey
   SwiftName: NSPrintInfo.AttributeKey
 - Name: NSAnimationProgress

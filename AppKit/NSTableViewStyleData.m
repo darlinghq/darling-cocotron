@@ -81,11 +81,13 @@ typedef NS_ENUM(NSInteger, NSTableViewEffectiveStyle) {
 @synthesize wantsSolariumAppearance = _wantsSolariumAppearance;
 
 + (instancetype) defaultStyleData {
+    // No dispatch_once: the ppc slice has no Blocks.
     static NSTableViewStyleData *defaultData;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        defaultData = [[NSTableViewStyleData alloc] initWithEffectiveStyle: NSTableViewEffectiveStyleInset];
-    });
+    @synchronized([NSTableViewStyleData class]) {
+        if (defaultData == nil) {
+            defaultData = [[NSTableViewStyleData alloc] initWithEffectiveStyle: NSTableViewEffectiveStyleInset];
+        }
+    }
     return defaultData;
 }
 
