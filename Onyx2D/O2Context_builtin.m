@@ -1055,6 +1055,91 @@ createImageToSurfaceTransform(O2ImageRef image, O2Rect rect,
     return result;
 }
 
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+static const uint8_t kO2SwapTbl[16] = {
+    2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15
+};
+#endif
+
+ONYX2D_STATIC_INLINE void O2BlendPixelSpan_PRE(const uint32_t *from,
+                                                uint32_t *to,
+                                                int count,
+                                                BOOL swap)
+{
+    int i = 0;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+    static const uint8_t alphaBcast[16] = {
+        3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15
+    };
+    uint8x16_t vswap = vld1q_u8(kO2SwapTbl);
+    uint8x16_t valphaBcast = vld1q_u8(alphaBcast);
+    uint16x8_t vhalf = vdupq_n_u16(0x80u);
+    uint8x16_t v255 = vdupq_n_u8(255);
+
+    for (; i + 4 <= count; i += 4) {
+        uint8x16_t raw = vld1q_u8((const uint8_t *)(from + i));
+        uint8x16_t s8 = swap ? vqtbl1q_u8(raw, vswap) : raw;
+        uint32x4_t s32 = vreinterpretq_u32_u8(s8);
+        if (vmaxvq_u32(s32) == 0)
+            continue;
+        if (vminvq_u32(s32) >= 0xFF000000u) {
+            vst1q_u8((uint8_t *)(to + i), s8);
+            continue;
+        }
+        uint8x16_t a8 = vqtbl1q_u8(s8, valphaBcast);
+        if (vmaxvq_u8(vcgtq_u8(s8, a8)) != 0) {
+            for (int j = 0; j < 4; j++) {
+                uint32_t pixel = from[i + j];
+                if (swap)
+                    pixel = (pixel & 0xFF00FF00u) | ((pixel & 0xFFu) << 16) |
+                            ((pixel >> 16) & 0xFFu);
+                uint32_t a = pixel >> 24;
+                if (a == 255) {
+                    to[i + j] = pixel;
+                    continue;
+                }
+                if (pixel == 0)
+                    continue;
+                uint32_t under = to[i + j], keep = 255 - a;
+                uint32_t rb = (under & 0x00FF00FFu) * keep + 0x00800080u;
+                rb = ((rb + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
+                uint32_t ag = ((under >> 8) & 0x00FF00FFu) * keep + 0x00800080u;
+                ag = (ag + ((ag >> 8) & 0x00FF00FFu)) & 0xFF00FF00u;
+                to[i + j] = pixel + rb + ag;
+            }
+            continue;
+        }
+        uint8x16_t keep8 = vsubq_u8(v255, a8);
+        uint8x16_t d8 = vld1q_u8((const uint8_t *)(to + i));
+        uint16x8_t lo = vmlal_u8(vhalf, vget_low_u8(d8), vget_low_u8(keep8));
+        uint16x8_t hi = vmlal_u8(vhalf, vget_high_u8(d8), vget_high_u8(keep8));
+        uint8x8_t sl = vshrn_n_u16(vaddq_u16(lo, vshrq_n_u16(lo, 8)), 8);
+        uint8x8_t sh = vshrn_n_u16(vaddq_u16(hi, vshrq_n_u16(hi, 8)), 8);
+        vst1q_u8((uint8_t *)(to + i), vqaddq_u8(s8, vcombine_u8(sl, sh)));
+    }
+#endif
+    for (; i < count; i++) {
+        uint32_t pixel = from[i];
+        if (swap)
+            pixel = (pixel & 0xFF00FF00u) | ((pixel & 0xFFu) << 16) |
+                    ((pixel >> 16) & 0xFFu);
+        uint32_t a = pixel >> 24;
+        if (a == 255) {
+            to[i] = pixel;
+            continue;
+        }
+        if (pixel == 0)
+            continue;
+        /* Premultiplied source over: each channel s + d * (1 - a). */
+        uint32_t under = to[i], keep = 255 - a;
+        uint32_t rb = (under & 0x00FF00FFu) * keep + 0x00800080u;
+        rb = ((rb + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
+        uint32_t ag = ((under >> 8) & 0x00FF00FFu) * keep + 0x00800080u;
+        ag = (ag + ((ag >> 8) & 0x00FF00FFu)) & 0xFF00FF00u;
+        to[i] = pixel + rb + ag;
+    }
+}
+
 /* An image drawn pixel for pixel (moved by whole pixels, perhaps flipped)
    and clipped to a rectangle, as a GL frame or a window's contents are: its
    rows are copied, not resampled and blended a pixel at a time. Images in
@@ -1143,51 +1228,59 @@ ONYX2D_STATIC BOOL drawImagePixelForPixel(O2Context_builtin *self,
     BOOL blend = !opaque && gState->_blendMode == kO2BlendModeNormal;
     int count = x1 - x0;
 
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+    uint8x16_t vswap = vld1q_u8(kO2SwapTbl);
+    uint8x16_t vopaqueMask = vreinterpretq_u8_u32(vdupq_n_u32(0xFF000000u));
+#endif
+
     for (int y = y0; y < y1; y++) {
         int row = flipped ? ty - y - 1 : y - ty;
         const uint32_t *from =
                 (const uint32_t *) (bytes + row * bytesPerRow) + (x0 - tx);
         uint32_t *to = (uint32_t *) (pixels + y * surfaceBytesPerRow) + x0;
 
-        /* One plain loop per case, so the compiler can vectorize them. */
         if (!swap && !opaque && !blend)
-            memcpy(to, from, count * 4);
-        else if (!swap && opaque)
-            for (int i = 0; i < count; i++)
-                to[i] = from[i] | 0xFF000000;
-        else if (opaque)
-            for (int i = 0; i < count; i++) {
-                uint32_t pixel = from[i];
-                to[i] = (pixel & 0x0000FF00) | ((pixel & 0xFF) << 16) |
-                        ((pixel >> 16) & 0xFF) | 0xFF000000;
+            memcpy(to, from, (size_t) count * 4);
+        else if (!swap && opaque) {
+            int i = 0;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+            for (; i + 4 <= count; i += 4)
+                vst1q_u8((uint8_t *)(to + i),
+                         vorrq_u8(vld1q_u8((const uint8_t *)(from + i)), vopaqueMask));
+#endif
+            for (; i < count; i++)
+                to[i] = from[i] | 0xFF000000u;
+        } else if (opaque) {
+            int i = 0;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+            for (; i + 4 <= count; i += 4) {
+                uint8x16_t b = vqtbl1q_u8(vld1q_u8((const uint8_t *)(from + i)), vswap);
+                vst1q_u8((uint8_t *)(to + i), vorrq_u8(b, vopaqueMask));
             }
-        else if (!blend)
-            for (int i = 0; i < count; i++) {
+#endif
+            for (; i < count; i++) {
                 uint32_t pixel = from[i];
-                to[i] = (pixel & 0xFF00FF00) | ((pixel & 0xFF) << 16) |
-                        ((pixel >> 16) & 0xFF);
+                to[i] = (pixel & 0x0000FF00u) | ((pixel & 0xFFu) << 16) |
+                        ((pixel >> 16) & 0xFFu) | 0xFF000000u;
             }
-        else
-            for (int i = 0; i < count; i++) {
+        } else if (!blend) {
+            int i = 0;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+            for (; i + 4 <= count; i += 4) {
+                uint8x16_t b = vqtbl1q_u8(vld1q_u8((const uint8_t *)(from + i)), vswap);
+                vst1q_u8((uint8_t *)(to + i), b);
+            }
+#endif
+            for (; i < count; i++) {
                 uint32_t pixel = from[i];
-                if (swap)
-                    pixel = (pixel & 0xFF00FF00) | ((pixel & 0xFF) << 16) |
-                            ((pixel >> 16) & 0xFF);
-                uint32_t a = pixel >> 24;
-                if (a == 255) {
-                    to[i] = pixel;
-                    continue;
-                }
-                if (pixel == 0)
-                    continue;
-                /* Premultiplied source over: each channel s + d * (1 - a). */
-                uint32_t under = to[i], keep = 255 - a;
-                uint32_t rb = (under & 0x00FF00FF) * keep + 0x00800080;
-                rb = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
-                uint32_t ag = ((under >> 8) & 0x00FF00FF) * keep + 0x00800080;
-                ag = (ag + ((ag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
-                to[i] = pixel + rb + ag;
+                to[i] = (pixel & 0xFF00FF00u) | ((pixel & 0xFFu) << 16) |
+                        ((pixel >> 16) & 0xFFu);
             }
+        } else if (swap) {
+            O2BlendPixelSpan_PRE(from, to, count, YES);
+        } else {
+            O2BlendPixelSpan_PRE(from, to, count, NO);
+        }
     }
     return YES;
 }
