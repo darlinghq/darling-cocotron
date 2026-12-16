@@ -15,9 +15,7 @@
 // GUESS: the coder key is not observable from the Swift API (X28 only shows the Codable keys).
 static NSString *const NSAdaptiveImageGlyphImageContentKey = @"NSAdaptiveImageGlyphImageContent";
 
-@implementation NSAdaptiveImageGlyph {
-    NSData *_imageContent;
-}
+@implementation NSAdaptiveImageGlyph
 
 + (BOOL)supportsSecureCoding
 {

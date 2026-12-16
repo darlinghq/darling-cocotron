@@ -12,7 +12,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NSAdaptiveImageGlyph : NSObject <NSCopying, NSSecureCoding, CTAdaptiveImageProviding>
+@interface NSAdaptiveImageGlyph : NSObject <NSCopying, NSSecureCoding, CTAdaptiveImageProviding> {
+@private
+    // In the interface: the i386 and ppc slices (legacy Objective-C ABI) cannot take instance variables from the implementation.
+    NSData *_imageContent;
+}
 
 - (instancetype)initWithImageContent:(NSData *)imageContent NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
