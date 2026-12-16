@@ -281,6 +281,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryAccessibilityXXXL;
 
 // Draws the underline and the strikethrough of the run's glyphs in `range` (a zero length means the rest of the run, as
 // for CTRunDraw), not the glyphs. The shape is that of CTRunDraw; it was observed as (run, context, {0,0}) in calls made
-// by Xcode. The lines come from the run's attributes: kCTUnderlineStyleAttributeName ("NSUnderline"), "NSUnderlineColor",
+// by Xcode. The lines come from the run's attributes: kCTUnderlineStyleAttributeName ("NSUnderline"),
+// kCTUnderlineColorAttributeName ("CTUnderlineColor") / "NSUnderlineColor",
 // "NSStrikethrough" and "NSStrikethroughColor", with the NSUnderlineStyle values (see CTStringAttributes.h).
 CORETEXT_EXPORT void CTRunDrawDecorations(CTRunRef run, CGContextRef context, CFRange range);
