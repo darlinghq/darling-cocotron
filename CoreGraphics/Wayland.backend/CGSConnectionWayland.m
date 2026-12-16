@@ -2137,6 +2137,26 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return CGPointMake(origin.x + point.x - bounds.origin.x, origin.y + point.y - bounds.origin.y);
 }
 
+- (void) setSubsurfaceDragWindow: (CGSWindowWayland *) window {
+    _subsurfaceDragWindow = window;
+}
+
+- (BOOL) endSubsurfaceDrag {
+    CGSWindowWayland *window = _subsurfaceDragWindow;
+    if (window == nil)
+        return NO;
+    [window endSubsurfaceDrag];
+    return YES;
+}
+
+- (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point {
+    return _subsurfaceDragWindow != nil && [_subsurfaceDragWindow continueSubsurfaceDragToPoint: point];
+}
+
+- (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus {
+    return [[self toplevelForSurface: focus] keyboardTargetSurfaceForFocus: focus] ?: focus;
+}
+
 - (BOOL) isDisplayOverlayNativeWindow: (void *) nativeWindow {
     return [self isDisplayOverlaySurface: (struct wl_proxy *) nativeWindow];
 }

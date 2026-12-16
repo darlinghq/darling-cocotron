@@ -33,6 +33,7 @@ typedef enum {
     WaylandSurfaceRoleToplevel,
     WaylandSurfaceRolePopup,
     WaylandSurfaceRoleLayer,
+    WaylandSurfaceRoleSubsurface,
 } WaylandSurfaceRole;
 
 // A top-level window: an xdg_toplevel whose content is Onyx2D's CPU rendering,
@@ -64,6 +65,9 @@ typedef enum {
     struct wl_proxy *_surface;
     // The role of _surface (see -prepareSurfaceForRole:): a wl_surface keeps its role for life.
     WaylandSurfaceRole _surfaceRole;
+    // The window this one is attached to as a subsurface (retained), nil when it is a toplevel of its own.
+    WaylandWindow *_subsurfaceOwner;
+    BOOL _pendingSubsurfaceMoved;
     struct wl_proxy *_xdgSurface;
     struct wl_proxy *_toplevel;
     // The menu bar, when the compositor has wlr-layer-shell: it has this role instead of the xdg ones.

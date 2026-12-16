@@ -420,6 +420,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [self presentSurfaceHidden];
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
     destroyProxy(&_decoration, WP_TOPLEVEL_DECORATION_DESTROY);
+    [self leaveSubsurfaceRole];
     destroyProxy(&_plasmaSurface, WP_PLASMA_SURFACE_DESTROY);
     _uiPositionSent = NO;
     destroyProxy(&_toplevel, WP_TOPLEVEL_DESTROY);
@@ -516,6 +517,285 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_TASKBAR, NULL, 0, skip);
     if (_waylandConnection->_plasmaShellVersion >= 5)
         WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_SWITCHER, NULL, 0, skip);
+}
+
+#pragma mark - Windows attached to their owner
+
+// QUIRK-free by design: this follows what the compositor advertises, never the application. A compositor that gives
+// clients no way to place a toplevel leaves exact placement to what a client can say relative to one of its own
+// surfaces, and the windows macOS defines as belonging to another window (child windows, sheets, drawers, floating
+// panels) are shown that way. KDE's plasma shell places any window, so there they stay toplevels.
+- (BOOL) canShowAsSubsurfaceOf: (CGSWindow *) owner {
+    if (!_ui || ![owner isKindOfClass: [CGSWindowWayland class]] || owner == self)
+        return NO;
+    CGSWindowWayland *parent = (CGSWindowWayland *) owner;
+    if (!parent->_shown || (parent->_role != CGSWaylandRoleToplevel && parent->_role != CGSWaylandRoleSubsurface))
+        return NO;
+    if (_waylandConnection->_subcompositor == NULL || _waylandConnection->_plasmaShell != NULL)
+        return NO;
+    // A window must not be attached to a window that is attached to it.
+    int depth = 0;
+    for (CGSWindowWayland *up = parent; up != nil && depth < 16; up = up->_subsurfaceParent, depth++)
+        if (up == self)
+            return NO;
+    return YES;
+}
+
+- (CGSWindowWayland *) subsurfaceParent {
+    return _role == CGSWaylandRoleSubsurface ? _subsurfaceParent : nil;
+}
+
+// Where the window's surface (its content and the frame the client draws around it) is in its owner's surface: the
+// frames are in the UI layer's space, y up, and the surfaces start at the top left corner of their frames.
+- (CGPoint) subsurfaceOffsetInParent {
+    CGSWindowWayland *parent = _subsurfaceParent;
+    CGPoint parentOffset = parent->_uiContentOffset;
+    CGFloat x = (_uiFrame.origin.x - _uiContentOffset.x) - (parent->_uiFrame.origin.x - parentOffset.x);
+    CGFloat y = (CGRectGetMaxY(parent->_uiFrame) + parentOffset.y) - (CGRectGetMaxY(_uiFrame) + _uiContentOffset.y);
+    return CGPointMake(floor(x), floor(y));
+}
+
+- (void) createUISubsurfaceRole {
+    CGSWindowWayland *parent = (CGSWindowWayland *) _uiHints.transientFor;
+    union wl_argument args[3] = {{.o = NULL}, {.o = (struct wl_object *) _surface},
+                                 {.o = (struct wl_object *) parent->_surface}};
+    _subsurface = [_waylandConnection createObject: _waylandConnection->_subcompositor
+                                            opcode: WP_SUBCOMPOSITOR_GET_SUBSURFACE
+                                         interface: &wl_subsurface_interface
+                                         arguments: args
+                                              kind: CGSWaylandObjectNone
+                                            object: nil];
+    if (_subsurface == NULL)
+        return;
+    _subsurfaceParent = [parent retain];
+    _role = CGSWaylandRoleSubsurface;
+    // Its contents do not wait for the owner's commits; only its place does.
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_DESYNC, NULL, 0, (union wl_argument[1]) {{.o = NULL}});
+    _subsurfaceOffset = [self subsurfaceOffsetInParent];
+    union wl_argument position[2] = {{.i = (int32_t) _subsurfaceOffset.x}, {.i = (int32_t) _subsurfaceOffset.y}};
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self commitSubsurfaceParent];
+}
+
+// The owner's commit is what applies a subsurface's position and stacking.
+- (void) commitSubsurfaceParent {
+    if (_subsurfaceParent == nil || _subsurfaceParent->_surface == NULL)
+        return;
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_subsurfaceParent->_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+}
+
+- (void) updateSubsurfacePosition {
+    if (_role != CGSWaylandRoleSubsurface || _subsurface == NULL)
+        return;
+    CGPoint offset = [self subsurfaceOffsetInParent];
+    if (CGPointEqualToPoint(offset, _subsurfaceOffset))
+        return;
+    _subsurfaceOffset = offset;
+    union wl_argument position[2] = {{.i = (int32_t) offset.x}, {.i = (int32_t) offset.y}};
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self commitSubsurfaceParent];
+    [_waylandConnection flush];
+}
+
+// The windows attached to this one follow a change of where its surface starts.
+- (void) updateSubsurfaceChildren {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows)
+        if ([window isKindOfClass: [CGSWindowWayland class]] && window->_role == CGSWaylandRoleSubsurface &&
+            window->_subsurfaceParent == self)
+            [window updateSubsurfacePosition];
+    [windows release];
+}
+
+// The window's role as a subsurface ends (the window is hidden, or its owner went): the keys go back to the root of the
+// tree it was in and the subsurface is destroyed, which unmaps the window.
+- (void) leaveSubsurfaceRole {
+    if (_keySubsurface != nil) {
+        CGSWindowWayland *key = _keySubsurface;
+        _keySubsurface = nil;
+        [key setSubsurfaceActivated: NO];
+    }
+    if (_role != CGSWaylandRoleSubsurface && _subsurface == NULL)
+        return;
+    CGSWindowWayland *root = _subsurfaceParent;
+    while (root != nil && root->_role == CGSWaylandRoleSubsurface)
+        root = root->_subsurfaceParent;
+    BOOL hadKeys = root != nil && root->_keySubsurface == self;
+    if (hadKeys)
+        root->_keySubsurface = nil;
+    if (_subsurfaceDragging)
+        [self endSubsurfaceDrag];
+    destroyProxy(&_subsurface, WP_SUBSURFACE_DESTROY);
+    [_subsurfaceParent release];
+    _subsurfaceParent = nil;
+    if (hadKeys)
+        [root restoreRootActivation];
+}
+
+// The restack of this window next to a sibling, for what a subsurface can say: above or below the window it is attached
+// to, or next to another window attached to the same one. The other cases are the process' own order only.
+- (void) placeSubsurfaceNextTo: (CGSWindowWayland *) sibling above: (BOOL) above {
+    if (_role != CGSWaylandRoleSubsurface || _subsurface == NULL || sibling == nil || sibling->_surface == NULL)
+        return;
+    BOOL related = sibling == _subsurfaceParent ||
+                   (sibling->_role == CGSWaylandRoleSubsurface && sibling->_subsurfaceParent == _subsurfaceParent);
+    if (!related)
+        return;
+    union wl_argument args[1] = {{.o = (struct wl_object *) sibling->_surface}};
+    WaylandMarshal(_subsurface, above ? WP_SUBSURFACE_PLACE_ABOVE : WP_SUBSURFACE_PLACE_BELOW, NULL, 0, args);
+    [self commitSubsurfaceParent];
+    [_waylandConnection flush];
+}
+
+#pragma mark Keys and activation of windows attached to their owner
+
+- (CGSWindowWayland *) subsurfaceRoot {
+    CGSWindowWayland *root = self;
+    int depth = 0;
+    while (root->_role == CGSWaylandRoleSubsurface && root->_subsurfaceParent != nil && depth++ < 16)
+        root = root->_subsurfaceParent;
+    return root;
+}
+
+// What a configure of the window system for a window with no configure sequence of its own says.
+- (void) postSubsurfaceConfigureActivated: (BOOL) activated {
+    CGSToplevelEvent event = {.kind = kCGSToplevelEventConfigured, .rect = CGRectNull};
+    memset(&_uiPending, 0, sizeof(_uiPending));
+    _uiPending.activated = activated;
+    _uiPending.popupX = (int32_t) _subsurfaceOffset.x;
+    _uiPending.popupY = (int32_t) _subsurfaceOffset.y;
+    event.configure = _uiPending;
+    event.configure.decorationReported = true;
+    event.configure.clientDecorated = true;
+    _uiConfigureUnapplied = YES;
+    [self postToplevelEvent: &event];
+    [self applyConfiguredState];
+}
+
+- (void) setSubsurfaceActivated: (BOOL) activated {
+    if (_role != CGSWaylandRoleSubsurface || activated == _uiActivated)
+        return;
+    [self postSubsurfaceConfigureActivated: activated];
+}
+
+// The root toplevel is reported with the compositor's activation again, after the window that had the keys let go of them.
+- (void) restoreRootActivation {
+    if (_role != CGSWaylandRoleToplevel)
+        return;
+    CGSToplevelEvent event = {.kind = kCGSToplevelEventConfigured, .rect = CGRectNull};
+    _uiPending = _lastConfigure;
+    _uiPending.activated = _rootActivated;
+    event.configure = _uiPending;
+    event.configure.answersDecorationRequest = false;
+    _uiConfigureUnapplied = YES;
+    [self postToplevelEvent: &event];
+    [self applyConfiguredState];
+}
+
+- (void) takeKeyboardAsSubsurfaceWindow: (BOOL) subsurface {
+    CGSWindowWayland *root = [self subsurfaceRoot];
+    if (root->_role != CGSWaylandRoleToplevel)
+        return;
+    CGSWindowWayland *previous = root->_keySubsurface;
+    if (subsurface && _role == CGSWaylandRoleSubsurface) {
+        if (previous == self)
+            return;
+        root->_keySubsurface = self;
+        if (previous != nil)
+            [previous setSubsurfaceActivated: NO];
+        else if (root->_rootActivated)
+            [root deactivateRootForSubsurface];
+        [self setSubsurfaceActivated: root->_rootActivated];
+    } else if (previous != nil) {
+        root->_keySubsurface = nil;
+        [previous setSubsurfaceActivated: NO];
+        [root restoreRootActivation];
+    }
+}
+
+// The root stays the compositor's active window, but the window attached to it has the keys.
+- (void) deactivateRootForSubsurface {
+    CGSToplevelEvent event = {.kind = kCGSToplevelEventConfigured, .rect = CGRectNull};
+    _uiPending = _lastConfigure;
+    _uiPending.activated = false;
+    event.configure = _uiPending;
+    event.configure.answersDecorationRequest = false;
+    _uiConfigureUnapplied = YES;
+    [self postToplevelEvent: &event];
+    [self applyConfiguredState];
+}
+
+- (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus {
+    CGSWindowWayland *key = _keySubsurface;
+    if (key != nil && key->_shown && key->_role == CGSWaylandRoleSubsurface && key->_surface != NULL)
+        return key->_surface;
+    return focus;
+}
+
+#pragma mark Moving a window attached to its owner
+
+// The press on the frame the client draws: the close button acts and the rest of the title bar takes hold of the window.
+// The edges do not resize it (the size is the application's). Every press and release on the frame is the frame's.
+- (BOOL) handleSubsurfaceDecorationButton: (uint32_t) button pressed: (BOOL) pressed atPoint: (CGPoint) point {
+    if (button != WP_BTN_LEFT)
+        return YES;
+    if (!pressed) {
+        [self endSubsurfaceDrag];
+        return YES;
+    }
+    // A press on the frame of a window makes it the one that has the keys.
+    [self takeKeyboardAsSubsurfaceWindow: YES];
+    const CGSToplevelDecorationLayout *layout = &_uiDecorationLayout;
+    CGFloat border = layout->border;
+    BOOL edge = point.y < border || point.y >= layout->size.height - border || point.x < border ||
+                point.x >= layout->size.width - border;
+    if (!edge && !CGRectIsNull(layout->closeButton) && CGRectContainsPoint(layout->closeButton, point)) {
+        CGSToplevelEvent event = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
+        [self postToplevelEvent: &event];
+    } else if (!edge && (CGRectIsNull(layout->miniaturizeButton) || !CGRectContainsPoint(layout->miniaturizeButton, point)) &&
+               (CGRectIsNull(layout->zoomButton) || !CGRectContainsPoint(layout->zoomButton, point))) {
+        _subsurfaceDragging = YES;
+        _subsurfaceGrab = CGPointMake(point.x + _subsurfaceOffset.x, point.y + _subsurfaceOffset.y);
+        _subsurfaceGrabOffset = _subsurfaceOffset;
+        [_waylandConnection setSubsurfaceDragWindow: self];
+    }
+    return YES;
+}
+
+- (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point {
+    if (!_subsurfaceDragging || _role != CGSWaylandRoleSubsurface)
+        return NO;
+    // The pointer's place in the owner's surface does not depend on where this window is.
+    CGPoint inParent = CGPointMake(point.x + _subsurfaceOffset.x, point.y + _subsurfaceOffset.y);
+    CGPoint offset = CGPointMake(floor(_subsurfaceGrabOffset.x + inParent.x - _subsurfaceGrab.x),
+                                 floor(_subsurfaceGrabOffset.y + inParent.y - _subsurfaceGrab.y));
+    if (CGPointEqualToPoint(offset, _subsurfaceOffset))
+        return YES;
+    // The frame follows, in the UI layer's space (y up), and the UI layer is told through a configure.
+    _uiFrame.origin.x += offset.x - _subsurfaceOffset.x;
+    _uiFrame.origin.y -= offset.y - _subsurfaceOffset.y;
+    _subsurfaceOffset = offset;
+    union wl_argument position[2] = {{.i = (int32_t) offset.x}, {.i = (int32_t) offset.y}};
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self commitSubsurfaceParent];
+    CGSToplevelEvent event = {.kind = kCGSToplevelEventConfigured, .rect = CGRectNull};
+    _uiPending.popupX = (int32_t) offset.x;
+    _uiPending.popupY = (int32_t) offset.y;
+    event.configure = _uiPending;
+    event.configure.decorationReported = true;
+    event.configure.clientDecorated = true;
+    event.configure.placementChanged = true;
+    [self postToplevelEvent: &event];
+    [_waylandConnection flush];
+    return YES;
+}
+
+- (void) endSubsurfaceDrag {
+    if (!_subsurfaceDragging)
+        return;
+    _subsurfaceDragging = NO;
+    [_waylandConnection setSubsurfaceDragWindow: nil];
 }
 
 // The plasma surface of a toplevel of the UI layer, for a compositor with KDE's plasma shell: where the window
@@ -722,6 +1002,12 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         [self updateUIPlasmaSurface];
         [_waylandConnection flush];
     }
+    // What is attached to a window is at an offset from its surface, which this changes, and so is the window's own
+    // place when it is attached to another one.
+    if (changed) {
+        [self updateSubsurfacePosition];
+        [self updateSubsurfaceChildren];
+    }
 }
 - (void) noteToplevelFrame: (CGRect) frame { _uiFrame = frame; }
 - (CGRect) toplevelFrame { return _ui ? _uiFrame : CGRectNull; }
@@ -746,7 +1032,9 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     BOOL moved = !CGPointEqualToPoint(frame.origin, _uiFrame.origin);
     BOOL sized = !CGSizeEqualToSize(frame.size, _uiFrame.size);
     _uiFrame = frame;
-    if (_role == CGSWaylandRoleToplevel && (moved || sized) && _plasmaSurface != NULL) {
+    if (_role == CGSWaylandRoleSubsurface && moved && !_subsurfaceDragging) {
+        [self updateSubsurfacePosition];
+    } else if (_role == CGSWaylandRoleToplevel && (moved || sized) && _plasmaSurface != NULL) {
         [self updateUIPlasmaSurface];
         [_waylandConnection flush];
     } else if (_role == CGSWaylandRolePopup && (moved || sized) && WL.wl_proxy_get_version(_popup) >= 3) {
@@ -955,6 +1243,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 - (BOOL) handleToplevelDecorationButton: (uint32_t) button pressed: (BOOL) pressed serial: (uint32_t) serial atPoint: (CGPoint) point {
     if (![self toplevelClientDecorationContainsPoint: point])
         return NO;
+    if (_role == CGSWaylandRoleSubsurface)
+        return [self handleSubsurfaceDecorationButton: button pressed: pressed atPoint: point];
     struct wl_proxy *seat = [_waylandConnection seat];
     if (!pressed || button != WP_BTN_LEFT || _toplevel == NULL || seat == NULL)
         return YES;
@@ -1083,6 +1373,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     BOOL popupKind = _uiHints.kind == kCGSToplevelKindDropdownMenu || _uiHints.kind == kCGSToplevelKindPopupMenu ||
                      _uiHints.kind == kCGSToplevelKindTooltip;
     CGSWindowWayland *parent = (CGSWindowWayland *) _uiHints.transientFor;
+    if (!popupKind && _uiHints.owned && [self canShowAsSubsurfaceOf: parent])
+        return CGSWaylandRoleSubsurface;
     if (popupKind && parent != nil && (parent->_xdgSurface != NULL || parent->_layerSurface != NULL))
         return CGSWaylandRolePopup;
     return CGSWaylandRoleToplevel;
@@ -1269,6 +1561,9 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     case CGSWaylandRolePopup:
         [self createUIPopupRole];
         break;
+    case CGSWaylandRoleSubsurface:
+        [self createUISubsurfaceRole];
+        break;
     default:
         [self createUIToplevelRole];
         break;
@@ -1285,6 +1580,12 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     union wl_argument none[1] = {{.o = NULL}};
     WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
     [_waylandConnection flush];
+    // A subsurface has no configure sequence of its own: the window system's answer is made here, for a window that is
+    // shown (the client chooses the size) with a frame it draws itself.
+    if (_role == CGSWaylandRoleSubsurface) {
+        _uiConfigured = YES;
+        [self postSubsurfaceConfigureActivated: NO];
+    }
     return kCGSErrorSuccess;
 }
 
@@ -1413,6 +1714,14 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     event.configure.decorationReported = _uiDecorationReported;
     event.configure.clientDecorated = _uiClientDecorated;
     BOOL first = !_uiConfigured;
+    if (_role == CGSWaylandRoleToplevel) {
+        // The windows attached to this one share its activation: the keys go to the one that has them.
+        _rootActivated = _uiPending.activated;
+        if (_keySubsurface != nil) {
+            event.configure.activated = false;
+            _uiPending.activated = false;
+        }
+    }
     // The configure that completes a decoration answer is the compositor's handling of a request of ours (not the
     // first configure, which maps the window), and so is the one that follows it with the next serial and the same
     // size: a compositor that draws the title bar takes it out of the old frame and sends the result twice.
@@ -1431,8 +1740,11 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     _uiConfigured = YES;
     // The UI layer applies what the configure says before the backing is shown again (see -toplevelConfigureApplied).
     _uiConfigureUnapplied = YES;
+    _lastConfigure = event.configure;
     [self postToplevelEvent: &event];
     [self applyConfiguredState];
+    if (_role == CGSWaylandRoleToplevel && _keySubsurface != nil)
+        [_keySubsurface setSubsurfaceActivated: _rootActivated];
     // What the window drew while it waited for the configure is shown now.
     if (first && [self withContentsFunction: noContentsAction context: NULL])
         [self presentRect: CGRectMake(0, 0, _frame.size.width, _frame.size.height)];
@@ -1474,7 +1786,7 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 // being fullscreen, and an answer to a request for fullscreen. The window is shown again when it is activated.
 - (void) applyConfiguredState {
     BOOL toplevel = _role == CGSWaylandRoleToplevel;
-    BOOL activated = toplevel && _uiPending.activated;
+    BOOL activated = (toplevel || _role == CGSWaylandRoleSubsurface) && _uiPending.activated;
     BOOL suspended = toplevel && _uiPending.suspended;
     BOOL fullscreen = toplevel && _uiPending.fullscreen;
     if (activated != _uiActivated) {
@@ -1537,12 +1849,14 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         [self bumpOrder];
         return kCGSErrorSuccess;
     }
+    [self placeSubsurfaceNextTo: (CGSWindowWayland *) sibling above: YES];
     return [_waylandConnection orderToplevel: self nextTo: (CGSWindowWayland *) sibling above: YES];
 }
 
 - (CGError) orderToplevelBelow: (CGSWindow *) sibling {
     if (!_ui || sibling == nil || ![sibling isKindOfClass: [CGSWindowWayland class]])
         return kCGErrorNotImplemented;
+    [self placeSubsurfaceNextTo: (CGSWindowWayland *) sibling above: NO];
     return [_waylandConnection orderToplevel: self nextTo: (CGSWindowWayland *) sibling above: NO];
 }
 
@@ -1592,6 +1906,20 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 
 // The compositor reparents the windows that were children of the hidden one itself.
 - (void) relatedToplevelHidden: (CGSWindowWayland *) hidden {
+    // A window attached to the hidden one has nothing to be attached to: its role goes with the owner, and the UI layer
+    // shows it again, attached to another window or on its own.
+    if (_ui && _role == CGSWaylandRoleSubsurface && _subsurfaceParent == hidden) {
+        _shown = NO;
+        _uiConfigured = NO;
+        [_waylandConnection surfaceUnmapped: _surface];
+        [self destroyRole];
+        union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
+        union wl_argument none[1] = {{.o = NULL}};
+        WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
+        WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+        [self postStateEvent: kCGSToplevelEventParentLost state: NO];
+        return;
+    }
     if (!_ui || _levelParent != hidden)
         return;
     _levelParent = nil;

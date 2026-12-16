@@ -13,6 +13,12 @@
 #   no-plasma      a compositor without the plasma shell (a compositor that places windows itself): no position
 #                  is sent and the windows work
 #   plasma-origin  as plasma, with the output at the origin of the layout
+#   subsurface     a compositor with subsurfaces and no way to place toplevels, and a program with windows that belong
+#                  to another one (a child window above and below its owner, a floating panel): they are subsurfaces of
+#                  the owner at their exact offsets (the owner at 100,100, the child at 300,200: 200,100), stacked above
+#                  and below as asked, and the owner is the only toplevel; moving the child sends a new offset
+#   owned-plasma   the same program with the plasma shell: every window is a toplevel told where it is, no subsurface
+#   owned-no-subcompositor  no subcompositor and no placement: the windows are toplevels the compositor places
 # Needs wayland-scanner, wayland-protocols and a C compiler for wayland-server.
 set -u
 scenario=$1; shift
@@ -45,9 +51,13 @@ cc -Wall -Wno-incompatible-pointer-types -I"$work" -o "$work/server" "$here/plas
     $(pkg-config --cflags --libs wayland-server) || exit 2
 
 server_args=()
+mode=placement
 case "$scenario" in
 plasma) server_args=(output 1920 -100) ;;
 plasma-origin) ;;
+subsurface) mode=owned; server_args=(no-plasma output 1920 -100) ;;
+owned-plasma) mode=owned; server_args=(output 1920 -100) ;;
+owned-no-subcompositor) mode=owned; server_args=(no-plasma no-subcompositor output 1920 -100) ;;
 no-plasma) server_args=(no-plasma output 1920 -100) ;;
 *) echo "unknown scenario $scenario" >&2; exit 2 ;;
 esac
@@ -60,7 +70,7 @@ server_pid=$!
 for _ in $(seq 50); do [ -S "$sock" ] && break; sleep 0.1; done
 [ -S "$sock" ] || { echo "FAIL: the compositor did not start"; cat "$server_out"; exit 1; }
 
-env DARLING_APPKIT_BACKEND=wayland WAYLAND_DISPLAY="$sock" "$@" 12 > "$guest_out" 2>&1 < /dev/null &
+env DARLING_APPKIT_BACKEND=wayland WAYLAND_DISPLAY="$sock" "$@" "$mode" 12 > "$guest_out" 2>&1 < /dev/null &
 guest_pid=$!
 
 wait_for() { # file pattern
@@ -76,8 +86,37 @@ expect() { # what, regex, actual
 positions() { grep "^POSITION $1 " "$server_out" | sed 's/^POSITION [^ ]* //'; }
 
 wait_for "$guest_out" '^SHOWN' || { echo "FAIL: the windows never appeared"; cat "$guest_out" "$server_out"; exit 1; }
-wait_for "$guest_out" '^RESIZED' || fail "the program never got to the resize"
+if [ "$mode" = owned ]; then
+    wait_for "$guest_out" '^MOVED' || fail "the program never got to the move"
+else
+    wait_for "$guest_out" '^RESIZED' || fail "the program never got to the resize"
+fi
 sleep 1.5
+subsurfaces() { grep '^SUBSURFACE own-a ' "$server_out"; }
+case "$scenario" in
+subsurface)
+    # Offsets are in the owner's surface, sizes those of the windows' buffers (borderless: the frame).
+    expect "child above" '^SUBSURFACE own-a 200 100 150x80 above$' "$(subsurfaces | grep ' 150x80 ' | sed -n 1p)"
+    expect "child above after the move" '^SUBSURFACE own-a 220 130 150x80 above$' "$(subsurfaces | grep ' 150x80 ' | tail -1)"
+    expect "child below" '^SUBSURFACE own-a 20 20 80x50 below$' "$(subsurfaces | grep ' 80x50 ' | tail -1)"
+    expect "floating panel" '^SUBSURFACE own-a 50 50 100x60 above$' "$(subsurfaces | grep ' 100x60 ' | tail -1)"
+    expect "only the owner is a toplevel" '^TOPLEVEL own-a$' "$(grep '^TOPLEVEL' "$server_out")"
+    [ -z "$(grep '^POSITION' "$server_out")" ] && echo "PASS: no plasma position" || fail "a plasma position was sent"
+    ;;
+owned-plasma)
+    [ -z "$(subsurfaces)" ] && echo "PASS: no subsurface with the plasma shell" || fail "a subsurface was made with the plasma shell"
+    for title in child-above child-below panel; do
+        grep -q "^TOPLEVEL $title\$" "$server_out" && echo "PASS: $title is a toplevel" || fail "$title is not a toplevel"
+    done
+    expect "child above is told where it is" '^2220 100$' "$(positions child-above | sed -n 1p)"
+    ;;
+owned-no-subcompositor)
+    [ -z "$(subsurfaces)" ] && echo "PASS: no subsurface without a subcompositor" || fail "a subsurface was made"
+    for title in child-above child-below panel; do
+        grep -q "^TOPLEVEL $title\$" "$server_out" && echo "PASS: $title is a toplevel" || fail "$title is not a toplevel"
+    done
+    ;;
+*)
 if [ "$scenario" = no-plasma ]; then
     [ -z "$(grep '^POSITION' "$server_out")" ] && echo "PASS: no position without the plasma shell" ||
         fail "a position was sent without the plasma shell"
@@ -92,6 +131,8 @@ else
     expect "place-b initial position" "^$bx $by\$" "$(positions place-b | sed -n 1p)"
     expect "place-b is not moved by a resize that keeps its top edge" '^1$' "$(positions place-b | wc -l)"
 fi
+;;
+esac
 kill -0 "$server_pid" 2>/dev/null || fail "the compositor exited (protocol error?)"
 grep -qi "error" "$server_out" && { fail "compositor reported an error"; grep -i error "$server_out"; }
 exit $status

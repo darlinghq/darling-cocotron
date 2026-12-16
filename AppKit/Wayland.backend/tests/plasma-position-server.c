@@ -9,11 +9,14 @@
 // commits:
 //   POSITION <title> <x> <y>   the last org_kde_plasma_surface.set_position before the commit
 //   SKIP <title> <0|1>         the last set_skip_taskbar
+//   SUBSURFACE <owner title> <x> <y> <w>x<h> <above|below>   a subsurface of that toplevel's surface got this place
+//                              when the toplevel committed, with the size of the buffer it shows and its stacking
+//                              next to the owner (above unless place_below named the owner)
 //   TOPLEVEL <title>           a toplevel's first commit with no plasma request pending (printed for every
 //                              toplevel, so that a test can tell "no position sent" from "never shown")
 // The output lies at (output-x, output-y) in the compositor's layout, which is where the client's display
 // coordinates have to be shifted to. It renders nothing. Run it through wayland-window-placement.sh.
-//   plasma-position-server <socket name> [no-plasma] [output <x> <y>]
+//   plasma-position-server <socket name> [no-plasma] [no-subcompositor] [output <x> <y>]
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +30,7 @@ static struct wl_display *display;
 static int output_x, output_y;
 
 struct toplevel;
+struct subsurface;
 struct surface {
     struct wl_resource *resource;
     struct wl_resource *pending_buffer;
@@ -35,6 +39,15 @@ struct surface {
     int has_position, position_x, position_y;
     int has_skip, skip;
     int reported;
+    int buffer_width, buffer_height;
+    struct subsurface *subsurface; // this surface's role as a subsurface, if it has it
+    struct surface *children[16];
+    int child_count;
+};
+
+struct subsurface {
+    struct surface *surface, *parent;
+    int x, y, changed, below;
 };
 
 struct toplevel {
@@ -61,8 +74,23 @@ static void surface_frame(struct wl_client *c, struct wl_resource *r, uint32_t i
 static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     struct surface *surface = wl_resource_get_user_data(r);
     if (surface->pending_buffer != NULL) {
+        struct wl_shm_buffer *shm = wl_shm_buffer_get(surface->pending_buffer);
+        if (shm != NULL) {
+            surface->buffer_width = wl_shm_buffer_get_width(shm);
+            surface->buffer_height = wl_shm_buffer_get_height(shm);
+        }
         wl_buffer_send_release(surface->pending_buffer);
         surface->pending_buffer = NULL;
+    }
+    // A subsurface's place applies with its parent's commit.
+    for (int i = 0; i < surface->child_count; i++) {
+        struct subsurface *sub = surface->children[i]->subsurface;
+        if (sub == NULL || !sub->changed)
+            continue;
+        sub->changed = 0;
+        printf("SUBSURFACE %s %d %d %dx%d %s\n", surface->toplevel && surface->toplevel->title ? surface->toplevel->title : "?",
+               sub->x, sub->y, sub->surface->buffer_width, sub->surface->buffer_height, sub->below ? "below" : "above");
+        fflush(stdout);
     }
     if (surface->frame != NULL) {
         wl_callback_send_done(surface->frame, 0);
@@ -108,6 +136,14 @@ static const struct wl_surface_interface surface_impl = {
 
 static void surface_gone(struct wl_resource *r) {
     struct surface *surface = wl_resource_get_user_data(r);
+    if (surface->subsurface != NULL) {
+        struct surface *parent = surface->subsurface->parent;
+        for (int i = 0; i < parent->child_count; i++)
+            if (parent->children[i] == surface)
+                parent->children[i] = parent->children[--parent->child_count];
+        surface->subsurface->surface = NULL; // the subsurface object frees itself
+        surface->subsurface = NULL;
+    }
     if (surface->toplevel != NULL)
         surface->toplevel->surface = NULL;
     free(surface);
@@ -259,6 +295,86 @@ static void bind_decoration_manager(struct wl_client *c, void *data, uint32_t ve
     wl_resource_set_implementation(r, &decoration_manager_impl, NULL, NULL);
 }
 
+// ---- wl_subcompositor
+
+static void subsurface_set_position(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y) {
+    struct subsurface *sub = wl_resource_get_user_data(r);
+    if (sub == NULL)
+        return;
+    sub->x = x;
+    sub->y = y;
+    sub->changed = 1;
+}
+
+static void subsurface_place(struct wl_resource *r, struct wl_resource *sibling, int below) {
+    struct subsurface *sub = wl_resource_get_user_data(r);
+    struct surface *other = wl_resource_get_user_data(sibling);
+    if (sub == NULL)
+        return;
+    // Only the stacking next to the owner is reported; a sibling is "above" for the test's purposes.
+    sub->below = below && other == sub->parent;
+    sub->changed = 1;
+}
+
+static void subsurface_place_above(struct wl_client *c, struct wl_resource *r, struct wl_resource *sibling) {
+    subsurface_place(r, sibling, 0);
+}
+
+static void subsurface_place_below(struct wl_client *c, struct wl_resource *r, struct wl_resource *sibling) {
+    subsurface_place(r, sibling, 1);
+}
+
+static const struct wl_subsurface_interface subsurface_impl = {
+    .destroy = surface_destroy_request,
+    .set_position = subsurface_set_position,
+    .place_above = subsurface_place_above,
+    .place_below = subsurface_place_below,
+    .set_sync = noop,
+    .set_desync = noop,
+};
+
+static void subsurface_gone(struct wl_resource *r) {
+    struct subsurface *sub = wl_resource_get_user_data(r);
+    if (sub == NULL)
+        return;
+    struct surface *surface = sub->surface;
+    struct surface *parent = sub->parent;
+    if (surface != NULL) {
+        for (int i = 0; i < parent->child_count; i++)
+            if (parent->children[i] == surface)
+                parent->children[i] = parent->children[--parent->child_count];
+        surface->subsurface = NULL;
+    }
+    free(sub);
+}
+
+static void subcompositor_get_subsurface(struct wl_client *c, struct wl_resource *r, uint32_t id,
+                                         struct wl_resource *surface_resource, struct wl_resource *parent_resource) {
+    struct surface *surface = wl_resource_get_user_data(surface_resource);
+    struct surface *parent = wl_resource_get_user_data(parent_resource);
+    if (surface->subsurface != NULL || surface->toplevel != NULL || parent->child_count >= 16) {
+        wl_resource_post_error(r, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "the surface has a role already");
+        return;
+    }
+    struct subsurface *sub = calloc(1, sizeof(*sub));
+    sub->surface = surface;
+    sub->parent = parent;
+    surface->subsurface = sub;
+    parent->children[parent->child_count++] = surface;
+    struct wl_resource *res = wl_resource_create(c, &wl_subsurface_interface, wl_resource_get_version(r), id);
+    wl_resource_set_implementation(res, &subsurface_impl, sub, subsurface_gone);
+}
+
+static const struct wl_subcompositor_interface subcompositor_impl = {
+    .destroy = surface_destroy_request,
+    .get_subsurface = subcompositor_get_subsurface,
+};
+
+static void bind_subcompositor(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
+    struct wl_resource *r = wl_resource_create(c, &wl_subcompositor_interface, version, id);
+    wl_resource_set_implementation(r, &subcompositor_impl, NULL, NULL);
+}
+
 // ---- org_kde_plasma_shell
 
 static void plasma_set_position(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y) {
@@ -307,10 +423,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: plasma-position-server <socket> [no-plasma] [output <x> <y>]\n");
         return 2;
     }
-    int with_plasma = 1;
+    int with_plasma = 1, with_subcompositor = 1;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "no-plasma"))
             with_plasma = 0;
+        else if (!strcmp(argv[i], "no-subcompositor"))
+            with_subcompositor = 0;
         else if (!strcmp(argv[i], "output") && i + 2 < argc) {
             output_x = atoi(argv[++i]);
             output_y = atoi(argv[++i]);
@@ -326,6 +444,8 @@ int main(int argc, char **argv) {
     wl_global_create(display, &wl_output_interface, 2, NULL, bind_output);
     wl_global_create(display, &xdg_wm_base_interface, 1, NULL, bind_wm);
     wl_global_create(display, &zxdg_decoration_manager_v1_interface, 1, NULL, bind_decoration_manager);
+    if (with_subcompositor)
+        wl_global_create(display, &wl_subcompositor_interface, 1, NULL, bind_subcompositor);
     if (with_plasma)
         wl_global_create(display, &org_kde_plasma_shell_interface, 8, NULL, bind_plasma_shell);
     printf("SERVER ready\n");

@@ -148,6 +148,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (_cgsWindow != nil)
         CGSReleaseWindow(CGSMainConnectionID(), [_cgsWindow windowId]);
     [_cgsWindow release];
+    [_subsurfaceOwner release];
     [_subwindows release];
     [_display release];
     [_deviceDictionary release];
@@ -677,6 +678,9 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _mapDeferred = NO;
     _surfaceGeneration++;
     _configureUpdatePending = NO;
+    // A window that macOS defines as belonging to another window is shown attached to it, at the offset it asked for,
+    // when the compositor gives a client no way to place toplevels.
+    WaylandWindow *owner = (parent == nil && !tooltip && !menu && ![self wantsLayerSurface]) ? [self ownerForAttachment] : nil;
     // WaylandDecorations (org.darlinghq.AppKit) or DARLING_WAYLAND_DECORATIONS set to
     // "client" draw the frame in the client even when the compositor offers to do it.
     char decorations[16] = "";
@@ -686,12 +690,13 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     else
         WaylandCopyPreference("WaylandDecorations", decorations, sizeof(decorations));
     BOOL forceClient = strcmp(decorations, "client") == 0;
-    _pendingClientDecorated = _display->_decorationManager == NULL || forceClient;
+    _pendingClientDecorated = _display->_decorationManager == NULL || forceClient || owner != nil;
 
     BOOL layerRole = [self wantsLayerSurface];
-    BOOL surfaceRenewed = [self prepareSurfaceForRole: layerRole ? WaylandSurfaceRoleLayer
-                                                       : parent != nil ? WaylandSurfaceRolePopup
-                                                                       : WaylandSurfaceRoleToplevel];
+    WaylandSurfaceRole wantedRole = layerRole ? WaylandSurfaceRoleLayer
+                                  : parent != nil ? WaylandSurfaceRolePopup
+                                  : owner != nil ? WaylandSurfaceRoleSubsurface : WaylandSurfaceRoleToplevel;
+    BOOL surfaceRenewed = [self prepareSurfaceForRole: wantedRole];
     [self ensureSurface];
 
     // What the window is, for the window system window that makes the role.
@@ -700,12 +705,16 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
                           : parent == nil ? kCGSToplevelKindNormal
                           : tooltip ? kCGSToplevelKindTooltip
                           : menu ? kCGSToplevelKindDropdownMenu : kCGSToplevelKindPopupMenu,
-        .transientFor = parent != nil ? parent->_cgsWindow : nil,
+        .transientFor = parent != nil ? parent->_cgsWindow : owner != nil ? owner->_cgsWindow : nil,
+        .owned = owner != nil,
     };
     [_cgsWindow setToplevelHints: &hints];
     [self syncCGFrame];
-    _surfaceRole = layerRole ? WaylandSurfaceRoleLayer
-                 : parent != nil ? WaylandSurfaceRolePopup : WaylandSurfaceRoleToplevel;
+    _surfaceRole = wantedRole;
+    if (owner != nil) {
+        [_subsurfaceOwner release];
+        _subsurfaceOwner = [owner retain];
+    }
     _decorationForcedClient = forceClient;
     if (parent != nil) {
         _popupParent = [parent retain];
@@ -737,6 +746,21 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         if ([_subwindows count] > 0) [self scheduleSubwindowRedraw];
     }
     [_display flush];
+}
+
+// The window this one belongs to in the sense of macOS (a child window, a sheet, a drawer, a floating panel: the
+// windows updateLevelParent relates to another one), when the compositor leaves a client no way to place a toplevel and
+// the window can therefore only be placed relative to that window. Nil for the other windows and compositors.
+- (WaylandWindow *) ownerForAttachment {
+    BOOL auxiliary = [_delegate respondsToSelector: @selector(_windowPresentation)] &&
+                     [(NSWindow *) _delegate _windowPresentation] != DarlingWindowPresentationApplication;
+    if (DarlingWindowRoleForLevel(_level) != DarlingWindowRoleTransient && !auxiliary)
+        return nil;
+    for (WaylandWindow *candidate in [_display levelParentCandidatesForWindow: self]) {
+        if ([(CGSWindowWayland *) _cgsWindow canShowAsSubsurfaceOf: candidate->_cgsWindow])
+            return candidate;
+    }
+    return nil;
 }
 
 // A toplevel that is not an application window (see DarlingWindowPresentation.h) is left out of the
@@ -801,6 +825,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
     [_display unmapPopupsForParent: self];
 
+    if (_subsurfaceOwner != nil) {
+        [_subsurfaceOwner release];
+        _subsurfaceOwner = nil;
+    }
     if (_popup != NULL) {
         _popup = NULL;
         [_popupParent release];
@@ -928,6 +956,13 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     _keyRequested = YES;
     [self ensureMapped];
+    // A window attached to its owner has the keys by the owner's keyboard focus: the window system window hands them to it
+    // and reports its activation. Any other window takes them back.
+    if (_subsurfaceOwner != nil && _mapped) {
+        [(CGSWindowWayland *) _cgsWindow takeKeyboardAsSubsurfaceWindow: YES];
+        return;
+    }
+    [(CGSWindowWayland *) _cgsWindow takeKeyboardAsSubsurfaceWindow: NO];
     // Without the compositor's focus a window that is shown waits for it. A window that already has
     // it (it was ordered in and focused without becoming key) or that is never shown, so never gets
     // it, is reported as activated now.
@@ -1762,6 +1797,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     case kCGSToplevelEventParentLost:
         // The compositor dropped the relation with the parent: a dialog needs one.
         [self updateDialogForToplevel];
+        // A window attached to the owner that went away is shown again, attached to another window or on its own.
+        if (_subsurfaceOwner != nil)
+            [_display performAfterDispatchTarget: self action: @selector(ownerLostDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
         break;
     case kCGSToplevelEventPreferredScaleChanged:
         [self scheduleScaleUpdate];
@@ -1836,10 +1874,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     _pendingResizing = configure->resizing;
     // Configures that are applied together answer the changes of all of them.
     _pendingAnswersDecoration = _pendingAnswersDecoration || configure->answersDecorationRequest;
-    if (_popup != NULL) {
+    if (_popup != NULL || _subsurfaceOwner != nil) {
         _pendingPopupX = configure->popupX;
         _pendingPopupY = configure->popupY;
     }
+    if (_subsurfaceOwner != nil && configure->placementChanged)
+        _pendingSubsurfaceMoved = YES;
     if (configure->decorationReported)
         _pendingClientDecorated = configure->clientDecorated;
     [self scheduleConfigureApply];
@@ -1861,6 +1901,16 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
                                       object: [NSNumber numberWithUnsignedInteger: generation]
                                        other: [NSNumber numberWithBool: tooltip]];
     }
+}
+
+- (void) ownerLostDeferred: (NSNumber *) generation {
+    if (_invalidated || _surfaceGeneration != [generation unsignedIntegerValue] || _subsurfaceOwner == nil)
+        return;
+    BOOL wanted = _shouldBeMapped;
+    [self unmapUnsynced];
+    if (wanted)
+        [self ensureMappedUnsynced];
+    [_display flush];
 }
 
 - (void) layerDismissedDeferred: (NSNumber *) generation {
@@ -1979,6 +2029,17 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         NSPoint offset = [_popupParent contentOffset];
         NSPoint origin = NSMakePoint(parent.origin.x + _pendingPopupX - offset.x,
                 NSMaxY(parent) - _pendingPopupY + offset.y - _pendingHeight);
+        moved = !NSEqualPoints(_frame.origin, origin);
+        _frame.origin = origin;
+        [self syncCGFrame];
+    } else if (_subsurfaceOwner != nil && _pendingSubsurfaceMoved) {
+        // The user moved the window by its title bar: the place in the owner's surface is the window system's answer.
+        _pendingSubsurfaceMoved = NO;
+        NSRect parent = [_subsurfaceOwner frame];
+        NSPoint parentOffset = [_subsurfaceOwner contentOffset];
+        NSPoint offset = [self contentOffset];
+        NSPoint origin = NSMakePoint(parent.origin.x - parentOffset.x + _pendingPopupX + offset.x,
+                NSMaxY(parent) + parentOffset.y - _pendingPopupY - offset.y - _frame.size.height);
         moved = !NSEqualPoints(_frame.origin, origin);
         _frame.origin = origin;
         [self syncCGFrame];

@@ -75,6 +75,8 @@ typedef enum {
     CGSWaylandRoleToplevel,
     CGSWaylandRoleLayer,
     CGSWaylandRolePopup,
+    // A wl_subsurface of the window that owns it, at an exact offset from it (see -canShowAsSubsurfaceOf:).
+    CGSWaylandRoleSubsurface,
 } CGSWaylandRole;
 
 @interface CGSWindowWayland : CGSWindow {
@@ -89,6 +91,20 @@ typedef enum {
     struct wl_proxy *_popup;
     struct wl_proxy *_decoration;
     struct wl_proxy *_plasmaSurface;
+    struct wl_proxy *_subsurface;
+    // The window a subsurface window is attached to (retained: the subsurface needs it to outlive the role).
+    CGSWindowWayland *_subsurfaceParent;
+    // The subsurface window of this window's surface tree that has the keyboard (not retained), nil for the window itself.
+    CGSWindowWayland *_keySubsurface;
+    // A subsurface window being moved by its title bar: where the pointer took hold, in the parent's surface, and the
+    // offset the window had then.
+    BOOL _subsurfaceDragging;
+    CGPoint _subsurfaceGrab, _subsurfaceGrabOffset;
+    // The offset in the parent's surface that was sent last.
+    CGPoint _subsurfaceOffset;
+    // The window system's activation of the toplevel at the root of the tree, which subsurface windows share.
+    BOOL _rootActivated;
+    CGSToplevelConfigure _lastConfigure; // the last configure the compositor sent a toplevel, for reporting it again
     CGSWaylandRole _role;
     // The window a popup belongs to (retained: the compositor needs it to outlive the popup).
     CGSWindowWayland *_popupParent;
@@ -216,6 +232,24 @@ typedef enum {
 - (BOOL) isOrderedIn;
 // Whether the window is a toplevel window of the UI layer (see CGSWindow.h).
 - (BOOL) isUIToplevel;
+// Whether the window would be shown as a subsurface of `owner` instead of a toplevel: its owner has an xdg or
+// subsurface role on screen, the compositor has subsurfaces, and no way for a client to place toplevels (KDE's plasma shell;
+// a zone protocol would be asked here too). The windows a compositor places by itself are left to it.
+- (BOOL) canShowAsSubsurfaceOf: (CGSWindow *) owner;
+// The window that owns this subsurface window, nil when it is not one.
+- (CGSWindowWayland *) subsurfaceParent;
+// This window, shown as a subsurface, is the one that gets the keys of the tree it belongs to (YES), or the toplevel
+// at the root of the tree gets them again (NO, for the window that is called on, or for any window of the tree).
+- (void) takeKeyboardAsSubsurfaceWindow: (BOOL) subsurface;
+// The surface a key event of the keyboard focus `focus` is for: the focus itself, or the surface of the subsurface
+// window of its tree that has the keys.
+- (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus;
+// A subsurface window is being moved by its title bar: the pointer moved to `point` in the surface that has the pointer
+// focus (YES when this took the motion), and the press ended.
+- (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point;
+- (void) endSubsurfaceDrag;
+- (void) setSubsurfaceActivated: (BOOL) activated;
+- (void) restoreRootActivation;
 // Whether the compositor's task lists leave the toplevel out (only a compositor with KDE's plasma shell can be told).
 - (void) setToplevelSkipsTaskbar: (BOOL) skip;
 // The window was asked to be activated through xdg-activation and the compositor did not minimize it any more (see

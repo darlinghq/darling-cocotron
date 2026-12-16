@@ -112,6 +112,9 @@ typedef struct {
 	// Whether the window system told who draws the window's frame (decorationReported), and that it is the client
 	// (clientDecorated).
 	bool decorationReported, clientDecorated;
+	// popupX and popupY are a new place of a window shown attached to its owner, which the window system chose (the user
+	// moved the window); otherwise the window keeps the place its frame says.
+	bool placementChanged;
 } CGSToplevelConfigure;
 
 typedef struct {
@@ -153,6 +156,11 @@ typedef struct {
 	bool skipsTaskList;
 	// The window it belongs to (for placement, stacking and grouping), nil for none; not retained.
 	CGSWindow* transientFor;
+	// The window belongs to transientFor in the sense of the application's own window system: it is a child window, a
+	// sheet, a drawer or a floating panel of that window, and its place is relative to it. A window system that gives
+	// a client no way to place its toplevels may then show the window attached to that one, at its exact offset, with
+	// the frame drawn by the client; the others ignore this.
+	bool owned;
 } CGSToplevelHints;
 
 @interface CGSWindow : NSObject {

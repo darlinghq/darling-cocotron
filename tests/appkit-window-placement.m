@@ -5,7 +5,13 @@
 */
 // Windows that ask for places on the screen: the guest side of
 // AppKit/Wayland.backend/tests/wayland-window-placement.sh, which runs it against a compositor that reports
-// what it is asked. Usage: appkit-window-placement <seconds>
+// what it is asked. Usage: appkit-window-placement <mode> <seconds>
+//   placement  independent windows (the steps below)
+//   owned      windows that belong to another window, borderless so that their places are exact:
+//              "own-a" (400 x 300, top left corner at 100,100), a child window (150 x 80 at 300,200, added with
+//              -addChildWindow:ordered: above), a floating panel (100 x 60 at 150,150) and a child window ordered
+//              below its owner (80 x 50 at 120,120). Then the above child moves to 320,230.
+//              The line SHOWN follows the first showing and MOVED the move.
 //   1. "place-a" (300 x 200, top left corner at 200,100 in the displays' space, y down) is shown
 //   2. "place-b" (250 x 150, top left corner at 500,350) is shown
 //   3. place-a moves to 320,140 (-setFrameOrigin:)
@@ -16,6 +22,7 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat width, CGFloat height) {
     CGFloat screenHeight = [[[NSScreen screens] objectAtIndex: 0] frame].size.height;
@@ -66,10 +73,64 @@ static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat 
 }
 @end
 
+@interface OwnedDriver : NSObject {
+@public
+    NSWindow *owner, *child, *below;
+    NSPanel *panel;
+    int stage;
+}
+- (void) step: (NSTimer *) timer;
+@end
+
+@implementation OwnedDriver
+- (void) step: (NSTimer *) timer {
+    CGFloat screenHeight = [[[NSScreen screens] objectAtIndex: 0] frame].size.height;
+    switch (stage++) {
+    case 0:
+        [owner makeKeyAndOrderFront: nil];
+        break;
+    case 2:
+        [owner addChildWindow: child ordered: NSWindowAbove];
+        [owner addChildWindow: below ordered: NSWindowBelow];
+        [child orderFront: nil];
+        [below orderFront: nil];
+        [panel orderFront: nil];
+        puts("SHOWN");
+        break;
+    case 5:
+        [child setFrameOrigin: NSMakePoint(320, screenHeight - 230 - [child frame].size.height)];
+        puts("MOVED");
+        break;
+    default:
+        break;
+    }
+    fflush(stdout);
+}
+@end
+
 int main(int argc, char **argv) {
     @autoreleasePool {
-        double seconds = argc > 1 ? atof(argv[1]) : 10;
+        const char *mode = argc > 1 ? argv[1] : "placement";
+        double seconds = argc > 2 ? atof(argv[2]) : 10;
         [NSApplication sharedApplication];
+        if (strcmp(mode, "owned") == 0) {
+            OwnedDriver *driver = [OwnedDriver new];
+            driver->owner = makeWindow(@"own-a", 100, 100, 400, 300);
+            driver->child = makeWindow(@"child-above", 300, 200, 150, 80);
+            driver->below = makeWindow(@"child-below", 120, 120, 80, 50);
+            driver->panel = [[NSPanel alloc] initWithContentRect: [makeWindow(@"panel", 150, 150, 100, 60) frame]
+                                                       styleMask: NSWindowStyleMaskBorderless
+                                                         backing: NSBackingStoreBuffered
+                                                           defer: NO];
+            [driver->panel setTitle: @"panel"];
+            [driver->panel setFloatingPanel: YES];
+            [NSTimer scheduledTimerWithTimeInterval: 0.5 target: driver selector: @selector(step:) userInfo: nil
+                                            repeats: YES];
+            [NSTimer scheduledTimerWithTimeInterval: seconds target: NSApp selector: @selector(terminate:) userInfo: nil
+                                            repeats: NO];
+            [NSApp run];
+            return 0;
+        }
         Driver *driver = [Driver new];
         driver->a = makeWindow(@"place-a", 200, 100, 300, 200);
         driver->b = makeWindow(@"place-b", 500, 350, 250, 150);
