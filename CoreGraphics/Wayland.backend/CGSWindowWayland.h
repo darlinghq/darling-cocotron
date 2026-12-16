@@ -247,6 +247,11 @@ typedef enum {
 // subsurface role on screen, the compositor has subsurfaces, and no way for a client to place toplevels (KDE's plasma shell;
 // a zone protocol would be asked here too). The windows a compositor places by itself are left to it.
 - (BOOL) canShowAsSubsurfaceOf: (CGSWindow *) owner surfaceRect: (CGRect) surfaceRect;
+// The window that owns this one and can have it attached as a subsurface (a Window Manager window), nil when none; and the
+// rectangle its surface takes with the title strip. Declared here because callers precede the definitions and a CGRect result
+// must be known to the compiler.
+- (CGSWindowWayland *) rawOwner;
+- (CGRect) rawSurfaceRect;
 // Where the window's surface is, in the UI layer's space: the frame with what the client draws around it.
 - (CGRect) uiSurfaceRect;
 // The window that owns this subsurface window, nil when it is not one.
