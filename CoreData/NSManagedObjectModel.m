@@ -137,8 +137,30 @@ static NSMutableSet *LiveModels;
             [[coder decodeObjectForKey: @"NSFetchRequestTemplates"] retain];
     _versionIdentifiers =
             [[coder decodeObjectForKey: @"NSVersionIdentifiers"] retain];
+    NSDictionary *configurations = [coder decodeObjectForKey: @"NSConfigurations"];
+    _configurations = [[NSMutableDictionary alloc] initWithCapacity: [configurations count]];
+    for (NSString *name in configurations) {
+        NSSet *members = [configurations objectForKey: name];
+        if ([members isKindOfClass: [NSSet class]])
+            [_configurations setObject: [members allObjects] forKey: name];
+    }
     [self _registerLiveModel];
     return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"%@ requires keyed coding", [self class]];
+
+    [coder encodeObject: _entities forKey: @"NSEntities"];
+    [coder encodeObject: _fetchRequestTemplates forKey: @"NSFetchRequestTemplates"];
+    [coder encodeObject: _versionIdentifiers forKey: @"NSVersionIdentifiers"];
+    if ([_configurations count]) {
+        NSMutableDictionary *configurations = [NSMutableDictionary dictionaryWithCapacity: [_configurations count]];
+        for (NSString *name in _configurations)
+            [configurations setObject: [NSSet setWithArray: [_configurations objectForKey: name]] forKey: name];
+        [coder encodeObject: configurations forKey: @"NSConfigurations"];
+    }
 }
 
 - initWithContentsOfURL: (NSURL *) url {
