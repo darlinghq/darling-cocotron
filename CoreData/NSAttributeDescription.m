@@ -44,6 +44,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [self _encodePropertyWithCoder: coder];
+    [coder encodeInt: _attributeType forKey: @"NSAttributeType"];
+    [coder encodeObject: _valueClassName forKey: @"NSAttributeValueClassName"];
+    [coder encodeObject: _defaultValue forKey: @"NSDefaultValue"];
+    [coder encodeObject: _valueTransformerName forKey: @"NSValueTransformerName"];
+}
+
 - copyWithZone: (NSZone *) zone {
     return [self retain];
 }

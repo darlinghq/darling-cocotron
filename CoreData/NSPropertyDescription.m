@@ -57,12 +57,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     _entity = [coder decodeObjectForKey: @"NSEntity"];
     _propertyName = [[coder decodeObjectForKey: @"NSPropertyName"] copy];
+    _optional = [coder decodeBoolForKey: @"NSIsOptional"];
+    _transient = [coder decodeBoolForKey: @"NSIsTransient"];
 
     return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     NSInvalidAbstractInvocation();
+}
+
+- (void)_encodePropertyWithCoder:(NSCoder *)coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"%@ requires keyed coding", [self class]];
+
+    [coder encodeConditionalObject: _entity forKey: @"NSEntity"];
+    [coder encodeObject: _propertyName forKey: @"NSPropertyName"];
+    [coder encodeBool: _optional forKey: @"NSIsOptional"];
+    [coder encodeBool: _transient forKey: @"NSIsTransient"];
 }
 
 - (BOOL) isEqual: (id) object {
