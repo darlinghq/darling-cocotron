@@ -799,6 +799,49 @@ APPKIT_EXPORT id NSAccessibilityEntryPointValueForAttribute(id element, NSString
     return [element accessibilityAttributeValue: attribute];
 }
 
+@protocol _NSAccessibilitySelectorAllowed
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector;
+@end
+
+static BOOL accessibilitySelectorAllowed(id element, SEL selector) {
+    if ([element respondsToSelector: @selector(isAccessibilitySelectorAllowed:)] &&
+        ![(id<_NSAccessibilitySelectorAllowed>)element isAccessibilitySelectorAllowed: selector])
+        return NO;
+    return YES;
+}
+
+// Test: tests/appkit-accessibility-entry-points.m
+BOOL NSAccessibilityEntryPointIsAttributeSettable(id element, NSAccessibilityAttributeName attribute) {
+    if (element == nil || attribute == nil)
+        return NO;
+    if (![element respondsToSelector: @selector(accessibilityIsAttributeSettable:)])
+        return NO;
+    if (!accessibilitySelectorAllowed(element, @selector(accessibilityIsAttributeSettable:)))
+        return NO;
+    return [element accessibilityIsAttributeSettable: attribute];
+}
+
+BOOL NSAccessibilityEntryPointIsAttributeSupported(id element, NSAccessibilityAttributeName attribute) {
+    if (element == nil || attribute == nil)
+        return NO;
+    if (![element respondsToSelector: @selector(accessibilityAttributeNames)])
+        return NO;
+    if (!accessibilitySelectorAllowed(element, @selector(accessibilityAttributeNames)))
+        return NO;
+    NSArray *attributes = [element accessibilityAttributeNames];
+    return attributes != nil && [attributes containsObject: attribute];
+}
+
+void NSAccessibilityEntryPointPerformAction(id element, NSAccessibilityActionName action) {
+    if (element == nil || action == nil)
+        return;
+    if (![element respondsToSelector: @selector(accessibilityPerformAction:)])
+        return;
+    if (!accessibilitySelectorAllowed(element, @selector(accessibilityPerformAction:)))
+        return;
+    [element accessibilityPerformAction: action];
+}
+
 // An object is ignored when it is not an accessibility element. Objects that only
 // have the legacy methods answer through -accessibilityIsIgnored.
 static BOOL isIgnored(id element) {

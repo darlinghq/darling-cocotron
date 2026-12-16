@@ -10,6 +10,12 @@
 // array of action names out) is from the open-source OpenSwiftUI shim for AppKit's private API. A call prints its
 // name and aborts.
 APPKIT_EXPORT NSArray *NSAccessibilityEntryPointActionNames(id element);
+APPKIT_EXPORT BOOL NSAccessibilityEntryPointIsAttributeSettable(id element,
+                                                               NSAccessibilityAttributeName attribute);
+APPKIT_EXPORT BOOL NSAccessibilityEntryPointIsAttributeSupported(id element,
+                                                               NSAccessibilityAttributeName attribute);
+APPKIT_EXPORT void NSAccessibilityEntryPointPerformAction(id element,
+                                                          NSAccessibilityActionName action);
 
 // Namespace for the NSAccessibility.* names Swift nests (AppKit.apinotes); not instantiated. The protocol of
 // the same name lives in the separate protocol namespace.
