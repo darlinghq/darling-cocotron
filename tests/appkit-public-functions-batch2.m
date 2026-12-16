@@ -44,8 +44,9 @@ int main(void)
 
         expect(NSAccessibilitySetMayContainProtectedContent(YES) == YES, "protected content returns YES");
 
-        // No NSApplication is created. Other applications may have windows, so compare with the same source.
-        NSArray *numbers = [NSWindow windowNumbersWithOptions: NSWindowNumberListAllApplications];
+        // No NSApplication is created. Both functions cover this application only (macOS 26.7.3), so other
+        // applications' windows do not count; compare with the same source.
+        NSArray *numbers = [NSWindow windowNumbersWithOptions: 0];
         NSInteger count = -1;
         NSCountWindows(&count);
         expect(count == (NSInteger) [numbers count], "NSCountWindows matches windowNumbersWithOptions");

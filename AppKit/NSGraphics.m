@@ -695,17 +695,19 @@ NSWindowDepth NSBestDepth(NSColorSpaceName colorSpace, NSInteger bitsPerSample,
     return best;
 }
 
-// The SDK header deprecates both in favour of +[NSWindow windowNumbersWithOptions:]; all applications, matching the
-// per-application NSCountWindowsForContext pairing (GUESS).
+// The SDK header deprecates both in favour of +[NSWindow windowNumbersWithOptions:]. They cover the calling
+// application only (macOS 26.7.3, black box: with one and two windows ordered in, NSCountWindows is 1 and 2 while
+// the all-applications list is longer, and NSWindowList lists the same numbers as options 0, front to back).
+// Test: tests/appkit-public-functions-batch2.m
 void NSCountWindows(NSInteger *count) {
-    *count = [[NSWindow windowNumbersWithOptions: NSWindowNumberListAllApplications] count];
+    *count = [[NSWindow windowNumbersWithOptions: 0] count];
 }
 
 void NSWindowList(NSInteger size, NSInteger list[]) {
     if (size <= 0 || list == NULL)
         return;
 
-    NSArray *numbers = [NSWindow windowNumbersWithOptions: NSWindowNumberListAllApplications];
+    NSArray *numbers = [NSWindow windowNumbersWithOptions: 0];
     NSInteger i, n = MIN(size, (NSInteger) [numbers count]);
 
     for (i = 0; i < n; i++)
