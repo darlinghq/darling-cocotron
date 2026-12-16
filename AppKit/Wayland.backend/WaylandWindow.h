@@ -265,5 +265,8 @@ typedef enum {
 - (struct wl_proxy *) surfaceFeedback;
 - (struct wl_proxy *) toplevelSession;
 - (void) setToplevelSession: (struct wl_proxy *) proxy;
+// The window's whole surface once it is attached to its owner (declared here so that a CGRect result is known to callers
+// that precede the definition).
+- (CGRect) surfaceRectForAttachment;
 
 @end
