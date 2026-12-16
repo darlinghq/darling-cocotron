@@ -1579,8 +1579,16 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 - (void) sizeGivenBackDeferred {
     // Nothing to tell the window when it already has the size it was given back.
     NSWindow *delegate = _delegate;
-    if (delegate != nil && !NSEqualSizes([delegate frame].size, _frame.size))
-        [delegate platformWindow: self frameChanged: _frame didSize: YES];
+    if (delegate != nil && !NSEqualSizes([delegate frame].size, _frame.size)) {
+        BOOL wasForced = _reportForced;
+        _reportForced = _maximized || _fullscreenReported;
+        @try {
+            [delegate platformWindow: self frameChanged: _frame didSize: YES];
+        } @finally {
+            _reportForced = wasForced;
+        }
+        [_delegate displayIfNeeded];
+    }
 }
 
 - (void) scheduleScaleUpdate {
@@ -2197,7 +2205,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 }
 
 // Whether the frame being reported is a size the compositor forces (xdg-shell: maximized and fullscreen sizes are
-// binding), as the configure it comes from had it; only true while -configureReportDeferred: reports it.
+// binding), as the configure it comes from had it; only true while -configureReportDeferred: or -sizeGivenBackDeferred reports it.
 - (BOOL) frameSizeIsForced {
     return _reportForced;
 }
