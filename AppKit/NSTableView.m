@@ -1499,6 +1499,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (BOOL) isColumnSelected: (NSInteger) col {
+    if (col < 0 || col >= (NSInteger) [_tableColumns count])
+        return NO;
     return [NS_EXTRA(NSTableView, self)->_selectedColumns
             containsObject: [_tableColumns objectAtIndex: col]];
 }
@@ -2039,23 +2041,26 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (NSCell *) preparedCellAtColumn: (NSInteger) columnNumber
                               row: (NSInteger) row
 {
-    NSTableColumn *column = [_tableColumns objectAtIndex: columnNumber];
+    if (columnNumber < -1 || columnNumber >= (NSInteger) [_tableColumns count] || row < 0)
+        return nil;
+
+    NSTableColumn *column =
+            columnNumber >= 0 ? [_tableColumns objectAtIndex: columnNumber] : nil;
     NSCell *dataCell = [self _dataCellForTableColumn: column row: row fromDelegate: NULL];
+
+    if (dataCell == nil)
+        return nil;
 
     [dataCell setControlView: self];
     [self _setObjectValueOfDataCell: dataCell column: column row: row];
 
     [self _setTextColorOfDataCell: dataCell
-                         selected: [self isRowSelected: row] || [self isColumnSelected: columnNumber]];
+                         selected: [self isRowSelected: row] ||
+                                   (columnNumber >= 0 && [self isColumnSelected: columnNumber])];
 
     [column prepareCell: dataCell inRow: row];
 
-    if ([_delegate respondsToSelector: @selector
-                   (tableView:willDisplayCell:forTableColumn:row:)])
-        [_delegate tableView: self
-                willDisplayCell: dataCell
-                 forTableColumn: column
-                            row: row];
+    [self _willDisplayCell: dataCell forTableColumn: column row: row];
 
     return dataCell;
 }

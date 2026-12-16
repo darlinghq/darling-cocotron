@@ -1283,22 +1283,6 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
     [super drawGridInClipRect: clipRect];
 }
 
-- (NSCell *) preparedCellAtColumn: (NSInteger) columnNumber
-                              row: (NSInteger) row
-{
-    NSTableColumn *column = [_tableColumns objectAtIndex: columnNumber];
-    NSCell *result = [super preparedCellAtColumn: columnNumber row: row];
-
-    if ([_delegate respondsToSelector: @selector
-                   (outlineView:willDisplayCell:forTableColumn:item:)])
-        [_delegate outlineView: self
-                willDisplayCell: result
-                 forTableColumn: column
-                           item: [self itemAtRow: row]];
-
-    return result;
-}
-
 #pragma mark View-based outline views
 
 // An outline view is view-based when its delegate makes the cell views with
