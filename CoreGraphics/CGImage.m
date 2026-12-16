@@ -338,6 +338,31 @@ CGImageAlphaInfo CGImageGetAlphaInfo(CGImageRef self) {
     return (CGImageAlphaInfo)O2ImageGetAlphaInfo((O2ImageRef)self);
 }
 
+// Private SPI called by RenderBox (RB::cg_image_has_alpha) to check whether an image carries alpha or mask
+// coverage. Signature observed via dynamic call from RenderBox; behavior inferred from CGImageIsMask,
+// CGImageGetMask, and CGImageGetAlphaInfo (all 8 CGImageAlphaInfo cases + masks pending macOS P30 run).
+bool CGImageHasAlpha(CGImageRef self) {
+    if (self == NULL)
+        return false;
+
+    if (CGImageIsMask(self) || CGImageGetMask(self) != NULL)
+        return true;
+
+    switch (CGImageGetAlphaInfo(self)) {
+    case kCGImageAlphaPremultipliedLast:
+    case kCGImageAlphaPremultipliedFirst:
+    case kCGImageAlphaLast:
+    case kCGImageAlphaFirst:
+    case kCGImageAlphaOnly:
+        return true;
+    case kCGImageAlphaNone:
+    case kCGImageAlphaNoneSkipLast:
+    case kCGImageAlphaNoneSkipFirst:
+    default:
+        return false;
+    }
+}
+
 CGImageByteOrderInfo CGImageGetByteOrderInfo(CGImageRef self) {
     if (self == NULL)
         return kCGImageByteOrderDefault;

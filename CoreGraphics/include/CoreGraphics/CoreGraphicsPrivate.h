@@ -944,6 +944,8 @@ extern void CGContextResetState(CGContextRef context);
 // answers false for every path (always safe).
 extern bool CGPathIsPrimitive(CGPathRef path);
 
+extern bool CGImageHasAlpha(CGImageRef image);
+
 __END_DECLS
 
 #endif
