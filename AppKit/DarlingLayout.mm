@@ -459,20 +459,21 @@ private:
         }
     }
 
-    // One axis of a view whose autoresizing mask is translated into constraints. The low margin,
-    // the size and the high margin of the view's frame in its superview are each either fixed or
-    // flexible; flexible ones share the superview's remaining extent in proportion to their size
-    // when the layout started, as the autoresizing mask documentation describes.
-    void autoresizingAxis(kiwi::Variable &position, kiwi::Variable &extent, kiwi::Variable &parentPosition,
-                          kiwi::Variable &parentExtent, double low, double size, double high,
-                          bool lowFlexible, bool sizeFlexible, bool highFlexible) {
-        kiwi::Expression comps[3] = {position - parentPosition, kiwi::Expression(extent),
-                                     parentPosition + parentExtent - position - extent};
-        double original[3] = {low, size, high};
-        bool flexible[3] = {lowFlexible, sizeFlexible, highFlexible};
-        if (!lowFlexible && !sizeFlexible && !highFlexible) {
-            // Nothing flexible: the view keeps its distance from the low edge and its size.
-            add(comps[0] == low);
+    // One axis of a view whose autoresizing mask is translated into constraints. The min-edge
+    // margin, the size and the max-edge margin in the superview's coordinate system are each
+    // either fixed or flexible; flexible ones share the superview's remaining extent in proportion
+    // to their size when the layout started, as the autoresizing mask documentation describes.
+    // With nothing flexible (NSViewNotSizable), keep the min-edge margin (frame origin) and size
+    // in the superview's own coordinate direction rather than anchoring the max-edge margin.
+    void autoresizingAxis(const kiwi::Expression &minMargin, kiwi::Variable &extent,
+                          const kiwi::Expression &maxMargin, kiwi::Variable &parentExtent,
+                          double minVal, double size, double maxVal,
+                          bool minFlexible, bool sizeFlexible, bool maxFlexible) {
+        kiwi::Expression comps[3] = {minMargin, kiwi::Expression(extent), maxMargin};
+        double original[3] = {minVal, size, maxVal};
+        bool flexible[3] = {minFlexible, sizeFlexible, maxFlexible};
+        if (!minFlexible && !sizeFlexible && !maxFlexible) {
+            add(comps[0] == minVal);
             add(comps[1] == size);
             return;
         }
@@ -498,17 +499,21 @@ private:
         NSRect bounds = [parent bounds];
         NSUInteger mask = [view autoresizingMask];
         double lowX = frame.origin.x - bounds.origin.x;
-        autoresizingAxis(g.x, g.width, p.x, p.width, lowX, frame.size.width, bounds.size.width - lowX - frame.size.width,
+        autoresizingAxis(g.x - p.x, g.width, p.x + p.width - g.x - g.width, p.width,
+                         lowX, frame.size.width, bounds.size.width - lowX - frame.size.width,
                          mask & NSViewMinXMargin, mask & NSViewWidthSizable, mask & NSViewMaxXMargin);
         double nearY = frame.origin.y - bounds.origin.y;
         double farY = bounds.size.height - nearY - frame.size.height;
-        // The solver's y axis runs downwards; an unflipped superview sees its margins swapped.
+        // The solver's y axis runs downwards: in an unflipped superview, minY is at the bottom
+        // (p.y + p.height - g.y - g.height) and maxY is at the top (g.y - p.y).
         if ([parent isFlipped])
-            autoresizingAxis(g.y, g.height, p.y, p.height, nearY, frame.size.height, farY,
+            autoresizingAxis(g.y - p.y, g.height, p.y + p.height - g.y - g.height, p.height,
+                             nearY, frame.size.height, farY,
                              mask & NSViewMinYMargin, mask & NSViewHeightSizable, mask & NSViewMaxYMargin);
         else
-            autoresizingAxis(g.y, g.height, p.y, p.height, farY, frame.size.height, nearY,
-                             mask & NSViewMaxYMargin, mask & NSViewHeightSizable, mask & NSViewMinYMargin);
+            autoresizingAxis(p.y + p.height - g.y - g.height, g.height, g.y - p.y, p.height,
+                             nearY, frame.size.height, farY,
+                             mask & NSViewMinYMargin, mask & NSViewHeightSizable, mask & NSViewMaxYMargin);
     }
 
     // The Auto Layout documentation says an ambiguous layout has several valid solutions and the system picks one.
