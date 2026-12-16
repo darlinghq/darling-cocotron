@@ -40,6 +40,10 @@ static int NSColor_ignoresAlpha = -1;
 
 NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsDidChangeNotification";
 
+FOUNDATION_EXPORT NSColor *NSSidebarGroupRowTextColor_isEmphasized(BOOL emphasized) {
+    return emphasized ? [NSColor alternateSelectedControlTextColor] : [NSColor secondaryLabelColor];
+}
+
 // NSColor_dynamic.m
 @interface NSColor_dynamic : NSColor
 #if __BLOCKS__
