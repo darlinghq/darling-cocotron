@@ -223,6 +223,7 @@ private:
     // Per pass.
     NSView *root = nil;
     std::vector<NSView *> traversal;
+    std::vector<int> subtreeEnd;
     std::vector<NSLayoutGuide *> guides;
     std::set<id> seen;
     NSMutableArray *constraints = nil;
@@ -274,7 +275,7 @@ private:
         [constraints release];
         constraints = nil;
         root = nil;
-        traversal.clear(); guides.clear(); seen.clear();
+        traversal.clear(); subtreeEnd.clear(); guides.clear(); seen.clear();
         required.clear(); rootSize.clear(); optional.clear();
     }
 
@@ -346,7 +347,9 @@ private:
     void collect(NSView *view) {
         geometry.emplace(view, Geometry());
         seen.insert(view);
+        size_t myIndex = traversal.size();
         traversal.push_back(view);
+        subtreeEnd.push_back(0);
         [constraints addObjectsFromArray:[view constraints]];
         NSArray *viewGuides = [view layoutGuides];
         for (NSUInteger i = 0; i < [viewGuides count]; i++) {
@@ -357,6 +360,7 @@ private:
         }
         NSArray *children = [view subviews];
         for (NSUInteger i = 0; i < [children count]; i++) collect([children objectAtIndex:i]);
+        subtreeEnd[myIndex] = (int)traversal.size();
     }
 
     // Maps a rectangle in the root's coordinates to the solver's.
@@ -508,11 +512,11 @@ private:
     }
 
     // The Auto Layout documentation says an ambiguous layout has several valid solutions and the system picks one.
-    // A variable no constraint mentions is never solved, so its view landed at the root's origin on that axis
-    // (0 in the root's coordinates). That axis keeps the view's
-    // position in its superview, which is what macOS 26.7.3 and 10.14.4 give (black-box observation with the test
-    // below, tier 2). Scope: only an axis no constraint
-    // mentions; one that is mentioned but undetermined (a container pinned only to its own subviews) is not kept.
+    // A view whose position on an axis is not anchored to the layout root keeps the view's
+    // position in its superview, which is what macOS 26.7.3 and 10.14.4 give (black-box observation with the tests
+    // below, tier 2). Scope: any connected component of constraints on X or Y that reaches neither a root-anchored
+    // view nor a non-translation-invariant constraint keeps the earliest view in traversal order's origin in its superview
+    // (including a container constrained only relative to its own subviews or layout guides).
     // A width or height that no constraint decides (nothing but the view's own floor >= 0 decides it, see below for the
     // height) is kept the same way, at the size of the view's frame: no other view's result depends on it, and without it
     // the pass answers 0 for a size an application gave such a view from its own layout code.
@@ -564,6 +568,84 @@ private:
     }
 
     void keepUndeterminedOrigins() {
+        std::map<id, int> itemIndex;
+        std::map<kiwi::Variable, int> xVar, yVar;
+        std::vector<int> ownerIdx;
+        auto addItemIndex = [&](id item, int owner) {
+            int idx = (int)itemIndex.size();
+            itemIndex[item] = idx;
+            ownerIdx.push_back(owner);
+            const Geometry &g = geometry.at(item);
+            xVar[g.x] = idx;
+            yVar[g.y] = idx;
+        };
+        for (NSView *view : traversal) addItemIndex(view, (int)itemIndex.size());
+        for (NSLayoutGuide *guide : guides) addItemIndex(guide, itemIndex.at([(NSLayoutGuide *)guide owningView]));
+        int rootIdx = itemIndex.at(root);
+        int itemCount = (int)itemIndex.size();
+        std::vector<int> ufX(itemCount), ufY(itemCount);
+        for (int i = 0; i < itemCount; ++i) {
+            ufX[i] = i;
+            ufY[i] = i;
+        }
+        auto findRoot = [](std::vector<int> &uf, int idx) {
+            while (uf[idx] != idx) {
+                uf[idx] = uf[uf[idx]];
+                idx = uf[idx];
+            }
+            return idx;
+        };
+        auto unite = [&](std::vector<int> &uf, int a, int b) {
+            int ra = findRoot(uf, a), rb = findRoot(uf, b);
+            if (ra != rb) uf[ra] = rb;
+        };
+        // Connected components on X/Y across all constraints (including autoresizing constraints, which
+        // propagate anchoring through TAMIC=YES ancestors). A term sum != 0 pins the component absolutely
+        // to the solver coordinate system, so we join it with rootIdx.
+        auto connectAxes = [&](const kiwi::Constraint &constraint) {
+            std::map<int, double> xCoeff, yCoeff;
+            for (const kiwi::Term &term : constraint.expression().terms()) {
+                auto xIt = xVar.find(term.variable());
+                if (xIt != xVar.end()) xCoeff[xIt->second] += term.coefficient();
+                auto yIt = yVar.find(term.variable());
+                if (yIt != yVar.end()) yCoeff[yIt->second] += term.coefficient();
+            }
+            auto connectAxis = [&](std::vector<int> &uf, const std::map<int, double> &coeffs) {
+                int first = -1;
+                double sum = 0;
+                for (const auto &entry : coeffs) {
+                    if (std::fabs(entry.second) <= 1e-9) continue;
+                    if (first < 0) first = entry.first;
+                    else unite(uf, first, entry.first);
+                    sum += entry.second;
+                }
+                if (first >= 0 && std::fabs(sum) > 1e-9)
+                    unite(uf, first, rootIdx);
+            };
+            connectAxis(ufX, xCoeff);
+            connectAxis(ufY, yCoeff);
+        };
+        for (const Item &item : required) connectAxes(item.constraint);
+        for (const auto &tier : optional)
+            for (const Soft &item : tier.second) connectAxes(item.constraint);
+
+        // Only skip future re-layout on kept origin moves when every item in the component
+        // belongs to the kept view's own subtree (a sibling/external view would otherwise be stranded).
+        std::vector<int> minOwnerX(itemCount), maxOwnerX(itemCount);
+        std::vector<int> minOwnerY(itemCount), maxOwnerY(itemCount);
+        for (int i = 0; i < itemCount; ++i) {
+            minOwnerX[i] = maxOwnerX[i] = ownerIdx[i];
+            minOwnerY[i] = maxOwnerY[i] = ownerIdx[i];
+        }
+        for (int i = 0; i < itemCount; ++i) {
+            int rx = findRoot(ufX, i), ry = findRoot(ufY, i);
+            int o = ownerIdx[i];
+            if (o < minOwnerX[rx]) minOwnerX[rx] = o;
+            if (o > maxOwnerX[rx]) maxOwnerX[rx] = o;
+            if (o < minOwnerY[ry]) minOwnerY[ry] = o;
+            if (o > maxOwnerY[ry]) maxOwnerY[ry] = o;
+        }
+
         std::vector<kiwi::Variable> mentioned;
         auto mention = [&](const Key &key, const kiwi::Constraint &constraint) {
             if (isAutoresizingConstraint(key)) return;
@@ -628,31 +710,40 @@ private:
         for (NSView *view : traversal) {
             if (view == root || [view translatesAutoresizingMaskIntoConstraints]) continue;
             Geometry &g = geometry.at(view);
-            bool keepX = mentions(g.x) == 0, keepY = mentions(g.y) == 0;
+            int viewIdx = itemIndex.at(view);
+            int compX = findRoot(ufX, viewIdx), compY = findRoot(ufY, viewIdx);
+            bool keepX = compX != findRoot(ufX, rootIdx);
+            bool keepY = compY != findRoot(ufY, rootIdx);
+            bool selfContainedX = minOwnerX[compX] >= viewIdx && maxOwnerX[compX] < subtreeEnd[viewIdx];
+            bool selfContainedY = minOwnerY[compY] >= viewIdx && maxOwnerY[compY] < subtreeEnd[viewIdx];
             // The floor of build() is the one mention of a size nothing else constrains.
             bool keepWidth = mentions(g.width) == 1;
             bool keepHeight = decidedHeight[view] == 1;
             if (!keepX && !keepY && !keepWidth && !keepHeight) continue;
             NSView *parent = [view superview];
             Geometry &p = geometry.at(parent);
+            int parentIdx = itemIndex.at(parent);
             // The inverse of applyResults: the frame less the parent's bounds origin, which a clip view does not add.
             NSPoint offset = [parent isKindOfClass:[NSClipView class]] ? NSZeroPoint : [parent bounds].origin;
             NSPoint origin = NSMakePoint([view frame].origin.x - offset.x, [view frame].origin.y - offset.y);
             generatedOwner = view;
             generatedOrdinal = 500;
-            if (keepX)
+            if (keepX) {
                 add(g.x - p.x == origin.x);
+                unite(ufX, viewIdx, parentIdx);
+            }
             if (keepY) {
                 if ([parent isFlipped])
                     add(g.y - p.y == origin.y);
                 else
                     add(p.y + p.height - g.y - g.height == origin.y);
+                unite(ufY, viewIdx, parentIdx);
             }
             if (keepWidth)
                 add(g.width == std::max<double>(0, [view frame].size.width));
             if (keepHeight)
                 add(g.height == std::max<double>(0, [view frame].size.height));
-            g.reads.keptX = keepX; g.reads.keptY = keepY;
+            g.reads.keptX = keepX && selfContainedX; g.reads.keptY = keepY && selfContainedY;
         }
         generatedOwner = nil;
     }
