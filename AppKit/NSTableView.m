@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <stdint.h>
 #include <stdlib.h>
 #import <AppKit/NSPrivateConstants.h>
+#import "NSTableViewStyleData.h"
 
 NSString *const NSTableViewSelectionIsChangingNotification =
         @"NSTableViewSelectionIsChangingNotification";
@@ -38,6 +39,14 @@ NSString *const NSTableViewSelectionDidChangeNotification =
 // Placeholder value (Medium), NEEDS-REAL-MAC: the public header documents only the enumerator.
 NSTableViewRowSizeStyle NSTableViewCurrentRowSizeStyle(void) {
     return NSTableViewRowSizeStyleMedium;
+}
+
+static NSTableViewRowSizeStyle clampedStyleDataRowSize(NSTableViewRowSizeStyle rowSize) {
+    if (rowSize < NSTableViewRowSizeStyleCustom)
+        return NSTableViewRowSizeStyleCustom;
+    if (rowSize > NSTableViewRowSizeStyleLarge)
+        return NSTableViewRowSizeStyleLarge;
+    return rowSize;
 }
 
 NSString *const NSTableViewColumnDidMoveNotification =
@@ -408,6 +417,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     [NS_EXTRA(NSTableView, self)->_toolTipSignature release];
     [NS_EXTRA(NSTableView, self)->_indicatorImages release];
     [NS_EXTRA(NSTableView, self)->_autosaveName release];
+    [NS_EXTRA(NSTableView, self)->_styleData release];
+    NS_EXTRA(NSTableView, self)->_styleData = nil;
     NS_EXTRA_FREE(NSTableView, self);
     [super dealloc];
 }
@@ -1102,6 +1113,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NS_EXTRA(NSTableView, self)->_rowSizeStyle = style;
     if (style != NSTableViewRowSizeStyleCustom)
         NS_EXTRA(NSTableView, self)->_styledRowHeight = styledRowHeight([self effectiveRowSizeStyle]);
+    id sd = NS_EXTRA(NSTableView, self)->_styleData;
+    if ([sd isKindOfClass: [NSTableViewStyleData class]])
+        [(NSTableViewStyleData *) sd setRowSizeStyle: clampedStyleDataRowSize([self effectiveRowSizeStyle])];
     [self tile];
 }
 
@@ -4063,11 +4077,25 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 
 @implementation NSTableView (NSTableViewSwiftUISupport)
 
+static NSTableViewEffectiveStyle tableEffectiveStyleForStyle(NSTableViewStyle style) {
+    switch (style) {
+    case NSTableViewStyleFullWidth:
+        return NSTableViewEffectiveStyleFullWidth;
+    case NSTableViewStyleInset:
+        return NSTableViewEffectiveStyleInset;
+    case NSTableViewStyleSourceList:
+        return NSTableViewEffectiveStyleSourceList;
+    case NSTableViewStylePlain:
+    case NSTableViewStyleAutomatic:
+    default:
+        return NSTableViewEffectiveStylePlain;
+    }
+}
+
 // QUIRK: -_totalHeightOfTableView and -_styleData are sent by SwiftUI's outline list view (an NSOutlineView
 // subclass) to size itself, but are in no public header. The names are from runtime observation and the
-// meanings are inferred: the height of all rows, and an opaque style record. The height is the sum of the
-// row heights and the intercell spacing, which is what -rectOfRow: lays out; the style record is nil.
-// Test: tests/appkit-table-view-total-height.m
+// meanings are inferred: the height of all rows and an NSTableViewStyleData record tracking the table's style.
+// Test: tests/appkit-table-view-total-height.m, tests/appkit-table-view-style-data-accessor.m
 - (CGFloat) _totalHeightOfTableView {
     CGFloat height = 0.;
     NSInteger rows = [self numberOfRows];
@@ -4078,7 +4106,20 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 }
 
 - (id) _styleData {
-    return nil;
+    if (NS_EXTRA(NSTableView, self)->_styleData == nil) {
+        NS_EXTRA(NSTableView, self)->_styleData = [[NSTableViewStyleData alloc]
+                initWithEffectiveStyle: tableEffectiveStyleForStyle([self effectiveStyle])
+                          rowSizeStyle: clampedStyleDataRowSize([self effectiveRowSizeStyle])];
+    }
+    return NS_EXTRA(NSTableView, self)->_styleData;
+}
+
+- (void) _setStyleData: (id) styleData {
+    if (NS_EXTRA(NSTableView, self)->_styleData == styleData)
+        return;
+    [styleData retain];
+    [NS_EXTRA(NSTableView, self)->_styleData release];
+    NS_EXTRA(NSTableView, self)->_styleData = styleData;
 }
 
 @end
@@ -4089,16 +4130,19 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 
 @implementation NSTableView (NSTableViewStyle)
 
-// Cocotron draws rows in the plain style only, so the style is stored purely so
-// the getter round-trips a value set by a nib or a delegate. Deliberately does
-// not reloadData: that notifies numberOfRows, driving a bound NSArrayController
-// to re-apply a selection against rows it has not rebuilt, which raises.
+// Cocotron draws rows in the plain style only, so the style is stored so the
+// getter and _styleData reflect a value set by a nib or a delegate.
+// Deliberately does not reloadData: that notifies numberOfRows, driving a bound
+// NSArrayController to re-apply a selection against rows it has not rebuilt.
 - (NSTableViewStyle) style {
     return NS_EXTRA(NSTableView, self)->_style == NSTableViewStyleAutomatic ? NSTableViewStylePlain : NS_EXTRA(NSTableView, self)->_style;
 }
 
 - (void) setStyle: (NSTableViewStyle) style {
     NS_EXTRA(NSTableView, self)->_style = style;
+    id sd = NS_EXTRA(NSTableView, self)->_styleData;
+    if ([sd isKindOfClass: [NSTableViewStyleData class]])
+        [(NSTableViewStyleData *) sd setEffectiveStyle: tableEffectiveStyleForStyle([self effectiveStyle])];
 }
 
 // Private AppKit: the insets a table view style adds around its rows. Cocotron

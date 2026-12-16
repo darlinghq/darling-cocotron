@@ -2,7 +2,8 @@
 //
 // SwiftUI's outline list view (an NSOutlineView subclass) sends the private -_totalHeightOfTableView and
 // -_styleData, seen as unrecognized selectors in a run of Xcode on Darling. The names are from runtime
-// observation; the height is the sum of the row heights and the intercell spacing, the style record nil.
+// observation; the height is the sum of the row heights and the intercell spacing, and -_styleData returns
+// an NSTableViewStyleData record.
 // Needs no window server.
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
@@ -37,7 +38,8 @@ int main(void) {
         } else {
             CHECK(((CGFloat (*)(id, SEL)) objc_msgSend)(table, total) == 5 * (20 + 2));
             CHECK(((CGFloat (*)(id, SEL)) objc_msgSend)(outline, total) == 0);   // no rows
-            CHECK(((id (*)(id, SEL)) objc_msgSend)(table, style) == nil);
+            id sd = ((id (*)(id, SEL)) objc_msgSend)(table, style);
+            CHECK(sd != nil && [sd isKindOfClass: NSClassFromString(@"NSTableViewStyleData")]);
         }
     }
     if (failures == 0) fprintf(stderr, "PASS\n");
