@@ -337,6 +337,7 @@ static void handleHostMessages(void *context) {
     [self _frameDidChange];
 }
 
+#ifndef __ppc__ // see CALayerHostConnection
 - (void) _setRemoteLayerPort: (mach_port_t) port contextId: (CAContextID) contextId {
     NS_EXTRA(CALayerHost, self)->_contextId = contextId;
     [NS_EXTRA(CALayerHost, self)->_connection cancel];
@@ -345,6 +346,7 @@ static void handleHostMessages(void *context) {
         [[CALayerHostConnection alloc] initWithHost: self owningPort: port] : nil;
     [self _frameDidChange];
 }
+#endif /* __ppc__ */
 
 // Whether the layer, or one above it, is hidden or fully transparent, so
 // that a new frame changes nothing that is drawn.
