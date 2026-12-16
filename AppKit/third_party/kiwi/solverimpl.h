@@ -61,7 +61,7 @@ class SolverImpl
 
 public:
 
-	SolverImpl() : m_objective( new Row() ), m_id_tick( 1 ) {}
+	SolverImpl() : m_objective( new Row() ), m_rowCount( 0 ), m_id_tick( 1 ) {}
 
 	SolverImpl( const SolverImpl& ) = delete;
 
@@ -174,6 +174,7 @@ public:
 		// solver remains consistent. It makes the solver api easier to
 		// use at a small tradeoff for speed.
 		optimize( *m_objective );
+		maybeCompactSymbolIds();
 	}
 
 	/* Test whether a constraint has been added to the solver.
@@ -349,6 +350,7 @@ private:
 		m_rowById.clear();
 		m_rowTypeById.clear();
 		m_cols.clear();
+		m_rowCount = 0;
 	}
 
 	Row* findRow( const Symbol& sym ) const
@@ -393,6 +395,7 @@ private:
 		}
 		m_rowById[ rowIdx ] = row;
 		m_rowTypeById[ rowIdx ] = static_cast<uint8_t>( sym.type() );
+		++m_rowCount;
 		for( const auto& cell : row->cells() )
 			colAdd( cell.first.id(), symId );
 	}
@@ -404,9 +407,105 @@ private:
 		Row* row = m_rowById[ rowIdx ];
 		m_rowById[ rowIdx ] = nullptr;
 		m_rowTypeById[ rowIdx ] = static_cast<uint8_t>( Symbol::Invalid );
+		--m_rowCount;
 		for( const auto& cell : row->cells() )
 			colRemove( cell.first.id(), symId );
 		return row;
+	}
+
+	void maybeCompactSymbolIds()
+	{
+		if( !m_infeasible_rows.empty() || m_artificial.get() != nullptr )
+			return;
+		std::size_t activeEstimate = m_vars.size() + m_rowCount;
+		if( m_id_tick > static_cast<Symbol::Id>( activeEstimate * 4 + 1024 ) )
+			compactSymbolIds();
+	}
+
+	void compactSymbolIds()
+	{
+		std::vector<Symbol::Id> idMap( static_cast<std::size_t>( m_id_tick ), 0 );
+		auto mark = [&]( const Symbol& sym ) {
+			if( sym.type() != Symbol::Invalid )
+			{
+				std::size_t idx = static_cast<std::size_t>( sym.id() );
+				if( idx < idMap.size() )
+					idMap[ idx ] = 1;
+			}
+		};
+		for( const auto& vp : m_vars )
+			mark( vp.second );
+		for( const auto& cp : m_cns )
+		{
+			mark( cp.second.marker );
+			mark( cp.second.other );
+		}
+		for( const auto& ep : m_edits )
+		{
+			mark( ep.second.tag.marker );
+			mark( ep.second.tag.other );
+		}
+		for( std::size_t rowIdx = 0; rowIdx < m_rowById.size(); ++rowIdx )
+		{
+			if( m_rowById[ rowIdx ] != nullptr )
+			{
+				idMap[ rowIdx ] = 1;
+				for( const auto& cell : m_rowById[ rowIdx ]->cells() )
+					mark( cell.first );
+			}
+		}
+		for( const auto& cell : m_objective->cells() )
+			mark( cell.first );
+		for( const Symbol& sym : m_infeasible_rows )
+			mark( sym );
+
+		Symbol::Id nextId = 1;
+		for( std::size_t oldIdx = 1; oldIdx < idMap.size(); ++oldIdx )
+		{
+			if( idMap[ oldIdx ] != 0 )
+				idMap[ oldIdx ] = nextId++;
+		}
+
+		auto remap = [&]( Symbol& sym ) {
+			if( sym.type() != Symbol::Invalid )
+				sym = Symbol( sym.type(), idMap[ static_cast<std::size_t>( sym.id() ) ] );
+		};
+		for( auto& vp : m_vars )
+			remap( vp.second );
+		for( auto& cp : m_cns )
+		{
+			remap( cp.second.marker );
+			remap( cp.second.other );
+		}
+		for( auto& ep : m_edits )
+		{
+			remap( ep.second.tag.marker );
+			remap( ep.second.tag.other );
+		}
+		m_objective->remapSymbols( idMap );
+		for( Symbol& sym : m_infeasible_rows )
+			remap( sym );
+
+		std::vector<Row*> newRowById( static_cast<std::size_t>( nextId ), nullptr );
+		std::vector<uint8_t> newRowTypeById( static_cast<std::size_t>( nextId ), static_cast<uint8_t>( Symbol::Invalid ) );
+		std::vector<std::vector<Symbol::Id>> newCols( static_cast<std::size_t>( nextId ) );
+		for( std::size_t oldIdx = 0; oldIdx < m_rowById.size(); ++oldIdx )
+		{
+			Row* row = m_rowById[ oldIdx ];
+			if( row == nullptr )
+				continue;
+			row->remapSymbols( idMap );
+			Symbol::Id newRowId = idMap[ oldIdx ];
+			std::size_t newRowIdx = static_cast<std::size_t>( newRowId );
+			newRowById[ newRowIdx ] = row;
+			newRowTypeById[ newRowIdx ] = m_rowTypeById[ oldIdx ];
+			for( const auto& cell : row->cells() )
+				newCols[ static_cast<std::size_t>( cell.first.id() ) ].push_back( newRowId );
+		}
+		m_rowById.swap( newRowById );
+		m_rowTypeById.swap( newRowTypeById );
+		m_cols.swap( newCols );
+		m_id_tick = nextId;
 	}
 
 	/* Get the symbol for the given variable.
@@ -894,6 +993,7 @@ private:
 	std::vector<Symbol> m_infeasible_rows;
 	std::unique_ptr<Row> m_objective;
 	std::unique_ptr<Row> m_artificial;
+	std::size_t m_rowCount;
 	Symbol::Id m_id_tick;
 };
 
