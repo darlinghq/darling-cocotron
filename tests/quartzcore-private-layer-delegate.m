@@ -2,8 +2,8 @@
 //
 // CALayerGetDelegate, a private QuartzCore function that SwiftUICore imports and calls at launch. It is not documented and
 // no SDK header declares it; the macOS QuartzCore tbd exports it. The expectation is the C form of -[CALayer delegate]:
-// the delegate that was set, nil for a layer without one, nil for NULL, not retained and not changed by the call.
-// Observed on macOS 26.1 (probe X27): the results above and the +0 return. Only the signature (a CALayer in) is inferred (see QuartzCore/CAPrivateNames.m).
+// the delegate that was set, nil for a layer without one, nil for NULL, with no reference kept beyond the caller's autorelease pool.
+// Observed on macOS 26.1 (probe X27) and 26.7.3: the results above; the retain count of the delegate returns to its value once the pool is drained. Only the signature (a CALayer in) is inferred (see QuartzCore/CAPrivateNames.m).
 // Build: clang -framework QuartzCore -framework Foundation quartzcore-private-layer-delegate.m (no ARC)
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -21,10 +21,14 @@ int main(void) {
 
     CHECK(CALayerGetDelegate(layer) == nil);
 
-    NSUInteger retainsBefore = [delegate retainCount];
     layer.delegate = delegate;
+    NSUInteger retainsBefore = [delegate retainCount];
+    // Like -[CALayer delegate] (macOS 26.7.3, black box): the result may be autoreleased, so it holds a reference only
+    // until the pool that was current at the call is drained; afterwards the delegate's retain count is what it was.
+    NSAutoreleasePool *inner = [NSAutoreleasePool new];
     CHECK(CALayerGetDelegate(layer) == delegate);
     CHECK(CALayerGetDelegate(layer) == layer.delegate);
+    [inner drain];
     CHECK([delegate retainCount] == retainsBefore);
 
     CALayer *other = [CALayer layer];

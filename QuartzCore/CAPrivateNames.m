@@ -58,7 +58,7 @@ __attribute__((visibility("default"))) CALayer *CALayerGetSuperlayer(CALayer *la
 // Private function (SwiftUICore imports it, called at launch), not in the public documentation and not declared by any
 // SDK header; the macOS QuartzCore tbd exports it next to CALayerGetSuperlayer, CALayerGetContext and CALayerGetRenderId.
 // The signature follows CALayerGetSuperlayer (a CALayer in; INFERRED). Observed on macOS 26.1 (probe X27): the result is the
-// layer's delegate, unretained (+0), nil for a layer without one and nil for NULL.
+// layer's delegate, as -[CALayer delegate] returns it (autoreleased at most, no reference kept once the pool is drained; same on macOS 26.7.3), nil for a layer without one and nil for NULL.
 // Test: tests/quartzcore-private-layer-delegate.m
 __attribute__((visibility("default"))) id CALayerGetDelegate(CALayer *layer) {
     return [layer delegate];
