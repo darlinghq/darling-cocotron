@@ -1,5 +1,9 @@
 project(CoreAutoLayout)
 
+if (NOT _COCOTRON_OPT_FLAGS_APPLIED)
+	add_compile_options("$<$<OR:$<CONFIG:>,$<CONFIG:Debug>>:-O2;-fno-strict-aliasing>")
+endif ()
+
 include(darling_framework)
 
 # The Auto Layout model classes: NSLayoutConstraint, NSLayoutAnchor and its subclasses, the visual format

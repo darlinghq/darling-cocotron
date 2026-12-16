@@ -1,11 +1,13 @@
 project(cocotron)
 
-# Drawing, text and view display all run on the CPU here, and unoptimized
-# they are several times slower, so build them optimized even when no build
-# type is set and the rest of the tree is built at -O0.
-if(NOT CMAKE_BUILD_TYPE)
-	add_compile_options(-O2)
-endif()
+# Drawing, text, Auto Layout and view display all run on the CPU here, and
+# unoptimized they are several times slower (especially C++ STL templates in
+# the Kiwi constraint solver), so build them optimized when no build type is
+# set or in Debug builds (keeping -ggdb and -fno-strict-aliasing for legacy
+# C/ObjC type-punning). Explicit Release/RelWithDebInfo/MinSizeRel types keep
+# their own flags.
+add_compile_options("$<$<OR:$<CONFIG:>,$<CONFIG:Debug>>:-O2;-fno-strict-aliasing>")
+set(_COCOTRON_OPT_FLAGS_APPLIED TRUE)
 
 # The ppc slices of the frameworks below AppKit that declare their API in AppKit's headers (CoreAutoLayout,
 # CollectionViewCore) read them from this copy (see darling_ppc_mirror()).
