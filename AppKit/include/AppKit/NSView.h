@@ -214,6 +214,8 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         // Whether -invalidateIntrinsicContentSize is the only reason for _needsUpdateConstraints.
         BOOL _updateOnlyForIntrinsicSize;
         BOOL _NSViewOwnsBackingLayer;
+        // Set by -_setInternalAppIntentsIntelligenceProvider:.
+        id _appIntentsIntelligenceProvider;
     NS_EXTRA_IVARS_END(NSView)
 }
 
