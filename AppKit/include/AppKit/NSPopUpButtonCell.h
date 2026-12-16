@@ -44,6 +44,7 @@ typedef NS_ENUM(NSUInteger, NSPopUpArrowPosition) {
         NSRectEdge _preferredEdge;
         BOOL _syncTitleNeeded;
         BOOL _altersStateOfSelectedItem;
+        BOOL _matchMenuItemImageSizeToPopUp;
         id _delegate;
     NS_EXTRA_IVARS_END(NSPopUpButtonCell)
 }
