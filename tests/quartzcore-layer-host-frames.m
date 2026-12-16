@@ -20,7 +20,14 @@
 #import <QuartzCore/QuartzCore.h>
 #import <QuartzCore/CALayerContext.h>
 #ifdef TEST_REMOTE_LAYER_SERVER
+#import <QuartzCore/CARemoteLayerClient.h>
 #import <QuartzCore/CARemoteLayerServer.h>
+
+@class CAContext;
+
+@interface CARemoteLayerClient (Test)
+@property(readonly) CAContext *context;
+@end
 #endif
 #include <stdio.h>
 #include <stdlib.h>
