@@ -421,6 +421,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
     destroyProxy(&_decoration, WP_TOPLEVEL_DECORATION_DESTROY);
     destroyProxy(&_plasmaSurface, WP_PLASMA_SURFACE_DESTROY);
+    _uiPositionSent = NO;
     destroyProxy(&_toplevel, WP_TOPLEVEL_DESTROY);
     destroyProxy(&_popup, WP_POPUP_DESTROY);
     destroyProxy(&_layerSurface, WP_LAYER_SURFACE_DESTROY);
@@ -507,13 +508,63 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         if (_plasmaSurface == NULL)
             return;
     }
-    union wl_argument position[2] = {{.i = (int32_t) lround(_frame.origin.x)}, {.i = (int32_t) lround(_frame.origin.y)}};
+    CGPoint where = [_waylandConnection compositorPointForDisplayPoint: _frame.origin];
+    union wl_argument position[2] = {{.i = (int32_t) lround(where.x)}, {.i = (int32_t) lround(where.y)}};
     WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_POSITION, NULL, 0, position);
     union wl_argument skip[1] = {{.u = (_styleFlags & kCGSWindowStyleUtility) ? 1 : 0}};
     if (_waylandConnection->_plasmaShellVersion >= 2)
         WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_TASKBAR, NULL, 0, skip);
     if (_waylandConnection->_plasmaShellVersion >= 5)
         WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_SWITCHER, NULL, 0, skip);
+}
+
+// The plasma surface of a toplevel of the UI layer, for a compositor with KDE's plasma shell: where the window
+// asked to be (the compositor places a window only when it is told, and the UI layer's frame is the one place that
+// says) and whether the task lists leave it out. The window's frame is in the UI layer's space (y up); the
+// compositor takes the frame's top-left corner in its own layout, and for a window whose frame the client draws
+// that corner is the one of the decoration around the content. A window that is fullscreen or maximized is the
+// compositor's to place. Other compositors have no such protocol, and nothing is sent.
+- (void) updateUIPlasmaSurface {
+    if (!_ui || _role != CGSWaylandRoleToplevel || _toplevel == NULL || _waylandConnection->_plasmaShell == NULL)
+        return;
+    if (_plasmaSurface == NULL) {
+        union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
+        _plasmaSurface = [_waylandConnection createObject: _waylandConnection->_plasmaShell
+                                                   opcode: WP_PLASMA_SHELL_GET_SURFACE
+                                                interface: &org_kde_plasma_surface_interface
+                                                arguments: args
+                                                     kind: CGSWaylandObjectNone
+                                                   object: nil];
+        if (_plasmaSurface == NULL)
+            return;
+    }
+    if (!_uiFullscreen && !_uiPending.maximized && !CGRectIsNull(_uiFrame)) {
+        CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+        CGPoint topLeft = CGPointMake(_uiFrame.origin.x - _uiContentOffset.x,
+                                      mainHeight - CGRectGetMaxY(_uiFrame) - _uiContentOffset.y);
+        // Only a corner that the application moved is sent: the compositor does not report where the user put the
+        // window, and sending the same corner again would put it back.
+        if (!_uiPositionSent || !CGPointEqualToPoint(topLeft, _uiPositionSentTopLeft)) {
+            CGPoint where = [_waylandConnection compositorPointForDisplayPoint: topLeft];
+            union wl_argument position[2] = {{.i = (int32_t) lround(where.x)}, {.i = (int32_t) lround(where.y)}};
+            WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_POSITION, NULL, 0, position);
+            _uiPositionSent = YES;
+            _uiPositionSentTopLeft = topLeft;
+        }
+    }
+    union wl_argument skip[1] = {{.u = _uiSkipsTaskbar ? 1 : 0}};
+    if (_waylandConnection->_plasmaShellVersion >= 2)
+        WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_TASKBAR, NULL, 0, skip);
+    if (_waylandConnection->_plasmaShellVersion >= 5)
+        WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_SWITCHER, NULL, 0, skip);
+}
+
+- (void) setToplevelSkipsTaskbar: (BOOL) skip {
+    if (_uiSkipsTaskbar == skip)
+        return;
+    _uiSkipsTaskbar = skip;
+    [self updateUIPlasmaSurface];
+    [_waylandConnection flush];
 }
 
 // The toplevel's state that follows the style bits in `mask`.
@@ -664,7 +715,14 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 - (struct wl_proxy *) popupProxy { return _popup; }
 - (struct wl_proxy *) layerSurfaceProxy { return _layerSurface; }
 - (void) setToplevelPopupGrabSerial: (uint32_t) serial { _uiPopupGrabSerial = serial; }
-- (void) setToplevelContentOffset: (CGPoint) offset { _uiContentOffset = offset; }
+- (void) setToplevelContentOffset: (CGPoint) offset {
+    BOOL changed = !CGPointEqualToPoint(offset, _uiContentOffset);
+    _uiContentOffset = offset;
+    if (changed && _role == CGSWaylandRoleToplevel) {
+        [self updateUIPlasmaSurface];
+        [_waylandConnection flush];
+    }
+}
 - (void) noteToplevelFrame: (CGRect) frame { _uiFrame = frame; }
 - (CGRect) toplevelFrame { return _ui ? _uiFrame : CGRectNull; }
 
@@ -688,7 +746,10 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     BOOL moved = !CGPointEqualToPoint(frame.origin, _uiFrame.origin);
     BOOL sized = !CGSizeEqualToSize(frame.size, _uiFrame.size);
     _uiFrame = frame;
-    if (_role == CGSWaylandRolePopup && (moved || sized) && WL.wl_proxy_get_version(_popup) >= 3) {
+    if (_role == CGSWaylandRoleToplevel && (moved || sized) && _plasmaSurface != NULL) {
+        [self updateUIPlasmaSurface];
+        [_waylandConnection flush];
+    } else if (_role == CGSWaylandRolePopup && (moved || sized) && WL.wl_proxy_get_version(_popup) >= 3) {
         struct wl_proxy *positioner = [self newUIPopupPositioner];
         union wl_argument args[2] = {{.o = (struct wl_object *) positioner}, {.u = ++_uiRepositionToken}};
         WaylandMarshal(_popup, WP_POPUP_REPOSITION, NULL, 0, args);
@@ -1190,6 +1251,7 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     [self applyUIToplevelLimits];
     [self applyUIDecoration];
     [self applyApplicationMenu];
+    [self updateUIPlasmaSurface];
 }
 
 - (CGError) showToplevel {

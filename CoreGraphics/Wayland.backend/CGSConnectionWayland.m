@@ -2112,6 +2112,31 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return NULL;
 }
 
+// A point in the displays' global space (y down, the main display's top-left corner at the origin) in the
+// compositor's own layout, which is what a compositor protocol that places windows speaks. Each display is
+// offset by where its output lies in that layout; a point outside every display is taken relative to the main one.
+- (CGPoint) compositorPointForDisplayPoint: (CGPoint) point {
+    NSArray *outputs = [self _outputsWithModes];
+    NSArray<CGSScreen *> *screens = [self buildScreens];
+    NSUInteger count = MIN([outputs count], [screens count]);
+    if (count == 0)
+        return point;
+
+    NSUInteger index = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (CGRectContainsPoint([[screens objectAtIndex: i] bounds], point)) {
+            index = i;
+            break;
+        }
+    }
+    CGSWaylandOutput *output = [outputs objectAtIndex: index];
+    CGRect bounds = [[screens objectAtIndex: index] bounds];
+    CGPoint origin = output->_logicalCurrent.hasPosition
+        ? CGPointMake(output->_logicalCurrent.x, output->_logicalCurrent.y)
+        : CGPointMake(output->_current.x, output->_current.y);
+    return CGPointMake(origin.x + point.x - bounds.origin.x, origin.y + point.y - bounds.origin.y);
+}
+
 - (BOOL) isDisplayOverlayNativeWindow: (void *) nativeWindow {
     return [self isDisplayOverlaySurface: (struct wl_proxy *) nativeWindow];
 }

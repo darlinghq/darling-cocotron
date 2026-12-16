@@ -152,6 +152,9 @@ typedef enum {
     // What the events of the configure sequence in progress said.
     CGSToplevelConfigure _uiPending;
     BOOL _uiMinimizeAdvertised;
+    BOOL _uiPositionSent; // the plasma surface was told the position below
+    CGPoint _uiPositionSentTopLeft;
+    BOOL _uiSkipsTaskbar; // the task lists leave the window out (plasma shell)
     BOOL _uiIgnoresMouse;
     // The compositor's first configure of the role was acknowledged: content may be attached.
     BOOL _uiConfigured;
@@ -213,6 +216,8 @@ typedef enum {
 - (BOOL) isOrderedIn;
 // Whether the window is a toplevel window of the UI layer (see CGSWindow.h).
 - (BOOL) isUIToplevel;
+// Whether the compositor's task lists leave the toplevel out (only a compositor with KDE's plasma shell can be told).
+- (void) setToplevelSkipsTaskbar: (BOOL) skip;
 // The window was asked to be activated through xdg-activation and the compositor did not minimize it any more (see
 // -[CGSConnectionWayland requestActivationOfWindow:from:]).
 - (BOOL) isMinimizedByRequest;
