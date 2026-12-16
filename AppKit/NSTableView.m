@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCellView.h>
 #import <AppKit/NSImageView.h>
 #import <Foundation/NSKeyedArchiver.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -481,7 +482,16 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - (void) setUsesAutomaticRowHeights: (BOOL) value {
+    value = value != NO;
+    BOOL old = NS_EXTRA(NSTableView, self)->_usesAutomaticRowHeights;
     NS_EXTRA(NSTableView, self)->_usesAutomaticRowHeights = value;
+    if (old != value && NS_EXTRA(NSTableView, self)->_rowHeights != NULL &&
+        NS_EXTRA(NSTableView, self)->_rowHeightsCount > 0) {
+        NSInteger count = [self numberOfRows];
+        if (count > 0)
+            [self noteHeightOfRowsWithIndexesChanged:
+                          [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, (NSUInteger) count)]];
+    }
 }
 
 - (BOOL) floatsGroupRows {
@@ -1632,6 +1642,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         while (row != NSNotFound) {
             if (row < (NSUInteger) numberOfRows) {
                 CGFloat h = [self _delegateHeightOfRow: (NSInteger) row];
+                if (!isfinite(h) || h <= 0.)
+                    h = [self _effectiveRowHeight];
 
                 if (row < (NSUInteger) NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
                     NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
@@ -3706,7 +3718,8 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
 }
 
 - (BOOL) _delegateSuppliesRowHeights {
-    return _delegate != nil && [_delegate respondsToSelector: @selector(tableView:heightOfRow:)];
+    return ![self usesAutomaticRowHeights] && _delegate != nil &&
+           [_delegate respondsToSelector: @selector(tableView:heightOfRow:)];
 }
 
 - (CGFloat) _delegateHeightOfRow: (NSInteger) row {

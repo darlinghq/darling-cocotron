@@ -1315,7 +1315,8 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
 }
 
 - (BOOL) _delegateSuppliesRowHeights {
-    return _delegate != nil && [_delegate respondsToSelector: @selector(outlineView:heightOfRowByItem:)];
+    return ![self usesAutomaticRowHeights] && _delegate != nil &&
+           [_delegate respondsToSelector: @selector(outlineView:heightOfRowByItem:)];
 }
 
 - (CGFloat) _delegateHeightOfRow: (NSInteger) row {

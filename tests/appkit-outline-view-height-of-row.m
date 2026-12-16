@@ -32,6 +32,7 @@ static BOOL approxEqual(CGFloat a, CGFloat b) {
 @property (nonatomic, assign) CGFloat parentHeight;
 @property (nonatomic, assign) CGFloat childHeight;
 @property (nonatomic, assign) CGFloat siblingHeight;
+@property (nonatomic, assign) NSInteger heightCallCount;
 @end
 
 @implementation OutlineHeightModel
@@ -78,6 +79,7 @@ static BOOL approxEqual(CGFloat a, CGFloat b) {
 }
 
 - (CGFloat) outlineView: (NSOutlineView *) outlineView heightOfRowByItem: (id) item {
+    _heightCallCount++;
     if (item == _parentItem)
         return _parentHeight;
     if (item == _childItem)
@@ -270,6 +272,64 @@ int main(void) {
                approxEqual([table rectOfRow: 1].origin.y, 42.0) &&
                approxEqual([table frame].size.height, 74.0),
                "NSTableView noteHeightOfRowsWithIndexesChanged: updates frame height and following row rect");
+
+        OutlineHeightModel *autoModel = [[[OutlineHeightModel alloc] init] autorelease];
+        autoModel.parentItem = @"AutoA";
+        autoModel.siblingItem = @"AutoB";
+        autoModel.roots = [NSArray arrayWithObjects: autoModel.parentItem, autoModel.siblingItem, nil];
+        autoModel.parentHeight = -1.0;
+        autoModel.siblingHeight = -1.0;
+
+        NSOutlineView *autoOutline = [[[NSOutlineView alloc] initWithFrame: NSMakeRect(0, 0, 200, 10)] autorelease];
+        NSTableColumn *aCol = [[[NSTableColumn alloc] initWithIdentifier: @"a"] autorelease];
+        [aCol setWidth: 190.0];
+        [autoOutline addTableColumn: aCol];
+        [autoOutline setOutlineTableColumn: aCol];
+        [autoOutline setRowHeight: 28.0];
+        [autoOutline setIntercellSpacing: NSMakeSize(3.0, 2.0)];
+        [autoOutline setUsesAutomaticRowHeights: YES];
+        [autoOutline setDataSource: autoModel];
+        [autoOutline setDelegate: autoModel];
+        [autoOutline reloadData];
+        [autoOutline noteHeightOfRowsWithIndexesChanged: [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, 2)]];
+        NSView *autoCell = [autoOutline viewAtColumn: 0 row: 0 makeIfNecessary: YES];
+        expect(autoModel.heightCallCount == 0 &&
+               approxEqual([autoOutline rectOfRow: 0].size.height, 30.0) &&
+               approxEqual([autoOutline rectOfRow: 1].size.height, 30.0) &&
+               [autoCell frame].size.height > 0.0,
+               "usesAutomaticRowHeights=YES skips heightOfRowByItem: and keeps rowHeight");
+
+        autoModel.parentHeight = 36.0;
+        autoModel.siblingHeight = 42.0;
+        [autoOutline setUsesAutomaticRowHeights: NO];
+        expect(autoModel.heightCallCount > 0 &&
+               approxEqual([autoOutline rectOfRow: 0].size.height, 38.0) &&
+               approxEqual([autoOutline rectOfRow: 1].size.height, 44.0) &&
+               approxEqual([autoOutline frame].size.height, 82.0) &&
+               approxEqual([autoCell frame].size.height, 36.0),
+               "toggling usesAutomaticRowHeights YES->NO applies delegate heights and updates views");
+
+        NSInteger callsBeforeAuto = autoModel.heightCallCount;
+        [autoOutline setUsesAutomaticRowHeights: YES];
+        expect(autoModel.heightCallCount == callsBeforeAuto &&
+               approxEqual([autoOutline rectOfRow: 0].size.height, 30.0) &&
+               approxEqual([autoOutline rectOfRow: 1].size.height, 30.0) &&
+               approxEqual([autoOutline frame].size.height, 60.0) &&
+               approxEqual([autoCell frame].size.height, 28.0),
+               "toggling usesAutomaticRowHeights NO->YES restores effectiveRowHeight without querying delegate");
+
+        [autoOutline setUsesAutomaticRowHeights: NO];
+        CGFloat badHeights[4] = { -1.0, 0.0, NAN, INFINITY };
+        BOOL allBadFallback = YES;
+        for (int b = 0; b < 4; b++) {
+            autoModel.parentHeight = badHeights[b];
+            [autoOutline noteHeightOfRowsWithIndexesChanged: [NSIndexSet indexSetWithIndex: 0]];
+            if (!approxEqual([autoOutline rectOfRow: 0].size.height, 30.0) ||
+                [autoCell frame].size.height <= 0.0)
+                allBadFallback = NO;
+        }
+        expect(allBadFallback,
+               "non-positive, NAN, and INFINITY delegate heights fall back to effectiveRowHeight");
     }
     printf("failures=%d\n", failures);
     return failures ? 1 : 0;
