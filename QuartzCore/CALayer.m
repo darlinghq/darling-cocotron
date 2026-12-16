@@ -824,6 +824,7 @@ static void unuseSurfaceContents(id contents) {
     NS_EXTRA(CALayer, self)->_allowsHitTesting = YES;
     NS_EXTRA(CALayer, self)->_shadowPathIsBounds = NO;
     NS_EXTRA(CALayer, self)->_hasBeenCommitted = NO;
+    NS_EXTRA(CALayer, self)->_punchoutShadow = NO;
     NS_EXTRA(CALayer, self)->_shadowColor = CGColorCreateGenericRGB(0, 0, 0, 1);
     NS_EXTRA(CALayer, self)->_shadowOpacity = 0;
     NS_EXTRA(CALayer, self)->_shadowRadius = 3;
@@ -994,6 +995,8 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         [w encodeBool: NO forKey: @"allowsHitTesting"];
     if (NS_EXTRA(CALayer, self)->_shadowPathIsBounds)
         [w encodeBool: YES forKey: @"shadowPathIsBounds"];
+    if (NS_EXTRA(CALayer, self)->_punchoutShadow)
+        [w encodeBool: YES forKey: @"punchoutShadow"];
     if (NS_EXTRA(CALayer, self)->_constraints != nil)
         [w encodeArray: NS_EXTRA(CALayer, self)->_constraints forKey: @"constraints"];
     if (NS_EXTRA(CALayer, self)->_layoutManager != nil)
@@ -1122,6 +1125,8 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         NS_EXTRA(CALayer, self)->_allowsHitTesting = flag;
     if ([r decodeBool: &flag forKey: @"shadowPathIsBounds"])
         NS_EXTRA(CALayer, self)->_shadowPathIsBounds = flag;
+    if ([r decodeBool: &flag forKey: @"punchoutShadow"])
+        NS_EXTRA(CALayer, self)->_punchoutShadow = flag;
 
     // The copies below have no context yet, so the setters only retain or copy.
     CGColorRef color = [r copyColorForKey: @"backgroundColor"];
@@ -1497,6 +1502,18 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_shadowPathIsBounds == normalized)
         return;
     NS_EXTRA(CALayer, self)->_shadowPathIsBounds = normalized;
+    [self _startContextTimer];
+}
+
+- (BOOL) punchoutShadow {
+    return NS_EXTRA(CALayer, self)->_punchoutShadow;
+}
+
+- (void) setPunchoutShadow: (BOOL) value {
+    BOOL normalized = value ? YES : NO;
+    if (NS_EXTRA(CALayer, self)->_punchoutShadow == normalized)
+        return;
+    NS_EXTRA(CALayer, self)->_punchoutShadow = normalized;
     [self _startContextTimer];
 }
 
@@ -2541,6 +2558,7 @@ static void makeLayerDefaults(void) {
             [NSNumber numberWithBool: YES], @"allowsDisplayCompositing",
             [NSNumber numberWithBool: YES], @"allowsHitTesting",
             [NSNumber numberWithBool: NO], @"shadowPathIsBounds",
+            [NSNumber numberWithBool: NO], @"punchoutShadow",
             [NSNumber numberWithBool: NO], @"shouldRasterize",
             [NSNumber numberWithBool: NO], @"wantsExtendedDynamicRangeContent",
             nil];
