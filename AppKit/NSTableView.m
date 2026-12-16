@@ -1973,6 +1973,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 // A selected row keeps the normal text colour while its highlight is the grey, secondary one
 // (selectedTextColor is the colour of selected text in a text view, not of a selected row).
 - (void) _setTextColorOfDataCell: (NSCell *) dataCell selected: (BOOL) selected {
+    BOOL emphasized = selected &&
+                      [self selectionHighlightStyle] != NSTableViewSelectionHighlightStyleNone &&
+                      [self _selectionIsEmphasized];
+    [dataCell setBackgroundStyle: emphasized ? NSBackgroundStyleEmphasized : NSBackgroundStyleNormal];
     if (![dataCell respondsToSelector: @selector(setTextColor:)])
         return;
     if (selected) {
@@ -1981,9 +1985,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                                          // dont just set the color so
                                          // custom background works
         [(NSTextFieldCell *) dataCell
-                setTextColor: ([self selectionHighlightStyle] !=
-                                       NSTableViewSelectionHighlightStyleNone &&
-                               [self _selectionIsEmphasized])
+                setTextColor: emphasized
                                       ? [NSColor alternateSelectedControlTextColor]
                                       : [NSColor textColor]];
     } else
