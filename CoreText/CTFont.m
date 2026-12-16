@@ -158,6 +158,8 @@ static CTFontRef createFont(CGFontRef graphicsFont, CGFloat size) {
 static char systemUIFontKey;
 // The UI font type (an NSNumber) a font was made for; see CTFontGetUIFontType().
 static char uiFontTypeKey;
+// Records a font made from the legacy regular UI usage descriptor attribute.
+static char regularFontUsageKey;
 
 // Marks a font as made for a UI font type, and as a system UI font when it is one.
 static CTFontRef fontWithUIFontType(CTFontRef font, id uiFontType, bool systemUIFont)
@@ -184,6 +186,9 @@ static CTFontRef fontWithUIFontTypeOfDescriptor(CTFontRef font, CTFontDescriptor
 static CTFontRef fontWithUIFontTypeOfFont(CTFontRef font, CTFontRef original)
 {
     KTFont *object = ktFont(original);
+    if (font != NULL && objc_getAssociatedObject(object, &regularFontUsageKey) != nil)
+        objc_setAssociatedObject(ktFont(font), &regularFontUsageKey, (id) kCFBooleanTrue,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return fontWithUIFontType(font, objc_getAssociatedObject(object, &uiFontTypeKey),
                               objc_getAssociatedObject(object, &systemUIFontKey) != nil);
 }
@@ -700,7 +705,7 @@ static CFStringRef copyUIFontDesign(CFDictionaryRef traits)
 // the serif face of fontconfig; the faces differ from macOS but the choice of face by design does not.
 // Test: tests/coretext-system-font-descriptor.c (testNamelessDescriptorQuirk)
 static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
-                                          const CGAffineTransform *matrix)
+                                          const CGAffineTransform *matrix, BOOL regularUsage)
 {
     CFDictionaryRef traits = CTFontDescriptorCopyAttribute(descriptor, kCTFontTraitsAttribute);
     if (traits != NULL && CFGetTypeID(traits) != CFDictionaryGetTypeID()) {
@@ -710,21 +715,22 @@ static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloa
     CFStringRef design = copyUIFontDesign(traits);
     if (traits != NULL)
         CFRelease(traits);
-    if (design == NULL)
+    if (design == NULL && !regularUsage)
         return CTFontCreateWithName(CFSTR("Helvetica"), size, matrix);
 
     CGFloat resolvedSize = (size <= 0 || size != size) ? 12 : size;
     CTFontRef base = NULL;
     BOOL isSystemUI = NO;
-    if (CFEqual(design, kCTFontUIFontDesignMonospaced))
+    if (design != NULL && CFEqual(design, kCTFontUIFontDesignMonospaced))
         base = CTFontCreateWithName(CFSTR("monospace"), resolvedSize, matrix);
-    else if (CFEqual(design, kCTFontUIFontDesignSerif))
+    else if (design != NULL && CFEqual(design, kCTFontUIFontDesignSerif))
         base = CTFontCreateWithName(CFSTR("serif"), resolvedSize, matrix);
     else {
         isSystemUI = YES;
         base = fontWithMatrix(CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, resolvedSize, NULL), matrix);
     }
-    CFRelease(design);
+    if (design != NULL)
+        CFRelease(design);
     if (base == NULL)
         return NULL;
 
@@ -776,20 +782,28 @@ CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat
         }
     }
 
-    CFStringRef name = (CFStringRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute);
+    // The legacy regular UI usage selects the system design even when a name or family is supplied.
+    CFTypeRef style = CTFontDescriptorCopyAttribute(descriptor, kCTFontDescriptorTextStyleAttribute);
+    BOOL regularUsage = style != NULL && CFEqual(style, kCTFontDescriptorTextStyleRegular);
+    if (style != NULL)
+        CFRelease(style);
+    CFStringRef name = regularUsage ? NULL : (CFStringRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute);
     if (name != NULL && CFGetTypeID(name) != CFStringGetTypeID()) {
         CFRelease(name);
         name = NULL;
     }
-    CFStringRef family = (CFStringRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute);
+    CFStringRef family = regularUsage ? NULL : (CFStringRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute);
     if (family != NULL && CFGetTypeID(family) != CFStringGetTypeID()) {
         CFRelease(family);
         family = NULL;
     }
     if (name == NULL && family == NULL) {
-        CTFontRef result = fontOfNamelessDescriptor(descriptor, size, matrix);
+        CTFontRef result = fontOfNamelessDescriptor(descriptor, size, matrix, regularUsage);
         result = fontWithVariationOfAttributes(result, descriptor);
         result = fontWithUIFontTypeOfDescriptor(result, descriptor);
+        if (result != NULL && regularUsage)
+            objc_setAssociatedObject(ktFont(result), &regularFontUsageKey, (id) kCFBooleanTrue,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return fontWithCascade(result, cascadeOfAttributes(descriptor));
     }
 
@@ -1226,6 +1240,18 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font)
     id uiFontType = objc_getAssociatedObject(object, &uiFontTypeKey);
     if (uiFontType != nil)
         [attributes setObject: uiFontType forKey: (NSString *) KTFontUIFontTypeAttribute];
+    CFStringRef style = NULL;
+    if (objc_getAssociatedObject(object, &regularFontUsageKey) != nil) {
+        unsigned int symbolic = [[traits objectForKey: (NSString *) kCTFontSymbolicTrait] unsignedIntValue];
+        style = (symbolic & kCTFontTraitBold) != 0 ? CFSTR("CTFontBoldUsage") : kCTFontDescriptorTextStyleRegular;
+    } else if (uiFontType != nil) {
+        unsigned int type = [uiFontType unsignedIntValue];
+        if (type == kCTFontUIFontSystem || type == kCTFontUIFontSmallSystem ||
+            type == kCTFontUIFontMiniSystem || type == kCTFontUIFontApplication)
+            style = kCTFontDescriptorTextStyleRegular;
+    }
+    if (style != NULL)
+        [attributes setObject: (NSString *) style forKey: (NSString *) kCTFontDescriptorTextStyleAttribute];
     NSNumber *weight = [traits objectForKey: (NSString *) kCTFontWeightTrait];
     NSNumber *width = [traits objectForKey: (NSString *) kCTFontWidthTrait];
     if (weight != nil)
