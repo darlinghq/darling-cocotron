@@ -132,7 +132,7 @@ static NSString *const NSAdaptiveImageGlyphImageContentKey = @"NSAdaptiveImageGl
 + (instancetype)attributedStringWithAdaptiveImageGlyph:(NSAdaptiveImageGlyph *)adaptiveImageGlyph attributes:(NSDictionary<NSAttributedStringKey, id> *)attributes
 {
     NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithDictionary:attributes];
-    attrs[@"CTAdaptiveImageProvider"] = adaptiveImageGlyph;
+    [attrs setObject: adaptiveImageGlyph forKey: @"CTAdaptiveImageProvider"];
     return [[[self alloc] initWithString:@"￼" attributes:attrs] autorelease];
 }
 
