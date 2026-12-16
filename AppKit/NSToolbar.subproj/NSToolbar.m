@@ -42,6 +42,8 @@ const NSNotificationName NSToolbarWillAddItemNotification =
 const NSNotificationName NSToolbarDidRemoveItemNotification =
         @"NSToolbarDidRemoveItemNotification";
 NSString *const NSToolbarItemKey = @"item";
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSToolbarNewIndexKey = @"newIndex";
 
 // Private inter-toolbar notification.
 const NSNotificationName NSToolbarChangeAppearanceNotification =

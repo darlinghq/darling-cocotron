@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 APPKIT_EXPORT NSString
         *const NSSpellCheckerDidChangeAutomaticTextReplacementNotification;
+APPKIT_EXPORT NSString *const NSSpellCheckerDidChangeAutomaticTextCompletionNotification;
 APPKIT_EXPORT NSString
         *const NSSpellCheckerDidChangeAutomaticSpellingCorrectionNotification;
 APPKIT_EXPORT NSString

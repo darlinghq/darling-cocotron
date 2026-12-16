@@ -67,6 +67,9 @@ NSString *const NSTouchBarItemIdentifierTextColorPicker =
         @"NSTouchBarItemIdentifierTextColorPicker";
 NSString *const NSTouchBarItemIdentifierTextList =
         @"NSTouchBarItemIdentifierTextList";
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSTouchBarItemIdentifierTextFormat =
+        @"NSTouchBarItemIdentifierTextFormat";
 
 @interface NSLayoutManager (NSLayoutManager_visualKeyboardMovement)
 - (NSRange) _softLineRangeForCharacterAtIndex: (NSUInteger) location;

@@ -55,6 +55,12 @@ NSToolbarItemIdentifier NSToolbarSidebarTrackingSeparatorItemIdentifier =
 NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier =
         @"NSToolbarWritingToolsItem";
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSToolbarItemIdentifier NSToolbarInspectorTrackingSeparatorItemIdentifier =
+        @"NSToolbarInspectorTrackingSeparatorItemIdentifier";
+NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier =
+        @"NSToolbarToggleInspectorItem";
+
 extern NSSize _NSToolbarSizeRegular;
 extern NSSize _NSToolbarSizeSmall;
 extern NSSize _NSToolbarIconSizeRegular;
