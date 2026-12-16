@@ -707,6 +707,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
                           : menu ? kCGSToplevelKindDropdownMenu : kCGSToplevelKindPopupMenu,
         .transientFor = parent != nil ? parent->_cgsWindow : owner != nil ? owner->_cgsWindow : nil,
         .owned = owner != nil,
+        .ownedRect = owner != nil ? [self surfaceRectForAttachment] : CGRectNull,
     };
     [_cgsWindow setToplevelHints: &hints];
     [self syncCGFrame];
@@ -748,6 +749,16 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [_display flush];
 }
 
+// The window's whole surface once it is attached to its owner: the frame with the frame the client draws around it, in the same
+// space as the frame.
+- (CGRect) surfaceRectForAttachment {
+    NSRect frame = _frame;
+    if ([self hasTitlebar] && ![self wantsChromeless])
+        frame = NSMakeRect(frame.origin.x - WaylandBorder, frame.origin.y - WaylandBorder,
+                           frame.size.width + 2 * WaylandBorder, frame.size.height + 2 * WaylandBorder + WaylandTitleHeight);
+    return NSRectToCGRect(frame);
+}
+
 // The window this one belongs to in the sense of macOS (a child window, a sheet, a drawer, a floating panel: the
 // windows updateLevelParent relates to another one), when the compositor leaves a client no way to place a toplevel and
 // the window can therefore only be placed relative to that window. Nil for the other windows and compositors.
@@ -757,7 +768,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (DarlingWindowRoleForLevel(_level) != DarlingWindowRoleTransient && !auxiliary)
         return nil;
     for (WaylandWindow *candidate in [_display levelParentCandidatesForWindow: self]) {
-        if ([(CGSWindowWayland *) _cgsWindow canShowAsSubsurfaceOf: candidate->_cgsWindow])
+        if ([(CGSWindowWayland *) _cgsWindow canShowAsSubsurfaceOf: candidate->_cgsWindow
+                                                      surfaceRect: [self surfaceRectForAttachment]])
             return candidate;
     }
     return nil;

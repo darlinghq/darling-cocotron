@@ -454,6 +454,13 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     if (_ui || _toplevel == NULL)
         return;
     CGSWindowWayland *parent = [self isFloating] ? [self windowToAttachTo: NO] : nil;
+    // A window that belongs to another and could not be attached to it is related to it (to the toplevel of its tree).
+    if (_ownerID != 0) {
+        CGSWindow *owner = [_waylandConnection windowForId: _ownerID];
+        parent = [owner isKindOfClass: [CGSWindowWayland class]] ? [(CGSWindowWayland *) owner subsurfaceRoot] : nil;
+        if (parent == self)
+            parent = nil;
+    }
     if (parent != nil && parent->_toplevel == NULL)
         parent = nil;
     if (parent == _levelParent)
@@ -555,7 +562,32 @@ static const CGFloat kTitleStripHeight = 22;
     for (CGSWindowWayland *up = owner; up != nil && depth < 16; up = up->_subsurfaceParent, depth++)
         if (up == self)
             return nil;
+    // What is attached to a window shows only inside it (a compositor clips the surfaces of a toplevel to its geometry): the
+    // window, with its title strip, has to lie within the owner. The others stay toplevels, related to the owner.
+    if (!CGRectContainsRect(owner->_frame, [self rawSurfaceRect]))
+        return nil;
     return owner;
+}
+
+- (CGRect) rawSurfaceRect {
+    if (![self rawWantsTitleStrip])
+        return _frame;
+    return CGRectMake(_frame.origin.x, _frame.origin.y - kTitleStripHeight, _frame.size.width,
+                      _frame.size.height + kTitleStripHeight);
+}
+
+// A window attached to its owner that lies outside it now (it was moved or resized past the owner's edge, or the owner got
+// smaller) cannot stay attached: the role of a surface is permanent, so the window is taken off the screen and shown again
+// as a toplevel of its own, with a new surface.
+- (BOOL) rawLeaveIfOutside {
+    if (_ui || _role != CGSWaylandRoleSubsurface || [self rawOwner] != nil)
+        return NO;
+    BOOL wasShown = _shown;
+    [self orderWindow: kCGSOrderOut relativeTo: nil];
+    [self destroyRole];
+    if (wasShown)
+        [self orderWindow: kCGSOrderIn relativeTo: nil];
+    return YES;
 }
 
 - (CGPoint) rawOffsetInParent {
@@ -746,6 +778,10 @@ static const CGFloat kTitleStripHeight = 22;
             [self attachRawTo: wanted];
         } else if ((_role == CGSWaylandRoleSubsurface) != (wanted != nil)) {
             [self orderWindow: kCGSOrderOut relativeTo: nil];
+        } else if (_role == CGSWaylandRoleToplevel) {
+            // Not attached (it lies outside its owner): related to it instead.
+            [self updateLevelParent];
+            [_waylandConnection flush];
         }
     }
     return kCGSErrorSuccess;
@@ -839,7 +875,15 @@ static const CGFloat kTitleStripHeight = 22;
 // clients no way to place a toplevel leaves exact placement to what a client can say relative to one of its own
 // surfaces, and the windows macOS defines as belonging to another window (child windows, sheets, drawers, floating
 // panels) are shown that way. KDE's plasma shell places any window, so there they stay toplevels.
-- (BOOL) canShowAsSubsurfaceOf: (CGSWindow *) owner {
+- (CGRect) uiSurfaceRect {
+    if (!_uiHasDecorationLayout || _role == CGSWaylandRoleNone)
+        return _uiFrame;
+    return CGRectMake(_uiFrame.origin.x - _uiContentOffset.x,
+                      CGRectGetMaxY(_uiFrame) + _uiContentOffset.y - _uiDecorationLayout.size.height,
+                      _uiDecorationLayout.size.width, _uiDecorationLayout.size.height);
+}
+
+- (BOOL) canShowAsSubsurfaceOf: (CGSWindow *) owner surfaceRect: (CGRect) surfaceRect {
     if (!_ui || ![owner isKindOfClass: [CGSWindowWayland class]] || owner == self)
         return NO;
     CGSWindowWayland *parent = (CGSWindowWayland *) owner;
@@ -852,7 +896,8 @@ static const CGFloat kTitleStripHeight = 22;
     for (CGSWindowWayland *up = parent; up != nil && depth < 16; up = up->_subsurfaceParent, depth++)
         if (up == self)
             return NO;
-    return YES;
+    // What is attached to a window shows only inside it (a compositor clips the surfaces of a toplevel to its geometry).
+    return CGRectContainsRect([parent uiSurfaceRect], surfaceRect);
 }
 
 - (CGSWindowWayland *) subsurfaceParent {
@@ -900,8 +945,30 @@ static const CGFloat kTitleStripHeight = 22;
     WaylandMarshal(_subsurfaceParent->_surface, WP_SURFACE_COMMIT, NULL, 0, none);
 }
 
+// A window attached to its owner that no longer lies inside it (it was moved or resized past its edge, or the owner got smaller)
+// cannot stay attached: the compositor would not show what is outside, and the role of a surface is permanent. It loses the role,
+// and the UI layer shows it again, now as a toplevel of its own.
+- (BOOL) leaveSubsurfaceIfOutside {
+    if (_role != CGSWaylandRoleSubsurface || _subsurfaceParent == nil)
+        return NO;
+    if (CGRectContainsRect([_subsurfaceParent uiSurfaceRect], [self uiSurfaceRect]))
+        return NO;
+    _shown = NO;
+    _uiConfigured = NO;
+    [_waylandConnection surfaceUnmapped: _surface];
+    [self destroyRole];
+    union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [self postStateEvent: kCGSToplevelEventParentLost state: NO];
+    return YES;
+}
+
 - (void) updateSubsurfacePosition {
     if (_role != CGSWaylandRoleSubsurface || _subsurface == NULL)
+        return;
+    if ([self leaveSubsurfaceIfOutside])
         return;
     CGPoint offset = [self subsurfaceOffsetInParent];
     if (CGPointEqualToPoint(offset, _subsurfaceOffset))
@@ -1135,9 +1202,17 @@ static const CGFloat kTitleStripHeight = 22;
     if (_ui) {
         _uiFrame.origin.x += dx;
         _uiFrame.origin.y -= dy;
+        if ([self leaveSubsurfaceIfOutside]) {
+            [self endSubsurfaceDrag];
+            return YES;
+        }
     } else {
         _frame.origin.x += dx;
         _frame.origin.y += dy;
+        if ([self rawLeaveIfOutside]) {
+            [self endSubsurfaceDrag];
+            return YES;
+        }
     }
     _subsurfaceOffset = offset;
     union wl_argument position[2] = {{.i = (int32_t) offset.x}, {.i = (int32_t) offset.y}};
@@ -1402,7 +1477,7 @@ static const CGFloat kTitleStripHeight = 22;
     BOOL moved = !CGPointEqualToPoint(frame.origin, _uiFrame.origin);
     BOOL sized = !CGSizeEqualToSize(frame.size, _uiFrame.size);
     _uiFrame = frame;
-    if (_role == CGSWaylandRoleSubsurface && moved && !_subsurfaceDragging) {
+    if (_role == CGSWaylandRoleSubsurface && (moved || sized) && !_subsurfaceDragging) {
         [self updateSubsurfacePosition];
     } else if (_role == CGSWaylandRoleToplevel && (moved || sized) && _plasmaSurface != NULL) {
         [self updateUIPlasmaSurface];
@@ -1417,6 +1492,9 @@ static const CGFloat kTitleStripHeight = 22;
     } else if (_role == CGSWaylandRoleLayer && sized) {
         [self updateUILayerSize];
     }
+    // The windows attached to this one are still inside it, or lose the attachment.
+    if (sized && (_role == CGSWaylandRoleToplevel || _role == CGSWaylandRoleSubsurface))
+        [self updateSubsurfaceChildren];
     return kCGSErrorSuccess;
 }
 
@@ -1743,7 +1821,7 @@ static const CGFloat kTitleStripHeight = 22;
     BOOL popupKind = _uiHints.kind == kCGSToplevelKindDropdownMenu || _uiHints.kind == kCGSToplevelKindPopupMenu ||
                      _uiHints.kind == kCGSToplevelKindTooltip;
     CGSWindowWayland *parent = (CGSWindowWayland *) _uiHints.transientFor;
-    if (!popupKind && _uiHints.owned && [self canShowAsSubsurfaceOf: parent])
+    if (!popupKind && _uiHints.owned && [self canShowAsSubsurfaceOf: parent surfaceRect: _uiHints.ownedRect])
         return CGSWaylandRoleSubsurface;
     if (popupKind && parent != nil && (parent->_xdgSurface != NULL || parent->_layerSurface != NULL))
         return CGSWaylandRolePopup;
@@ -2297,6 +2375,8 @@ static const CGFloat kTitleStripHeight = 22;
 - (void) updateRawSubsurfacePosition {
     if (_role != CGSWaylandRoleSubsurface || _subsurface == NULL)
         return;
+    if ([self rawLeaveIfOutside])
+        return;
     CGPoint offset = [self rawOffsetInParent];
     if (CGPointEqualToPoint(offset, _subsurfaceOffset))
         return;
@@ -2766,6 +2846,8 @@ static const CGFloat kTitleStripHeight = 22;
         [self resizeContentsTo: rect.size];
         if (_role == CGSWaylandRoleSubsurface)
             [self updateTitleStrip];
+        if (!_ui && ![self rawLeaveIfOutside])
+            [self updateRawSubsurfaceChildren];
     }
     return kCGSErrorSuccess;
 }

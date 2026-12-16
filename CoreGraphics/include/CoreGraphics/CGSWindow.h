@@ -161,6 +161,10 @@ typedef struct {
 	// a client no way to place its toplevels may then show the window attached to that one, at its exact offset, with
 	// the frame drawn by the client; the others ignore this.
 	bool owned;
+	// With owned: the window's whole surface (its frame and what the client draws around it) in the UI layer's space. A window
+	// is attached to its owner only when this lies within the owner's surface: a compositor shows what is attached to a window
+	// only inside the window, so a window that reaches past its owner stays a toplevel of its own, related to the owner.
+	CGRect ownedRect;
 } CGSToplevelHints;
 
 @interface CGSWindow : NSObject {

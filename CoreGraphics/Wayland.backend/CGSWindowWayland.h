@@ -246,7 +246,9 @@ typedef enum {
 // Whether the window would be shown as a subsurface of `owner` instead of a toplevel: its owner has an xdg or
 // subsurface role on screen, the compositor has subsurfaces, and no way for a client to place toplevels (KDE's plasma shell;
 // a zone protocol would be asked here too). The windows a compositor places by itself are left to it.
-- (BOOL) canShowAsSubsurfaceOf: (CGSWindow *) owner;
+- (BOOL) canShowAsSubsurfaceOf: (CGSWindow *) owner surfaceRect: (CGRect) surfaceRect;
+// Where the window's surface is, in the UI layer's space: the frame with what the client draws around it.
+- (CGRect) uiSurfaceRect;
 // The window that owns this subsurface window, nil when it is not one.
 - (CGSWindowWayland *) subsurfaceParent;
 // This window, shown as a subsurface, is the one that gets the keys of the tree it belongs to (YES), or the toplevel
