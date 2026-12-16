@@ -1854,10 +1854,12 @@ static NSView *validKeyView(NSView *start, BOOL forward) {
     return self;
 }
 
+// Fall back to the identity transform when nil has no window so detached view conversions match convertSizeAcrossViews.
 - (NSPoint) convertPoint: (NSPoint) point fromView: (NSView *) viewOrNil {
     NSView *fromView =
             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-    CGAffineTransform toWindow = [fromView transformToWindow];
+    CGAffineTransform toWindow =
+            (fromView != nil) ? [fromView transformToWindow] : CGAffineTransformIdentity;
     CGAffineTransform fromWindow = [self transformFromWindow];
 
     return CGPointApplyAffineTransform(
@@ -1868,7 +1870,8 @@ static NSView *validKeyView(NSView *start, BOOL forward) {
     NSView *toView =
             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
     CGAffineTransform toWindow = [self transformToWindow];
-    CGAffineTransform fromWindow = [toView transformFromWindow];
+    CGAffineTransform fromWindow =
+            (toView != nil) ? [toView transformFromWindow] : CGAffineTransformIdentity;
 
     return CGPointApplyAffineTransform(
             CGPointApplyAffineTransform(point, toWindow), fromWindow);
@@ -1906,7 +1909,8 @@ static NSSize convertSizeAcrossViews(NSView *source, NSView *target, NSSize size
 - (NSRect) convertRect: (NSRect) rect fromView: (NSView *) viewOrNil {
     NSView *fromView =
             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
-    CGAffineTransform toWindow = [fromView transformToWindow];
+    CGAffineTransform toWindow =
+            (fromView != nil) ? [fromView transformToWindow] : CGAffineTransformIdentity;
     CGAffineTransform fromWindow = [self transformFromWindow];
     NSPoint point1 = rect.origin;
     NSPoint point2 = NSMakePoint(NSMaxX(rect), NSMaxY(rect));
@@ -1929,7 +1933,8 @@ static NSSize convertSizeAcrossViews(NSView *source, NSView *target, NSSize size
     NSView *toView =
             (viewOrNil != nil) ? viewOrNil : [[self window] _backgroundView];
     CGAffineTransform toWindow = [self transformToWindow];
-    CGAffineTransform fromWindow = [toView transformFromWindow];
+    CGAffineTransform fromWindow =
+            (toView != nil) ? [toView transformFromWindow] : CGAffineTransformIdentity;
     NSPoint point1 = rect.origin;
     NSPoint point2 = NSMakePoint(NSMaxX(rect), NSMaxY(rect));
 
