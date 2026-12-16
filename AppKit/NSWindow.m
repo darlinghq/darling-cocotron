@@ -6042,10 +6042,11 @@ static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
 
 - (void) _restackSubWindows {
     NSMutableArray *subwindows = [NSMutableArray array];
+    NSView *root = [self _backgroundView] ?: [self contentView];
 
-    if ([self contentView] == nil)
+    if (root == nil)
         return;
-    collectSubWindows([self contentView], subwindows);
+    collectSubWindows(root, subwindows);
     [[self platformWindow] orderSubWindows: subwindows];
 }
 
