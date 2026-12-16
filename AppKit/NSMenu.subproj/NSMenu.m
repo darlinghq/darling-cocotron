@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScreen.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 
 const NSNotificationName NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotification";
 const NSNotificationName NSMenuDidSendActionNotification = @"NSMenuDidSendActionNotification";
@@ -1066,6 +1067,22 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 }
 
 - (void) _setHasPadding: (BOOL) hasPadding onEdge: (NSInteger) edge {
+}
+
+// Private AppKit menu plugin mask (macOS 26.1 probe P47, fitted to 8 set values + default):
+// defaults to all bits set, keeps low 2 bits; stored only. Test: tests/appkit-menu-private-plugin-types.m.
+static const char menuPluginTypesKey;
+
+- (NSUInteger) _menuPluginTypes {
+    NSNumber *stored = objc_getAssociatedObject(self, &menuPluginTypesKey);
+    return stored != nil ? [stored unsignedIntegerValue] : ~(NSUInteger)0;
+}
+
+- (void) _setMenuPluginTypes: (NSUInteger) types {
+    NSUInteger masked = (~(NSUInteger)3) | (types & (NSUInteger)3);
+    objc_setAssociatedObject(self, &menuPluginTypesKey,
+                             [NSNumber numberWithUnsignedInteger: masked],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (NSMenu *) _menuWithName: (NSString *) name {
