@@ -92,6 +92,10 @@ NSString *const NSViewBoundsDidChangeNotification =
         @"NSViewBoundsDidChangeNotification";
 NSString *const NSViewFocusDidChangeNotification =
         @"NSViewFocusDidChangeNotification";
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSDefinitionOptionKey const NSDefinitionPresentationTypeKey = @"NSDefinitionPresentationTypeKey";
+NSDefinitionPresentationType const NSDefinitionPresentationTypeDictionaryApplication = @"NSDefinitionPresentationTypeDictionaryApplication";
+
 // Value observed on macOS; name from NSView.h.
 NSNotificationName NSViewDidUpdateTrackingAreasNotification = @"NSViewDidUpdateTrackingAreasNotification";
 const NSNotificationName NSViewGlobalFrameDidChangeNotification =
@@ -321,8 +325,35 @@ static inline void configureLayerGeometry(NSView *self);
 
 static BOOL NSViewLayersEnabled = YES;
 static BOOL NSShowAllViews = NO;
+static IMP defaultNSViewDrawRectIMP;
+static IMP defaultNSViewLockFocusIMP;
+static IMP defaultNSViewLockFocusInContextIMP;
+static IMP defaultNSViewUnlockFocusIMP;
+static IMP defaultNSViewSetUpGStateIMP;
+
+static BOOL viewUsesDefaultNoOpDrawRect(NSView *self) {
+    Class cls = object_getClass(self);
+    return defaultNSViewDrawRectIMP != NULL &&
+           class_getMethodImplementation(cls, @selector(drawRect:)) == defaultNSViewDrawRectIMP &&
+           class_getMethodImplementation(cls, @selector(lockFocus)) == defaultNSViewLockFocusIMP &&
+           class_getMethodImplementation(cls, @selector(_lockFocusInContext:)) == defaultNSViewLockFocusInContextIMP &&
+           class_getMethodImplementation(cls, @selector(unlockFocus)) == defaultNSViewUnlockFocusIMP &&
+           class_getMethodImplementation(cls, @selector(setUpGState)) == defaultNSViewSetUpGStateIMP;
+}
 
 + (void) initialize {
+    if (self == [NSView class]) {
+        defaultNSViewDrawRectIMP =
+                class_getMethodImplementation(self, @selector(drawRect:));
+        defaultNSViewLockFocusIMP =
+                class_getMethodImplementation(self, @selector(lockFocus));
+        defaultNSViewLockFocusInContextIMP =
+                class_getMethodImplementation(self, @selector(_lockFocusInContext:));
+        defaultNSViewUnlockFocusIMP =
+                class_getMethodImplementation(self, @selector(unlockFocus));
+        defaultNSViewSetUpGStateIMP =
+                class_getMethodImplementation(self, @selector(setUpGState));
+    }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     //NSViewLayersEnabled = [defaults boolForKey: @"NSViewLayersEnabled"];
     NSShowAllViews = [defaults boolForKey: @"NSShowAllViews"];
@@ -890,6 +921,10 @@ typedef struct __VFlags {
     for (NSGestureRecognizer *recognizer in NS_EXTRA(NSView, self)->_gestureRecognizers)
         [recognizer _setView: nil];
     [NS_EXTRA(NSView, self)->_gestureRecognizers release];
+    // The provider's own -dealloc may call the setter back on this view, so the field is cleared before the release.
+    id provider = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
+    NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = nil;
+    [provider release];
 
     NS_EXTRA_FREE(NSView, self);
     [super dealloc];
@@ -1687,18 +1722,31 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
     return objc_loadWeak((id *) &NS_EXTRA(NSView, self)->_nextKeyView);
 }
 
-- (NSView *) nextValidKeyView {
-    NSView *result = [self nextKeyView];
+// The first view after start in the key view chain that can become key view, or nil. A chain can enter a cycle that
+// does not hold start, so the walk also stops at any view it has seen twice.
+static NSView *validKeyView(NSView *start, BOOL forward) {
+    NSView *result = forward ? [start nextKeyView] : [start previousKeyView];
+    CFMutableSetRef visited = NULL;
 
     while (result != nil && ![result canBecomeKeyView]) {
-        // prevent an infinite loop
-        if (result == self)
-            return nil;
+        if (result == start || (visited != NULL && CFSetContainsValue(visited, result))) {
+            result = nil;
+            break;
+        }
+        if (visited == NULL)
+            visited = CFSetCreateMutable(NULL, 0, NULL);
+        CFSetAddValue(visited, result);
 
-        result = [result nextKeyView];
+        result = forward ? [result nextKeyView] : [result previousKeyView];
     }
+    if (visited != NULL)
+        CFRelease(visited);
 
     return result;
+}
+
+- (NSView *) nextValidKeyView {
+    return validKeyView(self, YES);
 }
 
 - (NSView *) previousKeyView {
@@ -1707,16 +1755,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 }
 
 - (NSView *) previousValidKeyView {
-    NSView *result = [self previousKeyView];
-
-    while (result != nil && ![result canBecomeKeyView]) {
-        // prevent an infinite loop
-        if (result == self)
-            return nil;
-        result = [result previousKeyView];
-    }
-
-    return result;
+    return validKeyView(self, NO);
 }
 
 - (NSMenu *) menu {
@@ -4256,52 +4295,77 @@ display_subviews:
     BOOL shouldFlush = NO;
 
     if ([self canDraw]) {
-        // This view must be locked/unlocked prior to drawing subviews otherwise
-        // gState changes may affect subviews.
-        [self lockFocus];
+        BOOL canSkipBitmapContext =
+                viewBeingPrinted == nil && _layer != nil &&
+                ![NSGraphicsContext inQuartzDebugMode] && !NSShowAllViews;
 
-        NSGraphicsContext *context = [NSGraphicsContext currentContext];
-        CGContextRef graphicsPort = [context graphicsPort];
-
-        shouldFlush = [context isDrawingToScreen];
-
-        CGContextClipToRect(graphicsPort, rect);
-
-        const NSRect *rects;
-        NSInteger rectsCount;
-        [self getRectsBeingDrawn: &rects count: &rectsCount];
-        // If there is only one rect, it's the visible rect - it's already
-        // clipped
-        if (rectsCount > 1 && !getenv("TOD_NOCLIP"))
-            CGContextClipToRects(graphicsPort, rects, rectsCount);
-
-        // A layer keeps its earlier contents (see -_lockFocusInContext:), so
-        // the part being redrawn starts out clear, as a new layer does.
-        if (_layer != nil && viewBeingPrinted == nil)
-            CGContextClearRect(graphicsPort, rect);
-
-        // [_window dirtyRect:[self convertRect:rect toView:nil]];
-        if ([NSGraphicsContext inQuartzDebugMode]) {
-            [[NSColor yellowColor] set];
-            NSRectFill(rect);
-        } else {
-            NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+        if (canSkipBitmapContext && [self wantsUpdateLayer]) {
+            // Layer-updating views populate their layer in -updateLayer and
+            // never draw into a backing bitmap context.
+            shouldFlush = YES;
+            NSAppearance *previousAppearance =
+                    NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
             @try {
-                if (_layer != nil && [self wantsUpdateLayer]) {
-                    [self updateLayer];
-                }
-                else
-                    [self drawRect: rect];
+                [self updateLayer];
             } @finally {
                 NSAppearanceEndCurrentDrawing(previousAppearance);
             }
-            if (NSShowAllViews) {
-                [[self _borderColorForNSShowAllViews] set];
-                NSFrameRect(rect);
-            }
-        }
+        } else if (canSkipBitmapContext &&
+                   [self _viewDrawingBecomesLayerContents] &&
+                   [_layer contents] == nil &&
+                   viewUsesDefaultNoOpDrawRect(self)) {
+            // A layer-backed container inheriting NSView's empty -drawRect:
+            // with no existing contents draws nothing; leave layer.contents nil
+            // instead of allocating and snapshotting a full-frame clear bitmap.
+            shouldFlush = YES;
+        } else {
+            // This view must be locked/unlocked prior to drawing subviews otherwise
+            // gState changes may affect subviews.
+            [self lockFocus];
 
-        [self unlockFocus];
+            NSGraphicsContext *context = [NSGraphicsContext currentContext];
+            CGContextRef graphicsPort = [context graphicsPort];
+
+            shouldFlush = [context isDrawingToScreen];
+
+            CGContextClipToRect(graphicsPort, rect);
+
+            const NSRect *rects;
+            NSInteger rectsCount;
+            [self getRectsBeingDrawn: &rects count: &rectsCount];
+            // If there is only one rect, it's the visible rect - it's already
+            // clipped
+            if (rectsCount > 1 && !getenv("TOD_NOCLIP"))
+                CGContextClipToRects(graphicsPort, rects, rectsCount);
+
+            // A layer keeps its earlier contents (see -_lockFocusInContext:), so
+            // the part being redrawn starts out clear, as a new layer does.
+            if (_layer != nil && viewBeingPrinted == nil)
+                CGContextClearRect(graphicsPort, rect);
+
+            // [_window dirtyRect:[self convertRect:rect toView:nil]];
+            if ([NSGraphicsContext inQuartzDebugMode]) {
+                [[NSColor yellowColor] set];
+                NSRectFill(rect);
+            } else {
+                NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([self effectiveAppearance]);
+                @try {
+                    if (_layer != nil && [self wantsUpdateLayer]) {
+                        [self updateLayer];
+                    }
+                    else
+                        [self drawRect: rect];
+                } @finally {
+                    NSAppearanceEndCurrentDrawing(previousAppearance);
+                }
+                if (NSShowAllViews) {
+                    [[self _borderColorForNSShowAllViews] set];
+                    NSFrameRect(rect);
+                }
+            }
+
+            [self unlockFocus];
+        }
 
         SubviewSnapshot snapshot;
         takeSubviewSnapshot(self, &snapshot);
@@ -4986,6 +5050,7 @@ static CGFloat backingScaleFactor(NSView *view) {
 }
 
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
+    [[self superview] _subviewIntrinsicContentSizeDidChange: self];
 }
 
 - (NSArray *) constraints {
@@ -5622,6 +5687,24 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
         [_layer setMask: nil];
     [old release];
     configureLayerMask(self);
+}
+
+// Methods that are not in the public headers (the AppIntents glue that Apple Notes loads sends the getter to a view; without it
+// the call is an unrecognized selector and the program aborts). Observed on macOS 26.1 (black-box probe P36): NSView and every
+// subclass tried (plain, in a window, a window's content view, a custom subclass, NSTextView) respond to both methods and the
+// getter returns nil for a view that was never given a provider; NSWindow, NSViewController, NSResponder and NSApplication
+// respond to neither.
+// GUESS: the setter retains the provider and the getter returns it unchanged afterwards; the probe never set one.
+// Test: appkit-view-intelligence-provider.
+- (id) _internalAppIntentsIntelligenceProvider {
+    return NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
+}
+
+- (void) _setInternalAppIntentsIntelligenceProvider: (id) provider {
+    id old = NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider;
+
+    NS_EXTRA(NSView, self)->_appIntentsIntelligenceProvider = [provider retain];
+    [old release];
 }
 
 @end

@@ -56,6 +56,8 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleSidebarItemIdentifier;
 APPKIT_EXPORT NSToolbarItemIdentifier
         NSToolbarSidebarTrackingSeparatorItemIdentifier;
 APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier;
+APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarInspectorTrackingSeparatorItemIdentifier;
+APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier;
 
 @interface NSToolbarItem : NSObject <NSCopying, NSValidatedUserInterfaceItem> {
     NS_LEGACY_IVAR_PAD(_NSToolbarItemReserved, 64)

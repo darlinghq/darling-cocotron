@@ -3,6 +3,8 @@
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPrivateConstants.h>
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSSharingServiceName const NSSharingServiceNameAddToAperture = @"com.apple.share.System.add-to-aperture";
 NSSharingServiceName const NSSharingServiceNameAddToIPhoto = @"com.apple.share.System.add-to-iphoto";
 NSSharingServiceName const NSSharingServiceNameAddToSafariReadingList = @"com.apple.share.System.add-to-safari-reading-list";
 NSSharingServiceName const NSSharingServiceNameComposeEmail = @"com.apple.share.Mail.compose";

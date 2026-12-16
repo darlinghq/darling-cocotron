@@ -40,6 +40,10 @@ static int NSColor_ignoresAlpha = -1;
 
 NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsDidChangeNotification";
 
+FOUNDATION_EXPORT NSColor *NSSidebarGroupRowTextColor_isEmphasized(BOOL emphasized) {
+    return emphasized ? [NSColor alternateSelectedControlTextColor] : [NSColor secondaryLabelColor];
+}
+
 // NSColor_dynamic.m
 @interface NSColor_dynamic : NSColor
 #if __BLOCKS__
@@ -1873,3 +1877,12 @@ static NSColor *withSystemEffect(NSAppearance *appearance, id argument) {
 }
 
 @end
+
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: with AppleAccentColor unset (or -1) this returns -2; with 0..6 it returns that value.
+NSInteger NSColorGetUserAccentColor(void) {
+    id accent = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
+    NSInteger code = [accent respondsToSelector: @selector(integerValue)] ? [accent integerValue] : -2;
+    return code >= 0 ? code : -2;
+}

@@ -1376,7 +1376,6 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
     frame = [self clipViewFrame];
     [_clipView setFrame: frame];
-    [self _updateFloatingSubviewContainers];
 
     frame = [self horizontalRulerFrame];
     [NS_EXTRA(NSScrollView, self)->_horizontalRuler setFrame: frame];
@@ -1390,6 +1389,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     if (![self hasHorizontalScroller])
         frame.origin.x = 0;
     [_clipView setBoundsOrigin: frame.origin];
+    [self _updateFloatingSubviewContainers];
 
     [self reflectScrolledClipView: _clipView];
     [_clipView discardCursorRects];
@@ -1841,13 +1841,32 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         [self _horizontalScroll: _horizontalScroller];
 }
 
+// Floating containers cover the clip view's frame inset by its contentInsets (black-box
+// observation on macOS 26.1, probe X43a), while their bounds origin follows the clip view's
+// bounds origin along the scrolling axis. Test: tests/appkit-scrollview-floating-subview.m
 - (void) _syncFloatingContainer: (NSView *) container forAxis: (NSEventGestureAxis) axis {
-    if (container == nil)
+    if (container == nil || _clipView == nil)
         return;
     NSRect clipFrame = [_clipView frame];
     NSRect clipBounds = [_clipView bounds];
-    if (!NSEqualRects([container frame], clipFrame))
-        [container setFrame: clipFrame];
+    NSEdgeInsets insets = [_clipView contentInsets];
+    CGFloat top = isfinite(insets.top) ? insets.top : 0;
+    CGFloat left = isfinite(insets.left) ? insets.left : 0;
+    CGFloat bottom = isfinite(insets.bottom) ? insets.bottom : 0;
+    CGFloat right = isfinite(insets.right) ? insets.right : 0;
+    CGFloat width = clipFrame.size.width - left - right;
+    CGFloat height = clipFrame.size.height - top - bottom;
+    if (!(width > 0) || !isfinite(width))
+        width = 0;
+    if (!(height > 0) || !isfinite(height))
+        height = 0;
+    NSRect containerFrame = NSMakeRect(
+            clipFrame.origin.x + left,
+            clipFrame.origin.y + ([self isFlipped] ? top : bottom),
+            width,
+            height);
+    if (!NSEqualRects([container frame], containerFrame))
+        [container setFrame: containerFrame];
     NSPoint origin = NSZeroPoint;
     if (axis == NSEventGestureAxisHorizontal)
         origin.y = clipBounds.origin.y;

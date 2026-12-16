@@ -1100,3 +1100,8 @@ NSString *const NSAccessibilityTableCellTextAttributeColKey = @"AXCol";
 NSString *const NSAccessibilityTableCellTextAttributeRowKey = @"AXRow";
 NSString *const NSAccessibilityTableTextAttribute = @"AXTextTable";
 NSString *const NSAccessibilityUserInputLabelsAttribute = @"AXUserInputLabels";
+// Darling has no protected-content support, so no element can be marked.
+// GUESS: YES (the documented success value); the flag is accepted and ignored.
+BOOL NSAccessibilitySetMayContainProtectedContent(BOOL flag) {
+    return YES;
+}

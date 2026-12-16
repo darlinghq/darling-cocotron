@@ -55,6 +55,12 @@ NSToolbarItemIdentifier NSToolbarSidebarTrackingSeparatorItemIdentifier =
 NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier =
         @"NSToolbarWritingToolsItem";
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSToolbarItemIdentifier NSToolbarInspectorTrackingSeparatorItemIdentifier =
+        @"NSToolbarInspectorTrackingSeparatorItemIdentifier";
+NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier =
+        @"NSToolbarToggleInspectorItem";
+
 extern NSSize _NSToolbarSizeRegular;
 extern NSSize _NSToolbarSizeSmall;
 extern NSSize _NSToolbarIconSizeRegular;
@@ -63,6 +69,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 @interface NSToolbar (private)
 - (NSView *) _view;
 - (void) itemSizeDidChange;
+- (void) _itemViewIntrinsicSizeDidChange: (NSToolbarItem *) item;
 - (NSDictionary *) _labelAttributes;
 - (NSDictionary *) _labelAttributesForSizeMode: (NSToolbarSizeMode) sizeMode;
 @end
@@ -416,9 +423,16 @@ static NSView *copyToolbarItemView(NSView *view) {
 
 - (void) setLabel: (NSString *) label {
     // does not forward to view
+    NSString *oldLabel = NS_EXTRA(NSToolbarItem, self)->_label;
+    BOOL changed = (label != oldLabel) && ![label isEqualToString: oldLabel];
     label = [label copy];
-    [NS_EXTRA(NSToolbarItem, self)->_label release];
+    [oldLabel release];
     NS_EXTRA(NSToolbarItem, self)->_label = label;
+    if (changed && !NS_EXTRA(NSToolbarItem, self)->_hidden &&
+        NS_EXTRA(NSToolbarItem, self)->_toolbar != nil &&
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode] != NSToolbarDisplayModeIconOnly) {
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+    }
     [self _didChange];
 }
 
@@ -444,19 +458,39 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (void) setMinSize: (NSSize) size {
+    NSSize oldSize = NS_EXTRA(NSToolbarItem, self)->_minSize;
+    BOOL hadExplicit = NS_EXTRA(NSToolbarItem, self)->_hasExplicitSizes;
     NS_EXTRA(NSToolbarItem, self)->_minSize = size;
     NS_EXTRA(NSToolbarItem, self)->_hasExplicitSizes = YES;
+    if ((!hadExplicit || !NSEqualSizes(oldSize, size)) &&
+        !NS_EXTRA(NSToolbarItem, self)->_hidden &&
+        NS_EXTRA(NSToolbarItem, self)->_toolbar != nil) {
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+    }
     [self _didChange];
 }
 
 - (void) setMaxSize: (NSSize) size {
+    NSSize oldSize = NS_EXTRA(NSToolbarItem, self)->_maxSize;
+    BOOL hadExplicit = NS_EXTRA(NSToolbarItem, self)->_hasExplicitSizes;
     NS_EXTRA(NSToolbarItem, self)->_maxSize = size;
     NS_EXTRA(NSToolbarItem, self)->_hasExplicitSizes = YES;
+    if ((!hadExplicit || !NSEqualSizes(oldSize, size)) &&
+        !NS_EXTRA(NSToolbarItem, self)->_hidden &&
+        NS_EXTRA(NSToolbarItem, self)->_toolbar != nil) {
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+    }
     [self _didChange];
 }
 
 - (void) setVisibilityPriority: (NSInteger) value {
+    NSInteger oldValue = NS_EXTRA(NSToolbarItem, self)->_visibilityPriority;
     NS_EXTRA(NSToolbarItem, self)->_visibilityPriority = value;
+    if (oldValue != value &&
+        !NS_EXTRA(NSToolbarItem, self)->_hidden &&
+        NS_EXTRA(NSToolbarItem, self)->_toolbar != nil) {
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+    }
     [self _didChange];
 }
 
