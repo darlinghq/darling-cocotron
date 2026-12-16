@@ -1948,10 +1948,13 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (_configureUpdatePending)
         return;
     _configureUpdatePending = YES;
-    [_display performAfterDispatchTarget: self
-                                  action: @selector(configureUpdateDeferred:)
-                                  object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration]
-                                   other: nil];
+    NSNumber *generation = [NSNumber numberWithUnsignedInteger: _surfaceGeneration];
+    // The configure of a window attached to its owner is the window system's own (nothing the compositor sent, so no
+    // dispatch of compositor events follows it): it asks for a pass of the run loop.
+    if (_subsurfaceOwner != nil)
+        [_display performAfterRunLoopPassTarget: self action: @selector(configureUpdateDeferred:) object: generation other: nil];
+    else
+        [_display performAfterDispatchTarget: self action: @selector(configureUpdateDeferred:) object: generation other: nil];
 }
 
 - (void) configureUpdateDeferred: (NSNumber *) generation {
