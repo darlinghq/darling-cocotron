@@ -671,7 +671,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _popupWaitingForParent = parent != nil && !parent->_configured;
     if (_popupWaitingForParent)
         return;
-    if (parent == nil && !tooltip && !menu && [self mapWouldTakeFocusFromOthers]) {
+    if (parent == nil && !tooltip && !menu && !_remappingForRole && [self mapWouldTakeFocusFromOthers]) {
         _mapDeferred = YES;
         return;
     }
@@ -1920,8 +1920,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         return;
     BOOL wanted = _shouldBeMapped;
     [self unmapUnsynced];
-    if (wanted)
+    if (wanted) {
+        // The window was on the screen and only gets another kind of role: that is no new window to take the focus.
+        _remappingForRole = YES;
         [self ensureMappedUnsynced];
+        _remappingForRole = NO;
+    }
     [_display flush];
 }
 

@@ -68,6 +68,7 @@ typedef enum {
     // The window this one is attached to as a subsurface (retained), nil when it is a toplevel of its own.
     WaylandWindow *_subsurfaceOwner;
     BOOL _pendingSubsurfaceMoved;
+    BOOL _remappingForRole; // shown again with another kind of role: not a new window that takes the focus
     struct wl_proxy *_xdgSurface;
     struct wl_proxy *_toplevel;
     // The menu bar, when the compositor has wlr-layer-shell: it has this role instead of the xdg ones.
