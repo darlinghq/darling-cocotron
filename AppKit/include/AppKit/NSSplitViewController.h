@@ -24,6 +24,8 @@
 
 @class NSSplitView, NSSplitViewItem;
 
+APPKIT_EXPORT const CGFloat NSSplitViewControllerAutomaticDimension;
+
 @interface NSSplitViewController : NSViewController {
     NSSplitView *_splitView;
     NSMutableArray *_splitViewItems;

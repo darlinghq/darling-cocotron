@@ -105,8 +105,7 @@ typedef struct CAColorMatrix CAColorMatrix;
 - (CAColorMatrix) CAColorMatrixValue;
 @end
 
-// Inputs are stored with key-value coding under their input keys; CARenderer
-// does not apply filters yet.
+// Inputs are stored with key-value coding under their input keys.
 @interface CAFilter : NSObject <NSCopying, NSSecureCoding> {
     NS_LEGACY_IVAR_PAD(_legacyPadCAFilter, 16)
     NS_EXTRA_IVARS_BEGIN(CAFilter)

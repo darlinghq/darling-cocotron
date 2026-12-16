@@ -183,6 +183,12 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     return NS_EXTRA(NSSplitViewItem, self)->_behavior;
 }
 
+// Not in the public NSSplitViewItem header (the property is declared readonly);
+// SwiftUI's NavigationSplitViewController calls -setBehavior: directly.
+- (void) setBehavior: (NSSplitViewItemBehavior) behavior {
+    NS_EXTRA(NSSplitViewItem, self)->_behavior = behavior;
+}
+
 - (CGFloat) minimumThickness {
     return NS_EXTRA(NSSplitViewItem, self)->_minimumThickness;
 }

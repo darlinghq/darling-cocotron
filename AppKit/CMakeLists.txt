@@ -428,6 +428,7 @@ set(AppKit_sources
 	NSMatrix.m
 	NSSliderCell.m
 	NSTableView.m
+	NSTableViewStyleData.m
 	NSSpellingViewController.m
 
 	NSSystemInfoPanel/NSSystemInfoPanel.m
@@ -457,6 +458,7 @@ set(AppKit_sources
 	NSAccessibility.m
 	NSAccessibilityProtocols.m
 	NSAppearance.m
+	NSAdaptiveImageGlyph.m
 	NSAccessibilityCustomAction.m
 	NSAccessibilityCustomRotor.m
 	NSAccessibilityElement.m
@@ -497,6 +499,7 @@ set(AppKit_sources
 	NSSharingService.m
 	NSUserInterfaceCompressionOptions.m
 	NSPrivateFunctions.m
+	AppKitSwiftStubs.m
 	MacWorkspace.m
 	NSCoder+AppKit.m
 

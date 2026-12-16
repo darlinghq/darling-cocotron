@@ -425,7 +425,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // 28 across, 24, 20 and 16 high, and Mojave's values are used), probe
 // mac-probes/combobox-searchfield-cellsize.m of the research notes.
 // Test: appkit-combobox-search-field-cell-size.m (test_quirk_combo_box_cell_size)
-- (NSSize) cellSize {
+// Inherits -[NSTextFieldCell cellSize] -> -cellSizeForBounds:{{0, 0}, {40000, 40000}}.
+- (NSSize) cellSizeForBounds: (NSRect) rect {
     static const CGFloat insets[3] = {28, 26, 23}, heights[3] = {26, 22, 18};
     NSControlSize controlSize = [self controlSize];
     int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
@@ -434,7 +435,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     if (index == 2 && [[self stringValue] length] == 0)
         height = 19;
-    return NSMakeSize(ceil(text.width + insets[index]), height);
+    CGFloat w = rect.size.width > 0 ? MIN(rect.size.width, ceil(text.width + insets[index])) : 0;
+    CGFloat h = rect.size.height > 0 ? MIN(rect.size.height, height) : 0;
+    return NSMakeSize(w, h);
 }
 
 - (NSRect) buttonRectForBounds: (NSRect) rect {

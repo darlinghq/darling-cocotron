@@ -11,3 +11,8 @@
 // symbol glyph code: not exported from AppKit.
 __attribute__((visibility("hidden")))
 NSBitmapImageRep *NSRenderSVGData(NSData *svgData, NSSize pointSize, CGFloat scale);
+
+// Renders an asset-catalog vector glyph SVG: contours are filled even when the SVG specifies
+// fill="none" with a stroke, and strokes are not drawn (matching macOS 26.1 custom symbol rendering).
+__attribute__((visibility("hidden")))
+NSBitmapImageRep *NSRenderSVGSymbolData(NSData *svgData, NSSize pointSize, CGFloat scale);

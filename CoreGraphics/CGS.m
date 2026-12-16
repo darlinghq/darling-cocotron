@@ -27,11 +27,13 @@
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSKeyboardLayout.h>
 #import <CoreGraphics/CGSWindow.h>
+#import <CoreGraphics/CGWindow.h>
 #import <CoreGraphics/CGWindowPrivate.h>
 #import <CoreGraphics/CGSSurface.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #include "CGSMainThread.h"
 #include <pthread.h>
+#include <math.h>
 #include <stdio.h>
 #include <CoreFoundation/CFNotificationCenter.h>
 #include <notify.h>
@@ -39,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <unistd.h>
 
 static NSMutableDictionary<NSNumber*, CGSConnection*>* g_connections = nil;
 static Boolean g_denyConnections = FALSE;
@@ -823,6 +826,77 @@ CGSConnection* _CGSConnectionForID(CGSConnectionID connId)
 	{
 		return [g_connections objectForKey:[NSNumber numberWithInt: connId]];
 	}
+}
+
+static CGSConnectionID localWindowOwner(CGSWindowID windowID)
+{
+	@synchronized (g_connections)
+	{
+		for (NSNumber* identifier in g_connections)
+		{
+			if ([[g_connections objectForKey: identifier] windowForId: windowID] != nil)
+				return [identifier unsignedIntValue];
+		}
+	}
+	return 0;
+}
+
+CGError CGSFindWindowAndOwner(CGSConnectionID cid, CGSWindowID startWindow,
+	CGSWindowOrderingMode order, Boolean dragging, const CGPoint* screenPoint,
+	CGPoint* windowPoint, CGSWindowID* windowID, CGSConnectionID* owner)
+{
+	(void)dragging;
+	if (!screenPoint || !windowPoint || !windowID ||
+		!isfinite(screenPoint->x) || !isfinite(screenPoint->y))
+		return kCGErrorIllegalArgument;
+
+	CGSConnection* connection;
+	@synchronized (g_connections)
+	{
+		connection = [[g_connections objectForKey: [NSNumber numberWithInt: cid]] retain];
+	}
+	if (connection == nil)
+		return kCGErrorFailure;
+
+	NSArray<NSDictionary*>* windows = [connection copyWindowDescriptions];
+	[connection release];
+	// Match the native search: begin at the reference unless the caller asks for the window below it.
+	NSUInteger start = 0;
+	if (startWindow != 0)
+	{
+		for (NSUInteger i = 0; i < windows.count; ++i)
+		{
+			NSDictionary* description = [windows objectAtIndex: i];
+			if ([[description objectForKey: (NSString*) kCGWindowNumber] unsignedIntValue] == startWindow &&
+				[[description objectForKey: (NSString*) kCGWindowIsOnscreen] boolValue])
+			{
+				start = i + (order == kCGSOrderBelow);
+				break;
+			}
+		}
+	}
+
+	CGPoint point = CGPointMake(trunc(screenPoint->x), trunc(screenPoint->y));
+	*windowPoint = point;
+	*windowID = 0;
+	if (owner)
+		*owner = 0;
+	for (NSUInteger i = start; i < windows.count; ++i)
+	{
+		NSDictionary* description = [windows objectAtIndex: i];
+		CFDictionaryRef boundsDictionary = (CFDictionaryRef) [description objectForKey: (NSString*) kCGWindowBounds];
+		CGRect bounds;
+		if (![[description objectForKey: (NSString*) kCGWindowIsOnscreen] boolValue] || !boundsDictionary ||
+			!CGRectMakeWithDictionaryRepresentation(boundsDictionary, &bounds) || !CGRectContainsPoint(bounds, point))
+			continue;
+		*windowID = [[description objectForKey: (NSString*) kCGWindowNumber] unsignedIntValue];
+		*windowPoint = CGPointMake(point.x - bounds.origin.x, point.y - bounds.origin.y);
+		if (owner && [[description objectForKey: (NSString*) kCGWindowOwnerPID] intValue] == getpid())
+			*owner = localWindowOwner(*windowID);
+		break;
+	}
+	[windows release];
+	return kCGErrorSuccess;
 }
 
 void* _CGSNativeDisplay(CGSConnectionID connId)
