@@ -281,7 +281,8 @@ NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPb
     for (NSUInteger i = 0; i < count; i++) {
         NSUInteger at = i;
         while (at > 0 &&
-               [[items objectAtIndex: order[at - 1]] visibilityPriority] < [[items objectAtIndex: i] visibilityPriority]) {
+               [(NSToolbarItem *) [items objectAtIndex: order[at - 1]] visibilityPriority] <
+                       [(NSToolbarItem *) [items objectAtIndex: i] visibilityPriority]) {
             order[at] = order[at - 1];
             at--;
         }
