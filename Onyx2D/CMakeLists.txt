@@ -142,9 +142,6 @@ set(Onyx2D_sources
 )
 
 set_source_files_properties(${Onyx2D_sources} LANGUAGE C)
-set_source_files_properties(O2argb8u.m O2Context_builtin.m PROPERTIES
-	COMPILE_OPTIONS "$<$<OR:$<CONFIG:>,$<CONFIG:Debug>>:-O2>"
-)
 
 
 set(FRAMEWORK_VERSION "A")
