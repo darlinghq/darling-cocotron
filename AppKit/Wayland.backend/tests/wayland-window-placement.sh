@@ -99,8 +99,8 @@ subsurface)
     # The owner is shown by the compositor's decoration, so its surface is its content; a window attached to it draws its
     # own frame (6 points of border, a title bar of 28), so its surface is that much larger and starts that far up and left
     # of its content. The offsets are in the owner's surface, the sizes those of the windows' buffers.
-    expect "child above" '^SUBSURFACE own-a 194 66 162x118 above$' "$(subsurfaces | grep ' 162x118 ' | sed -n 1p)"
-    expect "child above after the move" '^SUBSURFACE own-a 214 96 162x118 above$' "$(subsurfaces | grep ' 162x118 ' | tail -1)"
+    expect "child above" '^SUBSURFACE own-a 194 66 162x120 above$' "$(subsurfaces | grep ' 162x120 ' | sed -n 1p)"
+    expect "child above after the move" '^SUBSURFACE own-a 214 96 162x120 above$' "$(subsurfaces | grep ' 162x120 ' | tail -1)"
     expect "child below" '^SUBSURFACE own-a 14 -14 92x90 below$' "$(subsurfaces | grep ' 92x90 ' | tail -1)"
     expect "floating panel" '^SUBSURFACE own-a 44 16 112x100 above$' "$(subsurfaces | grep ' 112x100 ' | tail -1)"
     expect "only the owner is a toplevel" '^TOPLEVEL own-a$' "$(grep '^TOPLEVEL' "$server_out")"

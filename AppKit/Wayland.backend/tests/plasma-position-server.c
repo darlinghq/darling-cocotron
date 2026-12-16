@@ -93,27 +93,37 @@ static void surface_frame(struct wl_client *c, struct wl_resource *r, uint32_t i
     surface->frame = wl_resource_create(c, &wl_callback_interface, 1, id);
 }
 
+static void report_subsurface(struct subsurface *sub) {
+    struct toplevel *owner = sub->parent->toplevel;
+    printf("SUBSURFACE %s %d %d %dx%d %s\n", owner && owner->title ? owner->title : "?", sub->x, sub->y,
+           sub->surface->buffer_width, sub->surface->buffer_height, sub->below ? "below" : "above");
+    fflush(stdout);
+}
+
 static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     struct surface *surface = wl_resource_get_user_data(r);
+    int size_changed = 0;
     if (surface->pending_buffer != NULL) {
         struct wl_shm_buffer *shm = wl_shm_buffer_get(surface->pending_buffer);
         if (shm != NULL) {
+            size_changed = surface->buffer_width != wl_shm_buffer_get_width(shm) ||
+                           surface->buffer_height != wl_shm_buffer_get_height(shm);
             surface->buffer_width = wl_shm_buffer_get_width(shm);
             surface->buffer_height = wl_shm_buffer_get_height(shm);
         }
         wl_buffer_send_release(surface->pending_buffer);
         surface->pending_buffer = NULL;
     }
-    // A subsurface's place applies with its parent's commit.
+    // A subsurface's place applies with its parent's commit, and its size with its own.
     for (int i = 0; i < surface->child_count; i++) {
         struct subsurface *sub = surface->children[i]->subsurface;
         if (sub == NULL || !sub->changed)
             continue;
         sub->changed = 0;
-        printf("SUBSURFACE %s %d %d %dx%d %s\n", surface->toplevel && surface->toplevel->title ? surface->toplevel->title : "?",
-               sub->x, sub->y, sub->surface->buffer_width, sub->surface->buffer_height, sub->below ? "below" : "above");
-        fflush(stdout);
+        report_subsurface(sub);
     }
+    if (surface->subsurface != NULL && size_changed)
+        report_subsurface(surface->subsurface);
     if (surface->frame != NULL) {
         wl_callback_send_done(surface->frame, 0);
         wl_resource_destroy(surface->frame);
