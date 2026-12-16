@@ -70,6 +70,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <sys/event.h>
 #import "NSNotifyRunLoop.h"
 #include <mach-o/dyld_priv.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSApplication (AppearancePrivate)
 - (void) _systemAppearanceDidChange;
@@ -3781,6 +3782,8 @@ NSAboutPanelOptionKey const NSAboutPanelOptionApplicationVersion = @"Application
 NSString * const NSApplicationLaunchRemoteNotificationKey = @"NSApplicationLaunchRemoteNotificationKey";
 NSNotificationName const NSApplicationDidChangeOcclusionStateNotification = @"NSApplicationDidChangeOcclusionStateNotification";
 
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification = @"NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification";
 #import <AppKit/NSCalledStandins-Private.h>
 
 // Observed on macOS 26.1: called with a block, returns that same object, which did not fire within 0.5 s.

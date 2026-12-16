@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSUserDefaults.h>
 #import <QuartzCore/CALayer.h>
 #include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 // The overlay states a scroller imp pair can be locked in.
 enum {
@@ -1395,3 +1396,7 @@ NSNotificationName const NSPreferredScrollerStyleDidChangeNotification = @"NSPre
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSScrollerClickBehaviorDidChange = @"NSScrollerClickBehaviorDidChange";
+NSString *const NSScrollerPagingBehaviorDefault = @"AppleScrollerPagingBehavior";

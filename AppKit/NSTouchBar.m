@@ -19,6 +19,7 @@
 
 #import <AppKit/NSTouchBar.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSPrivateConstants.h>
 
 // i'm assuming this inherits from NSView (TODO: check this assumption)
 @interface NSTouchBarView : NSView
@@ -159,3 +160,7 @@
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSTouchBarDidExitCustomization = @"NSTouchBarDidExitCustomization";
+NSString *const NSTouchBarWillEnterCustomization = @"NSTouchBarWillEnterCustomization";

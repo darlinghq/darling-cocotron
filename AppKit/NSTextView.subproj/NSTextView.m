@@ -57,6 +57,7 @@
 #import "NSRulerMarker+NSTextExtensions.h"
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSOldSelectedCharacterRange = @"NSOldSelectedCharacterRange";
 NSString *const NSTouchBarItemIdentifierTextStyle =
@@ -5508,3 +5509,13 @@ enum {
 
 @end
 
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSTextFormattingViewControllerFontAttributesBoldComponentKey = @"_NSTextFormattingViewControllerFontAttributesBoldComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesItalicComponentKey = @"_NSTextFormattingViewControllerFontAttributesItalicComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesStrikethroughComponentKey = @"_NSTextFormattingViewControllerFontAttributesStrikethroughComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesUnderlineComponentKey = @"_NSTextFormattingViewControllerFontAttributesUnderlineComponent";
+NSString *const _NSTextFormattingViewControllerFontPickerComponentKey = @"_NSTextFormattingViewControllerFontPickerComponent";
+NSString *const _NSTextFormattingViewControllerFontPointSizeComponentKey = @"_NSTextFormattingViewControllerFontPointSizeComponent";
+NSString *const _NSTextFormattingViewControllerLineHeightComponentKey = @"_NSTextFormattingViewControllerLineHeightComponent";
+NSString *const _NSTextFormattingViewControllerTextAlignmentAndJustificationComponentKey = @"_NSTextFormattingViewControllerTextAlignmentAndJustificationComponent";
+NSString *const _NSTextFormattingViewControllerTextColorComponentKey = @"_NSTextFormattingViewControllerTextColorComponent";

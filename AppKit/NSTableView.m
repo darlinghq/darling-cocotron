@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSTableViewSelectionIsChangingNotification =
         @"NSTableViewSelectionIsChangingNotification";
@@ -4107,3 +4108,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSTableViewCurrentRowSelectionUserInfoKey = @"NSTableViewCurrentRowSelectionUserInfoKey";
+NSString *const NSTableViewPreviousRowSelectionUserInfoKey = @"NSTableViewPreviousRowSelectionUserInfoKey";

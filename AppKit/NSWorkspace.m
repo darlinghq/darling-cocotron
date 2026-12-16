@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <dispatch/dispatch.h>
 #include <notify.h>
 #include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
 
@@ -667,3 +668,6 @@ NSNotificationName const NSWorkspaceDidChangeFileLabelsNotification = @"NSWorksp
 // AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
 // macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
 NSNotificationName const NSWorkspaceMenuBarAppearanceDidChangeNotification = @"NSWorkspaceMenuBarAppearanceDidChangeNotification";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSWorkspaceIconAppearanceConfigurationDidChangeNotification = @"NSWorkspaceIconAppearanceConfigurationDidChangeNotification";

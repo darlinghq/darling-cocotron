@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2Font.h>
 #import <CoreText/KTFont.h>
+#import <AppKit/NSPrivateConstants.h>
 #import <CoreText/CTFontSPI.h>
 
 NSNotificationName NSFontSetChangedNotification =
@@ -1274,3 +1275,7 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 
 @end
 #endif
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSFontSystemDesignDefault = @"NSCTFontUIFontDesignDefault";
+NSString *const NSFontSystemDesignTrait = @"NSCTFontUIFontDesignTrait";

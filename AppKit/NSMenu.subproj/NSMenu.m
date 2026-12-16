@@ -70,6 +70,7 @@ extern void _NSMenuTrackingEnd(id session);
 extern BOOL _NSMenuTrackingCancelRequested(id session);
 
 #import <AppKit/NSFont.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSApplication (ModalActionSearch)
 - (id) _searchForAction: (SEL) action window: (NSWindow *) window sender: (id) sender;
@@ -1180,3 +1181,12 @@ static NSMenuItem *shownItemOfGroup(NSArray *group, NSEventModifierFlags flags) 
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSMenuDidCloseNotification = @"NSMenuDidCloseNotification";
+NSString *const _NSMenuItemSelectedNotification = @"NSMenuItemSelectedNotification";
+NSString *const _NSMenuWillOpenNotification = @"NSMenuWillOpenNotification";
+NSString *const NSRecentDocumentsMenuName = @"NSRecentDocumentsMenu";
+NSString *const NSRevertDocumentMenuName = @"NSRevertDocumentMenuName";
+NSString *const NSServicesMenuName = @"NSServicesMenu";
+NSString *const NSShareDocumentMenuName = @"NSShareDocumentMenu";
