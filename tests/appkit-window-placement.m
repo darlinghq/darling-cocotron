@@ -11,16 +11,16 @@
 //   3. place-a moves to 320,140 (-setFrameOrigin:)
 //   4. place-b is made taller with its top edge kept (-setFrame:display:, the origin moves down in Cocoa's y up
 //      space): the window did not move
-// The lines SHOWN, MOVED and RESIZED say how far it got. Run with DARLING_APPKIT_BACKEND=wayland and
+// The lines SHOWN and RESIZED say how far it got. Run with DARLING_APPKIT_BACKEND=wayland and
 // WAYLAND_DISPLAY set.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat width, CGFloat height) {
+static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat width, CGFloat height, NSUInteger style) {
     CGFloat screenHeight = [[[NSScreen screens] objectAtIndex: 0] frame].size.height;
     NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(left, screenHeight - top - height, width, height)
-                                                   styleMask: NSWindowStyleMaskBorderless
+                                                   styleMask: style
                                                      backing: NSBackingStoreBuffered
                                                        defer: NO];
     [window setTitle: title];
@@ -67,12 +67,12 @@ static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat 
 @end
 
 int main(int argc, char **argv) {
-    @autoreleasePool {
+    @autoreleasepool {
         double seconds = argc > 1 ? atof(argv[1]) : 10;
         [NSApplication sharedApplication];
         Driver *driver = [Driver new];
-        driver->a = makeWindow(@"place-a", 200, 100, 300, 200);
-        driver->b = makeWindow(@"place-b", 500, 350, 250, 150);
+        driver->a = makeWindow(@"place-a", 200, 100, 300, 200, NSWindowStyleMaskBorderless);
+        driver->b = makeWindow(@"place-b", 500, 350, 250, 150, NSWindowStyleMaskBorderless);
         [NSTimer scheduledTimerWithTimeInterval: 0.5 target: driver selector: @selector(step:) userInfo: nil repeats: YES];
         [NSTimer scheduledTimerWithTimeInterval: seconds target: NSApp selector: @selector(terminate:) userInfo: nil
                                         repeats: NO];

@@ -94,4 +94,5 @@ else
 fi
 kill -0 "$server_pid" 2>/dev/null || fail "the compositor exited (protocol error?)"
 grep -qi "error" "$server_out" && { fail "compositor reported an error"; grep -i error "$server_out"; }
+[ $status = 0 ] || { echo "--- the program:"; cat "$guest_out"; echo "--- the compositor:"; cat "$server_out"; }
 exit $status

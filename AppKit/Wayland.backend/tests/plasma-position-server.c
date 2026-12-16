@@ -47,6 +47,28 @@ static void noop() {}
 
 // ---- wl_surface
 
+// What the toplevel's surface asked for since the last report: printed when it commits, and when a plasma request
+// arrives for a toplevel that is known already (a move does not commit the surface).
+static void report(struct surface *surface) {
+    struct toplevel *toplevel = surface->toplevel;
+    if (toplevel == NULL)
+        return;
+    const char *title = toplevel->title ? toplevel->title : "";
+    if (!surface->reported) {
+        printf("TOPLEVEL %s\n", title);
+        surface->reported = 1;
+    }
+    if (surface->has_position) {
+        printf("POSITION %s %d %d\n", title, surface->position_x, surface->position_y);
+        surface->has_position = 0;
+    }
+    if (surface->has_skip) {
+        printf("SKIP %s %d\n", title, surface->skip);
+        surface->has_skip = 0;
+    }
+    fflush(stdout);
+}
+
 static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *buffer, int32_t x,
                            int32_t y) {
     struct surface *surface = wl_resource_get_user_data(r);
@@ -69,23 +91,7 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r) {
         wl_resource_destroy(surface->frame);
         surface->frame = NULL;
     }
-    struct toplevel *toplevel = surface->toplevel;
-    if (toplevel == NULL)
-        return;
-    const char *title = toplevel->title ? toplevel->title : "";
-    if (!surface->reported) {
-        printf("TOPLEVEL %s\n", title);
-        surface->reported = 1;
-    }
-    if (surface->has_position) {
-        printf("POSITION %s %d %d\n", title, surface->position_x, surface->position_y);
-        surface->has_position = 0;
-    }
-    if (surface->has_skip) {
-        printf("SKIP %s %d\n", title, surface->skip);
-        surface->has_skip = 0;
-    }
-    fflush(stdout);
+    report(surface);
 }
 
 static void surface_destroy_request(struct wl_client *c, struct wl_resource *r) {
@@ -119,9 +125,26 @@ static void compositor_create_surface(struct wl_client *c, struct wl_resource *r
     wl_resource_set_implementation(surface->resource, &surface_impl, surface, surface_gone);
 }
 
+static void region_destroy(struct wl_client *c, struct wl_resource *r) {
+    wl_resource_destroy(r);
+}
+
+static void region_rect(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
+
+static const struct wl_region_interface region_impl = {
+    .destroy = region_destroy,
+    .add = region_rect,
+    .subtract = region_rect,
+};
+
+static void compositor_create_region(struct wl_client *c, struct wl_resource *r, uint32_t id) {
+    struct wl_resource *region = wl_resource_create(c, &wl_region_interface, wl_resource_get_version(r), id);
+    wl_resource_set_implementation(region, &region_impl, NULL, NULL);
+}
+
 static const struct wl_compositor_interface compositor_impl = {
     .create_surface = compositor_create_surface,
-    .create_region = noop,
+    .create_region = compositor_create_region,
 };
 
 static void bind_compositor(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
@@ -266,12 +289,16 @@ static void plasma_set_position(struct wl_client *c, struct wl_resource *r, int3
     surface->has_position = 1;
     surface->position_x = x;
     surface->position_y = y;
+    if (surface->reported)
+        report(surface);
 }
 
 static void plasma_set_skip_taskbar(struct wl_client *c, struct wl_resource *r, uint32_t skip) {
     struct surface *surface = wl_resource_get_user_data(r);
     surface->has_skip = 1;
     surface->skip = skip != 0;
+    if (surface->reported)
+        report(surface);
 }
 
 static const struct org_kde_plasma_surface_interface plasma_surface_impl = {
