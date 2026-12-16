@@ -1810,8 +1810,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         // The compositor dropped the relation with the parent: a dialog needs one.
         [self updateDialogForToplevel];
         // A window attached to the owner that went away is shown again, attached to another window or on its own.
+        // The role can go while the program moves the window, outside any dispatch of compositor events: schedule the run.
         if (_subsurfaceOwner != nil)
-            [_display performAfterDispatchTarget: self action: @selector(ownerLostDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
+            [_display performAfterRunLoopPassTarget: self action: @selector(ownerLostDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
         break;
     case kCGSToplevelEventPreferredScaleChanged:
         [self scheduleScaleUpdate];
