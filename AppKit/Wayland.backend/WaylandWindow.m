@@ -1044,7 +1044,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
 // Whether this window should draw the client-side frame, given what the compositor asked for.
 - (BOOL) wantsClientDecoration {
-    return _toplevel != NULL && [self hasTitlebar] && ![self wantsChromeless] &&
+    return (_toplevel != NULL || _subsurfaceOwner != nil) && [self hasTitlebar] && ![self wantsChromeless] &&
             _pendingClientDecorated && !_pendingFullscreen;
 }
 
@@ -1503,7 +1503,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 // The client-side frame AppKit draws (-drawDecorations) is hit-tested by the window system's window: the edges that
 // resize, the title bar that moves, and the buttons. It is told where they are.
 - (void) updateClientDecorationLayout {
-    if (!_clientDecorated || _toplevel == NULL) {
+    if (!_clientDecorated || (_toplevel == NULL && _subsurfaceOwner == nil)) {
         [_cgsWindow setToplevelClientDecorationLayout: NULL];
         return;
     }
