@@ -216,6 +216,9 @@ private:
     // time the layout runs.
     std::map<Key, kiwi::Constraint> broken, scratchRequired;
     NSSize scratchRootSize = NSZeroSize; // the root's size then: a constraint that conflicted with it may not now
+    std::vector<kiwi::Constraint> scratchRootSizeConstraints;
+    // kiwi::Solver::removeConstraint retains removed variables in m_vars until solver.reset().
+    size_t deadGeometryCount = 0;
 
     // Per pass.
     NSView *root = nil;
@@ -259,11 +262,14 @@ private:
     }
 
     void end() {
-        // Items that left the subtree take nothing in the solver any more: the constraints that mention
-        // them were derived from the subtree, so the next pass rebuilds the solver.
+        // Items that left the subtree are dropped from geometry; solveIncrementalRequired resets the
+        // solver once enough dead variables accumulate in kiwi's m_vars.
         for (auto entry = geometry.begin(); entry != geometry.end();) {
             if (seen.count(entry->first)) ++entry;
-            else entry = geometry.erase(entry);
+            else {
+                if (solved) ++deadGeometryCount;
+                entry = geometry.erase(entry);
+            }
         }
         [constraints release];
         constraints = nil;
@@ -331,6 +337,9 @@ private:
     void reset() {
         solver.reset();
         tiers.clear();
+        scratchRequired.clear();
+        scratchRootSizeConstraints.clear();
+        deadGeometryCount = 0;
         solved = false;
     }
 
@@ -734,6 +743,8 @@ private:
         ++counts.passes;
         if (solved && sameRequired())
             solveChangedTiers();
+        else if (solved && broken.empty() && solveIncrementalRequired())
+            return;
         else
             solveFromScratch();
     }
@@ -742,10 +753,86 @@ private:
     bool sameRequired() const {
         if (required.size() != scratchRequired.size()) return false;
         if (mode == LayoutMode && !NSEqualSizes([root bounds].size, scratchRootSize)) return false;
+        if (rootSize.size() != scratchRootSizeConstraints.size()) return false;
+        for (size_t i = 0; i < rootSize.size(); ++i)
+            if (!sameConstraint(rootSize[i], scratchRootSizeConstraints[i])) return false;
         for (const Item &item : required) {
             auto found = scratchRequired.find(item.key);
             if (found == scratchRequired.end() || !sameConstraint(found->second, item.constraint)) return false;
         }
+        return true;
+    }
+
+    // Updates the solver in place when fewer than half of the required constraints (or root size) changed.
+    bool solveIncrementalRequired() {
+        if (scratchRequired.empty()) return false;
+        size_t departed = geometry.size() > seen.size() ? geometry.size() - seen.size() : 0;
+        size_t deadLimit = seen.size() / 4;
+        if (deadLimit < 8) deadLimit = 8;
+        if (deadGeometryCount + departed >= deadLimit)
+            return false;
+        std::map<Key, const Item *> nextReq;
+        for (const Item &item : required) {
+            if (!nextReq.emplace(item.key, &item).second)
+                return false;
+        }
+        std::vector<std::map<Key, kiwi::Constraint>::iterator> toRemove;
+        for (auto it = scratchRequired.begin(); it != scratchRequired.end(); ++it) {
+            auto next = nextReq.find(it->first);
+            if (next == nextReq.end() || !sameConstraint(it->second, next->second->constraint))
+                toRemove.push_back(it);
+        }
+        std::vector<const Item *> toAdd;
+        size_t addedOnly = 0;
+        for (const Item &item : required) {
+            auto old = scratchRequired.find(item.key);
+            if (old == scratchRequired.end()) {
+                toAdd.push_back(&item);
+                ++addedOnly;
+            } else if (!sameConstraint(old->second, item.constraint)) {
+                toAdd.push_back(&item);
+            }
+        }
+        bool rootSizeChanged = rootSize.size() != scratchRootSizeConstraints.size();
+        if (!rootSizeChanged) {
+            for (size_t i = 0; i < rootSize.size(); ++i) {
+                if (!sameConstraint(rootSize[i], scratchRootSizeConstraints[i])) {
+                    rootSizeChanged = true;
+                    break;
+                }
+            }
+        }
+        size_t changed = toRemove.size() + addedOnly;
+        if (changed >= (scratchRequired.size() + 1) / 2)
+            return false;
+
+        solved = false;
+        for (size_t i = tiers.size(); i-- > 0;)
+            for (const auto &constraint : tiers[i].frozen) solver.removeConstraint(constraint);
+        tiers.clear();
+
+        for (auto it : toRemove) {
+            solver.removeConstraint(it->second);
+            scratchRequired.erase(it);
+        }
+        if (rootSizeChanged) {
+            for (const kiwi::Constraint &constraint : scratchRootSizeConstraints)
+                solver.removeConstraint(constraint);
+            scratchRootSizeConstraints.clear();
+            for (const kiwi::Constraint &constraint : rootSize) {
+                if (!DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(constraint); }))
+                    return false;
+                scratchRootSizeConstraints.push_back(constraint);
+            }
+        }
+        for (const Item *item : toAdd) {
+            if (!DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(item->constraint); }))
+                return false;
+            scratchRequired.emplace(item->key, item->constraint);
+        }
+        scratchRootSize = [root bounds].size;
+        solvePriorities(optional.begin());
+        solved = true;
         return true;
     }
 
@@ -787,6 +874,7 @@ private:
         previouslyBroken.swap(broken);
         scratchRequired.clear();
         scratchRootSize = [root bounds].size;
+        scratchRootSizeConstraints = rootSize;
         for (const Item &item : required) scratchRequired.emplace(item.key, item.constraint);
         auto addRequired = [&](const kiwi::Constraint &constraint, const Item *item) {
             if (!DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(constraint); })) {
