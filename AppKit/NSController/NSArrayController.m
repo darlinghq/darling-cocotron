@@ -71,19 +71,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 + (void) initialize {
     [self setKeys: [NSArray arrayWithObjects: @"content", nil]
             triggerChangeNotificationsForDependentKey: @"contentArray"];
-    // A change of the selection indexes posts "selection" itself (through
-    // -_selectionWillChange and -_selectionDidChange), so the keys that
-    // follow the selection depend on the indexes, not on "selection" as well:
-    // one change, one notification
-    [self setKeys: [NSArray arrayWithObjects: @"content", @"contentArray", nil]
-            triggerChangeNotificationsForDependentKey: @"selection"];
-    [self setKeys: [NSArray arrayWithObjects: @"content", @"contentArray",
-                                              @"selectionIndexes", nil]
-            triggerChangeNotificationsForDependentKey: @"selectionIndex"];
-    [self setKeys: [NSArray arrayWithObjects: @"content", @"contentArray",
-                                              @"selectionIndexes", @"arrangedObjects",
-                                              nil]
-            triggerChangeNotificationsForDependentKey: @"selectedObjects"];
 
     [self setKeys: [NSArray arrayWithObjects: @"selectionIndexes", nil]
             triggerChangeNotificationsForDependentKey: @"canRemove"];
@@ -286,10 +273,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [[_arrangedObjects retain] autorelease];
 }
 
-- (void) _rearrangeObjectsSelectingObjects: (NSArray *) addedObjects {
+- (void) _postSelectionKeysWillChange {
+    [self willChangeValueForKey: @"selectionIndexes"];
+    [self willChangeValueForKey: @"selectionIndex"];
     [self _selectionWillChange];
+    [self willChangeValueForKey: @"selectedObjects"];
+}
 
-    // We may need to restore selection
+- (void) _postSelectionKeysDidChange {
+    [self didChangeValueForKey: @"selectionIndexes"];
+    [self didChangeValueForKey: @"selectionIndex"];
+    [self _selectionDidChange];
+    [self didChangeValueForKey: @"selectedObjects"];
+}
+
+- (void) _rearrangeObjectsSelectingObjects: (NSArray *) addedObjects {
     NSMutableArray *selectedObjects = nil;
     if ([self preservesSelection]) {
         selectedObjects = [NSMutableArray arrayWithArray: [self selectedObjects]];
@@ -298,33 +296,37 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
     }
 
-    // Arrange the content
     NSArray *arrangedObjects = [self arrangeObjects: [self _contentArray]];
-
-    [self willChangeValueForKey: @"arrangedObjects"];
-
-    // Cache the new arrangement
-    [self _setArrangedObjects: arrangedObjects];
-
-    if ([self preservesSelection]) {
-        // Restore selection before notifying arrangedObjects observers
-        [self setSelectedObjects: selectedObjects];
-    } else {
-        NSUInteger count = [_arrangedObjects count];
-        if ([_selectionIndexes count] > 0 && [_selectionIndexes lastIndex] >= count) {
-            NSMutableIndexSet *clamped = [[_selectionIndexes mutableCopy] autorelease];
-            [clamped removeIndexesInRange: NSMakeRange(count, [_selectionIndexes lastIndex] - count + 1)];
-            [self setSelectionIndexes: clamped];
-        } else if ([_selectionIndexes count] == 0 && count > 0 && [self avoidsEmptySelection]) {
-            [self setSelectionIndexes: [NSIndexSet indexSet]];
-        }
-        if (addedObjects != nil) {
-            [self addSelectedObjects: addedObjects];
-        }
+    if (arrangedObjects == nil) {
+        arrangedObjects = [NSArray array];
     }
 
+    NSMutableIndexSet *newSelection = [NSMutableIndexSet indexSet];
+    NSArray *objectsToSelect = [self preservesSelection] ? selectedObjects : addedObjects;
+    if (objectsToSelect != nil) {
+        NSUInteger i, count = [objectsToSelect count];
+        for (i = 0; i < count; i++) {
+            NSUInteger idx = [arrangedObjects indexOfObject: [objectsToSelect objectAtIndex: i]];
+            if (idx != NSNotFound) {
+                [newSelection addIndex: idx];
+            }
+        }
+    }
+    if ([newSelection count] == 0 && [arrangedObjects count] > 0 && [self avoidsEmptySelection]) {
+        [newSelection addIndex: 0];
+    }
+
+    // Open all KVO brackets before mutating either _arrangedObjects or _selectionIndexes so
+    // old-value reads (notably selectedObjects) use consistent pre-rearrange state.
+    [self willChangeValueForKey: @"arrangedObjects"];
+    [self _postSelectionKeysWillChange];
+
+    [self _setArrangedObjects: arrangedObjects];
+    [_selectionIndexes release];
+    _selectionIndexes = [newSelection mutableCopy];
+
     [self didChangeValueForKey: @"arrangedObjects"];
-    [self _selectionDidChange];
+    [self _postSelectionKeysDidChange];
 }
 
 - (void) rearrangeObjects {
@@ -488,14 +490,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return NO;
     }
 
-    [self willChangeValueForKey: @"selectionIndexes"];
-    [self _selectionWillChange];
+    [self _postSelectionKeysWillChange];
 
     [_selectionIndexes release];
     _selectionIndexes = [value mutableCopy];
-    [self _selectionDidChange];
 
-    [self didChangeValueForKey: @"selectionIndexes"];
+    [self _postSelectionKeysDidChange];
     return YES;
 }
 
@@ -509,33 +509,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return YES;
     }
 
-    [self willChangeValueForKey: @"selectionIndexes"];
-    [self _selectionWillChange];
+    [self _postSelectionKeysWillChange];
 
     if (_selectionIndexes == nil) {
         _selectionIndexes = [[NSMutableIndexSet alloc] init];
     }
     [_selectionIndexes addIndexes: indices];
 
-    [self _selectionDidChange];
-    [self didChangeValueForKey: @"selectionIndexes"];
+    [self _postSelectionKeysDidChange];
 
     return YES;
 }
 
 - (BOOL) removeSelectionIndexes: (NSIndexSet *) indices {
-    if ([_selectionIndexes containsIndexes: indices] == NO) {
+    if ([indices count] == 0 || [_selectionIndexes containsIndexes: indices] == NO) {
         // they already deselected so the selection won't change
         return YES;
     }
 
-    [self willChangeValueForKey: @"selectionIndexes"];
-    [self _selectionWillChange];
+    [self _postSelectionKeysWillChange];
 
     [_selectionIndexes removeIndexes: indices];
 
-    [self _selectionDidChange];
-    [self didChangeValueForKey: @"selectionIndexes"];
+    [self _postSelectionKeysDidChange];
     return YES;
 }
 
@@ -772,22 +768,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) removeObjectsAtArrangedObjectIndexes: (NSIndexSet *) indexes {
-    [self _selectionWillChange];
+    if ([indexes count] == 0)
+        return;
+
     BOOL oldCanSelectNext = [self canSelectNext];
-    // Batch up the changes to avoid over observing
-    [self willChangeValueForKey: @"content"];
-    if (![self automaticallyRearrangesObjects]) {
-        [self willChangeValueForKey: @"arrangedObjects"];
-    }
-
     NSMutableIndexSet *nextSelection = [[_selectionIndexes mutableCopy] autorelease];
+    NSMutableArray *removedObjects = [NSMutableArray arrayWithCapacity: [indexes count]];
 
-    // Work in reverse order to avoid messing up the array
+    // Compute removed objects and nextSelection before mutating _arrangedObjects so
+    // willChangeValueForKey:@"selectedObjects" never indexes past the shrunk array.
     NSUInteger index = [indexes lastIndex];
     while (index != NSNotFound) {
-        id object = [_arrangedObjects objectAtIndex: index];
-        [_arrangedObjects removeObjectAtIndex: index];
-        [_content removeObject: object];
+        [removedObjects addObject: [_arrangedObjects objectAtIndex: index]];
         if (nextSelection != nil) {
             [nextSelection removeIndex: index];
             [nextSelection shiftIndexesStartingAtIndex: index + 1 by: -1];
@@ -795,13 +787,41 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         index = [indexes indexLessThanIndex: index];
     }
 
-    BOOL selectionChanged = NO;
-    if (nextSelection != nil) {
-        selectionChanged = [self _changeSelectionIndexes: nextSelection];
+    NSUInteger remainingCount = [_arrangedObjects count] - [indexes count];
+    if (_flags.avoidsEmptySelection && [nextSelection count] == 0 && remainingCount > 0) {
+        nextSelection = [NSMutableIndexSet indexSetWithIndex: 0];
     }
-    if (!selectionChanged && oldCanSelectNext != [self canSelectNext]) {
-        [self willChangeValueForKey: @"canSelectNext"];
-        [self didChangeValueForKey: @"canSelectNext"];
+    BOOL selectionChanged = (nextSelection != nil && ![_selectionIndexes isEqualToIndexSet: nextSelection]);
+
+    // Batch up the changes to avoid over observing
+    [self willChangeValueForKey: @"content"];
+    if (![self automaticallyRearrangesObjects]) {
+        [self willChangeValueForKey: @"arrangedObjects"];
+    }
+    if (selectionChanged) {
+        [self _postSelectionKeysWillChange];
+    } else {
+        [self _selectionWillChange];
+    }
+
+    [_arrangedObjects removeObjectsAtIndexes: indexes];
+    NSUInteger i;
+    for (i = 0; i < [removedObjects count]; i++) {
+        [_content removeObject: [removedObjects objectAtIndex: i]];
+    }
+    if (selectionChanged) {
+        [_selectionIndexes release];
+        _selectionIndexes = [nextSelection mutableCopy];
+    }
+
+    if (selectionChanged) {
+        [self _postSelectionKeysDidChange];
+    } else {
+        [self _selectionDidChange];
+        if (oldCanSelectNext != [self canSelectNext]) {
+            [self willChangeValueForKey: @"canSelectNext"];
+            [self didChangeValueForKey: @"canSelectNext"];
+        }
     }
 
     [self didChangeValueForKey: @"content"];
@@ -811,7 +831,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     } else {
         [self didChangeValueForKey: @"arrangedObjects"];
     }
-    [self _selectionDidChange];
 }
 
 - (void) remove: (id) sender {
