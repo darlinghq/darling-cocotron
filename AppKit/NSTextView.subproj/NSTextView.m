@@ -92,6 +92,11 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
 - (void) _updateTypingAttributes;
 - (void) _updateTextKit2ObjectsForReplacedContainer; // NSTextKit2.m
+// NSTextKit2.m: a view on a TextKit 2 stack that a client built (its container has a text layout manager).
+- (BOOL) _usesClientTextKit2Stack;
+- (void) _retainClientTextKit2Storage: (NSTextStorage *) storage;
+- (NSTextStorage *) _textStorageOfContainer: (NSTextContainer *) container;
+- (NSLayoutManager *) _clientTextKit2LayoutManager;
 - (void) _setDefaultSettings;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
@@ -306,8 +311,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 }
 
 - (void) _setTextStorage: (NSTextStorage *) storage {
-    if (storage == nil)
+    if (storage == nil && ![self _usesClientTextKit2Stack])
         return;
+    [self _retainClientTextKit2Storage: storage];
     // A view that owns its text network keeps owning it when the storage changes.
     if (NS_EXTRA(NSTextView, self)->_ownsTextStorage) {
         [storage retain];
@@ -495,7 +501,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
             retain];
     [self _setDefaultSettings];
 
-    [self _setTextStorage: [[container layoutManager] textStorage]];
+    [self _setTextStorage: [self _textStorageOfContainer: container]];
 
     [self setBoundsOrigin: NSMakePoint(-NS_EXTRA(NSTextView, self)->_textContainerInset.width,
                                        -NS_EXTRA(NSTextView, self)->_textContainerInset.height)];
@@ -624,7 +630,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 }
 
 - (NSLayoutManager *) layoutManager {
-    return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager];
+    return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager] ?: [self _clientTextKit2LayoutManager];
 }
 
 - (NSTextStorage *) textStorage {
@@ -674,6 +680,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 - (void) setTextContainer: (NSTextContainer *) container {
     if (container != NS_EXTRA(NSTextView, self)->_textContainer) {
         container = [container retain];
+        // Darling's choice (not probed): the old container stops naming this view, so its stack no longer reaches it.
+        if ([NS_EXTRA(NSTextView, self)->_textContainer textView] == self)
+            [NS_EXTRA(NSTextView, self)->_textContainer setTextView: nil];
         [NS_EXTRA(NSTextView, self)->_textContainer release];
         NS_EXTRA(NSTextView, self)->_textContainer = container;
 
@@ -2537,7 +2546,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (NSString *) string {
-    return [NS_EXTRA(NSTextView, self)->_textStorage string];
+    NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
+    return string != nil ? string : @"";
 }
 
 - (NSData *) RTFFromRange: (NSRange) range {
@@ -2834,6 +2844,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                useTypingAttributes: (BOOL) useTypingAttributes
             allowsTypingCoalescing: (BOOL) allowsTypingCoalescing
 {
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        if (!NS_EXTRA(NSTextView, self)->_updatingMarkedText)
+            [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
+
     if (range.location == NSNotFound || range.location > [NS_EXTRA(NSTextView, self)->_textStorage length])
         range = NSMakeRange([NS_EXTRA(NSTextView, self)->_textStorage length], 0);
     if (range.location + range.length > [NS_EXTRA(NSTextView, self)->_textStorage length])
@@ -3488,6 +3505,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (NS_EXTRA(NSTextView, self)->_rangeForUserCompletion.location != NSNotFound) {
         [self endUserCompletion];
     }
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
     // object can be either a string or an attributed string
     // Both will be inserted using the current typing attributes
     NSString *replacementString = object;
@@ -3518,6 +3540,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 - (void) insertText: (id) object replacementRange: (NSRange) replacementRange {
     if (![self isEditable])
         return;
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
     if (replacementRange.location == NSNotFound) {
         [self insertText: object];
         return;
@@ -3602,9 +3629,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (![self isEditable])
         return;
 
+    NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+    if (storage == nil) {
+        [self _clearMarkedText];
+        return;
+    }
     NSString *plain = [string isKindOfClass: [NSAttributedString class]]
             ? [string string] : (NSString *) string;
-    NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
     NSUInteger length = [storage length];
     BOOL hadMarked = NS_EXTRA(NSTextView, self)->_hasMarkedText;
     NSRange target;
