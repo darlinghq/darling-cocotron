@@ -117,6 +117,11 @@ APPKIT_EXPORT NSInteger NSBitsPerSampleFromDepth(NSWindowDepth depth);
 APPKIT_EXPORT NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth);
 APPKIT_EXPORT const NSWindowDepth *_Nonnull NSAvailableWindowDepths(void);
 
+APPKIT_EXPORT NSInteger NSNumberOfColorComponents(
+        NSColorSpaceName colorSpaceName);
+APPKIT_EXPORT void NSCountWindows(NSInteger *count);
+APPKIT_EXPORT void NSWindowList(NSInteger size, NSInteger list[_Nonnull]);
+
 APPKIT_EXPORT const CGFloat NSBlack;
 APPKIT_EXPORT const CGFloat NSDarkGray;
 APPKIT_EXPORT const CGFloat NSLightGray;

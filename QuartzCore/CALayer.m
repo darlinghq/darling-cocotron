@@ -2562,8 +2562,15 @@ static void makeLayerDefaults(void) {
     return NO;
 }
 
-- (BOOL) _drawLayerContents: (CGRect) bounds opacity: (float) opacity {
+- (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity {
     return NO;
+}
+
+- (BOOL) _drawLayerContents: (CGRect) bounds
+                    opacity: (CGFloat) opacity
+                    flipped: (BOOL) flipped
+{
+    return [self _drawLayerContents: bounds opacity: opacity];
 }
 
 - (NSString *) contentsSwizzle {

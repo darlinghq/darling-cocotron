@@ -42,4 +42,7 @@ CFDataRef O2ColorProfileCopyICCData(const O2ColorProfile *profile,
 // the profile is malformed or has no description. The caller releases it.
 CFStringRef O2ICCProfileCopyDescription(CFDataRef profile);
 
+// Tests the gamut of an ICC RGB matrix profile from its PCS colorants.
+bool O2ICCProfileIsWideGamutRGB(CFDataRef profile);
+
 #endif

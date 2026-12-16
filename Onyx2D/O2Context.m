@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2PDFCharWidths.h>
 #import <Onyx2D/O2PDFPage.h>
+#include <stdio.h>
 
 void O2ContextDefaultShowText(O2ContextRef self, const char *text,
                               NSUInteger length);
@@ -96,6 +97,10 @@ void O2ContextDefaultShowText(O2ContextRef self, const char *text,
 }
 
 - (void) beginTransparencyLayerWithInfo: (NSDictionary *) unused {
+}
+
+- (BOOL) hasOpenTransparencyLayer {
+    return [_layerStack count] > 0;
 }
 
 - (void) endTransparencyLayer {
@@ -514,6 +519,27 @@ void O2ContextSaveGState(O2ContextRef self) {
     [self->_stateStack addObject: next];
     self->_currentState = next;
     [next release];
+}
+
+void O2ContextResetState(O2ContextRef self) {
+    if (self == nil || [self->_stateStack count] == 0) {
+        return;
+    }
+    // A layer's saved state is popped by its end, which a reset would have dropped.
+    if ([self hasOpenTransparencyLayer]) {
+        static int reported;
+        if (!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED))
+            fprintf(stderr, "O2ContextResetState: a transparency layer is open; state not reset\n");
+        return;
+    }
+    // The bottom state's device transform is the live CTM, so start from the context's own.
+    O2GState *fresh = [[O2GState alloc] initWithDeviceTransform: self->_userToDeviceTransform];
+    [self->_stateStack removeAllObjects];
+    [self->_stateStack addObject: fresh];
+    self->_currentState = fresh;
+    [fresh release];
+    // The rasterizer keeps its own copy of the clip.
+    [self clipToState: O2GStateClipState(fresh)];
 }
 
 void O2ContextRestoreGState(O2ContextRef self) {
