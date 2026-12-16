@@ -816,6 +816,7 @@ static void unuseSurfaceContents(id contents) {
                                               kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     NS_EXTRA(CALayer, self)->_allowsGroupOpacity = YES;
     NS_EXTRA(CALayer, self)->_allowsGroupBlending = YES;
+    NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = YES;
     NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange = YES;
     NS_EXTRA(CALayer, self)->_shadowColor = CGColorCreateGenericRGB(0, 0, 0, 1);
     NS_EXTRA(CALayer, self)->_shadowOpacity = 0;
@@ -975,6 +976,8 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         [w encodeBool: YES forKey: @"drawsAsynchronously"];
     if (!NS_EXTRA(CALayer, self)->_allowsGroupBlending)
         [w encodeBool: NO forKey: @"allowsGroupBlending"];
+    if (!NS_EXTRA(CALayer, self)->_allowsDisplayCompositing)
+        [w encodeBool: NO forKey: @"allowsDisplayCompositing"];
     if (NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange)
         [w encodeBool: YES forKey: @"needsDisplayOnBoundsChange"];
     if (!NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange)
@@ -1094,6 +1097,8 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         NS_EXTRA(CALayer, self)->_drawsAsynchronously = flag;
     if ([r decodeBool: &flag forKey: @"allowsGroupBlending"])
         NS_EXTRA(CALayer, self)->_allowsGroupBlending = flag;
+    if ([r decodeBool: &flag forKey: @"allowsDisplayCompositing"])
+        NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = flag;
     if ([r decodeBool: &flag forKey: @"needsDisplayOnBoundsChange"])
         NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange = flag;
     if ([r decodeBool: &flag forKey: @"needsLayoutOnGeometryChange"])
@@ -1426,6 +1431,18 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (NS_EXTRA(CALayer, self)->_allowsGroupBlending == value)
         return;
     NS_EXTRA(CALayer, self)->_allowsGroupBlending = value;
+    [self _startContextTimer];
+}
+
+- (BOOL) allowsDisplayCompositing {
+    return NS_EXTRA(CALayer, self)->_allowsDisplayCompositing;
+}
+
+- (void) setAllowsDisplayCompositing: (BOOL) value {
+    BOOL normalized = value ? YES : NO;
+    if (NS_EXTRA(CALayer, self)->_allowsDisplayCompositing == normalized)
+        return;
+    NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = normalized;
     [self _startContextTimer];
 }
 
@@ -2463,6 +2480,7 @@ static void makeLayerDefaults(void) {
             [NSNumber numberWithBool: YES], @"allowsEdgeAntialiasing",
             [NSNumber numberWithBool: YES], @"allowsGroupOpacity",
             [NSNumber numberWithBool: YES], @"allowsGroupBlending",
+            [NSNumber numberWithBool: YES], @"allowsDisplayCompositing",
             [NSNumber numberWithBool: NO], @"shouldRasterize",
             [NSNumber numberWithBool: NO], @"wantsExtendedDynamicRangeContent",
             nil];
