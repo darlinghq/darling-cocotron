@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCellView.h>
 #import <AppKit/NSImageView.h>
 #import <Foundation/NSKeyedArchiver.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -84,6 +85,8 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row;
 - (CGFloat) _widthOfRows;
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row;
+- (BOOL) _delegateSuppliesRowHeights;
+- (CGFloat) _delegateHeightOfRow: (NSInteger) row;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (NSTableRowView *) _rowViewForRow: (NSInteger) row make: (BOOL) make;
@@ -480,7 +483,16 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - (void) setUsesAutomaticRowHeights: (BOOL) value {
+    value = value != NO;
+    BOOL old = NS_EXTRA(NSTableView, self)->_usesAutomaticRowHeights;
     NS_EXTRA(NSTableView, self)->_usesAutomaticRowHeights = value;
+    if (old != value && NS_EXTRA(NSTableView, self)->_rowHeights != NULL &&
+        NS_EXTRA(NSTableView, self)->_rowHeightsCount > 0) {
+        NSInteger count = [self numberOfRows];
+        if (count > 0)
+            [self noteHeightOfRowsWithIndexesChanged:
+                          [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, (NSUInteger) count)]];
+    }
 }
 
 - (BOOL) floatsGroupRows {
@@ -1629,20 +1641,60 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NS_EXTRA(NSTableView, self)->_rowHeightsCount = numberOfRows;
 
     row = first;
-    if (_delegate != nil && [_delegate respondsToSelector: @selector
-                                       (tableView:heightOfRow:)] == YES) {
+    if ([self _delegateSuppliesRowHeights]) {
         while (row != NSNotFound) {
-            if (row < (NSUInteger) numberOfRows)
-                NS_EXTRA(NSTableView, self)->_rowHeights[row] = [_delegate tableView: self heightOfRow: (NSInteger) row];
+            if (row < (NSUInteger) numberOfRows) {
+                CGFloat h = [self _delegateHeightOfRow: (NSInteger) row];
+                if (!isfinite(h) || h <= 0.)
+                    h = [self _effectiveRowHeight];
+
+                if (row < (NSUInteger) NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+                    NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
+                    NS_EXTRA(NSTableView, self)->_rowHeights[row] = h;
+            }
             row = [indexSet indexGreaterThanIndex: row];
         }
     } else {
         while (row != NSNotFound) {
-            if (row < (NSUInteger) numberOfRows)
+            if (row < (NSUInteger) numberOfRows &&
+                row < (NSUInteger) NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+                NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
                 NS_EXTRA(NSTableView, self)->_rowHeights[row] = [self _effectiveRowHeight];
             row = [indexSet indexGreaterThanIndex: row];
         }
     }
+
+    numberOfRows = [self numberOfRows];
+    if (numberOfRows > 0 && [_tableColumns count] > 0) {
+        CGFloat newHeight = NSMaxY([self rectOfRow: numberOfRows - 1]);
+
+        if ([[self superview] isKindOfClass: [NSClipView class]])
+            newHeight = MAX(newHeight, [[self superview] bounds].size.height);
+        if (newHeight != [self frame].size.height)
+            [self setFrameSize: NSMakeSize([self frame].size.width, newHeight)];
+    }
+
+    for (NSNumber *key in [NS_EXTRA(NSTableView, self)->_rowViews allKeys]) {
+        NSInteger r = [key integerValue];
+
+        if (r >= 0 && r < numberOfRows) {
+            NSTableRowView *rv = [NS_EXTRA(NSTableView, self)->_rowViews objectForKey: key];
+            NSRect rFrame = [self rectOfRow: r];
+
+            if (rv != nil && !NSEqualRects([rv frame], rFrame))
+                [rv setFrame: rFrame];
+        }
+    }
+    for (NSNumber *key in [NS_EXTRA(NSTableView, self)->_cellViews allKeys]) {
+        unsigned long long raw = [key unsignedLongLongValue];
+        NSInteger r = (NSInteger) (raw >> 24);
+        NSInteger col = (NSInteger) (raw & 0xFFFFFF);
+
+        if (r >= 0 && r < numberOfRows &&
+            (col == 0xFFFFFF || (col >= 0 && col < (NSInteger) [_tableColumns count])))
+            [self _cellViewAtColumn: (col == 0xFFFFFF ? 0 : col) row: r make: NO];
+    }
+    [self setNeedsDisplay: YES];
 }
 
 - (void) beginUpdates {
@@ -3666,6 +3718,15 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     if ([_delegate respondsToSelector: @selector(tableView:rowViewForRow:)])
         return [_delegate tableView: self rowViewForRow: row];
     return nil;
+}
+
+- (BOOL) _delegateSuppliesRowHeights {
+    return ![self usesAutomaticRowHeights] && _delegate != nil &&
+           [_delegate respondsToSelector: @selector(tableView:heightOfRow:)];
+}
+
+- (CGFloat) _delegateHeightOfRow: (NSInteger) row {
+    return [_delegate tableView: self heightOfRow: row];
 }
 
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {

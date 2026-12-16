@@ -68,6 +68,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (BOOL) _delegateMakesCellViews;
 - (NSCell *) _dataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL *) fromDelegate;
 - (BOOL) _drawGroupDataCellAtRow: (NSInteger) row;
+- (CGFloat) _effectiveRowHeight;
 - (void) _recycleAllCellViews;
 - (BOOL) delegateShouldSelectRow: (NSInteger) row;
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
@@ -1311,6 +1312,19 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
     if ([_delegate respondsToSelector: @selector(outlineView:rowViewForItem:)])
         return [_delegate outlineView: self rowViewForItem: [self itemAtRow: row]];
     return nil;
+}
+
+- (BOOL) _delegateSuppliesRowHeights {
+    return ![self usesAutomaticRowHeights] && _delegate != nil &&
+           [_delegate respondsToSelector: @selector(outlineView:heightOfRowByItem:)];
+}
+
+- (CGFloat) _delegateHeightOfRow: (NSInteger) row {
+    id item = [self itemAtRow: row];
+
+    if (item == nil)
+        return [self _effectiveRowHeight];
+    return [_delegate outlineView: self heightOfRowByItem: item];
 }
 
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
