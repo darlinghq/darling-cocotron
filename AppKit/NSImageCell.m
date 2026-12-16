@@ -258,11 +258,23 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         // ink, about 0.66 luminance over a 0.20 backdrop.
         // Test: tests/appkit-template-image-dark-appearance.m (test_template_image_view_suits_appearance)
         // The contentTintColor of an image view, when set, is the colour of a template image (NSImageView).
+        // QUIRK: on an emphasized background (e.g. a selected emphasized table row), a template image draws in solid
+        // white regardless of contentTintColor or enabled state; on a normal background, disabled dims alpha by half.
+        // Evidence: black-box observation on macOS 26.1 (25B78), probe P19 Part B (Aqua and DarkAqua).
+        // Test: tests/appkit-table-row-width-and-image-tint.m
         if ([image isKindOfClass: [NSImage class]] && [image isTemplate]) {
-            NSColor *color = [control isKindOfClass: [NSImageView class]] ? [(NSImageView *) control contentTintColor] : nil;
-            if (color == nil)
-                color = [NSColor colorWithCalibratedWhite: _isDarkDrawingAppearance() ? 1.0 : 0.0 alpha: 0.5];
-            [image _drawTemplateInRect: drawInRect color: color fraction: 1.0];
+            NSColor *color = nil;
+            CGFloat fraction = 1.0;
+            if ([self backgroundStyle] == NSBackgroundStyleEmphasized) {
+                color = [NSColor colorWithCalibratedWhite: 1.0 alpha: 1.0];
+            } else {
+                color = [control isKindOfClass: [NSImageView class]] ? [(NSImageView *) control contentTintColor] : nil;
+                if (color == nil)
+                    color = [NSColor colorWithCalibratedWhite: _isDarkDrawingAppearance() ? 1.0 : 0.0 alpha: 0.5];
+                if (![self isEnabled])
+                    fraction = 0.5;
+            }
+            [image _drawTemplateInRect: drawInRect color: color fraction: fraction];
         } else {
             [image drawInRect: drawInRect
                      fromRect: NSZeroRect
