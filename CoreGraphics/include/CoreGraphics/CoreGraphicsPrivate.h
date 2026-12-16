@@ -932,6 +932,15 @@ extern void *CGContextGetContentToneMappingInfo(CGContextRef context);
 extern CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context);
 extern CGColorSpaceRef CGContextGetStrokeColorSpace(CGContextRef context);
 
+// Restores the graphics state a new context starts with: saved states are
+// dropped and the current state is a fresh one in the same device space. Does
+// nothing while a transparency layer is open.
+extern void CGContextResetState(CGContextRef context);
+
+// Whether the path is one a renderer may draw by a shape fast path; Darling
+// answers false for every path (always safe).
+extern bool CGPathIsPrimitive(CGPathRef path);
+
 __END_DECLS
 
 #endif
