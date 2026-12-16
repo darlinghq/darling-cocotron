@@ -186,9 +186,22 @@ static const char applyingLimitsKey;
     splitView = [splitView retain];
     if ([_splitView delegate] == self)
         [_splitView setDelegate: nil];
-    [_splitView release];
+    NSSplitView *previous = _splitView;
     _splitView = splitView;
     [_splitView setDelegate: self];
+    // A split view set after the view loaded replaces the one in the container (not when either is the view itself, which
+    // -setView: can make). The replaced split view keeps tamic NO: no source says macOS restores it.
+    if (_view != nil && previous != splitView && previous != _view && splitView != _view) {
+        NSView *container = _view;
+        for (NSLayoutConstraint *pin in [[[container constraints] copy] autorelease])
+            if ([[pin identifier] hasPrefix: @"NSSplitViewController.SplitView."])
+                [container removeConstraint: pin];
+        [previous removeFromSuperview];
+        [self _installSplitViewInContainer: container];
+        for (NSUInteger i = 0; i < [_splitViewItems count]; i++)
+            [self _addViewOfItemAtIndex: i];
+    }
+    [previous release];
 }
 
 - (NSArray *) splitViewItems {
@@ -292,8 +305,48 @@ static const char applyingLimitsKey;
     return nil;
 }
 
+// The controller's view is a container with the split view inside it, pinned to the container's edges at priority 749, so a
+// host that frames the controller's view (a view that takes -view of a split view controller) sizes the split view through
+// those constraints, not through the split view's own frame. The container translates its autoresizing mask (mask 0); the split
+// view does not.
+// Evidence (tier 2): black-box observation on macOS 26.1: the split view's superview is a plain NSView that is the
+// controller's -view, tamic YES, mask 0; four constraints owned by it, identifiers NSSplitViewController.SplitView.Leading,
+// Trailing, Top and Bottom, priority 749, constant 0, tying the split view's edges to the container's (probe X26).
+// Test: tests/appkit-splitviewcontroller-container.m
+static NSString *const splitViewEdgeIdentifiers[4] = {
+    @"NSSplitViewController.SplitView.Leading", @"NSSplitViewController.SplitView.Trailing",
+    @"NSSplitViewController.SplitView.Top", @"NSSplitViewController.SplitView.Bottom"};
+
+- (void) _installSplitViewInContainer: (NSView *) container {
+    NSSplitView *splitView = [self splitView];
+    NSLayoutAttribute edges[4] = {NSLayoutAttributeLeading, NSLayoutAttributeTrailing, NSLayoutAttributeTop, NSLayoutAttributeBottom};
+
+    // The mask is what macOS 26.1 reports for the controller's split view (width | height sizable, probe X26); it matches the pins
+    // while the split view starts at the container's frame (cocotron autoresizes subviews whatever tamic says). The container's first frame is the split view's frame here: macOS gives it a frame of its own
+    // that X26 cannot tell from one inherited from the split view, so this is unverified.
+    [splitView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+    [splitView setTranslatesAutoresizingMaskIntoConstraints: NO];
+    [container addSubview: splitView];
+    NSMutableArray *pins = [NSMutableArray array];
+    for (int i = 0; i < 4; i++) {
+        // Trailing and bottom are written container-first, as the platform reports them.
+        BOOL splitFirst = i == 0 || i == 2;
+        NSLayoutConstraint *pin = [NSLayoutConstraint constraintWithItem: splitFirst ? (id) splitView : (id) container
+                                                               attribute: edges[i] relatedBy: NSLayoutRelationEqual
+                                                                  toItem: splitFirst ? (id) container : (id) splitView
+                                                               attribute: edges[i] multiplier: 1 constant: 0];
+        [pin setPriority: 749];
+        [pin setIdentifier: splitViewEdgeIdentifiers[i]];
+        [pins addObject: pin];
+    }
+    [container addConstraints: pins];
+}
+
 - (void) loadView {
-    [self setView: [self splitView]];
+    NSView *container = [[[NSView alloc] initWithFrame: [[self splitView] frame]] autorelease];
+
+    [self _installSplitViewInContainer: container];
+    [self setView: container];
     for (NSUInteger i = 0; i < [_splitViewItems count]; i++)
         [self _addViewOfItemAtIndex: i];
 }
