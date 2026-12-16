@@ -2734,12 +2734,38 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
                         autorelease];
         [style setAlignment: NS_EXTRA(NSTextView, self)->_textAlignment];
+        NSTextStorage *storage = [self textStorage];
+        NSUInteger length = [storage length];
+        NSParagraphStyle *existingStyle = nil;
+        NSArray *writingDirection = nil;
+        if (length > 0) {
+            NSRange sel = [self selectedRange];
+            NSUInteger index = (sel.location == NSNotFound) ? 0 : sel.location;
+            if (index > 0 && sel.length == 0)
+                index--;
+            if (index >= length)
+                index = length - 1;
+            existingStyle = [storage attribute: NSParagraphStyleAttributeName
+                                       atIndex: index
+                                effectiveRange: NULL];
+            writingDirection = [storage attribute: NSWritingDirectionAttributeName
+                                          atIndex: index
+                                   effectiveRange: NULL];
+        } else {
+            NSDictionary *current = [self typingAttributes];
+            existingStyle = [current objectForKey: NSParagraphStyleAttributeName];
+            writingDirection = [current objectForKey: NSWritingDirectionAttributeName];
+        }
+        if (existingStyle != nil)
+            [style setBaseWritingDirection: [existingStyle baseWritingDirection]];
         NSFont *font = NS_EXTRA(NSTextView, self)->_font ?: [NSFont userFontOfSize: 0];
         NSMutableDictionary *attributes =
                 [NSMutableDictionary dictionaryWithObject: style
                                                    forKey: NSParagraphStyleAttributeName];
         if (font != nil)
             [attributes setObject: font forKey: NSFontAttributeName];
+        if (writingDirection != nil)
+            [attributes setObject: writingDirection forKey: NSWritingDirectionAttributeName];
         if ([attributes isEqualToDictionary: [self typingAttributes]] == NO) {
             [self setTypingAttributes: attributes];
         }
@@ -5419,6 +5445,8 @@ enum {
         selection.location <= NSMaxRange(range)) {
         NSMutableDictionary *attributes =
                 [[[self typingAttributes] mutableCopy] autorelease];
+        if (attributes == nil)
+            attributes = [NSMutableDictionary dictionary];
         NSParagraphStyle *style =
                 [attributes objectForKey: NSParagraphStyleAttributeName];
         NSMutableParagraphStyle *changed =
