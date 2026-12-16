@@ -32,6 +32,7 @@
 #import <AppKit/NSTextLayoutManager.h>
 #import <AppKit/NSTextView.h>
 #import <objc/runtime.h>
+#include <math.h>
 
 @interface NSTextLayoutManager (NSTextViewAdoption)
 // Provided by UIFoundation: works for the view's own layout manager and container instead of making its own.
@@ -54,7 +55,16 @@
 - (CGFloat) bottomMargin;
 - (CGRect) layoutFragmentFrame;
 - (void) drawAtPoint: (CGPoint) point inContext: (CGContextRef) context;
+- (NSArray *) textAttachmentViewProviders;
+- (CGRect) frameForTextAttachmentAtLocation: (id<NSTextLocation>) location;
 @end
+
+#if __BLOCKS__
+@protocol _NSTextViewAttachmentViewProvider <NSObject>
+- (id<NSTextLocation>) location;
+- (NSView *) view;
+@end
+#endif /* __BLOCKS__ */
 
 @interface NSTextViewportLayoutController : NSObject
 - (id) delegate;
@@ -86,12 +96,16 @@ static const char textContentStorageKey;
 static const char textLayoutManagerKey;
 static const char textKit2ClientStackKey;   // set while the view works on a stack a client built (see below)
 static const char textKit2ClientStorageKey; // the view's retained text storage in that mode
+#if __BLOCKS__
+static const char textKit2AttachmentViewsKey; // NSMutableArray of attachment subviews added by TextKit 2 sync
+#endif /* __BLOCKS__ */
 
 @interface NSTextView (NSTextKit2Hooks)
 - (void) _setTextStorage: (NSTextStorage *) storage; // NSTextView.m
 - (BOOL) _usesClientTextKit2Stack;
 - (BOOL) _adoptClientTextKit2StackOfContainer: (NSTextContainer *) container;
 - (void) _leaveClientTextKit2Stack;
+- (void) _removeTrackedTextKit2AttachmentViews;
 @end
 
 @implementation NSTextView (NSTextKit2)
@@ -154,6 +168,7 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
         return;
     NSTextContentStorage *contentStorage = objc_getAssociatedObject(self, &textContentStorageKey);
     if ([contentStorage textStorage] != [self textStorage]) {
+        [self _removeTrackedTextKit2AttachmentViews];
         objc_setAssociatedObject(self, &textLayoutManagerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(self, &textContentStorageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(self, &textKit2RequestedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -180,6 +195,8 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
     NSTextLayoutManager *layoutManager = [container textLayoutManager];
     if (layoutManager == nil)
         return NO;
+    if (objc_getAssociatedObject(self, &textLayoutManagerKey) != layoutManager)
+        [self _removeTrackedTextKit2AttachmentViews];
     objc_setAssociatedObject(self, &textKit2RequestedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, &textLayoutManagerKey, layoutManager, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, &textContentStorageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -197,6 +214,7 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
 }
 
 - (void) _leaveClientTextKit2Stack {
+    [self _removeTrackedTextKit2AttachmentViews];
     objc_setAssociatedObject(self, &textKit2ClientStackKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, &textKit2ClientStorageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, &textLayoutManagerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -244,8 +262,7 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
 // time of the layout.
 @interface _NSTextViewFragmentCollector : NSObject {
 @public
-    CGRect viewport; // the visible rectangle, in the text container's coordinates
-    CGRect dirty;    // the rectangle to draw, in the same
+    CGRect viewport;           // the visible rectangle, in the text container's coordinates
     NSMutableArray *fragments; // the caller's, not retained
 }
 @end
@@ -257,14 +274,132 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
 }
 
 - (void) textViewportLayoutController: (id) controller configureRenderingSurfaceForTextLayoutFragment: (NSTextLayoutFragment *) fragment {
-    CGRect frame = [fragment layoutFragmentFrame];
-    if (CGRectGetMaxY(frame) + [fragment bottomMargin] > CGRectGetMinY(dirty) && CGRectGetMinY(frame) - [fragment topMargin] < CGRectGetMaxY(dirty))
-        [fragments addObject: fragment];
+    [fragments addObject: fragment];
 }
 
 @end
 
 @implementation NSTextView (NSTextKit2Drawing)
+
+- (void) _removeTrackedTextKit2AttachmentViews {
+#if __BLOCKS__
+    NSMutableArray *tracked = objc_getAssociatedObject(self, &textKit2AttachmentViewsKey);
+    if (tracked == nil)
+        return;
+    NSArray *snapshot = [[tracked copy] autorelease];
+    objc_setAssociatedObject(self, &textKit2AttachmentViewsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (NSView *view in snapshot) {
+        if ([view superview] == self)
+            [view removeFromSuperview];
+    }
+#endif /* __BLOCKS__ */
+}
+
+#if __BLOCKS__
+- (NSArray *) _collectTextKit2ViewportFragmentsInRect: (NSRect) rect {
+    NSTextLayoutManager *manager = [self textLayoutManager];
+    if (manager == nil)
+        return nil;
+    NSPoint origin = [self textContainerOrigin];
+    // The visible rectangle (the fallback rectangle when the view shows nothing, as when it is drawn into a bitmap) and
+    // the requested rectangle.
+    NSRect visible = [self visibleRect];
+    visible = NSIsEmptyRect(visible) ? rect : NSUnionRect(visible, rect);
+    if (NSIsEmptyRect(visible))
+        return [NSArray array];
+    NSMutableArray *fragments = [NSMutableArray array];
+    _NSTextViewFragmentCollector *collector = [[[_NSTextViewFragmentCollector alloc] init] autorelease];
+    collector->viewport = CGRectMake(visible.origin.x - origin.x, visible.origin.y - origin.y, visible.size.width, visible.size.height);
+    collector->fragments = fragments;
+    NSTextViewportLayoutController *controller = [manager textViewportLayoutController];
+    id previous = [controller delegate];
+    @try {
+        [controller setDelegate: collector];
+        [controller layoutViewport];
+    } @finally {
+        [controller setDelegate: previous];
+    }
+    return fragments;
+}
+
+// Places TextKit 2 attachment views directly in NSTextView at textContainerOrigin + fragmentFrame.origin + attFrame.origin
+// (Darling's choice; macOS uses an internal viewport element container) and removes tracked views no longer in the viewport.
+- (void) _syncTextKit2AttachmentViewsForFragments: (NSArray *) fragments {
+    NSPoint origin = [self textContainerOrigin];
+    NSMutableArray *visible = nil;
+
+    for (NSTextLayoutFragment *fragment in fragments) {
+        if (![fragment respondsToSelector: @selector(textAttachmentViewProviders)] ||
+            ![fragment respondsToSelector: @selector(frameForTextAttachmentAtLocation:)])
+            continue;
+        NSArray *providers = [fragment textAttachmentViewProviders];
+        if ([providers count] == 0)
+            continue;
+        CGRect fragFrame = [fragment layoutFragmentFrame];
+        for (id<_NSTextViewAttachmentViewProvider> provider in providers) {
+            if (![provider respondsToSelector: @selector(view)] ||
+                ![provider respondsToSelector: @selector(location)])
+                continue;
+            NSView *av = [provider view];
+            if (av == nil || [self isDescendantOf: av])
+                continue;
+            id<NSTextLocation> loc = [provider location];
+            if (loc == nil)
+                continue;
+            CGRect attFrame = [fragment frameForTextAttachmentAtLocation: loc];
+            NSRect viewFrame = NSMakeRect(origin.x + fragFrame.origin.x + attFrame.origin.x,
+                                          origin.y + fragFrame.origin.y + attFrame.origin.y,
+                                          attFrame.size.width,
+                                          attFrame.size.height);
+            if (!isfinite(viewFrame.origin.x) || !isfinite(viewFrame.origin.y) ||
+                !isfinite(viewFrame.size.width) || !isfinite(viewFrame.size.height) ||
+                !(viewFrame.size.width > 0) || !(viewFrame.size.height > 0))
+                continue;
+            if (!NSEqualRects([av frame], viewFrame))
+                [av setFrame: viewFrame];
+            if ([av superview] != self)
+                [self addSubview: av];
+            if (visible == nil)
+                visible = [NSMutableArray array];
+            if ([visible indexOfObjectIdenticalTo: av] == NSNotFound)
+                [visible addObject: av];
+        }
+    }
+
+    NSMutableArray *tracked = objc_getAssociatedObject(self, &textKit2AttachmentViewsKey);
+    NSMutableArray *stale = nil;
+    if (tracked != nil) {
+        for (NSView *old in tracked) {
+            if (visible == nil || [visible indexOfObjectIdenticalTo: old] == NSNotFound) {
+                if (stale == nil)
+                    stale = [NSMutableArray array];
+                [stale addObject: old];
+            }
+        }
+    }
+
+    if (visible != nil)
+        objc_setAssociatedObject(self, &textKit2AttachmentViewsKey, visible, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    else if (tracked != nil)
+        objc_setAssociatedObject(self, &textKit2AttachmentViewsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    for (NSView *old in stale) {
+        if ([old superview] == self)
+            [old removeFromSuperview];
+    }
+}
+
+- (void) viewWillDraw {
+    if ([self textLayoutManager] != nil) {
+        NSRect visible = [self visibleRect];
+        NSArray *fragments = NSIsEmptyRect(visible)
+            ? [NSArray array]
+            : [self _collectTextKit2ViewportFragmentsInRect: visible];
+        [self _syncTextKit2AttachmentViewsForFragments: fragments];
+    }
+    [super viewWillDraw];
+}
+#endif /* __BLOCKS__ */
 
 // The text range of a character range, in the view's content storage; a range past the end of the text is cut to it.
 - (NSTextRange *) _textKit2RangeForCharacterRange: (NSRange) range {
@@ -316,19 +451,14 @@ static const char textKit2ClientStorageKey; // the view's retained text storage 
     CGRect dirty = CGRectMake(rect.origin.x - origin.x, rect.origin.y - origin.y, rect.size.width, rect.size.height);
     NSMutableArray *fragments = [NSMutableArray array];
     if (usingViewport) {
-        _NSTextViewFragmentCollector *collector = [[[_NSTextViewFragmentCollector alloc] init] autorelease];
-        // The visible rectangle (the rectangle to draw when the view shows nothing, as when it is drawn into a bitmap) and what is
-        // to be drawn.
-        NSRect visible = [self visibleRect];
-        visible = NSIsEmptyRect(visible) ? rect : NSUnionRect(visible, rect);
-        collector->viewport = CGRectMake(visible.origin.x - origin.x, visible.origin.y - origin.y, visible.size.width, visible.size.height);
-        collector->dirty = dirty;
-        collector->fragments = fragments;
-        NSTextViewportLayoutController *controller = [manager textViewportLayoutController];
-        id previous = [controller delegate];
-        [controller setDelegate: collector];
-        [controller layoutViewport];
-        [controller setDelegate: previous];
+        NSArray *viewportFragments = [self _collectTextKit2ViewportFragmentsInRect: rect];
+        [self _syncTextKit2AttachmentViewsForFragments: viewportFragments];
+        for (NSTextLayoutFragment *fragment in viewportFragments) {
+            CGRect frame = [fragment layoutFragmentFrame];
+            if (CGRectGetMaxY(frame) + [fragment bottomMargin] > CGRectGetMinY(dirty) &&
+                CGRectGetMinY(frame) - [fragment topMargin] < CGRectGetMaxY(dirty))
+                [fragments addObject: fragment];
+        }
     } else {
         // No fragment at the top of the rectangle (it is below the text): nothing to draw.
         NSTextLayoutFragment *first = [manager textLayoutFragmentForPosition: CGPointMake(0, MAX(0, CGRectGetMinY(dirty)))];
