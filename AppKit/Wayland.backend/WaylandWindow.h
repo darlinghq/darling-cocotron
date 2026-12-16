@@ -70,7 +70,6 @@ typedef enum {
     struct wl_proxy *_layerSurface;
     // org_kde_plasma_surface of the toplevel while it is not an application window (see
     // -updateTaskbarPresence).
-    struct wl_proxy *_plasmaSurface;
     struct wl_proxy *_popup;
     WaylandWindow *_popupParent;
     uint32_t _popupGrabSerial;
