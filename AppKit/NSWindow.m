@@ -2378,6 +2378,15 @@ static NSArray *onScreenWindowDescriptions(void) {
     objc_storeWeakOrNil((id *) &_firstResponder, responder == self ? nil : responder);
 }
 
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    if ([key isEqualToString: @"firstResponder"] ||
+        [key isEqualToString: @"keyWindow"] ||
+        [key isEqualToString: @"mainWindow"]) {
+        return NO;
+    }
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
 - (NSResponder *) firstResponder {
     NSResponder *responder = [self _currentFirstResponder];
 
@@ -2902,12 +2911,13 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (BOOL) makeFirstResponder: (NSResponder *) responder {
     NSResponder *previous = [self _currentFirstResponder];
+    NSResponder *target = responder != nil ? responder : self;
 
-    if (previous == responder) {
+    if (previous == target) {
         return YES;
     }
-    if ([responder isKindOfClass: [NSControl class]] &&
-        previous == [(NSControl *) responder currentEditor]) {
+    if ([target isKindOfClass: [NSControl class]] &&
+        previous == [(NSControl *) target currentEditor]) {
         return YES;
     }
 
@@ -2918,20 +2928,33 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return NO;
     }
 
-    [self _setCurrentFirstResponder: responder];
-
-    if ([responder becomeFirstResponder]) {
-        [self textInputFirstResponderChanged];
-        // the focus rings of both views are drawn by their superviews
-        [previousView _focusRingStateChanged];
-        [[NSView _focusRingViewForResponder: [self _currentFirstResponder]] _focusRingStateChanged];
-        return YES;
-    } else {
-        [self _setCurrentFirstResponder: self];
-        [self textInputFirstResponderChanged];
-        [previousView _focusRingStateChanged];
-        return NO;
+    // Bracket -_setCurrentFirstResponder: and -becomeFirstResponder together so
+    // nested calls (such as a text field handing off to its field editor) emit
+    // a single balanced notification once the final responder is settled.
+    BOOL notify = (NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth == 0);
+    if (notify) {
+        [self willChangeValueForKey: @"firstResponder"];
     }
+    NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth++;
+
+    [self _setCurrentFirstResponder: target];
+    BOOL became = [target becomeFirstResponder];
+    if (!became) {
+        [self _setCurrentFirstResponder: self];
+    }
+
+    NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth--;
+    if (notify) {
+        [self didChangeValueForKey: @"firstResponder"];
+    }
+
+    [self textInputFirstResponderChanged];
+    // the focus rings of both views are drawn by their superviews
+    [previousView _focusRingStateChanged];
+    if (became) {
+        [[NSView _focusRingViewForResponder: [self _currentFirstResponder]] _focusRingStateChanged];
+    }
+    return became;
 }
 
 // An input method of the window system follows the first responder: it only wants to compose
@@ -3245,14 +3268,30 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) endEditingFor: (id) object {
     if (NS_EXTRA(NSWindow, self)->_currentFieldEditor) {
-        if ((NSResponder *) NS_EXTRA(NSWindow, self)->_currentFieldEditor == [self _currentFirstResponder]) {
-            [self _setCurrentFirstResponder: object];
-            [NS_EXTRA(NSWindow, self)->_currentFieldEditor resignFirstResponder];
+        NSTextView *editor = [NS_EXTRA(NSWindow, self)->_currentFieldEditor retain];
+        BOOL wasFirstResponder = ((NSResponder *) editor == [self _currentFirstResponder]);
+        BOOL notify = wasFirstResponder && (NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth == 0);
+        if (notify) {
+            [self willChangeValueForKey: @"firstResponder"];
         }
-        [NS_EXTRA(NSWindow, self)->_currentFieldEditor setDelegate: nil];
-        [NS_EXTRA(NSWindow, self)->_currentFieldEditor removeFromSuperview];
-        [NS_EXTRA(NSWindow, self)->_currentFieldEditor setString: @""];
-        NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
+        if (wasFirstResponder) {
+            NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth++;
+            [self _setCurrentFirstResponder: object];
+            [editor resignFirstResponder];
+        }
+        [editor setDelegate: nil];
+        [editor removeFromSuperview];
+        [editor setString: @""];
+        if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == editor) {
+            NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
+        }
+        [editor release];
+        if (wasFirstResponder) {
+            NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth--;
+        }
+        if (notify) {
+            [self didChangeValueForKey: @"firstResponder"];
+        }
     }
 }
 
