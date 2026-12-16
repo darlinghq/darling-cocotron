@@ -2958,7 +2958,11 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) reportException: (NSException *) exception {
-    NSLog(@"NSApplication got exception: %@", exception);
+    // macOS logs "*** <reason>" and then the stack to the unified log; NSLog keeps both on stderr.
+    NSLog(@"*** %@", [exception reason]);
+    NSArray *symbols = [exception callStackSymbols];
+    if ([symbols count] > 0)
+        NSLog(@"%@", symbols);
 }
 
 - (void) _attentionTimer: (NSTimer *) timer {
