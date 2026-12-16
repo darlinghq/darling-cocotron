@@ -109,7 +109,7 @@ static NSWindow *makeWindow(NSString *title, CGFloat left, CGFloat top, CGFloat 
 @end
 
 int main(int argc, char **argv) {
-    @autoreleasePool {
+    @autoreleasepool {
         const char *mode = argc > 1 ? argv[1] : "placement";
         double seconds = argc > 2 ? atof(argv[2]) : 10;
         [NSApplication sharedApplication];
