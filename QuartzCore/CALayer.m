@@ -164,6 +164,8 @@ static char CALayerAnimationEntriesKey;
     }
 
     NS_EXTRA(CALayer, self)->_context = context;
+    if (context != nil)
+        NS_EXTRA(CALayer, self)->_hasBeenCommitted = YES;
     if (oldContext != context) {
         NSArray *allEntries = nil;
         @synchronized(self) {
@@ -818,6 +820,10 @@ static void unuseSurfaceContents(id contents) {
     NS_EXTRA(CALayer, self)->_allowsGroupBlending = YES;
     NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = YES;
     NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange = YES;
+    NS_EXTRA(CALayer, self)->_disableUpdateMask = 0;
+    NS_EXTRA(CALayer, self)->_allowsHitTesting = YES;
+    NS_EXTRA(CALayer, self)->_shadowPathIsBounds = NO;
+    NS_EXTRA(CALayer, self)->_hasBeenCommitted = NO;
     NS_EXTRA(CALayer, self)->_shadowColor = CGColorCreateGenericRGB(0, 0, 0, 1);
     NS_EXTRA(CALayer, self)->_shadowOpacity = 0;
     NS_EXTRA(CALayer, self)->_shadowRadius = 3;
@@ -982,6 +988,12 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         [w encodeBool: YES forKey: @"needsDisplayOnBoundsChange"];
     if (!NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange)
         [w encodeBool: NO forKey: @"needsLayoutOnGeometryChange"];
+    if (NS_EXTRA(CALayer, self)->_disableUpdateMask != 0)
+        [w encodeUnsignedInt: NS_EXTRA(CALayer, self)->_disableUpdateMask forKey: @"disableUpdateMask"];
+    if (!NS_EXTRA(CALayer, self)->_allowsHitTesting)
+        [w encodeBool: NO forKey: @"allowsHitTesting"];
+    if (NS_EXTRA(CALayer, self)->_shadowPathIsBounds)
+        [w encodeBool: YES forKey: @"shadowPathIsBounds"];
     if (NS_EXTRA(CALayer, self)->_constraints != nil)
         [w encodeArray: NS_EXTRA(CALayer, self)->_constraints forKey: @"constraints"];
     if (NS_EXTRA(CALayer, self)->_layoutManager != nil)
@@ -1103,6 +1115,13 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange = flag;
     if ([r decodeBool: &flag forKey: @"needsLayoutOnGeometryChange"])
         NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange = flag;
+    unsigned int uinteger = 0;
+    if ([r decodeUnsignedInt: &uinteger forKey: @"disableUpdateMask"])
+        NS_EXTRA(CALayer, self)->_disableUpdateMask = (uint32_t) uinteger;
+    if ([r decodeBool: &flag forKey: @"allowsHitTesting"])
+        NS_EXTRA(CALayer, self)->_allowsHitTesting = flag;
+    if ([r decodeBool: &flag forKey: @"shadowPathIsBounds"])
+        NS_EXTRA(CALayer, self)->_shadowPathIsBounds = flag;
 
     // The copies below have no context yet, so the setters only retain or copy.
     CGColorRef color = [r copyColorForKey: @"backgroundColor"];
@@ -1444,6 +1463,45 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = normalized;
     [self _startContextTimer];
+}
+
+- (uint32_t) disableUpdateMask {
+    return NS_EXTRA(CALayer, self)->_disableUpdateMask;
+}
+
+- (void) setDisableUpdateMask: (uint32_t) mask {
+    if (NS_EXTRA(CALayer, self)->_disableUpdateMask == mask)
+        return;
+    NS_EXTRA(CALayer, self)->_disableUpdateMask = mask;
+    [self _startContextTimer];
+}
+
+- (BOOL) allowsHitTesting {
+    return NS_EXTRA(CALayer, self)->_allowsHitTesting;
+}
+
+- (void) setAllowsHitTesting: (BOOL) value {
+    BOOL normalized = value ? YES : NO;
+    if (NS_EXTRA(CALayer, self)->_allowsHitTesting == normalized)
+        return;
+    NS_EXTRA(CALayer, self)->_allowsHitTesting = normalized;
+    [self _startContextTimer];
+}
+
+- (BOOL) shadowPathIsBounds {
+    return NS_EXTRA(CALayer, self)->_shadowPathIsBounds;
+}
+
+- (void) setShadowPathIsBounds: (BOOL) value {
+    BOOL normalized = value ? YES : NO;
+    if (NS_EXTRA(CALayer, self)->_shadowPathIsBounds == normalized)
+        return;
+    NS_EXTRA(CALayer, self)->_shadowPathIsBounds = normalized;
+    [self _startContextTimer];
+}
+
+- (BOOL) hasBeenCommitted {
+    return NS_EXTRA(CALayer, self)->_hasBeenCommitted;
 }
 
 - (BOOL) isHidden {
@@ -2481,6 +2539,8 @@ static void makeLayerDefaults(void) {
             [NSNumber numberWithBool: YES], @"allowsGroupOpacity",
             [NSNumber numberWithBool: YES], @"allowsGroupBlending",
             [NSNumber numberWithBool: YES], @"allowsDisplayCompositing",
+            [NSNumber numberWithBool: YES], @"allowsHitTesting",
+            [NSNumber numberWithBool: NO], @"shadowPathIsBounds",
             [NSNumber numberWithBool: NO], @"shouldRasterize",
             [NSNumber numberWithBool: NO], @"wantsExtendedDynamicRangeContent",
             nil];
