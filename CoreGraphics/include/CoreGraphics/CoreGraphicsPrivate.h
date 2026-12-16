@@ -208,6 +208,9 @@ extern CGError CGSAddTrackingRect(CGSConnectionID cid, CGSWindowID wid, CGRect r
 extern CGError CGSRemoveAllTrackingAreas(CGSConnectionID cid, CGSWindowID wid);
 extern CFStringRef CGSCopyManagedDisplayForWindow(const CGSConnectionID cid, CGSWindowID wid);
 extern CGError CGSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, CGRect *outRect);
+extern CGError CGSFindWindowAndOwner(CGSConnectionID cid, CGSWindowID startWindow,
+    CGSWindowOrderingMode order, Boolean dragging, const CGPoint *screenPoint,
+    CGPoint *windowPoint, CGSWindowID *windowID, CGSConnectionID * _Nullable owner);
 // The IOHIDEvent an event was made from; Darling's events have none, so always NULL.
 extern CFTypeRef CGEventCopyIOHIDEvent(CGEventRef event);
 
