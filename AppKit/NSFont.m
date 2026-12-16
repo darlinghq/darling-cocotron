@@ -399,7 +399,8 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
         }
     }
     if (size <= 0) {
-        size = [self systemFontSize];
+        // A nil or unknown style: 12 points regular (macOS 26.7.3, black box; not systemFontSize, which is 13).
+        size = 12.0;
         weight = NSFontWeightRegular;
     }
     return [self systemFontOfSize: size weight: weight];

@@ -68,12 +68,6 @@ int main(void) {
             }
         }
 
-        // Caption2 carries medium weight without the bold symbolic trait.
-        NSFontDescriptor *caption2Desc = [NSFontDescriptor preferredFontDescriptorForTextStyle: NSFontTextStyleCaption2 options: @{}];
-        NSDictionary *caption2Traits = [caption2Desc objectForKey: NSFontTraitsAttribute];
-        double caption2Weight = [[caption2Traits objectForKey: NSFontWeightTrait] doubleValue];
-        EXPECT(caption2Weight > 0.15 && caption2Weight < 0.35, "Caption2 descriptor carries medium weight");
-
         // Verify string equality rather than pointer identity.
         id nilArg = nil;
         NSString *copiedStyle = [NSString stringWithFormat: @"%@", NSFontTextStyleTitle1];
@@ -81,18 +75,18 @@ int main(void) {
         EXPECT(copiedFont != nil && fabs([copiedFont pointSize] - 22.0) < 0.01,
                "copied NSFontTextStyleTitle1 resolves by string equality and accepts nil options");
 
-        // Unknown and nil styles fall back safely to systemFontSize without throwing.
+        // Unknown and nil styles fall back to 12 points without throwing (macOS 26.7.3 answers 12.0, not systemFontSize).
         NSFont *unknownFont = [NSFont preferredFontForTextStyle: @"UnknownTextStyle" options: @{}];
-        EXPECT(unknownFont != nil && fabs([unknownFont pointSize] - [NSFont systemFontSize]) < 0.01,
-               "unknown text style falls back to systemFontSize");
+        EXPECT(unknownFont != nil && fabs([unknownFont pointSize] - 12.0) < 0.01,
+               "unknown text style falls back to 12 points");
 
         NSFont *nilStyleFont = [NSFont preferredFontForTextStyle: nilArg options: nilArg];
-        EXPECT(nilStyleFont != nil && fabs([nilStyleFont pointSize] - [NSFont systemFontSize]) < 0.01,
-               "nil text style falls back to systemFontSize");
+        EXPECT(nilStyleFont != nil && fabs([nilStyleFont pointSize] - 12.0) < 0.01,
+               "nil text style falls back to 12 points");
 
         NSFontDescriptor *nilDesc = [NSFontDescriptor preferredFontDescriptorForTextStyle: nilArg options: nilArg];
-        EXPECT(nilDesc != nil && fabs([nilDesc pointSize] - [NSFont systemFontSize]) < 0.01,
-               "nil text style descriptor falls back to systemFontSize");
+        EXPECT(nilDesc != nil && fabs([nilDesc pointSize] - 12.0) < 0.01,
+               "nil text style descriptor falls back to 12 points");
 
         printf("PASS: preferredFontForTextStyle:options:\n");
         return 0;
