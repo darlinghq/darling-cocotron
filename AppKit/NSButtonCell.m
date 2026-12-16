@@ -649,7 +649,7 @@ static const CGFloat kImageMargin = 2.;
     if (NS_EXTRA(NSCell, self)->_titleOrAttributedTitle == nil) {
         // attributedTitle is explicitly documented to return an empty
         // attributed string when title is nil
-        return [[NSAttributedString alloc] initWithString: @""];
+        return [[[NSAttributedString alloc] initWithString: @""] autorelease];
     } else if ([NS_EXTRA(NSCell, self)->_titleOrAttributedTitle
                        isKindOfClass: [NSAttributedString class]])
         return NS_EXTRA(NSCell, self)->_titleOrAttributedTitle;
