@@ -104,6 +104,14 @@ typedef enum {
     CGPoint _subsurfaceOffset;
     // The window system's activation of the toplevel at the root of the tree, which subsurface windows share.
     BOOL _rootActivated;
+    // A window of the Window Manager (not the UI layer's): the window it belongs to, and the strip above it that the
+    // client draws as its title bar when it is attached to that window.
+    CGSWindowID _ownerID;
+    // What kind of role the wl_surface has had (it is permanent): 0 none, 1 an xdg-shell role, 2 a subsurface.
+    int _surfaceKind;
+    struct wl_proxy *_titleSurface, *_titleSubsurface;
+    CGSize _titleDrawnSize;
+    NSString *_titleDrawn;
     CGSToplevelConfigure _lastConfigure; // the last configure the compositor sent a toplevel, for reporting it again
     CGSWaylandRole _role;
     // The window a popup belongs to (retained: the compositor needs it to outlive the popup).
@@ -246,8 +254,12 @@ typedef enum {
 - (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus;
 // A subsurface window is being moved by its title bar: the pointer moved to `point` in the surface that has the pointer
 // focus (YES when this took the motion), and the press ended.
-- (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point;
+- (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface;
 - (void) endSubsurfaceDrag;
+// The window whose title strip the surface is, for the pointer that is over it (nil when it is no title strip).
+- (BOOL) isTitleStripSurface: (struct wl_proxy *) surface;
+// The press or release of the left button on the title strip: the close box acts, the rest takes hold of the window.
+- (void) titleStripButtonPressed: (BOOL) pressed atPoint: (CGPoint) point;
 - (void) setSubsurfaceActivated: (BOOL) activated;
 - (void) restoreRootActivation;
 // Whether the compositor's task lists leave the toplevel out (only a compositor with KDE's plasma shell can be told).

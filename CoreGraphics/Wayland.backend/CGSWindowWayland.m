@@ -242,6 +242,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 }
 
 - (CGSWaylandRole) wantedRole {
+    if (!_ui && [self rawOwner] != nil)
+        return CGSWaylandRoleSubsurface;
     if (_level == kCGMainMenuWindowLevel && _waylandConnection->_layerShell != NULL)
         return CGSWaylandRoleLayer;
     if (_level > kCGMainMenuWindowLevel && [self windowToAttachTo: YES] != nil)
@@ -380,7 +382,13 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         if (_ui)
             return NO;
 
-        switch ([self wantedRole]) {
+        CGSWaylandRole wanted = [self wantedRole];
+        // The role of a wl_surface is permanent for its lifetime, and a subsurface and an xdg-shell role are different
+        // roles: a window shown the other way than before gets a new surface, when it can (nothing of what it holds is
+        // bound to the old one), and stays what it was otherwise.
+        if (_surfaceKind != 0 && (wanted == CGSWaylandRoleSubsurface) != (_surfaceKind == 2) && ![self renewRawSurface])
+            wanted = _surfaceKind == 2 ? CGSWaylandRoleSubsurface : CGSWaylandRoleToplevel;
+        switch (wanted) {
         case CGSWaylandRoleLayer:
             [self createLayerRole];
             break;
@@ -390,15 +398,19 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                 [self createPopupRole: parent];
             break;
         }
+        case CGSWaylandRoleSubsurface:
+            [self createRawSubsurfaceRole];
+            break;
         default:
             break;
         }
-        if (_role == CGSWaylandRoleNone)
+        if (_role == CGSWaylandRoleNone && _surfaceKind != 2)
             [self createToplevelRole];
         if (_role == CGSWaylandRoleNone) {
             [self destroyRole];
             return NO;
         }
+        _surfaceKind = _role == CGSWaylandRoleSubsurface ? 2 : 1;
 
         [self colorManagerAvailable];
 
@@ -519,6 +531,305 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_SKIP_SWITCHER, NULL, 0, skip);
 }
 
+#pragma mark Windows of the Window Manager attached to their owner
+
+static const CGFloat kTitleStripHeight = 22;
+
+// The window that owns this one, when it can be shown attached to it: what a window of the Window Manager belongs to is
+// the Window Manager's decision (see -setOwnerWindow:), and whether the attachment is possible is the compositor's (see
+// -canShowAsSubsurfaceOf:, whose conditions are the same). Menus and the windows above them are popups.
+- (CGSWindowWayland *) rawOwner {
+    if (_ui || _ownerID == 0 || _level >= kCGMainMenuWindowLevel || _displayOverlay)
+        return nil;
+    if (_waylandConnection->_subcompositor == NULL || _waylandConnection->_plasmaShell != NULL)
+        return nil;
+    CGSWindow *window = [_waylandConnection windowForId: _ownerID];
+    if (![window isKindOfClass: [CGSWindowWayland class]])
+        return nil;
+    CGSWindowWayland *owner = (CGSWindowWayland *) window;
+    if (owner == self || owner->_ui || !owner->_shown ||
+        (owner->_role != CGSWaylandRoleToplevel && owner->_role != CGSWaylandRoleSubsurface))
+        return nil;
+    int depth = 0;
+    for (CGSWindowWayland *up = owner; up != nil && depth < 16; up = up->_subsurfaceParent, depth++)
+        if (up == self)
+            return nil;
+    return owner;
+}
+
+- (CGPoint) rawOffsetInParent {
+    CGSWindowWayland *parent = _subsurfaceParent;
+    return CGPointMake(floor(_frame.origin.x - parent->_frame.origin.x), floor(_frame.origin.y - parent->_frame.origin.y));
+}
+
+// The window's frame is the client's: a strip above the content with the title and a close box, unless the window
+// has no frame of the window system's kind.
+- (BOOL) rawWantsTitleStrip {
+    return !_ui && !(_styleFlags & (kCGSWindowStyleBorderless | kCGSWindowStyleUnmanaged));
+}
+
+- (void) createRawSubsurfaceRole {
+    CGSWindowWayland *parent = [self rawOwner];
+    if (parent == nil)
+        return;
+    union wl_argument args[3] = {{.o = NULL}, {.o = (struct wl_object *) _surface},
+                                 {.o = (struct wl_object *) parent->_surface}};
+    _subsurface = [_waylandConnection createObject: _waylandConnection->_subcompositor
+                                            opcode: WP_SUBCOMPOSITOR_GET_SUBSURFACE
+                                         interface: &wl_subsurface_interface
+                                         arguments: args
+                                              kind: CGSWaylandObjectNone
+                                            object: nil];
+    if (_subsurface == NULL)
+        return;
+    _subsurfaceParent = [parent retain];
+    _role = CGSWaylandRoleSubsurface;
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_DESYNC, NULL, 0, (union wl_argument[1]) {{.o = NULL}});
+    _subsurfaceOffset = [self rawOffsetInParent];
+    union wl_argument position[2] = {{.i = (int32_t) _subsurfaceOffset.x}, {.i = (int32_t) _subsurfaceOffset.y}};
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self commitSubsurfaceParent];
+    [self updateTitleStrip];
+}
+
+- (void) destroyTitleStrip {
+    if (_titleSubsurface != NULL)
+        WaylandMarshal(_titleSubsurface, WP_SUBSURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
+                       (union wl_argument[1]) {{.o = NULL}});
+    _titleSubsurface = NULL;
+    if (_titleSurface != NULL)
+        WaylandMarshal(_titleSurface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
+                       (union wl_argument[1]) {{.o = NULL}});
+    _titleSurface = NULL;
+    _titleDrawnSize = CGSizeZero;
+    [_titleDrawn release];
+    _titleDrawn = nil;
+}
+
+// The strip is a subsurface of the window's own surface, above its top edge, drawn when the title or the width change.
+- (void) updateTitleStrip {
+    if (_role != CGSWaylandRoleSubsurface || _ui || _waylandConnection->_shm == NULL)
+        return;
+    if (![self rawWantsTitleStrip]) {
+        [self destroyTitleStrip];
+        return;
+    }
+    int width = (int) _frame.size.width, height = (int) kTitleStripHeight;
+    if (width < 1)
+        return;
+    NSString *title = _title != nil ? _title : @"";
+    if (_titleSurface != NULL && CGSizeEqualToSize(_titleDrawnSize, CGSizeMake(width, height)) &&
+        [_titleDrawn isEqualToString: title])
+        return;
+    if (_titleSurface == NULL) {
+        union wl_argument surfaceArgs[2] = {{.o = NULL}};
+        _titleSurface = [_waylandConnection createObject: _waylandConnection->_compositor
+                                                  opcode: WP_COMPOSITOR_CREATE_SURFACE
+                                               interface: &wl_surface_interface
+                                               arguments: surfaceArgs
+                                                    kind: CGSWaylandObjectNone
+                                                  object: nil];
+        if (_titleSurface == NULL)
+            return;
+        union wl_argument args[3] = {{.o = NULL}, {.o = (struct wl_object *) _titleSurface},
+                                     {.o = (struct wl_object *) _surface}};
+        _titleSubsurface = [_waylandConnection createObject: _waylandConnection->_subcompositor
+                                                     opcode: WP_SUBCOMPOSITOR_GET_SUBSURFACE
+                                                  interface: &wl_subsurface_interface
+                                                  arguments: args
+                                                       kind: CGSWaylandObjectNone
+                                                     object: nil];
+        if (_titleSubsurface == NULL) {
+            [self destroyTitleStrip];
+            return;
+        }
+        WaylandMarshal(_titleSubsurface, WP_SUBSURFACE_SET_DESYNC, NULL, 0, (union wl_argument[1]) {{.o = NULL}});
+        union wl_argument position[2] = {{.i = 0}, {.i = -(int32_t) kTitleStripHeight}};
+        WaylandMarshal(_titleSubsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    }
+
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, 0, space,
+                                                 kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    if (context == NULL)
+        return;
+    CGContextSetRGBFillColor(context, 0.86, 0.86, 0.86, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, width, height));
+    CGContextSetRGBFillColor(context, 0.55, 0.55, 0.55, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, width, 1));
+    if (!(_styleFlags & kCGSWindowStyleNoClose)) {
+        CGContextSetRGBFillColor(context, 0.86, 0.33, 0.30, 1);
+        CGContextFillEllipseInRect(context, CGRectMake(7, 5, 12, 12));
+    }
+    CGContextSetRGBFillColor(context, 0.1, 0.1, 0.1, 1);
+    CGContextSelectFont(context, "Helvetica", 12, kCGEncodingMacRoman);
+    NSData *text = [title dataUsingEncoding: NSMacOSRomanStringEncoding allowLossyConversion: YES];
+    if ([text length] > 0)
+        CGContextShowTextAtPoint(context, 28, 7, (const char *) [text bytes], [text length]);
+    [self presentStrip: context width: width height: height];
+    CGContextRelease(context);
+    _titleDrawnSize = CGSizeMake(width, height);
+    [_titleDrawn release];
+    _titleDrawn = [title copy];
+}
+
+// The strip's pixels go to the compositor in a buffer of their own.
+- (void) presentStrip: (CGContextRef) context width: (int) width height: (int) height {
+    size_t rowBytes = CGBitmapContextGetBytesPerRow(context);
+    const uint8_t *bytes = CGBitmapContextGetData(context);
+    int stride = width * 4;
+    size_t length = (size_t) stride * (size_t) height;
+    if (bytes == NULL)
+        return;
+    int fd = WaylandCreateAnonymousFile(length);
+    if (fd < 0)
+        return;
+    void *data = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (data == MAP_FAILED) {
+        close(fd);
+        return;
+    }
+    for (int row = 0; row < height; row++)
+        memcpy((uint8_t *) data + (size_t) row * stride, bytes + row * rowBytes, stride);
+    munmap(data, length);
+    union wl_argument poolArgs[3] = {{.o = NULL}, {.h = fd}, {.i = (int32_t) length}};
+    struct wl_proxy *pool = [_waylandConnection createObject: _waylandConnection->_shm
+                                                      opcode: WP_SHM_CREATE_POOL
+                                                   interface: &wl_shm_pool_interface
+                                                   arguments: poolArgs
+                                                        kind: CGSWaylandObjectNone
+                                                      object: nil];
+    close(fd);
+    if (pool == NULL)
+        return;
+    union wl_argument bufferArgs[6] = {{.o = NULL}, {.i = 0}, {.i = width}, {.i = height}, {.i = stride},
+                                       {.u = WP_SHM_FORMAT_XRGB8888}};
+    struct wl_proxy *buffer = [_waylandConnection createObject: pool
+                                                        opcode: WP_SHM_POOL_CREATE_BUFFER
+                                                     interface: &wl_buffer_interface
+                                                     arguments: bufferArgs
+                                                          kind: CGSWaylandObjectBuffer
+                                                        object: [self retain]];
+    WaylandMarshal(pool, WP_SHM_POOL_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, (union wl_argument[1]) {{.o = NULL}});
+    if (buffer == NULL) {
+        [self release];
+        return;
+    }
+    union wl_argument attach[3] = {{.o = (struct wl_object *) buffer}, {.i = 0}, {.i = 0}};
+    WaylandMarshal(_titleSurface, WP_SURFACE_ATTACH, NULL, 0, attach);
+    union wl_argument damage[4] = {{.i = 0}, {.i = 0}, {.i = width}, {.i = height}};
+    WaylandMarshal(_titleSurface, WP_SURFACE_DAMAGE, NULL, 0, damage);
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_titleSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [_waylandConnection flush];
+}
+
+- (BOOL) isTitleStripSurface: (struct wl_proxy *) surface {
+    return surface != NULL && surface == _titleSurface;
+}
+
+// A window that is shown with another owner, or none, than it is attached to now. Attached to another window: moved there
+// at once. The other way round changes the role, which needs a new surface: the window is taken off the screen and shown
+// again by the next ordering in, which the Window Manager does after naming the owner.
+- (CGError) setOwnerWindow: (CGSWindowID) owner {
+    if (_ui)
+        return kCGErrorNotImplemented;
+    if (owner == _ownerID)
+        return kCGSErrorSuccess;
+    _ownerID = owner;
+    if (_role == CGSWaylandRoleSubsurface || (_role == CGSWaylandRoleToplevel && owner != 0)) {
+        CGSWindowWayland *wanted = [self rawOwner];
+        if (_role == CGSWaylandRoleSubsurface && wanted != nil) {
+            [self attachRawTo: wanted];
+        } else if ((_role == CGSWaylandRoleSubsurface) != (wanted != nil)) {
+            [self orderWindow: kCGSOrderOut relativeTo: nil];
+        }
+    }
+    return kCGSErrorSuccess;
+}
+
+// The subsurface role moves to another owner: the object is made again on the same surface, which the protocol allows
+// for the same role.
+- (void) attachRawTo: (CGSWindowWayland *) parent {
+    if (parent == _subsurfaceParent)
+        return;
+    destroyProxy(&_subsurface, WP_SUBSURFACE_DESTROY);
+    [_subsurfaceParent release];
+    _subsurfaceParent = nil;
+    union wl_argument args[3] = {{.o = NULL}, {.o = (struct wl_object *) _surface},
+                                 {.o = (struct wl_object *) parent->_surface}};
+    _subsurface = [_waylandConnection createObject: _waylandConnection->_subcompositor
+                                            opcode: WP_SUBCOMPOSITOR_GET_SUBSURFACE
+                                         interface: &wl_subsurface_interface
+                                         arguments: args
+                                              kind: CGSWaylandObjectNone
+                                            object: nil];
+    if (_subsurface == NULL) {
+        _role = CGSWaylandRoleNone;
+        _shown = NO;
+        return;
+    }
+    _subsurfaceParent = [parent retain];
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_DESYNC, NULL, 0, (union wl_argument[1]) {{.o = NULL}});
+    _subsurfaceOffset = [self rawOffsetInParent];
+    union wl_argument position[2] = {{.i = (int32_t) _subsurfaceOffset.x}, {.i = (int32_t) _subsurfaceOffset.y}};
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self commitSubsurfaceParent];
+    [_waylandConnection flush];
+}
+
+// A new wl_surface for a window whose role changes kind. What was made for the old one goes with it. Refused (NO) for a
+// window with a GL surface, whose objects are bound to the surface.
+- (BOOL) renewRawSurface {
+    if (_ui || _surfaceObject != nil || [_surfaces count] > 0)
+        return NO;
+    [self destroyRole];
+    destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
+    WaylandColorManager *color = [_waylandConnection colorManager];
+    [color destroyColorSurface: _colorSurface];
+    [color destroyRepresentationSurface: _representationSurface];
+    _colorSurface = NULL;
+    _representationSurface = NULL;
+    [self presentTeardown];
+    [[_waylandConnection renderManager] destroySurface: _surface];
+    if (_surface != NULL)
+        WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
+                       (union wl_argument[1]) {{.o = NULL}});
+    union wl_argument args[2] = {{.o = NULL}};
+    _surface = [_waylandConnection createObject: _waylandConnection->_compositor
+                                         opcode: WP_COMPOSITOR_CREATE_SURFACE
+                                      interface: &wl_surface_interface
+                                      arguments: args
+                                           kind: CGSWaylandObjectNone
+                                         object: nil];
+    if (_surface == NULL)
+        return NO;
+    [[_waylandConnection renderManager] observeSurface: _surface];
+    _surfaceKind = 0;
+    _unmappedToplevel = NO;
+    [_waylandConnection flush];
+    return YES;
+}
+
+- (void) titleStripButtonPressed: (BOOL) pressed atPoint: (CGPoint) point {
+    if (_role != CGSWaylandRoleSubsurface)
+        return;
+    if (!pressed) {
+        [self endSubsurfaceDrag];
+        return;
+    }
+    if (!(_styleFlags & kCGSWindowStyleNoClose) && CGRectContainsPoint(CGRectMake(7, 5, 12, 12), point)) {
+        _CGSPostWindowEvent(kCGSWindowEventCloseRequested, self.windowId, CGRectNull);
+        return;
+    }
+    // The grab is in the owner's surface, where nothing moves with the window.
+    _subsurfaceDragging = YES;
+    _subsurfaceGrab = CGPointMake(point.x + _subsurfaceOffset.x, point.y + _subsurfaceOffset.y - kTitleStripHeight);
+    _subsurfaceGrabOffset = _subsurfaceOffset;
+    [_waylandConnection setSubsurfaceDragWindow: self];
+}
+
 #pragma mark - Windows attached to their owner
 
 // QUIRK-free by design: this follows what the compositor advertises, never the application. A compositor that gives
@@ -626,6 +937,7 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         root->_keySubsurface = nil;
     if (_subsurfaceDragging)
         [self endSubsurfaceDrag];
+    [self destroyTitleStrip];
     destroyProxy(&_subsurface, WP_SUBSURFACE_DESTROY);
     [_subsurfaceParent release];
     _subsurfaceParent = nil;
@@ -763,22 +1075,38 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     return YES;
 }
 
-- (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point {
+- (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface {
     if (!_subsurfaceDragging || _role != CGSWaylandRoleSubsurface)
         return NO;
-    // The pointer's place in the owner's surface does not depend on where this window is.
+    // The pointer's place in the owner's surface does not depend on where this window is. The title strip of a window
+    // of the Window Manager lies above the window's surface.
     CGPoint inParent = CGPointMake(point.x + _subsurfaceOffset.x, point.y + _subsurfaceOffset.y);
+    if ([self isTitleStripSurface: surface])
+        inParent.y -= kTitleStripHeight;
     CGPoint offset = CGPointMake(floor(_subsurfaceGrabOffset.x + inParent.x - _subsurfaceGrab.x),
                                  floor(_subsurfaceGrabOffset.y + inParent.y - _subsurfaceGrab.y));
     if (CGPointEqualToPoint(offset, _subsurfaceOffset))
         return YES;
-    // The frame follows, in the UI layer's space (y up), and the UI layer is told through a configure.
-    _uiFrame.origin.x += offset.x - _subsurfaceOffset.x;
-    _uiFrame.origin.y -= offset.y - _subsurfaceOffset.y;
+    // The frame follows, in the UI layer's space (y up) or the Window Manager's (y down), and the owner of the frame is told:
+    // the UI layer through a configure, the Window Manager through the bounds event.
+    CGFloat dx = offset.x - _subsurfaceOffset.x, dy = offset.y - _subsurfaceOffset.y;
+    if (_ui) {
+        _uiFrame.origin.x += dx;
+        _uiFrame.origin.y -= dy;
+    } else {
+        _frame.origin.x += dx;
+        _frame.origin.y += dy;
+    }
     _subsurfaceOffset = offset;
     union wl_argument position[2] = {{.i = (int32_t) offset.x}, {.i = (int32_t) offset.y}};
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     [self commitSubsurfaceParent];
+    if (!_ui) {
+        _CGSPostWindowEvent(kCGSWindowEventBounds, self.windowId, _frame);
+        [self updateRawSubsurfaceChildren];
+        [_waylandConnection flush];
+        return YES;
+    }
     CGSToplevelEvent event = {.kind = kCGSToplevelEventConfigured, .rect = CGRectNull};
     _uiPending.popupX = (int32_t) offset.x;
     _uiPending.popupY = (int32_t) offset.y;
@@ -1905,6 +2233,48 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 }
 
 // The compositor reparents the windows that were children of the hidden one itself.
+// A window of the Window Manager that other windows were attached to is hidden: they lose their role and are shown
+// again by the next ordering in, which names their new owner.
+- (void) rawWindowHidden {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows) {
+        if (![window isKindOfClass: [CGSWindowWayland class]] || window->_ui || window->_role != CGSWaylandRoleSubsurface ||
+            window->_subsurfaceParent != self)
+            continue;
+        window->_shown = NO;
+        [_waylandConnection surfaceUnmapped: window->_surface];
+        [window destroyRole];
+        union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
+        union wl_argument none[1] = {{.o = NULL}};
+        WaylandMarshal(window->_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
+        WaylandMarshal(window->_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    }
+    [windows release];
+}
+
+- (void) updateRawSubsurfacePosition {
+    if (_role != CGSWaylandRoleSubsurface || _subsurface == NULL)
+        return;
+    CGPoint offset = [self rawOffsetInParent];
+    if (CGPointEqualToPoint(offset, _subsurfaceOffset))
+        return;
+    _subsurfaceOffset = offset;
+    union wl_argument position[2] = {{.i = (int32_t) offset.x}, {.i = (int32_t) offset.y}};
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self commitSubsurfaceParent];
+    [_waylandConnection flush];
+}
+
+// The windows attached to this one keep their own places on the screen when this one is moved.
+- (void) updateRawSubsurfaceChildren {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows)
+        if ([window isKindOfClass: [CGSWindowWayland class]] && !window->_ui && window->_role == CGSWaylandRoleSubsurface &&
+            window->_subsurfaceParent == self)
+            [window updateRawSubsurfacePosition];
+    [windows release];
+}
+
 - (void) relatedToplevelHidden: (CGSWindowWayland *) hidden {
     // A window attached to the hidden one has nothing to be attached to: its role goes with the owner, and the UI layer
     // shows it again, attached to another window or on its own.
@@ -2139,6 +2509,19 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
             [_waylandConnection pointerLockTargetMayHaveChanged];
         if (_role == CGSWaylandRoleNone)
             return kCGSErrorSuccess;
+        if (_role == CGSWaylandRoleSubsurface) {
+            // The windows attached to this one lose what they were attached to.
+            [self rawWindowHidden];
+            [self destroyRole];
+            union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
+            union wl_argument none[1] = {{.o = NULL}};
+            WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
+            WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+            [_waylandConnection flush];
+            return kCGSErrorSuccess;
+        }
+        if (_role == CGSWaylandRoleToplevel)
+            [self rawWindowHidden];
         if (_role == CGSWaylandRolePopup) {
             // A popup cannot be shown again: its role is made anew when the window is next shown.
             [self destroyRole];
@@ -2180,6 +2563,17 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 
     case kCGSOrderIn:
     case kCGSOrderAbove:
+        // A window shown with another owner than it is attached to now (or none) is moved, or shown again: the role
+        // of a surface is permanent, so another kind of role is made on a new surface.
+        if (_role == CGSWaylandRoleSubsurface || _role == CGSWaylandRoleToplevel) {
+            CGSWindowWayland *wanted = [self rawOwner];
+            if ((_role == CGSWaylandRoleSubsurface) != (wanted != nil)) {
+                [self orderWindow: kCGSOrderOut relativeTo: nil];
+                // A toplevel keeps its role objects while it is hidden; the other kind of role needs them gone.
+                [self destroyRole];
+            } else if (wanted != nil && wanted != _subsurfaceParent)
+                [self attachRawTo: wanted];
+        }
         if (![self ensureRole])
             return kCGErrorFailure;
         BOOL wasShown = _shown;
@@ -2281,6 +2675,17 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 - (CGError) moveTo: (const CGPoint *) point {
     if (point == NULL)
         return kCGErrorIllegalArgument;
+    // A window that is attached to its owner is placed relative to it, exactly.
+    if (!_ui && _ownerID != 0 && _role != CGSWaylandRoleLayer && _role != CGSWaylandRolePopup &&
+        _level < kCGMainMenuWindowLevel && _waylandConnection->_subcompositor != NULL &&
+        _waylandConnection->_plasmaShell == NULL) {
+        _frame.origin = *point;
+        if (_role == CGSWaylandRoleSubsurface) {
+            [self updateRawSubsurfacePosition];
+            [self updateRawSubsurfaceChildren];
+        }
+        return kCGSErrorSuccess;
+    }
     // A Wayland client cannot place its own toplevels (xdg_toplevel.move only starts an interactive
     // drag, which is not what this asks for); a compositor with KDE's plasma shell takes a position.
     // The role of a layer surface or a popup fixes where it is.
@@ -2316,6 +2721,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
             [self applyToplevelStyle: kCGSWindowStyleFixedSize];
         [_surfaceObject windowResizedTo: rect.size];
         [self resizeContentsTo: rect.size];
+        if (_role == CGSWaylandRoleSubsurface)
+            [self updateTitleStrip];
     }
     return kCGSErrorSuccess;
 }
@@ -2350,6 +2757,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
             WaylandMarshal(_toplevel, WP_TOPLEVEL_SET_TITLE, NULL, 0, args);
             [_waylandConnection flush];
         }
+        if (_role == CGSWaylandRoleSubsurface)
+            [self updateTitleStrip];
         return kCGSErrorSuccess;
     }
 
@@ -2538,6 +2947,8 @@ static void presentWindowContents(const void *bytes, size_t rowBytes, CGSize siz
         }
     }
     // The other styles (borderless, no focus, unmanaged) leave the compositor nothing to ask.
+    if (_role == CGSWaylandRoleSubsurface)
+        [self updateTitleStrip];
     [_waylandConnection flush];
     return kCGSErrorSuccess;
 }

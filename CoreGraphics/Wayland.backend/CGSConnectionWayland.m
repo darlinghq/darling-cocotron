@@ -2149,8 +2149,25 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return YES;
 }
 
-- (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point {
-    return _subsurfaceDragWindow != nil && [_subsurfaceDragWindow continueSubsurfaceDragToPoint: point];
+- (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface {
+    return _subsurfaceDragWindow != nil && [_subsurfaceDragWindow continueSubsurfaceDragToPoint: point onSurface: surface];
+}
+
+- (CGSWindowWayland *) titleStripWindowForSurface: (struct wl_proxy *) surface {
+    if (surface == NULL)
+        return nil;
+    CGSWindowWayland *found = nil;
+    @synchronized (_windows) {
+        for (NSNumber *key in _windows) {
+            CGSWindow *window = [_windows objectForKey: key];
+
+            if ([window isKindOfClass: [CGSWindowWayland class]] && [(CGSWindowWayland *) window isTitleStripSurface: surface]) {
+                found = (CGSWindowWayland *) window;
+                break;
+            }
+        }
+    }
+    return found;
 }
 
 - (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus {

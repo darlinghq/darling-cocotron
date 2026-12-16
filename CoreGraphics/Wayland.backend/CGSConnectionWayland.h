@@ -335,7 +335,9 @@ typedef enum {
 - (CGPoint) compositorPointForDisplayPoint: (CGPoint) point;
 // The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).
 - (void) setSubsurfaceDragWindow: (CGSWindowWayland *) window;
-- (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point;
+- (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface;
+// The window whose title strip (drawn by the client above a window attached to its owner) is the surface, nil for none.
+- (CGSWindowWayland *) titleStripWindowForSurface: (struct wl_proxy *) surface;
 // The press that holds a title bar ended (YES when one was held).
 - (BOOL) endSubsurfaceDrag;
 // The surface that a key event is for when the keyboard focus is on `focus`: a window attached to the focused window

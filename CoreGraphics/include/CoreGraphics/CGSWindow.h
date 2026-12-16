@@ -485,6 +485,11 @@ typedef struct {
 // Sets the style bits (kCGSWindowStyle...). The backends override it to apply them to their
 // windows (it may be called before the window is first ordered in, and again later).
 -(CGError) setStyle:(uint32_t) styleFlags;
+// The window that owns this one in the sense of the application's own window manager (0: none): a floating or utility
+// window of a document window, or any other window of a classic program that keeps its windows together. A window system
+// that gives a client no way to place windows may show the window attached to its owner (see CGSToplevelHints.owned).
+// The default window system ignores it.
+-(CGError) setOwnerWindow:(CGSWindowID) owner;
 @property (readonly) uint32_t styleFlags;
 // The window's level (see CGWindowLevel.h), 0 until set. A window system that stacks windows by
 // role rather than by number (Wayland) reads from it what the window is: a menu bar, a menu, a
