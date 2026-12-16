@@ -15,8 +15,9 @@
 #   plasma-origin  as plasma, with the output at the origin of the layout
 #   subsurface     a compositor with subsurfaces and no way to place toplevels, and a program with windows that belong
 #                  to another one (a child window above and below its owner, a floating panel): they are subsurfaces of
-#                  the owner at their exact offsets (the owner at 100,100, the child at 300,200: 200,100), stacked above
-#                  and below as asked, and the owner is the only toplevel; moving the child sends a new offset
+#                  the owner at their exact offsets (the owner's content at 100,100, the child's at 300,200: the child's
+#                  frame starts 194,66 from the owner's surface), stacked above and below as asked, and the owner is the
+#                  only toplevel; moving the child sends a new offset
 #   owned-plasma   the same program with the plasma shell: every window is a toplevel told where it is, no subsurface
 #   owned-no-subcompositor  no subcompositor and no placement: the windows are toplevels the compositor places
 # Needs wayland-scanner, wayland-protocols and a C compiler for wayland-server.
@@ -95,11 +96,13 @@ sleep 1.5
 subsurfaces() { grep '^SUBSURFACE own-a ' "$server_out"; }
 case "$scenario" in
 subsurface)
-    # Offsets are in the owner's surface, sizes those of the windows' buffers (borderless: the frame).
-    expect "child above" '^SUBSURFACE own-a 200 100 150x80 above$' "$(subsurfaces | grep ' 150x80 ' | sed -n 1p)"
-    expect "child above after the move" '^SUBSURFACE own-a 220 130 150x80 above$' "$(subsurfaces | grep ' 150x80 ' | tail -1)"
-    expect "child below" '^SUBSURFACE own-a 20 20 80x50 below$' "$(subsurfaces | grep ' 80x50 ' | tail -1)"
-    expect "floating panel" '^SUBSURFACE own-a 50 50 100x60 above$' "$(subsurfaces | grep ' 100x60 ' | tail -1)"
+    # The owner is shown by the compositor's decoration, so its surface is its content; a window attached to it draws its
+    # own frame (6 points of border, a title bar of 28), so its surface is that much larger and starts that far up and left
+    # of its content. The offsets are in the owner's surface, the sizes those of the windows' buffers.
+    expect "child above" '^SUBSURFACE own-a 194 66 162x118 above$' "$(subsurfaces | grep ' 162x118 ' | sed -n 1p)"
+    expect "child above after the move" '^SUBSURFACE own-a 214 96 162x118 above$' "$(subsurfaces | grep ' 162x118 ' | tail -1)"
+    expect "child below" '^SUBSURFACE own-a 14 -14 92x90 below$' "$(subsurfaces | grep ' 92x90 ' | tail -1)"
+    expect "floating panel" '^SUBSURFACE own-a 44 16 112x100 above$' "$(subsurfaces | grep ' 112x100 ' | tail -1)"
     expect "only the owner is a toplevel" '^TOPLEVEL own-a$' "$(grep '^TOPLEVEL' "$server_out")"
     [ -z "$(grep '^POSITION' "$server_out")" ] && echo "PASS: no plasma position" || fail "a plasma position was sent"
     ;;
@@ -135,4 +138,5 @@ fi
 esac
 kill -0 "$server_pid" 2>/dev/null || fail "the compositor exited (protocol error?)"
 grep -qi "error" "$server_out" && { fail "compositor reported an error"; grep -i error "$server_out"; }
+[ $status = 0 ] || { echo "--- the program:"; cat "$guest_out"; echo "--- the compositor:"; cat "$server_out"; }
 exit $status
