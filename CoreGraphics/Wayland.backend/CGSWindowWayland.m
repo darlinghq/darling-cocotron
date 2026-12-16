@@ -439,6 +439,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     destroyProxy(&_popup, WP_POPUP_DESTROY);
     destroyProxy(&_layerSurface, WP_LAYER_SURFACE_DESTROY);
     destroyProxy(&_xdgSurface, WP_XDG_SURFACE_DESTROY);
+    _geometrySet = NO;
     [_popupParent release];
     _popupParent = nil;
     _levelParent = nil;
@@ -588,6 +589,7 @@ static const CGFloat kTitleStripHeight = 22;
     _subsurfaceOffset = [self rawOffsetInParent];
     union wl_argument position[2] = {{.i = (int32_t) _subsurfaceOffset.x}, {.i = (int32_t) _subsurfaceOffset.y}};
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self attachedToRoot];
     [self commitSubsurfaceParent];
     [self updateTitleStrip];
 }
@@ -775,6 +777,7 @@ static const CGFloat kTitleStripHeight = 22;
     _subsurfaceOffset = [self rawOffsetInParent];
     union wl_argument position[2] = {{.i = (int32_t) _subsurfaceOffset.x}, {.i = (int32_t) _subsurfaceOffset.y}};
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self attachedToRoot];
     [self commitSubsurfaceParent];
     [_waylandConnection flush];
 }
@@ -885,6 +888,7 @@ static const CGFloat kTitleStripHeight = 22;
     _subsurfaceOffset = [self subsurfaceOffsetInParent];
     union wl_argument position[2] = {{.i = (int32_t) _subsurfaceOffset.x}, {.i = (int32_t) _subsurfaceOffset.y}};
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    [self attachedToRoot];
     [self commitSubsurfaceParent];
 }
 
@@ -958,6 +962,44 @@ static const CGFloat kTitleStripHeight = 22;
     WaylandMarshal(_subsurface, above ? WP_SUBSURFACE_PLACE_ABOVE : WP_SUBSURFACE_PLACE_BELOW, NULL, 0, args);
     [self commitSubsurfaceParent];
     [_waylandConnection flush];
+}
+
+// Unless the client says otherwise, the geometry of a toplevel is the bounding box of its surface and the surfaces attached to
+// it, so a window attached to it that lies beside it (or above, with its title strip) would be taken by the compositor for a
+// part of it, and the compositor would size and place the toplevel for the whole. A toplevel that has windows attached says
+// that its geometry is its own surface.
+- (BOOL) hasAttachedWindows {
+    BOOL found = NO;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows)
+        if ([window isKindOfClass: [CGSWindowWayland class]] && window != self && window->_role == CGSWaylandRoleSubsurface &&
+            [window subsurfaceRoot] == self) {
+            found = YES;
+            break;
+        }
+    [windows release];
+    return found;
+}
+
+- (void) updateWindowGeometryForSize: (CGSize) size {
+    if (_xdgSurface == NULL || _role != CGSWaylandRoleToplevel || !(size.width >= 1) || !(size.height >= 1))
+        return;
+    if (_geometrySet ? CGSizeEqualToSize(size, _geometrySize) : ![self hasAttachedWindows])
+        return;
+    union wl_argument geometry[4] = {{.i = 0}, {.i = 0}, {.i = (int32_t) ceil(size.width)}, {.i = (int32_t) ceil(size.height)}};
+    WaylandMarshal(_xdgSurface, WP_XDG_SURFACE_SET_WINDOW_GEOMETRY, NULL, 0, geometry);
+    _geometrySet = YES;
+    _geometrySize = size;
+}
+
+// What the root of the tree the window is attached to shows of itself: the geometry is told when a window is attached.
+- (void) attachedToRoot {
+    CGSWindowWayland *root = [self subsurfaceRoot];
+    if (root == self || root->_role != CGSWaylandRoleToplevel)
+        return;
+    CGSize size = root->_ui ? (root->_uiCommittedSize.width >= 1 ? root->_uiCommittedSize : root->_uiFrame.size)
+                            : root->_frame.size;
+    [root updateWindowGeometryForSize: size];
 }
 
 #pragma mark Keys and activation of windows attached to their owner
@@ -2720,6 +2762,7 @@ static const CGFloat kTitleStripHeight = 22;
         if (_styleFlags & kCGSWindowStyleFixedSize)
             [self applyToplevelStyle: kCGSWindowStyleFixedSize];
         [_surfaceObject windowResizedTo: rect.size];
+        [self updateWindowGeometryForSize: rect.size];
         [self resizeContentsTo: rect.size];
         if (_role == CGSWaylandRoleSubsurface)
             [self updateTitleStrip];

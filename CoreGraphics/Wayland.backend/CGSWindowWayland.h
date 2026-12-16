@@ -107,6 +107,9 @@ typedef enum {
     // A window of the Window Manager (not the UI layer's): the window it belongs to, and the strip above it that the
     // client draws as its title bar when it is attached to that window.
     CGSWindowID _ownerID;
+    // The window geometry told to the compositor (a toplevel that has windows attached to it), and its size.
+    BOOL _geometrySet;
+    CGSize _geometrySize;
     // What kind of role the wl_surface has had (it is permanent): 0 none, 1 an xdg-shell role, 2 a subsurface.
     int _surfaceKind;
     struct wl_proxy *_titleSurface, *_titleSubsurface;
@@ -261,6 +264,7 @@ typedef enum {
 // The press or release of the left button on the title strip: the close box acts, the rest takes hold of the window.
 - (void) titleStripButtonPressed: (BOOL) pressed atPoint: (CGPoint) point;
 - (void) setSubsurfaceActivated: (BOOL) activated;
+- (void) updateWindowGeometryForSize: (CGSize) size;
 - (void) restoreRootActivation;
 // Whether the compositor's task lists leave the toplevel out (only a compositor with KDE's plasma shell can be told).
 - (void) setToplevelSkipsTaskbar: (BOOL) skip;
