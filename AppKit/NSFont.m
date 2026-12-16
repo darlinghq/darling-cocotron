@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2Font.h>
 #import <CoreText/KTFont.h>
+#import <CoreText/CTFontSPI.h>
 
 NSNotificationName NSFontSetChangedNotification =
         @"NSFontSetChangedNotification";
@@ -384,6 +385,30 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
                                       weight: (NSFontWeight) weight {
     // No tabular-figures variant available; the proportional system font is
     // the closest faithful stand-in.
+    return [self systemFontOfSize: size weight: weight];
+}
+
++ (NSFont *) preferredFontForTextStyle: (NSFontTextStyle) style
+                               options: (NSDictionary<NSFontTextStyleOptionKey, id> *) options {
+    (void) options;
+    CGFloat size = 0;
+    NSFontWeight weight = NSFontWeightRegular;
+
+    if (style != nil) {
+        size = CTFontDescriptorGetTextStyleSize((CFStringRef) style, NULL,
+                                                kCTFontTextStylePlatformMac, &weight, NULL);
+        // CoreText's text-style table does not include Callout; macOS HIG defines it as 12pt regular.
+        if (size <= 0 && [style isKindOfClass: [NSString class]] &&
+            [style isEqualToString: NSFontTextStyleCallout]) {
+            size = 12.0;
+            weight = NSFontWeightRegular;
+        }
+    }
+    if (size <= 0) {
+        // A nil or unknown style: 12 points regular (macOS 26.7.3, black box; not systemFontSize, which is 13).
+        size = 12.0;
+        weight = NSFontWeightRegular;
+    }
     return [self systemFontOfSize: size weight: weight];
 }
 
