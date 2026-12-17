@@ -220,20 +220,8 @@ int main(void) {
         expect(dark5Right > 20,
                "case 5: direct drawInteriorWithFrame:inView: renders mutated menuItem title");
 
-        /* Case 6: Switching usesItemFromMenu back to YES invalidates intrinsicContentSize when mutated menuItem differed. */
-        TrackingPopUpButton *btn6 = [[[TrackingPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 180, 22)
-                                                                      pullsDown: NO] autorelease];
-        [btn6 addItemWithTitle: @"Short"];
-        [btn6 selectItemAtIndex: 0];
-        NSPopUpButtonCell *c6sw = [btn6 cell];
-        [c6sw setUsesItemFromMenu: NO];
-        NSMenuItem *item6sw = [[[NSMenuItem alloc] initWithTitle: @"Short" action: NULL keyEquivalent: @""] autorelease];
-        [c6sw setMenuItem: item6sw];
-        [item6sw setTitle: @"Very Long Mutated Title"];
-        btn6->invalidateCount = 0;
-        [c6sw setUsesItemFromMenu: YES];
-        expect(btn6->invalidateCount > 0 && [[c6sw title] isEqualToString: @"Short"],
-               "case 6: switching usesItemFromMenu back to YES compares against live mutated menuItem and invalidates size");
+        /* Case 6 (switching usesItemFromMenu back to YES after mutating the own menuItem) is not pinned: macOS
+         * 10.14.4 and 26.7.3 neither invalidate the size nor show the selected item title again there. */
 
         /* Case 7: Control check for usesItemFromMenu=YES, pullsDown=YES, setTitle:. */
         NSPopUpButtonCell *c7 = [[[NSPopUpButtonCell alloc] initTextCell: @"" pullsDown: YES] autorelease];
