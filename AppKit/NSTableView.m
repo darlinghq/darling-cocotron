@@ -4195,10 +4195,10 @@ static NSTableViewEffectiveStyle tableEffectiveStyleForStyle(NSTableViewStyle st
 
 @implementation NSTableView (NSTableViewStyle)
 
-// Cocotron draws rows in the plain style only, so the style is stored so the
-// getter and _styleData reflect a value set by a nib or a delegate.
-// Deliberately does not reloadData: that notifies numberOfRows, driving a bound
-// NSArrayController to re-apply a selection against rows it has not rebuilt.
+// Cocotron draws rows in the plain style only, so the style is stored to
+// round-trip the value and drive styled row heights without calling
+// -reloadData or querying numberOfRows (which can make a bound
+// NSArrayController re-apply selection before rows are rebuilt).
 - (NSTableViewStyle) style {
     return NS_EXTRA(NSTableView, self)->_style == NSTableViewStyleAutomatic ? NSTableViewStylePlain : NS_EXTRA(NSTableView, self)->_style;
 }
@@ -4206,9 +4206,10 @@ static NSTableViewEffectiveStyle tableEffectiveStyleForStyle(NSTableViewStyle st
 - (void) setStyle: (NSTableViewStyle) style {
     NSTableViewStyle oldStyle = [self style];
     NS_EXTRA(NSTableView, self)->_style = style;
-    id sd = NS_EXTRA(NSTableView, self)->_styleData;
-    if ([sd isKindOfClass: [NSTableViewStyleData class]])
-        [(NSTableViewStyleData *) sd setEffectiveStyle: tableEffectiveStyleForStyle([self effectiveStyle])];
+    if (oldStyle != [self style] &&
+        NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom) {
+        [self _updateLayoutForStyledRowHeightChange];
+    }
     id sd = NS_EXTRA(NSTableView, self)->_styleData;
     if ([sd isKindOfClass: [NSTableViewStyleData class]])
         [(NSTableViewStyleData *) sd setEffectiveStyle: tableEffectiveStyleForStyle([self effectiveStyle])];
