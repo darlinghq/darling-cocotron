@@ -82,6 +82,7 @@ static NSArray *cfFlavors(CFPasteboardRef cf, CFIndex index) {
 // and the pasteboard have to survive each other.
 @interface NSPasteboard (CFBacked)
 - (id) _initWithCFPasteboard: (CFPasteboardRef) cf unique: (BOOL) unique;
+- (CFPasteboardRef) _cfPasteboard CF_RETURNS_NOT_RETAINED;
 @end
 
 @interface SubPasteboard : NSPasteboard {
@@ -122,6 +123,51 @@ static void testSubclass(void) {
     CHECK([[sub stringForType: NSPasteboardTypeString] isEqualToString: @"in subclass"], "the pasteboard survives own ivars");
     [sub release];
     CFRelease(cf);
+}
+
+static void testCFPasteboardGetter(void) {
+    NSPasteboard *board = nil;
+    CFPasteboardRef cf = NULL;
+    @autoreleasepool {
+        board = [[NSPasteboard pasteboardWithUniqueName] retain];
+        cf = [board _cfPasteboard];
+        CHECK(cf != NULL, "AppKit exposes its underlying CoreFoundation board");
+        if (cf != NULL) {
+            CFIndex count = CFGetRetainCount(cf);
+            CHECK([board _cfPasteboard] == cf, "successive gets return the same board");
+            CHECK(CFGetRetainCount(cf) == count, "getting the board does not change its retain count");
+            NSPasteboard *other = [NSPasteboard pasteboardWithUniqueName];
+            CHECK([other _cfPasteboard] != NULL && [other _cfPasteboard] != cf, "unique boards have distinct handles");
+        }
+    }
+    if (cf == NULL) {
+        [board release];
+        return;
+    }
+
+    CFStringRef name = CFPasteboardCopyName(cf);
+    CHECK(name != NULL && CFEqual(name, (CFStringRef) board.name),
+          "the handle survives a nested autorelease pool while AppKit owns the board");
+    if (name != NULL)
+        CFRelease(name);
+
+    NSString *flavor = @"org.darling.probe.cf-pasteboard-getter";
+    NSData *fromAppKit = [@"AppKit payload" dataUsingEncoding: NSUTF8StringEncoding];
+    NSData *fromCoreFoundation = [@"CoreFoundation payload" dataUsingEncoding: NSUTF8StringEncoding];
+    [board clearContents];
+    CHECK([board setData: fromAppKit forType: flavor], "writes AppKit test payload");
+    CHECK([cfData(cf, 0, flavor) isEqualToData: fromAppKit], "the borrowed handle reads the AppKit payload");
+    CFIndex before = board.changeCount;
+    CHECK(DarlingPasteboardBeginGeneration(cf) == before + 1, "the borrowed handle replaces the AppKit generation");
+    CHECK(DarlingPasteboardSetData(cf, 41, (CFStringRef) flavor, (CFDataRef) fromCoreFoundation, 0) == kPBSuccess,
+          "writes CoreFoundation test payload");
+    CHECK([[board dataForType: flavor] isEqualToData: fromCoreFoundation], "AppKit reads through the same board");
+    CHECK(board.changeCount == CFPasteboardGetChangeCount(cf), "both interfaces see the same generation");
+    [board release];
+
+    NSPasteboard *stateless = [SubPasteboard new];
+    CHECK([stateless _cfPasteboard] == NULL, "a pasteboard without CoreFoundation state has no handle");
+    [stateless release];
 }
 
 static void testNSToCF(void) {
@@ -300,6 +346,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         testNSToCF();
         testSubclass();
+        testCFPasteboardGetter();
         testCFToNS();
         testItems();
         testPromises();
