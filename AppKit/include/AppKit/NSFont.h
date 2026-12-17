@@ -138,6 +138,7 @@ typedef enum {
 @property(nonatomic, readonly) NSFont *printerFont;
 @property(nonatomic, readonly) NSFont *screenFont;
 - (NSFont *) screenFontWithRenderingMode: (NSFontRenderingMode) mode;
+- (NSFont *) fontWithSize: (CGFloat) fontSize;
 
 @property(nonatomic, readonly) NSRect boundingRectForFont;
 - (NSRect) boundingRectForGlyph: (NSGlyph) glyph;

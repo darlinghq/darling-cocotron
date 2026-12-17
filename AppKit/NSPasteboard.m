@@ -558,7 +558,7 @@ static NSMutableDictionary *uniquePasteboards;
 
 - (NSInteger) clearContents {
     NSPasteboardCFState *state = CF_STATE(self);
-    return state != nil ? (NSInteger) CFPasteboardBeginGeneration(state->cf) : 0;
+    return state != nil ? (NSInteger) DarlingPasteboardBeginGeneration(state->cf) : 0;
 }
 
 // NSPasteboardContentsCurrentHostOnly keeps the contents off Handoff / Universal Clipboard. This
@@ -616,7 +616,7 @@ static NSMutableDictionary *uniquePasteboards;
     if (status == kCFPasteboardSuccess)
         status = [self _writeData: data forType: type owner: owner ofItem: item];
     if (status == kCFPasteboardNotOwner) {
-        if (CFPasteboardBeginGeneration(state->cf) == 0)
+        if (DarlingPasteboardBeginGeneration(state->cf) == 0)
             return kCFPasteboardUnavailable;
         status = CFPasteboardAddItem(state->cf, &item);
         if (status == kCFPasteboardSuccess)
@@ -650,7 +650,7 @@ static NSMutableDictionary *uniquePasteboards;
         [candidates addObject: type];
     for (NSPasteboardType candidate in candidates) {
         CFDataRef data = NULL;
-        CFPasteboardStatus status = CFPasteboardCopyData(state->cf, item, (CFStringRef) candidate, &data);
+        CFPasteboardStatus status = DarlingPasteboardCopyData(state->cf, item, (CFStringRef) candidate, &data);
         if (status == kCFPasteboardSuccess && data != NULL)
             return [(NSData *) data autorelease];
         if (status != kCFPasteboardBadFlavor)
@@ -664,7 +664,7 @@ static NSMutableDictionary *uniquePasteboards;
     type = NSPasteboardCanonicalType(type);
     if (state == nil || data == nil || type == nil)
         return kCFPasteboardInvalid;
-    CFPasteboardStatus status = CFPasteboardSetData(state->cf, item, (CFStringRef) type, (CFDataRef) data,
+    CFPasteboardStatus status = DarlingPasteboardSetData(state->cf, item, (CFStringRef) type, (CFDataRef) data,
                                                     kCFPasteboardFlavorNoFlags);
     if (status != kCFPasteboardSuccess)
         return status;
@@ -1046,7 +1046,7 @@ static NSMutableDictionary *uniquePasteboards;
         CFPasteboardStatus status = CFPasteboardAddItem(state->cf, &identifier);
         if (status == kCFPasteboardNotOwner && firstNew == 0 && i == 0) {
             // Nothing was cleared before: the write replaces the contents, as a write to the flat types does.
-            if (CFPasteboardBeginGeneration(state->cf) == 0)
+            if (DarlingPasteboardBeginGeneration(state->cf) == 0)
                 return NO;
             status = CFPasteboardAddItem(state->cf, &identifier);
         }

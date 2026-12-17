@@ -7,6 +7,7 @@
 #import <AppKit/NSWindow.h>
 #include <pthread.h>
 #import <AppKit/NSPrivateConstants.h>
+#import "NSAccessibilityStorage.h"
 
 NSString *const NSAccessibilityChildrenAttribute =
         @"AXChildren";
@@ -797,6 +798,101 @@ APPKIT_EXPORT id NSAccessibilityEntryPointValueForAttribute(id element, NSString
     if (attribute == nil || ![element respondsToSelector: @selector(accessibilityAttributeValue:)])
         return nil;
     return [element accessibilityAttributeValue: attribute];
+}
+
+@protocol _NSAccessibilitySelectorAllowed
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector;
+@end
+
+@protocol _NSAccessibilityModernPerformActions
+- (BOOL) accessibilityPerformCancel;
+- (BOOL) accessibilityPerformConfirm;
+- (BOOL) accessibilityPerformDecrement;
+- (BOOL) accessibilityPerformDelete;
+- (BOOL) accessibilityPerformIncrement;
+- (BOOL) accessibilityPerformPick;
+- (BOOL) accessibilityPerformPress;
+- (BOOL) accessibilityPerformRaise;
+- (BOOL) accessibilityPerformShowAlternateUI;
+- (BOOL) accessibilityPerformShowDefaultUI;
+- (BOOL) accessibilityPerformShowMenu;
+@end
+
+static BOOL accessibilitySelectorAllowed(id element, SEL selector) {
+    if ([element respondsToSelector: @selector(isAccessibilitySelectorAllowed:)] &&
+        ![(id<_NSAccessibilitySelectorAllowed>)element isAccessibilitySelectorAllowed: selector])
+        return NO;
+    return YES;
+}
+
+static SEL modernActionSelectorForName(NSAccessibilityActionName action) {
+    struct {
+        NSString *const *name;
+        SEL selector;
+    } const actions[] = {
+        {&NSAccessibilityCancelAction, @selector(accessibilityPerformCancel)},
+        {&NSAccessibilityConfirmAction, @selector(accessibilityPerformConfirm)},
+        {&NSAccessibilityDecrementAction, @selector(accessibilityPerformDecrement)},
+        {&NSAccessibilityDeleteAction, @selector(accessibilityPerformDelete)},
+        {&NSAccessibilityIncrementAction, @selector(accessibilityPerformIncrement)},
+        {&NSAccessibilityPickAction, @selector(accessibilityPerformPick)},
+        {&NSAccessibilityPressAction, @selector(accessibilityPerformPress)},
+        {&NSAccessibilityRaiseAction, @selector(accessibilityPerformRaise)},
+        {&NSAccessibilityShowAlternateUIAction, @selector(accessibilityPerformShowAlternateUI)},
+        {&NSAccessibilityShowDefaultUIAction, @selector(accessibilityPerformShowDefaultUI)},
+        {&NSAccessibilityShowMenuAction, @selector(accessibilityPerformShowMenu)},
+    };
+    for (size_t i = 0; i < sizeof(actions) / sizeof(actions[0]); i++) {
+        if ([action isEqualToString: *actions[i].name])
+            return actions[i].selector;
+    }
+    return NULL;
+}
+
+// Test: tests/appkit-accessibility-entry-points.m
+BOOL NSAccessibilityEntryPointIsAttributeSettable(id element, NSAccessibilityAttributeName attribute) {
+    if (element == nil || attribute == nil)
+        return NO;
+    if ([element respondsToSelector: @selector(accessibilityIsAttributeSettable:)]) {
+        if (!accessibilitySelectorAllowed(element, @selector(accessibilityIsAttributeSettable:)))
+            return NO;
+        if ([element accessibilityIsAttributeSettable: attribute])
+            return YES;
+    }
+    SEL setter = _NSAccessibilityModernSetterForAttribute(attribute);
+    if (setter != NULL && [element respondsToSelector: setter] &&
+        accessibilitySelectorAllowed(element, setter))
+        return YES;
+    return NO;
+}
+
+BOOL NSAccessibilityEntryPointIsAttributeSupported(id element, NSAccessibilityAttributeName attribute) {
+    if (element == nil || attribute == nil)
+        return NO;
+    if (![element respondsToSelector: @selector(accessibilityAttributeNames)])
+        return NO;
+    if (!accessibilitySelectorAllowed(element, @selector(accessibilityAttributeNames)))
+        return NO;
+    NSArray *attributes = [element accessibilityAttributeNames];
+    return attributes != nil && [attributes containsObject: attribute];
+}
+
+void NSAccessibilityEntryPointPerformAction(id element, NSAccessibilityActionName action) {
+    if (element == nil || action == nil)
+        return;
+    SEL modernSel = modernActionSelectorForName(action);
+    if (modernSel != NULL && [element respondsToSelector: modernSel]) {
+        if (!accessibilitySelectorAllowed(element, modernSel))
+            return;
+        IMP imp = [element methodForSelector: modernSel];
+        ((BOOL (*)(id, SEL))imp)(element, modernSel);
+        return;
+    }
+    if (![element respondsToSelector: @selector(accessibilityPerformAction:)])
+        return;
+    if (!accessibilitySelectorAllowed(element, @selector(accessibilityPerformAction:)))
+        return;
+    [element accessibilityPerformAction: action];
 }
 
 // An object is ignored when it is not an accessibility element. Objects that only
