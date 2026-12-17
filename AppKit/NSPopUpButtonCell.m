@@ -575,8 +575,6 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 - (void) _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: (NSAttributedString *) oldAttr {
     NSMenuItem *item = [self _displayedItem];
     // With no items the title is the empty string rather than nil.
-    NSAttributedString *oldAttr = [[self attributedTitle] retain];
-
     if (item != nil && [item attributedTitle] != nil)
         [super setAttributedTitle: [item attributedTitle]];
     else
@@ -584,7 +582,6 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     // The size of a pop-up button follows the title it shows.
     if (![oldAttr isEqualToAttributedString: [self attributedTitle]])
         [[self controlView] invalidateIntrinsicContentSize];
-    [oldAttr release];
     // For a redraw of the control
     [(NSControl *) [self controlView] updateCell: self];
 }
