@@ -41,7 +41,8 @@ static NSSplitViewController *makeController(NSSplitViewItem *sidebar, NSSplitVi
 	NSSplitViewController *split = [[[NSSplitViewController alloc] initWithNibName:nil bundle:nil] autorelease];
 	[split addSplitViewItem:sidebar];
 	[split addSplitViewItem:content];
-	NSSplitView *sv = (NSSplitView *) split.view;
+	(void) split.view;
+		NSSplitView *sv = split.splitView;
 	[sv setFrame:NSMakeRect(0, 0, 600, 300)];
 	[sv adjustSubviews];
 	return split;
@@ -56,7 +57,8 @@ int main(void)
 		NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:sidebarController];
 		NSSplitViewItem *content = [NSSplitViewItem splitViewItemWithViewController:contentController];
 		NSSplitViewController *split = makeController(sidebar, content);
-		NSSplitView *sv = split.splitView;
+		(void) split.view;
+	NSSplitView *sv = split.splitView;
 		NSView *sidebarView = [sidebarController.view superview], *contentView = [contentController.view superview];
 		CGFloat t = [sv dividerThickness];
 

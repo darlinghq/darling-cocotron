@@ -431,8 +431,15 @@ static void applySVGTransform(NSString *transformStr) {
     NSGraphicsContext *_savedContext;
     NSUInteger _svgDepth;
     BOOL _contextActive;
+    BOOL _symbolGlyphMode;
 }
 @end
+
+static CGFloat clampUnit(double v) {
+    if (!isfinite(v) || v < 0.0)
+        return 0.0;
+    return v > 1.0 ? 1.0 : (CGFloat) v;
+}
 
 static void applySVGStateAttributes(_NSSVGState *state, NSDictionary *attrs) {
     NSString *fillAttr = [attrs objectForKey: @"fill"];
@@ -452,11 +459,11 @@ static void applySVGStateAttributes(_NSSVGState *state, NSDictionary *attrs) {
         state->_hasStroke = !none;
     }
     if ([attrs objectForKey: @"fill-opacity"] != nil)
-        state->_fillOpacity = [[attrs objectForKey: @"fill-opacity"] doubleValue];
+        state->_fillOpacity = clampUnit([[attrs objectForKey: @"fill-opacity"] doubleValue]);
     if ([attrs objectForKey: @"stroke-opacity"] != nil)
-        state->_strokeOpacity = [[attrs objectForKey: @"stroke-opacity"] doubleValue];
+        state->_strokeOpacity = clampUnit([[attrs objectForKey: @"stroke-opacity"] doubleValue]);
     if ([attrs objectForKey: @"opacity"] != nil)
-        state->_opacity *= [[attrs objectForKey: @"opacity"] doubleValue];
+        state->_opacity *= clampUnit([[attrs objectForKey: @"opacity"] doubleValue]);
     if ([attrs objectForKey: @"stroke-width"] != nil)
         state->_lineWidth = [[attrs objectForKey: @"stroke-width"] doubleValue];
     if ([[attrs objectForKey: @"fill-rule"] isEqualToString: @"evenodd"])
@@ -477,11 +484,12 @@ static void applySVGStateAttributes(_NSSVGState *state, NSDictionary *attrs) {
 
 @implementation _NSSVGParserDelegate
 
-- (instancetype) initWithPointSize: (NSSize) pointSize scale: (CGFloat) scale {
+- (instancetype) initWithPointSize: (NSSize) pointSize scale: (CGFloat) scale symbolGlyphMode: (BOOL) symbolGlyphMode {
     if ((self = [super init])) {
         _stateStack = [[NSMutableArray alloc] initWithObjects: [[[_NSSVGState alloc] init] autorelease], nil];
         _pointSize = pointSize;
         _scale = (isfinite(scale) && scale > 0) ? scale : 1.0;
+        _symbolGlyphMode = symbolGlyphMode;
     }
     return self;
 }
@@ -625,13 +633,22 @@ static void applySVGStateAttributes(_NSSVGState *state, NSDictionary *attrs) {
     }
 
     if (path != nil && ![path isEmpty]) {
+        NSColor *fillColor = nil;
+        CGFloat fillOpacity = 1.0;
         if (state->_hasFill && state->_fillColor != nil) {
+            fillColor = state->_fillColor;
+            fillOpacity = state->_fillOpacity;
+        } else if (_symbolGlyphMode && state->_hasStroke && state->_strokeColor != nil && state->_lineWidth > 0) {
+            fillColor = state->_strokeColor;
+            fillOpacity = state->_strokeOpacity;
+        }
+        if (fillColor != nil) {
             [path setWindingRule: state->_windingRule];
-            CGFloat alpha = [state->_fillColor alphaComponent] * state->_fillOpacity * state->_opacity;
-            [[state->_fillColor colorWithAlphaComponent: alpha] setFill];
+            CGFloat alpha = [fillColor alphaComponent] * fillOpacity * state->_opacity;
+            [[fillColor colorWithAlphaComponent: alpha] setFill];
             [path fill];
         }
-        if (state->_hasStroke && state->_strokeColor != nil && state->_lineWidth > 0) {
+        if (!_symbolGlyphMode && state->_hasStroke && state->_strokeColor != nil && state->_lineWidth > 0) {
             [path setLineWidth: state->_lineWidth];
             [path setLineCapStyle: state->_lineCap];
             [path setLineJoinStyle: state->_lineJoin];
@@ -661,10 +678,12 @@ static void applySVGStateAttributes(_NSSVGState *state, NSDictionary *attrs) {
 
 @end
 
-NSBitmapImageRep *NSRenderSVGData(NSData *svgData, NSSize pointSize, CGFloat scale) {
+static NSBitmapImageRep *renderSVGData(NSData *svgData, NSSize pointSize, CGFloat scale, BOOL symbolGlyphMode) {
     if ([svgData length] == 0)
         return nil;
-    _NSSVGParserDelegate *delegate = [[_NSSVGParserDelegate alloc] initWithPointSize: pointSize scale: scale];
+    _NSSVGParserDelegate *delegate = [[_NSSVGParserDelegate alloc] initWithPointSize: pointSize
+                                                                               scale: scale
+                                                                     symbolGlyphMode: symbolGlyphMode];
     NSXMLParser *parser = [[NSXMLParser alloc] initWithData: svgData];
     [parser setDelegate: delegate];
     BOOL ok = [parser parse];
@@ -672,4 +691,12 @@ NSBitmapImageRep *NSRenderSVGData(NSData *svgData, NSSize pointSize, CGFloat sca
     [parser release];
     [delegate release];
     return rep;
+}
+
+NSBitmapImageRep *NSRenderSVGData(NSData *svgData, NSSize pointSize, CGFloat scale) {
+    return renderSVGData(svgData, pointSize, scale, NO);
+}
+
+NSBitmapImageRep *NSRenderSVGSymbolData(NSData *svgData, NSSize pointSize, CGFloat scale) {
+    return renderSVGData(svgData, pointSize, scale, YES);
 }

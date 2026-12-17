@@ -150,6 +150,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     BOOL _afterDispatchRunQueued;
 
     WaylandWindow *_pointerWindow;
+    WaylandWindow *_pendingCursorMotionWindow; // Nonretained; coalesces motion cursor updates per dispatch pass.
     CGPoint _pointerSurfacePoint;
     uint32_t _pointerEnterSerial;
     NSUInteger _pressedButtons;

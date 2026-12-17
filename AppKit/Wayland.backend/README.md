@@ -34,6 +34,45 @@ with a title bar, windows that cannot become main) are toplevels with `xdg_tople
 neither lists nor centres them, and a popup does not take the keyboard focus. With no mapped window to belong
 to, such a window is an ordinary toplevel.
 
+## Window placement
+
+Wayland lets a client say how big a window is but not where it is, so what an application asks of
+`-setFrame:` and `-setFrameOrigin:` reaches the screen only where the compositor offers a way for it. The backend
+chooses by the globals the compositor advertises, never by the application:
+
+- **KDE's plasma shell** (`org_kde_plasma_shell`, KWin): every toplevel is told where its top left corner is, in the
+  compositor's layout (the displays' origin is the main output's position in it), when it is shown and when the
+  application moves it. A window the application only resizes, or the user moved or resized, is not told again. A
+  window that is fullscreen or maximized is the compositor's to place. The windows of the Window Manager (Carbon and
+  classic programs) use the same mapping. KWin applied a position given before the window was shown, but not one given
+  to a window that is on the screen already (a later move of a shown window did not move it in our tests).
+- **No placement protocol** (GNOME's Mutter, sway and the other wlroots compositors, Weston): a client can only place a
+  surface relative to one of its own. A window that macOS defines as belonging to another window (a child window, also
+  ordered below its owner, a sheet, a drawer, a floating panel or utility window, the floating and utility classes of
+  Carbon, and a window of a classic program, which belongs to the first window the program showed) is a
+  `wl_subsurface` of its owner at the exact offset the application asked for, **if it lies fully inside its owner**. The
+  client draws its frame (a title bar with a close box that also moves the window), the keys of the owner's keyboard
+  focus go to the window that has them, and it stacks above or below its owner or a sibling as ordered. Menus, tool tips
+  and pop-ups stay `xdg_popup`s.
+  - A window that reaches past its owner cannot be attached, because a compositor shows what is attached to a toplevel
+    only inside the toplevel's geometry (sway does this; Mutter and Weston are untested). It stays a toplevel of its
+    own, placed by the compositor and related to its owner (`xdg_toplevel.set_parent`).
+  - A window that is moved or resized past its owner's edge after it was attached, or whose owner gets smaller, becomes
+    such a toplevel (a surface cannot change its role, so it is shown again on a new one). A window that was outside
+    stays a toplevel when it comes inside again. A window with an OpenGL surface keeps the role it has.
+  - **Independent document windows cannot be placed there**: the compositor puts them where it wants, and an
+    application's request for a place is not honoured. A floating window shown before any document window is a toplevel
+    until a document window is shown.
+  - When a classic program's first window is closed, the next one takes its place and the others follow it.
+- A compositor that offers a zone protocol (`ext-zones`, still experimental as `xx-zones`) could place every window; the
+  backend does not use it yet.
+
+Users who need windows at the positions their applications choose on a compositor of the second kind can run the X11
+backend on Xwayland: set `DARLING_APPKIT_BACKEND=x11` (or the `DisplayBackend` preference above) with `DISPLAY`
+pointing at the compositor's Xwayland server, which places X11 windows where they are asked to be. What is lost is what
+only the Wayland backend has: fractional scaling, colour management and HDR, tablets, session restoration of windows
+and xdg-activation. Nothing selects this automatically.
+
 ## What it provides
 
 - Windows: xdg toplevels, resize, hide and show, compositor close, nested popup menus, client or

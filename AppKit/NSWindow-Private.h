@@ -98,6 +98,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSView *) _backgroundView;
 - (void) _fitContentSizeToConstraints;
 - (void) _layoutAndDisplayIfNeeded;
+- (void) _displayViews;
 - (void) _hideMenuViewIfNeeded;
 - (void) _showMenuViewIfNeeded;
 - (void) _updateMenuViewForInvisibleTitlebar;

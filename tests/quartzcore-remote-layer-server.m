@@ -3,6 +3,8 @@
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CAContext.h>
+#import <QuartzCore/CALayerHost.h>
+#import <QuartzCore/CARemoteLayerClient.h>
 #import <QuartzCore/CARemoteLayerServer.h>
 #include <assert.h>
 #include <mach/mach.h>
@@ -10,6 +12,10 @@
 
 @interface CARemoteLayerServer (Test)
 - (instancetype) _init;
+@end
+
+@interface CARemoteLayerClient (Test)
+@property(readonly) CAContext *context;
 @end
 
 int main(void) {
@@ -45,10 +51,20 @@ int main(void) {
         CALayer *layer = [CALayer layer];
         first.layer = layer;
         assert(first.layer == layer && context.layer == layer && second.layer == nil);
+        [context retain];
         [first invalidate];
-        assert(first.clientId == identifier && first.context == context && context.layer == nil);
+        // Invalidation tears the client down: its context is released and no
+        // layer is carried any more, but the client keeps its ID.
+        assert(first.clientId == identifier && first.context == nil && first.layer == nil && context.layer == nil);
         first.layer = layer;
-        assert(first.layer == layer && context.layer == layer);
+        assert(first.layer == nil && context.layer == nil);
+        [context release];
+
+        // +layerWithRemoteClientId: gives a host for a client's ID, also for an ID that was never issued.
+        CALayer *host = [CALayer layerWithRemoteClientId: second.clientId];
+        assert([host isKindOfClass: [CALayerHost class]] && ((CALayerHost *) host).contextId == second.clientId);
+        host = [CALayer layerWithRemoteClientId: 0];
+        assert([host isKindOfClass: [CALayerHost class]] && ((CALayerHost *) host).contextId == 0);
         [first release];
         [second release];
     }

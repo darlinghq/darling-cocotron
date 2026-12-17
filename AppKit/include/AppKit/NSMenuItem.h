@@ -129,4 +129,6 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NSMenuItem (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
 @end
 
+APPKIT_EXPORT NSUserInterfaceItemIdentifier const NSMenuItemImportFromDeviceIdentifier;
+
 NS_ASSUME_NONNULL_END
