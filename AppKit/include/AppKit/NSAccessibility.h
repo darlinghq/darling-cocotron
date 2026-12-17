@@ -59,6 +59,8 @@ APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalC
 - (NSString *) accessibilityActionDescription: (NSString *) action;
 - (void) accessibilityPerformAction: (NSString *) action;
 - (BOOL) accessibilityIsIgnored;
+// The element of the application that has the keyboard focus for accessibility, NSApplication's answer to it.
+- accessibilityFocusedUIElement;
 @end
 
 // There is no accessibility server: overrides aren't kept.
