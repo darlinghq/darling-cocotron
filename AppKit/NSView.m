@@ -5310,21 +5310,32 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 }
 
 // The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
+// Each edge inherits the superview's inset for that edge, reduced by how far the view's frame lies inside the
+// superview's edge; a view that reaches or passes the edge inherits the whole inset. The overflow of a view past
+// the superview adds nothing, and the size of the view does not cap the inset.
+static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInside) {
+    if (parentInset <= 0)
+        return 0;
+    return MAX(0, parentInset - MAX(0, distanceInside));
+}
+
 - (NSEdgeInsets) _safeAreaInsetsFromSuperview {
     NSView *superview = [self superview];
     if (superview == nil)
         return NSEdgeInsetsMake(0, 0, 0, 0);
 
-    NSRect bounds = [self bounds];
-    NSRect safe = [self convertRect: [superview safeAreaRect] fromView: superview];
-    CGFloat left = MIN(MAX(NSMinX(safe) - NSMinX(bounds), 0), NSWidth(bounds));
-    CGFloat right = MIN(MAX(NSMaxX(bounds) - NSMaxX(safe), 0), NSWidth(bounds));
-    CGFloat low = MIN(MAX(NSMinY(safe) - NSMinY(bounds), 0), NSHeight(bounds));
-    CGFloat high = MIN(MAX(NSMaxY(bounds) - NSMaxY(safe), 0), NSHeight(bounds));
-    // The top of a flipped view is at its low y end.
-    if ([self isFlipped])
-        return NSEdgeInsetsMake(low, left, high, right);
-    return NSEdgeInsetsMake(high, left, low, right);
+    NSEdgeInsets parentInsets = [superview safeAreaInsets];
+    NSRect frame = [superview convertRect: [self bounds] fromView: self];
+    NSRect superBounds = [superview bounds];
+    BOOL superFlipped = [superview isFlipped];
+
+    CGFloat left = inheritedSafeAreaInset(parentInsets.left, NSMinX(frame) - NSMinX(superBounds));
+    CGFloat right = inheritedSafeAreaInset(parentInsets.right, NSMaxX(superBounds) - NSMaxX(frame));
+    CGFloat top = inheritedSafeAreaInset(parentInsets.top,
+            superFlipped ? NSMinY(frame) - NSMinY(superBounds) : NSMaxY(superBounds) - NSMaxY(frame));
+    CGFloat bottom = inheritedSafeAreaInset(parentInsets.bottom,
+            superFlipped ? NSMaxY(superBounds) - NSMaxY(frame) : NSMinY(frame) - NSMinY(superBounds));
+    return NSEdgeInsetsMake(top, left, bottom, right);
 }
 
 // The documentation: the insets "reflect the superview's safe area plus any additional insets you specify". A window
