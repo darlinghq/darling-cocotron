@@ -1407,6 +1407,29 @@ CGPoint CGSCurrentInputPointerPosition(void)
 	return [_CGSConnectionForID(CGSMainConnectionID()) mouseLocation];
 }
 
+CGError CGSGetCurrentCursorLocation(CGSConnectionID connId, CGPoint* outLocation)
+{
+	if (!outLocation)
+		return kCGErrorIllegalArgument;
+
+	CGSConnection* connection;
+	@synchronized (g_connections)
+	{
+		connection = [[g_connections objectForKey: [NSNumber numberWithInt: connId]] retain];
+	}
+	if (!connection)
+		return kCGErrorInvalidConnection;
+
+	CGPoint point = [connection mouseLocation];
+	[connection release];
+	// Wayland uses this sentinel until it has received a pointer location.
+	if (point.x == CGFLOAT_MAX && point.y == CGFLOAT_MAX)
+		return kCGErrorCannotComplete;
+
+	*outLocation = point;
+	return kCGErrorSuccess;
+}
+
 static CGError getWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindow** out)
 {
 	CGSConnection* c = _CGSConnectionForID(cid);
