@@ -106,18 +106,18 @@ int main(void)
 
         NSView *partialOverlap = [[[NSView alloc] initWithFrame: NSMakeRect(-10, 95, 25, 20)] autorelease];
         [insetParent addSubview: partialOverlap];
-        expect(insetsAre([partialOverlap safeAreaInsets], 5, 15, 0, 0),
-               "inset(100x100) -> partial corner overflow (-10,95,25x20) inherits (5,15,0,0)");
+        expect(insetsAre([partialOverlap safeAreaInsets], 10, 20, 0, 0),
+               "inset(100x100) -> partial corner overflow (-10,95,25x20) inherits (10,20,0,0)");
 
         NSView *outsideChild = [[[NSView alloc] initWithFrame: NSMakeRect(0, 110, 100, 20)] autorelease];
         [insetParent addSubview: outsideChild];
-        expect(insetsAre([outsideChild safeAreaInsets], 0, 0, 0, 0),
-               "inset(100x100) -> non-overlapping child(0,110,100x20) has zero safeAreaInsets");
+        expect(insetsAre([outsideChild safeAreaInsets], 10, 20, 0, 15),
+               "inset(100x100) -> non-overlapping child(0,110,100x20) inherits (10,20,0,15)");
 
         NSView *edgeTouchingChild = [[[NSView alloc] initWithFrame: NSMakeRect(0, 100, 100, 20)] autorelease];
         [insetParent addSubview: edgeTouchingChild];
-        expect(insetsAre([edgeTouchingChild safeAreaInsets], 0, 0, 0, 0),
-               "inset(100x100) -> edge-touching child(0,100,100x20) has zero safeAreaInsets");
+        expect(insetsAre([edgeTouchingChild safeAreaInsets], 10, 20, 0, 15),
+               "inset(100x100) -> edge-touching child(0,100,100x20) inherits (10,20,0,15)");
 
         // Multi-level overflow and scrolled (non-zero bounds origin) superview.
         NSView *grandchildOverflow = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 130)] autorelease];
@@ -138,15 +138,15 @@ int main(void)
         [overlappingInsetsParent setAdditionalSafeAreaInsets: NSEdgeInsetsMake(60, 0, 60, 0)];
         NSView *bottomHalfChild = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 50)] autorelease];
         [overlappingInsetsParent addSubview: bottomHalfChild];
-        expect(insetsAre([bottomHalfChild safeAreaInsets], 10, 0, 50, 0),
-               "exhausted vertical parent insets (60,0,60,0) -> child(0,0,100x50) gets (10,0,50,0)");
+        expect(insetsAre([bottomHalfChild safeAreaInsets], 10, 0, 60, 0),
+               "exhausted vertical parent insets (60,0,60,0) -> child(0,0,100x50) gets (10,0,60,0)");
 
         // Collapsed zero-height frame with non-empty bounds has no overlap area.
         NSView *collapsedFrameChild = [[[NSView alloc] initWithFrame: NSMakeRect(0, 50, 100, 0)] autorelease];
         [collapsedFrameChild setBoundsSize: NSMakeSize(100, 100)];
         [insetParent addSubview: collapsedFrameChild];
-        expect(insetsAre([collapsedFrameChild safeAreaInsets], 0, 0, 0, 0),
-               "zero-height frame with non-empty bounds gets zero safeAreaInsets");
+        expect(insetsAre([collapsedFrameChild safeAreaInsets], 0, 20, 0, 15),
+               "zero-height frame with non-empty bounds (0,50,100x0) gets (0,20,0,15)");
     }
     if (failures == 0) {
         printf("ALL PASSED\n");

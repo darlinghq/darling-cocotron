@@ -5304,55 +5304,32 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
 }
 
-static CGFloat safeAreaStripOverlap(NSView *view, NSView *superview, NSRect bounds, NSRect strip, BOOL horizontal) {
-    NSRect overlap = NSIntersectionRect(bounds, [view convertRect: strip fromView: superview]);
-    if (NSIsEmptyRect(overlap))
+// The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
+// Each edge inherits the superview's inset for that edge, reduced by how far the view's frame lies inside the
+// superview's edge; a view that reaches or passes the edge inherits the whole inset. The overflow of a view past
+// the superview adds nothing, and the size of the view does not cap the inset.
+static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInside) {
+    if (parentInset <= 0)
         return 0;
-    return horizontal ? NSWidth(overlap) : NSHeight(overlap);
+    return MAX(0, parentInset - MAX(0, distanceInside));
 }
 
-// The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
 - (NSEdgeInsets) _safeAreaInsetsFromSuperview {
     NSView *superview = [self superview];
     if (superview == nil)
         return NSEdgeInsetsMake(0, 0, 0, 0);
 
     NSEdgeInsets parentInsets = [superview safeAreaInsets];
-    if (parentInsets.top <= 0 && parentInsets.left <= 0 &&
-        parentInsets.bottom <= 0 && parentInsets.right <= 0)
-        return NSEdgeInsetsMake(0, 0, 0, 0);
-
-    NSRect bounds = [self bounds];
+    NSRect frame = [superview convertRect: [self bounds] fromView: self];
     NSRect superBounds = [superview bounds];
-    if (NSIsEmptyRect(bounds) || NSIsEmptyRect(superBounds))
-        return NSEdgeInsetsMake(0, 0, 0, 0);
-
-    CGFloat w = NSWidth(superBounds);
-    CGFloat h = NSHeight(superBounds);
-    CGFloat leftInset = parentInsets.left > 0 ? MIN(parentInsets.left, w) : 0;
-    CGFloat rightInset = parentInsets.right > 0 ? MIN(parentInsets.right, w) : 0;
-    CGFloat topInset = parentInsets.top > 0 ? MIN(parentInsets.top, h) : 0;
-    CGFloat bottomInset = parentInsets.bottom > 0 ? MIN(parentInsets.bottom, h) : 0;
     BOOL superFlipped = [superview isFlipped];
 
-    CGFloat left = leftInset > 0
-                           ? safeAreaStripOverlap(self, superview, bounds,
-                                                  NSMakeRect(NSMinX(superBounds), NSMinY(superBounds), leftInset, h), YES)
-                           : 0;
-    CGFloat right = rightInset > 0
-                            ? safeAreaStripOverlap(self, superview, bounds,
-                                                   NSMakeRect(NSMaxX(superBounds) - rightInset, NSMinY(superBounds), rightInset, h), YES)
-                            : 0;
-    CGFloat topY = superFlipped ? NSMinY(superBounds) : NSMaxY(superBounds) - topInset;
-    CGFloat top = topInset > 0
-                          ? safeAreaStripOverlap(self, superview, bounds,
-                                                 NSMakeRect(NSMinX(superBounds), topY, w, topInset), NO)
-                          : 0;
-    CGFloat bottomY = superFlipped ? NSMaxY(superBounds) - bottomInset : NSMinY(superBounds);
-    CGFloat bottom = bottomInset > 0
-                             ? safeAreaStripOverlap(self, superview, bounds,
-                                                    NSMakeRect(NSMinX(superBounds), bottomY, w, bottomInset), NO)
-                             : 0;
+    CGFloat left = inheritedSafeAreaInset(parentInsets.left, NSMinX(frame) - NSMinX(superBounds));
+    CGFloat right = inheritedSafeAreaInset(parentInsets.right, NSMaxX(superBounds) - NSMaxX(frame));
+    CGFloat top = inheritedSafeAreaInset(parentInsets.top,
+            superFlipped ? NSMinY(frame) - NSMinY(superBounds) : NSMaxY(superBounds) - NSMaxY(frame));
+    CGFloat bottom = inheritedSafeAreaInset(parentInsets.bottom,
+            superFlipped ? NSMaxY(superBounds) - NSMaxY(frame) : NSMinY(frame) - NSMinY(superBounds));
     return NSEdgeInsetsMake(top, left, bottom, right);
 }
 
