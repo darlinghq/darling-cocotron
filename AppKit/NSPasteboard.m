@@ -542,6 +542,12 @@ static NSMutableDictionary *uniquePasteboards;
     return state != nil ? state->name : nil;
 }
 
+- (CFPasteboardRef) _cfPasteboard CF_RETURNS_NOT_RETAINED {
+    // The state owns the board for the lifetime of this NSPasteboard.
+    NSPasteboardCFState *state = CF_STATE(self);
+    return state != nil ? state->cf : NULL;
+}
+
 - (NSInteger) changeCount {
     NSPasteboardCFState *state = CF_STATE(self);
     return state != nil ? (NSInteger) CFPasteboardGetChangeCount(state->cf) : 0;
