@@ -389,6 +389,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super removeObserver: observer forKeyPath: keyPath];
 }
 
+- (void) removeObserver: (NSObject *) observer
+             forKeyPath: (NSString *) keyPath
+                context: (void *) context
+{
+    [super removeObserver: observer forKeyPath: keyPath context: context];
+    [_observedKeys removeObject: keyPath];
+}
+
 #pragma mark Core Data support
 
 - (NSManagedObjectContext *) managedObjectContext {
