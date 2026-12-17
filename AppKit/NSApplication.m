@@ -303,6 +303,13 @@ static NSInteger cachedLayoutDirection = -1;
     [self sharedApplication];
 }
 
+// The element that has the accessibility focus: the first responder of the key window, or the window itself when it has none,
+// and nothing without a key window. Test: tests/appkit-accessibility-focused-element.m.
+- accessibilityFocusedUIElement {
+    NSWindow *window = [self keyWindow];
+    return [window firstResponder] ?: window;
+}
+
 + (NSApplication *) sharedApplication {
     if (NSApp == nil) {
         [[self alloc] init]; // NSApp must be nil inside init
