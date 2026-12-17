@@ -106,6 +106,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
     if (coder.allowsKeyedCoding) {
         [coder encodeObject: _cell forKey: @"NSCell"];
+        if (_cell == nil)
+            [coder encodeBool: !NS_EXTRA(NSControl, self)->_celllessDisabled
+                       forKey: @"NSEnabled"];
         [coder encodeInteger: _aux.tag forKey: @"NSTag"];
         [coder encodeObject: _aux.target forKey: @"NSControlTarget"];
         if (_aux.action != NULL) {
@@ -140,6 +143,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (sel)
             [_aux setAction: sel];
         [_aux setTarget: [keyed decodeObjectForKey: @"NSControlTarget"]];
+        if (_cell == nil && [keyed containsValueForKey: @"NSEnabled"])
+            NS_EXTRA(NSControl, self)->_celllessDisabled =
+                    ![keyed decodeBoolForKey: @"NSEnabled"];
     } else {
         NSInteger version = [coder versionForClassName: @"NSControl"];
 
@@ -277,7 +283,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (BOOL) isEnabled {
-    return [_cell isEnabled];
+    if (_cell != nil)
+        return [_cell isEnabled];
+    return !NS_EXTRA(NSControl, self)->_celllessDisabled;
 }
 
 - (BOOL) isHighlighted {
@@ -423,6 +431,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) setEnabled: (BOOL) flag {
+    NS_EXTRA(NSControl, self)->_celllessDisabled = !flag;
     [_cell setEnabled: flag];
     [self setNeedsDisplay: YES];
 }

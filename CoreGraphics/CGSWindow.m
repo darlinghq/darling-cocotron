@@ -416,6 +416,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGSErrorSuccess;
 }
 
+- (CGError) setOwnerWindow: (CGSWindowID) owner {
+    return kCGErrorNotImplemented;
+}
+
 @synthesize level = _level;
 
 - (CGError) setLevel: (CGWindowLevel) level {
@@ -981,6 +985,19 @@ CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleF
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window setStyle: styleFlags];
+    [window release];
+    return error;
+}
+
+CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)
+{
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    if (connection == nil)
+        return kCGErrorInvalidConnection;
+    CGSWindow *window = [[connection windowForId: wid] retain];
+    if (window == nil)
+        return kCGErrorIllegalArgument;
+    CGError error = [window setOwnerWindow: owner];
     [window release];
     return error;
 }

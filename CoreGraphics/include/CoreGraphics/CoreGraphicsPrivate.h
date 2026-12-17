@@ -136,6 +136,9 @@ enum {
 	kCGSWindowStyleUnmanaged = 1 << 8,    // the window system neither places nor decorates it
 };
 extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags);
+// Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
+// ordered in, or at once for a window that is shown and can be attached to the new owner.
+extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
 
 // What the window system tells about the windows, on the thread that runs the main run loop.
 // kCGSWindowEventBounds: the window's content rectangle in global coordinates (y down) changed.
@@ -940,6 +943,8 @@ extern void CGContextResetState(CGContextRef context);
 // Whether the path is one a renderer may draw by a shape fast path; Darling
 // answers false for every path (always safe).
 extern bool CGPathIsPrimitive(CGPathRef path);
+
+extern bool CGImageHasAlpha(CGImageRef image);
 
 __END_DECLS
 

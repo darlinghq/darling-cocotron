@@ -1419,6 +1419,13 @@ static void restoreAllDisplayModes(void) {
     [ids release];
 }
 
+// Puts every display back into the mode it had before this process changed it (the mode the user
+// configured). Nothing changes for a process that has not switched a display's mode.
+void CGRestorePermanentDisplayConfiguration(void) {
+    initDisplayState();
+    restoreAllDisplayModes();
+}
+
 // The mode must be one the display lists (as the dictionaries the legacy
 // calls return are). Switching to the mode the display is already in
 // succeeds; any other is left to the display backend, which reports whether

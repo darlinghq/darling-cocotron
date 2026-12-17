@@ -438,7 +438,10 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     title = [title copy];
     [NS_EXTRA(NSMenuItem, self)->_atitle autorelease];
     NS_EXTRA(NSMenuItem, self)->_atitle = title;
-    [self setTitle: [title string]];
+    if (title != nil)
+        [self setTitle: [title string] ?: @""];
+    else
+        [_menu itemChanged: self];
 }
 
 - (void) setTitleWithMnemonic: (NSString *) mnemonic {
