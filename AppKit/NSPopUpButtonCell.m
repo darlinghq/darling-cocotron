@@ -36,6 +36,11 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 - (NSRect) _aquaBezelArtworkRectForFrame: (NSRect) frame inView: (NSView *) controlView;
 @end
 
+@interface NSButtonCell (AttributedTitleHelper)
+- (BOOL) _hasPlainTextTitle;
+- (NSAttributedString *) _attributedTitleForString: (NSString *) title;
+@end
+
 @implementation NSPopUpButtonCell
 
 - (instancetype) init {
@@ -148,14 +153,47 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) setUsesItemFromMenu: (BOOL) flag {
+    NSAttributedString *oldAttr = [[self attributedTitle] retain];
     NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = flag;
-    [self synchronizeTitleAndSelectedItem];
+    [self _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: oldAttr];
+    [oldAttr release];
 }
 
 - (void) setMenuItem: (NSMenuItem *) item {
+    NSAttributedString *oldAttr = [[self attributedTitle] retain];
     [super setMenuItem: item];
     if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu)
-        [self synchronizeTitleAndSelectedItem];
+        [self _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: oldAttr];
+    [oldAttr release];
+}
+
+- (BOOL) _hasPlainTextTitle {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu) {
+        NSMenuItem *item = [super menuItem];
+        return item == nil || [item attributedTitle] == nil;
+    }
+    return [super _hasPlainTextTitle];
+}
+
+- (NSString *) title {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu) {
+        NSMenuItem *item = [super menuItem];
+        if (item == nil)
+            return @"";
+        return [item attributedTitle] != nil ? [[item attributedTitle] string] : ([item title] ?: @"");
+    }
+    return [super title];
+}
+
+- (NSAttributedString *) attributedTitle {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu) {
+        NSMenuItem *item = [super menuItem];
+        if (item == nil)
+            return [self _attributedTitleForString: @""];
+        NSAttributedString *attr = [item attributedTitle];
+        return attr != nil ? attr : [self _attributedTitleForString: [item title] ?: @""];
+    }
+    return [super attributedTitle];
 }
 
 // The cell's menu item is the item it shows.
@@ -534,11 +572,9 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
         [[_menu itemAtIndex: index] setState: state];
 }
 
-- (void) synchronizeTitleAndSelectedItem {
+- (void) _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: (NSAttributedString *) oldAttr {
     NSMenuItem *item = [self _displayedItem];
     // With no items the title is the empty string rather than nil.
-    NSAttributedString *oldAttr = [[self attributedTitle] retain];
-
     if (item != nil && [item attributedTitle] != nil)
         [super setAttributedTitle: [item attributedTitle]];
     else
@@ -546,9 +582,14 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     // The size of a pop-up button follows the title it shows.
     if (![oldAttr isEqualToAttributedString: [self attributedTitle]])
         [[self controlView] invalidateIntrinsicContentSize];
-    [oldAttr release];
     // For a redraw of the control
     [(NSControl *) [self controlView] updateCell: self];
+}
+
+- (void) synchronizeTitleAndSelectedItem {
+    NSAttributedString *oldAttr = [[self attributedTitle] retain];
+    [self _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: oldAttr];
+    [oldAttr release];
 }
 
 - (NSImage *) arrowImage {
