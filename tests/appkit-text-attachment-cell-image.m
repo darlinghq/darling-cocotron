@@ -172,7 +172,7 @@ int main(void)
             NSImage *img = makeSolidImage(16, 16, 0, 0, 255, 255, NO);
             NSTextAttachment *att = [[[NSTextAttachment alloc] initWithData: nil ofType: nil] autorelease];
             [att setImage: img];
-            [att setBounds: NSMakeRect(0, -3, 12, 10)];
+            [att setBounds: CGRectMake(0, -3, 12, 10)];
             NSTextAttachmentCell *cell = (NSTextAttachmentCell *) [att attachmentCell];
             NSSize sz = [cell cellSize];
             NSPoint bo = [cell cellBaselineOffset];
@@ -181,7 +181,7 @@ int main(void)
             expect(fabs(bo.x - 0) < 0.5 && fabs(bo.y - (-3)) < 0.5,
                    "case 3: cellBaselineOffset uses attachment.bounds.origin");
 
-            [att setBounds: NSMakeRect(0, -2, 0, 0)];
+            [att setBounds: CGRectMake(0, -2, 0, 0)];
             sz = [cell cellSize];
             bo = [cell cellBaselineOffset];
             expect(fabs(sz.width - 16) < 0.5 && fabs(sz.height - 16) < 0.5,
@@ -189,12 +189,12 @@ int main(void)
             expect(fabs(bo.y - (-2)) < 0.5,
                    "case 3b: zero bounds size keeps attachment.bounds.origin baseline offset");
 
-            [att setBounds: NSMakeRect(0, 0, 16, -5)];
+            [att setBounds: CGRectMake(0, 0, 16, -5)];
             sz = [cell cellSize];
             expect(fabs(sz.width - 16) < 0.5 && fabs(sz.height - 16) < 0.5,
                    "case 3c: partially negative bounds falls back to image size");
 
-            [att setBounds: NSMakeRect(0, 0, 16, 0)];
+            [att setBounds: CGRectMake(0, 0, 16, 0)];
             sz = [cell cellSize];
             expect(fabs(sz.width - 16) < 0.5 && fabs(sz.height - 16) < 0.5,
                    "case 3d: zero-height bounds falls back to image size");
