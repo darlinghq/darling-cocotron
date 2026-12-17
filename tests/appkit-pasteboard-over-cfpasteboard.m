@@ -26,15 +26,15 @@ extern CFPasteboardRef CFPasteboardCreate(CFAllocatorRef allocator, CFStringRef 
 extern CFPasteboardRef CFPasteboardCreateUnique(CFAllocatorRef allocator);
 extern CFStringRef CFPasteboardCopyName(CFPasteboardRef pasteboard);
 extern CFIndex CFPasteboardGetChangeCount(CFPasteboardRef pasteboard);
-extern CFIndex CFPasteboardBeginGeneration(CFPasteboardRef pasteboard);
+extern CFIndex DarlingPasteboardBeginGeneration(CFPasteboardRef pasteboard);
 extern CFPasteboardStatus CFPasteboardGetItemCount(CFPasteboardRef pasteboard, CFIndex *count);
 extern CFPasteboardStatus CFPasteboardGetItemAtIndex(CFPasteboardRef pasteboard, CFIndex index, CFPasteboardItemID *item);
 extern CFPasteboardStatus CFPasteboardAddItem(CFPasteboardRef pasteboard, CFPasteboardItemID *item);
 extern CFPasteboardStatus CFPasteboardCopyFlavorsForItem(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFArrayRef *flavors);
 extern CFPasteboardStatus CFPasteboardGetDataFlags(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFStringRef flavor, uint32_t *flags);
 extern Boolean CFPasteboardIsDataPromised(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFStringRef flavor);
-extern CFPasteboardStatus CFPasteboardCopyData(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFStringRef flavor, CFDataRef *data);
-extern CFPasteboardStatus CFPasteboardSetData(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFStringRef flavor, CFDataRef data, uint32_t flags);
+extern CFPasteboardStatus DarlingPasteboardCopyData(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFStringRef flavor, CFDataRef *data);
+extern CFPasteboardStatus DarlingPasteboardSetData(CFPasteboardRef pasteboard, CFPasteboardItemID item, CFStringRef flavor, CFDataRef data, uint32_t flags);
 
 static int failures;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL: %s (line %d)\n", msg, __LINE__); failures++; } } while (0)
@@ -63,7 +63,7 @@ static NSData *cfData(CFPasteboardRef cf, CFIndex index, NSString *type) {
     CFDataRef data = NULL;
     if (CFPasteboardGetItemAtIndex(cf, index, &item) != kPBSuccess)
         return nil;
-    if (CFPasteboardCopyData(cf, item, (CFStringRef) type, &data) != kPBSuccess || data == NULL)
+    if (DarlingPasteboardCopyData(cf, item, (CFStringRef) type, &data) != kPBSuccess || data == NULL)
         return nil;
     return [(NSData *) data autorelease];
 }
@@ -163,12 +163,12 @@ static void testCFToNS(void) {
     CHECK([[ns name] isEqualToString: name], "same name");
     CHECK([NSPasteboard pasteboardWithName: name] == ns, "one object per name");
 
-    CFIndex count = CFPasteboardBeginGeneration(cf);
+    CFIndex count = DarlingPasteboardBeginGeneration(cf);
     CHECK(count > 0 && [ns changeCount] == count, "NSPasteboard sees the CF change count");
     CFPasteboardItemID item;
     CHECK(CFPasteboardAddItem(cf, &item) == kPBSuccess, "add item");
     CFDataRef data = (CFDataRef) [@"from carbon" dataUsingEncoding: NSUTF8StringEncoding];
-    CHECK(CFPasteboardSetData(cf, item, CFSTR("public.utf8-plain-text"), data, 0) == kPBSuccess, "set");
+    CHECK(DarlingPasteboardSetData(cf, item, CFSTR("public.utf8-plain-text"), data, 0) == kPBSuccess, "set");
     CHECK([[ns types] containsObject: NSPasteboardTypeString] && [[ns types] containsObject: NSStringPboardType], "types, both spellings");
     CHECK([[ns stringForType: NSPasteboardTypeString] isEqualToString: @"from carbon"], "NSPasteboard reads what CF wrote");
     CHECK([[ns pasteboardItems] count] == 1, "one item");
