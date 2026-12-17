@@ -133,6 +133,41 @@ int main(void)
 	  CHECK(p[2] > 200 && p[0] < 60 && p[1] < 60, "foreground-coloured underline %d %d %d, expected blue", p[0], p[1], p[2]); }
 	CGContextRelease(c); CFRelease(keep);
 
+	/* kCTUnderlineColorAttributeName sets underline colour, takes precedence over NSUnderlineColor, and invalid values fall back. */
+	{
+		long one = 1;
+		CFNumberRef styleNum = CFNumberCreate(NULL, kCFNumberLongType, &one);
+		const struct {
+			const char *label;
+			CFTypeRef ctColor;
+			CFTypeRef nsColor;
+			int expectRed;
+		} cases[] = {
+			{ "kCTUnderlineColor", red, NULL, 1 },
+			{ "kCTUnderlineColor overrides NSUnderlineColor", red, blue, 1 },
+			{ "invalid kCTUnderlineColor fallback", CFSTR("not-a-color"), blue, 0 },
+		};
+		for (int i = 0; i < (int)(sizeof(cases) / sizeof(cases[0])); i++) {
+			c = bitmap();
+			CFMutableDictionaryRef attrs = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+			CFDictionarySetValue(attrs, kCTFontAttributeName, font);
+			CFDictionarySetValue(attrs, kCTUnderlineStyleAttributeName, styleNum);
+			if (cases[i].ctColor) CFDictionarySetValue(attrs, kCTUnderlineColorAttributeName, cases[i].ctColor);
+			if (cases[i].nsColor) CFDictionarySetValue(attrs, CFSTR("NSUnderlineColor"), cases[i].nsColor);
+			CFAttributedStringRef astr = CFAttributedStringCreate(NULL, CFSTR("HHHH"), attrs);
+			CTLineRef line = CTLineCreateWithAttributedString(astr);
+			CTRunRef ctRun = (CTRunRef)CFArrayGetValueAtIndex(CTLineGetGlyphRuns(line), 0);
+			CTRunDrawDecorations(ctRun, c, CFRangeMake(0, 0));
+			const unsigned char *p = pixel(c, LeftX + (int)width / 2, BaselineY + (int)pos);
+			if (cases[i].expectRed)
+				CHECK(p[0] > 200 && p[1] < 60 && p[2] < 60, "%s: %d %d %d, expected red", cases[i].label, p[0], p[1], p[2]);
+			else
+				CHECK(p[2] > 200 && p[0] < 60 && p[1] < 60, "%s: %d %d %d, expected blue", cases[i].label, p[0], p[1], p[2]);
+			CFRelease(line); CFRelease(astr); CFRelease(attrs); CGContextRelease(c);
+		}
+		CFRelease(styleNum);
+	}
+
 	/* The context colour is used when the run asks for it (as CTRunDraw does), not the run's blue. */
 	c = bitmap();
 	CGContextSetRGBFillColor(c, 1, 0, 0, 1);
