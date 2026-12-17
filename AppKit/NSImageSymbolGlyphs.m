@@ -699,38 +699,6 @@ static void drawBoltHorizontal(NSRect box, CGFloat line) {
     [polyline(box, line, bolt, 6, YES) fill];
 }
 
-static void drawArrowRightToLine(NSRect box, CGFloat line) {
-    strokeLine(box, line, 0.05, 0.5, 0.72, 0.5);
-    arrowHead(box, line, 0.72, 0.5, 1, 0, 0.24);
-    strokeLine(box, line, 0.92, 0.12, 0.92, 0.88);
-}
-
-static void drawArrowUpToLine(NSRect box, CGFloat line) {
-    strokeLine(box, line, 0.5, 0.05, 0.5, 0.72);
-    arrowHead(box, line, 0.5, 0.72, 0, 1, 0.24);
-    strokeLine(box, line, 0.12, 0.92, 0.88, 0.92);
-}
-
-static void drawFrameStep(NSRect box, CGFloat line, int direction) {
-    CGFloat barX = direction > 0 ? 0.84 : 0.16;
-    CGFloat baseX = direction > 0 ? 0.14 : 0.86;
-    CGFloat tipX = direction > 0 ? 0.70 : 0.30;
-    const CGFloat tri[3][2] = {{baseX, 0.16}, {baseX, 0.84}, {tipX, 0.5}};
-    [polyline(box, line, tri, 3, YES) fill];
-    strokeLine(box, line, barX, 0.16, barX, 0.84);
-}
-static void drawBackwardFrame(NSRect box, CGFloat line) { drawFrameStep(box, line, -1); }
-static void drawForwardFrame(NSRect box, CGFloat line) { drawFrameStep(box, line, 1); }
-
-static void drawCalendar(NSRect box, CGFloat line) {
-    strokeBox(part(box, 0.05, 0.05, 0.95, 0.88), line);
-    strokeLine(box, line, 0.05, 0.66, 0.95, 0.66);
-    strokeLine(box, line, 0.30, 0.80, 0.30, 0.98);
-    strokeLine(box, line, 0.70, 0.80, 0.70, 0.98);
-    [NSBezierPath fillRect: part(box, 0.24, 0.24, 0.42, 0.42)];
-    [NSBezierPath fillRect: part(box, 0.58, 0.24, 0.76, 0.42)];
-}
-
 static void drawCircleRectDashed(NSRect box, CGFloat line) {
     CGFloat dash[] = { line * 1.5, line * 1.5 };
     NSRect rect = part(box, 0.18, 0.10, 0.95, 0.76);
@@ -747,17 +715,6 @@ static void drawCurlyBraces(NSRect box, CGFloat line) {
     [polyline(box, line, left, 7, NO) stroke];
     [polyline(box, line, right, 7, NO) stroke];
 }
-
-static void drawIndent(NSRect box, CGFloat line, int direction) {
-    strokeLine(box, line, 0.05, 0.84, 0.95, 0.84);
-    strokeLine(box, line, 0.42, 0.62, 0.95, 0.62);
-    strokeLine(box, line, 0.42, 0.38, 0.95, 0.38);
-    strokeLine(box, line, 0.05, 0.16, 0.95, 0.16);
-    strokeLine(box, line, 0.05, 0.50, 0.32, 0.50);
-    arrowHead(box, line, direction > 0 ? 0.32 : 0.05, 0.50, direction, 0, 0.14);
-}
-static void drawDecreaseIndent(NSRect box, CGFloat line) { drawIndent(box, line, -1); }
-static void drawIncreaseIndent(NSRect box, CGFloat line) { drawIndent(box, line, 1); }
 
 static void drawEscape(NSRect box, CGFloat line) {
     NSRect circle = squareOf(part(box, 0.12, 0.10, 0.92, 0.90));
@@ -784,12 +741,6 @@ static void drawMinusSlashPlus(NSRect box, CGFloat line) {
     strokeLine(box, line, 0.22, 0.12, 0.78, 0.88);
     strokeLine(box, line, 0.64, 0.22, 0.92, 0.22);
     strokeLine(box, line, 0.78, 0.08, 0.78, 0.36);
-}
-
-static void drawPuzzleExtension(NSRect box, CGFloat line) {
-    strokeBox(part(box, 0.08, 0.08, 0.74, 0.74), line);
-    strokeOval(part(box, 0.30, 0.72, 0.52, 0.94), line);
-    strokeOval(part(box, 0.72, 0.30, 0.94, 0.52), line);
 }
 
 static void drawRectTwoSwap(NSRect box, CGFloat line) {
@@ -821,15 +772,6 @@ static void drawOverlapDashed(NSRect box, CGFloat line) {
     [path setLineWidth: line];
     [path setLineDash: dash count: 2 phase: 0];
     [path stroke];
-}
-
-static void drawShuffle(NSRect box, CGFloat line) {
-    static const CGFloat up[4][2] = {{0.04, 0.28}, {0.34, 0.28}, {0.66, 0.72}, {0.94, 0.72}};
-    static const CGFloat dn[4][2] = {{0.04, 0.72}, {0.34, 0.72}, {0.66, 0.28}, {0.94, 0.28}};
-    [polyline(box, line, up, 4, NO) stroke];
-    [polyline(box, line, dn, 4, NO) stroke];
-    arrowHead(box, line, 0.94, 0.72, 1, 0, 0.18);
-    arrowHead(box, line, 0.94, 0.28, 1, 0, 0.18);
 }
 
 static void drawStethoscope(NSRect box, CGFloat line) {
@@ -864,20 +806,16 @@ static const struct {
     { "arrow.down.to.line", drawArrowToLine },
     { "arrow.left.arrow.right", drawArrowsLeftRight },
     { "arrow.right.and.smalltarget", drawArrowToTarget },
-    { "arrow.right.to.line.compact", drawArrowRightToLine },
     { "arrow.turn.down.left", drawTurnDownLeft },
     { "arrow.turn.down.right", drawTurnDownRight },
     { "arrow.turn.right.down", drawTurnRightDown },
     { "arrow.up.arrow.down", drawArrowsUpDown },
     { "arrow.up.circle", drawCircleArrowUp },
     { "arrow.up.circle.dotted", drawCircleArrowUpDotted },
-    { "arrow.up.to.line", drawArrowUpToLine },
-    { "backward.frame", drawBackwardFrame },
     { "bolt", drawBolt },
     { "bolt.horizontal", drawBoltHorizontal },
     { "bubbles.and.sparkles", drawBubbleSparkles },
     { "building.columns", drawColumns },
-    { "calendar", drawCalendar },
     { "camera.viewfinder", drawViewfinder },
     { "car", drawCar },
     { "character.textbox", drawCharacterTextbox },
@@ -887,7 +825,6 @@ static const struct {
     { "circle.rectangle.dashed", drawCircleRectDashed },
     { "creditcard", drawCreditCard },
     { "curlybraces", drawCurlyBraces },
-    { "decrease.indent", drawDecreaseIndent },
     { "doc.text.magnifyingglass", drawDocMagnifier },
     { "document.viewfinder.fill", drawDocViewfinderFill },
     { "eject.fill", drawEjectFill },
@@ -895,10 +832,8 @@ static const struct {
     { "filemenu.and.selection", drawMenuSelection },
     { "folder", drawFolder },
     { "folder.fill", drawFolderFill },
-    { "forward.frame", drawForwardFrame },
     { "globe", drawNetwork },
     { "highlighter", drawBrush },
-    { "increase.indent", drawIncreaseIndent },
     { "inset.filled.bottomhalf.rectangle", drawPanelBottom },
     { "inset.filled.bottomthird.square", drawPanelBottomThird },
     { "inset.filled.lefthalf.topright.bottomright.rectangle", drawPanelLeftSplit },
@@ -920,7 +855,6 @@ static const struct {
     { "plus.rectangle.on.rectangle", drawOverlapPlus },
     { "plus.square", drawPlusSquare },
     { "plus.square.on.square", drawOverlapPlus },
-    { "puzzlepiece.extension", drawPuzzleExtension },
     { "radar", drawRadar },
     { "rectangle", drawRectangle },
     { "rectangle.2.swap", drawRectTwoSwap },
@@ -929,12 +863,10 @@ static const struct {
     { "rectangle.grid.1x2", drawRectangleRows },
     { "rectangle.on.rectangle.dashed", drawOverlapDashed },
     { "rectangle.on.rectangle.slash", drawOverlapSlash },
-    { "rectangle.righthalf.filled", drawPanelRight },
     { "rectangle.split.1x2", drawRectangleRows },
     { "rectangle.topthird.inset.filled", drawPanelTopThird },
     { "rectangle.trailingthird.inset.filled", drawPanelTrailingThird },
     { "safari", drawCompass },
-    { "shuffle", drawShuffle },
     { "slider.horizontal.below.square.fill.and.square", drawSliderSquares },
     { "slider.horizontal.below.square.filled.and.square", drawSliderSquares },
     { "square.dashed", drawSquareDashed },
@@ -976,6 +908,7 @@ static const struct {
     { "arrow.clockwise", "view-refresh-symbolic" },
     { "arrow.counterclockwise", "edit-undo-symbolic" },
     { "arrow.down.left.and.arrow.up.right", "view-fullscreen-symbolic" },
+    { "arrow.right.to.line.compact", "go-last-symbolic" },
     { "arrow.trianglehead.2.clockwise.rotate.90", "view-refresh-symbolic" },
     { "arrow.up.and.down.text.horizontal", "view-sort-descending-symbolic" },
     { "arrow.up.forward.app", "focus-windows-symbolic" },
@@ -983,7 +916,9 @@ static const struct {
     { "arrow.up.forward.square", "focus-windows-symbolic" },
     { "arrow.up.right", "go-next-symbolic" },
     { "arrow.up.right.square", "focus-windows-symbolic" },
+    { "arrow.up.to.line", "go-top-symbolic" },
     { "arrow.uturn.backward", "edit-undo-symbolic" },
+    { "backward.frame", "media-skip-backward-symbolic" },
     { "bold", "format-text-bold-symbolic" },
     { "bold.italic.underline", "format-text-bold-symbolic" },
     { "book", "user-bookmarks-symbolic" },
@@ -992,6 +927,7 @@ static const struct {
     { "bookmark", "user-bookmarks-symbolic" },
     { "bookmark.fill", "user-bookmarks-symbolic" },
     { "bubble.left.and.bubble.right", "chat-message-new-symbolic" },
+    { "calendar", "x-office-calendar-symbolic" },
     { "checkmark", "checkbox-checked-symbolic" },
     { "checkmark.circle", "checkbox-checked-symbolic" },
     { "checkmark.square", "checkbox-checked-symbolic" },
@@ -1004,6 +940,7 @@ static const struct {
     { "chevron.right.2", "go-next-symbolic" },
     { "chevron.up", "go-up-symbolic" },
     { "clock", "preferences-system-time-symbolic" },
+    { "decrease.indent", "format-indent-less-symbolic" },
     { "delete.left", "edit-clear-symbolic" },
     { "doc", "document-new-symbolic" },
     { "doc.badge.gearshape", "preferences-system-symbolic" },
@@ -1028,10 +965,12 @@ static const struct {
     { "finder", "system-file-manager-symbolic" },
     { "flag", "emoji-flags-symbolic" },
     { "folder.badge.plus", "folder-new-symbolic" },
+    { "forward.frame", "media-skip-forward-symbolic" },
     { "gear", "preferences-system-symbolic" },
     { "gearshape", "preferences-system-symbolic" },
     { "gearshape.2", "preferences-system-symbolic" },
     { "gearshape.fill", "preferences-system-symbolic" },
+    { "increase.indent", "format-indent-more-symbolic" },
     { "info", "dialog-information-symbolic" },
     { "info.circle", "dialog-information-symbolic" },
     { "info.circle.fill", "dialog-information-symbolic" },
@@ -1071,14 +1010,17 @@ static const struct {
     { "plus.square.dashed", "list-add-symbolic" },
     { "point.3.connected.trianglepath.dotted", "network-workgroup-symbolic" },
     { "printer", "document-print-symbolic" },
+    { "puzzlepiece.extension", "application-x-addon-symbolic" },
     { "questionmark.circle", "system-help-symbolic" },
     { "questionmark.diamond", "system-help-symbolic" },
     { "record", "media-record-symbolic" },
     { "record.circle", "media-record-symbolic" },
+    { "rectangle.righthalf.filled", "sidebar-show-right-symbolic" },
     { "rectangle.split.2x1", "view-dual-symbolic" },
     { "rectangle.split.3x1", "view-dual-symbolic" },
     { "share", "document-send-symbolic" },
     { "shippingbox", "package-x-generic-symbolic" },
+    { "shuffle", "media-playlist-shuffle-symbolic" },
     { "sidebar", "sidebar-show-symbolic" },
     { "sidebar.leading", "sidebar-show-symbolic" },
     { "sidebar.left", "sidebar-show-symbolic" },

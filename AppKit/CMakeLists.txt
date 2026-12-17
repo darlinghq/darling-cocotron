@@ -669,6 +669,15 @@ set(AppKit_resources
 	SystemSymbols/system-file-manager-symbolic.svg SystemSymbols/system-file-manager-symbolic.svg
 	SystemSymbols/system-software-install-symbolic.svg SystemSymbols/system-software-install-symbolic.svg
 	SystemSymbols/view-fullscreen-symbolic.svg SystemSymbols/view-fullscreen-symbolic.svg
+	SystemSymbols/x-office-calendar-symbolic.svg SystemSymbols/x-office-calendar-symbolic.svg
+	SystemSymbols/media-playlist-shuffle-symbolic.svg SystemSymbols/media-playlist-shuffle-symbolic.svg
+	SystemSymbols/application-x-addon-symbolic.svg SystemSymbols/application-x-addon-symbolic.svg
+	SystemSymbols/format-indent-less-symbolic.svg SystemSymbols/format-indent-less-symbolic.svg
+	SystemSymbols/format-indent-more-symbolic.svg SystemSymbols/format-indent-more-symbolic.svg
+	SystemSymbols/media-skip-backward-symbolic.svg SystemSymbols/media-skip-backward-symbolic.svg
+	SystemSymbols/media-skip-forward-symbolic.svg SystemSymbols/media-skip-forward-symbolic.svg
+	SystemSymbols/go-top-symbolic.svg SystemSymbols/go-top-symbolic.svg
+	SystemSymbols/go-last-symbolic.svg SystemSymbols/go-last-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler
