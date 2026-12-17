@@ -162,6 +162,7 @@ static const CGFloat sidebarTextCellInset = 2;
     [_list setTarget: nil];
     [_sidebar setDataSource: nil];
     [_sidebar setDelegate: nil];
+    [_goToSheet setDelegate: nil];
     _list = nil;
     _sidebar = nil;
 }
@@ -175,6 +176,7 @@ static const CGFloat sidebarTextCellInset = 2;
     [_places release];
     [_history release];
     [_notifiedDirectory release];
+    [_goToSheet setDelegate: nil];
     [_goToSheet release];
     [super dealloc];
 }
@@ -897,6 +899,7 @@ static CGFloat accessoryAreaBottom(void) {
                       styleMask: NSTitledWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
+    [_goToSheet setDelegate: self];
     NSView *content = [_goToSheet contentView];
     [content addSubview:
                      makeLabel(NSLocalizedStringFromTableInBundle(
@@ -947,6 +950,7 @@ static CGFloat accessoryAreaBottom(void) {
                returnCode: (NSInteger) code
               contextInfo: (void *) info
 {
+    [_goToSheet setDelegate: nil];
     [sheet orderOut: nil];
     [_goToSheet release];
     _goToSheet = nil;
@@ -956,6 +960,11 @@ static CGFloat accessoryAreaBottom(void) {
 
 - (IBAction) _goToFolderCancelled: (id) sender {
     [NSApp endSheet: _goToSheet returnCode: NSCancelButton];
+}
+
+- (void) cancelOperation: (id) sender {
+    if (_goToSheet != nil)
+        [self _goToFolderCancelled: sender];
 }
 
 - (IBAction) _goToFolderConfirmed: (id) sender {
