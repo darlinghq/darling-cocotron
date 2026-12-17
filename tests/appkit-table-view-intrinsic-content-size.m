@@ -21,12 +21,17 @@ static BOOL nearVal(CGFloat a, CGFloat b) {
     return fabs(a - b) < 1e-4;
 }
 
-@interface ICSDataSource : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@interface ICSDataSource : NSObject <NSTableViewDataSource, NSTableViewDelegate> {
+    NSInteger _rows;
+    BOOL _useCustomHeights;
+}
 @property (nonatomic, assign) NSInteger rows;
 @property (nonatomic, assign) BOOL useCustomHeights;
 @end
 
 @implementation ICSDataSource
+@synthesize rows = _rows;
+@synthesize useCustomHeights = _useCustomHeights;
 - (NSInteger) numberOfRowsInTableView: (NSTableView *) tableView {
     (void) tableView;
     return _rows;
@@ -44,11 +49,14 @@ static BOOL nearVal(CGFloat a, CGFloat b) {
 }
 @end
 
-@interface ICSOutlineDataSource : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate>
+@interface ICSOutlineDataSource : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate> {
+    NSArray *_items;
+}
 @property (nonatomic, retain) NSArray *items;
 @end
 
 @implementation ICSOutlineDataSource
+@synthesize items = _items;
 - (NSInteger) outlineView: (NSOutlineView *) outlineView numberOfChildrenOfItem: (id) item {
     (void) outlineView;
     return item == nil ? (NSInteger) [_items count] : 0;
