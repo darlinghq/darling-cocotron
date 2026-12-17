@@ -167,37 +167,20 @@ int main(void)
             expect(a == 0, "case 2: outside frame stays transparent");
         }
 
-        // Case 3: explicit attachment.bounds size and origin (baseline offset)
+        // Case 3: the bounds of the attachment do not change the size or baseline offset of its cell
+        // (observed on macOS 10.14.4 and 26.7.3 for a cell set on the attachment).
         {
             NSImage *img = makeSolidImage(16, 16, 0, 0, 255, 255, NO);
-            NSTextAttachment *att = [[[NSTextAttachment alloc] initWithData: nil ofType: nil] autorelease];
-            [att setImage: img];
+            NSTextAttachment *att = [[[NSTextAttachment alloc] init] autorelease];
+            NSTextAttachmentCell *cell = [[[NSTextAttachmentCell alloc] initImageCell: img] autorelease];
+            [att setAttachmentCell: cell];
             [att setBounds: CGRectMake(0, -3, 12, 10)];
-            NSTextAttachmentCell *cell = (NSTextAttachmentCell *) [att attachmentCell];
             NSSize sz = [cell cellSize];
             NSPoint bo = [cell cellBaselineOffset];
-            expect(fabs(sz.width - 12) < 0.5 && fabs(sz.height - 10) < 0.5,
-                   "case 3: cellSize uses explicit attachment.bounds.size");
-            expect(fabs(bo.x - 0) < 0.5 && fabs(bo.y - (-3)) < 0.5,
-                   "case 3: cellBaselineOffset uses attachment.bounds.origin");
-
-            [att setBounds: CGRectMake(0, -2, 0, 0)];
-            sz = [cell cellSize];
-            bo = [cell cellBaselineOffset];
             expect(fabs(sz.width - 16) < 0.5 && fabs(sz.height - 16) < 0.5,
-                   "case 3b: zero bounds size falls back to image size");
-            expect(fabs(bo.y - (-2)) < 0.5,
-                   "case 3b: zero bounds size keeps attachment.bounds.origin baseline offset");
-
-            [att setBounds: CGRectMake(0, 0, 16, -5)];
-            sz = [cell cellSize];
-            expect(fabs(sz.width - 16) < 0.5 && fabs(sz.height - 16) < 0.5,
-                   "case 3c: partially negative bounds falls back to image size");
-
-            [att setBounds: CGRectMake(0, 0, 16, 0)];
-            sz = [cell cellSize];
-            expect(fabs(sz.width - 16) < 0.5 && fabs(sz.height - 16) < 0.5,
-                   "case 3d: zero-height bounds falls back to image size");
+                   "case 3: cellSize stays the image size when attachment.bounds is set");
+            expect(fabs(bo.x) < 0.5 && fabs(bo.y) < 0.5,
+                   "case 3: cellBaselineOffset stays zero when attachment.bounds is set");
         }
 
         // Case 4: template image tinted by NSForegroundColorAttributeName (unflipped and flipped)

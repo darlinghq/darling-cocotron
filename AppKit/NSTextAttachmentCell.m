@@ -76,21 +76,19 @@ static const char cachedContentsKey;
     return _attachment;
 }
 
+// The size of the image; the attachment's bounds apply only when there is no image to show. The bounds of an
+// attachment do not change the size or the baseline offset of a cell that is set on it (observed on macOS 10.14.4
+// and 26.7.3).
 - (NSSize) cellSize {
-    if (_attachment != nil) {
-        NSRect bounds = [_attachment bounds];
-        if (bounds.size.width > 0 && bounds.size.height > 0)
-            return bounds.size;
-    }
     NSImage *image = [self attachmentImage];
     if (image != nil)
         return [image size];
+    if (_attachment != nil)
+        return [_attachment bounds].size;
     return NSZeroSize;
 }
 
 - (NSPoint) cellBaselineOffset {
-    if (_attachment != nil)
-        return [_attachment bounds].origin;
     return NSMakePoint(0, 0);
 }
 
