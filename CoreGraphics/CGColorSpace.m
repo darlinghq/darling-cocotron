@@ -32,6 +32,10 @@ const CFStringRef kCGColorSpaceLinearDisplayP3 =
         CFSTR("kCGColorSpaceLinearDisplayP3");
 const CFStringRef kCGColorSpaceExtendedLinearDisplayP3 =
         CFSTR("kCGColorSpaceExtendedLinearDisplayP3");
+const CFStringRef kCGColorSpaceDisplayP3_HLG =
+        CFSTR("kCGColorSpaceDisplayP3_HLG");
+const CFStringRef kCGColorSpaceDisplayP3_PQ =
+        CFSTR("kCGColorSpaceDisplayP3_PQ");
 const CFStringRef kCGColorSpaceGenericGray = CFSTR("kCGColorSpaceGenericGray");
 const CFStringRef kCGColorSpaceGenericRGB = CFSTR("kCGColorSpaceGenericRGB");
 const CFStringRef kCGColorSpaceGenericCMYK = CFSTR("kCGColorSpaceGenericCMYK");
@@ -47,7 +51,10 @@ const CFStringRef kCGColorSpaceGenericLab = CFSTR("kCGColorSpaceGenericLab");
 const CFStringRef kCGColorSpaceACESCGLinear =
         CFSTR("kCGColorSpaceACESCGLinear");
 const CFStringRef kCGColorSpaceITUR_709 = CFSTR("kCGColorSpaceITUR_709");
+const CFStringRef kCGColorSpaceITUR_709_PQ = CFSTR("kCGColorSpaceITUR_709_PQ");
 const CFStringRef kCGColorSpaceITUR_2020 = CFSTR("kCGColorSpaceITUR_2020");
+const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma =
+        CFSTR("kCGColorSpaceITUR_2020_sRGBGamma");
 const CFStringRef kCGColorSpaceITUR_2100_PQ = CFSTR("kCGColorSpaceITUR_2100_PQ");
 const CFStringRef kCGColorSpaceITUR_2100_HLG = CFSTR("kCGColorSpaceITUR_2100_HLG");
 const CFStringRef kCGColorSpaceROMMRGB = CFSTR("kCGColorSpaceROMMRGB");
@@ -360,12 +367,18 @@ bool CGColorSpaceUsesITUR_2100TF(CGColorSpaceRef space) {
     if (name == NULL)
         return false;
     return CFEqual(name, kCGColorSpaceITUR_2100_PQ) ||
-           CFEqual(name, kCGColorSpaceITUR_2100_HLG);
+           CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
+           CFEqual(name, kCGColorSpaceDisplayP3_PQ) ||
+           CFEqual(name, kCGColorSpaceDisplayP3_HLG) ||
+           CFEqual(name, kCGColorSpaceITUR_709_PQ);
 }
 
 bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
     CFStringRef name = space != NULL ? CGColorSpaceGetName(space) : NULL;
-    return name != NULL && CFEqual(name, kCGColorSpaceITUR_2100_HLG);
+    if (name == NULL)
+        return false;
+    return CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
+           CFEqual(name, kCGColorSpaceDisplayP3_HLG);
 }
 
 // QUIRK: which spaces count as HDR is not documented. Observed on macOS 26.7.3
