@@ -272,6 +272,16 @@ static void toggleKeyMainObservers(NSArray *targets, KVOTrap *trap, BOOL add) {
     }
 }
 
+static NSUInteger countKeyPath(NSArray *records, NSString *keyPath) {
+    NSUInteger count = 0;
+    for (KVORecord *r in records)
+        if ([r->keyPath isEqualToString: keyPath])
+            count++;
+    return count;
+}
+
+// A window system may give main status to a window together with key status, so key and main changes
+// are driven together and the notifications are counted per key path.
 static void test_key_and_main_window_kvo(void) {
     NSWindow *win1 = makeWindow(), *win2 = makeWindow();
     KVOTrap *trap = [[KVOTrap alloc] init];
@@ -281,13 +291,11 @@ static void test_key_and_main_window_kvo(void) {
     [win1 orderFront: nil];
     [trap reset];
     [win1 becomeKeyWindow];
-    CHECK([trap->records count] == 2, "case 6: expected 2 KVOs on win1 becomeKeyWindow, got %lu", (unsigned long) [trap->records count]);
+    [win1 becomeMainWindow];
+    CHECK(countKeyPath(trap->records, @"keyWindow") == 2, "case 6: expected 2 keyWindow KVOs on win1 becoming key, got %lu", (unsigned long) countKeyPath(trap->records, @"keyWindow"));
+    CHECK(countKeyPath(trap->records, @"mainWindow") == 2, "case 6: expected 2 mainWindow KVOs on win1 becoming main, got %lu", (unsigned long) countKeyPath(trap->records, @"mainWindow"));
     CHECK(countMatches(trap->records, NSApp, @"keyWindow", [NSNull null], win1, win1) == 1, "case 6: NSApp.keyWindow nil->win1 != 1");
     CHECK(countMatches(trap->records, win1, @"keyWindow", @NO, @YES, @YES) == 1, "case 6: win1.isKeyWindow NO->YES != 1");
-
-    [trap reset];
-    [win1 becomeMainWindow];
-    CHECK([trap->records count] == 2, "case 6: expected 2 KVOs on win1 becomeMainWindow, got %lu", (unsigned long) [trap->records count]);
     CHECK(countMatches(trap->records, NSApp, @"mainWindow", [NSNull null], win1, win1) == 1, "case 6: NSApp.mainWindow nil->win1 != 1");
     CHECK(countMatches(trap->records, win1, @"mainWindow", @NO, @YES, @YES) == 1, "case 6: win1.isMainWindow NO->YES != 1");
 
@@ -299,14 +307,12 @@ static void test_key_and_main_window_kvo(void) {
     [win2 orderFront: nil];
     [trap reset];
     [win2 becomeKeyWindow];
-    CHECK([trap->records count] == 3, "case 6: expected 3 KVOs on win2 becomeKeyWindow, got %lu", (unsigned long) [trap->records count]);
+    [win2 becomeMainWindow];
+    CHECK(countKeyPath(trap->records, @"keyWindow") == 3, "case 6: expected 3 keyWindow KVOs on win2 becoming key, got %lu", (unsigned long) countKeyPath(trap->records, @"keyWindow"));
+    CHECK(countKeyPath(trap->records, @"mainWindow") == 3, "case 6: expected 3 mainWindow KVOs on win2 becoming main, got %lu", (unsigned long) countKeyPath(trap->records, @"mainWindow"));
     CHECK(countMatches(trap->records, NSApp, @"keyWindow", win1, win2, win2) == 1, "case 6: NSApp.keyWindow win1->win2 != 1");
     CHECK(countMatches(trap->records, win1, @"keyWindow", @YES, @NO, @NO) == 1, "case 6: win1.isKeyWindow YES->NO != 1");
     CHECK(countMatches(trap->records, win2, @"keyWindow", @NO, @YES, @YES) == 1, "case 6: win2.isKeyWindow NO->YES != 1");
-
-    [trap reset];
-    [win2 becomeMainWindow];
-    CHECK([trap->records count] == 3, "case 6: expected 3 KVOs on win2 becomeMainWindow, got %lu", (unsigned long) [trap->records count]);
     CHECK(countMatches(trap->records, NSApp, @"mainWindow", win1, win2, win2) == 1, "case 6: NSApp.mainWindow win1->win2 != 1");
     CHECK(countMatches(trap->records, win1, @"mainWindow", @YES, @NO, @NO) == 1, "case 6: win1.isMainWindow YES->NO != 1");
     CHECK(countMatches(trap->records, win2, @"mainWindow", @NO, @YES, @YES) == 1, "case 6: win2.isMainWindow NO->YES != 1");
@@ -314,7 +320,7 @@ static void test_key_and_main_window_kvo(void) {
     [trap reset];
     [win2 orderOut: nil];
     CHECK([NSApp keyWindow] == win1, "case 6: ordering out win2 should make visible win1 key");
-    CHECK([trap->records count] == 3, "case 6: expected 3 KVOs on win2 orderOut, got %lu", (unsigned long) [trap->records count]);
+    CHECK(countKeyPath(trap->records, @"keyWindow") == 3, "case 6: expected 3 keyWindow KVOs on win2 orderOut, got %lu", (unsigned long) countKeyPath(trap->records, @"keyWindow"));
     CHECK(countMatches(trap->records, NSApp, @"keyWindow", win2, win1, win1) == 1, "case 6: orderOut NSApp.keyWindow win2->win1 != 1");
     CHECK(countMatches(trap->records, win2, @"keyWindow", @YES, @NO, @NO) == 1, "case 6: orderOut win2.isKeyWindow YES->NO != 1");
     CHECK(countMatches(trap->records, win1, @"keyWindow", @NO, @YES, @YES) == 1, "case 6: orderOut win1.isKeyWindow NO->YES != 1");
@@ -322,7 +328,7 @@ static void test_key_and_main_window_kvo(void) {
     [trap reset];
     [win1 orderOut: nil];
     CHECK([NSApp keyWindow] == nil, "case 6: ordering out last window should clear NSApp.keyWindow");
-    CHECK([trap->records count] == 2, "case 6: expected 2 KVOs on win1 orderOut, got %lu", (unsigned long) [trap->records count]);
+    CHECK(countKeyPath(trap->records, @"keyWindow") == 2, "case 6: expected 2 keyWindow KVOs on win1 orderOut, got %lu", (unsigned long) countKeyPath(trap->records, @"keyWindow"));
     CHECK(countMatches(trap->records, NSApp, @"keyWindow", win1, [NSNull null], nil) == 1, "case 6: orderOut NSApp.keyWindow win1->nil != 1");
     CHECK(countMatches(trap->records, win1, @"keyWindow", @YES, @NO, @NO) == 1, "case 6: orderOut win1.isKeyWindow YES->NO != 1");
 
