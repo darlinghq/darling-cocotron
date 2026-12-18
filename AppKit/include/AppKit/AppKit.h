@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSATSTypesetter.h>
 #import <AppKit/NSAccessibility.h>
+#import <AppKit/NSAdaptiveImageGlyph.h>
 #import <AppKit/NSAccessibilityCustomAction.h>
 #import <AppKit/NSAccessibilityCustomRotor.h>
 #import <AppKit/NSAccessibilityElement.h>
@@ -212,6 +213,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSwitch.h>
 #import <AppKit/NSTabView.h>
 #import <AppKit/NSTabViewItem.h>
+#import <AppKit/NSTabViewController.h>
 #import <AppKit/NSTableCellView.h>
 #import <AppKit/NSTableColumn.h>
 #import <AppKit/NSTableHeaderCell.h>

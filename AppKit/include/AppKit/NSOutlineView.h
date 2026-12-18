@@ -187,6 +187,7 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
                              item: (id) item;
 - (BOOL) outlineView: (NSOutlineView *) outlineView isGroupItem: (id) item;
 - (BOOL) outlineView: (NSOutlineView *) outlineView shouldShowOutlineCellForItem: (id) item;
+- (CGFloat) outlineView: (NSOutlineView *) outlineView heightOfRowByItem: (id) item;
 @end
 
 @interface NSObject (NSOutlineView_notifications)

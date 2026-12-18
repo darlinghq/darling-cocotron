@@ -1,0 +1,157 @@
+/*
+ This file is part of Darling.
+
+ Copyright (C) 2026 Darling Developers
+
+ Darling is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Darling is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+// Non-public string constants that system frameworks import from AppKit.
+
+#import <Foundation/NSString.h>
+#import <AppKit/AppKitExport.h>
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+APPKIT_EXPORT NSString *const NSAccessibilityAnimationOccurred;
+APPKIT_EXPORT NSString *const NSAccessibilityAnimationTypeKey;
+APPKIT_EXPORT NSString *const NSAccessibilityAnimationTypeShake;
+APPKIT_EXPORT NSString *const NSAccessibilityAssistiveTechnologyFullKeyboardAccessIdentifier;
+APPKIT_EXPORT NSString *const NSAccessibilityAssistiveTechnologyKey;
+APPKIT_EXPORT NSString *const NSAccessibilityAssistiveTechnologySwitchControlIdentifier;
+APPKIT_EXPORT NSString *const NSAccessibilityAssistiveTechnologyVoiceOverIdentifier;
+APPKIT_EXPORT NSString *const NSAccessibilityAttributedUserInputLabelsAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityAttributedValueForStringAttributeParameterizedAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityAuditIssueBackgroundColorKey;
+APPKIT_EXPORT NSString *const NSAccessibilityAuditIssueElementKey;
+APPKIT_EXPORT NSString *const NSAccessibilityAuditIssueElementRectKey;
+APPKIT_EXPORT NSString *const NSAccessibilityAuditIssueFontSizeKey;
+APPKIT_EXPORT NSString *const NSAccessibilityAuditIssueForegroundColorKey;
+APPKIT_EXPORT NSString *const NSAccessibilityAuditIssuesAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityAuditIssueTypeKey;
+APPKIT_EXPORT NSString *const NSAccessibilityBrailleMapAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityBrailleRendererElementFrameAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityChartDescriptorAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityContainerTypeAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityContentSiblingAboveAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityContentSiblingBelowAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityContentSizeAttribute;
+APPKIT_EXPORT NSString *const _NSAccessibilityCustomActionsAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityCustomContentAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityCustomRotorsAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityFirstContentSiblingAttribute;
+APPKIT_EXPORT NSString *const _NSAccessibilityFrameAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityFullScreenAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityFunctionRowTopLevelElementRole;
+APPKIT_EXPORT NSString *const NSAccessibilityIsAccessibilityElementAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityLastContentSiblingAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityNextContentSiblingAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityPasscodeBoxSubrole;
+APPKIT_EXPORT NSString *const NSAccessibilityPreviousContentSiblingAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityReplacementRangeKey;
+APPKIT_EXPORT NSString *const NSAccessibilityReplacementTextKey;
+APPKIT_EXPORT NSString *const NSAccessibilityReplaceRangeWithTextParameterizedAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityScreenChangedKey;
+APPKIT_EXPORT NSString *const NSAccessibilityScrollDownByPageAction;
+APPKIT_EXPORT NSString *const NSAccessibilityScrollLeftByPageAction;
+APPKIT_EXPORT NSString *const NSAccessibilityScrollRightByPageAction;
+APPKIT_EXPORT NSString *const NSAccessibilityScrollToShowDescendantParameterizedAttributeAction;
+APPKIT_EXPORT NSString *const NSAccessibilityScrollUpByPageAction;
+APPKIT_EXPORT NSString *const NSAccessibilityScrubberItemRole;
+APPKIT_EXPORT NSString *const NSAccessibilityScrubberRole;
+APPKIT_EXPORT NSString *const NSAccessibilitySectionDescriptionKey;
+APPKIT_EXPORT NSString *const NSAccessibilitySectionsAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityTableCellTextAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityTableCellTextAttributeColKey;
+APPKIT_EXPORT NSString *const NSAccessibilityTableCellTextAttributeRowKey;
+APPKIT_EXPORT NSString *const NSAccessibilityTableTextAttribute;
+APPKIT_EXPORT NSString *const NSAccessibilityUserInputLabelsAttribute;
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+APPKIT_EXPORT NSString *const NSAppleNoRedisplayAppearancePreferenceChanged;
+APPKIT_EXPORT NSString *const NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification;
+APPKIT_EXPORT NSString *const _NSBrowserDidUserResizeColumns;
+APPKIT_EXPORT NSString *const NSFontSystemDesignDefault;
+APPKIT_EXPORT NSString *const NSFontSystemDesignTrait;
+APPKIT_EXPORT NSString *const NSFontMenuName;
+APPKIT_EXPORT NSString *const NSGlassEffectDiffusionDidChangeNotification;
+APPKIT_EXPORT NSString *const NSImageHintSymbolNamedColorOverrides;
+APPKIT_EXPORT NSString *const NSImageNameDropDownIndicatorTemplate;
+APPKIT_EXPORT NSString *const NSImageNameSecurity;
+APPKIT_EXPORT NSString *const NSImageNameTouchBarCloseTemplate;
+APPKIT_EXPORT NSString *const _NSMenuDidCloseNotification;
+APPKIT_EXPORT NSString *const _NSMenuItemSelectedNotification;
+APPKIT_EXPORT NSString *const _NSMenuWillOpenNotification;
+APPKIT_EXPORT NSString *const NSRecentDocumentsMenuName;
+APPKIT_EXPORT NSString *const NSRevertDocumentMenuName;
+APPKIT_EXPORT NSString *const NSServicesMenuName;
+APPKIT_EXPORT NSString *const NSShareDocumentMenuName;
+APPKIT_EXPORT NSString *const NSPasteboardReadingSkipPromisesKey;
+APPKIT_EXPORT NSString *const NSPasteboardURLReadingSecurityScopedFileURLsKey;
+APPKIT_EXPORT NSString *const _NSPrintProtected;
+APPKIT_EXPORT NSString *const NSScrollerClickBehaviorDidChange;
+APPKIT_EXPORT NSString *const NSScrollerPagingBehaviorDefault;
+APPKIT_EXPORT NSString *const _NSQuickActionPresentationModeFinder;
+APPKIT_EXPORT NSString *const _NSQuickActionPresentationModeTouchBar;
+APPKIT_EXPORT NSString *const NSServicePresentationModeContextMenu;
+APPKIT_EXPORT NSString *const NSServicePresentationModeFinderPreview;
+APPKIT_EXPORT NSString *const NSServicePresentationModeServicesMenu;
+APPKIT_EXPORT NSString *const NSServicePresentationModeTouchBar;
+APPKIT_EXPORT NSString *const _NSSharingServiceNameCloudSharingInvitation;
+APPKIT_EXPORT NSString *const NSSharingServiceNameExportVideoOnFlickr;
+APPKIT_EXPORT NSString *const NSSharingServiceNamePostVideoOnFacebook;
+APPKIT_EXPORT NSString *const NSSharingServiceOptionAlternateItemIdentifierKey;
+APPKIT_EXPORT NSString *const NSSharingServiceParametersAccountNameKey;
+APPKIT_EXPORT NSString *const NSSharingServiceParametersAttachmentURLsKey;
+APPKIT_EXPORT NSString *const NSSharingServiceParametersDefaultSubjectKey;
+APPKIT_EXPORT NSString *const NSSharingServiceParametersMenuItemCustomTitleKey;
+APPKIT_EXPORT NSString *const NSSharingServiceParametersMenuItemIsAlternateKey;
+APPKIT_EXPORT NSString *const NSSharingServiceParametersMenuItemKeyEquivalentKey;
+APPKIT_EXPORT NSString *const NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey;
+APPKIT_EXPORT NSString *const NSSharingServiceParametersRecipientsKey;
+APPKIT_EXPORT NSString *const NSTextCheckingSuppressAdaptationKey;
+APPKIT_EXPORT NSString *const NSTableViewCurrentRowSelectionUserInfoKey;
+APPKIT_EXPORT NSString *const NSTableViewPreviousRowSelectionUserInfoKey;
+APPKIT_EXPORT NSString *const NSTextContentTypeTelephoneAreaCode;
+APPKIT_EXPORT NSString *const NSTextContentTypeTelephoneCountryCode;
+APPKIT_EXPORT NSString *const NSTextContentTypeTelephoneExtension;
+APPKIT_EXPORT NSString *const NSTextContentTypeTelephoneLocalNumber;
+APPKIT_EXPORT NSString *const NSTextContentTypeTelephoneNationalNumber;
+APPKIT_EXPORT NSString *const NSTextInputMarkedCandidatesForSearchAttributeName;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerFontAttributesBoldComponentKey;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerFontAttributesItalicComponentKey;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerFontAttributesStrikethroughComponentKey;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerFontAttributesUnderlineComponentKey;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerFontPickerComponentKey;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerFontPointSizeComponentKey;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerLineHeightComponentKey;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerTextAlignmentAndJustificationComponentKey;
+APPKIT_EXPORT NSString *const _NSTextFormattingViewControllerTextColorComponentKey;
+APPKIT_EXPORT NSString *const NSTouchBarDidExitCustomization;
+APPKIT_EXPORT NSString *const NSTouchBarWillEnterCustomization;
+APPKIT_EXPORT NSString *const NSOcclusionDetectionViewDidBecomeOccludedNotification;
+APPKIT_EXPORT NSString *const NSOcclusionDetectionViewDidBecomeUnoccludedNotification;
+APPKIT_EXPORT NSString *const NSViewDidChangeBackingScaleNotification;
+APPKIT_EXPORT NSString *const _NSTabBarDraggedTransparentTabFillColor;
+APPKIT_EXPORT NSString *const _NSTabBarInactiveTabHoverColor;
+APPKIT_EXPORT NSString *const _NSTabBarInactiveTabMouseDownEndColor;
+APPKIT_EXPORT NSString *const _NSTabBarOpaqueBorderColor;
+APPKIT_EXPORT NSString *const _NSTabBarSemitransparentBottomBorderColor;
+APPKIT_EXPORT NSString *const _NSTabBarSemitransparentDividerColor;
+APPKIT_EXPORT NSString *const _NSTabBarTabFillColorActiveWindow;
+APPKIT_EXPORT NSString *const _NSTabBarTabPickerThumbnailBackgroundColor;
+APPKIT_EXPORT NSString *const _NSWindowDidBecomeVisible;
+APPKIT_EXPORT NSString *const _NSWindowDidChangeWindowNumber;
+APPKIT_EXPORT NSString *const NSWindowDidOrderOffScreenAndFinishAnimatingNotification;
+APPKIT_EXPORT NSString *const NSWindowDidOrderOnScreenAndFinishAnimatingNotification;
+APPKIT_EXPORT NSString *const NSWorkspaceIconAppearanceConfigurationDidChangeNotification;

@@ -25,6 +25,7 @@ CF_EXTERN_C_BEGIN
 
 extern CGError CGDisplayRegisterReconfigurationCallback(CGDisplayReconfigurationCallBack callback, void *userInfo);
 extern CGError CGDisplayRemoveReconfigurationCallback(CGDisplayReconfigurationCallBack callback, void *userInfo);
+extern void CGRestorePermanentDisplayConfiguration(void);
 
 CF_EXTERN_C_END
 

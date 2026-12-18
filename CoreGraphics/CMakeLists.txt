@@ -132,6 +132,7 @@ set(CoreGraphics_sources
 	CGPDFScanner.m
 	CGPDFStream.m
 	CGPDFString.m
+	CGPSConverter.m
 	CGScreenRefresh.m
 	CGShading.m
 	CGStyle.m

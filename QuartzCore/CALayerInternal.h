@@ -45,6 +45,9 @@
 // Return YES if this drew the layer's content, which suppresses that path: it
 // uploads into -_textureId, the very texture such a layer draws from.
 - (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity;
+- (BOOL) _drawLayerContents: (CGRect) bounds
+                    opacity: (CGFloat) opacity
+                    flipped: (BOOL) flipped;
 // What CARenderer draws as the layer's contents, and where. The default is
 // -contents across the bounds; *rect comes in as (0, 0, bounds size), in the
 // layer's own coordinates. A CALayerHost draws the hosted context's frame

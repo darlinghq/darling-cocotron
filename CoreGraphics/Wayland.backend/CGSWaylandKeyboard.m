@@ -388,7 +388,8 @@ static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
         CGEventSetIntegerValueField(event, kCGSKeyboardEventUnmodifiedLength, unmodifiedLength);
         CGEventSetIntegerValueField(event, kCGSKeyboardEventUnmodifiedKeyCode, keyCode);
     }
-    CGEventSetIntegerValueField(event, kCGSEventNativeWindow, (int64_t) (intptr_t) _focus);
+    CGEventSetIntegerValueField(event, kCGSEventNativeWindow,
+                                (int64_t) (intptr_t) [_connection keyboardTargetSurfaceForFocus: _focus]);
     CGEventSetIntegerValueField(event, kCGSEventInputSerial, serial);
 
     _CGSEventStreamPost(event);
