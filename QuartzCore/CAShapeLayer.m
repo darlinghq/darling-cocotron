@@ -280,6 +280,14 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     return YES;
 }
 
+// QUIRK: a negative lineWidth strokes like a width of 1 (see the same quirk in
+// O2ContextSetLineWidth for the evidence: black-box observation on macOS 26.7.3, tier 2, of
+// CAShapeLayer and CGContext rendering), so the stroke still takes room in the layer's extent.
+// Test: quartzcore-shape-layer-negative-line-width (a quirk test)
+static CGFloat strokeWidthOf(CGFloat lineWidth) {
+    return lineWidth < 0 ? 1 : lineWidth;
+}
+
 // A shape layer is not clipped to its bounds (only masksToBounds clips it):
 // the path is drawn wherever it lies in the layer's coordinates, so a layer
 // with empty bounds still shows its path. The extent is the path's bounding
@@ -292,7 +300,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     if (CGRectIsNull(box))
         return CGRectZero;
 
-    CGFloat width = NS_EXTRA(CAShapeLayer, self)->_lineWidth;
+    CGFloat width = strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth);
     if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && width > 0) {
         // A miter join reaches up to miterLimit times the half width from the vertex.
         CGFloat reach = width / 2;
@@ -362,7 +370,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
     // Trimming to strokeStart/strokeEnd isn't implemented, but an empty range
     // (e.g. the 0/0 start of a "draw the outline" animation) strokes nothing.
-    if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && NS_EXTRA(CAShapeLayer, self)->_lineWidth > 0 &&
+    if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth) > 0 &&
         MIN(NS_EXTRA(CAShapeLayer, self)->_strokeEnd, 1) > MAX(NS_EXTRA(CAShapeLayer, self)->_strokeStart, 0)) {
         CGLineCap cap = kCGLineCapButt;
         if ([NS_EXTRA(CAShapeLayer, self)->_lineCap isEqualToString: kCALineCapRound])
@@ -378,7 +386,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
         CGContextAddPath(context, NS_EXTRA(CAShapeLayer, self)->_path);
         CGContextSetStrokeColorWithColor(context, NS_EXTRA(CAShapeLayer, self)->_strokeColor);
-        CGContextSetLineWidth(context, NS_EXTRA(CAShapeLayer, self)->_lineWidth);
+        CGContextSetLineWidth(context, strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth));
         CGContextSetMiterLimit(context, NS_EXTRA(CAShapeLayer, self)->_miterLimit);
         CGContextSetLineCap(context, cap);
         CGContextSetLineJoin(context, join);

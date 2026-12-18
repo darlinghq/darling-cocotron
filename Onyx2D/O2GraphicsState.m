@@ -566,9 +566,10 @@ void O2GStateSetAlpha(O2GState *self, O2Float alpha) {
     [_shadowColor release];
     _shadowColor = color;
     O2GaussianKernelRelease(_shadowKernel);
+    // The blur radius is twice the standard deviation of the Gaussian that blurs the shadow.
     _shadowKernel = (_shadowColor == nil)
                             ? NULL
-                            : O2CreateGaussianKernelWithDeviation(blur);
+                            : O2CreateGaussianKernelWithDeviation(blur / 2);
 }
 
 - (void) setShadowOffset: (O2Size) offset blur: (O2Float) blur {
