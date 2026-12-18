@@ -600,8 +600,10 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
     NS_EXTRA(NSPopUpButton, self)->_unmatchedItem = nil;
     [NS_EXTRA(NSPopUpButton, self)->_unmatchedObject release];
     NS_EXTRA(NSPopUpButton, self)->_unmatchedObject = nil;
-    if ([self indexOfItem: item] >= 0)
-        [self removeItemAtIndex: [self indexOfItem: item]];
+    NSInteger index = [self indexOfItem: item];
+
+    if (index >= 0)
+        [self removeItemAtIndex: index];
     [item release];
 }
 
