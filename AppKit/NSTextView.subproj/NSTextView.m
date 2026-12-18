@@ -131,20 +131,14 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (void) _registerAttributesUndoForRange: (NSRange) range;
 @end
 
-@interface _NSFindPanelController : NSObject
-+ (void) showFindPanelForTextView: (NSTextView *) textView;
-+ (void) findNext: (id) sender;
-+ (void) findPrevious: (id) sender;
-@end
-
 static NSPanel *s_findPanel = nil;
 static NSTextField *s_findField = nil;
-static NSTextView *s_targetTextView = nil;
+static id s_findTarget = nil;
 
 @implementation _NSFindPanelController
 
-+ (void) showFindPanelForTextView: (NSTextView *) textView {
-    s_targetTextView = textView;
++ (void) showFindPanelForTarget: (id) target {
+    s_findTarget = target;
     NSPasteboard *findPboard = [NSPasteboard pasteboardWithName: NSFindPboard];
 
     if (s_findPanel == nil) {
@@ -185,8 +179,8 @@ static NSTextView *s_targetTextView = nil;
     }
 
     NSString *initialText = @"";
-    if ([textView selectedRange].length > 0) {
-        initialText = [[textView string] substringWithRange: [textView selectedRange]];
+    if ([target selectedRange].length > 0) {
+        initialText = [[target string] substringWithRange: [target selectedRange]];
     } else {
         initialText = [findPboard stringForType: NSStringPboardType] ?: @"";
     }
@@ -195,6 +189,16 @@ static NSTextView *s_targetTextView = nil;
     [s_findPanel makeKeyAndOrderFront: nil];
     [s_findPanel makeFirstResponder: s_findField];
     [s_findField selectText: nil];
+}
+
++ (void) hideFindPanelForTarget: (id) target {
+    if (s_findTarget == target)
+        [s_findPanel orderOut: nil];
+}
+
++ (void) forgetTarget: (id) target {
+    if (s_findTarget == target)
+        s_findTarget = nil;
 }
 
 + (void) findNext: (id) sender {
@@ -206,7 +210,7 @@ static NSTextView *s_targetTextView = nil;
     }
     NSMenuItem *dummy = [[[NSMenuItem alloc] initWithTitle: @"" action: NULL keyEquivalent: @""] autorelease];
     [dummy setTag: NSFindPanelActionNext];
-    [s_targetTextView performFindPanelAction: dummy];
+    [s_findTarget performFindPanelAction: dummy];
 }
 
 + (void) findPrevious: (id) sender {
@@ -218,7 +222,7 @@ static NSTextView *s_targetTextView = nil;
     }
     NSMenuItem *dummy = [[[NSMenuItem alloc] initWithTitle: @"" action: NULL keyEquivalent: @""] autorelease];
     [dummy setTag: NSFindPanelActionPrevious];
-    [s_targetTextView performFindPanelAction: dummy];
+    [s_findTarget performFindPanelAction: dummy];
 }
 
 @end
@@ -4219,7 +4223,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 
     if (action == NSFindPanelActionShowFindPanel) {
-        [_NSFindPanelController showFindPanelForTextView: self];
+        [_NSFindPanelController showFindPanelForTarget: self];
         return;
     }
 

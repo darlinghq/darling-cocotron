@@ -1,4 +1,5 @@
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSTextFinder.h>
 #import <Foundation/NSObjCRuntime.h>
@@ -7,6 +8,7 @@
 @implementation NSTextFinder
 
 - (void) dealloc {
+    [_NSFindPanelController forgetTarget: self];
     NS_EXTRA_FREE(NSTextFinder, self);
     [super dealloc];
 }
@@ -129,9 +131,12 @@ static void findInDirection(id client, BOOL backwards) {
         }
         break;
     }
+    // Divergence: macOS shows a find bar in findBarContainer; Darling shows NSTextView's find panel, with or without a container.
     case NSTextFinderActionShowFindInterface:
+        [_NSFindPanelController showFindPanelForTarget: self];
+        break;
     case NSTextFinderActionHideFindInterface:
-        // the find panel is shown here in a later commit
+        [_NSFindPanelController hideFindPanelForTarget: self];
         break;
     default: {
         static BOOL logged;
@@ -155,6 +160,23 @@ static void findInDirection(id client, BOOL backwards) {
     default:
         return NO;
     }
+}
+
+// The panel's target protocol. NSFindPanelAction 1/2/3/7 equal NSTextFinderAction 1/2/3/7, so the tag passes through.
+- (NSString *) string {
+    id client = [self client];
+    return [client respondsToSelector: @selector(string)] ? [client string] : @"";
+}
+
+- (NSRange) selectedRange {
+    return clientSelection([self client]);
+}
+
+- (void) performFindPanelAction: (id) sender {
+    NSTextFinderAction action = NSTextFinderActionShowFindInterface;
+    if ([sender respondsToSelector: @selector(tag)])
+        action = (NSTextFinderAction) [(NSMenuItem *) sender tag];
+    [self performAction: action];
 }
 
 - (void) cancelFindIndicator {
