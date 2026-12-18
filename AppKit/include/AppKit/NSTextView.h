@@ -292,6 +292,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 @property(nonatomic, copy) NSDictionary *linkTextAttributes;
 @property(nonatomic, copy) NSDictionary *markedTextAttributes;
 @property(nonatomic, copy) NSArray *selectedRanges;
+- (NSRange) firstSelectedRange; // the NSTextFinderClient method
 @property(nonatomic, retain) NSParagraphStyle *defaultParagraphStyle;
 
 

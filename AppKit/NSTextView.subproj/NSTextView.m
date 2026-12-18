@@ -2668,6 +2668,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     return [[NS_EXTRA(NSTextView, self)->_selectedRanges objectAtIndex: 0] rangeValue];
 }
 
+- (NSRange) firstSelectedRange {
+    return [self selectedRange];
+}
+
 - (void) setDelegate: delegate {
     if (delegate == NS_EXTRA(NSTextView, self)->_delegate)
         return;
