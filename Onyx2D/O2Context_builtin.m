@@ -552,6 +552,15 @@ ONYX2D_STATIC O2ColorRef matchColorToSurface(O2Context_builtin *self, O2ColorRef
     O2ColorSpaceRef surfaceSpace = O2ImageGetColorSpace(self->_surface);
     O2ColorSpaceRef colorSpace = O2ColorGetColorSpace(color);
     O2ColorProfile surfaceProfile, colorProfile;
+
+    // A device CMYK colour has no profile to match through; it is converted to the surface's RGB or gray.
+    if (O2ColorSpaceGetModel(colorSpace) == kO2ColorSpaceModelCMYK &&
+        O2ColorSpaceGetModel(surfaceSpace) != kO2ColorSpaceModelCMYK) {
+        *owned = O2ColorCreateCopyByMatchingToColorSpace(surfaceSpace, color);
+        if (*owned != NULL)
+            return *owned;
+    }
+
     CFStringRef surfaceName = O2ColorSpaceGetName(surfaceSpace);
     CFStringRef colorName = O2ColorSpaceGetName(colorSpace);
     if (surfaceName != NULL && colorName != NULL &&

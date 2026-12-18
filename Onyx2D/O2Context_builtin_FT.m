@@ -68,6 +68,17 @@ static O2Paint *paintFromColor(O2ColorRef color, O2Float globalAlpha) {
                                             alpha: components[3] * globalAlpha
                           surfaceToPaintTransform: O2AffineTransformIdentity];
 
+    if (count == 5) { // device CMYK and alpha
+        O2Float rgba[4];
+
+        if (O2ColorConvertComponentsToDeviceRGB(O2ColorGetColorSpace(color), components, rgba))
+            return [[O2Paint_color alloc] initWithRed: rgba[0]
+                                                green: rgba[1]
+                                                 blue: rgba[2]
+                                                alpha: rgba[3] * globalAlpha
+                              surfaceToPaintTransform: O2AffineTransformIdentity];
+    }
+
     return [[O2Paint_color alloc] initWithGray: 0
                                          alpha: globalAlpha
                        surfaceToPaintTransform: O2AffineTransformIdentity];
