@@ -1182,6 +1182,22 @@ NSSize DarlingLayoutFittingSize(NSView *root) {
     return result;
 }
 
+NSSize DarlingLayoutMaxFittingSize(NSView *root) {
+    bool temporary;
+    Engine *engine = engineFor(root, Engine::FitMode, &temporary);
+    NSSize result = NSZeroSize;
+    std::string message;
+    if (!DarlingLayoutUnlessException([&] {
+            engine->fit(root, NSMakeSize(10000.0, 10000.0), NSLayoutPriorityFittingSizeCompression, false, &result);
+        }, &message)) {
+        NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
+        result = NSZeroSize;
+    }
+    if (temporary) delete engine;
+    else engine->forgetReads();
+    return result;
+}
+
 void DarlingLayoutSubtree(NSView *root) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::LayoutMode, &temporary);
