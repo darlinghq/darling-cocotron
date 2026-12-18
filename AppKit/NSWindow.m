@@ -2122,6 +2122,14 @@ static NSArray *onScreenWindowDescriptions(void) {
     [self setReleasedWhenClosed: NO];
 }
 
+// QUIRK: NSWindow responds to -document, which is the document of the window's window controller (nil without a
+// controller or a document). Not in the public NSWindow interface. Evidence: black-box observation on Mac OS X 10.14.4
+// (tier 2): a new window answers nil, and a window whose controller was added to an NSDocument answers that document,
+// and nil again once the controller's document is cleared. Test: tests/appkit-window-document.m
+- (id) document {
+    return [[self windowController] document];
+}
+
 - (void) setDocumentEdited: (BOOL) flag {
     NS_EXTRA(NSWindow, self)->_isDocumentEdited = flag;
     [self _updatePlatformWindowTitle];
