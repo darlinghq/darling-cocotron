@@ -147,7 +147,7 @@ static const char applyingLimitsKey;
 }
 
 // The controller keeps the grab rectangle the split view proposes. GUESS: what the macOS controller changes, if anything, is not
-// observed. Defined so that a subclass calling super (Apple's Notes does) gets a rectangle, not the catch-all stub forwarding below.
+// observed. Defined so that a subclass calling super (an application does) gets a rectangle, not the catch-all stub forwarding below.
 - (NSRect) splitView: (NSSplitView *) splitView
        effectiveRect: (NSRect) proposedEffectiveRect
         forDrawnRect: (NSRect) drawnRect

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
 // NSSplitViewController answers splitView:effectiveRect:forDrawnRect:ofDividerAtIndex: (declared in the macOS SDK) with the
-// proposed rectangle, also to a subclass that calls super, as Apple's Notes does. Before, the call reached the controller's
+// proposed rectangle, also to a subclass that calls super, as an application does. Before, the call reached the controller's
 // catch-all stub forwarding, which logged "Stub called" and returned no rectangle.
 // Build: clang -fobjc-arc -framework AppKit appkit-splitviewcontroller-effective-rect.m
 // Not covered: whether the macOS controller adjusts the rectangle (GUESS in the implementation).
