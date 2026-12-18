@@ -303,6 +303,7 @@ set(AppKit_sources
 	DarlingLayout.mm
 	DarlingLayoutCatch.cpp
 	NSView.m
+	NSView+SwiftUIHosting.m
 	NSConstraintBasedLayoutHostingView.m
 
 	NSAnimation/NSAnimation.m
