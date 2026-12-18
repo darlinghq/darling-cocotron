@@ -14,13 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGDataProvider.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2ColorSpace *CGColorSpaceRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGColorSpace *CGColorSpaceRef;
-#endif
 
 CF_IMPLICIT_BRIDGING_ENABLED
 
