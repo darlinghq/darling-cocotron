@@ -1179,6 +1179,12 @@ static NSArray *onScreenWindowDescriptions(void) {
     [delegate release];
     objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, nil);
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, nil);
+    // The toolbar does not retain its window; one that outlives this window (another owner
+    // holds it, or toolbars with one identifier follow each other's appearance) must not
+    // keep reaching the freed window.
+    [_toolbar _setWindow: nil];
+    [_toolbar release];
+    _toolbar = nil;
     [_backgroundView setNextResponder: nil];
     [_backgroundView _setWindow: nil];
     [self _dropPendingCursorRects];
