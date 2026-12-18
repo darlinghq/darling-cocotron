@@ -349,7 +349,7 @@ static NSView *copyToolbarItemView(NSView *view) {
     return NS_EXTRA(NSToolbarItem, self)->_menuFormRepresentation;
 }
 
-// GUESS, not in the public documentation: a private selector Notes sends an NSToolbarItem subclass (nm-46); answered as the item's
+// GUESS, not in the public documentation: a private selector an application sends an NSToolbarItem subclass; answered as the item's
 // view, or the view the toolbar shows it in when it has none.
 - (NSView *) _view {
     NSView *view = NS_EXTRA(NSToolbarItem, self)->_view;

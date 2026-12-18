@@ -21,7 +21,7 @@
 
 static char backgroundColorKey;
 
-// GUESS, not in the public documentation: NSView has no background color. Apple's Notes references the selector
+// GUESS, not in the public documentation: NSView has no background color. an application references the selector
 // (a rescan of its selector references; the receiver class is not narrower than NSView). The color is kept and
 // returned but the view does not paint it, and every view now answers setBackgroundColor:.
 @interface NSView (NSViewBackgroundColor)

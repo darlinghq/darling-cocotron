@@ -214,7 +214,7 @@ static char imageViewSymbolConfigurationKey;
 static char imageViewSymbolScaleKey;
 static char imageViewSymbolFontKey;
 
-// GUESS: named by an application's nib (Notes, nm-44); kept and redrawn on change, not applied when drawing.
+// GUESS: named by an application's nib (an application); kept and redrawn on change, not applied when drawing.
 - (NSInteger) symbolScale {
     return [objc_getAssociatedObject(self, &imageViewSymbolScaleKey) integerValue];
 }

@@ -1,12 +1,11 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
-// Notes sends -[NSToolbarItem _view], which raised an unrecognized selector exception in a launch run; -[NSView backgroundColor] and
-// -[NSImageView symbolConfiguration] / -setSymbolConfiguration: came from a per-class rescan of Notes' selector references (handover
-// cl-notes-20261210.md nm-46). All names are GUESS (private or not on these classes in the public documentation). The test checks
+// An application sends -[NSToolbarItem _view], which raised an unrecognized selector exception in a launch run; -[NSView backgroundColor] and
+// -[NSImageView symbolConfiguration] / -setSymbolConfiguration: came from a per-class rescan of selector references. All names are GUESS (private or not on these classes in the public documentation). The test checks
 // that: a background color set on a plain view is returned (stored, not painted); an image view keeps a symbol configuration (copied)
 // and answers nil before; a toolbar item without a view answers its enclosing NSToolbarItemView for _view (an item always creates
 // one), and its own view once -setView: is called.
-// Build: clang -fobjc-arc -framework AppKit appkit-notes-view-selectors.m
+// Build: clang -fobjc-arc -framework AppKit appkit-view-selectors.m
 // Not covered: drawing with the color or the configuration (neither is applied), an item placed in a toolbar.
 #import <AppKit/AppKit.h>
 #include <stdio.h>

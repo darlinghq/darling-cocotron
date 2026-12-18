@@ -30,7 +30,7 @@
 @implementation NSSeparatorToolbarItem
 NS_STUB_FORWARDING
 
-// GUESS, not in the public documentation: a private class method a Notes selector survey lists (nm-44). Answered as the public
+// GUESS, not in the public documentation: a private class method a selector survey lists. Answered as the public
 // tracking separator item for the same split view and divider (an NSToolbarItem, not an instance of this class).
 + (NSToolbarItem *) separatorToolbarItemWithIdentifier: (NSToolbarItemIdentifier) identifier
                                   trackingSplitView: (NSSplitView *) splitView

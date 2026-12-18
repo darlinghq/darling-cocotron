@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
-// A Notes selector survey (handover cl-notes-20261210.md nm-44) lists three selectors AppKit did not answer: -[NSSearchToolbarItem
+// A selector survey lists three selectors AppKit did not answer: -[NSSearchToolbarItem
 // setSearchField:] (the property was read-only), +[NSSeparatorToolbarItem separatorToolbarItemWithIdentifier:trackingSplitView:dividerIndex:]
 // and +[NSMenu standardImportFromDeviceMenuWithOptions:]. The last two are private, so their answers are GUESS: the separator
 // factory answers the public tracking separator item, the menu is empty. The test checks that the new search field becomes the item's

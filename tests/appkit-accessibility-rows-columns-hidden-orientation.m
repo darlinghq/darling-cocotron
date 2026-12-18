@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
-// A Notes selector survey (handover cl-notes-20261210.md nm-44) lists accessibilityRows, accessibilityColumns, accessibilityHidden
+// A selector survey lists accessibilityRows, accessibilityColumns, accessibilityHidden
 // and accessibilityOrientation setters that the shared accessibility storage lacked on NSView and NSCell. They are public
 // NSAccessibility properties (NSAccessibilityProtocols.h); here they are stored and returned only, defaults empty (nil), NO and
 // NSAccessibilityOrientationUnknown (GUESS: the defaults; unset getters were not observed on macOS). The test checks the defaults and
