@@ -5267,6 +5267,27 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 - (void) _setTabbedFullHeightSidebarsAreIndependent: (BOOL) independent {
 }
 
+// QUIRK: sent by Xcode 26.3 to its windows (previously an unrecognized selector). The semantics are inferred from the
+// selector names and observed calls; no vendor code was read. The direction is stored in the slot the public
+// -keyViewSelectionDirection reads, the restoration flag is only stored, and the display preference of
+// -_setFrameFromString:preferActiveDisplay: is ignored because the frame string is applied as given.
+// Test: tests/appkit-window-private-setters.m
+- (void) _setKeyViewSelectionDirection: (NSSelectionDirection) direction {
+    NS_EXTRA(NSWindow, self)->_keyViewSelectionDirection = direction;
+}
+
+- (BOOL) _isPerformingRestoration {
+    return NS_EXTRA(NSWindow, self)->_isPerformingRestoration;
+}
+
+- (void) _setIsPerformingRestoration: (BOOL) performing {
+    NS_EXTRA(NSWindow, self)->_isPerformingRestoration = performing;
+}
+
+- (void) _setFrameFromString: (NSString *) value preferActiveDisplay: (BOOL) preferActive {
+    [self setFrameFromString: value];
+}
+
 - (void) setShowsContentSeparator: (BOOL) shows forEdge: (NSRectEdge) edge {
 }
 
