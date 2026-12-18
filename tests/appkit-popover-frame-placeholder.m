@@ -14,7 +14,6 @@
 - (void)setContentInset:(CGFloat)contentInset;
 - (void)setAnchorEdge:(NSRectEdge)anchorEdge;
 - (void)setShouldInsetForAnchor:(BOOL)shouldInsetForAnchor;
-- (id)openGLContext;
 @end
 
 @interface TestBackgroundView : NSPopoverFrame
@@ -42,7 +41,6 @@ int main(void) {
             [view setContentInset:0];
             [view setAnchorEdge:NSRectEdgeMinY];
             [view setShouldInsetForAnchor:NO];
-            CHECK([view openGLContext] == nil);
         } @catch (NSException *e) {
             CHECK(!"the preview panel's NSPopoverFrame messages raise");
         }

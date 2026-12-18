@@ -153,14 +153,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Apple's unregistered AppKit chain and +[QLPreviewPanel sharedPreviewPanel] raises on -initWithFrame:. A subclass behaves as
 // NSVisualEffectView. Test: tests/appkit-popover-frame-placeholder.m
 
-// The methods are those sent to it while QuickLookUI creates its preview panel. Darling's popover frame draws nothing, so the setters
+// The methods are those sent to it while QuickLookUI creates its preview panel (checked on macOS 26.7.3: all four are understood by
+// the original, while -openGLContext is not, so it is not defined here). Darling's popover frame draws nothing, so the setters
 // keep no state. GUESS: the argument types (the selectors were observed in a Darling guest, not their types).
 @interface NSPopoverFrame : NSVisualEffectView
 - (void) setUsesLayerMasking: (BOOL) usesLayerMasking;
 - (void) setContentInset: (CGFloat) contentInset;
 - (void) setAnchorEdge: (NSRectEdge) anchorEdge;
 - (void) setShouldInsetForAnchor: (BOOL) shouldInsetForAnchor;
-- (id) openGLContext;
 @end
 
 @implementation NSPopoverFrame
@@ -175,10 +175,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setShouldInsetForAnchor: (BOOL) shouldInsetForAnchor {
-}
-
-- (id) openGLContext {
-    return nil;
 }
 
 @end
