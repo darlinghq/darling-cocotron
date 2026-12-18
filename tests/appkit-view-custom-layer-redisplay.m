@@ -2,11 +2,11 @@
 // Any view with a custom layer (not AppKit's NSViewBackingLayer), whether installed via -makeBackingLayer or
 // -setLayer: (before or after -setWantsLayer:YES, as SwiftUI's CGDrawingView and RenderBox views do), drives
 // layer invalidation according to layerContentsRedrawPolicy (observed on macOS 26.1):
-//   - default policy: OnSetNeedsDisplay before a custom layer, Never once a custom layer is installed;
+//   - default policy: OnSetNeedsDisplay for a plain view, Never once a custom layer is installed;
 //   - Never: -setNeedsDisplay:, -setNeedsDisplayInRect:, -setFrameSize: leave the layer untouched;
 //   - OnSetNeedsDisplay: -setNeedsDisplay: and -setNeedsDisplayInRect: dirty the layer; -setFrameSize: does not;
 //   - DuringViewResize / BeforeViewResize: -setNeedsDisplay:, -setNeedsDisplayInRect:, and -setFrameSize: dirty it.
-// Moving the origin alone or resizing a child does not dirty the layer. The backing layer AppKit makes is redrawn
+// GUESS: moving the origin alone or resizing a child does not dirty the layer (P14 only tested -setFrameSize:). The backing layer AppKit makes is redrawn
 // through NSView rather than -[CALayer setNeedsDisplay]. Needs no window server.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -22,6 +22,54 @@ static void expect(BOOL ok, const char *what) {
 @end
 @implementation CountingLayer
 - (void) display { displays++; }
+@end
+
+@interface DrawRectView : NSView
+@end
+@implementation DrawRectView
+- (void) drawRect: (NSRect) r {
+}
+@end
+
+@interface DrawRectCustomView : NSView
+@end
+@implementation DrawRectCustomView
+- (void) drawRect: (NSRect) r {
+}
+- (CALayer *) makeBackingLayer { return [CountingLayer layer]; }
+@end
+
+@interface DrawRectUpdateLayerView : NSView
+@end
+@implementation DrawRectUpdateLayerView
+- (void) drawRect: (NSRect) r {
+}
+- (BOOL) wantsUpdateLayer {
+    return YES;
+}
+- (void) updateLayer {
+}
+@end
+
+@interface UpdateLayerView : NSView
+@end
+@implementation UpdateLayerView
+- (BOOL) wantsUpdateLayer {
+    return YES;
+}
+- (void) updateLayer {
+}
+@end
+
+@interface CustomUpdateLayerView : NSView
+@end
+@implementation CustomUpdateLayerView
+- (CALayer *) makeBackingLayer { return [CountingLayer layer]; }
+- (BOOL) wantsUpdateLayer {
+    return YES;
+}
+- (void) updateLayer {
+}
 @end
 
 @interface CustomLayerView : NSView
@@ -181,6 +229,85 @@ int main(void) {
         [unarchivedExplicit setLayer: [CountingLayer layer]];
         expect([unarchivedExplicit layerContentsRedrawPolicy] == NSViewLayerContentsRedrawBeforeViewResize,
                "unarchived view with explicit policy preserves it across setLayer:");
+
+        // F1 (probe X59): defaults by view kind, before and after wantsLayer=YES.
+        DrawRectView *dr = [[[DrawRectView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+        expect([dr layerContentsRedrawPolicy] == NSViewLayerContentsRedrawDuringViewResize,
+               "drawRect: view starts with DuringViewResize");
+        [dr setWantsLayer: YES];
+        expect([dr layerContentsRedrawPolicy] == NSViewLayerContentsRedrawDuringViewResize,
+               "drawRect: view keeps DuringViewResize after wantsLayer=YES");
+        expect([[dr layer] isKindOfClass: NSClassFromString(@"NSViewBackingLayer")],
+               "drawRect: view keeps AppKit's backing layer");
+        UpdateLayerView *ul = [[[UpdateLayerView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+        [ul setWantsLayer: YES];
+        expect([ul layerContentsRedrawPolicy] == NSViewLayerContentsRedrawOnSetNeedsDisplay,
+               "wantsUpdateLayer view reads OnSetNeedsDisplay after wantsLayer=YES");
+        CustomUpdateLayerView *cu = [[[CustomUpdateLayerView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+        expect([cu layerContentsRedrawPolicy] == NSViewLayerContentsRedrawOnSetNeedsDisplay,
+               "makeBackingLayer+wantsUpdateLayer view starts with OnSetNeedsDisplay");
+        [cu setWantsLayer: YES];
+        expect([cu layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "makeBackingLayer+wantsUpdateLayer view reads Never after wantsLayer=YES");
+
+        // P13: a drawRect: view with a custom layer reads Never (makeBackingLayer, and setLayer: in both orders).
+        NSRect r50 = NSMakeRect(0, 0, 50, 50);
+        DrawRectCustomView *drMb = [[[DrawRectCustomView alloc] initWithFrame: r50] autorelease];
+        [drMb setWantsLayer: YES];
+        expect([drMb layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "drawRect: view with makeBackingLayer layer reads Never");
+        DrawRectView *drSet1 = [[[DrawRectView alloc] initWithFrame: r50] autorelease];
+        [drSet1 setWantsLayer: YES];
+        [drSet1 setLayer: [CountingLayer layer]];
+        expect([drSet1 layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "drawRect: view with wantsLayer then setLayer: reads Never");
+        DrawRectView *drSet2 = [[[DrawRectView alloc] initWithFrame: r50] autorelease];
+        [drSet2 setLayer: [CountingLayer layer]];
+        [drSet2 setWantsLayer: YES];
+        expect([drSet2 layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "drawRect: view with setLayer: then wantsLayer reads Never");
+
+        // SDK NSView.h: wantsUpdateLayer YES defaults to OnSetNeedsDisplay even when drawRect: is overridden.
+        DrawRectUpdateLayerView *dru = [[[DrawRectUpdateLayerView alloc] initWithFrame: r50] autorelease];
+        [dru setWantsLayer: YES];
+        expect([dru layerContentsRedrawPolicy] == NSViewLayerContentsRedrawOnSetNeedsDisplay,
+               "drawRect:+wantsUpdateLayer view reads OnSetNeedsDisplay");
+
+        // F2 (probe X59): a fresh makeBackingLayer layer under the default Never policy is clean and never displayed
+        // (GUESS: the probe window was not shown, so this says nothing about a visible window).
+        CustomLayerView *fresh = [[[CustomLayerView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+        [fresh setWantsLayer: YES];
+        CountingLayer *freshLayer = (CountingLayer *) [fresh layer];
+        expect(![freshLayer needsDisplay], "fresh makeBackingLayer layer is not marked needsDisplay");
+        [freshLayer displayIfNeeded];
+        [fresh setNeedsDisplay: YES];
+        [freshLayer displayIfNeeded];
+        expect(freshLayer->displays == 0 && ![freshLayer needsDisplay],
+               "fresh makeBackingLayer layer is never displayed, even after setNeedsDisplay:");
+
+        // F3: an archived explicit policy survives on a layer-hosting view and still drives invalidation, including
+        // an explicit value equal to the view's default, and a default drawRect: view keeps its default.
+        NSView *onSetView = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 40, 40)] autorelease];
+        [onSetView setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawOnSetNeedsDisplay];
+        NSView *hostedOnSet = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: onSetView]];
+        CountingLayer *hostLayer = [CountingLayer layer];
+        [hostedOnSet setLayer: hostLayer];
+        [hostedOnSet setWantsLayer: YES];
+        expect([hostedOnSet layerContentsRedrawPolicy] == NSViewLayerContentsRedrawOnSetNeedsDisplay,
+               "archived explicit OnSetNeedsDisplay stays on a layer-hosting view (default would be Never)");
+        [hostLayer displayIfNeeded];
+        [hostedOnSet setNeedsDisplay: YES];
+        expect([hostLayer needsDisplay], "archived explicit OnSetNeedsDisplay dirties the hosted layer");
+
+        DrawRectView *drNever = [[[DrawRectView alloc] initWithFrame: NSMakeRect(0, 0, 40, 40)] autorelease];
+        [drNever setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawNever];
+        NSView *drNeverBack = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: drNever]];
+        expect([drNeverBack layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "archived explicit Never on a drawRect: view stays Never");
+        NSView *drDefault = [NSKeyedUnarchiver unarchiveObjectWithData:
+                [NSKeyedArchiver archivedDataWithRootObject: [[[DrawRectView alloc] initWithFrame: NSMakeRect(0, 0, 40, 40)] autorelease]]];
+        expect([drDefault layerContentsRedrawPolicy] == NSViewLayerContentsRedrawDuringViewResize,
+               "archived default drawRect: view still defaults to DuringViewResize");
     }
     return failures ? 1 : 0;
 }
