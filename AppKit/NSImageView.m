@@ -189,6 +189,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 static char imageViewContentTintColorKey;
+static char imageViewSymbolConfigurationKey;
+
+// Stored only: symbol images are not drawn with a configuration here.
+- (NSImageSymbolConfiguration *) symbolConfiguration {
+    return objc_getAssociatedObject(self, &imageViewSymbolConfigurationKey);
+}
+
+- (void) setSymbolConfiguration: (NSImageSymbolConfiguration *) configuration {
+    objc_setAssociatedObject(self, &imageViewSymbolConfigurationKey, configuration, OBJC_ASSOCIATION_COPY);
+    [self setNeedsDisplay: YES];
+}
 
 - (NSColor *) contentTintColor {
     return objc_getAssociatedObject(self, &imageViewContentTintColorKey);
