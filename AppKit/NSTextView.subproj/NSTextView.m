@@ -18,6 +18,7 @@
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
 #import "NSTextViewSharedData.h"
+#import "NSFindSearch.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSClipView.h>
@@ -261,6 +262,50 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     if ([fallback count] > 0 && [[fallback objectAtIndex: 0] rangeValue].location != NSNotFound)
         caret = MIN([[fallback objectAtIndex: 0] rangeValue].location, textLength);
     return [NSArray arrayWithObject: [NSValue valueWithRange: NSMakeRange(caret, 0)]];
+}
+
+BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards, NSRange *found) {
+    NSString *findString = [[NSPasteboard pasteboardWithName: NSFindPboard] stringForType: NSStringPboardType];
+    if ([findString length] == 0) {
+        NSBeep();
+        return NO;
+    }
+
+    NSUInteger totalLen = [fullText length];
+    if (totalLen == 0) return NO;
+
+    NSRange searchRange;
+    NSStringCompareOptions options = NSCaseInsensitiveSearch;
+
+    if (!backwards) {
+        NSUInteger start = NSMaxRange(currentRange);
+        if (start < totalLen) {
+            searchRange = NSMakeRange(start, totalLen - start);
+        } else {
+            searchRange = NSMakeRange(0, totalLen);
+        }
+    } else {
+        options |= NSBackwardsSearch;
+        NSUInteger end = currentRange.location;
+        if (end > 0) {
+            searchRange = NSMakeRange(0, end);
+        } else {
+            searchRange = NSMakeRange(0, totalLen);
+        }
+    }
+
+    NSRange match = [fullText rangeOfString: findString options: options range: searchRange];
+    if (match.location == NSNotFound) {
+        searchRange = NSMakeRange(0, totalLen);
+        match = [fullText rangeOfString: findString options: options range: searchRange];
+    }
+
+    if (match.location == NSNotFound) {
+        NSBeep();
+        return NO;
+    }
+    *found = match;
+    return YES;
 }
 
 @implementation NSTextView
@@ -4179,48 +4224,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 
     if (action == NSFindPanelActionNext || action == NSFindPanelActionPrevious) {
-        NSString *findString = [findPboard stringForType: NSStringPboardType];
-        if ([findString length] == 0) {
-            NSBeep();
-            return;
-        }
-
-        NSString *fullText = [self string];
-        NSUInteger totalLen = [fullText length];
-        if (totalLen == 0) return;
-
-        NSRange currentRange = [self selectedRange];
-        NSRange searchRange;
-        NSStringCompareOptions options = NSCaseInsensitiveSearch;
-
-        if (action == NSFindPanelActionNext) {
-            NSUInteger start = NSMaxRange(currentRange);
-            if (start < totalLen) {
-                searchRange = NSMakeRange(start, totalLen - start);
-            } else {
-                searchRange = NSMakeRange(0, totalLen);
-            }
-        } else { // Previous
-            options |= NSBackwardsSearch;
-            NSUInteger end = currentRange.location;
-            if (end > 0) {
-                searchRange = NSMakeRange(0, end);
-            } else {
-                searchRange = NSMakeRange(0, totalLen);
-            }
-        }
-
-        NSRange found = [fullText rangeOfString: findString options: options range: searchRange];
-        if (found.location == NSNotFound) {
-            searchRange = NSMakeRange(0, totalLen);
-            found = [fullText rangeOfString: findString options: options range: searchRange];
-        }
-
-        if (found.location != NSNotFound) {
+        NSRange found;
+        if (_NSFindPanelSearch([self string], [self selectedRange], action == NSFindPanelActionPrevious, &found)) {
             [self setSelectedRange: found];
             [self scrollRangeToVisible: found];
-        } else {
-            NSBeep();
         }
     }
 }
