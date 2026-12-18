@@ -1,10 +1,9 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
-// An application sends -[NSToolbarItem _view], which raised an unrecognized selector exception in a launch run; -[NSView backgroundColor] and
-// -[NSImageView symbolConfiguration] / -setSymbolConfiguration: came from a per-class rescan of selector references. All names are GUESS (private or not on these classes in the public documentation). The test checks
-// that: a background color set on a plain view is returned (stored, not painted); an image view keeps a symbol configuration (copied)
-// and answers nil before; a toolbar item without a view answers its enclosing NSToolbarItemView for _view (an item always creates
-// one), and its own view once -setView: is called.
+// -[NSToolbarItem _view] (private), -[NSView backgroundColor] and -setBackgroundColor: (not in the public headers) and the public
+// -[NSImageView symbolConfiguration] / -setSymbolConfiguration:. Observed on macOS 26.7.3 and checked by this test: a background color
+// set on a plain view is returned (stored, not painted; default nil); an image view keeps a symbol configuration (copied) and answers
+// nil before; a toolbar item created with an identifier answers nil for _view, and its own view once -setView: is called.
 // Build: clang -fobjc-arc -framework AppKit appkit-view-selectors.m
 // Not covered: drawing with the color or the configuration (neither is applied), an item placed in a toolbar.
 #import <AppKit/AppKit.h>
@@ -39,8 +38,7 @@ int main(void) {
         CHECK([imageView symbolConfiguration] == nil);
 
         NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:@"test.item"];
-        CHECK([item _view] != nil);
-        CHECK([NSStringFromClass([[item _view] class]) isEqualToString:@"NSToolbarItemView"]);
+        CHECK([item _view] == nil);
         [item setView:view];
         CHECK([item _view] == view);
     }

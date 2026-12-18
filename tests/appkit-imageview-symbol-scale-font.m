@@ -1,12 +1,20 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
 // An application's nib sets symbolScale and symbolFont on its image views; NSImageView had neither, so the nib load raised unrecognized selector
-// exceptions. GUESS: both names and the NSInteger type are not documented for NSImageView; the
-// values are kept and returned, not applied when drawing. The test checks the defaults (0, nil) and that both round-trip, the font as a copy.
+// exceptions. Neither name is in the public headers, but macOS 26.7.3 answers both: the scale reads -1 until set, the font reads
+// a 13 point font until one is set, and setting a nil font restores that default. The values are kept and returned, not applied
+// when drawing. The test checks these defaults and that both round-trip.
 // Build: clang -fobjc-arc -framework AppKit appkit-imageview-symbol-scale-font.m
 // Not covered: any effect on drawing.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+
+@interface NSImageView (SymbolPropertiesUnderTest)
+- (NSInteger) symbolScale;
+- (void) setSymbolScale: (NSInteger) scale;
+- (NSFont *) symbolFont;
+- (void) setSymbolFont: (NSFont *) font;
+@end
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { \
@@ -15,15 +23,15 @@ static int failures;
 int main(void) {
     @autoreleasepool {
         NSImageView *imageView = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
-        CHECK([imageView symbolScale] == 0);
-        CHECK([imageView symbolFont] == nil);
+        CHECK([imageView symbolScale] == -1);
+        CHECK([imageView symbolFont] != nil && [[imageView symbolFont] pointSize] == 13);
         [imageView setSymbolScale:3];
         CHECK([imageView symbolScale] == 3);
         NSFont *font = [NSFont systemFontOfSize:17];
         [imageView setSymbolFont:font];
         CHECK([[imageView symbolFont] isEqual:font]);
         [imageView setSymbolFont:nil];
-        CHECK([imageView symbolFont] == nil);
+        CHECK([imageView symbolFont] != nil && [[imageView symbolFont] pointSize] == 13);
     }
     puts(failures ? "FAIL" : "PASS");
     return failures != 0;

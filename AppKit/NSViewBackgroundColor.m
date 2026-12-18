@@ -21,9 +21,8 @@
 
 static char backgroundColorKey;
 
-// GUESS, not in the public documentation: NSView has no background color. an application references the selector
-// (a rescan of its selector references; the receiver class is not narrower than NSView). The color is kept and
-// returned but the view does not paint it, and every view now answers setBackgroundColor:.
+// Not in the public headers: NSView on macOS 26.7.3 answers backgroundColor and setBackgroundColor: (default nil). The color is
+// kept and returned but the view does not paint it.
 @interface NSView (NSViewBackgroundColor)
 - (NSColor *) backgroundColor;
 - (void) setBackgroundColor: (NSColor *) color;

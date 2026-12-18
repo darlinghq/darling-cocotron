@@ -46,7 +46,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, getter=isEditable) BOOL editable;
 @property(nullable, copy) NSColor *contentTintColor API_AVAILABLE(macos(10.14));
 @property(nullable, copy) NSImageSymbolConfiguration *symbolConfiguration API_AVAILABLE(macos(11.0));
-// GUESS: set by an application's nib; kept, not applied.
+// Kept, not applied when drawing.
 @property NSInteger symbolScale;
 @property(nullable, copy) NSFont *symbolFont;
 

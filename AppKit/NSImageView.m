@@ -19,6 +19,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSViewLayoutInternal.h"
+#import <AppKit/NSFont.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImageView.h>
@@ -214,9 +215,12 @@ static char imageViewSymbolConfigurationKey;
 static char imageViewSymbolScaleKey;
 static char imageViewSymbolFontKey;
 
-// GUESS: named by an application's nib (an application); kept and redrawn on change, not applied when drawing.
+// Kept and redrawn on change, not applied when drawing. Defaults observed on macOS 26.7.3: the scale reads -1 until set, and
+// the font reads the 13 point system font until one is set (setting nil restores it).
 - (NSInteger) symbolScale {
-    return [objc_getAssociatedObject(self, &imageViewSymbolScaleKey) integerValue];
+    NSNumber *scale = objc_getAssociatedObject(self, &imageViewSymbolScaleKey);
+
+    return scale != nil ? [scale integerValue] : -1;
 }
 
 - (void) setSymbolScale: (NSInteger) scale {
@@ -226,7 +230,9 @@ static char imageViewSymbolFontKey;
 }
 
 - (NSFont *) symbolFont {
-    return objc_getAssociatedObject(self, &imageViewSymbolFontKey);
+    NSFont *font = objc_getAssociatedObject(self, &imageViewSymbolFontKey);
+
+    return font != nil ? font : [NSFont systemFontOfSize: 13];
 }
 
 - (void) setSymbolFont: (NSFont *) font {
