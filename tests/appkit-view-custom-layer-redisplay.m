@@ -201,17 +201,31 @@ int main(void) {
         [child setFrameSize: NSMakeSize(30, 30)];
         expect(![parentLayer needsDisplay], "resizing a subview does not dirty the superview's custom layer");
 
-        // Explicit policy set before installing a custom layer is preserved.
+        // The same holds for a layer an overridden -makeBackingLayer supplies when wantsLayer is set (macOS 26.7.3).
+        CustomLayerView *mbExplicit = [[[CustomLayerView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+        [mbExplicit setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawBeforeViewResize];
+        [mbExplicit setWantsLayer: YES];
+        expect([mbExplicit layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "explicit policy set before a makeBackingLayer custom layer is dropped");
+        [mbExplicit setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawBeforeViewResize];
+        expect([mbExplicit layerContentsRedrawPolicy] == NSViewLayerContentsRedrawBeforeViewResize,
+               "explicit policy set afterwards stays");
+
+        // A policy set before installing a custom layer is dropped by -setLayer: (observed on macOS 26.7.3: the view reads Never);
+        // one set after it stays.
         NSView *pre = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
         [pre setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawOnSetNeedsDisplay];
         [pre setWantsLayer: YES];
         CountingLayer *preLayer = [CountingLayer layer];
         [pre setLayer: preLayer];
+        expect([pre layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "explicit policy set before setLayer: is dropped");
+        [pre setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawOnSetNeedsDisplay];
         expect([pre layerContentsRedrawPolicy] == NSViewLayerContentsRedrawOnSetNeedsDisplay,
-               "explicit policy set before setLayer: is preserved");
+               "explicit policy set after setLayer: stays");
         [preLayer displayIfNeeded];
         [pre setNeedsDisplay: YES];
-        expect([preLayer needsDisplay], "explicit pre-setLayer: policy invalidates layer on setNeedsDisplay:");
+        expect([preLayer needsDisplay], "explicit post-setLayer: policy invalidates layer on setNeedsDisplay:");
 
         // Keyed archive round-trip: default view stays unpinned; explicit policy is preserved.
         NSData *plainData = [NSKeyedArchiver archivedDataWithRootObject: [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 40, 40)] autorelease]];
@@ -227,8 +241,8 @@ int main(void) {
         NSView *unarchivedExplicit = [NSKeyedUnarchiver unarchiveObjectWithData: explicitData];
         [unarchivedExplicit setWantsLayer: YES];
         [unarchivedExplicit setLayer: [CountingLayer layer]];
-        expect([unarchivedExplicit layerContentsRedrawPolicy] == NSViewLayerContentsRedrawBeforeViewResize,
-               "unarchived view with explicit policy preserves it across setLayer:");
+        expect([unarchivedExplicit layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "unarchived view with explicit policy drops it at setLayer: like any view");
 
         // F1 (probe X59): defaults by view kind, before and after wantsLayer=YES.
         DrawRectView *dr = [[[DrawRectView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
@@ -285,19 +299,20 @@ int main(void) {
         expect(freshLayer->displays == 0 && ![freshLayer needsDisplay],
                "fresh makeBackingLayer layer is never displayed, even after setNeedsDisplay:");
 
-        // F3: an archived explicit policy survives on a layer-hosting view and still drives invalidation, including
-        // an explicit value equal to the view's default, and a default drawRect: view keeps its default.
+        // F3: an archived explicit policy is dropped when a hosted layer is installed (as -setLayer: does on macOS); one set
+        // afterwards drives invalidation. A default drawRect: view keeps its default.
         NSView *onSetView = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 40, 40)] autorelease];
         [onSetView setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawOnSetNeedsDisplay];
         NSView *hostedOnSet = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: onSetView]];
         CountingLayer *hostLayer = [CountingLayer layer];
         [hostedOnSet setLayer: hostLayer];
         [hostedOnSet setWantsLayer: YES];
-        expect([hostedOnSet layerContentsRedrawPolicy] == NSViewLayerContentsRedrawOnSetNeedsDisplay,
-               "archived explicit OnSetNeedsDisplay stays on a layer-hosting view (default would be Never)");
+        expect([hostedOnSet layerContentsRedrawPolicy] == NSViewLayerContentsRedrawNever,
+               "archived explicit policy is dropped when the hosted layer is installed");
+        [hostedOnSet setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawOnSetNeedsDisplay];
         [hostLayer displayIfNeeded];
         [hostedOnSet setNeedsDisplay: YES];
-        expect([hostLayer needsDisplay], "archived explicit OnSetNeedsDisplay dirties the hosted layer");
+        expect([hostLayer needsDisplay], "explicit OnSetNeedsDisplay set after hosting dirties the hosted layer");
 
         DrawRectView *drNever = [[[DrawRectView alloc] initWithFrame: NSMakeRect(0, 0, 40, 40)] autorelease];
         [drNever setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawNever];

@@ -3457,6 +3457,9 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         _layer = [[self makeBackingLayer] retain];
         createdBackingLayer = (_layer != nil);
         NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer = createdBackingLayer;
+        // As for -setLayer:, a policy set before an overridden -makeBackingLayer supplies a custom layer is dropped (macOS 26.7.3).
+        if (createdBackingLayer && ![_layer isKindOfClass: [NSViewBackingLayer class]])
+            NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         configureLayerGeometry(self);
         configureLayerMask(self);
@@ -3533,6 +3536,11 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
     if (value != _layer) {
         [_subviews makeObjectsPerformSelector: @selector
                    (_removeLayerFromSuperlayer)];
+
+        // Observed on macOS 26.7.3: installing a custom layer drops a layerContentsRedrawPolicy set earlier, so the view reads
+        // Never again; a policy set after -setLayer: stays. Test: tests/appkit-view-custom-layer-redisplay.m
+        if (value != nil && ![value isKindOfClass: [NSViewBackingLayer class]])
+            NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
 
         value = [value retain];
 
