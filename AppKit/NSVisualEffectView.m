@@ -20,6 +20,9 @@
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
+#import <objc/runtime.h>
+
+static char groupNameKey;
 
 @implementation NSVisualEffectView
 
@@ -32,6 +35,15 @@
 - (void) dealloc {
     [_maskImage release];
     [super dealloc];
+}
+
+// Private; semantics inferred from the selector name (store-only, no rendering effect).
+- (void) _setGroupName: (NSString *) name {
+    objc_setAssociatedObject(self, &groupNameKey, name, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *) _groupName {
+    return objc_getAssociatedObject(self, &groupNameKey);
 }
 
 - (instancetype) initWithFrame: (NSRect) frame {
