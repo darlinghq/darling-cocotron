@@ -384,9 +384,12 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     [self synchronizeTitleAndSelectedItem];
 }
 
+// GUESS: the public documentation does not say what an absent title does; it removes nothing.
 - (void) removeItemWithTitle: (NSString *) title {
     NSInteger index = [self indexOfItemWithTitle: title];
-    [self removeItemAtIndex: index];
+
+    if (index >= 0)
+        [self removeItemAtIndex: index];
 }
 
 - (void) insertItemWithTitle: (NSString *) title atIndex: (NSInteger) index {
@@ -1032,8 +1035,8 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 
 /* That's the action the menu items are connected to in nibs */
 - (void) _popUpItemAction: (id) sender {
-    NSUInteger itemIndex = [_menu indexOfItem: sender];
-    if (itemIndex != NSNotFound) {
+    NSInteger itemIndex = [_menu indexOfItem: sender];
+    if (itemIndex >= 0) {
         [self selectItemAtIndex: itemIndex];
     }
     [NSApp sendAction: [self action] to: [self target] from: _controlView];
