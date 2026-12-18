@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
 // NSTextView -firstSelectedRange (macOS 10.7, NSTextFinderClient): the first of the selected ranges, which is what -selectedRange
-// answers too. Clients that forward the finder's calls to their text view (Notes does) fail with an unrecognized selector without it.
+// answers too. Clients that forward the finder's calls to their text view (an application does) fail with an unrecognized selector without it.
 // The test checks that a text view answers it, for one range, for two ranges (the lower one is answered) and for an empty text.
 // Build: clang -fobjc-arc -framework AppKit appkit-textview-first-selected-range.m
 // Not covered: selection granularity, a text view in a window.
