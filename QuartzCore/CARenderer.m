@@ -2071,6 +2071,15 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
                        ![layer isKindOfClass: [CATransformLayer class]];
     CGRect extent = drawsItself ? ownFrame : CGRectNull;
 
+    // A layer whose content lies outside its bounds (a shape layer's path)
+    // draws there too.
+    CGRect contentsExtent = [layer _contentsExtent];
+    if (!CGRectEqualToRect(contentsExtent, [layer bounds]) && !CGRectIsEmpty(contentsExtent) &&
+        ![layer isKindOfClass: [CATransformLayer class]]) {
+        CGRect inLayer = CGRectOffset(contentsExtent, -bounds.origin.x, -bounds.origin.y);
+        extent = unionOfRects(extent, boundingBoxOfTransformedRect(inLayer, toRoot));
+    }
+
     // The sublayers of a masking layer show only inside its bounds.
     if (layer.masksToBounds)
         return extent;
@@ -2110,22 +2119,58 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
 // NSView delegate redisplays the view, which renders this layer tree again), and
 // doing that in the middle of the traversal would clear the frame and reset the
 // matrix stack under it.
-static void displayLayerTreeIfNeeded(CALayer *layer) {
+static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToRoot, CGRect frame,
+                                     CFTimeInterval currentTime) {
     if (layer.hidden)
         return;
 
+    CGPoint anchorPoint = interpolatePointInLayerKey(layer, @"anchorPoint", currentTime);
+    CGPoint position = interpolatePointInLayerKey(layer, @"position", currentTime);
+    CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", currentTime);
+    CATransform3D toRoot = CATransform3DConcat(
+            layerToSuperlayer(position, anchorPoint, bounds, layer.transform, layer.geometryFlipped),
+            superlayerToRoot);
+
+    // A layer that can draw far beyond its bounds (a shape layer) is told which part of it
+    // shows in the frame, when the geometry to the root is a plain 2D one.
+    CGRect visible = CGRectNull;
+    BOOL plane = toRoot.m13 == 0 && toRoot.m14 == 0 && toRoot.m23 == 0 && toRoot.m24 == 0 &&
+                 toRoot.m31 == 0 && toRoot.m32 == 0 && toRoot.m34 == 0 && toRoot.m43 == 0 &&
+                 toRoot.m33 == 1 && toRoot.m44 == 1;
+    if (plane) {
+        CGAffineTransform affine = CATransform3DGetAffineTransform(toRoot);
+        if (fabs(affine.a * affine.d - affine.b * affine.c) > 1e-9) {
+            visible = CGRectApplyAffineTransform(frame, CGAffineTransformInvert(affine));
+            visible = CGRectOffset(visible, bounds.origin.x, bounds.origin.y);
+        }
+    }
+    [layer _setVisibleRectHint: visible];
     [layer displayIfNeeded];
 
+    // Sublayers are positioned relative to the bounds origin, and the sublayer transform
+    // applies about the anchor point, as in -_renderLayer:.
+    CATransform3D sublayers = CATransform3DMakeTranslation(-bounds.origin.x, -bounds.origin.y, 0);
+    CATransform3D sublayerTransform = layer.sublayerTransform;
+    if (!CATransform3DIsIdentity(sublayerTransform)) {
+        CGFloat ax = bounds.size.width * anchorPoint.x;
+        CGFloat ay = bounds.size.height * anchorPoint.y;
+        sublayers = CATransform3DConcat(sublayers, CATransform3DMakeTranslation(-ax, -ay, 0));
+        sublayers = CATransform3DConcat(sublayers, sublayerTransform);
+        sublayers = CATransform3DConcat(sublayers, CATransform3DMakeTranslation(ax, ay, 0));
+    }
+    CATransform3D sublayersToRoot = CATransform3DConcat(sublayers, toRoot);
+
     // Copied: drawing code may add or remove sublayers.
-    NSArray *sublayers = [layer.sublayers copy];
-    for (CALayer *child in sublayers)
-        displayLayerTreeIfNeeded(child);
-    [sublayers release];
+    NSArray *sublayerList = [layer.sublayers copy];
+    for (CALayer *child in sublayerList)
+        displayLayerTreeIfNeeded(child, sublayersToRoot, frame, currentTime);
+    [sublayerList release];
 }
 
 - (void) render {
     [NS_EXTRA(CARenderer, self)->_rootLayer layoutIfNeeded];
-    displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer);
+    displayLayerTreeIfNeeded(NS_EXTRA(CARenderer, self)->_rootLayer, CATransform3DIdentity,
+                             NS_EXTRA(CARenderer, self)->_bounds, CACurrentMediaTime());
 
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
