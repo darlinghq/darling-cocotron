@@ -280,8 +280,10 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     return YES;
 }
 
-// The width the path is stroked with: a negative lineWidth strokes like a width of 1 (see the
-// negative line width quirk in O2ContextSetLineWidth), so it still takes room and draws.
+// QUIRK: a negative lineWidth strokes like a width of 1 (see the same quirk in
+// O2ContextSetLineWidth for the evidence: black-box observation on macOS 26.7.3, tier 2, of
+// CAShapeLayer and CGContext rendering), so the stroke still takes room in the layer's extent.
+// Test: quartzcore-shape-layer-negative-line-width (a quirk test)
 static CGFloat strokeWidthOf(CGFloat lineWidth) {
     return lineWidth < 0 ? 1 : lineWidth;
 }
