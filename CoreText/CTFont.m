@@ -1926,6 +1926,14 @@ CFArrayRef CTFontCopyAvailableTables(CTFontRef font, CTFontTableOptions options)
     return tags;
 }
 
+// QUIRK: exported CoreText function without a public declaration that programs import by name. Its
+// parameters are not determined; it reports "no image" (NULL). Evidence tier: symbol import only
+// (inference). Test: tests/cgfont-glyph-identifiers.m
+CORETEXT_EXPORT CFTypeRef CTFontCopyImageForGlyph(CTFontRef font, ...);
+CFTypeRef CTFontCopyImageForGlyph(CTFontRef font, ...) {
+    return NULL;
+}
+
 CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag table, CTFontTableOptions options)
 {
     if (options & ~kCTFontTableOptionExcludeSynthetic)

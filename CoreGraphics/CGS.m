@@ -1872,3 +1872,32 @@ CFDictionaryRef _CGSCopyCurrentKeyboardLayoutInfo(void)
 	[layout release];
 	return (CFDictionaryRef) [info retain];
 }
+
+// QUIRK: exported CGS (window server) queries without public declarations. Programs import them by name.
+// Their parameters are not determined; each reports failure or nothing (kCGErrorFailure / 0), meaning the
+// information is not available. Evidence tier: symbol imports only (inference).
+// Test: tests/cgfont-glyph-identifiers.m
+COREGRAPHICS_EXPORT CGError CGSGetCurrentCursorLocation(int connection, ...);
+CGError CGSGetCurrentCursorLocation(int connection, ...) {
+	return kCGErrorFailure;
+}
+
+COREGRAPHICS_EXPORT CGError CGSGetCurrentDisplayMode(int display, ...);
+CGError CGSGetCurrentDisplayMode(int display, ...) {
+	return kCGErrorFailure;
+}
+
+COREGRAPHICS_EXPORT CGError CGSGetDisplayBounds(int display, ...);
+CGError CGSGetDisplayBounds(int display, ...) {
+	return kCGErrorFailure;
+}
+
+COREGRAPHICS_EXPORT CGError CGSGetDisplayModeDescriptionOfLength(int display, ...);
+CGError CGSGetDisplayModeDescriptionOfLength(int display, ...) {
+	return kCGErrorFailure;
+}
+
+COREGRAPHICS_EXPORT long CGSInputButtonState(int connection, ...);
+long CGSInputButtonState(int connection, ...) {
+	return 0;
+}

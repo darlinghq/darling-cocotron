@@ -103,6 +103,55 @@ bool CGFontGetGlyphAdvances(CGFontRef self, const CGGlyph *glyphs, size_t count,
     return O2FontGetGlyphAdvances((O2FontRef)self, glyphs, count, advances);
 }
 
+// QUIRK: CGFontGetGlyphIdentifiers is an exported CoreGraphics function that has no public declaration.
+// Programs import it by name, so the dynamic loader refuses to load them when it is absent. Its parameters
+// are not known; black-box calls on macOS 26.7.3 with a CGFontRef and zero-filled or pointer arguments
+// all crashed, so no argument layout is claimed here. This definition only provides the symbol and reports
+// "nothing" (NULL / false / 0), which every plausible result type reads as no identifiers available.
+// Evidence tier: black-box observation (symbol present, arguments undetermined).
+// Test: tests/cgfont-glyph-identifiers.m
+COREGRAPHICS_EXPORT const void *CGFontGetGlyphIdentifiers(CGFontRef font, ...);
+const void *CGFontGetGlyphIdentifiers(CGFontRef font, ...) {
+    return NULL;
+}
+
+// QUIRK: further exported CoreGraphics font-rendering functions without public declarations. Programs
+// import them by name and fail to load without them; their parameters and results are not determined (no
+// black-box call has established them), so each reports "nothing available": 0 / NULL. The data symbol
+// holds zero.
+// Evidence tier: symbol imports only (tier 5, inference). Needs maintainer approval for any further use.
+// Test: tests/cgfont-glyph-identifiers.m
+COREGRAPHICS_EXPORT long CGFontGetQuantizationLevelWithStyle(CGFontRef font, ...);
+long CGFontGetQuantizationLevelWithStyle(CGFontRef font, ...) {
+    return 0;
+}
+
+COREGRAPHICS_EXPORT long CGFontRenderingGetCustomAntialiasingStyle(void);
+long CGFontRenderingGetCustomAntialiasingStyle(void) {
+    return 0;
+}
+
+COREGRAPHICS_EXPORT const long CGFontQuantumZero;
+const long CGFontQuantumZero = 0;
+
+COREGRAPHICS_EXPORT void *CGGlyphBuilderCreate(void *first, ...);
+void *CGGlyphBuilderCreate(void *first, ...) {
+    return NULL;
+}
+
+COREGRAPHICS_EXPORT long CGGlyphBuilderLockBitmaps(void *builder, ...);
+long CGGlyphBuilderLockBitmaps(void *builder, ...) {
+    return 0;
+}
+
+COREGRAPHICS_EXPORT void CGGlyphBuilderUnlockBitmaps(void *builder, ...);
+void CGGlyphBuilderUnlockBitmaps(void *builder, ...) {
+}
+
+COREGRAPHICS_EXPORT void CGGlyphBuilderRelease(void *builder);
+void CGGlyphBuilderRelease(void *builder) {
+}
+
 CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef self, CFStringRef name) {
     return O2FontGetGlyphWithGlyphName((O2FontRef)self, name);
 }
