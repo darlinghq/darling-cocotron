@@ -2414,6 +2414,9 @@ static NSArray *onScreenWindowDescriptions(void) {
                           : value == NSWindowMiniaturizeButton ? @selector(miniaturize:)
                                                                : @selector(zoom:)];
         NS_EXTRA(NSWindow, self)->_standardWindowButtons[value] = button;
+        // The button gets its place in the frame view, so that it has a superview.
+        if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
+            [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
     }
     return NS_EXTRA(NSWindow, self)->_standardWindowButtons[value];
 }

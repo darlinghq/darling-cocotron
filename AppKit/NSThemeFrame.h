@@ -27,12 +27,15 @@ typedef enum {
 
 @interface NSThemeFrame : NSView {
     NSWindowBorderType _borderType;
+    NSView *_titlebarContainer;
+    BOOL _updatingStandardButtons;
 }
 - (NSWindowBorderType) windowBorderType;
 - (void) setWindowBorderType: (NSWindowBorderType) borderType;
 // Shows the window's standard buttons in this view when the window shows no
 // title bar of its own (the window manager's frame is not there to show
-// them), and takes them out again when it does.
+// them), and takes them out again when it does. When the window manager shows the title bar, the buttons
+// are kept in a hidden title bar view, so that they have a superview as on macOS.
 - (void) _updateStandardWindowButtons;
 
 @end
