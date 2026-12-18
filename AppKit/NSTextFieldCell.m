@@ -482,7 +482,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
               delegate: (id) delegate
                  event: (NSEvent *) event
 {
-    frame = [self titleRectForBounds: frame];
+    frame = [self drawingRectForBounds: frame];
     [super editWithFrame: frame
                   inView: view
                   editor: editor
@@ -497,7 +497,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
                    start: (NSInteger) location
                   length: (NSInteger) length
 {
-    frame = [self titleRectForBounds: frame];
+    frame = [self drawingRectForBounds: frame];
     [super selectWithFrame: frame
                     inView: view
                     editor: editor
@@ -507,7 +507,10 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 }
 
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) control {
-    NSRect titleRect = [self titleRectForBounds: frame];
+    // Subclasses such as token field cells reserve interior space by overriding -drawingRectForBounds:
+    // without overriding -titleRectForBounds: (observed on macOS 26.1: -drawInteriorWithFrame:inView:,
+    // -editWithFrame:..., and -selectWithFrame:... call -drawingRectForBounds: and not -titleRectForBounds:).
+    NSRect titleRect = [self drawingRectForBounds: frame];
 
     NSAttributedString *drawValue = [self attributedStringValue];
 
@@ -577,7 +580,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {
-    NSRect backRect = [self drawingRectForBounds: frame];
+    NSRect backRect = [self _valueRectForBounds: frame];
 
     _controlView = control;
 
@@ -610,7 +613,8 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 
     if ([self drawsBackground]) {
         if (!([self isBezeled] &&
-              [self bezelStyle] == NSTextFieldRoundedBezel)) {
+              [self bezelStyle] == NSTextFieldRoundedBezel) &&
+            !NSIsEmptyRect(backRect)) {
             NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor]
                                                        : _backgroundColor;
 
