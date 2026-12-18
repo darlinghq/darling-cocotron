@@ -345,6 +345,7 @@ set(AppKit_sources
 	NSPredicateEditor.m
 	NSFont.m
 	NSStringDrawing.m
+	NSViewBackgroundColor.m
 	NSTokenField.m
 
 	NSColor.subproj/NSColor.m
