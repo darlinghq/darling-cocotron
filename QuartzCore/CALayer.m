@@ -216,7 +216,19 @@ static char CALayerAnimationEntriesKey;
 }
 
 - (id) _contentsForRendering: (CGRect *) rect {
+    CGRect bounds = NS_EXTRA(CALayer, self)->_bounds;
+    CGRect extent = [self _contentsExtent];
+    // The default extent is the bounds, which is what *rect holds already.
+    if (!CGRectEqualToRect(extent, bounds) && !CGRectIsNull(extent))
+        *rect = CGRectOffset(extent, -bounds.origin.x, -bounds.origin.y);
     return [self contents];
+}
+
+- (CGRect) _contentsExtent {
+    return NS_EXTRA(CALayer, self)->_bounds;
+}
+
+- (void) _setVisibleRectHint: (CGRect) rect {
 }
 
 - (CALayer *) superlayer {
@@ -1756,7 +1768,8 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 }
 
 // Draws the layer's content with -drawInContext: (or the delegate's
-// -drawLayer:inContext:) into a bitmap the size of the bounds and makes that the
+// -drawLayer:inContext:) into a bitmap the size of the contents extent (the bounds
+// for most layers) and makes that the
 // layer's contents, which the renderer uploads as a texture. A delegate that
 // implements -displayLayer: sets the contents itself instead.
 - (void) display {
@@ -1766,8 +1779,9 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     }
 
-    size_t width = (size_t) ceil(MAX(NS_EXTRA(CALayer, self)->_bounds.size.width, 0));
-    size_t height = (size_t) ceil(MAX(NS_EXTRA(CALayer, self)->_bounds.size.height, 0));
+    CGRect extent = [self _contentsExtent];
+    size_t width = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.width, 0));
+    size_t height = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.height, 0));
     if (width == 0 || height == 0) {
         [self setContents: nil];
         return;
@@ -1782,13 +1796,14 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
 
     CGContextClearRect(context, CGRectMake(0, 0, width, height));
-    // Layer coordinates: the bounds origin is the bitmap's bottom-left corner,
-    // or its top-left corner when the layer's content is flipped.
+    // Layer coordinates: the extent's origin (the bounds origin, unless the layer
+    // draws outside its bounds) is the bitmap's bottom-left corner, or its
+    // top-left corner when the layer's content is flipped.
     if ([self contentsAreFlipped]) {
         CGContextTranslateCTM(context, 0, height);
         CGContextScaleCTM(context, 1, -1);
     }
-    CGContextTranslateCTM(context, -NS_EXTRA(CALayer, self)->_bounds.origin.x, -NS_EXTRA(CALayer, self)->_bounds.origin.y);
+    CGContextTranslateCTM(context, -extent.origin.x, -extent.origin.y);
     [self drawInContext: context];
 
     CGImageRef image = CGBitmapContextCreateImage(context);
