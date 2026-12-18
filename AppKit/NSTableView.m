@@ -3370,12 +3370,6 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     return [self _dataSourceAcceptDrop: sender];
 }
 
-- (void) draggingEnded: (id<NSDraggingInfo>) sender {
-    NS_EXTRA(NSTableView, self)->_draggingTargetKnown = NO;
-    if (NS_EXTRA(NSTableView, self)->_draggingTargetShown)
-        [self _showDropTarget: NO];
-}
-
 - (NSString *) description {
     return [NSString stringWithFormat: @"<%@ %0x08lx tableColumns: %@>",
                                        [self class], self, _tableColumns];
