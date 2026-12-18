@@ -344,6 +344,7 @@ set(AppKit_sources
 	NSPopUpButtonCell.m
 	NSPredicateEditor.m
 	NSFont.m
+	NSTextCheckingController.m
 	NSStringDrawing.m
 	NSViewBackgroundColor.m
 	NSTokenField.m

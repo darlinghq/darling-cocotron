@@ -5423,6 +5423,11 @@ enum {
     NS_EXTRA(NSTextView, self)->_usesRolloverButtonDisabled = !value;
 }
 
+// GUESS: private query an application sends (macOS 15+); there are no Writing Tools here.
++ (BOOL) _supportsWritingTools {
+    return NO;
+}
+
 // The default is NSWritingToolsBehaviorDefault, also for a field editor (observed black-box on macOS 26.7.3, tier 2; probe
 // cr1201c/probe1.m "tv"); the setter stores the value and nothing acts on it. Test: appkit-textview-writing-tools-behavior.
 - (NSWritingToolsBehavior) writingToolsBehavior {
@@ -5431,6 +5436,22 @@ enum {
 
 - (void) setWritingToolsBehavior: (NSWritingToolsBehavior) behavior {
     NS_EXTRA(NSTextView, self)->_writingToolsBehavior = behavior;
+}
+
+- (NSUInteger) writingToolsAllowedInputOptions {
+    return NS_EXTRA(NSTextView, self)->_writingToolsAllowedInputOptions;
+}
+
+- (void) setWritingToolsAllowedInputOptions: (NSUInteger) options {
+    NS_EXTRA(NSTextView, self)->_writingToolsAllowedInputOptions = options;
+}
+
+- (NSInteger) mathExpressionCompletionType {
+    return NS_EXTRA(NSTextView, self)->_mathExpressionCompletionType;
+}
+
+- (void) setMathExpressionCompletionType: (NSInteger) type {
+    NS_EXTRA(NSTextView, self)->_mathExpressionCompletionType = type;
 }
 
 // Stored only: there is no Touch Bar.
