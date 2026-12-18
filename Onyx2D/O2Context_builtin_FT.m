@@ -211,6 +211,9 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     if (_surface == NULL)
         return;
 
+    if ([self paintInShadowGroup: ^{ [self showGlyphs: glyphs advances: advances count: count]; }])
+        return;
+
     O2Size *defaultAdvances = NULL;
     if (advances == NULL) {
         if (count > SIZE_MAX / sizeof(*defaultAdvances))
@@ -221,6 +224,9 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     }
 
     O2SurfaceLock(_surface);
+
+    // The glyphs go to the open transparency layer when there is one.
+    O2Surface *target = [_layerStack count] > 0 ? O2LayerGetSurface([_layerStack lastObject]) : _surface;
 
     O2GState *gState = O2ContextCurrentGState(self);
     O2Paint *paint = paintFromColor(gState->_fillColor, gState->_alpha);
@@ -322,7 +328,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
                             &ownedGlyph);
 
             if (cached != nil) {
-                renderFreeTypeBitmap(self, _surface, &cached->bitmap,
+                renderFreeTypeBitmap(self, target, &cached->bitmap,
                                      originX + cached->left,
                                      originY - cached->top, paint);
                 if (ownedGlyph)
