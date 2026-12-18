@@ -132,6 +132,7 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask,
     int alias;
 }
 
+- (BOOL) paintInShadowGroup: (void (^)(void)) paint;
 - (void) setWidth: (size_t) width
                           height: (size_t) height
         reallocateOnlyIfRequired: (BOOL) roir;

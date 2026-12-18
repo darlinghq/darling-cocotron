@@ -974,6 +974,17 @@ O2GaussianKernel *O2CreateGaussianKernelWithDeviation(O2Float stdDeviation) {
 
     kernel->refCount = 1;
 
+    // No blur: the kernel of one entry that leaves the pixels as they are.
+    if (stdDeviation <= 0) {
+        kernel->xSize = kernel->ySize = 1;
+        kernel->xShift = kernel->yShift = 0;
+        kernel->xScale = kernel->yScale = 1;
+        kernel->xValues = NSZoneMalloc(NULL, sizeof(O2Float));
+        kernel->yValues = NSZoneMalloc(NULL, sizeof(O2Float));
+        kernel->xValues[0] = kernel->yValues[0] = 1;
+        return kernel;
+    }
+
     O2Float stdDeviationX = stdDeviation;
     O2Float stdDeviationY = stdDeviation;
 
