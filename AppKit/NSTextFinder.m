@@ -27,6 +27,7 @@
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
+#import "NSFindSearch.h"
 
 // What the find bar view tells its finder.
 @interface NSTextFinder (NSTextFinderBar)
@@ -240,6 +241,8 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentVie
 - (void) dealloc {
     NSView *bar = NS_EXTRA(NSTextFinder, self)->_findBarView;
 
+    [_NSFindPanelController forgetTarget: self];
+
     [(_NSTextFinderBarView *) bar setFinder: nil];
     [bar removeFromSuperview];
     [bar release];
@@ -301,9 +304,18 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentVie
 - (NSRange) _firstSelectedRange {
     id client = NS_EXTRA(NSTextFinder, self)->_client;
 
+    NSRange range = NSMakeRange(0, 0);
+
     if ([client respondsToSelector: @selector(firstSelectedRange)])
-        return [client firstSelectedRange];
-    return NSMakeRange(0, 0);
+        range = [client firstSelectedRange];
+    // a stale selection past the end of the string becomes an insertion point at the end
+    NSUInteger length = [[self _clientString] length];
+
+    if (range.location > length)
+        range = NSMakeRange(length, 0);
+    else if (NSMaxRange(range) > length)
+        range.length = length - range.location;
+    return range;
 }
 
 - (NSArray *) _selectedRanges {
@@ -375,6 +387,10 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentVie
 
 - (void) _findFrom: (NSUInteger) start backwards: (BOOL) backwards {
     NSString *string = [self _clientString];
+    id client = NS_EXTRA(NSTextFinder, self)->_client;
+
+    if ([client respondsToSelector: @selector(isSelectable)] && ![client isSelectable])
+        return;
     NSRange found = [self _matchFrom: MIN(start, [string length]) backwards: backwards ofString: string];
 
     // The documentation says nothing of a sound or other sign when nothing is found; the selection stays.
@@ -465,8 +481,11 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentVie
 - (void) _showFindInterfaceReplacing: (BOOL) replacing {
     id container = NS_EXTRA(NSTextFinder, self)->_findBarContainer;
 
-    if (container == nil)
+    // Divergence: macOS has no interface without a container; a client without one (Notes) gets the shared find panel.
+    if (container == nil) {
+        [_NSFindPanelController showFindPanelForTarget: self];
         return;
+    }
     _NSTextFinderBarView *bar = [self _barViewCreatingIfNeeded];
 
     [[bar searchField] setStringValue: [self _searchString] ?: @""];
@@ -486,6 +505,10 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentVie
     id client = NS_EXTRA(NSTextFinder, self)->_client;
     id responder = [window firstResponder];
 
+    if (container == nil) {
+        [_NSFindPanelController hideFindPanelForTarget: self];
+        return;
+    }
     if (![container isFindBarVisible])
         return;
     [container setFindBarVisible: NO];
@@ -560,10 +583,11 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentVie
         return NO;
     switch (op) {
     case NSTextFinderActionShowFindInterface:
+        return YES;
     case NSTextFinderActionShowReplaceInterface:
         return container != nil;
     case NSTextFinderActionHideFindInterface:
-        return [container isFindBarVisible];
+        return container == nil || [container isFindBarVisible];
     case NSTextFinderActionHideReplaceInterface:
         return [bar isReplaceVisible];
     case NSTextFinderActionNextMatch:
@@ -583,6 +607,19 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentVie
         return hasSelection && [self _canReplace];
     }
     return NO;
+}
+
+// The shared find panel's target protocol; the panel's action tags are the finder's.
+- (NSString *) string {
+    return [self _clientString] ?: @"";
+}
+
+- (NSRange) selectedRange {
+    return [self _firstSelectedRange];
+}
+
+- (void) performFindPanelAction: (id) sender {
+    [self performAction: [sender respondsToSelector: @selector(tag)] ? [sender tag] : NSTextFinderActionShowFindInterface];
 }
 
 @end
