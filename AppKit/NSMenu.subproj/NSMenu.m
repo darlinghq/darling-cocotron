@@ -278,7 +278,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
             NSMenu *owner = [item menu] != nil ? [item menu] : menu;
             NSInteger index = [owner indexOfItem: item];
 
-            if (index != NSNotFound)
+            if (index >= 0)
                 [owner performActionForItemAtIndex: index];
             else
                 [NSApp sendAction: [item action] to: [item target] from: item];
@@ -298,9 +298,9 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                        atLocation: (NSPoint) location
                            inView: (NSView *) view
 {
-    NSInteger itemIndex = item == nil ? NSNotFound : [self indexOfItem: item];
+    NSInteger itemIndex = item == nil ? -1 : [self indexOfItem: item];
 
-    if (item != nil && itemIndex == NSNotFound)
+    if (item != nil && itemIndex < 0)
         return NO;
 
     // As on macOS: the begin notification, then -menuNeedsUpdate:, then
@@ -336,9 +336,9 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     // measured from the window's top left corner.
     NSPoint anchor = NSZeroPoint;
     // The menu view counts the items it shows.
-    if (itemIndex != NSNotFound)
+    if (itemIndex >= 0)
         itemIndex = [[menuView itemArray] indexOfObjectIdenticalTo: item];
-    if (itemIndex != NSNotFound) {
+    if (itemIndex >= 0 && itemIndex != NSNotFound) {
         NSRect itemRect = [(NSSubmenuView *) menuView rectForItemAtIndex: itemIndex];
         NSPoint topLeft = [menuView convertPoint: itemRect.origin toView: nil];
 
@@ -404,7 +404,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     NSMenu *owner = [chosen menu] != nil ? [chosen menu] : self;
     NSInteger index = [owner indexOfItem: chosen];
 
-    if (index != NSNotFound)
+    if (index >= 0)
         [owner performActionForItemAtIndex: index];
     else
         [NSApp sendAction: [chosen action] to: [chosen target] from: chosen];
@@ -690,7 +690,9 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu) {
 }
 
 - (NSInteger) indexOfItem: (NSMenuItem *) item {
-    return [NS_EXTRA(NSMenu, self)->_itemArray indexOfObjectIdenticalTo: item];
+    NSUInteger index = [NS_EXTRA(NSMenu, self)->_itemArray indexOfObjectIdenticalTo: item];
+
+    return index == NSNotFound ? -1 : (NSInteger) index;
 }
 
 - (NSInteger) indexOfItemWithTag: (NSInteger) tag {
