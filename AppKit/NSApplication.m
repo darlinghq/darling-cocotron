@@ -70,6 +70,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <sys/event.h>
 #import "NSNotifyRunLoop.h"
 #include <mach-o/dyld_priv.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSApplication (AppearancePrivate)
 - (void) _systemAppearanceDidChange;
@@ -300,6 +301,13 @@ static NSInteger cachedLayoutDirection = -1;
 // second call is harmless. Test: tests/appkit-accessibility-initialize.m.
 + (void) _accessibilityInitialize {
     [self sharedApplication];
+}
+
+// The element that has the accessibility focus: the first responder of the key window, or the window itself when it has none,
+// and nothing without a key window. Test: tests/appkit-accessibility-focused-element.m.
+- accessibilityFocusedUIElement {
+    NSWindow *window = [self keyWindow];
+    return [window firstResponder] ?: window;
 }
 
 + (NSApplication *) sharedApplication {
@@ -875,12 +883,37 @@ static NSMutableArray *pendingOpenURLs = nil;
     return NS_EXTRA(NSApplication, self)->_windowsMenu;
 }
 
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    if ([key isEqualToString: @"mainWindow"] || [key isEqualToString: @"keyWindow"]) {
+        return NO;
+    }
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
 - (NSWindow *) mainWindow {
     return _mainWindow;
 }
 
 - (void) _setMainWindow: (NSWindow *) window {
+    if (_mainWindow == window) {
+        return;
+    }
+
+    // Explicit retain/release keeps temporary references scoped so callers like
+    // -_checkForReleasedWindows still observe the original retainCount afterwards.
+    NSWindow *previous = [_mainWindow retain];
+    NSWindow *next = [window retain];
+
+    [self willChangeValueForKey: @"mainWindow"];
+    [previous willChangeValueForKey: @"mainWindow"];
+    [next willChangeValueForKey: @"mainWindow"];
     _mainWindow = window;
+    [next didChangeValueForKey: @"mainWindow"];
+    [previous didChangeValueForKey: @"mainWindow"];
+    [self didChangeValueForKey: @"mainWindow"];
+
+    [next release];
+    [previous release];
 }
 
 - (NSWindow *) keyWindow {
@@ -888,7 +921,23 @@ static NSMutableArray *pendingOpenURLs = nil;
 }
 
 - (void) _setKeyWindow: (NSWindow *) window {
+    if (_keyWindow == window) {
+        return;
+    }
+
+    NSWindow *previous = [_keyWindow retain];
+    NSWindow *next = [window retain];
+
+    [self willChangeValueForKey: @"keyWindow"];
+    [previous willChangeValueForKey: @"keyWindow"];
+    [next willChangeValueForKey: @"keyWindow"];
     _keyWindow = window;
+    [next didChangeValueForKey: @"keyWindow"];
+    [previous didChangeValueForKey: @"keyWindow"];
+    [self didChangeValueForKey: @"keyWindow"];
+
+    [next release];
+    [previous release];
 }
 
 // The icon of the main bundle, named by CFBundleIconFile (the name may leave out the .icns extension).
@@ -2197,7 +2246,8 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
 
         if ([[self keyWindow] performKeyEquivalent: event])
             return YES;
-        if ([[self mainWindow] performKeyEquivalent: event])
+        // The main window is not modal, so it gets no key equivalent during a modal session.
+        if ([self modalWindow] == nil && [[self mainWindow] performKeyEquivalent: event])
             return YES;
         if ([[self mainMenu] performKeyEquivalent: event])
             return YES;
@@ -2734,6 +2784,10 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     return NO;
 }
 
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window {
+    return isModalWindowOrItsSheet(window, [self modalWindow]);
+}
+
 // Processes the events that arrive until the date; returns the stop code. runModalSession: passes the current date
 // (poll), runModalForWindow: a short time ahead, so that a modal loop sleeps between events instead of spinning.
 - (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate {
@@ -2953,7 +3007,11 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) reportException: (NSException *) exception {
-    NSLog(@"NSApplication got exception: %@", exception);
+    // macOS logs "*** <reason>" and then the stack to the unified log; NSLog keeps both on stderr.
+    NSLog(@"*** %@", [exception reason]);
+    NSArray *symbols = [exception callStackSymbols];
+    if ([symbols count] > 0)
+        NSLog(@"%@", symbols);
 }
 
 - (void) _attentionTimer: (NSTimer *) timer {
@@ -3771,3 +3829,15 @@ NSAboutPanelOptionKey const NSAboutPanelOptionVersion = @"Version";
 NSAboutPanelOptionKey const NSAboutPanelOptionApplicationVersion = @"ApplicationVersion";
 NSString * const NSApplicationLaunchRemoteNotificationKey = @"NSApplicationLaunchRemoteNotificationKey";
 NSNotificationName const NSApplicationDidChangeOcclusionStateNotification = @"NSApplicationDidChangeOcclusionStateNotification";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification = @"NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification";
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: called with a block, returns that same object, which did not fire within 0.5 s.
+// SwiftUI calls it with an observer object (SwiftUI.ScrollViewHelper, which does not implement copying), so the
+// argument is returned as is (+0), never copied. GUESS: the real semantics (idle-time callback, token for
+// _NSUpdateCycleUnregisterIdleObserver) are unknown, so nothing is scheduled or fired.
+id _NSUpdateCycleRegisterIdleObserver(id observer) {
+    return observer;
+}

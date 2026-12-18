@@ -61,7 +61,7 @@
         idxs = valid;
     }
     if ([_array count] && keyPath)
-        [_array removeObserver: proxy fromObjectsAtIndexes: idxs forKeyPath: keyPath];
+        [_array removeObserver: proxy fromObjectsAtIndexes: idxs forKeyPath: keyPath context: [proxy context]];
 }
 
 - (void) addObserver: (id) observer
@@ -116,25 +116,43 @@
     }
 }
 
-- (void) removeObserver: (id) observer forKeyPath: (NSString *) keyPath {
-    // find the proxy again
-    _NSObservationProxy *proxy =
-            [[_NSObservationProxy alloc] initWithKeyPath: keyPath
-                                                observer: observer
-                                                  object: self];
-    NSUInteger idx = [_observationProxies indexOfObject: proxy];
-    [proxy release];
+- (void) _removeObserver: (id) observer
+              forKeyPath: (NSString *) keyPath
+              hasContext: (BOOL) hasContext
+                 context: (void *) context
+{
+    NSUInteger idx = NSNotFound;
+    for (NSUInteger i = [_observationProxies count]; i > 0; i--) {
+        _NSObservationProxy *candidate = [_observationProxies objectAtIndex: i - 1];
+        if ([candidate observer] == observer && [[candidate keyPath] isEqual: keyPath] &&
+            (!hasContext || [candidate context] == context)) {
+            idx = i - 1;
+            break;
+        }
+    }
     // Nothing to remove. The observance may already have been torn down, and
     // the proxy list is then empty; indexing it with the not-found value
     // raised rather than doing nothing.
     if (idx == NSNotFound)
         return;
-    proxy = [[[_observationProxies objectAtIndex: idx] retain] autorelease];
+    _NSObservationProxy *proxy = [[[_observationProxies objectAtIndex: idx] retain] autorelease];
     [_observationProxies removeObjectAtIndex: idx];
 
-    if ([[proxy keyPath] hasPrefix: @"@"])
-        [super removeObserver: observer forKeyPath: [proxy keyPath]];
+    if ([[proxy keyPath] hasPrefix: @"@"]) {
+        if (hasContext)
+            [super removeObserver: observer forKeyPath: [proxy keyPath] context: context];
+        else
+            [super removeObserver: observer forKeyPath: [proxy keyPath]];
+    }
     [self _removeElementObservations: proxy];
+}
+
+- (void) removeObserver: (id) observer forKeyPath: (NSString *) keyPath {
+    [self _removeObserver: observer forKeyPath: keyPath hasContext: NO context: NULL];
+}
+
+- (void) removeObserver: (id) observer forKeyPath: (NSString *) keyPath context: (void *) context {
+    [self _removeObserver: observer forKeyPath: keyPath hasContext: YES context: context];
 }
 
 - (void) insertObject: (id) obj atIndex: (NSUInteger) idx {
@@ -261,7 +279,7 @@
         // TODO: this should be optimized to only change those indexes that
         // actually changed
         for (_NSObservationProxy *proxy in proxies) {
-            [self removeObserver: [proxy observer] forKeyPath: [proxy keyPath]];
+            [self removeObserver: [proxy observer] forKeyPath: [proxy keyPath] context: [proxy context]];
         }
 
         [_roi release];

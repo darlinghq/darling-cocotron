@@ -17,8 +17,21 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSFetchedPropertyDescription.h>
+#import <CoreData/NSFetchRequest.h>
 
 @implementation NSFetchedPropertyDescription
+
+- (void) dealloc {
+    [_fetchRequest release];
+    [super dealloc];
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    NSFetchedPropertyDescription *copy = [super copyWithZone: zone];
+    if (copy)
+        copy->_fetchRequest = [_fetchRequest copyWithZone: zone];
+    return copy;
+}
 
 - (NSFetchRequest *) fetchRequest {
     return _fetchRequest;

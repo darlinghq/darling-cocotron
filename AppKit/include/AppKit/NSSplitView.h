@@ -46,6 +46,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
         NSMutableArray *_explicitArranged;
         BOOL _arrangesOnlyExplicit;
         NSColor *_dividerColorOverride;
+        NSString *_arrangement;
     NS_EXTRA_IVARS_END(NSSplitView)
 }
 

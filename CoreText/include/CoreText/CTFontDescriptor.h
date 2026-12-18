@@ -35,13 +35,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontOpticalSizeAttribute;
 
 CF_IMPLICIT_BRIDGING_ENABLED
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct __CTFontDescriptor* CTFontDescriptorRef;
-#else
 typedef const struct CF_BRIDGED_TYPE(id) __CTFontDescriptor *CTFontDescriptorRef;
-#endif
 
 typedef enum CTFontOrientation : uint32_t {
   kCTFontOrientationDefault = 0,

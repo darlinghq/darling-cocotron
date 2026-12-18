@@ -483,6 +483,12 @@ static BOOL sProcessLastGlobalValid;
     BOOL used = [observer respondsToSelector: @selector(nativeConnectionPointerMovedToX:y:)] &&
                 [observer nativeConnectionPointerMovedToX: x y: y];
     // The pointer over a window's own frame is the frame's, not the content's.
+    // A window attached to its owner that is being moved by its title bar takes the motion.
+    if (!used && _focus != NULL)
+        used = [_connection subsurfaceDragMotionToPoint: _point onSurface: _focus];
+    // The pointer over a title strip is the strip's, never a window's.
+    if (!used && _focus != NULL && [_connection titleStripWindowForSurface: _focus] != nil)
+        used = YES;
     if (!used && _focus != NULL && _pressed == 0)
         used = [[_connection toplevelForSurface: _focus] toplevelClientDecorationContainsPoint: _point];
     if (_focus == NULL)
@@ -573,6 +579,19 @@ static BOOL sProcessLastGlobalValid;
     if (_focus != NULL && serial != 0)
         [_connection inputPressedWithSerial: serial];
 
+    // The release of the press that took hold of a title bar ends the move, wherever the pointer is.
+    if (!pressed && code == WP_BTN_LEFT && [_connection endSubsurfaceDrag])
+        return;
+    // The title strip of a window attached to its owner takes the buttons that are pressed on it.
+    if (_focus != NULL) {
+        CGSWindowWayland *strip = [_connection titleStripWindowForSurface: _focus];
+
+        if (strip != nil) {
+            if (code == WP_BTN_LEFT)
+                [strip titleStripButtonPressed: pressed atPoint: _point];
+            return;
+        }
+    }
     // A window's own frame (title bar buttons, resize edges) takes the button for itself, as long as no other button of
     // the pointer is down.
     if (_focus != NULL && _pressed == 0) {

@@ -83,6 +83,7 @@ APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextStyle;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextAlignment;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextColorPicker;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextList;
+APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextFormat;
 
 @class NSUndoTyping;
 
@@ -264,6 +265,14 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 - (void) orderFrontSpacingPanel: (nullable id) sender;
 - (void) orderFrontListPanel: (nullable id) sender;
 - (void) orderFrontTablePanel: (nullable id) sender;
+
+// Writing direction commands
+- (void) makeBaseWritingDirectionNatural: (nullable id) sender;
+- (void) makeBaseWritingDirectionLeftToRight: (nullable id) sender;
+- (void) makeBaseWritingDirectionRightToLeft: (nullable id) sender;
+- (void) makeTextWritingDirectionNatural: (nullable id) sender;
+- (void) makeTextWritingDirectionLeftToRight: (nullable id) sender;
+- (void) makeTextWritingDirectionRightToLeft: (nullable id) sender;
 
 // Override points
 - (void) drawViewBackgroundInRect: (NSRect) rect;

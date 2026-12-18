@@ -111,6 +111,11 @@ static BOOL ColorSpaceDescription(CGColorSpaceRef space, uint32_t *primaries, ui
         *transferFunction = WP_COLOR_TF_SRGB;
         return YES;
     }
+    if (CFEqual(name, kCGColorSpaceITUR_709_PQ)) {
+        *primaries = WP_COLOR_PRIMARIES_SRGB;
+        *transferFunction = WP_COLOR_TF_ST2084_PQ;
+        return YES;
+    }
     if (CFEqual(name, kCGColorSpaceGenericGrayGamma2_2)) {
         *primaries = WP_COLOR_PRIMARIES_SRGB;
         *transferFunction = WP_COLOR_TF_GAMMA22;
@@ -138,6 +143,16 @@ static BOOL ColorSpaceDescription(CGColorSpaceRef space, uint32_t *primaries, ui
         *transferFunction = WP_COLOR_TF_EXT_LINEAR;
         return YES;
     }
+    if (CFEqual(name, kCGColorSpaceDisplayP3_PQ)) {
+        *primaries = WP_COLOR_PRIMARIES_DISPLAY_P3;
+        *transferFunction = WP_COLOR_TF_ST2084_PQ;
+        return YES;
+    }
+    if (CFEqual(name, kCGColorSpaceDisplayP3_HLG)) {
+        *primaries = WP_COLOR_PRIMARIES_DISPLAY_P3;
+        *transferFunction = WP_COLOR_TF_HLG;
+        return YES;
+    }
     if (CFEqual(name, kCGColorSpaceDCIP3)) {
         *primaries = WP_COLOR_PRIMARIES_DCI_P3;
         *transferFunction = WP_COLOR_TF_SRGB;
@@ -148,7 +163,7 @@ static BOOL ColorSpaceDescription(CGColorSpaceRef space, uint32_t *primaries, ui
         *transferFunction = WP_COLOR_TF_SRGB;
         return YES;
     }
-    if (CFEqual(name, kCGColorSpaceITUR_2020)) {
+    if (CFEqual(name, kCGColorSpaceITUR_2020) || CFEqual(name, kCGColorSpaceITUR_2020_sRGBGamma)) {
         *primaries = WP_COLOR_PRIMARIES_BT2020;
         *transferFunction = WP_COLOR_TF_SRGB;
         return YES;
@@ -197,15 +212,18 @@ static const int32_t *ColorSpaceMasteringPrimaries(CGColorSpaceRef space) {
         return NULL;
     if (CFEqual(name, kCGColorSpaceSRGB) || CFEqual(name, kCGColorSpaceExtendedSRGB) ||
         CFEqual(name, kCGColorSpaceLinearSRGB) || CFEqual(name, kCGColorSpaceExtendedLinearSRGB) ||
+        CFEqual(name, kCGColorSpaceITUR_709_PQ) ||
         CFEqual(name, kCGColorSpaceGenericRGB) || CFEqual(name, kCGColorSpaceGenericGray))
         return sRGB;
     if (CFEqual(name, kCGColorSpaceDisplayP3) || CFEqual(name, kCGColorSpaceExtendedDisplayP3) ||
-        CFEqual(name, kCGColorSpaceLinearDisplayP3) || CFEqual(name, kCGColorSpaceExtendedLinearDisplayP3))
+        CFEqual(name, kCGColorSpaceLinearDisplayP3) || CFEqual(name, kCGColorSpaceExtendedLinearDisplayP3) ||
+        CFEqual(name, kCGColorSpaceDisplayP3_PQ) || CFEqual(name, kCGColorSpaceDisplayP3_HLG))
         return displayP3;
     if (CFEqual(name, kCGColorSpaceDCIP3))
         return dciP3;
     if (CFEqual(name, kCGColorSpaceITUR_2020) || CFEqual(name, kCGColorSpaceExtendedITUR_2020) ||
         CFEqual(name, kCGColorSpaceLinearITUR_2020) || CFEqual(name, kCGColorSpaceExtendedLinearITUR_2020) ||
+        CFEqual(name, kCGColorSpaceITUR_2020_sRGBGamma) ||
         CFEqual(name, kCGColorSpaceITUR_2100_PQ) || CFEqual(name, kCGColorSpaceITUR_2100_HLG))
         return bt2020;
     if (CFEqual(name, kCGColorSpaceAdobeRGB1998))

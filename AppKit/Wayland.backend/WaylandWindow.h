@@ -33,6 +33,7 @@ typedef enum {
     WaylandSurfaceRoleToplevel,
     WaylandSurfaceRolePopup,
     WaylandSurfaceRoleLayer,
+    WaylandSurfaceRoleSubsurface,
 } WaylandSurfaceRole;
 
 // A top-level window: an xdg_toplevel whose content is Onyx2D's CPU rendering,
@@ -64,13 +65,16 @@ typedef enum {
     struct wl_proxy *_surface;
     // The role of _surface (see -prepareSurfaceForRole:): a wl_surface keeps its role for life.
     WaylandSurfaceRole _surfaceRole;
+    // The window this one is attached to as a subsurface (retained), nil when it is a toplevel of its own.
+    WaylandWindow *_subsurfaceOwner;
+    BOOL _pendingSubsurfaceMoved;
+    BOOL _remappingForRole; // shown again with another kind of role: not a new window that takes the focus
     struct wl_proxy *_xdgSurface;
     struct wl_proxy *_toplevel;
     // The menu bar, when the compositor has wlr-layer-shell: it has this role instead of the xdg ones.
     struct wl_proxy *_layerSurface;
     // org_kde_plasma_surface of the toplevel while it is not an application window (see
     // -updateTaskbarPresence).
-    struct wl_proxy *_plasmaSurface;
     struct wl_proxy *_popup;
     WaylandWindow *_popupParent;
     uint32_t _popupGrabSerial;
@@ -261,5 +265,8 @@ typedef enum {
 - (struct wl_proxy *) surfaceFeedback;
 - (struct wl_proxy *) toplevelSession;
 - (void) setToplevelSession: (struct wl_proxy *) proxy;
+// The window's whole surface once it is attached to its owner (declared here so that a CGRect result is known to callers
+// that precede the definition).
+- (CGRect) surfaceRectForAttachment;
 
 @end

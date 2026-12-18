@@ -26,10 +26,13 @@ typedef NSString *NSVoiceGenderName NS_STRING_ENUM;
 
 APPKIT_EXPORT NSVoiceGenderName const NSVoiceGenderFemale;
 APPKIT_EXPORT NSVoiceGenderName const NSVoiceGenderMale;
+APPKIT_EXPORT NSVoiceGenderName const NSVoiceGenderNeuter;
 
 typedef NSString *NSVoiceAttributeKey NS_STRING_ENUM;
 
 APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceName;
+APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceIdentifier;
+APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceLanguage;
 APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceGender;
 APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceDemoText;
 APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceLocaleIdentifier;

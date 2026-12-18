@@ -534,6 +534,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
         return;
     NSArray *blocks = [_afterDispatch copy];
     [_afterDispatch removeAllObjects];
+    _pendingCursorMotionWindow = nil;
     @try {
         for (id entry in blocks) {
 #if __BLOCKS__
@@ -1085,6 +1086,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     [self consumeDragPress];
     _pointer = NULL;
     _pointerWindow = nil;
+    _pendingCursorMotionWindow = nil;
     _pointerEnterSerial = 0;
     _pressedButtons = 0;
 }
@@ -1096,6 +1098,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     }
     _pointerEnterSerial = serial;
     _pointerWindow = [self windowForSurface: (struct wl_proxy *) surface];
+    _pendingCursorMotionWindow = nil;
     _pointerSurfacePoint = CGPointMake(x, y);
     [_pointerWindow setLastKnownCursorPosition: [_pointerWindow transformPoint: _pointerSurfacePoint]];
     [self syncDecorationCursor];
@@ -1120,6 +1123,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     if (left != nil && !_CGSNativeConnectionPointerLocked())
         [self performAfterDispatchTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
     _pointerWindow = nil;
+    _pendingCursorMotionWindow = nil;
     _pointerEnterSerial = 0;
 }
 
@@ -1166,7 +1170,11 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     if (_pressedButtons == 0 && [window isDecorationPoint: _pointerSurfacePoint])
         return NO;
 
-    [self performAfterDispatchTarget: self action: @selector(setCursorEventIfDelegate:) object: window other: nil];
+    // Coalesce repeated pointer motion cursor updates for the same window within one dispatch pass.
+    if (_pendingCursorMotionWindow != window) {
+        _pendingCursorMotionWindow = window;
+        [self performAfterDispatchTarget: self action: @selector(setCursorEventIfDelegate:) object: window other: nil];
+    }
     return NO;
 }
 
@@ -1775,6 +1783,8 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         _pointerEnterSerial = 0;
         _pressedButtons = 0;
     }
+    if (_pendingCursorMotionWindow == window)
+        _pendingCursorMotionWindow = nil;
     if (_inputWindow == window) {
         _inputWindow = nil;
         [_inputEvent release];

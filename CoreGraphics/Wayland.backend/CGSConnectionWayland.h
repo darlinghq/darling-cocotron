@@ -116,6 +116,8 @@ typedef enum {
     // (a position for a toplevel), xdg-decoration (the frame is the compositor's).
     struct wl_proxy *_layerShell, *_plasmaShell, *_decorationManager;
     uint32_t _plasmaShellVersion;
+    // The window attached to its owner whose title bar the pointer holds (not retained), nil for none.
+    CGSWindowWayland *_subsurfaceDragWindow;
     // KDE's appmenu protocol, when the compositor has it: a window tells where its application menu is (see
     // -[CGSWindow setToplevelApplicationMenuServiceName:objectPath:]).
     struct wl_proxy *_appMenuManager;
@@ -329,6 +331,18 @@ typedef enum {
 // The wl_output of the display whose bounds contain the center of the rectangle (global coordinates, as
 // CGDisplayBounds() reports them), NULL when no display does.
 - (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
+// A point of the displays' global space (as CGDisplayBounds() reports it) in the compositor's logical layout.
+- (CGPoint) compositorPointForDisplayPoint: (CGPoint) point;
+// The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).
+- (void) setSubsurfaceDragWindow: (CGSWindowWayland *) window;
+- (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface;
+// The window whose title strip (drawn by the client above a window attached to its owner) is the surface, nil for none.
+- (CGSWindowWayland *) titleStripWindowForSurface: (struct wl_proxy *) surface;
+// The press that holds a title bar ended (YES when one was held).
+- (BOOL) endSubsurfaceDrag;
+// The surface that a key event is for when the keyboard focus is on `focus`: a window attached to the focused window
+// may have the keys.
+- (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus;
 // Where a point of the surface is in global coordinates, when it is a surface of this connection's windows.
 - (BOOL) globalLocation: (CGPoint *) location ofSurface: (struct wl_proxy *) surface point: (CGPoint) point;
 // The uids of the active hot keys that a press of the virtual key keyCode, with the given modifier flags

@@ -7,6 +7,8 @@
 |----------------------------------------------------------------------------*/
 #pragma once
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -46,8 +48,6 @@ class SolverImpl
 
 	using VarMap = MapType<Variable, Symbol>;
 
-	using RowMap = MapType<Symbol, Row*>;
-
 	using CnMap = MapType<Constraint, Tag>;
 
 	using EditMap = MapType<Variable, EditInfo>;
@@ -61,7 +61,7 @@ class SolverImpl
 
 public:
 
-	SolverImpl() : m_objective( new Row() ), m_id_tick( 1 ) {}
+	SolverImpl() : m_objective( new Row() ), m_rowCount( 0 ), m_id_tick( 1 ) {}
 
 	SolverImpl( const SolverImpl& ) = delete;
 
@@ -121,7 +121,7 @@ public:
 		{
 			rowptr->solveFor( subject );
 			substitute( subject, *rowptr );
-			m_rows[ subject ] = rowptr.release();
+			insertRow( subject, rowptr.release() );
 		}
 
 		m_cns[ constraint ] = tag;
@@ -156,20 +156,16 @@ public:
 
 		// If the marker is basic, simply drop the row. Otherwise,
 		// pivot the marker into the basis and then drop the row.
-		auto row_it = m_rows.find( tag.marker );
-		if( row_it != m_rows.end() )
+		if( findRow( tag.marker ) != nullptr )
 		{
-			std::unique_ptr<Row> rowptr( row_it->second );
-			m_rows.erase( row_it );
+			std::unique_ptr<Row> rowptr( takeRow( tag.marker ) );
 		}
 		else
 		{
-			row_it = getMarkerLeavingRow( tag.marker );
-			if( row_it == m_rows.end() )
+			Symbol leaving( getMarkerLeavingRow( tag.marker ) );
+			if( leaving.type() == Symbol::Invalid )
 				throw InternalSolverError( "failed to find leaving row" );
-			Symbol leaving( row_it->first );
-			std::unique_ptr<Row> rowptr( row_it->second );
-			m_rows.erase( row_it );
+			std::unique_ptr<Row> rowptr( takeRow( leaving ) );
 			rowptr->solveFor( leaving, tag.marker );
 			substitute( tag.marker, *rowptr );
 		}
@@ -178,6 +174,7 @@ public:
 		// solver remains consistent. It makes the solver api easier to
 		// use at a small tradeoff for speed.
 		optimize( *m_objective );
+		maybeCompactSymbolIds();
 	}
 
 	/* Test whether a constraint has been added to the solver.
@@ -266,31 +263,40 @@ public:
 		info.constant = value;
 
 		// Check first if the positive error variable is basic.
-		auto row_it = m_rows.find( info.tag.marker );
-		if( row_it != m_rows.end() )
+		Row* row = findRow( info.tag.marker );
+		if( row != nullptr )
 		{
-			if( row_it->second->add( -delta ) < 0.0 )
-				m_infeasible_rows.push_back( row_it->first );
+			if( row->add( -delta ) < 0.0 )
+				m_infeasible_rows.push_back( info.tag.marker );
 			return;
 		}
 
 		// Check next if the negative error variable is basic.
-		row_it = m_rows.find( info.tag.other );
-		if( row_it != m_rows.end() )
+		row = findRow( info.tag.other );
+		if( row != nullptr )
 		{
-			if( row_it->second->add( delta ) < 0.0 )
-				m_infeasible_rows.push_back( row_it->first );
+			if( row->add( delta ) < 0.0 )
+				m_infeasible_rows.push_back( info.tag.other );
 			return;
 		}
 
-		// Otherwise update each row where the error variables exist.
-		for (const auto & rowPair : m_rows)
+		// Otherwise update each row where the error variable appears.
+		std::size_t markerId = static_cast<std::size_t>( info.tag.marker.id() );
+		if( markerId < m_cols.size() )
 		{
-			double coeff = rowPair.second->coefficientFor( info.tag.marker );
-			if( coeff != 0.0 &&
-				rowPair.second->add( delta * coeff ) < 0.0 &&
-				rowPair.first.type() != Symbol::External )
-				m_infeasible_rows.push_back( rowPair.first );
+			std::size_t infeasBase = m_infeasible_rows.size();
+			for( Symbol::Id rowId : m_cols[ markerId ] )
+			{
+				std::size_t rowIdx = static_cast<std::size_t>( rowId );
+				Row* r = m_rowById[ rowIdx ];
+				double coeff = r->coefficientFor( info.tag.marker );
+				if( coeff != 0.0 &&
+					r->add( delta * coeff ) < 0.0 &&
+					m_rowTypeById[ rowIdx ] != Symbol::External )
+					m_infeasible_rows.push_back( Symbol( static_cast<Symbol::Type>( m_rowTypeById[ rowIdx ] ), rowId ) );
+			}
+			if( m_infeasible_rows.size() - infeasBase > 1 )
+				std::sort( m_infeasible_rows.begin() + static_cast<std::ptrdiff_t>( infeasBase ), m_infeasible_rows.end() );
 		}
 	}
 
@@ -299,16 +305,14 @@ public:
 	*/
 	void updateVariables()
 	{
-		auto row_end = m_rows.end();
-
 		for (auto &varPair : m_vars)
 		{
 			Variable& var = varPair.first;
-			auto row_it = m_rows.find( varPair.second );
-			if( row_it == row_end )
+			Row* row = findRow( varPair.second );
+			if( row == nullptr )
 				var.setValue( 0.0 );
 			else
-				var.setValue( row_it->second->constant() );
+				var.setValue( row->constant() );
 		}
 	}
 
@@ -339,16 +343,169 @@ public:
 
 private:
 
-	struct RowDeleter
-	{
-		template<typename T>
-		void operator()( T& pair ) { delete pair.second; }
-	};
-
 	void clearRows()
 	{
-		std::for_each( m_rows.begin(), m_rows.end(), RowDeleter() );
-		m_rows.clear();
+		for( Row* row : m_rowById )
+			delete row;
+		m_rowById.clear();
+		m_rowTypeById.clear();
+		m_cols.clear();
+		m_rowCount = 0;
+	}
+
+	Row* findRow( const Symbol& sym ) const
+	{
+		std::size_t symIdx = static_cast<std::size_t>( sym.id() );
+		return symIdx < m_rowById.size() ? m_rowById[ symIdx ] : nullptr;
+	}
+
+	void colAdd( Symbol::Id colId, Symbol::Id rowId )
+	{
+		std::size_t colIdx = static_cast<std::size_t>( colId );
+		if( colIdx >= m_cols.size() )
+			m_cols.resize( colIdx + 1 );
+		m_cols[ colIdx ].push_back( rowId );
+	}
+
+	void colRemove( Symbol::Id colId, Symbol::Id rowId )
+	{
+		std::size_t colIdx = static_cast<std::size_t>( colId );
+		if( colIdx >= m_cols.size() )
+			return;
+		auto& col = m_cols[ colIdx ];
+		for( std::size_t i = 0; i < col.size(); ++i )
+		{
+			if( col[ i ] == rowId )
+			{
+				col[ i ] = col.back();
+				col.pop_back();
+				return;
+			}
+		}
+	}
+
+	void insertRow( const Symbol& sym, Row* row )
+	{
+		Symbol::Id symId = sym.id();
+		std::size_t rowIdx = static_cast<std::size_t>( symId );
+		if( rowIdx >= m_rowById.size() )
+		{
+			m_rowById.resize( rowIdx + 1, nullptr );
+			m_rowTypeById.resize( rowIdx + 1, static_cast<uint8_t>( Symbol::Invalid ) );
+		}
+		m_rowById[ rowIdx ] = row;
+		m_rowTypeById[ rowIdx ] = static_cast<uint8_t>( sym.type() );
+		++m_rowCount;
+		for( const auto& cell : row->cells() )
+			colAdd( cell.first.id(), symId );
+	}
+
+	Row* takeRow( const Symbol& sym )
+	{
+		Symbol::Id symId = sym.id();
+		std::size_t rowIdx = static_cast<std::size_t>( symId );
+		Row* row = m_rowById[ rowIdx ];
+		m_rowById[ rowIdx ] = nullptr;
+		m_rowTypeById[ rowIdx ] = static_cast<uint8_t>( Symbol::Invalid );
+		--m_rowCount;
+		for( const auto& cell : row->cells() )
+			colRemove( cell.first.id(), symId );
+		return row;
+	}
+
+	void maybeCompactSymbolIds()
+	{
+		if( !m_infeasible_rows.empty() || m_artificial.get() != nullptr )
+			return;
+		std::size_t activeEstimate = m_vars.size() + m_rowCount;
+		if( m_id_tick > static_cast<Symbol::Id>( activeEstimate * 4 + 1024 ) )
+			compactSymbolIds();
+	}
+
+	void compactSymbolIds()
+	{
+		std::vector<Symbol::Id> idMap( static_cast<std::size_t>( m_id_tick ), 0 );
+		auto mark = [&]( const Symbol& sym ) {
+			if( sym.type() != Symbol::Invalid )
+			{
+				std::size_t idx = static_cast<std::size_t>( sym.id() );
+				if( idx < idMap.size() )
+					idMap[ idx ] = 1;
+			}
+		};
+		for( const auto& vp : m_vars )
+			mark( vp.second );
+		for( const auto& cp : m_cns )
+		{
+			mark( cp.second.marker );
+			mark( cp.second.other );
+		}
+		for( const auto& ep : m_edits )
+		{
+			mark( ep.second.tag.marker );
+			mark( ep.second.tag.other );
+		}
+		for( std::size_t rowIdx = 0; rowIdx < m_rowById.size(); ++rowIdx )
+		{
+			if( m_rowById[ rowIdx ] != nullptr )
+			{
+				idMap[ rowIdx ] = 1;
+				for( const auto& cell : m_rowById[ rowIdx ]->cells() )
+					mark( cell.first );
+			}
+		}
+		for( const auto& cell : m_objective->cells() )
+			mark( cell.first );
+		for( const Symbol& sym : m_infeasible_rows )
+			mark( sym );
+
+		Symbol::Id nextId = 1;
+		for( std::size_t oldIdx = 1; oldIdx < idMap.size(); ++oldIdx )
+		{
+			if( idMap[ oldIdx ] != 0 )
+				idMap[ oldIdx ] = nextId++;
+		}
+
+		auto remap = [&]( Symbol& sym ) {
+			if( sym.type() != Symbol::Invalid )
+				sym = Symbol( sym.type(), idMap[ static_cast<std::size_t>( sym.id() ) ] );
+		};
+		for( auto& vp : m_vars )
+			remap( vp.second );
+		for( auto& cp : m_cns )
+		{
+			remap( cp.second.marker );
+			remap( cp.second.other );
+		}
+		for( auto& ep : m_edits )
+		{
+			remap( ep.second.tag.marker );
+			remap( ep.second.tag.other );
+		}
+		m_objective->remapSymbols( idMap );
+		for( Symbol& sym : m_infeasible_rows )
+			remap( sym );
+
+		std::vector<Row*> newRowById( static_cast<std::size_t>( nextId ), nullptr );
+		std::vector<uint8_t> newRowTypeById( static_cast<std::size_t>( nextId ), static_cast<uint8_t>( Symbol::Invalid ) );
+		std::vector<std::vector<Symbol::Id>> newCols( static_cast<std::size_t>( nextId ) );
+		for( std::size_t oldIdx = 0; oldIdx < m_rowById.size(); ++oldIdx )
+		{
+			Row* row = m_rowById[ oldIdx ];
+			if( row == nullptr )
+				continue;
+			row->remapSymbols( idMap );
+			Symbol::Id newRowId = idMap[ oldIdx ];
+			std::size_t newRowIdx = static_cast<std::size_t>( newRowId );
+			newRowById[ newRowIdx ] = row;
+			newRowTypeById[ newRowIdx ] = m_rowTypeById[ oldIdx ];
+			for( const auto& cell : row->cells() )
+				newCols[ static_cast<std::size_t>( cell.first.id() ) ].push_back( newRowId );
+		}
+		m_rowById.swap( newRowById );
+		m_rowTypeById.swap( newRowTypeById );
+		m_cols.swap( newCols );
+		m_id_tick = nextId;
 	}
 
 	/* Get the symbol for the given variable.
@@ -394,9 +551,9 @@ private:
 			if( !nearZero( term.coefficient() ) )
 			{
 				Symbol symbol( getVarSymbol( term.variable() ) );
-				auto row_it = m_rows.find( symbol );
-				if( row_it != m_rows.end() )
-					row->insert( *row_it->second, term.coefficient() );
+				Row* basic = findRow( symbol );
+				if( basic != nullptr )
+					row->insert( *basic, term.coefficient() );
 				else
 					row->insert( symbol, term.coefficient() );
 			}
@@ -494,7 +651,7 @@ private:
  	{
 		// Create and add the artificial variable to the tableau
 		Symbol art( Symbol::Slack, m_id_tick++ );
-		m_rows[ art ] = new Row( row );
+		insertRow( art, new Row( row ) );
 		m_artificial.reset( new Row( row ) );
 
 		// Optimize the artificial objective. This is successful
@@ -505,11 +662,9 @@ private:
 
 		// If the artificial variable is not basic, pivot the row so that
 		// it becomes basic. If the row is constant, exit early.
-		auto it = m_rows.find( art );
-		if( it != m_rows.end() )
+		if( findRow( art ) != nullptr )
 		{
-			std::unique_ptr<Row> rowptr( it->second );
-			m_rows.erase( it );
+			std::unique_ptr<Row> rowptr( takeRow( art ) );
 			if( rowptr->cells().empty() )
 				return success;
 			Symbol entering( anyPivotableSymbol( *rowptr ) );
@@ -517,12 +672,18 @@ private:
 				return false;  // unsatisfiable (will this ever happen?)
 			rowptr->solveFor( art, entering );
 			substitute( entering, *rowptr );
-			m_rows[ entering ] = rowptr.release();
+			insertRow( entering, rowptr.release() );
 		}
 
 		// Remove the artificial variable from the tableau.
-		for (auto &rowPair : m_rows)
-			rowPair.second->remove(art);
+		std::size_t artIdx = static_cast<std::size_t>( art.id() );
+		if( artIdx < m_cols.size() && !m_cols[ artIdx ].empty() )
+		{
+			std::vector<Symbol::Id> affected;
+			affected.swap( m_cols[ artIdx ] );
+			for( Symbol::Id rowId : affected )
+				m_rowById[ static_cast<std::size_t>( rowId ) ]->remove( art );
+		}
 
 		m_objective->remove( art );
 		return success;
@@ -536,12 +697,26 @@ private:
 	*/
 	void substitute( const Symbol& symbol, const Row& row )
 	{
-		for( auto& rowPair : m_rows )
+		std::size_t symIdx = static_cast<std::size_t>( symbol.id() );
+		if( symIdx < m_cols.size() && !m_cols[ symIdx ].empty() )
 		{
-			rowPair.second->substitute( symbol, row );
-			if( rowPair.first.type() != Symbol::External &&
-				rowPair.second->constant() < 0.0 )
-				m_infeasible_rows.push_back( rowPair.first );
+			std::vector<Symbol::Id> affected;
+			affected.swap( m_cols[ symIdx ] );
+			std::size_t infeasBase = m_infeasible_rows.size();
+			for( Symbol::Id rowId : affected )
+			{
+				std::size_t rowIdx = static_cast<std::size_t>( rowId );
+				Row* target = m_rowById[ rowIdx ];
+				target->substitute(
+					symbol, row,
+					[this, rowId]( Symbol::Id colId ) { colAdd( colId, rowId ); },
+					[this, rowId]( Symbol::Id colId ) { colRemove( colId, rowId ); } );
+				if( m_rowTypeById[ rowIdx ] != Symbol::External &&
+					target->constant() < 0.0 )
+					m_infeasible_rows.push_back( Symbol( static_cast<Symbol::Type>( m_rowTypeById[ rowIdx ] ), rowId ) );
+			}
+			if( m_infeasible_rows.size() - infeasBase > 1 )
+				std::sort( m_infeasible_rows.begin() + static_cast<std::ptrdiff_t>( infeasBase ), m_infeasible_rows.end() );
 		}
 		m_objective->substitute( symbol, row );
 		if( m_artificial.get() )
@@ -566,16 +741,14 @@ private:
 			Symbol entering( getEnteringSymbol( objective ) );
 			if( entering.type() == Symbol::Invalid )
 				return;
-			auto it = getLeavingRow( entering );
-			if( it == m_rows.end() )
+			Symbol leaving( getLeavingRow( entering ) );
+			if( leaving.type() == Symbol::Invalid )
 				throw InternalSolverError( "The objective is unbounded." );
 			// pivot the entering symbol into the basis
-			Symbol leaving( it->first );
-			Row* row = it->second;
-			m_rows.erase( it );
+			Row* row = takeRow( leaving );
 			row->solveFor( leaving, entering );
 			substitute( entering, *row );
-			m_rows[ entering ] = row;
+			insertRow( entering, row );
 		}
 	}
 
@@ -599,19 +772,18 @@ private:
 
 			Symbol leaving( m_infeasible_rows.back() );
 			m_infeasible_rows.pop_back();
-			auto it = m_rows.find( leaving );
-			if( it != m_rows.end() && !nearZero( it->second->constant() ) &&
-				it->second->constant() < 0.0 )
+			Row* basic = findRow( leaving );
+			if( basic != nullptr && !nearZero( basic->constant() ) &&
+				basic->constant() < 0.0 )
 			{
-				Symbol entering( getDualEnteringSymbol( *it->second ) );
+				Symbol entering( getDualEnteringSymbol( *basic ) );
 				if( entering.type() == Symbol::Invalid )
 					throw InternalSolverError( "Dual optimize failed." );
 				// pivot the entering symbol into the basis
-				Row* row = it->second;
-				m_rows.erase( it );
+				Row* row = takeRow( leaving );
 				row->solveFor( leaving, entering );
 				substitute( entering, *row );
-				m_rows[ entering ] = row;
+				insertRow( entering, row );
 			}
 		}
 	}
@@ -679,31 +851,33 @@ private:
 		return Symbol();
 	}
 
-	/* Compute the row which holds the exit symbol for a pivot.
+	/* Compute the symbol of the row which holds the exit symbol for a pivot.
 
-	This method will return an iterator to the row in the row map
-	which holds the exit symbol. If no appropriate exit symbol is
-	found, the end() iterator will be returned. This indicates that
-	the objective function is unbounded.
+	Returns an Invalid symbol if no appropriate exit symbol is found, indicating
+	that the objective function is unbounded.
 
 	*/
-	RowMap::iterator getLeavingRow( const Symbol& entering )
+	Symbol getLeavingRow( const Symbol& entering ) const
 	{
 		double ratio = std::numeric_limits<double>::max();
-		auto end = m_rows.end();
-		auto found = m_rows.end();
-		for( auto it = m_rows.begin(); it != end; ++it )
+		Symbol found;
+		std::size_t enterIdx = static_cast<std::size_t>( entering.id() );
+		if( enterIdx >= m_cols.size() )
+			return found;
+		for( Symbol::Id rowId : m_cols[ enterIdx ] )
 		{
-			if( it->first.type() != Symbol::External )
+			std::size_t rowIdx = static_cast<std::size_t>( rowId );
+			if( m_rowTypeById[ rowIdx ] != Symbol::External )
 			{
-				double temp = it->second->coefficientFor( entering );
+				Row* row = m_rowById[ rowIdx ];
+				double temp = row->coefficientFor( entering );
 				if( temp < 0.0 )
 				{
-					double temp_ratio = -it->second->constant() / temp;
-					if( temp_ratio < ratio )
+					double temp_ratio = -row->constant() / temp;
+					if( temp_ratio < ratio || ( found.type() != Symbol::Invalid && temp_ratio == ratio && rowId < found.id() ) )
 					{
 						ratio = temp_ratio;
-						found = it;
+						found = Symbol( static_cast<Symbol::Type>( m_rowTypeById[ rowIdx ] ), rowId );
 					}
 				}
 			}
@@ -711,13 +885,9 @@ private:
 		return found;
 	}
 
-	/* Compute the leaving row for a marker variable.
+	/* Compute the leaving row symbol for a marker variable.
 
-	This method will return an iterator to the row in the row map
-	which holds the given marker variable. The row will be chosen
-	according to the following precedence:
-
-	1) The row with a restricted basic varible and a negative coefficient
+	1) The row with a restricted basic variable and a negative coefficient
 	   for the marker with the smallest ratio of -constant / coefficient.
 
 	2) The row with a restricted basic variable and the smallest ratio
@@ -725,51 +895,55 @@ private:
 
 	3) The last unrestricted row which contains the marker.
 
-	If the marker does not exist in any row, the row map end() iterator
-	will be returned. This indicates an internal solver error since
-	the marker *should* exist somewhere in the tableau.
+	Returns an Invalid symbol if the marker does not exist in any row.
 
 	*/
-	RowMap::iterator getMarkerLeavingRow( const Symbol& marker )
+	Symbol getMarkerLeavingRow( const Symbol& marker ) const
 	{
 		const double dmax = std::numeric_limits<double>::max();
 		double r1 = dmax;
 		double r2 = dmax;
-		auto end = m_rows.end();
-		auto first = end;
-		auto second = end;
-		auto third = end;
-		for( auto it = m_rows.begin(); it != end; ++it )
+		Symbol first;
+		Symbol second;
+		Symbol third;
+		std::size_t markerIdx = static_cast<std::size_t>( marker.id() );
+		if( markerIdx >= m_cols.size() )
+			return third;
+		for( Symbol::Id rowId : m_cols[ markerIdx ] )
 		{
-			double c = it->second->coefficientFor( marker );
+			std::size_t rowIdx = static_cast<std::size_t>( rowId );
+			Row* row = m_rowById[ rowIdx ];
+			double c = row->coefficientFor( marker );
 			if( c == 0.0 )
 				continue;
-			if( it->first.type() == Symbol::External )
+			Symbol::Type rtype = static_cast<Symbol::Type>( m_rowTypeById[ rowIdx ] );
+			if( rtype == Symbol::External )
 			{
-				third = it;
+				if( third.type() == Symbol::Invalid || rowId > third.id() )
+					third = Symbol( rtype, rowId );
 			}
 			else if( c < 0.0 )
 			{
-				double r = -it->second->constant() / c;
-				if( r < r1 )
+				double r = -row->constant() / c;
+				if( r < r1 || ( first.type() != Symbol::Invalid && r == r1 && rowId < first.id() ) )
 				{
 					r1 = r;
-					first = it;
+					first = Symbol( rtype, rowId );
 				}
 			}
 			else
 			{
-				double r = it->second->constant() / c;
-				if( r < r2 )
+				double r = row->constant() / c;
+				if( r < r2 || ( second.type() != Symbol::Invalid && r == r2 && rowId < second.id() ) )
 				{
 					r2 = r;
-					second = it;
+					second = Symbol( rtype, rowId );
 				}
 			}
 		}
-		if( first != end )
+		if( first.type() != Symbol::Invalid )
 			return first;
-		if( second != end )
+		if( second.type() != Symbol::Invalid )
 			return second;
 		return third;
 	}
@@ -790,9 +964,9 @@ private:
 	*/
 	void removeMarkerEffects( const Symbol& marker, double strength )
 	{
-		auto row_it = m_rows.find( marker );
-		if( row_it != m_rows.end() )
-			m_objective->insert( *row_it->second, -strength );
+		Row* row = findRow( marker );
+		if( row != nullptr )
+			m_objective->insert( *row, -strength );
 		else
 			m_objective->insert( marker, -strength );
 	}
@@ -811,12 +985,15 @@ private:
 	}
 
 	CnMap m_cns;
-	RowMap m_rows;
+	std::vector<Row*> m_rowById;
+	std::vector<uint8_t> m_rowTypeById;
+	std::vector<std::vector<Symbol::Id>> m_cols;
 	VarMap m_vars;
 	EditMap m_edits;
 	std::vector<Symbol> m_infeasible_rows;
 	std::unique_ptr<Row> m_objective;
 	std::unique_ptr<Row> m_artificial;
+	std::size_t m_rowCount;
 	Symbol::Id m_id_tick;
 };
 
