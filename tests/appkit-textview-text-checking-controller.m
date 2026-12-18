@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
-// Notes sends -[NSTextView textCheckingController] and then -[NSTextCheckingController invalidate] in every run, and
-// +[NSTextView _supportsWritingTools] (handover cl-notes-20261210.md nm-45); none existed. NSTextCheckingController is public API
+// An application sends -[NSTextView textCheckingController] and then -[NSTextCheckingController invalidate] in every run, and
+// +[NSTextView _supportsWritingTools]; none existed. NSTextCheckingController is public API
 // on macOS 12 and later; here spelling and grammar checking are not done. GUESS: _supportsWritingTools is private and answers NO (no
 // Writing Tools). The test checks that the text view answers one controller, the same every time, whose client is the text view,
 // that invalidate does not raise or log a stub call, and that _supportsWritingTools is NO.

@@ -34,7 +34,7 @@ static char textCheckingControllerKey;
     return _client;
 }
 
-// Notes sends this in every launch run (nm-45); there is no checking state to drop, so it does nothing.
+// An application sends this in every launch run; there is no checking state to drop, so it does nothing.
 - (void) invalidate {
 }
 

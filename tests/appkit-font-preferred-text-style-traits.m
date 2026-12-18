@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
 // +[NSFont preferredFontForTextStyle:addingSymbolicTraits:] is a private class method that an application was seen to send (a
-// selector survey of Notes; not an nm-* run failure). GUESS: the signature (style, traits) -> font is unverified; it answers the style's
+// selector survey; not an nm-* run failure). GUESS: the signature (style, traits) -> font is unverified; it answers the style's
 // preferred font with the traits added, or that font when no such face exists. The test checks that it answers a font of the same point
 // size as +preferredFontForTextStyle:options: for several styles, with and without a bold trait, and that no traits gives a font whose
 // symbolic traits include those of the plain style font.

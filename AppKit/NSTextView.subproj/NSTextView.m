@@ -5333,7 +5333,7 @@ enum {
     NS_EXTRA(NSTextView, self)->_usesRolloverButtonDisabled = !value;
 }
 
-// GUESS: private query Notes sends (macOS 15+); there are no Writing Tools here.
+// GUESS: private query an application sends (macOS 15+); there are no Writing Tools here.
 + (BOOL) _supportsWritingTools {
     return NO;
 }
