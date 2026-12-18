@@ -83,6 +83,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSScrollerStyle _scrollerStyle;
         BOOL _usesPredominantAxisScrolling;
         NSInteger _allowedPocketEdges;
+        BOOL _hasBottomShadow;
         NSView *_horizontalFloatingContainer;
         NSView *_verticalFloatingContainer;
         NSEdgeInsets _scrollerInsets;
@@ -180,6 +181,10 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 // is only kept so that it reads back.
 - (void) setAllowedPocketEdges: (NSInteger) allowedPocketEdges;
 - (NSInteger) allowedPocketEdges;
+
+// Private AppKit property an application sets from awakeFromNib; the value is stored, no shadow is drawn.
+- (void) setHasBottomShadow: (BOOL) flag;
+- (BOOL) hasBottomShadow;
 
 // The find bar (a text finder's) sits across the scroll view's full width, as high as the view's frame is, at
 // findBarPosition. It takes its room from the content only while findBarVisible is YES.
