@@ -4,6 +4,7 @@
 #import <AppKit/NSPathComponentCell.h>
 
 #import "AppKit/NSRaise.h"
+#include <math.h>
 
 @implementation NSPathCell
 
@@ -137,31 +138,38 @@
     return [NSPathComponentCell class];
 }
 
+static CGFloat sanitizedComponentWidth(NSPathComponentCell *cell) {
+    CGFloat w = [cell cellSize].width;
+    return (isfinite(w) && w > 0) ? w : 0;
+}
+
 - (NSRect) rectOfPathComponentCell: (NSPathComponentCell *) cell
                          withFrame: (NSRect) frame
                             inView: (NSView *) view
 {
+    if (cell == nil)
+        return NSZeroRect;
+
+    // In NSPathStylePopUp only the last component cell has a visible rect;
+    // preceding cells return NSZeroRect.
+    if ([self pathStyle] == NSPathStylePopUp) {
+        NSPathComponentCell *last = [_pathComponentCells lastObject];
+        if (cell != last)
+            return NSZeroRect;
+        NSRect rect = frame;
+        rect.size.width = sanitizedComponentWidth(last);
+        return rect;
+    }
+
     NSRect rect = frame;
 
     for (NSPathComponentCell *check in _pathComponentCells) {
-        rect.size.width = [check cellSize].width;
+        rect.size.width = sanitizedComponentWidth(check);
 
         if (cell == check)
             return rect;
 
-        switch ([self pathStyle]) {
-        case NSPathStyleStandard:
-            rect.origin.x += rect.size.width;
-            break;
-
-        case NSPathStyleNavigationBar:
-            // Navigation style components butt up against each other
-            rect.origin.x += rect.size.width;
-            break;
-
-        case NSPathStylePopUp:
-            break;
-        }
+        rect.origin.x += rect.size.width;
     }
 
     return NSZeroRect;
@@ -317,7 +325,8 @@
         NSRect cellFrame = [self rectOfPathComponentCell: cell
                                                withFrame: frame
                                                   inView: view];
-        [cell drawWithFrame: cellFrame inView: view];
+        if (!NSIsEmptyRect(cellFrame))
+            [cell drawWithFrame: cellFrame inView: view];
     }
 }
 

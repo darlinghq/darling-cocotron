@@ -60,6 +60,28 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
+- (id) copyWithZone: (NSZone *) zone {
+    NSRelationshipDescription *copy = [super copyWithZone: zone];
+    if (copy) {
+        copy->_deleteRule = _deleteRule;
+        copy->_destinationEntity = nil;
+        copy->_inverseRelationship = nil;
+        copy->_maxCount = _maxCount;
+        copy->_minCount = _minCount;
+        copy->_destinationEntityName = [_destinationEntityName copyWithZone: zone];
+        copy->_inverseRelationshipName = [_inverseRelationshipName copyWithZone: zone];
+    }
+    return copy;
+}
+
+- (NSString *) _destinationEntityName {
+    return _destinationEntityName;
+}
+
+- (NSString *) _inverseRelationshipName {
+    return _inverseRelationshipName;
+}
+
 - (NSString *) description {
     return [NSString stringWithFormat: @"<NSRelationshipDescription: %@->%@>",
                                        _propertyName, _destinationEntityName];

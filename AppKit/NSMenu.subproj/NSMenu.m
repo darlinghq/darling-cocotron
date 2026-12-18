@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScreen.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 
 const NSNotificationName NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotification";
 const NSNotificationName NSMenuDidSendActionNotification = @"NSMenuDidSendActionNotification";
@@ -69,6 +70,62 @@ extern void _NSMenuTrackingEnd(id session);
 extern BOOL _NSMenuTrackingCancelRequested(id session);
 
 #import <AppKit/NSFont.h>
+#import <AppKit/NSPrivateConstants.h>
+
+@interface NSApplication (ModalActionSearch)
+- (id) _searchForAction: (SEL) action window: (NSWindow *) window sender: (id) sender;
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window;
+@end
+
+static BOOL isInMainMenu(NSMenuItem *item) {
+    NSMenu *menu = [item menu];
+
+    while ([menu supermenu] != nil)
+        menu = [menu supermenu];
+    return menu != nil && menu == [NSApp mainMenu];
+}
+
+static NSWindow *windowOfTarget(id target) {
+    if ([target isKindOfClass: [NSWindow class]])
+        return target;
+    if ([target isKindOfClass: [NSView class]])
+        return [target window];
+    if ([target isKindOfClass: [NSWindowController class]])
+        return [target window];
+    if ([target isKindOfClass: [NSViewController class]])
+        return [target isViewLoaded] ? [[target view] window] : nil;
+    return nil;
+}
+
+// While a modal session runs, an item of the main menu is usable only when its action lands in the modal window (or a
+// sheet on it, or a window that works when modal). Returns whether the gate applies to the item; *target is then the
+// receiver that passes it (nil when none does). A nil target is looked up in the responder chain of the key window
+// when that is such a window, else of the modal window, never in the application, its delegate or the documents.
+static BOOL modalGateTarget(NSMenuItem *item, id *target) {
+    NSWindow *modalWindow = [NSApp modalWindow];
+
+    if (modalWindow == nil || !isInMainMenu(item))
+        return NO;
+
+    id explicit = [item target];
+
+    if (explicit == nil) {
+        NSWindow *key = [NSApp keyWindow];
+        BOOL keyWorks = key != nil && ([NSApp _isModalWindowOrItsSheet: key] || [key worksWhenModal]);
+
+        *target = [NSApp _searchForAction: [item action] window: keyWorks ? key : modalWindow sender: item];
+        return YES;
+    }
+
+    NSWindow *window = windowOfTarget(explicit);
+
+    if ((window != nil && [NSApp _isModalWindowOrItsSheet: window]) ||
+        ([explicit respondsToSelector: @selector(worksWhenModal)] && [explicit worksWhenModal]))
+        *target = explicit;
+    else
+        *target = nil;
+    return YES;
+}
 
 @implementation NSMenu
 
@@ -791,9 +848,10 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     if ([item action] != NULL) {
         id target = [item target];
 
-        target = [NSApp targetForAction: [item action]
-                                     to: [item target]
-                                   from: nil];
+        if (!modalGateTarget(item, &target))
+            target = [NSApp targetForAction: [item action]
+                                         to: [item target]
+                                       from: nil];
 
         if ((target == nil) || ![target respondsToSelector: [item action]]) {
             enabled = NO;
@@ -961,9 +1019,14 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
             BOOL enabled = [item isEnabled];
             if (enabled && NS_EXTRA(NSMenu, self)->_autoenablesItems)
                 enabled = [[validated objectAtIndex: [items indexOfObjectIdenticalTo: item]] boolValue];
+            id gated = nil;
+            if (enabled && !modalGateTarget(item, &gated))
+                gated = nil;
+            else if (enabled && gated == nil)
+                enabled = NO;
             if (enabled)
                 [NSApp sendAction: [item action]
-                               to: [item target]
+                               to: gated != nil ? gated : [item target]
                              from: item];
             // QUIRK: an event built with +keyEventWithType:... that matches an item consumes the key equivalent even
             // when the item is disabled or has no target to perform the action; the result is YES in every case, and
@@ -1005,6 +1068,22 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 }
 
 - (void) _setHasPadding: (BOOL) hasPadding onEdge: (NSInteger) edge {
+}
+
+// Private AppKit menu plugin mask (macOS 26.1 probe P47, fitted to 8 set values + default):
+// defaults to all bits set, keeps low 2 bits; stored only. Test: tests/appkit-menu-private-plugin-types.m.
+static const char menuPluginTypesKey;
+
+- (NSUInteger) _menuPluginTypes {
+    NSNumber *stored = objc_getAssociatedObject(self, &menuPluginTypesKey);
+    return stored != nil ? [stored unsignedIntegerValue] : ~(NSUInteger)0;
+}
+
+- (void) _setMenuPluginTypes: (NSUInteger) types {
+    NSUInteger masked = (~(NSUInteger)3) | (types & (NSUInteger)3);
+    objc_setAssociatedObject(self, &menuPluginTypesKey,
+                             [NSNumber numberWithUnsignedInteger: masked],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (NSMenu *) _menuWithName: (NSString *) name {
@@ -1102,3 +1181,12 @@ static NSMenuItem *shownItemOfGroup(NSArray *group, NSEventModifierFlags flags) 
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSMenuDidCloseNotification = @"NSMenuDidCloseNotification";
+NSString *const _NSMenuItemSelectedNotification = @"NSMenuItemSelectedNotification";
+NSString *const _NSMenuWillOpenNotification = @"NSMenuWillOpenNotification";
+NSString *const NSRecentDocumentsMenuName = @"NSRecentDocumentsMenu";
+NSString *const NSRevertDocumentMenuName = @"NSRevertDocumentMenuName";
+NSString *const NSServicesMenuName = @"NSServicesMenu";
+NSString *const NSShareDocumentMenuName = @"NSShareDocumentMenu";

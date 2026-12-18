@@ -307,6 +307,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [[_NSObservationProxy alloc] initWithKeyPath: keyPath
                                                 observer: observer
                                                   object: self];
+    proxy->_options = options;
+    proxy->_context = context;
     [proxy setNotifyObject: YES];
     [_observationProxies addObject: proxy];
 
@@ -318,27 +320,41 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [proxy release];
 }
 
+- (void) _removeObserver: (NSObject *) observer
+              forKeyPath: (NSString *) keyPath
+              hasContext: (BOOL) hasContext
+                 context: (void *) context
+{
+    NSUInteger idx = NSNotFound;
+    for (NSUInteger i = [_observationProxies count]; i > 0; i--) {
+        _NSObservationProxy *candidate = [_observationProxies objectAtIndex: i - 1];
+        if ([candidate observer] == observer && [[candidate keyPath] isEqual: keyPath] &&
+            (!hasContext || [candidate context] == context)) {
+            idx = i - 1;
+            break;
+        }
+    }
+
+    if (idx != NSNotFound) {
+        _NSObservationProxy *matched = [[[_observationProxies objectAtIndex: idx] retain] autorelease];
+        [_observationProxies removeObjectAtIndex: idx];
+        if (_observableSelection != nil) {
+            [_observableSelection removeObserver: matched forKeyPath: keyPath context: [matched context]];
+        }
+    }
+}
+
 - (void) removeObserver: (NSObject *) observer
              forKeyPath: (NSString *) keyPath
 {
-    _NSObservationProxy *proxy =
-            [[_NSObservationProxy alloc] initWithKeyPath: keyPath
-                                                observer: observer
-                                                  object: self];
-    NSInteger idx = [_observationProxies indexOfObject: proxy];
-    if (idx == NSNotFound) {
-    }
+    [self _removeObserver: observer forKeyPath: keyPath hasContext: NO context: NULL];
+}
 
-    [proxy release];
-
-    if (idx != NSNotFound) {
-        if (_observableSelection != nil) {
-            [_observableSelection
-                    removeObserver: [_observationProxies objectAtIndex: idx]
-                        forKeyPath: keyPath];
-        }
-        [_observationProxies removeObjectAtIndex: idx];
-    }
+- (void) removeObserver: (NSObject *) observer
+             forKeyPath: (NSString *) keyPath
+                context: (void *) context
+{
+    [self _removeObserver: observer forKeyPath: keyPath hasContext: YES context: context];
 }
 
 @end

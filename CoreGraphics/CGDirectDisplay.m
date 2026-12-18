@@ -20,6 +20,7 @@
 #import "CGDisplayGeometry.h"
 #import "CGDisplayReconfiguration.h"
 #import <CoreGraphics/CGSConnection.h>
+#import <CoreGraphics/CGSDisplaySPI.h>
 #import <CoreGraphics/CGSPointerController.h>
 #import <CoreGraphics/CGSScreen.h>
 #import <CoreGraphics/CGSWindow.h>
@@ -375,6 +376,21 @@ CGDirectDisplayID CGMainDisplayID(void) {
 
     return [screens count] > 0 ? [[screens objectAtIndex: 0] displayID]
                                : kCGNullDirectDisplay;
+}
+
+CGError CGSAcceleratorForDisplayNumber(CGDirectDisplayID display,
+                                       io_service_t *accelerator,
+                                       uint32_t *framebufferIndex)
+{
+    // The host window system does not publish an IOKit accelerator for its outputs.
+    *accelerator = IO_OBJECT_NULL;
+    *framebufferIndex = 0;
+
+    // QUIRK: macOS 26.7.3 accepts display zero and clears both outputs even for an
+    // unknown nonzero display ID. Verified by tests/coregraphics-display-accelerator.c.
+    if (display != kCGNullDirectDisplay && screenForDisplayID(activeScreens(NULL), display) == nil)
+        return kCGErrorFailure;
+    return kCGErrorSuccess;
 }
 
 // Hands the display IDs found to the caller as the display list functions
@@ -1401,6 +1417,13 @@ static void restoreAllDisplayModes(void) {
     for (NSNumber *key in ids)
         restoreDisplayMode([key unsignedIntValue]);
     [ids release];
+}
+
+// Puts every display back into the mode it had before this process changed it (the mode the user
+// configured). Nothing changes for a process that has not switched a display's mode.
+void CGRestorePermanentDisplayConfiguration(void) {
+    initDisplayState();
+    restoreAllDisplayModes();
 }
 
 // The mode must be one the display lists (as the dictionaries the legacy

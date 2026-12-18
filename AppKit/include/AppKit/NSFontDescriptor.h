@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
+#import <Foundation/NSDictionary.h>
 
 @class NSDictionary, NSAffineTransform, NSArray, NSSet, NSFontDescriptor;
 
@@ -124,6 +125,9 @@ APPKIT_EXPORT NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignSer
 APPKIT_EXPORT NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignMonospaced;
 APPKIT_EXPORT NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignRounded;
 
+typedef NSString *NSFontTextStyle NS_TYPED_ENUM;
+typedef NSString *NSFontTextStyleOptionKey NS_TYPED_ENUM;
+
 @interface NSFontDescriptor : NSObject <NSCopying> {
     NSDictionary *_attributes;
     NS_LEGACY_IVAR_PAD(_NSFontDescriptorReserved, 20)
@@ -135,6 +139,8 @@ APPKIT_EXPORT NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignRou
 + fontDescriptorWithName: (NSString *) name
                   matrix: (NSAffineTransform *) matrix;
 + fontDescriptorWithName: (NSString *) name size: (CGFloat) pointSize;
++ (nonnull NSFontDescriptor *) preferredFontDescriptorForTextStyle: (nonnull NSFontTextStyle) style
+                                                           options: (nonnull NSDictionary<NSFontTextStyleOptionKey, id> *) options;
 
 - (NSDictionary *) fontAttributes;
 
@@ -159,8 +165,6 @@ APPKIT_EXPORT NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignRou
 - (NSFontDescriptor *) matchingFontDescriptorWithMandatoryKeys: (NSSet *) keys;
 
 @end
-
-typedef NSString *NSFontTextStyle NS_TYPED_ENUM;
 
 APPKIT_EXPORT NSFontTextStyle const NSFontTextStyleLargeTitle;
 APPKIT_EXPORT NSFontTextStyle const NSFontTextStyleTitle1;

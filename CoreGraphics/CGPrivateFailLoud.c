@@ -52,7 +52,6 @@ CG_FAIL_LOUD(CGSCaptureWindowsContentsToRectWithOptions)
 
 // Other private or SPI functions ColorSync Utility, TV, Freeform, Photos and iPhone Mirroring import.
 CG_FAIL_LOUD(CGImageGetData)
-CG_FAIL_LOUD(CGImageHasAlpha)
 CG_FAIL_LOUD(CGContextGetAlpha)
 CG_FAIL_LOUD(CGContextGetInterpolationQualityRange)
 CG_FAIL_LOUD(CGContextSetInterpolationQualityRange)
