@@ -178,7 +178,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 - (void) setAllowedPocketEdges: (NSInteger) allowedPocketEdges;
 - (NSInteger) allowedPocketEdges;
 
-// Private AppKit property Notes sets from awakeFromNib; the value is stored, no shadow is drawn.
+// Private AppKit property an application sets from awakeFromNib; the value is stored, no shadow is drawn.
 - (void) setHasBottomShadow: (BOOL) flag;
 - (BOOL) hasBottomShadow;
 

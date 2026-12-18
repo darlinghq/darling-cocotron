@@ -2,7 +2,7 @@
 //
 // -[NSOutlineView numberOfChildrenOfItem:] and -child:ofItem:  answer the child count and the children of an item
 // from the data source, nil being the root; an outline view that is sent them before it has rows raised an unrecognized selector
-// in a Notes launch run (handover cl-notes-20261210.md nm-41). With no data source it has no items: 0 children and nil. The test checks
+// in a launch run. With no data source it has no items: 0 children and nil. The test checks
 // the root and one nested level of a data source, that repeated calls do not depend on earlier ones, and the no data source case.
 // Build: clang -framework AppKit appkit-outline-view-children-api.m (non-ARC: it releases explicitly; -fobjc-arc also works)
 // Not covered: a tree controller bound as the content, child indexes out of range.
