@@ -1873,9 +1873,8 @@ CFDictionaryRef _CGSCopyCurrentKeyboardLayoutInfo(void)
 	return (CFDictionaryRef) [info retain];
 }
 
-// QUIRK: exported CGS (window server) queries without public declarations. Programs import them by name.
-// Their parameters are not determined; each reports failure or nothing (kCGErrorFailure / 0), meaning the
-// information is not available. Evidence tier: symbol imports only (inference).
+// Stub: return kCGErrorFailure / 0; behaviour not established. Exported CGS (window server) queries without public
+// declarations that programs import by name; they report that the information is not available.
 // Test: tests/cgfont-glyph-identifiers.m
 COREGRAPHICS_EXPORT CGError CGSGetCurrentCursorLocation(int connection, ...);
 CGError CGSGetCurrentCursorLocation(int connection, ...) {
