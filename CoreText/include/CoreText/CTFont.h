@@ -33,13 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 #endif
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) KTFont *CTFontRef;
-#else
 typedef const struct CF_BRIDGED_TYPE(id) __CTFont *CTFontRef;
-#endif
 
 // The version of CoreText: 0x000B0000 is the one of macOS 10.14.
 CORETEXT_EXPORT uint32_t CTGetCoreTextVersion(void);
