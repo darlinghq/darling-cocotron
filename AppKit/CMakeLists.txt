@@ -515,6 +515,7 @@ set(AppKit_sources
 	NSPulseGestureRecognizer.m
 	NSStoryboard.m
 	NSStoryboardSegue.m
+	NSStoryboardSegueTemplate.m
 	NSTokenAttachment.m
 	NSTouchDevice.m
 	NSTouchDevice.m
