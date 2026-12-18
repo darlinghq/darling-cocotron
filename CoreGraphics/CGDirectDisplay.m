@@ -2555,3 +2555,56 @@ id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
     }
     return create ? create() : nil;
 }
+
+// Window server display calls that Xcode imports. Their arguments follow what macOS 26.1 did when called with them
+// (probe X81); the mode number is the index in the display's mode list, as macOS numbers its modes from 0.
+
+// Probe X81: the current mode number, with a zero result. GUESS: a display that does not exist gives
+// kCGErrorIllegalArgument (macOS was not asked).
+CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
+    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
+
+    if (screen == nil || mode == NULL)
+        return kCGErrorIllegalArgument;
+    NSInteger current = [screen currentMode];
+    *mode = current >= 0 ? (int) current : 0;
+    return kCGErrorSuccess;
+}
+
+// Probe X81: the same rectangle as CGDisplayBounds with a zero result, and a zero rectangle with a zero result for
+// a display that does not exist.
+CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
+    if (bounds == NULL)
+        return kCGErrorIllegalArgument;
+    *bounds = CGDisplayBounds(display);
+    return kCGErrorSuccess;
+}
+
+// Probe X81: a record that starts with the mode number, 1, the width and the height; then 8, the row size at 8 bytes
+// a pixel, 32, 10, 3, the refresh rate in Hz, and the pixel encoding string "--RRRRRRRRRRGGGGGGGGGGBBBBBBBBBB" at
+// byte 48. Bytes 40..47 differ per mode and their meaning is unknown: left zero. What macOS leaves untouched past the
+// record is left untouched. GUESS: a mode number the display does not have gives kCGErrorIllegalArgument.
+CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
+    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
+    NSArray *modes = [screen modes];
+
+    if (buffer == NULL || modeNumber < 0 || (NSUInteger) modeNumber >= [modes count])
+        return kCGErrorIllegalArgument;
+    NSDictionary *mode = [modes objectAtIndex: modeNumber];
+    uint32_t width = [[mode valueForKey: @"Width"] unsignedIntValue];
+    uint32_t height = [[mode valueForKey: @"Height"] unsignedIntValue];
+    uint32_t record[24] = { 0 };
+    record[0] = (uint32_t) modeNumber;
+    record[1] = 1;
+    record[2] = width;
+    record[3] = height;
+    record[4] = 8;
+    record[5] = width * 8;
+    record[6] = 32;
+    record[7] = 10;
+    record[8] = 3;
+    record[9] = (uint32_t) [[mode valueForKey: @"RefreshRate"] doubleValue];
+    memcpy((char *) record + 48, "--RRRRRRRRRRGGGGGGGGGGBBBBBBBBBB", 32);
+    memcpy(buffer, record, length < (int) sizeof(record) ? (size_t) (length > 0 ? length : 0) : sizeof(record));
+    return kCGErrorSuccess;
+}
