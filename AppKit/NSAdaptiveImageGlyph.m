@@ -126,13 +126,15 @@ static NSString *const NSAdaptiveImageGlyphImageContentKey = @"NSAdaptiveImageGl
 
 @end
 
+// X28 item 4: the attribute is named CTAdaptiveImageProvider and is carried by U+FFFC characters.
+NSAttributedStringKey const NSAdaptiveImageGlyphAttributeName = @"CTAdaptiveImageProvider";
+
 @implementation NSAttributedString (NSAttributedStringAdaptiveImageGlyphConveniences)
 
-// X28 item 4: the attribute is named CTAdaptiveImageProvider and is carried by U+FFFC characters.
 + (instancetype)attributedStringWithAdaptiveImageGlyph:(NSAdaptiveImageGlyph *)adaptiveImageGlyph attributes:(NSDictionary<NSAttributedStringKey, id> *)attributes
 {
     NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithDictionary:attributes];
-    [attrs setObject: adaptiveImageGlyph forKey: @"CTAdaptiveImageProvider"];
+    [attrs setObject: adaptiveImageGlyph forKey: NSAdaptiveImageGlyphAttributeName];
     return [[[self alloc] initWithString:@"￼" attributes:attrs] autorelease];
 }
 

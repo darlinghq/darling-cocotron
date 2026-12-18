@@ -5,7 +5,7 @@
 */
 // Build: clang -framework AppKit -framework Foundation -framework UniformTypeIdentifiers appkit-adaptive-image-glyph.m (the UTType check needs UniformTypeIdentifiers).
 // NSAdaptiveImageGlyph keeps its bytes (GUESS: X28 did not print imageContent), reports the members observed on macOS 26.1 (probe X28), is copyable
-// and survives a secure keyed archive round trip. No window server needed.
+// and survives a secure keyed archive round trip; NSAdaptiveImageGlyphAttributeName has the observed name. No window server needed.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <stdio.h>
@@ -43,6 +43,12 @@ int main(void)
         expect(arch != nil, "secure archive");
         NSAdaptiveImageGlyph *r = arch ? [NSKeyedUnarchiver unarchivedObjectOfClass:[NSAdaptiveImageGlyph class] fromData:arch error:&err] : nil;
         expect(r != nil && [[r imageContent] isEqualToData:d], "secure unarchive keeps bytes");
+
+        expect([NSAdaptiveImageGlyphAttributeName isEqualToString:@"CTAdaptiveImageProvider"], "attribute name");
+        NSAttributedString *s = [NSAttributedString attributedStringWithAdaptiveImageGlyph:g attributes:@{}];
+        expect([[s string] isEqualToString:@"\uFFFC"], "glyph string is U+FFFC");
+        expect([s attribute:NSAdaptiveImageGlyphAttributeName atIndex:0 effectiveRange:NULL] == g,
+               "glyph stored under the attribute name");
     }
     printf(failures ? "FAIL\n" : "PASS\n");
     return failures != 0;
