@@ -5343,6 +5343,22 @@ enum {
     NS_EXTRA(NSTextView, self)->_writingToolsBehavior = behavior;
 }
 
+- (NSUInteger) writingToolsAllowedInputOptions {
+    return NS_EXTRA(NSTextView, self)->_writingToolsAllowedInputOptions;
+}
+
+- (void) setWritingToolsAllowedInputOptions: (NSUInteger) options {
+    NS_EXTRA(NSTextView, self)->_writingToolsAllowedInputOptions = options;
+}
+
+- (NSInteger) mathExpressionCompletionType {
+    return NS_EXTRA(NSTextView, self)->_mathExpressionCompletionType;
+}
+
+- (void) setMathExpressionCompletionType: (NSInteger) type {
+    NS_EXTRA(NSTextView, self)->_mathExpressionCompletionType = type;
+}
+
 // Stored only: there is no Touch Bar.
 - (BOOL) isAutomaticTextCompletionEnabled {
     return !NS_EXTRA(NSTextView, self)->_automaticTextCompletionDisabled;
