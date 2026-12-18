@@ -2058,6 +2058,7 @@ static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
 static __thread NSView *applyFrameNeedsLayoutView;
 // View currently receiving -setNeedsDisplay:YES from applyFrame so custom-layer invalidation follows
 // layerContentsRedrawPolicy (resize policies only on a size change; never on the superview).
+// GUESS: the superview not being dirtied was not probed (P14 only tested -setFrameSize:).
 static __thread NSView *applyFrameNeedsDisplayView;
 static __thread BOOL applyFrameNeedsDisplaySizeChanged;
 
@@ -3585,14 +3586,22 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
     NS_EXTRA(NSView, self)->_layerContentsPlacement = value;
 }
 
-// Default policy observed on macOS 26.1 (probes P13, P14): OnSetNeedsDisplay before a custom layer is
-// installed and for the default NSViewBackingLayer; Never once any custom layer is installed (whether
-// via -makeBackingLayer or -setLayer:) unless the caller explicitly set a policy.
+// Default policy observed on macOS 26.1 (probes P13, P14, X59; SDK NSView.h): a plain view and a wantsUpdateLayer view
+// start with OnSetNeedsDisplay; a view whose class overrides -drawRect: starts with DuringViewResize; a view with a
+// custom layer (-makeBackingLayer, or -setLayer: in either order) reads Never, drawRect: or not (P13), with or
+// without wantsUpdateLayer (X59).
+// GUESS: a plain view given a custom layer by -setLayer: reads Never at the default policy (P13 probed that only
+// for drawRect: views).
 - (NSViewLayerContentsRedrawPolicy) layerContentsRedrawPolicy {
     if (NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy)
         return NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy;
     if (_layer != nil && ![_layer isKindOfClass: [NSViewBackingLayer class]])
         return NSViewLayerContentsRedrawNever;
+    // GUESS: stock cocotron controls override -drawRect: too, so they report DuringViewResize here; their default
+    // on macOS is unprobed, and only the custom-layer path reads this getter.
+    if (![self wantsUpdateLayer] && defaultNSViewDrawRectIMP != NULL &&
+        class_getMethodImplementation(object_getClass(self), @selector(drawRect:)) != defaultNSViewDrawRectIMP)
+        return NSViewLayerContentsRedrawDuringViewResize;
     return NSViewLayerContentsRedrawOnSetNeedsDisplay;
 }
 
@@ -3780,6 +3789,8 @@ static NSView *displayRootView(NSView *view) {
 // is invalidated according to layerContentsRedrawPolicy (observed on macOS 26.1, probes P13 and P14):
 // Never leaves the layer untouched; OnSetNeedsDisplay dirties on -setNeedsDisplay: / -setNeedsDisplayInRect:
 // only; DuringViewResize / BeforeViewResize also dirty on a frame size change.
+// GUESS: X59 saw no first display of a fresh -makeBackingLayer layer under the default Never policy, but its window was
+// never ordered front, so a visible window may display it once; this code never does.
 - (void) _setCustomLayerNeedsDisplayInRect: (NSRect) rect whole: (BOOL) whole {
     if (_layer == nil || [_layer isKindOfClass: [NSViewBackingLayer class]])
         return;
