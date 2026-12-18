@@ -250,6 +250,22 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentVie
     [super dealloc];
 }
 
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, findIndicatorNeedsUpdate, _findIndicatorNeedsUpdate, BOOL, findIndicatorNeedsUpdate, setFindIndicatorNeedsUpdate:)
+
+- (NSArray *) incrementalMatchRanges {
+    return [NSArray array];
+}
+
++ (void) drawIncrementalMatchHighlightInRect: (NSRect) rect {
+}
+
+- (id) initWithCoder: (NSCoder *) coder {
+    return [self init];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+}
+
 - (void) noteClientStringWillChange { }
 
 - (void) cancelFindIndicator { }

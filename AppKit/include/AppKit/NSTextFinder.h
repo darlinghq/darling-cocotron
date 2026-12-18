@@ -1,3 +1,4 @@
+#import <Foundation/NSCoder.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSRange.h>
@@ -72,7 +73,7 @@ APPKIT_EXPORT NSString *const NSTextFinderMatchingTypeKey;
 @property(readonly, retain) NSView *contentView;
 @end
 
-@interface NSTextFinder : NSObject {
+@interface NSTextFinder : NSObject <NSCoding> {
     NS_LEGACY_IVAR_PAD(_NSTextFinderReserved, 20)
     NS_EXTRA_IVARS_BEGIN(NSTextFinder)
         id<NSTextFinderClient> _client;
@@ -80,6 +81,7 @@ APPKIT_EXPORT NSString *const NSTextFinderMatchingTypeKey;
         BOOL _incrementalSearchingEnabled;
         BOOL _incrementalSearchingShouldDimContentView;
         NSView *_findBarView;
+        BOOL _findIndicatorNeedsUpdate;
     NS_EXTRA_IVARS_END(NSTextFinder)
 }
 
@@ -90,6 +92,14 @@ APPKIT_EXPORT NSString *const NSTextFinderMatchingTypeKey;
 @property BOOL incrementalSearchingEnabled;
 // Stored only: there is no dimming overlay.
 @property BOOL incrementalSearchingShouldDimContentView;
+
+// There are no incremental matches to show.
+@property(readonly, copy) NSArray<NSValue *> *incrementalMatchRanges;
+// There is no find indicator: the flag is only remembered.
+@property BOOL findIndicatorNeedsUpdate;
+
+// Draws nothing.
++ (void) drawIncrementalMatchHighlightInRect: (NSRect) rect;
 
 - (void) performAction: (NSTextFinderAction) op;
 - (BOOL) validateAction: (NSTextFinderAction) op;
