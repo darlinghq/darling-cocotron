@@ -1789,6 +1789,13 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
     return NULL;
 }
 
+// GUESS: private SPI, signature unverified (the arguments are ignored). false is the safe answer: this font has no
+// such feature setting.
+CORETEXT_EXPORT bool CTFontHasFeatureSettingWithTypeAndSelector(CTFontRef font, int type, int selector)
+{
+    return false;
+}
+
 bool CTFontGetGlyphsForCharacters(CTFontRef font, const UniChar *characters,
                                   CGGlyph *glyphs, CFIndex count)
 {
