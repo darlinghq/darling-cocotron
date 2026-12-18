@@ -104,6 +104,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _updateMenuViewForInvisibleTitlebar;
 - (void) _updateTrackingAreas;
 - (void) _invalidateTrackingAreas;
+- (void) _forgetPendingCursorRectsForView: (NSView *) view;
 // Dismisses the shared tool tip window when it belongs to an area of this window that the window no longer has.
 - (void) _dismissLostToolTip;
 - (void) _setFrameAutosaveNameNoIO: (NSString *) name;

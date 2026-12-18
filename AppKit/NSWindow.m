@@ -3630,7 +3630,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil)
         return;
     [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
-    [NS_EXTRA(NSWindow, self)->_cursorRectRoots release];
+    CFRelease((CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots);
     NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
 }
 
@@ -3644,20 +3644,41 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) invalidateCursorRectsForView: (NSView *) view {
     if (view == nil)
         return;
+    // The pending views are not retained: a view that is removed from the window, or released, while it waits must not
+    // be kept alive until the end of the run loop turn. -_forgetPendingCursorRectsForView: takes a view out when it
+    // leaves the window, and the pending set is only read for views that are still in it.
     if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil) {
-        NS_EXTRA(NSWindow, self)->_cursorRectRoots = [[NSMutableSet alloc] init];
+        NS_EXTRA(NSWindow, self)->_cursorRectRoots = (NSMutableSet *) CFSetCreateMutable(NULL, 0, NULL);
         [self performSelector: @selector(_flushCursorRects) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
     }
-    [NS_EXTRA(NSWindow, self)->_cursorRectRoots addObject: view];
+    CFSetAddValue((CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots, view);
+}
+
+// The view is leaving this window (-[NSView _setWindow:]): it no longer waits for a cursor rect reset.
+- (void) _forgetPendingCursorRectsForView: (NSView *) view {
+    CFMutableSetRef roots = (CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots;
+    if (roots != NULL)
+        CFSetRemoveValue(roots, view);
 }
 
 - (void) _flushCursorRects {
-    NSMutableSet *roots = NS_EXTRA(NSWindow, self)->_cursorRectRoots;
-    if (roots == nil)
+    CFMutableSetRef pending = (CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots;
+    if (pending == NULL)
         return;
     NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
     [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
-    // A reset may ask for more; that goes into a new set and its own turn.
+    // A reset may ask for more; that goes into a new set and its own turn. The resets run on retained copies of the
+    // pending views, because a reset can release other views.
+    NSMutableSet *roots = [[NSMutableSet alloc] init];
+    CFIndex count = CFSetGetCount(pending);
+    const void **values = count > 0 ? malloc(sizeof(void *) * count) : NULL;
+    if (values != NULL) {
+        CFSetGetValues(pending, values);
+        for (CFIndex i = 0; i < count; i++)
+            [roots addObject: (NSView *) values[i]];
+        free(values);
+    }
+    CFRelease(pending);
     for (NSView *root in roots) {
         if ([root window] != self)
             continue;
