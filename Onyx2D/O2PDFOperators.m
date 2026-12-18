@@ -121,7 +121,8 @@ void O2PDF_render_BT(O2PDFScanner *scanner, void *info) {
 
 // Begin compatibility section
 void O2PDF_render_BX(O2PDFScanner *scanner, void *info) {
-    O2PDFFix(__FILE__, __LINE__, @"BX unimplemented");
+    // A compatibility section only says that operators this renderer does not know are not errors inside it; they are
+    // never treated as errors here, so there is nothing to track.
 }
 
 // curveto, Append curved segment to path, three control points
@@ -318,19 +319,45 @@ void O2PDF_render_Do(O2PDFScanner *scanner, void *info) {
         O2PDFOperatorTable *operatorTable;
         O2PDFScanner *doScanner;
         O2PDFDictionary *group;
-        BOOL doIt = YES;
+        O2PDFArray *array;
+        O2PDFReal *numbers;
+        NSUInteger count;
+        BOOL layer = NO;
 
         if (![dictionary getDictionaryForKey: "Resources" value: &resources])
             resources = nil;
 
-        if ([dictionary getDictionaryForKey: "Group" value: &group]) {
-            const char *name;
+        // A form is painted in a graphics state of its own (the page's is restored afterwards): its Matrix is
+        // concatenated first and its BBox, given by two opposite corners, clips it.
+        O2ContextSaveGState(context);
+        if ([dictionary getArrayForKey: "Matrix" value: &array] && [array getNumbers: &numbers count: &count]) {
+            if (count == 6)
+                O2ContextConcatCTM(context, O2AffineTransformMake(numbers[0], numbers[1], numbers[2], numbers[3],
+                                                                  numbers[4], numbers[5]));
+            NSZoneFree(NULL, numbers);
+        }
+        if ([dictionary getArrayForKey: "BBox" value: &array] && [array getNumbers: &numbers count: &count]) {
+            if (count == 4) {
+                O2Float x0 = MIN(numbers[0], numbers[2]), x1 = MAX(numbers[0], numbers[2]);
+                O2Float y0 = MIN(numbers[1], numbers[3]), y1 = MAX(numbers[1], numbers[3]);
+                O2ContextClipToRect(context, O2RectMake(x0, y0, x1 - x0, y1 - y0));
+            }
+            NSZoneFree(NULL, numbers);
+        }
 
-            if ([group getNameForKey: "S" value: &name]) {
-                if (strcmp(name, "Transparency") == 0) {
-                    ; // doIt=NO;
-                    // NSLog(@"dictionry=%@",dictionary);
-                }
+        // A form with a transparency group is composited as a whole with the alpha constant that was current when it
+        // was painted (the nonstroking one, which gs keeps in the fill colour); inside the group the alpha constants
+        // start at 1.
+        if ([dictionary getDictionaryForKey: "Group" value: &group]) {
+            const char *groupType;
+            O2Float alpha = O2GStateAlpha(O2ContextCurrentGState(context)) * O2ColorGetAlpha(O2ContextFillColor(context));
+
+            if ([group getNameForKey: "S" value: &groupType] && strcmp(groupType, "Transparency") == 0 && alpha < 1) {
+                [context setFillAlpha: 1];
+                [context setStrokeAlpha: 1];
+                O2ContextSetAlpha(context, alpha);
+                O2ContextBeginTransparencyLayer(context, nil);
+                layer = YES;
             }
         }
 
@@ -344,8 +371,11 @@ void O2PDF_render_Do(O2PDFScanner *scanner, void *info) {
                                                             info: info]
                 autorelease];
 
-        if (doIt)
-            [doScanner scan];
+        [doScanner scan];
+
+        if (layer)
+            O2ContextEndTransparencyLayer(context);
+        O2ContextRestoreGState(context);
     } else if (strcmp(subtype, "Image") == 0) {
         O2Image *image = [O2Image imageWithPDFObject: stream];
 
@@ -396,7 +426,7 @@ void O2PDF_render_ET(O2PDFScanner *scanner, void *info) {
 
 // End compatibility section
 void O2PDF_render_EX(O2PDFScanner *scanner, void *info) {
-    O2PDFFix(__FILE__, __LINE__, @"EX unimplemented");
+    // See BX.
 }
 
 // fill, fill path using nonzero winding number rule
@@ -603,7 +633,9 @@ void O2PDF_render_gs(O2PDFScanner *scanner, void *info) {
     // Skip SA, stroke adjustment
 
     if ([graphicsState getNameForKey: "SMask" value: &name]) {
-        O2PDFFix(__FILE__, __LINE__, @"SMask not implemented, name=%s", name);
+        // the name None (the initial value) means no soft mask
+        if (strcmp(name, "None") != 0)
+            O2PDFFix(__FILE__, __LINE__, @"SMask not implemented, name=%s", name);
     } else if ([graphicsState getDictionaryForKey: "SMask"
                                             value: &dictionary]) {
         O2PDFFix(__FILE__, __LINE__, @"SMask not implemented");
@@ -891,7 +923,13 @@ void O2PDF_render_re(O2PDFScanner *scanner, void *info) {
     if (!O2PDFScannerPopNumber(scanner, &rect.origin.x))
         return;
 
-    O2ContextAddRect(context, rect);
+    // The rectangle is the path x y m, x+w y l, x+w y+h l, x y+h l, h (PDF 32000-1 8.5.2.1): a negative width or
+    // height reverses its direction, which matters to the non-zero winding rule, so it is not standardised.
+    O2ContextMoveToPoint(context, rect.origin.x, rect.origin.y);
+    O2ContextAddLineToPoint(context, rect.origin.x + rect.size.width, rect.origin.y);
+    O2ContextAddLineToPoint(context, rect.origin.x + rect.size.width, rect.origin.y + rect.size.height);
+    O2ContextAddLineToPoint(context, rect.origin.x, rect.origin.y + rect.size.height);
+    O2ContextClosePath(context);
 }
 
 // setrgbcolor, Set RGB color for stroking operations
