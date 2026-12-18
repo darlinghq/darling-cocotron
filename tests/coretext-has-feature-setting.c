@@ -1,6 +1,6 @@
 /* Copyright (C) 2026 Cristian Magherusan-Stanciu */
-/* CTFontHasFeatureSettingWithTypeAndSelector is a private SPI that Notes reaches at launch; it was a not-implemented entry that
- * aborted the process (Notes guest launch, handover cl-notes-20261210.md nm-42). GUESS: the signature (font, int type, int
+/* CTFontHasFeatureSettingWithTypeAndSelector is a private SPI that an application reaches at launch; it was a not-implemented entry that
+ * aborted the process (guest launch). GUESS: the signature (font, int type, int
  * selector) -> bool is unverified and the arguments are ignored; false means the font has no such feature setting. The test
  * checks that the call returns false without aborting, for a real font and for NULL.
  * Build: clang -framework CoreText -framework CoreFoundation coretext-has-feature-setting.c

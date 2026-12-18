@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
-// Notes sends isRunningTest and isLaunchedForTesting to its NSApplication subclass at launch; before this commit both were
-// unrecognized selectors (launch log of the Notes guest run, handover cl-notes-20261210.md nm-32). An app outside a test harness
+// An application sends isRunningTest and isLaunchedForTesting to its NSApplication subclass at launch; before this commit both were
+// unrecognized selectors (launch log of the guest run). An app outside a test harness
 // answers NO to both (GUESS: nothing public documents either name). The test checks that a bare NSApplication subclass
 // responds to both and answers NO without raising.
 // Build: clang -fobjc-arc -framework AppKit appkit-application-test-probes.m

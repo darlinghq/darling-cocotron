@@ -1,11 +1,11 @@
 // Copyright (C) 2026 Cristian Magherusan-Stanciu
 //
-// Notes sends the private -markAppLaunchComplete to its NSApplication subclass once launch is done, and its text fields send
+// An application sends the private -markAppLaunchComplete to its NSApplication subclass once launch is done, and its text fields send
 // -_setUsesNonVibrantAppearance: from -awakeFromNib; both raised unrecognized selector exceptions (about 1230 of the latter in
-// one run; handover cl-notes-20261210.md nm-53). GUESS: neither name is documented; Cocotron has no launch bookkeeping to finish
+// one run). GUESS: neither name is documented; Cocotron has no launch bookkeeping to finish
 // and draws no vibrancy, so both are no-ops. The test checks that an NSApplication subclass and an NSTextField respond to them
 // and that the calls do not raise.
-// Build: clang -fobjc-arc -framework AppKit appkit-notes-launch-noop-selectors.m
+// Build: clang -fobjc-arc -framework AppKit appkit-launch-noop-selectors.m
 // Not covered: any effect of the calls (there is none), signatures beyond the name and a BOOL argument.
 #import <AppKit/AppKit.h>
 #include <stdio.h>

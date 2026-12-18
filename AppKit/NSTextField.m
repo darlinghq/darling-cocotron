@@ -941,8 +941,8 @@ static void storeInteger(NSCell *cell, const void *value) { [cell setIntegerValu
 
 @implementation NSTextField (NonVibrantAppearance)
 
-// GUESS: private selector a Notes text field subclass sends from -awakeFromNib, a flag for text drawn without vibrancy
-// (about 1230 caught unrecognized-selector exceptions in one Notes run, nm-53).
+// GUESS: private selector a text field subclass sends from -awakeFromNib, a flag for text drawn without vibrancy
+// (about 1230 caught unrecognized-selector exceptions in one run).
 // Cocotron draws no vibrancy, so there is nothing to switch and the flag is not kept.
 - (void) _setUsesNonVibrantAppearance: (BOOL) usesNonVibrantAppearance {
 }

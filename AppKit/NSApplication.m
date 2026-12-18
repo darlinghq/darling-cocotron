@@ -1874,7 +1874,7 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     return NS_EXTRA(NSApplication, self)->_finishedLaunching;
 }
 
-// Private. Notes sends isRunningTest and then isLaunchedForTesting to its NSApplication subclass at launch (a launch that
+// Private. An application sends isRunningTest and then isLaunchedForTesting to its NSApplication subclass at launch (a launch that
 // answers neither raises an unrecognized selector exception and the app goes on without finishing its startup). Neither
 // the subclass nor anything it inherits defines them; nothing public documents either name. GUESS: both are test
 // environment probes, and an app that is not under a test harness answers NO. A category an application framework defines
@@ -1887,7 +1887,7 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     return NO;
 }
 
-// GUESS: private selector Notes sends once its launch is done (caught as unrecognized in a Notes run, nm-53); there is no launch
+// GUESS: private selector an application sends once its launch is done (caught as unrecognized in a run); there is no launch
 // bookkeeping to complete here.
 - (void) markAppLaunchComplete {
 }
