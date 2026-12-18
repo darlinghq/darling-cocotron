@@ -159,7 +159,7 @@ static NSSize followViewSize(NSToolbarItem *item, NSRect availableRect) {
     return viewRect;
 }
 
-// Target size for an Auto Layout (tamic == NO) custom view, derived from _viewSize or
+// Target size for an Auto Layout (tamic == NO) custom view, derived from followViewSize() or
 // availableRect clamped to the item's min/max sizes rather than [view frame] or autoresizingMask.
 // For height on explicit-size items, start from the view's preferred height when available so
 // views with a natural height are not stretched to full toolbar height when maxSize.height is

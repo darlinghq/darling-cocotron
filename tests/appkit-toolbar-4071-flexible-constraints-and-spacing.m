@@ -276,6 +276,9 @@ int main(void) {
             NSToolbarItem *unbounded = itemNamed(tb, @"unbounded");
             CHECK(sizeIs([unbounded minSize], 160, 22), "unbounded minSize=(%g,%g)", [unbounded minSize].width, [unbounded minSize].height);
             CHECK(sizeIs([unbounded maxSize], 10000, 22), "unbounded maxSize=(%g,%g)", [unbounded maxSize].width, [unbounded maxSize].height);
+            NSRect uFrameWin = [del.unboundedNoTamicView convertRect: [del.unboundedNoTamicView bounds] toView: nil];
+            CHECK(uFrameWin.size.width > 160.5, "unbounded tamic=NO view should expand past minSize in 900px window, got %g",
+                  uFrameWin.size.width);
 
             NSToolbarItem *fixed = itemNamed(tb, @"fixed");
             CHECK(sizeIs([fixed maxSize], 84, 22), "fixed maxSize=(%g,%g)", [fixed maxSize].width, [fixed maxSize].height);
