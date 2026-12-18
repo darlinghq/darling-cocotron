@@ -466,8 +466,9 @@ typedef struct __VFlags {
         [coder encodeBool: NS_EXTRA(NSView, self)->_canDrawConcurrently
                    forKey: @"NSViewCanDrawConcurrently"];
         [coder encodeBool: NS_EXTRA(NSView, self)->_wantsLayer forKey: @"NSViewIsLayerTreeHost"];
-        [coder encodeInteger: NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy
-                      forKey: @"NSViewLayerContentsRedrawPolicy"];
+        if (NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy)
+            [coder encodeInteger: NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy
+                          forKey: @"NSViewLayerContentsRedrawPolicy"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_contentFilters forKey: @"NSViewContentFilters"];
         [coder encodeBool: NS_EXTRA(NSView, self)->_wantsBestResolutionOpenGLSurface
                    forKey: @"NSViewWantsBestResolutionOpenGLSurface"];
@@ -692,7 +693,10 @@ typedef struct __VFlags {
         [self _decodeAutoLayoutStateFromKeyedCoder: keyed];
 
         NS_EXTRA(NSView, self)->_needsDisplay = YES;
-        NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+        NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+        NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
+        if ([keyed containsValueForKey: @"NSViewLayerContentsRedrawPolicy"])
+            [self setLayerContentsRedrawPolicy: [keyed decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"]];
         NS_EXTRA(NSView, self)->_invalidRectCount = 0;
         NS_EXTRA(NSView, self)->_invalidRects = NULL;
         NS_EXTRA(NSView, self)->_trackingAreas = [[NSMutableArray alloc] init];
@@ -711,10 +715,6 @@ typedef struct __VFlags {
         } else if (_layer != nil) {
             [self _synchronizeSublayerOrder];
         }
-
-        if ([keyed containsValueForKey: @"NSViewLayerContentsRedrawPolicy"])
-            NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy =
-                    [keyed decodeIntegerForKey: @"NSViewLayerContentsRedrawPolicy"];
 
         NS_EXTRA(NSView, self)->_contentFilters =
                 [[keyed decodeObjectForKey: @"NSViewContentFilters"] retain];
@@ -855,7 +855,8 @@ typedef struct __VFlags {
     NS_EXTRA(NSView, self)->_tag = -1; // according to the docs - loading from a nib gets a default of
                // 0.
     NS_EXTRA(NSView, self)->_needsDisplay = YES;
-    NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+    NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+    NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
     NS_EXTRA(NSView, self)->_invalidRectCount = 0;
     NS_EXTRA(NSView, self)->_invalidRects = NULL;
     NS_EXTRA(NSView, self)->_trackingAreas = [[NSMutableArray alloc] init];
@@ -2055,6 +2056,11 @@ static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
 // View currently calling -setNeedsLayout:YES from applyFrame so -setNeedsLayout: does not re-trigger
 // layoutInputsChanged for that view (applyFrame itself decides whether the resize is a layout input).
 static __thread NSView *applyFrameNeedsLayoutView;
+// View currently receiving -setNeedsDisplay:YES from applyFrame so custom-layer invalidation follows
+// layerContentsRedrawPolicy (resize policies only on a size change; never on the superview).
+// GUESS: the superview not being dirtied was not probed (P14 only tested -setFrameSize:).
+static __thread NSView *applyFrameNeedsDisplayView;
+static __thread BOOL applyFrameNeedsDisplaySizeChanged;
 
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
@@ -2202,8 +2208,29 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     // view redrawn at its new size on both. The software window backing needs the repaint,
     // otherwise a view that layout resizes keeps the pixels of its old size.
     // Test: tests/appkit-view-set-frame-needs-display.m
-    [self setNeedsDisplay: YES];
-    [self->_superview setNeedsDisplay: YES];
+    BOOL sizeChanged = !NSEqualSizes(oldFrameSize, frame.size);
+    NSView *prevDisplayView = applyFrameNeedsDisplayView;
+    BOOL prevSizeChanged = applyFrameNeedsDisplaySizeChanged;
+    applyFrameNeedsDisplayView = self;
+    applyFrameNeedsDisplaySizeChanged = sizeChanged;
+    @try {
+        [self setNeedsDisplay: YES];
+    } @finally {
+        applyFrameNeedsDisplayView = prevDisplayView;
+        applyFrameNeedsDisplaySizeChanged = prevSizeChanged;
+    }
+    if (self->_superview != nil) {
+        NSView *prevSuperDisplayView = applyFrameNeedsDisplayView;
+        BOOL prevSuperSizeChanged = applyFrameNeedsDisplaySizeChanged;
+        applyFrameNeedsDisplayView = self->_superview;
+        applyFrameNeedsDisplaySizeChanged = NO;
+        @try {
+            [self->_superview setNeedsDisplay: YES];
+        } @finally {
+            applyFrameNeedsDisplayView = prevSuperDisplayView;
+            applyFrameNeedsDisplaySizeChanged = prevSuperSizeChanged;
+        }
+    }
     return YES;
 }
 
@@ -3430,6 +3457,9 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         _layer = [[self makeBackingLayer] retain];
         createdBackingLayer = (_layer != nil);
         NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer = createdBackingLayer;
+        // As for -setLayer:, a policy set before an overridden -makeBackingLayer supplies a custom layer is dropped (macOS 26.7.3).
+        if (createdBackingLayer && ![_layer isKindOfClass: [NSViewBackingLayer class]])
+            NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         configureLayerGeometry(self);
         configureLayerMask(self);
@@ -3507,6 +3537,11 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         [_subviews makeObjectsPerformSelector: @selector
                    (_removeLayerFromSuperlayer)];
 
+        // Observed on macOS 26.7.3: installing a custom layer drops a layerContentsRedrawPolicy set earlier, so the view reads
+        // Never again; a policy set after -setLayer: stays. Test: tests/appkit-view-custom-layer-redisplay.m
+        if (value != nil && ![value isKindOfClass: [NSViewBackingLayer class]])
+            NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
+
         value = [value retain];
 
         if (_layer == nil) {
@@ -3559,12 +3594,28 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
     NS_EXTRA(NSView, self)->_layerContentsPlacement = value;
 }
 
+// Default policy observed on macOS 26.1 (probes P13, P14, X59; SDK NSView.h): a plain view and a wantsUpdateLayer view
+// start with OnSetNeedsDisplay; a view whose class overrides -drawRect: starts with DuringViewResize; a view with a
+// custom layer (-makeBackingLayer, or -setLayer: in either order) reads Never, drawRect: or not (P13), with or
+// without wantsUpdateLayer (X59).
+// GUESS: a plain view given a custom layer by -setLayer: reads Never at the default policy (P13 probed that only
+// for drawRect: views).
 - (NSViewLayerContentsRedrawPolicy) layerContentsRedrawPolicy {
-    return NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy;
+    if (NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy)
+        return NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy;
+    if (_layer != nil && ![_layer isKindOfClass: [NSViewBackingLayer class]])
+        return NSViewLayerContentsRedrawNever;
+    // GUESS: stock cocotron controls override -drawRect: too, so they report DuringViewResize here; their default
+    // on macOS is unprobed, and only the custom-layer path reads this getter.
+    if (![self wantsUpdateLayer] && defaultNSViewDrawRectIMP != NULL &&
+        class_getMethodImplementation(object_getClass(self), @selector(drawRect:)) != defaultNSViewDrawRectIMP)
+        return NSViewLayerContentsRedrawDuringViewResize;
+    return NSViewLayerContentsRedrawOnSetNeedsDisplay;
 }
 
 - (void) setLayerContentsRedrawPolicy: (NSViewLayerContentsRedrawPolicy) value {
     NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy = value;
+    NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = YES;
 }
 
 - (NSArray *) backgroundFilters {
@@ -3741,16 +3792,21 @@ static NSView *displayRootView(NSView *view) {
     return root;
 }
 
-// A layer that -makeBackingLayer returned and that is not the backing layer AppKit makes (SwiftUI's drawing views,
-// Metal blit layers) draws itself, so invalidating the view has to invalidate it too, unless the view's
-// layerContentsRedrawPolicy is NSViewLayerContentsRedrawNever (leave the layer's contents alone). The backing layer
-// AppKit made has no drawing of its own and is redrawn through the view. A layer set with -setLayer: (layer-hosting
-// view) belongs to the client, whose contents (an image, a video) must not be rebuilt, so the view must own its layer.
+// Any custom layer (not AppKit's NSViewBackingLayer), whether installed via -makeBackingLayer or -setLayer:
+// (SwiftUI's CGDrawingView and RenderBox views use -setLayer: plus an explicit layerContentsRedrawPolicy),
+// is invalidated according to layerContentsRedrawPolicy (observed on macOS 26.1, probes P13 and P14):
+// Never leaves the layer untouched; OnSetNeedsDisplay dirties on -setNeedsDisplay: / -setNeedsDisplayInRect:
+// only; DuringViewResize / BeforeViewResize also dirty on a frame size change.
+// GUESS: X59 saw no first display of a fresh -makeBackingLayer layer under the default Never policy, but its window was
+// never ordered front, so a visible window may display it once; this code never does.
 - (void) _setCustomLayerNeedsDisplayInRect: (NSRect) rect whole: (BOOL) whole {
-    if (_layer == nil || !NS_EXTRA(NSView, self)->_NSViewOwnsBackingLayer ||
-        [_layer isKindOfClass: [NSViewBackingLayer class]])
+    if (_layer == nil || [_layer isKindOfClass: [NSViewBackingLayer class]])
         return;
-    if (NS_EXTRA(NSView, self)->_layerContentsRedrawPolicy == NSViewLayerContentsRedrawNever)
+    NSViewLayerContentsRedrawPolicy policy = [self layerContentsRedrawPolicy];
+    if (policy == NSViewLayerContentsRedrawNever)
+        return;
+    if (self == applyFrameNeedsDisplayView &&
+        (!applyFrameNeedsDisplaySizeChanged || policy == NSViewLayerContentsRedrawOnSetNeedsDisplay))
         return;
     if (whole)
         [_layer setNeedsDisplay];
