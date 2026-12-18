@@ -103,6 +103,49 @@ bool CGFontGetGlyphAdvances(CGFontRef self, const CGGlyph *glyphs, size_t count,
     return O2FontGetGlyphAdvances((O2FontRef)self, glyphs, count, advances);
 }
 
+// Stub: returns NULL; behaviour not established. CGFontGetGlyphIdentifiers is an exported CoreGraphics function
+// without a public declaration; programs import it by name, so without the symbol they do not load. Black-box
+// calls on macOS 26.7.3 did not reveal its parameters, so none are claimed.
+// Test: tests/cgfont-glyph-identifiers.m
+COREGRAPHICS_EXPORT const void *CGFontGetGlyphIdentifiers(CGFontRef font, ...);
+const void *CGFontGetGlyphIdentifiers(CGFontRef font, ...) {
+    return NULL;
+}
+
+// Stub: return 0 / NULL; behaviour not established. Exported CoreGraphics font-rendering functions without public
+// declarations that programs import by name. The data symbol holds zero.
+// Test: tests/cgfont-glyph-identifiers.m
+COREGRAPHICS_EXPORT long CGFontGetQuantizationLevelWithStyle(CGFontRef font, ...);
+long CGFontGetQuantizationLevelWithStyle(CGFontRef font, ...) {
+    return 0;
+}
+
+COREGRAPHICS_EXPORT long CGFontRenderingGetCustomAntialiasingStyle(void);
+long CGFontRenderingGetCustomAntialiasingStyle(void) {
+    return 0;
+}
+
+COREGRAPHICS_EXPORT const long CGFontQuantumZero;
+const long CGFontQuantumZero = 0;
+
+COREGRAPHICS_EXPORT void *CGGlyphBuilderCreate(void *first, ...);
+void *CGGlyphBuilderCreate(void *first, ...) {
+    return NULL;
+}
+
+COREGRAPHICS_EXPORT long CGGlyphBuilderLockBitmaps(void *builder, ...);
+long CGGlyphBuilderLockBitmaps(void *builder, ...) {
+    return 0;
+}
+
+COREGRAPHICS_EXPORT void CGGlyphBuilderUnlockBitmaps(void *builder, ...);
+void CGGlyphBuilderUnlockBitmaps(void *builder, ...) {
+}
+
+COREGRAPHICS_EXPORT void CGGlyphBuilderRelease(void *builder);
+void CGGlyphBuilderRelease(void *builder) {
+}
+
 CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef self, CFStringRef name) {
     return O2FontGetGlyphWithGlyphName((O2FontRef)self, name);
 }

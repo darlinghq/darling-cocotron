@@ -1926,6 +1926,13 @@ CFArrayRef CTFontCopyAvailableTables(CTFontRef font, CTFontTableOptions options)
     return tags;
 }
 
+// Stub: returns NULL; behaviour not established. Exported CoreText function without a public declaration that
+// programs import by name. Test: tests/cgfont-glyph-identifiers.m
+CORETEXT_EXPORT CFTypeRef CTFontCopyImageForGlyph(CTFontRef font, ...);
+CFTypeRef CTFontCopyImageForGlyph(CTFontRef font, ...) {
+    return NULL;
+}
+
 CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag table, CTFontTableOptions options)
 {
     if (options & ~kCTFontTableOptionExcludeSynthetic)

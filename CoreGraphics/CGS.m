@@ -1872,3 +1872,31 @@ CFDictionaryRef _CGSCopyCurrentKeyboardLayoutInfo(void)
 	[layout release];
 	return (CFDictionaryRef) [info retain];
 }
+
+// Stub: return kCGErrorFailure / 0; behaviour not established. Exported CGS (window server) queries without public
+// declarations that programs import by name; they report that the information is not available.
+// Test: tests/cgfont-glyph-identifiers.m
+COREGRAPHICS_EXPORT CGError CGSGetCurrentCursorLocation(int connection, ...);
+CGError CGSGetCurrentCursorLocation(int connection, ...) {
+	return kCGErrorFailure;
+}
+
+COREGRAPHICS_EXPORT CGError CGSGetCurrentDisplayMode(int display, ...);
+CGError CGSGetCurrentDisplayMode(int display, ...) {
+	return kCGErrorFailure;
+}
+
+COREGRAPHICS_EXPORT CGError CGSGetDisplayBounds(int display, ...);
+CGError CGSGetDisplayBounds(int display, ...) {
+	return kCGErrorFailure;
+}
+
+COREGRAPHICS_EXPORT CGError CGSGetDisplayModeDescriptionOfLength(int display, ...);
+CGError CGSGetDisplayModeDescriptionOfLength(int display, ...) {
+	return kCGErrorFailure;
+}
+
+COREGRAPHICS_EXPORT long CGSInputButtonState(int connection, ...);
+long CGSInputButtonState(int connection, ...) {
+	return 0;
+}
