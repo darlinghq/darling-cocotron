@@ -1015,8 +1015,13 @@ static NSArray *onScreenWindowDescriptions(void) {
                              backing: (NSBackingStoreType) backing
                                defer: (BOOL) defer
 {
-    // Make sure NSApplication is initialized.
-    if (!NSApp) {
+    // Make sure NSApplication is initialized. A window that AppKit creates for its own use (the cache of an image
+    // that is drawn, say) does not create the application: the program that builds an image or a cursor before
+    // it makes its application object, or its application subclass, still finds NSApp unset.
+    // QUIRK: only a window of the program's own creates NSApp. Not documented. Evidence: black-box observation on
+    // macOS 26.7.3 (tier 2): NSApp stays nil through drawing into an image and creating a cursor from it, and is set by
+    // the first NSWindow. Test: tests/appkit-image-cache-leaves-nsapp-unset.m
+    if (!NSApp && !(styleMask & NSAppKitPrivateWindow)) {
         [NSApplication sharedApplication];
     }
     NS_EXTRA(NSWindow, self)->_styleMask = styleMask;
