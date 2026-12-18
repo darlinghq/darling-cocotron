@@ -274,19 +274,20 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         BOOL quantize = _allowsFontSubpixelQuantization && _shouldSubpixelQuantizeFonts;
         NSUInteger steps = O2FreeTypeSubpixelSteps(quantize);
 
-        // Rotation and shear of the text rendering matrix are applied to the
-        // glyph outlines; plain scaling is already folded into the size.
+        // The linear part of the text rendering matrix, other than the scaling that is
+        // already folded into the size (rotation, shear, and a reflection when the text
+        // matrix and the current transform flip the glyphs), is applied to the glyph
+        // outlines. Device y points down while FreeType's y points up, so the outline
+        // space is (x, -y) of the device: an upright glyph (negative d) maps to the
+        // identity and a vertically mirrored one (positive d) to a vertical flip.
         O2FreeTypeGlyphMatrix glyphMatrix = { 0x10000, 0, 0, 0x10000 };
         const O2FreeTypeGlyphMatrix *matrix = NULL;
         O2Float scale = scaleY;
-        if (scale > 0 && (fabs(Trm.b) > 1e-6 || fabs(Trm.c) > 1e-6)) {
-            // Device y points down while FreeType's y points up; the upright
-            // rendering corresponds to a negative d.
-            O2Float flip = Trm.d < 0 || (Trm.d == 0 && Trm.b > 0) ? 1 : -1;
+        if (scale > 0 && (fabs(Trm.b) > 1e-6 || fabs(Trm.c) > 1e-6 || Trm.d > 0 || Trm.a < 0)) {
             glyphMatrix.xx = (FT_Fixed) lround(Trm.a / scale * 0x10000);
             glyphMatrix.xy = (FT_Fixed) lround(Trm.c / scale * 0x10000);
-            glyphMatrix.yx = (FT_Fixed) lround(flip * -Trm.b / scale * 0x10000);
-            glyphMatrix.yy = (FT_Fixed) lround(flip * -Trm.d / scale * 0x10000);
+            glyphMatrix.yx = (FT_Fixed) lround(-Trm.b / scale * 0x10000);
+            glyphMatrix.yy = (FT_Fixed) lround(-Trm.d / scale * 0x10000);
             matrix = &glyphMatrix;
         }
 
