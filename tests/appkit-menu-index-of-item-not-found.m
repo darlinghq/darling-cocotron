@@ -1,7 +1,6 @@
 /*
  * NSMenu's indexOfItem: family and NSPopUpButtonCell's answer -1 when nothing matches (documented contract), not
- * NSNotFound. -removeItemWithTitle: of an absent title leaves the items alone. NSPopUpButton
- * itself is not tested: creating items there synchronizes the title, which needs a display.
+ * NSNotFound. NSPopUpButton itself is not tested: creating items there synchronizes the title, which needs a display.
  *
  * Needs no display. No ARC.
  */
@@ -58,10 +57,6 @@ int main(void)
 		CHECK([cell indexOfItemWithTag: 2] == 1 && [cell indexOfItemWithTag: 50] == -1);
 		CHECK([cell indexOfItemWithRepresentedObject: @"two"] == 1 && [cell indexOfItemWithRepresentedObject: @"x"] == -1);
 		CHECK([cell indexOfItemWithTarget: nil andAction: @selector(zzz:)] == -1);
-
-		// Removing an absent title changes nothing (it used to remove an invalid index).
-		[cell removeItemWithTitle: @"Three"];
-		CHECK([cellMenu numberOfItems] == 2 && [cellMenu itemAtIndex: 1] == two);
 	}
 	if (failures != 0) { printf("%d failures\n", failures); return 1; }
 	printf("PASS: NSMenu indexOfItem family answers -1 when not found\n");

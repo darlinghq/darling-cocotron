@@ -384,12 +384,9 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     [self synchronizeTitleAndSelectedItem];
 }
 
-// GUESS: the public documentation does not say what an absent title does; it removes nothing.
 - (void) removeItemWithTitle: (NSString *) title {
     NSInteger index = [self indexOfItemWithTitle: title];
-
-    if (index >= 0)
-        [self removeItemAtIndex: index];
+    [self removeItemAtIndex: index];
 }
 
 - (void) insertItemWithTitle: (NSString *) title atIndex: (NSInteger) index {
