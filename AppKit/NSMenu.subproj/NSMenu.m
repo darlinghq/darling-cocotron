@@ -462,6 +462,13 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 + (void) _setAlwaysInstallWindowTabItems: (BOOL) flag {
 }
 
+// Private AppKit class method a selector survey lists. Nothing documents it: the options type is a GUESS (an unsigned
+// integer) and its value is ignored. Cocotron has no devices to import from, so the menu it answers has no items; that keeps a
+// menu-building caller running.
++ (NSMenu *) standardImportFromDeviceMenuWithOptions: (NSUInteger) options {
+    return [[[NSMenu alloc] initWithTitle: @""] autorelease];
+}
+
 - (void) encodeWithCoder: (NSCoder *) coder {
     [coder encodeObject: _title forKey: @"NSTitle"];
     [coder encodeObject: NS_EXTRA(NSMenu, self)->_name forKey: @"NSName"];
