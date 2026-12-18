@@ -708,10 +708,31 @@ uint32_t CGContextGetFontSmoothingStyle(CGContextRef context) {
 // Private. Calendar imports it. The prototype, void (CGContextRef, CGColorRef), is the one Mozilla's
 // gfx/2d/CGTextDrawing.h:21 (gecko-dev revision 137940f2af78) calls through dlsym; its use there: the color is the
 // background that font smoothing assumes the text is drawn on. A real Mac returns for a color and for a NULL color
-// (macOS 26.1, probe 11 section 5, darling_probe11.txt lines 68-70). The call is accepted and has no effect: Onyx2D
-// has no subpixel text antialiasing that would use the color, and no public getter can observe it. Not observed,
-// GUESS: a NULL context is tolerated (other CoreGraphics context functions crash on one).
+// (macOS 26.1, probe 11 section 5, darling_probe11.txt lines 68-70). The color is stored on the graphics state and
+// reported by CGContextGetFontSmoothingBackgroundColor; Onyx2D has no subpixel text antialiasing that would use it.
+// Not observed, GUESS: a NULL context is tolerated (other CoreGraphics context functions crash on one).
 void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color) {
+    O2ContextSetFontSmoothingBackgroundColor((O2ContextRef) context, (O2ColorRef) color);
+}
+
+// Private. Observed on macOS (probe X80): NULL by default, the very color that was set (same pointer), NULL after a NULL
+// set, NULL for a NULL context. The getter that pairs with CGContextSetFontSmoothingBackgroundColor above:
+// returns the color last set on the context's current graphics state (a borrowed reference), NULL when none was
+// set. Whether the color follows CGContextSaveGState was not probed; GUESS: it does, as the sibling smoothing style.
+// Test: coregraphics-font-rendering-style-roundtrip
+CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context) {
+    return (CGColorRef) O2ContextGetFontSmoothingBackgroundColor((O2ContextRef) context);
+}
+
+// Private. The font rendering style of the current graphics state; Onyx2D does not draw differently for it. Observed on
+// macOS (probe X80): a new context reads 0x3f, a set of 0..5 reads back 0x30 or 0x30|value (see O2GraphicsState.m), a
+// NULL context reads 0. Test: coregraphics-font-rendering-style-roundtrip
+void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style) {
+    O2ContextSetFontRenderingStyle((O2ContextRef) context, style);
+}
+
+uint32_t CGContextGetFontRenderingStyle(CGContextRef context) {
+    return O2ContextGetFontRenderingStyle((O2ContextRef) context);
 }
 
 void CGContextSetAllowsFontSubpixelQuantization(

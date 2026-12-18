@@ -1063,6 +1063,34 @@ uint32_t O2ContextGetFontSmoothingStyle(O2ContextRef self) {
     return [O2ContextCurrentGState(self) fontSmoothingStyle];
 }
 
+void O2ContextSetFontRenderingStyle(O2ContextRef self, uint32_t style) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setFontRenderingStyle: style];
+}
+
+uint32_t O2ContextGetFontRenderingStyle(O2ContextRef self) {
+    if (self == nil)
+        return 0;
+
+    return [O2ContextCurrentGState(self) fontRenderingStyle];
+}
+
+void O2ContextSetFontSmoothingBackgroundColor(O2ContextRef self, O2ColorRef color) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setFontSmoothingBackgroundColor: color];
+}
+
+O2ColorRef O2ContextGetFontSmoothingBackgroundColor(O2ContextRef self) {
+    if (self == nil)
+        return NULL;
+
+    return [O2ContextCurrentGState(self) fontSmoothingBackgroundColor];
+}
+
 void O2ContextSetLineWidth(O2ContextRef self, O2Float width) {
     if (self == nil)
         return;
