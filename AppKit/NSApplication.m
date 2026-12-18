@@ -1887,6 +1887,11 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     return NO;
 }
 
+// GUESS: private selector Notes sends once its launch is done (caught as unrecognized in a Notes run, nm-53); there is no launch
+// bookkeeping to complete here.
+- (void) markAppLaunchComplete {
+}
+
 - (void) finishLaunching {
     // The launch notifications are delivered once. Applications may call
     // this themselves before -run, which calls it as well.
