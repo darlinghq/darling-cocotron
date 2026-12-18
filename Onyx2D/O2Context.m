@@ -1067,6 +1067,13 @@ void O2ContextSetLineWidth(O2ContextRef self, O2Float width) {
     if (self == nil)
         return;
 
+    // QUIRK: a negative line width strokes like a width of 1 (not like its absolute value, and not
+    // nothing). Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): lines and
+    // closed paths stroked with widths -2, -1 and -0.5 give the same pixels as a width of 1, while a
+    // width of 0 strokes nothing.
+    // Test: cg-negative-line-width (a quirk test)
+    if (width < 0)
+        width = 1;
     O2GStateSetLineWidth(O2ContextCurrentGState(self), width);
 }
 
