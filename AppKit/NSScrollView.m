@@ -791,6 +791,14 @@ static Class _rulerViewClass = nil;
     return NS_EXTRA(NSScrollView, self)->_allowedPocketEdges;
 }
 
+- (void) setHasBottomShadow: (BOOL) flag {
+    NS_EXTRA(NSScrollView, self)->_hasBottomShadow = flag;
+}
+
+- (BOOL) hasBottomShadow {
+    return NS_EXTRA(NSScrollView, self)->_hasBottomShadow;
+}
+
 - (void) dealloc {
     NSScrollViewMotion *motion = objc_getAssociatedObject(self, &NSScrollViewMotionKey);
     if (motion != nil) {
