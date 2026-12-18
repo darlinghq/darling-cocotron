@@ -80,6 +80,7 @@ CG_FAIL_LOUD(CGGlyphBuilderCreate)
 CG_FAIL_LOUD(CGGlyphBuilderLockBitmaps)
 CG_FAIL_LOUD(CGGlyphBuilderUnlockBitmaps)
 CG_FAIL_LOUD(CGGlyphBuilderRelease)
+CG_FAIL_LOUD(CGFontRenderingGetCustomAntialiasingStyle)
 
 // Private. Probe X80: for the styles 0 to 4 on a font it returned the 64-bit value 0x100000001, which reads as two
 // 32-bit values, 1 and 1. GUESS: any other style, and a NULL font, give the same.

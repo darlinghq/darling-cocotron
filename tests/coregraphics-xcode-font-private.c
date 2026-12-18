@@ -9,8 +9,9 @@
 int main(void) {
     int failures = 0;
     const char *names[] = { "CGFontGetGlyphIdentifiers", "CGGlyphBuilderCreate", "CGGlyphBuilderLockBitmaps",
-                            "CGGlyphBuilderUnlockBitmaps", "CGGlyphBuilderRelease" };
-    for (int i = 0; i < 5; i++)
+                            "CGGlyphBuilderUnlockBitmaps", "CGGlyphBuilderRelease",
+                            "CGFontRenderingGetCustomAntialiasingStyle" };
+    for (int i = 0; i < 6; i++)
         if (dlsym(RTLD_DEFAULT, names[i]) == NULL) {
             printf("missing %s\n", names[i]);
             failures++;
