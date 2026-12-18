@@ -74,6 +74,7 @@ extern "C" {
 
     int _antialiasingQuality;
     uint32_t _fontSmoothingStyle;
+    uint32_t _fontRenderingStyle;
 
     // The base CTM: the transform a context reports as the start of its user
     // space. It is stored and reported; drawing does not depend on it.
@@ -168,6 +169,7 @@ void O2GStateSetTextHorizontalScaling(O2GState *self, O2Float value);
 - (BOOL) shouldSmoothFonts;
 - (uint32_t) fontSmoothingStyle;
 - (void) setFontSmoothingStyle: (uint32_t) style;
+- (void) setFontRenderingStyle: (uint32_t) style;
 
 void O2GStateSetLineWidth(O2GState *self, O2Float width);
 void O2GStateSetLineCap(O2GState *self, int lineCap);
