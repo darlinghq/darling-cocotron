@@ -82,6 +82,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSScrollerStyle _scrollerStyle;
         BOOL _usesPredominantAxisScrolling;
         NSInteger _allowedPocketEdges;
+        BOOL _hasBottomShadow;
         NSView *_horizontalFloatingContainer;
         NSView *_verticalFloatingContainer;
         NSEdgeInsets _scrollerInsets;
@@ -176,6 +177,10 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
 // is only kept so that it reads back.
 - (void) setAllowedPocketEdges: (NSInteger) allowedPocketEdges;
 - (NSInteger) allowedPocketEdges;
+
+// Private AppKit property Notes sets from awakeFromNib; the value is stored, no shadow is drawn.
+- (void) setHasBottomShadow: (BOOL) flag;
+- (BOOL) hasBottomShadow;
 
 - (void) tile;
 - (void) reflectScrolledClipView: (NSClipView *) clipView;
