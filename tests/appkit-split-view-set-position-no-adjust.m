@@ -8,9 +8,8 @@
  * it, and posts one NSSplitViewWillResizeSubviewsNotification and one NSSplitViewDidResizeSubviewsNotification
  * (the delegate's splitViewWillResizeSubviews: and splitViewDidResizeSubviews:) from inside the call when it
  * collapses a subview, brings it back, moves the divider or is given the position the divider already has
- * (macOS 26.1, probe x13c). Xcode's DVTSplitView overrides -adjustSubviews and
- * calls setPosition: from it, so a setPosition: that called -adjustSubviews would recurse until the stack
- * overflows. Checked on macOS 26.1: plain and Auto Layout split views, every step.
+ * (macOS 26.1, probe x13c). A subclass whose -adjustSubviews calls setPosition: would recurse until the stack
+ * overflows if setPosition: called -adjustSubviews. Checked on macOS 26.1: plain and Auto Layout split views, every step.
  *
  * Only public API is used. No display needed. No ARC. Prints PASS/FAIL lines.
  */
@@ -75,7 +74,7 @@ static void expect(BOOL ok, NSString *what)
 }
 @end
 
-// Lays out with setPosition: from -adjustSubviews, as DVTSplitView does; a depth guard reports instead of crashing.
+// Lays out with setPosition: from -adjustSubviews; a depth guard reports instead of crashing.
 @interface ReentrantSplitView : NSSplitView {
 	int depth, maxDepth;
 	BOOL armed, flip;
