@@ -2180,9 +2180,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     return [windows count] > 1 ? windows : nil;
 }
 
-// GUESS: the group is made even when the window would not have one by itself
-// (no tabbing identifier of its own, or tabbing disallowed), so that adding a
-// tab always works.
+// The group is made even when the window would not have one by itself (no
+// tabbing identifier of its own, or tabbing disallowed): tabs-02-add-out.txt:24-35.
 - (NSWindowTabGroup *) _tabGroupCreatingIfNeeded {
     NSWindowTabGroup *group = NS_EXTRA(NSWindow, self)->_tabGroup;
 
@@ -2201,30 +2200,24 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered {
-    if (window == nil || window == self)
+    // Adding a window to itself changes nothing and does not raise
+    // (tabs-03-twice-out.txt:10-14). nil aborts on macOS, so it raises here.
+    if (window == nil)
         [NSException raise: NSInvalidArgumentException
-                    format: @"-[NSWindow addTabbedWindow:ordered:]: the window must be another window"];
+                    format: @"-[NSWindow addTabbedWindow:ordered:]: nil window"];
+    if (window == self)
+        return;
 
     NSWindowTabGroup *group = [self _tabGroupCreatingIfNeeded];
     NSMutableArray<NSWindow *> *others = [NSMutableArray arrayWithArray: [group windows]];
 
     // The index counts the list without the window, which may be a member already.
     [others removeObjectIdenticalTo: window];
-    // GUESS: NSWindowOut, which is no position, counts as NSWindowAbove.
-    NSUInteger index = [others indexOfObjectIdenticalTo: self] + (ordered == NSWindowBelow ? 0 : 1);
+    // NSWindowOut, which is no position, goes before the receiver like
+    // NSWindowBelow (tabs-02-add-out.txt:11-16).
+    NSUInteger index = [others indexOfObjectIdenticalTo: self] + (ordered == NSWindowAbove ? 1 : 0);
 
     [group insertWindow: window atIndex: index];
-}
-
-- (void) _selectTabAtOffset: (NSInteger) offset {
-    NSWindowTabGroup *group = [self tabGroup];
-    NSArray<NSWindow *> *windows = [group windows];
-    NSUInteger count = [windows count];
-    NSUInteger selected = [windows indexOfObjectIdenticalTo: [group selectedWindow]];
-
-    if (count < 2 || selected == NSNotFound)
-        return;
-    [group setSelectedWindow: [windows objectAtIndex: (selected + offset + count) % count]];
 }
 
 - (BOOL) bottomCornerRounded {
@@ -6634,12 +6627,11 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     return [self frame];
 }
 
+// Nothing changes on macOS in a plain program (tabs-05-select-out.txt:5-30).
 - (void) selectNextTab: (id) sender {
-    [self _selectTabAtOffset: 1];
 }
 
 - (void) selectPreviousTab: (id) sender {
-    [self _selectTabAtOffset: -1];
 }
 
 - (void) moveTabToNewWindow: (id) sender {

@@ -4,8 +4,12 @@
  * The window tabbing API of NSWindow (macOS 10.12, 10.13): -addTabbedWindow:ordered:,
  * -tabbedWindows, -selectNextTab:, -selectPreviousTab:, -moveTabToNewWindow:,
  * -mergeAllWindows: and -toggleTabOverview:. Only the public API is used, so the
- * program builds and runs on macOS too. No tab bar is drawn here. Cases marked
- * "guess" pin choices the documentation does not settle.
+ * program builds and runs on macOS too. No tab bar is drawn here. Evidence:
+ * black-box observation on macOS 26.1 (tier 2); each case names the probe output
+ * line it pins (T2 = tabs-02-add-out.txt, T3 = tabs-03-twice-out.txt, T5 =
+ * tabs-05-select-out.txt). Cases the probes do not cover are in the
+ * block marked A2 at the end, for the NSWindow API work. addTabbedWindow:nil
+ * is not called: it aborts on macOS.
  */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -52,12 +56,19 @@ int main(void)
         [a addTabbedWindow:b ordered:NSWindowAbove];
         expect([[a tabbedWindows] isEqualToArray:(@[ a, b ])], "addTabbedWindow:ordered: NSWindowAbove puts the window after the receiver");
         expect([[b tabbedWindows] isEqualToArray:(@[ a, b ])], "the added window sees the same tabbed windows");
-        expect([[a tabGroup] selectedWindow] == a, "guess: the receiver stays the selected tab");
+        expect([[a tabGroup] selectedWindow] == a, "the receiver stays the selected tab (T2:5)");
         [a addTabbedWindow:c ordered:NSWindowBelow];
-        expect([[a tabbedWindows] isEqualToArray:(@[ c, a, b ])], "NSWindowBelow puts the window before the receiver");
-        [a addTabbedWindow:c ordered:NSWindowAbove];
-        expect([[a tabbedWindows] isEqualToArray:(@[ a, c, b ])], "adding a window already in the group reorders it");
-        expect([a tabGroup] == [c tabGroup] && [a tabGroup] == [b tabGroup], "all tabbed windows share one tab group");
+        expect([[a tabbedWindows] isEqualToArray:(@[ c, a, b ])], "NSWindowBelow puts the window before the receiver (T2:8)");
+        NSWindow *d = makeWindow(@"Documents");
+        [a addTabbedWindow:d ordered:NSWindowOut];
+        expect([[a tabbedWindows] isEqualToArray:(@[ c, d, a, b ])], "NSWindowOut puts the window before the receiver too (T2:12)");
+        expect([a tabGroup] == [c tabGroup] && [a tabGroup] == [b tabGroup], "all tabbed windows share one tab group (T2:5-10)");
+
+        NSWindow *r1 = makeWindow(@"Documents"), *r2 = makeWindow(@"Documents");
+        [r1 addTabbedWindow:r2 ordered:NSWindowAbove];
+        [r1 addTabbedWindow:r2 ordered:NSWindowBelow];
+        expect([[r1 tabbedWindows] isEqualToArray:(@[ r2, r1 ])] && [[r1 tabGroup] selectedWindow] == r2,
+               "adding a member again moves it, and the selected position then selects it (T3:26-31)");
 
         BOOL raised = NO;
         @try {
@@ -65,7 +76,7 @@ int main(void)
         } @catch (NSException *exception) {
             raised = YES;
         }
-        expect(raised, "guess: a window cannot be added to itself");
+        expect(!raised && [[a tabbedWindows] count] == 4, "adding a window to itself raises nothing and changes nothing (T3:10-14)");
 
         // A window without a tabbing identifier still gets a group to hold tabs.
         NSWindow *plain = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100)
@@ -77,30 +88,29 @@ int main(void)
                                                          backing:NSBackingStoreBuffered
                                                            defer:NO];
         [plain addTabbedWindow:plain2 ordered:NSWindowAbove];
-        expect([[plain tabbedWindows] isEqualToArray:(@[ plain, plain2 ])], "guess: a window with no tabbing identifier of its own can take tabs");
+        expect([[plain tabbedWindows] isEqualToArray:(@[ plain, plain2 ])], "a window with no tabbing identifier of its own can take tabs (T2:24-26)");
 
-        // Selecting.
+        // Selecting: nothing changes in a plain program (T5:5-30).
         NSWindowTabGroup *group = [a tabGroup];
         SelectionObserver *observer = [[SelectionObserver alloc] init];
         [group addObserver:observer forKeyPath:@"selectedWindow" options:0 context:NULL];
         [a selectNextTab:nil];
-        expect([group selectedWindow] == c, "selectNextTab: selects the next tab");
         [b selectNextTab:nil];
-        expect([group selectedWindow] == b, "selectNextTab: from any window of the group moves the selection on");
+        [a selectPreviousTab:nil];
+        [c selectPreviousTab:nil];
+        expect([group selectedWindow] == a && [observer changes] == 0, "selectNextTab: and selectPreviousTab: change nothing (T5:6-19)");
+        [group setSelectedWindow:c];
         [a selectNextTab:nil];
-        expect([group selectedWindow] == a, "selectNextTab: wraps around after the last tab");
         [a selectPreviousTab:nil];
-        expect([group selectedWindow] == b, "selectPreviousTab: wraps around before the first tab");
-        [a selectPreviousTab:nil];
-        expect([group selectedWindow] == c, "selectPreviousTab: selects the previous tab");
-        expect([observer changes] == 5, "each change of tab is one selectedWindow notification");
+        expect([group selectedWindow] == c, "also from another selected tab (T5:24-30)");
         [group removeObserver:observer forKeyPath:@"selectedWindow"];
+        [group setSelectedWindow:a];
 
         NSWindow *solo = makeWindow(@"Solo");
         [solo selectNextTab:nil];
-        [solo selectPreviousTab:nil];
-        expect([[solo tabGroup] selectedWindow] == solo, "a window alone stays selected when switching tabs");
+        expect([[solo tabGroup] selectedWindow] == solo, "a window alone stays selected (T5:46-49)");
 
+#if 0 /* A2: not covered by the probes yet (ordering, moveTabToNewWindow:, mergeAllWindows:, the overview and the bar flag) */
         // Ordering a tab front selects it.
         NSWindow *p = makeWindow(@"Order"), *q = makeWindow(@"Order");
         [p addTabbedWindow:q ordered:NSWindowAbove];
@@ -143,6 +153,7 @@ int main(void)
         expect(![[a tabGroup] isOverviewVisible], "toggleTabOverview: hides it again");
         [a toggleTabBar:nil];
         expect(![[a tabGroup] isTabBarVisible], "no tab bar is drawn, toggleTabBar: leaves it hidden");
+#endif /* A2 */
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
