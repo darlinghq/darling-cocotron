@@ -3,6 +3,7 @@
  * macOS 26.1 it starts with the nine weights from UltraLight to Black (probe X82). */
 #include <CoreText/CoreText.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <stdio.h>
 
 extern const CGFloat kCTFontWeightUltraLight, kCTFontWeightThin, kCTFontWeightLight, kCTFontWeightRegular,
@@ -20,7 +21,11 @@ int main(void) {
     int failures = 0;
     for (int i = 0; i < 9; i++)
         if (table[i] != named[i]) failures++;
-    if (table[10] != -0.2) failures++;
+    /* indices 11 to 22, the %g values X82 printed (a tolerance, as %g shows 6 digits) */
+    static const double observed[] = { -0.8, -0.6, -0.4, 0.23, 0.3, 0.56, 0.62, 0.4, 0, 0.707107, 0, 0 };
+    if (fabs(table[10] + 0.2) > 1e-6) failures++;
+    for (int i = 0; i < 12; i++)
+        if (fabs(table[11 + i] - observed[i]) > 1e-6) failures++;
     printf(failures ? "FAILED cgak-ct-default-weights\n" : "PASS cgak-ct-default-weights\n");
     return failures != 0;
 }

@@ -3,7 +3,7 @@
  * CGSGetDisplayModeDescriptionOfLength and CGSInputButtonState, which Xcode imports. On macOS 26.1 (probe X81) the
  * cursor location equals CGEventGetLocation, the display bounds equal CGDisplayBounds (a zero rectangle with a zero
  * result for an unknown display), the mode description starts with the mode number, 1, the width and the height, and
- * with no button down the button state is 0. Needs a display; without one the test passes with a note. */
+ * with no button down the button state is 0. Needs a display; without one it prints SKIP and exits 77. */
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
 #include <stdint.h>
@@ -28,8 +28,8 @@ int main(void) {
     CGDirectDisplayID display = CGMainDisplayID();
     CGRect expected = CGDisplayBounds(display);
     if (CGRectIsEmpty(expected)) {
-        printf("PASS cgak-cgs-display-cursor (no display)\n");
-        return 0;
+        printf("SKIP cgak-cgs-display-cursor: no display\n");
+        return 77;
     }
 
     CGPoint point = { -7, -7 };

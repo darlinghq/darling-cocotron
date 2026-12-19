@@ -180,7 +180,8 @@ extern CGError CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID 
 extern CGError CGSSetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, int32_t reserved, CGAffineTransform transform);
 extern CGError CGSGetWindowTransformAtPlacement(CGSConnectionID cid, CGSWindowID wid, int32_t placement, void *reserved, CGAffineTransform *outTransform);
 
-// Private; accepted and not applied, see CGContext.m.
+// Private; the color is stored on the graphics state and read back by CGContextGetFontSmoothingBackgroundColor, but not
+// applied (Onyx2D has no subpixel text antialiasing), see CGContext.m.
 extern void CGContextSetFontSmoothingBackgroundColor(CGContextRef context, CGColorRef color);
 extern CGColorRef CGContextGetFontSmoothingBackgroundColor(CGContextRef context);
 extern void CGContextSetFontRenderingStyle(CGContextRef context, uint32_t style);

@@ -2567,7 +2567,9 @@ CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
     if (screen == nil || mode == NULL)
         return kCGErrorIllegalArgument;
     NSInteger current = [screen currentMode];
-    *mode = current >= 0 ? (int) current : 0;
+    if (current < 0)
+        return kCGErrorIllegalArgument;
+    *mode = (int) current;
     return kCGErrorSuccess;
 }
 
@@ -2582,8 +2584,8 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 
 // Probe X81: a record that starts with the mode number, 1, the width and the height; then 8, the row size at 8 bytes
 // a pixel, 32, 10, 3, the refresh rate in Hz, and the pixel encoding string "--RRRRRRRRRRGGGGGGGGGGBBBBBBBBBB" at
-// byte 48. Bytes 40..47 differ per mode and their meaning is unknown: left zero. What macOS leaves untouched past the
-// record is left untouched. GUESS: a mode number the display does not have gives kCGErrorIllegalArgument.
+// byte 48. Bytes 40..47 differ per mode and their meaning is unknown: left zero. GUESS: what macOS leaves untouched
+// past the record is left untouched (X81 dumped only bytes 0..95). GUESS: a mode number the display does not have gives kCGErrorIllegalArgument.
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     NSArray *modes = [screen modes];
