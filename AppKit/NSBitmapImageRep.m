@@ -1224,6 +1224,19 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     if (_bitmapFormat & NSFloatingPointSamplesBitmapFormat)
         result |= kCGBitmapFloatComponents;
 
+    // Samples of 16 and 32 bits are stored (and read by -getPixel:atX:y:) in host byte order, which the default byte
+    // order of an image does not say. The planes of a rep made from an image are a copy of its bytes (see
+    // -createBitmapIfNeeded), so they keep that image's byte order.
+    size_t bitsPerSample = _bitsPerSample ? _bitsPerSample : (_samplesPerPixel ? _bitsPerPixel / _samplesPerPixel : 0);
+    if (bitsPerSample == 16 || bitsPerSample == 32) {
+        CGImageRef source = NS_EXTRA(NSBitmapImageRep, self)->_cgImage;
+
+        if (source != NULL)
+            result |= CGImageGetBitmapInfo(source) & kCGBitmapByteOrderMask;
+        else
+            result |= bitsPerSample == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Host;
+    }
+
     return result;
 }
 
@@ -1363,3 +1376,49 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 }
 
 @end
+
+// _NSCreateImageRef: a private AppKit function that applications built for Mac OS X 10.4 and 10.5 import. Its
+// argument list is what such an application passes, after the call site in its own code: the parameters of a
+// bitmap image rep (the data planes, pixelsWide, pixelsHigh, bitsPerSample, samplesPerPixel, bitsPerPixel,
+// bytesPerRow, isPlanar, hasAlpha and colorSpaceName, from that rep's accessors), a word that is 0 there, and the
+// rep itself. It returns a Quartz image of those pixels, which the caller owns (the Create rule). The image has its
+// own copy of the pixels, so it stays valid when the rep or its data goes away. The reserved word and the rep are
+// not used.
+CGImageRef _NSCreateImageRef(unsigned char **planes, NSInteger pixelsWide, NSInteger pixelsHigh,
+                             NSInteger bitsPerSample, NSInteger samplesPerPixel, NSInteger bitsPerPixel,
+                             NSInteger bytesPerRow, BOOL isPlanar, BOOL hasAlpha, NSString *colorSpaceName,
+                             void *reserved, id rep)
+{
+    CGImageRef result = NULL;
+
+    if (planes == NULL || pixelsWide <= 0 || pixelsHigh <= 0)
+        return NULL;
+
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSBitmapImageRep *pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes: planes
+                                                                       pixelsWide: pixelsWide
+                                                                       pixelsHigh: pixelsHigh
+                                                                    bitsPerSample: bitsPerSample
+                                                                  samplesPerPixel: samplesPerPixel
+                                                                         hasAlpha: hasAlpha
+                                                                         isPlanar: isPlanar
+                                                                   colorSpaceName: colorSpaceName
+                                                                      bytesPerRow: bytesPerRow
+                                                                     bitsPerPixel: bitsPerPixel];
+    // the image of the rep reads the caller's planes: draw it into a bitmap of its own
+    CGImageRef source = [pixels CGImage];
+    if (source != NULL) {
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef context = CGBitmapContextCreate(NULL, pixelsWide, pixelsHigh, 8, 0, space,
+                                                     kCGImageAlphaPremultipliedLast);
+        if (context != NULL) {
+            CGContextDrawImage(context, CGRectMake(0, 0, pixelsWide, pixelsHigh), source);
+            result = CGBitmapContextCreateImage(context);
+            CGContextRelease(context);
+        }
+        CGColorSpaceRelease(space);
+    }
+    [pixels release];
+    [pool release];
+    return result;
+}

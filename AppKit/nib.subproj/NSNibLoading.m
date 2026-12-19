@@ -25,27 +25,32 @@
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSString.h>
 #import <dispatch/dispatch.h>
+#include <pthread.h>
+
+static NSMutableArray<NSBundle *> *nibLoadingBundles;
+static pthread_once_t _nibLoadingBundlesOnce = PTHREAD_ONCE_INIT;
+
+static void _nibLoadingBundlesInit(void) {
+  nibLoadingBundles = [[NSMutableArray alloc] init];
+}
 
 static NSMutableArray<NSBundle *> *_nibLoadingBundles(void) {
-    static NSMutableArray<NSBundle *> *inst;
-    static dispatch_once_t once;
+    pthread_once(&_nibLoadingBundlesOnce, _nibLoadingBundlesInit);
 
-    dispatch_once(&once, ^{
-      inst = [[NSMutableArray alloc] init];
-    });
+    return nibLoadingBundles;
+}
 
-    return inst;
+static NSMutableArray<NSString *> *nibPaths;
+static pthread_once_t _nibPathsOnce = PTHREAD_ONCE_INIT;
+
+static void _nibPathsInit(void) {
+  nibPaths = [[NSMutableArray alloc] init];
 }
 
 static NSMutableArray<NSString *> *_nibPaths(void) {
-    static NSMutableArray<NSString *> *inst;
-    static dispatch_once_t once;
+    pthread_once(&_nibPathsOnce, _nibPathsInit);
 
-    dispatch_once(&once, ^{
-      inst = [[NSMutableArray alloc] init];
-    });
-
-    return inst;
+    return nibPaths;
 }
 
 // The bundle that holds the nib at path: the one above the closest "Resources" directory (above
@@ -74,6 +79,12 @@ static NSBundle *_bundleOfNibPath(NSString *path) {
 }
 
 @end
+@interface NSBundle (NSNibLoadingPrivate)
+- (BOOL) _loadNibAtPath: (NSString *) path
+        externalNameTable: (NSDictionary *) nameTable
+                 withZone: (NSZone *) zone;
+@end
+
 @implementation NSBundle (NSNibLoading)
 
 + (BOOL) loadNibFile: (NSString *) path

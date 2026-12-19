@@ -27,7 +27,8 @@ int main(void) {
         NSSplitViewController *controller = [[NSSplitViewController alloc] init];
         NSSplitView *split = [controller splitView];
         CHECK([split isVertical]);
-        CHECK([controller view] == split);   // loading the view makes it the split view, so items add their views to it
+        NSView *container = [controller view];   // load the view first: it puts the split view in the controller's container view
+        CHECK([split superview] == container);
 
         NSViewController *first = controllerWithView();
         NSViewController *second = controllerWithView();
@@ -36,8 +37,9 @@ int main(void) {
         [split setFrame:NSMakeRect(0, 0, 301, 100)];
         [split adjustSubviews];
 
-        NSRect a = [[first view] frame];
-        NSRect b = [[second view] frame];
+        // the arranged subviews are the wrappers of the item views
+        NSRect a = [[[first view] superview] frame];
+        NSRect b = [[[second view] superview] frame];
         CHECK(NSMinX(b) > NSMinX(a));
         CHECK(NSMinX(b) >= NSMaxX(a));
         CHECK(NSMinY(a) == NSMinY(b));

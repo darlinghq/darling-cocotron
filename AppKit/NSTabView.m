@@ -96,6 +96,10 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
     return current;
 }
 
+@interface NSTabView ()
+- (NSRect) rectForItemBorderAtIndex: (unsigned) index;
+@end
+
 @implementation NSTabView
 
 // Operated at once: the click that activates the window is delivered to it

@@ -34,8 +34,10 @@ typedef NS_ENUM(unsigned int, CATransactionPhase) {
 // thread's outermost transaction. With no transaction open, an implicit
 // one is started. A handler added for a phase that the commit in progress
 // has already passed runs in the next commit.
+#if __BLOCKS__
 + (void) addCommitHandler: (void (^)(void)) handler
                  forPhase: (CATransactionPhase) phase;
+#endif /* __BLOCKS__ */
 
 // Whether the calling thread has a transaction open: 0 for none, 1 when its
 // outermost transaction is implicit, 2 when it is explicit.

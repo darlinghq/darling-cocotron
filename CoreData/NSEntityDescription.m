@@ -199,7 +199,7 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
                 [_selectorPropertyMap setObject:property forKey:keyObjectForSelector(selector)];
             }
             if ([property isKindOfClass:[NSRelationshipDescription class]] && [(NSRelationshipDescription *)property isToMany]) {
-                NSArray *selectors = @[[NSString stringWithFormat:@"add%@Object:", upper], [NSString stringWithFormat:@"remove%@Object:", upper], [NSString stringWithFormat:@"add%@:", upper], [NSString stringWithFormat:@"remove%@:", upper]];
+                NSArray *selectors = [NSArray arrayWithObjects: [NSString stringWithFormat:@"add%@Object:", upper], [NSString stringWithFormat:@"remove%@Object:", upper], [NSString stringWithFormat:@"add%@:", upper], [NSString stringWithFormat:@"remove%@:", upper], nil];
                 IMP implementations[] = {(IMP)addObject, (IMP)removeObject, (IMP)addObjectSet, (IMP)removeObjectSet};
                 for (NSUInteger index = 0; index < [selectors count]; index++) {
                     appendMethodToList(managedClass, [selectors objectAtIndex:index], implementations[index], "v@:@", &selector);
@@ -227,6 +227,7 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     _userInfo = [[coder decodeObjectForKey: @"NSUserInfo"] retain];
     _versionHashModifier =
             [[coder decodeObjectForKey: @"NSVersionHashModifier"] retain];
+    _isAbstract = [coder decodeBoolForKey: @"NSIsAbstract"];
 
     _selectorPropertyMap = [[NSMutableDictionary alloc] init];
 
@@ -235,19 +236,54 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     return self;
 }
 
+- (void) dealloc {
+    [_name release];
+    [_className release];
+    [_properties release];
+    [_subentities release];
+    [_subentityOrder release];
+    [_userInfo release];
+    [_versionHashModifier release];
+    [_selectorPropertyMap release];
+    [super dealloc];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"%@ requires keyed coding", [self class]];
+
+    [coder encodeObject: _className forKey: @"NSClassNameForEntity"];
+    [coder encodeObject: _name forKey: @"NSEntityName"];
+    [coder encodeConditionalObject: _model forKey: @"NSManagedObjectModel"];
+    [coder encodeObject: _properties forKey: @"NSProperties"];
+    [coder encodeObject: _subentities forKey: @"NSSubentities"];
+    [coder encodeConditionalObject: _superentity forKey: @"NSSuperentity"];
+    [coder encodeObject: _userInfo forKey: @"NSUserInfo"];
+    [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
+    [coder encodeBool: _isAbstract forKey: @"NSIsAbstract"];
+}
+
 - copyWithZone: (NSZone *) zone {
-    NSEntityDescription *copy = [[NSEntityDescription allocWithZone: zone] init];
+    NSEntityDescription *copy = [[[self class] allocWithZone: zone] init];
+    if (!copy)
+        return nil;
     copy->_name = [_name copyWithZone: zone];
     copy->_className = [_className copyWithZone: zone];
     copy->_isAbstract = _isAbstract;
     copy->_userInfo = [_userInfo copyWithZone: zone];
     copy->_versionHashModifier = [_versionHashModifier copyWithZone: zone];
-    copy->_properties = [_properties mutableCopyWithZone: zone];
-    copy->_subentities = [_subentities mutableCopyWithZone: zone];
-    copy->_superentity = _superentity;
-    copy->_model = _model;
-    copy->_selectorPropertyMap = [_selectorPropertyMap mutableCopyWithZone: zone];
-    copy->_hasBeenInstantiated = _hasBeenInstantiated;
+    copy->_superentity = nil;
+    copy->_model = nil;
+    copy->_hasBeenInstantiated = NO;
+    for (NSString *key in _properties) {
+        NSPropertyDescription *propCopy =
+                [[_properties objectForKey: key] copyWithZone: zone];
+        if (propCopy != nil) {
+            [propCopy _setEntity: copy];
+            [copy->_properties setObject: propCopy forKey: key];
+            [propCopy release];
+        }
+    }
     return copy;
 }
 

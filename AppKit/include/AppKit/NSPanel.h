@@ -25,6 +25,8 @@ NS_ASSUME_NONNULL_BEGIN
 enum {
     NSUtilityWindowMask = 0x10,
     NSDocModalWindowMask = 0x40,
+    NSNonactivatingPanelMask = 0x80,
+    NSHUDWindowMask = 0x2000,
 };
 
 #define _NS_SIDE_NSPanel 0, 1,

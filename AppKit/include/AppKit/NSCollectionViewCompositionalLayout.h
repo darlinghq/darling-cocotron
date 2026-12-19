@@ -233,8 +233,10 @@ typedef NS_ENUM(NSInteger, NSRectAlignment) {
 @class NSCollectionLayoutGroupCustomItem;
 
 // Supplies the arrangement of a custom group. A custom group only stores it: there is no layout engine to call it.
+#if __BLOCKS__
 typedef NSArray<NSCollectionLayoutGroupCustomItem *> * (^NSCollectionLayoutGroupCustomItemProvider)(
         id<NSCollectionLayoutEnvironment> layoutEnvironment);
+#endif /* __BLOCKS__ */
 
 @interface NSCollectionLayoutGroup : NSCollectionLayoutItem {
 @private
@@ -242,7 +244,11 @@ typedef NSArray<NSCollectionLayoutGroupCustomItem *> * (^NSCollectionLayoutGroup
     NSInteger _count;
     BOOL _vertical;
     NSCollectionLayoutSpacing *_interItemSpacing;
+#if __BLOCKS__
     NSCollectionLayoutGroupCustomItemProvider _itemProvider;
+#else
+    id _itemProvider;
+#endif /* __BLOCKS__ */
 }
 
 + (instancetype) horizontalGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
@@ -258,8 +264,10 @@ typedef NSArray<NSCollectionLayoutGroupCustomItem *> * (^NSCollectionLayoutGroup
 
 // The group has no subitems and the provider is kept, not called: there is no layout engine here.
 // Raises NSInternalInconsistencyException for a nil layout size or a nil provider.
+#if __BLOCKS__
 + (instancetype) customGroupWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
                               itemProvider: (NSCollectionLayoutGroupCustomItemProvider) itemProvider;
+#endif /* __BLOCKS__ */
 
 @property(copy, nullable) NSCollectionLayoutSpacing *interItemSpacing;
 @property(readonly) NSArray<NSCollectionLayoutItem *> *subitems;
@@ -315,9 +323,11 @@ typedef NS_ENUM(NSInteger, NSCollectionLayoutSectionOrthogonalScrollingBehavior)
 
 // Called before each layout cycle, with the section's visible items, the scroll offset and the environment. The
 // handler is stored and handed back; nothing calls it, because no layout engine exists yet.
+#if __BLOCKS__
 typedef void (^NSCollectionLayoutSectionVisibleItemsInvalidationHandler)(
         NSArray<id<NSCollectionLayoutVisibleItem>> *visibleItems, NSPoint contentOffset,
         id<NSCollectionLayoutEnvironment> layoutEnvironment);
+#endif /* __BLOCKS__ */
 
 @interface NSCollectionLayoutSection : NSObject <NSCopying> {
 @private
@@ -328,7 +338,11 @@ typedef void (^NSCollectionLayoutSectionVisibleItemsInvalidationHandler)(
     NSArray *_decorationItems;
     BOOL _supplementariesFollowContentInsets;
     NSCollectionLayoutSectionOrthogonalScrollingBehavior _orthogonalScrollingBehavior;
+#if __BLOCKS__
     NSCollectionLayoutSectionVisibleItemsInvalidationHandler _visibleItemsInvalidationHandler;
+#else
+    id _visibleItemsInvalidationHandler;
+#endif /* __BLOCKS__ */
 }
 
 + (instancetype) sectionWithGroup: (NSCollectionLayoutGroup *) group;
@@ -339,7 +353,9 @@ typedef void (^NSCollectionLayoutSectionVisibleItemsInvalidationHandler)(
 @property BOOL supplementariesFollowContentInsets;
 @property(copy) NSArray<NSCollectionLayoutDecorationItem *> *decorationItems;
 @property NSCollectionLayoutSectionOrthogonalScrollingBehavior orthogonalScrollingBehavior;
+#if __BLOCKS__
 @property(copy, nullable) NSCollectionLayoutSectionVisibleItemsInvalidationHandler visibleItemsInvalidationHandler;
+#endif /* __BLOCKS__ */
 
 @end
 
@@ -354,8 +370,10 @@ typedef void (^NSCollectionLayoutSectionVisibleItemsInvalidationHandler)(
 @property(readonly) id<NSCollectionLayoutContainer> container;
 @end
 
+#if __BLOCKS__
 typedef NSCollectionLayoutSection * (^NSCollectionViewCompositionalLayoutSectionProvider)(
         NSInteger sectionIndex, id<NSCollectionLayoutEnvironment> layoutEnvironment);
+#endif /* __BLOCKS__ */
 
 // AppKit defines the two classes below (they are not part of CollectionViewCore): they are layouts, subclasses of
 // AppKit's NSCollectionViewLayout, and hold the sections built from the classes above.
@@ -375,16 +393,24 @@ typedef NSCollectionLayoutSection * (^NSCollectionViewCompositionalLayoutSection
 @interface NSCollectionViewCompositionalLayout : NSCollectionViewLayout {
 @private
     NSCollectionLayoutSection *_section;
+#if __BLOCKS__
     NSCollectionViewCompositionalLayoutSectionProvider _sectionProvider;
+#else
+    id _sectionProvider;
+#endif /* __BLOCKS__ */
     NSCollectionViewCompositionalLayoutConfiguration *_configuration;
 }
 
 - (instancetype) initWithSection: (NSCollectionLayoutSection *) section;
 - (instancetype) initWithSection: (NSCollectionLayoutSection *) section
                    configuration: (NSCollectionViewCompositionalLayoutConfiguration *) configuration;
+#if __BLOCKS__
 - (instancetype) initWithSectionProvider: (NSCollectionViewCompositionalLayoutSectionProvider) sectionProvider;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (instancetype) initWithSectionProvider: (NSCollectionViewCompositionalLayoutSectionProvider) sectionProvider
                            configuration: (NSCollectionViewCompositionalLayoutConfiguration *) configuration;
+#endif /* __BLOCKS__ */
 
 @property(copy) NSCollectionViewCompositionalLayoutConfiguration *configuration;
 

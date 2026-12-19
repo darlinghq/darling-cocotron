@@ -27,8 +27,14 @@ NS_ASSUME_NONNULL_BEGIN
 
 APPKIT_EXPORT NSString *const NSWorkspaceApplicationKey;
 
+typedef NSString *NSWorkspaceDesktopImageOptionKey NS_TYPED_ENUM;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageScalingKey;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageAllowClippingKey;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey;
+
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 
+APPKIT_EXPORT NSString *const NSWorkspaceCopyOperation;
 APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
 APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
 APPKIT_EXPORT NSString *const NSWorkspaceMoveOperation;
@@ -42,6 +48,7 @@ APPKIT_EXPORT NSString *const NSWorkspaceActiveSpaceDidChangeNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceDidDeactivateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceDidWakeNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidLaunchApplicationNotification;
+APPKIT_EXPORT const NSNotificationName NSWorkspaceDidPerformFileOperationNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidTerminateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidSleepNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidWakeNotification;
@@ -116,9 +123,11 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
         withApplication: (nullable NSString *) application
           andDeactivate: (BOOL) deactivate;
 - (BOOL) openURL: (NSURL *) url;
+#if __BLOCKS__
 - (void) openURL: (NSURL *) url
         configuration: (NSWorkspaceOpenConfiguration *) configuration
     completionHandler: (void (^ _Nullable)(NSRunningApplication *_Nullable app, NSError *_Nullable error)) completionHandler;
+#endif /* __BLOCKS__ */
 - (BOOL) openURLs: (NSArray<NSURL *> *) urls
            withAppBundleIdentifier: (nullable NSString *) bundleIdentifier
                            options: (NSWorkspaceLaunchOptions) options
@@ -152,8 +161,10 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path;
 - (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error;
+#if __BLOCKS__
 - (void) recycleURLs: (NSArray<NSURL *> *) URLs
    completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler;
+#endif /* __BLOCKS__ */
 
 - (BOOL) fileSystemChanged;
 - (BOOL) userDefaultsChanged;
@@ -252,13 +263,17 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
                                       error: (NSError **) error;
 // The completion handlers run on a concurrent queue. The running application is nil when the opened
 // application does not connect to the window system.
+#if __BLOCKS__
 - (void) openApplicationAtURL: (NSURL *) applicationURL
                 configuration: (NSWorkspaceOpenConfiguration *) configuration
             completionHandler: (void (^ _Nullable)(NSRunningApplication *_Nullable app, NSError *_Nullable error)) completionHandler;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (void) openURLs: (NSArray<NSURL *> *) urls
         withApplicationAtURL: (NSURL *) applicationURL
                configuration: (NSWorkspaceOpenConfiguration *) configuration
            completionHandler: (void (^ _Nullable)(NSRunningApplication *_Nullable app, NSError *_Nullable error)) completionHandler;
+#endif /* __BLOCKS__ */
 - (nullable NSRunningApplication *) launchApplicationAtURL: (NSURL *) url
                                                    options: (NSWorkspaceLaunchOptions) options
                                              configuration: (NSDictionary<NSString *, id> *) configuration
@@ -266,15 +281,21 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 - (NSArray<NSURL *> *) URLsForApplicationsToOpenURL: (NSURL *) url;
 - (NSArray<NSURL *> *) URLsForApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier;
 - (NSImage *) iconForContentType: (UTType *) contentType;
+#if __BLOCKS__
 - (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
                   toOpenURLsWithScheme: (NSString *) urlScheme
                      completionHandler: (void (^ _Nullable)(NSError *_Nullable error)) completionHandler;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
                     toOpenContentType: (UTType *) contentType
                     completionHandler: (void (^ _Nullable)(NSError *_Nullable error)) completionHandler;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
                     toOpenFileAtURL: (NSURL *) url
                   completionHandler: (void (^ _Nullable)(NSError *_Nullable error)) completionHandler;
+#endif /* __BLOCKS__ */
 @end
 
 APPKIT_EXPORT NSNotificationName const NSWorkspaceDidHideApplicationNotification;

@@ -453,11 +453,11 @@ static unsigned itemCounter;
         NSData *data = renderPixels(image, text, width, height, scale);
 
         if (data != nil)
-            [_pixmaps addObject: @{
-                @"width" : [NSNumber numberWithInt: width],
-                @"height" : [NSNumber numberWithInt: height],
-                @"data" : data
-            }];
+            [_pixmaps addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                [NSNumber numberWithInt: width], @"width",
+                [NSNumber numberWithInt: height], @"height",
+                data, @"data", nil
+            ]];
     }
     return _pixmaps;
 }
@@ -505,7 +505,7 @@ static unsigned itemCounter;
         appendPixmaps(parent, [self iconPixmaps], YES);
     } else if (strcmp(name, "OverlayIconPixmap") == 0 ||
                strcmp(name, "AttentionIconPixmap") == 0) {
-        appendPixmaps(parent, @[], YES);
+        appendPixmaps(parent, [NSArray array], YES);
     } else if (strcmp(name, "ToolTip") == 0) {
         DBusMessageIter structure;
         const char *icon = "";
@@ -519,7 +519,7 @@ static unsigned itemCounter;
         dbus_message_iter_open_container(&variant, DBUS_TYPE_STRUCT, NULL,
                                          &structure);
         dbus_message_iter_append_basic(&structure, DBUS_TYPE_STRING, &icon);
-        appendPixmaps(&structure, @[], NO);
+        appendPixmaps(&structure, [NSArray array], NO);
         dbus_message_iter_append_basic(&structure, DBUS_TYPE_STRING, &title);
         dbus_message_iter_append_basic(&structure, DBUS_TYPE_STRING, &description);
         dbus_message_iter_close_container(&variant, &structure);

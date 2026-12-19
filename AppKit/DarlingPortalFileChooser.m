@@ -67,25 +67,27 @@ static NSString *const HostRoot = @"/Volumes/SystemRoot";
 
 #pragma mark - Preference
 
+static BOOL portalFileChooserEnabled;
+static pthread_once_t DarlingPortalFileChooserEnabledOnce = PTHREAD_ONCE_INIT;
+
+static void DarlingPortalFileChooserEnabledInit(void) {
+    CFStringRef key = CFSTR("DesktopFileChooser");
+    Boolean valid = false;
+    Boolean flag = CFPreferencesGetAppBooleanValue(
+            key, kCFPreferencesCurrentApplication, &valid);
+
+    if (!valid)
+        flag = CFPreferencesGetAppBooleanValue(
+                key, CFSTR("org.darlinghq.AppKit"), &valid);
+    portalFileChooserEnabled = valid && flag;
+}
+
 // DesktopFileChooser: the application's own value wins; otherwise the user's
 // org.darlinghq.AppKit domain decides, so that it can be set for all
 // applications. NO when unset. Read once per process.
 BOOL DarlingPortalFileChooserEnabled(void) {
-    static BOOL value;
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-        CFStringRef key = CFSTR("DesktopFileChooser");
-        Boolean valid = false;
-        Boolean flag = CFPreferencesGetAppBooleanValue(
-                key, kCFPreferencesCurrentApplication, &valid);
-
-        if (!valid)
-            flag = CFPreferencesGetAppBooleanValue(
-                    key, CFSTR("org.darlinghq.AppKit"), &valid);
-        value = valid && flag;
-    });
-    return value;
+    pthread_once(&DarlingPortalFileChooserEnabledOnce, DarlingPortalFileChooserEnabledInit);
+    return portalFileChooserEnabled;
 }
 
 #pragma mark - Panel to request
@@ -230,14 +232,14 @@ static NSString *globForExtension(NSString *extension) {
         title = open ? @"Open" : @"Save";
 
     if ([[self prompt] length] > 0)
-        options[@"accept_label"] = [self prompt];
-    options[@"modal"] = @YES;
+        [options setObject: [self prompt] forKey: @"accept_label"];
+    [options setObject: [NSNumber numberWithBool: YES] forKey: @"modal"];
 
     if (open) {
         NSOpenPanel *openPanel = (NSOpenPanel *) self;
-        options[@"multiple"] = @([openPanel allowsMultipleSelection]);
+        [options setObject: [NSNumber numberWithBool: [openPanel allowsMultipleSelection]] forKey: @"multiple"];
         // The portal's directory option makes the dialog choose folders only.
-        options[@"directory"] = @(![openPanel canChooseFiles]);
+        [options setObject: [NSNumber numberWithInt: (![openPanel canChooseFiles])] forKey: @"directory"];
     }
 
     NSMutableArray *extensions = [NSMutableArray array];
@@ -256,33 +258,33 @@ static NSString *globForExtension(NSString *extension) {
     if ([extensions count] > 0 || [mimeTypes count] > 0) {
         NSMutableArray *patterns = [NSMutableArray array];
         for (NSString *extension in extensions)
-            [patterns addObject: @[ @0, globForExtension(extension) ]];
+            [patterns addObject: [NSArray arrayWithObjects: [NSNumber numberWithInt: 0], globForExtension(extension), nil]];
         for (NSString *mime in mimeTypes)
-            [patterns addObject: @[ @1, mime ]];
-        NSArray *filter = @[ @"Supported Files", patterns ];
+            [patterns addObject: [NSArray arrayWithObjects: [NSNumber numberWithInt: 1], mime, nil]];
+        NSArray *filter = [NSArray arrayWithObjects: @"Supported Files", patterns, nil];
         [filters addObject: filter];
-        options[@"current_filter"] = filter;
+        [options setObject: filter forKey: @"current_filter"];
         // A save panel may be told that other names are fine.
         if (!open && _allowsOtherFileTypes)
-            [filters addObject: @[ @"All Files", @[ @[ @0, @"*" ] ] ]];
+            [filters addObject: [NSArray arrayWithObjects: @"All Files", [NSArray arrayWithObject: [NSArray arrayWithObjects: [NSNumber numberWithInt: 0], @"*", nil]], nil]];
     }
     if ([filters count] > 0)
-        options[@"filters"] = filters;
+        [options setObject: filters forKey: @"filters"];
 
     NSString *directory = DarlingPortalHostPathForGuestPath([self directory]);
     if (directory != nil) {
         NSMutableData *bytes = [[[directory dataUsingEncoding: NSUTF8StringEncoding]
                 mutableCopy] autorelease];
         [bytes appendBytes: "" length: 1];
-        options[@"current_folder"] = bytes;
+        [options setObject: bytes forKey: @"current_folder"];
     }
 
     if ([self accessoryView] != nil) {
         NSMutableArray *choices = [NSMutableArray array];
         for (NSDictionary *choice in DarlingPortalChoicesForAccessoryView([self accessoryView]))
-            [choices addObject: @[ choice[@"id"], choice[@"label"], choice[@"options"], choice[@"initial"] ]];
+            [choices addObject: [NSArray arrayWithObjects: [choice objectForKey: @"id"], [choice objectForKey: @"label"], [choice objectForKey: @"options"], [choice objectForKey: @"initial"], nil]];
         if ([choices count] > 0)
-            options[@"choices"] = choices;
+            [options setObject: choices forKey: @"choices"];
     }
 
     if (!open) {
@@ -290,14 +292,14 @@ static NSString *globForExtension(NSString *extension) {
         if ([name length] == 0)
             name = [[self filename] lastPathComponent];
         if ([name length] > 0)
-            options[@"current_name"] = name;
+            [options setObject: name forKey: @"current_name"];
     }
 
-    return @{
-        @"method": open ? @"OpenFile" : @"SaveFile",
-        @"title": title,
-        @"options": options,
-    };
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        open ? @"OpenFile" : @"SaveFile", @"method",
+        title, @"title",
+        options, @"options",
+    nil];
 }
 
 @end
@@ -344,7 +346,7 @@ static BOOL collectAccessoryControls(NSView *root, NSView *view, NSMutableArray 
         if ([subview isHidden])
             continue;
         NSRect frame = [root convertRect: [subview bounds] fromView: subview];
-        NSDictionary *entry = @{ @"view": subview, @"frame": [NSValue valueWithRect: frame] };
+        NSDictionary *entry = [NSDictionary dictionaryWithObjectsAndKeys: subview, @"view", [NSValue valueWithRect: frame], @"frame", nil];
         if ([subview isKindOfClass: [NSPopUpButton class]]) {
             if (!isSupportedPopUp((NSPopUpButton *) subview))
                 return NO;
@@ -383,8 +385,8 @@ static NSString *labelForControl(NSRect frame, NSArray *labels, BOOL flipped) {
     NSString *best = nil;
     CGFloat bestDistance = 0;
     for (NSDictionary *entry in labels) {
-        NSRect label = [entry[@"frame"] rectValue];
-        NSString *text = labelText(entry[@"view"]);
+        NSRect label = [[entry objectForKey: @"frame"] rectValue];
+        NSString *text = labelText([entry objectForKey: @"view"]);
         if ([text length] == 0)
             continue;
         BOOL sameRow = NSMidY(label) >= NSMinY(frame) && NSMidY(label) <= NSMaxY(frame);
@@ -399,8 +401,8 @@ static NSString *labelForControl(NSRect frame, NSArray *labels, BOOL flipped) {
     if (best != nil)
         return best;
     for (NSDictionary *entry in labels) {
-        NSRect label = [entry[@"frame"] rectValue];
-        NSString *text = labelText(entry[@"view"]);
+        NSRect label = [[entry objectForKey: @"frame"] rectValue];
+        NSString *text = labelText([entry objectForKey: @"view"]);
         if ([text length] == 0 || NSMaxX(label) <= NSMinX(frame) || NSMinX(label) >= NSMaxX(frame))
             continue;
         // above: later y in a flipped view, earlier in an unflipped one
@@ -413,6 +415,16 @@ static NSString *labelForControl(NSRect frame, NSArray *labels, BOOL flipped) {
     return best;
 }
 
+// Top to bottom, then left to right; the context says whether the view is flipped.
+static NSInteger compareControlPositions(id a, id b, void *flipped) {
+    NSRect fa = [[a objectForKey: @"frame"] rectValue], fb = [[b objectForKey: @"frame"] rectValue];
+    CGFloat ya = flipped ? NSMinY(fa) : -NSMaxY(fa), yb = flipped ? NSMinY(fb) : -NSMaxY(fb);
+    if (fabs(ya - yb) > 2)
+        return ya < yb ? NSOrderedAscending : NSOrderedDescending;
+    return NSMinX(fa) < NSMinX(fb) ? NSOrderedAscending
+           : NSMinX(fa) > NSMinX(fb) ? NSOrderedDescending : NSOrderedSame;
+}
+
 NSArray *DarlingPortalChoicesForAccessoryView(NSView *view) {
     if (view == nil)
         return nil;
@@ -421,20 +433,12 @@ NSArray *DarlingPortalChoicesForAccessoryView(NSView *view) {
     if (!collectAccessoryControls(view, view, controls, labels) || [controls count] == 0)
         return nil;
 
-    // top to bottom, then left to right
     BOOL flipped = [view isFlipped];
-    [controls sortUsingComparator: ^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        NSRect fa = [a[@"frame"] rectValue], fb = [b[@"frame"] rectValue];
-        CGFloat ya = flipped ? NSMinY(fa) : -NSMaxY(fa), yb = flipped ? NSMinY(fb) : -NSMaxY(fb);
-        if (fabs(ya - yb) > 2)
-            return ya < yb ? NSOrderedAscending : NSOrderedDescending;
-        return NSMinX(fa) < NSMinX(fb) ? NSOrderedAscending
-               : NSMinX(fa) > NSMinX(fb) ? NSOrderedDescending : NSOrderedSame;
-    }];
+    [controls sortUsingFunction: compareControlPositions context: flipped ? (void *) 1 : NULL];
 
     NSMutableArray *choices = [NSMutableArray array];
     for (NSDictionary *entry in controls) {
-        id control = entry[@"view"];
+        id control = [entry objectForKey: @"view"];
         NSString *identifier = [NSString stringWithFormat: @"c%lu", (unsigned long) [choices count]];
         if ([control isKindOfClass: [NSPopUpButton class]]) {
             NSPopUpButton *popUp = control;
@@ -447,22 +451,22 @@ NSArray *DarlingPortalChoicesForAccessoryView(NSView *view) {
                 if ([item isSeparatorItem] || ![item isEnabled] || [[item title] length] == 0)
                     continue;
                 NSString *optionIdentifier = [NSString stringWithFormat: @"%ld", (long) i];
-                [options addObject: @[ optionIdentifier, [item title] ]];
-                [indexes addObject: @(i)];
+                [options addObject: [NSArray arrayWithObjects: optionIdentifier, [item title], nil]];
+                [indexes addObject: [NSNumber numberWithInteger: i]];
                 if (i == selected)
                     initial = optionIdentifier;
             }
-            NSString *label = labelForControl([entry[@"frame"] rectValue], labels, flipped);
-            [choices addObject: @{
-                @"id": identifier, @"label": [label length] > 0 ? label : [popUp titleOfSelectedItem],
-                @"options": options, @"initial": initial, @"control": popUp, @"itemIndexes": indexes,
-            }];
+            NSString *label = labelForControl([[entry objectForKey: @"frame"] rectValue], labels, flipped);
+            [choices addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                identifier, @"id", [label length] > 0 ? label : [popUp titleOfSelectedItem], @"label",
+                options, @"options", initial, @"initial", popUp, @"control", indexes, @"itemIndexes",
+            nil]];
         } else {
             NSButton *button = control;
-            [choices addObject: @{
-                @"id": identifier, @"label": [button title], @"options": @[],
-                @"initial": [button state] == NSOnState ? @"true" : @"false", @"control": button,
-            }];
+            [choices addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                identifier, @"id", [button title], @"label", [NSArray array], @"options",
+                [button state] == NSOnState ? @"true" : @"false", @"initial", button, @"control",
+            nil]];
         }
     }
     return choices;
@@ -472,16 +476,16 @@ NSArray *DarlingPortalChoicesForAccessoryView(NSView *view) {
 // application would have had it sent while the user changed the value; unknown ids and values are ignored.
 static void applyChoices(NSArray *choices, NSDictionary *answers) {
     for (NSDictionary *choice in choices) {
-        NSString *answer = answers[choice[@"id"]];
+        NSString *answer = [answers objectForKey: [choice objectForKey: @"id"]];
         if (![answer isKindOfClass: [NSString class]])
             continue;
-        NSControl *control = choice[@"control"];
+        NSControl *control = [choice objectForKey: @"control"];
         BOOL changed = NO;
         if ([control isKindOfClass: [NSPopUpButton class]]) {
             NSPopUpButton *popUp = (NSPopUpButton *) control;
             NSInteger index = [answer integerValue];
             if (![[answer stringByTrimmingCharactersInSet: [NSCharacterSet decimalDigitCharacterSet]] isEqualToString: @""] ||
-                ![choice[@"itemIndexes"] containsObject: @(index)] || index >= [popUp numberOfItems])
+                ![[choice objectForKey: @"itemIndexes"] containsObject: [NSNumber numberWithInteger: index]] || index >= [popUp numberOfItems])
                 continue;
             changed = index != [popUp indexOfSelectedItem];
             [popUp selectItemAtIndex: index];
@@ -533,7 +537,7 @@ NSArray *DarlingPortalPathsFromURIs(NSArray *uris) {
                 [uri dataUsingEncoding: NSUTF8StringEncoding]);
         if ([one count] != 1)
             return nil;
-        [paths addObject: one[0]];
+        [paths addObject: [one objectAtIndex: 0]];
     }
     return paths;
 }
@@ -619,18 +623,18 @@ static BOOL appendFilter(DBusMessageIter *parent, NSArray *filter) {
     DBusMessageIter structure, patterns;
     if (!dbus_message_iter_open_container(parent, DBUS_TYPE_STRUCT, NULL, &structure))
         return NO;
-    BOOL ok = appendString(&structure, filter[0]);
+    BOOL ok = appendString(&structure, [filter objectAtIndex: 0]);
     ok = ok && dbus_message_iter_open_container(&structure, DBUS_TYPE_ARRAY, "(us)", &patterns);
     if (ok) {
-        for (NSArray *pattern in filter[1]) {
+        for (NSArray *pattern in [filter objectAtIndex: 1]) {
             DBusMessageIter item;
             if (!dbus_message_iter_open_container(&patterns, DBUS_TYPE_STRUCT, NULL, &item)) {
                 ok = NO;
                 break;
             }
-            dbus_uint32_t kind = (dbus_uint32_t) [pattern[0] unsignedIntValue];
+            dbus_uint32_t kind = (dbus_uint32_t) [[pattern objectAtIndex: 0] unsignedIntValue];
             ok = appendBasic(&item, DBUS_TYPE_UINT32, &kind) &&
-                 appendString(&item, pattern[1]);
+                 appendString(&item, [pattern objectAtIndex: 1]);
             dbus_message_iter_close_container(&patterns, &item);
             if (!ok)
                 break;
@@ -676,23 +680,23 @@ static BOOL appendChoicesEntry(DBusMessageIter *array, NSArray *choices) {
         for (NSArray *choice in choices) {
             DBusMessageIter structure, options;
             ok = dbus_message_iter_open_container(&list, DBUS_TYPE_STRUCT, NULL, &structure) &&
-                 appendString(&structure, choice[0]) && appendString(&structure, choice[1]) &&
+                 appendString(&structure, [choice objectAtIndex: 0]) && appendString(&structure, [choice objectAtIndex: 1]) &&
                  dbus_message_iter_open_container(&structure, DBUS_TYPE_ARRAY, "(ss)", &options);
             if (!ok)
                 break;
-            for (NSArray *option in choice[2]) {
+            for (NSArray *option in [choice objectAtIndex: 2]) {
                 DBusMessageIter pair;
                 if (!dbus_message_iter_open_container(&options, DBUS_TYPE_STRUCT, NULL, &pair)) {
                     ok = NO;
                     break;
                 }
-                ok = appendString(&pair, option[0]) && appendString(&pair, option[1]);
+                ok = appendString(&pair, [option objectAtIndex: 0]) && appendString(&pair, [option objectAtIndex: 1]);
                 dbus_message_iter_close_container(&options, &pair);
                 if (!ok)
                     break;
             }
             dbus_message_iter_close_container(&structure, &options);
-            ok = ok && appendString(&structure, choice[3]);
+            ok = ok && appendString(&structure, [choice objectAtIndex: 3]);
             dbus_message_iter_close_container(&list, &structure);
             if (!ok)
                 break;
@@ -707,31 +711,31 @@ static BOOL appendChoicesEntry(DBusMessageIter *array, NSArray *choices) {
 static BOOL appendOptions(DBusMessage *message, NSDictionary *request, NSString *token) {
     DBusMessageIter iterator, array;
     dbus_message_iter_init_append(message, &iterator);
-    NSString *parent = request[@"parent_window"];
+    NSString *parent = [request objectForKey: @"parent_window"];
     if (!appendString(&iterator, parent != nil ? parent : @"") ||
-        !appendString(&iterator, request[@"title"]))
+        !appendString(&iterator, [request objectForKey: @"title"]))
         return NO;
     if (!dbus_message_iter_open_container(&iterator, DBUS_TYPE_ARRAY, "{sv}", &array))
         return NO;
 
-    NSDictionary *values = request[@"options"];
+    NSDictionary *values = [request objectForKey: @"options"];
     BOOL ok = appendStringEntry(&array, "handle_token", token);
-    for (NSString *key in @[ @"accept_label", @"current_name" ]) {
-        if (ok && values[key] != nil)
-            ok = appendStringEntry(&array, [key UTF8String], values[key]);
+    for (NSString *key in [NSArray arrayWithObjects: @"accept_label", @"current_name", nil]) {
+        if (ok && [values objectForKey: key] != nil)
+            ok = appendStringEntry(&array, [key UTF8String], [values objectForKey: key]);
     }
-    for (NSString *key in @[ @"modal", @"multiple", @"directory" ]) {
-        if (ok && values[key] != nil)
-            ok = appendBooleanEntry(&array, [key UTF8String], [values[key] boolValue]);
+    for (NSString *key in [NSArray arrayWithObjects: @"modal", @"multiple", @"directory", nil]) {
+        if (ok && [values objectForKey: key] != nil)
+            ok = appendBooleanEntry(&array, [key UTF8String], [[values objectForKey: key] boolValue]);
     }
-    if (ok && values[@"filters"] != nil)
-        ok = appendFiltersEntry(&array, values[@"filters"]);
-    if (ok && values[@"current_filter"] != nil)
-        ok = appendCurrentFilterEntry(&array, values[@"current_filter"]);
-    if (ok && values[@"choices"] != nil)
-        ok = appendChoicesEntry(&array, values[@"choices"]);
-    if (ok && values[@"current_folder"] != nil)
-        ok = appendBytesEntry(&array, "current_folder", values[@"current_folder"]);
+    if (ok && [values objectForKey: @"filters"] != nil)
+        ok = appendFiltersEntry(&array, [values objectForKey: @"filters"]);
+    if (ok && [values objectForKey: @"current_filter"] != nil)
+        ok = appendCurrentFilterEntry(&array, [values objectForKey: @"current_filter"]);
+    if (ok && [values objectForKey: @"choices"] != nil)
+        ok = appendChoicesEntry(&array, [values objectForKey: @"choices"]);
+    if (ok && [values objectForKey: @"current_folder"] != nil)
+        ok = appendBytesEntry(&array, "current_folder", [values objectForKey: @"current_folder"]);
     dbus_message_iter_close_container(&iterator, &array);
     return ok;
 }
@@ -776,7 +780,7 @@ static BOOL parseResponse(DBusMessage *message, uint32_t *code, NSArray **uris, 
                         NSString *string = uri != NULL ? [NSString stringWithUTF8String: uri] : nil;
                         if (string == nil) {
                             // An undecodable entry spoils the whole list.
-                            *uris = @[];
+                            *uris = [NSArray array];
                             return YES;
                         }
                         [result addObject: string];
@@ -807,7 +811,7 @@ static BOOL parseResponse(DBusMessage *message, uint32_t *code, NSArray **uris, 
                         NSString *name = choice != NULL ? [NSString stringWithUTF8String: choice] : nil;
                         NSString *value = selected != NULL ? [NSString stringWithUTF8String: selected] : nil;
                         if (name != nil && value != nil)
-                            result[name] = value;
+                            [result setObject: value forKey: name];
                         dbus_message_iter_next(&list);
                     }
                     *choices = result;
@@ -842,6 +846,14 @@ static BOOL ownerLeft(DBusMessage *message, NSString *owner) {
 
 #pragma mark - Request
 
+// What a request calls when the dialog closes. Without Blocks (the ppc slice) a request has none: only
+// DarlingPortalRunModal makes requests there.
+#if __BLOCKS__
+typedef void (^DarlingPortalHandler)(NSModalResponse);
+#else
+typedef id DarlingPortalHandler;
+#endif /* __BLOCKS__ */
+
 // One FileChooser call and the wait for its Response signal. All of it runs
 // on the main thread's run loop.
 @interface DarlingPortalRequest : NSObject {
@@ -853,7 +865,7 @@ static BOOL ownerLeft(DBusMessage *message, NSString *owner) {
     // The unique name of the portal that answered the call; only its signals
     // are believed.
     NSString *_portalOwner;
-    void (^_handler)(NSModalResponse);
+    DarlingPortalHandler _handler;
     // The accessory view's controls that were sent as choices, see DarlingPortalChoicesForAccessoryView.
     NSArray *_choices;
     BOOL _finished;
@@ -861,7 +873,7 @@ static BOOL ownerLeft(DBusMessage *message, NSString *owner) {
 }
 - (instancetype) initWithPanel: (NSSavePanel *) panel
                         parent: (NSWindow *) parent
-                       handler: (void (^)(NSModalResponse)) handler;
+                       handler: (DarlingPortalHandler) handler;
 - (BOOL) isFinished;
 - (NSModalResponse) response;
 - (void) readyToRead;
@@ -869,13 +881,16 @@ static BOOL ownerLeft(DBusMessage *message, NSString *owner) {
 - (void) invalidate;
 @end
 
+static NSMutableSet *activeRequestSet;
+static pthread_once_t activeRequestsOnce = PTHREAD_ONCE_INIT;
+
+static void activeRequestsInit(void) {
+    activeRequestSet = [NSMutableSet new];
+}
+
 static NSMutableSet *activeRequests(void) {
-    static NSMutableSet *set;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        set = [NSMutableSet new];
-    });
-    return set;
+    pthread_once(&activeRequestsOnce, activeRequestsInit);
+    return activeRequestSet;
 }
 
 static void requestSocketCallback(CFSocketRef s, CFSocketCallBackType type,
@@ -924,7 +939,7 @@ static unsigned long long requestCounter;
 
 - (instancetype) initWithPanel: (NSSavePanel *) panel
                         parent: (NSWindow *) parent
-                       handler: (void (^)(NSModalResponse)) handler
+                       handler: (DarlingPortalHandler) handler
 {
     if ((self = [super init]) == nil)
         return nil;
@@ -941,7 +956,7 @@ static unsigned long long requestCounter;
             ? [[NSDisplay currentDisplay] portalParentHandleForWindow: parent]
             : nil;
     if (handle != nil)
-        request[@"parent_window"] = handle;
+        [request setObject: handle forKey: @"parent_window"];
 
     // The reply names the Request object, and its Response can come before the
     // reply, so the object's path is worked out from the token and listened to
@@ -974,7 +989,7 @@ static unsigned long long requestCounter;
 
     DBusMessage *call = dbus_message_new_method_call(
             PORTAL_NAME, PORTAL_PATH, FILECHOOSER_INTERFACE,
-            [request[@"method"] UTF8String]);
+            [[request objectForKey: @"method"] UTF8String]);
     if (call == NULL || !appendOptions(call, request, token)) {
         if (call != NULL)
             dbus_message_unref(call);
@@ -1099,7 +1114,7 @@ static unsigned long long requestCounter;
             if (isOpenPanel(_panel)) {
                 [_panel _setAcceptedPaths: paths];
             } else {
-                NSString *path = paths[0];
+                NSString *path = [paths objectAtIndex: 0];
                 // The portal returns the name as typed; the panel adds the first
                 // allowed extension, like its own.
                 [_panel _setFilename: [[path stringByDeletingLastPathComponent]
@@ -1113,12 +1128,14 @@ static unsigned long long requestCounter;
     _finished = YES;
     [self invalidate];
 
-    void (^handler)(NSModalResponse) = _handler;
+    DarlingPortalHandler handler = _handler;
     _handler = nil;
     [self retain];
     [activeRequests() removeObject: self];
     if (handler != nil) {
+#if __BLOCKS__
         handler(response);
+#endif /* __BLOCKS__ */
         [handler release];
     }
     [self release];
@@ -1178,6 +1195,7 @@ static BOOL portalUsable(NSSavePanel *panel) {
            [DarlingPortalUnsupportedFeature(panel) length] == 0;
 }
 
+#if __BLOCKS__
 BOOL DarlingPortalBegin(NSSavePanel *panel, NSWindow *parent,
                         void (^handler)(NSModalResponse response))
 {
@@ -1190,6 +1208,7 @@ BOOL DarlingPortalBegin(NSSavePanel *panel, NSWindow *parent,
     [request autorelease];
     return request != nil;
 }
+#endif /* __BLOCKS__ */
 
 BOOL DarlingPortalRunModal(NSSavePanel *panel, NSModalResponse *response) {
     if (!portalUsable(panel))

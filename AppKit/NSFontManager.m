@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <Onyx2D/O2Font_freetype.h>
 #import <AppKit/AKThreadShared.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @implementation NSFontManager
 
@@ -273,8 +274,21 @@ static Class _fontPanelFactory;
                        size: (CGFloat) size
 {
     // Note : weight is ignored
+    if (familyName == nil)
+        return nil;
 
-    NSFontFamily *family = [NSFontFamily fontFamilyWithName: familyName];
+    // -fontFamilyWithName: invents any unknown family into availableFontFamilies;
+    // only resolve installed families or standard-family stand-ins.
+    NSFontFamily *family = [NSFontFamily installedFontFamilyWithName: familyName];
+    if (family == nil) {
+        NSString *installed = O2FontCopyInstalledFamilyForStandardFamily(familyName);
+        if (installed == nil)
+            return nil;
+        family = [NSFontFamily installedFontFamilyWithName: [installed autorelease]];
+        if (family == nil)
+            return nil;
+    }
+
     NSArray *typefaces = [family typefaces];
     int i, count = [typefaces count];
     NSString *fontName = nil;
@@ -318,7 +332,7 @@ static Class _fontPanelFactory;
     NSFontTypeface *typeface =
             [NSFontFamily fontTypefaceWithName: [font fontName]];
 
-    return [typeface traits];
+    return [NSFontFamily _traitsOfFont: font typeface: typeface];
 }
 
 - (NSString *) localizedNameForFamily: (NSString *) family
@@ -398,7 +412,9 @@ static const char NSFontManagerEnabledKey;
     return _selectedFont;
 }
 
-- (void) _configureMenu: (NSMenu *) menu forFont: (NSFont *) font {
+- (void) _configureMenu: (NSMenu *) menu
+                forFont: (NSFont *) font
+             isMultiple: (BOOL) isMultiple {
     NSArray *items = [menu itemArray];
     int i, count = [items count];
 
@@ -406,11 +422,14 @@ static const char NSFontManagerEnabledKey;
         NSMenuItem *item = [items objectAtIndex: i];
 
         if ([item hasSubmenu])
-            [self _configureMenu: [item submenu] forFont: font];
+            [self _configureMenu: [item submenu]
+                         forFont: font
+                      isMultiple: isMultiple];
         else if (sel_isEqual([item action], @selector(addFontTrait:)) &&
                  [item target] == self) {
             unsigned tag = [item tag];
-            NSFontTraitMask traits = [self traitsOfFont: font];
+            // A mixed selection offers Bold/Italic rather than Unbold/Unitalic based on only the first run.
+            NSFontTraitMask traits = isMultiple ? 0 : [self traitsOfFont: font];
 
             if (tag & (NSItalicFontMask | NSUnitalicFontMask)) {
                 if (traits & NSItalicFontMask) {
@@ -460,7 +479,7 @@ static const char NSFontManagerEnabledKey;
     _isMultiple = flag;
 
     [[self fontPanel: NO] setPanelFont: font isMultiple: flag];
-    [self _configureMenu: [NSApp mainMenu] forFont: font];
+    [self _configureMenu: [NSApp mainMenu] forFont: font isMultiple: flag];
 }
 
 - (void) setSelectedAttributes: (NSDictionary *) attributes isMultiple: (BOOL) flag {
@@ -500,13 +519,15 @@ static const char NSFontManagerEnabledKey;
         font = [self convertFont: font toSize: [font pointSize] + 1];
         break;
 
-    case NSSizeDownFontAction: {
-        CGFloat ps = [font pointSize];
-        if (ps > 1) {
-            ps -= 1;
-        }
-        font = [self convertFont: font toSize: ps];
-    } break;
+    // QUIRK: Smaller takes one point off the size and does not stop at 1 point: a
+    // result of 0 or less is passed on and asks for the default size, 12 points,
+    // as +fontWithName:size: does, so a 1 point font becomes a 12 point one. The
+    // documentation does not describe the smallest size. Evidence: black-box
+    // observation on macOS 10.14.4 and 26.7.3 (tier 2), sizes 0.1 to 13.
+    // Test: tests/appkit-fontmanager-size-down.m
+    case NSSizeDownFontAction:
+        font = [self convertFont: font toSize: [font pointSize] - 1];
+        break;
 
     case NSHeavierFontAction:
         font = [self convertWeight: YES ofFont: font];
@@ -537,7 +558,7 @@ static const char NSFontManagerEnabledKey;
     NSFontFamily *family =
             [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
-    NSFontTraitMask traits = [typeface traits];
+    NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
 
     if (addTraits & NSItalicFontMask) {
         traits |= NSItalicFontMask;
@@ -569,7 +590,8 @@ static const char NSFontManagerEnabledKey;
     NSFontFamily *family =
             [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
-    NSFontTraitMask traits = [typeface traits];
+    NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
+    NSFontTraitMask originalTraits = traits;
     NSFontTypeface *newface;
 
     if (addTraits & NSItalicFontMask)
@@ -584,7 +606,7 @@ static const char NSFontManagerEnabledKey;
     // A font that already has the requested traits is returned as it is: the
     // face found for the trait mask can be another face of the family, with a
     // different name.
-    if (traits == [typeface traits] && typeface != nil)
+    if (traits == originalTraits)
         return font;
 
     newface = [family typefaceWithTraits: traits];
@@ -603,9 +625,10 @@ static const char NSFontManagerEnabledKey;
         return nil;
     }
 
-    NSFontFamily *family = [NSFontFamily fontFamilyWithName: [font familyName]];
+    // Look up by font name so unlisted fonts do not invent a bogus family.
+    NSFontFamily *family = [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [family typefaceWithName: [font fontName]];
-    NSFontTraitMask traits = [typeface traits];
+    NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
     if ((traits & trait) == 0)
         return font; // it has none of these traits already
     traits &= ~trait; // remove the traits
@@ -640,15 +663,16 @@ static const char NSFontManagerEnabledKey;
         return nil;
     }
 
-    // Get the current traits so we try and match them...
+    // Look up by font name so unlisted fonts do not invent a bogus family.
     NSFontFamily *fontFamily =
-            [NSFontFamily fontFamilyWithName: [font familyName]];
+            [NSFontFamily fontFamilyForFontName: [font fontName]];
     NSFontTypeface *typeface = [fontFamily typefaceWithName: [font fontName]];
-    NSFontTraitMask traits = [typeface traits];
-    return [self fontWithFamily: family
-                         traits: traits
-                         weight: 5
-                           size: [font pointSize]];
+    NSFontTraitMask traits = [NSFontFamily _traitsOfFont: font typeface: typeface];
+    NSFont *converted = [self fontWithFamily: family
+                                      traits: traits
+                                      weight: 5
+                                        size: [font pointSize]];
+    return converted != nil ? converted : font;
 }
 
 - (NSFont *) convertWeight: (BOOL) heavierNotLighter ofFont: (NSFont *) font {
@@ -721,3 +745,6 @@ static const char NSFontManagerEnabledKey;
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSFontMenuName = @"NSFontMenu";

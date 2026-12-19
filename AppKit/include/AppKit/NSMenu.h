@@ -74,6 +74,8 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
         NSFont *_font;
         BOOL _allowsContextMenuPlugIns;
         BOOL _automaticallyInsertsWritingToolsItems;
+        id _menuRepresentation;
+        NSMenuProperties _propertiesToUpdate;
     NS_EXTRA_IVARS_END(NSMenu)
 }
 
@@ -145,6 +147,8 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 
 - (void) update;
 
+@property(readonly) NSMenuProperties propertiesToUpdate;
+
 - (void) itemChanged: (NSMenuItem *) item;
 - (void) performActionForItemAtIndex: (NSInteger) index;
 
@@ -158,6 +162,13 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 // The height of the menu bar when this is the application's main menu, 0 for any other menu.
 @property(readonly) CGFloat menuBarHeight;
 
+@end
+
+// The view that displays the menu, as older SDKs declared it. Applications that look at it expect nil when the menu
+// is not shown by such a view.
+@interface NSMenu (NSMenuRepresentation)
+- (id) menuRepresentation;
+- (void) setMenuRepresentation: (id) representation;
 @end
 
 @interface NSObject (NSMenu_validateItem)

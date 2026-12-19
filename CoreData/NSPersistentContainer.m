@@ -82,6 +82,7 @@
     return self;
 }
 
+#if __BLOCKS__
 - (void)loadDescription:(NSPersistentStoreDescription *)description
             completion:(void (^)(NSPersistentStoreDescription *, NSError *))block {
     NSError *error = nil;
@@ -117,6 +118,7 @@
             [self loadDescription:description completion:block];
     }
 }
+#endif /* __BLOCKS__ */
 
 - (NSManagedObjectContext *)newBackgroundContext {
     NSManagedObjectContext *context = [[NSManagedObjectContext alloc]
@@ -125,11 +127,13 @@
     return context;
 }
 
+#if __BLOCKS__
 - (void)performBackgroundTask:(void (^)(NSManagedObjectContext *))block {
     NSManagedObjectContext *context = [self newBackgroundContext];
     [context performBlock:^{ block(context); }];
     [context release];
 }
+#endif /* __BLOCKS__ */
 
 - (void)dealloc {
     [_name release];

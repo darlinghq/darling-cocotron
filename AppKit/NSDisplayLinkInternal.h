@@ -21,7 +21,9 @@
 #import <QuartzCore/CADisplayLink.h>
 
 @interface CADisplayLink (AppKitRefreshRate)
+#if __BLOCKS__
 - (void)_setRefreshRateProvider:(double (^)(void))provider;
+#endif /* __BLOCKS__ */
 @end
 
 // The callback target behind -[NSView displayLinkWithTarget:selector:] and

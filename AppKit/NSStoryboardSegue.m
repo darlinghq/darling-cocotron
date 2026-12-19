@@ -25,6 +25,7 @@
 @synthesize sourceController = _sourceController;
 @synthesize destinationController = _destinationController;
 
+#if __BLOCKS__
 + (instancetype) segueWithIdentifier: (NSStoryboardSegueIdentifier) identifier
                               source: (id) sourceController
                          destination: (id) destinationController
@@ -38,6 +39,7 @@
         segue->_performHandler = [performHandler copy];
     return segue;
 }
+#endif /* __BLOCKS__ */
 
 - (instancetype) initWithIdentifier: (NSStoryboardSegueIdentifier) identifier
                              source: (id) sourceController
@@ -73,8 +75,10 @@
                     format: @"Could not perform segue with identifier '%@'. A segue must either have a performHandler or it must override -perform.",
                             _identifier];
     }
+#if __BLOCKS__
     [[self retain] autorelease];
     _performHandler();
+#endif /* __BLOCKS__ */
 }
 
 @end

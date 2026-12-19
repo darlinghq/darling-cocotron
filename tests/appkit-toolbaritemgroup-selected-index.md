@@ -11,5 +11,4 @@ failing receiver in a real application was a subclass), the value and the group'
 `respondsToSelector:` for both accessors.
 
 On master the selectors do not exist: with ARC the test does not compile against master's header, without ARC
-the first call raises an unrecognized-selector exception. The value is only stored, so no effect on how the
-group is displayed is tested.
+the first call raises an unrecognized-selector exception. The effect on the group's segmented control (the selected segment) is tested in appkit-toolbaritemgroup-segments.

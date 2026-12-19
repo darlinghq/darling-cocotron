@@ -52,6 +52,7 @@ Files (the icon name is the file name without ".svg"):
   media-record-symbolic.svg
   network-wireless-signal-excellent-symbolic.svg
   network-workgroup-symbolic.svg
+  package-x-generic-symbolic.svg
   preferences-other-symbolic.svg
   preferences-system-symbolic.svg
   preferences-system-time-symbolic.svg
@@ -59,9 +60,11 @@ Files (the icon name is the file name without ".svg"):
   sidebar-show-symbolic.svg
   star-new-symbolic.svg
   starred-symbolic.svg
+  system-file-manager-symbolic.svg
   system-help-symbolic.svg
   system-lock-screen-symbolic.svg
   system-search-symbolic.svg
+  system-software-install-symbolic.svg
   text-x-generic-symbolic.svg
   user-bookmarks-symbolic.svg
   user-trash-symbolic.svg
@@ -69,6 +72,7 @@ Files (the icon name is the file name without ".svg"):
   view-app-grid-symbolic.svg
   view-conceal-symbolic.svg
   view-dual-symbolic.svg
+  view-fullscreen-symbolic.svg
   view-grid-symbolic.svg
   view-list-bullet-symbolic.svg
   view-list-symbolic.svg

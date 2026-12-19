@@ -25,7 +25,9 @@
 #import <CoreGraphics/CGContext.h>
 #import <Foundation/NSData.h>
 #include <math.h>
+#if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
+#endif
 #include "CGSSharedState.h"
 #include <stdint.h>
 #include <string.h>
@@ -240,11 +242,11 @@ CGError CGSCursorSetCurrent(CGSCursorRef cursor)
 // re-selects its current cursor at once; other processes read the value whenever they make a cursor, so they
 // follow on their next cursor change, not live.
 // Test: coregraphics-cursor-scale
-static _Atomic uint32_t g_localCursorScale; // the bits of a float; used when there is no shared state file
+static atomic_uint g_localCursorScale; // the bits of a float; used when there is no shared state file
 
-static _Atomic uint32_t *cursorScaleWord(void)
+static atomic_uint *cursorScaleWord(void)
 {
-	_Atomic uint32_t *shared = _CGSSharedState();
+	atomic_uint *shared = _CGSSharedState();
 	return shared != NULL ? shared + 1 : &g_localCursorScale;
 }
 

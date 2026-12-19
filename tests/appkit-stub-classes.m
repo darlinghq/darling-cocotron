@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 static void expect(BOOL condition, NSString *message)
@@ -34,6 +35,30 @@ static NSUInteger captureStop(const char *path)
                                                encoding:NSUTF8StringEncoding
                                                   error:NULL];
     return [[text componentsSeparatedByString:@"Stub called"] count] - 1;
+}
+
+
+// The macro must describe the arguments the caller passes and an object result.
+static void checkStubSignatures(NSString *className)
+{
+    Class cls = NSClassFromString(className);
+    expect(cls != Nil, [className stringByAppendingString:@" exists"]);
+    id object = [[cls alloc] init];
+    expect(object != nil, [className stringByAppendingString:@" can be created"]);
+    NSString *names[] = { @"darlingNone", @"darlingOne:", @"darlingA:b:" };
+    for (NSUInteger colons = 0; colons < 3; colons++)
+    {
+        NSMethodSignature *signature = [object methodSignatureForSelector:NSSelectorFromString(names[colons])];
+        expect(signature != nil && [signature numberOfArguments] == 2 + colons,
+               [className stringByAppendingFormat:@" %@ has one argument per colon", names[colons]]);
+        expect(strcmp([signature methodReturnType], "@") == 0,
+               [className stringByAppendingFormat:@" %@ returns an object", names[colons]]);
+    }
+    expect([object performSelector:NSSelectorFromString(@"darlingOne:") withObject:@"a"] == nil,
+           @"one-argument stub selector answers nil");
+    expect([object performSelector:NSSelectorFromString(@"darlingA:b:") withObject:@"a" withObject:@"b"] == nil,
+           @"two-argument stub selector answers nil");
+    [object release];
 }
 
 static void checkStub(NSString *name, Class superclass)
@@ -76,6 +101,8 @@ int main(void)
         checkStub(@"NSEmojiImageAsset", [NSObject class]);
         checkStub(@"NSEmojiImageStrike", [NSObject class]);
         checkStub(@"_NSCloudSharingParticipantDetails", [NSObject class]);
+        checkStubSignatures(@"NSGlassView");
+        checkStubSignatures(@"NSPreferences");
         NSLog(@"PASS: stub classes");
     }
     return 0;

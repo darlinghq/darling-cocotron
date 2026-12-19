@@ -150,6 +150,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     BOOL _afterDispatchRunQueued;
 
     WaylandWindow *_pointerWindow;
+    WaylandWindow *_pendingCursorMotionWindow; // Nonretained; coalesces motion cursor updates per dispatch pass.
     CGPoint _pointerSurfacePoint;
     uint32_t _pointerEnterSerial;
     NSUInteger _pressedButtons;
@@ -225,10 +226,18 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 // Runs a block after libwayland has returned from dispatching events. Event
 // handlers queue application-facing calls this way, so application code never
 // runs (and exceptions never unwind) inside native libwayland frames.
+#if __BLOCKS__
 - (void) performAfterDispatch: (void (^)(void)) block;
+#endif
+// The same without a Block: runs [target action] (or [target action: object], [target action: object other: other],
+// by the number of colons of the action) after the dispatch.
+- (void) performAfterDispatchTarget: (id) target action: (SEL) action object: (id) object other: (id) other;
 // Runs a block at the end of the current pass of the main run loop, whether or not events are dispatched
 // before then.
+#if __BLOCKS__
 - (void) performAfterRunLoopPass: (void (^)(void)) block;
+#endif
+- (void) performAfterRunLoopPassTarget: (id) target action: (SEL) action object: (id) object other: (id) other;
 
 - (void) windowCreated: (WaylandWindow *) window;
 - (void) windowActivated: (WaylandWindow *) window;

@@ -7,7 +7,9 @@
 #import <AppKit/NSCustomImageRep.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSPDFImageRep.h>
+#ifndef __ppc__ // no libcompression (OS X 10.11) in the ppc slice
 #include <compression.h>
+#endif /* __ppc__ */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,9 +59,11 @@ enum {
     AttributeGlyphWeight = 26,
     AttributeGlyphSize = 27,
     RenditionLayoutPDF = 9,
+    RenditionLayoutData = 1000,
     RenditionLayoutInternalLink = 1003,
     RenditionLayoutPackedImage = 1004,
     RenditionLayoutColor = 1009,
+    TLVUTI = 1005,
     TLVInternalLink = 1010,
     CompressionNone = 0,
     CompressionRunLength = 1,
@@ -70,6 +74,7 @@ enum {
     PixelFormatPDF = 0x50444620,
     PixelFormatSVG = 0x53564720,
     PixelFormatJPEG = 0x4a504547,
+    PixelFormatDATA = 0x44415441,
     MaxImageSide = 16384,
     RenditionHeaderSize = 184,
     MaxTreeDepth = 32,
@@ -158,13 +163,13 @@ static BOOL bomVariable(const BOMStore *bom, const char *name, Span *out) {
     return NO;
 }
 
-typedef void (^LeafHandler)(Span key, Span value);
+typedef void (*LeafHandler)(Span key, Span value, void *context);
 
 // Calls the handler for every entry of a tree's leaves, in order: down the first child of each inner node to
 // the first leaf, then along the leaves' forward links. An inner node's own count is not used. A chain that loops
 // or runs through overlapping blocks is cut off: a walk makes at most as many leaf visits as the store has blocks,
 // and reads at most one entry per 8 bytes of the file, which a well-formed tree stays under.
-static void bomWalk(const BOMStore *bom, uint32_t node, LeafHandler handler) {
+static void bomWalk(const BOMStore *bom, uint32_t node, LeafHandler handler, void *context) {
     Span n;
     for (int depth = 0;; depth++) {
         if (depth > MaxTreeDepth || !bomBlock(bom, node, &n) || n.length < 12)
@@ -187,7 +192,7 @@ static void bomWalk(const BOMStore *bom, uint32_t node, LeafHandler handler) {
             const uint8_t *entry = n.bytes + 12 + 8 * i;
             Span key, value;
             if (bomBlock(bom, be32(entry + 4), &key) && bomBlock(bom, be32(entry), &value))
-                handler(key, value);
+                handler(key, value, context);
         }
         uint32_t forward = be32(n.bytes + 4);
         if (forward == 0 || !bomBlock(bom, forward, &n) || n.length < 12 || (n.bytes[0] << 8 | n.bytes[1]) == 0)
@@ -195,11 +200,11 @@ static void bomWalk(const BOMStore *bom, uint32_t node, LeafHandler handler) {
     }
 }
 
-static BOOL bomTree(const BOMStore *bom, const char *name, LeafHandler handler) {
+static BOOL bomTree(const BOMStore *bom, const char *name, LeafHandler handler, void *context) {
     Span tree;
     if (!bomVariable(bom, name, &tree) || tree.length < 12 || memcmp(tree.bytes, "tree", 4) != 0)
         return NO;
-    bomWalk(bom, be32(tree.bytes + 8), handler);
+    bomWalk(bom, be32(tree.bytes + 8), handler, context);
     return YES;
 }
 
@@ -276,6 +281,83 @@ static NSAssetCatalogColor *colorFromRecord(Span record, BOOL dark) {
 }
 
 // name -> NSArray of NSAssetCatalogColor (empty if the file isn't a readable catalog).
+// the default appearance's value first
+static NSInteger compareDefaultFirst(id a, id b, void *context) {
+    BOOL darkA = ((NSAssetCatalogColor *) a)->dark, darkB = ((NSAssetCatalogColor *) b)->dark;
+    return darkA == darkB ? NSOrderedSame : (darkA ? NSOrderedDescending : NSOrderedAscending);
+}
+
+// What the leaves of the trees fill in while the catalog's colors are read.
+struct ColorParse {
+    NSMutableSet *darkAppearances;
+    NSMutableDictionary *byIdentifier;
+    NSMutableDictionary *gamuts;
+    NSMutableDictionary *colors;
+    long appearanceSlot, identifierSlot, gamutSlot;
+};
+
+static void darkAppearanceLeaf(Span key, Span value, void *context) {
+    struct ColorParse *p = context;
+    if (value.length >= 2 && key.length >= 4 && memmem(key.bytes, key.length, "Dark", 4) != NULL)
+        [p->darkAppearances addObject: [NSNumber numberWithUnsignedShort: le16(value.bytes)]];
+}
+
+static void colorRenditionLeaf(Span key, Span value, void *context) {
+    struct ColorParse *p = context;
+    size_t slots = key.length / 2;
+    if ((size_t) p->identifierSlot >= slots || value.length < RenditionHeaderSize || memcmp(value.bytes, "ISTC", 4) != 0 ||
+        le16(value.bytes + 36) != RenditionLayoutColor)
+        return;
+    Span record;
+    if (!spanFrom(value, RenditionHeaderSize + (size_t) le32(value.bytes + 168), &record))
+        return;
+    BOOL dark = p->appearanceSlot >= 0 && (size_t) p->appearanceSlot < slots &&
+                [p->darkAppearances containsObject: [NSNumber numberWithUnsignedShort: le16(key.bytes + 2 * p->appearanceSlot)]];
+    NSAssetCatalogColor *color = colorFromRecord(record, dark);
+    if (color == nil)
+        return;
+    uint16_t gamut = (p->gamutSlot >= 0 && (size_t) p->gamutSlot < slots) ? le16(key.bytes + 2 * p->gamutSlot) : 0;
+    NSNumber *identifier = [NSNumber numberWithUnsignedShort: le16(key.bytes + 2 * p->identifierSlot)];
+    NSMutableArray *values = [p->byIdentifier objectForKey: identifier];
+    if (values == nil) {
+        values = [NSMutableArray array];
+        [p->byIdentifier setObject: values forKey: identifier];
+    }
+    NSNumber *variant = [NSNumber numberWithUnsignedLong: (unsigned long) [identifier unsignedShortValue] * 2 + dark];
+    for (NSUInteger i = 0; i < [values count]; i++) {
+        if (((NSAssetCatalogColor *) [values objectAtIndex: i])->dark != dark)
+            continue;
+        if (gamut < [[p->gamuts objectForKey: variant] unsignedShortValue]) {
+            [values replaceObjectAtIndex: i withObject: color];
+            [p->gamuts setObject: [NSNumber numberWithUnsignedShort: gamut] forKey: variant];
+        }
+        return;
+    }
+    [values addObject: color];
+    [p->gamuts setObject: [NSNumber numberWithUnsignedShort: gamut] forKey: variant];
+}
+
+static void colorFacetLeaf(Span key, Span value, void *context) {
+    struct ColorParse *p = context;
+    if (value.length < 6)
+        return;
+    size_t count = le16(value.bytes + 4);
+    if (count > (value.length - 6) / 4)
+        return;
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t *pair = value.bytes + 6 + 4 * i;
+        if (le16(pair) != AttributeIdentifier)
+            continue;
+        NSArray *values = [p->byIdentifier objectForKey: [NSNumber numberWithUnsignedShort: le16(pair + 2)]];
+        NSString *name = [[[NSString alloc] initWithBytes: key.bytes length: key.length encoding: NSUTF8StringEncoding] autorelease];
+        if ([values count] == 0 || name == nil)
+            continue;
+        // The default appearance's value first.
+        NSArray *sorted = [values sortedArrayUsingFunction: compareDefaultFirst context: NULL];
+        [p->colors setObject: sorted forKey: name];
+    }
+}
+
 static NSDictionary *parseCatalogColors(NSData *data) {
     BOMStore bom;
     NSMutableDictionary *colors = [NSMutableDictionary dictionary];
@@ -299,71 +381,29 @@ static NSDictionary *parseCatalogColors(NSData *data) {
         return colors;
 
     NSMutableSet *darkAppearances = [NSMutableSet set];
-    bomTree(&bom, "APPEARANCEKEYS", ^(Span key, Span value) {
-        if (value.length >= 2 && key.length >= 4 && memmem(key.bytes, key.length, "Dark", 4) != NULL)
-            [darkAppearances addObject: [NSNumber numberWithUnsignedShort: le16(value.bytes)]];
-    });
+    struct ColorParse parse = {darkAppearances, nil, nil, colors, appearanceSlot, identifierSlot, gamutSlot};
+    bomTree(&bom, "APPEARANCEKEYS", darkAppearanceLeaf, &parse);
 
     // identifier -> [default appearance value, dark value]; where a catalog has several gamut variants of
     // one appearance the standard gamut wins.
     NSMutableDictionary *byIdentifier = [NSMutableDictionary dictionary];
     NSMutableDictionary *gamuts = [NSMutableDictionary dictionary];
-    bomTree(&bom, "RENDITIONS", ^(Span key, Span value) {
-        size_t slots = key.length / 2;
-        if ((size_t) identifierSlot >= slots || value.length < RenditionHeaderSize || memcmp(value.bytes, "ISTC", 4) != 0 ||
-            le16(value.bytes + 36) != RenditionLayoutColor)
-            return;
-        Span record;
-        if (!spanFrom(value, RenditionHeaderSize + (size_t) le32(value.bytes + 168), &record))
-            return;
-        BOOL dark = appearanceSlot >= 0 && (size_t) appearanceSlot < slots &&
-                    [darkAppearances containsObject: [NSNumber numberWithUnsignedShort: le16(key.bytes + 2 * appearanceSlot)]];
-        NSAssetCatalogColor *color = colorFromRecord(record, dark);
-        if (color == nil)
-            return;
-        uint16_t gamut = (gamutSlot >= 0 && (size_t) gamutSlot < slots) ? le16(key.bytes + 2 * gamutSlot) : 0;
-        NSNumber *identifier = [NSNumber numberWithUnsignedShort: le16(key.bytes + 2 * identifierSlot)];
-        NSMutableArray *values = [byIdentifier objectForKey: identifier];
-        if (values == nil) {
-            values = [NSMutableArray array];
-            [byIdentifier setObject: values forKey: identifier];
-        }
-        NSNumber *variant = [NSNumber numberWithUnsignedLong: (unsigned long) [identifier unsignedShortValue] * 2 + dark];
-        for (NSUInteger i = 0; i < [values count]; i++) {
-            if (((NSAssetCatalogColor *) [values objectAtIndex: i])->dark != dark)
-                continue;
-            if (gamut < [[gamuts objectForKey: variant] unsignedShortValue]) {
-                [values replaceObjectAtIndex: i withObject: color];
-                [gamuts setObject: [NSNumber numberWithUnsignedShort: gamut] forKey: variant];
-            }
-            return;
-        }
-        [values addObject: color];
-        [gamuts setObject: [NSNumber numberWithUnsignedShort: gamut] forKey: variant];
-    });
+    parse.byIdentifier = byIdentifier;
+    parse.gamuts = gamuts;
+    bomTree(&bom, "RENDITIONS", colorRenditionLeaf, &parse);
 
-    bomTree(&bom, "FACETKEYS", ^(Span key, Span value) {
-        if (value.length < 6)
-            return;
-        size_t count = le16(value.bytes + 4);
-        if (count > (value.length - 6) / 4)
-            return;
-        for (size_t i = 0; i < count; i++) {
-            const uint8_t *pair = value.bytes + 6 + 4 * i;
-            if (le16(pair) != AttributeIdentifier)
-                continue;
-            NSArray *values = [byIdentifier objectForKey: [NSNumber numberWithUnsignedShort: le16(pair + 2)]];
-            NSString *name = [[[NSString alloc] initWithBytes: key.bytes length: key.length encoding: NSUTF8StringEncoding] autorelease];
-            if ([values count] == 0 || name == nil)
-                continue;
-            // The default appearance's value first.
-            NSArray *sorted = [values sortedArrayUsingComparator: ^NSComparisonResult(NSAssetCatalogColor *a, NSAssetCatalogColor *b) {
-                return a->dark == b->dark ? NSOrderedSame : (a->dark ? NSOrderedDescending : NSOrderedAscending);
-            }];
-            [colors setObject: sorted forKey: name];
-        }
-    });
+    bomTree(&bom, "FACETKEYS", colorFacetLeaf, &parse);
     return colors;
+}
+
+// Decodes an LZFSE stream; the size of the decoded data, 0 on failure. The ppc slice has no libcompression (OS X
+// 10.11) and cannot read compressed renditions.
+static size_t decodeLZFSE(void *destination, size_t capacity, const void *source, size_t length) {
+#ifndef __ppc__
+    return compression_decode_buffer(destination, capacity, source, length, NULL, COMPRESSION_LZFSE);
+#else
+    return 0;
+#endif /* __ppc__ */
 }
 
 // The SVG document of a vector rendition's payload: plain text, or LZFSE compressed ("bvx").
@@ -373,8 +413,7 @@ static NSData *svgDocument(Span payload) {
         if (expected == 0 || expected > 16 * 1024 * 1024)
             expected = 65536;
         NSMutableData *decoded = [NSMutableData dataWithLength: expected];
-        size_t produced = compression_decode_buffer([decoded mutableBytes], expected,
-                                                    payload.bytes, payload.length, NULL, COMPRESSION_LZFSE);
+        size_t produced = decodeLZFSE([decoded mutableBytes], expected, payload.bytes, payload.length);
         if (produced == 0)
             return nil;
         [decoded setLength: produced];
@@ -390,6 +429,12 @@ static NSData *svgDocument(Span payload) {
     Span value;
 }
 @end
+
+static NSInteger compareRenditionSizes(id a, id b, void *context) {
+    uint32_t sa = le32(((NSAssetCatalogRendition *) a)->value.bytes + 20);
+    uint32_t sb = le32(((NSAssetCatalogRendition *) b)->value.bytes + 20);
+    return sa < sb ? NSOrderedAscending : sa > sb ? NSOrderedDescending : NSOrderedSame;
+}
 
 @implementation NSAssetCatalogRendition
 @end
@@ -440,7 +485,10 @@ static BOOL renditionTLV(Span rendition, uint32_t tag, Span *out) {
 }
 
 static BOOL renditionData(Span rendition, Span *out) {
-    return spanFrom(rendition, RenditionHeaderSize + (size_t) le32(rendition.bytes + 168), out);
+    Span tlv;
+    if (!spanWithin(rendition, RenditionHeaderSize, le32(rendition.bytes + 168), &tlv))
+        return NO;
+    return spanFrom(rendition, RenditionHeaderSize + tlv.length, out);
 }
 
 static size_t bytesPerPixel(uint32_t pixelFormat) {
@@ -489,8 +537,7 @@ static BOOL appendLZFSE(NSMutableData *output, Span input, size_t expected) {
         return NO;
     size_t start = [output length];
     [output setLength: start + expected];
-    size_t produced = compression_decode_buffer((uint8_t *) [output mutableBytes] + start, expected, input.bytes, input.length,
-                                                NULL, COMPRESSION_LZFSE);
+    size_t produced = decodeLZFSE((uint8_t *) [output mutableBytes] + start, expected, input.bytes, input.length);
     [output setLength: start + produced];
     return produced > 0;
 }
@@ -615,6 +662,49 @@ static NSBitmapImageRep *bitmapFromPixels(NSData *pixels, size_t stride, uint32_
     return rep;
 }
 
+// What the leaves of the trees fill in while the catalog's images are indexed.
+struct ImageIndex {
+    NSMutableDictionary *identifiers;
+    NSMutableDictionary *renditions;
+    const KeyFormat *format;
+};
+
+static void imageFacetLeaf(Span key, Span value, void *context) {
+    struct ImageIndex *p = context;
+    if (value.length < 6)
+        return;
+    size_t count = le16(value.bytes + 4);
+    if (count > (value.length - 6) / 4)
+        return;
+    for (size_t i = 0; i < count; i++) {
+        const uint8_t *pair = value.bytes + 6 + 4 * i;
+        if (le16(pair) != AttributeIdentifier)
+            continue;
+        NSString *name = [[[NSString alloc] initWithBytes: key.bytes length: key.length encoding: NSUTF8StringEncoding] autorelease];
+        if (name != nil)
+            [p->identifiers setObject: [NSNumber numberWithUnsignedShort: le16(pair + 2)] forKey: name];
+    }
+}
+
+static void imageRenditionLeaf(Span key, Span value, void *context) {
+    struct ImageIndex *p = context;
+    if (value.length < RenditionHeaderSize || memcmp(value.bytes, "ISTC", 4) != 0)
+        return;
+    NSAssetCatalogRendition *rendition = [[[NSAssetCatalogRendition alloc] init] autorelease];
+    rendition->key = key;
+    rendition->value = value;
+    NSNumber *identifier = [NSNumber numberWithUnsignedShort: keyAttribute(p->format, key, AttributeIdentifier)];
+    uint16_t layout = le16(value.bytes + 36);
+    if (layout == RenditionLayoutPackedImage)
+        identifier = [NSNumber numberWithInt: -1];
+    NSMutableArray *list = [p->renditions objectForKey: identifier];
+    if (list == nil) {
+        list = [NSMutableArray array];
+        [p->renditions setObject: list forKey: identifier];
+    }
+    [list addObject: rendition];
+}
+
 @implementation NSAssetCatalog
 
 - (void) _indexImages {
@@ -625,38 +715,9 @@ static NSBitmapImageRep *bitmapFromPixels(NSData *pixels, size_t stride, uint32_
     BOMStore bom;
     KeyFormat format;
     if (_data != nil && bomOpen((Span) { [_data bytes], [_data length] }, &bom) && readKeyFormat(&bom, &format)) {
-        bomTree(&bom, "FACETKEYS", ^(Span key, Span value) {
-            if (value.length < 6)
-                return;
-            size_t count = le16(value.bytes + 4);
-            if (count > (value.length - 6) / 4)
-                return;
-            for (size_t i = 0; i < count; i++) {
-                const uint8_t *pair = value.bytes + 6 + 4 * i;
-                if (le16(pair) != AttributeIdentifier)
-                    continue;
-                NSString *name = [[[NSString alloc] initWithBytes: key.bytes length: key.length encoding: NSUTF8StringEncoding] autorelease];
-                if (name != nil)
-                    [identifiers setObject: [NSNumber numberWithUnsignedShort: le16(pair + 2)] forKey: name];
-            }
-        });
-        bomTree(&bom, "RENDITIONS", ^(Span key, Span value) {
-            if (value.length < RenditionHeaderSize || memcmp(value.bytes, "ISTC", 4) != 0)
-                return;
-            NSAssetCatalogRendition *rendition = [[[NSAssetCatalogRendition alloc] init] autorelease];
-            rendition->key = key;
-            rendition->value = value;
-            NSNumber *identifier = [NSNumber numberWithUnsignedShort: keyAttribute(&format, key, AttributeIdentifier)];
-            uint16_t layout = le16(value.bytes + 36);
-            if (layout == RenditionLayoutPackedImage)
-                identifier = [NSNumber numberWithInt: -1];
-            NSMutableArray *list = [renditions objectForKey: identifier];
-            if (list == nil) {
-                list = [NSMutableArray array];
-                [renditions setObject: list forKey: identifier];
-            }
-            [list addObject: rendition];
-        });
+        struct ImageIndex index = {identifiers, renditions, &format};
+        bomTree(&bom, "FACETKEYS", imageFacetLeaf, &index);
+        bomTree(&bom, "RENDITIONS", imageRenditionLeaf, &index);
     }
     _identifiers = [identifiers copy];
     _renditions = [renditions copy];
@@ -871,11 +932,12 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
     NSSize size = NSMakeSize(ceil(contentWidth - 1e-6) + padding, ceil(contentHeight - 1e-6) + padding);
     if (size.width > MaxImageSide || size.height > MaxImageSide)
         return nil;
-    NSBitmapImageRep *content = NSRenderSVGData(svg, NSMakeSize(contentWidth, contentHeight), 2.0);
+    NSBitmapImageRep *content = NSRenderSVGSymbolData(svg, NSMakeSize(contentWidth, contentHeight), 2.0);
     if (content == nil)
         return nil;
 
     NSRect inside = NSMakeRect((size.width - contentWidth) / 2, (size.height - contentHeight) / 2, contentWidth, contentHeight);
+#if __BLOCKS__
     NSCustomImageRep *rep = [[[NSCustomImageRep alloc] initWithSize: size flipped: NO
                                                      drawingHandler: ^BOOL(NSRect rect) {
         [content drawInRect: NSMakeRect(rect.origin.x + inside.origin.x * rect.size.width / size.width,
@@ -884,6 +946,24 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
                                         inside.size.height * rect.size.height / size.height)];
         return YES;
     }] autorelease];
+#else
+    // without Blocks the padded symbol is drawn once, at the scale the content was rendered at
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                                      pixelsWide: (NSInteger) (size.width * 2)
+                                                                      pixelsHigh: (NSInteger) (size.height * 2)
+                                                                   bitsPerSample: 8
+                                                                 samplesPerPixel: 4
+                                                                        hasAlpha: YES
+                                                                        isPlanar: NO
+                                                                  colorSpaceName: NSCalibratedRGBColorSpace
+                                                                     bytesPerRow: 0
+                                                                    bitsPerPixel: 0] autorelease];
+    [rep setSize: size];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithBitmapImageRep: rep]];
+    [content drawInRect: inside];
+    [NSGraphicsContext restoreGraphicsState];
+#endif
     NSImage *image = [[[NSImage alloc] initWithSize: size] autorelease];
     [image addRepresentation: rep];
     [image setTemplate: YES];
@@ -933,10 +1013,7 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
         }
 
         NSMutableArray *ordered = [NSMutableArray arrayWithArray: [chosen allValues]];
-        [ordered sortUsingComparator: ^NSComparisonResult(NSAssetCatalogRendition *a, NSAssetCatalogRendition *b) {
-            uint32_t sa = le32(a->value.bytes + 20), sb = le32(b->value.bytes + 20);
-            return sa < sb ? NSOrderedAscending : sa > sb ? NSOrderedDescending : NSOrderedSame;
-        }];
+        [ordered sortUsingFunction: compareRenditionSizes context: NULL];
 
         NSImage *image = nil;
         BOOL template = NO;
@@ -954,6 +1031,69 @@ static BOOL svgViewBoxSize(NSData *svg, NSSize *size) {
         }
         [image setTemplate: template];
         return image;
+    }
+}
+
+- (NSData *) dataNamed: (NSString *) name typeIdentifier: (NSString **) outTypeIdentifier {
+    if (name == nil || [name length] == 0)
+        return nil;
+
+    KeyFormat format;
+    if (![self _keyFormat: &format])
+        return nil;
+
+    @synchronized(self) {
+        [self _indexImages];
+        NSNumber *identifier = [_identifiers objectForKey: name];
+        NSArray *renditions = identifier ? [_renditions objectForKey: identifier] : nil;
+
+        NSAssetCatalogRendition *best = nil;
+        unsigned bestRank = UINT_MAX;
+        Span bestPayload = { NULL, 0 };
+
+        for (NSAssetCatalogRendition *rendition in renditions) {
+            uint32_t pixelFormat = le32(rendition->value.bytes + 24);
+            uint16_t layout = le16(rendition->value.bytes + 36);
+            if (pixelFormat != PixelFormatDATA && layout != RenditionLayoutData)
+                continue;
+
+            Span data;
+            if (!renditionData(rendition->value, &data) || data.length < 12 || memcmp(data.bytes, "DWAR", 4) != 0)
+                continue;
+            if (le32(data.bytes + 4) != 0)
+                continue;
+            Span payload;
+            if (!spanWithin(data, 12, le32(data.bytes + 8), &payload))
+                continue;
+
+            unsigned rank = keyAttribute(&format, rendition->key, AttributeAppearance) * 2 +
+                            (keyAttribute(&format, rendition->key, AttributeDisplayGamut) != 0);
+            if (best == nil || rank < bestRank) {
+                best = rendition;
+                bestRank = rank;
+                bestPayload = payload;
+            }
+        }
+
+        if (best == nil)
+            return nil;
+
+        if (outTypeIdentifier != NULL) {
+            NSString *typeIdentifier = nil;
+            Span utiSpan;
+            // The entry of a catalog compiled by actool: the length of the string (with its NUL) as a little-endian word, a
+            // reserved word, then the string.
+            if (renditionTLV(best->value, TLVUTI, &utiSpan) && utiSpan.length > 8) {
+                size_t declared = le32(utiSpan.bytes), available = utiSpan.length - 8;
+                size_t len = strnlen((const char *) utiSpan.bytes + 8, declared < available ? declared : available);
+                if (len > 0)
+                    typeIdentifier = [[[NSString alloc] initWithBytes: utiSpan.bytes + 8
+                                                               length: len
+                                                             encoding: NSUTF8StringEncoding] autorelease];
+            }
+            *outTypeIdentifier = [typeIdentifier length] > 0 ? typeIdentifier : @"public.data";
+        }
+        return [NSData dataWithBytes: bestPayload.bytes length: bestPayload.length];
     }
 }
 

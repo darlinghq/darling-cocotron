@@ -28,7 +28,11 @@
     NSTimeInterval _duration;
     NS_LEGACY_IVAR_PAD(_NSAnimationContextReserved, 16)
     NS_EXTRA_IVARS_BEGIN(NSAnimationContext)
+#if __BLOCKS__
         void (^_completionHandler)(void);
+#else
+        id _completionHandler;
+#endif /* __BLOCKS__ */
         BOOL _allowsImplicitAnimation;
         CAMediaTimingFunction *_timingFunction;
     NS_EXTRA_IVARS_END(NSAnimationContext)
@@ -38,10 +42,14 @@
 // NSAnimationContext!, for the context a group's block gets and for -currentContext.
 NS_ASSUME_NONNULL_BEGIN
 
+#if __BLOCKS__
 + (void) runAnimationGroup: (void (NS_NOESCAPE ^)(NSAnimationContext *context)) changes
          completionHandler: (nullable void (^)(void)) completionHandler;
+#endif /* __BLOCKS__ */
 
+#if __BLOCKS__
 + (void) runAnimationGroup: (void (NS_NOESCAPE ^)(NSAnimationContext *context)) changes;
+#endif /* __BLOCKS__ */
 
 // Nested groups: -endGrouping runs the completion handler of the group it closes.
 + (void) beginGrouping;
@@ -53,7 +61,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSTimeInterval) duration;
 
 // Called once the group's changes are over; a group applies its changes at once, so that is when it ends.
+#if __BLOCKS__
 @property(copy, nullable) void (^completionHandler)(void);
+#endif /* __BLOCKS__ */
 @property BOOL allowsImplicitAnimation;
 @property(retain, nullable) CAMediaTimingFunction *timingFunction;
 

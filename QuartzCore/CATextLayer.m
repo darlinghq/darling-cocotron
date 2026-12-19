@@ -73,7 +73,7 @@ static CGFontRef createGraphicsFont(CFTypeRef font) {
     NSMutableArray *candidates = [NSMutableArray array];
     if (name != nil)
         [candidates addObject: name];
-    [candidates addObjectsFromArray: @[ @"Helvetica", @"Arial", @"DejaVu Sans" ]];
+    [candidates addObjectsFromArray: [NSArray arrayWithObjects: @"Helvetica", @"Arial", @"DejaVu Sans", nil]];
 
     for (NSString *candidate in candidates) {
         CGFontRef result = CGFontCreateWithFontName((CFStringRef) candidate);
@@ -138,7 +138,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
                               CGFloat baseline)
 {
     NSDictionary *attributes =
-            @{(id) kCTFontAttributeName: (id) font};
+            [NSDictionary dictionaryWithObject: (id) font forKey: (id) kCTFontAttributeName];
     NSAttributedString *string =
             [[NSAttributedString alloc] initWithString: text attributes: attributes];
     NSAttributedString *ellipsis =

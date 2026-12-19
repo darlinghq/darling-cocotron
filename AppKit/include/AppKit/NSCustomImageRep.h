@@ -25,16 +25,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA_IVARS_BEGIN(NSCustomImageRep)
     SEL _drawSelector;
     id _delegate;
+#if __BLOCKS__
     BOOL (^_drawingHandler)(NSRect);
+#else
+    id _drawingHandler;
+#endif /* __BLOCKS__ */
     BOOL _drawingHandlerFlipped;
     NS_EXTRA_IVARS_END(NSCustomImageRep)
 }
 
 - initWithDrawSelector: (SEL) selector delegate: delegate;
+#if __BLOCKS__
 - (instancetype) initWithSize: (NSSize) size
                      flipped: (BOOL) flipped
               drawingHandler: (BOOL (^)(NSRect destinationRect)) handler;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (BOOL (^)(NSRect destinationRect)) drawingHandler;
+#endif /* __BLOCKS__ */
 
 - (SEL) drawSelector;
 - delegate;

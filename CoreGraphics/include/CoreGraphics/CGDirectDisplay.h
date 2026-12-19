@@ -7,9 +7,11 @@
 #import <CoreGraphics/CoreGraphicsExport.h>
 #import <CoreGraphics/CGColorSpace.h>
 #import <CoreGraphics/CGImage.h>
+#import <CoreGraphics/CGWindowLevel.h>
 #import <mach/boolean.h>
 
 typedef uint32_t CGDirectDisplayID;
+typedef uint32_t CGDisplayCount;
 typedef uint32_t CGOpenGLDisplayMask;
 typedef double CGRefreshRate;
 typedef int32_t CGDisplayCoord;
@@ -35,7 +37,7 @@ typedef int32_t CGDisplayCoord;
 #define kCGMaxDisplayReservationInterval 15
 #define kCGNullDirectDisplay 0
 
-typedef CFTypeRef CGDisplayModeRef;
+typedef struct CF_BRIDGED_TYPE(id) CGDisplayMode *CGDisplayModeRef;
 
 COREGRAPHICS_EXPORT const CFStringRef kCGDisplayShowDuplicateLowResolutionModes;
 
@@ -133,6 +135,8 @@ COREGRAPHICS_EXPORT id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID d
 #endif
 COREGRAPHICS_EXPORT CGRect CGDisplayBounds(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGError CGDisplayCapture(CGDirectDisplayID display);
+// The level of the window that shields a captured display.
+COREGRAPHICS_EXPORT CGWindowLevel CGShieldingWindowLevel(void);
 COREGRAPHICS_EXPORT CGError CGDisplayRelease(CGDirectDisplayID display);
 COREGRAPHICS_EXPORT CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID display, CGPoint point);
 COREGRAPHICS_EXPORT CGError CGDisplayHideCursor(CGDirectDisplayID display);

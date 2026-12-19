@@ -21,8 +21,11 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #import <Foundation/Foundation.h>
 #import "CGSConnectionX11.h"
 #import <X11/Xatom.h>
+#ifdef __BLOCKS__
 #import <dispatch/dispatch.h>
+#endif
 #include <poll.h>
+#include <pthread.h>
 
 static const NSUInteger X11IncrChunkSize = 64 * 1024;
 static const NSTimeInterval kSelectionPollInterval = 0.02;
@@ -88,27 +91,29 @@ static size_t MaximumPropertyBytes(Display *display) {
 static NSMutableDictionary<NSNumber *, NSValue *> *windowToSelection;
 static NSLock *selectionsLock;
 
+static void createSelectionRegistry(void) {
+    windowToSelection = [NSMutableDictionary new];
+    selectionsLock = [NSLock new];
+}
+
 static void registerSelection(CGSX11Selection *selection, Window window) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      windowToSelection = [NSMutableDictionary new];
-      selectionsLock = [NSLock new];
-    });
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, createSelectionRegistry);
     [selectionsLock lock];
-    windowToSelection[@(window)] = [NSValue valueWithNonretainedObject: selection];
+    [windowToSelection setObject: [NSValue valueWithNonretainedObject: selection] forKey: [NSNumber numberWithUnsignedLong: window]];
     [selectionsLock unlock];
 }
 
 static void unregisterSelection(Window window) {
     [selectionsLock lock];
-    [windowToSelection removeObjectForKey: @(window)];
+    [windowToSelection removeObjectForKey: [NSNumber numberWithUnsignedLong: window]];
     [selectionsLock unlock];
 }
 
 // The selection for a helper window; the lookup retains it for the duration of the event.
 static CGSX11Selection *selectionForWindow(Window window) {
     [selectionsLock lock];
-    CGSX11Selection *selection = [[windowToSelection[@(window)] nonretainedObjectValue] retain];
+    CGSX11Selection *selection = [[[windowToSelection objectForKey: [NSNumber numberWithUnsignedLong: window]] nonretainedObjectValue] retain];
     [selectionsLock unlock];
     return [selection autorelease];
 }
@@ -251,11 +256,13 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
     // clipboard managers are notified before _window becomes invalid.
     [self giveUpSelectionOwner];
 
+#ifdef __BLOCKS__
     if (_hostWatcher != nil) {
         dispatch_source_cancel(_hostWatcher);
         dispatch_release(_hostWatcher);
     }
     [_hostChangeHandler release];
+#endif
 
     unregisterSelection(_window);
     XDestroyWindow(_display, _window);
@@ -279,7 +286,7 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
 }
 
 - (BOOL) servesTransferTo: (Window) requestor {
-    return _incrTransfers[@(requestor)] != nil;
+    return [_incrTransfers objectForKey: [NSNumber numberWithUnsignedLong: requestor]] != nil;
 }
 
 - (Window) windowHandleValue {
@@ -571,7 +578,7 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
 
 - (NSArray<NSString *> *) remoteTypes {
     if (_owned)
-        return @[];
+        return [NSArray array];
     [self observeSelectionOwner];
     if (_remoteTypes != nil)
         return [[_remoteTypes copy] autorelease];
@@ -586,7 +593,7 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
         targets = [self receiveDataForTarget: _targetsAtom format: 32 deadline: deadline];
     }
     if (targets != nil) {
-        NSArray *metaTargets = @[ @"TARGETS", @"TIMESTAMP", @"MULTIPLE", @"SAVE_TARGETS", @"DELETE" ];
+        NSArray *metaTargets = [NSArray arrayWithObjects: @"TARGETS", @"TIMESTAMP", @"MULTIPLE", @"SAVE_TARGETS", @"DELETE", nil];
         // A 32-format property holds 32-bit items, one per atom.
         const uint32_t *atoms = (const uint32_t *) [targets bytes];
         for (size_t i = 0; i * sizeof(uint32_t) < [targets length]; i++) {
@@ -623,23 +630,24 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
     _selectionNotifyResult = event->property == _receivingProperty ? SUCCESS : NONE;
 }
 
+- (void) replyToSelectionRequest: (XSelectionRequestEvent *) event success: (BOOL) success {
+    XEvent replyEvent;
+    XSelectionEvent *re = &replyEvent.xselection;
+    re->type = SelectionNotify;
+    re->requestor = event->requestor;
+    re->selection = event->selection;
+    re->target = event->target;
+    re->property = success ? ((event->property == None) ? event->target : event->property) : None;
+    re->time = event->time;
+    // ICCCM 2.2: the SelectionNotify goes to the requestor alone (propagate False).
+    XSendEvent(_display, event->requestor, False, NoEventMask, &replyEvent);
+    XFlush(_display);
+}
+
 - (void) selectionRequest: (XSelectionRequestEvent *) event {
-    void (^reply)(BOOL success) = ^(BOOL success) {
-      XEvent replyEvent;
-      XSelectionEvent *re = &replyEvent.xselection;
-      re->type = SelectionNotify;
-      re->requestor = event->requestor;
-      re->selection = event->selection;
-      re->target = event->target;
-      re->property = success ? ((event->property == None) ? event->target : event->property) : None;
-      re->time = event->time;
-      // ICCCM 2.2: the SelectionNotify goes to the requestor alone (propagate False).
-      XSendEvent(_display, event->requestor, False, NoEventMask, &replyEvent);
-      XFlush(_display);
-    };
 
     if (event->target == None || !_owned) {
-        reply(NO);
+        [self replyToSelectionRequest: event success: NO];
         return;
     }
 
@@ -647,7 +655,7 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
     if (rawTarget == NULL) {
         // A client can name an atom that does not exist. +stringWithUTF8String: raises on
         // NULL, so a bogus target in a SelectionRequest would abort the process.
-        reply(NO);
+        [self replyToSelectionRequest: event success: NO];
         return;
     }
     NSString *target = [NSString stringWithUTF8String: rawTarget];
@@ -674,7 +682,7 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
         Atom targetProperty = (event->property == None) ? event->target : event->property;
         XChangeProperty(_display, event->requestor, targetProperty, XA_ATOM, 32, PropModeReplace,
                         (unsigned char *) targets, count);
-        reply(YES);
+        [self replyToSelectionRequest: event success: YES];
         return;
     }
 
@@ -684,20 +692,20 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
         Atom targetProperty = (event->property == None) ? event->target : event->property;
         XChangeProperty(_display, event->requestor, targetProperty, XA_INTEGER, 32, PropModeReplace,
                         (unsigned char *) &timestamp, 1);
-        reply(YES);
+        [self replyToSelectionRequest: event success: YES];
         return;
     }
 
     if ([target isEqual: @"SAVE_TARGETS"]) {
         // The selection is not handed to a clipboard manager; the request is acknowledged.
-        reply(YES);
+        [self replyToSelectionRequest: event success: YES];
         return;
     }
 
     NSString *type = _CGSSelectionTypeForTarget(target);
     NSData *data = [_source selectionDataForType: type];
     if (data == nil) {
-        reply(NO);
+        [self replyToSelectionRequest: event success: NO];
         return;
     }
 
@@ -710,7 +718,7 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
             NSString *text = [[[NSString alloc] initWithData: data encoding: NSUTF8StringEncoding] autorelease];
             data = [text dataUsingEncoding: NSISOLatin1StringEncoding];
             if (data == nil) {
-                reply(NO);
+                [self replyToSelectionRequest: event success: NO];
                 return;
             }
         } else if (event->target == _textAtom) {
@@ -724,19 +732,19 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
         // chunks from the requestor's acknowledgements, so nothing here waits on
         // the peer.
         [self startIncrementalTransferForRequest: event type: replyType data: data];
-        reply(YES);
+        [self replyToSelectionRequest: event success: YES];
         return;
     }
 
     Atom targetProperty = (event->property == None) ? event->target : event->property;
     if (targetProperty == None) {
-        reply(NO);
+        [self replyToSelectionRequest: event success: NO];
         return;
     }
     XChangeProperty(_display, event->requestor, targetProperty, replyType, 8, PropModeReplace, [data bytes],
                     [data length]);
 
-    reply(YES);
+    [self replyToSelectionRequest: event success: YES];
 }
 
 - (void) propertyNotify: (XPropertyEvent *) event {
@@ -750,7 +758,7 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
     // reads a chunk and deletes the property to ask for the next one. The owner
     // learns the receiver is ready from that deletion alone.
     NSNumber *requestor = [NSNumber numberWithUnsignedLong: event->window];
-    CGSX11IncrTransfer *transfer = _incrTransfers[requestor];
+    CGSX11IncrTransfer *transfer = [_incrTransfers objectForKey: requestor];
     if (transfer == nil || event->state != PropertyDelete || transfer->_property != event->atom)
         return;
 
@@ -815,13 +823,15 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
                                                                             data: data] autorelease];
     // Deletions arrive as PropertyNotify on the requestor's window, which we do not necessarily select for.
     [self watchRequestor: event->requestor transfer: transfer];
-    _incrTransfers[requestor] = transfer;
+    [_incrTransfers setObject: transfer forKey: requestor];
 
     XFlush(_display);
 }
 
 #pragma mark Another client taking the selection
 
+// The ppc slice has no host clipboard bridge (CGSSelection.m), the only user of this
+#ifdef __BLOCKS__
 - (void) setHostChangeHandler: (void (^)(void)) handler {
     [_hostChangeHandler release];
     _hostChangeHandler = [handler copy];
@@ -853,6 +863,7 @@ BOOL CGSX11SelectionHandleEvent(XEvent *event) {
     if (_hostChangeHandler != nil)
         _hostChangeHandler();
 }
+#endif /* __BLOCKS__ */
 
 @end
 

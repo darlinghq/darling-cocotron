@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <math.h>
 #import <objc/runtime.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSClipView.h>
@@ -28,9 +29,39 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRulerView.h>
 #import <AppKit/NSScrollView.h>
 #import <AppKit/NSScroller.h>
+
+@interface _NSScrollViewFloatingSubviewsContainerView : NSView {
+    NSScrollView *_scrollView;
+}
+- (instancetype) initWithScrollView: (NSScrollView *) scrollView;
+- (void) _clearScrollView;
+@end
+
+@implementation _NSScrollViewFloatingSubviewsContainerView
+- (instancetype) initWithScrollView: (NSScrollView *) scrollView {
+    self = [super initWithFrame: [[scrollView contentView] frame]];
+    if (self != nil) {
+        _scrollView = scrollView;
+        [self setClipsToBounds: YES];
+        [self setAutoresizesSubviews: NO];
+    }
+    return self;
+}
+- (void) _clearScrollView {
+    _scrollView = nil;
+}
+- (BOOL) isFlipped {
+    return [[_scrollView contentView] isFlipped];
+}
+- (NSView *) hitTest: (NSPoint) point {
+    NSView *hit = [super hitTest: point];
+    return hit == self ? nil : hit;
+}
+@end
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#include <pthread.h>
 
 NSString *const NSScrollViewDidEndLiveScrollNotification =
         @"NSScrollViewDidEndLiveScrollNotification";
@@ -75,18 +106,21 @@ static double NSScrollViewTune(const char *name, double fallback) {
     return number;
 }
 
+static NSScrollViewTuning scrollViewTuning;
+static pthread_once_t NSScrollViewTuningInUseOnce = PTHREAD_ONCE_INIT;
+
+static void NSScrollViewTuningInUseInit(void) {
+    scrollViewTuning.touchpadGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_GAIN", 5.25);
+    scrollViewTuning.touchpadAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_ACCEL", 1.0);
+    scrollViewTuning.wheelGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_GAIN", 2.1);
+    scrollViewTuning.wheelAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_ACCEL", 1.0);
+    scrollViewTuning.wheelTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_TAU_MS", 55) / 1000.0;
+    scrollViewTuning.momentumTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_MOMENTUM_TAU_MS", 450) / 1000.0;
+}
+
 static const NSScrollViewTuning *NSScrollViewTuningInUse(void) {
-    static NSScrollViewTuning tuning;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        tuning.touchpadGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_GAIN", 5.25);
-        tuning.touchpadAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_TOUCHPAD_ACCEL", 1.0);
-        tuning.wheelGain = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_GAIN", 2.1);
-        tuning.wheelAccel = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_ACCEL", 1.0);
-        tuning.wheelTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_WHEEL_TAU_MS", 55) / 1000.0;
-        tuning.momentumTau = NSScrollViewTune("DARLING_APPKIT_SCROLL_MOMENTUM_TAU_MS", 450) / 1000.0;
-    });
-    return &tuning;
+    pthread_once(&NSScrollViewTuningInUseOnce, NSScrollViewTuningInUseInit);
+    return &scrollViewTuning;
 }
 
 // A touchpad scrolls the most per point of movement at this many points of movement a second.
@@ -135,7 +169,23 @@ static const char NSScrollViewMotionKey;
 }
 @end
 
+@interface NSScrollView ()
++ (NSSize) _frameSizeForContentSize: (NSSize) contentSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
++ (CGFloat) _legacyThicknessOfScrollerClass: (Class) scrollerClass controlSize: (NSControlSize) controlSize scrollerStyle: (NSScrollerStyle) scrollerStyle;
++ (NSSize) _contentSizeForFrameSize: (NSSize) frameSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
+@end
+
+// QUIRK: -setAutoforwardsScrollWheelEvents: is sent by Xcode to its scroll views but is in no public header.
+// The name is from runtime observation and the semantics are inferred: whether wheel events the scroll view
+// cannot use are forwarded up the responder chain. It is only stored for the getter; Darling's wheel
+// handling does not read it. Test: tests/appkit-scroll-view-autoforwards-wheel-events.m
+@interface NSScrollView ()
+@property BOOL autoforwardsScrollWheelEvents;
+@end
+
 @implementation NSScrollView
+
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, autoforwardsScrollWheelEvents, _autoforwardsScrollWheelEvents, BOOL, autoforwardsScrollWheelEvents, setAutoforwardsScrollWheelEvents:)
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, horizontalScrollElasticity, _horizontalScrollElasticity, NSScrollElasticity, horizontalScrollElasticity, setHorizontalScrollElasticity:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, verticalScrollElasticity, _verticalScrollElasticity, NSScrollElasticity, verticalScrollElasticity, setVerticalScrollElasticity:)
@@ -477,7 +527,63 @@ static Class _rulerViewClass = nil;
         [_horizontalScroller removeFromSuperview];
 }
 
+// How much room the find bar takes while it is shown: its frame's height.
+- (CGFloat) _findBarHeight {
+    NSView *bar = NS_EXTRA(NSScrollView, self)->_findBarView;
+
+    // The bar of a finder that is gone is no longer in the view.
+    return NS_EXTRA(NSScrollView, self)->_findBarVisible && [bar superview] == self ? [bar frame].size.height : 0;
+}
+
+// Above the horizontal ruler and below the content the bar is cut off the area everything else is laid out in.
+// Above the content it is only cut off the area of the content, by the methods that place it.
+- (CGFloat) _findBarHeightAboveContent {
+    return NS_EXTRA(NSScrollView, self)->_findBarPosition == NSScrollViewFindBarPositionAboveContent
+            ? [self _findBarHeight] : 0;
+}
+
+- (NSRect) findBarFrame {
+    NSRect bounds = [self _borderInsetBounds];
+    CGFloat height = [self _findBarHeight];
+
+    switch (NS_EXTRA(NSScrollView, self)->_findBarPosition) {
+    case NSScrollViewFindBarPositionAboveHorizontalRuler:
+        break;
+    case NSScrollViewFindBarPositionAboveContent:
+        if ([self rulersVisible] && [self hasHorizontalRuler])
+            bounds.origin.y += [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
+        if ([self _headerView] != nil)
+            bounds.origin.y += [self headerClipViewFrame].size.height;
+        break;
+    case NSScrollViewFindBarPositionBelowContent:
+        bounds.origin.y = NSMaxY(bounds) - height;
+        break;
+    }
+    bounds.size.height = height;
+
+    return bounds;
+}
+
 - (NSRect) insetBounds {
+    NSRect bounds = [self _borderInsetBounds];
+    CGFloat height = [self _findBarHeight];
+
+    switch (NS_EXTRA(NSScrollView, self)->_findBarPosition) {
+    case NSScrollViewFindBarPositionAboveHorizontalRuler:
+        bounds.origin.y += height;
+        bounds.size.height -= height;
+        break;
+    case NSScrollViewFindBarPositionAboveContent:
+        break;
+    case NSScrollViewFindBarPositionBelowContent:
+        bounds.size.height -= height;
+        break;
+    }
+
+    return bounds;
+}
+
+- (NSRect) _borderInsetBounds {
     NSRect bounds = [self bounds];
 
     switch (NS_EXTRA(NSScrollView, self)->_borderType) {
@@ -596,6 +702,8 @@ static Class _rulerViewClass = nil;
 - (NSRect) verticalRulerFrame {
     NSRect result = [self insetBounds];
 
+    result.origin.y += [self _findBarHeightAboveContent];
+    result.size.height -= [self _findBarHeightAboveContent];
     result.size.width = [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
     if ([self rulersVisible] && [self hasHorizontalRuler]) {
         // The vertical ruler is positioned below the horizontal ruler
@@ -629,6 +737,8 @@ static Class _rulerViewClass = nil;
         result.origin.y += [self headerClipViewFrame].size.height;
         result.size.height -= [self headerClipViewFrame].size.height;
     }
+    result.origin.y += [self _findBarHeightAboveContent];
+    result.size.height -= [self _findBarHeightAboveContent];
 
     return result;
 }
@@ -636,13 +746,14 @@ static Class _rulerViewClass = nil;
 - (NSRect) verticalScrollerFrame {
     NSRect bounds = [self insetBounds];
     NSRect result;
+    NSEdgeInsets insets = NS_EXTRA(NSScrollView, self)->_scrollerInsets;
 
     CGFloat thickness = [self _thicknessOfScroller: _verticalScroller];
 
-    result.origin.x = NSMaxX(bounds) - thickness;
-    result.origin.y = bounds.origin.y;
+    result.origin.x = NSMaxX(bounds) - thickness - insets.right;
+    result.origin.y = bounds.origin.y + insets.top;
     result.size.width = thickness;
-    result.size.height = bounds.size.height - [self _layoutWidthOfHorizontalScroller];
+    result.size.height = bounds.size.height - insets.top - insets.bottom - [self _layoutWidthOfHorizontalScroller];
 
     if ([self _headerView] != nil) {
         result.origin.y += [self headerClipViewFrame].size.height;
@@ -652,6 +763,10 @@ static Class _rulerViewClass = nil;
         result.origin.y += [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
         result.size.height -= [NS_EXTRA(NSScrollView, self)->_horizontalRuler requiredThickness];
     }
+    result.origin.y += [self _findBarHeightAboveContent];
+    result.size.height -= [self _findBarHeightAboveContent];
+    if (!(result.size.height >= 0))
+        result.size.height = 0;
 
     return result;
 }
@@ -659,18 +774,21 @@ static Class _rulerViewClass = nil;
 - (NSRect) horizontalScrollerFrame {
     NSRect bounds = [self insetBounds];
     NSRect result;
+    NSEdgeInsets insets = NS_EXTRA(NSScrollView, self)->_scrollerInsets;
 
     CGFloat thickness = [self _thicknessOfScroller: _horizontalScroller];
 
-    result.origin.x = bounds.origin.x;
-    result.origin.y = NSMaxY(bounds) - thickness;
-    result.size.width = bounds.size.width - [self _layoutWidthOfVerticalScroller];
+    result.origin.x = bounds.origin.x + insets.left;
+    result.origin.y = NSMaxY(bounds) - thickness - insets.bottom;
+    result.size.width = bounds.size.width - insets.left - insets.right - [self _layoutWidthOfVerticalScroller];
     result.size.height = thickness;
 
     if ([self rulersVisible] && [self hasVerticalRuler]) {
         result.origin.x += [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
         result.size.width -= [NS_EXTRA(NSScrollView, self)->_verticalRuler requiredThickness];
     }
+    if (!(result.size.width >= 0))
+        result.size.width = 0;
 
     return result;
 }
@@ -735,6 +853,14 @@ static Class _rulerViewClass = nil;
     return NS_EXTRA(NSScrollView, self)->_allowedPocketEdges;
 }
 
+- (void) setHasBottomShadow: (BOOL) flag {
+    NS_EXTRA(NSScrollView, self)->_hasBottomShadow = flag;
+}
+
+- (BOOL) hasBottomShadow {
+    return NS_EXTRA(NSScrollView, self)->_hasBottomShadow;
+}
+
 - (void) dealloc {
     NSScrollViewMotion *motion = objc_getAssociatedObject(self, &NSScrollViewMotionKey);
     if (motion != nil) {
@@ -746,9 +872,14 @@ static Class _rulerViewClass = nil;
     [_horizontalScroller release];
     [_headerClipView release];
     [_cornerView release];
+    [(_NSScrollViewFloatingSubviewsContainerView *) NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer _clearScrollView];
+    [NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer release];
+    [(_NSScrollViewFloatingSubviewsContainerView *) NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer _clearScrollView];
+    [NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer release];
     [NS_EXTRA(NSScrollView, self)->_horizontalRuler release];
     [NS_EXTRA(NSScrollView, self)->_verticalRuler release];
     [NS_EXTRA(NSScrollView, self)->_backgroundColor release];
+    [NS_EXTRA(NSScrollView, self)->_findBarView release];
     NS_EXTRA_FREE(NSScrollView, self);
     [super dealloc];
 }
@@ -981,6 +1112,14 @@ static Class _rulerViewClass = nil;
 
     _clipView = [clipView retain];
     [self addSubview: _clipView];
+    if (NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer != nil)
+        [self addSubview: NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer
+              positioned: NSWindowAbove
+              relativeTo: _clipView];
+    if (NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer != nil)
+        [self addSubview: NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer
+              positioned: NSWindowAbove
+              relativeTo: _clipView];
     [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     [_clipView setAutoresizesSubviews: YES];
     [_clipView setDrawsBackground: NS_EXTRA(NSScrollView, self)->_drawsBackground];
@@ -1268,8 +1407,71 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     [_clipView setContentInsets: insets];
 }
 
+- (NSEdgeInsets) scrollerInsets {
+    return NS_EXTRA(NSScrollView, self)->_scrollerInsets;
+}
+
+- (void) setScrollerInsets: (NSEdgeInsets) insets {
+    if (!isfinite(insets.top) || !isfinite(insets.left) ||
+        !isfinite(insets.bottom) || !isfinite(insets.right))
+        return;
+    NSEdgeInsets current = NS_EXTRA(NSScrollView, self)->_scrollerInsets;
+    if (current.top == insets.top && current.left == insets.left &&
+        current.bottom == insets.bottom && current.right == insets.right)
+        return;
+    NS_EXTRA(NSScrollView, self)->_scrollerInsets = insets;
+    [self tile];
+}
+
 - (void) setAllowsMagnification: (BOOL) value {
     NS_EXTRA(NSScrollView, self)->_allowsMagnification = value;
+}
+
+- (NSView *) findBarView {
+    return NS_EXTRA(NSScrollView, self)->_findBarView;
+}
+
+- (void) setFindBarView: (NSView *) view {
+    NSView *old = NS_EXTRA(NSScrollView, self)->_findBarView;
+
+    if (view == old)
+        return;
+    NS_EXTRA(NSScrollView, self)->_findBarView = [view retain];
+    [old removeFromSuperview];
+    [old release];
+    if (NS_EXTRA(NSScrollView, self)->_findBarVisible && view != nil)
+        [self addSubview: view];
+    [self tile];
+}
+
+- (BOOL) isFindBarVisible {
+    return NS_EXTRA(NSScrollView, self)->_findBarVisible;
+}
+
+- (void) setFindBarVisible: (BOOL) visible {
+    NSView *bar = NS_EXTRA(NSScrollView, self)->_findBarView;
+
+    if (visible == NS_EXTRA(NSScrollView, self)->_findBarVisible)
+        return;
+    NS_EXTRA(NSScrollView, self)->_findBarVisible = visible;
+    if (visible)
+        [self addSubview: bar];
+    else
+        [bar removeFromSuperview];
+    [self tile];
+}
+
+- (NSScrollViewFindBarPosition) findBarPosition {
+    return NS_EXTRA(NSScrollView, self)->_findBarPosition;
+}
+
+- (void) setFindBarPosition: (NSScrollViewFindBarPosition) position {
+    NS_EXTRA(NSScrollView, self)->_findBarPosition = position;
+    [self tile];
+}
+
+- (void) findBarViewDidChangeHeight {
+    [self tile];
 }
 
 - (void) tile {
@@ -1277,6 +1479,9 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
     [self createHeaderAndCornerViewsIfNeeded];
     [self createRulerViewsIfNeeded];
+
+    if (NS_EXTRA(NSScrollView, self)->_findBarVisible)
+        [NS_EXTRA(NSScrollView, self)->_findBarView setFrame: [self findBarFrame]];
 
     frame = [self headerClipViewFrame];
     [_headerClipView setFrame: frame];
@@ -1305,6 +1510,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     if (![self hasHorizontalScroller])
         frame.origin.x = 0;
     [_clipView setBoundsOrigin: frame.origin];
+    [self _updateFloatingSubviewContainers];
 
     [self reflectScrolledClipView: _clipView];
     [_clipView discardCursorRects];
@@ -1381,6 +1587,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
             [_headerClipView setFrame: headerClipRect];
             [_headerClipView setNeedsDisplay: YES];
         }
+        [self _updateFloatingSubviewContainers];
     }
 }
 
@@ -1399,10 +1606,12 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         [self hasHorizontalScroller] && ![_verticalScroller isHidden] && ![_horizontalScroller isHidden])
     {
         NSRect vertical = [_verticalScroller frame], horizontal = [_horizontalScroller frame];
-        NSRect corner = NSMakeRect(NSMinX(vertical), NSMinY(horizontal), NSWidth(vertical), NSHeight(horizontal));
+        if (!NSIsEmptyRect(vertical) && !NSIsEmptyRect(horizontal)) {
+            NSRect corner = NSMakeRect(NSMinX(vertical), NSMinY(horizontal), NSWidth(vertical), NSHeight(horizontal));
 
-        if (NSIntersectsRect(corner, rect))
-            [[self graphicsStyle] drawScrollerCornerInRect: corner flipped: [self isFlipped]];
+            if (NSIntersectsRect(corner, rect))
+                [[self graphicsStyle] drawScrollerCornerInRect: corner flipped: [self isFlipped]];
+        }
     }
 
     switch (NS_EXTRA(NSScrollView, self)->_borderType) {
@@ -1753,11 +1962,89 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         [self _horizontalScroll: _horizontalScroller];
 }
 
+// Floating containers cover the clip view's frame inset by its contentInsets (black-box
+// observation on macOS 26.1, probe X43a), while their bounds origin follows the clip view's
+// bounds origin along the scrolling axis. Test: tests/appkit-scrollview-floating-subview.m
+- (void) _syncFloatingContainer: (NSView *) container forAxis: (NSEventGestureAxis) axis {
+    if (container == nil || _clipView == nil)
+        return;
+    NSRect clipFrame = [_clipView frame];
+    NSRect clipBounds = [_clipView bounds];
+    NSEdgeInsets insets = [_clipView contentInsets];
+    CGFloat top = isfinite(insets.top) ? insets.top : 0;
+    CGFloat left = isfinite(insets.left) ? insets.left : 0;
+    CGFloat bottom = isfinite(insets.bottom) ? insets.bottom : 0;
+    CGFloat right = isfinite(insets.right) ? insets.right : 0;
+    CGFloat width = clipFrame.size.width - left - right;
+    CGFloat height = clipFrame.size.height - top - bottom;
+    if (!(width > 0) || !isfinite(width))
+        width = 0;
+    if (!(height > 0) || !isfinite(height))
+        height = 0;
+    NSRect containerFrame = NSMakeRect(
+            clipFrame.origin.x + left,
+            clipFrame.origin.y + ([self isFlipped] ? top : bottom),
+            width,
+            height);
+    if (!NSEqualRects([container frame], containerFrame))
+        [container setFrame: containerFrame];
+    NSPoint origin = NSZeroPoint;
+    if (axis == NSEventGestureAxisHorizontal)
+        origin.y = clipBounds.origin.y;
+    else if (axis == NSEventGestureAxisVertical)
+        origin.x = clipBounds.origin.x;
+    if (!NSEqualPoints([container bounds].origin, origin))
+        [container setBoundsOrigin: origin];
+}
+
+- (void) _updateFloatingSubviewContainers {
+    [self _syncFloatingContainer: NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer
+                            forAxis: NSEventGestureAxisHorizontal];
+    [self _syncFloatingContainer: NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer
+                            forAxis: NSEventGestureAxisVertical];
+}
+
+// The container of the floating subviews of one axis, or nil while no floating subview was added for it (or for
+// an axis that is neither horizontal nor vertical). A container is made by -addFloatingSubview:forAxis:, not by this
+// lookup.
+// QUIRK: the lookup is a private message that the scroll view answers; subclasses of the scroll view send it.
+// Not documented. Evidence (tier 2, black-box observation of the public API plus respondsToSelector: on macOS
+// 10.14.4 and 26.7.3): the scroll view answers the message, the answer is the superview of a floating subview,
+// and it is nil for an axis nothing floats on and for NSEventGestureAxisNone.
+// Test: tests/appkit-scrollview-floating-subview.m
+- (NSView *) _floatingSubviewsContainerForAxis: (NSEventGestureAxis) axis {
+    if (axis == NSEventGestureAxisHorizontal)
+        return NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer;
+    if (axis == NSEventGestureAxisVertical)
+        return NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer;
+    return nil;
+}
+
+// The container above the clip view that holds the floating subviews of an axis, made when the first one is added.
+- (NSView *) _makeFloatingSubviewsContainerForAxis: (NSEventGestureAxis) axis {
+    NSView **slot = NULL;
+    if (axis == NSEventGestureAxisHorizontal)
+        slot = &NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer;
+    else if (axis == NSEventGestureAxisVertical)
+        slot = &NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer;
+    else
+        return nil;
+
+    if (*slot == nil) {
+        *slot = [[_NSScrollViewFloatingSubviewsContainerView alloc] initWithScrollView: self];
+        [self addSubview: *slot positioned: NSWindowAbove relativeTo: _clipView];
+        [self _syncFloatingContainer: *slot forAxis: axis];
+    }
+    return *slot;
+}
+
 - (void) addFloatingSubview: (NSView *) view forAxis: (NSEventGestureAxis) axis {
-    (void) axis;
     if (view == nil)
         return;
-    [self addSubview: view];
+    NSView *container = [self _makeFloatingSubviewsContainerForAxis: axis];
+    if (container == nil)
+        return;
+    [container addSubview: view];
 }
 
 @end

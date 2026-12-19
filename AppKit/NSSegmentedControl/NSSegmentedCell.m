@@ -176,6 +176,16 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return [[_segments objectAtIndex: segment] isSelected];
 }
 
+// QUIRK: a momentary control draws no selected segment at rest. Evidence: black-box draw on macOS 26.1 (probe X5):
+// momentary with selectedSegment 1 has the unselected fill in all styles and appearances. While pressed, the segment
+// under the pointer that the press began on draws highlighted: inferred, not probed on macOS. isSelected toggles
+// during tracking, so the momentary rule must not depend on it. Test: appkit-segment-momentary-highlight
+- (BOOL) _drawsSegmentSelected: (NSInteger) segment {
+    if (_trackingMode == NSSegmentSwitchTrackingMomentary)
+        return segment == [self _trackingSegment] && segment == _firstTrackingSegmentIndex;
+    return [self isSelectedForSegment: segment];
+}
+
 - (void) setSegmentCount: (NSInteger) count {
     int currentCount = [_segments count];
     if (count == currentCount)
@@ -226,6 +236,21 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 
 - (void) _setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setShowsMenuIndicator: flag];
+}
+
+// QUIRK: not in the public headers or documentation. -setAccessibilityLabel:forSegment: was observed at run time, sent to
+// the cell of the segmented control that a SwiftUI segmented Picker creates (see
+// tests/appkit-segmented-cell-accessibility-label.m); its meaning is inferred from the name. NSSegmentedCell answers it,
+// and its getter -accessibilityLabelForSegment:, on macOS 26.7.3 and 10.14.4 (class method lists, tier 2). The label is
+// only stored, per segment; nothing reads it for accessibility yet. A segment without a label answers nil, as on
+// 10.14.4 (macOS 26.7.3 answers the segment's visible label then, and an index out of range raises nothing there; 10.14.4
+// crashes for it); the older behaviour is followed.
+- (void) setAccessibilityLabel: (NSString *) label forSegment: (NSInteger) segment {
+    [[_segments objectAtIndex: segment] setAccessibilityLabel: label];
+}
+
+- (NSString *) accessibilityLabelForSegment: (NSInteger) segment {
+    return [[_segments objectAtIndex: segment] accessibilityLabel];
 }
 
 - (void) setToolTip: (NSString *) string forSegment: (NSInteger) segment {
@@ -301,7 +326,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     [cell setControlSize: [self controlSize]];
     [cell setFont: [self _aquaFont]];
 
-    [cell setHighlighted: [segment isSelected]];
+    [cell setHighlighted: [self _drawsSegmentSelected: idx]];
 
     // The control is enabled/disabled as a whole
     [cell setEnabled: [self isEnabled]];
@@ -514,7 +539,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     for (i = 0; i < count; i++) {
         NSRect segmentFrame = NSMakeRect(x, NSMinY(strip), widths[i], NSHeight(strip));
 
-        if ([self isSelectedForSegment: i]) {
+        if ([self _drawsSegmentSelected: i]) {
             selected = i;
             [style drawSelectedTabInRect: segmentFrame stripRect: strip active: active];
         }
@@ -923,6 +948,8 @@ static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
               ofView: (NSView *) controlView
         untilMouseUp: (BOOL) flag
 {
+    if (!NSIsEmptyRect(cellFrame))
+        _lastDrawRect = cellFrame;
     NSPoint startPoint = [event locationInWindow];
     NSInteger segmentUnderMouse =
             [self _segmentForPoint: [controlView convertPoint: startPoint

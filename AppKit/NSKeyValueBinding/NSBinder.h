@@ -81,6 +81,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) continuouslyUpdatesValue;
 - (id) multipleValuesPlaceholder;
 - (id) noSelectionPlaceholder;
+- (id) notApplicablePlaceholder;
 - (id) nullPlaceholder;
 - (id) transformedObject: (id) object;
 - (id) reverseTransformedObject: (id) object;

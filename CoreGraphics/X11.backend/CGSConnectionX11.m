@@ -35,7 +35,9 @@
 #import <Foundation/NSString.h>
 #include <stdlib.h>
 #include <time.h>
+#if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
+#endif
 #include <poll.h>
 #include <pthread.h>
 #import <X11/Xutil.h>
@@ -119,7 +121,8 @@ static int ignoreBadWindowWhileOrdering(Display* display, XErrorEvent* errorEven
 // Runs requests about a window that can be destroyed at any moment. A request that has no reply (XSelectInput) is
 // answered by an error only when the server gets to it, so those are followed by a round trip before the handler is
 // put back; the requests that have a reply (property reads) get their error back as they return.
-static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, void (^requests)(void))
+static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, void (*requests)(void* context),
+	void* context)
 {
 	if (requestsWithoutReply)
 		XSync(display, False);
@@ -127,7 +130,7 @@ static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, vo
 	previousOrderingErrorHandler = previousHandler;
 	@try
 	{
-		requests();
+		requests(context);
 		if (requestsWithoutReply)
 			XSync(display, False);
 	}
@@ -138,12 +141,56 @@ static void withBadWindowIgnored(Display* display, BOOL requestsWithoutReply, vo
 	}
 }
 
+struct WindowOwnerQuery {
+	Display* display;
+	Window window;
+	pid_t owner;
+};
+
+static void queryWindowOwner(void* context)
+{
+	struct WindowOwnerQuery* query = (struct WindowOwnerQuery*) context;
+	query->owner = X11WindowOwnerPID(query->display, query->window);
+}
+
 // The process that owns a window of any client (0 when unknown, also when the window is gone).
 static pid_t ownerOfWindow(Display* display, Window window)
 {
-	__block pid_t owner = 0;
-	withBadWindowIgnored(display, NO, ^{ owner = X11WindowOwnerPID(display, window); });
-	return owner;
+	struct WindowOwnerQuery query = { display, window, 0 };
+	withBadWindowIgnored(display, NO, queryWindowOwner, &query);
+	return query.owner;
+}
+
+struct OcclusionWatchChange {
+	Display* display;
+	Window previouslyWatched;
+	BOOL previousIsOurs;
+	Window active;
+	BOOL activeIsOurs;
+};
+
+static void changeOcclusionWatch(void* context)
+{
+	struct OcclusionWatchChange* change = (struct OcclusionWatchChange*) context;
+	X11OcclusionStopWatching(change->display, change->previouslyWatched, change->previousIsOurs);
+	if (change->active != None && !change->activeIsOurs)
+		XSelectInput(change->display, change->active, StructureNotifyMask | PropertyChangeMask);
+}
+
+struct OcclusionCoverQuery {
+	Display* display;
+	Window window;
+	X11FullscreenRect info;
+	bool fullscreen;
+	bool opaque;
+	BOOL known;
+};
+
+static void queryOcclusionCover(void* context)
+{
+	struct OcclusionCoverQuery* query = (struct OcclusionCoverQuery*) context;
+	query->known = X11OcclusionCoverInfo(query->display, query->window, &query->info, &query->fullscreen,
+		&query->opaque);
 }
 
 static void socketCallback(CFSocketRef s, CFSocketCallBackType type, CFDataRef address,
@@ -703,18 +750,20 @@ static double windowOpacity(Display* display, Window window)
 			number = (NSInteger) client;
 
 		NSMutableDictionary* description = [NSMutableDictionary dictionary];
-		description[(NSString*) kCGWindowNumber] = @(number);
-		description[(NSString*) kCGWindowOwnerPID] = @(owner);
-		description[(NSString*) kCGWindowLayer] = @(attributes.override_redirect ? kCGPopUpMenuWindowLevel : kCGNormalWindowLevel);
-		description[(NSString*) kCGWindowAlpha] = @(windowOpacity(_display, client));
-		description[(NSString*) kCGWindowIsOnscreen] = @(attributes.map_state == IsViewable);
-		description[(NSString*) kCGWindowStoreType] = @(kCGBackingStoreBuffered);
+		[description setObject: [NSNumber numberWithInteger: number] forKey: (NSString*) kCGWindowNumber];
+		[description setObject: [NSNumber numberWithInt: owner] forKey: (NSString*) kCGWindowOwnerPID];
+		[description setObject: [NSNumber numberWithInt: attributes.override_redirect ? kCGPopUpMenuWindowLevel : kCGNormalWindowLevel]
+			forKey: (NSString*) kCGWindowLayer];
+		[description setObject: [NSNumber numberWithDouble: windowOpacity(_display, client)] forKey: (NSString*) kCGWindowAlpha];
+		[description setObject: [NSNumber numberWithBool: attributes.map_state == IsViewable] forKey: (NSString*) kCGWindowIsOnscreen];
+		[description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered] forKey: (NSString*) kCGWindowStoreType];
 		// Capturing windows is not supported, so no window can be read.
-		description[(NSString*) kCGWindowSharingState] = @(kCGWindowSharingNone);
-		description[(NSString*) kCGWindowMemoryUsage] = @((long long) attributes.width * attributes.height * 4);
+		[description setObject: [NSNumber numberWithInt: kCGWindowSharingNone] forKey: (NSString*) kCGWindowSharingState];
+		[description setObject: [NSNumber numberWithLongLong: (long long) attributes.width * attributes.height * 4]
+			forKey: (NSString*) kCGWindowMemoryUsage];
 		if (boundsDictionary != NULL)
 		{
-			description[(NSString*) kCGWindowBounds] = (NSDictionary*) boundsDictionary;
+			[description setObject: (NSDictionary*) boundsDictionary forKey: (NSString*) kCGWindowBounds];
 			CFRelease(boundsDictionary);
 		}
 
@@ -722,7 +771,7 @@ static double windowOpacity(Display* display, Window window)
 		if (XGetClassHint(_display, client, &classHint))
 		{
 			if (classHint.res_class != NULL)
-				description[(NSString*) kCGWindowOwnerName] = [NSString stringWithUTF8String: classHint.res_class];
+				[description setObject: [NSString stringWithUTF8String: classHint.res_class] forKey: (NSString*) kCGWindowOwnerName];
 			XFree(classHint.res_name);
 			XFree(classHint.res_class);
 		}
@@ -734,7 +783,7 @@ static double windowOpacity(Display* display, Window window)
 		{
 			NSString* title = copyWindowTitle(_display, client);
 			if (title != nil)
-				description[(NSString*) kCGWindowName] = title;
+				[description setObject: title forKey: (NSString*) kCGWindowName];
 			[title release];
 		}
 
@@ -962,6 +1011,8 @@ static uint64_t inputStateClock(void)
 
 static pthread_mutex_t g_inputStateLock = PTHREAD_MUTEX_INITIALIZER;
 static char g_keymap[32];
+// The keys of g_keymap by Carbon key code (the map of addKeysDownToBitmap:), made when the keymap is.
+static uint8_t g_carbonKeymap[32];
 static uint64_t g_keymapTime;
 static unsigned int g_pointerMask;
 static uint64_t g_pointerTime;
@@ -977,15 +1028,36 @@ static BOOL g_pointerValid;
 		return NO;
 
 	pthread_mutex_lock(&g_inputStateLock);
-	const uint64_t now = inputStateClock();
-	if (g_keymapTime == 0 || now - g_keymapTime >= kInputStateMaxAgeNanoseconds)
-	{
-		XQueryKeymap(_display, g_keymap);
-		g_keymapTime = inputStateClock();
-	}
+	[self refreshKeymapLocked: inputStateClock()];
 	BOOL down = (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0;
 	pthread_mutex_unlock(&g_inputStateLock);
 	return down;
+}
+
+// Takes the keymap from the server when the one in hand is too old (g_inputStateLock held).
+-(void) refreshKeymapLocked:(uint64_t)now
+{
+	if (g_keymapTime != 0 && now - g_keymapTime < kInputStateMaxAgeNanoseconds)
+		return;
+	XQueryKeymap(_display, g_keymap);
+	memset(g_carbonKeymap, 0, sizeof(g_carbonKeymap));
+	for (unsigned int code = 0; code < sizeof(carbonToX11) / sizeof(carbonToX11[0]); code++)
+	{
+		const int x11KeyCode = carbonToX11[code];
+
+		if (x11KeyCode != 0 && (g_keymap[x11KeyCode / 8] & (1 << (x11KeyCode % 8))) != 0 && code < 256)
+			g_carbonKeymap[code >> 3] |= (uint8_t) (1 << (code & 7));
+	}
+	g_keymapTime = inputStateClock();
+}
+
+-(void) addKeysDownToBitmap:(uint8_t*)bitmap
+{
+	pthread_mutex_lock(&g_inputStateLock);
+	[self refreshKeymapLocked: inputStateClock()];
+	for (int i = 0; i < 32; i++)
+		bitmap[i] |= g_carbonKeymap[i];
+	pthread_mutex_unlock(&g_inputStateLock);
 }
 
 -(BOOL) isMouseButtonDown:(CGMouseButton)button
@@ -1035,13 +1107,13 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 {
 	NSArray<NSNumber*>* active = rootWindowList(_display, "_NET_ACTIVE_WINDOW");
 
-	if ([active count] == 0 || [active[0] unsignedLongValue] == None)
+	if ([active count] == 0 || [[active objectAtIndex: 0] unsignedLongValue] == None)
 		return;
-	BOOL ours = ownerOfWindow(_display, (Window) [active[0] unsignedLongValue]) == getpid();
+	BOOL ours = ownerOfWindow(_display, (Window) [[active objectAtIndex: 0] unsignedLongValue]) == getpid();
 	_CGSNativeFocusReport(ours);
 	// The application is no longer active when the focus is not in one of its toplevel windows (a
 	// display overlay window of the process is not one).
-	if ([self _toplevelForNativeWindow: (Window) [active[0] unsignedLongValue]] == nil)
+	if ([self _toplevelForNativeWindow: (Window) [[active objectAtIndex: 0] unsignedLongValue]] == nil)
 	{
 		id observer = [CGSConnection nativeObserver];
 		if ([observer respondsToSelector: @selector(nativeConnectionFocusMovedToAnotherClient)])
@@ -1304,7 +1376,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 					break;
 				w = parent;
 			}
-			byTopLevel[@((unsigned long) w)] = window;
+			[byTopLevel setObject: window forKey: [NSNumber numberWithUnsignedLong: (unsigned long) w]];
 		}
 
 		Window rootRet, parent, *children = NULL;
@@ -1313,9 +1385,9 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		{
 			for (unsigned int i = count; i > 0; i--)
 			{
-				CGSWindowX11* window = byTopLevel[@((unsigned long) children[i - 1])];
+				CGSWindowX11* window = [byTopLevel objectForKey: [NSNumber numberWithUnsignedLong: (unsigned long) children[i - 1]]];
 				if (window != nil)
-					[result addObject: @(window.windowId)];
+					[result addObject: [NSNumber numberWithUnsignedInt: window.windowId]];
 			}
 			if (children)
 				XFree(children);
@@ -1497,11 +1569,8 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		BOOL previousIsOurs = [self _cgsWindowForNativeWindow: previouslyWatched] != nil;
 		BOOL activeIsOurs = [self _cgsWindowForNativeWindow: active] != nil;
 		_occlusionWatchWindow = active;
-		withBadWindowIgnored(_display, YES, ^{
-			X11OcclusionStopWatching(_display, previouslyWatched, previousIsOurs);
-			if (active != None && !activeIsOurs)
-				XSelectInput(_display, active, StructureNotifyMask | PropertyChangeMask);
-		});
+		struct OcclusionWatchChange change = { _display, previouslyWatched, previousIsOurs, active, activeIsOurs };
+		withBadWindowIgnored(_display, YES, changeOcclusionWatch, &change);
 	}
 
 	X11FullscreenRect cover = {0};
@@ -1512,19 +1581,15 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	{
 		if (!_occlusionCoverValid)
 		{
-			__block X11FullscreenRect info = {0};
-			__block bool fullscreen = false, opaque = false;
-			__block BOOL known = NO;
-			withBadWindowIgnored(_display, NO, ^{
-				known = X11OcclusionCoverInfo(_display, active, &info, &fullscreen, &opaque);
-			});
-			_occlusionCoverOK = known;
-			_occlusionCoverX = info.x;
-			_occlusionCoverY = info.y;
-			_occlusionCoverWidth = info.width;
-			_occlusionCoverHeight = info.height;
-			_occlusionCoverFullscreen = fullscreen;
-			_occlusionCoverOpaque = opaque;
+			struct OcclusionCoverQuery query = { _display, active };
+			withBadWindowIgnored(_display, NO, queryOcclusionCover, &query);
+			_occlusionCoverOK = query.known;
+			_occlusionCoverX = query.info.x;
+			_occlusionCoverY = query.info.y;
+			_occlusionCoverWidth = query.info.width;
+			_occlusionCoverHeight = query.info.height;
+			_occlusionCoverFullscreen = query.fullscreen;
+			_occlusionCoverOpaque = query.opaque;
 			_occlusionCoverValid = YES;
 		}
 		cover = (X11FullscreenRect){_occlusionCoverX, _occlusionCoverY, _occlusionCoverWidth, _occlusionCoverHeight};
@@ -1561,7 +1626,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 // A hot key reports while it is enabled and hot keys are not switched off
 -(BOOL) _hotKeyIsActive:(X11HotKeyEntry*)entry
 {
-	return entry->enabled && _hotKeyOperatingMode == 0;
+	return entry->enabled && atomic_load(&_hotKeyOperatingMode) == 0;
 }
 
 // Makes the grabs on the X server those of the active hot keys. Returns NO if a grab was
@@ -1827,6 +1892,11 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 	if (_processingEvents || !pthread_main_np())
 		return;
 	[self processPendingEvents];
+	// The server sends key releases to the window with the keyboard focus only: a key let go while another
+	// program had the focus is still down for the events the process has seen. The keyboard map is the truth.
+	uint8_t down[32] = { 0 };
+	[self addKeysDownToBitmap: down];
+	_CGSEventStreamSyncKeys(down);
 }
 
 +(int) nativeConnectionKind
@@ -1869,14 +1939,14 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 	if (mi->hTotal && mi->vTotal)
 		rate = (double) mi->dotClock / ((double) mi->hTotal * (double) mi->vTotal);
 
-	return @{
-		@"Width": @((unsigned) lround(mi->width / scale)),
-		@"Height": @((unsigned) lround(mi->height / scale)),
-		@"Depth": @(depth),
-		@"RefreshRate": @(rate),
-		@"PixelWidth": @(mi->width),
-		@"PixelHeight": @(mi->height),
-	};
+	return [NSDictionary dictionaryWithObjectsAndKeys:
+		[NSNumber numberWithUnsignedInt: (unsigned) lround(mi->width / scale)], @"Width",
+		[NSNumber numberWithUnsignedInt: (unsigned) lround(mi->height / scale)], @"Height",
+		[NSNumber numberWithInt: depth], @"Depth",
+		[NSNumber numberWithDouble: rate], @"RefreshRate",
+		[NSNumber numberWithUnsignedInt: mi->width], @"PixelWidth",
+		[NSNumber numberWithUnsignedInt: mi->height], @"PixelHeight",
+		nil];
 }
 
 // A display without RandR, or an X server that lists no output: the root window stands in for
@@ -1891,15 +1961,15 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 	cgScreen.backingScale = scale;
 	cgScreen.nativeFrame = CGRectMake(0, 0, width, height);
 	cgScreen.hasNativeFrame = YES;
-	cgScreen.modes = @[ @{
-		@"Width": @((unsigned) lround(width / scale)),
-		@"Height": @((unsigned) lround(height / scale)),
-		@"Depth": @(DefaultDepthOfScreen(screen)),
-		@"PixelWidth": @(width),
-		@"PixelHeight": @(height),
-	} ];
+	cgScreen.modes = [NSArray arrayWithObject: [NSDictionary dictionaryWithObjectsAndKeys:
+		[NSNumber numberWithUnsignedInt: (unsigned) lround(width / scale)], @"Width",
+		[NSNumber numberWithUnsignedInt: (unsigned) lround(height / scale)], @"Height",
+		[NSNumber numberWithInt: DefaultDepthOfScreen(screen)], @"Depth",
+		[NSNumber numberWithInt: width], @"PixelWidth",
+		[NSNumber numberWithInt: height], @"PixelHeight",
+		nil]];
 	cgScreen.currentMode = 0;
-	return @[ cgScreen ];
+	return [NSArray arrayWithObject: cgScreen];
 }
 
 // The active outputs, the main one first (X11Monitors.h picks it), each described in CoreGraphics' global
@@ -1909,16 +1979,18 @@ static NSDictionary* modeInfoToDictionary(const XRRModeInfo* mi, int depth, CGFl
 {
 	CGFloat scale = backingScaleFactor();
 	int count = 0, primary = -1;
-	X11Monitor* monitors = X11MonitorsCopy(_display, &count, &primary);
-	if (monitors == NULL || count == 0 || primary < 0)
+	XRRScreenResources* resources = NULL;
+	X11Monitor* monitors = X11MonitorsCopyWithResources(_display, &count, &primary, &resources);
+	if (monitors == NULL || count == 0 || primary < 0 || resources == NULL)
 	{
 		free(monitors);
+		if (resources != NULL)
+			XRRFreeScreenResources(resources);
 		return [self _rootScreenWithScale: scale];
 	}
 
 	int* order = calloc((size_t) count, sizeof *order);
-	XRRScreenResources* resources = XRRGetScreenResourcesCurrent(_display, DefaultRootWindow(_display));
-	if (order == NULL || resources == NULL)
+	if (order == NULL)
 	{
 		free(order);
 		free(monitors);
@@ -2423,7 +2495,7 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name)
 		data != NULL && type == XA_WINDOW && format == 32)
 	{
 		for (unsigned long i = 0; i < count; i++)
-			[result addObject: @(((unsigned long*) data)[i])];
+			[result addObject: [NSNumber numberWithUnsignedLong: ((unsigned long*) data)[i]]];
 	}
 	if (data != NULL)
 		XFree(data);
@@ -2540,8 +2612,8 @@ static Time currentServerTime(Display* display)
 	// root window (None when there is none, or without a window manager that supports it).
 	NSArray<NSNumber*>* active = rootWindowList(display, "_NET_ACTIVE_WINDOW");
 	pid_t owner = 0;
-	if ([active count] > 0 && [active[0] unsignedLongValue] != None)
-		owner = ownerOfWindow(display, (Window) [active[0] unsignedLongValue]);
+	if ([active count] > 0 && [[active objectAtIndex: 0] unsignedLongValue] != None)
+		owner = ownerOfWindow(display, (Window) [[active objectAtIndex: 0] unsignedLongValue]);
 	if (shared == nil)
 		XCloseDisplay(display);
 	[shared release];

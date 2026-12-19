@@ -54,6 +54,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                object: (NSManagedObject *) object;
 - (id) representedObject;
 - (NSString *) entityName;
+- (NSPredicate *) fetchPredicate;
 - (NSEntityDescription *) entity;
 - (NSManagedObjectContext *) managedObjectContext;
 - (void) setManagedObjectContext: (NSManagedObjectContext *) context;

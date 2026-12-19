@@ -76,6 +76,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
         NSInteger _dropChildIndex;
         NSMutableArray *_retainedItems;     // the items the data source returned, kept alive while stronglyReferencesItems
         BOOL _doesNotRetainItems;           // stronglyReferencesItems is NO (the default is YES, so the flag is inverted)
+        BOOL _reloadForgetsUnseenItems;     // a reload is pending: its load keeps no expansion state of items it does not see
     NS_EXTRA_IVARS_END(NSOutlineView)
 }
 
@@ -86,6 +87,8 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
 - (nullable id) parentForItem: (nullable id) item;
 
 - (BOOL) isExpandable: (nullable id) item;
+- (NSInteger) numberOfChildrenOfItem: (nullable id) item;
+- (nullable id) child: (NSInteger) index ofItem: (nullable id) item;
 - (NSInteger) levelForItem: (nullable id) item;
 - (NSInteger) levelForRow: (NSInteger) row;
 - (BOOL) isItemExpanded: (nullable id) item;
@@ -171,6 +174,9 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
         willDisplayCell: (id) cell
          forTableColumn: (nullable NSTableColumn *) tableColumn
                    item: (id) item;
+- (nullable NSCell *) outlineView: (NSOutlineView *) outlineView
+        dataCellForTableColumn: (nullable NSTableColumn *) tableColumn
+                          item: (id) item;
 - (void) outlineView: (NSOutlineView *) outlineView
         willDisplayOutlineCell: (id) cell
                 forTableColumn: (nullable NSTableColumn *) tableColumn
@@ -183,6 +189,7 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
                              item: (id) item;
 - (BOOL) outlineView: (NSOutlineView *) outlineView isGroupItem: (id) item;
 - (BOOL) outlineView: (NSOutlineView *) outlineView shouldShowOutlineCellForItem: (id) item;
+- (CGFloat) outlineView: (NSOutlineView *) outlineView heightOfRowByItem: (id) item;
 @end
 
 @interface NSObject (NSOutlineView_notifications)

@@ -65,8 +65,12 @@ int main(void) {
         expect(!validate(view, @selector(paste:)), "paste is disabled in a read-only view");
         expect(validate(view, @selector(copy:)), "copy stays enabled in a read-only view");
 
+        // Observed on macOS 26.1 (mac probe p32-selectall-validation.m, section 1): an empty selectable view enables select all,
+        // an unselectable one disables it.
         [view setString: @""];
-        expect(!validate(view, @selector(selectAll:)), "select all is disabled without text");
+        expect(validate(view, @selector(selectAll:)), "select all is enabled without text");
+        [view setSelectable: NO];
+        expect(!validate(view, @selector(selectAll:)), "select all is disabled in a view that is not selectable");
         [view release];
     }
     printf("text view selection commands: %s\n", failures ? "FAIL" : "PASS");

@@ -343,9 +343,11 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 - (CIContext *) CIContext {
+#ifndef __ppc__ // CoreImage has no ppc slice (yet)
     if (NS_EXTRA(NSGraphicsContext, self)->_ciContext == nil)
         NS_EXTRA(NSGraphicsContext, self)->_ciContext = [[CIContext contextWithCGContext: NS_EXTRA(NSGraphicsContext, self)->_graphicsPort
                                               options: nil] retain];
+#endif /* __ppc__ */
 
     return NS_EXTRA(NSGraphicsContext, self)->_ciContext;
 }

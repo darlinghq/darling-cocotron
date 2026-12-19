@@ -46,6 +46,10 @@ static NSString *substituteFamilyName(NSString *name) {
     return family;
 }
 
+static NSInteger compareDistances(id a, id b, void *context) {
+    return [[a objectForKey: @"distance"] compare: [b objectForKey: @"distance"]];
+}
+
 static NSArray *typefacesFromDescriptors(NSArray *descriptors) {
     NSMutableArray *faces = [NSMutableArray array];
     for (id descriptor in descriptors) {
@@ -61,15 +65,8 @@ static NSArray *typefacesFromDescriptors(NSArray *descriptors) {
         if (name == nil)
             continue;
 
-        NSFontTraitMask traits = 0;
-        if (symbolic & kCTFontTraitItalic)
-            traits |= NSItalicFontMask;
-        if (symbolic & kCTFontTraitBold)
-            traits |= NSBoldFontMask;
-        if (symbolic & kCTFontTraitCondensed)
-            traits |= NSNarrowFontMask;
-        if (symbolic & kCTFontTraitExpanded)
-            traits |= NSExpandedFontMask;
+        NSFontTraitMask traits =
+                [NSFontFamily _traitsForCoreTextSymbolicTraits: symbolic];
 
         // Faces nearest to regular (or bold) weight and normal width come first, then
         // regular, italic, bold, bold italic: -typefaceWithTraits: takes the first face
@@ -89,9 +86,7 @@ static NSArray *typefacesFromDescriptors(NSArray *descriptors) {
                 face, @"face", [NSNumber numberWithLong: distance], @"distance", nil]];
         [face release];
     }
-    [faces sortUsingComparator: ^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        return [[a objectForKey: @"distance"] compare: [b objectForKey: @"distance"]];
-    }];
+    [faces sortUsingFunction: compareDistances context: NULL];
     NSMutableArray *result = [NSMutableArray array];
     for (NSDictionary *entry in faces)
         [result addObject: [entry objectForKey: @"face"]];
@@ -117,7 +112,7 @@ static NSArray *typefacesForFamilyName(NSString *name) {
         return faces;
     NSString *substitute = substituteFamilyName(name);
     if (substitute == nil)
-        return @[];
+        return [NSArray array];
     return typefacesOfInstalledFamily(substitute);
 }
 
@@ -139,6 +134,30 @@ static NSMutableDictionary *familyByTypefaceName = nil;
 
         return sharedList;
     }
+}
+
++ (NSFontTraitMask) _traitsForCoreTextSymbolicTraits: (uint32_t) symbolic {
+    NSFontTraitMask traits = 0;
+    if (symbolic & kCTFontTraitItalic)
+        traits |= NSItalicFontMask;
+    if (symbolic & kCTFontTraitBold)
+        traits |= NSBoldFontMask;
+    if (symbolic & kCTFontTraitCondensed)
+        traits |= NSNarrowFontMask;
+    if (symbolic & kCTFontTraitExpanded)
+        traits |= NSExpandedFontMask;
+    if (symbolic & kCTFontTraitMonoSpace)
+        traits |= NSFixedPitchFontMask;
+    return traits;
+}
+
++ (NSFontTraitMask) _traitsOfFont: (NSFont *) font typeface: (NSFontTypeface *) typeface {
+    if (typeface != nil)
+        return [typeface traits];
+    if (font == nil)
+        return 0;
+
+    return [self _traitsForCoreTextSymbolicTraits: CTFontGetSymbolicTraits((CTFontRef) font)];
 }
 
 + (NSArray *) allFontFamilyNames {
@@ -312,7 +331,7 @@ static NSMutableDictionary *familyByTypefaceName = nil;
         return nil;
 
     NSFontFamily *family =
-            [self fontFamilyWithName: [familyAndStyle objectAtIndex: 0]];
+            [self installedFontFamilyWithName: [familyAndStyle objectAtIndex: 0]];
 
     if ([family typefaceWithName: name] == nil)
         return nil;

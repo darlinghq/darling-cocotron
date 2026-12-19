@@ -50,21 +50,23 @@ int main(void)
         expect(childrenMatchItems(split), @"items' controllers are the children");
         expect(listController.parentViewController == split, @"item controller parent");
 
-        NSSplitView *splitView = (NSSplitView *)split.view;
-        expect(splitView == split.splitView, @"the view is the split view");
-        expect([splitView.subviews isEqual:(@[ sidebarController.view, listController.view, detailController.view ])],
-               @"loading the view adds item views in order");
+        (void)split.view;
+        NSSplitView *splitView = split.splitView;
+        expect(splitView.superview == split.view, @"the split view is inside the controller's view");
+        expect([splitView.subviews isEqual:(@[ sidebarController.view.superview, listController.view.superview, detailController.view.superview ])],
+               @"loading the view adds the wrappers of the item views in order");
 
         [split removeSplitViewItem:list];
         expect([split.splitViewItems isEqual:(@[ sidebar, detail ])], @"removeSplitViewItem:");
         expect(childrenMatchItems(split) && listController.parentViewController == nil, @"removal detaches the child");
-        expect(listController.view.superview == nil, @"removal removes the view");
+        expect(listController.view.superview != nil && listController.view.superview.superview == nil,
+               @"removal takes the wrapper out of the split view, and the view stays in its wrapper");
 
         NSViewController *extra = controllerWithView();
         [split insertChildViewController:extra atIndex:1];
         NSSplitViewItem *extraItem = [split splitViewItemForViewController:extra];
         expect(extraItem != nil && [split.splitViewItems indexOfObject:extraItem] == 1, @"adding a child creates an item");
-        expect([splitView.subviews isEqual:(@[ sidebarController.view, extra.view, detailController.view ])],
+        expect([splitView.subviews isEqual:(@[ sidebarController.view.superview, extra.view.superview, detailController.view.superview ])],
                @"a child added after loading is inserted in place");
 
         [extra removeFromParentViewController];
@@ -72,7 +74,7 @@ int main(void)
 
         split.splitViewItems = @[ detail ];
         expect(childrenMatchItems(split) && sidebarController.parentViewController == nil, @"setSplitViewItems: syncs children");
-        expect([splitView.subviews isEqual:(@[ detailController.view ])], @"setSplitViewItems: syncs subviews");
+        expect([splitView.subviews isEqual:(@[ detailController.view.superview ])], @"setSplitViewItems: syncs subviews");
 
         BOOL raised = NO;
         @try

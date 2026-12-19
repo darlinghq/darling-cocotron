@@ -29,6 +29,11 @@ static const NSTouchBarItemPriority NSTouchBarItemPriorityHigh = 1000;
 static const NSTouchBarItemPriority NSTouchBarItemPriorityNormal = 0;
 static const NSTouchBarItemPriority NSTouchBarItemPriorityLow = -1000;
 
+typedef CGFloat NSSliderAccessoryWidth NS_TYPED_EXTENSIBLE_ENUM;
+
+APPKIT_EXPORT const NSSliderAccessoryWidth NSSliderAccessoryWidthDefault;
+APPKIT_EXPORT const NSSliderAccessoryWidth NSSliderAccessoryWidthWide;
+
 APPKIT_EXPORT NSTouchBarItemIdentifier const
         NSTouchBarItemIdentifierFixedSpaceLarge;
 APPKIT_EXPORT NSTouchBarItemIdentifier const
@@ -44,10 +49,14 @@ APPKIT_EXPORT NSTouchBarItemIdentifier const
 
 @interface NSTouchBarItem : NSObject <NSCoding> {
     NSTouchBarItemIdentifier _identifier;
-    NS_LEGACY_IVAR_PAD(_NSTouchBarItemReserved, 28)
+    NS_LEGACY_IVAR_PAD(_NSTouchBarItemReserved, 24)
+    NS_EXTRA_IVARS_BEGIN(NSTouchBarItem)
+        NSTouchBarItemPriority _visibilityPriority;
+    NS_EXTRA_IVARS_END(NSTouchBarItem)
 }
 
 - (instancetype) initWithIdentifier: (NSTouchBarItemIdentifier) identifier;
 @property(readonly, copy) NSTouchBarItemIdentifier identifier;
+@property NSTouchBarItemPriority visibilityPriority;
 
 @end

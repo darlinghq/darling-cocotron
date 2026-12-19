@@ -25,12 +25,19 @@
 // ignored, and every implemented method keeps its real signature.
 __attribute__((visibility("hidden"))) void NSStubLogUnimplementedOnce(Class cls, SEL selector);
 
+// Signature with an object result and one object argument per colon of the selector, so the
+// forwarding machinery accepts messages that pass arguments and a nil result reads back as zero.
+// Floating-point and struct results are not described correctly: a caller expecting one gets zero or garbage.
+__attribute__((visibility("hidden"))) NSMethodSignature *NSStubSignatureForSelector(SEL selector);
+
 #define NS_STUB_FORWARDING                                                      \
     -(NSMethodSignature *) methodSignatureForSelector : (SEL) selector {        \
         NSMethodSignature *signature = [super methodSignatureForSelector: selector]; \
         return signature != nil ? signature                                     \
-                                : [NSMethodSignature signatureWithObjCTypes: "v@:"]; \
+                                : NSStubSignatureForSelector(selector);          \
     }                                                                           \
     -(void) forwardInvocation : (NSInvocation *) invocation {                   \
         NSStubLogUnimplementedOnce([self class], [invocation selector]);        \
+        void *nilResult = NULL;                                                 \
+        [invocation setReturnValue: &nilResult];                                \
     }

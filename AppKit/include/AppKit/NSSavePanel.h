@@ -87,9 +87,13 @@ enum {
 - (nullable NSURL *) URL;
 - (NSString *) filename;
 
+#if __BLOCKS__
 - (void) beginWithCompletionHandler: (void (^)(NSModalResponse result)) handler;
+#endif /* __BLOCKS__ */
+#if __BLOCKS__
 - (void) beginSheetModalForWindow: (NSWindow *) window
                 completionHandler: (void (^)(NSModalResponse result)) handler;
+#endif /* __BLOCKS__ */
 
 - (NSModalResponse) runModalForDirectory: (nullable NSString *) directory
                                     file: (nullable NSString *) file;
@@ -128,7 +132,9 @@ enum {
 - (BOOL) canSelectHiddenExtension;
 
 - (void) cancelOperation: (nullable id) sender;
+#if __BLOCKS__
 - (void) beginWithCompletionHandler: (void (^)(NSModalResponse result)) handler;
+#endif /* __BLOCKS__ */
 
 - (void) beginSheetForDirectory: (nullable NSString *) path
                            file: (nullable NSString *) name

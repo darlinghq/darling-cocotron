@@ -289,7 +289,7 @@ static void testViewsAndControls(NSWindow *window) {
     NSView *floater = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 20, 20)] autorelease];
     [sv addFloatingSubview: floater forAxis: NSEventGestureAxisVertical];
     CHECK([[sv subviews] count] == baseCount + 1);
-    CHECK([floater superview] == sv);
+    CHECK([floater superview] != nil && [[floater superview] superview] == sv);
 
     NSLayoutGuide *guide = [window contentLayoutGuide];
     CHECK(guide != nil && [guide owningView] == [window contentView]);

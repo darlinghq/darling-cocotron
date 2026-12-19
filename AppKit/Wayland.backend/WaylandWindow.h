@@ -33,6 +33,7 @@ typedef enum {
     WaylandSurfaceRoleToplevel,
     WaylandSurfaceRolePopup,
     WaylandSurfaceRoleLayer,
+    WaylandSurfaceRoleSubsurface,
 } WaylandSurfaceRole;
 
 // A top-level window: an xdg_toplevel whose content is Onyx2D's CPU rendering,
@@ -64,13 +65,16 @@ typedef enum {
     struct wl_proxy *_surface;
     // The role of _surface (see -prepareSurfaceForRole:): a wl_surface keeps its role for life.
     WaylandSurfaceRole _surfaceRole;
+    // The window this one is attached to as a subsurface (retained), nil when it is a toplevel of its own.
+    WaylandWindow *_subsurfaceOwner;
+    BOOL _pendingSubsurfaceMoved;
+    BOOL _remappingForRole; // shown again with another kind of role: not a new window that takes the focus
     struct wl_proxy *_xdgSurface;
     struct wl_proxy *_toplevel;
     // The menu bar, when the compositor has wlr-layer-shell: it has this role instead of the xdg ones.
     struct wl_proxy *_layerSurface;
     // org_kde_plasma_surface of the toplevel while it is not an application window (see
     // -updateTaskbarPresence).
-    struct wl_proxy *_plasmaSurface;
     struct wl_proxy *_popup;
     WaylandWindow *_popupParent;
     uint32_t _popupGrabSerial;
@@ -138,7 +142,8 @@ typedef enum {
     BOOL _scaleUpdatePending, _subwindowRedrawPending, _subwindowRedrawNeeded;
     BOOL _clientDecorated, _pendingClientDecorated, _decorationForcedClient;
     int _titlebarKind; // the CGSToplevelTitlebarKind NSWindow asked for
-    BOOL _maximized, _pendingMaximized;
+    BOOL _maximized, _pendingMaximized, _reportForced;
+    NSSize _unmaximizedSize;
     // What the configure being applied said of fullscreen, what the last one applied said (told to the delegate), and the
     // size to go back to. Asking the compositor for fullscreen, the wait for its answer and the state the compositor holds
     // are the window system window's (see -[CGSWindow setToplevelFullscreen:force:]).
@@ -162,6 +167,7 @@ typedef enum {
 - (void) updateSubwindows;
 - (void) scheduleSubwindowRedraw;
 - (void) stackSubwindows;
+- (void) commitParentSurface: (struct wl_proxy *) parentSurface;
 - (BOOL) isInvalidated;
 - (BOOL) isMapped;
 - (BOOL) isFullyTransparent;
@@ -205,6 +211,7 @@ typedef enum {
 - (BOOL) isDecorationPoint: (CGPoint) point;
 // Tells the window system's window where the client-side frame's edges, title bar and buttons are.
 - (void) updateClientDecorationLayout;
+- (NSSize) logicalSurfaceSize;
 
 // Converts a surface-local point (origin top left) to window coordinates.
 - (NSPoint) transformPoint: (CGPoint) surfacePoint;
@@ -258,5 +265,8 @@ typedef enum {
 - (struct wl_proxy *) surfaceFeedback;
 - (struct wl_proxy *) toplevelSession;
 - (void) setToplevelSession: (struct wl_proxy *) proxy;
+// The window's whole surface once it is attached to its owner (declared here so that a CGRect result is known to callers
+// that precede the definition).
+- (CGRect) surfaceRectForAttachment;
 
 @end

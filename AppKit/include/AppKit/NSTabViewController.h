@@ -22,11 +22,8 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSTabView.h>
-#import <AppKit/NSToolbar.h>
 
 @class NSTabViewItem;
-
-NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleSegmentedControlOnTop = 0,
@@ -35,29 +32,23 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
     NSTabViewControllerTabStyleUnspecified = -1,
 };
 
-// Legacy ObjC ABI (i386): instance size must stay Apple's; new state goes to the extra struct.
-@interface NSTabViewController : NSViewController <NSTabViewDelegate, NSToolbarDelegate> {
-    NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 8)
-    NS_EXTRA_IVARS_BEGIN(NSTabViewController)
-        NSTabView *_tabView;
-        NSView *_segmentedControl; // an NSSegmentedControl, in the styles that have one
-        NSToolbar *_toolbar;       // the toolbar of the toolbar style, once the view is in a window
-        NSTabViewControllerTabStyle _tabStyle;
-        NSViewControllerTransitionOptions _transitionOptions;
-        BOOL _transitionOptionsSet;     // the zeroed struct has to read as the default
-        BOOL _titlePropagationDisabled; // likewise
-    NS_EXTRA_IVARS_END(NSTabViewController)
+@interface NSTabViewController : NSViewController <NSTabViewDelegate> {
+    NSTabView *_tabView;
+    NSMutableArray *_tabViewItems;
+    NSTabViewControllerTabStyle _tabStyle;
+    NSViewControllerTransitionOptions _transitionOptions;
+    NSInteger _flags;
+    NS_LEGACY_IVAR_PAD(_NSTabViewControllerReserved, 7)
 }
 
 @property NSTabViewControllerTabStyle tabStyle;
-// The controller's view is a container holding the tab view (which draws no tabs) and, in the segmented control
-// styles, a segmented control. The tab view is made on demand unless one was set; the controller is its delegate.
+// The tab view the controller manages. It is created when asked for and not set: a tab view with no tabs and no
+// border. The controller is the tab view's delegate. The controller's view is a plain view that holds the tab view.
 @property(retain) NSTabView *tabView;
-// Stored only: the switch between two child views is not animated.
 @property NSViewControllerTransitionOptions transitionOptions;
-// When YES (the default) the controller's title follows the selected child's title; setting NO clears the title.
+// Whether the controller's title follows the title of the selected tab's view controller.
 @property BOOL canPropagateSelectedChildViewControllerTitle;
-// Item view controllers are the controller's childViewControllers.
+// Each item's view controller is a child view controller of this controller, in the same order.
 @property(copy) NSArray<NSTabViewItem *> *tabViewItems;
 @property NSInteger selectedTabViewItemIndex;
 
@@ -67,5 +58,3 @@ typedef NS_ENUM(NSInteger, NSTabViewControllerTabStyle) {
 - (nullable NSTabViewItem *) tabViewItemForViewController: (NSViewController *) viewController;
 
 @end
-
-NS_ASSUME_NONNULL_END

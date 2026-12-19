@@ -322,4 +322,7 @@ static NSInteger nextWindowNumber = 1;
     return nil;
 }
 
+- (void) orderSubWindows: (NSArray *) subwindows {
+}
+
 @end

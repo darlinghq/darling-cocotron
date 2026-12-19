@@ -24,7 +24,9 @@
 
 @interface NSColorSampler : NSObject
 
+#if __BLOCKS__
 - (void) showSamplerWithSelectionHandler:
         (void (^)(NSColor *selectedColor)) selectionHandler;
+#endif /* __BLOCKS__ */
 
 @end

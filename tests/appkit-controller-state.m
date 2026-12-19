@@ -62,8 +62,9 @@ int main(void)
 
         controller.preferredContentSize = NSMakeSize(200, 150);
         NSWindow *sized = [NSWindow windowWithContentViewController:controller];
-        expect(NSEqualSizes([sized contentRectForFrameRect:sized.frame].size, NSMakeSize(200, 150)),
-               @"a preferred content size wins over the view's size");
+        // Observed on macOS 26.1: the view's frame sizes the window, not the preferred content size.
+        expect(NSEqualSizes([sized contentRectForFrameRect:sized.frame].size, NSMakeSize(120, 80)),
+               @"the view's size wins over a preferred content size");
 
         window.contentViewController = nil;
         expect(window.contentViewController == nil, @"contentViewController can be cleared");

@@ -37,6 +37,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSString *) preferredFilenameExtension;
 @end
 
+@interface NSSavePanel ()
+- (void) _setFilename: (NSString *) filename;
+- (void) _addNameField;
+- (void) _endWithCode: (NSModalResponse) code;
+@end
+
 @implementation NSSavePanel
 
 @synthesize showsHiddenFiles=_showsHiddenFiles;
@@ -425,7 +431,7 @@ static NSString *extensionForAllowedType(NSString *type) {
         NSString *target = [[path stringByDeletingLastPathComponent]
                 stringByAppendingPathComponent:
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];
-        if (![self _validatePaths: @[ target ]])
+        if (![self _validatePaths: [NSArray arrayWithObject: target]])
             return;
         [self _setFilename: target];
     }
@@ -446,14 +452,18 @@ static NSString *extensionForAllowedType(NSString *type) {
     if (_runsAsSheet) {
         [NSApp endSheet: self returnCode: code];
     } else if (_runsModeless) {
+#if __BLOCKS__
         void (^handler)(NSModalResponse) = _modelessCompletionHandler;
+#endif /* __BLOCKS__ */
         _modelessCompletionHandler = nil;
         _runsModeless = NO;
         [self orderOut: nil];
+#if __BLOCKS__
         if (handler != nil) {
             handler(code);
             [handler release];
         }
+#endif /* __BLOCKS__ */
     } else {
         if ([NSApp modalWindow] == self)
             [NSApp stopModalWithCode: code];
@@ -461,6 +471,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     }
 }
 
+#if __BLOCKS__
 // Presents the panel as a modeless window and returns at once; the handler
 // gets the button the user pressed once the panel is dismissed. A display
 // with its own panels has no modeless form, so it runs them modally.
@@ -486,6 +497,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     [_nameField selectText: self];
     [self makeKeyAndOrderFront: nil];
 }
+#endif /* __BLOCKS__ */
 
 - (void) setNameFieldLabel: (NSString *) label {
 }
@@ -523,6 +535,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     return NO;
 }
 
+#if __BLOCKS__
 - (void) beginSheetModalForWindow: (NSWindow *) window
                 completionHandler: (void (^)(NSModalResponse result)) handler
 {
@@ -551,20 +564,25 @@ static NSString *extensionForAllowedType(NSString *type) {
             didEndSelector: @selector(_sheetDidEnd:returnCode:contextInfo:)
                contextInfo: NULL];
 }
+#endif /* __BLOCKS__ */
 
 - (void) _sheetDidEnd: (NSWindow *) sheet
            returnCode: (NSModalResponse) code
           contextInfo: (void *) info
 {
+#if __BLOCKS__
     void (^handler)(NSModalResponse) = _sheetCompletionHandler;
+#endif /* __BLOCKS__ */
     _sheetCompletionHandler = nil;
     _runsAsSheet = NO;
     [self orderOut: nil];
     [self setStyleMask: _styleMaskBeforeSheet];
+#if __BLOCKS__
     if (handler != nil) {
         handler(code);
         [handler release];
     }
+#endif /* __BLOCKS__ */
 }
 
 - (NSInteger) runModalForDirectory: (NSString *) directory

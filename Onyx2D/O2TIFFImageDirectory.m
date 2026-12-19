@@ -57,8 +57,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (id) initWithData: (NSData *) data;
 
 // Data access methods for libtiff
-- (intptr_t) write: (tdata_t) data size: (intptr_t) size;
-- (intptr_t) read: (tdata_t) data size: (intptr_t) size;
+- (tmsize_t) write: (tdata_t) data size: (tmsize_t) size;
+- (tmsize_t) read: (tdata_t) data size: (tmsize_t) size;
 - (toff_t) seek: (toff_t) offset whence: (int) whence;
 - (int) map: (tdata_t *) data size: (toff_t *) size;
 - (void) unmap: (tdata_t) data size: (toff_t) size;
@@ -89,19 +89,18 @@ static int O2TIFFGetDefaultedUInt16Field(TIFF *tif, uint32 tag, uint16_t *value)
 #define O2TIFFGetDefaultedUInt16Field(tif, tag, value) TIFFGetFieldDefaulted(tif, tag, value)
 #endif
 
-// The callbacks below use intptr_t for libtiff's tmsize_t. The tiffconf.h that
-// the build finds is the one generated for the 64-bit host and fixes tmsize_t
-// (and so tsize_t) at 64 bits, while the libtiff the 32-bit slice links against
-// uses a 32-bit tmsize_t; declaring the callbacks with tsize_t made them read
-// their size argument from the wrong stack slot. intptr_t has the width of
-// tmsize_t in both. They are cast to libtiff's callback types at the call.
-static intptr_t sTIFFWriteProc(thandle_t userData, tdata_t data,
-                               intptr_t size) {
+// The callbacks below take and return libtiff's own tmsize_t, which the libtiff
+// reached through the host bridge has at the width of the host's: 64 bits, also
+// in a 32-bit program, where a 64-bit argument or result takes two words (the
+// high one first on PowerPC). A callback that declared it as intptr_t read
+// the wrong word there. They are cast to libtiff's callback types at the call.
+static tmsize_t sTIFFWriteProc(thandle_t userData, tdata_t data,
+                               tmsize_t size) {
     O2TIFFReader *reader = (O2TIFFReader *) userData;
     return [reader write: data size: size];
 }
 
-static intptr_t sTIFFReadProc(thandle_t userData, tdata_t data, intptr_t size) {
+static tmsize_t sTIFFReadProc(thandle_t userData, tdata_t data, tmsize_t size) {
     O2TIFFReader *reader = (O2TIFFReader *) userData;
     return [reader read: data size: size];
 }
@@ -144,14 +143,14 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
     [super dealloc];
 }
 
-- (intptr_t) write: (tdata_t) data size: (intptr_t) size {
+- (tmsize_t) write: (tdata_t) data size: (tmsize_t) size {
     return 0;
 }
 
-- (intptr_t) read: (tdata_t) data size: (intptr_t) size {
+- (tmsize_t) read: (tdata_t) data size: (tmsize_t) size {
     if (size <= 0 || _currentOffset >= [_data length])
         return 0;
-    intptr_t bytesCount = (intptr_t) MIN((toff_t) size,
+    tmsize_t bytesCount = (tmsize_t) MIN((toff_t) size,
                                          (toff_t) [_data length] - _currentOffset);
     memcpy(data, [_data bytes] + _currentOffset, bytesCount);
     _currentOffset += bytesCount;
@@ -216,6 +215,13 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
                                ELFCALLS_STRIP(sTIFFMapFileProc),
                                ELFCALLS_STRIP(sTIFFUnmapFileProc));
 
+    if (tif == NULL) {
+        // not a TIFF that libtiff can open: nothing to read
+        NSLog(@"Couldn't not open TIFF Image at index %d", directory);
+        TIFFSetWarningHandler(prevHandler);
+        return;
+    }
+
     uint32 width = 0;
     uint32 height = 0;
     TIFFSetDirectory(tif, directory);
@@ -235,6 +241,22 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
                                       storedOrientation, 1) == 0) {
             NSLog(@"Couldn't not decode TIFF Image at index %d", directory);
         }
+#ifdef __BIG_ENDIAN__
+        else {
+            // libtiff packs each pixel in a uint32_t as A, B, G, R from the high
+            // byte down, which is the bytes R, G, B, A in memory on a little-endian
+            // machine; here the bytes are written in that order from the values.
+            uint32_t *words = (uint32_t *) pixelBytes;
+            uint8_t *bytes = (uint8_t *) pixelBytes;
+            for (uint32 i = 0; i < width * height; i++) {
+                uint32_t pixel = words[i];
+                bytes[i * 4] = (uint8_t) TIFFGetR(pixel);
+                bytes[i * 4 + 1] = (uint8_t) TIFFGetG(pixel);
+                bytes[i * 4 + 2] = (uint8_t) TIFFGetB(pixel);
+                bytes[i * 4 + 3] = (uint8_t) TIFFGetA(pixel);
+            }
+        }
+#endif
     } else {
         NSLog(@"Couldn't not read TIFF Image dimensions at index %d",
               directory);

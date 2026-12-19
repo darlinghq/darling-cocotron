@@ -160,18 +160,25 @@ static unsigned short carbonKeyCodeForKeycode(CGSWaylandKeymap *keymap, uint32_t
 }
 
 static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
-    @autoreleasepool {
-        [(CGSWaylandKeyboard *) info repeatKey];
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    [(CGSWaylandKeyboard *) info repeatKey];
+    [pool drain];
 }
 
 @interface CGSWaylandKeyboard ()
 - (void) repeatKey;
+- (void) reportFocusLostIfNoKeyboardFocus;
 @end
 
 @implementation CGSWaylandKeyboard
 
 @synthesize focusSurface = _focus;
+
+// The keyboard focus left a surface and no surface of the process has it by the end of the pass: it went to another client.
+- (void) reportFocusLostIfNoKeyboardFocus {
+    if (_CGSNativeConnectionKeyboardFocus() == NULL)
+        _CGSNativeFocusReport(NO);
+}
 
 - (void) setPendingTimestamp: (uint64_t) timestamp {
     _pendingTimestamp = timestamp;
@@ -310,7 +317,7 @@ static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
 - (void) classifyHeldKeys {
     for (NSNumber *key in [_heldKeyIdentities allKeys]) {
         int identity = [_keymap modifierKeyCodeForKeycode: [key unsignedIntValue]];
-        [_heldKeyIdentities setObject: @(identity) forKey: key];
+        [_heldKeyIdentities setObject: [NSNumber numberWithInt: identity] forKey: key];
     }
     _classifyHeldKeys = NO;
 }
@@ -381,7 +388,8 @@ static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
         CGEventSetIntegerValueField(event, kCGSKeyboardEventUnmodifiedLength, unmodifiedLength);
         CGEventSetIntegerValueField(event, kCGSKeyboardEventUnmodifiedKeyCode, keyCode);
     }
-    CGEventSetIntegerValueField(event, kCGSEventNativeWindow, (int64_t) (intptr_t) _focus);
+    CGEventSetIntegerValueField(event, kCGSEventNativeWindow,
+                                (int64_t) (intptr_t) [_connection keyboardTargetSurfaceForFocus: _focus]);
     CGEventSetIntegerValueField(event, kCGSEventInputSerial, serial);
 
     _CGSEventStreamPost(event);
@@ -440,7 +448,7 @@ static void repeatTimerCallback(CFRunLoopTimerRef timer, void *info) {
 // A key that selected hot keys when it went down is not delivered as a key: its release is reported to
 // those hot keys, and its repeats are not started. Returns whether the event was taken.
 - (BOOL) takeKeyAsHotKey: (uint32_t) keycode pressed: (BOOL) pressed {
-    NSNumber *key = @(keycode);
+    NSNumber *key = [NSNumber numberWithUnsignedInt: keycode];
     if (pressed) {
         if (keycode >= 256)
             return NO;
@@ -552,8 +560,9 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         _unmappedFocus = NULL;
         struct wl_array *keys = args[2].a;
         for (size_t i = 0; i < keys->size / sizeof(uint32_t); i++) {
-            uint32_t raw = ((uint32_t *) keys->data)[i];
-            [_heldKeyIdentities setObject: @(-1) forKey: @(raw + 8)];
+            uint32_t raw = WaylandArrayWord(keys, i);
+            [_heldKeyIdentities setObject: [NSNumber numberWithInt: -1]
+                                   forKey: [NSNumber numberWithUnsignedInt: raw + 8]];
             [self setKeyDown: raw + 8 pressed: YES];
         }
         // Enter is followed by modifiers: classify under that current group, without inventing key
@@ -569,11 +578,17 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         break;
     }
 
-    case WP_KEYBOARD_EV_LEAVE:
+    case WP_KEYBOARD_EV_LEAVE: {
         [self releaseHeldHotKeys];
         _focus = NULL;
         [self stopKeyRepeat];
         [self resetKeyboardModifiers];
+        // The compositor sends the releases to the surface with the keyboard focus only: the keys down now stay
+        // down in the key state tables for ever if the focus is not given back before they are let go. A key held
+        // until the next enter is in the array of that event, and is reported down by the fallback of -isKeyDown:.
+        [self clearKeysDown];
+        const uint8_t none[32] = { 0 };
+        _CGSEventStreamSyncKeys(none);
         if ([observer respondsToSelector: @selector(nativeConnectionKeyboardFocusChanged:)])
             [observer nativeConnectionKeyboardFocusChanged: NULL];
         // The focus leaving a surface that the process unmapped or destroyed (its last window was closed or
@@ -586,11 +601,18 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         _unmappedFocus = NULL;
         // The focus moving from one surface of the process to another arrives as a leave and an enter in
         // the same dispatch; a leave that no enter follows means another client has the focus.
+#if __BLOCKS__
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (_CGSNativeConnectionKeyboardFocus() == NULL)
-                _CGSNativeFocusReport(NO);
+            [self reportFocusLostIfNoKeyboardFocus];
         });
+#else
+        [_connection performAfterDispatchTarget: self
+                                         action: @selector(reportFocusLostIfNoKeyboardFocus)
+                                         object: nil
+                                          other: nil];
+#endif
         break;
+    }
 
     case WP_KEYBOARD_EV_KEY: {
         if (![_keymap isUsable] || _focus == NULL)
@@ -605,16 +627,17 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         if (pressed && [observer respondsToSelector: @selector(nativeConnectionKeyPressedWithSerial:)])
             [observer nativeConnectionKeyPressedWithSerial: serial];
 
-        NSNumber *held = [_heldKeyIdentities objectForKey: @(keycode)];
+        NSNumber *held = [_heldKeyIdentities objectForKey: [NSNumber numberWithUnsignedInt: keycode]];
         int modifier = held != nil ? [held intValue] : [_keymap modifierKeyCodeForKeycode: keycode];
         if (pressed) {
-            [_heldKeyIdentities setObject: @(modifier) forKey: @(keycode)];
+            [_heldKeyIdentities setObject: [NSNumber numberWithInt: modifier]
+                                   forKey: [NSNumber numberWithUnsignedInt: keycode]];
             unsigned short carbon = modifier >= 0
                     ? (unsigned short) modifier
                     : carbonKeyCodeForKeycode(_keymap, keycode);
             [self pressCarbonKeyCode: carbon forKeycode: keycode];
         } else {
-            [_heldKeyIdentities removeObjectForKey: @(keycode)];
+            [_heldKeyIdentities removeObjectForKey: [NSNumber numberWithUnsignedInt: keycode]];
         }
         do {
             if (modifier >= 0) {
@@ -641,11 +664,11 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
             NSString *composed = nil;
             if (pressed) {
                 if ([_keymap composeKeycode: keycode text: &composed] == CGSKeyComposeConsumed) {
-                    [_composingKeys addObject: @(keycode)];
+                    [_composingKeys addObject: [NSNumber numberWithUnsignedInt: keycode]];
                     break;
                 }
-            } else if ([_composingKeys containsObject: @(keycode)]) {
-                [_composingKeys removeObject: @(keycode)];
+            } else if ([_composingKeys containsObject: [NSNumber numberWithUnsignedInt: keycode]]) {
+                [_composingKeys removeObject: [NSNumber numberWithUnsignedInt: keycode]];
                 break;
             }
             [self postKeyEventForKeycode: keycode pressed: pressed repeat: NO serial: pressed ? serial : 0 text: composed];

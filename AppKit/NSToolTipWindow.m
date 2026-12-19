@@ -160,9 +160,7 @@ static NSToolTipWindow *singleton = nil;
         NSStringDrawer *stringDrawer = [NSStringDrawer sharedStringDrawer];
         messageSize = [stringDrawer
                   sizeOfString: [_textField stringValue]
-                withAttributes: @{
-                    NSFontAttributeName : [NSFont toolTipsFontOfSize: 0.]
-                }
+                withAttributes: [NSDictionary dictionaryWithObject: [NSFont toolTipsFontOfSize: 0.] forKey: NSFontAttributeName]
                         inSize: messageSize];
         messageSize.width += TEXTFIELD_MARGIN * 2;
         messageSize.width += 2.; // Shouldn't be neccessary.

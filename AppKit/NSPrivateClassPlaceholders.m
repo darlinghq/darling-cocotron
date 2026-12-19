@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSWindow.h>
 
 @interface NSToolbarItemViewer : NSView
@@ -143,6 +144,37 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) canBecomeVisibleWithoutLogin {
     return YES;
+}
+
+@end
+
+// NSPopoverFrame, the private frame view of a popover: QuickLookUI's QLPreviewBackgroundView subclasses it (superclass
+// NSVisualEffectView, observed in a Darling guest through the Objective-C runtime). Without the export, the cache's QuickLookUI keeps
+// Apple's unregistered AppKit chain and +[QLPreviewPanel sharedPreviewPanel] raises on -initWithFrame:. A subclass behaves as
+// NSVisualEffectView. Test: tests/appkit-popover-frame-placeholder.m
+
+// The methods are those sent to it while QuickLookUI creates its preview panel (checked on macOS 26.7.3: all four are understood by
+// the original, while -openGLContext is not, so it is not defined here). Darling's popover frame draws nothing, so the setters
+// keep no state. GUESS: the argument types (the selectors were observed in a Darling guest, not their types).
+@interface NSPopoverFrame : NSVisualEffectView
+- (void) setUsesLayerMasking: (BOOL) usesLayerMasking;
+- (void) setContentInset: (CGFloat) contentInset;
+- (void) setAnchorEdge: (NSRectEdge) anchorEdge;
+- (void) setShouldInsetForAnchor: (BOOL) shouldInsetForAnchor;
+@end
+
+@implementation NSPopoverFrame
+
+- (void) setUsesLayerMasking: (BOOL) usesLayerMasking {
+}
+
+- (void) setContentInset: (CGFloat) contentInset {
+}
+
+- (void) setAnchorEdge: (NSRectEdge) anchorEdge {
+}
+
+- (void) setShouldInsetForAnchor: (BOOL) shouldInsetForAnchor {
 }
 
 @end

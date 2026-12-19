@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSGlyphGenerator.h>
 #import <Foundation/Foundation.h>
 
 @class NSRulerMarker;
@@ -134,6 +135,8 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (void) setNotShownAttribute: (BOOL) notShown
               forGlyphAtIndex: (NSUInteger) glyphIndex;
 - (void) setAttachmentSize: (NSSize) size forGlyphRange: (NSRange) glyphRange;
+// The size given to the glyph by -setAttachmentSize:forGlyphRange:, or (-1, -1) when it has none.
+- (NSSize) attachmentSizeForGlyphAtIndex: (NSUInteger) glyphIndex;
 - (void) setDrawsOutsideLineFragment: (BOOL) drawsOutside
                      forGlyphAtIndex: (NSUInteger) glyphIndex;
 
@@ -162,11 +165,13 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (NSRect) lineFragmentUsedRectForGlyphAtIndex: (NSUInteger) glyphIndex
                                 effectiveRange:
                                         (nullable NSRangePointer) effectiveGlyphRange;
+#if __BLOCKS__
 - (void) enumerateLineFragmentsForGlyphRange: (NSRange) glyphRange
                                   usingBlock: (void (^)(NSRect lineRect, NSRect usedRect,
                                                         NSTextContainer *textContainer,
                                                         NSRange lineGlyphRange,
                                                         BOOL *stop)) block;
+#endif /* __BLOCKS__ */
 - (NSRect) usedRectForTextContainer: (null_unspecified NSTextContainer *) container;
 - (NSRect) extraLineFragmentRect;
 - (NSRect) extraLineFragmentUsedRect;
@@ -216,6 +221,9 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (CGFloat) fractionOfDistanceThroughGlyphForPoint: (NSPoint) point
                                    inTextContainer:
                                            (null_unspecified NSTextContainer *) container;
+- (NSUInteger) characterIndexForPoint: (NSPoint) point
+                       inTextContainer: (null_unspecified NSTextContainer *) container
+        fractionOfDistanceBetweenInsertionPoints: (nullable CGFloat *) partialFraction;
 
 - (NSRange) glyphRangeForTextContainer: (null_unspecified NSTextContainer *) container;
 - (NSRange) glyphRangeForCharacterRange: (NSRange) charRange
@@ -258,6 +266,13 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
                      color: (NSColor *) color
         printingAdjustment: (NSSize) printingAdjustment;
 
+- (void) fillBackgroundRectArray: (const NSRect *) rectArray
+                          count: (NSUInteger) rectCount
+              forCharacterRange: (NSRange) charRange
+                          color: (NSColor *) color;
+- (void) showAttachmentCell: (NSCell *) cell
+                     inRect: (NSRect) rect
+             characterIndex: (NSUInteger) attachmentIndex;
 - (void) drawBackgroundForGlyphRange: (NSRange) glyphRange
                              atPoint: (NSPoint) origin;
 - (void) drawGlyphsForGlyphRange: (NSRange) glyphRange
@@ -329,6 +344,11 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 @property(nonatomic) NSImageScaling defaultAttachmentScaling;
 // Stored only (NO by default): the typesetter doesn't hyphenate.
 @property(nonatomic) BOOL usesDefaultHyphenation;
+@end
+
+// NSLayoutManager answers the NSGlyphStorage members. As in the public header, the protocol is listed on a category:
+// +conformsToProtocol: does not report it at run time (observed on macOS 26.7.3 and Mac OS X 10.14.4).
+@interface NSLayoutManager (NSGlyphGeneration) <NSGlyphStorage>
 @end
 
 @protocol NSLayoutManagerDelegate <NSObject>

@@ -4,6 +4,7 @@
  Licensed under the MIT license, the same as the rest of this project.
 */
 #import <AppKit/NSOpenGL.h>
+#include <pthread.h>
 
 // The library options are plain process-wide settings: NSOpenGLSetOption
 // records a value and NSOpenGLGetOption returns the last value set for the
@@ -13,13 +14,15 @@
 static NSLock *optionLock;
 static NSMutableDictionary *optionValues;
 
-static void initOptions(void) {
-    static dispatch_once_t once;
+static pthread_once_t optionTablesOnce = PTHREAD_ONCE_INIT;
 
-    dispatch_once(&once, ^{
-      optionLock = [[NSLock alloc] init];
-      optionValues = [[NSMutableDictionary alloc] init];
-    });
+static void createOptionTables(void) {
+  optionLock = [[NSLock alloc] init];
+  optionValues = [[NSMutableDictionary alloc] init];
+}
+
+static void initOptions(void) {
+    pthread_once(&optionTablesOnce, createOptionTables);
 }
 
 void NSOpenGLSetOption(NSOpenGLGlobalOption option, GLint value) {

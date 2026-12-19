@@ -145,6 +145,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _eglWindow = WL.wl_egl_window_create((struct wl_surface *) _surface, 1, 1);
     if (!_eglWindow) { [self release]; return nil; }
     _drawablePixelSize = CGSizeMake(1, 1);
+    WaylandViewportTrackerInit(&_viewportTracker, 0, 0);
     [self ensureColorObjects];
     [parent addSubwindow: self];
     [self updateGeometry];
@@ -183,10 +184,11 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _preferredScale120 = scale120; _needsScaleRedraw = YES; _scaleRedrawRequested = NO;
     if (_scaleUpdatePending) return;
     _scaleUpdatePending = YES;
-    [[_parent waylandDisplay] performAfterDispatch: ^{
-        self->_scaleUpdatePending = NO;
-        if (![self->_parent isInvalidated]) [self updateGeometry];
-    }];
+    [[_parent waylandDisplay] performAfterDispatchTarget: self action: @selector(scaleUpdateDeferred) object: nil other: nil];
+}
+- (void) scaleUpdateDeferred {
+    _scaleUpdatePending = NO;
+    if (![_parent isInvalidated]) [self updateGeometry];
 }
 - (CGSize) drawablePixelSize { return _drawablePixelSize; }
 - (void) updateGeometry {
@@ -222,14 +224,15 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _fullRect = full;
     _pendingRect = crop;
     [self applyOpaqueRegion];
-    if (_viewport) {
-        // EGL can swap a backbuffer allocated before this resize. Clear the old
-        // crop before its implicit commit, then crop the actual buffer in flush.
-        unsetViewportSource(_viewport);
-    }
     if ([_parent waylandDisplay]->_compositorVersion >= 3) {
         union wl_argument scaling[] = {{.i = _viewport ? 1 : scale}};
         WaylandMarshal(_surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scaling);
+        _surfaceStatePending = YES;
+    }
+    if (_viewport && WaylandViewportTrackerOnResize(&_viewportTracker, width, height)) {
+        // EGL can swap a pre-resize backbuffer smaller than the last committed crop.
+        unsetViewportSource(_viewport);
+        WaylandViewportTrackerMarkUnset(&_viewportTracker);
     }
     CGSize pixels = CGSizeMake(width, height);
     if (!CGSizeEqualToSize(pixels, _drawablePixelSize)) {
@@ -261,6 +264,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
     union wl_argument set[1] = {{.o = (struct wl_object *) region}};
     WaylandMarshal(_surface, WP_SURFACE_SET_OPAQUE_REGION, NULL, 0, set);
+    _surfaceStatePending = YES;
     if (region != NULL)
         request(region, WP_REGION_DESTROY, WL_MARSHAL_FLAG_DESTROY);
 }
@@ -335,6 +339,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
          renderingIntent: WP_COLOR_RENDER_INTENT_PERCEPTUAL
               hdrMetadata: &metadata
                 onSurface: _colorSurface];
+    _surfaceStatePending = YES;
     CGColorSpaceRelease(space);
 }
 
@@ -371,15 +376,15 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 // state owned by the main thread, so a swap on another thread asks the main thread to do it.
 // Requests made before the main thread gets to it are merged; it presents the latest
 // geometry, and the parent's commit applies the newest cached buffer.
-- (void) flush {
-    if (![NSThread isMainThread]) {
-        if (__atomic_exchange_n(&_flushPending, 1, __ATOMIC_ACQ_REL)) return;
-        [self retain];
-        [self performSelectorOnMainThread: @selector(flushOnMainThread) withObject: nil waitUntilDone: NO
-                                    modes: [NSArray arrayWithObject: (NSString *) kCFRunLoopCommonModes]];
-        return;
-    }
-    if (!_visible || _clipped || !_eglWindow || [_parent isInvalidated]) return;
+- (BOOL) prepareForParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset {
+    if (needsTrailingUnset)
+        *needsTrailingUnset = NO;
+    if (!_visible || _clipped || !_eglWindow || [_parent isInvalidated])
+        return NO;
+    struct wl_proxy *parentSurface = [_parent ensureSurface];
+    if (!parentSurface)
+        return NO;
+    int trailingUnset = 0;
     if (_viewport) {
         int width, height;
         WL.wl_egl_window_get_attached_size(_eglWindow, &width, &height);
@@ -392,17 +397,22 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
                 (int32_t)(CGRectGetMaxY(_pendingRect) - _fullRect.origin.y), &y, &h)) {
             NSLog(@"Cannot crop Wayland drawable with attached size %dx%d", width, height);
             [self removeRole];
-            return;
+            return NO;
         }
-        union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
-        WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
-        union wl_argument destination[] = {{.i = (int)_pendingRect.size.width},
-                                          {.i = (int)_pendingRect.size.height}};
-        WaylandMarshal(_viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
-        request(_surface, WP_SURFACE_COMMIT, 0);
+        int needsCommit = 0;
+        WaylandViewportTrackerOnFlush(&_viewportTracker, width, height,
+            x, y, w, h, (int32_t)_pendingRect.size.width, (int32_t)_pendingRect.size.height,
+            _surfaceStatePending ? 1 : 0, &needsCommit, &trailingUnset);
+        if (needsCommit) {
+            union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
+            WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
+            union wl_argument destination[] = {{.i = (int)_pendingRect.size.width},
+                                              {.i = (int)_pendingRect.size.height}};
+            WaylandMarshal(_viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
+            request(_surface, WP_SURFACE_COMMIT, 0);
+        }
     }
-    struct wl_proxy *parentSurface = [_parent ensureSurface];
-    if (!parentSurface) return;
+    _surfaceStatePending = NO;
     if (!_subsurface) {
         union wl_argument args[] = {{.o = NULL}, {.o = (struct wl_object *)_surface},
                                     {.o = (struct wl_object *)parentSurface}};
@@ -413,22 +423,58 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
     union wl_argument position[] = {{.i = (int)_pendingRect.origin.x}, {.i = (int)_pendingRect.origin.y}};
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
-    [_parent stackSubwindows];
-    request(parentSurface, WP_SURFACE_COMMIT, 0);
     _presentedRect = _pendingRect;
-    // A later swap may attach the resized backbuffer without another geometry
-    // update. Leave source unset pending for that implicit child commit.
-    if (_viewport) unsetViewportSource(_viewport);
     // The caller invokes flush only after a successful drawable swap. A queued
     // preference still needs its geometry/redraw pass; don't consume it here.
     if (!_scaleUpdatePending) _needsScaleRedraw = NO;
     _scaleRedrawRequested = NO;
+    if (needsTrailingUnset)
+        *needsTrailingUnset = trailingUnset != 0;
+    return YES;
+}
+
+- (void) completeAfterParentCommit: (BOOL) needsTrailingUnset {
+    if (needsTrailingUnset && _viewport) {
+        // While a smaller pre-resize backbuffer can still swap, leave source unset
+        // pending for EGL's implicit child commit after the parent commits this crop.
+        unsetViewportSource(_viewport);
+        WaylandViewportTrackerMarkUnset(&_viewportTracker);
+    }
+}
+
+// Only drains queued off-thread swaps (_flushPending): steady-state swaps keep
+// sourceUnsetPending == 0, while pre-convergence shrinks still arm unset for safety.
+- (BOOL) flushPendingBeforeParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset {
+    if (!__atomic_exchange_n(&_flushPending, 0, __ATOMIC_ACQ_REL))
+        return NO;
+    return [self prepareForParentCommitNeedTrailingUnset: needsTrailingUnset];
+}
+
+- (void) commitOnMainThread {
+    BOOL needsTrailingUnset = NO;
+    if (![self prepareForParentCommitNeedTrailingUnset: &needsTrailingUnset])
+        return;
+    struct wl_proxy *parentSurface = [_parent ensureSurface];
+    [_parent commitParentSurface: parentSurface];
+    [self completeAfterParentCommit: needsTrailingUnset];
     [[_parent waylandDisplay] flush];
 }
 
-- (void) flushOnMainThread {
+- (void) flush {
+    if (![NSThread isMainThread]) {
+        if (__atomic_exchange_n(&_flushPending, 1, __ATOMIC_ACQ_REL)) return;
+        [self retain];
+        [self performSelectorOnMainThread: @selector(flushOnMainThread) withObject: nil waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: (NSString *) kCFRunLoopCommonModes]];
+        return;
+    }
     __atomic_store_n(&_flushPending, 0, __ATOMIC_RELEASE);
-    [self flush];
+    [self commitOnMainThread];
+}
+
+- (void) flushOnMainThread {
+    if (__atomic_exchange_n(&_flushPending, 0, __ATOMIC_ACQ_REL))
+        [self commitOnMainThread];
     [self release];
 }
 
@@ -467,10 +513,9 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         WaylandMarshal(metal->surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scaling);
     }
     // the position and the stacking apply with the parent's commit
-    [_parent stackSubwindows];
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     if (parentSurface)
-        request(parentSurface, WP_SURFACE_COMMIT, 0);
+        [_parent commitParentSurface: parentSurface];
     [display flush];
 }
 
@@ -512,7 +557,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     if (any && parentSurface && ![_parent isInvalidated])
-        request(parentSurface, WP_SURFACE_COMMIT, 0);
+        [_parent commitParentSurface: parentSurface];
     [[_parent waylandDisplay] flush];
 }
 
@@ -641,7 +686,7 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
     request(metal->surface, WP_SURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     if (parentSurface && ![_parent isInvalidated])
-        request(parentSurface, WP_SURFACE_COMMIT, 0);
+        [_parent commitParentSurface: parentSurface];
     [[_parent waylandDisplay] flush];
     [metal release];
 }
