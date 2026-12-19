@@ -2053,6 +2053,10 @@ static NSRect layerContextClipRect(NSView *self) {
 // given a frame by those calls (their subviews' resulting frames are no layout input either). Per thread: a view
 // that is laid out off the main thread has its own phase.
 static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
+// Views currently inside their own -updateConstraints on this thread, innermost first. A stack
+// instead of an ivar keeps NSView's ivar layout unchanged.
+typedef struct UpdatingView { NSView *view; struct UpdatingView *outer; } UpdatingView;
+static __thread UpdatingView *updatingViews;
 // View currently calling -setNeedsLayout:YES from applyFrame so -setNeedsLayout: does not re-trigger
 // layoutInputsChanged for that view (applyFrame itself decides whether the resize is a layout input).
 static __thread NSView *applyFrameNeedsLayoutView;
@@ -3290,7 +3294,15 @@ static char inputContextKey;
     return [self lastBaselineOffsetFromBottom];
 }
 
+// A view that adds constraints in -updateConstraints measures zero until that phase has run, so run it first.
+// Skipped inside -layout callbacks, and for a view in -updateConstraints or an ancestor of one (no recursion).
 - (NSSize) fittingSize {
+    BOOL updating = NO;
+    for (UpdatingView *u = updatingViews; u && !updating; u = u->outer)
+        for (NSView *v = u->view; v && !updating; v = v->_superview)
+            updating = (v == self);
+    if (layoutPhaseDepth == 0 && !updating)
+        [self updateConstraintsForSubtreeIfNeeded];
     return DarlingLayoutFittingSize(self);
 }
 
@@ -5488,7 +5500,13 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     if (NS_EXTRA(NSView, self)->_needsUpdateConstraints) {
         NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
         NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
-        [self updateConstraints];
+        UpdatingView entry = {self, updatingViews};
+        updatingViews = &entry;
+        @try {
+            [self updateConstraints];
+        } @finally {
+            updatingViews = entry.outer;
+        }
     }
 }
 
