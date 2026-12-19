@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <Onyx2D/O2Font_freetype.h>
 #import <AppKit/AKThreadShared.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @implementation NSFontManager
 
@@ -744,3 +745,6 @@ static const char NSFontManagerEnabledKey;
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSFontMenuName = @"NSFontMenu";

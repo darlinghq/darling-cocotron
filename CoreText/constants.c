@@ -66,6 +66,7 @@ const CFStringRef NSTextEncapsulationAttributeName = CFSTR("NSTextEncapsulation"
 // widths other than Condensed, Standard and Expanded (which 10.14.4 holds as single-precision values).
 // Test: tests/coretext-spi-constants.c
 const CFStringRef kCTFontDescriptorTextStyleAttribute = CFSTR("NSCTFontUIUsageAttribute");
+const CFStringRef kCTFontDescriptorTextStyleRegular = CFSTR("CTFontRegularUsage");
 const CFStringRef kCTFontUIFontDesignTrait = CFSTR("NSCTFontUIFontDesignTrait");
 const CFStringRef kCTFontUIFontDesignDefault = CFSTR("NSCTFontUIFontDesignDefault");
 const CFStringRef kCTFontUIFontDesignMonospaced = CFSTR("NSCTFontUIFontDesignMonospaced");

@@ -467,6 +467,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
     _uiFrameCallback = [self newFrameCallback];
 
+    [self updateWindowGeometryForSize: _uiCommittedSize];
     // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
     buffer->explicitSync = [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
     [self commitUISurface];

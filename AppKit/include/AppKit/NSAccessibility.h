@@ -11,6 +11,15 @@
 // name and aborts.
 APPKIT_EXPORT NSArray *NSAccessibilityEntryPointActionNames(id element);
 
+// Private: AppKit SPI entry points absent from public macOS SDK headers; signatures inferred from the
+// corresponding NSObject (NSAccessibility) methods.
+APPKIT_EXPORT BOOL NSAccessibilityEntryPointIsAttributeSettable(id element,
+                                                               NSAccessibilityAttributeName attribute);
+APPKIT_EXPORT BOOL NSAccessibilityEntryPointIsAttributeSupported(id element,
+                                                               NSAccessibilityAttributeName attribute);
+APPKIT_EXPORT void NSAccessibilityEntryPointPerformAction(id element,
+                                                          NSAccessibilityActionName action);
+
 // Namespace for the NSAccessibility.* names Swift nests (AppKit.apinotes); not instantiated. The protocol of
 // the same name lives in the separate protocol namespace.
 typedef struct NSAccessibility {
@@ -32,6 +41,7 @@ APPKIT_EXPORT void NSAccessibilityRaiseBadArgumentException(id element,
 
 APPKIT_EXPORT NSString *NSAccessibilityActionDescription(NSAccessibilityActionName action);
 
+APPKIT_EXPORT BOOL NSAccessibilitySetMayContainProtectedContent(BOOL flag);
 APPKIT_EXPORT id NSAccessibilityUnignoredAncestor(id element);
 APPKIT_EXPORT id NSAccessibilityUnignoredDescendant(id element);
 APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildren(NSArray *originalChildren);
@@ -49,6 +59,8 @@ APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalC
 - (NSString *) accessibilityActionDescription: (NSString *) action;
 - (void) accessibilityPerformAction: (NSString *) action;
 - (BOOL) accessibilityIsIgnored;
+// The element of the application that has the keyboard focus for accessibility, NSApplication's answer to it.
+- accessibilityFocusedUIElement;
 @end
 
 // There is no accessibility server: overrides aren't kept.

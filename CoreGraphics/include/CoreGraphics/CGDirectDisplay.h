@@ -37,7 +37,7 @@ typedef int32_t CGDisplayCoord;
 #define kCGMaxDisplayReservationInterval 15
 #define kCGNullDirectDisplay 0
 
-typedef CFTypeRef CGDisplayModeRef;
+typedef struct CF_BRIDGED_TYPE(id) CGDisplayMode *CGDisplayModeRef;
 
 COREGRAPHICS_EXPORT const CFStringRef kCGDisplayShowDuplicateLowResolutionModes;
 

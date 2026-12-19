@@ -71,6 +71,10 @@
 @property(copy) NSArray *accessibilityChildren;
 @property(copy) NSArray *accessibilitySelectedChildren;
 @property(copy) NSArray *accessibilityVisibleChildren;
+@property(copy) NSArray *accessibilityRows;
+@property(copy) NSArray *accessibilityColumns;
+@property(getter = isAccessibilityHidden) BOOL accessibilityHidden;
+@property NSInteger accessibilityOrientation; // an NSAccessibilityOrientation
 @property(copy) NSArray *accessibilityContents;
 @property(copy) NSArray *accessibilityLinkedUIElements;
 // The elements that share keyboard focus with this one, such as the parts of a compound control;
