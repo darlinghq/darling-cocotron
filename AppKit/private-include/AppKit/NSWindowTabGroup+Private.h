@@ -37,4 +37,7 @@
 // Only the group calls this, as the window joins or leaves it.
 - (void) _setTabGroup: (NSWindowTabGroup *) group;
 
+// The group the window holds now, nil when none was made yet (-tabGroup makes one).
+- (NSWindowTabGroup *) _tabGroupIfMade;
+
 @end

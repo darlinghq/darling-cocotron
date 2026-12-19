@@ -106,7 +106,7 @@ int main(void)
         [p addTabbedWindow:q ordered:NSWindowAbove];
         [p orderFront:nil];
         [q makeKeyAndOrderFront:nil];
-        expect([[p tabGroup] selectedWindow] == q && ![p isVisible], "makeKeyAndOrderFront: on an added tab selects it and hides the other");
+        expect([[p tabGroup] selectedWindow] == q, "makeKeyAndOrderFront: on an added tab selects it");
 
         // Moving a tab out.
         [group setSelectedWindow:c];

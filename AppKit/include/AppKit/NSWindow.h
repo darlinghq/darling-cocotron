@@ -910,8 +910,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 @property(readonly) NSRect cascadingReferenceFrame;
 
 // Window tabbing keeps the tabs of a group as an ordered list of windows
-// (-tabGroup); only the selected one is shown. No tab bar is drawn, so
-// -toggleTabBar: does nothing.
+// (-tabGroup). No tab bar is drawn and no window is hidden, so -toggleTabBar:
+// does nothing.
 - (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered;
 - (void) selectNextTab: (nullable id) sender;
 - (void) selectPreviousTab: (nullable id) sender;

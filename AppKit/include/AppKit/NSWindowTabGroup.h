@@ -24,7 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // The windows shown as tabs of one window (macOS 10.13): an ordered list and
 // the selected one. windows and selectedWindow are key-value observing
-// compliant. No tab bar is drawn, so tabBarVisible is always NO.
+// compliant. No tab bar is drawn and no window is hidden, so tabBarVisible is
+// always NO (macOS: YES with two or more windows).
 @interface NSWindowTabGroup : NSObject {
     // Neither is retained: every member window holds its group.
     NSMutableArray<NSWindow *> *_windows;

@@ -2255,6 +2255,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     [self didChangeValueForKey: @"tabGroup"];
 }
 
+- (NSWindowTabGroup *) _tabGroupIfMade {
+    return NS_EXTRA(NSWindow, self)->_tabGroup;
+}
+
 - (BOOL) _participatesInTabbing {
     NSWindowTabbingMode mode = NS_EXTRA(NSWindow, self)->_tabbingMode;
 
@@ -3858,7 +3862,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
       which causes some platformWindow messages to be ignored. Ones that would
       crash the app.
     */
-    // Closing a tab takes it out of its group, which shows the neighbour.
+    // Closing a tab takes it out of its group.
     if ([self tabbedWindows] != nil)
         [[self tabGroup] removeWindow: self];
     [self orderOut: nil];
@@ -3994,9 +3998,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         break;
     }
 
-    // Ordering a tab front makes it the selected one; after the switch the
-    // window is shown already, so the group does not order it a second time.
-    if (place == NSWindowAbove)
+    // Ordering a tab front makes it the selected one.
+    if (place == NSWindowAbove && [NS_EXTRA(NSWindow, self)->_tabGroup selectedWindow] != self)
         [NS_EXTRA(NSWindow, self)->_tabGroup setSelectedWindow: self];
 
     [self _updateOcclusionState];
@@ -6641,16 +6644,10 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
 
 - (void) moveTabToNewWindow: (id) sender {
     NSWindowTabGroup *group = [self tabGroup];
-    BOOL groupVisible = NO;
 
     if ([[group windows] count] < 2)
         return;
-    for (NSWindow *tab in [group windows])
-        groupVisible = groupVisible || [tab isVisible];
     [group removeWindow: self];
-    // The new window takes the place on screen that its tab had.
-    if (groupVisible)
-        [self orderFront: nil];
 }
 
 // GUESS: only shown windows that allow tabbing and share the receiver's tabbing

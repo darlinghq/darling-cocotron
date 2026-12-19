@@ -25,10 +25,8 @@
 #import <Foundation/NSString.h>
 
 @interface NSWindowTabGroup ()
-- (void) _removeWindowFromList: (NSWindow *) window;
+- (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves;
 - (NSWindow *) _neighbourOfWindowAtIndex: (NSUInteger) index;
-- (BOOL) _hasVisibleWindow;
-- (void) _showSelectedWindowIfGroupWasVisible: (BOOL) groupWasVisible;
 @end
 
 @implementation NSWindowTabGroup
@@ -76,6 +74,10 @@
     _overviewVisible = visible;
 }
 
+// Deliberate divergence from macOS: there it is YES while the group holds two
+// or more windows (evidence: black-box observation on macOS 26.1 (tier 2),
+// tabs-04-group-api-out.txt:10 and :103 for the NO case). Darling shows no tab
+// bar yet (slice 2), so it stays NO and every window of a group stays on screen.
 - (BOOL) isTabBarVisible {
     return NO;
 }
@@ -84,77 +86,99 @@
     return _selectedWindow;
 }
 
+// Evidence: black-box observation on macOS 26.1 (tier 2), tabs-04-group-api-out.txt.
+// Selecting another window of the group notifies twice, as two nested pairs
+// (:45-48); selecting the selected window or nil changes nothing and notifies
+// once (:52, :305-306); a window outside the group raises (:286).
 - (void) setSelectedWindow: (NSWindow *) window {
-    if (window == _selectedWindow || [_windows indexOfObjectIdenticalTo: window] == NSNotFound)
+    if (window == nil || window == _selectedWindow) {
+        [self willChangeValueForKey: @"selectedWindow"];
+        [self didChangeValueForKey: @"selectedWindow"];
         return;
+    }
+    if ([_windows indexOfObjectIdenticalTo: window] == NSNotFound)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[NSWindowTabGroup setSelectedWindow:]: the window is not in the group"];
 
-    BOOL groupVisible = [self _hasVisibleWindow];
-
+    [self willChangeValueForKey: @"selectedWindow"];
     [self willChangeValueForKey: @"selectedWindow"];
     _selectedWindow = window;
     [self didChangeValueForKey: @"selectedWindow"];
-    [self _showSelectedWindowIfGroupWasVisible: groupVisible];
+    [self didChangeValueForKey: @"selectedWindow"];
 }
 
+// A member goes to the end (tabs-04-group-api-out.txt:23-28).
 - (void) addWindow: (NSWindow *) window {
-    NSUInteger count = [_windows count];
-
-    // GUESS: adding a window the group already holds moves it to the end.
-    if ([_windows indexOfObjectIdenticalTo: window] != NSNotFound)
-        count--;
-    [self insertWindow: window atIndex: count];
+    [self insertWindow: window atIndex: [_windows count]];
 }
 
+// Evidence: black-box observation on macOS 26.1 (tier 2), tabs-04-group-api-out.txt
+// unless noted. An index outside 0...count raises NSInternalInconsistencyException
+// and changes nothing (:151, :170, :189, :266); the count includes a member being
+// moved (:342-347). A member is moved: the index is the position it ends up at,
+// at most count-1 (:29-34, :35-40). nil raises NSInvalidArgumentException (:209);
+// macOS leaves the group half-changed there, this raises before any change.
+// The selection stays on its window when a new window is inserted
+// (tabs-02-add-out.txt:32-35) and an empty group selects it (:122-125); a move
+// keeps the selected position, so another window may become selected
+// (tabs-03-twice-out.txt:104, :112-116, :122-123, :140-141).
 - (void) insertWindow: (NSWindow *) window atIndex: (NSInteger) index {
     if (window == nil)
         [NSException raise: NSInvalidArgumentException format: @"-[NSWindowTabGroup insertWindow:atIndex:]: nil window"];
+    if (index < 0 || (NSUInteger) index > [_windows count])
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[NSWindowTabGroup insertWindow:atIndex:]: index %ld out of range", (long) index];
 
     NSUInteger current = [_windows indexOfObjectIdenticalTo: window];
-    NSUInteger limit = [_windows count] - (current != NSNotFound ? 1 : 0);
-
-    // GUESS: for a window the group already holds, the index counts the list without it.
-    if (index < 0 || (NSUInteger) index > limit)
-        [NSException raise: NSRangeException format: @"-[NSWindowTabGroup insertWindow:atIndex:]: index %ld out of range", (long) index];
-
-    BOOL groupVisible = [self _hasVisibleWindow] || [window isVisible];
 
     if (current == NSNotFound) {
-        [[window tabGroup] _removeWindowFromList: window];
+        [[window _tabGroupIfMade] _removeWindowFromList: window givingItAGroup: NO];
         // The old group's observers may have changed this group meanwhile.
         current = [_windows indexOfObjectIdenticalTo: window];
-        limit = [_windows count] - (current != NSNotFound ? 1 : 0);
-        if ((NSUInteger) index > limit)
-            index = limit;
+        if ((NSUInteger) index > [_windows count])
+            index = [_windows count];
     }
 
-    BOOL selects = (_selectedWindow == nil);
+    BOOL moves = (current != NSNotFound);
+    NSUInteger selectedIndex = [_windows indexOfObjectIdenticalTo: _selectedWindow];
+
+    if (moves && (NSUInteger) index > [_windows count] - 1)
+        index = [_windows count] - 1;
 
     [self willChangeValueForKey: @"windows"];
-    if (selects)
-        [self willChangeValueForKey: @"selectedWindow"];
-    if (current != NSNotFound)
+    if (moves)
         [_windows removeObjectAtIndex: current];
     [_windows insertObject: window atIndex: index];
-    if (selects)
-        _selectedWindow = window;
+
+    NSWindow *selected = _selectedWindow;
+
+    if (_selectedWindow == nil)
+        selected = window;
+    else if (moves)
+        selected = [_windows objectAtIndex: selectedIndex];
+    if (selected != _selectedWindow)
+        [self willChangeValueForKey: @"selectedWindow"];
     [window _setTabGroup: self];
-    if (selects)
+    if (selected != _selectedWindow) {
+        _selectedWindow = selected;
         [self didChangeValueForKey: @"selectedWindow"];
+    }
     [self didChangeValueForKey: @"windows"];
-    [self _showSelectedWindowIfGroupWasVisible: groupVisible];
 }
 
+// Evidence: black-box observation on macOS 26.1 (tier 2), tabs-04-group-api-out.txt.
+// nil is ignored (:324-325); a window outside the group raises
+// NSInternalInconsistencyException (:62).
 - (void) removeWindow: (NSWindow *) window {
-    if ([_windows indexOfObjectIdenticalTo: window] == NSNotFound)
+    if (window == nil)
         return;
+    if ([_windows indexOfObjectIdenticalTo: window] == NSNotFound)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[NSWindowTabGroup removeWindow:]: the window is not in the group"];
 
     // The window's reference to this group is its last one in some cases.
     [[self retain] autorelease];
-    [self _removeWindowFromList: window];
-
-    NSWindowTabGroup *own = [[NSWindowTabGroup alloc] _initWithWindow: window];
-    [window _setTabGroup: own];
-    [own release];
+    [self _removeWindowFromList: window givingItAGroup: YES];
 }
 
 // The window is being destroyed: it leaves without key-value observing
@@ -172,7 +196,9 @@
     [_windows removeObjectAtIndex: index];
 }
 
-// GUESS: the neighbour of a tab is the one that takes its place, else the one before it.
+// Removing the selected window selects the one that takes its index, else the
+// last: [A,B,D,C,E] without D selects C, without E selects C, [A,B,C] without A
+// selects B (tabs-04-group-api-out.txt:65-97).
 - (NSWindow *) _neighbourOfWindowAtIndex: (NSUInteger) index {
     NSUInteger count = [_windows count];
 
@@ -181,14 +207,16 @@
     return [_windows objectAtIndex: index + 1 < count ? index + 1 : index - 1];
 }
 
-// Takes the window out of the list and, when it was the selected one, selects its neighbour.
-- (void) _removeWindowFromList: (NSWindow *) window {
+// Takes the window out of the list. The notifications nest as on macOS: windows,
+// then selectedWindow, then the window's tabGroup (tabs-04-group-api-out.txt:69-74).
+// A window that leaves for good gets a group of its own. macOS makes that group
+// on first use (:104-114, the tabGroup change reads nil); Darling makes it here.
+- (void) _removeWindowFromList: (NSWindow *) window givingItAGroup: (BOOL) leaves {
     NSUInteger index = [_windows indexOfObjectIdenticalTo: window];
 
     if (index == NSNotFound)
         return;
 
-    BOOL groupVisible = [self _hasVisibleWindow];
     BOOL wasSelected = (_selectedWindow == window);
     NSWindow *neighbour = wasSelected ? [self _neighbourOfWindowAtIndex: index] : nil;
 
@@ -200,32 +228,13 @@
         _selectedWindow = neighbour;
         [self didChangeValueForKey: @"selectedWindow"];
     }
+    if (leaves) {
+        NSWindowTabGroup *own = [[NSWindowTabGroup alloc] _initWithWindow: window];
+
+        [window _setTabGroup: own];
+        [own release];
+    }
     [self didChangeValueForKey: @"windows"];
-    [self _showSelectedWindowIfGroupWasVisible: groupVisible];
-}
-
-- (BOOL) _hasVisibleWindow {
-    for (NSWindow *window in [NSArray arrayWithArray: _windows]) {
-        if ([window isVisible])
-            return YES;
-    }
-    return NO;
-}
-
-// The one place a tab group touches window visibility: of a group only the
-// selected window is shown, and it is shown when the group was. A group left
-// with one window shows that window. GUESS: the documentation says nothing
-// about visibility; this matches the observed behaviour of tabbed windows,
-// where the remaining tab stays on screen when another tab leaves or closes.
-- (void) _showSelectedWindowIfGroupWasVisible: (BOOL) groupWasVisible {
-    if ([_windows count] == 0)
-        return;
-    for (NSWindow *window in [NSArray arrayWithArray: _windows]) {
-        if (window != _selectedWindow && [window isVisible])
-            [window orderOut: nil];
-    }
-    if (groupWasVisible && ![_selectedWindow isVisible])
-        [_selectedWindow orderFront: nil];
 }
 
 @end
