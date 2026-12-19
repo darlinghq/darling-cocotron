@@ -321,9 +321,11 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     }
     for (NSFetchIndexDescription *index in [copy indexes]) {
         for (NSFetchIndexElementDescription *element in [index elements]) {
-            NSPropertyDescription *old = [element property];
-            if (old != nil)
-                [element _setProperty: [copy->_properties objectForKey: [old name]]];
+            NSString *name = [[element property] name];
+            NSPropertyDescription *mapped = name ? [copy->_properties objectForKey: name] : nil;
+            // An inherited property is not in _properties; such an element keeps the property it had.
+            if (mapped != nil)
+                [element _setProperty: mapped];
         }
     }
     return copy;
