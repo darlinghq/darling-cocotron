@@ -311,16 +311,21 @@ static void test_item_moves_and_leaves(void) {
 // minus 3 points on each side of the control. Frames are checked after the items are in and the container has its size,
 // as the probe did (it laid out first). A direct change between styles 0 and 1 gave transitional frames with a control
 // of height 0 (tabsvc-10-structure-out.txt:48-56, :136-144) and is not reproduced or tested; the changes below go
-// through the toolbar style, which macOS lays out normally (:173-191).
+// through the toolbar style, which macOS lays out normally (:173-191, where the probe laid out first).
 static void checkControl(NSTabViewController *c, BOOL onTop, NSSize size, int line) {
     NSSegmentedControl *s = segmentedControlOf(c);
     CHECKV(s != nil, "line %d: no control", line);
     if (s == nil)
         return;
     NSRect f = [s frame];
-    CGFloat x = floor((size.width - f.size.width) / 2 + 0.5);
     CHECKV(f.size.width > 0 && f.size.height == 24, "line %d: size %g x %g", line, f.size.width, f.size.height);
-    CHECKV(f.origin.x == x && f.origin.y == (onTop ? size.height - 27 : 3), "line %d: origin %g, %g", line,
+    // Literal probed x for the probed width (tabsvc-10-structure-out.txt:22, :32); a half point rounds up, so an odd
+    // remainder gives x*2 = remainder + 1 (:45, :53: widths 229 and 161 gave x 86 and 120). The width comes from the
+    // font here, so those cases cannot be forced by setting it without behaviour no probe shows.
+    CGFloat rest = size.width - f.size.width;
+    CHECKV(f.size.width != 172 || f.origin.x == (size.width == 500 ? 164 : 114), "line %d: x %g for width 172", line, f.origin.x);
+    CHECKV(f.origin.x * 2 == (fmod(rest, 2) == 0 ? rest : rest + 1), "line %d: x %g for rest %g", line, f.origin.x, rest);
+    CHECKV(f.origin.y == (onTop ? size.height - 27 : 3), "line %d: origin %g, %g", line,
            f.origin.x, f.origin.y);
     NSRect t = [[c tabView] frame];
     CHECKV(NSEqualRects(t, NSMakeRect(0, onTop ? 0 : 30, size.width, size.height - 30)), "line %d: tab view %g, %g, %g x %g",
@@ -350,8 +355,10 @@ static void test_tab_style(void) {
         CHECK([s selectedSegment] == 0);
         OBSERVE([s frame].size.width == 172); // macOS: 172 for these labels (tabsvc-16-segmented-out.txt:10); font dependent
 
-        // Resizing the view lays the control out again (tabsvc-10-structure-out.txt:28-37).
+        // Resizing lays the control out (tabsvc-10-structure-out.txt:28-37). macOS kept it stale until a layout pass
+        // (tabsvc-16-segmented-out.txt:5); Darling also relays out on the frame change, which no probe shows.
         [[c view] setFrame: NSMakeRect(0, 0, 400, 300)];
+        [[c view] layoutSubtreeIfNeeded]; // the probes lay out after each change (tabsvc-16-segmented.m:21,29-31)
         checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
 
         // The controller's selection moves the segment (tabsvc-16-segmented-out.txt:17-24).
@@ -370,10 +377,12 @@ static void test_tab_style(void) {
         // (tabsvc-16-segmented-out.txt:52-66).
         [c removeTabViewItem: ig];
         CHECK([s segmentCount] == 2 && [s selectedSegment] == 1);
+        [[c view] layoutSubtreeIfNeeded];
         checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
         [c insertTabViewItem: makeItem(makeChild(@"Front")) atIndex: 0];
         CHECK([s segmentCount] == 3 && [[s labelForSegment: 0] isEqual: @"Front"] &&
               [[s labelForSegment: 1] isEqual: @"Alpha"] && [s selectedSegment] == 2);
+        [[c view] layoutSubtreeIfNeeded];
         checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
 
         // The toolbar style and style -1 have no control and the tab view fills the view (tabsvc-16-segmented-out.txt:67;
@@ -385,8 +394,9 @@ static void test_tab_style(void) {
             CHECK(NSEqualRects([[c tabView] frame], NSMakeRect(0, 0, 400, 300)) && [c selectedTabViewItemIndex] == 2);
         }
 
-        // From there the control comes back at the style's edge (tabsvc-10-structure-out.txt:173-191) with the items.
+        // From there the control comes back at the style's edge (tabsvc-10-structure-out.txt:173-191, laid out first) with the items.
         [c setTabStyle: style];
+        [[c view] layoutSubtreeIfNeeded]; // macOS leaves the control 0 x 0 until laid out (tabsvc-16-segmented-out.txt:70)
         checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
         CHECK([segmentedControlOf(c) segmentCount] == 3 && [segmentedControlOf(c) selectedSegment] == 2);
     }
@@ -519,6 +529,7 @@ static void test_tab_view_replacement(void) {
 
 int main(void) {
     @autoreleasepool {
+        [NSApplication sharedApplication]; // -sendAction:to: goes through NSApp (the probes create it, tabs-common.h:10)
         test_defaults();
         test_items_and_children();
         test_deselect_unloaded();

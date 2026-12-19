@@ -20,11 +20,12 @@
 // NSTabViewController: a view controller that shows its child view controllers as the tabs of an NSTabView. The two
 // segmented control styles put a segmented control above or below the tab view in the controller's view; a tab view
 // that the program provides keeps showing its own tabs. Known gaps: the toolbar style gives no toolbar yet, and a
-// tab's label that changes after the control was laid out is not copied to its segment until the next layout.
+// tab's label that changes after the control was laid out is not copied to its segment until the control is next updated.
 // The values observed on macOS 26.7.3 (tier 2) and pinned by tests/appkit-tabviewcontroller.m: the default tab style
 // is the segmented control on top, the default transition options are NSViewControllerTransitionAllowUserInteraction,
 // the title propagation is on, the tab view that the controller makes for itself has no tabs and no border, the
-// controller's view is a plain 500 x 500 view holding the tab view and the segmented control, and the first tab added is selected.
+// controller's view is a plain view holding the tab view, and the first tab added is selected. On macOS 26.1
+// (tabsvc-10-structure-out.txt:11-13) that view is 500 x 500 and also holds the segmented control.
 // The error cases and the title were observed on macOS 26.1 (tier 2, black-box probes tabsvc-11, -12 and -14, run
 // headless; not yet repeated on 26.7.3): a nil item, an index outside 0...count, an item without a view controller, an
 // item whose view controller is not a child of the controller, and a selected index outside -1...count-1 all raise
@@ -151,6 +152,8 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     [self _updateContainer];
 }
 
+// Relayout on a frame change is Darling's choice; macOS 26.1 laid out only on a layout pass (tabsvc-16-segmented-out.txt:5).
+// Gap: the observer stays on the view loadView made; a view the program later sets with -setView: is not observed.
 - (void) _containerFrameChanged: (NSNotification *) note {
     [self _updateContainer];
 }
