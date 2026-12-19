@@ -645,38 +645,46 @@ static const CGFloat kImageMargin = 2.;
     return NS_EXTRA(NSButtonCell, self)->_alternateImage;
 }
 
+- (BOOL) _hasPlainTextTitle {
+    return [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]];
+}
+
+- (NSAttributedString *) _attributedTitleForString: (NSString *) title {
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    NSMutableParagraphStyle *paraStyle =
+            [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
+                    autorelease];
+    NSFont *font = [self font];
+
+    if (font != nil)
+        [attributes setObject: font forKey: NSFontAttributeName];
+
+    [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
+    [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
+
+    if ([self isEnabled])
+        [attributes setObject: [NSColor controlTextColor]
+                       forKey: NSForegroundColorAttributeName];
+    else
+        [attributes setObject: [NSColor disabledControlTextColor]
+                       forKey: NSForegroundColorAttributeName];
+
+    return [[[NSAttributedString alloc] initWithString: title ?: @""
+                                            attributes: attributes]
+            autorelease];
+}
+
 - (NSAttributedString *) attributedTitle {
     if (NS_EXTRA(NSCell, self)->_titleOrAttributedTitle == nil) {
         // attributedTitle is explicitly documented to return an empty
         // attributed string when title is nil
-        return [[NSAttributedString alloc] initWithString: @""];
+        return [[[NSAttributedString alloc] initWithString: @""] autorelease];
     } else if ([NS_EXTRA(NSCell, self)->_titleOrAttributedTitle
                        isKindOfClass: [NSAttributedString class]])
         return NS_EXTRA(NSCell, self)->_titleOrAttributedTitle;
     else {
-        NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-        NSMutableParagraphStyle *paraStyle =
-                [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
-                        autorelease];
-        NSFont *font = [self font];
-
-        if (font != nil)
-            [attributes setObject: font forKey: NSFontAttributeName];
-
-        [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
-        [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
-        [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
-
-        if ([self isEnabled])
-            [attributes setObject: [NSColor controlTextColor]
-                           forKey: NSForegroundColorAttributeName];
-        else
-            [attributes setObject: [NSColor disabledControlTextColor]
-                           forKey: NSForegroundColorAttributeName];
-
-        return [[[NSAttributedString alloc] initWithString: [self title]
-                                                attributes: attributes]
-                autorelease];
+        return [self _attributedTitleForString: [self title]];
     }
 }
 
@@ -1859,7 +1867,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     // Test: appkit-button-aqua.m
     if ([self isBordered] && image == nil && [title length] > 0 &&
         NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRoundedBezelStyle &&
-        [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]] && [self isEnabled]) {
+        [self _hasPlainTextTitle] && [self isEnabled]) {
         BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
 
         if (pressed || (defaulted && [[controlView window] isKeyWindow])) {
@@ -1873,7 +1881,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     }
     NSColor *aquaTitleColor = [self _aquaBezelTitleColor];
     if (aquaTitleColor != nil && [title length] > 0 &&
-        [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]]) {
+        [self _hasPlainTextTitle]) {
         NSMutableAttributedString *colored = [[title mutableCopy] autorelease];
 
         [colored addAttribute: NSForegroundColorAttributeName value: aquaTitleColor range: NSMakeRange(0, [colored length])];

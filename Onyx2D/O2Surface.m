@@ -30,6 +30,7 @@
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Surface.h>
 #include <stdint.h>
+#include <sys/mman.h>
 
 @implementation O2Surface
 
@@ -693,6 +694,39 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
     return 32;
 }
 
+// Large owned surfaces (>= 64 KiB) use anonymous mmap so the kernel supplies
+// demand-zero pages on first write instead of eagerly memset-ing megabytes
+// of recycled heap memory, and munmap returns physical pages immediately.
+static const size_t kO2SurfaceMmapThreshold = 64 * 1024;
+
+static void o2SurfaceReleaseMmap(void *info, const void *data, size_t size) {
+    (void) info;
+    if (data != NULL && size > 0)
+        munmap((void *) data, size);
+}
+
+static O2DataProvider *o2SurfaceCreateOwnedProvider(size_t size) {
+    if (size >= kO2SurfaceMmapThreshold) {
+        void *mem = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (mem == MAP_FAILED)
+            return nil;
+        O2DataProvider *provider = O2DataProviderCreateWithData(
+                NULL, mem, size, o2SurfaceReleaseMmap);
+        if (provider == nil)
+            munmap(mem, size);
+        return provider;
+    }
+
+    NSMutableData *data = [[NSMutableData alloc] initWithLength: size];
+    if (data == nil)
+        return nil;
+    O2DataProvider *provider =
+            O2DataProviderCreateWithCFData((CFDataRef) data);
+    [data release];
+    return provider;
+}
+
 - initWithBytes: (void *) bytes
                    width: (size_t) width
                   height: (size_t) height
@@ -740,10 +774,11 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
         // Zeroed; owned by the provider and released explicitly (see above):
         // the pixels of a context made with no data of the caller's are this
         // buffer, and it must go with the context.
-        NSMutableData *data = [[NSMutableData alloc]
-                initWithLength: bytesPerRow * height * sizeof(uint8_t)];
-        provider = O2DataProviderCreateWithCFData((CFDataRef) data);
-        [data release];
+        provider = o2SurfaceCreateOwnedProvider(bytesPerRow * height);
+        if (provider == nil) {
+            [self release];
+            return nil;
+        }
         m_ownsData = YES;
     }
 
@@ -818,22 +853,32 @@ void O2SurfaceUnlock(O2Surface *surface) {
         [NSException raise: NSInvalidArgumentException
                     format: @"O2Surface resize allocation size overflow"];
 
+    size_t size = bytesPerRow * height;
+    size_t allocateSize = [_provider length];
+
+    if ((size > allocateSize) || (!roir && size != allocateSize)) {
+        // Not autoreleased (see -initWithBytes:...): the provider owns it.
+        O2DataProvider *newProvider = o2SurfaceCreateOwnedProvider(size);
+        if (newProvider == nil) {
+            [NSException raise: NSMallocException
+                        format: @"O2Surface resize allocation failed (%zu bytes)",
+                                size];
+        }
+        // Drop any cached O2Image direct-bytes view before releasing/unmapping the old provider.
+        [_directData release];
+        _directData = nil;
+        _directBytes = NULL;
+        _directLength = 0;
+        [_provider release];
+        _provider = newProvider;
+        _pixelBytes = [_provider isDirectAccess]
+                ? (void *) [_provider bytes]
+                : NULL;
+    }
+
     _width = width;
     _height = height;
     _bytesPerRow = bytesPerRow;
-
-    NSUInteger size = _bytesPerRow * height * sizeof(uint8_t);
-    NSUInteger allocateSize = [[_provider data] length];
-
-    if ((size > allocateSize) || (!roir && size != allocateSize)) {
-        [_provider release];
-
-        // Not autoreleased (see -initWithBytes:...): the provider owns it.
-        NSMutableData *data = [[NSMutableData alloc] initWithLength: size];
-        _provider = O2DataProviderCreateWithCFData((CFDataRef) data);
-        _pixelBytes = [data mutableBytes];
-        [data release];
-    }
 }
 
 void *O2SurfaceGetPixelBytes(O2Surface *surface) {
@@ -928,6 +973,17 @@ O2GaussianKernel *O2CreateGaussianKernelWithDeviation(O2Float stdDeviation) {
     O2GaussianKernel *kernel = NSZoneMalloc(NULL, sizeof(O2GaussianKernel));
 
     kernel->refCount = 1;
+
+    // No blur: the kernel of one entry that leaves the pixels as they are.
+    if (stdDeviation <= 0) {
+        kernel->xSize = kernel->ySize = 1;
+        kernel->xShift = kernel->yShift = 0;
+        kernel->xScale = kernel->yScale = 1;
+        kernel->xValues = NSZoneMalloc(NULL, sizeof(O2Float));
+        kernel->yValues = NSZoneMalloc(NULL, sizeof(O2Float));
+        kernel->xValues[0] = kernel->yValues[0] = 1;
+        return kernel;
+    }
 
     O2Float stdDeviationX = stdDeviation;
     O2Float stdDeviationY = stdDeviation;

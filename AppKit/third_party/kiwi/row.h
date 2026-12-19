@@ -6,7 +6,9 @@
 | The full license is in the file LICENSE, distributed with this software.
 |----------------------------------------------------------------------------*/
 #pragma once
-#include "maptype.h"
+#include <cstddef>
+#include <utility>
+#include <vector>
 #include "symbol.h"
 #include "util.h"
 
@@ -20,7 +22,7 @@ class Row
 {
 
 public:
-    using CellMap = MapType<Symbol, double>;
+    using CellMap = std::vector<std::pair<Symbol, double>>;
 
     Row() : Row(0.0) {}
 
@@ -83,8 +85,19 @@ public:
 	*/
     void insert(const Symbol &symbol, double coefficient = 1.0)
     {
-        if (nearZero(m_cells[symbol] += coefficient))
-            m_cells.erase(symbol);
+        std::size_t pos = lowerBoundIndex(symbol.id());
+        if (pos < m_cells.size() && m_cells[pos].first.id() == symbol.id())
+        {
+            double next = m_cells[pos].second + coefficient;
+            if (nearZero(next))
+                m_cells.erase(posIter(pos));
+            else
+                m_cells[pos].second = next;
+        }
+        else if (!nearZero(coefficient))
+        {
+            m_cells.insert(posIter(pos), std::make_pair(symbol, coefficient));
+        }
     }
 
     /* Insert a row into this row with a given coefficient.
@@ -96,14 +109,16 @@ public:
 	*/
     void insert(const Row &other, double coefficient = 1.0)
     {
+        if (this == &other)
+        {
+            Row copy(other);
+            insert(copy, coefficient);
+            return;
+        }
         m_constant += other.m_constant * coefficient;
 
-        for (const auto & cellPair : other.m_cells)
-        {
-            double coeff = cellPair.second * coefficient;
-            if (nearZero(m_cells[cellPair.first] += coeff))
-                m_cells.erase(cellPair.first);
-        }
+        for (const auto &cellPair : other.m_cells)
+            insert(cellPair.first, cellPair.second * coefficient);
     }
 
     /* Remove the given symbol from the row.
@@ -111,9 +126,9 @@ public:
 	*/
     void remove(const Symbol &symbol)
     {
-        auto it = m_cells.find(symbol);
-        if (it != m_cells.end())
-            m_cells.erase(it);
+        std::size_t pos = lowerBoundIndex(symbol.id());
+        if (pos < m_cells.size() && m_cells[pos].first.id() == symbol.id())
+            m_cells.erase(posIter(pos));
     }
 
     /* Reverse the sign of the constant and all cells in the row.
@@ -139,8 +154,9 @@ public:
 	*/
     void solveFor(const Symbol &symbol)
     {
-        double coeff = -1.0 / m_cells[symbol];
-        m_cells.erase(symbol);
+        std::size_t pos = lowerBoundIndex(symbol.id());
+        double coeff = -1.0 / m_cells[pos].second;
+        m_cells.erase(posIter(pos));
         m_constant *= coeff;
         for (auto &cellPair : m_cells)
             cellPair.second *= coeff;
@@ -170,10 +186,10 @@ public:
 	*/
     double coefficientFor(const Symbol &symbol) const
     {
-        CellMap::const_iterator it = m_cells.find(symbol);
-        if (it == m_cells.end())
-            return 0.0;
-        return it->second;
+        std::size_t pos = lowerBoundIndex(symbol.id());
+        if (pos < m_cells.size() && m_cells[pos].first.id() == symbol.id())
+            return m_cells[pos].second;
+        return 0.0;
     }
 
     /* Substitute a symbol with the data from another row.
@@ -187,16 +203,91 @@ public:
 	*/
     void substitute(const Symbol &symbol, const Row &row)
     {
-        auto it = m_cells.find(symbol);
-        if (it != m_cells.end())
+        substitute(symbol, row, [](Symbol::Id) {}, [](Symbol::Id) {});
+    }
+
+    /* Substitute symbol and report column membership additions/removals for other symbols.
+       The caller detaches symbol's own column list before invoking this method. */
+    template <typename OnAdd, typename OnRemove>
+    void substitute(const Symbol &symbol, const Row &row, OnAdd &&onAdd, OnRemove &&onRemove)
+    {
+        if (this == &row)
         {
-            double coefficient = it->second;
-            m_cells.erase(it);
-            insert(row, coefficient);
+            Row copy(row);
+            substitute(symbol, copy, onAdd, onRemove);
+            return;
+        }
+        std::size_t idx = lowerBoundIndex(symbol.id());
+        if (idx >= m_cells.size() || m_cells[idx].first.id() != symbol.id())
+            return;
+
+        double coefficient = m_cells[idx].second;
+        m_cells.erase(posIter(idx));
+        m_constant += row.m_constant * coefficient;
+
+        for (const auto &cellPair : row.m_cells)
+        {
+            double delta = cellPair.second * coefficient;
+            std::size_t pos = lowerBoundIndex(cellPair.first.id());
+            if (pos < m_cells.size() && m_cells[pos].first.id() == cellPair.first.id())
+            {
+                double next = m_cells[pos].second + delta;
+                if (nearZero(next))
+                {
+                    m_cells.erase(posIter(pos));
+                    onRemove(cellPair.first.id());
+                }
+                else
+                {
+                    m_cells[pos].second = next;
+                }
+            }
+            else if (!nearZero(delta))
+            {
+                m_cells.insert(posIter(pos), std::make_pair(cellPair.first, delta));
+                onAdd(cellPair.first.id());
+            }
+        }
+    }
+
+    // Remap symbol IDs using an order-preserving lookup table.
+    void remapSymbols(const std::vector<Symbol::Id> &idMap)
+    {
+        for (auto &cellPair : m_cells)
+        {
+            Symbol::Id oldSymId = cellPair.first.id();
+            cellPair.first = Symbol(cellPair.first.type(), idMap[static_cast<std::size_t>(oldSymId)]);
         }
     }
 
 private:
+    CellMap::iterator posIter(std::size_t pos)
+    {
+        return m_cells.begin() + static_cast<CellMap::difference_type>(pos);
+    }
+
+    std::size_t lowerBoundIndex(Symbol::Id symId) const
+    {
+        const auto *data = m_cells.data();
+        std::size_t lo = 0;
+        std::size_t hi = m_cells.size();
+        if (hi <= 8)
+        {
+            while (lo < hi && data[lo].first.id() < symId)
+                ++lo;
+            return lo;
+        }
+        while (lo < hi)
+        {
+            std::size_t mid = lo + (hi - lo) / 2;
+            if (data[mid].first.id() < symId)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo;
+    }
+
     CellMap m_cells;
     double m_constant;
 };

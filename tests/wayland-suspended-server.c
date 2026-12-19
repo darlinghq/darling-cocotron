@@ -5,7 +5,7 @@
 // compositor does for a toplevel it stops repainting: it suspends each toplevel two seconds after the toplevel's
 // first configure was acknowledged (and whenever the client asks to be minimized), and lifts the suspension three
 // seconds later. Prints SUSPENDED and RESUMED lines. Usage: wayland-suspended-server <socket name>
-// With "<socket name> <width> <height> maximized|sequence|fullscreen|plain" it instead sends each toplevel one more
+// With "<socket name> <width> <height> maximized|maximized-stay|sequence|fullscreen|plain" it instead sends each toplevel one more
 // configure of that size after the first one is acknowledged, with that state or none, and prints CONFIGURED. The
 // maximized and sequence toplevels are then configured further, each step after the client acknowledged the last
 // configure and committed a surface of that width: maximized, then 0x0 without states (UNMAXIMIZED); sequence:
@@ -248,7 +248,7 @@ static void bind_wm(struct wl_client *c, void *data, uint32_t version, uint32_t 
 
 int main(int argc, char **argv) {
     if (argc != 2 && argc != 5) {
-        fprintf(stderr, "usage: %s <socket name> [<width> <height> maximized|sequence|fullscreen|plain]\n", argv[0]);
+        fprintf(stderr, "usage: %s <socket name> [<width> <height> maximized|maximized-stay|sequence|fullscreen|plain]\n", argv[0]);
         return 2;
     }
     if (argc == 5) {
@@ -256,7 +256,8 @@ int main(int argc, char **argv) {
         forced_height = atoi(argv[3]);
         static const uint32_t unmaximize[] = {0}, sequence[] = {XDG_TOPLEVEL_STATE_FULLSCREEN,
                                                                  XDG_TOPLEVEL_STATE_MAXIMIZED, 0};
-        forced_state = !strcmp(argv[4], "maximized") || !strcmp(argv[4], "sequence") ? XDG_TOPLEVEL_STATE_MAXIMIZED
+        forced_state = !strcmp(argv[4], "maximized") || !strcmp(argv[4], "maximized-stay") ||
+                       !strcmp(argv[4], "sequence") ? XDG_TOPLEVEL_STATE_MAXIMIZED
                        : !strcmp(argv[4], "fullscreen") ? XDG_TOPLEVEL_STATE_FULLSCREEN : 0;
         if (!strcmp(argv[4], "maximized")) {
             later_steps = unmaximize;

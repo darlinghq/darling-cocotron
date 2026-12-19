@@ -340,6 +340,12 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _hiddenForDeactivate;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
+        // Display cycles in a row that ended with a new request made during them; zeroed by a clean cycle and by a cycle
+        // that follows a request made outside any cycle. At the cap the cycle's requests are no-ops, so an always-dirty view
+        // stops costing cycles.
+        NSUInteger _chainedDisplayCycles;
+        BOOL _inDisplayCycle;
+        BOOL _requestedOutsideCycle;
         BOOL _flushNeeded;
         BOOL _isFlushWindowDisabled;
         BOOL _isAutodisplay;
@@ -426,8 +432,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSMutableSet *_separatorTrackingAdapters;
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.
         NSApplicationPresentationOptions _fullScreenPresentationOptions;
-        // Guards against reentrant [window display] during -[NSWindow display]'s layout phase.
-        BOOL _inDisplayLayout;
+        NSUInteger _firstResponderChangeDepth;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 

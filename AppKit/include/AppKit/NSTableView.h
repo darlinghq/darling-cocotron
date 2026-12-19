@@ -178,6 +178,7 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         NSTableViewRowSizeStyle _rowSizeStyle;
         CGFloat _styledRowHeight;
         NSTableViewStyle _style;
+        id _styleData;
 
         // temp ivars
         NSMutableArray *_selectedColumns;

@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGradient.h>
 #import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarItem.h>
@@ -40,6 +41,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _itemViewIntrinsicSizeDidChange: (NSToolbarItem *) item;
 @end
 
+static NSString *const NSToolbarItemViewSubviewConstraintIdentifier = @"NSToolbarItemView-subview";
+
 @implementation NSToolbarItemView
 
 - initWithFrame: (NSRect) frame {
@@ -54,11 +57,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
+- (BOOL) _removeSubviewConstraints {
+    NSArray *existing = [self constraints];
+    NSMutableArray *toRemove = nil;
+    for (NSLayoutConstraint *c in existing) {
+        if ([[c identifier] isEqualToString: NSToolbarItemViewSubviewConstraintIdentifier]) {
+            if (toRemove == nil)
+                toRemove = [NSMutableArray array];
+            [toRemove addObject: c];
+        }
+    }
+    if (toRemove == nil)
+        return NO;
+    [self removeConstraints: toRemove];
+    return YES;
+}
+
 - (void) setToolbarItem: (NSToolbarItem *) item {
+    if (item == nil)
+        [self _removeSubviewConstraints];
     _toolbarItem = item;
 }
 
 - (void) setSubview: (NSView *) view {
+    [self _removeSubviewConstraints];
     while ([[self subviews] count])
         [[[self subviews] lastObject] removeFromSuperview];
 
@@ -81,54 +103,197 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return rect;
 }
 
+static CGFloat clampToolbarDimension(CGFloat value, CGFloat minDim, CGFloat maxDim, CGFloat available) {
+    if (maxDim > 0 && value > maxDim)
+        value = maxDim;
+    if (minDim > 0 && value < minDim)
+        value = minDim;
+    return MAX((CGFloat) 0.0, MIN(value, available));
+}
+
+- (NSRect) _targetRectForSubview: (NSView *) view {
+    NSRect availableRect = [self availableRectForSubview];
+    NSRect viewRect = [view frame];
+
+    // An item that has no sizes of its own makes its view the size it asks for;
+    // explicit-size items resize flexible subviews directly from availableRect
+    // (clamped to min/max) rather than letting superview autoresizing compound.
+    if ([_toolbarItem _sizeFollowsView]) {
+        viewRect.size = [_toolbarItem _viewSize];
+    } else {
+        NSSize minSize = [_toolbarItem minSize];
+        NSSize maxSize = [_toolbarItem maxSize];
+        NSUInteger mask = [view autoresizingMask];
+
+        // An item whose sizes allow a range of widths is flexible: its view fills the item (between the
+        // sizes) whatever its autoresizing mask says.
+        if ((mask & NSViewWidthSizable) || maxSize.width > minSize.width) {
+            viewRect.size.width = clampToolbarDimension(NSWidth(availableRect),
+                                                        minSize.width, maxSize.width, NSWidth(availableRect));
+        }
+        if (mask & NSViewHeightSizable) {
+            viewRect.size.height = clampToolbarDimension(NSHeight(availableRect),
+                                                         minSize.height, maxSize.height, NSHeight(availableRect));
+        }
+    }
+
+    // Center the subview within the available bounds, both ways, so that views of
+    // different heights line up on the middle of the toolbar and none sticks out of it.
+    viewRect.origin.x = NSMinX(availableRect) +
+                        (NSWidth(availableRect) - NSWidth(viewRect)) / 2.f;
+    viewRect.origin.y = NSMinY(availableRect) +
+                        floor((NSHeight(availableRect) - NSHeight(viewRect)) / 2);
+    return viewRect;
+}
+
+// Target size for an Auto Layout (tamic == NO) custom view, derived from _viewSize or
+// availableRect clamped to the item's min/max sizes rather than [view frame] or autoresizingMask.
+// For height on explicit-size items, start from the view's preferred height when available so
+// views with a natural height are not stretched to full toolbar height when maxSize.height is
+// unbounded or taller than the view.
+- (NSSize) _autoLayoutTargetSizeForAvailableRect: (NSRect) availableRect {
+    if ([_toolbarItem _sizeFollowsView])
+        return [_toolbarItem _viewSize];
+    NSSize minSize = [_toolbarItem minSize];
+    NSSize maxSize = [_toolbarItem maxSize];
+    CGFloat targetW = clampToolbarDimension(NSWidth(availableRect),
+                                            minSize.width, maxSize.width, NSWidth(availableRect));
+    CGFloat preferredH = [_toolbarItem _viewSize].height;
+    CGFloat baseH = preferredH > 0 ? preferredH : NSHeight(availableRect);
+    CGFloat targetH = clampToolbarDimension(baseH,
+                                            minSize.height, maxSize.height, NSHeight(availableRect));
+    return NSMakeSize(targetW, targetH);
+}
+
+// Constraints positioning a custom toolbar item view that uses Auto Layout
+// (translatesAutoresizingMaskIntoConstraints == NO) inside NSToolbarItemView:
+// centered in availableRectForSubview, with optional target size at priority 997
+// (matching macOS 26.1 NSToolbarItemViewer behavior, Mac probe X43b) so required
+// size constraints on the view win without conflict while flexible views stay
+// centered inside the item rather than floating to an unconstrained origin.
+// Test: tests/appkit-toolbar-item-autolayout.m
+- (void) _syncSubviewConstraints {
+    NSView *view = [_toolbarItem _contentView];
+    if (view == nil || [view superview] != self || [view translatesAutoresizingMaskIntoConstraints]) {
+        BOOL removed = [self _removeSubviewConstraints];
+        if (removed && view != nil && [view superview] == self &&
+            [view translatesAutoresizingMaskIntoConstraints] && !NSIsEmptyRect([self bounds]))
+            [view setFrame: [self _targetRectForSubview: view]];
+        return;
+    }
+
+    NSRect bounds = [self bounds];
+    NSRect availableRect = NSIsEmptyRect(bounds) ? NSZeroRect : [self availableRectForSubview];
+    BOOL empty = availableRect.size.width <= 0 || availableRect.size.height <= 0;
+    NSSize targetSize = empty ? NSZeroSize : [self _autoLayoutTargetSizeForAvailableRect: availableRect];
+    CGFloat cxConst = empty ? 0 : (NSMidX(availableRect) - NSMidX(bounds));
+    CGFloat cyConst = empty ? 0
+                            : ([self isFlipped] ? (NSMidY(availableRect) - NSMidY(bounds))
+                                                : (NSMidY(bounds) - NSMidY(availableRect)));
+    BOOL wantW = !empty && targetSize.width > 0;
+    BOOL wantH = !empty && targetSize.height > 0;
+
+    NSLayoutConstraint *existingCX = nil, *existingCY = nil, *existingW = nil, *existingH = nil;
+    NSUInteger ownCount = 0;
+    for (NSLayoutConstraint *c in [self constraints]) {
+        if (![[c identifier] isEqualToString: NSToolbarItemViewSubviewConstraintIdentifier])
+            continue;
+        ownCount++;
+        if ([c firstItem] != view)
+            continue;
+        if ([c firstAttribute] == NSLayoutAttributeCenterX && [c secondItem] == self)
+            existingCX = c;
+        else if ([c firstAttribute] == NSLayoutAttributeCenterY && [c secondItem] == self)
+            existingCY = c;
+        else if ([c firstAttribute] == NSLayoutAttributeWidth && [c secondItem] == nil)
+            existingW = c;
+        else if ([c firstAttribute] == NSLayoutAttributeHeight && [c secondItem] == nil)
+            existingH = c;
+    }
+
+    NSUInteger expectedCount = 2 + (wantW ? 1 : 0) + (wantH ? 1 : 0);
+    if (ownCount == expectedCount && existingCX != nil && existingCY != nil &&
+        (existingW != nil) == wantW && (existingH != nil) == wantH) {
+        if (fabs([existingCX constant] - cxConst) > 0.001)
+            [existingCX setConstant: cxConst];
+        if (fabs([existingCY constant] - cyConst) > 0.001)
+            [existingCY setConstant: cyConst];
+        if (wantW && fabs([existingW constant] - targetSize.width) > 0.001)
+            [existingW setConstant: targetSize.width];
+        if (wantH && fabs([existingH constant] - targetSize.height) > 0.001)
+            [existingH setConstant: targetSize.height];
+        return;
+    }
+
+    [self _removeSubviewConstraints];
+
+    NSMutableArray *constraints = [NSMutableArray arrayWithCapacity: expectedCount];
+    NSLayoutConstraint *cx = [NSLayoutConstraint constraintWithItem: view
+                                                          attribute: NSLayoutAttributeCenterX
+                                                          relatedBy: NSLayoutRelationEqual
+                                                             toItem: self
+                                                          attribute: NSLayoutAttributeCenterX
+                                                         multiplier: 1.0
+                                                           constant: cxConst];
+    [cx setIdentifier: NSToolbarItemViewSubviewConstraintIdentifier];
+    [constraints addObject: cx];
+
+    NSLayoutConstraint *cy = [NSLayoutConstraint constraintWithItem: view
+                                                          attribute: NSLayoutAttributeCenterY
+                                                          relatedBy: NSLayoutRelationEqual
+                                                             toItem: self
+                                                          attribute: NSLayoutAttributeCenterY
+                                                         multiplier: 1.0
+                                                           constant: cyConst];
+    [cy setIdentifier: NSToolbarItemViewSubviewConstraintIdentifier];
+    [constraints addObject: cy];
+
+    if (wantW) {
+        NSLayoutConstraint *w = [NSLayoutConstraint constraintWithItem: view
+                                                             attribute: NSLayoutAttributeWidth
+                                                             relatedBy: NSLayoutRelationEqual
+                                                                toItem: nil
+                                                             attribute: NSLayoutAttributeNotAnAttribute
+                                                            multiplier: 1.0
+                                                              constant: targetSize.width];
+        [w setPriority: 997];
+        [w setIdentifier: NSToolbarItemViewSubviewConstraintIdentifier];
+        [constraints addObject: w];
+    }
+    if (wantH) {
+        NSLayoutConstraint *h = [NSLayoutConstraint constraintWithItem: view
+                                                             attribute: NSLayoutAttributeHeight
+                                                             relatedBy: NSLayoutRelationEqual
+                                                                toItem: nil
+                                                             attribute: NSLayoutAttributeNotAnAttribute
+                                                            multiplier: 1.0
+                                                              constant: targetSize.height];
+        [h setPriority: 997];
+        [h setIdentifier: NSToolbarItemViewSubviewConstraintIdentifier];
+        [constraints addObject: h];
+    }
+    [self addConstraints: constraints];
+}
+
+// Run super first so the item view's own -updateConstraints finishes (including any constraints
+// or translatesAutoresizingMaskIntoConstraints changes) before syncing positioning constraints once.
+- (void) updateConstraintsForSubtreeIfNeeded {
+    [super updateConstraintsForSubtreeIfNeeded];
+    [self _syncSubviewConstraints];
+}
+
 - (void) _layoutSubview {
+    NSView *view = [_toolbarItem _contentView];
+    if (view == nil)
+        return;
+    if (![view translatesAutoresizingMaskIntoConstraints]) {
+        [self _syncSubviewConstraints];
+        return;
+    }
+    [self _removeSubviewConstraints];
     if (NSIsEmptyRect([self bounds]))
         return;
-    if ([_toolbarItem _contentView] != nil) {
-        // Fix up the item viewWe
-        NSView *view = [_toolbarItem _contentView];
-        // Center the subview within the bounds
-        NSRect availableRect = [self availableRectForSubview];
-        NSRect viewRect = [view frame];
-
-        // An item that has no sizes of its own makes its view the size it asks for;
-        // explicit-size items resize flexible subviews directly from availableRect
-        // (clamped to min/max) rather than letting superview autoresizing compound.
-        if ([_toolbarItem _sizeFollowsView]) {
-            viewRect.size = [_toolbarItem _viewSize];
-        } else {
-            NSSize minSize = [_toolbarItem minSize];
-            NSSize maxSize = [_toolbarItem maxSize];
-            NSUInteger mask = [view autoresizingMask];
-
-            // An item whose sizes allow a range of widths is flexible: its view fills the item (between the
-            // sizes) whatever its autoresizing mask says.
-            if ((mask & NSViewWidthSizable) || maxSize.width > minSize.width) {
-                CGFloat targetW = NSWidth(availableRect);
-                if (maxSize.width > 0 && targetW > maxSize.width)
-                    targetW = maxSize.width;
-                if (minSize.width > 0 && targetW < minSize.width)
-                    targetW = minSize.width;
-                viewRect.size.width = MAX(0.f, MIN(targetW, NSWidth(availableRect)));
-            }
-            if (mask & NSViewHeightSizable) {
-                CGFloat targetH = NSHeight(availableRect);
-                if (maxSize.height > 0 && targetH > maxSize.height)
-                    targetH = maxSize.height;
-                if (minSize.height > 0 && targetH < minSize.height)
-                    targetH = minSize.height;
-                viewRect.size.height = MAX(0.f, MIN(targetH, NSHeight(availableRect)));
-            }
-        }
-
-        // Center the subview within the available bounds, both ways, so that views of
-        // different heights line up on the middle of the toolbar and none sticks out of it.
-        viewRect.origin.x = NSMinX(availableRect) +
-                            (NSWidth(availableRect) - NSWidth(viewRect)) / 2.f;
-        viewRect.origin.y = NSMinY(availableRect) +
-                            floor((NSHeight(availableRect) - NSHeight(viewRect)) / 2);
-        [view setFrame: viewRect];
-    }
+    [view setFrame: [self _targetRectForSubview: view]];
 }
 
 // -setFrame: goes through -setFrameSize: as well.

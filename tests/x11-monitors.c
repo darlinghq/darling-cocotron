@@ -45,6 +45,16 @@ static struct {
     bool enabled;
 } crtcOverride;
 
+/* How many screen resources the code under test asked the server for */
+static int screenResourcesCalls;
+
+XRRScreenResources *XRRGetScreenResourcesCurrent(Display *display, Window window) {
+    XRRScreenResources *(*real)(Display *, Window) =
+            (XRRScreenResources * (*) (Display *, Window)) dlsym(RTLD_NEXT, "XRRGetScreenResourcesCurrent");
+    screenResourcesCalls++;
+    return real(display, window);
+}
+
 XRRCrtcInfo *XRRGetCrtcInfo(Display *display, XRRScreenResources *resources, RRCrtc crtc) {
     XRRCrtcInfo *(*real)(Display *, XRRScreenResources *, RRCrtc) =
             (XRRCrtcInfo * (*) (Display *, XRRScreenResources *, RRCrtc)) dlsym(RTLD_NEXT, "XRRGetCrtcInfo");
@@ -411,6 +421,27 @@ static void scale(void) {
     unsetenv("GDK_SCALE");
 }
 
+/* A caller that goes on to read the modes of the outputs uses the resources the monitors came from: a second snapshot can have other
+ * output IDs (the first is stale by then), and a request with a gone output ID is a BadRROutput error (RandR request GetOutputInfo). */
+static void oneSnapshot(Display *display) {
+    int count = 0, primary = -1;
+    XRRScreenResources *resources = NULL;
+
+    screenResourcesCalls = 0;
+    X11Monitor *monitors = X11MonitorsCopyWithResources(display, &count, &primary, &resources);
+    CHECK(monitors != NULL && resources != NULL, "the monitors and the resources they were read from");
+    CHECK(screenResourcesCalls == 1, "one query of the screen resources, not %d", screenResourcesCalls);
+    if (monitors && resources) {
+        CHECK(count == resources->noutput, "as many monitors as outputs of those resources");
+        for (int i = 0; i < count && i < resources->noutput; i++)
+            CHECK(monitors[i].output == resources->outputs[i], "monitor %d is output %lu of those resources", i,
+                  (unsigned long) resources->outputs[i]);
+    }
+    free(monitors);
+    if (resources)
+        XRRFreeScreenResources(resources);
+}
+
 int main(void) {
     pickPrimary();
     order();
@@ -424,6 +455,7 @@ int main(void) {
         return 2;
     }
     randr(display);
+    oneSnapshot(display);
     XCloseDisplay(display);
     if (failures) {
         printf("%d of %d checks FAILED\n", failures, checks);

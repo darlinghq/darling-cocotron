@@ -69,7 +69,9 @@ ONYX2D_STATIC_INLINE void CMYKAToRGBA(O2Float *input, O2Float32 *output) {
     O2Function *function = [shading function];
     O2ColorSpace *colorSpace = O2ShadingColorSpace(shading);
     O2ColorSpaceModel colorSpaceType = [colorSpace type];
-    O2Float output[O2ColorSpaceGetNumberOfComponents(colorSpace) + 1];
+    size_t componentCount = O2ColorSpaceGetNumberOfComponents(colorSpace);
+    BOOL outputsAlpha = [function rangeCount] / 2 > componentCount;
+    O2Float output[componentCount + 1];
     void (*outputToRGBA)(O2Float *, O2Float32 *);
     O2Float32 rgba[4];
 
@@ -107,6 +109,10 @@ ONYX2D_STATIC_INLINE void CMYKAToRGBA(O2Float *input, O2Float32 *output) {
         // FIXME: This assumes range=0..1, we need to map this to the functions
         // range
 
+        // A shading's function gives the colour components followed by an alpha when it is made through the CGShading
+        // API; the function of a PDF shading (PDF 32000-1 8.7.4.3) gives the colour components only, opaque.
+        if (outputsAlpha == NO)
+            output[componentCount] = 1;
         O2FunctionEvaluate(function, _colorStops[i].offset, output);
         outputToRGBA(output, rgba);
 
