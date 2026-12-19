@@ -104,6 +104,9 @@ int main(void)
         NSWindow *a = makeWindow(@"A"), *b = makeWindow(@"B"), *c = makeWindow(@"C"), *d = makeWindow(@"D"),
                  *e = makeWindow(@"E");
         NSWindowTabGroup *g = [a tabGroup];
+        // Nothing retains a group once its last window leaves it (macOS released it: reading
+        // it then crashed on 26.1, T23). Hold it so the empty group below can be read.
+        CFRetain((__bridge CFTypeRef)g);
         Log *log = [[Log alloc] init];
         NSKeyValueObservingOptions prior = NSKeyValueObservingOptionPrior;
         [g addObserver:log forKeyPath:@"windows" options:prior context:NULL];
@@ -237,6 +240,7 @@ int main(void)
         [g addWindow:h];
         expect(state(g, @"FIH", f) && state(hg, @"J", j),
                "taking the selected window selects the other in its old group (T4:134-135)");
+        CFRelease((__bridge CFTypeRef)g);
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;

@@ -98,7 +98,11 @@ int main(void)
         [b selectNextTab:nil];
         [a selectPreviousTab:nil];
         [c selectPreviousTab:nil];
-        expect([group selectedWindow] == a && [observer changes] == 0, "selectNextTab: and selectPreviousTab: change nothing (T5:6-19)");
+        // T5 read only the selection and the order, 0.4 s after each call; it did not observe
+        // selectedWindow, so the number of notifications is printed, not asserted.
+        expect([group selectedWindow] == a && [[group windows] isEqualToArray:(@[ c, d, a, b ])],
+               "selectNextTab: and selectPreviousTab: leave the selection and the order alone (T5:6-19)");
+        printf("info: selectedWindow notifications during those calls: %lu (not probed)\n", (unsigned long)[observer changes]);
         [group setSelectedWindow:c];
         [a selectNextTab:nil];
         [a selectPreviousTab:nil];
