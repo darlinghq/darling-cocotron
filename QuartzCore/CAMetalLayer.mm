@@ -1069,6 +1069,12 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			_swapchainLayer = swapchain;
 			_surfaceProvider = [subwindow retain];
 		}
+		if (surface.kind == CANativeSurfaceKindXlib) {
+			// A full-window layer context may have borrowed the parent's
+			// GL drawable earlier this frame. Give it another render to
+			// select the subwindow's drawable below the native Metal child.
+			[context startTimerIfNeeded];
+		}
 	}
 
 	swapchain->setFramebufferSize(surface.pixelSize.width, surface.pixelSize.height);
