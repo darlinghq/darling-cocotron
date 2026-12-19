@@ -303,11 +303,12 @@ static void testArchiving(void) {
 
     NSData *cellData = [NSKeyedArchiver archivedDataWithRootObject: [grid cellAtColumnIndex: 0 rowIndex: 0]];
     NSGridCell *cell = [NSKeyedUnarchiver unarchiveObjectWithData: cellData];
-    CHECK([cell isKindOfClass: [NSGridCell class]] && [cell row] == nil && [cell contentView] == nil, "a cell, row and column decode as empty objects");
+    CHECK([cell isKindOfClass: [NSGridCell class]] && [cell row] == nil && [cell column] == nil, "a cell decodes without a row or column");
+    CHECK([cell contentView] != nil && [[cell contentView] isKindOfClass: [NSView class]], "a cell that held a view decodes with a view");
     NSGridRow *row = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: [grid rowAtIndex: 0]]];
     NSGridColumn *column = [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: [grid columnAtIndex: 0]]];
     CHECK([row numberOfCells] == 0 && [row height] == NSGridViewSizeForContent && [column width] == NSGridViewSizeForContent && [column numberOfCells] == 0,
-          "a decoded row and column have defaults");
+          "a decoded row and column have no cells and default sizes");
 }
 
 int main(void) {

@@ -94,13 +94,18 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     return self;
 }
 
+// The keys of a cell's archive are not documented. A cell that held a content view decodes with a plain
+// view in its place, as macOS 26.1 shows (a decoded cell has a plain NSView content view); the view itself
+// is not archived, as it belongs to the grid view's subviews. A decoded cell has no row or column.
 - (instancetype) initWithCoder: (NSCoder *) coder {
-    (void) coder;
-    return [self init];
+    if ((self = [self init]) != nil && [coder containsValueForKey: @"DarlingGridCellHasContent"] &&
+        [coder decodeBoolForKey: @"DarlingGridCellHasContent"])
+        _contentView = [[NSView alloc] initWithFrame: NSZeroRect];
+    return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    (void) coder;
+    [coder encodeBool: _contentView != nil && _contentView != EmptyContentView() forKey: @"DarlingGridCellHasContent"];
 }
 
 - (void) dealloc {
