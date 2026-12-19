@@ -6,9 +6,11 @@
 // -[NSView fittingSize] runs the update-constraints phase first, so a view that adds its constraints
 // in -updateConstraints measures correctly before any layout pass. The update is skipped inside a
 // layout pass and for a view in its own -updateConstraints, or inside one that is: a
-// -updateConstraints that measures a view neither recurses nor hangs, even when it flags itself first,
-// and one that measures a content view it just created gets that view's real size.
-// Whether macOS does the same is pending Mac probe P12.
+// -updateConstraints that measures a view neither recurses nor hangs, and one that measures a content
+// view it just created gets that view's real size. Measuring from -layout runs the update too (macOS
+// 26.1, P12b: 77x33, one update for a new subview, two for an existing one flagged first).
+// macOS recurses without limit for a view that re-flags itself and measures itself from its own
+// -updateConstraints (P12c), so that case is not tested.
 
 static int failures;
 
@@ -95,36 +97,63 @@ static BOOL near(CGFloat a, CGFloat b) { return fabs(a - b) < 0.01; }
 }
 @end
 
-// Re-flags itself and measures its superview, an ancestor, from its own update phase.
-@interface ReflaggingChild : NSView {
+// Adds a 77x33 size in its update phase.
+@interface Sized77 : NSView {
 @public
     int updates;
 }
 @end
-@implementation ReflaggingChild
+@implementation Sized77
 - (void) updateConstraints {
-    if (++updates < 50) {
-        [self setNeedsUpdateConstraints: YES];
-        (void) [self.superview fittingSize];
-    }
+    updates++;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.widthAnchor constraintEqualToConstant: 77].active = YES;
+    [self.heightAnchor constraintEqualToConstant: 33].active = YES;
     [super updateConstraints];
 }
 @end
 
-@interface Reflagging : NSView {
+// In a window, calls -fittingSize on a subview from its own -layout, once.
+@interface LayoutMeasuring : NSView {
 @public
-    int updates;
+    Sized77 *sub;
+    BOOL existing, did;
+    NSSize measured;
 }
 @end
-@implementation Reflagging
-- (void) updateConstraints {
-    if (++updates < 50) {
-        [self setNeedsUpdateConstraints: YES];
-        (void) [self fittingSize];
+@implementation LayoutMeasuring
+- (BOOL) translatesAutoresizingMaskIntoConstraints { return NO; }
+- (void) layout {
+    [super layout];
+    if (did)
+        return;
+    did = YES;
+    if (existing) {
+        [sub setNeedsUpdateConstraints: YES];
+    } else {
+        sub = [[Sized77 alloc] initWithFrame: NSZeroRect];
+        [self addSubview: sub];
     }
-    [super updateConstraints];
+    measured = [sub fittingSize];
 }
 @end
+
+static LayoutMeasuring *layOutMeasuring(BOOL existing) {
+    LayoutMeasuring *host = [[LayoutMeasuring alloc] initWithFrame: NSMakeRect(0, 0, 200, 200)];
+    host->existing = existing;
+    if (existing) {
+        host->sub = [[Sized77 alloc] initWithFrame: NSZeroRect];
+        [host addSubview: host->sub];
+    }
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 200, 200)
+                                                   styleMask: NSWindowStyleMaskTitled
+                                                     backing: NSBackingStoreBuffered
+                                                       defer: YES];
+    [window setContentView: host];
+    [host setNeedsLayout: YES];
+    [host layoutSubtreeIfNeeded];
+    return host;
+}
 
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -163,11 +192,6 @@ int main(void) {
         [parent layoutSubtreeIfNeeded];
         expectTrue(parent->updates == 1, "layout did not update the parent again");
 
-        // A view that re-flags itself and measures from its own update phase runs a bounded number of times.
-        Reflagging *again = [[Reflagging alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];
-        (void) [again fittingSize];
-        expectTrue(again->updates <= 2, "a self-reflagging -updateConstraints that measures itself does not recurse");
-
         // A container that creates a content view in its update phase and measures it gets the real size:
         // only the view being updated and its ancestors skip the update, not other views.
         ContainerMeasuring *container = [[ContainerMeasuring alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];
@@ -175,11 +199,13 @@ int main(void) {
         expectTrue(near(container->measured.width, 40) && near(container->measured.height, 30),
                    "a view created and measured in the parent's update phase fits 40x30");
 
-        NSView *holder = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];
-        ReflaggingChild *kid = [[ReflaggingChild alloc] initWithFrame: NSMakeRect(0, 0, 5, 5)];
-        [holder addSubview: kid];
-        (void) [holder fittingSize];
-        expectTrue(kid->updates <= 2, "a child that re-flags itself and measures its superview does not recurse");
+        // Measured from -layout (a new subview added there, then an existing one flagged there), the update runs.
+        LayoutMeasuring *fresh = layOutMeasuring(NO);
+        expectTrue(near(fresh->measured.width, 77) && near(fresh->measured.height, 33) && fresh->sub->updates == 1,
+                   "fittingSize from -layout of a subview added there is 77x33 after one update");
+        LayoutMeasuring *flagged = layOutMeasuring(YES);
+        expectTrue(near(flagged->measured.width, 77) && near(flagged->measured.height, 33) && flagged->sub->updates == 2,
+                   "fittingSize from -layout of an existing flagged subview is 77x33 after two updates");
 
         // Measuring a stack view twice gives the same size: fittingSize adds no growth through the stack's own updates.
         NSStackView *stack = [[NSStackView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];

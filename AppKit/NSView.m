@@ -3295,13 +3295,14 @@ static char inputContextKey;
 }
 
 // A view that adds constraints in -updateConstraints measures zero until that phase has run, so run it first.
-// Skipped inside -layout callbacks, and for a view in -updateConstraints or an ancestor of one (no recursion).
+// Also runs inside -layout callbacks (macOS 26.1, P12b). Skipped for a view in -updateConstraints or an ancestor
+// of one: macOS recurses without limit there (P12c), this stops it.
 - (NSSize) fittingSize {
     BOOL updating = NO;
     for (UpdatingView *u = updatingViews; u && !updating; u = u->outer)
         for (NSView *v = u->view; v && !updating; v = v->_superview)
             updating = (v == self);
-    if (layoutPhaseDepth == 0 && !updating)
+    if (!updating)
         [self updateConstraintsForSubtreeIfNeeded];
     return DarlingLayoutFittingSize(self);
 }
