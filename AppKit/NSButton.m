@@ -52,6 +52,9 @@ static char bezelColorKey;
 
 @implementation NSButton
 
+// springLoaded keeps its state in the extra ivars of NSControl; the ivar the compiler would synthesize clashes.
+@dynamic springLoaded;
+
 - (NSColor *) bezelColor {
     return objc_getAssociatedObject(self, &bezelColorKey);
 }
@@ -88,6 +91,11 @@ static char bezelColorKey;
         NS_EXTRA(NSControl, self)->_tintProminence = value;
     }
     [self setNeedsDisplay: YES];
+}
+
+// See -[NSControl canBecomeKeyView].
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    return YES;
 }
 
 // Operated at once: the click that activates the window is delivered to it
@@ -204,6 +212,7 @@ static char bezelColorKey;
     if (NS_EXTRA_ALLOCATED(NSButton, self)) {
         [NS_EXTRA(NSButton, self)->_contentTintColor release];
         [NS_EXTRA(NSButton, self)->_symbolConfiguration release];
+        [NS_EXTRA(NSButton, self)->_contentView release];
     }
     [super dealloc];
 }
@@ -597,6 +606,21 @@ static char bezelColorKey;
 
 @end
 
+@implementation NSButton (NSSpringLoaded)
+
+// The flag lives in the extra ivars of NSControl, as for NSSegmentedControl.
+// QUIRK: spring loading is stored only; a drag hovering over the button does not fire its action, because
+// the drag destination machinery has no spring-loading hook (see NSCGSDropSession) yet.
+- (BOOL) isSpringLoaded {
+    return NS_EXTRA(NSControl, self)->_springLoaded;
+}
+
+- (void) setSpringLoaded: (BOOL) flag {
+    NS_EXTRA(NSControl, self)->_springLoaded = flag;
+}
+
+@end
+
 @implementation NSButton (NSDestructiveAction)
 
 - (BOOL) hasDestructiveAction {
@@ -605,6 +629,34 @@ static char bezelColorKey;
 
 - (void) setHasDestructiveAction: (BOOL) value {
     NS_EXTRA(NSButton, self)->_hasDestructiveAction = value;
+}
+
+@end
+
+// Not in the public SDK headers or documentation: SwiftUI's button subclass sends -setContentView: to put its
+// own view in the button. Black-box probe on macOS 26.7.3 (tier 2): the view becomes a subview with the frame and
+// autoresizing mask it had (it is neither moved nor resized, and does not follow the button's size), a new view
+// replaces the old one, which leaves the button, and nil removes it. Test: tests/appkit-button-content-view.m
+@implementation NSButton (NSButtonContentView)
+
+- (NSView *) contentView {
+    return NS_EXTRA(NSButton, self)->_contentView;
+}
+
+- (void) setContentView: (NSView *) view {
+    NSView *old = NS_EXTRA(NSButton, self)->_contentView;
+    if (view == old)
+        return;
+    [view retain];
+    [old removeFromSuperview];
+    [old release];
+    NS_EXTRA(NSButton, self)->_contentView = view;
+    if (view != nil) {
+        [view removeFromSuperview];
+        [self addSubview: view];
+    }
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
 }
 
 @end

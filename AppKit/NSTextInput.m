@@ -10,6 +10,7 @@
 #import <AppKit/NSTextInputBackend.h>
 #import <AppKit/NSView.h>
 #import <objc/runtime.h>
+#import <AppKit/NSPrivateConstants.h>
 
 // The NSTextInputClient methods a context sends.
 @interface NSObject (NSTextInputContextClient)
@@ -19,6 +20,9 @@
 @end
 
 NSString *const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NSTextInputContextKeyboardSelectionDidChangeNotification";
+// AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
+// macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
+NSString *const _NSTextInputContextKeyboardTypeDidChangeNotification = @"_NSTextInputContextKeyboardTypeDidChangeNotification";
 
 NSString *const NSTextInputReplacementRangeAttributeName = @"NSTextInputReplacementRangeAttributeName";
 
@@ -179,6 +183,10 @@ static BOOL isInsertableText(NSString *text) {
     return @"U.S.";
 }
 
++ (NSString *) localeForInputSource: (NSTextInputSourceIdentifier) inputSourceIdentifier {
+    return inputSourceIdentifier != nil ? [[NSLocale currentLocale] localeIdentifier] : nil;
+}
+
 - (NSTextInputSourceIdentifier) selectedKeyboardInputSource {
     return @"com.apple.keylayout.US";
 }
@@ -293,3 +301,6 @@ static char compositionSelectionKey;
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSTextInputMarkedCandidatesForSearchAttributeName = @"NSTextInputMarkedCandidatesForSearch";

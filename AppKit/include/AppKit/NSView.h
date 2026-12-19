@@ -93,10 +93,17 @@ typedef NS_ENUM(NSInteger, NSViewLayerContentsRedrawPolicy) {
 APPKIT_EXPORT const NSNotificationName NSViewFrameDidChangeNotification;
 APPKIT_EXPORT const NSNotificationName NSViewBoundsDidChangeNotification;
 APPKIT_EXPORT const NSNotificationName NSViewFocusDidChangeNotification;
+APPKIT_EXPORT NSNotificationName NSViewDidUpdateTrackingAreasNotification;
 APPKIT_EXPORT const NSNotificationName NSViewGlobalFrameDidChangeNotification;
 
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptions;
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
+
+typedef NSString *NSDefinitionOptionKey NS_TYPED_ENUM;
+typedef NSString *NSDefinitionPresentationType NS_TYPED_ENUM;
+
+APPKIT_EXPORT NSDefinitionOptionKey const NSDefinitionPresentationTypeKey;
+APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDictionaryApplication;
 
 // Legacy ObjC ABI (i386): instance size must stay 0x50, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
@@ -111,6 +118,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
     CALayer *_layer;
     NS_LEGACY_IVAR_PAD(_NSViewReserved2, 12)
     NS_EXTRA_IVARS_BEGIN(NSView)
+        NSMutableArray *_pendingDecodedConstraints;
         NSMenu *_menu;
         NSView *_nextKeyView;
         NSView *_previousKeyView;
@@ -174,6 +182,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSMutableArray *_constraints;
 
         BOOL _needsLayout;
+        BOOL _hasDescendantNeedsLayout;
         BOOL _needsUpdateConstraints;
         BOOL _clipsToBounds;
         BOOL _hasPreparedContentRect;
@@ -202,6 +211,12 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         BOOL _hasFrameTransform;
         // Set by -setMaskView:.
         NSView *_maskView;
+        // Whether -invalidateIntrinsicContentSize is the only reason for _needsUpdateConstraints.
+        BOOL _updateOnlyForIntrinsicSize;
+        BOOL _NSViewOwnsBackingLayer;
+        // Set by -_setInternalAppIntentsIntelligenceProvider:.
+        id _appIntentsIntelligenceProvider;
+        BOOL _hasExplicitLayerContentsRedrawPolicy;
     NS_EXTRA_IVARS_END(NSView)
 }
 
@@ -679,8 +694,8 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
 
 @interface NSView (NSViewSafeAreas)
 
-// No view has a safe area of its own here: the insets are the additional
-// insets and the rect is the bounds inside them.
+// The insets are what the superview's safe area leaves out of the view plus the additional insets; the rect is the
+// bounds inside them.
 @property(readonly) NSEdgeInsets safeAreaInsets;
 @property NSEdgeInsets additionalSafeAreaInsets;
 @property(readonly) NSRect safeAreaRect;

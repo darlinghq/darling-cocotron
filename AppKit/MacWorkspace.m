@@ -7,11 +7,19 @@
 #import "NSWorkspaceVolumeEvents.h"
 #include <LaunchServices/LaunchServices.h>
 #include <LaunchServices/LaunchServicesPriv.h>
+// The ppc slice does not use DiskArbitration: Darling's client talks to diskarbitrationd over XPC with libdispatch
+// and Blocks, none of which Mac OS X 10.4 and 10.5 had, and AppKit uses it only to eject volumes and to post volume
+// notifications. There volumes are not ejected and no volume notifications are posted.
+#ifndef __ppc__
 #include <DiskArbitration/DiskArbitration.h>
+#endif /* __ppc__ */
 #include <CarbonCore/MacErrors.h>
 #include <stdlib.h>
 #include <dispatch/dispatch.h>
+// UniformTypeIdentifiers (macOS 11) is not in the ppc slice, which finds types through LaunchServices' functions.
+#ifndef __ppc__
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#endif /* __ppc__ */
 #include <string.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -19,6 +27,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <dlfcn.h>
 
 @interface NSRunningApplication (LaunchLookup)
 + (NSArray<NSRunningApplication *> *) _runningApplicationsWithBundleURL: (NSURL *) bundleURL;
@@ -338,6 +347,10 @@ static BOOL SetIcnsResourceFork(NSString *path, NSArray *elements) {
 
 @end
 
+@interface MacWorkspace ()
+- (BOOL) _openFile: (nullable NSString *) path withApplication: (NSString *) application andDeactivate: (BOOL) deactivate;
+@end
+
 @implementation MacWorkspace
 
 static NSImage *ImageForGenericIcon(NSString *name);
@@ -431,15 +444,37 @@ static NSImage *VolumeIconForPath(NSString *path) {
     return [NSImage imageNamed: NSImageNameMultipleDocuments];
 }
 
-// A file type is a UTI, a filename extension, or an HFS type code in quotes.
-static UTType *TypeForFileType(NSString *type) {
+// A file type is a UTI, a filename extension, or an HFS type code in quotes. Returns the identifier of the type, or
+// nil.
+static NSString *TypeForFileType(NSString *type) {
+#ifndef __ppc__
     if ([type length] == 6 && [type hasPrefix: @"'"] && [type hasSuffix: @"'"])
-        return [UTType typeWithTag: [type substringWithRange: NSMakeRange(1, 4)]
-                          tagClass: @"com.apple.ostype"
-                  conformingToType: nil];
+        return [[UTType typeWithTag: [type substringWithRange: NSMakeRange(1, 4)]
+                           tagClass: @"com.apple.ostype"
+                   conformingToType: nil] identifier];
 
     UTType *uti = [UTType typeWithIdentifier: type];
-    return uti ? uti : [UTType typeWithFilenameExtension: type];
+    return [(uti ? uti : [UTType typeWithFilenameExtension: type]) identifier];
+#else
+    CFStringRef tagClass = kUTTagClassFilenameExtension;
+    NSString *tag = type;
+    if ([type length] == 6 && [type hasPrefix: @"'"] && [type hasSuffix: @"'"]) {
+        tagClass = kUTTagClassOSType;
+        tag = [type substringWithRange: NSMakeRange(1, 4)];
+    } else {
+        // a declared identifier, as +[UTType typeWithIdentifier:] finds it
+        CFDictionaryRef declaration = UTTypeCopyDeclaration((CFStringRef) type);
+        if (declaration != NULL) {
+            CFRelease(declaration);
+            return type;
+        }
+    }
+    return [(NSString *) UTTypeCreatePreferredIdentifierForTag(tagClass, (CFStringRef) tag, NULL) autorelease];
+#endif /* __ppc__ */
+}
+
+static BOOL TypeConformsTo(NSString *identifier, CFStringRef other) {
+    return identifier != nil && UTTypeConformsTo((CFStringRef) identifier, other);
 }
 
 static NSImage *ImageForGenericIcon(NSString *name) {
@@ -448,12 +483,25 @@ static NSImage *ImageForGenericIcon(NSString *name) {
     return path ? [[[NSImage alloc] initWithContentsOfFile: path] autorelease] : nil;
 }
 
+static CFURLRef (*CopyIconURLForContentType)(CFStringRef);
+static pthread_once_t CopyIconURLOnce = PTHREAD_ONCE_INIT;
+
+static void CopyIconURLLookup(void) {
+    CopyIconURLForContentType = (CFURLRef (*)(CFStringRef)) dlsym(RTLD_DEFAULT, "_LSCopyIconURLForContentType");
+}
+
 // The icon the applications declare for a type, which LaunchServices locates; nil when none does.
-static NSImage *DeclaredIconForType(UTType *uti) {
-    if ([uti identifier] == nil)
+static NSImage *DeclaredIconForType(NSString *identifier) {
+    if (identifier == nil)
         return nil;
 
-    NSURL *url = (NSURL *) _LSCopyIconURLForContentType((CFStringRef) [uti identifier]);
+    // A LaunchServices imported from macOS has no such call (the registry of declared icons is Darling's); looking
+    // it up here instead of binding it lazily keeps the file panel from aborting where the call is missing.
+    pthread_once(&CopyIconURLOnce, CopyIconURLLookup);
+    if (CopyIconURLForContentType == NULL)
+        return nil;
+
+    NSURL *url = (NSURL *) CopyIconURLForContentType((CFStringRef) identifier);
     if (url == nil)
         return nil;
 
@@ -476,31 +524,34 @@ static NSImage *DeclaredIconForType(UTType *uti) {
     if (icon != nil)
         return icon;
 
-    UTType *uti = TypeForFileType(type);
+    NSString *uti = TypeForFileType(type);
     // applications and volumes are directories too
-    if ([uti conformsToType: UTTypeVolume])
+    if (TypeConformsTo(uti, kUTTypeVolume))
         icon = ImageForGenericIcon(@"NSVolumeInternal");
-    else if ([uti conformsToType: UTTypeApplication])
+    else if (TypeConformsTo(uti, kUTTypeApplication))
         icon = ImageForGenericIcon(@"application-x-executable");
-    else if ([uti conformsToType: UTTypeDirectory])
+    else if (TypeConformsTo(uti, kUTTypeDirectory))
         icon = [NSImage imageNamed: NSImageNameFolder];
-    else if ([uti conformsToType: UTTypeDiskImage])
+    else if (TypeConformsTo(uti, kUTTypeDiskImage))
         icon = ImageForGenericIcon(@"NSDiskImage");
     else {
         icon = DeclaredIconForType(uti);
         if (icon == nil) {
-            NSArray *generic = [NSArray arrayWithObjects:
-                [NSArray arrayWithObjects: UTTypeApplication, @"application-x-executable", nil],
-                [NSArray arrayWithObjects: UTTypeImage, @"image-x-generic", nil],
-                [NSArray arrayWithObjects: UTTypeAudio, @"audio-x-generic", nil],
-                [NSArray arrayWithObjects: UTTypeMovie, @"video-x-generic", nil],
-                [NSArray arrayWithObjects: UTTypeText, @"text-x-generic", nil],
-                [NSArray arrayWithObjects: UTTypeArchive, @"package-x-generic", nil],
-            nil];
+            static const struct {
+                const CFStringRef *type;
+                NSString *icon;
+            } generic[] = {
+                { &kUTTypeApplication, @"application-x-executable" },
+                { &kUTTypeImage, @"image-x-generic" },
+                { &kUTTypeAudio, @"audio-x-generic" },
+                { &kUTTypeMovie, @"video-x-generic" },
+                { &kUTTypeText, @"text-x-generic" },
+                { &kUTTypeArchive, @"package-x-generic" },
+            };
             NSString *name = @"application-x-generic";
-            for (NSArray *entry in generic)
-                if ([uti conformsToType: [entry objectAtIndex: 0]]) {
-                    name = [entry objectAtIndex: 1];
+            for (size_t i = 0; i < sizeof generic / sizeof generic[0]; i++)
+                if (TypeConformsTo(uti, *generic[i].type)) {
+                    name = generic[i].icon;
                     break;
                 }
             icon = ImageForGenericIcon(name);
@@ -665,8 +716,31 @@ static NSImage *DeclaredIconForType(UTType *uti) {
 
 // Opens urls with LaunchServices; appURL nil means each URL's default
 // application.
-static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
-                                  LSLaunchFlags flags) {
+static OSStatus openURLsWithParameters(NSArray *urls, NSURL *appURL,
+                                       LSLaunchFlags flags,
+                                       NSArray<NSString *> *arguments,
+                                       NSDictionary<NSString *, NSString *> *environment) {
+    if (arguments != nil || environment != nil) {
+        FSRef appRef;
+        FSRef *appRefPtr = NULL;
+        if (appURL != nil) {
+            // LSOpenURLsWithRole turns the FSRef back into a path and, if that fails, opens
+            // the items with their default application instead; fail here instead.
+            UInt8 path[PATH_MAX];
+            if (!CFURLGetFSRef((CFURLRef) [appURL absoluteURL], &appRef) ||
+                FSRefMakePath(&appRef, path, sizeof(path)) != noErr)
+                return kLSApplicationNotFoundErr;
+            appRefPtr = &appRef;
+        }
+        LSApplicationParameters params;
+        memset(&params, 0, sizeof(params));
+        params.version = 0;
+        params.flags = flags;
+        params.application = appRefPtr;
+        params.environment = (CFDictionaryRef) environment;
+        params.argv = (CFArrayRef) arguments;
+        return LSOpenURLsWithRole((CFArrayRef) urls, kLSRolesAll, NULL, &params, NULL, 0);
+    }
     LSLaunchURLSpec spec;
     memset(&spec, 0, sizeof(spec));
     spec.appURL = (CFURLRef) appURL;
@@ -674,6 +748,27 @@ static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
     spec.launchFlags = flags;
     return LSOpenFromURLSpec(&spec, NULL);
 }
+
+static OSStatus openURLsWithFlags(NSArray *urls, NSURL *appURL,
+                                  LSLaunchFlags flags) {
+    return openURLsWithParameters(urls, appURL, flags, nil, nil);
+}
+
+#if __BLOCKS__
+// Empty means "nothing to forward". Entries are not filtered: LaunchServices rejects
+// non-string ones with paramErr, which reaches the completion handler.
+static NSArray<NSString *> *argumentsForConfiguration(
+        NSWorkspaceOpenConfiguration *configuration) {
+    NSArray *arguments = configuration != nil ? [configuration arguments] : nil;
+    return [arguments count] > 0 ? arguments : nil;
+}
+
+static NSDictionary<NSString *, NSString *> *environmentForConfiguration(
+        NSWorkspaceOpenConfiguration *configuration) {
+    NSDictionary *environment = configuration != nil ? [configuration environment] : nil;
+    return [environment count] > 0 ? environment : nil;
+}
+#endif /* __BLOCKS__ */
 
 static LSLaunchFlags launchFlagsForConfiguration(
         NSWorkspaceOpenConfiguration *configuration) {
@@ -716,12 +811,14 @@ static LSLaunchFlags launchFlagsForConfiguration(
     completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
 {
     LSLaunchFlags flags = launchFlagsForConfiguration(configuration);
+    NSArray<NSString *> *arguments = [argumentsForConfiguration(configuration) copy];
+    NSDictionary<NSString *, NSString *> *environment = [environmentForConfiguration(configuration) copy];
     [url retain];
     void (^handler)(NSRunningApplication *, NSError *) = [completionHandler copy];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         OSStatus status = url == nil
                 ? paramErr
-                : openURLsWithFlags([NSArray arrayWithObject: url], nil, flags);
+                : openURLsWithParameters([NSArray arrayWithObject: url], nil, flags, arguments, environment);
         if (handler != nil) {
             NSError *error = nil;
             if (status != noErr)
@@ -732,6 +829,8 @@ static LSLaunchFlags launchFlagsForConfiguration(
         }
         [handler release];
         [url release];
+        [environment release];
+        [arguments release];
     });
 }
 #endif /* __BLOCKS__ */
@@ -874,7 +973,47 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
                         files: (NSArray *) files
                           tag: (NSInteger *) tag
 {
-    NSUnimplementedMethod();
+    if (![operation isEqualToString: NSWorkspaceCopyOperation]) {
+        NSUnimplementedMethod();
+        return NO;
+    }
+
+    if (tag != NULL)
+        *tag = -1;
+    if (![source isAbsolutePath] || ![destination isAbsolutePath] || files == nil)
+        return NO;
+
+    for (NSString *name in files) {
+        if (![name isKindOfClass: [NSString class]] || [name length] == 0 ||
+            [name rangeOfString: @"/"].location != NSNotFound ||
+            [name isEqualToString: @"."] || [name isEqualToString: @".."])
+            return NO;
+    }
+
+    NSFileManager *fileManager = [[[NSFileManager alloc] init] autorelease];
+    BOOL succeeded = YES;
+    BOOL copiedAny = NO;
+    for (NSString *name in files) {
+        NSString *sourcePath = [source stringByAppendingPathComponent: name];
+        NSString *destinationPath = [destination stringByAppendingPathComponent: name];
+        if (![fileManager copyItemAtPath: sourcePath toPath: destinationPath error: NULL]) {
+            succeeded = NO;
+            break;
+        }
+        copiedAny = YES;
+    }
+
+    if (succeeded && tag != NULL)
+        *tag = 0;
+    if (copiedAny) {
+        // QUIRK: one copy completion notification uses operation number 1, even if a later item failed.
+        // Evidence: public API observation on macOS 26.7.3 (tier 2).
+        // Test: nsworkspace-copy.m.
+        [[self notificationCenter] postNotificationName: NSWorkspaceDidPerformFileOperationNotification
+                                                 object: self
+                                               userInfo: [NSDictionary dictionaryWithObject: [NSNumber numberWithInt: 1] forKey: @"NSOperationNumber"]];
+    }
+    return succeeded;
 }
 
 - (BOOL) getFileSystemInfoForPath: (NSString *) path
@@ -1009,6 +1148,7 @@ static NSString *const RecycleUnderlyingErrorsKey = @"NSUnderlyingErrors";
     return [self unmountAndEjectDeviceAtURL: [NSURL fileURLWithPath: path] error: NULL];
 }
 
+#ifndef __ppc__
 // The run loop mode an eject waits in: only its own DiskArbitration session, and the one that posts the mount
 // notifications (NSWorkspaceVolumeEvents.h), are scheduled in it.
 static NSString *const NSWorkspaceEjectRunLoopMode = @"NSWorkspaceEjectRunLoopMode";
@@ -1032,6 +1172,7 @@ static BOOL eject_request_wait(struct eject_request *request) {
         CFRunLoopRunInMode((CFStringRef) NSWorkspaceEjectRunLoopMode, 0.25, true);
     return request->done && !request->dissented;
 }
+#endif /* __ppc__ */
 
 - (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error {
     char resolved[PATH_MAX];
@@ -1049,6 +1190,7 @@ static BOOL eject_request_wait(struct eject_request *request) {
         getResourceValue: &volume forKey: NSURLVolumeURLKey error: NULL];
 
     BOOL ejected = NO;
+#ifndef __ppc__
     DASessionRef session = DASessionCreate(kCFAllocatorDefault);
     DADiskRef disk = (session && volume) ? DADiskCreateFromVolumePath(kCFAllocatorDefault, session, (CFURLRef) volume) : NULL;
     DADiskRef whole = disk ? DADiskCopyWholeDisk(disk) : NULL;
@@ -1078,6 +1220,7 @@ static BOOL eject_request_wait(struct eject_request *request) {
         CFRelease(disk);
     if (session)
         CFRelease(session);
+#endif /* __ppc__ */
 
     if (!ejected && error)
         *error = [NSError errorWithDomain: NSOSStatusErrorDomain code: fBsyErr userInfo: nil];
@@ -1275,15 +1418,19 @@ static NSRunningApplication *waitForApplicationAtURL(NSURL *applicationURL) {
 
 // Opens the items (none: just launches) with the application. Returns the application's running
 // application when it is one, and sets the error when the request failed.
-static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, NSURL *applicationURL,
-                                                      LSLaunchFlags flags, NSError **error) {
+static NSRunningApplication *openItemsWithParameters(NSArray<NSURL *> *items, NSURL *applicationURL,
+                                                         LSLaunchFlags flags,
+                                                         NSArray<NSString *> *arguments,
+                                                         NSDictionary<NSString *, NSString *> *environment,
+                                                         NSError **error) {
     if (!applicationExists(applicationURL)) {
         if (error != NULL)
             *error = errorForMissingApplication(applicationURL);
         return nil;
     }
 
-    OSStatus status = openURLsWithFlags([items count] > 0 ? items : nil, applicationURL, flags);
+    OSStatus status = openURLsWithParameters([items count] > 0 ? items : nil, applicationURL,
+                                             flags, arguments, environment);
 
     if (status != noErr) {
         if (error != NULL)
@@ -1295,11 +1442,16 @@ static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, N
     return waitForApplicationAtURL(applicationURL);
 }
 
+static NSRunningApplication *openItemsWithApplication(NSArray<NSURL *> *items, NSURL *applicationURL,
+                                                      LSLaunchFlags flags, NSError **error) {
+    return openItemsWithParameters(items, applicationURL, flags, nil, nil, error);
+}
+
+#if __BLOCKS__
 static void runOnConcurrentQueue(dispatch_block_t block) {
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), block);
 }
 
-#if __BLOCKS__
 - (void) openApplicationAtURL: (NSURL *) applicationURL
                 configuration: (NSWorkspaceOpenConfiguration *) configuration
             completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
@@ -1316,19 +1468,24 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
            completionHandler: (void (^)(NSRunningApplication *app, NSError *error)) completionHandler
 {
     LSLaunchFlags flags = launchFlagsForConfiguration(configuration);
+    NSArray<NSString *> *arguments = [argumentsForConfiguration(configuration) copy];
+    NSDictionary<NSString *, NSString *> *environment = [environmentForConfiguration(configuration) copy];
     NSArray *items = [urls copy];
     NSURL *application = [applicationURL retain];
     void (^handler)(NSRunningApplication *, NSError *) = [completionHandler copy];
 
     runOnConcurrentQueue(^{
         NSError *error = nil;
-        NSRunningApplication *running = openItemsWithApplication(items, application, flags, &error);
+        NSRunningApplication *running = openItemsWithParameters(items, application, flags,
+                                                                arguments, environment, &error);
 
         if (handler != nil)
             handler(running, error);
         [handler release];
         [application release];
         [items release];
+        [environment release];
+        [arguments release];
     });
 }
 #endif /* __BLOCKS__ */

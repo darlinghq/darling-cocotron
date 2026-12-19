@@ -35,6 +35,7 @@
 + (instancetype) writerWithCoder: (NSCoder *) coder;
 - (void) encodeBool: (BOOL) value forKey: (NSString *) key;
 - (void) encodeInt: (int) value forKey: (NSString *) key;
+- (void) encodeUnsignedInt: (unsigned int) value forKey: (NSString *) key;
 - (void) encodeFloat: (float) value forKey: (NSString *) key;
 - (void) encodeDouble: (double) value forKey: (NSString *) key;
 - (void) encodeObject: (id) object forKey: (NSString *) key;
@@ -62,6 +63,7 @@
 - (BOOL) containsKey: (NSString *) key;
 - (BOOL) decodeBool: (BOOL *) value forKey: (NSString *) key;
 - (BOOL) decodeInt: (int *) value forKey: (NSString *) key;
+- (BOOL) decodeUnsignedInt: (unsigned int *) value forKey: (NSString *) key;
 - (BOOL) decodeFloat: (float *) value forKey: (NSString *) key;
 - (BOOL) decodeDouble: (double *) value forKey: (NSString *) key;
 - (BOOL) decodePoint: (CGPoint *) value forKey: (NSString *) key;

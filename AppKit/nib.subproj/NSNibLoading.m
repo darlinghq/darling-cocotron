@@ -79,6 +79,12 @@ static NSBundle *_bundleOfNibPath(NSString *path) {
 }
 
 @end
+@interface NSBundle (NSNibLoadingPrivate)
+- (BOOL) _loadNibAtPath: (NSString *) path
+        externalNameTable: (NSDictionary *) nameTable
+                 withZone: (NSZone *) zone;
+@end
+
 @implementation NSBundle (NSNibLoading)
 
 + (BOOL) loadNibFile: (NSString *) path

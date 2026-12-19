@@ -57,19 +57,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <HIToolbox/CarbonEvents.h>
 #import <HIToolbox/CarbonEventsCore.h>
 #import <CoreGraphics/CGWindowPrivate.h>
+#import <CoreGraphics/CGSConnection.h>
 #import "NSEventQueue.h"
 #import <Foundation/NSAppleEventManager.h>
 #import "private-include/AppKit/NSEventTime.h"
 #import <Foundation/NSAppleEventDescriptor.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #import <pthread.h>
 #include <notify.h>
+#include <LaunchServices/LaunchServices.h>
 #include <sys/event.h>
 #import "NSNotifyRunLoop.h"
 #include <mach-o/dyld_priv.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSApplication (AppearancePrivate)
 - (void) _systemAppearanceDidChange;
+- (NSAppearance *) _deriveSystemAppearance;
+- (void) _userDefaultsDidChangeForAppearance: (NSNotification *) note;
 - (void) _captureSystemAppearanceState;
 @end
 
@@ -157,6 +163,8 @@ NSApplication *NSApp = nil;
 
 @interface NSMenu (private)
 - (NSMenu *) _menuWithName: (NSString *) name;
+- (NSString *) _name;
+- (void) _setMenuName: (NSString *) name;
 @end
 
 @interface NSDockTile (private)
@@ -197,6 +205,32 @@ static NSArray *NSApplicationDocumentsInArguments(NSArray *arguments) {
 @interface NSRunningApplication (NSApplicationBundleless)
 - (BOOL) _isOutsideApplicationBundle;
 @end
+
+@interface NSApplication ()
+- (void) _handleInitialEvent: (int) kind paths: (NSArray *) paths;
+- (void) _openURLs: (NSArray *) urls;
+- (BOOL) _openFileNames: (NSArray *) openFiles;
+- (void) _openUntitledFileIfNeeded;
+- (void) _checkForAppActivation;
+- (void) _finishLaunchingIsDefault: (BOOL) isDefault;
+- (void) _updateWindowsIfNeededInMode: (NSRunLoopMode) mode;
+- (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate;
+- (void) _orderFrontStandardAboutPanelWithOptions: (nullable NSDictionary *) options;
+- (void) _resignIfNoWindowIsActive;
+@end
+
+// Makes the application the handler of a standard Apple event unless the program has a handler for it already
+static void _installStandardAppleEventHandler(id application, SEL selector, AEEventClass eventClass, AEEventID eventID) {
+    AEEventHandlerUPP existing = NULL;
+    SRefCon refcon = 0;
+
+    if (AEGetEventHandler(eventClass, eventID, &existing, &refcon, false) == noErr && existing != NULL)
+        return;
+    [[NSAppleEventManager sharedAppleEventManager] setEventHandler: application
+                                                       andSelector: selector
+                                                     forEventClass: eventClass
+                                                        andEventID: eventID];
+}
 
 @implementation NSApplication
 
@@ -267,6 +301,13 @@ static NSInteger cachedLayoutDirection = -1;
 // second call is harmless. Test: tests/appkit-accessibility-initialize.m.
 + (void) _accessibilityInitialize {
     [self sharedApplication];
+}
+
+// The element that has the accessibility focus: the first responder of the key window, or the window itself when it has none,
+// and nothing without a key window. Test: tests/appkit-accessibility-focused-element.m.
+- accessibilityFocusedUIElement {
+    NSWindow *window = [self keyWindow];
+    return [window firstResponder] ?: window;
 }
 
 + (NSApplication *) sharedApplication {
@@ -370,7 +411,7 @@ static BOOL yieldedHasFocus;
 #if __BLOCKS__
 static dispatch_source_t yieldedSource;
 #else
-static CFFileDescriptorRef yieldedWatch;
+static CFSocketRef yieldedWatch;
 #endif
 
 static void stopWatchingYielded(void) {
@@ -382,7 +423,7 @@ static void stopWatchingYielded(void) {
     }
 #else
     if (yieldedWatch != NULL) {
-        CFFileDescriptorInvalidate(yieldedWatch);
+        CFSocketInvalidate(yieldedWatch);
         CFRelease(yieldedWatch);
         yieldedWatch = NULL;
     }
@@ -400,18 +441,20 @@ static void yieldedProcessExited(void) {
 }
 
 #if !__BLOCKS__
-static void yieldedQueueReady(CFFileDescriptorRef watch, CFOptionFlags flags, void *info) {
+static void yieldedQueueReady(CFSocketRef watch, CFSocketCallBackType type, CFDataRef address, const void *data,
+                              void *info) {
     struct kevent event;
     struct timespec now = {0, 0};
 
-    if (kevent(CFFileDescriptorGetNativeDescriptor(watch), NULL, 0, &event, 1, &now) > 0)
+    if (kevent(CFSocketGetNative(watch), NULL, 0, &event, 1, &now) > 0)
         yieldedProcessExited();
     else
-        CFFileDescriptorEnableCallBacks(watch, kCFFileDescriptorReadCallBack);
+        CFSocketEnableCallBacks(watch, kCFSocketReadCallBack);
 }
 
-// Without libdispatch the exit of the process is a kqueue event, read on the main run loop
-static CFFileDescriptorRef watchProcessExit(pid_t pid) {
+// Without libdispatch the exit of the process is a kqueue event, read on the main run loop. The kqueue is watched as
+// a CFSocket, which closes it when it is invalidated: CoreFoundation's CFFileDescriptor is built on libdispatch.
+static CFSocketRef watchProcessExit(pid_t pid) {
     struct kevent event;
     int queue = kqueue();
 
@@ -422,18 +465,19 @@ static CFFileDescriptorRef watchProcessExit(pid_t pid) {
         close(queue);
         return NULL;
     }
-    CFFileDescriptorRef watch = CFFileDescriptorCreate(NULL, queue, true, yieldedQueueReady, NULL);
+    CFSocketRef watch = CFSocketCreateWithNative(NULL, queue, kCFSocketReadCallBack, yieldedQueueReady, NULL);
     if (watch == NULL) {
         close(queue);
         return NULL;
     }
-    CFRunLoopSourceRef source = CFFileDescriptorCreateRunLoopSource(NULL, watch, 0);
+    // read once per kevent check: the callback enables the next one
+    CFSocketSetSocketFlags(watch, CFSocketGetSocketFlags(watch) & ~kCFSocketAutomaticallyReenableReadCallBack);
+    CFRunLoopSourceRef source = CFSocketCreateRunLoopSource(NULL, watch, 0);
     if (source == NULL) {
-        CFFileDescriptorInvalidate(watch);
+        CFSocketInvalidate(watch);
         CFRelease(watch);
         return NULL;
     }
-    CFFileDescriptorEnableCallBacks(watch, kCFFileDescriptorReadCallBack);
     CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
     CFRelease(source);
     return watch;
@@ -503,6 +547,29 @@ static void observeMenuBarOwnership(void) {
 #endif
 }
 
+// QUIRK: an application bundle is registered with LaunchServices while NSApplication starts, also
+// when its executable was run directly instead of being opened through LaunchServices. Its
+// declarations (document types, exported and imported types) are then known in every process; for
+// example NSURLIsPackageKey is true for a directory with the extension of an exported type that
+// conforms to com.apple.package, in the application and in other processes. A program that does
+// not create NSApp is not registered. Not documented. Evidence: black-box observation on macOS
+// 26.7.3 (tier 2) with a bundle declaring such a type: in the application, NSURLIsPackageKey is
+// false before +sharedApplication and true after it; lsregister -dump lists the bundle from then on,
+// and other processes get true; a Foundation-only executable of the same bundle changes nothing.
+// LSRegisterURL is the public way to register, and works with whichever LaunchServices is loaded.
+// Test: tests/appkit-launch-registration.m.
+static void registerApplicationBundle(void) {
+    NSString *path = [[NSBundle mainBundle] bundlePath];
+
+    if ([[path pathExtension] caseInsensitiveCompare: @"app"] != NSOrderedSame)
+        return;
+    CFURLRef url = CFURLCreateWithFileSystemPath(NULL, (CFStringRef) path, kCFURLPOSIXPathStyle, true);
+    if (url != NULL) {
+        LSRegisterURL(url, false);
+        CFRelease(url);
+    }
+}
+
 - (instancetype) init {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
@@ -514,6 +581,7 @@ static void observeMenuBarOwnership(void) {
     _CGSSetProcessActivationPolicy((int) [self activationPolicy]);
     observeProcessCommands(self);
     observeMenuBarOwnership();
+    registerApplicationBundle();
 
     _windows = [NSMutableArray new];
     _mainMenu = nil;
@@ -561,36 +629,14 @@ static void observeMenuBarOwnership(void) {
 
     [self _showSplashImage];
 
-    // URLs opened for the application's schemes arrive as kAEGetURL events. An application that
-    // installs its own handler for the event replaces this one.
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleGetURLEvent:withReplyEvent:)
-              forEventClass: kInternetEventClass
-                 andEventID: kAEGetURL];
-
-    // Documents opened or printed through Launch Services arrive as kAEOpenDocuments and
-    // kAEPrintDocuments events.
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleOpenDocumentsEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEOpenDocuments];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handlePrintDocumentsEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEPrintDocuments];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleOpenApplicationEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEOpenApplication];
-    [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler: self
-                andSelector: @selector(_handleReopenApplicationEvent:withReplyEvent:)
-              forEventClass: kCoreEventClass
-                 andEventID: kAEReopenApplication];
+    // The standard handlers of the events that open the application's URLs and documents. A handler that the
+    // program installed before (a Carbon program that uses Navigation Services or another part of the toolkit
+    // reaches here with its own) is kept: the program decides what these events do.
+    _installStandardAppleEventHandler(self, @selector(_handleGetURLEvent:withReplyEvent:), kInternetEventClass, kAEGetURL);
+    _installStandardAppleEventHandler(self, @selector(_handleOpenDocumentsEvent:withReplyEvent:), kCoreEventClass, kAEOpenDocuments);
+    _installStandardAppleEventHandler(self, @selector(_handlePrintDocumentsEvent:withReplyEvent:), kCoreEventClass, kAEPrintDocuments);
+    _installStandardAppleEventHandler(self, @selector(_handleOpenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEOpenApplication);
+    _installStandardAppleEventHandler(self, @selector(_handleReopenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEReopenApplication);
 
     return NSApp;
 }
@@ -837,12 +883,37 @@ static NSMutableArray *pendingOpenURLs = nil;
     return NS_EXTRA(NSApplication, self)->_windowsMenu;
 }
 
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    if ([key isEqualToString: @"mainWindow"] || [key isEqualToString: @"keyWindow"]) {
+        return NO;
+    }
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
 - (NSWindow *) mainWindow {
     return _mainWindow;
 }
 
 - (void) _setMainWindow: (NSWindow *) window {
+    if (_mainWindow == window) {
+        return;
+    }
+
+    // Explicit retain/release keeps temporary references scoped so callers like
+    // -_checkForReleasedWindows still observe the original retainCount afterwards.
+    NSWindow *previous = [_mainWindow retain];
+    NSWindow *next = [window retain];
+
+    [self willChangeValueForKey: @"mainWindow"];
+    [previous willChangeValueForKey: @"mainWindow"];
+    [next willChangeValueForKey: @"mainWindow"];
     _mainWindow = window;
+    [next didChangeValueForKey: @"mainWindow"];
+    [previous didChangeValueForKey: @"mainWindow"];
+    [self didChangeValueForKey: @"mainWindow"];
+
+    [next release];
+    [previous release];
 }
 
 - (NSWindow *) keyWindow {
@@ -850,7 +921,23 @@ static NSMutableArray *pendingOpenURLs = nil;
 }
 
 - (void) _setKeyWindow: (NSWindow *) window {
+    if (_keyWindow == window) {
+        return;
+    }
+
+    NSWindow *previous = [_keyWindow retain];
+    NSWindow *next = [window retain];
+
+    [self willChangeValueForKey: @"keyWindow"];
+    [previous willChangeValueForKey: @"keyWindow"];
+    [next willChangeValueForKey: @"keyWindow"];
     _keyWindow = window;
+    [next didChangeValueForKey: @"keyWindow"];
+    [previous didChangeValueForKey: @"keyWindow"];
+    [self didChangeValueForKey: @"keyWindow"];
+
+    [next release];
+    [previous release];
 }
 
 // The icon of the main bundle, named by CFBundleIconFile (the name may leave out the .icns extension).
@@ -941,6 +1028,19 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
         directory = [directory stringByDeletingLastPathComponent];
     }
     return nil;
+}
+
+// Documented as "whether your application should suppress HDR content based on established policy"
+// (https://developer.apple.com/documentation/appkit/nsapplication/applicationshouldsuppresshighdynamicrangecontent).
+// Darling has no HDR display and posts no begin/end suppression notification, so the policy never asks for it.
+- (BOOL) applicationShouldSuppressHighDynamicRangeContent {
+    return NO;
+}
+
+// QUIRK: SwiftUI's environment setup sends this shorter, undocumented name to the application (seen at run time
+// on Xcode's IDEApplication, darlinghq/darling#1733); it is taken to mean the documented property.
+- (BOOL) applicationShouldSuppressHDRContent {
+    return [self applicationShouldSuppressHighDynamicRangeContent];
 }
 
 - (BOOL) isActiveExcludingWindow: (NSWindow *) exclude {
@@ -1112,6 +1212,25 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     }
 }
 
+// Deriving the system appearance reads defaults and the Info.plist and runs for every dynamic colour, so it is
+// kept until an input may have changed; the generation keeps a derivation racing an invalidation from being stored.
+// A change that posts nothing (a write by another process, which NSUserDefaults only picks up on its 30 s
+// synchronize timer) is seen once the kept appearance is older than 30 s, so within about 60 s of the write.
+static const CFTimeInterval s_systemAppearanceLifetime = 30;
+static pthread_mutex_t s_systemAppearanceLock = PTHREAD_MUTEX_INITIALIZER;
+static NSAppearance *s_systemAppearance;
+static CFAbsoluteTime s_systemAppearanceDerivedAt;
+static NSUInteger s_systemAppearanceGeneration;
+static BOOL s_systemAppearanceObserving;
+
+static void invalidateSystemAppearance(void) {
+    pthread_mutex_lock(&s_systemAppearanceLock);
+    [s_systemAppearance release];
+    s_systemAppearance = nil;
+    s_systemAppearanceGeneration++;
+    pthread_mutex_unlock(&s_systemAppearanceLock);
+}
+
 - (void) setAppearance: (NSAppearance *) appearance {
     if (_appearance == appearance)
         return;
@@ -1153,6 +1272,7 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     CFPreferencesAppSynchronize(kCFPreferencesAnyApplication);
     CFPreferencesAppSynchronize(CFSTR("com.apple.universalaccess"));
     [[NSUserDefaults standardUserDefaults] synchronize];
+    invalidateSystemAppearance();
 
     BOOL contrast = NSAccessibilityDisplayShouldIncreaseContrast();
     BOOL contrastChanged = (contrast != s_lastIncreaseContrast);
@@ -1221,6 +1341,41 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     if (_appearance != nil)
         return _appearance;
 
+    pthread_mutex_lock(&s_systemAppearanceLock);
+    BOOL startObserving = !s_systemAppearanceObserving;
+    s_systemAppearanceObserving = YES;
+    pthread_mutex_unlock(&s_systemAppearanceLock);
+    if (startObserving)
+        [[NSNotificationCenter defaultCenter] addObserver: self
+                                                 selector: @selector(_userDefaultsDidChangeForAppearance:)
+                                                     name: NSUserDefaultsDidChangeNotification
+                                                   object: nil];
+
+    pthread_mutex_lock(&s_systemAppearanceLock);
+    NSAppearance *cached = nil;
+    if (CFAbsoluteTimeGetCurrent() - s_systemAppearanceDerivedAt < s_systemAppearanceLifetime)
+        cached = [[s_systemAppearance retain] autorelease];
+    NSUInteger generation = s_systemAppearanceGeneration;
+    pthread_mutex_unlock(&s_systemAppearanceLock);
+    if (cached != nil)
+        return cached;
+
+    NSAppearance *derived = [self _deriveSystemAppearance];
+    pthread_mutex_lock(&s_systemAppearanceLock);
+    if (generation == s_systemAppearanceGeneration) {
+        [s_systemAppearance release];
+        s_systemAppearance = [derived retain];
+        s_systemAppearanceDerivedAt = CFAbsoluteTimeGetCurrent();
+    }
+    pthread_mutex_unlock(&s_systemAppearanceLock);
+    return derived;
+}
+
+- (void) _userDefaultsDidChangeForAppearance: (NSNotification *) note {
+    invalidateSystemAppearance();
+}
+
+- (NSAppearance *) _deriveSystemAppearance {
     // Applications linked against an SDK before 10.14 keep the Aqua appearance, as Apple documents for Dark
     // Mode (https://developer.apple.com/documentation/appkit/choosing-a-specific-appearance-for-your-macos-app).
     // This is not observed black-box here (the ssh sessions of the Macs have no window server session).
@@ -1296,6 +1451,27 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     return result;
 }
 
+static BOOL windowCountsInOrderedWindows(NSWindow *window) {
+    return window != nil && ![window isKindOfClass: [NSPanel class]] &&
+           !([window styleMask] & NSAppKitPrivateWindow) &&
+           ![window isKindOfClass: [NSToolTipWindow class]] &&
+           ![window isKindOfClass: NSClassFromString(@"NSWindowDragImageWindow")];
+}
+
+// The program's windows, front to back, without panels (documented).
+// QUIRK: windows of the private style (NSAppKitPrivateWindow: the menu bar window, the image cache windows) and
+// internal helper windows are left out, so every window listed here is also listed by -windows. Not documented.
+// Evidence (tier 2, black-box probe of the public API on macOS 10.14.4 and 26.7.3): with an ordinary window, a
+// utility panel, a borderless window and an open popup menu, -orderedWindows lists the two non-panel windows only,
+// and every window it lists is also in -windows; panels and the application's own helper windows are never in it.
+// Test: appkit-ordered-windows-excludes-private-windows, appkit-ordered-windows-includes-unshown.
+// QUIRK: the non-panel windows that are not on screen (never ordered in, ordered out, miniaturized, or closed
+// without being released) are listed too, after the windows on screen, in the order -windows has them. Not
+// documented. Evidence (tier 2, black-box probe of the public API on macOS 10.14.4 and 26.7.3): a window made with
+// defer:YES and never shown is listed behind the shown ones; an ordered-out window moves behind them; four windows
+// that are all off screen are listed in creation order. macOS 26.7.3 keeps a miniaturized window ahead of the
+// off-screen ones, 10.14.4 lists it with them; the older behaviour is followed.
+// Test: tests/appkit-ordered-windows-includes-unshown.m
 - (NSArray *) orderedWindows {
     NSMutableArray *result = [NSMutableArray array];
     NSArray *numbers = [NS_EXTRA(NSApplication, self)->_display orderedWindowNumbers];
@@ -1303,7 +1479,13 @@ static void _propagateAppearanceChangeToView(NSView *view) {
     for (NSNumber *number in numbers) {
         NSWindow *window = [self windowWithWindowNumber: [number integerValue]];
 
-        if (window != nil && ![window isKindOfClass: [NSPanel class]])
+        if (windowCountsInOrderedWindows(window) && [window isVisible] && ![window isMiniaturized])
+            [result addObject: window];
+    }
+
+    for (NSWindow *window in _windows) {
+        if (windowCountsInOrderedWindows(window) &&
+            [result indexOfObjectIdenticalTo: window] == NSNotFound)
             [result addObject: window];
     }
 
@@ -1692,6 +1874,24 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     return NS_EXTRA(NSApplication, self)->_finishedLaunching;
 }
 
+// Private. An application sends isRunningTest and then isLaunchedForTesting to its NSApplication subclass at launch (a launch that
+// answers neither raises an unrecognized selector exception and the app goes on without finishing its startup). Neither
+// the subclass nor anything it inherits defines them; nothing public documents either name. GUESS: both are test
+// environment probes, and an app that is not under a test harness answers NO. A category an application framework defines
+// on NSApplication normally replaces these (the order in which categories of different images attach is undefined).
+- (BOOL) isRunningTest {
+    return NO;
+}
+
+- (BOOL) isLaunchedForTesting {
+    return NO;
+}
+
+// GUESS: private selector an application sends once its launch is done (caught as unrecognized in a run); there is no launch
+// bookkeeping to complete here.
+- (void) markAppLaunchComplete {
+}
+
 - (void) finishLaunching {
     // The launch notifications are delivered once. Applications may call
     // this themselves before -run, which calls it as well.
@@ -2064,7 +2264,8 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
 
         if ([[self keyWindow] performKeyEquivalent: event])
             return YES;
-        if ([[self mainWindow] performKeyEquivalent: event])
+        // The main window is not modal, so it gets no key equivalent during a modal session.
+        if ([self modalWindow] == nil && [[self mainWindow] performKeyEquivalent: event])
             return YES;
         if ([[self mainMenu] performKeyEquivalent: event])
             return YES;
@@ -2443,6 +2644,27 @@ static BOOL responderChainContains(id start, id obj) {
     return NO;
 }
 
+// QUIRK: -hide: validates YES only while the application is active, and every other action, -unhide: and
+// -terminate: included, validates YES (also for a nil item, a NULL action, an action NSApplication does not
+// implement, and -terminate: during a modal session or a sheet). Not documented. Evidence: black-box observation on
+// macOS 26.7.3 and 10.14.4 (tier 2): an inactive command-line process gets hide: NO, unhide: YES, terminate: YES, and
+// the same process as an activated application bundle with a visible window gets YES for all three, on both; macOS
+// 26.1 arm64 gave the same YES for the other actions. isHidden was not observed to matter (a hidden state could not
+// be reached in the probe).
+// Test: appkit-application-validate-menu-item (test_quirk_hide_validates_only_while_active)
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    SEL action = [item action];
+
+    if (action != NULL && sel_isEqual(action, @selector(hide:)))
+        return [self isActive];
+
+    return YES;
+}
+
+- (BOOL) validateMenuItem: (NSMenuItem *) menuItem {
+    return [self validateUserInterfaceItem: menuItem];
+}
+
 // The next -nextEventMatchingMask:... in the default or modal panel run loop
 // mode updates the windows.
 - (void) setWindowsNeedUpdate: (BOOL) value {
@@ -2578,6 +2800,10 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
             return YES;
     }
     return NO;
+}
+
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window {
+    return isModalWindowOrItsSheet(window, [self modalWindow]);
 }
 
 // Processes the events that arrive until the date; returns the stop code. runModalSession: passes the current date
@@ -2799,7 +3025,11 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) reportException: (NSException *) exception {
-    NSLog(@"NSApplication got exception: %@", exception);
+    // macOS logs "*** <reason>" and then the stack to the unified log; NSLog keeps both on stderr.
+    NSLog(@"*** %@", [exception reason]);
+    NSArray *symbols = [exception callStackSymbols];
+    if ([symbols count] > 0)
+        NSLog(@"%@", symbols);
 }
 
 - (void) _attentionTimer: (NSTimer *) timer {
@@ -3217,10 +3447,17 @@ static NSTimeInterval lastActivationTime;
 - (void) _windowWillBecomeDeactive: (NSWindow *) window {
     if (![self isActiveExcludingWindow: window] && !resignPending) {
         resignPending = YES;
+#if __BLOCKS__
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
             [self _resignIfNoWindowIsActive];
         });
         CFRunLoopWakeUp(CFRunLoopGetMain());
+#else
+        [self performSelectorOnMainThread: @selector(_resignIfNoWindowIsActive)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif /* __BLOCKS__ */
     }
 }
 
@@ -3610,3 +3847,15 @@ NSAboutPanelOptionKey const NSAboutPanelOptionVersion = @"Version";
 NSAboutPanelOptionKey const NSAboutPanelOptionApplicationVersion = @"ApplicationVersion";
 NSString * const NSApplicationLaunchRemoteNotificationKey = @"NSApplicationLaunchRemoteNotificationKey";
 NSNotificationName const NSApplicationDidChangeOcclusionStateNotification = @"NSApplicationDidChangeOcclusionStateNotification";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification = @"NSApplicationDidChangeAccessibilityEnhancedUserInterfaceNotification";
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: called with a block, returns that same object, which did not fire within 0.5 s.
+// SwiftUI calls it with an observer object (SwiftUI.ScrollViewHelper, which does not implement copying), so the
+// argument is returned as is (+0), never copied. GUESS: the real semantics (idle-time callback, token for
+// _NSUpdateCycleUnregisterIdleObserver) are unknown, so nothing is scheduled or fired.
+id _NSUpdateCycleRegisterIdleObserver(id observer) {
+    return observer;
+}

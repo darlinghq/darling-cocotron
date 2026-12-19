@@ -8,6 +8,8 @@
 // Every notification has the workspace as its object and the volume's path, URL and name in its userInfo.
 #import "NSWorkspaceVolumeEvents.h"
 #import <Foundation/Foundation.h>
+// The ppc slice does not use DiskArbitration (see MacWorkspace.m) and posts no volume notifications.
+#ifndef __ppc__
 #include <DiskArbitration/DiskArbitration.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
@@ -149,3 +151,12 @@ void NSWorkspaceVolumeEventsSchedule(CFStringRef mode, BOOL schedule)
     else
         DASessionUnscheduleFromRunLoop(session, CFRunLoopGetMain(), mode);
 }
+#else
+void NSWorkspaceVolumeEventsStart(NSWorkspace *workspace)
+{
+}
+
+void NSWorkspaceVolumeEventsSchedule(CFStringRef mode, BOOL schedule)
+{
+}
+#endif /* __ppc__ */

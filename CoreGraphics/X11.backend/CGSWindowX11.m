@@ -46,6 +46,8 @@
 // packs two 4-byte ones into one slot (Apple arm64). The host then read the last argument of XCreateImage()
 // (bytes_per_line) and of XPutImage() (height) from the wrong word. Arguments of 8 bytes lie the same in both,
 // so these two calls declare their last arguments as long.
+static BOOL X11HasWindowManager(Display* display);
+
 static XImage* createImage(Display* display, Visual* visual, unsigned depth, char* data, unsigned width,
 	unsigned height, size_t rowBytes)
 {
@@ -262,6 +264,20 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	return surface;
 }
 
+// With a window manager the map is carried out by the manager, after the request: the window is viewable some time later.
+// The wait is bounded, as the manager may refuse to map the window at all.
+-(BOOL) _waitUntilViewable
+{
+	for (int i = 0; i < 500; i++)
+	{
+		XSync(_display, False);
+		if (isViewable(_display, _window))
+			return YES;
+		usleep(2000);
+	}
+	return NO;
+}
+
 -(CGError) orderWindow:(CGSWindowOrderingMode) place relativeTo:(CGSWindow*) window
 {
 	if (window != nil)
@@ -272,23 +288,31 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 				@"window of another backend", (int) self.windowId);
 			return kCGErrorIllegalArgument;
 		}
-
-		// Restacking needs a viewable sibling on either side; ordering an unmapped
-		// window is refused by the server as a BadMatch.
-		Window sibling = ((CGSWindowX11*) window)->_window;
-		if (!isViewable(_display, _window) || !isViewable(_display, sibling))
-		{
-			NSLog(@"CoreGraphics X11 backend: both CGS windows have to be mapped before "
-				"one can be ordered relative to the other");
+		if (place != kCGSOrderAbove && place != kCGSOrderBelow)
 			return kCGErrorIllegalArgument;
-		}
 
-		XWindowChanges changes = {
-			.sibling = sibling,
-			.stack_mode = (place == kCGSOrderBelow) ? Below : Above,
-		};
-		XConfigureWindow(_display, _window, CWSibling | CWStackMode, &changes);
-		return kCGSErrorSuccess;
+		// A window is ordered relative to another one that is on the screen. A window that is not on the screen yet
+		// is shown first, and put in its place once the window manager has mapped it (a manager stacks a window it
+		// has not mapped by itself, so the request is only carried out for a viewable window). Relative to a window
+		// that is not on the screen there is no place: the window is just shown.
+		BOOL siblingViewable = isViewable(_display, ((CGSWindowX11*) window)->_window);
+		if (!isViewable(_display, _window))
+		{
+			CGError shown = [self orderWindow: kCGSOrderIn relativeTo: nil];
+			if (shown != kCGSErrorSuccess || !siblingViewable)
+				return shown;
+			if (![self _waitUntilViewable])
+				return kCGSErrorSuccess;
+		}
+		else if (!siblingViewable)
+			return kCGSErrorSuccess;
+
+		// With a window manager the two windows live in frames of their own and are not siblings:
+		// _stackRelativeTo:mode: makes the ICCCM request for that case.
+		CGError stacked = [self _stackRelativeTo: window mode: (place == kCGSOrderBelow) ? Below : Above];
+		// The request is for the window manager: sent now, not with the next request that happens to flush the connection
+		XFlush(_display);
+		return stacked;
 	}
 
 	switch (place)
@@ -311,6 +335,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			return kCGSErrorSuccess;
 		case kCGSOrderIn:
 			XMapWindow(_display, _window);
+			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
 			_miniaturizedKnown = NO;
 			if (_holdsMenuInput)
@@ -319,6 +344,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		case kCGSOrderAbove:
 			// The window system asks for the contents with an expose event once it is shown
 			XMapRaised(_display, _window);
+			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
 			// Another connection (the application's UI layer) grabs the
 			// pointer on the window once it is announced, so it must be
@@ -405,12 +431,19 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	if (!(frame.size.width >= 1) || !(frame.size.height >= 1))
 		return kCGErrorIllegalArgument;
 
-	XMoveResizeWindow(_display, _window, lround(frame.origin.x), lround(frame.origin.y),
-		lround(frame.size.width), lround(frame.size.height));
 	// The UI layer of a toplevel window keeps its size hints and draws its pixels itself.
 	if (_toplevel)
+	{
+		XMoveResizeWindow(_display, _window, lround(frame.origin.x), lround(frame.origin.y),
+			lround(frame.size.width), lround(frame.size.height));
 		return kCGSErrorSuccess;
-	[self _setSizeHints];
+	}
+	// The hints that say where and how large the window is (and, for a window of a fixed size, that it may be no other size)
+	// are those of the new frame, set before the request: a window manager keeps a managed window within the hints it
+	// has, so the old ones would hold a window that changes its size at the old size.
+	[self _setSizeHintsForFrame: frame];
+	XMoveResizeWindow(_display, _window, lround(frame.origin.x), lround(frame.origin.y),
+		lround(frame.size.width), lround(frame.size.height));
 	// The server needs the request before the contents are put on the resized window
 	XSync(_display, False);
 	[self resizeContentsTo: frame.size];
@@ -672,6 +705,11 @@ static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
 	CGRect frame;
 	if ([self getRect: &frame] != kCGSErrorSuccess)
 		return;
+	[self _setSizeHintsForFrame: frame];
+}
+
+-(void) _setSizeHintsForFrame:(CGRect) frame
+{
 	XSizeHints hints = {0};
 	hints.flags = USPosition | USSize | PWinGravity;
 	// The position is where the window's own area goes, not where the window manager's frame around it
@@ -1242,6 +1280,15 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return kCGSErrorSuccess;
 }
 
+// A window of the desktop kind is the lowest of the windows. A window manager stacks it by the window type it was given
+// (_NET_WM_WINDOW_TYPE_DESKTOP); with none running, nothing does, and a window mapped after the others would cover them,
+// so the window is lowered here as it is mapped.
+-(void) _keepDesktopWindowBelow
+{
+	if (_toplevel && _toplevelKind == kCGSToplevelKindDesktop && !X11HasWindowManager(_display))
+		XLowerWindow(_display, _window);
+}
+
 -(CGError) restackToplevelForLevels
 {
 	if (!_toplevel)
@@ -1764,6 +1811,23 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return _toplevel ? kCGSErrorSuccess : kCGErrorIllegalArgument;
 }
 
+// Whether a window manager runs on the display: EWMH has it name a check window on the root window.
+static BOOL X11HasWindowManager(Display* display)
+{
+	Atom type;
+	int format;
+	unsigned long count, after;
+	unsigned char* data = NULL;
+	BOOL found = NO;
+	if (XGetWindowProperty(display, DefaultRootWindow(display), XInternAtom(display, "_NET_SUPPORTING_WM_CHECK", False), 0, 1,
+						   False, XA_WINDOW, &type, &format, &count, &after, &data) == Success &&
+		data != NULL && type == XA_WINDOW && format == 32 && count == 1)
+		found = YES;
+	if (data != NULL)
+		XFree(data);
+	return found;
+}
+
 // Whether the manager lists the atom in _NET_SUPPORTED on the root window (EWMH).
 static BOOL X11ManagerSupports(Display* display, const char* name)
 {
@@ -1880,6 +1944,7 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
 		case kCGSToplevelKindPopupMenu: windowType = "_NET_WM_WINDOW_TYPE_POPUP_MENU"; break;
 		case kCGSToplevelKindTooltip: windowType = "_NET_WM_WINDOW_TYPE_TOOLTIP"; break;
 		case kCGSToplevelKindDock: windowType = "_NET_WM_WINDOW_TYPE_DOCK"; break;
+		case kCGSToplevelKindDesktop: windowType = "_NET_WM_WINDOW_TYPE_DESKTOP"; break;
 		case kCGSToplevelKindNormal: break;
 	}
 	long windowTypeAtom = (long) XInternAtom(_display, windowType, False);

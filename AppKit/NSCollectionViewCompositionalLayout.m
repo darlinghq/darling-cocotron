@@ -68,6 +68,12 @@
 
 @end
 
+#if __BLOCKS__
+@interface NSCollectionViewCompositionalLayout ()
+- (instancetype) initWithSectionProvider: (NSCollectionViewCompositionalLayoutSectionProvider) sectionProvider configuration: (NSCollectionViewCompositionalLayoutConfiguration *) configuration;
+@end
+#endif /* __BLOCKS__ */
+
 @implementation NSCollectionViewCompositionalLayout
 
 - (instancetype) initWithSection: (NSCollectionLayoutSection *) section {
@@ -86,6 +92,7 @@
     return self;
 }
 
+#if __BLOCKS__
 - (instancetype) initWithSectionProvider: (NSCollectionViewCompositionalLayoutSectionProvider) sectionProvider {
     return [self initWithSectionProvider: sectionProvider configuration: nil];
 }
@@ -100,6 +107,7 @@
     }
     return self;
 }
+#endif /* __BLOCKS__ */
 
 - (NSCollectionViewCompositionalLayoutConfiguration *) configuration {
     return _configuration;

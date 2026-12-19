@@ -172,6 +172,10 @@ void CGContextRestoreGState(CGContextRef context) {
     O2ContextRestoreGState((O2ContextRef)context);
 }
 
+void CGContextResetState(CGContextRef context) {
+    O2ContextResetState((O2ContextRef)context);
+}
+
 CGAffineTransform
 CGContextGetUserSpaceToDeviceSpaceTransform(CGContextRef context)
 {

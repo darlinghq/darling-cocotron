@@ -77,7 +77,6 @@ set(Onyx2D_sources
 	O2GlyphStencil.m
 	O2GraphicsState.m
 	O2ImageDecoder_JPEG_libjpeg.m
-	O2ImageDecoder_JPEG_stb.m
 	O2ImageDecoder.m
 	O2ImageDestination.m
 	O2Image.m

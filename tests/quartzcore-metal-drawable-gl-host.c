@@ -8,8 +8,8 @@
 // Exit status 0 when every check passes, 1 when one fails, 2 when there is no usable context.
 //
 // Mesa's Asahi driver (Apple GPUs) reports one device but raises GL_INVALID_OPERATION
-// when asked for its UUID. A drawable that was left with that error pending
-// then failed to allocate its texture, though nothing was wrong with the allocation.
+// when asked for its UUID, so the probes must not leave that error pending for
+// whichever call checks glGetError() next.
 #define GL_GLEXT_PROTOTYPES 1
 #define EGL_EGLEXT_PROTOTYPES 1
 #include <EGL/egl.h>
@@ -96,33 +96,6 @@ int main(void) {
 		expect(match == CAMetalDrawableGLSameDevice, "a context that lists no device is not told apart from the Metal device");
 	}
 
-	// The drawable allocates its texture right after the probe, in the same context.
-	GLsizei width = 1280, height = 720;
-	glDisable(0xffff); // an error of someone else's call, pending when the allocation starts
-	GLuint texture = CAMetalDrawableGLCreateUploadTexture(width, height);
-	expect(texture != 0, "the 1280x720 upload texture is allocated despite a pending error");
-	if (texture != 0) {
-		expect(glGetError() == GL_NO_ERROR, "allocating it raises no GL error");
-		GLsizei pitch = width + 16;
-		uint8_t* pixels = calloc((size_t)pitch * height, 4);
-		pixels[0] = 1; pixels[1] = 2; pixels[2] = 3; pixels[3] = 4;
-		glPixelStorei(GL_UNPACK_ROW_LENGTH, pitch);
-		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-		glTextureSubImage2D(texture, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-		glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-		uint8_t first[4] = {};
-		glGetTextureSubImage(texture, 0, 0, 0, 0, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, sizeof(first), first);
-		expect(glGetError() == GL_NO_ERROR && first[0] == 1 && first[1] == 2 && first[2] == 3 && first[3] == 4,
-			"the texture takes an upload and returns its first texel");
-		free(pixels);
-		glDeleteTextures(1, &texture);
-	}
-
-	// An allocation that cannot work still reports failure, with nothing left behind.
-	GLint maxSize = 0;
-	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
-	expect(CAMetalDrawableGLCreateUploadTexture(maxSize + 1, 1) == 0, "a texture beyond GL_MAX_TEXTURE_SIZE is refused");
-
 	// Pure table-driven tests of CAMetalDrawableGLFirstMissingExtension across fake driver extension lists. The
 	// lists are short stubs chosen to match each driver family's memory-object support (llvmpipe and the Mesa
 	// Gallium drivers expose EXT_memory_object and EXT_memory_object_fd, Asahi GL and freedreno do not); none is a
@@ -166,6 +139,31 @@ int main(void) {
 			"zero required extensions never reports a missing extension");
 	}
 
+	// The same for the space-separated string of a legacy context, which has no glGetStringi.
+	{
+		const char* const* req = CAMetalDrawableGLMemoryObjectExtensions;
+		const size_t n = CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT;
+		const struct {
+			const char* label;
+			const char* list;
+			const char* expectedMissing;
+		} cases[] = {
+			{ "list: both present", "GL_ARB_foo GL_EXT_memory_object GL_EXT_memory_object_fd GL_ARB_bar", NULL },
+			{ "list: the _fd one missing", "GL_ARB_foo GL_EXT_memory_object GL_ARB_bar", "GL_EXT_memory_object_fd" },
+			{ "list: the plain one missing", "GL_ARB_foo GL_EXT_memory_object_fd", "GL_EXT_memory_object" },
+			{ "list: substring trap, _fd alone lacks GL_EXT_memory_object", "GL_EXT_memory_object_fd", "GL_EXT_memory_object" },
+			{ "list: prefix of a longer name is no match", "GL_EXT_memory_object_fdx GL_EXT_memory_objects", "GL_EXT_memory_object" },
+			{ "list: names at the start and end", "GL_EXT_memory_object GL_ARB_foo GL_EXT_memory_object_fd", NULL },
+			{ "list: leading, trailing and repeated spaces", "  GL_EXT_memory_object   GL_EXT_memory_object_fd  ", NULL },
+			{ "list: empty string", "", "GL_EXT_memory_object" },
+			{ "list: a longer name does not hide a later exact one", "GL_EXT_memory_object_fd GL_EXT_memory_object", NULL },
+		};
+		for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+			const char* got = CAMetalDrawableGLFirstMissingExtensionInList(cases[i].list, req, n);
+			expect(cases[i].expectedMissing == NULL ? got == NULL : (got != NULL && strcmp(got, cases[i].expectedMissing) == 0), cases[i].label);
+		}
+	}
+
 	// Real host context extension check (Asahi GL or llvmpipe): agrees with direct glGetStringi scan and leaves no error.
 	{
 		bool queried = false;
@@ -188,11 +186,24 @@ int main(void) {
 		printf("memory-object extensions: GL_EXT_memory_object=%d GL_EXT_memory_object_fd=%d missing=%s\n",
 			(int)hasMemObj, (int)hasMemObjFd, missing ? missing : "(none)");
 		expect(matches, "CAMetalDrawableGLMissingExtension matches direct GL_EXTENSIONS scan");
+
+		const char* list = (const char*)glGetString(GL_EXTENSIONS);
+		glGetError();
+		if (list) {
+			const char* fromList = CAMetalDrawableGLFirstMissingExtensionInList(
+				list, CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT);
+			expect(fromList == NULL ? expected == NULL : (expected != NULL && strcmp(fromList, expected) == 0),
+				"the glGetString(GL_EXTENSIONS) scan agrees with the glGetStringi scan");
+		} else {
+			printf("  skip glGetString(GL_EXTENSIONS) is NULL in this context\n");
+		}
 	}
 
 	// CPU-upload pixel-store sequence matching CAMetalDrawableTexture::uploadToGL raises no GL error on the current context.
 	{
-		GLuint tex = CAMetalDrawableGLCreateUploadTexture(16, 16);
+		GLuint tex = 0;
+		glCreateTextures(GL_TEXTURE_2D, 1, &tex);
+		glTextureStorage2D(tex, 1, GL_RGBA8, 16, 16);
 		expect(tex != 0, "small upload texture created for error-free upload check");
 		if (tex != 0) {
 			static const GLenum unpackState[] = {

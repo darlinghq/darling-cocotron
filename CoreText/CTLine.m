@@ -1072,6 +1072,12 @@ CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position)
 {
     if (line == NULL)
         return kCFNotFound;
+    // QUIRK: a line that stands for no characters answers kCFNotFound whatever the
+    // position; the documentation does not cover this case. Evidence: black-box
+    // observation on macOS 10.14.4 and 26.7.3 (tier 2): empty string lines, lines
+    // from a typesetter and truncated empty lines. Test: tests/coretext-line-index-empty.m
+    if (CTLineGetStringRange(line).length == 0)
+        return kCFNotFound;
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     for (CFIndex runIndex = 0; runIndex < CFArrayGetCount(runs); ++runIndex) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);

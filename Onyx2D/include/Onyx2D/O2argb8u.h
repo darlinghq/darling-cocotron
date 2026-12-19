@@ -143,6 +143,9 @@ void O2ApplyCoverageToSpan_largb8u_PRE(O2argb8u *dst, int coverage,
 void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
                                 int length);
 
+void O2argb8u_sover_solid_by_coverage(O2argb8u source, O2argb8u *dst,
+                                      unsigned coverage, int length);
+
 void O2argb8u_copy_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
                                int length);
 

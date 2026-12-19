@@ -43,8 +43,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     }
     if (buffer->data != NULL)
         munmap(buffer->data, buffer->size);
+#ifdef WAYLAND_HAS_IOSURFACE
     if (buffer->surface != NULL)
         CFRelease(buffer->surface);
+#endif
     memset(buffer, 0, sizeof(*buffer));
 }
 
@@ -192,8 +194,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 - (void) commitToplevelStateChanges {
     if (!_ui || _surface == NULL || !_shown || _role == CGSWaylandRoleNone || !_uiConfigureApplied)
         return;
-    union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [self commitUISurface];
     [_waylandConnection flush];
 }
 
@@ -206,7 +207,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     WaylandRenderManager *render = [_waylandConnection renderManager];
     for (int i = 0; i < 2; i++) {
         struct CGSWaylandPresentBuffer *buffer = &_uiBuffers[i];
-        // A dma-buf the compositor rejected cannot be attached again; rebuild it as shm.
+        // A dma-buf that can no longer be presented is rebuilt as shm.
         if (buffer->buffer != NULL && [render bufferCreationFailed: buffer->buffer])
             discardBuffer(_waylandConnection, buffer);
         if (buffer->busy) {
@@ -236,6 +237,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     // When the compositor advertised a format/modifier it can import, the pixels live in an IOSurface whose memory the host
     // exports as a dma-buf. The same IOSurface backs every frame of the slot, so GPU contents survive between commits and
     // the CPU view the copy writes to stays coherent. Any step that is not available falls back to wl_shm.
+#ifdef WAYLAND_HAS_IOSURFACE
     uint32_t drmFormat = 0;
     uint64_t modifier = 0;
     BOOL needsAlpha = format == WP_SHM_FORMAT_ARGB8888;
@@ -270,7 +272,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                                                                 offset: 0
                                                                 stride: (uint32_t) pitch];
                 if (proxy != NULL) {
-                    // create_immed has no dispatcher of its own. Without explicit synchronization the compositor still
+                    // The buffer has no dispatcher of its own. Without explicit synchronization the compositor still
                     // sends wl_buffer.release, which frees this slot.
                     [_waylandConnection attachDispatcherTo: proxy kind: CGSWaylandObjectPresentBuffer object: self];
                     reusable->buffer = proxy;
@@ -284,6 +286,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
             }
         }
     }
+#endif
 
     if (_waylandConnection->_shm == NULL)
         return NULL;
@@ -375,10 +378,21 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     if (!waiting || _uiReleasePollPending)
         return;
     _uiReleasePollPending = YES;
+#if __BLOCKS__
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        self->_uiReleasePollPending = NO;
-        [self presentBackingIfPossible];
+        [self releasePollExpired];
     });
+#else
+    [self performSelector: @selector(releasePollExpired)
+               withObject: nil
+               afterDelay: 0.004
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif
+}
+
+- (void) releasePollExpired {
+    _uiReleasePollPending = NO;
+    [self presentBackingIfPossible];
 }
 
 // Copies the backing into a buffer and commits it, at most once per frame callback, and only while the window is ready: shown,
@@ -406,6 +420,7 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     }
 
     // Both start with the top row. An IOSurface's stride can differ from the tight shm stride.
+#ifdef WAYLAND_HAS_IOSURFACE
     if (buffer->surface != NULL) {
         if (IOSurfaceLock(buffer->surface, 0, NULL) != kIOSurfaceSuccess)
             return;
@@ -416,7 +431,9 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
                 memcpy(destination + row * destinationStride, pixels + row * sourceStride, width * 4);
         }
         IOSurfaceUnlock(buffer->surface, 0, NULL);
-    } else {
+    } else
+#endif
+    {
         for (size_t row = 0; row < height; row++)
             memcpy((uint8_t *) buffer->data + row * width * 4, pixels + row * sourceStride, width * 4);
     }
@@ -450,10 +467,10 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
     _uiFrameCallback = [self newFrameCallback];
 
+    [self updateWindowGeometryForSize: _uiCommittedSize];
     // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
     buffer->explicitSync = [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
-    union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    [self commitUISurface];
     buffer->busy = YES;
     _uiBackingPending = NO;
     _uiBackingDamage = CGRectNull;

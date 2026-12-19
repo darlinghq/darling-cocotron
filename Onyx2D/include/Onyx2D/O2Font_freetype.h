@@ -18,10 +18,11 @@
 #undef __linux__
 #endif
 
-#define O2FONT_GLYPH_CACHE_LIMIT 2048
-#define O2FONT_GLYPH_CACHE_BYTES_LIMIT (4 * 1024 * 1024)
+#define O2FONT_GLYPH_CACHE_LIMIT 8192
+#define O2FONT_GLYPH_CACHE_BYTES_LIMIT (16 * 1024 * 1024)
 
 @class O2FreeTypeCachedGlyph;
+typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
 
 @interface O2Font_freetype : O2Font {
     FT_Face _face;
@@ -30,7 +31,7 @@
     O2Encoding *_macRomanEncoding;
     O2Encoding *_macExpertEncoding;
     O2Encoding *_winAnsiEncoding;
-    NSMutableDictionary *_glyphCache;
+    O2FreeTypeGlyphCache *_glyphCache;
     NSUInteger _glyphCacheBytes;
     // Where the face was opened from, so a copy with other variation settings
     // can open its own face: a font file (host path) and face index, or the
@@ -162,6 +163,15 @@ NSUInteger O2FreeTypeSubpixelSteps(BOOL quantized);
                                   smoothing: (unsigned) smoothing
                               subpixelIndex: (unsigned) subpixelIndex
                               subpixelSteps: (unsigned) subpixelSteps;
+
+/* Caller must hold @synchronized(self). When *outOwned is YES, caller must
+ * release the returned glyph; otherwise it is borrowed from the font's cache
+ * until the caller releases @synchronized(self) or calls this function again. */
+O2FreeTypeCachedGlyph *O2FontFreeTypeRasterizeGlyphLocked(
+        O2Font_freetype *self, O2Glyph glyph, O2Float pointSize,
+        const O2FreeTypeGlyphMatrix *matrix, unsigned options,
+        unsigned smoothing, unsigned subpixelIndex, unsigned subpixelSteps,
+        BOOL *outOwned);
 
 @end
 

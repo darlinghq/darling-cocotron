@@ -27,8 +27,14 @@ NS_ASSUME_NONNULL_BEGIN
 
 APPKIT_EXPORT NSString *const NSWorkspaceApplicationKey;
 
+typedef NSString *NSWorkspaceDesktopImageOptionKey NS_TYPED_ENUM;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageScalingKey;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageAllowClippingKey;
+APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey;
+
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 
+APPKIT_EXPORT NSString *const NSWorkspaceCopyOperation;
 APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
 APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
 APPKIT_EXPORT NSString *const NSWorkspaceMoveOperation;
@@ -42,6 +48,7 @@ APPKIT_EXPORT NSString *const NSWorkspaceActiveSpaceDidChangeNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceDidDeactivateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceDidWakeNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidLaunchApplicationNotification;
+APPKIT_EXPORT const NSNotificationName NSWorkspaceDidPerformFileOperationNotification;
 APPKIT_EXPORT NSString *const NSWorkspaceDidTerminateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidSleepNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidWakeNotification;

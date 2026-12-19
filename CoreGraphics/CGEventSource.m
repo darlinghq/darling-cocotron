@@ -37,6 +37,9 @@ typedef struct {
 	int32_t id;
 	uint32_t flags;
 	uint64_t keys[4];
+	// The keys among those down that the window system reported as pressed (and that no posted event has
+	// touched since): its word, not the program's, is the last on whether they are still down.
+	uint64_t windowSystemKeys[4];
 	uint32_t buttons;
 	uint64_t lastTime[kTypeSlots + 1];
 	uint32_t counter[kTypeSlots + 1];
@@ -98,14 +101,33 @@ void _CGEventStateReleasePrivateTable(int32_t tableId)
 	pthread_mutex_unlock(&g_tablesLock);
 }
 
+// Set while an event of the window system is being posted (_CGSEventStreamPost) on this thread.
+static __thread bool t_postingWindowSystemEvent;
+
+void _CGEventStateBeginWindowSystemPost(void)
+{
+	t_postingWindowSystemEvent = true;
+}
+
+void _CGEventStateEndWindowSystemPost(void)
+{
+	t_postingWindowSystemEvent = false;
+}
+
 static void setKey(StateTable* t, CGKeyCode key, bool down)
 {
 	if (key >= 256)
 		return;
+	const uint64_t bit = 1ULL << (key % 64);
+
 	if (down)
-		t->keys[key / 64] |= 1ULL << (key % 64);
+		t->keys[key / 64] |= bit;
 	else
-		t->keys[key / 64] &= ~(1ULL << (key % 64));
+		t->keys[key / 64] &= ~bit;
+	if (down && t_postingWindowSystemEvent)
+		t->windowSystemKeys[key / 64] |= bit;
+	else
+		t->windowSystemKeys[key / 64] &= ~bit;
 }
 
 static void recordInTable(StateTable* t, CGEvent* e)
@@ -178,6 +200,35 @@ void _CGEventStateRecordEvent(CGEventRef event)
 	pthread_mutex_unlock(&g_tablesLock);
 }
 
+// The window system tells a program of a key going up only while one of its windows has the keyboard focus. A key
+// released meanwhile would stay down in the tables for ever, so the backends say which keys the hardware has down
+// (a bitmap as in _CGEventStateKeyBitmap) whenever they learn it, and the keys the window system reported as pressed
+// that are not in it go up. Keys that the program posted itself are not touched.
+void _CGEventStateSyncWindowSystemKeys(const uint8_t bitmap[32])
+{
+	pthread_mutex_lock(&g_tablesLock);
+
+	StateTable* tables[2] = { &g_hid, &g_combined };
+
+	for (int n = 0; n < 2; n++)
+	{
+		for (int i = 0; i < 4; i++)
+		{
+			uint64_t down = 0;
+
+			for (int b = 0; b < 8; b++)
+				down |= (uint64_t) bitmap[i * 8 + b] << (b * 8);
+
+			const uint64_t lost = tables[n]->windowSystemKeys[i] & ~down;
+
+			tables[n]->keys[i] &= ~lost;
+			tables[n]->windowSystemKeys[i] &= ~lost;
+		}
+	}
+
+	pthread_mutex_unlock(&g_tablesLock);
+}
+
 bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known)
 {
 	bool down = false;
@@ -193,6 +244,23 @@ bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known)
 
 	pthread_mutex_unlock(&g_tablesLock);
 	return down;
+}
+
+// ORs the keys of the table into a bitmap of 256 bits (bit n of the map, from the lowest bit of the first byte, is
+// the key code n). The bytes are made by shifts, so the bitmap is the same on little and big endian hosts.
+void _CGEventStateKeyBitmap(int32_t tableId, uint8_t bitmap[32])
+{
+	pthread_mutex_lock(&g_tablesLock);
+
+	StateTable* t = findTableLocked(tableId);
+
+	if (t)
+	{
+		for (int i = 0; i < 32; i++)
+			bitmap[i] |= (uint8_t) (t->keys[i / 8] >> ((i % 8) * 8));
+	}
+
+	pthread_mutex_unlock(&g_tablesLock);
 }
 
 bool _CGEventStateButtonDown(int32_t tableId, CGMouseButton button, bool* known)
@@ -420,6 +488,16 @@ bool CGEventSourceKeyState(CGEventSourceStateID stateID, CGKeyCode key) {
     if (_CGEventStateKeyDown(stateID, key, NULL))
         return true;
     return [connection isKeyDown: key];
+}
+
+// All the keys at once: what CGEventSourceKeyState() says for every key code from 0 to 255, in one question to the
+// window system and one look at the tables instead of a question for each key.
+void _CGEventSourceGetKeyBitmap(CGEventSourceStateID stateID, uint8_t bitmap[32]) {
+    CGSConnection *connection = hardwareStateConnection(stateID);
+
+    memset(bitmap, 0, 32);
+    _CGEventStateKeyBitmap(stateID, bitmap);
+    [connection addKeysDownToBitmap: bitmap];
 }
 
 bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {

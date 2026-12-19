@@ -24,6 +24,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSAttributeDescription
 
+- init {
+    self = [super init];
+    if (self)
+        _optional = YES;
+    return self;
+}
+
 - initWithCoder: (NSCoder *) coder {
     if (![coder allowsKeyedCoding])
         [NSException raise: NSInvalidArgumentException
@@ -44,8 +51,26 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [self _encodePropertyWithCoder: coder];
+    [coder encodeInt: _attributeType forKey: @"NSAttributeType"];
+    [coder encodeObject: _valueClassName forKey: @"NSAttributeValueClassName"];
+    [coder encodeObject: _defaultValue forKey: @"NSDefaultValue"];
+    [coder encodeObject: _valueTransformerName forKey: @"NSValueTransformerName"];
+}
+
 - copyWithZone: (NSZone *) zone {
-    return [self retain];
+    NSAttributeDescription *copy = [super copyWithZone: zone];
+    if (copy) {
+        copy->_attributeType = _attributeType;
+        copy->_valueClassName = [_valueClassName copyWithZone: zone];
+        copy->_defaultValue =
+                [_defaultValue respondsToSelector: @selector(copyWithZone:)]
+                        ? [_defaultValue copyWithZone: zone]
+                        : [_defaultValue retain];
+        copy->_valueTransformerName = [_valueTransformerName copyWithZone: zone];
+    }
+    return copy;
 }
 
 - (void) dealloc {

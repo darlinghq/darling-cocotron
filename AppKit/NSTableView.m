@@ -26,6 +26,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCellView.h>
 #import <AppKit/NSImageView.h>
 #import <Foundation/NSKeyedArchiver.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#import <AppKit/NSPrivateConstants.h>
+#import "NSTableViewStyleData.h"
 
 NSString *const NSTableViewSelectionIsChangingNotification =
         @"NSTableViewSelectionIsChangingNotification";
@@ -34,6 +39,14 @@ NSString *const NSTableViewSelectionDidChangeNotification =
 // Placeholder value (Medium), NEEDS-REAL-MAC: the public header documents only the enumerator.
 NSTableViewRowSizeStyle NSTableViewCurrentRowSizeStyle(void) {
     return NSTableViewRowSizeStyleMedium;
+}
+
+static NSTableViewRowSizeStyle clampedStyleDataRowSize(NSTableViewRowSizeStyle rowSize) {
+    if (rowSize < NSTableViewRowSizeStyleCustom)
+        return NSTableViewRowSizeStyleCustom;
+    if (rowSize > NSTableViewRowSizeStyleLarge)
+        return NSTableViewRowSizeStyleLarge;
+    return rowSize;
 }
 
 NSString *const NSTableViewColumnDidMoveNotification =
@@ -76,11 +89,18 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (NSView *) _delegateCellViewForTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (NSCell *) _delegateDataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (NSCell *) _dataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row fromDelegate: (BOOL *) fromDelegate;
+- (BOOL) _drawGroupDataCellAtRow: (NSInteger) row;
+- (void) _setTextColorOfDataCell: (NSCell *) dataCell selected: (BOOL) selected;
+- (void) _willDisplayCell: (NSCell *) cell forTableColumn: (NSTableColumn *) column row: (NSInteger) row;
 - (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row;
+- (CGFloat) _widthOfRows;
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row;
+- (BOOL) _delegateSuppliesRowHeights;
+- (CGFloat) _delegateHeightOfRow: (NSInteger) row;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (NSTableRowView *) _rowViewForRow: (NSInteger) row make: (BOOL) make;
+- (void) _viewWillDrawViewsOfRow: (NSInteger) row;
 - (void) _removeRowViewsOutsideRows: (NSRange) rows;
 - (BOOL) _typeSelectEvent: (NSEvent *) event;
 - (void) _updateToolTipAreas;
@@ -97,6 +117,19 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 
 @interface NSTableHeaderView (NSTableHeaderViewDefaultHeight)
 + (CGFloat) _defaultHeight;
+@end
+
+@interface NSTableView ()
+- (BOOL) _selectionIsEmphasized;
+- (void) _finishEditingWithTextMovement: (NSInteger) textMovement;
+- (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
+- (BOOL) _isGroupRow: (NSInteger) row;
+- (void) _resizeColumnsUniformlyBy: (CGFloat) delta;
+- (NSInteger) _dropIndicatorRow;
+- (BOOL) _dropIndicatorIsOn;
+- (BOOL) _dataSourceWritesRows;
+- (BOOL) _dataSourceHasPasteboardWriters;
+- (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row;
 @end
 
 @implementation NSTableView
@@ -248,6 +281,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         else
             NS_EXTRA(NSTableView, self)->_gridStyleMask = NSTableViewGridNone;
     } else {
+        NS_EXTRA(NSTableView, self)->_rowHeightsCount = 0;
+        NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] init];
         NS_EXTRA(NSTableView, self)->_selectedColumns = [[NSMutableArray alloc] init];
         _editedColumn = -1;
@@ -362,7 +397,9 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
-    NSZoneFree(NULL, NS_EXTRA(NSTableView, self)->_rowHeights);
+    free(NS_EXTRA(NSTableView, self)->_rowHeights);
+    NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
+    NS_EXTRA(NSTableView, self)->_rowHeightsCount = 0;
     [_headerView release];
     [_cornerView release];
     [_tableColumns release];
@@ -380,6 +417,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     [NS_EXTRA(NSTableView, self)->_toolTipSignature release];
     [NS_EXTRA(NSTableView, self)->_indicatorImages release];
     [NS_EXTRA(NSTableView, self)->_autosaveName release];
+    [NS_EXTRA(NSTableView, self)->_styleData release];
+    NS_EXTRA(NSTableView, self)->_styleData = nil;
     NS_EXTRA_FREE(NSTableView, self);
     [super dealloc];
 }
@@ -456,7 +495,16 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - (void) setUsesAutomaticRowHeights: (BOOL) value {
+    value = value != NO;
+    BOOL old = NS_EXTRA(NSTableView, self)->_usesAutomaticRowHeights;
     NS_EXTRA(NSTableView, self)->_usesAutomaticRowHeights = value;
+    if (old != value && NS_EXTRA(NSTableView, self)->_rowHeights != NULL &&
+        NS_EXTRA(NSTableView, self)->_rowHeightsCount > 0) {
+        NSInteger count = [self numberOfRows];
+        if (count > 0)
+            [self noteHeightOfRowsWithIndexesChanged:
+                          [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(0, (NSUInteger) count)]];
+    }
 }
 
 - (BOOL) floatsGroupRows {
@@ -613,14 +661,23 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     return nil;
 }
 
-// Apple gives no heights for the small, medium and large styles; use the line
-// height of the system font for the matching control size. Only the laid-out
-// rows follow the style: -rowHeight is not tied to it (a table keeps reporting
-// the height that was set, as on macOS).
-static CGFloat styledRowHeight(NSTableViewRowSizeStyle style) {
-    // NSFont has no larger control size to offer, so the large style uses the
-    // regular system font like the medium one.
-    NSControlSize size = style == NSTableViewRowSizeStyleSmall
+// Source-list row heights follow the macOS 26.7.3 NSTableViewStyleData metrics
+// (24 / 28 / 32 pt for Small / Medium / Large); plain tables keep the system
+// font line height. Only the laid-out rows follow the style: -rowHeight is not
+// tied to it (a table keeps reporting the height that was set, as on macOS).
+static CGFloat styledRowHeightForStyle(NSTableViewRowSizeStyle rowSizeStyle,
+                                       NSTableViewStyle tableStyle) {
+    if (tableStyle == NSTableViewStyleSourceList) {
+        switch (rowSizeStyle) {
+        case NSTableViewRowSizeStyleSmall:
+            return 24.0;
+        case NSTableViewRowSizeStyleLarge:
+            return 32.0;
+        default:
+            return 28.0;
+        }
+    }
+    NSControlSize size = rowSizeStyle == NSTableViewRowSizeStyleSmall
                                  ? NSSmallControlSize
                                  : NSRegularControlSize;
 
@@ -633,8 +690,40 @@ static CGFloat styledRowHeight(NSTableViewRowSizeStyle style) {
                                                           : NS_EXTRA(NSTableView, self)->_styledRowHeight;
 }
 
+- (void) _updateLayoutForStyledRowHeightChange {
+    if (NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom)
+        NS_EXTRA(NSTableView, self)->_styledRowHeight =
+                styledRowHeightForStyle([self effectiveRowSizeStyle], [self style]);
+    if (NS_EXTRA(NSTableView, self)->_rowHeights != NULL &&
+        !(_delegate != nil && [_delegate respondsToSelector: @selector(tableView:heightOfRow:)])) {
+        CGFloat height = [self _effectiveRowHeight];
+        for (NSInteger i = 0; i < NS_EXTRA(NSTableView, self)->_rowHeightsCount; i++)
+            NS_EXTRA(NSTableView, self)->_rowHeights[i] = height;
+    }
+    NSInteger numberOfRows = NS_EXTRA(NSTableView, self)->_rowHeights != NULL
+            ? NS_EXTRA(NSTableView, self)->_rowHeightsCount
+            : NS_EXTRA(NSTableView, self)->_numberOfRows;
+    if (numberOfRows > 0 && [_tableColumns count] > 0) {
+        NSSize size = [self frame].size;
+        size.height = NSMaxY([self rectOfRow: numberOfRows - 1]);
+        if ([[self superview] isKindOfClass: [NSClipView class]])
+            size.height = MAX(size.height, [[self superview] bounds].size.height);
+        [self setFrameSize: size];
+    }
+    NSMutableDictionary *rowViews = NS_EXTRA(NSTableView, self)->_rowViews;
+    for (NSNumber *key in rowViews) {
+        NSInteger row = [key integerValue];
+        if (row >= 0 && row < numberOfRows)
+            [[rowViews objectForKey: key] setFrame: [self rectOfRow: row]];
+    }
+    [[self enclosingScrollView]
+            setVerticalLineScroll: [self _effectiveRowHeight] + _intercellSpacing.height];
+    [self setNeedsDisplay: YES];
+}
+
 static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
-    if (index < NS_EXTRA(NSTableView, self)->_rowHeightsCount)
+    if (index >= 0 && index < NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+        NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
         return NS_EXTRA(NSTableView, self)->_rowHeights[index];
 
     return [self _effectiveRowHeight];
@@ -649,7 +738,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (NSRect) rectOfRow: (NSInteger) row {
     NSRect rect = _bounds;
-    NSInteger i, count;
+    NSInteger i;
 
     if (row < 0 || row >= [self numberOfRows]) {
         return NSZeroRect;
@@ -660,10 +749,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     for (i = 0; i < row; i++)
         rect.origin.y += rowHeightAtIndex(self, i) + _intercellSpacing.height;
 
-    rect.size.width = 0.;
-    count = [_tableColumns count];
-    for (i = 0; i < count; i++)
-        rect.size.width += [self _spaceTakenByColumn: [_tableColumns objectAtIndex: i]];
+    rect.size.width = [self _widthOfRows];
     rect.size.height = rowHeightAtIndex(self, row) + _intercellSpacing.height;
 
     return rect;
@@ -707,35 +793,51 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return rect;
 }
 
+- (CGFloat) _widthOfColumns {
+    CGFloat width = 0.;
+    NSInteger i, count = [_tableColumns count];
+
+    for (i = 0; i < count; i++)
+        width += [self _spaceTakenByColumn: [_tableColumns objectAtIndex: i]];
+    return width;
+}
+
+// Rows span the full table width (at least the shown columns' width), so rects and clicks
+// beside narrow columns still hit the row (macOS 26.1 probe P19 Part A).
+- (CGFloat) _widthOfRows {
+    return MAX([self _widthOfColumns], NSWidth(_bounds));
+}
+
+// The rows from the one holding max(top, 0) to the one holding max(bottom - 1 pt, 0), clamped to the last row,
+// on the row pitch of rectOfRow: (with the intercell spacing); length 0 if that row comes before the first one.
+// None for an empty rect, one left or right of the rows, one ending at or above 0, or one starting past the rows.
+// Observed on macOS 26.7.3 (tests/appkit-tableview-rows-in-rect.m, spacing 0 and 3x2): zero-height rects inside a
+// row, at a row edge or above the table give {0, 0}; rects left of 0 or from the row width on give {0, 0}.
+// A row counts once the rect reaches 1 pt into it (macOS 26.1 probes p13, p15: 0.5 pt excludes, 1.0 pt includes).
 - (NSRange) rowsInRect: (NSRect) rect {
-    NSRange range = NSMakeRange(0, 0);
     NSInteger numberOfRows = [self numberOfRows];
-    NSInteger i;
-    CGFloat height = 0.;
+    NSInteger i, first = -1, last = -1;
+    CGFloat top = 0., maxY = rect.origin.y + rect.size.height;
+    CGFloat firstY = MAX(rect.origin.y, 0.), lastY = MAX(maxY - 1., 0.);
+
+    if (NSIsEmptyRect(rect) || maxY <= 0. || NSMaxX(rect) <= 0. || rect.origin.x >= [self _widthOfRows])
+        return NSMakeRange(0, 0);
 
     for (i = 0; i < numberOfRows; i++) {
-        if (height + rowHeightAtIndex(self, i) + _intercellSpacing.height >
-            rect.origin.y)
+        top += rowHeightAtIndex(self, i) + _intercellSpacing.height;
+        if (first < 0 && firstY < top)
+            first = i;
+        if (last < 0 && lastY < top)
+            last = i;
+        if (first >= 0 && last >= 0)
             break;
-        else
-            height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
-    }
-    if (i < numberOfRows) {
-        range.location = i;
-
-        for (; i < numberOfRows; i++) {
-            if (height > rect.origin.y + rect.size.height)
-                break;
-            else
-                height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
-        }
-        if (i < numberOfRows)
-            range.length = i - range.location + 1;
-        else
-            range.length = numberOfRows - range.location;
     }
 
-    return range; // returns 0,0 if not found, not NSNotFound
+    if (first < 0)
+        return NSMakeRange(0, 0); // returns 0,0 if not found, not NSNotFound
+    if (last < 0)
+        last = numberOfRows - 1;
+    return NSMakeRange(first, MAX(last - first + 1, 0));
 }
 
 // The columns that the rect touches, as one range: it starts at the first column that is not hidden and ends
@@ -775,14 +877,24 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (NSInteger) rowAtPoint: (NSPoint) point {
-    NSInteger row = -1;
-    NSRange range;
+    NSInteger numberOfRows;
+    NSInteger i;
+    CGFloat height;
 
-    range = [self rowsInRect: NSMakeRect(point.x, point.y, 0., 0.)];
-    if (range.length != 0)
-        row = range.location;
+    // macOS: the row rects span the full row width (_widthOfRows), the half-open way as in y (x of the width
+    // itself is on no row)
+    if (point.y < 0.0 || point.x < 0.0 || point.x >= [self _widthOfRows])
+        return -1;
 
-    return row;
+    numberOfRows = [self numberOfRows];
+    height = 0.;
+    for (i = 0; i < numberOfRows; i++) {
+        height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
+        if (point.y < height)
+            return i;
+    }
+
+    return -1;
 }
 
 - (NSInteger) columnAtPoint: (NSPoint) point {
@@ -928,15 +1040,18 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         // Cocoa doesn't even NSLog() here, instead the table isn't drawn.
         _standardRowHeight = 0.;
 
-    for (i = 0; i < NS_EXTRA(NSTableView, self)->_rowHeightsCount; i++)
+    for (i = 0; i < NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+                NS_EXTRA(NSTableView, self)->_rowHeights != NULL; i++)
         NS_EXTRA(NSTableView, self)->_rowHeights[i] = [self _effectiveRowHeight];
 
     [self tile];
+    [self invalidateIntrinsicContentSize];
 }
 
 - (void) setIntercellSpacing: (NSSize) size {
     _intercellSpacing = size;
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
@@ -1010,15 +1125,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self setNeedsDisplay: YES];
 }
 
-// The row views of a view-based table follow the selection state of the table: they draw the highlight in the
-// style it has, and hand their cell views the interior background style that goes with it.
+// The row views of a view-based table follow the emphasis state of the table.
 - (void) _syncRowViewsEmphasisWithState: (BOOL) emphasized {
-    NSTableViewSelectionHighlightStyle style = [self selectionHighlightStyle];
-
-    for (NSTableRowView *rowView in [NS_EXTRA(NSTableView, self)->_rowViews allValues]) {
+    for (NSTableRowView *rowView in [NS_EXTRA(NSTableView, self)->_rowViews allValues])
         [rowView setEmphasized: emphasized];
-        [rowView setSelectionHighlightStyle: style];
-    }
 }
 
 - (void) _syncRowViewsEmphasis {
@@ -1028,7 +1138,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (void) setSelectionHighlightStyle: (NSTableViewSelectionHighlightStyle) value
 {
     NS_EXTRA(NSTableView, self)->_selectionHighlightStyle = value;
-    [self _syncRowViewsEmphasis];
+    for (NSTableRowView *rowView in [NS_EXTRA(NSTableView, self)->_rowViews allValues])
+        [rowView setSelectionHighlightStyle: value];
     [self setNeedsDisplay: YES];
 }
 
@@ -1039,7 +1150,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (void) setRowSizeStyle: (NSTableViewRowSizeStyle) style {
     NS_EXTRA(NSTableView, self)->_rowSizeStyle = style;
     if (style != NSTableViewRowSizeStyleCustom)
-        NS_EXTRA(NSTableView, self)->_styledRowHeight = styledRowHeight([self effectiveRowSizeStyle]);
+        NS_EXTRA(NSTableView, self)->_styledRowHeight =
+                styledRowHeightForStyle([self effectiveRowSizeStyle], [self style]);
+    id sd = NS_EXTRA(NSTableView, self)->_styleData;
+    if ([sd isKindOfClass: [NSTableViewStyleData class]])
+        [(NSTableViewStyleData *) sd setRowSizeStyle: clampedStyleDataRowSize([self effectiveRowSizeStyle])];
     [self tile];
 }
 
@@ -1272,7 +1387,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
     NS_EXTRA(NSTableView, self)->_selectedRowIndexes = value;
 
-    if ([NS_EXTRA(NSTableView, self)->_selectedRowIndexes count] == 0 && !NS_EXTRA(NSTableView, self)->_allowsEmptySelection) {
+    if ([NS_EXTRA(NSTableView, self)->_selectedRowIndexes count] == 0 &&
+        !NS_EXTRA(NSTableView, self)->_allowsEmptySelection &&
+        [self numberOfRows] > 0) {
         [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] initWithIndex: 0];
     }
@@ -1398,6 +1515,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (BOOL) isColumnSelected: (NSInteger) col {
+    if (col < 0 || col >= (NSInteger) [_tableColumns count])
+        return NO;
     return [NS_EXTRA(NSTableView, self)->_selectedColumns
             containsObject: [_tableColumns objectAtIndex: col]];
 }
@@ -1422,12 +1541,13 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 // Deprecated in Mac OS X 10.3.
 - (NSEnumerator *) selectedRowEnumerator {
     NSMutableArray *rows = [NSMutableArray array];
-    NSUInteger i, count = [NS_EXTRA(NSTableView, self)->_selectedRowIndexes count];
-    NSUInteger buffer[count];
+    NSIndexSet *selected = NS_EXTRA(NSTableView, self)->_selectedRowIndexes;
+    NSUInteger idx = selected != nil ? [selected firstIndex] : NSNotFound;
 
-    [NS_EXTRA(NSTableView, self)->_selectedRowIndexes getIndexes: buffer maxCount: count inIndexRange: NULL];
-    for (i = 0; i < count; i++)
-        [rows addObject: [NSNumber numberWithInteger: buffer[i]]];
+    while (idx != NSNotFound) {
+        [rows addObject: [NSNumber numberWithInteger: (NSInteger) idx]];
+        idx = [selected indexGreaterThanIndex: idx];
+    }
 
     return [rows objectEnumerator];
 }
@@ -1470,6 +1590,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         [self willChangeValueForKey: @"selectedRowIndexes"];
         [NS_EXTRA(NSTableView, self)->_selectedRowIndexes release];
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] init];
+        for (NSTableRowView *rowView in [NS_EXTRA(NSTableView, self)->_rowViews allValues])
+            [rowView setSelected: NO];
         [self didChangeValueForKey: @"selectedRowIndexes"];
     }
 
@@ -1547,29 +1669,92 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 // This also resizes the row heights cache size as appropriate.
 - (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexSet {
     NSInteger numberOfRows = [self numberOfRows];
-    NSInteger row;
+    NSUInteger first = indexSet != nil ? [indexSet firstIndex] : NSNotFound;
+    NSUInteger row;
 
-    if ([indexSet firstIndex] != NSNotFound &&
-        ([indexSet firstIndex] < 0 || [indexSet lastIndex] >= numberOfRows))
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"Index set %@ out of range (valid are 0 to %ld).",
-                            indexSet, (long) numberOfRows];
+    // Indexes outside the table are ignored: neither macOS 10.14 nor 26 raises for them.
+    if (numberOfRows <= 0) {
+        free(NS_EXTRA(NSTableView, self)->_rowHeights);
+        NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
+        NS_EXTRA(NSTableView, self)->_rowHeightsCount = 0;
+        [self invalidateIntrinsicContentSize];
+        return;
+    }
 
-    NS_EXTRA(NSTableView, self)->_rowHeights = realloc(NS_EXTRA(NSTableView, self)->_rowHeights, sizeof(CGFloat) * numberOfRows);
+    if ((size_t) numberOfRows > SIZE_MAX / sizeof(CGFloat))
+        [NSException raise: NSMallocException
+                    format: @"Row heights allocation overflow for %ld rows.",
+                            (long) numberOfRows];
 
-    row = [indexSet firstIndex];
-    if (_delegate != nil && [_delegate respondsToSelector: @selector
-                                       (tableView:heightOfRow:)] == YES) {
+    CGFloat *resized = realloc(NS_EXTRA(NSTableView, self)->_rowHeights,
+                               (size_t) numberOfRows * sizeof(CGFloat));
+    if (resized == NULL)
+        [NSException raise: NSMallocException
+                    format: @"Failed to allocate row heights for %ld rows.",
+                            (long) numberOfRows];
+    NS_EXTRA(NSTableView, self)->_rowHeights = resized;
+    // The cache holds one height for every row; rows it did not hold before start at the standard height (the cache
+    // count was never raised, so rowHeightAtIndex() ignored the heights the delegate gave).
+    for (NSInteger i = NS_EXTRA(NSTableView, self)->_rowHeightsCount; i < numberOfRows; i++)
+        NS_EXTRA(NSTableView, self)->_rowHeights[i] = [self _effectiveRowHeight];
+    NS_EXTRA(NSTableView, self)->_rowHeightsCount = numberOfRows;
+
+    row = first;
+    if ([self _delegateSuppliesRowHeights]) {
         while (row != NSNotFound) {
-            NS_EXTRA(NSTableView, self)->_rowHeights[row] = [_delegate tableView: self heightOfRow: row];
+            if (row < (NSUInteger) numberOfRows) {
+                CGFloat h = [self _delegateHeightOfRow: (NSInteger) row];
+                if (!isfinite(h) || h <= 0.)
+                    h = [self _effectiveRowHeight];
+
+                if (row < (NSUInteger) NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+                    NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
+                    NS_EXTRA(NSTableView, self)->_rowHeights[row] = h;
+            }
             row = [indexSet indexGreaterThanIndex: row];
         }
     } else {
         while (row != NSNotFound) {
-            NS_EXTRA(NSTableView, self)->_rowHeights[row] = [self _effectiveRowHeight];
+            if (row < (NSUInteger) numberOfRows &&
+                row < (NSUInteger) NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
+                NS_EXTRA(NSTableView, self)->_rowHeights != NULL)
+                NS_EXTRA(NSTableView, self)->_rowHeights[row] = [self _effectiveRowHeight];
             row = [indexSet indexGreaterThanIndex: row];
         }
     }
+
+    numberOfRows = [self numberOfRows];
+    if (numberOfRows > 0 && [_tableColumns count] > 0) {
+        CGFloat newHeight = NSMaxY([self rectOfRow: numberOfRows - 1]);
+
+        if ([[self superview] isKindOfClass: [NSClipView class]])
+            newHeight = MAX(newHeight, [[self superview] bounds].size.height);
+        if (newHeight != [self frame].size.height)
+            [self setFrameSize: NSMakeSize([self frame].size.width, newHeight)];
+    }
+
+    for (NSNumber *key in [NS_EXTRA(NSTableView, self)->_rowViews allKeys]) {
+        NSInteger r = [key integerValue];
+
+        if (r >= 0 && r < numberOfRows) {
+            NSTableRowView *rv = [NS_EXTRA(NSTableView, self)->_rowViews objectForKey: key];
+            NSRect rFrame = [self rectOfRow: r];
+
+            if (rv != nil && !NSEqualRects([rv frame], rFrame))
+                [rv setFrame: rFrame];
+        }
+    }
+    for (NSNumber *key in [NS_EXTRA(NSTableView, self)->_cellViews allKeys]) {
+        unsigned long long raw = [key unsignedLongLongValue];
+        NSInteger r = (NSInteger) (raw >> 24);
+        NSInteger col = (NSInteger) (raw & 0xFFFFFF);
+
+        if (r >= 0 && r < numberOfRows &&
+            (col == 0xFFFFFF || (col >= 0 && col < (NSInteger) [_tableColumns count])))
+            [self _cellViewAtColumn: (col == 0xFFFFFF ? 0 : col) row: r make: NO];
+    }
+    [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize];
 }
 
 - (void) beginUpdates {
@@ -1607,8 +1792,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     NS_EXTRA(NSTableView, self)->_numberOfRows = -1;
     NSInteger numberOfRows = [self numberOfRows];
+    NSUInteger rowCount = numberOfRows > 0 ? (NSUInteger) numberOfRows : 0;
 
-    [self _recycleCellViewsOutsideRows: NSMakeRange(0, numberOfRows)];
+    [self _recycleCellViewsOutsideRows: NSMakeRange(0, rowCount)];
 
     // There isn't much point in trying to validate the heights of
     // visible rows only, as the often used -rectOfColumn: needs them all.
@@ -1616,14 +1802,14 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                     [NSIndexSet
                             indexSetWithIndexesInRange: NSMakeRange(
                                                                 0,
-                                                                numberOfRows)]];
+                                                                rowCount)]];
 
     // if there's any editing going on, we'd better stop it.
     if (_editingCell != nil)
         [self _finishEditingWithTextMovement: NSIllegalTextMovement];
 
-    if (numberOfRows > 0) {
-        size.width = [self rectOfRow: 0].size.width;
+    if ([_tableColumns count] > 0) {
+        size.width = [self _widthOfColumns];
     }
     // The height of the rows, as -rectOfColumn: gives it for a shown column; not read from the rectangle of
     // column 0, which is NSZeroRect when that column is hidden.
@@ -1648,14 +1834,12 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     NSMutableIndexSet *selection =
             [[NS_EXTRA(NSTableView, self)->_selectedRowIndexes mutableCopy] autorelease];
-    NSInteger count = [selection count];
-    NSUInteger indexes[count];
-    [selection getIndexes: indexes maxCount: count inIndexRange: NULL];
+    NSUInteger idx;
 
-    while (--count >= 0) {
-        if (indexes[count] >= numberOfRows)
-            [selection removeIndex: indexes[count]];
-    }
+    while (selection != nil &&
+           (idx = [selection lastIndex]) != NSNotFound &&
+           (numberOfRows <= 0 || idx >= (NSUInteger) numberOfRows))
+        [selection removeIndex: idx];
 
     /* Do not change the selection if it didnt change. _setSelectedRowIndexes
        posts a notification and doing it unnecessarily can cause performance and
@@ -1667,8 +1851,13 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
        FIXME: investigate whether _setSelectedRowIndexes: should do this check
        or not.
       */
-    if (![selection isEqualToIndexSet: NS_EXTRA(NSTableView, self)->_selectedRowIndexes])
+    // An empty selection regains row 0 once rows appear and empty selection is disallowed, unless columns are selected (macOS).
+    if (selection != nil &&
+        (![selection isEqualToIndexSet: NS_EXTRA(NSTableView, self)->_selectedRowIndexes] ||
+         ([selection count] == 0 && !NS_EXTRA(NSTableView, self)->_allowsEmptySelection && numberOfRows > 0 &&
+          [NS_EXTRA(NSTableView, self)->_selectedColumns count] == 0)))
         [self _setSelectedRowIndexes: selection];
+    [self invalidateIntrinsicContentSize];
 }
 
 - (void) reloadData {
@@ -1820,6 +2009,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NSInteger row, column;
     NSInteger numberOfRows = [self numberOfRows];
 
+    // For view-based tables, per-row selection is drawn in -drawRow:clipRect:
+    // using each NSTableRowView's selected/emphasized/selectionHighlightStyle state.
+    if ([self _delegateMakesCellViews])
+        return;
+
     if ([self selectionHighlightStyle] == NSTableViewSelectionHighlightStyleNone)
         return;
 
@@ -1841,42 +2035,51 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 }
 
+// A selected row keeps the normal text colour while its highlight is the grey, secondary one
+// (selectedTextColor is the colour of selected text in a text view, not of a selected row).
+- (void) _setTextColorOfDataCell: (NSCell *) dataCell selected: (BOOL) selected {
+    BOOL emphasized = selected &&
+                      [self selectionHighlightStyle] != NSTableViewSelectionHighlightStyleNone &&
+                      [self _selectionIsEmphasized];
+    [dataCell setBackgroundStyle: emphasized ? NSBackgroundStyleEmphasized : NSBackgroundStyleNormal];
+    if (![dataCell respondsToSelector: @selector(setTextColor:)])
+        return;
+    if (selected) {
+        [(NSTextFieldCell *) dataCell
+                setDrawsBackground: NO]; // so the selection shows properly,
+                                         // dont just set the color so
+                                         // custom background works
+        [(NSTextFieldCell *) dataCell
+                setTextColor: emphasized
+                                      ? [NSColor alternateSelectedControlTextColor]
+                                      : [NSColor textColor]];
+    } else
+        [(NSTextFieldCell *) dataCell setTextColor: [NSColor textColor]];
+}
+
 - (NSCell *) preparedCellAtColumn: (NSInteger) columnNumber
                               row: (NSInteger) row
 {
-    NSTableColumn *column = [_tableColumns objectAtIndex: columnNumber];
+    if (columnNumber < -1 || columnNumber >= (NSInteger) [_tableColumns count] || row < 0)
+        return nil;
+
+    NSTableColumn *column =
+            columnNumber >= 0 ? [_tableColumns objectAtIndex: columnNumber] : nil;
     NSCell *dataCell = [self _dataCellForTableColumn: column row: row fromDelegate: NULL];
+
+    if (dataCell == nil)
+        return nil;
 
     [dataCell setControlView: self];
     [self _setObjectValueOfDataCell: dataCell column: column row: row];
 
-    if ([dataCell respondsToSelector: @selector(setTextColor:)]) {
-        // A selected row keeps the normal text colour while its highlight is the grey, secondary one
-        // (selectedTextColor is the colour of selected text in a text view, not of a selected row).
-        if ([self isRowSelected: row] ||
-            [self isColumnSelected: columnNumber]) {
-            [(NSTextFieldCell *) dataCell
-                    setDrawsBackground: NO]; // so the selection shows properly,
-                                             // dont just set the color so
-                                             // custom background works
-            [(NSTextFieldCell *) dataCell
-                    setTextColor: ([self selectionHighlightStyle] !=
-                                           NSTableViewSelectionHighlightStyleNone &&
-                                   [self _selectionIsEmphasized])
-                                          ? [NSColor alternateSelectedControlTextColor]
-                                          : [NSColor textColor]];
-        } else
-            [(NSTextFieldCell *) dataCell setTextColor: [NSColor textColor]];
-    }
+    [self _setTextColorOfDataCell: dataCell
+                         selected: [self isRowSelected: row] ||
+                                   (columnNumber >= 0 && [self isColumnSelected: columnNumber])];
 
     [column prepareCell: dataCell inRow: row];
 
-    if ([_delegate respondsToSelector: @selector
-                   (tableView:willDisplayCell:forTableColumn:row:)])
-        [_delegate tableView: self
-                willDisplayCell: dataCell
-                 forTableColumn: column
-                            row: row];
+    [self _willDisplayCell: dataCell forTableColumn: column row: row];
 
     return dataCell;
 }
@@ -1886,9 +2089,23 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         NSRange visibleColumns = [self columnsInRect: clipRect];
         NSInteger drawThisColumn = visibleColumns.location;
 
-        if ([self isRowSelected: row] &&
-            [self selectionHighlightStyle] != NSTableViewSelectionHighlightStyleNone) {
-            [[self _selectionHighlightColor] setFill];
+        [self _viewWillDrawViewsOfRow: row];
+
+        NSTableRowView *rowView = [self rowViewAtRow: row makeIfNecessary: NO];
+        BOOL rowSelected = rowView != nil ? [rowView isSelected] : [self isRowSelected: row];
+        NSTableViewSelectionHighlightStyle highlightStyle =
+                rowView != nil ? [rowView selectionHighlightStyle] : [self selectionHighlightStyle];
+        BOOL customRowSelection = rowView != nil &&
+                [rowView methodForSelector: @selector(drawSelectionInRect:)] !=
+                [NSTableRowView instanceMethodForSelector: @selector(drawSelectionInRect:)];
+        if (rowSelected &&
+            highlightStyle != NSTableViewSelectionHighlightStyleNone &&
+            !customRowSelection) {
+            BOOL emphasized = rowView != nil ? [rowView isEmphasized] : [self _selectionIsEmphasized];
+            NSColor *highlightColor = emphasized
+                    ? [NSColor alternateSelectedControlColor]
+                    : [NSColor secondarySelectedControlColor];
+            [highlightColor setFill];
             NSRectFill([self rectOfRow: row]);
         }
 
@@ -1925,6 +2142,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (row < 0 || row >= numberOfRows)
         [NSException raise: NSInvalidArgumentException
                     format: @"invalid row in drawRow:clipRect:"];
+
+    if ([self _drawGroupDataCellAtRow: row])
+        return;
 
     for (; drawThisColumn < NSMaxRange(visibleColumns); drawThisColumn++) {
         if ([[_tableColumns objectAtIndex: drawThisColumn] isHidden])
@@ -1989,7 +2209,8 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
         fillBackgroundRect([rowColors objectAtIndex: 0], clipRect);
     } else {
         NSInteger numberOfRows = [self numberOfRows];
-        NSRange rangeOfRows = [self rowsInRect: clipRect];
+        // Integral: rowsInRect: skips a sliver under 1 pt, which painting must still cover
+        NSRange rangeOfRows = [self rowsInRect: NSIntegralRect(clipRect)];
         NSInteger i;
 
         for (i = rangeOfRows.location; i < NSMaxRange(rangeOfRows); i++) {
@@ -2053,7 +2274,8 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
     if ((NS_EXTRA(NSTableView, self)->_gridStyleMask & NSTableViewSolidHorizontalGridLineMask) ==
         NSTableViewSolidHorizontalGridLineMask) {
-        NSRange rangeOfRows = [self rowsInRect: clipRect];
+        // Integral: rowsInRect: skips a sliver under 1 pt, which painting must still cover
+        NSRange rangeOfRows = [self rowsInRect: NSIntegralRect(clipRect)];
         n = rangeOfRows.location + rangeOfRows.length;
         y = -0.5;
         for (i = rangeOfRows.location; i < n; i++) {
@@ -2433,7 +2655,8 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     if (numberOfRows > 0) {
         [self highlightSelectionInClipRect: clipRect];
 
-        visibleRows = [self rowsInRect: clipRect];
+        // Integral: rowsInRect: skips a sliver under 1 pt, which painting must still cover
+        visibleRows = [self rowsInRect: NSIntegralRect(clipRect)];
         if (visibleRows.length > 0) {
             drawThisRow = visibleRows.location;
 
@@ -2447,7 +2670,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
     if ([self _delegateMakesCellViews]) {
         // Views of rows that are no longer visible leave the table for the reuse queue
-        [self _recycleCellViewsOutsideRows: [self rowsInRect: [self visibleRect]]];
+        [self _recycleCellViewsOutsideRows: [self rowsInRect: NSIntegralRect([self visibleRect])]];
     } else if ([_delegate respondsToSelector: @selector(tableView:toolTipForCell:rect:tableColumn:row:mouseLocation:)]) {
         [self _updateToolTipAreas];
     }
@@ -3147,12 +3370,6 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     return [self _dataSourceAcceptDrop: sender];
 }
 
-- (void) draggingEnded: (id<NSDraggingInfo>) sender {
-    NS_EXTRA(NSTableView, self)->_draggingTargetKnown = NO;
-    if (NS_EXTRA(NSTableView, self)->_draggingTargetShown)
-        [self _showDropTarget: NO];
-}
-
 - (NSString *) description {
     return [NSString stringWithFormat: @"<%@ %0x08lx tableColumns: %@>",
                                        [self class], self, _tableColumns];
@@ -3325,7 +3542,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // Every visible cell of a cell-based table gets a tool tip area, which is
 // rebuilt when the visible cells change.
 - (void) _updateToolTipAreas {
-    NSRect visible = [self visibleRect];
+    NSRect visible = NSIntegralRect([self visibleRect]);
     NSRange rows = [self rowsInRect: visible], columns = [self columnsInRect: visible];
     CGFloat widths = 0;
 
@@ -3580,6 +3797,15 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return nil;
 }
 
+- (BOOL) _delegateSuppliesRowHeights {
+    return ![self usesAutomaticRowHeights] && _delegate != nil &&
+           [_delegate respondsToSelector: @selector(tableView:heightOfRow:)];
+}
+
+- (CGFloat) _delegateHeightOfRow: (NSInteger) row {
+    return [_delegate tableView: self heightOfRow: row];
+}
+
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
     if ([_delegate respondsToSelector: @selector(tableView:didAddRowView:forRow:)])
         [_delegate tableView: self didAddRowView: rowView forRow: row];
@@ -3610,11 +3836,13 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
         return nil;
 
     rowView = [self _delegateRowViewForRow: row];
+    BOOL delegateProvided = (rowView != nil);
     if (rowView == nil)
         rowView = [[[NSTableRowView alloc] initWithFrame: frame] autorelease];
     [rowView setFrame: frame];
     [rowView setGroupRowStyle: [self _isGroupRow: row]];
-    [rowView setSelectionHighlightStyle: [self selectionHighlightStyle]];
+    if (!delegateProvided || [rowView selectionHighlightStyle] == NSTableViewSelectionHighlightStyleRegular)
+        [rowView setSelectionHighlightStyle: [self selectionHighlightStyle]];
     [rowView setEmphasized: [self _selectionIsEmphasized]];
     [rowView setSelected: [self isRowSelected: row]];
     [NS_EXTRA(NSTableView, self)->_rowViews setObject: rowView forKey: key];
@@ -3631,6 +3859,35 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     }
     [self _delegateDidAddRowView: rowView forRow: row];
     return rowView;
+}
+
+// A view the table just put in its row view is drawn again with the content its delegate gave it: this view and the
+// ones in it, a reused one included (it kept what it was last drawn with), need display, so that they are sent
+// -viewWillDraw, the display cycle's hook for placing content, before they are drawn.
+static void markSubtreeNeedsDisplay(NSView *view) {
+    [view setNeedsDisplay: YES];
+    for (NSView *subview in [view subviews])
+        markSubtreeNeedsDisplay(subview);
+}
+
+// The row views and cell views of a view-based table are made while it draws, after the display cycle sent -viewWillDraw
+// down the hierarchy. NSView documents that in response to a display method the view recurses down the view hierarchy
+// sending -viewWillDraw to the views involved, and that a subclass can use it to move or resize views ("or take other
+// actions that can best be deferred until they are required for drawing"). A cell view that places its label there,
+// from the frame it was made with, has to be sent it before its first drawing: the table makes the views a row is
+// missing (a row view that stayed when its cell views were reloaded has none), and sends the row view, when it needs
+// display (a cell view the table makes needs display, and so does its row view), -viewWillDraw before the row is drawn;
+// it passes it on to the cell views.
+// Test: tests/appkit-outline-view-label-subview.m
+- (void) _viewWillDrawViewsOfRow: (NSInteger) row {
+    NSTableRowView *rowView = [self _rowViewForRow: row make: YES];
+    BOOL group = [self _isGroupRow: row];
+
+    for (NSInteger column = 0; column < (group ? 1 : (NSInteger) [_tableColumns count]); column++)
+        if (group || ![[_tableColumns objectAtIndex: column] isHidden])
+            [self _cellViewAtColumn: column row: row make: YES];
+    if ([rowView needsDisplay])
+        [rowView viewWillDraw];
 }
 
 // The view shown at a cell. It is asked of the delegate once, when the cell
@@ -3675,6 +3932,8 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
             [view setFrame: frame];
         if (madeView) {
             [NS_EXTRA(NSTableView, self)->_cellViews setObject: view forKey: key];
+            markSubtreeNeedsDisplay(view);
+            [rowView setNeedsDisplay: YES];
             [self _setObjectValueOfCellView: view
                                      column: group ? nil : [_tableColumns objectAtIndex: column]
                                         row: row];
@@ -3715,15 +3974,67 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return cell != nil ? cell : [column dataCellForRow: row];
 }
 
+// A cell-based table draws a row by first asking its delegate for a cell that fills the whole row, a group cell:
+// tableView:dataCellForTableColumn:row: with no column. A delegate that gives no cell is asked once for each
+// column, as _dataCellForTableColumn:row:fromDelegate: does. Documented in NSTableViewDelegate, which also says the
+// data source and the delegate's other methods then get the nil column. Black-box observation on macOS 26.1 (a probe
+// of the public API; tests/appkit-table-group-data-cell.m): every row is asked, with or without tableView:isGroupRow:, before any
+// of its columns; the data source is asked for the value with the nil column, then willDisplayCell is sent with it;
+// the cell is drawn in the union of the frames of the row's cells (frameOfCellAtColumn:row: of the shown
+// columns, so an outline view's indentation is in it). Editing a group cell is not supported.
+- (BOOL) _drawGroupDataCellAtRow: (NSInteger) row {
+    NSCell *cell = [self _delegateDataCellForTableColumn: nil row: row];
+
+    if (cell == nil)
+        return NO;
+
+    [cell setControlView: self];
+    [self _setObjectValueOfDataCell: cell column: nil row: row];
+    [self _setTextColorOfDataCell: cell selected: [self isRowSelected: row]];
+    [self _willDisplayCell: cell forTableColumn: nil row: row];
+
+    NSRect frame = NSZeroRect;
+    BOOL haveFrame = NO;
+    NSInteger column, count = [_tableColumns count];
+
+    // The frame of a column's cell without the intercell spacing around it, as the column occupies the row (the
+    // rectangle of the column, with an outline view's indentation taken from the cell frame). macOS 10.14.4 draws
+    // the group cell across these, from the first column's edge to the last one's; macOS 26.7.3 draws it in the
+    // cell frames themselves, which differs by the spacing (0 to 10 points, the default is 3) at both ends.
+    // Where they differ Mojave's wider frame is used (tier 2, black-box probe with spacings 0, 3 and 10).
+    NSSize spacing = [self intercellSpacing];
+
+    for (column = 0; column < count; column++) {
+        NSRect cellFrame = [self frameOfCellAtColumn: column row: row];
+
+        if (NSIsEmptyRect(cellFrame))
+            continue; // a hidden column
+        cellFrame.origin.x -= floor(spacing.width / 2);
+        cellFrame.size.width += spacing.width;
+        frame = haveFrame ? NSUnionRect(frame, cellFrame) : cellFrame;
+        haveFrame = YES;
+    }
+    if (!haveFrame)
+        return YES;
+
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(frame);
+    [cell drawWithFrame: frame inView: self];
+    [NSGraphicsContext restoreGraphicsState];
+    return YES;
+}
+
+- (void) _willDisplayCell: (NSCell *) cell forTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    if ([_delegate respondsToSelector: @selector(tableView:willDisplayCell:forTableColumn:row:)])
+        [_delegate tableView: self willDisplayCell: cell forTableColumn: column row: row];
+}
+
 // Gives a cell, the delegate's or the column's, the value for its row; with no value method and no bound value that
 // is nil, so the cell is emptied (observed on macOS 26.7.3 and Mac OS X 10.14.4 for both kinds of cell).
 - (void) _setObjectValueOfDataCell: (NSCell *) cell column: (NSTableColumn *) column row: (NSInteger) row {
     id value = [self dataSourceObjectValueForTableColumn: column row: row];
 
-    if ([cell isKindOfClass: [NSPopUpButtonCell class]])
-        [(NSPopUpButtonCell *) cell selectItemAtIndex: [value intValue]];
-    else
-        [cell setObjectValue: value];
+    [cell setObjectValue: value];
 }
 
 // A view-based table gives a new cell view the object value the data source
@@ -3828,22 +4139,83 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
 
 @end
 
+@implementation NSTableView (NSTableViewSwiftUISupport)
+
+static NSTableViewEffectiveStyle tableEffectiveStyleForStyle(NSTableViewStyle style) {
+    switch (style) {
+    case NSTableViewStyleFullWidth:
+        return NSTableViewEffectiveStyleFullWidth;
+    case NSTableViewStyleInset:
+        return NSTableViewEffectiveStyleInset;
+    case NSTableViewStyleSourceList:
+        return NSTableViewEffectiveStyleSourceList;
+    case NSTableViewStylePlain:
+    case NSTableViewStyleAutomatic:
+    default:
+        return NSTableViewEffectiveStylePlain;
+    }
+}
+
+// QUIRK: -_totalHeightOfTableView and -_styleData are sent by SwiftUI's outline list view (an NSOutlineView
+// subclass) to size itself, but are in no public header. The names are from runtime observation and the
+// meanings are inferred: the height of all rows and an NSTableViewStyleData record tracking the table's style.
+// Test: tests/appkit-table-view-total-height.m, tests/appkit-table-view-style-data-accessor.m
+- (CGFloat) _totalHeightOfTableView {
+    CGFloat height = 0.;
+    NSInteger rows = [self numberOfRows];
+
+    for (NSInteger i = 0; i < rows; i++)
+        height += rowHeightAtIndex(self, i) + _intercellSpacing.height;
+    return height;
+}
+
+- (NSSize) intrinsicContentSize {
+    return NSMakeSize(NSViewNoIntrinsicMetric, [self _totalHeightOfTableView]);
+}
+
+- (id) _styleData {
+    if (NS_EXTRA(NSTableView, self)->_styleData == nil) {
+        NS_EXTRA(NSTableView, self)->_styleData = [[NSTableViewStyleData alloc]
+                initWithEffectiveStyle: tableEffectiveStyleForStyle([self effectiveStyle])
+                          rowSizeStyle: clampedStyleDataRowSize([self effectiveRowSizeStyle])];
+    }
+    return NS_EXTRA(NSTableView, self)->_styleData;
+}
+
+- (void) _setStyleData: (id) styleData {
+    if (NS_EXTRA(NSTableView, self)->_styleData == styleData)
+        return;
+    [styleData retain];
+    [NS_EXTRA(NSTableView, self)->_styleData release];
+    NS_EXTRA(NSTableView, self)->_styleData = styleData;
+}
+
+@end
+
 @implementation NSTableView (Bindings)
 
 @end
 
 @implementation NSTableView (NSTableViewStyle)
 
-// Cocotron draws rows in the plain style only, so the style is stored purely so
-// the getter round-trips a value set by a nib or a delegate. Deliberately does
-// not reloadData: that notifies numberOfRows, driving a bound NSArrayController
-// to re-apply a selection against rows it has not rebuilt, which raises.
+// Cocotron draws rows in the plain style only, so the style is stored to
+// round-trip the value and drive styled row heights without calling
+// -reloadData or querying numberOfRows (which can make a bound
+// NSArrayController re-apply selection before rows are rebuilt).
 - (NSTableViewStyle) style {
     return NS_EXTRA(NSTableView, self)->_style == NSTableViewStyleAutomatic ? NSTableViewStylePlain : NS_EXTRA(NSTableView, self)->_style;
 }
 
 - (void) setStyle: (NSTableViewStyle) style {
+    NSTableViewStyle oldStyle = [self style];
     NS_EXTRA(NSTableView, self)->_style = style;
+    if (oldStyle != [self style] &&
+        NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom) {
+        [self _updateLayoutForStyledRowHeightChange];
+    }
+    id sd = NS_EXTRA(NSTableView, self)->_styleData;
+    if ([sd isKindOfClass: [NSTableViewStyleData class]])
+        [(NSTableViewStyleData *) sd setEffectiveStyle: tableEffectiveStyleForStyle([self effectiveStyle])];
 }
 
 // Private AppKit: the insets a table view style adds around its rows. Cocotron
@@ -3853,3 +4225,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSTableViewCurrentRowSelectionUserInfoKey = @"NSTableViewCurrentRowSelectionUserInfoKey";
+NSString *const NSTableViewPreviousRowSelectionUserInfoKey = @"NSTableViewPreviousRowSelectionUserInfoKey";

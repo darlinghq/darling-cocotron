@@ -56,7 +56,7 @@ enum { Copy = 1, Link = 2, Move = 16 };
 @protocol DragSession <NSObject>
 @property (readonly) BOOL finished;
 - (BOOL) update;
-- (NSUInteger) concludePumping: (void (^)(NSDate *until)) pump;
+- (NSUInteger) concludePumping: (void (*)(NSDate *until, void *context)) pump context: (void *) context;
 - (void) close;
 @end
 
@@ -142,6 +142,10 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
 
 static void spin(NSTimeInterval seconds) {
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
+}
+
+static void pump(NSDate *until, void *context) {
+    spin(MIN(0.02, MAX(0.001, [until timeIntervalSinceNow])));
 }
 
 int main(int argc, char **argv) {
@@ -246,9 +250,7 @@ int main(int argc, char **argv) {
                 if ([session update])
                     moved = YES;
             }
-            NSUInteger result = [session concludePumping: ^(NSDate *until) {
-                spin(MIN(0.02, MAX(0.001, [until timeIntervalSinceNow])));
-            }];
+            NSUInteger result = [session concludePumping: pump context: NULL];
             [session close];
             [session release];
             spin(0.2);

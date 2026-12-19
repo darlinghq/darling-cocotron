@@ -102,6 +102,9 @@
 // default implementation reports them as up.
 -(void) refreshHardwareState;
 -(BOOL) isKeyDown:(CGKeyCode)keyCode;
+// Sets, in a bitmap of 256 bits (the bit n of the map, from the lowest bit of the first byte, for the key code n), the
+// keys that isKeyDown: reports as down, leaving the other bits as they are.
+-(void) addKeysDownToBitmap:(uint8_t*)bitmap;
 -(BOOL) isMouseButtonDown:(CGMouseButton)button;
 
 // Global hot keys, behind CGSSetHotKeyWithExclusion() and the rest of that family. A hot

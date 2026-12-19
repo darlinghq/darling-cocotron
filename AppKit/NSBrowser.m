@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSBrowser (Private)
 - (NSRect) frameOfScroller;
@@ -642,6 +643,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     NSDelegateNotificationsRemove(_delegate, self, notes);
     _delegate = delegate;
     NSDelegateNotificationsAdd(_delegate, self, notes);
+    // The first column is loaded in -viewWillDraw, which only a view that needs display is sent.
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
@@ -1280,3 +1283,6 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSBrowserDidUserResizeColumns = @"_NSBrowserDidUserResizeColumns";

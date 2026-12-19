@@ -72,6 +72,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                     cursor: (NSCursor *) cursor
                       view: (NSView *) view;
 - (void) _discardCursorRectsForView: (NSView *) view;
+- (void) _flushCursorRects;
 - (void) _discardTrackingRectsForView: (NSView *) view
                          toolTipsOnly: (BOOL) toolTipsOnly;
 - (NSTrackingRectTag) _addTrackingRect: (NSRect) rect
@@ -97,11 +98,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSView *) _backgroundView;
 - (void) _fitContentSizeToConstraints;
 - (void) _layoutAndDisplayIfNeeded;
+- (void) _displayViews;
 - (void) _hideMenuViewIfNeeded;
 - (void) _showMenuViewIfNeeded;
 - (void) _updateMenuViewForInvisibleTitlebar;
 - (void) _updateTrackingAreas;
 - (void) _invalidateTrackingAreas;
+- (void) _forgetPendingCursorRectsForView: (NSView *) view;
 // Dismisses the shared tool tip window when it belongs to an area of this window that the window no longer has.
 - (void) _dismissLostToolTip;
 - (void) _setFrameAutosaveNameNoIO: (NSString *) name;

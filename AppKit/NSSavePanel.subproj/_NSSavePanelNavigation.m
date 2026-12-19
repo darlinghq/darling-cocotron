@@ -30,11 +30,12 @@ static const CGFloat sidebarWidth = 150, margin = 16, gap = 12;
 @interface _NSSavePanelSidebarTableView : NSTableView
 @end
 
-// A sidebar row: the place's icon, then its name.
+// A row with an icon: the icon of a sidebar place or of a file in the list, then its name.
 @interface _NSSavePanelSidebarCell : NSTextFieldCell {
     NSImage *_icon;
 }
 - (void) setIcon: (NSImage *) icon;
+- (NSImage *) icon;
 @end
 
 @implementation _NSSavePanelSidebarCell
@@ -46,6 +47,10 @@ static const CGFloat sidebarTextCellInset = 2;
     [icon retain];
     [_icon release];
     _icon = icon;
+}
+
+- (NSImage *) icon {
+    return _icon;
 }
 
 - (id) copyWithZone: (NSZone *) zone {
@@ -111,6 +116,10 @@ static const CGFloat sidebarTextCellInset = 2;
 }
 @end
 
+@interface _NSSavePanelNavigation ()
+- (void) _layoutAccessoryNow;
+@end
+
 @implementation _NSSavePanelNavigation
 
 + (_NSSavePanelNavigation *) navigationForPanel: (NSSavePanel *) panel {
@@ -128,11 +137,8 @@ static const CGFloat sidebarTextCellInset = 2;
     _history = [[NSMutableArray alloc] init];
     _historyIndex = -1;
     _source = [[_NSFileSystemDataSource alloc] init];
-    // not retained by the block: the source is owned by this object
-    __block _NSSavePanelNavigation *navigation = self;
-    _source.enabledBlock = ^BOOL(NSURL *url, BOOL isDirectory) {
-        return [navigation _isEnabledURL: url isDirectory: isDirectory];
-    };
+    // not retained by the source: the source is owned by this object
+    _source.entryTester = self;
     // The panel owns the navigation; the caller's reference can go.
     objc_setAssociatedObject(panel, &navigationKey, self,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -156,6 +162,7 @@ static const CGFloat sidebarTextCellInset = 2;
     [_list setTarget: nil];
     [_sidebar setDataSource: nil];
     [_sidebar setDelegate: nil];
+    [_goToSheet setDelegate: nil];
     _list = nil;
     _sidebar = nil;
 }
@@ -164,11 +171,12 @@ static const CGFloat sidebarTextCellInset = 2;
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     // The list and sidebar belong to the panel's windows and are gone by now: detachFromViews already ran, while the
     // panel was being deallocated and its views were alive.
-    _source.enabledBlock = nil;
+    _source.entryTester = nil;
     [_source release];
     [_places release];
     [_history release];
     [_notifiedDirectory release];
+    [_goToSheet setDelegate: nil];
     [_goToSheet release];
     [super dealloc];
 }
@@ -306,6 +314,14 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
     // the list: names and kinds, one folder at a time
     NSTableColumn *nameColumn = [[_list tableColumns] firstObject];
     [nameColumn setIdentifier: @"name"];
+    // the name cell keeps the look of the nib's cell (font, truncation, alignment, colour), with the icon added
+    NSTextFieldCell *oldNameCell = [nameColumn dataCell];
+    _NSSavePanelSidebarCell *nameCell = [[[_NSSavePanelSidebarCell alloc] initTextCell: @""] autorelease];
+    [nameCell setFont: [oldNameCell font]];
+    [nameCell setLineBreakMode: [oldNameCell lineBreakMode]];
+    [nameCell setAlignment: [oldNameCell alignment]];
+    [nameCell setTextColor: [oldNameCell textColor]];
+    [nameColumn setDataCell: nameCell];
     [[nameColumn headerCell]
             setStringValue: NSLocalizedStringFromTableInBundle(
                                     @"Name", nil, bundle,
@@ -316,6 +332,7 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
             setStringValue: NSLocalizedStringFromTableInBundle(
                                     @"Kind", nil, bundle,
                                     @"The kind column of a file panel")];
+    [[kindColumn dataCell] setLineBreakMode: NSLineBreakByTruncatingTail];
     [kindColumn setWidth: 110];
     [kindColumn setMinWidth: 60];
     [kindColumn setEditable: NO];
@@ -882,6 +899,7 @@ static CGFloat accessoryAreaBottom(void) {
                       styleMask: NSTitledWindowMask
                         backing: NSBackingStoreBuffered
                           defer: NO];
+    [_goToSheet setDelegate: self];
     NSView *content = [_goToSheet contentView];
     [content addSubview:
                      makeLabel(NSLocalizedStringFromTableInBundle(
@@ -932,6 +950,7 @@ static CGFloat accessoryAreaBottom(void) {
                returnCode: (NSInteger) code
               contextInfo: (void *) info
 {
+    [_goToSheet setDelegate: nil];
     [sheet orderOut: nil];
     [_goToSheet release];
     _goToSheet = nil;
@@ -941,6 +960,11 @@ static CGFloat accessoryAreaBottom(void) {
 
 - (IBAction) _goToFolderCancelled: (id) sender {
     [NSApp endSheet: _goToSheet returnCode: NSCancelButton];
+}
+
+- (void) cancelOperation: (id) sender {
+    if (_goToSheet != nil)
+        [self _goToFolderCancelled: sender];
 }
 
 - (IBAction) _goToFolderConfirmed: (id) sender {
@@ -978,9 +1002,12 @@ static CGFloat accessoryAreaBottom(void) {
             NSURL *entry = [entries objectAtIndex: i];
             if ([[entry lastPathComponent] isEqual: selectName] &&
                 [self _isEnabledURL: entry
-                        isDirectory: [_source isDirectoryEntry: entry]])
+                        isDirectory: [_source isDirectoryEntry: entry]]) {
                 [_list selectRowIndexes: [NSIndexSet indexSetWithIndex: i]
                    byExtendingSelection: NO];
+                [_list scrollRowToVisible: i];
+                break;
+            }
         }
     }
 }
@@ -1052,6 +1079,16 @@ static CGFloat accessoryAreaBottom(void) {
     }
 }
 
+// Typing selects by the names only: the Kind text of every row would be looked up for each keystroke.
+- (NSString *) tableView: (NSTableView *) tableView
+        typeSelectStringForTableColumn: (NSTableColumn *) column
+                                   row: (NSInteger) row
+{
+    if (tableView == _sidebar)
+        return [[_places objectAtIndex: row] objectForKey: @"title"];
+    return [[column identifier] isEqual: @"name"] ? [[(NSOutlineView *) tableView itemAtRow: row] lastPathComponent] : nil;
+}
+
 - (void) tableViewSelectionDidChange: (NSNotification *) notification {
     if ([notification object] != _sidebar || _updatingSidebar)
         return;
@@ -1073,6 +1110,9 @@ static CGFloat accessoryAreaBottom(void) {
 {
     [cell setEnabled: [self _isEnabledURL: url
                               isDirectory: [_source isDirectoryEntry: url]]];
+    // the icon NSWorkspace gives the file
+    if ([[column identifier] isEqual: @"name"])
+        [(_NSSavePanelSidebarCell *) cell setIcon: [_source iconOfEntry: url]];
 }
 
 - (void) outlineViewSelectionDidChange: (NSNotification *) notification {

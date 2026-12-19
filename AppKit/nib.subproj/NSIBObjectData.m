@@ -67,6 +67,11 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
 - (void) replaceObject: (id) oldObject withObject: (id) newObject;
 @end
 
+@interface NSIBObjectData ()
+- (void) _instantiateCustomObjects;
+- (NSArray *) _sortedAndFilteredMapTableKeys: (NSMapTable *) mapTable;
+@end
+
 @implementation NSIBObjectData
 
 @synthesize targetFramework = _framework;
@@ -75,11 +80,40 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
 @synthesize objectTable = _objectTable;
 @synthesize classTable = _classTable;
 @synthesize nameTable = _nameTable;
-@synthesize rootObject = _fileOwner;
-@synthesize connections = _connections;
-@synthesize visibleWindows = _visibleWindows;
 @synthesize firstResponder = _firstResponder;
 @synthesize shouldEncodeDesigntimeData = _shouldEncodeDesigntimeData;
+
+// Written out rather than synthesized: the instance variables are of narrower (mutable) types than the
+// properties, which GCC does not accept for synthesized properties.
+- (id) rootObject {
+    return _fileOwner;
+}
+
+- (void) setRootObject: (id) rootObject {
+    [rootObject retain];
+    [_fileOwner release];
+    _fileOwner = rootObject;
+}
+
+- (NSArray *) connections {
+    return _connections;
+}
+
+- (void) setConnections: (NSArray *) connections {
+    NSMutableArray *copy = [connections mutableCopy];
+    [_connections release];
+    _connections = copy;
+}
+
+- (NSSet *) visibleWindows {
+    return _visibleWindows;
+}
+
+- (void) setVisibleWindows: (NSSet *) visibleWindows {
+    NSMutableSet *copy = [visibleWindows mutableCopy];
+    [_visibleWindows release];
+    _visibleWindows = copy;
+}
 
 - (instancetype) init {
     self = [super init];
@@ -181,7 +215,7 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
         NSArray *classesValues = [keyed decodeObjectForKey: @"NSClassesValues"];
 
         for (NSUInteger i = 0; i < classesKeys.count; ++i) {
-            [_classTable setObject: classesValues[i] forKey: classesKeys[i]];
+            [_classTable setObject: [classesValues objectAtIndex: i] forKey: [classesKeys objectAtIndex: i]];
         }
 
         [_connections setArray: [keyed decodeObjectForKey: @"NSConnections"]];
@@ -198,8 +232,8 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
         //                  but i'm keeping it this way in case it's required for correct functionality.
         for (NSUInteger idxPlusOne = objectValues.count; idxPlusOne > 0; --idxPlusOne) {
             NSUInteger i = idxPlusOne - 1;
-            id aKey = objectKeys[i];
-            id aValue = objectValues[i];
+            id aKey = [objectKeys objectAtIndex: i];
+            id aValue = [objectValues objectAtIndex: i];
             id replacement = nil;
 
             if ([aKey isKindOfClass: [NSCustomObject class]]) {
@@ -233,7 +267,7 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
 
         for (NSUInteger i = 0; i < oidKeys.count; ++i) {
             // since we're using integers for the values, we should use the C API instead of the ObjC API
-            NSMapInsert(_oidTable, oidKeys[i], (const void *)((NSNumber *)oidValues[i]).integerValue);
+            NSMapInsert(_oidTable, [oidKeys objectAtIndex: i], (const void *)((NSNumber *)[oidValues objectAtIndex: i]).integerValue);
         }
 
         NSArray *accessibilityOidKeys = [keyed decodeObjectForKey: @"NSAccessibilityOidsKeys"];
@@ -241,7 +275,7 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
 
         for (NSUInteger i = 0; i < accessibilityOidKeys.count; ++i) {
             // accessibility OIDs don't override normal OIDs
-            NSMapInsertIfAbsent(_oidTable, accessibilityOidKeys[i], (const void *)((NSNumber *)accessibilityOidValues[i]).integerValue);
+            NSMapInsertIfAbsent(_oidTable, [accessibilityOidKeys objectAtIndex: i], (const void *)((NSNumber *)[accessibilityOidValues objectAtIndex: i]).integerValue);
         }
 
         [_visibleWindows setSet: [keyed decodeObjectForKey: @"NSVisibleWindows"]];
@@ -509,6 +543,20 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
     return [self _sortedAndFilteredMapTableKeys: _objectTable];
 }
 
+static NSInteger compareOids(id key1, id key2, void *oidTable) {
+    // the OID table uses integers directly as values, so we have to use the C API instead of the ObjC API
+    NSUInteger oid1 = (NSUInteger)NSMapGet(oidTable, key1);
+    NSUInteger oid2 = (NSUInteger)NSMapGet(oidTable, key2);
+    if (oid1 > oid2) {
+        return NSOrderedDescending;
+    } else if (oid1 < oid2) {
+        return NSOrderedAscending;
+    } else {
+        // this shouldn't happen
+        return NSOrderedSame;
+    }
+}
+
 - (NSArray *) _sortedAndFilteredMapTableKeys: (NSMapTable *) mapTable {
     NSMutableArray *initialKeys = [[NSAllMapTableKeys(mapTable) mutableCopy] autorelease];
 
@@ -520,19 +568,7 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
 
     // we need map table entries to be sorted in OID order.
     // not sure if it's important, but that's what i've seen in NIBs so that's what we'll do.
-    return [initialKeys sortedArrayWithOptions: NSSortStable usingComparator: ^NSComparisonResult(id key1, id key2) {
-        // the OID table uses integers directly as values, so we have to use the C API instead of the ObjC API
-        NSUInteger oid1 = (NSUInteger)NSMapGet(_oidTable, key1);
-        NSUInteger oid2 = (NSUInteger)NSMapGet(_oidTable, key2);
-        if (oid1 > oid2) {
-            return NSOrderedDescending;
-        } else if (oid1 < oid2) {
-            return NSOrderedAscending;
-        } else {
-            // this shouldn't happen
-            return NSOrderedSame;
-        }
-    }];
+    return [initialKeys sortedArrayUsingFunction: compareOids context: _oidTable];
 }
 
 - (void) _encodeObjectMapTable: (NSMapTable *) objectMapTable

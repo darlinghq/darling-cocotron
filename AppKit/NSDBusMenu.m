@@ -622,6 +622,8 @@ static NSDictionary *findNode(NSDictionary *node, int identifier) {
             submenu];
 }
 
+static void refreshCallback(CFRunLoopTimerRef timer, void *info);
+
 - (void) menuChanged {
     if (_refreshTimer != NULL || _connection == NULL)
         return;
@@ -936,7 +938,7 @@ static NSArray *integerArray(DBusMessageIter *iter) {
     if ([event isEqualToString: @"clicked"]) {
         NSInteger index = [menu indexOfItem: item];
 
-        if (![item hasSubmenu] && index != NSNotFound)
+        if (![item hasSubmenu] && index >= 0)
             [menu performActionForItemAtIndex: index];
     } else if ([event isEqualToString: @"opened"]) {
         id delegate = [[item submenu] delegate];

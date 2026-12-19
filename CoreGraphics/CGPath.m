@@ -48,6 +48,14 @@ CGPoint CGPathGetCurrentPoint(CGPathRef self) {
     return O2PathGetCurrentPoint((O2PathRef)self);
 }
 
+// Whether the path is one a renderer may draw by a shape fast path. Darling's
+// paths keep no such shape record, so every path takes the general path; a
+// false answer is always safe for a caller.
+bool CGPathIsPrimitive(CGPathRef self) {
+    (void) self;
+    return false;
+}
+
 bool CGPathIsEmpty(CGPathRef self) {
     return O2PathIsEmpty((O2PathRef)self);
 }

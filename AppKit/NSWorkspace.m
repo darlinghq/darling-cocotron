@@ -29,12 +29,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <dispatch/dispatch.h>
 #include <notify.h>
 #include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
+
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageScalingKey =
+        @"NSWorkspaceDesktopImageScalingKey";
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageAllowClippingKey =
+        @"NSWorkspaceDesktopImageAllowClippingKey";
+NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFillColorKey =
+        @"NSWorkspaceDesktopImageFillColorKey";
 
 NSString *const NSWorkspaceWillPowerOffNotification =
         @"NSWorkspaceWillPowerOffNotification";
 
+NSString *const NSWorkspaceCopyOperation = @"copy";
 NSString *const NSWorkspaceRecycleOperation = @"NSWorkspaceRecycleOperation";
 NSString *const NSWorkspaceDuplicateOperation = @"NSWorkspaceDuplicateOperation";
 NSString *const NSWorkspaceMoveOperation = @"move";
@@ -62,6 +71,8 @@ const NSNotificationName NSWorkspaceDidWakeNotification =
         @"NSWorkspaceDidWakeNotification";
 NSString *const NSWorkspaceDidLaunchApplicationNotification =
         @"NSWorkspaceDidLaunchApplicationNotification";
+const NSNotificationName NSWorkspaceDidPerformFileOperationNotification =
+        @"NSWorkspaceDidPerformFileOperationNotification";
 NSString *const NSWorkspaceDidTerminateApplicationNotification =
         @"NSWorkspaceDidTerminateApplicationNotification";
 const NSNotificationName NSWorkspaceScreensDidSleepNotification =
@@ -266,6 +277,10 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 // No assistive-technology client exists on this platform, so VoiceOver and Switch Control are never running.
 - (BOOL) isVoiceOverEnabled { return NO; }
 - (BOOL) isSwitchControlEnabled { return NO; }
+// Not in the public NSWorkspace documentation (GUESS: NO, like isVoiceOverEnabled and isSwitchControlEnabled;
+// no assistive-technology full keyboard access service exists on this platform). SwiftUI accessibility
+// settings queries it on the shared workspace (for example when opening Settings).
+- (BOOL) isAccessibilityFullKeyboardAccessEnabled { return NO; }
 
 - (NSImage *) iconForFile: (NSString *) path {
     NSInvalidAbstractInvocation();
@@ -650,3 +665,9 @@ NSString * const NSWorkspaceVolumeOldLocalizedNameKey = @"NSWorkspaceVolumeOldLo
 NSString * const NSWorkspaceVolumeOldURLKey = @"NSWorkspaceVolumeOldURLKey";
 NSNotificationName const NSWorkspaceDidRenameVolumeNotification = @"NSWorkspaceDidRenameVolumeNotification";
 NSNotificationName const NSWorkspaceDidChangeFileLabelsNotification = @"NSWorkspaceDidChangeFileLabelsNotification";
+// AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
+// macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
+NSNotificationName const NSWorkspaceMenuBarAppearanceDidChangeNotification = @"NSWorkspaceMenuBarAppearanceDidChangeNotification";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSWorkspaceIconAppearanceConfigurationDidChangeNotification = @"NSWorkspaceIconAppearanceConfigurationDidChangeNotification";

@@ -17,22 +17,22 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#import <AppKit/NSAppearance.h>
-#import <AppKit/NSColor.h>
+#import <AppKit/NSColor_dynamic.h>
+#import <AppKit/NSDynamicNamedColor+Private.h>
 #import <Foundation/NSUUID.h>
 
-@interface NSColor (NSAppKitPrivate)
-- (NSColor *) _resolvedColor;
-@end
-
-// A color from +colorWithName:dynamicProvider:, resolved against the current appearance each time it is used.
-@interface NSColor_dynamic : NSColor {
-#if !__OBJC2__ // NSColor's ivars, see NSColor.h
-    NSColorName _colorName;
-#endif
-    NSColor *(^_provider)(NSAppearance *);
+static NSColor *lightOrDark(NSAppearance *appearance, id colors) {
+    NSAppearanceName best = [appearance bestMatchFromAppearancesWithNames:
+            [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+    return [colors objectAtIndex: [best isEqualToString: NSAppearanceNameDarkAqua] ? 1 : 0];
 }
-@end
+
+// the argument is the dynamic color and the alpha
+static NSColor *withAlphaComponent(NSAppearance *appearance, id argument) {
+    NSColor_dynamic *color = [argument objectAtIndex: 0];
+    CGFloat alpha = [[argument objectAtIndex: 1] doubleValue];
+    return [[color _colorForAppearance: appearance] colorWithAlphaComponent: alpha];
+}
 
 @implementation NSColor_dynamic
 
@@ -49,14 +49,43 @@
 }
 #endif /* __BLOCKS__ */
 
+- initWithName: (NSColorName) name function: (NSColorDynamicFunction) function argument: (id) argument {
+    _colorName = [name copy];
+    _function = function;
+    _argument = [argument retain];
+    return self;
+}
+
+// A color that is light in the light appearances and dark in the dark ones.
++ (NSColor *) _colorWithName: (NSColorName) name light: (NSColor *) light dark: (NSColor *) dark {
+    return [[[self alloc] initWithName: name
+                              function: lightOrDark
+                              argument: [NSArray arrayWithObjects: light, dark, nil]] autorelease];
+}
+
 - (void) dealloc {
     [_colorName release];
     [_provider release];
+    [_argument release];
     [super dealloc];
 }
 
+- (NSColor *) _colorForAppearance: (NSAppearance *) appearance {
+    return [self _providedColorForAppearance: appearance];
+}
+
+- (NSColor *) _providedColorForAppearance: (NSAppearance *) appearance {
+    if (_function != NULL)
+        return _function(appearance, _argument);
+#if __BLOCKS__
+    return _provider(appearance);
+#else
+    return nil;
+#endif
+}
+
 - (NSColor *) _resolvedColor {
-    NSColor *color = _provider([NSAppearance currentAppearance]);
+    NSColor *color = [self _colorForAppearance: [NSAppearance currentAppearance]];
     if (color == nil)
         [NSException raise: NSInternalInconsistencyException
                     format: @"dynamic color %@: the provider returned nil", _colorName];
@@ -160,11 +189,9 @@
 
 // Stays dynamic: the alpha applies to whatever the provider resolves to.
 - (NSColor *) colorWithAlphaComponent: (CGFloat) alpha {
-    NSColor *(^provider)(NSAppearance *) = _provider;
-    return [NSColor colorWithName: _colorName
-                  dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-                      return [provider(appearance) colorWithAlphaComponent: alpha];
-                  }];
+    NSArray *argument = [NSArray arrayWithObjects: self, [NSNumber numberWithDouble: alpha], nil];
+    return [[[NSColor_dynamic alloc] initWithName: _colorName function: withAlphaComponent argument: argument]
+            autorelease];
 }
 
 - (void) setFill {
@@ -173,6 +200,59 @@
 
 - (void) setStroke {
     [[self _resolvedColor] setStroke];
+}
+
+@end
+
+// Evidence for everything below: black-box observation of +colorWithName:dynamicProvider: colors on macOS 26.1
+// (NSCustomDynamicColor). Tests: tests/appkit-color-dynamic-provider.m
+@implementation NSCustomDynamicColor
+
+static NSColor *returnArgument(NSAppearance *appearance, id color) {
+    return color;
+}
+
+#if __BLOCKS__
+// A color made without a name is named by a generated UUID (observed).
+- initWithName: (NSColorName) name provider: (NSColor * (^)(NSAppearance *)) provider {
+    return [super initWithName: name ? name : [[NSUUID UUID] UUIDString] provider: provider];
+}
+#endif
+
+// What -initWithCoder: makes of the archive of a color of this class: a color fixed to the archived (resolved)
+// color, isEqual: to the original through the name. Observed on macOS 26.1: a color made with a nil name does
+// exactly this. A color made with a name stays dynamic there; that is NOT reproduced, since the archive holds no
+// provider and how Apple finds it again is unknown. Apple's class is NSDecodedCustomDynamicColor.
++ (NSColor *) _colorWithArchivedName: (NSColorName) name fallbackColor: (NSColor *) fallback {
+    return [[[NSCustomDynamicColor alloc] initWithName: name function: returnArgument argument: fallback] autorelease];
+}
+
+- (NSColorListName) catalogNameComponent {
+    return @"#$customDynamic";
+}
+
+- (NSColorSpaceName) colorSpaceName {
+    return NSNamedColorSpace;
+}
+
+// Equal by name alone (observed: a second color with the same name and an identical block is equal, with an equal
+// hash; the block is not compared). Colors made without a name differ by their generated names.
+- (BOOL) isEqual: (id) other {
+    return self == other ||
+           ([other isKindOfClass: [NSCustomDynamicColor class]] && [_colorName isEqual: ((NSCustomDynamicColor *) other)->_colorName]);
+}
+
+- (NSUInteger) hash {
+    return [_colorName hash];
+}
+
+// The value is what the provider returns; NSDynamicNamedColor's components raise like those of a catalog color.
+- (NSColor *) resolvedColor {
+    return [self _providedColorForAppearance: [NSAppearance currentAppearance]];
+}
+
+- (NSColor *) _colorForAppearance: (NSAppearance *) appearance {
+    return [self _providedColorForAppearance: appearance];
 }
 
 @end

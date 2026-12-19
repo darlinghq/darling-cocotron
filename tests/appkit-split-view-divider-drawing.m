@@ -53,14 +53,18 @@ static NSSplitView *makeSplit(Class cls, NSSplitViewDividerStyle style, BOOL ver
     return split;
 }
 
-// Draws the split view in a white 120 x 120 view; pixel (x, y) of the result is x, y points from the top left.
+// Draws the split view in a white 120 x 120 view; pixel (x, y) of the result is x, y points from the top left. The bitmap
+// is 120 x 120 pixels whatever the backing scale of the window: -bitmapImageRepForCachingDisplayInRect: sizes it in backing
+// pixels (240 x 240 with scale 2, where every coordinate below would name another point).
 static NSBitmapImageRep *render(NSSplitView *split) {
     NSView *host = [[WhiteView alloc] initWithFrame:NSMakeRect(0, 0, 120, 120)];
     [host addSubview:split];
     NSWindow *w = [[NSWindow alloc] initWithContentRect:[host frame] styleMask:NSWindowStyleMaskTitled
             backing:NSBackingStoreBuffered defer:NO];
     [w setContentView:host];
-    NSBitmapImageRep *rep = [host bitmapImageRepForCachingDisplayInRect:[host bounds]];
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:120 pixelsHigh:120
+            bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+            bytesPerRow:0 bitsPerPixel:0] autorelease];
     [host cacheDisplayInRect:[host bounds] toBitmapImageRep:rep];
     return rep;
 }

@@ -34,12 +34,14 @@ typedef enum {
     kO2PDFArtBox,
 } O2PDFBox;
 
-@class O2PDFDocument, O2PDFDictionary, O2Context;
+@class O2PDFDocument, O2PDFDictionary, O2Context, O2ColorSpace;
 
 @interface O2PDFPage : NSObject {
     O2PDFDocument *_document;
     int _pageNumber;
     O2PDFDictionary *_dictionary;
+    O2ColorSpace *_groupColorSpace;
+    BOOL _groupColorSpaceResolved;
 }
 
 - initWithDocument: (O2PDFDocument *) document
@@ -54,6 +56,8 @@ typedef enum {
 - (int) pageNumber;
 
 - (O2PDFDictionary *) dictionary;
+- (O2ColorSpace *) groupColorSpace;
+- (BOOL) containsWideGamutContent;
 
 - (BOOL) getRect: (O2Rect *) rect forBox: (O2PDFBox) box;
 

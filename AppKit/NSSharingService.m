@@ -1,7 +1,10 @@
 #import <AppKit/NSSharingService.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
+#import <AppKit/NSPrivateConstants.h>
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSSharingServiceName const NSSharingServiceNameAddToAperture = @"com.apple.share.System.add-to-aperture";
 NSSharingServiceName const NSSharingServiceNameAddToIPhoto = @"com.apple.share.System.add-to-iphoto";
 NSSharingServiceName const NSSharingServiceNameAddToSafariReadingList = @"com.apple.share.System.add-to-safari-reading-list";
 NSSharingServiceName const NSSharingServiceNameComposeEmail = @"com.apple.share.Mail.compose";
@@ -94,6 +97,7 @@ NSString *const NSSharingServiceParametersDefaultRecipientsKey = @"NSSharingServ
 // returns: macOS 10.14.4 x86_64 and 26.7.3 x86_64 (tier 2) logged will, handler and
 // did before -performWithItems: and the menu action that calls it returned.
 - (void) performWithItems: (NSArray *) items {
+#if __BLOCKS__
     void (^handler)(void) = NS_EXTRA(NSSharingService, self)->_handler;
     id <NSSharingServiceDelegate> delegate = NS_EXTRA(NSSharingService, self)->_delegate;
 
@@ -109,8 +113,28 @@ NSString *const NSSharingServiceParametersDefaultRecipientsKey = @"NSSharingServ
         [delegate sharingService: self didShareItems: items];
     [delegate autorelease];
     [self autorelease];
+#endif /* __BLOCKS__ */
 }
 
+@end
+
+// One -showRelativeToRect:ofView:preferredEdge: waiting to be presented.
+@interface _NSSharingPickerShow : NSObject {
+@public
+    NSUInteger generation;
+    NSArray *services;
+    NSView *view;
+    NSRect rect;
+    NSRectEdge preferredEdge;
+}
+@end
+
+@implementation _NSSharingPickerShow
+- (void) dealloc {
+    [services release];
+    [view release];
+    [super dealloc];
+}
 @end
 
 @implementation NSSharingServicePicker
@@ -301,38 +325,59 @@ static BOOL gPickerUp;
     if ([services count] == 0)
         return;
 
-    // The block keeps the picker, the view and the services alive until it has run.
-    // Not dispatch_async to the main queue: the menu's tracking loop would run nested in
-    // that block, and the main queue is not drained in a run loop nested in a main-queue
-    // block, so every other main-queue block would wait until the picker closed. On macOS
-    // the picker is an ordinary window and the application keeps running while it is up.
+    _NSSharingPickerShow *show = [[[_NSSharingPickerShow alloc] init] autorelease];
+    show->generation = generation;
+    show->services = [services retain];
+    show->view = [view retain];
+    show->rect = rect;
+    show->preferredEdge = preferredEdge;
+
+    // The block (or the delayed perform) keeps the picker, the view and the services alive
+    // until it has run. Not dispatch_async to the main queue: the menu's tracking loop would
+    // run nested in that block, and the main queue is not drained in a run loop nested in a
+    // main-queue block, so every other main-queue block would wait until the picker closed.
+    // On macOS the picker is an ordinary window and the application keeps running while it
+    // is up.
+#if __BLOCKS__
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
-        if (generation != NS_EXTRA(NSSharingServicePicker, self)->_showGeneration)
-            return;
-        // A picker is already up (this block can run inside its tracking loop): a nested
-        // pop-up would hide it from -close. The new show is dismissed without a choice.
-        if (gPickerUp) {
-            id <NSSharingServicePickerDelegate> delegate = NS_EXTRA(NSSharingServicePicker, self)->_delegate;
-
-            if ([delegate respondsToSelector: @selector(sharingServicePicker:didChooseSharingService:)])
-                [delegate sharingServicePicker: self didChooseSharingService: nil];
-            return;
-        }
-        // The view left its window before the picker could be placed: nowhere to anchor it.
-        if (view != nil && [view window] == nil)
-            return;
-
-        NSMenu *menu = [[self _menuListing: services] retain];
-        NSPoint location = locationBesideEdge(rect, [menu size], preferredEdge, [view isFlipped]);
-
-        NS_EXTRA(NSSharingServicePicker, self)->_presentedMenu = menu;
-        gPickerUp = YES;
-        [menu popUpMenuPositioningItem: nil atLocation: location inView: view];
-        gPickerUp = NO;
-        NS_EXTRA(NSSharingServicePicker, self)->_presentedMenu = nil;
-        [menu release];
+        [self _presentShow: show];
     });
     CFRunLoopWakeUp(CFRunLoopGetMain());
+#else
+    [self performSelectorOnMainThread: @selector(_presentShow:)
+                           withObject: show
+                        waitUntilDone: NO
+                                modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif /* __BLOCKS__ */
+}
+
+- (void) _presentShow: (_NSSharingPickerShow *) show {
+    NSView *view = show->view;
+
+    if (show->generation != NS_EXTRA(NSSharingServicePicker, self)->_showGeneration)
+        return;
+    // A picker is already up (this can run inside its tracking loop): a nested
+    // pop-up would hide it from -close. The new show is dismissed without a choice.
+    if (gPickerUp) {
+        id <NSSharingServicePickerDelegate> delegate = NS_EXTRA(NSSharingServicePicker, self)->_delegate;
+
+        if ([delegate respondsToSelector: @selector(sharingServicePicker:didChooseSharingService:)])
+            [delegate sharingServicePicker: self didChooseSharingService: nil];
+        return;
+    }
+    // The view left its window before the picker could be placed: nowhere to anchor it.
+    if (view != nil && [view window] == nil)
+        return;
+
+    NSMenu *menu = [[self _menuListing: show->services] retain];
+    NSPoint location = locationBesideEdge(show->rect, [menu size], show->preferredEdge, [view isFlipped]);
+
+    NS_EXTRA(NSSharingServicePicker, self)->_presentedMenu = menu;
+    gPickerUp = YES;
+    [menu popUpMenuPositioningItem: nil atLocation: location inView: view];
+    gPickerUp = NO;
+    NS_EXTRA(NSSharingServicePicker, self)->_presentedMenu = nil;
+    [menu release];
 }
 
 // Dismisses the picker if it is up; a show that has not presented yet does not
@@ -343,3 +388,23 @@ static BOOL gPickerUp;
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSQuickActionPresentationModeFinder = @"Finder";
+NSString *const _NSQuickActionPresentationModeTouchBar = @"TouchBar";
+NSString *const NSServicePresentationModeContextMenu = @"ContextMenu";
+NSString *const NSServicePresentationModeFinderPreview = @"FinderPreview";
+NSString *const NSServicePresentationModeServicesMenu = @"ServicesMenu";
+NSString *const NSServicePresentationModeTouchBar = @"TouchBar";
+NSString *const _NSSharingServiceNameCloudSharingInvitation = @"com.apple.CloudSharingUI.invite";
+NSString *const NSSharingServiceNameExportVideoOnFlickr = @"com.apple.share.Video.upload-video-Flickr";
+NSString *const NSSharingServiceNamePostVideoOnFacebook = @"com.apple.share.Video.upload-Facebook";
+NSString *const NSSharingServiceOptionAlternateItemIdentifierKey = @"NSSharingServiceOptionAlternateItemIdentifierKey";
+NSString *const NSSharingServiceParametersAccountNameKey = @"NSSharingServiceParametersAccountNameKey";
+NSString *const NSSharingServiceParametersAttachmentURLsKey = @"NSSharingServiceParametersAttachmentURLsKey";
+NSString *const NSSharingServiceParametersDefaultSubjectKey = @"NSSharingServiceParametersDefaultSubjectKey";
+NSString *const NSSharingServiceParametersMenuItemCustomTitleKey = @"NSSharingServiceParametersMenuItemCustomTitleKey";
+NSString *const NSSharingServiceParametersMenuItemIsAlternateKey = @"NSSharingServiceParametersMenuItemIsAlternateKey";
+NSString *const NSSharingServiceParametersMenuItemKeyEquivalentKey = @"NSSharingServiceParametersMenuItemKeyEquivalentKey";
+NSString *const NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey = @"NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey";
+NSString *const NSSharingServiceParametersRecipientsKey = @"NSSharingServiceParametersRecipientsKey";

@@ -63,8 +63,8 @@ static void destroyIcon(struct wl_proxy *icon, NSArray *buffers) {
     if (opcode == WP_ICON_MANAGER_EV_ICON_SIZE) {
         int32_t size = args[0].i;
         if (size >= 1 && size <= MaxPixelSide && [_pendingSizes count] < MaxSizes &&
-            ![_pendingSizes containsObject: @(size)])
-            [_pendingSizes addObject: @(size)];
+            ![_pendingSizes containsObject: [NSNumber numberWithInt: size]])
+            [_pendingSizes addObject: [NSNumber numberWithInt: size]];
     } else if (opcode == WP_ICON_MANAGER_EV_DONE) {
         BOOL changed = ![_pendingSizes isEqualToArray: _sizes];
         [_sizes setArray: _pendingSizes];
@@ -81,22 +81,22 @@ static void destroyIcon(struct wl_proxy *icon, NSArray *buffers) {
     NSMutableArray *sides = [NSMutableArray array]; // the edge lengths (in points) and scales
     if ([_sizes count] == 0) {
         for (size_t i = 0; i < sizeof(DefaultSizes) / sizeof(DefaultSizes[0]); i++)
-            [sides addObject: @(DefaultSizes[i])];
+            [sides addObject: [NSNumber numberWithInt: DefaultSizes[i]]];
     } else {
         [sides setArray: _sizes];
     }
     NSMutableArray *entries = [NSMutableArray array];
     for (NSNumber *size in sides)
-        [entries addObject: @[ size, @1 ]];
+        [entries addObject: [NSArray arrayWithObjects: size, [NSNumber numberWithInt: 1], nil]];
     // The same sizes at scale 2, for outputs with a scale factor.
     for (NSNumber *size in sides)
         if ([size intValue] * 2 <= MaxPixelSide)
-            [entries addObject: @[ size, @2 ]];
+            [entries addObject: [NSArray arrayWithObjects: size, [NSNumber numberWithInt: 2], nil]];
 
     NSMutableArray *pixelData = [NSMutableArray array];
     size_t total = 0;
     for (NSArray *entry in entries) {
-        int side = [entry[0] intValue] * [entry[1] intValue];
+        int side = [[entry objectAtIndex: 0] intValue] * [[entry objectAtIndex: 1] intValue];
         NSData *pixels = [_display applicationIconPixelsOfSide: side];
         if (pixels == nil)
             return; // no application icon
@@ -133,8 +133,8 @@ static void destroyIcon(struct wl_proxy *icon, NSArray *buffers) {
     _buffers = [NSMutableArray new];
     offset = 0;
     for (NSUInteger i = 0; i < [entries count]; i++) {
-        int32_t scale = [entries[i][1] intValue];
-        int32_t side = [entries[i][0] intValue] * scale;
+        int32_t scale = [[[entries objectAtIndex: i] objectAtIndex: 1] intValue];
+        int32_t side = [[[entries objectAtIndex: i] objectAtIndex: 0] intValue] * scale;
         union wl_argument bufferArgs[6] = {{.o = NULL}, {.i = (int32_t) offset}, {.i = side}, {.i = side},
                                            {.i = side * 4}, {.u = WP_SHM_FORMAT_ARGB8888}};
         struct wl_proxy *buffer = WaylandCreateObject(pool, WP_SHM_POOL_CREATE_BUFFER, &wl_buffer_interface,
@@ -142,7 +142,7 @@ static void destroyIcon(struct wl_proxy *icon, NSArray *buffers) {
         [_buffers addObject: [NSValue valueWithPointer: buffer]];
         union wl_argument addArgs[2] = {{.o = (struct wl_object *) buffer}, {.i = scale}};
         WaylandMarshal(_icon, WP_ICON_ADD_BUFFER, NULL, 0, addArgs);
-        offset += [pixelData[i] length];
+        offset += [[pixelData objectAtIndex: i] length];
     }
     WaylandMarshal(pool, WP_SHM_POOL_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, noArgs);
 }

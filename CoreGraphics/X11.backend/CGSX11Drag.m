@@ -470,8 +470,7 @@ static NSArray<NSString*>* selectionTargets(NSArray<NSString*>* types)
 	return YES;
 }
 
-#ifdef __BLOCKS__
--(CGSDragOperation) concludePumping:(void (^)(NSDate*)) pump
+-(CGSDragOperation) concludePumping:(void (*)(NSDate*, void*)) pump context:(void*) context
 {
 	if (_closed)
 		return kCGSDragOperationNone;
@@ -482,14 +481,14 @@ static NSArray<NSString*>* selectionTargets(NSArray<NSString*>* types)
 	{
 		NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow: CGSXdndStatusGrace];
 		while (_awaitingStatus && [deadline timeIntervalSinceNow] > 0)
-			pump(deadline);
+			pump(deadline, context);
 	}
 	if (_targetAccepts && !_dropFinished)
 	{
 		[self sendDrop];
 		NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow: CGSXdndFinishedGrace];
 		while (!_dropFinished && [deadline timeIntervalSinceNow] > 0)
-			pump(deadline);
+			pump(deadline, context);
 	}
 	else
 		[self sendLeaveTo: _enteredWindow];
@@ -499,7 +498,6 @@ static NSArray<NSString*>* selectionTargets(NSArray<NSString*>* types)
 		return [_manager operationForAction: _dropAction] & _offeredOperations;
 	return kCGSDragOperationNone;
 }
-#endif
 
 #pragma mark Replies
 

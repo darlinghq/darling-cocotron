@@ -13,9 +13,12 @@
 // The commits of a syncobj surface are checked against the protocol (points set if and only if a buffer is attached, acquire
 // before release on one timeline, a dma-buf buffer) and an acquire point that is not signalled when its commit arrives is
 // counted.
+// With "reject-dmabuf" the compositor refuses every dma-buf import the way Hyprland does: params.create answers failed, and
+// params.create_immed creates the wl_buffer, sends failed and destroys the wl_buffer, so a client that attaches it anyway is
+// disconnected ("invalid arguments"). It prints "REJECTED <imports refused> <format pairs it advertises>" at the end.
 // It prints "BUFFER <width> <height> <dmabuf|shm> <time in ms>" for every buffer a client commits and, when the client is gone,
 // "END <dmabuf buffers>" and, with syncobj, "SYNCOBJ <commits with points> <release points signalled> <acquire points
-// unsignalled>". Usage: wayland-release-after-done-server <socket name> [syncobj|syncobj-sway|syncobj-never]
+// unsignalled>". Usage: wayland-release-after-done-server <socket name> [syncobj|syncobj-sway|syncobj-never|reject-dmabuf]
 // Build: cc wayland-release-after-done-server.c xdg-shell-server.c linux-dmabuf-v1-server.c linux-drm-syncobj-v1-server.c
 // -lwayland-server (the headers and sources come from wayland-scanner server-header and private-code on xdg-shell.xml,
 // linux-dmabuf-v1.xml and linux-drm-syncobj-v1.xml)
@@ -45,6 +48,7 @@ static struct wl_display *display;
 static struct wl_resource *toplevel_surface, *toplevel;
 static struct wl_event_source *done_timer, *release_timer, *late_timer;
 static int dmabuf_buffers;
+static int reject_dmabuf, rejected;
 
 struct buffer {
     int width, height;
@@ -108,9 +112,28 @@ static int timeline_signalled(uint32_t handle, uint64_t point) {
 }
 #endif
 
+static struct wl_resource *late_release;
+static void forget_buffer(struct wl_resource *r) {
+    if (held == r) held = NULL;
+    if (replaced == r) replaced = NULL;
+    if (to_release == r) to_release = NULL;
+    if (late_release == r) late_release = NULL;
+    if (attached == r) attached = NULL;
+}
+// A client may destroy an shm buffer the compositor still holds; libwayland owns its resource, so a listener clears the pointers.
+static void shm_buffer_gone(struct wl_listener *listener, void *data) {
+    forget_buffer(data);
+    wl_list_remove(&listener->link);
+    free(listener);
+}
 static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y) {
     current_surface = r;
     attached = b;
+    if (b != NULL && wl_shm_buffer_get(b) != NULL && wl_resource_get_destroy_listener(b, shm_buffer_gone) == NULL) {
+        struct wl_listener *listener = calloc(1, sizeof(*listener));
+        listener->notify = shm_buffer_gone;
+        wl_resource_add_destroy_listener(b, listener);
+    }
 }
 static void surface_damage(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
 static void surface_frame(struct wl_client *c, struct wl_resource *r, uint32_t callback) {
@@ -137,7 +160,6 @@ static int send_done(void *data) {
 }
 // wlroots sends wl_buffer.release for a buffer that also has a release point, a moment after it signals the point. A window
 // may attach the buffer again as soon as it sees the point, so the event arrives for a use of the buffer that is over.
-static struct wl_resource *late_release;
 static int send_late_release(void *data) {
     if (late_release != NULL) {
         wl_buffer_send_release(late_release);
@@ -354,11 +376,7 @@ static void bind_wm(struct wl_client *c, void *data, uint32_t version, uint32_t 
 static const struct wl_buffer_interface buffer_impl = {.destroy = destroy_request};
 static void buffer_gone(struct wl_resource *r) {
     struct buffer *buffer = wl_resource_get_user_data(r);
-    if (held == r) held = NULL;
-    if (replaced == r) replaced = NULL;
-    if (to_release == r) to_release = NULL;
-    if (late_release == r) late_release = NULL;
-    if (attached == r) attached = NULL;
+    forget_buffer(r);
     free(buffer);
 }
 static void params_add(struct wl_client *c, struct wl_resource *r, int fd, uint32_t plane, uint32_t offset,
@@ -366,19 +384,36 @@ static void params_add(struct wl_client *c, struct wl_resource *r, int fd, uint3
     if (fd >= 0)
         close(fd);
 }
-static void params_create_immed(struct wl_client *c, struct wl_resource *r, uint32_t id, int32_t width, int32_t height,
-                                uint32_t format, uint32_t flags) {
+static struct wl_resource *new_dmabuf_buffer(struct wl_client *c, uint32_t id, int32_t width, int32_t height) {
     struct buffer *buffer = calloc(1, sizeof(*buffer));
     buffer->width = width;
     buffer->height = height;
     buffer->dmabuf = 1;
-    dmabuf_buffers++;
     struct wl_resource *b = wl_resource_create(c, &wl_buffer_interface, 1, id);
     wl_resource_set_implementation(b, &buffer_impl, buffer, buffer_gone);
+    return b;
+}
+static void params_create_immed(struct wl_client *c, struct wl_resource *r, uint32_t id, int32_t width, int32_t height,
+                                uint32_t format, uint32_t flags) {
+    struct wl_resource *b = new_dmabuf_buffer(c, id, width, height);
+    if (reject_dmabuf) {
+        // Like Hyprland: the failed event, and the wl_buffer is gone, so a client that attaches it is disconnected.
+        rejected++;
+        zwp_linux_buffer_params_v1_send_failed(r);
+        wl_resource_destroy(b);
+        return;
+    }
+    dmabuf_buffers++;
 }
 static void params_create(struct wl_client *c, struct wl_resource *r, int32_t width, int32_t height, uint32_t format,
                           uint32_t flags) {
-    zwp_linux_buffer_params_v1_send_failed(r);
+    if (reject_dmabuf) {
+        rejected++;
+        zwp_linux_buffer_params_v1_send_failed(r);
+        return;
+    }
+    dmabuf_buffers++;
+    zwp_linux_buffer_params_v1_send_created(r, new_dmabuf_buffer(c, 0, width, height));
 }
 static const struct zwp_linux_buffer_params_v1_interface params_impl = {
     .destroy = destroy_request, .add = params_add, .create = params_create, .create_immed = params_create_immed,
@@ -494,6 +529,8 @@ static void bind_syncobj(struct wl_client *c, void *data, uint32_t version, uint
 static struct wl_listener client_destroyed;
 static void client_gone(struct wl_listener *listener, void *data) {
     printf("END %d\n", dmabuf_buffers);
+    if (reject_dmabuf)
+        printf("REJECTED %d %d\n", rejected, (int) (sizeof(format_table) / sizeof(format_table[0])));
     if (sync_mode)
         printf("SYNCOBJ %d %d %d\n", sync_commits, sync_signals, sync_acquire_unsignalled);
     fflush(stdout);
@@ -506,10 +543,12 @@ static void client_created(struct wl_listener *listener, void *data) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s <socket name> [syncobj|syncobj-sway|syncobj-never]\n", argv[0]);
+        fprintf(stderr, "usage: %s <socket name> [syncobj|syncobj-sway|syncobj-never|reject-dmabuf]\n", argv[0]);
         return 2;
     }
-    if (argc > 2) {
+    if (argc > 2 && strcmp(argv[2], "reject-dmabuf") == 0)
+        reject_dmabuf = 1;
+    else if (argc > 2) {
         if (strcmp(argv[2], "syncobj") == 0)
             sync_mode = 1;
         else if (strcmp(argv[2], "syncobj-never") == 0)

@@ -100,11 +100,9 @@ typedef struct {
 // The gesture that started the drag is over (the button was released): the drag is dropped on the destination
 // that accepted it, or cancelled when none did, and the drop is waited for until the destination has finished
 // with the data, a bounded time. Returns what the destination did with it (kCGSDragOperationNone when it
-// refused, failed or the drag was cancelled). While it waits it calls pump(date) repeatedly; pump handles the
-// process' events (the destination's requests for the data come with them) until the date at the latest.
-#ifdef __BLOCKS__
-- (CGSDragOperation) concludePumping: (void (^)(NSDate* until)) pump;
-#endif
+// refused, failed or the drag was cancelled). While it waits it calls pump(date, context) repeatedly; pump handles
+// the process' events (the destination's requests for the data come with them) until the date at the latest.
+- (CGSDragOperation) concludePumping: (void (*)(NSDate *until, void *context)) pump context: (void *) context;
 // Gives up whatever the drag holds (the window system's grab, the data it offers). Idempotent; the session
 // does nothing after it.
 - (void) close;

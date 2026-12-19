@@ -273,6 +273,17 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
 // The characters of a key press: the text the input method of the window composed, or the plain lookup in the
 // keymap.
 - (NSString *) textForKeyEvent: (XKeyEvent *) event keySym: (KeySym *) keySym {
+    // The Enter key of the keypad types the Enter character (U+0003), not the Return one that the keymap lookup and an
+    // input method give: the characters of keyboard event 76 in macOS (CGEventKeyboardCharacters.m). The key itself is
+    // told from the plain keymap lookup, which is the same for key presses, releases and composed text.
+    KeySym plainSymbol = NoSymbol;
+    char plain[8];
+    XLookupString(event, plain, sizeof(plain), &plainSymbol, NULL);
+    if (plainSymbol == XK_KP_Enter) {
+        if (keySym != NULL)
+            *keySym = plainSymbol;
+        return @"\x03";
+    }
     if (event->type == KeyPress) {
         CGSWindowX11 *window = [_connection _cgsWindowForNativeWindow: event->window];
         NSString *composed = [window inputMethodTextForKeyEvent: event keySym: keySym];
@@ -419,7 +430,7 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
         }
     }
 
-    uint16_t shortcutCode = (uint16_t) CGSKeySymToUnicode(shortcutKeySym);
+    uint16_t shortcutCode = shortcutKeySym == XK_KP_Enter ? 0x03 : (uint16_t) CGSKeySymToUnicode(shortcutKeySym);
     if (shortcutCode == 0)
         shortcutCode = (uint16_t) DarlingKeysymControlCode((uint32_t) shortcutKeySym);
     NSString *unmodified = shortcutCode != 0 ? [NSString stringWithCharacters: &shortcutCode length: 1] : @"";

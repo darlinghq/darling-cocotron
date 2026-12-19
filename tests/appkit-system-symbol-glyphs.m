@@ -307,6 +307,7 @@ int main(void) {
         { "list.dash", "list" }, { "pause.fill", "pause" }, { "play.fill", "play" }, { "stop.fill", "stop" },
         { "doc.badge.plus", "doc" }, { "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease" },
         { "macwindow.badge.plus", NULL },
+        { "magnifyingglass.circle", "magnifyingglass" },
         { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },
         { "arrow.up.forward.app.fill", "arrow.up.forward.app" }, { "gearshape.2", "gearshape" },
         { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.clockwise" },
@@ -322,6 +323,12 @@ int main(void) {
             CHECK(sameBitmap(named, sibling));
         }
     }
+
+    // A search field of an application shows magnifyingglass.circle (a public SF Symbols name) and the Swift initializer
+    // is failable, so nil would be fatal in an application that unwraps it: it is an image, a template one.
+    NSImage *circle = [NSImage imageWithSystemSymbolName: @"magnifyingglass.circle" accessibilityDescription: @"search"];
+    CHECK(circle != nil);
+    CHECK([circle isTemplate]);
 
     [pool release];
     if (failures == 0)

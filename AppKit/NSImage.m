@@ -40,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSPasteboardAliases.h"
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSImageSymbolConfiguration (Private)
 - (CGFloat) _placeholderSide;
@@ -163,6 +164,10 @@ NSImageName const NSImageNameTouchBarAudioOutputMuteTemplate =
         @"NSTouchBarAudioOutputMuteTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeHighTemplate =
         @"NSTouchBarAudioOutputVolumeHighTemplate";
+// AppKit.tbd lists the name, no header or documentation gives the value. The value is what the constant holds on
+// macOS 26.7.3 (read through dlsym, black-box observation); test: tests/appkit-tbd-string-constants.m
+NSImageName const NSImageNameAudioOutputVolumeHighTemplate =
+        @"NSAudioOutputVolumeHighTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeLowTemplate =
         @"NSTouchBarAudioOutputVolumeLowTemplate";
 NSImageName const NSImageNameTouchBarAudioOutputVolumeMediumTemplate =
@@ -331,6 +336,12 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 - (NSImage *) _bundleApplicationIconImage;
 @end
 
+@interface NSImage ()
++ (NSImage *) _drawnTemplateNamed: (NSString *) name;
+- (NSDictionary *) _scaleHint: (CGFloat) scale;
+- (BOOL) _focusBitmapHasNoAlphaForOldPrograms;
+@end
+
 @implementation NSImage
 
 + (BOOL) supportsSecureCoding {
@@ -477,6 +488,21 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 // The Add and Remove template images have no artwork installed with AppKit, so they are drawn: a plus in an
 // 18 x 16 image and a minus in an 18 x 4 image (the sizes of the named images on macOS 26.7.3), both template images.
 // Test: tests/appkit-add-remove-template-images.m
+static void drawAddRemoveTemplate(NSSize size, BOOL add) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    CGFloat middleY = size.height / 2;
+
+    [path setLineWidth: 2.0];
+    [path moveToPoint: NSMakePoint(2.0, middleY)];
+    [path lineToPoint: NSMakePoint(size.width - 2.0, middleY)];
+    if (add) {
+        [path moveToPoint: NSMakePoint(size.width / 2, 1.0)];
+        [path lineToPoint: NSMakePoint(size.width / 2, size.height - 1.0)];
+    }
+    [[NSColor blackColor] setStroke];
+    [path stroke];
+}
+
 + (NSImage *) _drawnTemplateNamed: (NSString *) name {
     BOOL add = [name isEqualToString: NSImageNameAddTemplate];
 
@@ -484,23 +510,20 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
         return nil;
 
     NSSize size = add ? NSMakeSize(18, 16) : NSMakeSize(18, 4);
+#if __BLOCKS__
     NSImage *image = [self imageWithSize: size
                                  flipped: NO
                           drawingHandler: ^BOOL(NSRect rect) {
-        NSBezierPath *path = [NSBezierPath bezierPath];
-        CGFloat middleY = size.height / 2;
-
-        [path setLineWidth: 2.0];
-        [path moveToPoint: NSMakePoint(2.0, middleY)];
-        [path lineToPoint: NSMakePoint(size.width - 2.0, middleY)];
-        if (add) {
-            [path moveToPoint: NSMakePoint(size.width / 2, 1.0)];
-            [path lineToPoint: NSMakePoint(size.width / 2, size.height - 1.0)];
-        }
-        [[NSColor blackColor] setStroke];
-        [path stroke];
+        drawAddRemoveTemplate(size, add);
         return YES;
     }];
+#else
+    // drawn once, at the size of the image
+    NSImage *image = [[[self alloc] initWithSize: size] autorelease];
+    [image lockFocus];
+    drawAddRemoveTemplate(size, add);
+    [image unlockFocus];
+#endif /* __BLOCKS__ */
 
     [image setTemplate: YES];
     [image setName: name];
@@ -522,6 +545,9 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
         // The size is stored when it is not the one of the representations
         if (!NSEqualSizes(_size, NSZeroSize))
             [coder encodeSize: _size forKey: @"NSImageExplicitSize"];
+        // Private key (ours, not an Apple archive key): keeps -_isSymbolImage across a round trip.
+        if (NS_EXTRA(NSImage, self)->_symbolName != nil)
+            [coder encodeObject: NS_EXTRA(NSImage, self)->_symbolName forKey: @"DarlingSymbolName"];
         return;
     }
     NSUnimplementedMethod();
@@ -564,6 +590,8 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
         [NS_EXTRA(NSImage, self)->_representations addObjectsFromArray: reps];
         if ([keyed containsValueForKey: @"NSImageExplicitSize"])
             _size = [keyed decodeSizeForKey: @"NSImageExplicitSize"];
+        if ([keyed containsValueForKey: @"DarlingSymbolName"])
+            NS_EXTRA(NSImage, self)->_symbolName = [[keyed decodeObjectOfClass: [NSString class] forKey: @"DarlingSymbolName"] copy];
     } else {
         NSInteger version = [coder versionForClassName: @"NSImage"];
 
@@ -699,6 +727,32 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
     return image;
 }
 #endif /* __BLOCKS__ */
+
+// QUIRK: Xcode's DVTIcon creates menu images with this private initializer (darlinghq/darling#1733). The
+// argument is an IconServices ISIcon, which Darling cannot render, so it is never asked for an image. Observed
+// at run time: the argument is an ISBundleIcon with -url (NSURL, always Xcode.app) and -type (NSString, a UTI
+// such as com.apple.xcode.project). The workspace icon of that type stands in, else that of an existing file
+// URL; an icon with neither gives a blank image, as callers only need a non-nil image of a plausible size.
+- initWithISIcon: icon {
+    NSImage *stand = nil;
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+    if ([icon respondsToSelector: @selector(type)]) {
+        NSString *type = [icon performSelector: @selector(type)];
+        if ([type isKindOfClass: [NSString class]] && [type length] > 0)
+            stand = [workspace iconForFileType: type];
+    }
+    if (stand == nil && [icon respondsToSelector: @selector(url)]) {
+        NSURL *url = [icon performSelector: @selector(url)];
+        if ([url isKindOfClass: [NSURL class]] && [url isFileURL] &&
+            [[NSFileManager defaultManager] fileExistsAtPath: [url path]])
+            stand = [workspace iconForFile: [url path]];
+    }
+    if (stand != nil) {
+        [self release];
+        return [stand copy];
+    }
+    return [self initWithSize: NSMakeSize(32, 32)];
+}
 
 - initWithSize: (NSSize) size {
     _name = nil;
@@ -2495,6 +2549,8 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     CGFloat side = [configuration _placeholderSide];
     NSSize size = NSMakeSize(side, side);
     NSString *glyph = [[name copy] autorelease];
+    NSImage *image = [[[self alloc] initWithSize: size] autorelease];
+#if __BLOCKS__
     NSCustomImageRep *rep = [[NSCustomImageRep alloc]
             initWithSize: size
                  flipped: NO
@@ -2503,9 +2559,14 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
               return YES;
           }];
 
-    NSImage *image = [[[self alloc] initWithSize: size] autorelease];
     [image addRepresentation: rep];
     [rep release];
+#else
+    // drawn once, at the size of the image
+    [image lockFocus];
+    NSImageSymbolDrawGlyph(glyph, NSMakeRect(0, 0, size.width, size.height));
+    [image unlockFocus];
+#endif /* __BLOCKS__ */
     [image setTemplate: YES];
     [image setAccessibilityDescription: description];
     NS_EXTRA(NSImage, image)->_symbolConfiguration = [configuration retain];
@@ -2554,8 +2615,33 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     return nil;
 }
 
+// Private spelling of imageWithSystemSymbolName:accessibilityDescription: (selector observed in a runtime
+// exception raised by an application's menu builder); same lookup, nil for a name that is not a symbol.
+// Test: tests/appkit-private-system-symbol-image.m
++ (instancetype) imageWithPrivateSystemSymbolName: (NSString *) name
+                         accessibilityDescription: (NSString *) description
+{
+    return [self imageWithSystemSymbolName: name accessibilityDescription: description];
+}
+
 + (instancetype) _imageWithSystemSymbolName: (NSString *) name {
     return [self imageWithSystemSymbolName: name accessibilityDescription: nil];
+}
+
+// Private: YES for an image made from a symbol name (system symbol or catalog symbol), NO otherwise.
+// Selector observed in a runtime exception; semantics follow its name only.
+// Test: tests/appkit-nsimage-is-symbol-image.m
+- (BOOL) _isSymbolImage
+{
+    return NS_EXTRA(NSImage, self)->_symbolName != nil;
+}
+
+// Private (selector seen in a runtime exception from SwiftUI's resolvedAccessibilityDescription). Darling has
+// no symbol-to-label table and a user-set accessibilityDescription is not a default, so always nil.
+// Test: tests/appkit-image-default-accessibility-description.m
+- (NSString *) _defaultAccessibilityDescription
+{
+    return nil;
 }
 
 - (NSImage *) imageWithSymbolConfiguration:
@@ -2881,12 +2967,20 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
 - (NSImage *) _imageTintedWithColor: (NSColor *) color {
     NSImage *original = [[self retain] autorelease];
     NSSize size = [self size];
+#if __BLOCKS__
     NSImage *tinted = [NSImage imageWithSize: size
                                      flipped: NO
                               drawingHandler: ^BOOL(NSRect rect) {
         [original _drawTemplateInRect: NSMakeRect(0, 0, size.width, size.height) color: color fraction: 1.0];
         return YES;
     }];
+#else
+    // drawn once, at the size of the image
+    NSImage *tinted = [[[NSImage alloc] initWithSize: size] autorelease];
+    [tinted lockFocus];
+    [original _drawTemplateInRect: NSMakeRect(0, 0, size.width, size.height) color: color fraction: 1.0];
+    [tinted unlockFocus];
+#endif /* __BLOCKS__ */
 
     return tinted;
 }
@@ -2937,3 +3031,8 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
 
 @end
 
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSImageHintSymbolNamedColorOverrides = @"NSImageHintSymbolNamedColorOverrides";
+NSString *const NSImageNameDropDownIndicatorTemplate = @"NSDropDownIndicatorTemplate";
+NSString *const NSImageNameSecurity = @"NSSecurity";
+NSString *const NSImageNameTouchBarCloseTemplate = @"NSTouchBarCloseTemplate";

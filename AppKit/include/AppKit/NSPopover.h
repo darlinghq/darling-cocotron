@@ -32,6 +32,10 @@ APPKIT_EXPORT NSNotificationName const NSPopoverWillCloseNotification;
 APPKIT_EXPORT NSNotificationName const NSPopoverWillShowNotification;
 APPKIT_EXPORT NSNotificationName const NSPopoverDidShowNotification;
 
+typedef NSString *NSPopoverCloseReasonValue NS_TYPED_ENUM;
+APPKIT_EXPORT NSPopoverCloseReasonValue const NSPopoverCloseReasonStandard;
+APPKIT_EXPORT NSPopoverCloseReasonValue const NSPopoverCloseReasonDetachToWindow;
+
 typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
     NSPopoverBehaviorApplicationDefined = 0,
     NSPopoverBehaviorTransient = 1,

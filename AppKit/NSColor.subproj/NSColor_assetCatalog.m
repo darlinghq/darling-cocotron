@@ -8,6 +8,11 @@
 #import <AppKit/NSColorSpace.h>
 #import <objc/runtime.h>
 
+// NSColor_dynamic.m
+@interface NSColor_dynamic : NSColor
++ (NSColor *) _colorWithName: (NSColorName) name light: (NSColor *) light dark: (NSColor *) dark;
+@end
+
 @interface NSColorSpace (NSAssetCatalogPrivate)
 + (NSColorSpace *) _colorSpaceWithCGName: (CFStringRef) name;
 @end
@@ -95,12 +100,7 @@ static NSColor *colorFromCatalogValue(NSAssetCatalogColor *value) {
     NSColor *normal = colorFromCatalogValue([values objectAtIndex: 0]);
     if ([values count] > 1) {
         NSColor *dark = colorFromCatalogValue([values objectAtIndex: 1]);
-        return [NSColor colorWithName: name
-                      dynamicProvider: ^NSColor *(NSAppearance *appearance) {
-                          NSAppearanceName best = [appearance bestMatchFromAppearancesWithNames:
-                                  [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
-                          return [best isEqualToString: NSAppearanceNameDarkAqua] ? dark : normal;
-                      }];
+        return [NSColor_dynamic _colorWithName: name light: normal dark: dark];
     }
 
     NSString *identifier = [(bundle ? bundle : [NSBundle mainBundle]) bundleIdentifier];

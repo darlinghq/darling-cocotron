@@ -183,13 +183,17 @@ static inline BOOL isScrollFixedDelta(CGEventField f) { return f >= kCGScrollWhe
 	_type = type;
 }
 
+extern BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint* point);
+
 -(CGPoint) location
 {
 	if (!_locationValid)
 	{
 		// The pointer position of the window system, as of the first time it is asked for.
+		// While a window is the screen of the process, in that screen's space (see _CGSDisplaySetScreenWindow).
 		CGSConnection* conn = _CGSConnectionForID(CGSDefaultConnection);
 		_location = conn ? [conn mouseLocation] : CGPointZero;
+		_CGSScreenWindowPointFromGlobal(_location, &_location);
 		_locationValid = YES;
 	}
 	return _location;

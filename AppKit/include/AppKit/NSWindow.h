@@ -340,6 +340,12 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _hiddenForDeactivate;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
+        // Display cycles in a row that ended with a new request made during them; zeroed by a clean cycle and by a cycle
+        // that follows a request made outside any cycle. At the cap the cycle's requests are no-ops, so an always-dirty view
+        // stops costing cycles.
+        NSUInteger _chainedDisplayCycles;
+        BOOL _inDisplayCycle;
+        BOOL _requestedOutsideCycle;
         BOOL _flushNeeded;
         BOOL _isFlushWindowDisabled;
         BOOL _isAutodisplay;
@@ -357,6 +363,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _defaultButtonCellKeyEquivalentDisabled;
         BOOL _autorecalculatesKeyViewLoop;
         BOOL _keyViewLoopPending;
+        NSMutableSet *_cursorRectRoots; // views whose cursor rects wait for the end of the run loop turn; nil when none
         BOOL _hasBeenOnScreen;
 
         BOOL _isInLiveResize;
@@ -397,6 +404,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSInteger _fullScreenTransition;
         NSUInteger _fullScreenTransitionGeneration;
         BOOL _fullScreenSized, _fullScreenUpdatePending;
+        NSSize _clampedPlatformFrameSize;
         NSNotificationName _fullScreenNotificationPending; // a constant: not retained
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
@@ -422,6 +430,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSWindowTabGroup *_tabGroup;
         // Views that told the window where their scrolled content is (SPI).
         NSMutableSet *_separatorTrackingAdapters;
+        // Set by the private -_setFullScreenPresentationOptions:; zero by default.
+        NSApplicationPresentationOptions _fullScreenPresentationOptions;
+        NSUInteger _firstResponderChangeDepth;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
@@ -572,7 +583,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // a group. Observable.
 @property(nullable, nonatomic, readonly) NSWindowTabGroup *tabGroup;
 
-@property(nullable, nonatomic, weak) id windowController;
+@property(nullable, nonatomic, weak) __kindof NSWindowController *windowController;
 - (null_unspecified NSArray *) drawers;
 
 @property(nonatomic, readonly) NSInteger windowNumber;
@@ -847,6 +858,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (void) window: (NSWindow *) window didDecodeRestorableState: (NSCoder *) state;
 
 - (null_unspecified CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame;
+// Puts the native subwindows of the views (layer-backed views and OpenGL views) in the order of the views, as the
+// window system would draw the views.
+- (void) _restackSubWindows;
 
 @end
 

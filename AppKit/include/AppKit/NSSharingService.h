@@ -24,6 +24,7 @@
 typedef NSString *NSSharingServiceName NS_EXTENSIBLE_STRING_ENUM;
 
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameAddToIPhoto;
+APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameAddToAperture;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameAddToSafariReadingList;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameComposeEmail;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameComposeMessage;

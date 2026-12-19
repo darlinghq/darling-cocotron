@@ -27,10 +27,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMainMenuView.h>
 #import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSKeyEquivalentMatching.h>
+#import "../NSEventQueue.h"
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSScreen.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <objc/runtime.h>
 
 const NSNotificationName NSMenuWillSendActionNotification = @"NSMenuWillSendActionNotification";
 const NSNotificationName NSMenuDidSendActionNotification = @"NSMenuDidSendActionNotification";
@@ -68,8 +70,89 @@ extern void _NSMenuTrackingEnd(id session);
 extern BOOL _NSMenuTrackingCancelRequested(id session);
 
 #import <AppKit/NSFont.h>
+#import <AppKit/NSPrivateConstants.h>
+
+@interface NSApplication (ModalActionSearch)
+- (id) _searchForAction: (SEL) action window: (NSWindow *) window sender: (id) sender;
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window;
+@end
+
+static BOOL isInMainMenu(NSMenuItem *item) {
+    NSMenu *menu = [item menu];
+
+    while ([menu supermenu] != nil)
+        menu = [menu supermenu];
+    return menu != nil && menu == [NSApp mainMenu];
+}
+
+static NSWindow *windowOfTarget(id target) {
+    if ([target isKindOfClass: [NSWindow class]])
+        return target;
+    if ([target isKindOfClass: [NSView class]])
+        return [target window];
+    if ([target isKindOfClass: [NSWindowController class]])
+        return [target window];
+    if ([target isKindOfClass: [NSViewController class]])
+        return [target isViewLoaded] ? [[target view] window] : nil;
+    return nil;
+}
+
+// While a modal session runs, an item of the main menu is usable only when its action lands in the modal window (or a
+// sheet on it, or a window that works when modal). Returns whether the gate applies to the item; *target is then the
+// receiver that passes it (nil when none does). A nil target is looked up in the responder chain of the key window
+// when that is such a window, else of the modal window, never in the application, its delegate or the documents.
+static BOOL modalGateTarget(NSMenuItem *item, id *target) {
+    NSWindow *modalWindow = [NSApp modalWindow];
+
+    if (modalWindow == nil || !isInMainMenu(item))
+        return NO;
+
+    id explicit = [item target];
+
+    if (explicit == nil) {
+        NSWindow *key = [NSApp keyWindow];
+        BOOL keyWorks = key != nil && ([NSApp _isModalWindowOrItsSheet: key] || [key worksWhenModal]);
+
+        *target = [NSApp _searchForAction: [item action] window: keyWorks ? key : modalWindow sender: item];
+        return YES;
+    }
+
+    NSWindow *window = windowOfTarget(explicit);
+
+    if ((window != nil && [NSApp _isModalWindowOrItsSheet: window]) ||
+        ([explicit respondsToSelector: @selector(worksWhenModal)] && [explicit worksWhenModal]))
+        *target = explicit;
+    else
+        *target = nil;
+    return YES;
+}
 
 @implementation NSMenu
+
+// Every item property can change in a -menuNeedsUpdate: callback. macOS reports more bits than these six; they are
+// the ones of NSMenuProperties.
+static const NSMenuProperties NSMenuAllProperties =
+        NSMenuPropertyItemTitle |
+        NSMenuPropertyItemAttributedTitle |
+        NSMenuPropertyItemKeyEquivalent |
+        NSMenuPropertyItemImage |
+        NSMenuPropertyItemEnabled |
+        NSMenuPropertyItemAccessibilityDescription;
+
+// QUIRK: outside the delegate's -menuNeedsUpdate: the method raises NSGenericException instead of answering 0 (the
+// documentation says it may only be called from there): also from other menu callbacks such as
+// -menuHasKeyEquivalent:forEvent:target:action:, after -update, and on a copy. Evidence: black-box observation on
+// macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: appkit-menu-properties-to-update (outside a menu callback raises NSGenericException)
+- (NSMenuProperties) propertiesToUpdate {
+    NSMenuProperties properties = NS_EXTRA(NSMenu, self)->_propertiesToUpdate;
+
+    if (properties == 0)
+        [NSException raise: NSGenericException
+                    format: @"The method propertiesToUpdate was called from outside of a menu callback.  "
+                             "This method may only be called from within -menuNeedsUpdate:."];
+    return properties;
+}
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, showsStateColumn, _showsStateColumn, BOOL, showsStateColumn, setShowsStateColumn:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenu, allowsContextMenuPlugIns, _allowsContextMenuPlugIns, BOOL, allowsContextMenuPlugIns, setAllowsContextMenuPlugIns:)
@@ -195,7 +278,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
             NSMenu *owner = [item menu] != nil ? [item menu] : menu;
             NSInteger index = [owner indexOfItem: item];
 
-            if (index != NSNotFound)
+            if (index >= 0)
                 [owner performActionForItemAtIndex: index];
             else
                 [NSApp sendAction: [item action] to: [item target] from: item];
@@ -215,9 +298,9 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                        atLocation: (NSPoint) location
                            inView: (NSView *) view
 {
-    NSInteger itemIndex = item == nil ? NSNotFound : [self indexOfItem: item];
+    NSInteger itemIndex = item == nil ? -1 : [self indexOfItem: item];
 
-    if (item != nil && itemIndex == NSNotFound)
+    if (item != nil && itemIndex < 0)
         return NO;
 
     // As on macOS: the begin notification, then -menuNeedsUpdate:, then
@@ -253,9 +336,9 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     // measured from the window's top left corner.
     NSPoint anchor = NSZeroPoint;
     // The menu view counts the items it shows.
-    if (itemIndex != NSNotFound)
+    if (itemIndex >= 0)
         itemIndex = [[menuView itemArray] indexOfObjectIdenticalTo: item];
-    if (itemIndex != NSNotFound) {
+    if (itemIndex >= 0 && itemIndex != NSNotFound) {
         NSRect itemRect = [(NSSubmenuView *) menuView rectForItemAtIndex: itemIndex];
         NSPoint topLeft = [menuView convertPoint: itemRect.origin toView: nil];
 
@@ -321,7 +404,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     NSMenu *owner = [chosen menu] != nil ? [chosen menu] : self;
     NSInteger index = [owner indexOfItem: chosen];
 
-    if (index != NSNotFound)
+    if (index >= 0)
         [owner performActionForItemAtIndex: index];
     else
         [NSApp sendAction: [chosen action] to: [chosen target] from: chosen];
@@ -377,6 +460,13 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 // Window tabs have no tab bar here, so a menu has no window-tab items to
 // install.
 + (void) _setAlwaysInstallWindowTabItems: (BOOL) flag {
+}
+
+// Private AppKit class method a selector survey lists. Nothing documents it: the options type is a GUESS (an unsigned
+// integer) and its value is ignored. Cocotron has no devices to import from, so the menu it answers has no items; that keeps a
+// menu-building caller running.
++ (NSMenu *) standardImportFromDeviceMenuWithOptions: (NSUInteger) options {
+    return [[[NSMenu alloc] initWithTitle: @""] autorelease];
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -607,7 +697,9 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu) {
 }
 
 - (NSInteger) indexOfItem: (NSMenuItem *) item {
-    return [NS_EXTRA(NSMenu, self)->_itemArray indexOfObjectIdenticalTo: item];
+    NSUInteger index = [NS_EXTRA(NSMenu, self)->_itemArray indexOfObjectIdenticalTo: item];
+
+    return index == NSNotFound ? -1 : (NSInteger) index;
 }
 
 - (NSInteger) indexOfItemWithTag: (NSInteger) tag {
@@ -765,9 +857,10 @@ BOOL itemIsEnabled(NSMenuItem *item) {
     if ([item action] != NULL) {
         id target = [item target];
 
-        target = [NSApp targetForAction: [item action]
-                                     to: [item target]
-                                   from: nil];
+        if (!modalGateTarget(item, &target))
+            target = [NSApp targetForAction: [item action]
+                                         to: [item target]
+                                       from: nil];
 
         if ((target == nil) || ![target respondsToSelector: [item action]]) {
             enabled = NO;
@@ -804,8 +897,17 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 static void askDelegateToUpdate(NSMenu *menu) {
     id delegate = NS_EXTRA(NSMenu, menu)->_delegate;
 
-    if ([delegate respondsToSelector: @selector(menuNeedsUpdate:)])
-        [delegate menuNeedsUpdate: menu];
+    if ([delegate respondsToSelector: @selector(menuNeedsUpdate:)]) {
+        // The properties to update are known only during this callback (see -propertiesToUpdate).
+        NSMenuProperties previous = NS_EXTRA(NSMenu, menu)->_propertiesToUpdate;
+
+        NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = NSMenuAllProperties;
+        @try {
+            [delegate menuNeedsUpdate: menu];
+        } @finally {
+            NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = previous;
+        }
+    }
 }
 
 // Brings the enabled state of one item in line with its validation, when the menu enables its items itself,
@@ -912,26 +1014,41 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
     for (NSMenuItem *item in items)
         [validated addObject: [NSNumber numberWithBool: validateItem(self, item)]];
 
+    // An event made from a CGEvent follows the rule of NSKeyEquivalentMatchesCGEvent and is not consumed by a letter
+    // equivalent that matches but is disabled; the search goes on.
+    BOOL fromCGEvent = [event _storedCGEvent] != NULL;
+
     for (NSMenuItem *item in items) {
-        if (NSKeyEquivalentMatchesEvent([item keyEquivalent],
-                                        [item keyEquivalentModifierMask], event)) {
+        BOOL matches = fromCGEvent ? NSKeyEquivalentMatchesCGEvent([item keyEquivalent], [item keyEquivalentModifierMask], event)
+                                   : NSKeyEquivalentMatchesEvent([item keyEquivalent], [item keyEquivalentModifierMask], event);
+
+        if (matches) {
             // With automatic enabling the validation above brought isEnabled in line with it. Without it only
             // isEnabled counts and validation is not consulted.
             BOOL enabled = [item isEnabled];
             if (enabled && NS_EXTRA(NSMenu, self)->_autoenablesItems)
                 enabled = [[validated objectAtIndex: [items indexOfObjectIdenticalTo: item]] boolValue];
+            id gated = nil;
+            if (enabled && !modalGateTarget(item, &gated))
+                gated = nil;
+            else if (enabled && gated == nil)
+                enabled = NO;
             if (enabled)
                 [NSApp sendAction: [item action]
-                               to: [item target]
+                               to: gated != nil ? gated : [item target]
                              from: item];
-            // QUIRK: a matching item consumes the key equivalent even when it
-            // is disabled or has no target to perform the action; the
-            // result is YES in every case. Not documented. Evidence:
-            // black-box observation on macOS 27 (tier 2), recorded as
-            // MC11.12 and MC11.13 of the upstreaming evidence notes.
-            // Test: appkit-menu-key-equivalents.m
-            // (disabled_matching_item_consumes_the_key)
-            return YES;
+            // QUIRK: an event built with +keyEventWithType:... that matches an item consumes the key equivalent even
+            // when the item is disabled or has no target to perform the action; the result is YES in every case, and
+            // a later enabled item with the same equivalent is not reached. Not documented. Evidence: black-box
+            // observation on macOS 27 (tier 2), recorded as MC11.12 and MC11.13 of the upstreaming evidence notes;
+            // macOS 26.1 (probe p31-keyequiv-matrix.m, "[D:b:c:x E:b:c]" hand Cmd+lo/lo = "!"). An event made from a
+            // CGEvent is not consumed by a disabled match of a letter equivalent, and a later enabled twin takes it (26.1,
+            // same probe, the "real Cmd" column of "[D:b:c:x E:b:c]", "[D:b:c:v E:b:c]" and the lone "[D:b:c:x]" = "."; other
+            // keys were not probed and keep consuming).
+            // Test: appkit-menu-key-equivalents.m (disabled_matching_item_consumes_the_key),
+            // appkit-menu-key-equivalent-cgevents.m
+            if (enabled || !(fromCGEvent && NSKeyEquivalentIsLetter([item keyEquivalent])))
+                return YES;
         }
 
         if ([[item submenu] performKeyEquivalent: event])
@@ -960,6 +1077,22 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 }
 
 - (void) _setHasPadding: (BOOL) hasPadding onEdge: (NSInteger) edge {
+}
+
+// Private AppKit menu plugin mask (macOS 26.1 probe P47, fitted to 8 set values + default):
+// defaults to all bits set, keeps low 2 bits; stored only. Test: tests/appkit-menu-private-plugin-types.m.
+static const char menuPluginTypesKey;
+
+- (NSUInteger) _menuPluginTypes {
+    NSNumber *stored = objc_getAssociatedObject(self, &menuPluginTypesKey);
+    return stored != nil ? [stored unsignedIntegerValue] : ~(NSUInteger)0;
+}
+
+- (void) _setMenuPluginTypes: (NSUInteger) types {
+    NSUInteger masked = (~(NSUInteger)3) | (types & (NSUInteger)3);
+    objc_setAssociatedObject(self, &menuPluginTypesKey,
+                             [NSNumber numberWithUnsignedInteger: masked],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (NSMenu *) _menuWithName: (NSString *) name {
@@ -1057,3 +1190,12 @@ static NSMenuItem *shownItemOfGroup(NSArray *group, NSEventModifierFlags flags) 
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSMenuDidCloseNotification = @"NSMenuDidCloseNotification";
+NSString *const _NSMenuItemSelectedNotification = @"NSMenuItemSelectedNotification";
+NSString *const _NSMenuWillOpenNotification = @"NSMenuWillOpenNotification";
+NSString *const NSRecentDocumentsMenuName = @"NSRecentDocumentsMenu";
+NSString *const NSRevertDocumentMenuName = @"NSRevertDocumentMenuName";
+NSString *const NSServicesMenuName = @"NSServicesMenu";
+NSString *const NSShareDocumentMenuName = @"NSShareDocumentMenu";

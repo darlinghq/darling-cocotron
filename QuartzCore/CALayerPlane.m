@@ -18,6 +18,7 @@
  */
 
 
+#include <pthread.h>
 #import "CALayerPlane.h"
 #import <QuartzCore/CATransform3D.h>
 #import <QuartzCore/CATransformLayer.h>
@@ -51,15 +52,20 @@ static BOOL colorIsVisible(CGColorRef color) {
 
 // Whether a layer's class draws something of its own (a text, shape or
 // gradient layer, a Metal or OpenGL layer, -drawInContext: overridden).
+static IMP baseDraw, baseContents, baseContentsFlipped;
+
+static void findBaseDrawing(void) {
+    baseDraw = class_getMethodImplementation([CALayer class], @selector(drawInContext:));
+    baseContents = class_getMethodImplementation([CALayer class], @selector(_drawLayerContents:opacity:));
+    baseContentsFlipped = class_getMethodImplementation([CALayer class], @selector(_drawLayerContents:opacity:flipped:));
+}
+
 static BOOL classDrawsItself(Class cls) {
-    static IMP baseDraw, baseContents;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        baseDraw = class_getMethodImplementation([CALayer class], @selector(drawInContext:));
-        baseContents = class_getMethodImplementation([CALayer class], @selector(_drawLayerContents:opacity:));
-    });
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, findBaseDrawing);
     return class_getMethodImplementation(cls, @selector(drawInContext:)) != baseDraw ||
-           class_getMethodImplementation(cls, @selector(_drawLayerContents:opacity:)) != baseContents;
+           class_getMethodImplementation(cls, @selector(_drawLayerContents:opacity:)) != baseContents ||
+           class_getMethodImplementation(cls, @selector(_drawLayerContents:opacity:flipped:)) != baseContentsFlipped;
 }
 
 static BOOL hasEffects(CALayer *layer) {

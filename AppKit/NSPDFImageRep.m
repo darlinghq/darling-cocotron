@@ -178,12 +178,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (page == nil)
         return NO;
 
+    CGSize pageSize = CGPDFPageGetBoxRect(page, kCGPDFMediaBox).size;
+    if (CGPDFPageGetRotationAngle(page) % 180 != 0)
+        pageSize = CGSizeMake(pageSize.height, pageSize.width);
+    if (pageSize.width <= 0 || pageSize.height <= 0)
+        return NO;
+
     CGContextSaveGState(context);
-
-    CGAffineTransform xform =
-            CGPDFPageGetDrawingTransform(page, kCGPDFMediaBox, rect, 0, NO);
-
-    CGContextConcatCTM(context, xform);
+    CGContextTranslateCTM(context, rect.origin.x, rect.origin.y);
+    // NSImageRep fills the requested rectangle, including when it enlarges the page.
+    CGContextScaleCTM(context, rect.size.width / pageSize.width, rect.size.height / pageSize.height);
+    CGRect pageRect = CGRectMake(0, 0, pageSize.width, pageSize.height);
+    CGContextConcatCTM(context,
+        CGPDFPageGetDrawingTransform(page, kCGPDFMediaBox, pageRect, 0, false));
     CGContextDrawPDFPage(context, page);
     CGContextRestoreGState(context);
     return YES;

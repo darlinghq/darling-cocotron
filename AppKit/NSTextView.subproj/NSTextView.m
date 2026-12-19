@@ -17,7 +17,9 @@
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
+#import <AppKit/NSTextFinder.h>
 #import "NSTextViewSharedData.h"
+#import "NSFindSearch.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSClipView.h>
@@ -57,6 +59,7 @@
 #import "NSRulerMarker+NSTextExtensions.h"
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSOldSelectedCharacterRange = @"NSOldSelectedCharacterRange";
 NSString *const NSTouchBarItemIdentifierTextStyle =
@@ -67,6 +70,9 @@ NSString *const NSTouchBarItemIdentifierTextColorPicker =
         @"NSTouchBarItemIdentifierTextColorPicker";
 NSString *const NSTouchBarItemIdentifierTextList =
         @"NSTouchBarItemIdentifierTextList";
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSTouchBarItemIdentifierTextFormat =
+        @"NSTouchBarItemIdentifierTextFormat";
 
 @interface NSLayoutManager (NSLayoutManager_visualKeyboardMovement)
 - (NSRange) _softLineRangeForCharacterAtIndex: (NSUInteger) location;
@@ -89,6 +95,11 @@ NSString *const NSTouchBarItemIdentifierTextList =
         fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
 - (void) _updateTypingAttributes;
 - (void) _updateTextKit2ObjectsForReplacedContainer; // NSTextKit2.m
+// NSTextKit2.m: a view on a TextKit 2 stack that a client built (its container has a text layout manager).
+- (BOOL) _usesClientTextKit2Stack;
+- (void) _retainClientTextKit2Storage: (NSTextStorage *) storage;
+- (NSTextStorage *) _textStorageOfContainer: (NSTextContainer *) container;
+- (NSLayoutManager *) _clientTextKit2LayoutManager;
 - (void) _setDefaultSettings;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
@@ -121,20 +132,14 @@ NSString *const NSTouchBarItemIdentifierTextList =
 - (void) _registerAttributesUndoForRange: (NSRange) range;
 @end
 
-@interface _NSFindPanelController : NSObject
-+ (void) showFindPanelForTextView: (NSTextView *) textView;
-+ (void) findNext: (id) sender;
-+ (void) findPrevious: (id) sender;
-@end
-
 static NSPanel *s_findPanel = nil;
 static NSTextField *s_findField = nil;
-static NSTextView *s_targetTextView = nil;
+static id s_findTarget = nil;
 
 @implementation _NSFindPanelController
 
-+ (void) showFindPanelForTextView: (NSTextView *) textView {
-    s_targetTextView = textView;
++ (void) showFindPanelForTarget: (id) target {
+    s_findTarget = target;
     NSPasteboard *findPboard = [NSPasteboard pasteboardWithName: NSFindPboard];
 
     if (s_findPanel == nil) {
@@ -175,8 +180,8 @@ static NSTextView *s_targetTextView = nil;
     }
 
     NSString *initialText = @"";
-    if ([textView selectedRange].length > 0) {
-        initialText = [[textView string] substringWithRange: [textView selectedRange]];
+    if ([target selectedRange].length > 0) {
+        initialText = [[target string] substringWithRange: [target selectedRange]];
     } else {
         initialText = [findPboard stringForType: NSStringPboardType] ?: @"";
     }
@@ -185,6 +190,16 @@ static NSTextView *s_targetTextView = nil;
     [s_findPanel makeKeyAndOrderFront: nil];
     [s_findPanel makeFirstResponder: s_findField];
     [s_findField selectText: nil];
+}
+
++ (void) hideFindPanelForTarget: (id) target {
+    if (s_findTarget == target)
+        [s_findPanel orderOut: nil];
+}
+
++ (void) forgetTarget: (id) target {
+    if (s_findTarget == target)
+        s_findTarget = nil;
 }
 
 + (void) findNext: (id) sender {
@@ -196,7 +211,7 @@ static NSTextView *s_targetTextView = nil;
     }
     NSMenuItem *dummy = [[[NSMenuItem alloc] initWithTitle: @"" action: NULL keyEquivalent: @""] autorelease];
     [dummy setTag: NSFindPanelActionNext];
-    [s_targetTextView performFindPanelAction: dummy];
+    [s_findTarget performFindPanelAction: dummy];
 }
 
 + (void) findPrevious: (id) sender {
@@ -208,7 +223,7 @@ static NSTextView *s_targetTextView = nil;
     }
     NSMenuItem *dummy = [[[NSMenuItem alloc] initWithTitle: @"" action: NULL keyEquivalent: @""] autorelease];
     [dummy setTag: NSFindPanelActionPrevious];
-    [s_targetTextView performFindPanelAction: dummy];
+    [s_findTarget performFindPanelAction: dummy];
 }
 
 @end
@@ -252,6 +267,50 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     if ([fallback count] > 0 && [[fallback objectAtIndex: 0] rangeValue].location != NSNotFound)
         caret = MIN([[fallback objectAtIndex: 0] rangeValue].location, textLength);
     return [NSArray arrayWithObject: [NSValue valueWithRange: NSMakeRange(caret, 0)]];
+}
+
+BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards, NSRange *found) {
+    NSString *findString = [[NSPasteboard pasteboardWithName: NSFindPboard] stringForType: NSStringPboardType];
+    if ([findString length] == 0) {
+        NSBeep();
+        return NO;
+    }
+
+    NSUInteger totalLen = [fullText length];
+    if (totalLen == 0) return NO;
+
+    NSRange searchRange;
+    NSStringCompareOptions options = NSCaseInsensitiveSearch;
+
+    if (!backwards) {
+        NSUInteger start = NSMaxRange(currentRange);
+        if (start < totalLen) {
+            searchRange = NSMakeRange(start, totalLen - start);
+        } else {
+            searchRange = NSMakeRange(0, totalLen);
+        }
+    } else {
+        options |= NSBackwardsSearch;
+        NSUInteger end = currentRange.location;
+        if (end > 0) {
+            searchRange = NSMakeRange(0, end);
+        } else {
+            searchRange = NSMakeRange(0, totalLen);
+        }
+    }
+
+    NSRange match = [fullText rangeOfString: findString options: options range: searchRange];
+    if (match.location == NSNotFound) {
+        searchRange = NSMakeRange(0, totalLen);
+        match = [fullText rangeOfString: findString options: options range: searchRange];
+    }
+
+    if (match.location == NSNotFound) {
+        NSBeep();
+        return NO;
+    }
+    *found = match;
+    return YES;
 }
 
 @implementation NSTextView
@@ -303,8 +362,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 }
 
 - (void) _setTextStorage: (NSTextStorage *) storage {
-    if (storage == nil)
+    if (storage == nil && ![self _usesClientTextKit2Stack])
         return;
+    [self _retainClientTextKit2Storage: storage];
     // A view that owns its text network keeps owning it when the storage changes.
     if (NS_EXTRA(NSTextView, self)->_ownsTextStorage) {
         [storage retain];
@@ -492,7 +552,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
             retain];
     [self _setDefaultSettings];
 
-    [self _setTextStorage: [[container layoutManager] textStorage]];
+    [self _setTextStorage: [self _textStorageOfContainer: container]];
 
     [self setBoundsOrigin: NSMakePoint(-NS_EXTRA(NSTextView, self)->_textContainerInset.width,
                                        -NS_EXTRA(NSTextView, self)->_textContainerInset.height)];
@@ -558,6 +618,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     [NS_EXTRA(NSTextView, self)->_fieldEditorUndoManager release];
     [NS_EXTRA(NSTextView, self)->_undoTyping release];
     [NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales release];
+    [_NSFindPanelController forgetTarget: self];
+    [NS_EXTRA(NSTextView, self)->_textFinder setClient: nil];
+    [NS_EXTRA(NSTextView, self)->_textFinder release];
     NS_EXTRA_FREE(NSTextView, self);
     [super dealloc];
 }
@@ -568,6 +631,13 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 
 - (BOOL) isOpaque {
     return [self drawsBackground] && [NS_EXTRA(NSTextView, self)->_backgroundColor alphaComponent] >= 1.0;
+}
+
+// Private, no argument (v16@0:8). Black-box observation on macOS 26.1 (tier 2, probe P41): implemented on NSTextView and
+// not on its superclasses; it sends the public -setNeedsLayout: with YES, once. Apple Notes sends it from a main-queue block.
+// Test: tests/appkit-textview-private-set-needs-layout.m
+- (void) _setNeedsLayout {
+    [self setNeedsLayout: YES];
 }
 
 - (BOOL) acceptsFirstResponder {
@@ -614,7 +684,7 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 }
 
 - (NSLayoutManager *) layoutManager {
-    return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager];
+    return [NS_EXTRA(NSTextView, self)->_textContainer layoutManager] ?: [self _clientTextKit2LayoutManager];
 }
 
 - (NSTextStorage *) textStorage {
@@ -664,6 +734,9 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
 - (void) setTextContainer: (NSTextContainer *) container {
     if (container != NS_EXTRA(NSTextView, self)->_textContainer) {
         container = [container retain];
+        // Darling's choice (not probed): the old container stops naming this view, so its stack no longer reaches it.
+        if ([NS_EXTRA(NSTextView, self)->_textContainer textView] == self)
+            [NS_EXTRA(NSTextView, self)->_textContainer setTextView: nil];
         [NS_EXTRA(NSTextView, self)->_textContainer release];
         NS_EXTRA(NSTextView, self)->_textContainer = container;
 
@@ -2527,7 +2600,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (NSString *) string {
-    return [NS_EXTRA(NSTextView, self)->_textStorage string];
+    NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
+    return string != nil ? string : @"";
 }
 
 - (NSData *) RTFFromRange: (NSRange) range {
@@ -2673,13 +2747,33 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         }
     } else {
         // Use the font at the selection point and check if the selection is
-        // using any other font
-        NSRange effectiveRange;
-        NSFont *font = [NS_EXTRA(NSTextView, self)->_textStorage attribute: NSFontAttributeName
-                                       atIndex: selectedRange.location
-                                effectiveRange: &effectiveRange];
-        BOOL isMultiple =
-                NSMaxRange(effectiveRange) < NSMaxRange(selectedRange);
+        // using any other font. Runs that only differ in other attributes
+        // (underline, colour, ...) are not another font, and a run without a
+        // font attribute uses the view's font.
+        NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+        NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
+        NSRange effectiveRange = NSMakeRange(0, 0);
+        NSFont *font = [storage attribute: NSFontAttributeName
+                                  atIndex: selectedRange.location
+                    longestEffectiveRange: &effectiveRange
+                                  inRange: selectedRange];
+        if (font == nil)
+            font = defaultFont;
+        BOOL isMultiple = NO;
+        NSUInteger position = NSMaxRange(effectiveRange);
+        while (isMultiple == NO && position < NSMaxRange(selectedRange)) {
+            NSFont *other = [storage attribute: NSFontAttributeName
+                                       atIndex: position
+                         longestEffectiveRange: &effectiveRange
+                                       inRange: selectedRange];
+            if (other == nil)
+                other = defaultFont;
+            if (other != font && [other isEqual: font] == NO)
+                isMultiple = YES;
+            if (effectiveRange.length == 0)
+                break;
+            position = NSMaxRange(effectiveRange);
+        }
         if (font) {
             [[NSFontManager sharedFontManager] setSelectedFont: font
                                                     isMultiple: isMultiple];
@@ -2694,12 +2788,38 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
                         autorelease];
         [style setAlignment: NS_EXTRA(NSTextView, self)->_textAlignment];
+        NSTextStorage *storage = [self textStorage];
+        NSUInteger length = [storage length];
+        NSParagraphStyle *existingStyle = nil;
+        NSArray *writingDirection = nil;
+        if (length > 0) {
+            NSRange sel = [self selectedRange];
+            NSUInteger index = (sel.location == NSNotFound) ? 0 : sel.location;
+            if (index > 0 && sel.length == 0)
+                index--;
+            if (index >= length)
+                index = length - 1;
+            existingStyle = [storage attribute: NSParagraphStyleAttributeName
+                                       atIndex: index
+                                effectiveRange: NULL];
+            writingDirection = [storage attribute: NSWritingDirectionAttributeName
+                                          atIndex: index
+                                   effectiveRange: NULL];
+        } else {
+            NSDictionary *current = [self typingAttributes];
+            existingStyle = [current objectForKey: NSParagraphStyleAttributeName];
+            writingDirection = [current objectForKey: NSWritingDirectionAttributeName];
+        }
+        if (existingStyle != nil)
+            [style setBaseWritingDirection: [existingStyle baseWritingDirection]];
         NSFont *font = NS_EXTRA(NSTextView, self)->_font ?: [NSFont userFontOfSize: 0];
         NSMutableDictionary *attributes =
                 [NSMutableDictionary dictionaryWithObject: style
                                                    forKey: NSParagraphStyleAttributeName];
         if (font != nil)
             [attributes setObject: font forKey: NSFontAttributeName];
+        if (writingDirection != nil)
+            [attributes setObject: writingDirection forKey: NSWritingDirectionAttributeName];
         if ([attributes isEqualToDictionary: [self typingAttributes]] == NO) {
             [self setTypingAttributes: attributes];
         }
@@ -2804,6 +2924,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                useTypingAttributes: (BOOL) useTypingAttributes
             allowsTypingCoalescing: (BOOL) allowsTypingCoalescing
 {
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        if (!NS_EXTRA(NSTextView, self)->_updatingMarkedText)
+            [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
+
     if (range.location == NSNotFound || range.location > [NS_EXTRA(NSTextView, self)->_textStorage length])
         range = NSMakeRange([NS_EXTRA(NSTextView, self)->_textStorage length], 0);
     if (range.location + range.length > [NS_EXTRA(NSTextView, self)->_textStorage length])
@@ -2975,13 +3102,25 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self setSelectedRange: NSMakeRange(range.location + [astring length], 0)];
 }
 
+// A text view that is editable is also selectable, and one that is not selectable is not editable, the coupling NSCell
+// has (as its reference says). The last setter wins its own side, so -setEditable:YES makes the view selectable,
+// -setSelectable:NO makes it not editable, and -setEditable:NO and -setSelectable:YES leave the other flag alone.
+// Evidence: black-box observation on macOS 26.1 (tier 2, Mac probe P32 section 1): [setEditable:YES, setSelectable:NO]
+// reads back editable 0 selectable 0, [setSelectable:NO, setEditable:YES] reads back 1 1, and with editable 0
+// selectable 1 either order keeps 0 1. Test: appkit-textview-editable-selectable
 - (void) setEditable: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isEditable = flag;
+    if (flag)
+        NS_EXTRA(NSTextView, self)->_isSelectable = YES;
     [self updateDragTypeRegistration];
 }
 
 - (void) setSelectable: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isSelectable = flag;
+    if (!flag) {
+        NS_EXTRA(NSTextView, self)->_isEditable = NO;
+        [self updateDragTypeRegistration];
+    }
 }
 
 - (void) setRichText: (BOOL) flag {
@@ -3187,59 +3326,84 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self scrollRectToVisible: rect];
 }
 
+// A change of the font in a plain view applies to the whole text and goes
+// through the delegate like any edit; a view that cannot be edited, or has no
+// editable range, changes nothing (macOS 10.14.4 and 26.7.3). The font
+// manager's own selected font is not touched here: it converts that itself.
+// Test: tests/appkit-fontmanager-changefont-size.m
 - (void) changeFont: sender {
+    NSRange range = [self rangeForUserCharacterAttributeChange];
+    if (range.location == NSNotFound) {
+        return;
+    }
+
     if (![self isRichText]) {
-        NSFont *font = [sender convertFont: [self font]];
-        [self setFont: font];
-    } else {
-        NSRange range = [self rangeForUserCharacterAttributeChange];
-
-        if (range.location == NSNotFound) {
-            // Nothing to do
-            return;
-        }
-
-        // A caret has no text to change: only the typing attributes below.
-        if (range.length > 0) {
-            if (![self shouldChangeTextInRange: range replacementString: nil]) {
-                return;
-            }
-
-            // Convert before editing, so that nothing is recorded for undo or reported when no run converts.
-            NSMutableArray *changes = [NSMutableArray array];
-            [NS_EXTRA(NSTextView, self)->_textStorage
-                    enumerateAttribute: NSFontAttributeName
-                               inRange: range
-                               options: 0
-                            usingBlock: ^(id value, NSRange runRange, BOOL *stop) {
-                                NSFont *font = [sender convertFont: value];
-                                if (font) {
-                                    [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
-                                }
-                            }];
-
-            if ([changes count] > 0) {
-                // One undo step for the whole change.
-                [self _registerAttributesUndoForRange: range];
-                [NS_EXTRA(NSTextView, self)->_textStorage beginEditing];
-                for (NSArray *change in changes) {
-                    [NS_EXTRA(NSTextView, self)->_textStorage
-                            addAttribute: NSFontAttributeName
-                                   value: [change objectAtIndex: 1]
-                                   range: [[change objectAtIndex: 0] rangeValue]];
-                }
-                [NS_EXTRA(NSTextView, self)->_textStorage endEditing];
-
+        NSFont *oldFont = [self font] ?: [NSFont userFontOfSize: 0];
+        NSFont *font = [sender convertFont: oldFont];
+        if (font != nil && ![font isEqual: oldFont]) {
+            if (range.length == 0) {
+                [self setFont: font];
+            } else if ([self shouldChangeTextInRange: range replacementString: nil]) {
+                [self setFont: font];
                 [self didChangeText];
             }
         }
+        return;
     }
-    NSFont *font = [[self typingAttributes] objectForKey: NSFontAttributeName];
-    if (font) {
-        font = [sender convertFont: font];
-        if (font) {
+
+    NSFont *defaultFont = [self font] ?: [NSFont userFontOfSize: 0];
+
+    // A caret has no text to change: only the typing attributes below.
+    if (range.length > 0) {
+        if (![self shouldChangeTextInRange: range replacementString: nil]) {
+            return;
+        }
+
+        // Convert before editing, so that nothing is recorded for undo or reported when no run converts.
+        NSMutableArray *changes = [NSMutableArray array];
+        NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+        for (NSUInteger location = range.location; location < NSMaxRange(range);) {
+            NSRange runRange;
+            id value = [storage attribute: NSFontAttributeName
+                                  atIndex: location
+                    longestEffectiveRange: &runRange
+                                  inRange: range];
+            NSFont *oldFont = value ?: defaultFont;
+            NSFont *font = [sender convertFont: oldFont];
+            if (font != nil && ![font isEqual: oldFont]) {
+                [changes addObject: [NSArray arrayWithObjects: [NSValue valueWithRange: runRange], font, nil]];
+            }
+            if (runRange.length == 0)
+                break;
+            location = NSMaxRange(runRange);
+        }
+
+        if ([changes count] > 0) {
+            // One undo step for the whole change.
+            [self _registerAttributesUndoForRange: range];
+            [NS_EXTRA(NSTextView, self)->_textStorage beginEditing];
+            for (NSArray *change in changes) {
+                [NS_EXTRA(NSTextView, self)->_textStorage
+                        addAttribute: NSFontAttributeName
+                               value: [change objectAtIndex: 1]
+                               range: [[change objectAtIndex: 0] rangeValue]];
+            }
+            [NS_EXTRA(NSTextView, self)->_textStorage endEditing];
+
+            [self didChangeText];
+        } else {
+            return;
+        }
+    }
+
+    NSFont *typingFont = [[self typingAttributes] objectForKey: NSFontAttributeName] ?: defaultFont;
+    if (typingFont) {
+        NSFont *font = [sender convertFont: typingFont];
+        if (font != nil && ![font isEqual: typingFont]) {
             NSMutableDictionary *attributes =
                     [[[self typingAttributes] mutableCopy] autorelease];
+            if (attributes == nil)
+                attributes = [NSMutableDictionary dictionary];
             [attributes setObject: font forKey: NSFontAttributeName];
             [self setTypingAttributes: attributes];
         }
@@ -3421,6 +3585,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (NS_EXTRA(NSTextView, self)->_rangeForUserCompletion.location != NSNotFound) {
         [self endUserCompletion];
     }
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
     // object can be either a string or an attributed string
     // Both will be inserted using the current typing attributes
     NSString *replacementString = object;
@@ -3451,6 +3620,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 - (void) insertText: (id) object replacementRange: (NSRange) replacementRange {
     if (![self isEditable])
         return;
+    if (NS_EXTRA(NSTextView, self)->_textStorage == nil) {
+        [self _clearMarkedText];
+        [self breakUndoCoalescing];
+        return;
+    }
     if (replacementRange.location == NSNotFound) {
         [self insertText: object];
         return;
@@ -3535,9 +3709,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (![self isEditable])
         return;
 
+    NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+    if (storage == nil) {
+        [self _clearMarkedText];
+        return;
+    }
     NSString *plain = [string isKindOfClass: [NSAttributedString class]]
             ? [string string] : (NSString *) string;
-    NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
     NSUInteger length = [storage length];
     BOOL hadMarked = NS_EXTRA(NSTextView, self)->_hasMarkedText;
     NSRange target;
@@ -3948,36 +4126,47 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     return [super undoManager];
 }
 
-- (BOOL) validateMenuItem: (NSMenuItem *) item {
-    if ([item action] == @selector(cut:))
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    // A nil item or one without an action is valid, as on macOS 10.14.4 and
+    // 26.7.3 (it falls through to the default answer, YES).
+    // Test: tests/appkit-textview-validate-ui-item.m
+    SEL action = [item action];
+    if (action == @selector(cut:))
         return NS_EXTRA(NSTextView, self)->_isEditable && [self selectedRange].length > 0;
-    else if ([item action] == @selector(copy:))
+    else if (action == @selector(copy:))
         return NS_EXTRA(NSTextView, self)->_isSelectable && [self selectedRange].length > 0;
-    else if ([item action] == @selector(paste:))
+    else if (action == @selector(paste:))
         return NS_EXTRA(NSTextView, self)->_isEditable;
-    else if ([item action] == @selector(selectAll:))
-        return NS_EXTRA(NSTextView, self)->_isSelectable && [NS_EXTRA(NSTextView, self)->_textStorage length] > 0;
-    else if ([item action] == @selector(undo:))
+    else if (action == @selector(selectAll:))
+        // Enabled in a selectable view whether or not it holds text; disabled in one that is not selectable (observed on
+        // macOS 26.1, mac probe p32-selectall-validation.m, run output sections 1, 3, 5 and 6: an empty plain view and an
+        // empty field editor answer YES, a view that is neither editable nor selectable answers NO).
+        // Test: appkit-textview-selection-commands, appkit-field-editor-select-all (empty_field)
+        return NS_EXTRA(NSTextView, self)->_isSelectable;
+    else if (action == @selector(undo:))
         return NS_EXTRA(NSTextView, self)->_allowsUndo ? [[self undoManager] canUndo] : NO;
-    else if ([item action] == @selector(redo:))
+    else if (action == @selector(redo:))
         return NS_EXTRA(NSTextView, self)->_allowsUndo ? [[self undoManager] canRedo] : NO;
-    else if ([item action] == @selector(orderFrontFindPanel:))
+    else if (action == @selector(orderFrontFindPanel:))
         return YES;
-    else if ([item action] == @selector(performFindPanelAction:)) {
+    else if ((action == @selector(performTextFinderAction:) || action == @selector(performFindPanelAction:)) &&
+             NS_EXTRA(NSTextView, self)->_usesFindBar)
+        return [[self _textFinderForAction] validateAction: [item tag]];
+    else if (action == @selector(performFindPanelAction:)) {
         NSInteger tag = [item tag];
         if (tag == NSFindPanelActionSetFindString)
             return [self selectedRange].length > 0;
         return YES;
     }
-    else if ([item action] == @selector(toggleContinuousSpellChecking:)) {
-        [item setState: [self isContinuousSpellCheckingEnabled]];
+    else if (action == @selector(toggleContinuousSpellChecking:)) {
+        if ([(id) item respondsToSelector: @selector(setState:)])
+            [(NSMenuItem *) item setState: [self isContinuousSpellCheckingEnabled] ? NSOnState : NSOffState];
     }
 
     // The toggles show their state; they and the commands that change the text
     // or its attributes are only available in an editable view (observed on
     // macOS 10.14.4 and 26.7.3).
     // Test: appkit-textview-editing-api.m (validating menu items)
-    SEL action = [item action];
     if (action == @selector(toggleAutomaticQuoteSubstitution:) ||
         action == @selector(toggleAutomaticDashSubstitution:) ||
         action == @selector(toggleAutomaticLinkDetection:) ||
@@ -4003,7 +4192,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             on = [self smartInsertDeleteEnabled];
         else
             on = [self isGrammarCheckingEnabled];
-        [item setState: on ? NSOnState : NSOffState];
+        if ([(id) item respondsToSelector: @selector(setState:)])
+            [(NSMenuItem *) item setState: on ? NSOnState : NSOffState];
         return NS_EXTRA(NSTextView, self)->_isEditable;
     }
     if (action == @selector(turnOffKerning:) || action == @selector(tightenKerning:) ||
@@ -4018,12 +4208,85 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     return YES;
 }
 
+- (BOOL) validateMenuItem: (NSMenuItem *) item {
+    return [self validateUserInterfaceItem: item];
+}
+
 - (void) orderFrontFindPanel: (id) sender {
     [self performFindPanelAction: sender];
 }
 
+// The text finder, with the scroll view that shows its find bar as it is now.
+- (NSTextFinder *) _textFinderForAction {
+    NSTextFinder *finder = NS_EXTRA(NSTextView, self)->_textFinder;
+
+    if (finder == nil) {
+        finder = NS_EXTRA(NSTextView, self)->_textFinder = [[NSTextFinder alloc] init];
+        [finder setClient: (id) self];
+    }
+    [finder setFindBarContainer: [self enclosingScrollView]];
+    [finder setIncrementalSearchingEnabled: NS_EXTRA(NSTextView, self)->_incrementalSearchingEnabled];
+    return finder;
+}
+
+- (void) performTextFinderAction: (id) sender {
+    NSInteger action = [sender respondsToSelector: @selector(tag)] ? [sender tag] : NSTextFinderActionShowFindInterface;
+
+    if (NS_EXTRA(NSTextView, self)->_usesFindBar)
+        [[self _textFinderForAction] performAction: action];
+    else
+        [self performFindPanelAction: sender];
+}
+
+- (NSRange) firstSelectedRange {
+    return [self selectedRange];
+}
+
+- (BOOL) allowsMultipleSelection {
+    return YES;
+}
+
+- (NSView *) contentViewAtIndex: (NSUInteger) index effectiveCharacterRange: (NSRangePointer) outRange {
+    if (outRange != NULL)
+        *outRange = NSMakeRange(0, [NS_EXTRA(NSTextView, self)->_textStorage length]);
+    return self;
+}
+
+- (NSArray *) rectsForCharacterRange: (NSRange) range {
+    NSLayoutManager *layoutManager = [self layoutManager];
+    NSTextContainer *container = NS_EXTRA(NSTextView, self)->_textContainer;
+    NSPoint origin = [self textContainerOrigin];
+    NSMutableArray *rects = [NSMutableArray array];
+    NSUInteger count = 0;
+    NSRect *rectArray = [layoutManager rectArrayForCharacterRange: range
+                                     withinSelectedCharacterRange: NSMakeRange(NSNotFound, 0)
+                                                  inTextContainer: container
+                                                        rectCount: &count];
+
+    for (NSUInteger i = 0; i < count; i++)
+        [rects addObject: [NSValue valueWithRect: NSOffsetRect(rectArray[i], origin.x, origin.y)]];
+    return rects;
+}
+
+- (BOOL) shouldReplaceCharactersInRanges: (NSArray *) ranges withStrings: (NSArray *) strings {
+    return [self shouldChangeTextInRanges: ranges replacementStrings: strings];
+}
+
+- (void) didReplaceCharacters {
+    [self didChangeText];
+}
+
 - (void) performFindPanelAction: (id) sender {
     NSInteger action = [sender respondsToSelector: @selector(tag)] ? [sender tag] : NSFindPanelActionShowFindPanel;
+
+    // The find panel's actions have the numbers of the text finder's.
+    if (NS_EXTRA(NSTextView, self)->_usesFindBar) {
+        [[self _textFinderForAction] performAction: action];
+        return;
+    }
+    // The field editor of the find bar's search field passes the action on to the bar, not to the find panel.
+    if (NS_EXTRA(NSTextView, self)->_isFieldEditor && [[self nextResponder] tryToPerform: @selector(performTextFinderAction:) with: sender])
+        return;
     NSPasteboard *findPboard = [NSPasteboard pasteboardWithName: NSFindPboard];
 
     if (action == NSFindPanelActionSetFindString) { // Use Selection for Find
@@ -4036,53 +4299,15 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 
     if (action == NSFindPanelActionShowFindPanel) {
-        [_NSFindPanelController showFindPanelForTextView: self];
+        [_NSFindPanelController showFindPanelForTarget: self];
         return;
     }
 
     if (action == NSFindPanelActionNext || action == NSFindPanelActionPrevious) {
-        NSString *findString = [findPboard stringForType: NSStringPboardType];
-        if ([findString length] == 0) {
-            NSBeep();
-            return;
-        }
-
-        NSString *fullText = [self string];
-        NSUInteger totalLen = [fullText length];
-        if (totalLen == 0) return;
-
-        NSRange currentRange = [self selectedRange];
-        NSRange searchRange;
-        NSStringCompareOptions options = NSCaseInsensitiveSearch;
-
-        if (action == NSFindPanelActionNext) {
-            NSUInteger start = NSMaxRange(currentRange);
-            if (start < totalLen) {
-                searchRange = NSMakeRange(start, totalLen - start);
-            } else {
-                searchRange = NSMakeRange(0, totalLen);
-            }
-        } else { // Previous
-            options |= NSBackwardsSearch;
-            NSUInteger end = currentRange.location;
-            if (end > 0) {
-                searchRange = NSMakeRange(0, end);
-            } else {
-                searchRange = NSMakeRange(0, totalLen);
-            }
-        }
-
-        NSRange found = [fullText rangeOfString: findString options: options range: searchRange];
-        if (found.location == NSNotFound) {
-            searchRange = NSMakeRange(0, totalLen);
-            found = [fullText rangeOfString: findString options: options range: searchRange];
-        }
-
-        if (found.location != NSNotFound) {
+        NSRange found;
+        if (_NSFindPanelSearch([self string], [self selectedRange], action == NSFindPanelActionPrevious, &found)) {
             [self setSelectedRange: found];
             [self scrollRangeToVisible: found];
-        } else {
-            NSBeep();
         }
     }
 }
@@ -5014,6 +5239,9 @@ enum {
 
 - (void) setUsesFindBar: (BOOL) value {
     NS_EXTRA(NSTextView, self)->_usesFindBar = value;
+    // The bar of a view that no longer uses one goes away.
+    if (!value && NS_EXTRA(NSTextView, self)->_textFinder != nil)
+        [[self _textFinderForAction] performAction: NSTextFinderActionHideFindInterface];
 }
 
 - (void) setUsesInspectorBar: (BOOL) value {
@@ -5195,6 +5423,11 @@ enum {
     NS_EXTRA(NSTextView, self)->_usesRolloverButtonDisabled = !value;
 }
 
+// GUESS: private query an application sends (macOS 15+); there are no Writing Tools here.
++ (BOOL) _supportsWritingTools {
+    return NO;
+}
+
 // The default is NSWritingToolsBehaviorDefault, also for a field editor (observed black-box on macOS 26.7.3, tier 2; probe
 // cr1201c/probe1.m "tv"); the setter stores the value and nothing acts on it. Test: appkit-textview-writing-tools-behavior.
 - (NSWritingToolsBehavior) writingToolsBehavior {
@@ -5203,6 +5436,22 @@ enum {
 
 - (void) setWritingToolsBehavior: (NSWritingToolsBehavior) behavior {
     NS_EXTRA(NSTextView, self)->_writingToolsBehavior = behavior;
+}
+
+- (NSUInteger) writingToolsAllowedInputOptions {
+    return NS_EXTRA(NSTextView, self)->_writingToolsAllowedInputOptions;
+}
+
+- (void) setWritingToolsAllowedInputOptions: (NSUInteger) options {
+    NS_EXTRA(NSTextView, self)->_writingToolsAllowedInputOptions = options;
+}
+
+- (NSInteger) mathExpressionCompletionType {
+    return NS_EXTRA(NSTextView, self)->_mathExpressionCompletionType;
+}
+
+- (void) setMathExpressionCompletionType: (NSInteger) type {
+    NS_EXTRA(NSTextView, self)->_mathExpressionCompletionType = type;
 }
 
 // Stored only: there is no Touch Bar.
@@ -5308,6 +5557,8 @@ enum {
         selection.location <= NSMaxRange(range)) {
         NSMutableDictionary *attributes =
                 [[[self typingAttributes] mutableCopy] autorelease];
+        if (attributes == nil)
+            attributes = [NSMutableDictionary dictionary];
         NSParagraphStyle *style =
                 [attributes objectForKey: NSParagraphStyleAttributeName];
         NSMutableParagraphStyle *changed =
@@ -5369,3 +5620,13 @@ enum {
 
 @end
 
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSTextFormattingViewControllerFontAttributesBoldComponentKey = @"_NSTextFormattingViewControllerFontAttributesBoldComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesItalicComponentKey = @"_NSTextFormattingViewControllerFontAttributesItalicComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesStrikethroughComponentKey = @"_NSTextFormattingViewControllerFontAttributesStrikethroughComponent";
+NSString *const _NSTextFormattingViewControllerFontAttributesUnderlineComponentKey = @"_NSTextFormattingViewControllerFontAttributesUnderlineComponent";
+NSString *const _NSTextFormattingViewControllerFontPickerComponentKey = @"_NSTextFormattingViewControllerFontPickerComponent";
+NSString *const _NSTextFormattingViewControllerFontPointSizeComponentKey = @"_NSTextFormattingViewControllerFontPointSizeComponent";
+NSString *const _NSTextFormattingViewControllerLineHeightComponentKey = @"_NSTextFormattingViewControllerLineHeightComponent";
+NSString *const _NSTextFormattingViewControllerTextAlignmentAndJustificationComponentKey = @"_NSTextFormattingViewControllerTextAlignmentAndJustificationComponent";
+NSString *const _NSTextFormattingViewControllerTextColorComponentKey = @"_NSTextFormattingViewControllerTextColorComponent";

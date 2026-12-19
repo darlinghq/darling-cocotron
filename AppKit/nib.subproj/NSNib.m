@@ -37,6 +37,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 NSString *const NSNibOwner = @"NSOwner";
 NSString *const NSNibTopLevelObjects = @"NSNibTopLevelObjects";
 
+@interface NSView (NibPrivate)
+- (void) _installPendingDecodedConstraints;
+@end
+
 @interface NSToolbar (NSNibConnections)
 - (void) _nibDidConnectObjects;
 @end
@@ -48,6 +52,10 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
     return !([data length] >= sizeof(typedstream) - 1 &&
              memcmp([data bytes], typedstream, sizeof(typedstream) - 1) == 0);
 }
+
+@interface NSNib ()
+- (BOOL) _instantiateWithNameTable;
+@end
 
 @implementation NSNib
 
@@ -341,6 +349,12 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
         }
 
         [objectData buildConnectionsWithNameTable: _nameTable];
+
+        // The views of the nib are all decoded and in their hierarchy now: the constraints that referred to a
+        // view that was not yet part of it when they were decoded can be installed.
+        for (id object in _allObjects)
+            if ([object isKindOfClass: [NSView class]])
+                [(NSView *) object _installPendingDecodedConstraints];
 
         // A toolbar asks its delegate for its default items once the delegate's own outlets are
         // connected, before anything is awakened.

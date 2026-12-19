@@ -18,7 +18,11 @@
         CFTimeInterval _duration;
         double _refreshRate;
         CFTimeInterval _refreshRateCheckedAt;
+#if __BLOCKS__
         double (^_refreshRateProvider)(void);
+#else
+        id _refreshRateProvider;
+#endif /* __BLOCKS__ */
         NSInteger _preferredFramesPerSecond;
         CAFrameRateRange _preferredFrameRateRange;
         BOOL _paused;

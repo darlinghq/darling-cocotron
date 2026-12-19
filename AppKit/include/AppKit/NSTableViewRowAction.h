@@ -21,13 +21,41 @@
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
+@class NSColor, NSImage;
+
 typedef NS_ENUM(NSInteger, NSTableViewRowActionStyle) {
-    NSTableViewRowActionStyleRegular,
-    NSTableViewRowActionStyleDestructive,
+    NSTableViewRowActionStyleRegular = 0,
+    NSTableViewRowActionStyleDestructive = 1,
 };
 
-@interface NSTableViewRowAction : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSTableViewRowActionReserved, 24)
+@interface NSTableViewRowAction : NSObject <NSCopying> {
+    NS_LEGACY_IVAR_PAD(_NSTableViewRowActionReserved, 20)
+    NS_EXTRA_IVARS_BEGIN(NSTableViewRowAction)
+        NSTableViewRowActionStyle _style;
+        NSString *_title;
+        NSColor *_backgroundColor;
+        NSImage *_image;
+#if __BLOCKS__
+        void (^_handler)(NSTableViewRowAction *action, NSInteger row);
+#else
+        id _handler;
+#endif
+    NS_EXTRA_IVARS_END(NSTableViewRowAction)
 }
 
+#if __BLOCKS__
++ (instancetype)rowActionWithStyle:(NSTableViewRowActionStyle)style
+                             title:(nullable NSString *)title
+                           handler:(void (^ _Nullable)(NSTableViewRowAction *action, NSInteger row))handler;
+#endif
+
+@property (readonly) NSTableViewRowActionStyle style;
+@property (nullable, copy) NSString *title;
+@property (copy, null_resettable) NSColor *backgroundColor;
+@property (strong, nullable) NSImage *image;
+
 @end
+
+NS_ASSUME_NONNULL_END

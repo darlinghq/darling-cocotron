@@ -168,6 +168,15 @@ atomic_uint* _CGSSharedState(void)
 	return NO;
 }
 
+-(void) addKeysDownToBitmap:(uint8_t*)bitmap
+{
+	for (int code = 0; code < 256; code++)
+	{
+		if ([self isKeyDown: (CGKeyCode) code])
+			bitmap[code >> 3] |= (uint8_t) (1 << (code & 7));
+	}
+}
+
 -(BOOL) isMouseButtonDown:(CGMouseButton)button
 {
 	return NO;

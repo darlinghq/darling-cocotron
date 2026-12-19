@@ -77,6 +77,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 static NSDisplay *processDisplay = nil;
 
+// the backend of higher NSPriority first
+static NSInteger compareBackendPriorities(id b1, id b2, void *context) {
+    NSNumber *p1 = [b1 objectForInfoDictionaryKey: @"NSPriority"];
+    NSNumber *p2 = [b2 objectForInfoDictionaryKey: @"NSPriority"];
+    return [p2 compare: p1];
+}
+
 // The displays changed, as CoreGraphics reports it for a change made by this process or by anything else
 // (a window manager, another client). On macOS this is what makes the application post
 // NSApplicationDidChangeScreenParametersNotification.
@@ -181,11 +188,7 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
     }
 
     // Sort them according to the NSPriority key in their Info.plist files.
-    [backends sortUsingComparator: ^(NSBundle *b1, NSBundle *b2) {
-      NSNumber *p1 = [b1 objectForInfoDictionaryKey: @"NSPriority"];
-      NSNumber *p2 = [b2 objectForInfoDictionaryKey: @"NSPriority"];
-      return [p2 compare: p1];
-    }];
+    [backends sortUsingFunction: compareBackendPriorities context: NULL];
 
     // Try to instantiate them in that order.
     for (NSBundle *backendBundle in backends) {
