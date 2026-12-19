@@ -126,9 +126,44 @@ static void test_items_and_children(void) {
     [c setTabViewItems: [NSArray arrayWithObjects: ib, ia, nil]];
     CHECK([[c tabViewItems] count] == 2 && [[c tabViewItems] objectAtIndex: 0] == ib && [z parentViewController] == nil);
     CHECK([[c childViewControllers] count] == 2 && [[c childViewControllers] objectAtIndex: 0] == b);
+    // macOS 26.1, tabsvc-12-items-out.txt:67-69: A, selected before, stays selected at its new index.
+    CHECK([c selectedTabViewItemIndex] == 1 && [[c title] isEqual: @"A"]);
 }
 
 // macOS 26.1, probe tabsvc-11 (view not loaded): -1 deselects the controller, and the title goes with it.
+@interface LoggingController : NSTabViewController {
+@public
+    NSMutableArray *asked;
+}
+@end
+@implementation LoggingController
+- (BOOL) tabView: (NSTabView *) tabView shouldSelectTabViewItem: (NSTabViewItem *) item {
+    [asked addObject: [item label]];
+    return [super tabView: tabView shouldSelectTabViewItem: item];
+}
+@end
+
+// macOS 26.1, tabsvc-18-delegate-out.txt:45-47: emptying Z, A, B, D with B selected asks the delegate about 'B' and
+// never about 'D', and leaves nothing selected (:48). The probe's two asks for 'B' are not reproduced (see the code).
+static void test_set_items_empty(void) {
+    LoggingController *c = [[LoggingController alloc] init];
+    c->asked = [[NSMutableArray alloc] init];
+    for (NSString *t in @[@"Z", @"A", @"B", @"D"])
+        [c addTabViewItem: makeItem(makeChild(t))];
+    [c setSelectedTabViewItemIndex: 2];
+    [c->asked removeAllObjects];
+    [c setTabViewItems: @[]];
+    CHECK(![c->asked containsObject: @"D"] && ![c->asked containsObject: @"Z"] && ![c->asked containsObject: @"A"]);
+    CHECK([[c tabViewItems] count] == 0 && [[c childViewControllers] count] == 0);
+    CHECK([c selectedTabViewItemIndex] == -1 && [c title] == nil);
+}
+
+// macOS 26.1, tabsvc-13-children-out.txt:50: the item for a plain NSViewController without a title is labelled
+// 'NSViewController'. A subclass was not probed.
+static void test_untitled_label(void) {
+    CHECK([[makeItem([[NSViewController alloc] init]) label] isEqual: @"NSViewController"]);
+}
+
 static void test_deselect_unloaded(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
     [c addTabViewItem: makeItem(makeChild(@"A"))];
@@ -366,6 +401,12 @@ static void test_tab_style(void) {
         [c setSelectedTabViewItemIndex: 2];
         CHECK([s selectedSegment] == 2);
 
+        // A label that changes later reaches the segment (tabsvc-16-segmented-out.txt:44-51; probed with a layout pass after).
+        [ib setLabel: @"Beta renamed"];
+        [[c view] layoutSubtreeIfNeeded];
+        CHECK([[s labelForSegment: 1] isEqual: @"Beta renamed"] && [s selectedSegment] == 2);
+        checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
+
         // A click on a segment selects the tab, and sendAction:to: reports it was sent (tabsvc-16-segmented-out.txt:25-34).
         [s setSelectedSegment: 0];
         CHECK([s sendAction: [s action] to: [s target]]);
@@ -575,6 +616,8 @@ int main(void) {
         test_remove_first_unloaded();
         test_item_moves_and_leaves();
         test_tab_style();
+        test_set_items_empty();
+        test_untitled_label();
 #if 0 /* C4: test_toolbar */
         test_toolbar();
 #endif

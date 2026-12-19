@@ -243,14 +243,32 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     return [[EX->_tabViewItems copy] autorelease];
 }
 
+// macOS 26.1: the selected item stays selected when it is in the new list (tabsvc-12-items-out.txt:67-69: [B, A] over
+// A, B, O with A selected leaves A selected, index 1); with an empty list the delegate is asked about the selected item
+// only, never about a neighbour that would take over (tabsvc-18-delegate-out.txt:45-47: Z, A, B, D with B selected asks
+// 'B' and not 'D'). Removing the selected item last gives no neighbour to ask. Not reproduced: the delegate is asked
+// 'B' twice there and Darling asks it once or not at all; no single rule that also yields the count was found.
 - (void) setTabViewItems: (NSArray *) items {
     NSArray *current = [EX->_tabViewItems copy];
+    NSTabViewItem *selected = [[self _selectedItem] retain];
 
     for (NSTabViewItem *item in current)
-        [self removeTabViewItem: item];
+        if (item != selected)
+            [self removeTabViewItem: item];
+    if (selected != nil)
+        [self removeTabViewItem: selected];
     [current release];
     for (NSTabViewItem *item in items)
         [self addTabViewItem: item];
+    if (selected != nil && [EX->_tabViewItems indexOfObjectIdenticalTo: selected] != NSNotFound)
+        [[self tabView] selectTabViewItem: selected];
+    [selected release];
+}
+
+// Tab label changes reach the segment (macOS 26.1, tabsvc-16-segmented-out.txt:44-51, which laid out afterwards;
+// whether the layout pass was needed was not probed, this updates at once).
+- (void) _tabViewItemLabelDidChange: (NSTabViewItem *) item {
+    [self _updateContainer];
 }
 
 - (void) addTabViewItem: (NSTabViewItem *) item {

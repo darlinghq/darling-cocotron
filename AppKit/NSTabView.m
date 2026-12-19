@@ -541,6 +541,13 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     }
 }
 
+// A tab's label changed: redraw, and tell a delegate that keeps a copy of the labels (NSTabViewController's segments).
+- (void) _itemLabelDidChange: (NSTabViewItem *) item {
+    if ([_delegate respondsToSelector: @selector(_tabViewItemLabelDidChange:)])
+        [_delegate performSelector: @selector(_tabViewItemLabelDidChange:) withObject: item];
+    [self setNeedsDisplay: YES];
+}
+
 // delegate methods go here
 - (void) selectTabViewItem: (NSTabViewItem *) item {
     if (item != _selectedItem) {
