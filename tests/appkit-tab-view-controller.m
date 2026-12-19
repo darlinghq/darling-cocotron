@@ -21,11 +21,17 @@
 //  - the controller's title follows the selected child's title (also when that title changes later) until propagation
 //    is switched off, which leaves nil unless a title was set
 // Needs no window server.
+// Build: clang -fno-objc-arc -framework AppKit appkit-tab-view-controller.m -o t && ./t
+// macOS 26.1 (T19, t2-out.txt): before the controller's view is loaded its tab view holds no items (selecting index 2
+// of three items through it raised NSRangeException on an empty array), so the tests that look at the tab view load
+// the controller's view first, as tests/appkit-tabviewcontroller.m does. OBSERVE lines print a value that no native
+// run has shown yet; they never fail.
 #import <AppKit/AppKit.h>
 #import <AppKit/NSTabViewController.h>
 #include <stdio.h>
 
 static int failures;
+#define OBSERVE(c) fprintf(stderr, "NOTE line %d: %s is %s\n", __LINE__, #c, (c) ? "YES" : "NO")
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 static NSViewController *makeChild(NSString *title) {
@@ -65,7 +71,7 @@ static void test_defaults(void) {
     CHECK(![c isViewLoaded]);
     NSTabView *tv = [c tabView];
     CHECK(tv != nil && [tv isKindOfClass: [NSTabView class]] && ![c isViewLoaded] && [tv delegate] == c);
-    CHECK([tv tabViewType] == NSTabViewTypeNoTabsNoBorder);
+    CHECK([tv tabViewType] == NSNoTabsNoBorder);
     CHECK([c view] != tv && [tv isDescendantOf: [c view]]);
 #if 0 /* C3: container size and segmented control (tabsvc-10, tabsvc-16); restore with the segmented control */
     CHECK(NSEqualSizes([[c view] frame].size, NSMakeSize(500, 500)));
@@ -80,6 +86,7 @@ static void test_defaults(void) {
 
 static void test_items_and_children(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
+    [c view];
     NSViewController *a = makeChild(@"A"), *b = makeChild(@"B"), *z = makeChild(@"Z");
     NSTabViewItem *ia = makeItem(a), *ib = makeItem(b), *iz = makeItem(z);
     CHECK([[ia label] isEqual: @"A"] && [[iz label] isEqual: @"Z"]);
@@ -113,8 +120,20 @@ static void test_items_and_children(void) {
     CHECK([[c childViewControllers] count] == 2 && [[c childViewControllers] objectAtIndex: 0] == b);
 }
 
+// macOS 26.1, probe tabsvc-11 (view not loaded): -1 deselects the controller, and the title goes with it.
+static void test_deselect_unloaded(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    [c addTabViewItem: makeItem(makeChild(@"A"))];
+    [c addTabViewItem: makeItem(makeChild(@"B"))];
+    [c setSelectedTabViewItemIndex: 1];
+    CHECK([[c title] isEqual: @"B"]);
+    [c setSelectedTabViewItemIndex: -1];
+    CHECK([c selectedTabViewItemIndex] == -1 && [c title] == nil);
+}
+
 static void test_selection(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
+    [c view];
     NSViewController *a = makeChild(@"A"), *b = makeChild(@"B"), *g = makeChild(@"G");
     NSTabViewItem *ia = makeItem(a), *ib = makeItem(b), *ig = makeItem(g);
     [c addTabViewItem: ia];
@@ -135,8 +154,12 @@ static void test_selection(void) {
     CHECK(raises(NSInternalInconsistencyException, ^{ [c setSelectedTabViewItemIndex: 7]; }));
     CHECK(raises(NSInternalInconsistencyException, ^{ [c setSelectedTabViewItemIndex: 3]; }));
     CHECK([c selectedTabViewItemIndex] == 2);
+    // With the view loaded the result of -1 is not known: macOS 26.1 did not give index -1 with an empty tab view
+    // selection and a nil title (t1-out.txt:2-3), and the probe's tab view ignores selectTabViewItem:nil.
     [c setSelectedTabViewItemIndex: -1];
-    CHECK([c selectedTabViewItemIndex] == -1 && [tv selectedTabViewItem] == nil);
+    OBSERVE([c selectedTabViewItemIndex] == -1);
+    OBSERVE([tv selectedTabViewItem] == nil);
+    OBSERVE([c title] == nil);
 
     // An item put in front of the selected one keeps the selection on the same item.
     [c setSelectedTabViewItemIndex: 1];
@@ -146,6 +169,7 @@ static void test_selection(void) {
 
 static void test_remove(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
+    [c view];
     NSViewController *a = makeChild(@"A"), *b = makeChild(@"B"), *g = makeChild(@"G");
     NSTabViewItem *ia = makeItem(a), *ib = makeItem(b), *ig = makeItem(g);
     [c addTabViewItem: ia];
@@ -194,6 +218,7 @@ static void test_errors(void) {
 // macOS 26.1, probe tabsvc-13: a child controller gets an item, in the same position, and loses it when it leaves.
 static void test_children_and_items(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
+    [c view];
     NSViewController *a = makeChild(@"Alpha"), *b = makeChild(@"Beta"), *u = makeChild(nil);
     [c addChildViewController: a];
     [c addChildViewController: b];
@@ -236,6 +261,8 @@ static void test_children_and_items(void) {
 // controller leaving the parent takes the item.
 static void test_item_moves_and_leaves(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init], *other = [[NSTabViewController alloc] init];
+    [c view];
+    [other view];
     NSTabViewItem *io = makeItem(makeChild(@"O"));
     [other addTabViewItem: io];
     [c addTabViewItem: makeItem(makeChild(@"A"))];
@@ -269,7 +296,7 @@ static void test_tab_style(void) {
         [c setTabStyle: styles[i]];
         CHECK([c tabStyle] == styles[i]);
         CHECK((segmentedControlOf(c) != nil) == (i < 2));
-        CHECK([[c tabView] tabViewType] == NSTabViewTypeNoTabsNoBorder && [[c tabView] isDescendantOf: [c view]]);
+        CHECK([[c tabView] tabViewType] == NSNoTabsNoBorder && [[c tabView] isDescendantOf: [c view]]);
     }
 
     // The style is also honoured when it is set before the view loads.
@@ -415,6 +442,7 @@ int main(void) {
     @autoreleasepool {
         test_defaults();
         test_items_and_children();
+        test_deselect_unloaded();
         test_selection();
         test_remove();
         test_errors();

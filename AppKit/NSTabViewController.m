@@ -162,7 +162,6 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     tabViewControllerRequire([item viewController] != nil, @"[tabViewItem viewController] != nil");
     if ([self tabViewItemForViewController: [item viewController]] != nil)
         return;
-    [_tabViewItems insertObject: item atIndex: index];
     // -insertChildViewController:atIndex: makes an item for every child that has none; this one has its item.
     _flags |= TabFlagInsertingItem;
     @try {
@@ -170,6 +169,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     } @finally {
         _flags &= ~TabFlagInsertingItem;
     }
+    [_tabViewItems insertObject: item atIndex: index];
     [[self tabView] insertTabViewItem: item atIndex: index];
 }
 
@@ -201,7 +201,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     // macOS 26.1 (probe tabsvc-13): removing the selected first of several items selects the last one. The tab view
     // would select the second; the other positions (the previous item, as in tabsvc-11) are the tab view's own rule.
     if (item != nil && item == [_tabView selectedTabViewItem] && index == 0 && [_tabViewItems count] > 1)
-        [_tabView selectTabViewItemAtIndex: [_tabViewItems count] - 1];
+        [_tabView selectTabViewItem: [_tabViewItems lastObject]];
     [super removeChildViewControllerAtIndex: index];
     if (item != nil) {
         [_tabViewItems removeObjectIdenticalTo: item];

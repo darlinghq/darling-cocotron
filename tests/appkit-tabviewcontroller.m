@@ -88,9 +88,12 @@ int main(void) {
         RAISES([controller setSelectedTabViewItemIndex: 2], NSInternalInconsistencyException);
         RAISES([controller setSelectedTabViewItemIndex: -2], NSInternalInconsistencyException);
         CHECK([controller selectedTabViewItemIndex] == 0 && [[controller title] isEqualToString: @"Two"]);
+        // With the view loaded, macOS 26.1 did not give index -1 and a nil title after -1 (t1-out.txt:2-3); the
+        // actual values are printed until a native run shows them. The unloaded case is the probed one (below).
         [controller setSelectedTabViewItemIndex: -1];
-        CHECK([controller selectedTabViewItemIndex] == -1 && [mine selectedTabViewItem] == nil);
-        CHECK([controller title] == nil);
+        printf("NOTE line %d: after -1 with the view loaded: index %ld, tab view selection %s, title %s\n", __LINE__,
+               (long) [controller selectedTabViewItemIndex], [[[mine selectedTabViewItem] label] UTF8String] ?: "nil",
+               [[controller title] UTF8String] ?: "nil");
         [controller setSelectedTabViewItemIndex: 0];
 
         // macOS 26.1: nil, an index outside 0...count and an item without a view controller raise; the same item
@@ -140,6 +143,14 @@ int main(void) {
         CHECK([controller tabStyle] == NSTabViewControllerTabStyleToolbar);
         [controller setTransitionOptions: NSViewControllerTransitionCrossfade];
         CHECK([controller transitionOptions] == NSViewControllerTransitionCrossfade);
+        // macOS 26.1, probe tabsvc-11 (view not loaded): -1 deselects and the title goes with it
+        NSTabViewController *unloaded = [[Controller alloc] init];
+        [unloaded addTabViewItem: [NSTabViewItem tabViewItemWithViewController: makeController(@"U")]];
+        CHECK([[unloaded title] isEqualToString: @"U"]);
+        [unloaded setSelectedTabViewItemIndex: -1];
+        CHECK([unloaded selectedTabViewItemIndex] == -1 && [unloaded title] == nil);
+        [unloaded release];
+
         [controller release];
         [mine release];
     }
