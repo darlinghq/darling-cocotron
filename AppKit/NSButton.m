@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSViewLayoutInternal.h"
+#import "NSConstraintBasedLayoutHostingView.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSButtonCell.h>
@@ -629,6 +630,31 @@ static char bezelColorKey;
 
 - (void) setHasDestructiveAction: (BOOL) value {
     NS_EXTRA(NSButton, self)->_hasDestructiveAction = value;
+}
+
+@end
+
+@implementation NSButton (NSCautionaryAppearance)
+
+static char cautionaryAppearanceKey;
+
+// Not in the public SDK headers. SwiftUI's button sends this; the semantics are inferred from the selector name:
+// the flag is stored and read back, and drawing does not change (a destructive button looks like any other).
+- (void) _setUsesCautionaryAppearanceWhenActionIsDestructive: (BOOL) flag {
+    objc_setAssociatedObject(self, &cautionaryAppearanceKey, flag ? [NSNumber numberWithBool: YES] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (BOOL) _usesCautionaryAppearanceWhenActionIsDestructive {
+    return [objc_getAssociatedObject(self, &cautionaryAppearanceKey) boolValue];
+}
+
+// Same struct and meaning as _NSConstraintBasedLayoutHostingView: the view's own first and last text baselines.
+- (_NSBaselineOffset) _baselineOffsetsAtSize: (NSSize) size {
+    // QUIRK: size is ignored; the baselines come from the current bounds, as in NSControl.
+    _NSBaselineOffset offsets;
+    offsets.firstTextBaseline = [self firstBaselineOffsetFromTop];
+    offsets.lastTextBaseline = [self lastBaselineOffsetFromBottom];
+    return offsets;
 }
 
 @end
