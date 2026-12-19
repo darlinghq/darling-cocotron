@@ -524,9 +524,10 @@ static void test_tab_view_replacement(void) {
     CHECK(!raised);
     CHECK([x parentViewController] != d && ![d isViewLoaded]);
     CHECK([[d tabViewItems] count] == 0 && [[d childViewControllers] count] == 0); // :30-31
+    CHECK([d title] == nil); // :29: the new tab view's own selection is not the controller's (the index printed -99, so it is not pinned)
 
     // tabsvc-15-tabview-out.txt:33-39, tabsvc-18-delegate-out.txt:51-52: a controller that already has a tab view (made by
-    // the first item added, or by -tabView) refuses another even with the view unloaded; nothing moves.
+    // the first item added) refuses another even with the view unloaded; nothing moves.
     NSTabViewController *e = [[NSTabViewController alloc] init];
     [e addTabViewItem: makeItem(makeChild(@"M1"))];
     NSTabView *other = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
@@ -535,11 +536,6 @@ static void test_tab_view_replacement(void) {
     CHECK(![e isViewLoaded] && [[e tabViewItems] count] == 1 && [[e childViewControllers] count] == 1);
     CHECK([[[[e tabViewItems] objectAtIndex: 0] label] isEqual: @"M1"]);
     CHECK([other numberOfTabViewItems] == 1 && [[[other tabViewItemAtIndex: 0] label] isEqual: @"Own1"]);
-    NSTabViewController *f = [[NSTabViewController alloc] init];
-    [f setTabViewItems: @[]];
-    [f tabView];
-    CHECK(raisesReason(NSInternalInconsistencyException, delegateReason,
-                       ^{ [f setTabView: [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)]]; }));
 }
 
 // macOS 26.1, tabsvc-15-tabview-out.txt:41-46: the options are stored as given, whatever the value, and tab style

@@ -97,7 +97,15 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 
     if (own != nil || (EX->_flags & TabFlagNoPropagation))
         return own;
-    return [[[EX->_tabView selectedTabViewItem] viewController] title];
+    return [[[self _selectedItem] viewController] title];
+}
+
+// The tab view's selection, only when it is one of the controller's items: a tab view given to setTabView: may select
+// an item of its own, which the controller does not report (tabsvc-15-tabview-out.txt:29: title (null)).
+- (NSTabViewItem *) _selectedItem {
+    NSTabViewItem *selected = [EX->_tabView selectedTabViewItem];
+
+    return selected != nil && [EX->_tabViewItems indexOfObjectIdenticalTo: selected] != NSNotFound ? selected : nil;
 }
 
 - (BOOL) canPropagateSelectedChildViewControllerTitle {
@@ -122,9 +130,10 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 // macOS 26.1 (tabsvc-15-tabview-out.txt, tabsvc-18-delegate-out.txt, black-box): the tab view can be assigned only
-// while the view is not loaded and the controller has not made or been given a tab view yet (items added, setTabViewItems:
-// and -tabView each make one). Both refusals raise NSInternalInconsistencyException and change nothing, nil and the
-// tab view already in use included (tabsvc-15-tabview-out.txt:5, :19, :24, :34; tabsvc-18-delegate-out.txt:52). The
+// while the view is not loaded and the controller has no tab view yet (adding an item makes one, tabsvc-15-tabview.m:20-22).
+// Both refusals raise NSInternalInconsistencyException and change nothing; with the view loaded the new tab view, the
+// one in use and nil are all refused (tabsvc-15-tabview-out.txt:5, :19, :24); nil with the view unloaded was not probed
+// (:34; tabsvc-18-delegate-out.txt:52). The
 // accepted assignment moves no items: the controller's items and children stay as they were and the new tab view keeps
 // its own, whose view controllers get no parent (tabsvc-15-tabview-out.txt:29-32).
 // Not probed and so not pinned: what -tabView and the new tab view's delegate are after an accepted assignment (this
@@ -323,7 +332,8 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 - (NSInteger) selectedTabViewItemIndex {
-    NSTabViewItem *selected = [[self tabView] selectedTabViewItem];
+    [self tabView];
+    NSTabViewItem *selected = [self _selectedItem];
 
     return selected != nil ? [EX->_tabView indexOfTabViewItem: selected] : -1;
 }
