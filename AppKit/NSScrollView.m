@@ -1207,7 +1207,7 @@ static Class _rulerViewClass = nil;
     [self _updateTransientOverlayScrollers];
     [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_hideFlashedScrollers) object: nil];
     [self performSelector: @selector(_hideFlashedScrollers) withObject: nil afterDelay: 0.6
-                  inModes: @[NSRunLoopCommonModes]];
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 - (void) flashScrollers {
