@@ -2174,6 +2174,9 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_canBecomeVisibleWithoutLogin = flag;
 }
 
+// Evidence: black-box observation on macOS 26.1 (tier 2). nil for a window alone in
+// its group (tabs-01-baseline-out.txt:5, :8) and for one with no group
+// (tabbing disallowed, :17, :19); the group's windows otherwise (tabs-02-add-out.txt:5-6).
 - (NSArray<NSWindow *> *) tabbedWindows {
     NSArray<NSWindow *> *windows = [[self tabGroup] windows];
 
@@ -2199,22 +2202,38 @@ static NSArray *onScreenWindowDescriptions(void) {
     return group;
 }
 
+// Evidence: black-box observation on macOS 26.1 (tier 2). The window goes after
+// the receiver for NSWindowAbove (tabs-02-add-out.txt:5-6), before it for
+// NSWindowBelow (:8) and for NSWindowOut, which is no position (:12). The
+// receiver stays selected (:5-21). A receiver without a group gets one even when
+// it has no tabbing identifier or disallows tabbing (:24-35); the group keeps
+// the receiver's identifier (:23). Adding a window to itself: alone it changes
+// nothing and does not raise (tabs-03-twice-out.txt:3-4, :10-11); with
+// NSWindowAbove in a group of four it moves to the end, and the selected
+// position keeps its index (t4c-out.txt:13, order c,d,a,b to c,d,b,a, selection
+// a to b). Self-add with Below or Out is not probed; it is taken to leave the
+// order as it is, which is what inserting before itself gives.
+// Divergence: nil aborts on macOS (tabs-02-add-out.txt:36-38); here it raises.
 - (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered {
-    // Adding a window to itself changes nothing and does not raise
-    // (tabs-03-twice-out.txt:10-14). nil aborts on macOS, so it raises here.
     if (window == nil)
         [NSException raise: NSInvalidArgumentException
                     format: @"-[NSWindow addTabbedWindow:ordered:]: nil window"];
-    if (window == self)
+
+    if (window == self) {
+        // Made on demand like -tabGroup does; a window with none stays without.
+        NSWindowTabGroup *own = [self tabGroup];
+
+        if (ordered == NSWindowAbove)
+            [own insertWindow: self atIndex: [[own windows] count]];
         return;
+    }
 
     NSWindowTabGroup *group = [self _tabGroupCreatingIfNeeded];
+
     NSMutableArray<NSWindow *> *others = [NSMutableArray arrayWithArray: [group windows]];
 
     // The index counts the list without the window, which may be a member already.
     [others removeObjectIdenticalTo: window];
-    // NSWindowOut, which is no position, goes before the receiver like
-    // NSWindowBelow (tabs-02-add-out.txt:11-16).
     NSUInteger index = [others indexOfObjectIdenticalTo: self] + (ordered == NSWindowAbove ? 1 : 0);
 
     [group insertWindow: window atIndex: index];

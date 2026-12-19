@@ -6,10 +6,11 @@
  * -mergeAllWindows: and -toggleTabOverview:. Only the public API is used, so the
  * program builds and runs on macOS too. No tab bar is drawn here. Evidence:
  * black-box observation on macOS 26.1 (tier 2); each case names the probe output
- * line it pins (T2 = tabs-02-add-out.txt, T3 = tabs-03-twice-out.txt, T5 =
+ * line it pins (T1 = tabs-01-baseline-out.txt, T2 = tabs-02-add-out.txt, T3 = tabs-03-twice-out.txt, T5 =
  * tabs-05-select-out.txt). Cases the probes do not cover are in the
  * block marked A2 at the end, for the NSWindow API work. addTabbedWindow:nil
- * is not called: it aborts on macOS.
+ * is not called: it aborts on macOS (T2:36-38). mergeAllWindows:, moveTabToNewWindow:
+ * and ordering effects need shown windows and are not probed headless (T6-T9).
  */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -70,13 +71,42 @@ int main(void)
         expect([[r1 tabbedWindows] isEqualToArray:(@[ r2, r1 ])] && [[r1 tabGroup] selectedWindow] == r2,
                "adding a member again moves it, and the selected position then selects it (T3:26-31)");
 
+        // Self-add in a group of four, with the receiver selected: it goes to the end and the
+        // selected position keeps its index, so b is selected (t4c-out.txt:13).
         BOOL raised = NO;
         @try {
             [a addTabbedWindow:a ordered:NSWindowAbove];
         } @catch (NSException *exception) {
             raised = YES;
         }
-        expect(!raised && [[a tabbedWindows] count] == 4, "adding a window to itself raises nothing and changes nothing (T3:10-14)");
+        expect(!raised, "adding a window to itself raises nothing (T3:10-14)");
+        expect([[a tabbedWindows] isEqualToArray:(@[ c, d, b, a ])] && [[a tabGroup] selectedWindow] == b,
+               "adding a window to itself in a group of four moves it to the end (26.1, t4c-out.txt:13)");
+
+        NSWindow *lone = makeWindow(@"Lone");
+        raised = NO;
+        @try {
+            [lone addTabbedWindow:lone ordered:NSWindowAbove];
+        } @catch (NSException *exception) {
+            raised = YES;
+        }
+        expect(!raised && [lone tabbedWindows] == nil && [[lone tabGroup] selectedWindow] == lone,
+               "adding a window alone to itself changes nothing (T3:10-14)");
+
+        NSWindow *x = makeWindow(@"One"), *y = makeWindow(@"Two");
+        [x addTabbedWindow:y ordered:NSWindowAbove];
+        expect([[x tabbedWindows] isEqualToArray:(@[ x, y ])] && [[[x tabGroup] identifier] isEqual:@"One"],
+               "windows with different tabbing identifiers join, the group keeps the receiver's (T2:23)");
+
+        NSWindow *off = makeWindow(@"Off"), *off2 = makeWindow(@"Off");
+        [off setTabbingMode:NSWindowTabbingModeDisallowed];
+        expect([off tabGroup] == nil && [off tabbedWindows] == nil, "a window that disallows tabbing has no group and no tabbed windows (T1:17-19)");
+        [off addTabbedWindow:off2 ordered:NSWindowAbove];
+        expect([[off tabbedWindows] isEqualToArray:(@[ off, off2 ])], "a receiver that disallows tabbing can take tabs (T2:30-32)");
+        NSWindow *on = makeWindow(@"On"), *off3 = makeWindow(@"On");
+        [off3 setTabbingMode:NSWindowTabbingModeDisallowed];
+        [on addTabbedWindow:off3 ordered:NSWindowAbove];
+        expect([[on tabbedWindows] isEqualToArray:(@[ on, off3 ])], "an added window that disallows tabbing joins (T2:33-35)");
 
         // A window without a tabbing identifier still gets a group to hold tabs.
         NSWindow *plain = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100)
