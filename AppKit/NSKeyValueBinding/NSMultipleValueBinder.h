@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface _NSMultipleValueBinder : _NSBinder {
     NSArray *_rowValues;
+    NSArray *_observedRowValues;
     NSString *_arrayKeyPath;
     NSString *_valueKeyPath;
     BOOL _isObserving;

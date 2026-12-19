@@ -164,6 +164,8 @@ static char CALayerAnimationEntriesKey;
     }
 
     NS_EXTRA(CALayer, self)->_context = context;
+    if (context != nil)
+        NS_EXTRA(CALayer, self)->_hasBeenCommitted = YES;
     if (oldContext != context) {
         NSArray *allEntries = nil;
         @synchronized(self) {
@@ -214,7 +216,19 @@ static char CALayerAnimationEntriesKey;
 }
 
 - (id) _contentsForRendering: (CGRect *) rect {
+    CGRect bounds = NS_EXTRA(CALayer, self)->_bounds;
+    CGRect extent = [self _contentsExtent];
+    // The default extent is the bounds, which is what *rect holds already.
+    if (!CGRectEqualToRect(extent, bounds) && !CGRectIsNull(extent))
+        *rect = CGRectOffset(extent, -bounds.origin.x, -bounds.origin.y);
     return [self contents];
+}
+
+- (CGRect) _contentsExtent {
+    return NS_EXTRA(CALayer, self)->_bounds;
+}
+
+- (void) _setVisibleRectHint: (CGRect) rect {
 }
 
 - (CALayer *) superlayer {
@@ -816,7 +830,13 @@ static void unuseSurfaceContents(id contents) {
                                               kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     NS_EXTRA(CALayer, self)->_allowsGroupOpacity = YES;
     NS_EXTRA(CALayer, self)->_allowsGroupBlending = YES;
+    NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = YES;
     NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange = YES;
+    NS_EXTRA(CALayer, self)->_disableUpdateMask = 0;
+    NS_EXTRA(CALayer, self)->_allowsHitTesting = YES;
+    NS_EXTRA(CALayer, self)->_shadowPathIsBounds = NO;
+    NS_EXTRA(CALayer, self)->_hasBeenCommitted = NO;
+    NS_EXTRA(CALayer, self)->_punchoutShadow = NO;
     NS_EXTRA(CALayer, self)->_shadowColor = CGColorCreateGenericRGB(0, 0, 0, 1);
     NS_EXTRA(CALayer, self)->_shadowOpacity = 0;
     NS_EXTRA(CALayer, self)->_shadowRadius = 3;
@@ -976,10 +996,20 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         [w encodeBool: YES forKey: @"drawsAsynchronously"];
     if (!NS_EXTRA(CALayer, self)->_allowsGroupBlending)
         [w encodeBool: NO forKey: @"allowsGroupBlending"];
+    if (!NS_EXTRA(CALayer, self)->_allowsDisplayCompositing)
+        [w encodeBool: NO forKey: @"allowsDisplayCompositing"];
     if (NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange)
         [w encodeBool: YES forKey: @"needsDisplayOnBoundsChange"];
     if (!NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange)
         [w encodeBool: NO forKey: @"needsLayoutOnGeometryChange"];
+    if (NS_EXTRA(CALayer, self)->_disableUpdateMask != 0)
+        [w encodeUnsignedInt: NS_EXTRA(CALayer, self)->_disableUpdateMask forKey: @"disableUpdateMask"];
+    if (!NS_EXTRA(CALayer, self)->_allowsHitTesting)
+        [w encodeBool: NO forKey: @"allowsHitTesting"];
+    if (NS_EXTRA(CALayer, self)->_shadowPathIsBounds)
+        [w encodeBool: YES forKey: @"shadowPathIsBounds"];
+    if (NS_EXTRA(CALayer, self)->_punchoutShadow)
+        [w encodeBool: YES forKey: @"punchoutShadow"];
     if (NS_EXTRA(CALayer, self)->_constraints != nil)
         [w encodeArray: NS_EXTRA(CALayer, self)->_constraints forKey: @"constraints"];
     if (NS_EXTRA(CALayer, self)->_layoutManager != nil)
@@ -1095,10 +1125,21 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         NS_EXTRA(CALayer, self)->_drawsAsynchronously = flag;
     if ([r decodeBool: &flag forKey: @"allowsGroupBlending"])
         NS_EXTRA(CALayer, self)->_allowsGroupBlending = flag;
+    if ([r decodeBool: &flag forKey: @"allowsDisplayCompositing"])
+        NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = flag;
     if ([r decodeBool: &flag forKey: @"needsDisplayOnBoundsChange"])
         NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange = flag;
     if ([r decodeBool: &flag forKey: @"needsLayoutOnGeometryChange"])
         NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange = flag;
+    unsigned int uinteger = 0;
+    if ([r decodeUnsignedInt: &uinteger forKey: @"disableUpdateMask"])
+        NS_EXTRA(CALayer, self)->_disableUpdateMask = (uint32_t) uinteger;
+    if ([r decodeBool: &flag forKey: @"allowsHitTesting"])
+        NS_EXTRA(CALayer, self)->_allowsHitTesting = flag;
+    if ([r decodeBool: &flag forKey: @"shadowPathIsBounds"])
+        NS_EXTRA(CALayer, self)->_shadowPathIsBounds = flag;
+    if ([r decodeBool: &flag forKey: @"punchoutShadow"])
+        NS_EXTRA(CALayer, self)->_punchoutShadow = flag;
 
     // The copies below have no context yet, so the setters only retain or copy.
     CGColorRef color = [r copyColorForKey: @"backgroundColor"];
@@ -1430,6 +1471,69 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [self _startContextTimer];
 }
 
+- (BOOL) allowsDisplayCompositing {
+    return NS_EXTRA(CALayer, self)->_allowsDisplayCompositing;
+}
+
+- (void) setAllowsDisplayCompositing: (BOOL) value {
+    BOOL normalized = value ? YES : NO;
+    if (NS_EXTRA(CALayer, self)->_allowsDisplayCompositing == normalized)
+        return;
+    NS_EXTRA(CALayer, self)->_allowsDisplayCompositing = normalized;
+    [self _startContextTimer];
+}
+
+- (uint32_t) disableUpdateMask {
+    return NS_EXTRA(CALayer, self)->_disableUpdateMask;
+}
+
+- (void) setDisableUpdateMask: (uint32_t) mask {
+    if (NS_EXTRA(CALayer, self)->_disableUpdateMask == mask)
+        return;
+    NS_EXTRA(CALayer, self)->_disableUpdateMask = mask;
+    [self _startContextTimer];
+}
+
+- (BOOL) allowsHitTesting {
+    return NS_EXTRA(CALayer, self)->_allowsHitTesting;
+}
+
+- (void) setAllowsHitTesting: (BOOL) value {
+    BOOL normalized = value ? YES : NO;
+    if (NS_EXTRA(CALayer, self)->_allowsHitTesting == normalized)
+        return;
+    NS_EXTRA(CALayer, self)->_allowsHitTesting = normalized;
+    [self _startContextTimer];
+}
+
+- (BOOL) shadowPathIsBounds {
+    return NS_EXTRA(CALayer, self)->_shadowPathIsBounds;
+}
+
+- (void) setShadowPathIsBounds: (BOOL) value {
+    BOOL normalized = value ? YES : NO;
+    if (NS_EXTRA(CALayer, self)->_shadowPathIsBounds == normalized)
+        return;
+    NS_EXTRA(CALayer, self)->_shadowPathIsBounds = normalized;
+    [self _startContextTimer];
+}
+
+- (BOOL) punchoutShadow {
+    return NS_EXTRA(CALayer, self)->_punchoutShadow;
+}
+
+- (void) setPunchoutShadow: (BOOL) value {
+    BOOL normalized = value ? YES : NO;
+    if (NS_EXTRA(CALayer, self)->_punchoutShadow == normalized)
+        return;
+    NS_EXTRA(CALayer, self)->_punchoutShadow = normalized;
+    [self _startContextTimer];
+}
+
+- (BOOL) hasBeenCommitted {
+    return NS_EXTRA(CALayer, self)->_hasBeenCommitted;
+}
+
 - (BOOL) isHidden {
     return NS_EXTRA(CALayer, self)->_hidden;
 }
@@ -1665,7 +1769,8 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 }
 
 // Draws the layer's content with -drawInContext: (or the delegate's
-// -drawLayer:inContext:) into a bitmap the size of the bounds and makes that the
+// -drawLayer:inContext:) into a bitmap the size of the contents extent (the bounds
+// for most layers) and makes that the
 // layer's contents, which the renderer uploads as a texture. A delegate that
 // implements -displayLayer: sets the contents itself instead.
 - (void) display {
@@ -1675,8 +1780,9 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
     }
 
-    size_t width = (size_t) ceil(MAX(NS_EXTRA(CALayer, self)->_bounds.size.width, 0));
-    size_t height = (size_t) ceil(MAX(NS_EXTRA(CALayer, self)->_bounds.size.height, 0));
+    CGRect extent = [self _contentsExtent];
+    size_t width = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.width, 0));
+    size_t height = CGRectIsNull(extent) ? 0 : (size_t) ceil(MAX(extent.size.height, 0));
     if (width == 0 || height == 0) {
         [self setContents: nil];
         return;
@@ -1691,13 +1797,14 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
         return;
 
     CGContextClearRect(context, CGRectMake(0, 0, width, height));
-    // Layer coordinates: the bounds origin is the bitmap's bottom-left corner,
-    // or its top-left corner when the layer's content is flipped.
+    // Layer coordinates: the extent's origin (the bounds origin, unless the layer
+    // draws outside its bounds) is the bitmap's bottom-left corner, or its
+    // top-left corner when the layer's content is flipped.
     if ([self contentsAreFlipped]) {
         CGContextTranslateCTM(context, 0, height);
         CGContextScaleCTM(context, 1, -1);
     }
-    CGContextTranslateCTM(context, -NS_EXTRA(CALayer, self)->_bounds.origin.x, -NS_EXTRA(CALayer, self)->_bounds.origin.y);
+    CGContextTranslateCTM(context, -extent.origin.x, -extent.origin.y);
     [self drawInContext: context];
 
     CGImageRef image = CGBitmapContextCreateImage(context);
@@ -2486,6 +2593,10 @@ static void makeLayerDefaults(void) {
             [NSNumber numberWithBool: YES], @"allowsEdgeAntialiasing",
             [NSNumber numberWithBool: YES], @"allowsGroupOpacity",
             [NSNumber numberWithBool: YES], @"allowsGroupBlending",
+            [NSNumber numberWithBool: YES], @"allowsDisplayCompositing",
+            [NSNumber numberWithBool: YES], @"allowsHitTesting",
+            [NSNumber numberWithBool: NO], @"shadowPathIsBounds",
+            [NSNumber numberWithBool: NO], @"punchoutShadow",
             [NSNumber numberWithBool: NO], @"shouldRasterize",
             [NSNumber numberWithBool: NO], @"wantsExtendedDynamicRangeContent",
             nil];
@@ -2585,8 +2696,15 @@ static void makeLayerDefaults(void) {
     return NO;
 }
 
-- (BOOL) _drawLayerContents: (CGRect) bounds opacity: (float) opacity {
+- (BOOL) _drawLayerContents: (CGRect) bounds opacity: (CGFloat) opacity {
     return NO;
+}
+
+- (BOOL) _drawLayerContents: (CGRect) bounds
+                    opacity: (CGFloat) opacity
+                    flipped: (BOOL) flipped
+{
+    return [self _drawLayerContents: bounds opacity: opacity];
 }
 
 - (NSString *) contentsSwizzle {

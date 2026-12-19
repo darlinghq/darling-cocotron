@@ -163,6 +163,7 @@ static void *NSMultipleValueBinderWholeArrayChangeContext;
     [_arrayKeyPath release];
     [_valueKeyPath release];
     [self setRowValues: nil];
+    [_observedRowValues release];
     [super dealloc];
 }
 
@@ -175,17 +176,23 @@ static void *NSMultipleValueBinderWholeArrayChangeContext;
                      forKeyPath: _arrayKeyPath
                         options: 0
                         context: &NSMultipleValueBinderWholeArrayChangeContext];
-            if (![_valueKeyPath hasPrefix: @"@"])
-                [_rowValues addObserver: self
+            if (![_valueKeyPath hasPrefix: @"@"]) {
+                // The array that was observed is kept: the array of the destination (the arranged objects of an
+                // array controller) can change its contents in place, and the observers are to be removed from
+                // the objects they were added to, not from those it holds when the change is reported.
+                [_observedRowValues release];
+                _observedRowValues = [[NSArray alloc] initWithArray: _rowValues];
+                [_observedRowValues addObserver: self
                         toObjectsAtIndexes:
                                 [NSIndexSet
                                         indexSetWithIndexesInRange:
                                                 NSMakeRange(0,
-                                                            [_rowValues count])]
+                                                            [_observedRowValues count])]
                                 forKeyPath: _valueKeyPath
                                    options: 0
                                    context: &
                                             NSMultipleValueBinderChangeContext];
+            }
         } @catch (id ex) {
             NSLog(@"%@", ex);
         }
@@ -197,13 +204,15 @@ static void *NSMultipleValueBinderWholeArrayChangeContext;
         _isObserving = NO;
         @try {
             [_destination removeObserver: self forKeyPath: _arrayKeyPath];
-            if (![_valueKeyPath hasPrefix: @"@"])
-                [_rowValues removeObserver: self
+            NSArray *observed = [_observedRowValues autorelease];
+            _observedRowValues = nil;
+            if (observed != nil)
+                [observed removeObserver: self
                         fromObjectsAtIndexes:
                                 [NSIndexSet
                                         indexSetWithIndexesInRange:
                                                 NSMakeRange(0,
-                                                            [_rowValues count])]
+                                                            [observed count])]
                                   forKeyPath: _valueKeyPath];
         } @catch (id ex) {
             NSLog(@"%@", ex);

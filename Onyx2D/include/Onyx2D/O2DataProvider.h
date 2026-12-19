@@ -54,6 +54,7 @@ typedef struct O2DataProviderSequentialCallbacks {
     BOOL _sequential;
     void *_sequentialInfo;
     O2DataProviderSequentialCallbacks _sequentialCallbacks;
+    BOOL _wrapsExternalBytes;
 }
 
 - initWithURL: (NSURL *) url;
