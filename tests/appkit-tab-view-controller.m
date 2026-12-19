@@ -3,7 +3,7 @@
 // NSTabViewController keeps tab view items, one child view controller per item, and the selection. The defaults and the
 // behaviours the public documentation does not state were observed on macOS 26.1 (black-box probes tabsvc-10 to -18,
 // run headless; not yet repeated on 26.7.3). Checks of features that AppKit/NSTabViewController.m does not have yet sit
-// in #if 0 blocks named after the task that restores them (C2 child controllers, C3 segmented control, C4 toolbar, C5
+// in #if 0 blocks named after the task that restores them (C3 segmented control, C4 toolbar, C5
 // setTabView:); the rest runs and passes:
 //  - a fresh controller: style SegmentedControlOnTop, transition options AllowUserInteraction, title propagation on,
 //    no selection (-1); its view is a container, not the tab view, that holds a tab view without tabs and a segmented
@@ -191,41 +191,69 @@ static void test_errors(void) {
     CHECK([[c tabViewItems] count] == 1 && [[c childViewControllers] count] == 1 && [c selectedTabViewItemIndex] == 0);
 }
 
-#if 0 /* C2: child controllers get items (tabsvc-13, tabsvc-12:61-65, tabsvc-12:113-118); restore with C2 */
-static void test_child_without_item(void) {
+// macOS 26.1, probe tabsvc-13: a child controller gets an item, in the same position, and loses it when it leaves.
+static void test_children_and_items(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
-    NSViewController *a = makeChild(@"Alpha"), *b = makeChild(@"Beta");
+    NSViewController *a = makeChild(@"Alpha"), *b = makeChild(@"Beta"), *u = makeChild(nil);
     [c addChildViewController: a];
     [c addChildViewController: b];
-    CHECK([[c tabViewItems] count] == 2 && [[c tabView] numberOfTabViewItems] == 2);
-    NSTabViewItem *ia = [c tabViewItemForViewController: a], *ib = [c tabViewItemForViewController: b];
-    CHECK(ia != nil && ib != nil && [ib viewController] == b && [[ib label] isEqual: @"Beta"]);
-    CHECK([[c tabViewItems] objectAtIndex: 1] == ib && [[c childViewControllers] count] == 2);
+    [c addChildViewController: u];
+    NSTabViewItem *ia = [c tabViewItemForViewController: a];
+    CHECK([[c tabViewItems] count] == 3 && [[c tabView] numberOfTabViewItems] == 3);
+    CHECK(ia != nil && [ia viewController] == a && [[ia label] isEqual: @"Alpha"] && [c tabViewItemForViewController: b] != nil);
+    CHECK([[c tabViewItems] objectAtIndex: 2] == [c tabViewItemForViewController: u]);
+    CHECK([c selectedTabViewItemIndex] == 0);
+    [a setTitle: @"Alpha2"];
+    CHECK([[ia label] isEqual: @"Alpha"] && [[c title] isEqual: @"Alpha2"]);	// the label is copied, the title follows
+    [u setTitle: @"Late"];
 
-    // Adding a child again moves it, with its item; there is still one item per child.
+    // A child that is already a child changes nothing.
     [c addChildViewController: a];
-    CHECK([[c childViewControllers] count] == 2 && [[c childViewControllers] objectAtIndex: 1] == a);
-    CHECK([[c tabViewItems] count] == 2 && [[c tabViewItems] objectAtIndex: 1] == [c tabViewItemForViewController: a]);
+    CHECK([[c childViewControllers] count] == 3 && [[c tabViewItems] count] == 3 && [c tabViewItemForViewController: a] == ia);
 
+    NSViewController *m = makeChild(@"Mid");
+    [c insertChildViewController: m atIndex: 1];
+    CHECK([[c tabViewItems] count] == 4 && [[[c tabViewItems] objectAtIndex: 1] viewController] == m);
+    CHECK([[c childViewControllers] objectAtIndex: 1] == m && [c selectedTabViewItemIndex] == 0);
+
+    NSString *nilChild = @"Invalid parameter not satisfying: childViewController != nil";
+    NSString *badIndex = @"Invalid parameter not satisfying: index <= [[self childViewControllers] count] && index >= 0";
+    NSString *badRemove = @"Invalid parameter not satisfying: index < [[self childViewControllers] count] && index >= 0";
+    CHECK(raisesReason(NSInternalInconsistencyException, nilChild, ^{ [c insertChildViewController: nil atIndex: 0]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, badIndex, ^{ [c insertChildViewController: makeChild(@"Far") atIndex: 99]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, badRemove, ^{ [c removeChildViewControllerAtIndex: 99]; }));
+    CHECK([[c tabViewItems] count] == 4 && [[c childViewControllers] count] == 4);
+
+    // Removing the selected first item selects the last one, and the item goes with its controller.
     [c removeChildViewControllerAtIndex: 0];
-    CHECK([[c tabViewItems] count] == 1 && [[c tabViewItems] objectAtIndex: 0] == [c tabViewItemForViewController: a]);
-    CHECK([b parentViewController] == nil && [[c tabView] numberOfTabViewItems] == 1);
-
-    // WRONG as written: an item without a view controller raises NSInternalInconsistencyException on macOS 26.1
-    // (tabsvc-12-items-out.txt:46); rewrite this part with C2 (child order is tabsvc-12:61-65).
-    // An item without a controller does not shift the children's order.
-    NSTabViewController *m = [[NSTabViewController alloc] init];
-    NSTabViewItem *plain = [[NSTabViewItem alloc] initWithIdentifier: @"plain"];
-    [m addTabViewItem: plain];
-    NSViewController *x = makeChild(@"X"), *y = makeChild(@"Y");
-    [m addTabViewItem: makeItem(x)];
-    [m addChildViewController: y];
-    CHECK([[m childViewControllers] count] == 2 && [[m childViewControllers] objectAtIndex: 0] == x
-          && [[m childViewControllers] objectAtIndex: 1] == y);
-    CHECK([[m tabViewItems] count] == 3 && [[m tabViewItems] objectAtIndex: 0] == plain
-          && [[[m tabViewItems] objectAtIndex: 2] viewController] == y);
+    CHECK([[c tabViewItems] count] == 3 && [[c tabView] numberOfTabViewItems] == 3 && [a parentViewController] == nil);
+    CHECK([c selectedTabViewItemIndex] == 2 && [[c title] isEqual: @"Late"]);
+    [m removeFromParentViewController];
+    CHECK([[c tabViewItems] count] == 2 && [c selectedTabViewItemIndex] == 1 && [c tabViewItemForViewController: m] == nil);
 }
-#endif
+
+// macOS 26.1, probe tabsvc-12: an item whose controller belongs to another tab view controller moves, and its
+// controller leaving the parent takes the item.
+static void test_item_moves_and_leaves(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init], *other = [[NSTabViewController alloc] init];
+    NSTabViewItem *io = makeItem(makeChild(@"O"));
+    [other addTabViewItem: io];
+    [c addTabViewItem: makeItem(makeChild(@"A"))];
+    [c addTabViewItem: io];
+    CHECK([[io viewController] parentViewController] == c && [[other tabViewItems] count] == 0);
+    CHECK([[c tabViewItems] count] == 2 && [[c tabViewItems] objectAtIndex: 1] == io && [[c childViewControllers] count] == 2);
+    CHECK([[other tabView] numberOfTabViewItems] == 0 && [[c tabView] numberOfTabViewItems] == 2);
+
+    // An item added with its controller is one item and one child (the item is not made twice).
+    NSTabViewItem *first = [[c tabViewItems] objectAtIndex: 0];
+    [[first viewController] removeFromParentViewController];
+    CHECK([[c tabViewItems] count] == 1 && [[c tabView] numberOfTabViewItems] == 1);
+    CHECK(raisesReason(NSInternalInconsistencyException,
+                       @"Invalid parameter not satisfying: [[tabViewItem viewController] parentViewController] == self",
+                       ^{ [c removeTabViewItem: first]; }));
+    [c insertTabViewItem: first atIndex: 0];
+    CHECK([[c tabViewItems] count] == 2 && [[c childViewControllers] count] == 2 && [[c tabViewItems] objectAtIndex: 0] == first);
+}
 
 #if 0 /* C3: segmented control (tabsvc-16); restore with C3 */
 static void test_tab_style(void) {
@@ -390,8 +418,9 @@ int main(void) {
         test_selection();
         test_remove();
         test_errors();
-#if 0 /* C2: test_child_without_item; C3: test_tab_style; C4: test_toolbar; C5: test_tab_view_replacement */
-        test_child_without_item();
+        test_children_and_items();
+        test_item_moves_and_leaves();
+#if 0 /* C3: test_tab_style; C4: test_toolbar; C5: test_tab_view_replacement */
         test_tab_style();
         test_toolbar();
         test_tab_view_replacement();
