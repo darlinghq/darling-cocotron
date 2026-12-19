@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Lubos Dolezel
  *
  * -[NSVisualEffectView _setGroupName:] is a private selector sent by Xcode to its effect-view
- * subclass. Darling stores a copy of the name and answers it from -_groupName (store-only).
+ * subclass. Darling stores a copy of the name and answers it from -_groupName (store-only); none reads as the empty string (macOS 26.7.3).
  *
  * Usage: appkit-visualeffectview-group-name
  * Prints PASS/FAIL lines; exit status 1 on failure. No ARC.
@@ -31,6 +31,7 @@ int main(void)
 	expect(has, "NSVisualEffectView responds to _setGroupName: and _groupName");
 
 	if (has) {
+		expect([[view performSelector: getter] isEqualToString: @""], "a new view's group name is the empty string");
 		NSMutableString *name = [NSMutableString stringWithString: @"group"];
 		[view performSelector: setter withObject: name];
 		[name appendString: @"-mutated"];
@@ -38,7 +39,7 @@ int main(void)
 		expect([got isEqualToString: @"group"], "the group name is copied, not retained");
 
 		[view performSelector: setter withObject: nil];
-		expect([view performSelector: getter] == nil, "a nil group name reads back nil");
+		expect([[view performSelector: getter] isEqualToString: @""], "a nil group name reads back as the empty string");
 	}
 
 	[pool drain];
