@@ -2209,10 +2209,10 @@ static NSArray *onScreenWindowDescriptions(void) {
 // it has no tabbing identifier or disallows tabbing (:24-35); the group keeps
 // the receiver's identifier (:23). Adding a window to itself: alone it changes
 // nothing and does not raise (tabs-03-twice-out.txt:3-4, :10-11); with
-// NSWindowAbove in a group of four it moves to just after its old position, here
-// the end, and the selected position keeps its index (t4c-out.txt:13, order
-// c,d,a,b to c,d,b,a, selection a to b; one data point, a receiver at index 0 is
-// not probed). Self-add with Below or Out is not probed; it is taken to leave the
+// NSWindowAbove in a group of four it moves to the end, and the selected position
+// keeps its index (t4c-out.txt:13, order c,d,a,b to c,d,b,a, selection a to b).
+// That is one data point: "just after its old position" fits it too, and a
+// receiver at index 0 is not probed. Darling moves it to the end. Self-add with Below or Out is not probed; it is taken to leave the
 // order as it is, which is what inserting before itself gives. A self-add now
 // sends windows and tabGroup KVO notifications, also for a lone window; not
 // probed (tabs-04-group-api-out.txt:342-347 shows macOS notifies on a no-op

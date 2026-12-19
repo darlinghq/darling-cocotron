@@ -81,7 +81,7 @@ int main(void)
         }
         expect(!raised, "adding a window to itself raises nothing (T3:10-14)");
         expect([[a tabbedWindows] isEqualToArray:(@[ c, d, b, a ])] && [[a tabGroup] selectedWindow] == b,
-               "adding a window to itself in a group of four moves it to just after its old position, here the end (26.1, t4c-out.txt:13)");
+               "adding a window to itself in a group of four moves it to the end (26.1, t4c-out.txt:13; one data point)");
 
         NSWindow *lone = makeWindow(@"Lone");
         raised = NO;
