@@ -164,6 +164,31 @@ static void test_untitled_label(void) {
 }
 
 // macOS 26.1, probe tabsvc-11 (view not loaded): -1 deselects the controller, and the title goes with it.
+// A removed item no longer has a tab view, so changing its label reaches nobody; the same after the tab view is gone.
+// -tabView == nil after the removal is for the native run to confirm.
+static void test_removed_item_label(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    NSTabViewItem *ia = makeItem(makeChild(@"A")), *ib = makeItem(makeChild(@"B"));
+    [c addTabViewItem: ia];
+    [c addTabViewItem: ib];
+    [c view];
+    CHECK([ib tabView] == [c tabView]);
+    [c removeTabViewItem: ib];
+    CHECK([ib tabView] == nil);
+    [ib setLabel: @"Gone"];
+    NSSegmentedControl *s = segmentedControlOf(c);
+    CHECK([s segmentCount] == 1 && [[s labelForSegment: 0] isEqual: @"A"]);
+
+    NSTabView *loose = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
+    NSTabViewItem *held = [[NSTabViewItem alloc] initWithIdentifier: @"held"];
+    [loose addTabViewItem: held];
+    CHECK([held tabView] == loose);
+    [loose release];
+    CHECK([held tabView] == nil);
+    [held setLabel: @"after free"];
+    CHECK([[held label] isEqual: @"after free"]);
+}
+
 static void test_deselect_unloaded(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
     [c addTabViewItem: makeItem(makeChild(@"A"))];
@@ -618,6 +643,7 @@ int main(void) {
         test_tab_style();
         test_set_items_empty();
         test_untitled_label();
+        test_removed_item_label();
 #if 0 /* C4: test_toolbar */
         test_toolbar();
 #endif

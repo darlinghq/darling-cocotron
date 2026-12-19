@@ -187,6 +187,8 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
 }
 
 - (void) dealloc {
+    // An item must not keep pointing at a freed tab view (its setLabel: and setView: message it).
+    [_items makeObjectsPerformSelector: @selector(setTabView:) withObject: nil];
     [_items release];
     _selectedItem = nil;
     [_font release];
@@ -491,7 +493,11 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         }
     }
 
+    [item retain];
     [_items removeObject: item];
+    if ([item tabView] == self)
+        [item setTabView: nil];
+    [item release];
 
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
