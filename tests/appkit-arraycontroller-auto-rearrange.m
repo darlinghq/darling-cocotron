@@ -5,8 +5,8 @@
 // -automaticRearrangementKeyPaths), and posts arrangedObjects KVO for it. With the flag NO it
 // does not. Observation follows content, flag, sort descriptors and filter predicate.
 // Provenance: Apple's public NSArrayController documentation (automaticallyRearrangesObjects,
-// automaticRearrangementKeyPaths, didChangeArrangementCriteria). Exact macOS behaviour
-// (notification counts, ordering) is not probed: the checks only require at least one
+// automaticRearrangementKeyPaths, didChangeArrangementCriteria), and black-box runs of this test on macOS 26.7.3.
+// Notification counts and ordering are not pinned: the checks only require at least one
 // arrangedObjects notification and the resulting order.
 // Built without ARC:
 //   clang -fno-objc-arc -framework AppKit appkit-arraycontroller-auto-rearrange.m
@@ -187,17 +187,22 @@ int main(void) {
         [ac setFilterPredicate: [NSPredicate predicateWithFormat:
                 @"NOT (tag == 'drop') AND (rank > 0 OR abs(score) > 5)"]];
         NSArray *paths = [ac automaticRearrangementKeyPaths];
+        // macOS 26.7.3 lists the key paths compared directly, through compound and NOT predicates, and not the
+        // key path inside a function call.
         CHECK([paths containsObject: @"tag"] && [paths containsObject: @"rank"] &&
-              [paths containsObject: @"score"],
-              "criteria keys come from compound, NOT and function-argument predicates");
+              ![paths containsObject: @"score"],
+              "criteria keys come from compound and NOT predicates, not from function arguments");
         items[0].tag = @"drop";
         CHECK([titles(ac) isEqualToArray: strs2(@"b", @"c")], "NOT/AND filter key change refilters");
         items[2].rank = [NSNumber numberWithInt: 0];
         CHECK([titles(ac) isEqualToArray: [NSArray arrayWithObject: @"b"]],
               "OR operand key change refilters");
         items[2].score = [NSNumber numberWithInt: -9];
+        CHECK([titles(ac) isEqualToArray: [NSArray arrayWithObject: @"b"]],
+              "function argument key change does not rearrange by itself");
+        [ac rearrangeObjects];
         CHECK([titles(ac) isEqualToArray: strs2(@"b", @"c")],
-              "function argument key change refilters");
+              "an explicit rearrangement applies the function argument change");
 
         [ac setFilterPredicate: nil];
         [ac setSortDescriptors: [NSArray arrayWithObject:

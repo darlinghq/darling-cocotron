@@ -178,31 +178,12 @@ static void collectPredicateKeyPaths(NSPredicate *predicate, NSMutableArray *key
     }
 }
 
-// Key paths of an expression and of its operands, function arguments, aggregate members and
-// subquery collection.
+// Key paths of an expression. Only a key path expression contributes: on macOS 26.7.3 the arrangement criteria of a
+// filter predicate hold the key paths compared directly, but not the ones that sit inside a function call
+// (abs(score)) or a subquery.
 static void collectExpressionKeyPaths(NSExpression *e, NSMutableArray *keyPaths) {
-    switch ([e expressionType]) {
-    case NSKeyPathExpressionType:
-        if (![keyPaths containsObject: [e keyPath]]) {
-            [keyPaths addObject: [e keyPath]];
-        }
-        break;
-    case NSFunctionExpressionType:
-        collectExpressionKeyPaths([e operand], keyPaths);
-        for (NSExpression *argument in [e arguments]) {
-            collectExpressionKeyPaths(argument, keyPaths);
-        }
-        break;
-    case NSAggregateExpressionType:
-        for (NSExpression *member in [e collection]) {
-            collectExpressionKeyPaths(member, keyPaths);
-        }
-        break;
-    case NSSubqueryExpressionType:
-        collectExpressionKeyPaths([e collection], keyPaths);
-        break;
-    default:
-        break;
+    if ([e expressionType] == NSKeyPathExpressionType && ![keyPaths containsObject: [e keyPath]]) {
+        [keyPaths addObject: [e keyPath]];
     }
 }
 
