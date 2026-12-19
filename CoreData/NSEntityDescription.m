@@ -22,6 +22,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSFetchIndexDescription.h>
+#import <CoreData/NSFetchIndexElementDescription.h>
+
+@interface NSFetchIndexElementDescription (EntityOwner)
+- (void) _setProperty: (NSPropertyDescription *) property;
+@end
 
 @interface NSFetchIndexDescription (Owner)
 - (void) _setEntity: (NSEntityDescription *) entity;
@@ -286,7 +291,7 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     [coder encodeObject: _userInfo forKey: @"NSUserInfo"];
     [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
     [coder encodeBool: _isAbstract forKey: @"NSIsAbstract"];
-    [coder encodeObject: [self indexes] forKey: @"NSFetchIndexDescriptions"];
+    [coder encodeObject: _indexes forKey: @"NSFetchIndexDescriptions"];
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -312,6 +317,13 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             [propCopy _setEntity: copy];
             [copy->_properties setObject: propCopy forKey: key];
             [propCopy release];
+        }
+    }
+    for (NSFetchIndexDescription *index in [copy indexes]) {
+        for (NSFetchIndexElementDescription *element in [index elements]) {
+            NSPropertyDescription *old = [element property];
+            if (old != nil)
+                [element _setProperty: [copy->_properties objectForKey: [old name]]];
         }
     }
     return copy;

@@ -20,6 +20,12 @@
     return self;
 }
 
+- (void) _setProperty: (NSPropertyDescription *) property {
+    [property retain];
+    [_property release];
+    _property = property;
+}
+
 - (void) _setIndexDescription: (NSFetchIndexDescription *) index {
     _indexDescription = index;
 }
