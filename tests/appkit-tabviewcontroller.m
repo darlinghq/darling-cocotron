@@ -88,12 +88,11 @@ int main(void) {
         RAISES([controller setSelectedTabViewItemIndex: 2], NSInternalInconsistencyException);
         RAISES([controller setSelectedTabViewItemIndex: -2], NSInternalInconsistencyException);
         CHECK([controller selectedTabViewItemIndex] == 0 && [[controller title] isEqualToString: @"Two"]);
-        // With the view loaded, macOS 26.1 did not give index -1 and a nil title after -1 (t1-out.txt:2-3); the
-        // actual values are printed until a native run shows them. The unloaded case is the probed one (below).
+        // With the view loaded, -1 leaves the selection as it was (macOS 26.1, t1b-out.txt:1); the unloaded case
+        // deselects (tabsvc-11, below).
         [controller setSelectedTabViewItemIndex: -1];
-        printf("NOTE line %d: after -1 with the view loaded: index %ld, tab view selection %s, title %s\n", __LINE__,
-               (long) [controller selectedTabViewItemIndex], [[[mine selectedTabViewItem] label] UTF8String] ?: "nil",
-               [[controller title] UTF8String] ?: "nil");
+        CHECK([controller selectedTabViewItemIndex] == 0 && [mine selectedTabViewItem] == itemTwo);
+        CHECK([[controller title] isEqualToString: @"Two"]);
         [controller setSelectedTabViewItemIndex: 0];
 
         // macOS 26.1: nil, an index outside 0...count and an item without a view controller raise; the same item

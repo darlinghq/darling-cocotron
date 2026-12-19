@@ -28,7 +28,8 @@
 // headless; not yet repeated on 26.7.3): a nil item, an index outside 0...count, an item without a view controller, an
 // item whose view controller is not a child of the controller, and a selected index outside -1...count-1 all raise
 // NSInternalInconsistencyException; adding an item twice, or a second item for a view controller that already has
-// one, is ignored; the selected index -1 deselects; the title that follows the selected tab is not stored (it is the
+// one, is ignored; the selected index -1 deselects while the view is not loaded (tabsvc-11) and leaves the selection
+// as it was once it is (macOS 26.1, t1b-out.txt:1: index 0, tab view selection and title unchanged); the title that follows the selected tab is not stored (it is the
 // own title when one was set, else the selected child's title while propagation is on, else nil).
 
 #import <AppKit/NSTabViewController.h>
@@ -239,6 +240,8 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
         [NSException raise: NSInternalInconsistencyException
                     format: @"Selected index (%ld) is outside of the valid bounds (0 - %ld)", (long) index,
                             (long) count];
+    if (index < 0 && [self isViewLoaded])
+        return;
     [[self tabView] selectTabViewItem: index < 0 ? nil : [_tabViewItems objectAtIndex: index]];
 }
 

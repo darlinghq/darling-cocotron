@@ -32,6 +32,8 @@
 
 static int failures;
 #define OBSERVE(c) fprintf(stderr, "NOTE line %d: %s is %s\n", __LINE__, #c, (c) ? "YES" : "NO")
+#define CHECKV(c, ...) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n  actual: ", __LINE__, #c); \
+    fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); failures++; } } while (0)
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 static NSViewController *makeChild(NSString *title) {
@@ -154,12 +156,12 @@ static void test_selection(void) {
     CHECK(raises(NSInternalInconsistencyException, ^{ [c setSelectedTabViewItemIndex: 7]; }));
     CHECK(raises(NSInternalInconsistencyException, ^{ [c setSelectedTabViewItemIndex: 3]; }));
     CHECK([c selectedTabViewItemIndex] == 2);
-    // With the view loaded the result of -1 is not known: macOS 26.1 did not give index -1 with an empty tab view
-    // selection and a nil title (t1-out.txt:2-3), and the probe's tab view ignores selectTabViewItem:nil.
+    // With the view loaded, -1 leaves the selection as it was (macOS 26.1, t1b-out.txt:1, t2b-out.txt:2-4).
+    NSTabViewItem *before = [tv selectedTabViewItem];
+    NSString *titleBefore = [c title];
     [c setSelectedTabViewItemIndex: -1];
-    OBSERVE([c selectedTabViewItemIndex] == -1);
-    OBSERVE([tv selectedTabViewItem] == nil);
-    OBSERVE([c title] == nil);
+    CHECK([c selectedTabViewItemIndex] == 2 && [tv selectedTabViewItem] == before && before != nil);
+    CHECK([[c title] isEqual: titleBefore] && titleBefore != nil);
 
     // An item put in front of the selected one keeps the selection on the same item.
     [c setSelectedTabViewItemIndex: 1];
@@ -250,11 +252,17 @@ static void test_children_and_items(void) {
     CHECK([[c tabViewItems] count] == 4 && [[c childViewControllers] count] == 4);
 
     // Removing the selected first item selects the last one, and the item goes with its controller.
+    // The two checks after the removals ran natively only with the view loaded (t2b-out.txt:5-6 failed) and the
+    // actual values were not shown, so they print them; the expected values come from the unloaded probe tabsvc-13.
     [c removeChildViewControllerAtIndex: 0];
     CHECK([[c tabViewItems] count] == 3 && [[c tabView] numberOfTabViewItems] == 3 && [a parentViewController] == nil);
-    CHECK([c selectedTabViewItemIndex] == 2 && [[c title] isEqual: @"Late"]);
+    CHECKV([c selectedTabViewItemIndex] == 2 && [[c title] isEqual: @"Late"], "index %ld title %s items %lu",
+           (long) [c selectedTabViewItemIndex], [[c title] UTF8String], (unsigned long) [[c tabViewItems] count]);
     [m removeFromParentViewController];
-    CHECK([[c tabViewItems] count] == 2 && [c selectedTabViewItemIndex] == 1 && [c tabViewItemForViewController: m] == nil);
+    CHECKV([[c tabViewItems] count] == 2 && [c selectedTabViewItemIndex] == 1 && [c tabViewItemForViewController: m] == nil,
+           "items %lu index %ld title %s item for Mid %s", (unsigned long) [[c tabViewItems] count],
+           (long) [c selectedTabViewItemIndex], [[c title] UTF8String],
+           [c tabViewItemForViewController: m] == nil ? "gone" : "still there");
 }
 
 // macOS 26.1, probe tabsvc-12: an item whose controller belongs to another tab view controller moves, and its
