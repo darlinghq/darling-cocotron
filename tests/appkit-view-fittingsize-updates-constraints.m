@@ -4,8 +4,8 @@
 #include <stdio.h>
 
 // -[NSView fittingSize] runs the update-constraints phase first, so a view that adds its constraints
-// in -updateConstraints measures correctly before any layout pass. The update is skipped inside a
-// layout pass and for a view in its own -updateConstraints, or inside one that is: a
+// in -updateConstraints measures correctly before any layout pass. The update is skipped for a
+// view in its own -updateConstraints, or inside one that is: a
 // -updateConstraints that measures a view neither recurses nor hangs, and one that measures a content
 // view it just created gets that view's real size. Measuring from -layout runs the update too (macOS
 // 26.1, P12b: 77x33, one update for a new subview, two for an existing one flagged first).
@@ -119,6 +119,7 @@ static BOOL near(CGFloat a, CGFloat b) { return fabs(a - b) < 0.01; }
     Sized77 *sub;
     BOOL existing, did;
     NSSize measured;
+    int updatesAtMeasure;
 }
 @end
 @implementation LayoutMeasuring
@@ -135,6 +136,7 @@ static BOOL near(CGFloat a, CGFloat b) { return fabs(a - b) < 0.01; }
         [self addSubview: sub];
     }
     measured = [sub fittingSize];
+    updatesAtMeasure = sub->updates;
 }
 @end
 
@@ -201,10 +203,10 @@ int main(void) {
 
         // Measured from -layout (a new subview added there, then an existing one flagged there), the update runs.
         LayoutMeasuring *fresh = layOutMeasuring(NO);
-        expectTrue(near(fresh->measured.width, 77) && near(fresh->measured.height, 33) && fresh->sub->updates == 1,
-                   "fittingSize from -layout of a subview added there is 77x33 after one update");
+        expectTrue(near(fresh->measured.width, 77) && near(fresh->measured.height, 33) && fresh->updatesAtMeasure == 1,
+                   "fittingSize from -layout of a subview added there is 77x33 after one update (counted right after the call)");
         LayoutMeasuring *flagged = layOutMeasuring(YES);
-        expectTrue(near(flagged->measured.width, 77) && near(flagged->measured.height, 33) && flagged->sub->updates == 2,
+        expectTrue(near(flagged->measured.width, 77) && near(flagged->measured.height, 33) && flagged->updatesAtMeasure == 2,
                    "fittingSize from -layout of an existing flagged subview is 77x33 after two updates");
 
         // Measuring a stack view twice gives the same size: fittingSize adds no growth through the stack's own updates.
