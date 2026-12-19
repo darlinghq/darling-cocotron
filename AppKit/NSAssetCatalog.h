@@ -62,6 +62,10 @@ typedef NS_ENUM(NSUInteger, NSAssetCatalogColorSpace) {
 - (NSImage *) symbolImageNamed: (NSString *) name pointSize: (CGFloat) pointSize weight: (CGFloat) weight
                          scale: (NSInteger) symbolScale;
 
+// The raw bytes and UTI of the named data asset (layout 1000 / pixel format 'DATA').
+// nil if the catalog has no data asset of that name or its rendition cannot be read.
+- (NSData *) dataNamed: (NSString *) name typeIdentifier: (NSString **) outTypeIdentifier;
+
 @end
 
 // Set on the image of a custom symbol, so that a symbol configuration is applied by sizing the symbol again from

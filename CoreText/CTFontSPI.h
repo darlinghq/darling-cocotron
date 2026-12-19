@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Lubos Dolezel */
 #import <CoreText/CTFont.h>
 #import <CoreText/CTFontDescriptor.h>
+#import <CoreText/CTRun.h>
 
 // Exported by CoreText on macOS but not declared in the SDK headers. Not
 // installed; for callers inside the tree and tests that declare it themselves.
@@ -65,6 +66,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontFallbackOptionAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontCSSWeightAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontCSSWidthAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDescriptorTextStyleAttribute;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorTextStyleRegular;
 CORETEXT_EXPORT const CFStringRef kCTFontGradeTrait;
 CORETEXT_EXPORT const CFStringRef kCTFontIgnoreLegibilityWeightAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontSizeCategoryAttribute;
@@ -227,6 +229,7 @@ CORETEXT_EXPORT CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef
 // accessibility setting is on.
 CORETEXT_EXPORT CGFloat CTFontGetAccessibilityBoldWeightOfWeight(CGFloat weight);
 
+#ifdef __BLOCKS__
 // Shapes glyphs in place: count glyphs (with their advances, origins and
 // string indexes) for the characters chars. Returns the initial advance, the
 // offset of the first glyph's origin from the start of the text. handler lets
@@ -236,6 +239,7 @@ CORETEXT_EXPORT CGSize CTFontShapeGlyphs(CTFontRef font, CGGlyph glyphs[], CGSiz
                                          CGPoint origins[], CFIndex indexes[], const UniChar chars[],
                                          CFIndex count, CTFontShapeOptions options, CFStringRef language,
                                          void (^handler)(CFRange, CGGlyph **, CGSize **, CGPoint **, CFIndex **));
+#endif
 
 CORETEXT_EXPORT CGFloat CTFontGetWeight(CTFontRef font);
 CORETEXT_EXPORT CFCharacterSetRef CTFontCopySystemUIFontExcessiveLineHeightCharacterSet(void);
@@ -274,3 +278,10 @@ CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryAccessibilityL;
 CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryAccessibilityXL;
 CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryAccessibilityXXL;
 CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryAccessibilityXXXL;
+
+// Draws the underline and the strikethrough of the run's glyphs in `range` (a zero length means the rest of the run, as
+// for CTRunDraw), not the glyphs. The shape is that of CTRunDraw; it was observed as (run, context, {0,0}) in calls made
+// by Xcode. The lines come from the run's attributes: kCTUnderlineStyleAttributeName ("NSUnderline"),
+// kCTUnderlineColorAttributeName ("CTUnderlineColor") / "NSUnderlineColor",
+// "NSStrikethrough" and "NSStrikethroughColor", with the NSUnderlineStyle values (see CTStringAttributes.h).
+CORETEXT_EXPORT void CTRunDrawDecorations(CTRunRef run, CGContextRef context, CFRange range);

@@ -61,7 +61,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                           backing: NSBackingStoreBuffered
                                             defer: NO];
 
-    NSDictionary *entries = @{@"CGContext" : @"Onyx"};
+    NSDictionary *entries = [NSDictionary dictionaryWithObject: @"Onyx" forKey: @"CGContext"];
     [[window platformWindow] addEntriesToDeviceDictionary: entries];
     [self initWithWindow: window rect: rect];
     [window release];

@@ -40,7 +40,7 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
                        windowID: (CGSWindowID) windowID
 {
     _connection = connection;
-    _nextSurfaceId = 1;
+    atomic_store(&_nextSurfaceId, 1);
     _surfaces = [[NSMutableDictionary alloc] initWithCapacity: 1];
     _windowId = windowID;
     _inputMethodCursorRect = CGRectNull;
@@ -416,6 +416,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGSErrorSuccess;
 }
 
+- (CGError) setOwnerWindow: (CGSWindowID) owner {
+    return kCGErrorNotImplemented;
+}
+
 @synthesize level = _level;
 
 - (CGError) setLevel: (CGWindowLevel) level {
@@ -542,15 +546,25 @@ static CGContextRef createContents(size_t width, size_t height) {
     }
 }
 
-- (BOOL) withContents: (void (^)(const void *, size_t, CGSize)) block {
+- (BOOL) withContentsFunction: (void (*)(const void *, size_t, CGSize, void *)) function context: (void *) context {
     @synchronized(self) {
         if (_contents == NULL)
             return NO;
-        block(CGBitmapContextGetData(_contents), CGBitmapContextGetBytesPerRow(_contents),
-              _contentsSize);
+        function(CGBitmapContextGetData(_contents), CGBitmapContextGetBytesPerRow(_contents),
+                 _contentsSize, context);
     }
     return YES;
 }
+
+#ifdef __BLOCKS__
+static void callContentsBlock(const void *bytes, size_t rowBytes, CGSize size, void *context) {
+    ((void (^)(const void *, size_t, CGSize)) context)(bytes, rowBytes, size);
+}
+
+- (BOOL) withContents: (void (^)(const void *, size_t, CGSize)) block {
+    return [self withContentsFunction: callContentsBlock context: (void *) block];
+}
+#endif
 
 
 @end
@@ -971,6 +985,19 @@ CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleF
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window setStyle: styleFlags];
+    [window release];
+    return error;
+}
+
+CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)
+{
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    if (connection == nil)
+        return kCGErrorInvalidConnection;
+    CGSWindow *window = [[connection windowForId: wid] retain];
+    if (window == nil)
+        return kCGErrorIllegalArgument;
+    CGError error = [window setOwnerWindow: owner];
     [window release];
     return error;
 }

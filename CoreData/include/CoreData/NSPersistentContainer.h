@@ -21,8 +21,12 @@
 @property(readonly, retain) NSPersistentStoreCoordinator *persistentStoreCoordinator;
 @property(readonly, retain) NSManagedObjectContext *viewContext;
 @property(copy) NSArray *persistentStoreDescriptions;
+#if __BLOCKS__
 - (void)loadPersistentStoresWithCompletionHandler:(void (^)(NSPersistentStoreDescription *, NSError *))block;
+#endif /* __BLOCKS__ */
 - (NSManagedObjectContext *)newBackgroundContext;
+#if __BLOCKS__
 - (void)performBackgroundTask:(void (^)(NSManagedObjectContext *))block;
+#endif /* __BLOCKS__ */
 
 @end

@@ -236,10 +236,18 @@ static uint32_t cursorShapeForName(const char* name)
     if (_applyQueued)
         return;
     _applyQueued = YES;
+#if __BLOCKS__
     [_connection performAfterDispatch: ^{
-        self->_applyQueued = NO;
-        [self apply];
+        [self applyQueued];
     }];
+#else
+    [_connection performAfterDispatchTarget: self action: @selector(applyQueued) object: nil other: nil];
+#endif
+}
+
+- (void) applyQueued {
+    _applyQueued = NO;
+    [self apply];
 }
 
 - (void) setPointerCursorSurface: (struct wl_proxy *) surface serial: (uint32_t) serial hotX: (int32_t) x hotY: (int32_t) y {

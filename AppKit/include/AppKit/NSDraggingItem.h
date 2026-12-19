@@ -53,7 +53,11 @@ APPKIT_EXPORT NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey
     // The original's ivars take 36 bytes on i386 (appkit-i386-ivar-layout)
     id _item;
     NSRect _draggingFrame;
+#if __BLOCKS__
     NSArray *_Nonnull (^_imageComponentsProvider)(void);
+#else
+    id _imageComponentsProvider;
+#endif /* __BLOCKS__ */
     NS_LEGACY_IVAR_PAD(_NSDraggingItemReserved, 12)
 }
 
@@ -61,7 +65,9 @@ APPKIT_EXPORT NSDraggingImageComponentKey const NSDraggingImageComponentLabelKey
 
 @property(readonly, retain) id item;
 @property NSRect draggingFrame;
+#if __BLOCKS__
 @property(copy, nullable) NSArray<NSDraggingImageComponent *> *_Nonnull (^imageComponentsProvider)(void);
+#endif /* __BLOCKS__ */
 @property(readonly, copy, nullable) NSArray<NSDraggingImageComponent *> *imageComponents;
 
 // Sets the frame, and a provider of one icon component showing the contents over all of it

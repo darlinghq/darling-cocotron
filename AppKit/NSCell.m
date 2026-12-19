@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSMatrix.h>
+#import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSEvent.h>
@@ -184,7 +185,12 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 
     NS_EXTRA(NSCell, self)->_isBordered = (flags & NSCellAppleFlagBordered) ? YES : NO;
     NS_EXTRA(NSCell, self)->_isBezeled = (flags & NSCellAppleFlagBezeled) ? YES : NO;
-    NS_EXTRA(NSCell, self)->_isSelectable = (flags & NSCellAppleFlagSelectable) ? YES : NO;
+    // QUIRK: an archived cell with the editable bit and without the selectable bit is selectable once decoded, as a cell made
+    // editable with setEditable: is. Black-box observation (tier 2) on macOS 26.1 (mac probe p32-selectall-validation.m, run output section 4:
+    // NSCellFlags 0x10000000 decodes to a cell that reads editable and selectable); the NSCell reference says an editable
+    // cell is also made selectable, and appkit-cell-editable-selectable.m pins the setters.
+    // Test: appkit-field-editor-select-all (decoded_editable_cell)
+    NS_EXTRA(NSCell, self)->_isSelectable = (flags & (NSCellAppleFlagSelectable | NSCellAppleFlagEditable)) ? YES : NO;
     NS_EXTRA(NSCell, self)->_isScrollable = (flags & NSCellAppleFlagScrollable) ? YES : NO;
     // _wraps        = (flags & 0x00100000) ? NO : YES; // ! scrollable, use
     // lineBreakMode ?
@@ -476,6 +482,8 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 }
 
 - (void) dealloc {
+    // Binders are kept by cell address and observe the model: a freed cell must leave them.
+    [self _unbindAllBindings];
     [NS_EXTRA(NSCell, self)->_font release];
     [NS_EXTRA(NSCell, self)->_objectValue release];
     [NS_EXTRA(NSCell, self)->_image release];

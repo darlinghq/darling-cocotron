@@ -19,6 +19,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSColor.h>
@@ -45,9 +46,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSSheetContext.h>
 #import <AppKit/NSTextView.h>
+#import <AppKit/NSClipView.h>
 #import <AppKit/NSThemeFrame.h>
 #import <AppKit/NSToolTipWindow.h>
 #import <AppKit/NSToolbar.h>
+#import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow-Private.h>
@@ -75,6 +78,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/objc-internal.h>
 #import "NSGestureRecognizer-Private.h"
 #import "private-include/AppKit/NSEventTime.h"
+#include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 const NSNotificationName NSWindowDidBecomeKeyNotification =
         @"NSWindowDidBecomeKeyNotification";
@@ -192,6 +197,16 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 - (NSResponder *) _currentFirstResponder;
 - (void) _setCurrentFirstResponder: (NSResponder *) responder;
 
+- (BOOL) hasMainMenu;
+- (NSRect) _restoredFrameFromSavedFrame: (NSRect) saved;
+- (void) _sizeLimitsChanged;
+- (void) _updateMenuViewForFullScreen;
+- (BOOL) _participatesInTabbing;
+- (void) _titlebarVisibilityChanged;
+- (void) textInputFirstResponderChanged;
+- (BOOL) _hasEstablishedKeyViewLoop;
+- (void) _makeFirstResponder: (NSResponder *) responder selecting: (NSSelectionDirection) direction;
+- (void) _passKeyToFrontmostWindow;
 @end
 
 @interface NSApplication (private)
@@ -222,6 +237,37 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 // view of a third row whose extent overlaps only the second member of a row is not part of that row; the
 // subviews of a container are visited before the views that come after the container.
 // Test: appkit-window-recalculate-key-view-loop-order.m
+// Orders of the key view positions; equal ones keep their order in the array before the sort (the context).
+static NSComparisonResult keepOrder(id a, id b, NSArray *before) {
+    NSUInteger ia = [before indexOfObjectIdenticalTo: a], ib = [before indexOfObjectIdenticalTo: b];
+    return ia < ib ? NSOrderedAscending : (ia > ib ? NSOrderedDescending : NSOrderedSame);
+}
+
+static NSInteger compareTops(id a, id b, void *before) {
+    CGFloat top = NSMaxY(((_NSKeyViewPosition *) a)->_rect), otherTop = NSMaxY(((_NSKeyViewPosition *) b)->_rect);
+
+    return top > otherTop ? NSOrderedAscending : (top < otherTop ? NSOrderedDescending : keepOrder(a, b, before));
+}
+
+static NSInteger compareLefts(id a, id b, void *before) {
+    CGFloat left = NSMinX(((_NSKeyViewPosition *) a)->_rect), otherLeft = NSMinX(((_NSKeyViewPosition *) b)->_rect);
+
+    return left < otherLeft ? NSOrderedAscending : (left > otherLeft ? NSOrderedDescending : keepOrder(a, b, before));
+}
+
+// The view a control puts its field editor in while it is edited: the editor itself, or the clip view that holds it. The loop
+// does not visit it, so a loop calculated while a field is being edited links the field to the next one, as it does
+// otherwise. Black-box observation on macOS 10.14.4 (tier 2): a shown window that recalculates its loop automatically
+// and one that is asked with -recalculateKeyViewLoop link a field to the next field while it is the first responder, with
+// the editor inside it, and other subviews of a field (a plain view, a button) are visited. macOS 26.7.3 shows the same for
+// the automatic loop; its text fields also hold subviews of their own that an explicit recalculation visits.
+// Test: appkit-window-recalculate-key-view-loop-order.m (field editor case)
+static BOOL hostsFieldEditor(NSView *view) {
+    if ([view isKindOfClass: [NSClipView class]])
+        view = [(NSClipView *) view documentView];
+    return [view isKindOfClass: [NSText class]] && [(NSText *) view isFieldEditor];
+}
+
 + (void) addKeyViewPositionsWithView: (NSView *) view
                              toArray: (NSMutableArray *) array
 {
@@ -231,16 +277,12 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
                               autorelease]];
 
     for (NSView *child in [view subviews])
-        [remaining addObject: [[[_NSKeyViewPosition alloc] initWithView: child]
-                                      autorelease]];
+        if (!hostsFieldEditor(child))
+            [remaining addObject: [[[_NSKeyViewPosition alloc] initWithView: child]
+                                          autorelease]];
 
     // Highest first; the sort is stable for equal tops.
-    [remaining sortWithOptions: NSSortStable
-               usingComparator: ^NSComparisonResult(_NSKeyViewPosition *a, _NSKeyViewPosition *b) {
-                   CGFloat top = NSMaxY(a->_rect), otherTop = NSMaxY(b->_rect);
-
-                   return top > otherTop ? NSOrderedAscending : (top < otherTop ? NSOrderedDescending : NSOrderedSame);
-               }];
+    [remaining sortUsingFunction: compareTops context: [NSArray arrayWithArray: remaining]];
 
     while ([remaining count] > 0) {
         _NSKeyViewPosition *leader = [remaining objectAtIndex: 0];
@@ -252,12 +294,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
                  NSMaxY(candidate->_rect) > NSMinY(leader->_rect)))
                 [row addObject: candidate];
         [remaining removeObjectsInArray: row];
-        [row sortWithOptions: NSSortStable
-             usingComparator: ^NSComparisonResult(_NSKeyViewPosition *a, _NSKeyViewPosition *b) {
-                 CGFloat left = NSMinX(a->_rect), otherLeft = NSMinX(b->_rect);
-
-                 return left < otherLeft ? NSOrderedAscending : (left > otherLeft ? NSOrderedDescending : NSOrderedSame);
-             }];
+        [row sortUsingFunction: compareLefts context: [NSArray arrayWithArray: row]];
         for (_NSKeyViewPosition *position in row)
             [self addKeyViewPositionsWithView: position->_view toArray: array];
     }
@@ -283,11 +320,13 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 
 @end
 
+#if __BLOCKS__
 // Modal delegate that hands the return code of a sheet to a completion handler.
 @interface NSWindowSheetCompletion : NSObject {
     void (^_handler)(NSInteger returnCode);
 }
 @end
+#endif /* __BLOCKS__ */
 
 @interface NSView (NSWindowBackingProperties)
 - (void) _backingPropertiesDidChange;
@@ -296,6 +335,15 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 
 @interface NSOpenGLContext (FullScreenUpdate)
 + (void) _updateContextsAttachedToWindow: (NSWindow *) window;
+@end
+
+#if __BLOCKS__
+@interface NSView (NativeSubWindows)
+- (CGSubWindow *) _layerContextSubWindow;
+@end
+
+@interface NSOpenGLContext (NativeSubWindows)
+- (CGSubWindow *) _presentationSubwindow;
 @end
 
 @implementation NSWindowSheetCompletion
@@ -323,6 +371,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
 }
 
 @end
+#endif /* __BLOCKS__ */
 
 // The dragging information handed to destinations by an in-process drag
 // (see -_dragImageInProcess:...).
@@ -401,6 +450,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
     _validItems = count;
 }
 
+#if __BLOCKS__
 - (void) enumerateDraggingItemsWithOptions: (NSDraggingItemEnumerationOptions) enumOpts
                                    forView: (NSView *) view
                                    classes: (NSArray<Class> *) classArray
@@ -414,6 +464,7 @@ NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
                                        searchOptions: searchOptions
                                           usingBlock: block];
 }
+#endif /* __BLOCKS__ */
 
 - (NSSpringLoadingHighlight) springLoadingHighlight {
     return NSSpringLoadingHighlightNone;
@@ -519,6 +570,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @protocol NSWindowPlatformWindowQueries <NSObject>
 @optional
 - (BOOL) isFullScreen;
+- (BOOL) frameSizeIsForced;
 - (BOOL) takeKeyRequest;
 - (BOOL) awaitsActivation;
 - (BOOL) isFullyTransparent;
@@ -544,9 +596,10 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen);
 
 static id loadWeakRetained(id *location) {
-    @autoreleasepool {
-        return [objc_loadWeak(location) retain];
-    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    id object = [objc_loadWeak(location) retain];
+    [pool drain];
+    return object;
 }
 
 static void updateWindowDelegateNotifications(NSWindow *window, id oldDelegate, id newDelegate) {
@@ -697,6 +750,23 @@ static BOOL _allowsAutomaticWindowTabbing;
     return 0;
 }
 
+static BOOL usesInWindowMenuBar;
+static pthread_once_t _usesInWindowMenuBarOnce = PTHREAD_ONCE_INIT;
+
+static void _usesInWindowMenuBarInit(void) {
+  // Whether the desktop has a global menu is looked for first (a display answers once and tells CoreGraphics),
+  // unless the strips are asked for whatever the desktop has
+  if (_CGSMenuBarStyle() != kCGSMenuBarStyleWindow) {
+      NSDisplay *display = [NSDisplay currentDisplay];
+
+      if (_CGSMenuBarStyle() == kCGSMenuBarStyleScreen)
+          [display _showsMainMenuOutsideWindows];
+      else
+          [display _desktopShowsMainMenu];
+  }
+  usesInWindowMenuBar = _CGSMenuBarUsesWindows();
+}
+
 // Where the main menu is shown is a Darling setting, DarlingMenuBarStyle (read by CoreGraphics, which
 // the Menu Manager of HIToolbox asks as well, see _CGSMenuBarStyle() and _CGSMenuBarUsesWindows()):
 //   "window": a strip inside each window that can carry one, always;
@@ -712,23 +782,8 @@ static BOOL _allowsAutomaticWindowTabbing;
 // (see NSMenuBarController), when the backend can show one.
 // The answer is fixed at first use, because the frame of every window depends on it.
 + (BOOL) _usesInWindowMenuBar {
-    static BOOL value;
-    static dispatch_once_t once;
-
-    dispatch_once(&once, ^{
-      // Whether the desktop has a global menu is looked for first (a display answers once and tells CoreGraphics),
-      // unless the strips are asked for whatever the desktop has
-      if (_CGSMenuBarStyle() != kCGSMenuBarStyleWindow) {
-          NSDisplay *display = [NSDisplay currentDisplay];
-
-          if (_CGSMenuBarStyle() == kCGSMenuBarStyleScreen)
-              [display _showsMainMenuOutsideWindows];
-          else
-              [display _desktopShowsMainMenu];
-      }
-      value = _CGSMenuBarUsesWindows();
-    });
-    return value;
+    pthread_once(&_usesInWindowMenuBarOnce, _usesInWindowMenuBarInit);
+    return usesInWindowMenuBar;
 }
 
 /* This method is Cococtron specific and can be override by subclasses, do not
@@ -960,8 +1015,13 @@ static NSArray *onScreenWindowDescriptions(void) {
                              backing: (NSBackingStoreType) backing
                                defer: (BOOL) defer
 {
-    // Make sure NSApplication is initialized.
-    if (!NSApp) {
+    // Make sure NSApplication is initialized. A window that AppKit creates for its own use (the cache of an image
+    // that is drawn, say) does not create the application: the program that builds an image or a cursor before
+    // it makes its application object, or its application subclass, still finds NSApp unset.
+    // QUIRK: only a window of the program's own creates NSApp. Not documented. Evidence: black-box observation on
+    // macOS 26.7.3 (tier 2): NSApp stays nil through drawing into an image and creating a cursor from it, and is set by
+    // the first NSWindow. Test: tests/appkit-image-cache-leaves-nsapp-unset.m
+    if (!NSApp && !(styleMask & NSAppKitPrivateWindow)) {
         [NSApplication sharedApplication];
     }
     NS_EXTRA(NSWindow, self)->_styleMask = styleMask;
@@ -1119,8 +1179,15 @@ static NSArray *onScreenWindowDescriptions(void) {
     [delegate release];
     objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, nil);
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, nil);
+    // The toolbar does not retain its window; one that outlives this window (another owner
+    // holds it, or toolbars with one identifier follow each other's appearance) must not
+    // keep reaching the freed window.
+    [_toolbar _setWindow: nil];
+    [_toolbar release];
+    _toolbar = nil;
     [_backgroundView setNextResponder: nil];
     [_backgroundView _setWindow: nil];
+    [self _dropPendingCursorRects];
     [_backgroundView release];
     [NS_EXTRA(NSWindow, self)->_menu release];
     [NS_EXTRA(NSWindow, self)->_menuView release];
@@ -1201,13 +1268,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) setStyleMask: (NSWindowStyleMask) mask {
     NS_EXTRA(NSWindow, self)->_styleMask = mask;
+    // Update the fullscreen menu strip before _updatePlatformTitlebarKindForStyleMask: runs
+    // _updateMenuViewForInvisibleTitlebar with the previous frame size.
+    [self _updateMenuViewForFullScreen];
     [self _updatePlatformTitlebarKindForStyleMask: mask];
     [_platformWindow setStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
     // What the frame adds around the content, and so the frame size limits, depend on the style.
     [self _sizeLimitsChanged];
-
-    // The strip stays while the new style has room for it (see -_updateMenuViewForInvisibleTitlebar).
-    [self _updateMenuViewForFullScreen];
 
     [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
     [_backgroundView setNeedsDisplay: YES]; // FIXME: verify this is done
@@ -1220,11 +1287,11 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (NSGraphicsContext *) graphicsContext {
     NSValue *key = [NSValue valueWithPointer: [NSThread currentThread]];
-    NSGraphicsContext *context = NS_EXTRA(NSWindow, self)->_threadToContext[key];
+    NSGraphicsContext *context = [NS_EXTRA(NSWindow, self)->_threadToContext objectForKey: key];
 
     if (!context) {
         context = [NSGraphicsContext graphicsContextWithWindow: self];
-        NS_EXTRA(NSWindow, self)->_threadToContext[key] = context;
+        [NS_EXTRA(NSWindow, self)->_threadToContext setObject: context forKeyedSubscript: key];
     }
 
     return context;
@@ -1235,13 +1302,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (NSDictionary *) deviceDescription {
-    return @{
-        NSDeviceResolution : [NSValue valueWithSize: NSMakeSize(72.0, 72.0)],
-        NSDeviceSize : [NSValue valueWithSize: [self frame].size],
-        NSDeviceColorSpaceName : NSDeviceRGBColorSpace,
-        NSDeviceBitsPerSample : @8,
-        NSDeviceIsScreen : @YES
-    };
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSValue valueWithSize: NSMakeSize(72.0, 72.0)], NSDeviceResolution,
+        [NSValue valueWithSize: [self frame].size], NSDeviceSize,
+        NSDeviceRGBColorSpace, NSDeviceColorSpaceName,
+        [NSNumber numberWithInt: 8], NSDeviceBitsPerSample,
+        [NSNumber numberWithBool: YES], NSDeviceIsScreen, nil
+    ];
 }
 
 - (void *) windowRef {
@@ -1605,7 +1672,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) _animateWithContext: (NSWindowAnimationContext *) context {
     NSRect frame = [self frame];
-    NSDictionary *userInfo = @{@"NSWindowAnimationContext" : context};
+    NSDictionary *userInfo = [NSDictionary dictionaryWithObject: context forKey: @"NSWindowAnimationContext"];
 
     if (NS_EXTRA(NSWindow, self)->_animationContext == nil)
         NS_EXTRA(NSWindow, self)->_animationContext = [context retain];
@@ -1670,6 +1737,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     NSSize moved = NSMakeSize(newFrame.origin.x - _frame.origin.x, newFrame.origin.y - _frame.origin.y);
 
     _frame = newFrame;
+    NS_EXTRA(NSWindow, self)->_clampedPlatformFrameSize = NSZeroSize;
     NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen = YES;
 
     [_backgroundView setFrameSize: _frame.size];
@@ -1900,9 +1968,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 + (instancetype) windowWithContentViewController: (NSViewController *) controller {
-    NSSize size = [controller preferredContentSize];
-    if (NSEqualSizes(size, NSZeroSize))
-        size = [[controller view] frame].size;
+    // Observed on macOS 26.1: the window is sized to the view's frame; preferredContentSize does not change it.
+    NSSize size = [[controller view] frame].size;
     NSWindow *window = [[[self alloc]
             initWithContentRect: NSMakeRect(0, 0, size.width, size.height)
                       styleMask: NSTitledWindowMask | NSClosableWindowMask |
@@ -1910,6 +1977,8 @@ static NSArray *onScreenWindowDescriptions(void) {
                         backing: NSBackingStoreBuffered
                           defer: YES] autorelease];
     [window setContentViewController: controller];
+    // Observed on macOS 26.1: the window comes up where -center would put it.
+    [window center];
     if ([controller title] != nil)
         [window setTitle: [controller title]];
     return window;
@@ -1923,8 +1992,18 @@ static NSArray *onScreenWindowDescriptions(void) {
     [controller retain];
     [NS_EXTRA(NSWindow, self)->_contentViewController release];
     NS_EXTRA(NSWindow, self)->_contentViewController = controller;
-    if (controller != nil)
-        [self setContentView: [controller view]];
+    if (controller != nil) {
+        // Observed on macOS 26.1: the content takes the size of the controller's view frame, keeping its top edge,
+        // even a 0x0 frame and whatever preferredContentSize says.
+        // Test: tests/appkit-window-content-view-controller-size.m
+        NSView *view = [controller view];
+        NSSize size = [view frame].size;
+        NSRect content = [self contentRectForFrameRect: [self frame]];
+        content.origin.y += content.size.height - size.height;
+        content.size = size;
+        [self setFrame: [self frameRectForContentRect: content] display: NO];
+        [self setContentView: view];
+    }
 }
 
 - (void) setContentView: (NSView *) view {
@@ -2047,6 +2126,14 @@ static NSArray *onScreenWindowDescriptions(void) {
       setWindowController: also want setReleasedWhenClosed: NO.
     */
     [self setReleasedWhenClosed: NO];
+}
+
+// QUIRK: NSWindow responds to -document, which is the document of the window's window controller (nil without a
+// controller or a document). Not in the public NSWindow interface. Evidence: black-box observation on Mac OS X 10.14.4
+// (tier 2): a new window answers nil, and a window whose controller was added to an NSDocument answers that document,
+// and nil again once the controller's document is cleared. Test: tests/appkit-window-document.m
+- (id) document {
+    return [[self windowController] document];
 }
 
 - (void) setDocumentEdited: (BOOL) flag {
@@ -2310,6 +2397,15 @@ static NSArray *onScreenWindowDescriptions(void) {
     objc_storeWeakOrNil((id *) &_firstResponder, responder == self ? nil : responder);
 }
 
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    if ([key isEqualToString: @"firstResponder"] ||
+        [key isEqualToString: @"keyWindow"] ||
+        [key isEqualToString: @"mainWindow"]) {
+        return NO;
+    }
+    return [super automaticallyNotifiesObserversForKey: key];
+}
+
 - (NSResponder *) firstResponder {
     NSResponder *responder = [self _currentFirstResponder];
 
@@ -2332,6 +2428,9 @@ static NSArray *onScreenWindowDescriptions(void) {
                           : value == NSWindowMiniaturizeButton ? @selector(miniaturize:)
                                                                : @selector(zoom:)];
         NS_EXTRA(NSWindow, self)->_standardWindowButtons[value] = button;
+        // The button gets its place in the frame view, so that it has a superview.
+        if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
+            [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
     }
     return NS_EXTRA(NSWindow, self)->_standardWindowButtons[value];
 }
@@ -2353,7 +2452,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     return nil;
 }
 
-- (id) windowController {
+- (NSWindowController *) windowController {
     return objc_loadWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController);
 }
 
@@ -2834,12 +2933,13 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (BOOL) makeFirstResponder: (NSResponder *) responder {
     NSResponder *previous = [self _currentFirstResponder];
+    NSResponder *target = responder != nil ? responder : self;
 
-    if (previous == responder) {
+    if (previous == target) {
         return YES;
     }
-    if ([responder isKindOfClass: [NSControl class]] &&
-        previous == [(NSControl *) responder currentEditor]) {
+    if ([target isKindOfClass: [NSControl class]] &&
+        previous == [(NSControl *) target currentEditor]) {
         return YES;
     }
 
@@ -2850,20 +2950,33 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         return NO;
     }
 
-    [self _setCurrentFirstResponder: responder];
-
-    if ([responder becomeFirstResponder]) {
-        [self textInputFirstResponderChanged];
-        // the focus rings of both views are drawn by their superviews
-        [previousView _focusRingStateChanged];
-        [[NSView _focusRingViewForResponder: [self _currentFirstResponder]] _focusRingStateChanged];
-        return YES;
-    } else {
-        [self _setCurrentFirstResponder: self];
-        [self textInputFirstResponderChanged];
-        [previousView _focusRingStateChanged];
-        return NO;
+    // Bracket -_setCurrentFirstResponder: and -becomeFirstResponder together so
+    // nested calls (such as a text field handing off to its field editor) emit
+    // a single balanced notification once the final responder is settled.
+    BOOL notify = (NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth == 0);
+    if (notify) {
+        [self willChangeValueForKey: @"firstResponder"];
     }
+    NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth++;
+
+    [self _setCurrentFirstResponder: target];
+    BOOL became = [target becomeFirstResponder];
+    if (!became) {
+        [self _setCurrentFirstResponder: self];
+    }
+
+    NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth--;
+    if (notify) {
+        [self didChangeValueForKey: @"firstResponder"];
+    }
+
+    [self textInputFirstResponderChanged];
+    // the focus rings of both views are drawn by their superviews
+    [previousView _focusRingStateChanged];
+    if (became) {
+        [[NSView _focusRingViewForResponder: [self _currentFirstResponder]] _focusRingStateChanged];
+    }
+    return became;
 }
 
 // An input method of the window system follows the first responder: it only wants to compose
@@ -3073,11 +3186,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NSUInteger count = [sorted count];
 
     for (NSUInteger i = 0; i < count; i++) {
-        _NSKeyViewPosition *position = sorted[i];
+        _NSKeyViewPosition *position = [sorted objectAtIndex: i];
         if (i + 1 < count) {
-            [[position view] setNextKeyView: [sorted[i + 1] view]];
+            [[position view] setNextKeyView: [[sorted objectAtIndex: i + 1] view]];
         } else {
-            [[position view] setNextKeyView: [sorted[0] view]];
+            [[position view] setNextKeyView: [[sorted objectAtIndex: 0] view]];
         }
     }
 }
@@ -3097,7 +3210,29 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (NS_EXTRA(NSWindow, self)->_keyViewLoopPending)
         return;
     NS_EXTRA(NSWindow, self)->_keyViewLoopPending = YES;
-    [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: @[ NSRunLoopCommonModes ]];
+    [self performSelector: @selector(_flushKeyViewLoop) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+// QUIRK: private, not in any public header or documentation. A SwiftUI hosting view sends it to its window when it joins
+// the window's view hierarchy (seen at run time in a guest, with a flag argument that was YES). A window that does not
+// answer it makes that program abort. Black-box observation on macOS 26.7.3 (tier 2): a window answers it, and with
+// either flag a key view loop that was set by hand stays as it is, on a window that recalculates its loop automatically
+// or not, shown or not, also half a second of run loop time later; the call has no visible effect. So the message is
+// accepted and nothing is done: rebuilding the loop on YES (the reading the name suggests) is not what macOS does.
+// Test: tests/appkit-window-set-key-view-loop-needs-recalc.m
+- (void) _setKeyViewLoopNeedsRecalc: (BOOL) needsRecalc {
+}
+
+// QUIRK: sent to Xcode's Welcome and other windows while they are shown. The selector names came from runtime
+// observation and the meanings are inferred from the names; no vendor code was read. Darling's focus handling is the
+// classic key view loop, so the window does not use a separate focus system, and key view redirection is not
+// disabled (the default).
+- (BOOL) _wantsFocusSystem {
+    return NO;
+}
+
+- (BOOL) _keyViewRedirectionDisabled {
+    return NO;
 }
 
 - (void) _flushKeyViewLoop {
@@ -3155,14 +3290,30 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) endEditingFor: (id) object {
     if (NS_EXTRA(NSWindow, self)->_currentFieldEditor) {
-        if ((NSResponder *) NS_EXTRA(NSWindow, self)->_currentFieldEditor == [self _currentFirstResponder]) {
-            [self _setCurrentFirstResponder: object];
-            [NS_EXTRA(NSWindow, self)->_currentFieldEditor resignFirstResponder];
+        NSTextView *editor = [NS_EXTRA(NSWindow, self)->_currentFieldEditor retain];
+        BOOL wasFirstResponder = ((NSResponder *) editor == [self _currentFirstResponder]);
+        BOOL notify = wasFirstResponder && (NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth == 0);
+        if (notify) {
+            [self willChangeValueForKey: @"firstResponder"];
         }
-        [NS_EXTRA(NSWindow, self)->_currentFieldEditor setDelegate: nil];
-        [NS_EXTRA(NSWindow, self)->_currentFieldEditor removeFromSuperview];
-        [NS_EXTRA(NSWindow, self)->_currentFieldEditor setString: @""];
-        NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
+        if (wasFirstResponder) {
+            NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth++;
+            [self _setCurrentFirstResponder: object];
+            [editor resignFirstResponder];
+        }
+        [editor setDelegate: nil];
+        [editor removeFromSuperview];
+        [editor setString: @""];
+        if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == editor) {
+            NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
+        }
+        [editor release];
+        if (wasFirstResponder) {
+            NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth--;
+        }
+        if (notify) {
+            [self didChangeValueForKey: @"firstResponder"];
+        }
     }
 }
 
@@ -3179,6 +3330,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) setViewsNeedDisplay: (BOOL) viewsNeedDisplay {
+    if (viewsNeedDisplay && !NS_EXTRA(NSWindow, self)->_inDisplayCycle)
+        NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = YES;
     if (viewsNeedDisplay == NS_EXTRA(NSWindow, self)->_viewsNeedDisplay) {
         // the desired state is already the active one; do nothing
         return;
@@ -3204,9 +3357,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
                       target: NSApp
                     argument: nil
                        order: 0
-                       modes: @[
+                       modes: [NSArray arrayWithObjects:
                            NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
-                           NSEventTrackingRunLoopMode
+                           NSEventTrackingRunLoopMode, nil
                        ]];
     NS_EXTRA(NSWindow, self)->_viewsNeedDisplay = viewsNeedDisplay;
 }
@@ -3246,12 +3399,27 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) displayIfNeeded {
-    if (![self isVisible] || [self isMiniaturized] ||
-        ![self viewsNeedDisplay]) {
-        return;
-    }
+    // A display lays the window out before it draws (macOS 26.1, Mac probe X38).
+    [self _layoutAndDisplayIfNeeded];
+}
 
-    @autoreleasepool {
+// Runs the window's constraint fit and view-tree layout, stopping early if either hides
+// or miniaturizes the window. Returns YES if the window is still visible and not miniaturized.
+- (BOOL) _layoutPhaseClearingAfterFit: (BOOL) clearAfterFit {
+    [self _fitContentSizeToConstraints];
+    if (![self isVisible] || [self isMiniaturized])
+        return NO;
+    // Absorb any setViewsNeedDisplay:YES from _fitContentSizeToConstraints's resize;
+    // layoutSubtreeIfNeeded and drawing right after serve it in this cycle.
+    if (clearAfterFit)
+        [self setViewsNeedDisplay: NO];
+    [_backgroundView layoutSubtreeIfNeeded];
+    return [self isVisible] && ![self isMiniaturized];
+}
+
+- (void) _displayViews {
+    {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         if ([NSGraphicsContext quartzDebuggingIsEnabled]) {
             // Show all the views getting redrawn.
             [NSGraphicsContext setQuartzDebugMode: YES];
@@ -3266,7 +3434,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [_backgroundView displayIfNeeded];
         [self enableFlushWindow];
         [self flushWindowIfNeeded];
-        [self setViewsNeedDisplay: NO];
+        [pool drain];
     }
 }
 
@@ -3320,11 +3488,44 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // Test: tests/appkit-collection-view-scroll-position-none.m (a collection view set up before the window is ordered
 // front gets its content size).
 - (void) _layoutAndDisplayIfNeeded {
-    if ([self isVisible] && ![self isMiniaturized]) {
-        [self _fitContentSizeToConstraints];
-        [_backgroundView layoutSubtreeIfNeeded];
+    // Runs for a window that asked for a cycle (NSApplication calls this for every window at each wakeup); an app's own
+    // setViewsNeedDisplay:NO means no cycle, layout included. The flag is cleared before the cycle so a request made during
+    // it queues the next one (it was a no-op and then wiped). One chained cycle per outside request, as on macOS 26.1
+    // (X37); at the cap the flag stays set, so other views' requests made in that cycle are dropped until the next outside one.
+    if (![self isVisible] || [self isMiniaturized] || ![self viewsNeedDisplay] ||
+        NS_EXTRA(NSWindow, self)->_inDisplayCycle)
+        return;
+    static const NSUInteger kMaxChainedCycles = 1;
+    NSUInteger *chained = &NS_EXTRA(NSWindow, self)->_chainedDisplayCycles;
+    if (NS_EXTRA(NSWindow, self)->_requestedOutsideCycle) {
+        NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = NO;
+        *chained = 0;
     }
-    [self displayIfNeeded];
+    BOOL limited = *chained >= kMaxChainedCycles;
+    BOOL completed = NO;
+    NS_EXTRA(NSWindow, self)->_inDisplayCycle = YES;
+    if (!limited)
+        [self setViewsNeedDisplay: NO];
+    @try {
+        if (![self _layoutPhaseClearingAfterFit: !limited])
+            return;
+        [self _displayViews];
+        completed = YES;
+    } @finally {
+        BOOL hidden = ![self isVisible] || [self isMiniaturized];
+        if (hidden) {
+            // Preserve viewsNeedDisplay so orderFront:/deminiaturize drains skipped layout/draw without bumping *chained.
+            if (!completed)
+                [self setViewsNeedDisplay: YES];
+        } else if (limited) {
+            [self setViewsNeedDisplay: NO];
+        } else {
+            if (!completed)
+                [self setViewsNeedDisplay: YES];
+            *chained = [self viewsNeedDisplay] ? *chained + 1 : 0;
+        }
+        NS_EXTRA(NSWindow, self)->_inDisplayCycle = NO;
+    }
 }
 
 - (void) layoutIfNeeded {
@@ -3340,12 +3541,27 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // fix is to not display when we aren't visible, displayIfNeeded does this
     // already so it makes sense. The underlying problem should be fixed too
     // though.
-    if (![self isVisible]) {
-        // If we were asked to display and weren't visible, mark it for display
+    if (![self isVisible] || [self isMiniaturized]) {
+        // If we were asked to display while hidden or miniaturized, mark it for display.
         [_backgroundView setNeedsDisplay: YES];
         return;
     }
-    @autoreleasepool {
+    // Lays out first, as the cycle does (macOS 26.1, Mac probe X38: -layout runs inside -display); a call from inside a cycle
+    // (e.g. a view's -layout or -drawRect: calling [window display]) leaves layout and cycle accounting to the outer cycle.
+    BOOL enteredCycle = !NS_EXTRA(NSWindow, self)->_inDisplayCycle;
+    BOOL completed = NO;
+    if (enteredCycle) {
+        NS_EXTRA(NSWindow, self)->_requestedOutsideCycle = NO;
+        NS_EXTRA(NSWindow, self)->_chainedDisplayCycles = 0;
+        NS_EXTRA(NSWindow, self)->_inDisplayCycle = YES;
+        [self setViewsNeedDisplay: NO];
+    }
+    @try {
+        if (enteredCycle && ![self _layoutPhaseClearingAfterFit: YES]) {
+            [_backgroundView setNeedsDisplay: YES];
+            return;
+        }
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         if ([NSGraphicsContext quartzDebuggingIsEnabled]) {
             // Show all the views getting redrawn.
             [NSGraphicsContext setQuartzDebugMode: YES];
@@ -3360,6 +3576,21 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [_backgroundView display];
         [self enableFlushWindow];
         [self flushWindowIfNeeded];
+        [pool drain];
+        completed = YES;
+    } @finally {
+        if (enteredCycle) {
+            BOOL hidden = ![self isVisible] || [self isMiniaturized];
+            if (hidden) {
+                if (!completed)
+                    [self setViewsNeedDisplay: YES];
+            } else {
+                if (!completed)
+                    [self setViewsNeedDisplay: YES];
+                NS_EXTRA(NSWindow, self)->_chainedDisplayCycles = [self viewsNeedDisplay] ? 1 : 0;
+            }
+            NS_EXTRA(NSWindow, self)->_inDisplayCycle = NO;
+        }
     }
 }
 
@@ -3411,14 +3642,77 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) resetCursorRects {
+    [self _dropPendingCursorRects];
     [self discardCursorRects];
     [self _resetCursorRectsInView: _backgroundView];
     [self _invalidateTrackingAreas];
 }
 
+- (void) _dropPendingCursorRects {
+    if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil)
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
+    CFRelease((CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots);
+    NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
+}
+
+// A frame change of one view, or a view joining another, asks for new cursor rects; a split view resize asks for every
+// subview, many times a turn, and Xcode's marked scrollers answered that about 470 times a second. The window collects the
+// views and resets their subtrees once, when the run loop turn ends (same mechanism as the key view loop above), or when
+// the tracking areas are next needed.
+// Black-box, macOS 26.1 (probe X12b, non-key window): setFrameSize: and addSubview: reset nothing at once; one run loop
+// turn later each affected view was reset once, however many calls came.
+// Test: tests/appkit-cursor-rects-deferred.m
 - (void) invalidateCursorRectsForView: (NSView *) view {
-    [view discardCursorRects];
-    [self _resetCursorRectsInView: view];
+    if (view == nil)
+        return;
+    // The pending views are not retained: a view that is removed from the window, or released, while it waits must not
+    // be kept alive until the end of the run loop turn. -_forgetPendingCursorRectsForView: takes a view out when it
+    // leaves the window, and the pending set is only read for views that are still in it.
+    if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil) {
+        NS_EXTRA(NSWindow, self)->_cursorRectRoots = (NSMutableSet *) CFSetCreateMutable(NULL, 0, NULL);
+        [self performSelector: @selector(_flushCursorRects) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+    }
+    CFSetAddValue((CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots, view);
+}
+
+// The view is leaving this window (-[NSView _setWindow:]): it no longer waits for a cursor rect reset.
+- (void) _forgetPendingCursorRectsForView: (NSView *) view {
+    CFMutableSetRef roots = (CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots;
+    if (roots != NULL)
+        CFSetRemoveValue(roots, view);
+}
+
+- (void) _flushCursorRects {
+    CFMutableSetRef pending = (CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots;
+    if (pending == NULL)
+        return;
+    NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
+    // A reset may ask for more; that goes into a new set and its own turn. The resets run on retained copies of the
+    // pending views, because a reset can release other views.
+    NSMutableSet *roots = [[NSMutableSet alloc] init];
+    CFIndex count = CFSetGetCount(pending);
+    const void **values = count > 0 ? malloc(sizeof(void *) * count) : NULL;
+    if (values != NULL) {
+        CFSetGetValues(pending, values);
+        for (CFIndex i = 0; i < count; i++)
+            [roots addObject: (NSView *) values[i]];
+        free(values);
+    }
+    CFRelease(pending);
+    for (NSView *root in roots) {
+        if ([root window] != self)
+            continue;
+        BOOL covered = NO;
+        for (NSView *up = [root superview]; up != nil && !covered; up = [up superview])
+            covered = [roots containsObject: up];
+        if (covered)
+            continue;
+        [root discardCursorRects];
+        [self _resetCursorRectsInView: root];
+    }
+    [roots release];
     [self _invalidateTrackingAreas];
 }
 
@@ -3436,6 +3730,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 // Never send this directly, except you actually need _trackingAreas.
 - (void) _resetTrackingAreas {
+    [self _flushCursorRects];
     if (NS_EXTRA(NSWindow, self)->_trackingAreas != nil) {
         return;
     }
@@ -3449,7 +3744,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
     count = [NS_EXTRA(NSWindow, self)->_trackingAreas count];
     while (--count >= 0) {
-        NSTrackingArea *area = NS_EXTRA(NSWindow, self)->_trackingAreas[count];
+        NSTrackingArea *area = [NS_EXTRA(NSWindow, self)->_trackingAreas objectAtIndex: count];
 
         if ((NS_EXTRA(NSWindow, self)->_cursorRectsDisabled > 0 &&
              [area options] & NSTrackingCursorUpdate) ||
@@ -3523,16 +3818,24 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (void) center {
     NSScreen *screen = [self screen];
-    if (screen == nil)
-        screen = [NSScreen screens][0];
+    if (screen == nil) {
+        NSArray *screens = [NSScreen screens];
+        // With no screen yet (connections denied, or a compositor that has not described its outputs), stay put.
+        if ([screens count] == 0)
+            return;
+        screen = [screens objectAtIndex: 0];
+    }
 
-    NSRect screenFrame = [screen frame];
-
+    // Observed on macOS 26.1: centred across the visible frame, and three quarters of the way up the room left
+    // in it; a frame taller than the visible frame has its top at the top of it.
+    // Test: tests/appkit-window-center-placement.m
+    NSRect visible = [screen visibleFrame];
     NSRect frame = [self frame];
-    frame.origin.x = floor(screenFrame.origin.x + screenFrame.size.width / 2 -
-                           frame.size.width / 2);
-    frame.origin.y = floor(screenFrame.origin.y + screenFrame.size.height / 2 -
-                           frame.size.height / 2);
+    frame.origin.x = floor(NSMinX(visible) + (visible.size.width - frame.size.width) / 2);
+    if (frame.size.height <= visible.size.height)
+        frame.origin.y = floor(NSMinY(visible) + (visible.size.height - frame.size.height) * 3 / 4);
+    else
+        frame.origin.y = NSMaxY(visible) - frame.size.height;
 
     [self setFrame: frame display: YES];
 }
@@ -3707,7 +4010,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) _setMouseDownView: (NSView *) view forButton: (NSInteger) button {
-    NSNumber *key = @(button);
+    NSNumber *key = [NSNumber numberWithInteger: button];
 
     if (view == nil) {
         [NS_EXTRA(NSWindow, self)->_mouseDownViews removeObjectForKey: key];
@@ -3716,7 +4019,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (NS_EXTRA(NSWindow, self)->_mouseDownViews == nil) {
         NS_EXTRA(NSWindow, self)->_mouseDownViews = [[NSMutableDictionary alloc] init];
     }
-    NS_EXTRA(NSWindow, self)->_mouseDownViews[key] = view;
+    [NS_EXTRA(NSWindow, self)->_mouseDownViews setObject: view forKey: key];
 }
 
 // Makes the view the one that the rest of the press of the event's button (drags and the release) goes to. SwiftUI's
@@ -3745,7 +4048,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 - (NSView *) _mouseDownViewForButton: (NSInteger) button {
     // Keep the view alive for the caller even if the entry is removed next.
-    NSView *view = [[NS_EXTRA(NSWindow, self)->_mouseDownViews[@(button)] retain] autorelease];
+    NSView *view = [[[NS_EXTRA(NSWindow, self)->_mouseDownViews objectForKey: [NSNumber numberWithInteger: button]] retain] autorelease];
 
     return ([view window] == self) ? view : nil;
 }
@@ -3753,7 +4056,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (NSView *) _takeMouseDownViewForButton: (NSInteger) button {
     NSView *view = [self _mouseDownViewForButton: button];
 
-    [NS_EXTRA(NSWindow, self)->_mouseDownViews removeObjectForKey: @(button)];
+    [NS_EXTRA(NSWindow, self)->_mouseDownViews removeObjectForKey: [NSNumber numberWithInteger: button]];
     return view;
 }
 
@@ -4057,7 +4360,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // Test: tests/appkit-toolbar-closed-window-validation.m
 - (void) _validateToolbarIfShown {
     if ([self isVisible])
-        [[self toolbar] validateVisibleItems];
+        [[self toolbar] _validateAutovalidatingItems];
 }
 
 - (void) postEvent: (NSEvent *) event atStart: (BOOL) atStart {
@@ -4347,7 +4650,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) update {
-    [[self toolbar] validateVisibleItems];
+    [[self toolbar] _validateAutovalidatingItems];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSWindowDidUpdateNotification
                           object: self];
@@ -4551,7 +4854,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 
 // Full screen is a transition the window system has to confirm: the style mask
 // gains NSWindowStyleMaskFullScreen when the request is made and the Did
-// notification follows the platform window's confirmation. A window the system
+// notification follows the platform window's confirmation, once the window has
+// its new size (a window system may confirm before it resizes). A window the system
 // does not put into (or take out of) full screen reports the failure to the
 // delegate and returns to its previous state.
 enum {
@@ -4585,16 +4889,26 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [NSOpenGLContext _updateContextsAttachedToWindow: self];
 }
 
-- (void) _fullScreenChangeConfirmed {
+// The Did notification of a confirmed change, held until the window has its new size
+- (void) _postPendingFullScreenNotification {
+    NSNotificationName name = NS_EXTRA(NSWindow, self)->_fullScreenNotificationPending;
+    NS_EXTRA(NSWindow, self)->_fullScreenNotificationPending = nil;
+    if (name != nil)
+        [self postNotificationName: name];
+}
+
+- (void) _fullScreenChangeConfirmed: (NSNotificationName) didNotification {
+    NS_EXTRA(NSWindow, self)->_fullScreenNotificationPending = didNotification;
     if (NS_EXTRA(NSWindow, self)->_fullScreenSized) {
         [self _updateOpenGLContextsForFullScreenChange];
+        [self _postPendingFullScreenNotification];
         return;
     }
     NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending = YES;
     [self performSelector: @selector(_fullScreenSettled)
                withObject: nil
                afterDelay: 0
-                  inModes: @[NSRunLoopCommonModes]];
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 - (void) _fullScreenSettled {
@@ -4602,6 +4916,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         return;
     NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending = NO;
     [self _updateOpenGLContextsForFullScreenChange];
+    [self _postPendingFullScreenNotification];
 }
 
 - (void) toggleFullScreen: (id) sender {
@@ -4614,6 +4929,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration++;
     NS_EXTRA(NSWindow, self)->_fullScreenSized = NO;
     NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending = NO;
+    [self _postPendingFullScreenNotification]; // the previous change's, if its size never came
     [self postNotificationName: entering ? NSWindowWillEnterFullScreenNotification
                                          : NSWindowWillExitFullScreenNotification];
 
@@ -4634,15 +4950,15 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     // Without a mapped window there is nobody to confirm: fail without waiting.
     NSTimeInterval wait = [self isVisible] ? FullScreenConfirmationTimeout : 0;
     [self performSelector: @selector(_fullScreenTransitionTimedOut:)
-               withObject: @(NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration)
+               withObject: [NSNumber numberWithUnsignedInteger: (NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration)]
                afterDelay: wait
-                  inModes: @[NSRunLoopCommonModes]];
+                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
 - (void) _finishFullScreenTransition {
     [NSObject cancelPreviousPerformRequestsWithTarget: self
                                              selector: @selector(_fullScreenTransitionTimedOut:)
-                                               object: @(NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration)];
+                                               object: [NSNumber numberWithUnsignedInteger: (NS_EXTRA(NSWindow, self)->_fullScreenTransitionGeneration)]];
     NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenIdle;
 }
 
@@ -4676,20 +4992,43 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     if (transition == FullScreenEntering && fullScreen) {
         [self _finishFullScreenTransition];
-        [self _fullScreenChangeConfirmed];
-        [self postNotificationName: NSWindowDidEnterFullScreenNotification];
+        [self _fullScreenChangeConfirmed: NSWindowDidEnterFullScreenNotification];
     } else if (transition == FullScreenExiting && !fullScreen) {
         [self _finishFullScreenTransition];
-        [self _fullScreenChangeConfirmed];
-        [self postNotificationName: NSWindowDidExitFullScreenNotification];
+        [self _fullScreenChangeConfirmed: NSWindowDidExitFullScreenNotification];
     } else if (transition == FullScreenIdle && !fullScreen &&
                (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
         // The window system took the window out of full screen on its own.
+        [self _postPendingFullScreenNotification];
+        NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenExiting;
         [self postNotificationName: NSWindowWillExitFullScreenNotification];
         [self setStyleMask: NS_EXTRA(NSWindow, self)->_styleMask & ~NSWindowStyleMaskFullScreen];
+        NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenIdle;
         NS_EXTRA(NSWindow, self)->_fullScreenSized = NO;
-        [self _fullScreenChangeConfirmed];
-        [self postNotificationName: NSWindowDidExitFullScreenNotification];
+        [self _fullScreenChangeConfirmed: NSWindowDidExitFullScreenNotification];
+    } else if (transition == FullScreenIdle && fullScreen &&
+               (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskTitled) &&
+               !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
+        // The window system put a titled window into full screen on its own (exclude
+        // borderless windows promoted by backend fullscreen policies).
+        [self _postPendingFullScreenNotification];
+        NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenEntering;
+        [self postNotificationName: NSWindowWillEnterFullScreenNotification];
+        [self setStyleMask: NS_EXTRA(NSWindow, self)->_styleMask | NSWindowStyleMaskFullScreen];
+        NS_EXTRA(NSWindow, self)->_fullScreenTransition = FullScreenIdle;
+        NS_EXTRA(NSWindow, self)->_fullScreenSized = NO;
+        [self _fullScreenChangeConfirmed: NSWindowDidEnterFullScreenNotification];
+        NSSize clampedSize = NS_EXTRA(NSWindow, self)->_clampedPlatformFrameSize;
+        if (!NSEqualSizes(clampedSize, NSZeroSize) &&
+            window != nil && [window respondsToSelector: @selector(frame)]) {
+            NSRect platformFrame = [window frame];
+            if (NSEqualSizes(platformFrame.size, clampedSize) &&
+                !NSEqualSizes(platformFrame.size, _frame.size)) {
+                [self platformWindow: window
+                        frameChanged: platformFrame
+                             didSize: YES];
+            }
+        }
     }
 }
 
@@ -4845,7 +5184,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         }
     } else if (NS_EXTRA(NSWindow, self)->_menuViewHiddenForFullScreen) {
         NS_EXTRA(NSWindow, self)->_menuViewHiddenForFullScreen = NO;
-        [menuView setHidden: NO];
+        if ([self hasMainMenu])
+            [menuView setHidden: NO];
+        else
+            NS_EXTRA(NSWindow, self)->_menuViewHiddenForInvisibleTitlebar = YES;
     }
 }
 
@@ -4908,6 +5250,62 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (BOOL) _isActive {
     return NS_EXTRA(NSWindow, self)->_isActive;
+}
+
+// QUIRK: sent to Xcode's workspace window while it is shown. The selector names came from runtime observation and the
+// meanings are inferred from the names; no vendor code was read. The full screen presentation options are kept as set
+// (zero by default); the other three are accepted and ignored because Darling has no full height sidebars, content
+// separators or titlebar accessory layout to configure.
+- (NSApplicationPresentationOptions) _fullScreenPresentationOptions {
+    return NS_EXTRA(NSWindow, self)->_fullScreenPresentationOptions;
+}
+
+- (void) _setFullScreenPresentationOptions: (NSApplicationPresentationOptions) options {
+    NS_EXTRA(NSWindow, self)->_fullScreenPresentationOptions = options;
+}
+
+- (void) _setTabbedFullHeightSidebarsAreIndependent: (BOOL) independent {
+}
+
+- (void) setShowsContentSeparator: (BOOL) shows forEdge: (NSRectEdge) edge {
+}
+
+- (void) setPrefersFullWidthTitlebarWhenAccessoriesVisible: (BOOL) prefers {
+}
+
+// QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it
+// infers its environment. They are not in the public headers; their answers were read from macOS 26.7.3 (black-box
+// observation, evidence tier 2) over these window states: key and main; key only (a panel, a window made key
+// beside the main one); main only (the owner of a sheet, a window made main with makeMainWindow while another is
+// key); a sheet and its owner; a child window and its parent; unrelated windows; hidden windows. A window that is
+// key counts as key, a window that is main but not key counts as main, and a window is active when it is either.
+// Sheets, child windows and parents get no appearance from their relatives: only the window's own main and key
+// state matters. Not observed: an inactive application. Test: tests/appkit-window-active-appearance.m
+- (BOOL) _hasActiveAppearanceIgnoringKeyFocus {
+    return [self isMainWindow] || [self isKeyWindow];
+}
+
+- (BOOL) hasMainAppearance {
+    return [self isMainWindow] && ![self isKeyWindow];
+}
+
+- (BOOL) hasKeyAppearance {
+    return [self isKeyWindow];
+}
+
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. It answered NO in every window
+// state probed on macOS 26.7.3 (key, main, panel, sheet, child window, borderless, hidden; black-box observation,
+// evidence tier 2). NO also keeps the documented behavior: -acceptsFirstResponder decides.
+// Test: tests/appkit-window-active-appearance.m
+- (BOOL) _allowsAnyValidResponder {
+    return NO;
+}
+
+// QUIRK: private selector sent by SwiftUI's NSHostingView; no header or documentation. NO in every window state probed
+// on macOS 26.7.3 (black-box observation, evidence tier 2); Darling has no window sharing.
+// Test: tests/appkit-window-shows-sharing-titlebar-button.m
+- (BOOL) showsWindowSharingTitlebarButton {
+    return NO;
 }
 
 - (void) _setVisible: (BOOL) visible {
@@ -5043,13 +5441,16 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
             setWindowBorderType: NSWindowSheetBorderType];
 
     [self _setSheetOrigin];
-    NSRect sheetFrame = [sheet frame];
+    NSSize initialSheetSize = [sheet frame].size;
 
     NSArray *sheetAppearance = [sheet _willChangeViewAppearanceForVisible: YES];
     NS_EXTRA(NSWindow, sheet)->_isVisible = YES;
     [sheet _updateOcclusionState];
     [NSViewController _didPerformAppearanceTransitions: sheetAppearance];
     [sheet display];
+    if (!NSEqualSizes([sheet frame].size, initialSheetSize))
+        [self _setSheetOrigin];
+    NSRect sheetFrame = [sheet frame];
     [[sheet platformWindow] sheetOrderFrontFromFrame: sheetFrame
                                          aboveWindow: [self platformWindow]];
     [sheet makeKeyWindow];
@@ -5204,7 +5605,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) platformWindowExposed: (CGWindow *) window inRect: (NSRect) rect {
     NSValue *nsrect = [NSValue valueWithRect: rect];
-    NSDictionary *userInfo = @{@"NSExposedRect" : nsrect};
+    NSDictionary *userInfo = [NSDictionary dictionaryWithObject: nsrect forKey: @"NSExposedRect"];
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSWindowDidExposeNotification
@@ -5222,13 +5623,22 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     // The same limits the platform window is given (see -_minFrameSize), and the minimum wins over a
     // maximum below it, as in what is sent to the window system. Only a resize is limited: a move
     // reports the size the window has and must not change it (nothing would resize the views).
-    if (didSize) {
+    // A size the window system forces on the window (a maximized window on Wayland) is not limited either: the
+    // window and its views have it, as on macOS when the system sets the frame, and nothing is left unpainted.
+    BOOL forced = [(id) window respondsToSelector: @selector(frameSizeIsForced)] &&
+                  [(id<NSWindowPlatformWindowQueries>) window frameSizeIsForced];
+    if (didSize && !forced && !(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen)) {
+        NSSize originalSize = frame.size;
         NSSize maxSize = [self _maxFrameSize];
         frame.size.width = MIN(NSWidth(frame), maxSize.width);
         frame.size.height = MIN(NSHeight(frame), maxSize.height);
         NSSize minSize = [self _minFrameSize];
         frame.size.width = MAX(NSWidth(frame), minSize.width);
         frame.size.height = MAX(NSHeight(frame), minSize.height);
+        NS_EXTRA(NSWindow, self)->_clampedPlatformFrameSize =
+                NSEqualSizes(originalSize, frame.size) ? NSZeroSize : originalSize;
+    } else if (didSize) {
+        NS_EXTRA(NSWindow, self)->_clampedPlatformFrameSize = NSZeroSize;
     }
 
     // We don't want the miniaturized frame.
@@ -5245,6 +5655,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [NS_EXTRA(NSWindow, self)->_drawers makeObjectsPerformSelector: @selector(parentWindowDidChangeFrame:)
                               withObject: self];
 
+    // A change of size is reported as a resize alone, also when the origin moved with it, and a change of origin as a
+    // move (black-box observation of the notifications on macOS 10.14.4 and 26.7.3, also when entering and leaving
+    // full screen); a window that is miniaturized still reports a move.
     if (didSize) {
         // Don't redraw everything unless we really have to.
         [_backgroundView setFrameSize: _frame.size];
@@ -5258,6 +5671,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         } else if (NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending) {
             NS_EXTRA(NSWindow, self)->_fullScreenUpdatePending = NO;
             [self _updateOpenGLContextsForFullScreenChange];
+            [self _postPendingFullScreenNotification];
         }
     } else {
         [self saveFrameUsingName: _autosaveFrameName];
@@ -5646,9 +6060,9 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     //  duplication vs. NSDocument, but oh well..
     if (NS_EXTRA(NSWindow, self)->_undoManager == nil) {
         NS_EXTRA(NSWindow, self)->_undoManager = [[NSUndoManager alloc] init];
-        [NS_EXTRA(NSWindow, self)->_undoManager setRunLoopModes: @[
+        [NS_EXTRA(NSWindow, self)->_undoManager setRunLoopModes: [NSArray arrayWithObjects:
             NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
-            NSEventTrackingRunLoopMode
+            NSEventTrackingRunLoopMode, nil
         ]];
     }
 
@@ -5691,6 +6105,31 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) dirtyRect: (NSRect) rect {
     [[self platformWindow] dirtyRect: rect];
+}
+
+// The native subwindows of the views in the tree below view, in the order the views are drawn: the lowest first.
+static void collectSubWindows(NSView *view, NSMutableArray *subwindows) {
+    // A layer-backed OpenGL view has both: its own layer is drawn behind the surface of its context.
+    CGSubWindow *subwindow = [view _layerContextSubWindow];
+    if (subwindow != nil)
+        [subwindows addObject: subwindow];
+    if ([view respondsToSelector: @selector(openGLContext)]) {
+        subwindow = [[(NSOpenGLView *) view openGLContext] _presentationSubwindow];
+        if (subwindow != nil)
+            [subwindows addObject: subwindow];
+    }
+    for (NSView *child in [view subviews])
+        collectSubWindows(child, subwindows);
+}
+
+- (void) _restackSubWindows {
+    NSMutableArray *subwindows = [NSMutableArray array];
+    NSView *root = [self _backgroundView] ?: [self contentView];
+
+    if (root == nil)
+        return;
+    collectSubWindows(root, subwindows);
+    [[self platformWindow] orderSubWindows: subwindows];
 }
 
 - (CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame {
@@ -5967,6 +6406,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     return [self convertRectFromBacking: (NSRect){NSZeroPoint, size}].size;
 }
 
+#if __BLOCKS__
 - (void) beginSheet: (NSWindow *) sheet
         completionHandler: (void (^)(NSInteger returnCode)) handler
 {
@@ -5983,6 +6423,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
             didEndSelector: @selector(sheetDidEnd:returnCode:contextInfo:)
                contextInfo: NULL];
 }
+#endif /* __BLOCKS__ */
 
 - (void) endSheet: (NSWindow *) sheet {
     [NSApp endSheet: sheet];
@@ -6024,7 +6465,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
                 (_createPlatformWindowOnMainThread)
                                withObject: nil
                             waitUntilDone: YES
-                                    modes: @[ NSDefaultRunLoopMode ]];
+                                    modes: [NSArray arrayWithObject: NSDefaultRunLoopMode]];
     }
 
     return _platformWindow;
@@ -6094,11 +6535,13 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     return sheet != nil ? [NSArray arrayWithObject: sheet] : [NSArray array];
 }
 
+#if __BLOCKS__
 - (void) beginCriticalSheet: (NSWindow *) sheetWindow
           completionHandler: (void (^)(NSModalResponse returnCode)) handler
 {
     [self beginSheet: sheetWindow completionHandler: handler];
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) canRepresentDisplayGamut: (NSDisplayGamut) displayGamut {
     return displayGamut == NSDisplayGamutSRGB;
@@ -6145,6 +6588,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     // No tab overview to show or hide.
 }
 
+#if __BLOCKS__
 - (void) trackEventsMatchingMask: (NSEventMask) mask
                          timeout: (NSTimeInterval) timeout
                             mode: (NSRunLoopMode) mode
@@ -6165,6 +6609,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
         trackingHandler(event, &stop);
     }
 }
+#endif /* __BLOCKS__ */
 
 @end
 
@@ -6221,12 +6666,12 @@ static char windowContentLayoutGuideKey;
         if (NSClassFromString(@"NSISEngine") == Nil ||
             ([state->_guide respondsToSelector: @selector(nsli_layoutEngine)] &&
              [host respondsToSelector: @selector(nsli_layoutEngine)])) {
-            state->_constraints = [@[
+            state->_constraints = [[NSArray arrayWithObjects:
                 [[state->_guide leadingAnchor] constraintEqualToAnchor: [host leadingAnchor]],
                 [[state->_guide trailingAnchor] constraintEqualToAnchor: [host trailingAnchor]],
                 [[state->_guide topAnchor] constraintEqualToAnchor: [host topAnchor]],
                 [[state->_guide bottomAnchor] constraintEqualToAnchor: [host bottomAnchor]],
-            ] retain];
+            nil] retain];
             [NSLayoutConstraint activateConstraints: state->_constraints];
         }
     }
@@ -6238,3 +6683,17 @@ static char windowContentLayoutGuideKey;
 @end
 
 NSString * const NSBackingPropertyOldColorSpaceKey = @"NSBackingPropertyOldColorSpaceKey";
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSTabBarDraggedTransparentTabFillColor = @"_NSTabBarDraggedTransparentTabFillColor";
+NSString *const _NSTabBarInactiveTabHoverColor = @"_NSTabBarInactiveTabHoverColor";
+NSString *const _NSTabBarInactiveTabMouseDownEndColor = @"_NSTabBarInactiveTabMouseDownEndColor";
+NSString *const _NSTabBarOpaqueBorderColor = @"_NSTabBarOpaqueBorderColor";
+NSString *const _NSTabBarSemitransparentBottomBorderColor = @"_NSTabBarSemitransparentBottomBorderColor";
+NSString *const _NSTabBarSemitransparentDividerColor = @"_NSTabBarSemitransparentDividerColor";
+NSString *const _NSTabBarTabFillColorActiveWindow = @"_NSTabBarTabFillColorActiveWindow";
+NSString *const _NSTabBarTabPickerThumbnailBackgroundColor = @"_NSTabBarTabPickerThumbnailBackgroundColor";
+NSString *const _NSWindowDidBecomeVisible = @"_NSWindowDidBecomeVisible";
+NSString *const _NSWindowDidChangeWindowNumber = @"_NSWindowDidChangeWindowNumber";
+NSString *const NSWindowDidOrderOffScreenAndFinishAnimatingNotification = @"NSWindowDidOrderOffScreenAndFinishAnimatingNotification";
+NSString *const NSWindowDidOrderOnScreenAndFinishAnimatingNotification = @"NSWindowDidOrderOnScreenAndFinishAnimatingNotification";

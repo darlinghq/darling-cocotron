@@ -18,12 +18,19 @@ static int failures;
 @implementation AppSpecificView
 @end
 
-// Stands in for NSCustomView in an archive; the constraint it owns has the view itself as item.
-@interface CustomViewStandIn : NSObject <NSCoding>
+// Stands in for NSCustomView in an archive; the constraint it owns has the view itself as item. It is a
+// view, as a constraint relates views and layout guides (+constraintWithItem:... raises for anything else).
+@interface CustomViewStandIn : NSView <NSCoding> {
+    // Declared: the 32-bit runtime does not synthesize instance variables.
+    NSString *_viewClassName;
+    BOOL _withLayoutState;
+}
 @property(copy) NSString *viewClassName;
 @property BOOL withLayoutState;
 @end
 @implementation CustomViewStandIn
+@synthesize viewClassName = _viewClassName;
+@synthesize withLayoutState = _withLayoutState;
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:self.viewClassName forKey:@"NSClassName"];
     [coder encodeRect:NSMakeRect(1, 2, 30, 40) forKey:@"NSFrame"];
@@ -38,7 +45,7 @@ static int failures;
             toItem:nil attribute:NSLayoutAttributeNotAnAttribute multiplier:1 constant:460];
     [coder encodeObject:@[width] forKey:@"NSViewConstraints"];
 }
-- (id)initWithCoder:(NSCoder *)coder { return [super init]; }
+- (id)initWithCoder:(NSCoder *)coder { return [super initWithFrame:NSZeroRect]; }
 @end
 
 static id decodeCustomView(NSString *className, BOOL withLayoutState) {

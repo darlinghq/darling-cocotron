@@ -156,6 +156,7 @@ typedef void (*O2ContextShowGlyphsFunction)(O2ContextRef, SEL, const O2Glyph *,
 
 - (void) beginTransparencyLayerWithInfo: (NSDictionary *) unused;
 - (void) endTransparencyLayer;
+- (BOOL) hasOpenTransparencyLayer;
 
 O2ColorRef O2ContextStrokeColor(O2ContextRef self);
 O2ColorRef O2ContextFillColor(O2ContextRef self);
@@ -261,6 +262,7 @@ void O2ContextReplacePathWithStrokedPath(O2ContextRef self);
 
 void O2ContextSaveGState(O2ContextRef self);
 void O2ContextRestoreGState(O2ContextRef self);
+void O2ContextResetState(O2ContextRef self);
 
 O2AffineTransform
 O2ContextGetUserSpaceToDeviceSpaceTransform(O2ContextRef self);

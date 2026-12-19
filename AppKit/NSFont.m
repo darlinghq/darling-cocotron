@@ -30,11 +30,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2Font.h>
 #import <CoreText/KTFont.h>
+#import <AppKit/NSPrivateConstants.h>
+#import <CoreText/CTFontSPI.h>
 
 NSNotificationName NSFontSetChangedNotification =
         @"NSFontSetChangedNotification";
 NSNotificationName NSAntialiasThresholdChangedNotification =
         @"NSAntialiasThresholdChangedNotification";
+
+// Intel macOS uses the same 11-point semibold system font for sidebar
+// group labels across the ordinary sidebar row sizes.
+FOUNDATION_EXPORT NSFont *NSSidebarGroupRowFont(void) {
+    return [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
+}
 
 FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,
                                           NSUInteger length, BOOL lossy,
@@ -358,6 +366,7 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 
 + (NSFont *) monospacedSystemFontOfSize: (CGFloat) size
                                  weight: (NSFontWeight) weight {
+    size = sizeOrDefault(size, [self systemFontSize]);
     NSFont *font = [self userFixedPitchFontOfSize: size];
     if (font == nil || fabs(weight - NSFontWeightRegular) < 1e-6)
         return font;
@@ -378,6 +387,41 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     // No tabular-figures variant available; the proportional system font is
     // the closest faithful stand-in.
     return [self systemFontOfSize: size weight: weight];
+}
+
++ (NSFont *) preferredFontForTextStyle: (NSFontTextStyle) style
+                               options: (NSDictionary<NSFontTextStyleOptionKey, id> *) options {
+    (void) options;
+    CGFloat size = 0;
+    NSFontWeight weight = NSFontWeightRegular;
+
+    if (style != nil) {
+        size = CTFontDescriptorGetTextStyleSize((CFStringRef) style, NULL,
+                                                kCTFontTextStylePlatformMac, &weight, NULL);
+        // CoreText's text-style table does not include Callout; macOS HIG defines it as 12pt regular.
+        if (size <= 0 && [style isKindOfClass: [NSString class]] &&
+            [style isEqualToString: NSFontTextStyleCallout]) {
+            size = 12.0;
+            weight = NSFontWeightRegular;
+        }
+    }
+    if (size <= 0) {
+        // A nil or unknown style: 12 points regular (macOS 26.7.3, black box; not systemFontSize, which is 13).
+        size = 12.0;
+        weight = NSFontWeightRegular;
+    }
+    return [self systemFontOfSize: size weight: weight];
+}
+
+// GUESS, not in the public documentation: a private class method an app was seen to send; the signature is unverified.
+// Answered as the style's preferred font with the traits added to the ones it has, or that font if no such face exists.
++ (NSFont *) preferredFontForTextStyle: (NSFontTextStyle) style
+                  addingSymbolicTraits: (NSFontSymbolicTraits) traits {
+    NSFont *font = [self preferredFontForTextStyle: style options: nil];
+    NSFontDescriptor *descriptor = [[font fontDescriptor]
+            fontDescriptorWithSymbolicTraits: [[font fontDescriptor] symbolicTraits] | traits];
+    NSFont *result = [NSFont fontWithDescriptor: descriptor size: [font pointSize]];
+    return result != nil ? result : font;
 }
 
 // The title bar font is the window title UI font: regular, 13 points by default
@@ -554,15 +598,16 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     return realFont;
 }
 
-- initWithName: (NSString *) name size: (CGFloat) size {
+- (id) _initWithName: (NSString *) name
+                size: (CGFloat) size
+              matrix: (const CGFloat *) matrix
+            ctMatrix: (CGAffineTransform *) ctMatrix
+              cached: (BOOL) cached
+{
     _name = [name copy];
     _pointSize = size;
-    NS_EXTRA(NSFont, self)->_matrix[0] = _pointSize;
-    NS_EXTRA(NSFont, self)->_matrix[1] = 0;
-    NS_EXTRA(NSFont, self)->_matrix[2] = 0;
-    NS_EXTRA(NSFont, self)->_matrix[3] = _pointSize;
-    NS_EXTRA(NSFont, self)->_matrix[4] = 0;
-    NS_EXTRA(NSFont, self)->_matrix[5] = 0;
+    for (NSInteger i = 0; i < 6; i++)
+        NS_EXTRA(NSFont, self)->_matrix[i] = matrix[i];
 
     if ([_name isEqualToString: @"Symbol"])
         NS_EXTRA(NSFont, self)->_encoding = NSSymbolStringEncoding;
@@ -572,8 +617,9 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     NS_EXTRA(NSFont, self)->_cgFont = CGFontCreateWithFontName((CFStringRef) _name);
     if (NS_EXTRA(NSFont, self)->_cgFont) {
         NS_EXTRA(NSFont, self)->_ctFont = CTFontCreateWithGraphicsFont(
-                NS_EXTRA(NSFont, self)->_cgFont, _pointSize, NULL, NULL);
-        [[self class] addFontToCache: self];
+                NS_EXTRA(NSFont, self)->_cgFont, _pointSize, ctMatrix, NULL);
+        if (cached)
+            [[self class] addFontToCache: self];
         O2FontLog(@"name: %@ _cgFont: %@ _ctFont: %@", name, NS_EXTRA(NSFont, self)->_cgFont,
                   NS_EXTRA(NSFont, self)->_ctFont);
     } else {
@@ -581,6 +627,32 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
         self = nil;
     }
     return self;
+}
+
+- (id) initWithName: (NSString *) name size: (CGFloat) size {
+    const CGFloat matrix[6] = { size, 0, 0, size, 0, 0 };
+    return [self _initWithName: name size: size matrix: matrix ctMatrix: NULL cached: YES];
+}
+
+// The point size of a font made from a matrix is its vertical scale, matrix[3],
+// and the translation part of the matrix is not kept (observed on macOS 10.14.4
+// and 26.7.3; test: tests/appkit-font-matrix-and-monospaced-size.m).
+- (id) initWithName: (NSString *) name matrix: (const CGFloat *) matrix {
+    CGFloat stored[6] = { matrix[0], matrix[1], matrix[2], matrix[3], 0, 0 };
+    CGFloat size = matrix[3];
+    // CoreText applies the transform on top of the size, so hand it the
+    // matrix relative to the size.
+    CGAffineTransform ctMatrix = CGAffineTransformIdentity;
+    BOOL scaled = isfinite(size) && size != 0 && isfinite(matrix[0]) &&
+                  isfinite(matrix[1]) && isfinite(matrix[2]);
+    if (scaled)
+        ctMatrix = CGAffineTransformMake(matrix[0] / size, matrix[1] / size,
+                                         matrix[2] / size, 1, 0, 0);
+    return [self _initWithName: name
+                          size: size
+                        matrix: stored
+                      ctMatrix: scaled ? &ctMatrix : NULL
+                        cached: NO];
 }
 
 - (void) dealloc {
@@ -597,16 +669,19 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     [super dealloc];
 }
 
-// A size of 0 or less asks for the default size, 12 points (as on macOS
-// 10.14.4 and 26.7.3). Test: tests/appkit-font-default-size.m
+// A size of 0 or less asks for the default size, 12 points (as on macOS 10.14.4
+// and 26.7.3). Test: tests/appkit-font-default-size.m
+//
+// QUIRK: a nil name gives nil and does not raise. The documentation does not say
+// what a nil name does. Evidence: black-box observation on macOS 10.14.4 and
+// 26.7.3 (tier 2), for every size. Test: tests/appkit-font-nil-name.m
 + (NSFont *) fontWithName: (NSString *) name size: (CGFloat) size {
     NSFont *result;
 
-    size = sizeOrDefault(size, 12.0);
-
     if (name == nil)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"-[%@ %s] name==nil", self, sel_getName(_cmd)];
+        return nil;
+
+    size = sizeOrDefault(size, 12.0);
 
     // Name can be PS name or a display name - internally we want a PS name -
     // that's what Cocoa is doing
@@ -622,7 +697,18 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 }
 
 + (NSFont *) fontWithName: (NSString *) name matrix: (const CGFloat *) matrix {
-    return [self fontWithName: name size: matrix[0]];
+    static const CGFloat identity[6] = { 1, 0, 0, 1, 0, 0 };
+
+    // A nil name gives nil, not an exception (macOS 10.14.4 and 26.7.3).
+    if (name == nil)
+        return nil;
+
+    const CGFloat *m = (matrix != NULL) ? matrix : identity;
+    if (m[3] > 0 && m[0] == m[3] && m[1] == 0 && m[2] == 0)
+        return [self fontWithName: name size: m[3]];
+
+    name = [O2Font postscriptNameForFontName: name];
+    return [[[NSFont alloc] initWithName: name matrix: m] autorelease];
 }
 
 // A size of 0 or less asks for the descriptor's size, and for the default
@@ -652,6 +738,41 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 {
     NSUnimplementedMethod();
     return 0;
+}
+
+- (NSFont *) fontWithSize: (CGFloat) fontSize {
+    BOOL requestedPositive = (fontSize > 0);
+    CGFloat targetSize = requestedPositive ? fontSize : _pointSize;
+    BOOL sameSize = !requestedPositive || targetSize == _pointSize;
+    if (!NS_EXTRA(NSFont, self)->_isScreenFont && sameSize)
+        return self;
+
+    CTFontRef ctFont = NS_EXTRA(NSFont, self)->_ctFont;
+    if (ctFont != NULL) {
+        CTFontRef source = ctFont;
+        CTFontRef copied = NULL;
+        if (!sameSize) {
+            copied = CTFontCreateCopyWithAttributes(ctFont, targetSize, &CGAffineTransformIdentity, NULL);
+            if (copied != NULL)
+                source = copied;
+        }
+        NSFont *result = [NSFont _fontWithCoreTextFont: source
+                                                  name: _name
+                                              encoding: NS_EXTRA(NSFont, self)->_encoding];
+        if (copied != NULL)
+            CFRelease(copied);
+        if (result != nil) {
+            if (sameSize) {
+                result->_pointSize = _pointSize;
+                memcpy(NS_EXTRA(NSFont, result)->_matrix, NS_EXTRA(NSFont, self)->_matrix,
+                       sizeof(NS_EXTRA(NSFont, self)->_matrix));
+            }
+            return result;
+        }
+    }
+
+    NSFont *result = [NSFont fontWithName: _name size: targetSize];
+    return result != nil ? result : self;
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -727,24 +848,28 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 - (NSDictionary *) _fontTraitsAsDictionary {
     NSMutableDictionary *traitsDictionary =
             [NSMutableDictionary dictionaryWithCapacity: 4];
-    NSFontFamily *family =
-            [NSFontFamily fontFamilyWithTypefaceName: [self fontName]];
-    NSFontTypeface *typeface = [family typefaceWithName: [self fontName]];
-    NSFontTraitMask symbolicTraits = [typeface traits];
-    [traitsDictionary setObject: [NSNumber numberWithInt: symbolicTraits]
-                         forKey: NSFontSymbolicTrait];
-    // The weight trait is on CoreText's scale (-1 to 1, 0 for a regular face),
-    // as CoreText gives it for the font, not NSFontManager's 0 to 15.
+    // Both symbolic (NSFontSymbolicTraits / CTFontSymbolicTraits, not
+    // NSFontTraitMask) and weight (-1 to 1, not NSFontManager's 0 to 15) come
+    // from CoreText.
     CTFontRef coreTextFont = [self _coreTextFont];
     NSDictionary *coreTextTraits = coreTextFont != NULL
             ? [(NSDictionary *) CTFontCopyTraits(coreTextFont) autorelease]
             : nil;
+    NSNumber *symbolic =
+            [coreTextTraits objectForKey: (NSString *) kCTFontSymbolicTrait];
+    [traitsDictionary
+            setObject: symbolic ? symbolic : [NSNumber numberWithUnsignedInt: 0]
+               forKey: NSFontSymbolicTrait];
     NSNumber *weight = [coreTextTraits objectForKey: (NSString *) kCTFontWeightTrait];
     [traitsDictionary setObject: weight ? weight : [NSNumber numberWithDouble: 0]
                          forKey: NSFontWeightTrait];
-    //	[traitsDictionary setObject: [NSNumber numberWithInt: ??] forKey:
-    // NSFontWidthTrait]; // not sure what's put here
-    [traitsDictionary setObject: [NSNumber numberWithDouble: [self italicAngle]]
+    NSNumber *width =
+            [coreTextTraits objectForKey: (NSString *) kCTFontWidthTrait];
+    [traitsDictionary setObject: width ? width : [NSNumber numberWithDouble: 0]
+                         forKey: NSFontWidthTrait];
+    NSNumber *slant =
+            [coreTextTraits objectForKey: (NSString *) kCTFontSlantTrait];
+    [traitsDictionary setObject: slant ? slant : [NSNumber numberWithDouble: 0]
                          forKey: NSFontSlantTrait];
     return traitsDictionary;
 }
@@ -752,26 +877,23 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
 - (NSFontDescriptor *) fontDescriptor {
 
     NSFontFamily *fontFamily =
-            [NSFontFamily fontFamilyWithName: [self familyName]];
+            [NSFontFamily fontFamilyForFontName: [self fontName]];
     NSFontTypeface *typeface = [fontFamily typefaceWithName: [self fontName]];
+    NSString *faceName = [typeface traitName];
 
-    NSDictionary *attributes = [NSDictionary
+    NSMutableDictionary *attributes = [NSMutableDictionary
             dictionaryWithObjectsAndKeys:
                     [self fontName], NSFontNameAttribute, [self familyName],
                     NSFontFamilyAttribute,
                     [NSNumber numberWithDouble: [self pointSize]],
                     NSFontSizeAttribute,
-                    //								[self
-                    // matrix], NSFontMatrixAttribute,
-                    //// currently returns nil
-                    // [self coveredCharacterSet], NSFontCharacterSetAttribute,
-                    // // currently returns nil
                     [self _fontTraitsAsDictionary], NSFontTraitsAttribute,
-                    [typeface traitName], NSFontFaceAttribute,
                     [NSNumber
                             numberWithDouble: [self maximumAdvancement].width],
                     NSFontFixedAdvanceAttribute, [self displayName],
                     NSFontVisibleNameAttribute, nil];
+    if (faceName != nil)
+        [attributes setObject: faceName forKey: NSFontFaceAttribute];
 
     NSFontDescriptor *descriptor =
             [NSFontDescriptor fontDescriptorWithFontAttributes: attributes];
@@ -1148,20 +1270,27 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 // descriptor (features, variations) it was made with.
 @implementation NSFont (CoreTextFonts)
 
-+ (NSFont *) _fontWithCoreTextFont: (CTFontRef) ctFont {
++ (NSFont *) _fontWithCoreTextFont: (CTFontRef) ctFont
+                              name: (NSString *) name
+                          encoding: (NSStringEncoding) encoding
+{
     CGFontRef cgFont = CTFontCopyGraphicsFont(ctFont, NULL);
     if (cgFont == NULL)
         return nil;
     // Not entered in the font cache, like the screen fonts.
     NSFont *font = [[self alloc] init];
-    font->_name = (NSString *) CTFontCopyPostScriptName(ctFont);
+    font->_name = (name != nil) ? [name copy] : (NSString *) CTFontCopyPostScriptName(ctFont);
     font->_pointSize = CTFontGetSize(ctFont);
     NS_EXTRA(NSFont, font)->_matrix[0] = font->_pointSize;
     NS_EXTRA(NSFont, font)->_matrix[3] = font->_pointSize;
-    NS_EXTRA(NSFont, font)->_encoding = NSUnicodeStringEncoding;
+    NS_EXTRA(NSFont, font)->_encoding = encoding;
     NS_EXTRA(NSFont, font)->_cgFont = cgFont;
     NS_EXTRA(NSFont, font)->_ctFont = (CTFontRef) [(id) ctFont retain];
     return [font autorelease];
+}
+
++ (NSFont *) _fontWithCoreTextFont: (CTFontRef) ctFont {
+    return [self _fontWithCoreTextFont: ctFont name: nil encoding: NSUnicodeStringEncoding];
 }
 
 @end
@@ -1199,3 +1328,7 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 
 @end
 #endif
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSFontSystemDesignDefault = @"NSCTFontUIFontDesignDefault";
+NSString *const NSFontSystemDesignTrait = @"NSCTFontUIFontDesignTrait";

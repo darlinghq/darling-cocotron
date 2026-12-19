@@ -13,6 +13,7 @@
 #import <Cocoa/Cocoa.h>
 #import <CoreData/CoreData.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void)
 {
@@ -37,6 +38,15 @@ int main(void)
 		NSManagedObjectModel *model = [[[NSManagedObjectModel alloc] init] autorelease];
 		if (model == nil || NSSQLiteStoreType == nil) {
 			printf("FAIL: NSManagedObjectModel or NSSQLiteStoreType from CoreData\n");
+			failures++;
+		}
+
+		// Cocoa's own exports, the only symbols its SDK stub declares
+		extern const double CocoaVersionNumber;
+		extern const unsigned char CocoaVersionString[37];
+		if (CocoaVersionNumber != 24.0 || strlen((const char *) CocoaVersionString) != 36
+			|| strcmp((const char *) CocoaVersionString, "@(#)PROGRAM:Cocoa  PROJECT:Cocoa-24\n") != 0) {
+			printf("FAIL: CocoaVersionNumber or CocoaVersionString\n");
 			failures++;
 		}
 

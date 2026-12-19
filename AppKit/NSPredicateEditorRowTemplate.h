@@ -7,7 +7,8 @@
 @class NSArray, NSView;
 
 @interface NSPredicateEditorRowTemplate : NSObject <NSCoding, NSCopying> {
-    NS_LEGACY_IVAR_PAD(_NSPredicateEditorRowTemplateReserved, 32)
+    // 36 bytes in all on the legacy ABI: isa, 28 reserved, 4 for the extras pointer
+    NS_LEGACY_IVAR_PAD(_NSPredicateEditorRowTemplateReserved, 28)
     NS_EXTRA_IVARS_BEGIN(NSPredicateEditorRowTemplate)
     NSArray *_leftExpressions;
     NSArray *_rightExpressions;

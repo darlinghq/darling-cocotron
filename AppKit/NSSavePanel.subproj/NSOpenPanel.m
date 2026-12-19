@@ -107,12 +107,12 @@ static NSOpenPanel *_newPanel = nil;
 }
 
 - (void) _setFilename: (NSString *) filename {
-    [self _setAcceptedPaths: [filename length] > 0 ? @[ filename ] : @[]];
+    [self _setAcceptedPaths: [filename length] > 0 ? [NSArray arrayWithObject: filename] : [NSArray array]];
 }
 
 - (void) _setAcceptedPaths: (NSArray *) paths {
     if (!_allowsMultipleSelection && [paths count] > 1)
-        paths = @[ [paths firstObject] ];
+        paths = [NSArray arrayWithObject: [paths firstObject]];
     @synchronized(self) {
         NSArray *copy = [paths copy];
         [_filenames release];

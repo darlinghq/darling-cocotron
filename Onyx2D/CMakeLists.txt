@@ -77,7 +77,6 @@ set(Onyx2D_sources
 	O2GlyphStencil.m
 	O2GraphicsState.m
 	O2ImageDecoder_JPEG_libjpeg.m
-	O2ImageDecoder_JPEG_stb.m
 	O2ImageDecoder.m
 	O2ImageDestination.m
 	O2Image.m
@@ -197,7 +196,7 @@ if (DARLING_PPC)
 			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
 			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
 		OUTPUT_NAME Onyx2D
-		INSTALL_NAME /System/Library/Frameworks/Onyx2D.framework/Versions/A/Onyx2D
+		INSTALL_NAME /System/Library/PrivateFrameworks/Onyx2D.framework/Versions/A/Onyx2D
 		LIBRARIES system launch system_notify system_asl system_dnssd system_kernel system_c system_malloc
 			system_pthread platform system_dyld compiler_rt macho keymgr unwind system_m system_blocks system_info
 			system_coreservices CoreFoundation objc Foundation z ColorSync

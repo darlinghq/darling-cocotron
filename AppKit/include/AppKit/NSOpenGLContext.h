@@ -40,16 +40,15 @@ typedef NS_ENUM(NSInteger, NSOpenGLContextParameter) {
     NSOpenGLContextParameterStateValidation = 301,
 };
 
-// Names used before the modern spellings; plain constants, so Swift does not see them.
-enum {
-    NSOpenGLCPSwapRectangle = NSOpenGLContextParameterSwapRectangle,
-    NSOpenGLCPSwapRectangleEnable = NSOpenGLContextParameterSwapRectangleEnable,
-    NSOpenGLCPRasterizationEnable = NSOpenGLContextParameterRasterizationEnable,
-    NSOpenGLCPSwapInterval = NSOpenGLContextParameterSwapInterval,
-    NSOpenGLCPSurfaceOrder = NSOpenGLContextParameterSurfaceOrder,
-    NSOpenGLCPSurfaceOpacity = NSOpenGLContextParameterSurfaceOpacity,
-    NSOpenGLCPStateValidation = NSOpenGLContextParameterStateValidation,
-};
+// Names used before the modern spellings. They are constants of the parameter type (not members of an
+// unnamed enum), so that they can be passed where an NSOpenGLContextParameter is expected in C++ as well.
+static const NSOpenGLContextParameter NSOpenGLCPSwapRectangle = NSOpenGLContextParameterSwapRectangle;
+static const NSOpenGLContextParameter NSOpenGLCPSwapRectangleEnable = NSOpenGLContextParameterSwapRectangleEnable;
+static const NSOpenGLContextParameter NSOpenGLCPRasterizationEnable = NSOpenGLContextParameterRasterizationEnable;
+static const NSOpenGLContextParameter NSOpenGLCPSwapInterval = NSOpenGLContextParameterSwapInterval;
+static const NSOpenGLContextParameter NSOpenGLCPSurfaceOrder = NSOpenGLContextParameterSurfaceOrder;
+static const NSOpenGLContextParameter NSOpenGLCPSurfaceOpacity = NSOpenGLContextParameterSurfaceOpacity;
+static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContextParameterStateValidation;
 
 #define _NS_SIDE_NSOpenGLContext 0, 1,
 // Legacy ObjC ABI (i386): instance size must stay 0xc, Apple's; the ivars

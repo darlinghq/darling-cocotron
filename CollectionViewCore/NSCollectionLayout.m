@@ -329,7 +329,7 @@ enum {
 @implementation NSCollectionLayoutItem
 
 + (instancetype) itemWithLayoutSize: (NSCollectionLayoutSize *) layoutSize {
-    return [self itemWithLayoutSize: layoutSize supplementaryItems: @[]];
+    return [self itemWithLayoutSize: layoutSize supplementaryItems: [NSArray array]];
 }
 
 + (instancetype) itemWithLayoutSize: (NSCollectionLayoutSize *) layoutSize
@@ -660,6 +660,7 @@ enum {
     return group;
 }
 
+#if __BLOCKS__
 // QUIRK: a custom group has no subitems (an empty array, not nil), keeps the provider without calling it at creation
 // (it is called only while laying out), and has a zero fixed inter item spacing like any group. A nil layout size raises NSInternalInconsistencyException (checked first), and so does a nil provider.
 // Not documented. Evidence: black-box observation on macOS 26.7.3 and 27.0.1 arm64 (tier 2). Test:
@@ -671,11 +672,12 @@ enum {
     if (itemProvider == nil)
         [NSException raise: NSInternalInconsistencyException format: @"At least 1 subitem is required for a group"];
 
-    NSCollectionLayoutGroup *group = [self _groupWithLayoutSize: layoutSize subitems: @[] vertical: NO checked: NO];
+    NSCollectionLayoutGroup *group = [self _groupWithLayoutSize: layoutSize subitems: [NSArray array] vertical: NO checked: NO];
 
     group->_itemProvider = [itemProvider copy];
     return group;
 }
+#endif /* __BLOCKS__ */
 
 // QUIRK: a repeating group (a subitem and a count) holds one copy of the subitem, not count of them, and the copy's
 // size along the group's direction (the width of a horizontal group, the height of a vertical one) becomes the
@@ -702,7 +704,7 @@ enum {
                                        : [NSCollectionLayoutSize sizeWithWidthDimension: share
                                                                          heightDimension: [size heightDimension]]];
 
-    NSCollectionLayoutGroup *group = [self _groupWithLayoutSize: layoutSize subitems: @[repeated] vertical: vertical checked: YES];
+    NSCollectionLayoutGroup *group = [self _groupWithLayoutSize: layoutSize subitems: [NSArray arrayWithObject: repeated] vertical: vertical checked: YES];
 
     group->_count = count;
     return group;
@@ -830,8 +832,8 @@ enum {
     NSCollectionLayoutSection *section = [[[self alloc] init] autorelease];
 
     section->_group = [group retain];
-    section->_boundarySupplementaryItems = [@[] retain];
-    section->_decorationItems = [@[] retain];
+    section->_boundarySupplementaryItems = [[NSArray alloc] init];
+    section->_decorationItems = [[NSArray alloc] init];
     // The default is YES (observed on macOS 26.7.3 and 27.0.1; tests/appkit-collection-layout-group-section.m).
     section->_supplementariesFollowContentInsets = YES;
     return section;
@@ -889,7 +891,7 @@ enum {
 // documented. Evidence: black-box observation on macOS 26.7.3 and 27.0.1 (tier 2).
 // Test: tests/appkit-collection-layout-group-section.m ("quirk: nil on a section").
 - (void) setDecorationItems: (NSArray<NSCollectionLayoutDecorationItem *> *) items {
-    items = [(items ? items : @[]) copy];
+    items = items ? [items copy] : [[NSArray alloc] init];
     [_decorationItems release];
     _decorationItems = items;
 }
@@ -902,6 +904,7 @@ enum {
     _orthogonalScrollingBehavior = behavior;
 }
 
+#if __BLOCKS__
 - (NSCollectionLayoutSectionVisibleItemsInvalidationHandler) visibleItemsInvalidationHandler {
     return _visibleItemsInvalidationHandler;
 }
@@ -911,6 +914,7 @@ enum {
     [_visibleItemsInvalidationHandler release];
     _visibleItemsInvalidationHandler = handler;
 }
+#endif /* __BLOCKS__ */
 
 - (BOOL) isEqual: (id) object {
     if (object == self)

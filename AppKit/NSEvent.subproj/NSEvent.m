@@ -36,6 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <HIToolbox/CarbonEventsCore.h>
 #import <Foundation/NSRaise.h>
 
+#if __BLOCKS__
 // The object +addLocalMonitorForEventsMatchingMask:handler: returns.
 @interface NSLocalEventMonitor : NSObject {
 @public
@@ -71,6 +72,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 @end
+#endif /* __BLOCKS__ */
 
 static NSMutableArray *localEventMonitors = nil;
 static NSMutableArray *globalEventMonitors = nil;
@@ -80,6 +82,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
     if ([localEventMonitors count] == 0)
         return event;
 
+#if __BLOCKS__
     // A handler may add or remove monitors. Added ones see the next event;
     // removed ones are not called again, not even for this one.
     NSArray *monitors = [[localEventMonitors copy] autorelease];
@@ -92,6 +95,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
         if (monitor->_mask & NSEventMaskFromType([event type]))
             event = monitor->_handler(event);
     }
+#endif /* __BLOCKS__ */
     return event;
 }
 
@@ -179,7 +183,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
 }
 
 - (NSArray *) coalescedTouchesForTouch: (id) touch {
-    return @[];
+    return [NSArray array];
 }
 
 // The state queries are CoreGraphics', whose decoders of the window system's input hold it: the location of an
@@ -692,6 +696,7 @@ static NSTimer *_periodicTimer = nil;
     return 0;
 }
 
+#if __BLOCKS__
 + (id) addLocalMonitorForEventsMatchingMask: (NSEventMask) mask
                                     handler: (NSEvent * (^)(NSEvent *event)) block
 {
@@ -731,6 +736,7 @@ static NSTimer *_periodicTimer = nil;
     [globalEventMonitors addObject: monitor];
     return [monitor autorelease];
 }
+#endif /* __BLOCKS__ */
 
 + (void) removeMonitor: (id) eventMonitor {
     // Removing a monitor that is already removed, or nil, does nothing.

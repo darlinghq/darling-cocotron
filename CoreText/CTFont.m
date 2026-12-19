@@ -148,8 +148,8 @@ static CTFontRef fontWithVariationOfAttributes(CTFontRef font, CTFontDescriptorR
 }
 
 static CTFontRef createFont(CGFontRef graphicsFont, CGFloat size) {
-    // A size of 0 means the default size of 12 points.
-    if (size == 0)
+    // A size of 0 or less means the default size of 12 points; NaN is kept.
+    if (size <= 0)
         size = 12;
     return (CTFontRef) [[KTFont alloc] initWithFont: graphicsFont size: size];
 }
@@ -158,6 +158,8 @@ static CTFontRef createFont(CGFontRef graphicsFont, CGFloat size) {
 static char systemUIFontKey;
 // The UI font type (an NSNumber) a font was made for; see CTFontGetUIFontType().
 static char uiFontTypeKey;
+// Records a font made from the legacy regular UI usage descriptor attribute.
+static char regularFontUsageKey;
 
 // Marks a font as made for a UI font type, and as a system UI font when it is one.
 static CTFontRef fontWithUIFontType(CTFontRef font, id uiFontType, bool systemUIFont)
@@ -184,6 +186,9 @@ static CTFontRef fontWithUIFontTypeOfDescriptor(CTFontRef font, CTFontDescriptor
 static CTFontRef fontWithUIFontTypeOfFont(CTFontRef font, CTFontRef original)
 {
     KTFont *object = ktFont(original);
+    if (font != NULL && objc_getAssociatedObject(object, &regularFontUsageKey) != nil)
+        objc_setAssociatedObject(ktFont(font), &regularFontUsageKey, (id) kCFBooleanTrue,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return fontWithUIFontType(font, objc_getAssociatedObject(object, &uiFontTypeKey),
                               objc_getAssociatedObject(object, &systemUIFontKey) != nil);
 }
@@ -404,6 +409,49 @@ static CTFontRef copyBestFontInFamilyWithFallbacks(CTFontRef base, CGFloat size,
 // kCTFontTraitsAttribute, kCTFontCSSWeightAttribute, kCTFontCSSWidthAttribute, and
 // kCTFontStyleNameAttribute. Returns an owned font (or CFRetain(base) when nothing
 // better is needed or found).
+// Reads a trait number that holds a double. CFNumberGetValue() reports a lossy conversion as failure, which a 32-bit CGFloat
+// (a float) makes of nearly every fraction, so the value is read as a double and narrowed.
+static BOOL CFNumberGetValueAsCGFloat(CFNumberRef number, CGFloat *out)
+{
+    double value = 0;
+    if (!CFNumberGetValue(number, kCFNumberDoubleType, &value) || value != value)
+        return NO;
+    *out = (CGFloat) value;
+    return YES;
+}
+
+// QUIRK: asking a family for a slant trait gives its italic face when the requested slant is nearer to the
+// italic face's slant than to zero, so the boundary is half of the italic face's slant trait (Helvetica 0.034,
+// Times 0.045, Menlo 0.031, Verdana 0.037, Avenir 0.023 on both macOS 26.7.3 and 10.14.4, probed with slant
+// requests from 0 to 0.12; black-box observation, evidence tier 2). A family with no slanted face has no
+// boundary of its own; 1.5 degrees on the -angle/180 trait scale stands in. Test: tests/appkit-font-italic-angle.m
+static CGFloat slantThresholdForFamily(CFStringRef family)
+{
+    CGFloat italicSlant = 0;
+    CFArrayRef faces = copyInstalledFaceDescriptorsForFamily(family);
+    for (CFIndex i = 0; faces != NULL && i < CFArrayGetCount(faces); i++) {
+        CTFontDescriptorRef face = (CTFontDescriptorRef) CFArrayGetValueAtIndex(faces, i);
+        CFStringRef faceName = CTFontDescriptorCopyAttribute(face, kCTFontNameAttribute);
+        if (faceName == NULL)
+            continue;
+        CTFontRef candidate = CTFontCreateWithName(faceName, 12, NULL);
+        CFRelease(faceName);
+        if (candidate == NULL)
+            continue;
+        CFDictionaryRef traits = CTFontCopyTraits(candidate);
+        CFNumberRef number = traits != NULL ? (CFNumberRef) CFDictionaryGetValue(traits, kCTFontSlantTrait) : NULL;
+        double value = 0;
+        if (number != NULL && CFNumberGetValue(number, kCFNumberDoubleType, &value) && fabs(value) > italicSlant)
+            italicSlant = fabs(value);
+        if (traits != NULL)
+            CFRelease(traits);
+        CFRelease(candidate);
+    }
+    if (faces != NULL)
+        CFRelease(faces);
+    return italicSlant > 0 ? italicSlant / 2 : 1.5 / 180.0;
+}
+
 static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescriptorRef descriptor,
                                                   CFStringRef explicitFamily, CGFloat size,
                                                   const CGAffineTransform *matrix, BOOL hadExplicitName)
@@ -448,19 +496,17 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
         }
         num = CFDictionaryGetValue(traits, kCTFontWeightTrait);
         if (num != NULL && CFGetTypeID(num) == CFNumberGetTypeID()) {
-            if (CFNumberGetValue(num, kCFNumberCGFloatType, &weight) && weight == weight)
+            if (CFNumberGetValueAsCGFloat(num, &weight))
                 hasWeight = YES;
         }
         num = CFDictionaryGetValue(traits, kCTFontSlantTrait);
         if (num != NULL && CFGetTypeID(num) == CFNumberGetTypeID()) {
-            if (CFNumberGetValue(num, kCFNumberCGFloatType, &slant) && slant == slant)
+            if (CFNumberGetValueAsCGFloat(num, &slant))
                 hasSlant = YES;
         }
         num = CFDictionaryGetValue(traits, kCTFontWidthTrait);
-        if (num == NULL)
-            num = CFDictionaryGetValue(traits, CFSTR("NSCTFontProportionTrait"));
         if (num != NULL && CFGetTypeID(num) == CFNumberGetTypeID()) {
-            if (CFNumberGetValue(num, kCFNumberCGFloatType, &width) && width == width)
+            if (CFNumberGetValueAsCGFloat(num, &width))
                 hasWidth = YES;
         }
         CFRelease(traits);
@@ -538,7 +584,8 @@ static CTFontRef copyFontMatchingDescriptorTraits(CTFontRef base, CTFontDescript
     } else {
         if (hasSlant) {
             compared |= kCTFontTraitItalic;
-            if (fabs(slant) > 0.05)
+            CFStringRef slantFamily = explicitFamily != NULL ? explicitFamily : resolvedFamily;
+            if (fabs(slant) > slantThresholdForFamily(slantFamily))
                 wanted |= kCTFontTraitItalic;
         } else {
             compared |= kCTFontTraitItalic;
@@ -658,7 +705,7 @@ static CFStringRef copyUIFontDesign(CFDictionaryRef traits)
 // the serif face of fontconfig; the faces differ from macOS but the choice of face by design does not.
 // Test: tests/coretext-system-font-descriptor.c (testNamelessDescriptorQuirk)
 static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
-                                          const CGAffineTransform *matrix)
+                                          const CGAffineTransform *matrix, BOOL regularUsage)
 {
     CFDictionaryRef traits = CTFontDescriptorCopyAttribute(descriptor, kCTFontTraitsAttribute);
     if (traits != NULL && CFGetTypeID(traits) != CFDictionaryGetTypeID()) {
@@ -668,21 +715,22 @@ static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloa
     CFStringRef design = copyUIFontDesign(traits);
     if (traits != NULL)
         CFRelease(traits);
-    if (design == NULL)
+    if (design == NULL && !regularUsage)
         return CTFontCreateWithName(CFSTR("Helvetica"), size, matrix);
 
     CGFloat resolvedSize = (size <= 0 || size != size) ? 12 : size;
     CTFontRef base = NULL;
     BOOL isSystemUI = NO;
-    if (CFEqual(design, kCTFontUIFontDesignMonospaced))
+    if (design != NULL && CFEqual(design, kCTFontUIFontDesignMonospaced))
         base = CTFontCreateWithName(CFSTR("monospace"), resolvedSize, matrix);
-    else if (CFEqual(design, kCTFontUIFontDesignSerif))
+    else if (design != NULL && CFEqual(design, kCTFontUIFontDesignSerif))
         base = CTFontCreateWithName(CFSTR("serif"), resolvedSize, matrix);
     else {
         isSystemUI = YES;
         base = fontWithMatrix(CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, resolvedSize, NULL), matrix);
     }
-    CFRelease(design);
+    if (design != NULL)
+        CFRelease(design);
     if (base == NULL)
         return NULL;
 
@@ -734,20 +782,28 @@ CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat
         }
     }
 
-    CFStringRef name = (CFStringRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute);
+    // The legacy regular UI usage selects the system design even when a name or family is supplied.
+    CFTypeRef style = CTFontDescriptorCopyAttribute(descriptor, kCTFontDescriptorTextStyleAttribute);
+    BOOL regularUsage = style != NULL && CFEqual(style, kCTFontDescriptorTextStyleRegular);
+    if (style != NULL)
+        CFRelease(style);
+    CFStringRef name = regularUsage ? NULL : (CFStringRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute);
     if (name != NULL && CFGetTypeID(name) != CFStringGetTypeID()) {
         CFRelease(name);
         name = NULL;
     }
-    CFStringRef family = (CFStringRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute);
+    CFStringRef family = regularUsage ? NULL : (CFStringRef) CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute);
     if (family != NULL && CFGetTypeID(family) != CFStringGetTypeID()) {
         CFRelease(family);
         family = NULL;
     }
     if (name == NULL && family == NULL) {
-        CTFontRef result = fontOfNamelessDescriptor(descriptor, size, matrix);
+        CTFontRef result = fontOfNamelessDescriptor(descriptor, size, matrix, regularUsage);
         result = fontWithVariationOfAttributes(result, descriptor);
         result = fontWithUIFontTypeOfDescriptor(result, descriptor);
+        if (result != NULL && regularUsage)
+            objc_setAssociatedObject(ktFont(result), &regularFontUsageKey, (id) kCFBooleanTrue,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return fontWithCascade(result, cascadeOfAttributes(descriptor));
     }
 
@@ -1184,6 +1240,18 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font)
     id uiFontType = objc_getAssociatedObject(object, &uiFontTypeKey);
     if (uiFontType != nil)
         [attributes setObject: uiFontType forKey: (NSString *) KTFontUIFontTypeAttribute];
+    CFStringRef style = NULL;
+    if (objc_getAssociatedObject(object, &regularFontUsageKey) != nil) {
+        unsigned int symbolic = [[traits objectForKey: (NSString *) kCTFontSymbolicTrait] unsignedIntValue];
+        style = (symbolic & kCTFontTraitBold) != 0 ? CFSTR("CTFontBoldUsage") : kCTFontDescriptorTextStyleRegular;
+    } else if (uiFontType != nil) {
+        unsigned int type = [uiFontType unsignedIntValue];
+        if (type == kCTFontUIFontSystem || type == kCTFontUIFontSmallSystem ||
+            type == kCTFontUIFontMiniSystem || type == kCTFontUIFontApplication)
+            style = kCTFontDescriptorTextStyleRegular;
+    }
+    if (style != NULL)
+        [attributes setObject: (NSString *) style forKey: (NSString *) kCTFontDescriptorTextStyleAttribute];
     NSNumber *weight = [traits objectForKey: (NSString *) kCTFontWeightTrait];
     NSNumber *width = [traits objectForKey: (NSString *) kCTFontWidthTrait];
     if (weight != nil)
@@ -1362,9 +1430,9 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
     if (widthClass > 5)
         traits |= kCTFontTraitExpanded;
 
-    // The slant trait is 1.0 for 30 degrees clockwise; the post table
-    // gives the angle counter-clockwise from vertical.
-    *slant = -italicAngle / 30.0;
+    // QUIRK: kCTFontSlantTrait is -angle/180, not the documented 30-degree scale (macOS 26.1
+    // probe p14: Helvetica-Oblique -12 degrees -> 0.066667); a few faces differ.
+    *slant = -italicAngle / 180.0;
     if (*slant > 1)
         *slant = 1;
     if (*slant < -1)
@@ -1721,6 +1789,13 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
     return NULL;
 }
 
+// GUESS: private SPI, signature unverified (the arguments are ignored). false is the safe answer: this font has no
+// such feature setting.
+CORETEXT_EXPORT bool CTFontHasFeatureSettingWithTypeAndSelector(CTFontRef font, int type, int selector)
+{
+    return false;
+}
+
 bool CTFontGetGlyphsForCharacters(CTFontRef font, const UniChar *characters,
                                   CGGlyph *glyphs, CFIndex count)
 {
@@ -2044,6 +2119,7 @@ CGFloat CTFontGetAccessibilityBoldWeightOfWeight(CGFloat weight)
     return weight;
 }
 
+#ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
 CGSize CTFontShapeGlyphs(CTFontRef font, CGGlyph glyphs[], CGSize advances[],
                          CGPoint origins[], CFIndex indexes[], const UniChar chars[],
                          CFIndex count, CTFontShapeOptions options, CFStringRef language,
@@ -2078,6 +2154,7 @@ CGSize CTFontShapeGlyphs(CTFontRef font, CGGlyph glyphs[], CGSize advances[],
     }
     return CGSizeZero;
 }
+#endif
 
 CGFloat CTFontGetWeight(CTFontRef font)
 {

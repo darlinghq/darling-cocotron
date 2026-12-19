@@ -112,7 +112,7 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
     // application's appearance itself. Not documented. Evidence: black-box
     // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-popover-appearance.m
     NSAppearanceName name = [[NSApp effectiveAppearance]
-            bestMatchFromAppearancesWithNames: @[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+            bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
     return [NSAppearance appearanceNamed: [name isEqualToString: NSAppearanceNameDarkAqua]
                                                   ? NSAppearanceNameVibrantDark
                                                   : NSAppearanceNameVibrantLight];
@@ -199,3 +199,7 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
 @end
 
 NSString * const NSPopoverCloseReasonKey = @"NSPopoverCloseReasonKey";
+
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSPopoverCloseReasonValue const NSPopoverCloseReasonStandard = @"NSPopoverCloseReasonStandard";
+NSPopoverCloseReasonValue const NSPopoverCloseReasonDetachToWindow = @"NSPopoverCloseReasonDetachToWindow";

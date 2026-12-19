@@ -8,6 +8,21 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
+// One pixel per point on any display: -bitmapImageRepForCachingDisplayInRect: sizes the bitmap in backing pixels
+// (twice the points with backing scale 2), and the checks below name pixels as points.
+static NSBitmapImageRep *bitmapRepOnePixelPerPoint(NSRect rect) {
+    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                   pixelsWide: (NSInteger) ceil(NSWidth(rect))
+                                                   pixelsHigh: (NSInteger) ceil(NSHeight(rect))
+                                                bitsPerSample: 8
+                                              samplesPerPixel: 4
+                                                     hasAlpha: YES
+                                                     isPlanar: NO
+                                               colorSpaceName: NSDeviceRGBColorSpace
+                                                  bytesPerRow: 0
+                                                 bitsPerPixel: 0] autorelease];
+}
+
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
@@ -26,7 +41,7 @@ static int failures;
 @end
 
 static NSBitmapImageRep *snapshot(NSView *view) {
-    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect: [view bounds]];
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([view bounds]);
     [view cacheDisplayInRect: [view bounds] toBitmapImageRep: rep];
     return rep;
 }
@@ -82,7 +97,7 @@ int main(void)
         NSBitmapImageRep *rep = snapshot(tabView);
         int c[4];
 
-        CHECK([rep pixelsWide] == 320 && [rep pixelsHigh] == 160);
+        CHECK([rep pixelsWide] == 320 && [rep pixelsHigh] == 160); // the 320 x 160 point view, one pixel per point
 
         // the strip is centred and straddles the box's top edge (the view is flipped, y grows downward).
         // Mojave: opaque from x 15 to 304 at the middle of the strip, from y 7 to 25 at x 160.

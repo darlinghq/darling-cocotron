@@ -179,7 +179,7 @@ static void collectShortcutIDs(DBusMessageIter *array, NSMutableSet *uids) {
             char *end = NULL;
             long uid = strtol(identifier + 8, &end, 10);
             if (end != identifier + 8 && *end == '\0' && uid >= INT_MIN && uid <= INT_MAX)
-                [uids addObject: @((int) uid)];
+                [uids addObject: [NSNumber numberWithInt: (int) uid]];
         }
         // The details vardict has no information we need: the effective trigger is only a
         // translated description, not a machine-readable keysym.
@@ -338,7 +338,7 @@ static void socketCallback(CFSocketRef socket, CFSocketCallBackType type,
 }
 
 - (BOOL) isUIDBound: (int) uid {
-    return [_boundUIDs containsObject: @(uid)];
+    return [_boundUIDs containsObject: [NSNumber numberWithInt: uid]];
 }
 
 // The application id is used by newer portals to associate the bindings with the app. A preference
@@ -523,11 +523,11 @@ static void socketCallback(CFSocketRef socket, CFSocketCallBackType type,
     dbus_message_iter_append_basic(&arguments, DBUS_TYPE_OBJECT_PATH, &session);
     dbus_message_iter_open_container(&arguments, DBUS_TYPE_ARRAY, "(sa{sv})", &shortcuts);
     for (NSDictionary *hotKey in [_connection enabledHotKeysForPortal]) {
-        int uid = [hotKey[@"uid"] intValue];
+        int uid = [[hotKey objectForKey: @"uid"] intValue];
         NSString *identifier = [NSString stringWithFormat: @"darling-%d", uid];
         NSString *description = [NSString stringWithFormat: @"Carbon hot key %d", uid];
-        NSString *trigger = [_connection portalTriggerForKeyCode: [hotKey[@"virtualKey"] unsignedIntValue]
-                                                           flags: [hotKey[@"flags"] unsignedLongLongValue]];
+        NSString *trigger = [_connection portalTriggerForKeyCode: [[hotKey objectForKey: @"virtualKey"] unsignedIntValue]
+                                                           flags: [[hotKey objectForKey: @"flags"] unsignedLongLongValue]];
         const char *identifierUTF8 = [identifier UTF8String];
         const char *descriptionUTF8 = [description UTF8String];
         const char *triggerUTF8 = [trigger UTF8String];
@@ -654,15 +654,16 @@ static void socketCallback(CFSocketRef socket, CFSocketCallBackType type,
             strcmp(session, [_sessionPath UTF8String]) != 0)
             return;
         int uid = uidFromShortcutID(identifier);
-        if (uid != 0 && [_boundUIDs containsObject: @(uid)]) {
+        NSNumber *uidNumber = [NSNumber numberWithInt: uid];
+        if (uid != 0 && [_boundUIDs containsObject: uidNumber]) {
             if (pressed) {
-                if ([_pressedUIDs containsObject: @(uid)])
+                if ([_pressedUIDs containsObject: uidNumber])
                     return; // the desktop already reported this press
-                [_pressedUIDs addObject: @(uid)];
-            } else if (![_pressedUIDs containsObject: @(uid)]) {
+                [_pressedUIDs addObject: uidNumber];
+            } else if (![_pressedUIDs containsObject: uidNumber]) {
                 return; // no press of this shortcut was reported to us
             } else {
-                [_pressedUIDs removeObject: @(uid)];
+                [_pressedUIDs removeObject: uidNumber];
             }
             [_connection postPortalHotKeyEventForUID: uid pressed: pressed];
         }

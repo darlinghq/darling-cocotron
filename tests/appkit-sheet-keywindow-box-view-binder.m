@@ -7,6 +7,21 @@
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
+// One pixel per point on any display: -bitmapImageRepForCachingDisplayInRect: sizes the bitmap in backing pixels
+// (twice the points with backing scale 2), and the checks below name pixels as points.
+static NSBitmapImageRep *bitmapRepOnePixelPerPoint(NSRect rect) {
+    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                   pixelsWide: (NSInteger) ceil(NSWidth(rect))
+                                                   pixelsHigh: (NSInteger) ceil(NSHeight(rect))
+                                                bitsPerSample: 8
+                                              samplesPerPixel: 4
+                                                     hasAlpha: YES
+                                                     isPlanar: NO
+                                               colorSpaceName: NSDeviceRGBColorSpace
+                                                  bytesPerRow: 0
+                                                 bitsPerPixel: 0] autorelease];
+}
+
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { fprintf(stderr, "FAIL line %d: ", __LINE__); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); failures++; } } while (0)
 
@@ -129,7 +144,7 @@ static void test_box_content_view_and_custom_title(void) {
     [custom setFillColor: [NSColor whiteColor]];
     [custom setTitle: @"Box"];
     [custom setTitlePosition: NSAtTop];
-    NSBitmapImageRep *customRep = [custom bitmapImageRepForCachingDisplayInRect: [custom bounds]];
+    NSBitmapImageRep *customRep = bitmapRepOnePixelPerPoint([custom bounds]);
     [custom cacheDisplayInRect: [custom bounds] toBitmapImageRep: customRep];
     CHECK(!bitmapHasNonWhitePixel(customRep, 0, 0, 200, 60), "NSBoxCustom drew title text");
 
@@ -137,7 +152,7 @@ static void test_box_content_view_and_custom_title(void) {
     [primary setBoxType: NSBoxPrimary];
     [primary setTitle: @"Box"];
     [primary setTitlePosition: NSAtTop];
-    NSBitmapImageRep *primaryRep = [primary bitmapImageRepForCachingDisplayInRect: [primary bounds]];
+    NSBitmapImageRep *primaryRep = bitmapRepOnePixelPerPoint([primary bounds]);
     [primary cacheDisplayInRect: [primary bounds] toBitmapImageRep: primaryRep];
     CHECK(bitmapHasNonWhitePixel(primaryRep, 0, 0, 200, 20), "NSBoxPrimary did not draw title");
 
@@ -145,7 +160,7 @@ static void test_box_content_view_and_custom_title(void) {
     [sep setBoxType: NSBoxSeparator];
     [sep setTitle: @"Box"];
     [sep setTitlePosition: NSAtTop];
-    NSBitmapImageRep *sepRep = [sep bitmapImageRepForCachingDisplayInRect: [sep bounds]];
+    NSBitmapImageRep *sepRep = bitmapRepOnePixelPerPoint([sep bounds]);
     [sep cacheDisplayInRect: [sep bounds] toBitmapImageRep: sepRep];
     BOOL sepTitlePixel = NO;
     for (int y = 0; y < 12; y++)
@@ -157,7 +172,7 @@ static void test_box_content_view_and_custom_title(void) {
     // Standard 5pt-tall horizontal separator must still draw inside bounds (not offset by title height).
     NSBox *thinSep = [[[NSBox alloc] initWithFrame: NSMakeRect(0, 0, 200, 5)] autorelease];
     [thinSep setBoxType: NSBoxSeparator];
-    NSBitmapImageRep *thinRep = [thinSep bitmapImageRepForCachingDisplayInRect: [thinSep bounds]];
+    NSBitmapImageRep *thinRep = bitmapRepOnePixelPerPoint([thinSep bounds]);
     [thinSep cacheDisplayInRect: [thinSep bounds] toBitmapImageRep: thinRep];
     BOOL thinDrew = NO;
     for (int y = 0; y < 5; y++)

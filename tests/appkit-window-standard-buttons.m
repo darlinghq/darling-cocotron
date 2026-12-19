@@ -25,6 +25,21 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// One pixel per point on any display: -bitmapImageRepForCachingDisplayInRect: sizes the bitmap in backing pixels
+// (twice the points with backing scale 2), and the checks below name pixels as points.
+static NSBitmapImageRep *bitmapRepOnePixelPerPoint(NSRect rect) {
+    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                   pixelsWide: (NSInteger) ceil(NSWidth(rect))
+                                                   pixelsHigh: (NSInteger) ceil(NSHeight(rect))
+                                                bitsPerSample: 8
+                                              samplesPerPixel: 4
+                                                     hasAlpha: YES
+                                                     isPlanar: NO
+                                               colorSpaceName: NSDeviceRGBColorSpace
+                                                  bytesPerRow: 0
+                                                 bitsPerPixel: 0] autorelease];
+}
+
 static int failures;
 #define CHECK(cond, ...) do { if (cond) printf("PASS "); else { printf("FAIL "); failures++; } printf(__VA_ARGS__); printf("\n"); } while (0)
 
@@ -93,7 +108,7 @@ static NSWindow *makeWindow(NSString *title, NSUInteger mask, NSRect frame, Watc
 }
 
 static NSColor *pixel(NSView *view, NSPoint point) {
-    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect: [view bounds]];
+    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([view bounds]);
     [view cacheDisplayInRect: [view bounds] toBitmapImageRep: rep];
     NSPoint p = [view convertPoint: point fromView: nil];
     // bitmap rows go downwards

@@ -51,9 +51,9 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
 // removedOnCompletion YES, nil for the rest (duration included).
 + (id) defaultValueForKey: (NSString *) key {
     if ([key isEqualToString: @"speed"])
-        return @1.0f;
+        return [NSNumber numberWithFloat: 1.0f];
     if ([key isEqualToString: @"removedOnCompletion"])
-        return @YES;
+        return [NSNumber numberWithBool: YES];
     return nil;
 }
 
@@ -67,12 +67,16 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
 }
 
 - init {
+    NS_EXTRA(CAAnimation, self)->_removedOnCompletion = YES;
+    NS_EXTRA(CAAnimation, self)->_speed = 1.0f;
     NS_EXTRA(CAAnimation, self)->_duration = [CATransaction animationDuration];
     NS_EXTRA(CAAnimation, self)->_timingFunction = [[CATransaction animationTimingFunction] retain];
     return self;
 }
 
 - (void) dealloc {
+    [NS_EXTRA(CAAnimation, self)->_delegate release];
+    [NS_EXTRA(CAAnimation, self)->_fillMode release];
     [NS_EXTRA(CAAnimation, self)->_timingFunction release];
     [NS_EXTRA(CAAnimation, self)->_undefinedKeyValues release];
     NS_EXTRA_FREE(CAAnimation, self);

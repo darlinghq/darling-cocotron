@@ -32,6 +32,8 @@ sleep 0.3
 K 1500 39:1
 K 150 39:0
 sleep 0.3
+K 150 104:1 104:0
+sleep 0.3
 K 150 24:1 24:0
 
 for _ in $(seq 600); do grep -q -E '^(ALL PASSED|FAILED)' "$out" && break; sleep 0.1; done

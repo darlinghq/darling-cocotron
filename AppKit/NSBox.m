@@ -74,7 +74,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
         [[_subviews lastObject] setAutoresizesSubviews: YES];
 
-        for (NSString *key in @[ @"NSBorderWidth2", @"NSCornerRadius2", @"NSBorderColor2", @"NSFillColor2" ]) {
+        for (NSString *key in [NSArray arrayWithObjects: @"NSBorderWidth2", @"NSCornerRadius2", @"NSBorderColor2", @"NSFillColor2", nil]) {
             id value = [keyed decodeObjectForKey: key];
 
             if (value != nil)

@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSMenu *_menu;
     BOOL _showsMenuIndicator;
     NSString *_toolTip;
+    NSString *_accessibilityLabel;
     CGFloat _width;
     NSImageScaling _imageScaling;
 }
@@ -43,6 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSMenu *) menu;
 - (BOOL) showsMenuIndicator;
 - (NSString *) toolTip;
+- (NSString *) accessibilityLabel;
 - (CGFloat) width;
 - (NSImageScaling) imageScaling;
 
@@ -54,6 +56,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setMenu: (NSMenu *) menu;
 - (void) setShowsMenuIndicator: (BOOL) flag;
 - (void) setToolTip: (NSString *) toolTip;
+- (void) setAccessibilityLabel: (NSString *) label;
 - (void) setWidth: (CGFloat) width;
 - (void) setImageScaling: (NSImageScaling) value;
 

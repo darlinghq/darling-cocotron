@@ -36,24 +36,19 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 - (NSRect) _aquaBezelArtworkRectForFrame: (NSRect) frame inView: (NSView *) controlView;
 @end
 
+@interface NSButtonCell (AttributedTitleHelper)
+- (BOOL) _hasPlainTextTitle;
+- (NSAttributedString *) _attributedTitleForString: (NSString *) title;
+@end
+
 @implementation NSPopUpButtonCell
 
-- init {
-    self = [super init];
-    NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = NO;
-    _menu = [[NSMenu alloc] init];
-    _selectedIndex = -1;
-    NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = NSPopUpArrowAtCenter;
-    NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = NSMaxYEdge;
-    NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = YES;
-    NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = YES;
-    // QUIRK: a new pop-up or pull-down button has the rounded bezel style. Not documented. Evidence:
-    // black-box observation on macOS 10.14.4 (tier 2): -bezelStyle of a new NSPopUpButton is 1
-    // (NSRoundedBezelStyle). Test: appkit-popup-aqua.m
-    NS_EXTRA(NSButtonCell, self)->_bezelStyle = NSRoundedBezelStyle;
-    // QUIRK: left aligned title, as in -initTextCell:pullsDown: (test_quirk_popup_title_left_aligned).
-    [self setAlignment: NSTextAlignmentLeft];
-    return self;
+- (instancetype) init {
+    return [self initTextCell: @"" pullsDown: NO];
+}
+
+- (instancetype) initTextCell: (NSString *) string {
+    return [self initTextCell: string pullsDown: NO];
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -105,7 +100,9 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - initTextCell: (NSString *) string pullsDown: (BOOL) pullDown {
-    self = [super initTextCell: string];
+    self = [super initTextCell: string ?: @""];
+    if (self == nil)
+        return nil;
     _menu = [[NSMenu alloc] initWithTitle: string ?: @""];
     // The title becomes the first item; an empty title adds none.
     if ([string length] > 0) {
@@ -119,6 +116,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = pullDown;
     NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem = YES;
     NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = YES;
+    NS_EXTRA(NSPopUpButtonCell, self)->_matchMenuItemImageSizeToPopUp = NO;
     // QUIRK: the title of a new pop-up or pull-down button is left aligned (a plain button's is centered). Not
     // documented. Evidence: black-box observation on macOS 10.14.4 (tier 2): -alignment is 0 and the rendered title
     // starts at the title area's left edge. Test: tests/appkit-popup-title-rect.m (test_quirk_popup_title_left_aligned)
@@ -155,14 +153,47 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) setUsesItemFromMenu: (BOOL) flag {
+    NSAttributedString *oldAttr = [[self attributedTitle] retain];
     NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = flag;
-    [self synchronizeTitleAndSelectedItem];
+    [self _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: oldAttr];
+    [oldAttr release];
 }
 
 - (void) setMenuItem: (NSMenuItem *) item {
+    NSAttributedString *oldAttr = [[self attributedTitle] retain];
     [super setMenuItem: item];
     if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu)
-        [self synchronizeTitleAndSelectedItem];
+        [self _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: oldAttr];
+    [oldAttr release];
+}
+
+- (BOOL) _hasPlainTextTitle {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu) {
+        NSMenuItem *item = [super menuItem];
+        return item == nil || [item attributedTitle] == nil;
+    }
+    return [super _hasPlainTextTitle];
+}
+
+- (NSString *) title {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu) {
+        NSMenuItem *item = [super menuItem];
+        if (item == nil)
+            return @"";
+        return [item attributedTitle] != nil ? [[item attributedTitle] string] : ([item title] ?: @"");
+    }
+    return [super title];
+}
+
+- (NSAttributedString *) attributedTitle {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu) {
+        NSMenuItem *item = [super menuItem];
+        if (item == nil)
+            return [self _attributedTitleForString: @""];
+        NSAttributedString *attr = [item attributedTitle];
+        return attr != nil ? attr : [self _attributedTitleForString: [item title] ?: @""];
+    }
+    return [super attributedTitle];
 }
 
 // The cell's menu item is the item it shows.
@@ -179,10 +210,11 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 
     NSArray *itemArray = [_menu itemArray];
 
-    if (_selectedIndex < 0 || NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
+    // A pop-up with no selection shows no title (title "" at index -1, macOS 26.1, tier 2, Mac probe P39).
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
         if ([itemArray count] > 0)
             return [itemArray objectAtIndex: 0];
-    } else if (_selectedIndex < [itemArray count]) {
+    } else if (_selectedIndex >= 0 && _selectedIndex < [itemArray count]) {
         return [itemArray objectAtIndex: _selectedIndex];
     }
     return nil;
@@ -389,10 +421,93 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     [self synchronizeTitleAndSelectedItem];
 }
 
+// An index that names no item selects nothing and raises nothing, while -itemAtIndex: raises for it. A table gives its
+// pop-up data cell an index from the data source before the delegate fills the menu.
+// Observed on macOS 26.7.3 and 10.14.4 (tier 2): [1 item] selectItemAtIndex: 1 and -1 and [0 items]
+// selectItemAtIndex: 0 raise nothing and leave the index -1, whereas -itemAtIndex: 1 and -1 raise
+// NSInternalInconsistencyException.
+// Test: appkit-popup-cell-index-beyond-items
 - (void) selectItemAtIndex: (NSInteger) index {
-    NSMenuItem *item = (index < 0) ? nil : [self itemAtIndex: index];
+    NSMenuItem *item = (index < 0 || index >= [_menu numberOfItems]) ? nil : [self itemAtIndex: index];
 
     [self selectItem: item];
+}
+
+// The object value of a pop-up cell is the index of its selected item (-1 for none). Setting it
+// selects that index for a number, or for a string by the integer value of the string (a title is
+// not looked up), and selects nothing for nil, an index beyond the items or one below 0. The numeric
+// and string accessors do not follow the index: they say whether an item is selected (1 or 0, "1" or
+// "0"), and -setIntValue: and -setStringValue: do nothing (observed only with no selection; with a selection
+// they and the other value setters, which still select through -setObjectValue:, were not observed). Not documented. Evidence:
+// black-box observation of NSPopUpButtonCell and NSPopUpButton on macOS 26.1 (tier 2, Mac probes P35
+// and P39): 3 items, fresh: index 0, objectValue 0, intValue 1; selected 1 or 2: intValue/integerValue/
+// doubleValue 1, stringValue "1"; no selection: objectValue -1, those 0 and "0"; setObjectValue: @2 -> 2,
+// @9 -> -1, @"item1" and @"nothing" -> 0, nil -> -1; with no selection, setIntValue:1 and
+// setStringValue:@"item2" leave index -1. Not observed: floatValue (taken to be doubleValue), strings of
+// digits, the other value setters.
+// Test: appkit-popup-cell-set-object-value
+- (void) setObjectValue: (id<NSCopying>) value {
+    NSInteger index = -1;
+
+    // NSButtonCell's initializers set the object value (the state) before the pop-up cell has its menu.
+    if (_menu == nil)
+        return;
+
+    if ([(id) value isKindOfClass: [NSNumber class]] || [(id) value isKindOfClass: [NSString class]]) {
+        index = [(id) value integerValue];
+    }
+    [self selectItemAtIndex: index];
+}
+
+- (id) objectValue {
+    return [NSNumber numberWithInteger: [self indexOfSelectedItem]];
+}
+
+- (int) _hasSelectedItem {
+    return _menu != nil && [self indexOfSelectedItem] >= 0;
+}
+
+- (int) intValue {
+    return [self _hasSelectedItem];
+}
+
+- (NSInteger) integerValue {
+    return [self _hasSelectedItem];
+}
+
+- (float) floatValue {
+    return [self _hasSelectedItem];
+}
+
+- (double) doubleValue {
+    return [self _hasSelectedItem];
+}
+
+- (NSString *) stringValue {
+    return [self _hasSelectedItem] ? @"1" : @"0";
+}
+
+- (void) setIntValue: (int) value {
+}
+
+- (void) setStringValue: (NSString *) value {
+}
+
+// The state of the cell follows the selection: 1 with a selected item, 0 without, and setting it or stepping it to the
+// next one changes nothing (an NSPopUpButton toggles the state of its cell after a selection, which must not select
+// again). A button cell would derive the state from the object value, which here is the selected index. Not documented.
+// Evidence: black-box observation of NSPopUpButtonCell and NSPopUpButton on macOS 26.7.3 and 10.14.4 (tier 2): 3 items,
+// fresh: state 1; selectItemAtIndex: 2: state 1; selectItemAtIndex: -1: state 0; with item 0 selected, setState: 0 and
+// setState: 1 both leave state 1 and index 0; toggling the state of a button's cell leaves its index.
+// Test: appkit-popup-cell-set-object-value
+- (NSControlStateValue) state {
+    return [self _hasSelectedItem];
+}
+
+- (void) setState: (NSControlStateValue) value {
+}
+
+- (void) setNextState {
 }
 
 // QUIRK: a title that only matches a separator item (an empty title) selects nothing: the index
@@ -457,18 +572,24 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
         [[_menu itemAtIndex: index] setState: state];
 }
 
-- (void) synchronizeTitleAndSelectedItem {
+- (void) _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: (NSAttributedString *) oldAttr {
     NSMenuItem *item = [self _displayedItem];
     // With no items the title is the empty string rather than nil.
-    NSString *oldTitle = [[self title] retain];
-
-    [super setTitle: item != nil ? [item title] : @""];
+    if (item != nil && [item attributedTitle] != nil)
+        [super setAttributedTitle: [item attributedTitle]];
+    else
+        [super setTitle: item != nil ? ([item title] ?: @"") : @""];
     // The size of a pop-up button follows the title it shows.
-    if (![oldTitle isEqual: [self title]])
+    if (![oldAttr isEqualToAttributedString: [self attributedTitle]])
         [[self controlView] invalidateIntrinsicContentSize];
-    [oldTitle release];
     // For a redraw of the control
     [(NSControl *) [self controlView] updateCell: self];
+}
+
+- (void) synchronizeTitleAndSelectedItem {
+    NSAttributedString *oldAttr = [[self attributedTitle] retain];
+    [self _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: oldAttr];
+    [oldAttr release];
 }
 
 - (NSImage *) arrowImage {
@@ -691,14 +812,33 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 - (NSSize) cellSize {
     NSSize result = [super cellSize];
 
-    if (!NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown && [[self itemArray] count] > 0) {
+    BOOL usesMenu = NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu;
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown &&
+        (usesMenu ? [[self itemArray] count] > 0 : [self menuItem] != nil)) {
         CGFloat extra = 32;
 
         if ([self controlSize] == NSSmallControlSize)
             extra = 28;
         else if ([self controlSize] == NSMiniControlSize)
             extra = 33;
-        CGFloat fitted = ceil([self _widestItemWidthForPopUp] + extra);
+        CGFloat contentWidth;
+        if (usesMenu) {
+            contentWidth = [self _widestItemWidthForPopUp];
+        } else {
+            NSMenuItem *item = [self menuItem];
+            NSAttributedString *attr = [item attributedTitle];
+            if (attr != nil) {
+                contentWidth = [attr size].width;
+            } else {
+                NSFont *font = [self font];
+                NSDictionary *attributes = font != nil ? [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName] : nil;
+                contentWidth = [[item title] sizeWithAttributes: attributes].width;
+            }
+            NSImage *image = [item image];
+            if (image != nil)
+                contentWidth += [image size].width + 4;
+        }
+        CGFloat fitted = ceil(contentWidth + extra);
 
         result.width = MAX(result.width, fitted);
     } else if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown &&
@@ -866,8 +1006,8 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         if ([controlView respondsToSelector: @selector(selectItemAtIndex:)]) {
             [(id) controlView selectItemAtIndex: itemIndex];
         }
+        _selectedIndex = itemIndex;
     }
-    _selectedIndex = (itemIndex == NSNotFound) ? -1 : itemIndex;
     [window close]; // release when closed=YES
     if ([[_menu delegate] respondsToSelector: @selector(menuDidClose:)])
         [[_menu delegate] menuDidClose: _menu];
@@ -892,8 +1032,8 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 
 /* That's the action the menu items are connected to in nibs */
 - (void) _popUpItemAction: (id) sender {
-    NSUInteger itemIndex = [_menu indexOfItem: sender];
-    if (itemIndex != NSNotFound) {
+    NSInteger itemIndex = [_menu indexOfItem: sender];
+    if (itemIndex >= 0) {
         [self selectItemAtIndex: itemIndex];
     }
     [NSApp sendAction: [self action] to: [self target] from: _controlView];
@@ -916,6 +1056,16 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 
 - (void) setDelegate: (id) delegate {
     objc_storeWeak(&NS_EXTRA(NSPopUpButtonCell, self)->_delegate, delegate);
+}
+
+// Not in the public NSPopUpButtonCell documentation (GUESS: stored BOOL flag defaulting to NO).
+// SwiftUI's AppKitPopUpAdaptor sets it when creating a popup button cell (for example in Settings).
+- (BOOL) matchMenuItemImageSizeToPopUp {
+    return NS_EXTRA(NSPopUpButtonCell, self)->_matchMenuItemImageSizeToPopUp;
+}
+
+- (void) setMatchMenuItemImageSizeToPopUp: (BOOL) flag {
+    NS_EXTRA(NSPopUpButtonCell, self)->_matchMenuItemImageSizeToPopUp = flag ? YES : NO;
 }
 
 @end

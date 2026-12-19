@@ -33,8 +33,10 @@
 #import "CGSWaylandOutputManager.h"
 #import "CGSWindowWayland.h"
 #import "WaylandColor.h"
+#if __BLOCKS__
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <IOKit/pwr_mgt/IOPMLibPrivate.h>
+#endif
 #import "WaylandLibrary.h"
 #import "WaylandProtocol.h"
 #import "WaylandRender.h"
@@ -98,15 +100,15 @@ typedef struct {
 }
 @end
 
-static int CGSWaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
-                              const struct wl_message *message,
-                              union wl_argument *args)
+static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcode,
+                                   const struct wl_message *message,
+                                   union wl_argument *args)
 {
     id object = (id) WL.wl_proxy_get_user_data(proxy);
     CGSWaylandObjectKind objectKind = (CGSWaylandObjectKind) (uintptr_t) kind;
 
     // An exception can't unwind through libwayland's native frames.
-    @autoreleasepool {
+    {
         @try {
             WaylandColorObjectKind colorKind = (WaylandColorObjectKind) objectKind;
             if (colorKind >= WaylandColorObjectManager &&
@@ -256,11 +258,34 @@ static int CGSWaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
     return 0;
 }
 
+// The windows by the order rank, the front one first (-[CGSWindowWayland orderRank]).
+static NSInteger compareOrderRankFrontFirst(id a, id b, void *context) {
+    uint64_t rankA = [(CGSWindowWayland *) a orderRank], rankB = [(CGSWindowWayland *) b orderRank];
+    return rankA > rankB ? NSOrderedAscending : rankA < rankB ? NSOrderedDescending : NSOrderedSame;
+}
+
+// The listener of every Wayland object of the connection: the event is handled in a pool of its own.
+static int CGSWaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
+                              const struct wl_message *message,
+                              union wl_argument *args)
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    int result = CGSWaylandDispatchEvent(kind, proxy, opcode, message, args);
+    [pool drain];
+    return result;
+}
+
 @interface CGSConnectionWayland ()
 - (void) processPendingEvents;
 - (void) refreshHardwareState;
 - (void) scheduleAfterDispatchRun;
 - (void) runAfterDispatchBlocks;
+- (void) reportFocusMovedToAnotherClientIfNoToplevelIsShown;
+#if !__BLOCKS__
+- (void) refreshFinished;
+- (void) afterDispatchRunFired;
+- (BOOL) observeActivationRequests: (const char *) name;
+#endif
 - (void) seatCapabilities: (uint32_t) capabilities;
 - (void) keyboardEvent: (uint32_t) opcode arguments: (union wl_argument *) args;
 - (void) releaseKeyboard;
@@ -290,6 +315,47 @@ static void socketCallback(CFSocketRef socket, CFSocketCallBackType type,
 // The modifier flags a hot key is matched on.
 static const CGEventFlags kHotKeyModifierMask =
     kCGEventFlagMaskShift | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand;
+
+// A call to make once the events are dispatched, for code without Blocks.
+@interface CGSWaylandDeferredCall : NSObject {
+    id _target;
+    SEL _action;
+    id _object, _other;
+}
+- (id) initWithTarget: (id) target action: (SEL) action object: (id) object other: (id) other;
+- (void) run;
+@end
+
+@implementation CGSWaylandDeferredCall
+- (id) initWithTarget: (id) target action: (SEL) action object: (id) object other: (id) other {
+    if ((self = [super init]) != nil) {
+        _target = [target retain];
+        _action = action;
+        _object = [object retain];
+        _other = [other retain];
+    }
+    return self;
+}
+
+- (void) dealloc {
+    [_target release];
+    [_object release];
+    [_other release];
+    [super dealloc];
+}
+
+- (void) run {
+    // Two colons: the action takes the other argument as well.
+    const char *name = sel_getName(_action);
+    const char *colon = strchr(name, ':');
+    if (colon != NULL && strchr(colon + 1, ':') != NULL)
+        [_target performSelector: _action withObject: _object withObject: _other];
+    else if (colon != NULL)
+        [_target performSelector: _action withObject: _object];
+    else
+        [_target performSelector: _action];
+}
+@end
 
 @implementation CGSConnectionWayland
 
@@ -342,6 +408,7 @@ static const CGEventFlags kHotKeyModifierMask =
         [self release];
         return nil;
     }
+    [_render setDisplay: _wlDisplay];
 
     union wl_argument args[1] = {{.o = NULL}};
     _registry = [self createObject: (struct wl_proxy *) _wlDisplay
@@ -399,6 +466,7 @@ static const CGEventFlags kHotKeyModifierMask =
     char notificationName[64];
     snprintf(notificationName, sizeof(notificationName),
              kCGSProcessActivationNotificationPrefix "%d", (int) getpid());
+#if __BLOCKS__
     // The block does not keep the connection alive (a __block variable is not retained); the token is
     // cancelled before the connection goes.
     __block CGSConnectionWayland *connection = self;
@@ -406,6 +474,9 @@ static const CGEventFlags kHotKeyModifierMask =
                                                      dispatch_get_main_queue(),
                                                      ^(int ignored) { [connection activationRequested]; }) ==
                             NOTIFY_STATUS_OK;
+#else
+    _activationRegistered = [self observeActivationRequests: notificationName];
+#endif
 
     // The clipboard: the general pasteboard shows the compositor's selection. This goes before the process makes its
     // first pasteboard, which is why the connection does it, not the framework with the windows.
@@ -456,6 +527,16 @@ static const CGEventFlags kHotKeyModifierMask =
 
     if (_activationRegistered)
         notify_cancel(_activationNotifyToken);
+#if !__BLOCKS__
+    if (_activationSource != NULL) {
+        CFRunLoopSourceInvalidate(_activationSource);
+        CFRelease(_activationSource);
+    }
+    if (_activationPort != NULL) {
+        CFMachPortInvalidate(_activationPort);
+        CFRelease(_activationPort);
+    }
+#endif
     if (_assertionsNotifyRegistered)
         notify_cancel(_assertionsNotifyToken);
     if (_source != NULL) {
@@ -731,12 +812,24 @@ static const CGEventFlags kHotKeyModifierMask =
 
     if (received && !_refreshFinishQueued) {
         _refreshFinishQueued = YES;
+#if __BLOCKS__
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_refreshFinishQueued = NO;
             [self processPendingEvents];
         });
+#else
+        [self performSelectorOnMainThread: @selector(refreshFinished) withObject: nil waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif
     }
 }
+
+#if !__BLOCKS__
+- (void) refreshFinished {
+    _refreshFinishQueued = NO;
+    [self processPendingEvents];
+}
+#endif
 
 + (int) nativeConnectionKind {
     return CGSNativeConnectionKindWayland;
@@ -744,9 +837,22 @@ static const CGEventFlags kHotKeyModifierMask =
 
 #pragma mark - After the dispatch
 
+#if __BLOCKS__
 - (void) performAfterDispatch: (void (^)(void)) block {
     [_afterDispatch addObject: [[block copy] autorelease]];
     // Outside a dispatch nothing would run the block before the compositor sends something.
+    if (!_dispatching)
+        [self scheduleAfterDispatchRun];
+}
+#endif
+
+- (void) performAfterDispatchTarget: (id) target action: (SEL) action object: (id) object other: (id) other {
+    CGSWaylandDeferredCall *call = [[CGSWaylandDeferredCall alloc] initWithTarget: target
+                                                                           action: action
+                                                                           object: object
+                                                                            other: other];
+    [_afterDispatch addObject: call];
+    [call release];
     if (!_dispatching)
         [self scheduleAfterDispatchRun];
 }
@@ -755,11 +861,23 @@ static const CGEventFlags kHotKeyModifierMask =
     if (_afterDispatchRunQueued)
         return;
     _afterDispatchRunQueued = YES;
+#if __BLOCKS__
     dispatch_async(dispatch_get_main_queue(), ^{
       self->_afterDispatchRunQueued = NO;
       [self runAfterDispatchBlocks];
     });
+#else
+    [self performSelectorOnMainThread: @selector(afterDispatchRunFired) withObject: nil waitUntilDone: NO
+                                modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+#endif
 }
+
+#if !__BLOCKS__
+- (void) afterDispatchRunFired {
+    _afterDispatchRunQueued = NO;
+    [self runAfterDispatchBlocks];
+}
+#endif
 
 // Runs the blocks that were queued before this pass. Blocks queued by those blocks wait for the next run loop
 // iteration, so that work which keeps queueing more work cannot keep the main thread here and starve the run loop.
@@ -769,8 +887,15 @@ static const CGEventFlags kHotKeyModifierMask =
     NSArray *blocks = [_afterDispatch copy];
     [_afterDispatch removeAllObjects];
     @try {
-        for (void (^block)(void) in blocks)
-            block();
+        for (id entry in blocks) {
+#if __BLOCKS__
+            if (![entry isKindOfClass: [CGSWaylandDeferredCall class]]) {
+                ((void (^)(void)) entry)();
+                continue;
+            }
+#endif
+            [(CGSWaylandDeferredCall *) entry run];
+        }
     } @finally {
         [blocks release];
         if ([_afterDispatch count] > 0)
@@ -791,19 +916,56 @@ static const CGEventFlags kHotKeyModifierMask =
             [(CGSWindowWayland *) candidate isUIToplevel])
             [ordered addObject: (CGSWindowWayland *) candidate];
     [windows release];
-    [ordered sortUsingComparator: ^NSComparisonResult(CGSWindowWayland *a, CGSWindowWayland *b) {
-        uint64_t rankA = [a orderRank], rankB = [b orderRank];
-        return rankA > rankB ? NSOrderedAscending : rankA < rankB ? NSOrderedDescending : NSOrderedSame;
-    }];
+    [ordered sortUsingFunction: compareOrderRankFrontFirst context: NULL];
     NSMutableArray<NSNumber *> *result = [NSMutableArray arrayWithCapacity: [ordered count]];
     for (CGSWindowWayland *window in ordered)
-        [result addObject: @(window.windowId)];
+        [result addObject: [NSNumber numberWithUnsignedInt: window.windowId]];
     return result;
+}
+
+// Puts a window directly above or directly below another in the order the process keeps of its windows. The windows
+// that are ordered in are given new places from the back to the front, so every other window keeps its place relative
+// to the rest. Nothing is asked of the compositor.
+- (CGError) orderToplevel: (CGSWindowWayland *) window nextTo: (CGSWindowWayland *) sibling above: (BOOL) above {
+    NSArray<NSNumber *> *ids = [self orderedToplevelWindowIDs];
+    NSMutableArray<CGSWindowWayland *> *frontToBack = [NSMutableArray array];
+    for (NSNumber *number in ids) {
+        CGSWindow *other = [self windowForId: (CGSWindowID) [number unsignedIntValue]];
+        if ([other isKindOfClass: [CGSWindowWayland class]] && other != window)
+            [frontToBack addObject: (CGSWindowWayland *) other];
+    }
+    NSUInteger index = [frontToBack indexOfObjectIdenticalTo: sibling];
+    if (index == NSNotFound || window == sibling)
+        return kCGErrorIllegalArgument;
+    [frontToBack insertObject: window atIndex: above ? index : index + 1];
+    for (CGSWindowWayland *ordered in [frontToBack reverseObjectEnumerator])
+        [ordered bumpOrder];
+    return kCGSErrorSuccess;
 }
 
 // Another process asked for the windows of this one to be activated (see _CGSActivateProcess): the UI layer is told first,
 // as it may be holding windows back until the application is activated, then the compositor is asked to focus the window
 // that was active last.
+#if !__BLOCKS__
+static void activationMessageReceived(CFMachPortRef port, void *message, CFIndex size, void *info) {
+    [(CGSConnectionWayland *) info activationRequested];
+}
+
+// The registration for the notification of the activation requests without libdispatch: notify(3) posts it as a message
+// to a Mach port, which the main run loop serves. The connection is not retained; the token is cancelled before it goes.
+- (BOOL) observeActivationRequests: (const char *) name {
+    mach_port_t port = MACH_PORT_NULL;
+    if (notify_register_mach_port(name, &port, 0, &_activationNotifyToken) != NOTIFY_STATUS_OK)
+        return NO;
+    CFMachPortContext context = {0, self, NULL, NULL, NULL};
+    _activationPort = CFMachPortCreateWithPort(NULL, port, activationMessageReceived, &context, NULL);
+    _activationSource = _activationPort != NULL ? CFMachPortCreateRunLoopSource(NULL, _activationPort, 0) : NULL;
+    if (_activationSource != NULL)
+        CFRunLoopAddSource(CFRunLoopGetMain(), _activationSource, kCFRunLoopCommonModes);
+    return YES;
+}
+#endif
+
 - (void) activationRequested {
     [super activationRequested];
     if (_activation == NULL || _activationToken != NULL)
@@ -1404,12 +1566,12 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         }
         // Kept in device pixels; the scale of the output turns them into points when the
         // displays are described.
-        NSDictionary *mode = @{
-            @"Width": @(args[1].i),
-            @"Height": @(args[2].i),
-            @"Depth": @(24),
-            @"RefreshRate": @(args[3].i / 1000.0),
-        };
+        NSDictionary *mode = [NSDictionary dictionaryWithObjectsAndKeys:
+            [NSNumber numberWithInt: args[1].i], @"Width",
+            [NSNumber numberWithInt: args[2].i], @"Height",
+            [NSNumber numberWithInt: 24], @"Depth",
+            [NSNumber numberWithDouble: args[3].i / 1000.0], @"RefreshRate",
+            nil];
         if (![output->_pendingModes containsObject: mode])
             [output->_pendingModes addObject: mode];
         break;
@@ -1470,25 +1632,36 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
 }
 
 - (void) foreignToplevelActivated {
+#if __BLOCKS__
     [self performAfterDispatch: ^{
-        // The focus is on a toplevel that is not this process' own when the process has the keyboard focus nowhere and
-        // none of its toplevels is shown; one that is shown would have been given the focus with this event, and the
-        // keyboard leave that ends its focus tells the same otherwise.
-        if (_CGSNativeConnectionKeyboardFocus() != NULL)
-            return;
-        @synchronized (_windows) {
-            for (NSNumber *key in _windows) {
-                CGSWindow *window = [_windows objectForKey: key];
-                if ([window isKindOfClass: [CGSWindowWayland class]] && [(CGSWindowWayland *) window isShown] &&
-                    [(CGSWindowWayland *) window role] == CGSWaylandRoleToplevel)
-                    return;
-            }
-        }
-        _CGSNativeFocusReport(NO);
-        id observer = [CGSConnection nativeObserver];
-        if ([observer respondsToSelector: @selector(nativeConnectionFocusMovedToAnotherClient)])
-            [observer nativeConnectionFocusMovedToAnotherClient];
+        [self reportFocusMovedToAnotherClientIfNoToplevelIsShown];
     }];
+#else
+    [self performAfterDispatchTarget: self
+                              action: @selector(reportFocusMovedToAnotherClientIfNoToplevelIsShown)
+                              object: nil
+                               other: nil];
+#endif
+}
+
+// The focus is on a toplevel that is not this process' own when the process has the keyboard focus nowhere and
+// none of its toplevels is shown; one that is shown would have been given the focus with this event, and the
+// keyboard leave that ends its focus tells the same otherwise.
+- (void) reportFocusMovedToAnotherClientIfNoToplevelIsShown {
+    if (_CGSNativeConnectionKeyboardFocus() != NULL)
+        return;
+    @synchronized (_windows) {
+        for (NSNumber *key in _windows) {
+            CGSWindow *window = [_windows objectForKey: key];
+            if ([window isKindOfClass: [CGSWindowWayland class]] && [(CGSWindowWayland *) window isShown] &&
+                [(CGSWindowWayland *) window role] == CGSWaylandRoleToplevel)
+                return;
+        }
+    }
+    _CGSNativeFocusReport(NO);
+    id observer = [CGSConnection nativeObserver];
+    if ([observer respondsToSelector: @selector(nativeConnectionFocusMovedToAnotherClient)])
+        [observer nativeConnectionFocusMovedToAnotherClient];
 }
 
 - (void) handleEvent: (uint32_t) opcode
@@ -1695,6 +1868,12 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
 
 #pragma mark - Power assertions
 
+#if !__BLOCKS__
+// IOKit's power assertions (and their change notification, which needs libdispatch) are of Mac OS X 10.6 and later: on a
+// ppc process nothing holds the display awake through them.
+- (void) observeDisplaySleepAssertions {
+}
+#else
 // Whether this process holds an assertion that keeps the display from sleeping on idle: the current
 // kIOPMAssertPreventUserIdleDisplaySleep, or the older kIOPMAssertionTypeNoDisplaySleep which names the
 // same thing. The assertions are listed by power management (iokitd), which keeps them for every process.
@@ -1760,6 +1939,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         [connection setDisplaySleepPrevented: held];
     });
 }
+#endif
 
 - (void) setDisplaySleepPrevented: (BOOL) prevented {
     if (_displaySleepPrevented == prevented)
@@ -1932,6 +2112,68 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     return NULL;
 }
 
+// A point in the displays' global space (y down, the main display's top-left corner at the origin) in the
+// compositor's own layout, which is what a compositor protocol that places windows speaks. Each display is
+// offset by where its output lies in that layout; a point outside every display is taken relative to the main one.
+- (CGPoint) compositorPointForDisplayPoint: (CGPoint) point {
+    NSArray *outputs = [self _outputsWithModes];
+    NSArray<CGSScreen *> *screens = [self buildScreens];
+    NSUInteger count = MIN([outputs count], [screens count]);
+    if (count == 0)
+        return point;
+
+    NSUInteger index = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (CGRectContainsPoint([[screens objectAtIndex: i] bounds], point)) {
+            index = i;
+            break;
+        }
+    }
+    CGSWaylandOutput *output = [outputs objectAtIndex: index];
+    CGRect bounds = [[screens objectAtIndex: index] bounds];
+    CGPoint origin = output->_logicalCurrent.hasPosition
+        ? CGPointMake(output->_logicalCurrent.x, output->_logicalCurrent.y)
+        : CGPointMake(output->_current.x, output->_current.y);
+    return CGPointMake(origin.x + point.x - bounds.origin.x, origin.y + point.y - bounds.origin.y);
+}
+
+- (void) setSubsurfaceDragWindow: (CGSWindowWayland *) window {
+    _subsurfaceDragWindow = window;
+}
+
+- (BOOL) endSubsurfaceDrag {
+    CGSWindowWayland *window = _subsurfaceDragWindow;
+    if (window == nil)
+        return NO;
+    [window endSubsurfaceDrag];
+    return YES;
+}
+
+- (BOOL) subsurfaceDragMotionToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface {
+    return _subsurfaceDragWindow != nil && [_subsurfaceDragWindow continueSubsurfaceDragToPoint: point onSurface: surface];
+}
+
+- (CGSWindowWayland *) titleStripWindowForSurface: (struct wl_proxy *) surface {
+    if (surface == NULL)
+        return nil;
+    CGSWindowWayland *found = nil;
+    @synchronized (_windows) {
+        for (NSNumber *key in _windows) {
+            CGSWindow *window = [_windows objectForKey: key];
+
+            if ([window isKindOfClass: [CGSWindowWayland class]] && [(CGSWindowWayland *) window isTitleStripSurface: surface]) {
+                found = (CGSWindowWayland *) window;
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+- (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus {
+    return [[self toplevelForSurface: focus] keyboardTargetSurfaceForFocus: focus] ?: focus;
+}
+
 - (BOOL) isDisplayOverlayNativeWindow: (void *) nativeWindow {
     return [self isDisplayOverlaySurface: (struct wl_proxy *) nativeWindow];
 }
@@ -2085,7 +2327,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
                     && ![self isHotKeyBoundToPortalWithUID: entry->uid]) {
                 if (uids == nil)
                     uids = [NSMutableArray array];
-                [uids addObject: @(entry->uid)];
+                [uids addObject: [NSNumber numberWithInt: entry->uid]];
             }
         }
     }
@@ -2104,8 +2346,11 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         for (CGSWaylandHotKeyEntry *entry in _hotKeys) {
             if (!entry->enabled)
                 continue;
-            [result addObject: @{@"uid": @(entry->uid), @"virtualKey": @(entry->virtualKey),
-                                 @"flags": @(entry->flags)}];
+            [result addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                                [NSNumber numberWithInt: entry->uid], @"uid",
+                                [NSNumber numberWithUnsignedShort: entry->virtualKey], @"virtualKey",
+                                [NSNumber numberWithUnsignedLongLong: entry->flags], @"flags",
+                                nil]];
         }
     }
     return result;
@@ -2158,14 +2403,14 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 static NSDictionary *modeDictionary(int32_t width, int32_t height, double refresh, CGFloat scale) {
-    return @{
-        @"Width": @((unsigned) lround(width / scale)),
-        @"Height": @((unsigned) lround(height / scale)),
-        @"Depth": @(24),
-        @"RefreshRate": @(refresh),
-        @"PixelWidth": @(width),
-        @"PixelHeight": @(height),
-    };
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithUnsignedInt: (unsigned) lround(width / scale)], @"Width",
+        [NSNumber numberWithUnsignedInt: (unsigned) lround(height / scale)], @"Height",
+        [NSNumber numberWithInt: 24], @"Depth",
+        [NSNumber numberWithDouble: refresh], @"RefreshRate",
+        [NSNumber numberWithInt: width], @"PixelWidth",
+        [NSNumber numberWithInt: height], @"PixelHeight",
+        nil];
 }
 
 // The compositor's logical layout when every output has described itself (xdg-output); otherwise,
@@ -2269,7 +2514,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
     if (_outputManager == nil || mode == nil || screenIndex < 0 || screenIndex >= (int) [outputs count])
         return NO;
 
-    CGSWaylandOutput *output = outputs[screenIndex];
+    CGSWaylandOutput *output = [outputs objectAtIndex: screenIndex];
     int width = [[mode objectForKey: @"PixelWidth"] intValue];
     int height = [[mode objectForKey: @"PixelHeight"] intValue];
     BOOL changed = [_outputManager
@@ -2297,18 +2542,24 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
 
 // The windows of the process: a Wayland client cannot see those of other clients. Front to back is not known, so the
 // window made last is first.
+// The windows of a window list: the order of the array of the context (window ids, front first) first, then the newer
+// windows first.
+static NSInteger compareWindowListOrder(id a, id b, void *context) {
+    NSArray *ordered = (NSArray *) context;
+    CGSWindowID idA = [(CGSWindow *) a windowId], idB = [(CGSWindow *) b windowId];
+    NSUInteger indexA = [ordered indexOfObject: [NSNumber numberWithUnsignedInt: idA]];
+    NSUInteger indexB = [ordered indexOfObject: [NSNumber numberWithUnsignedInt: idB]];
+    if (indexA != indexB)
+        return indexA < indexB ? NSOrderedAscending : NSOrderedDescending;
+    return idA < idB ? NSOrderedDescending : idA > idB ? NSOrderedAscending : NSOrderedSame;
+}
+
 - (NSArray<NSDictionary *> *) copyWindowDescriptions {
     NSMutableArray<NSDictionary *> *result = [[NSMutableArray alloc] init];
     NSArray *windows = [self copyAllWindows];
     // The windows of the UI layer first, in the order of -orderedToplevelWindowIDs, then the others, the newer first.
     NSArray<NSNumber *> *ordered = [self orderedToplevelWindowIDs];
-    NSArray *sorted = [windows sortedArrayUsingComparator: ^NSComparisonResult(CGSWindow *a, CGSWindow *b) {
-        NSUInteger indexA = [ordered indexOfObject: @(a.windowId)], indexB = [ordered indexOfObject: @(b.windowId)];
-        if (indexA != indexB)
-            return indexA < indexB ? NSOrderedAscending : NSOrderedDescending;
-        return a.windowId < b.windowId ? NSOrderedDescending : a.windowId > b.windowId ? NSOrderedAscending
-                                                                                        : NSOrderedSame;
-    }];
+    NSArray *sorted = [windows sortedArrayUsingFunction: compareWindowListOrder context: ordered];
     NSString *process = [[NSProcessInfo processInfo] processName];
     for (CGSWindow *candidate in sorted) {
         if (![candidate isKindOfClass: [CGSWindowWayland class]])
@@ -2318,26 +2569,31 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         if ([window getRect: &bounds] != kCGSErrorSuccess)
             continue;
         NSMutableDictionary *description = [NSMutableDictionary dictionary];
-        description[(NSString *) kCGWindowNumber] = @(window.windowId);
-        description[(NSString *) kCGWindowOwnerPID] = @(getpid());
-        description[(NSString *) kCGWindowOwnerName] = process;
-        description[(NSString *) kCGWindowLayer] =
-                @([window role] == CGSWaylandRoleLayer ? kCGMainMenuWindowLevel
-                  : [window role] == CGSWaylandRolePopup ? kCGPopUpMenuWindowLevel : kCGNormalWindowLevel);
-        description[(NSString *) kCGWindowAlpha] = @([window listedAlpha]);
-        description[(NSString *) kCGWindowIsOnscreen] = @([window isShown]);
-        description[(NSString *) kCGWindowStoreType] = @(kCGBackingStoreBuffered);
+        [description setObject: [NSNumber numberWithUnsignedInt: window.windowId]
+                        forKey: (NSString *) kCGWindowNumber];
+        [description setObject: [NSNumber numberWithInt: getpid()] forKey: (NSString *) kCGWindowOwnerPID];
+        [description setObject: process forKey: (NSString *) kCGWindowOwnerName];
+        [description setObject: [NSNumber numberWithInt: [window role] == CGSWaylandRoleLayer ? kCGMainMenuWindowLevel
+                                                         : [window role] == CGSWaylandRolePopup ? kCGPopUpMenuWindowLevel
+                                                                                                 : kCGNormalWindowLevel]
+                        forKey: (NSString *) kCGWindowLayer];
+        [description setObject: [NSNumber numberWithDouble: [window listedAlpha]] forKey: (NSString *) kCGWindowAlpha];
+        [description setObject: [NSNumber numberWithBool: [window isShown]] forKey: (NSString *) kCGWindowIsOnscreen];
+        [description setObject: [NSNumber numberWithInt: kCGBackingStoreBuffered]
+                        forKey: (NSString *) kCGWindowStoreType];
         // Capturing windows is not supported, so no window can be read.
-        description[(NSString *) kCGWindowSharingState] = @(kCGWindowSharingNone);
-        description[(NSString *) kCGWindowMemoryUsage] = @((long long) bounds.size.width * bounds.size.height * 4);
+        [description setObject: [NSNumber numberWithInt: kCGWindowSharingNone]
+                        forKey: (NSString *) kCGWindowSharingState];
+        [description setObject: [NSNumber numberWithLongLong: (long long) bounds.size.width * bounds.size.height * 4]
+                        forKey: (NSString *) kCGWindowMemoryUsage];
         CFDictionaryRef boundsDictionary = CGRectCreateDictionaryRepresentation(bounds);
         if (boundsDictionary != NULL) {
-            description[(NSString *) kCGWindowBounds] = (NSDictionary *) boundsDictionary;
+            [description setObject: (NSDictionary *) boundsDictionary forKey: (NSString *) kCGWindowBounds];
             CFRelease(boundsDictionary);
         }
         CFTypeRef title = NULL;
         if ([window getProperty: kCGSWindowTitle value: &title] == kCGSErrorSuccess && title != NULL) {
-            description[(NSString *) kCGWindowName] = (NSString *) title;
+            [description setObject: (NSString *) title forKey: (NSString *) kCGWindowName];
             CFRelease(title);
         }
         [result addObject: description];

@@ -220,6 +220,7 @@
     _validItems = count;
 }
 
+#if __BLOCKS__
 - (void) enumerateDraggingItemsWithOptions: (NSDraggingItemEnumerationOptions) enumOpts
                                    forView: (NSView *) view
                                    classes: (NSArray<Class> *) classArray
@@ -233,6 +234,7 @@
                                        searchOptions: searchOptions
                                           usingBlock: block];
 }
+#endif /* __BLOCKS__ */
 
 - (NSSpringLoadingHighlight) springLoadingHighlight {
     return NSSpringLoadingHighlightNone;

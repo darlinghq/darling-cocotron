@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSearchFieldCell.h>
 #import <AppKit/NSSearchField.h>
+#import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSTextField.h>
@@ -34,6 +35,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSTextFieldCell (AquaRoundedBezel)
 - (CGFloat) _aquaRoundedBezelHeight;
 - (NSRect) _aquaRoundedBezelRectForFrame: (NSRect) frame inView: (NSView *) control;
+@end
+
+@interface NSSearchFieldCell ()
+- (NSRect) _searchTextRectForBounds: (NSRect) rect;
+- (NSRect) _searchButtonRectForBounds: (NSRect) rect;
 @end
 
 @implementation NSSearchFieldCell
@@ -103,7 +109,11 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 - (id) copyWithZone: (NSZone *) zone {
     NSSearchFieldCell *copy = [super copyWithZone: zone];
     if (copy != nil) {
-        copy->_recentSearches = [_recentSearches copyWithZone: zone];
+        // QUIRK: a copy of a cell has no recent searches, whatever the original holds. Not documented. Evidence:
+        // black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): a copy of a cell that was given two searches
+        // answers an empty array while the original keeps its two.
+        // Test: appkit-search-field-recent-searches
+        copy->_recentSearches = nil;
         copy->_autosaveName = [_autosaveName copyWithZone: zone];
         copy->_searchButtonCell = [_searchButtonCell copyWithZone: zone];
         copy->_cancelButtonCell = [_cancelButtonCell copyWithZone: zone];
@@ -112,8 +122,13 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
     return copy;
 }
 
+// QUIRK: recentSearches answers an empty array, never nil, for a cell or field that was never given
+// searches, for a copy of one, and after -setRecentSearches: nil. Swift reads the property as a
+// non-optional array of strings. Evidence: black-box observation on macOS 26.1 (tier 2), probe
+// mac-probes/p33-search-recents.m, every case answers a non-nil empty array.
+// Test: appkit-search-field-recent-searches.m
 - (NSArray *) recentSearches {
-    return _recentSearches;
+    return _recentSearches != nil ? _recentSearches : [NSArray array];
 }
 
 - (NSString *) recentsAutosaveName {
@@ -219,7 +234,13 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 
 // The cell's own layout of its parts
 - (NSRect) _searchTextRectForBounds: (NSRect) rect {
-    return [self titleRectForBounds: rect];
+    NSRect result = [super titleRectForBounds: rect];
+
+    // between the magnifying glass and the cancel button
+    result.origin.x = NSMinX(rect) + 20;
+    result.size.width = NSWidth(rect) - 20 - 22;
+
+    return result;
 }
 
 // QUIRK: the magnifying glass is 14 points wide and 4 points from the left edge of a search field, the cancel
@@ -289,23 +310,35 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 // macOS 26.7.3 differs: 24/20/16 high and other widths, and Mojave's values are used), probe
 // mac-probes/combobox-searchfield-cellsize.m of the research notes.
 // Test: appkit-combobox-search-field-cell-size.m (test_quirk_search_field_cell_size)
-- (NSSize) cellSize {
+// Inherits -[NSTextFieldCell cellSize] -> -cellSizeForBounds:{{0, 0}, {40000, 40000}}.
+- (NSSize) cellSizeForBounds: (NSRect) rect {
     static const CGFloat insets[3] = {42, 41, 40};
     NSControlSize controlSize = [self controlSize];
     NSSize text = [[self attributedStringValue] size];
+    CGFloat width = ceil(text.width + insets[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)]);
+    CGFloat w = rect.size.width > 0 ? MIN(rect.size.width, width) : 0;
+    CGFloat h = rect.size.height > 0 ? MIN(rect.size.height, [self _aquaRoundedBezelHeight]) : 0;
 
-    return NSMakeSize(ceil(text.width + insets[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)]),
-                      [self _aquaRoundedBezelHeight]);
+    return NSMakeSize(w, h);
 }
 
+// QUIRK: macOS 26.1 black-box probe: titleRectForBounds:, searchTextRectForBounds: and drawingRectForBounds: all
+// return the field's rectForSearchTextWhenCentered: rect, asked with centered YES whatever centersPlaceholder and the
+// text are (probes X1, X4: windowless, unfocused 240x22 field).
+// GUESS: for a frame other than the field's bounds, titleRectForBounds: and drawingRectForBounds: use the cell's own
+// layout, while searchTextRectForBounds: and searchButtonRectForBounds: still return the field's rects; no probe covered it.
+// Test: tests/appkit-searchfield-text-rect.m
 - (NSRect) titleRectForBounds: (NSRect) rect {
-    NSRect result = [super titleRectForBounds: rect];
+    NSSearchField *field = [self _searchField];
 
-    // between the magnifying glass and the cancel button
-    result.origin.x = NSMinX(rect) + 20;
-    result.size.width = NSWidth(rect) - 20 - 22;
+    if (field != nil && NSEqualRects(rect, [field bounds]))
+        return [field rectForSearchTextWhenCentered: YES];
+    return [self _searchTextRectForBounds: rect];
+}
 
-    return result;
+// macOS 26.1 black-box probe: same rect as titleRectForBounds: (plain 240x22 field: {{22,3},{193,16}}).
+- (NSRect) drawingRectForBounds: (NSRect) rect {
+    return [self titleRectForBounds: rect];
 }
 
 - (BOOL) trackMouse: (NSEvent *) event

@@ -33,12 +33,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindowController.h>
 #import <CoreServices/CoreServices.h>
 #import <dispatch/dispatch.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
-
-// Declared by NSDocument subclasses that autosave in place (macOS 10.7).
-@interface NSObject (NSDocumentAutosavesInPlace)
-+ (BOOL) autosavesInPlace;
-@end
 
 // Private: set on the document -duplicateAndReturnError: makes.
 @interface NSDocument (NSDocumentDuplicationPrivate)
@@ -51,13 +47,13 @@ static int untitled_document_number = 0;
 
 + (NSArray *) readableTypes {
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
     NSMutableArray *readableTypes = [NSMutableArray array];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         if (documentClass == self && ([typeRole isEqualToString: @"Viewer"] ||
                                       [typeRole isEqualToString: @"Editor"])) {
             [readableTypes addObjectsFromArray: NSDocumentTypeNamesForInfo(typeDict)];
@@ -69,13 +65,13 @@ static int untitled_document_number = 0;
 
 + (NSArray *) writableTypes {
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
     NSMutableArray *writableTypes = [NSMutableArray array];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         if (documentClass == self && [typeRole isEqualToString: @"Editor"]) {
             [writableTypes addObjectsFromArray: NSDocumentTypeNamesForInfo(typeDict)];
         }
@@ -87,12 +83,12 @@ static int untitled_document_number = 0;
 + (BOOL) isNativeType: (NSString *) type {
     BOOL result = NO;
     NSArray *knownDocTypes =
-            [[NSBundle mainBundle] infoDictionary][@"CFBundleDocumentTypes"];
+            [[[NSBundle mainBundle] infoDictionary] objectForKey: @"CFBundleDocumentTypes"];
 
     for (NSDictionary *typeDict in knownDocTypes) {
-        NSString *typeRole = typeDict[@"CFBundleTypeRole"];
+        NSString *typeRole = [typeDict objectForKey: @"CFBundleTypeRole"];
         Class documentClass =
-                NSClassFromString((NSString *) typeDict[@"NSDocumentClass"]);
+                NSClassFromString((NSString *) [typeDict objectForKey: @"NSDocumentClass"]);
         result |= documentClass == self &&
                   [typeRole isEqualToString: @"Editor"] &&
                   NSDocumentInfoHasTypeName(typeDict, type);
@@ -131,7 +127,7 @@ static int untitled_document_number = 0;
     if (path != nil) {
         NSDictionary *attributes = [fileManager fileAttributesAtPath: path
                                                         traverseLink: YES];
-        [self setFileModificationDate: attributes[NSFileModificationDate]];
+        [self setFileModificationDate: [attributes objectForKey: NSFileModificationDate]];
     }
 }
 
@@ -188,9 +184,30 @@ static int untitled_document_number = 0;
     [NS_EXTRA(NSDocument, self)->_activeEditors release];
     [NS_EXTRA(NSDocument, self)->_displayName release];
     [NS_EXTRA(NSDocument, self)->_duplicateBaseName release];
+    [NS_EXTRA(NSDocument, self)->_presenterQueue release];
 
     NS_EXTRA_FREE(NSDocument, self);
     [super dealloc];
+}
+
+// NSDocument conforms to NSFilePresenter (documented). The protocol requires these two; the other methods are
+// optional. QUIRK: the presented item is the document's file URL (nil for a document that has none). Not documented.
+// The queue is serial: the protocol says only that the presenter must provide one for its notifications.
+// Test: appkit-document-file-presenter
+- (NSURL *) presentedItemURL {
+    @synchronized(self) {
+        return [[NS_EXTRA(NSDocument, self)->_fileURL retain] autorelease];
+    }
+}
+
+- (NSOperationQueue *) presentedItemOperationQueue {
+    @synchronized(self) {
+        if (NS_EXTRA(NSDocument, self)->_presenterQueue == nil) {
+            NS_EXTRA(NSDocument, self)->_presenterQueue = [[NSOperationQueue alloc] init];
+            [NS_EXTRA(NSDocument, self)->_presenterQueue setMaxConcurrentOperationCount: 1];
+        }
+        return NS_EXTRA(NSDocument, self)->_presenterQueue;
+    }
 }
 
 - (NSURL *) autosavedContentsFileURL {
@@ -250,8 +267,11 @@ static int untitled_document_number = 0;
 
 - (void) setFileURL: (NSURL *) url {
     url = [url copy];
-    [NS_EXTRA(NSDocument, self)->_fileURL release];
-    NS_EXTRA(NSDocument, self)->_fileURL = url;
+    // A presenter's queue reads the URL through -presentedItemURL while this runs on the main thread.
+    @synchronized(self) {
+        [NS_EXTRA(NSDocument, self)->_fileURL release];
+        NS_EXTRA(NSDocument, self)->_fileURL = url;
+    }
     // QUIRK: assigning a file URL (or nil) discards a name given with
     // -setDisplayName:, so the name derived from the file shows again.
     // Not documented. Evidence: black-box observation on macOS 26.7.3 and
@@ -448,10 +468,18 @@ static int untitled_document_number = 0;
     NS_EXTRA(NSDocument, self)->_draft = value;
 }
 
+// https://developer.apple.com/documentation/appkit/nsdocument/autosavesinplace
+// Subclasses override it to autosave in place; the default is NO.
++ (BOOL) autosavesInPlace {
+    return NO;
+}
+
 - (void) updateChangeCount: (NSDocumentChangeType) changeType {
     int count = [NS_EXTRA(NSDocument, self)->_windowControllers count];
 
-    switch (changeType) {
+    // GUESS: NSChangeDiscardable is a flag that combines with the other types ("Done | Discardable"); it is taken as the type
+    // alone here, the documentation of what makes a change discardable is not applied.
+    switch ((NSDocumentChangeType) (changeType & ~NSChangeDiscardable)) {
     case NSChangeDone:
         NS_EXTRA(NSDocument, self)->_changeCount++;
         break;
@@ -466,8 +494,12 @@ static int untitled_document_number = 0;
                                             // reverted
         break;
 
-    case NSChangeReadOtherContents:
+    // Autosaving does not change what the document holds, and there is no separate autosaved state here (see
+    // -hasUnautosavedChanges), so nothing is rescheduled either: the document would be autosaved again every delay.
     case NSChangeAutosaved:
+        return;
+
+    case NSChangeReadOtherContents:
         NSUnimplementedMethod();
         break;
 
@@ -480,11 +512,31 @@ static int untitled_document_number = 0;
     while (--count >= 0)
         [[NS_EXTRA(NSDocument, self)->_windowControllers objectAtIndex: count] setDocumentEdited: edited];
 
+    [self scheduleAutosaving];
+}
+
+// https://developer.apple.com/documentation/appkit/nsdocument/scheduleautosaving()
+// "The default implementation of this method checks to see if autosaving is turned on and, if so and if
+// [self hasUnautosavedChanges] returns true, schedules an NSTimer to invoke
+// autosave(withDelegate:didAutosave:contextInfo:) in the future. If [self hasUnautosavedChanges] returns false it
+// unschedules any previously scheduled timer. It takes care not to cause [the autosave] to be invoked before a previous
+// invocation caused by it has finished. [...] You can override this method to control when exactly periodic autosaving
+// happens. It is invoked by updateChangeCount(_:) and updateChangeCount(withToken:for:)."
+// Autosaving is on when the document controller's autosavingDelay is above 0. The timer invokes the private
+// _autosaveAfterDelay, which autosaves through -autosaveWithImplicitCancellability:completionHandler: because
+// -autosaveDocumentWithDelegate:didAutosaveSelector:contextInfo: is not implemented here.
+- (void) scheduleAutosaving {
     NSTimeInterval delay = [[NSDocumentController sharedDocumentController] autosavingDelay];
-    // _changeCount, not -hasUnautosavedChanges: an active editor would reschedule after every save.
-    if (delay > 0 && !NS_EXTRA(NSDocument, self)->_autosaveScheduled && NS_EXTRA(NSDocument, self)->_changeCount != 0) {
+    // The change count must also be non-zero: an active editor keeps -hasUnautosavedChanges true after a save, which would
+    // reschedule an autosave after every save.
+    BOOL wanted = delay > 0 && [self hasUnautosavedChanges] && NS_EXTRA(NSDocument, self)->_changeCount != 0;
+
+    if (wanted && !NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = YES;
         [self performSelector: @selector(_autosaveAfterDelay) withObject: nil afterDelay: delay];
+    } else if (!wanted && NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
+        NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
+        [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_autosaveAfterDelay) object: nil];
     }
 }
 
@@ -518,6 +570,8 @@ static int untitled_document_number = 0;
     NSInteger count = (NSInteger) [NS_EXTRA(NSDocument, self)->_windowControllers count];
     while (--count >= 0)
         [[NS_EXTRA(NSDocument, self)->_windowControllers objectAtIndex: count] setDocumentEdited: edited];
+
+    [self scheduleAutosaving];
 }
 
 - (void) _autosaveAfterDelay {
@@ -553,25 +607,36 @@ static int untitled_document_number = 0;
                             error: error];
 }
 
+// https://developer.apple.com/documentation/appkit/nsdocument/read(from:oftype:)-22v3a
+// For 10.3 compatibility, invokes -readFromFile:ofType: when that method is overridden and the URL uses the file: scheme;
+// otherwise creates an NSFileWrapper with -initWithURL:options:error: and passes a non-nil wrapper to -readFromFileWrapper:ofType:error:.
+//
+// QUIRK: a URL that is not a file: URL raises NSInternalInconsistencyException (a subclass has to override this method to
+// read such URLs), also when -readFromFile:ofType: is overridden. Not documented. Evidence: black-box observation on
+// macOS 26.7.3 and 10.14.4 (tier 2): a document whose class overrides -readFromData:ofType:error:,
+// -readFromFileWrapper:ofType:error: or -readFromFile:ofType: raises for an https URL on both.
+// Test: appkit-document-read-from-url-missing-file (test_quirk_non_file_url_raises)
 - (BOOL) readFromURL: (NSURL *) url
               ofType: (NSString *) type
                error: (NSError **) error
 {
-    if ([url isFileURL]) {
-        if ([self _isSelectorOverridden: @selector(readFromFile:ofType:)]) {
-            return [self readFromFile: [url path] ofType: type];
-        } else {
+    if (![url isFileURL])
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-readFromURL:ofType:error: must be overridden to support URLs that are not file: URLs"];
 
-            NSFileWrapper *fileWrapper = [[[NSFileWrapper alloc]
-                    initWithPath: [url path]] autorelease];
+    if ([self _isSelectorOverridden: @selector(readFromFile:ofType:)])
+        return [self readFromFile: [url path] ofType: type];
 
-            return [self readFromFileWrapper: fileWrapper
-                                      ofType: type
-                                       error: error];
-        }
-    }
+    NSFileWrapper *fileWrapper = [[[NSFileWrapper alloc]
+            initWithURL: url
+                options: 0
+                  error: error] autorelease];
+    if (fileWrapper == nil)
+        return NO;
 
-    return NO;
+    return [self readFromFileWrapper: fileWrapper
+                              ofType: type
+                               error: error];
 }
 
 - (BOOL) revertToContentsOfURL: (NSURL *) url
@@ -1096,6 +1161,31 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     }
 }
 
+// The question whether to save a document that is to close: who is told the answer.
+struct CloseQuestion {
+    id delegate;
+    SEL selector;
+    void *info;
+};
+
+// The answer: save, then tell the delegate whether it was saved, or tell it at once whether the document may close.
+- (void) _closeQuestion: (struct CloseQuestion *) question decided: (NSModalResponse) response {
+    if (response == NSAlertFirstButtonReturn)
+        [self saveDocumentWithDelegate: question->delegate didSaveSelector: question->selector contextInfo: question->info];
+    else
+        NSDocumentCanCloseDecided(self, question->delegate, question->selector, response == NSAlertThirdButtonReturn,
+                                  question->info);
+}
+
+- (void) _closeAlertDidEnd: (NSAlert *) alert returnCode: (NSModalResponse) response contextInfo: (void *) info {
+    struct CloseQuestion *question = info;
+
+    [self _closeQuestion: question decided: response];
+    [question->delegate release];
+    free(question);
+    [self release];
+}
+
 - (void) canCloseDocumentWithDelegate: delegate
                   shouldCloseSelector: (SEL) selector
                           contextInfo: (void *) info
@@ -1105,13 +1195,14 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
         return;
     }
 
-    BOOL autosavesInPlace = [[self class] respondsToSelector: @selector(autosavesInPlace)] &&
-                            [[self class] autosavesInPlace];
+    BOOL autosavesInPlace = [[self class] autosavesInPlace];
     NSString *name = [self displayName];
     if (name == nil)
         name = [self fileName];
 
+#if __BLOCKS__
     // A document that autosaves in place and has its file is saved there when it closes, without asking.
+    // (+autosavesInPlace is not in the API of a slice without Blocks.)
     if (autosavesInPlace && [self fileURL] != nil) {
         [self autosaveWithImplicitCancellability: NO
                                completionHandler: ^(NSError *error) {
@@ -1119,6 +1210,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
                                }];
         return;
     }
+#endif /* __BLOCKS__ */
 
     NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
@@ -1151,19 +1243,22 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : @"Don’t Save",
                                                                   nil, bundle, @"")];
 
-    void (^decided)(NSModalResponse) = ^(NSModalResponse response) {
-        if (response == NSAlertFirstButtonReturn)
-            [self saveDocumentWithDelegate: delegate didSaveSelector: selector contextInfo: info];
-        else
-            NSDocumentCanCloseDecided(self, delegate, selector, response == NSAlertThirdButtonReturn, info);
-    };
-
     // The question is a sheet of the document window, or a panel when there is no window to show it on.
     NSWindow *window = [self windowForSheet];
     if (window != nil && [window isVisible]) {
-        [alert beginSheetModalForWindow: window completionHandler: decided];
+        // The document and the delegate are kept until the sheet ends.
+        struct CloseQuestion *question = malloc(sizeof(struct CloseQuestion));
+        question->delegate = [delegate retain];
+        question->selector = selector;
+        question->info = info;
+        [self retain];
+        [alert beginSheetModalForWindow: window
+                          modalDelegate: self
+                         didEndSelector: @selector(_closeAlertDidEnd:returnCode:contextInfo:)
+                            contextInfo: question];
     } else {
-        decided([alert runModal]);
+        struct CloseQuestion question = { delegate, selector, info };
+        [self _closeQuestion: &question decided: [alert runModal]];
     }
 }
 
@@ -1656,11 +1751,13 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [self updateChangeCount: NSChangeDone];
 }
 
+#if __BLOCKS__
 - (void) performSynchronousFileAccessUsingBlock: (void (NS_NOESCAPE ^)(void)) block {
     // File access is never asynchronous here (saves finish before they return),
     // so there is no earlier access to wait for.
     block();
 }
+#endif /* __BLOCKS__ */
 
 - (NSString *) fileNameExtensionForType: (NSString *) typeName
                           saveOperation: (NSSaveOperationType) saveOperation
@@ -1750,6 +1847,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     [self duplicateDocumentWithDelegate: nil didDuplicateSelector: NULL contextInfo: NULL];
 }
 
+#if __BLOCKS__
 - (void) saveToURL: (NSURL *) url
             ofType: (NSString *) typeName
   forSaveOperation: (NSSaveOperationType) saveOperation
@@ -1773,7 +1871,6 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     // Documents that autosave in place are saved to their file; otherwise, and
     // with nothing to save, there is no autosave location and nothing is written.
     if ([self hasUnautosavedChanges] && [self fileURL] != nil &&
-        [[self class] respondsToSelector: @selector(autosavesInPlace)] &&
         [[self class] autosavesInPlace]) {
         [self saveToURL: [self fileURL]
                           ofType: [self autosavingFileType]
@@ -1784,6 +1881,7 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
     if (completionHandler)
         completionHandler(nil);
 }
+#endif /* __BLOCKS__ */
 
 // Block_private.h: the block's type encoding, or NULL when it has none.
 extern const char *_Block_signature(void *block);
@@ -1805,6 +1903,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     return strcmp(stripped, "v@?B") == 0 || strcmp(stripped, "v@?c") == 0;
 }
 
+#if __BLOCKS__
 // Private AppKit entry point that apps call on their document subclasses (seen
 // from Automator's AMDocument). Its signature is not documented. It is taken to
 // mean "check that autosaving is safe, then continue": the argument is a block
@@ -1836,12 +1935,14 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     if (block)
         block();
 }
+#endif /* __BLOCKS__ */
 
 - (void) unblockUserInteraction {
     // Saving is synchronous here: no asynchronous writer is holding the main
     // thread while a subclass creates its document snapshot.
 }
 
+#if __BLOCKS__
 - (void) continueAsynchronousWorkOnMainThreadUsingBlock: (void (^)(void)) block {
     if (block)
         dispatch_async(dispatch_get_main_queue(), block);
@@ -1860,6 +1961,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
         block(^{
         });
 }
+#endif /* __BLOCKS__ */
 
 - (void) browseDocumentVersions: (id) sender {
 }
@@ -1881,6 +1983,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
 - (void) restoreStateWithCoder: (NSCoder *) coder {
 }
 
+#if __BLOCKS__
 - (void) restoreDocumentWindowWithIdentifier: (NSString *) identifier
                                        state: (NSCoder *) state
                            completionHandler: (void (^)(NSWindow *window, NSError *error)) completionHandler
@@ -1897,6 +2000,7 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     }
     completionHandler(nil, [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil]);
 }
+#endif /* __BLOCKS__ */
 
 @end
 

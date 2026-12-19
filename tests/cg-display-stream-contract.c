@@ -79,6 +79,10 @@ int main(void)
             if (status != kCGDisplayStreamFrameStatusFrameComplete || surface == NULL)
                 return;
             CHECK(IOSurfaceGetUseCount(surface) >= 1);
+            /* The surfaces are 4 bytes per pixel BGRA, which a surface only is when it says so. */
+            CHECK(IOSurfaceGetBytesPerElement(surface) == 4);
+            CHECK(IOSurfaceGetPixelFormat(surface) == (OSType) 'BGRA');
+            CHECK(IOSurfaceGetBytesPerRow(surface) >= 16 * 4);
             for (size_t i = 0; i < heldCount; i++) {
                 if (held[i] == surface)
                     duplicateSurface = 1;

@@ -71,6 +71,10 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 @property(nullable, copy) NSFont *font;
 @property(nullable, copy) NSColor *foregroundColor;
 
+// The attribute runs, each as a text storage that reads and edits through to its stretch of this storage (a scripting
+// property). Setting it has no effect (observed on macOS 26.7.3 and Mac OS X 10.14.4).
+@property(copy) NSArray<NSTextStorage *> *attributeRuns;
+
 @end
 
 @protocol NSTextStorageDelegate <NSObject>

@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <CoreFoundation/CFNotificationCenter.h>
 #import <objc/runtime.h>
+#include <pthread.h>
 
 @interface NSOpenGLContext (private)
 - (void) _clearCurrentContext;
@@ -61,11 +62,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // retained again while it is being destroyed.
 static NSMutableArray *_viewContexts;
 
+static pthread_once_t _registerViewContextOnce = PTHREAD_ONCE_INIT;
+
+static void _registerViewContextInit(void) {
+    _viewContexts = [[NSMutableArray alloc] init];
+}
+
 static void _registerViewContext(NSOpenGLContext *context, BOOL attached) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        _viewContexts = [[NSMutableArray alloc] init];
-    });
+    pthread_once(&_registerViewContextOnce, _registerViewContextInit);
     @synchronized(_viewContexts) {
         // Drop this context's entry and any entry whose context is gone.
         for (NSUInteger i = [_viewContexts count]; i > 0; i--) {
@@ -316,6 +320,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
         [self _startObservingPresentation];
         if (attach)
             [self _attachDrawable];
+        [[NS_EXTRA(NSOpenGLContext, self)->_view window] _restackSubWindows];
     } else {
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow setFrame: rect];
         _CGSSetWindowSurfaceSize(NS_EXTRA(NSOpenGLContext, self)->_surfaceID, rect.size);

@@ -284,6 +284,59 @@ static uint32_t readWord(const UInt8 *p) {
            ((uint32_t) p[2] << 8) | p[3];
 }
 
+bool O2ICCProfileIsWideGamutRGB(CFDataRef profile) {
+    if (profile == NULL)
+        return false;
+    size_t length = (size_t) CFDataGetLength(profile);
+    const UInt8 * bytes = CFDataGetBytePtr(profile);
+    if (length < 132 || readWord(bytes) != length ||
+        memcmp(bytes + 16, "RGB XYZ ", 8) != 0 ||
+        memcmp(bytes + 36, "acsp", 4) != 0)
+        return false;
+
+    uint32_t tagCount = readWord(bytes + 128);
+    if (tagCount > (length - 132) / 12)
+        return false;
+
+    // ICC.1 gives the colorants in the D50 profile connection space.
+    // These are the CIE 1931 x,y coordinates of the three primaries.
+    const char *names[] = {"rXYZ", "gXYZ", "bXYZ"};
+    double x[3], y[3];
+    for (unsigned primary = 0; primary < 3; primary++) {
+        const UInt8 *colorant = NULL;
+        for (uint32_t i = 0; i < tagCount; i++) {
+            const UInt8 *entry = bytes + 132 + 12 * i;
+            if (memcmp(entry, names[primary], 4) != 0)
+                continue;
+            size_t offset = readWord(entry + 4), size = readWord(entry + 8);
+            if (offset > length || size > length - offset || size < 20 ||
+                memcmp(bytes + offset, "XYZ ", 4) != 0)
+                return false;
+            colorant = bytes + offset + 8;
+            break;
+        }
+        if (colorant == NULL)
+            return false;
+        double X = (int32_t)readWord(colorant);
+        double Y = (int32_t)readWord(colorant + 4);
+        double Z = (int32_t)readWord(colorant + 8);
+        double total = X + Y + Z;
+        if (total <= 0 || X < 0 || Y < 0)
+            return false;
+        x[primary] = X / total;
+        y[primary] = Y / total;
+    }
+
+    double doubleArea = fabs((x[1] - x[0]) * (y[2] - y[0]) -
+                             (x[2] - x[0]) * (y[1] - y[0]));
+    // CIE 1931 triangle for ITU-R BT.470 system M: R(0.67, 0.33),
+    // G(0.21, 0.71), B(0.14, 0.08). Wide gamut uses the 85% threshold
+    // documented for CGColorSpaceIsWideGamutRGB.
+    double ntscDoubleArea = (0.67 - 0.14) * (0.71 - 0.08) -
+                            (0.21 - 0.14) * (0.33 - 0.08);
+    return doubleArea > 0.85 * ntscDoubleArea;
+}
+
 // Text without the NUL padding that may follow it.
 static CFStringRef createTrimmedString(const UInt8 *bytes, size_t length,
                                        CFStringEncoding encoding, size_t unit)

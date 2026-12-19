@@ -16,7 +16,9 @@
 // Will callback and has it when toggleFullScreen: returns, then
 // windowDidFailToEnterFullScreen: arrives (no Did notification) and the mask clears.
 // Under a window manager that does full screen (Darling on X11 with xfwm4, or on
-// Wayland) run with --expect-enter: the transition must complete.
+// Wayland) run with --expect-enter: the transition must complete. The Did
+// notifications come once the window has its new size: the screen's on entering,
+// its previous one on leaving.
 
 static NSMutableArray *log_;
 static int failures;
@@ -31,6 +33,7 @@ static void expectTrue(BOOL ok, const char *what) {
 @public
     NSWindow *window;
     BOOL maskInsideWillEnter;
+    NSRect frameAtDidEnter, frameAtDidExit, screenFrame;
 }
 - (void) observe: (NSNotification *) note;
 @end
@@ -40,9 +43,16 @@ static void expectTrue(BOOL ok, const char *what) {
     maskInsideWillEnter = (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
     [log_ addObject: @"delegate:willEnter"];
 }
-- (void) windowDidEnterFullScreen: (NSNotification *) note { [log_ addObject: @"delegate:didEnter"]; }
+- (void) windowDidEnterFullScreen: (NSNotification *) note {
+    frameAtDidEnter = window.frame;
+    screenFrame = window.screen.frame;
+    [log_ addObject: @"delegate:didEnter"];
+}
 - (void) windowWillExitFullScreen: (NSNotification *) note { [log_ addObject: @"delegate:willExit"]; }
-- (void) windowDidExitFullScreen: (NSNotification *) note { [log_ addObject: @"delegate:didExit"]; }
+- (void) windowDidExitFullScreen: (NSNotification *) note {
+    frameAtDidExit = window.frame;
+    [log_ addObject: @"delegate:didExit"];
+}
 - (void) windowDidFailToEnterFullScreen: (NSWindow *) w { [log_ addObject: @"delegate:failEnter"]; }
 - (void) windowDidFailToExitFullScreen: (NSWindow *) w { [log_ addObject: @"delegate:failExit"]; }
 - (void) observe: (NSNotification *) note {
@@ -97,6 +107,7 @@ int main(int argc, char **argv) {
             [[NSNotificationCenter defaultCenter] addObserver: recorder selector: @selector(observe:) name: name object: window];
         [window makeKeyAndOrderFront: nil];
         spin(1.0);
+        const NSRect windowedFrame = window.frame;
 
         expectTrue(!hasFullScreenMask(window), "window starts without the full screen style");
         [window toggleFullScreen: nil];
@@ -116,6 +127,10 @@ int main(int argc, char **argv) {
                   "Did enter reaches the delegate before the observer");
             expectTrue(![log_ containsObject: @"delegate:failEnter"], "no failure callback after entering");
             expectTrue(hasFullScreenMask(window), "the style mask keeps the full screen bit while full screen");
+            expectTrue(NSEqualSizes(recorder->frameAtDidEnter.size, recorder->screenFrame.size),
+                  "the window has the screen's size when Did enter is posted");
+            printf("frame at Did enter %s, screen %s\n", [NSStringFromRect(recorder->frameAtDidEnter) UTF8String],
+                   [NSStringFromRect(recorder->screenFrame) UTF8String]);
 
             [log_ removeAllObjects];
             [window toggleFullScreen: nil];
@@ -126,6 +141,10 @@ int main(int argc, char **argv) {
             expectTrue([log_ containsObject: @"note:didExit"] && [log_ containsObject: @"delegate:didExit"],
                   "Did exit is posted once the window system leaves full screen");
             expectTrue(!hasFullScreenMask(window), "the style mask is back to windowed");
+            expectTrue(NSEqualSizes(recorder->frameAtDidExit.size, windowedFrame.size),
+                  "the window has its previous size again when Did exit is posted");
+            printf("frame at Did exit %s, before %s\n", [NSStringFromRect(recorder->frameAtDidExit) UTF8String],
+                   [NSStringFromRect(windowedFrame) UTF8String]);
             printf("outcome=entered log=%s\n", [joined() UTF8String]);
         } else {
             expectTrue([log_ containsObject: @"delegate:failEnter"], "the delegate is told that entering failed");

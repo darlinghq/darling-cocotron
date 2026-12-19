@@ -67,6 +67,20 @@ O2ColorSpaceRef O2ColorSpaceCreateDeviceN(const char **names,
                                           O2ColorSpaceRef alternateSpace,
                                           O2FunctionRef tintTransform);
 
+// Calibrated gray, calibrated RGB and Lab spaces (the CalGray, CalRGB and Lab spaces of PDF 1.7, 8.6.5). The parameters are
+// kept and tell two such spaces apart; colours of the gray and RGB ones are treated as device colours of the same model, Lab
+// colours are not converted. A NULL white point gives NULL; a NULL black point is (0, 0, 0), a NULL gamma is 1 (all three
+// components for RGB), a NULL matrix is the identity and a NULL Lab range is (-100, 100, -100, 100): the defaults of PDF.
+// QUIRK: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2): a NULL white point gives NULL for calibrated gray and
+// RGB (a Lab space with a NULL white point crashes there; NULL here), and NULL for the other parameters still makes a space
+// (the values macOS then uses are not observable). Test: tests/coregraphics-colorspace-calibrated-lab.c
+O2ColorSpaceRef O2ColorSpaceCreateCalibratedGray(const O2Float *whitePoint, const O2Float *blackPoint, O2Float gamma);
+O2ColorSpaceRef O2ColorSpaceCreateCalibratedRGB(const O2Float *whitePoint, const O2Float *blackPoint, const O2Float *gamma,
+                                                const O2Float *matrix);
+O2ColorSpaceRef O2ColorSpaceCreateLab(const O2Float *whitePoint, const O2Float *blackPoint, const O2Float *range);
+// YES for a space made by one of the three functions above (Lab included).
+BOOL O2ColorSpaceIsCalibrated(O2ColorSpaceRef self);
+
 O2ColorSpaceRef O2ColorSpaceCreatePlatformRGB(void);
 BOOL O2ColorSpaceIsPlatformRGB(O2ColorSpaceRef self);
 
@@ -118,6 +132,16 @@ CFStringRef O2ColorSpaceGetName(O2ColorSpaceRef colorSpace);
 - (size_t) hival;
 - (const unsigned char *) paletteBytes;
 
+@end
+
+@interface O2ColorSpace_calibrated : O2ColorSpace {
+  @public
+    O2Float _whitePoint[3];
+    O2Float _blackPoint[3];
+    O2Float _gamma[3];
+    O2Float _matrix[9];
+    O2Float _range[4];
+}
 @end
 
 @interface O2ColorSpace_DeviceN : O2ColorSpace {

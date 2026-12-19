@@ -65,6 +65,7 @@ NSString *const kCAContextPortNumber = @"port_number";
 
 @interface CAContext (Remote)
 - (void) _publishFrame;
+- (instancetype) _initRemoteWithServerPort: (mach_port_t) serverPort;
 @end
 
 // Draws a remote context's tree into a framebuffer whose texture is bound to
@@ -91,6 +92,7 @@ NSString *const kCAContextPortNumber = @"port_number";
 - (CARemoteFrameGeometry) currentGeometry;
 @end
 
+#ifndef __ppc__ // remote contexts draw into IOSurfaces (Mac OS X 10.6) and serve hosts from a dispatch source
 @implementation CARemoteLayerContext
 
 - (instancetype) initWithOwner: (CAContext *) owner {
@@ -190,12 +192,12 @@ NSString *const kCAContextPortNumber = @"port_number";
 
     [self releaseSurfaceAtIndex: index];
 
-    NSDictionary *properties = @{
-        (NSString *) kIOSurfaceWidth : @(width),
-        (NSString *) kIOSurfaceHeight : @(height),
-        (NSString *) kIOSurfaceBytesPerElement : @4,
-        (NSString *) kIOSurfacePixelFormat : @((uint32_t) 'BGRA'),
-    };
+    NSDictionary *properties = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithLong: width], (NSString *) kIOSurfaceWidth,
+        [NSNumber numberWithLong: height], (NSString *) kIOSurfaceHeight,
+        [NSNumber numberWithInt: 4], (NSString *) kIOSurfaceBytesPerElement,
+        [NSNumber numberWithUnsignedInt: (uint32_t) 'BGRA'], (NSString *) kIOSurfacePixelFormat,
+        nil];
     surface = IOSurfaceCreate((CFDictionaryRef) properties);
     if (surface == NULL)
         return NULL;
@@ -296,6 +298,7 @@ static BOOL frameRectForExtent(CGRect extent, CGRect *frame) {
 }
 
 @end
+#endif /* __ppc__ */
 
 @implementation CAContext
 
@@ -332,9 +335,19 @@ static BOOL allowsCGSConnections = YES;
 }
 
 - (instancetype) _initRemoteWithOptions: (NSDictionary *) options {
+    return [self _initRemoteWithServerPort: MACH_PORT_NULL];
+}
+
+- (instancetype) _initRemoteWithServerPort: (mach_port_t) serverPort {
     self = [super init];
     if (self == nil)
         return nil;
+
+#ifdef __ppc__
+    // remote contexts draw into IOSurfaces (Mac OS X 10.6) and serve hosts from a dispatch source
+    [self release];
+    return nil;
+#else
 
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &NS_EXTRA(CAContext, self)->_port) != KERN_SUCCESS) {
         NS_EXTRA(CAContext, self)->_port = MACH_PORT_NULL;
@@ -350,9 +363,13 @@ static BOOL allowsCGSConnections = YES;
     // bootstrap_register, unlike bootstrap_check_in, leaves the receive right
     // with this process, so the name goes away when the port dies.
     for (int attempt = 0; attempt < 16 && !NS_EXTRA(CAContext, self)->_registered; attempt++) {
-        CAContextID contextId = arc4random();
-        if (contextId == 0)
+        CAContextID contextId = serverPort == MACH_PORT_NULL ? arc4random() :
+                CARemoteRequestLayerContextID(serverPort);
+        if (contextId == 0) {
+            if (serverPort != MACH_PORT_NULL)
+                break;
             continue;
+        }
         char name[128];
         CARemoteContextServiceName(contextId, name);
         if (bootstrap_register(bootstrap_port, name, NS_EXTRA(CAContext, self)->_port) == BOOTSTRAP_SUCCESS) {
@@ -395,6 +412,7 @@ static BOOL allowsCGSConnections = YES;
     NS_EXTRA(CAContext, self)->_source = source;
 
     return self;
+#endif /* __ppc__ */
 }
 
 - (void) _dropSubscribers {
@@ -406,13 +424,16 @@ static BOOL allowsCGSConnections = YES;
 - (void) invalidate {
     // Destroying the port tells every host that the context is gone, and
     // removes the bootstrap name.
+#ifndef DARLING_NO_LIBDISPATCH
     if (NS_EXTRA(CAContext, self)->_source != NULL) {
         dispatch_source_t source = NS_EXTRA(CAContext, self)->_source;
         NS_EXTRA(CAContext, self)->_source = NULL;
         dispatch_set_context(source, NULL);
         dispatch_source_cancel(source);
         dispatch_release(source);
-    } else if (NS_EXTRA(CAContext, self)->_port != MACH_PORT_NULL) {
+    } else
+#endif /* DARLING_NO_LIBDISPATCH */
+    if (NS_EXTRA(CAContext, self)->_port != MACH_PORT_NULL) {
         mach_port_mod_refs(mach_task_self(), NS_EXTRA(CAContext, self)->_port, MACH_PORT_RIGHT_RECEIVE, -1);
     }
     NS_EXTRA(CAContext, self)->_port = MACH_PORT_NULL;
@@ -430,6 +451,13 @@ static BOOL allowsCGSConnections = YES;
     [self invalidate];
     free(NS_EXTRA(CAContext, self)->_subscribers);
     [super dealloc];
+}
+
+- (mach_port_t) _copyLayerContextPort {
+    mach_port_t port = NS_EXTRA(CAContext, self)->_port;
+    if (!MACH_PORT_VALID(port) || mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
+        return MACH_PORT_NULL;
+    return port;
 }
 
 - (CAContextID) contextId {

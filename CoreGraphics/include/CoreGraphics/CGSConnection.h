@@ -23,7 +23,9 @@
 #include <CoreGraphics/CGSServerSPI.h>
 #include <CoreGraphics/CGEventTypes.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
+#endif
 
 @class CGSWindow;
 @class CGSCursor;
@@ -32,9 +34,9 @@
 
 @interface CGSConnection : NSObject {
 	CGSConnectionID _connectionId;
-	_Atomic CGSWindowID _nextWindowId;
+	atomic_uint _nextWindowId;
 	NSMutableDictionary<NSNumber*, CGSWindow*>* _windows;
-	_Atomic int _hotKeyOperatingMode;
+	atomic_int _hotKeyOperatingMode;
 
 @protected
 	// The displays as -buildScreens described them, until the layout changes. Guarded by
@@ -54,7 +56,7 @@
 	// have been read once). Guarded by @synchronized(self).
 	NSArray<CGSScreen*>* _reportedScreens;
 	// Non-zero while this process changes a mode itself, which it reports itself.
-	_Atomic int _suppressLayoutReports;
+	atomic_int _suppressLayoutReports;
 	// Whether the desktop shows application menus, as the framework above said (see -setGlobalMenuAvailable:). Guarded by
 	// @synchronized(self).
 	BOOL _globalMenuAvailable;
@@ -100,6 +102,9 @@
 // default implementation reports them as up.
 -(void) refreshHardwareState;
 -(BOOL) isKeyDown:(CGKeyCode)keyCode;
+// Sets, in a bitmap of 256 bits (the bit n of the map, from the lowest bit of the first byte, for the key code n), the
+// keys that isKeyDown: reports as down, leaving the other bits as they are.
+-(void) addKeysDownToBitmap:(uint8_t*)bitmap;
 -(BOOL) isMouseButtonDown:(CGMouseButton)button;
 
 // Global hot keys, behind CGSSetHotKeyWithExclusion() and the rest of that family. A hot

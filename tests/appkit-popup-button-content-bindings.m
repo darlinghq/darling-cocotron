@@ -10,12 +10,14 @@
 //    (available only when content is bound);
 //  - selectedObject: the object in the content that matches the selected item.
 // The order in which the bindings are made must not matter. Beyond the reference, black-box observation on macOS
-// 26.7.3 and 10.14.4 gave: an item keeps its content object as its representedObject; every content object gets
-// its own item even when two descriptions are equal (test_equal_descriptions_keep_every_item); a bound selection
+// 26.7.3 and 10.14.4 gave: an item keeps its content object as its representedObject (unless contentObjects is
+// bound through the content key path, see the quirk test below); every content object gets its own item even when
+// two descriptions are equal (test_equal_descriptions_keep_every_item); a bound selection
 // survives a content change (test_bound_selection_survives_a_content_change); and the QUIRK tests
 // test_quirk_unmatched_selection_gets_an_item, test_quirk_first_bound_selection_wins_on_content_change,
-// test_quirk_content_values_need_the_content_key_path_as_prefix, test_quirk_bound_items_are_tagged_by_index and
-// test_quirk_index_bindings_make_items_stand_for_indexes.
+// test_quirk_content_values_need_the_content_key_path_as_prefix,
+// test_quirk_content_objects_with_the_content_key_path_as_prefix_are_what_the_items_stand_for,
+// test_quirk_bound_items_are_tagged_by_index and test_quirk_index_bindings_make_items_stand_for_indexes.
 // Build: clang -framework AppKit appkit-popup-button-content-bindings.m (no ARC)
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -43,6 +45,9 @@ static int failures;
 }
 - (NSString *) label {
     return [@"Label " stringByAppendingString: _name];
+}
+- (NSString *) code {
+    return [_name lowercaseString];
 }
 @end
 
@@ -158,8 +163,9 @@ static void test_quirk_content_values_need_the_content_key_path_as_prefix(void) 
 
 // The reference makes contentObjects available only with content bound (macOS raises when it is bound alone, so
 // only that order is tested), and makes selectedObject answer the contentObjects entry of the chosen item. The
-// answer is a GUESS: macOS was observed to keep the content objects as the items' representedObjects and to match
-// a model value only against them, but what it writes to the model for a user's choice was not observed.
+// answer is a GUESS: with a contentObjects key path that does not start with the content key path ("stand" here)
+// macOS was observed to keep the content objects as the items' representedObjects and to match a model value only
+// against them, but what it writes to the model for a user's choice was not observed.
 static void test_content_objects_replace_the_selected_object(void) {
     Thing *a = [[[Thing alloc] initWithName: @"Alpha"] autorelease];
     Thing *b = [[[Thing alloc] initWithName: @"Beta"] autorelease];
@@ -181,6 +187,65 @@ static void test_content_objects_replace_the_selected_object(void) {
     CHECK(model.selected == y);
     [button selectItemAtIndex: 0];
     CHECK(model.selected == x);
+}
+
+static NSArray *representedObjectsOf(NSPopUpButton *button) {
+    NSMutableArray *objects = [NSMutableArray array];
+    NSInteger i;
+
+    for (i = 0; i < [button numberOfItems]; i++)
+        [objects addObject: [[button itemAtIndex: i] representedObject] ?: [NSNull null]];
+    return objects;
+}
+
+// Observed on macOS 26.1 (probe p27): with contentObjects bound to a key path that starts with the content key
+// path, the items stand for the contentObjects values and a bound selectedObject is matched against them, so a
+// selectedObject equal to a value selects that item and adds none. A value that matches none gets one more item,
+// last, with no representedObject, which goes when a value matches again. The array controller makes the
+// key paths start with the content key path, as the probe's plain array of objects did.
+static void test_quirk_content_objects_with_the_content_key_path_as_prefix_are_what_the_items_stand_for(void) {
+    Thing *swift = [[[Thing alloc] initWithName: @"Swift"] autorelease];
+    Thing *objc = [[[Thing alloc] initWithName: @"ObjC"] autorelease];
+    Model *model = [[Model new] autorelease];
+    NSPopUpButton *button = makeButton();
+    NSArrayController *controller = [[[NSArrayController alloc] init] autorelease];
+
+    [controller setContent: [NSMutableArray arrayWithObjects: swift, objc, nil]];
+    model.selected = @"objc";
+    [button bind: NSContentBinding toObject: controller withKeyPath: @"arrangedObjects" options: nil];
+    [button bind: NSContentObjectsBinding toObject: controller withKeyPath: @"arrangedObjects.code" options: nil];
+    [button bind: NSContentValuesBinding toObject: controller withKeyPath: @"arrangedObjects.label" options: nil];
+    [button bind: NSSelectedObjectBinding toObject: model withKeyPath: @"selected" options: nil];
+
+    CHECK([button numberOfItems] == 2);
+    CHECK([[button itemTitleAtIndex: 0] isEqualToString: @"Label Swift"]);
+    CHECK([[button itemTitleAtIndex: 1] isEqualToString: @"Label ObjC"]);
+    NSArray *initial = [NSArray arrayWithObjects: @"swift", @"objc", nil];
+    CHECK([representedObjectsOf(button) isEqual: initial]);
+    CHECK([button indexOfSelectedItem] == 1);
+
+    // The array is replaced and "objc" matches none of the new values.
+    Thing *c = [[[Thing alloc] initWithName: @"C"] autorelease];
+    Thing *cpp = [[[Thing alloc] initWithName: @"Cpp"] autorelease];
+    [controller setContent: [NSMutableArray arrayWithObjects: swift, c, cpp, nil]];
+    CHECK([button numberOfItems] == 4);
+    CHECK([[button itemTitleAtIndex: 3] isEqualToString: @"objc"]);
+    CHECK([[button itemAtIndex: 3] representedObject] == nil);
+    CHECK([[[button itemAtIndex: 1] representedObject] isEqual: @"c"]);
+    CHECK([button indexOfSelectedItem] == 3);
+
+    // A new item comes before the extra one, which stays last.
+    [controller addObject: [[[Thing alloc] initWithName: @"Rust"] autorelease]];
+    CHECK([button numberOfItems] == 5);
+    CHECK([[[button itemAtIndex: 3] representedObject] isEqual: @"rust"]);
+    CHECK([[button itemTitleAtIndex: 4] isEqualToString: @"objc"]);
+    CHECK([button indexOfSelectedItem] == 4);
+
+    // A value that matches an item selects it and the extra item goes.
+    model.selected = @"c";
+    CHECK([button numberOfItems] == 4);
+    CHECK([[representedObjectsOf(button) lastObject] isEqual: @"rust"]);
+    CHECK([button indexOfSelectedItem] == 1);
 }
 
 static void test_changing_the_content_rebuilds_the_items(void) {
@@ -443,6 +508,7 @@ int main(void) {
     RUN(test_content_values_give_the_titles());
     RUN(test_quirk_content_values_need_the_content_key_path_as_prefix());
     RUN(test_content_objects_replace_the_selected_object());
+    RUN(test_quirk_content_objects_with_the_content_key_path_as_prefix_are_what_the_items_stand_for());
     RUN(test_changing_the_content_rebuilds_the_items());
     RUN(test_bound_selection_survives_a_content_change());
     RUN(test_quirk_unmatched_selection_gets_an_item());

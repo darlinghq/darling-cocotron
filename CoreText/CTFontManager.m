@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <Onyx2D/O2Font_freetype.h>
 #include <errno.h>
+#include <pthread.h>
 
 const CFStringRef kCTFontManagerErrorDomain = CFSTR("com.apple.CoreText.CTFontManagerErrorDomain");
 const CFStringRef kCTFontManagerErrorFontURLsKey = CFSTR("CTFontManagerErrorFontURLs");
@@ -82,6 +83,7 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
     return false;
 }
 
+#ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
 // The handler is called once, before the function returns, with every error and done set, as on
 // macOS 26.7.3 (tests/coretext-manager-register-font-urls.m). Without a URL to register, its one
 // error is EINVAL, as there. The fonts are enabled whatever enabled says: the setting is for
@@ -104,7 +106,9 @@ void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope
     if (registrationHandler != NULL)
         registrationHandler((CFArrayRef) errors, true);
 }
+#endif
 
+#ifdef __BLOCKS__ // takes a Block: not in the ppc slice, as no PPC Mac had Blocks
 // Registers the fonts that the descriptors name, as CTFontManagerRegisterFontURLs does for files: a descriptor
 // that carries font data (CTFontManagerCreateFontDescriptorsFromData) registers that face, one that has only a
 // file URL registers the file. The handler is called once, before the function returns, with the errors, one for
@@ -149,6 +153,7 @@ void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontMana
     if (registrationHandler != NULL)
         registrationHandler((CFArrayRef) errors, true);
 }
+#endif
 
 // The descriptor of one face of font data: the naming attributes are those of the face, and the
 // descriptor keeps the data and the face index, so CTFontCreateWithFontDescriptor makes its font
@@ -252,8 +257,17 @@ CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef fileURL)
     return descriptors;
 }
 
+// The file name extensions of the font files CTFontManagerIsSupportedFont accepts
+static NSSet *supportedFontExtensions;
+
+static void createSupportedFontExtensions(void)
+{
+    supportedFontExtensions = [[NSSet alloc] initWithObjects: @"ttf", @"otf", @"ttc", @"otc", @"dfont", @"pfb", @"pfa",
+                                                              @"suit", nil];
+}
+
 // CTFontManagerIsSupportedFont decides from the file name and the file's size, without looking at the font data: a
-// regular file on the local file system whose name ends (in any letter case) in one of the extensions below, and which
+// regular file on the local file system whose name ends (in any letter case) in one of the extensions above, and which
 // holds at least four bytes. A file URL for a missing file, a directory, an empty file or a name with another extension
 // (including woff, woff2, fon, bdf, pcf) is not supported; neither is a URL that is not a file URL.
 // QUIRK: the four-byte minimum is not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): .ttf files
@@ -264,12 +278,9 @@ bool CTFontManagerIsSupportedFont(CFURLRef fontURL)
     if (fontURL == NULL || ![(NSURL *) fontURL isFileURL])
         return false;
     NSString *path = [(NSURL *) fontURL path];
-    static NSSet *extensions;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        extensions = [[NSSet alloc] initWithObjects: @"ttf", @"otf", @"ttc", @"otc", @"dfont", @"pfb", @"pfa", @"suit", nil];
-    });
-    if (![extensions containsObject: [[path pathExtension] lowercaseString]])
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, createSupportedFontExtensions);
+    if (![supportedFontExtensions containsObject: [[path pathExtension] lowercaseString]])
         return false;
     NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath: path error: NULL];
     if (![[attributes fileType] isEqualToString: NSFileTypeRegular])

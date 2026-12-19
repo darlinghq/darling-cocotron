@@ -29,6 +29,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSUserDefaults.h>
 #import <QuartzCore/CALayer.h>
+#include <pthread.h>
+#import <AppKit/NSPrivateConstants.h>
 
 // The overlay states a scroller imp pair can be locked in.
 enum {
@@ -136,12 +138,15 @@ typedef NSUInteger NSOverlayScrollerState;
 static CFMutableSetRef allScrollerImpPairs;
 static NSLock *allScrollerImpPairsLock;
 
+static pthread_once_t lockScrollerImpPairsOnce = PTHREAD_ONCE_INIT;
+
+static void lockScrollerImpPairsInit(void) {
+    allScrollerImpPairsLock = [[NSLock alloc] init];
+    allScrollerImpPairs = CFSetCreateMutable(kCFAllocatorDefault, 0, NULL);
+}
+
 static void lockScrollerImpPairs(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        allScrollerImpPairsLock = [[NSLock alloc] init];
-        allScrollerImpPairs = CFSetCreateMutable(kCFAllocatorDefault, 0, NULL);
-    });
+    pthread_once(&lockScrollerImpPairsOnce, lockScrollerImpPairsInit);
     [allScrollerImpPairsLock lock];
 }
 
@@ -340,6 +345,13 @@ NSScrollerStyle _NSRecommendedScrollerStyle(void) {
 }
 
 @implementation NSScroller
+
+// QUIRK: -_overlayScrollerState is sent by Xcode's DVTMarkedScroller to its scroller but is in no public
+// header. The name is from runtime observation and the meaning is inferred: the overlay scroller's visibility
+// state. Darling has no overlay scroller animation state to report, so 0. Test: tests/appkit-scroller-clipview-private-state.m
+- (NSInteger) _overlayScrollerState {
+    return 0;
+}
 
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
@@ -1384,3 +1396,7 @@ NSNotificationName const NSPreferredScrollerStyleDidChangeNotification = @"NSPre
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSScrollerClickBehaviorDidChange = @"NSScrollerClickBehaviorDidChange";
+NSString *const NSScrollerPagingBehaviorDefault = @"AppleScrollerPagingBehavior";
