@@ -252,17 +252,27 @@ static void test_children_and_items(void) {
     CHECK([[c tabViewItems] count] == 4 && [[c childViewControllers] count] == 4);
 
     // Removing the selected first item selects the last one, and the item goes with its controller.
-    // The two checks after the removals ran natively only with the view loaded (t2b-out.txt:5-6 failed) and the
-    // actual values were not shown, so they print them; the expected values come from the unloaded probe tabsvc-13.
+    // With the view loaded the item that moves into the removed place is selected (macOS 26.1, t2c-out.txt:4, :6).
     [c removeChildViewControllerAtIndex: 0];
     CHECK([[c tabViewItems] count] == 3 && [[c tabView] numberOfTabViewItems] == 3 && [a parentViewController] == nil);
-    CHECKV([c selectedTabViewItemIndex] == 2 && [[c title] isEqual: @"Late"], "index %ld title %s items %lu",
+    CHECKV([c selectedTabViewItemIndex] == 0 && [[c title] isEqual: @"Mid"], "index %ld title %s items %lu",
            (long) [c selectedTabViewItemIndex], [[c title] UTF8String], (unsigned long) [[c tabViewItems] count]);
     [m removeFromParentViewController];
-    CHECKV([[c tabViewItems] count] == 2 && [c selectedTabViewItemIndex] == 1 && [c tabViewItemForViewController: m] == nil,
+    CHECKV([[c tabViewItems] count] == 2 && [c selectedTabViewItemIndex] == 0 && [[c title] isEqual: @"Beta"]
+               && [c tabViewItemForViewController: m] == nil,
            "items %lu index %ld title %s item for Mid %s", (unsigned long) [[c tabViewItems] count],
            (long) [c selectedTabViewItemIndex], [[c title] UTF8String],
            [c tabViewItemForViewController: m] == nil ? "gone" : "still there");
+}
+
+// macOS 26.1, probe tabsvc-13:37-40 (view not loaded): removing the selected first child selects the last item.
+static void test_remove_first_unloaded(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    for (NSString *title in @[@"Alpha", @"Mid", @"Beta", @"Late"])
+        [c addChildViewController: makeChild(title)];
+    CHECK([c selectedTabViewItemIndex] == 0);
+    [c removeChildViewControllerAtIndex: 0];
+    CHECK([c selectedTabViewItemIndex] == 2 && [[c title] isEqual: @"Late"]);
 }
 
 // macOS 26.1, probe tabsvc-12: an item whose controller belongs to another tab view controller moves, and its
@@ -455,6 +465,7 @@ int main(void) {
         test_remove();
         test_errors();
         test_children_and_items();
+        test_remove_first_unloaded();
         test_item_moves_and_leaves();
 #if 0 /* C3: test_tab_style; C4: test_toolbar; C5: test_tab_view_replacement */
         test_tab_style();

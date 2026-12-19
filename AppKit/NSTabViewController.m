@@ -199,10 +199,18 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
                              @"index < [[self childViewControllers] count] && index >= 0");
     NSTabViewItem *item = [[self tabViewItemForViewController: [[self childViewControllers] objectAtIndex: index]] retain];
 
-    // macOS 26.1 (probe tabsvc-13): removing the selected first of several items selects the last one. The tab view
-    // would select the second; the other positions (the previous item, as in tabsvc-11) are the tab view's own rule.
-    if (item != nil && item == [_tabView selectedTabViewItem] && index == 0 && [_tabViewItems count] > 1)
-        [_tabView selectTabViewItem: [_tabViewItems lastObject]];
+    // macOS 26.1, removing the selected item of several: with the view loaded the item that moves into its place is
+    // selected, else the previous one (t2c-out.txt:4 and :6: index 0, "Mid" then "Beta"). With the view not loaded the
+    // first item's removal selects the last one (tabsvc-13:37-40); a removed last item selects the previous one
+    // (tabsvc-11:94-97), which is the tab view's own rule. The two cases really differ in the probes.
+    if (item != nil && item == [_tabView selectedTabViewItem] && [_tabViewItems count] > 1) {
+        NSUInteger count = [_tabViewItems count];
+
+        if ([self isViewLoaded])
+            [_tabView selectTabViewItem: [_tabViewItems objectAtIndex: index + 1 < (NSInteger) count ? index + 1 : index - 1]];
+        else if (index == 0)
+            [_tabView selectTabViewItem: [_tabViewItems lastObject]];
+    }
     [super removeChildViewControllerAtIndex: index];
     if (item != nil) {
         [_tabViewItems removeObjectIdenticalTo: item];
