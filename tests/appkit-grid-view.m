@@ -271,11 +271,11 @@ static void testMerge(void) {
 
     CHECK(raises(NSInternalInconsistencyException, ^{ [grid insertColumnAtIndex: 1 withViews: @[]]; }), "a column cannot be inserted inside a merged cell");
     CHECK([grid numberOfColumns] == 3 && [grid cellAtColumnIndex: 2 rowIndex: 0] != merged, "and the grid is unchanged");
-    [grid removeRowAtIndex: 0];
-    CHECK([merged row] == [grid rowAtIndex: 0] && [merged contentView] == views[0][0], "removing the first row of a merged cell leaves it in the next");
-    CHECK([views[0][0] superview] == grid, "and keeps its view");
-    [grid removeColumnAtIndex: 0];
-    CHECK([merged column] == [grid columnAtIndex: 0] && [views[0][0] superview] == grid, "same for the first column");
+    CHECK(raises(NSInternalInconsistencyException, ^{ [grid removeRowAtIndex: 0]; }), "a row of a merged cell cannot be removed");
+    CHECK([grid numberOfRows] == 3 && [merged row] == [grid rowAtIndex: 0] && [merged contentView] == views[0][0] && [views[0][0] superview] == grid,
+          "and the grid is unchanged");
+    CHECK(raises(NSInternalInconsistencyException, ^{ [grid removeColumnAtIndex: 0]; }), "a column of a merged cell cannot be removed");
+    CHECK([grid numberOfColumns] == 3 && [merged column] == [grid columnAtIndex: 0] && [merged contentView] == views[0][0], "and the grid is unchanged");
 
     NSGridView *horizontal = [NSGridView gridViewWithViews: @[ @[ box(1, 1), box(1, 1), box(1, 1) ] ]];
     [[horizontal rowAtIndex: 0] mergeCellsInRange: NSMakeRange(1, 2)];
@@ -285,8 +285,8 @@ static void testMerge(void) {
     NSGridView *vertical = [NSGridView gridViewWithNumberOfColumns: 2 rows: 3];
     [[vertical columnAtIndex: 1] mergeCellsInRange: NSMakeRange(0, 3)];
     CHECK([vertical cellAtColumnIndex: 1 rowIndex: 2] == [vertical cellAtColumnIndex: 1 rowIndex: 0], "a column merges cells in a range of its rows");
-    [vertical removeColumnAtIndex: 1];
-    CHECK([vertical numberOfColumns] == 1 && [vertical cellAtColumnIndex: 0 rowIndex: 2] != nil, "removing a merged column leaves the grid whole");
+    CHECK(raises(NSInternalInconsistencyException, ^{ [vertical removeColumnAtIndex: 1]; }), "a merged column cannot be removed");
+    CHECK([vertical numberOfColumns] == 2 && [vertical cellAtColumnIndex: 1 rowIndex: 2] == [vertical cellAtColumnIndex: 1 rowIndex: 0], "and the grid is unchanged");
 }
 
 static void testArchiving(void) {

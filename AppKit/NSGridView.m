@@ -661,10 +661,12 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     return row;
 }
 
-// A cell that merged rows loses one of them, and its top-leading row becomes the next if that was
-// the removed one; a cell of only this row goes with it.
+// A row that holds a merged cell cannot be removed; the cells of any other row go with it.
 - (void) removeRowAtIndex: (NSInteger) index {
     CheckIndex(index, [_gridRows count], @"Row");
+    for (NSGridCell *cell in [[_gridRows objectAtIndex: index] _cells])
+        if ([cell _rowSpan] > 1 || [cell _columnSpan] > 1)
+            [NSException raise: NSInternalInconsistencyException format: @"The row at index %ld contains a merged cell and cannot be removed.", (long) index];
 
     NSGridRow *row = [[[_gridRows objectAtIndex: index] retain] autorelease];
     NSArray *cells = [row _cells];
@@ -673,16 +675,8 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     for (column = 0; column < (NSInteger) [cells count]; column++) {
         NSGridCell *cell = [cells objectAtIndex: column];
 
-        if (column > 0 && [cells objectAtIndex: column - 1] == cell)
-            continue;
-        if ([cell _rowSpan] > 1) {
-            if ([cell row] == row)
-                [cell _setRow: [_gridRows objectAtIndex: index + 1] column: [cell column]];
-            [cell _setColumnSpan: [cell _columnSpan] rowSpan: [cell _rowSpan] - 1];
-        } else {
-            [cell _dropContent];
-            [cell _setRow: nil column: nil];
-        }
+        [cell _dropContent];
+        [cell _setRow: nil column: nil];
     }
     [row _setGridView: nil];
     [_gridRows removeObjectAtIndex: index];
@@ -732,8 +726,15 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     return column;
 }
 
+// A column that holds a merged cell cannot be removed (the message mirrors the row's; not observed).
 - (void) removeColumnAtIndex: (NSInteger) index {
     CheckIndex(index, [_gridColumns count], @"Column");
+    for (NSInteger line = 0; line < [self numberOfRows]; line++) {
+        NSGridCell *cell = [self _cellAtColumn: index row: line];
+
+        if ([cell _rowSpan] > 1 || [cell _columnSpan] > 1)
+            [NSException raise: NSInternalInconsistencyException format: @"The column at index %ld contains a merged cell and cannot be removed.", (long) index];
+    }
 
     NSGridColumn *column = [[[_gridColumns objectAtIndex: index] retain] autorelease];
     NSInteger row;
@@ -741,17 +742,8 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     for (row = 0; row < [self numberOfRows]; row++) {
         NSGridCell *cell = [self _cellAtColumn: index row: row];
 
-        // A cell that spans rows is in several positions of the column; it is handled at its first.
-        if (row > 0 && [self _cellAtColumn: index row: row - 1] == cell)
-            continue;
-        if ([cell _columnSpan] > 1) {
-            if ([cell column] == column)
-                [cell _setRow: [cell row] column: [_gridColumns objectAtIndex: index + 1]];
-            [cell _setColumnSpan: [cell _columnSpan] - 1 rowSpan: [cell _rowSpan]];
-        } else {
-            [cell _dropContent];
-            [cell _setRow: nil column: nil];
-        }
+        [cell _dropContent];
+        [cell _setRow: nil column: nil];
     }
     for (NSGridRow *gridRow in _gridRows)
         [[gridRow _cells] removeObjectAtIndex: index];
