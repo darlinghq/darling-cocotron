@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Lubos Dolezel
 //
 // QUIRK test: the string values of CoreData's context notification names and change-set keys,

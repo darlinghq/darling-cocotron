@@ -29,7 +29,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSInvalidAbstractInvocation();
         return nil;
     }
-    return [super init];
+    if ((self = [super init]) != nil)
+        _optional = YES;   // the documented default of isOptional
+    return self;
 }
 
 - (void)_setEntity:(NSEntityDescription *)entity {
@@ -57,6 +59,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     _entity = [coder decodeObjectForKey: @"NSEntity"];
     _propertyName = [[coder decodeObjectForKey: @"NSPropertyName"] copy];
+    // momc writes the key only for an optional property
     _optional = [coder decodeBoolForKey: @"NSIsOptional"];
     _transient = [coder decodeBoolForKey: @"NSIsTransient"];
 

@@ -191,6 +191,11 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     return DarlingReportErrors(errors, error);
 }
 
+@interface NSManagedObjectContext (DarlingMutation)
+- (void) _beginMutation;
+- (void) _endMutation;
+@end
+
 @implementation NSManagedObject
 
 + (NSEntityDescription *)entity {
@@ -229,9 +234,9 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     Class class = NSClassFromString(className);
 
     if (class == Nil) {
-        NSLog(@"Unable to find class %@ specified by entity %@ in the runtime, "
-              @"using NSManagedObject,objectID=%@",
-              className, [entity name], objectID);
+        NSLog(@"CoreData: warning: Unable to load class named '%@' for entity '%@'.  "
+              @"Class not found, using default NSManagedObject instead.",
+              className, [entity name]);
 
         class = [NSManagedObject class];
     }
@@ -563,7 +568,18 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     return [super valueForKey: key];
 }
 
+// A change of a value can make the undo manager checkpoint (it registers an undo action), which propagates the delete
+// rules into other objects' relationships; the context holds that back until the change has returned.
 - (void) setValue: value forKey: (NSString *) key {
+    [_context _beginMutation];
+    @try {
+        [self _setValue: value forKey: key];
+    } @finally {
+        [_context _endMutation];
+    }
+}
+
+- (void) _setValue: value forKey: (NSString *) key {
     NSPropertyDescription *property =
             [[self entity] _propertyForSelector: NSSelectorFromString(key)];
     NSString *propertyName = [property name];
@@ -637,7 +653,8 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     if (result == nil)
         result = [[self _committedValues] objectForKey: key];
 
-    return result == [NSNull null] ? nil : result;
+    // Retained and autoreleased as an accessor returning an object must: a nested change may replace the stored value.
+    return result == [NSNull null] ? nil : [[result retain] autorelease];
 }
 
 - (void) setPrimitiveValue: value forKey: (NSString *) key {
@@ -714,6 +731,25 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
         }
     }
     return DarlingReportErrors(errors, error);
+}
+
+// What a save checks of a deleted object: a deny rule fails while the relationship still has a destination that is
+// not itself deleted (the nullify and cascade rules were applied when the object was deleted).
+- (NSError *) _deniedDeleteFailure {
+    NSDictionary *relationships = [[self entity] relationshipsByName];
+
+    for (NSString *name in [[relationships allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
+        NSRelationshipDescription *relationship = [relationships objectForKey: name];
+
+        if ([relationship deleteRule] != NSDenyDeleteRule)
+            continue;
+        id value = [self valueForKey: [relationship name]];   // objects; the primitive values hold object ids
+        NSArray *destinations = [relationship isToMany] ? [value allObjects] : (value != nil ? [NSArray arrayWithObject: value] : nil);
+        for (NSManagedObject *destination in destinations)
+            if (![destination isDeleted])
+                return DarlingValidationError(NSValidationRelationshipDeniedDeleteError, self, [relationship name], value);
+    }
+    return nil;
 }
 
 + (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {

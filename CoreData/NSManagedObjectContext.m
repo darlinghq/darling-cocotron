@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <objc/message.h>
 #import "NSEntityDescription-Private.h"
 #import "NSSQLitePersistentStore.h"
 #import <CoreData/NSMergePolicy.h>
@@ -194,6 +195,7 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 @end
 
 @interface NSManagedObjectContext (DarlingUndo)
+- (void) _registerUndoWithSelector: (SEL) selector object: (id) object;
 - (void) _undoInsertOfObject: (NSManagedObject *) object;
 - (void) _redoInsertOfObject: (NSManagedObject *) object;
 - (void) _undoDeleteOfObject: (NSManagedObject *) object;
@@ -207,6 +209,14 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
     id object = [change objectForKey: @"object"];
     id value = [change objectForKey: @"value"];
 
+    // A relationship is not observed like an attribute: the inverse step (the redo of an undo, the undo of a redo) is
+    // recorded here, from the value it has now.
+    if ([[[object entity] relationshipsByName] objectForKey: [change objectForKey: @"key"]] != nil) {
+        id current = [object valueForKey: [change objectForKey: @"key"]];
+        [[object managedObjectContext] _registerUndoWithSelector: @selector(undoChange:)
+                object: [NSDictionary dictionaryWithObjectsAndKeys: object, @"object", [change objectForKey: @"key"], @"key",
+                                      (current != nil && [(NSRelationshipDescription *) [[[object entity] relationshipsByName] objectForKey: [change objectForKey: @"key"]] isToMany] ? [NSSet setWithSet: current] : current) ?: (id) [NSNull null], @"value", nil]];
+    }
     [object setValue: (value == [NSNull null] ? nil : value) forKey: [change objectForKey: @"key"]];
     [[object managedObjectContext] _objectDidChangeThroughUndo: object];
 }
@@ -250,6 +260,10 @@ static void adoptChildSave(void *argument) {
     [save->parent _adoptChangesInserted: save->inserted updated: save->updated deleted: save->deleted];
 }
 
+@interface NSManagedObject (DarlingDeleteRules)
+- (NSError *) _deniedDeleteFailure;
+@end
+
 @implementation NSManagedObjectContext
 
 - init {
@@ -287,6 +301,8 @@ static void adoptChildSave(void *argument) {
     // (tier 2): undoManager is not nil and groups by event; macOS 26.7.3 answers nil. The older
     // behaviour is kept (widest). Test: tests/coredata-context-undo.m, "default undo manager".
     _undoManager = [[NSUndoManager alloc] init];
+    [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(_undoManagerCheckpoint:)
+                                                 name: NSUndoManagerCheckpointNotification object: _undoManager];
     _undoTarget = [[DarlingContextUndoTarget alloc] init];
     _registeredObjects = [[NSMutableSet alloc] init];
     _insertedObjects = [[NSMutableSet alloc] init];
@@ -634,8 +650,36 @@ static void takeSnapshot(void *argument) {
         return;
     value = [value retain];
     [_undoManager removeAllActionsWithTarget: _undoTarget];
+    if (_undoManager != nil)
+        [[NSNotificationCenter defaultCenter] removeObserver: self name: NSUndoManagerCheckpointNotification object: _undoManager];
     [_undoManager release];
     _undoManager = value;
+    if (_undoManager != nil)
+        [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(_undoManagerCheckpoint:)
+                                                     name: NSUndoManagerCheckpointNotification object: _undoManager];
+}
+
+// The undo manager closes a group: the pending changes (the delete rules of the objects deleted in it) are processed
+// first, so that their undo actions land in the same group (the documented end-of-event processPendingChanges).
+// Only the delete rules are propagated (they register undo actions, which belong in the closing group); the
+// change notification is left to the end of the event, a save or processPendingChanges, so a checkpoint posts nothing.
+- (void) _undoManagerCheckpoint: (NSNotification *) note {
+    if (_mutationDepth > 0) {
+        _deferredCheckpoint = YES;   // inside a change of a value: run when it has returned
+        return;
+    }
+    [self _propagateDeletes];
+}
+
+- (void) _beginMutation {
+    _mutationDepth++;
+}
+
+- (void) _endMutation {
+    if (--_mutationDepth == 0 && _deferredCheckpoint) {
+        _deferredCheckpoint = NO;
+        [self _propagateDeletes];
+    }
 }
 
 - (void) setRetainsRegisteredObjects: (BOOL) value {
@@ -1163,16 +1207,75 @@ static void takeSnapshot(void *argument) {
     [self _requestProcessPendingChanges];
 }
 
+// Deleting marks the object; the delete rules of its relationships (NSDeleteRule) are propagated by
+// processPendingChanges (so at save, or when called): no action leaves the relationship alone, nullify clears it (and
+// so the inverse), cascade deletes the destination objects too, and deny is checked by the save
+// (NSValidationRelationshipDeniedDeleteError while a destination that stays is left).
 - (void) deleteObject: (NSManagedObject *) object {
     if ([object managedObjectContext] != self)
         [NSException raise:NSInvalidArgumentException format:@"The object belongs to another context."];
-    for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
-        if ([relationship deleteRule] != NSNullifyDeleteRule)
-            [NSException raise:NSInvalidArgumentException format:@"Unsupported delete rule."];
-        [object setValue:([relationship isToMany] ? (id)[NSSet set] : nil) forKey:[relationship name]];
+    if ([_deletedObjects containsObject: object])
+        return;
+    _mutationDepth++;
+    @try {
+        [self _markDeleted:object];
+        [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+    } @finally {
+        [self _endMutation];
     }
-    [self _markDeleted:object];
-    [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
+}
+
+// The delete rules of the objects deleted since the last processing, including the ones a cascade deletes in turn.
+// The destinations are read through -valueForKey:, which gives objects (the primitive values hold object ids).
+- (void) _propagateDeletes {
+    if (_mergingChanges || _propagatingDeletes)
+        return;   // not re-entered: registering the undo actions below makes the undo manager checkpoint again
+    _propagatingDeletes = YES;
+    @try {
+        [self _propagateDeletesLoop];
+    } @finally {
+        _propagatingDeletes = NO;
+    }
+}
+
+- (void) _propagateDeletesLoop {
+    NSMutableSet *done = [NSMutableSet set];
+    for (;;) {
+        NSMutableArray *todo = [NSMutableArray array];
+        for (NSManagedObject *object in _pendingDeleted)
+            if (![done containsObject: object])
+                [todo addObject: object];
+        if ([todo count] == 0)
+            return;
+        for (NSManagedObject *object in todo) {
+            [done addObject: object];
+            for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
+                switch ([relationship deleteRule]) {
+                case NSNoActionDeleteRule:
+                case NSDenyDeleteRule:
+                    break;
+                case NSCascadeDeleteRule: {
+                    id value = [object valueForKey: [relationship name]];
+                    NSArray *destinations = [relationship isToMany] ? [value allObjects] : (value != nil ? [NSArray arrayWithObject: value] : nil);
+                    for (NSManagedObject *destination in destinations)
+                        [self deleteObject: destination];
+                    break;
+                }
+                case NSNullifyDeleteRule: {
+                    id previous = [object valueForKey: [relationship name]];
+                    if ([relationship isToMany] ? [previous count] > 0 : previous != nil)
+                        [self _registerUndoWithSelector: @selector(undoChange:)
+                                object: [NSDictionary dictionaryWithObjectsAndKeys: object, @"object", [relationship name], @"key",
+                                                      ([relationship isToMany] ? [NSSet setWithSet: previous] : previous), @"value", nil]];
+                    [object setValue: ([relationship isToMany] ? (id) [NSSet set] : nil) forKey: [relationship name]];
+                    break;
+                }
+                default:
+                    [NSException raise:NSInvalidArgumentException format:@"Unsupported delete rule."];
+                }
+            }
+        }
+    }
 }
 
 // The undo and redo of insertions and deletions (see -undo). Undoing an insertion forgets the
@@ -1344,6 +1447,7 @@ static void takeSnapshot(void *argument) {
 
 - (void) _processPendingChanges {
     _requestedProcessPendingChanges = NO;
+    [self _propagateDeletes];
     if ([_pendingInserted count] || [_pendingUpdated count] || [_pendingDeleted count] || [_pendingRefreshed count]) {
         NSDictionary *changes = _DarlingChangeNotificationInfo(_pendingInserted, _pendingUpdated, _pendingDeleted, _pendingRefreshed);
         [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects]; [_pendingRefreshed removeAllObjects];
@@ -1479,6 +1583,8 @@ static void takeSnapshot(void *argument) {
     [inserted minusSet: _deletedObjects];
     [updated minusSet: _deletedObjects];
     [updated minusSet: _insertedObjects];
+    if (![self _validateForSave: inserted error: error])
+        return NO;
 
     // Objects that were inserted and deleted again never existed for the parent.
     NSMutableSet *pushedDeletes = [NSMutableSet setWithSet: deleted];
@@ -1511,6 +1617,48 @@ static void takeSnapshot(void *argument) {
     return YES;
 }
 
+// What a save checks before it writes: validateForInsert: of the inserted objects, validateForUpdate: of the updated
+// ones and the deny delete rule of the deleted ones; one failure is the error, several are an
+// NSValidationMultipleErrorsError that lists them under NSDetailedErrorsKey.
+- (BOOL) _validateForSave: (NSSet *) inserted error: (NSError **) error {
+    NSMutableArray *errors = [NSMutableArray array];
+
+    // A validateFor... that says NO without an error still counts: a generic validation error stands for it.
+    void (^validate)(NSManagedObject *, SEL) = ^(NSManagedObject *object, SEL validation) {
+        NSError *failure = nil;
+        BOOL (*call)(id, SEL, NSError **) = (BOOL (*)(id, SEL, NSError **)) objc_msgSend;
+        if (call(object, validation, &failure))
+            return;
+        [errors addObject: failure != nil ? failure
+                                          : [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectValidationError
+                                                            userInfo: [NSDictionary dictionaryWithObject: object forKey: NSValidationObjectErrorKey]]];
+    };
+
+    for (NSManagedObject *object in inserted)
+        validate(object, @selector(validateForInsert:));
+    for (NSManagedObject *object in _updatedObjects)
+        if (![_insertedObjects containsObject: object] && ![_deletedObjects containsObject: object])
+            validate(object, @selector(validateForUpdate:));
+    for (NSManagedObject *object in _deletedObjects) {
+        if ([_insertedObjects containsObject: object])
+            continue;
+        NSError *failure = [object _deniedDeleteFailure];
+        if (failure != nil)
+            [errors addObject: failure];
+    }
+    if ([errors count] == 0)
+        return YES;
+    if (error != NULL) {
+        if ([errors count] == 1)
+            *error = [errors objectAtIndex: 0];
+        else
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSValidationMultipleErrorsError
+                                     userInfo: [NSDictionary dictionaryWithObjectsAndKeys: errors, NSDetailedErrorsKey,
+                                                @"Multiple validation errors occurred.", NSLocalizedDescriptionKey, nil]];
+    }
+    return NO;
+}
+
 - (BOOL)save:(NSError **)error {
     if (_parentContext != nil)
         return [self _saveToParent: error];
@@ -1518,6 +1666,7 @@ static void takeSnapshot(void *argument) {
     [self processPendingChanges];
     NSMutableSet *inserted = [NSMutableSet setWithSet:_insertedObjects];
     [inserted minusSet:_deletedObjects];
+    if (![self _validateForSave: inserted error: error]) return NO;
     if (![self obtainPermanentIDsForObjects:[inserted allObjects] error:error]) return NO;
     NSDictionary *changes = _DarlingChangeNotificationInfo(inserted, _updatedObjects, _deletedObjects, nil);
     BOOL success = YES;

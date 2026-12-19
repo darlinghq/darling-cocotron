@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: MIT
+// The classes of NSCoreDataMigration.h (the ppc slice leaves this file out).
+#import <CoreData/NSCoreDataMigration.h>
+#import <CoreData/CoreData.h>
+
+static NSError *unsupported(NSString *what) {
+    return [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError
+                           userInfo: @{NSLocalizedDescriptionKey: [what stringByAppendingString: @" is not supported by Darling's CoreData."]}];
+}
+
+// MARK: migration
+
+@interface NSManagedObjectModelReference ()
+@property(nonatomic, retain) NSManagedObjectModel *resolvedModel;
+@property(nonatomic, copy) NSString *versionChecksum;
+@end
+@implementation NSManagedObjectModelReference
+- (instancetype) initWithModel: (NSManagedObjectModel *) model versionChecksum: (NSString *) versionChecksum {
+    self = [super init];
+    _resolvedModel = [model retain];
+    _versionChecksum = [versionChecksum copy];
+    return self;
+}
+- (instancetype) initWithFileURL: (NSURL *) fileURL versionChecksum: (NSString *) versionChecksum {
+    return [self initWithModel: [[[NSManagedObjectModel alloc] initWithContentsOfURL: fileURL] autorelease] versionChecksum: versionChecksum];
+}
+- (instancetype) initWithName: (NSString *) modelName inBundle: (NSBundle *) bundle versionChecksum: (NSString *) versionChecksum {
+    NSURL *url = [bundle URLForResource: modelName withExtension: @"momd"];
+    if (url == nil)
+        url = [bundle URLForResource: modelName withExtension: @"mom"];
+    return [self initWithFileURL: url versionChecksum: versionChecksum];
+}
+@end
+
+@implementation NSMigrationStage
+@end
+
+@interface NSLightweightMigrationStage ()
+@property(nonatomic, copy) NSArray *versionChecksums;
+@end
+@implementation NSLightweightMigrationStage
+- (instancetype) initWithVersionChecksums: (NSArray *) versionChecksums {
+    self = [super init];
+    _versionChecksums = [versionChecksums copy];
+    return self;
+}
+@end
+
+@interface NSCustomMigrationStage ()
+@property(nonatomic, retain) NSManagedObjectModelReference *currentModel;
+@property(nonatomic, retain) NSManagedObjectModelReference *nextModel;
+@end
+@implementation NSCustomMigrationStage
+- (instancetype) initMigratingFromModel: (NSManagedObjectModelReference *) currentModel toModel: (NSManagedObjectModelReference *) nextModel {
+    self = [super init];
+    _currentModel = [currentModel retain];
+    _nextModel = [nextModel retain];
+    return self;
+}
+@end
+
+@interface NSStagedMigrationManager ()
+@property(nonatomic, copy) NSArray *stages;
+@property(nonatomic, retain) NSPersistentContainer *container;
+@end
+@implementation NSStagedMigrationManager
+- (instancetype) initWithMigrationStages: (NSArray *) stages {
+    self = [super init];
+    _stages = [stages copy];
+    return self;
+}
+@end
+
+@interface NSMigrationManager ()
+@property(nonatomic, retain) NSMappingModel *mappingModel;
+@property(nonatomic, retain) NSManagedObjectModel *sourceModel;
+@property(nonatomic, retain) NSManagedObjectModel *destinationModel;
+@property(nonatomic, retain) NSManagedObjectContext *sourceContext;
+@property(nonatomic, retain) NSManagedObjectContext *destinationContext;
+@property(nonatomic) float migrationProgress;
+@end
+@implementation NSMigrationManager
+- (instancetype) initWithSourceModel: (NSManagedObjectModel *) sourceModel destinationModel: (NSManagedObjectModel *) destinationModel {
+    self = [super init];
+    _sourceModel = [sourceModel retain];
+    _destinationModel = [destinationModel retain];
+    _usesStoreSpecificMigrationManager = YES;
+    return self;
+}
+- (BOOL) migrateStoreFromURL: (NSURL *) sourceURL type: (NSString *) sStoreType options: (NSDictionary *) sOptions
+            withMappingModel: (NSMappingModel *) mappings toDestinationURL: (NSURL *) dURL
+             destinationType: (NSString *) dStoreType destinationOptions: (NSDictionary *) dOptions error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"Migrating a store");
+    return NO;
+}
+- (void) cancelMigrationWithError: (NSError *) error {}
+- (void) reset { _migrationProgress = 0; }
+@end
+
+@implementation NSEntityMigrationPolicy
+- (BOOL) beginEntityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
+- (BOOL) createDestinationInstancesForSourceInstance: (NSManagedObject *) s entityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
+- (BOOL) endInstanceCreationForEntityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
+- (BOOL) createRelationshipsForDestinationInstance: (NSManagedObject *) d entityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
+- (BOOL) endRelationshipCreationForEntityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
+- (BOOL) performCustomValidationForEntityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
+- (BOOL) endEntityMapping: (NSEntityMapping *) m manager: (NSMigrationManager *) mgr error: (NSError **) e { return YES; }
+@end
+
+// MARK: incremental stores
+
+@interface NSIncrementalStoreNode ()
+@property(nonatomic, retain) NSManagedObjectID *objectID;
+@property(nonatomic) uint64_t version;
+@end
+@implementation NSIncrementalStoreNode {
+    NSDictionary *_values;
+}
+- (instancetype) initWithObjectID: (NSManagedObjectID *) objectID withValues: (NSDictionary *) values version: (uint64_t) version {
+    self = [super init];
+    _objectID = [objectID retain];
+    _values = [values copy];
+    _version = version;
+    return self;
+}
+- (void) updateWithValues: (NSDictionary *) values version: (uint64_t) version {
+    NSMutableDictionary *merged = [[_values mutableCopy] autorelease] ?: [NSMutableDictionary dictionary];
+    [merged addEntriesFromDictionary: values];
+    [_values release];
+    _values = [merged copy];
+    _version = version;
+}
+- (id) valueForPropertyDescription: (NSPropertyDescription *) prop {
+    return [_values objectForKey: [prop name]];
+}
+@end
+
+@implementation NSIncrementalStore
++ (id) identifierForNewStoreAtURL: (NSURL *) storeURL { return [[NSProcessInfo processInfo] globallyUniqueString]; }
+- (BOOL) loadMetadata: (NSError **) error {
+    if (error)
+        *error = unsupported(@"An incremental store without a loadMetadata: of its own");
+    return NO;
+}
+- (id) executeRequest: (NSPersistentStoreRequest *) request withContext: (NSManagedObjectContext *) context error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"An incremental store without an executeRequest:withContext:error: of its own");
+    return nil;
+}
+- (NSIncrementalStoreNode *) newValuesForObjectWithID: (NSManagedObjectID *) objectID withContext: (NSManagedObjectContext *) context error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"newValuesForObjectWithID:");
+    return nil;
+}
+- (id) newValueForRelationship: (NSRelationshipDescription *) relationship forObjectWithID: (NSManagedObjectID *) objectID
+                   withContext: (NSManagedObjectContext *) context error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"newValueForRelationship:");
+    return nil;
+}
+- (NSArray *) obtainPermanentIDsForObjects: (NSArray *) array error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"obtainPermanentIDsForObjects:");
+    return nil;
+}
+- (NSManagedObjectID *) newObjectIDForEntity: (NSEntityDescription *) entity referenceObject: (id) data { return nil; }
+- (id) referenceObjectForObjectID: (NSManagedObjectID *) objectID { return nil; }
+@end
+
+// MARK: CloudKit and Spotlight
+
+@interface NSPersistentCloudKitContainerOptions ()
+@property(nonatomic, copy) NSString *containerIdentifier;
+@end
+@implementation NSPersistentCloudKitContainerOptions
+- (instancetype) initWithContainerIdentifier: (NSString *) containerIdentifier {
+    self = [super init];
+    _containerIdentifier = [containerIdentifier copy];
+    return self;
+}
+@end
+
+@implementation NSPersistentCloudKitContainerEvent
+- (id) copyWithZone: (NSZone *) zone { return [self retain]; }
+- (NSUUID *) identifier { return nil; }
+- (NSString *) storeIdentifier { return nil; }
+- (NSInteger) type { return 0; }
+- (NSDate *) startDate { return nil; }
+- (NSDate *) endDate { return nil; }
+- (BOOL) succeeded { return NO; }
+- (NSError *) error { return nil; }
+@end
+
+@implementation NSPersistentCloudKitContainerEventResult
+- (id) result { return nil; }
+- (NSInteger) resultType { return 0; }
+@end
+
+@implementation NSPersistentCloudKitContainerEventRequest
++ (instancetype) fetchEventsAfterDate: (NSDate *) date { return [[[self alloc] init] autorelease]; }
++ (instancetype) fetchEventsMatchingFetchRequest: (NSFetchRequest *) fetchRequest { return [[[self alloc] init] autorelease]; }
+@end
+
+@implementation NSPersistentCloudKitContainer
+- (BOOL) initializeCloudKitSchemaWithOptions: (NSUInteger) options error: (NSError **) error {
+    if (error)
+        *error = unsupported(@"CloudKit");
+    return NO;
+}
+- (NSArray *) recordsForManagedObjectsWithIDs: (NSArray *) managedObjectIDs { return nil; }
+- (NSManagedObjectID *) recordIDForManagedObjectWithID: (NSManagedObjectID *) managedObjectID { return nil; }
+@end
+
+@implementation NSCoreDataCoreSpotlightDelegate
+- (instancetype) initForStoreWithDescription: (NSPersistentStoreDescription *) description coordinator: (NSPersistentStoreCoordinator *) psc {
+    return [super init];
+}
+- (NSString *) domainIdentifier { return nil; }
+- (NSString *) indexName { return nil; }
+- (void) startSpotlightIndexing {}
+- (void) stopSpotlightIndexing {}
+@end

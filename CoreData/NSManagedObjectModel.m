@@ -287,6 +287,18 @@ static NSMutableSet *LiveModels;
     }
 }
 
+static NSString *soleModelNameInPackage(NSURL *url) {
+    NSString *found = nil;
+    for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath: [url path] error: NULL]) {
+        if (![[name pathExtension] isEqualToString: @"mom"])
+            continue;
+        if (found != nil)
+            return nil;
+        found = [name stringByDeletingPathExtension];
+    }
+    return found;
+}
+
 - initWithContentsOfURL: (NSURL *) url {
     [self dealloc];
 
@@ -294,6 +306,13 @@ static NSMutableSet *LiveModels;
         NSURL *versionInfoURL = [url URLByAppendingPathComponent: @"VersionInfo.plist"];
         NSDictionary *versionInfo = [NSDictionary dictionaryWithContentsOfURL: versionInfoURL];
         NSString *version = [versionInfo objectForKey: @"NSManagedObjectModel_CurrentVersionName"];
+        if (version == nil) {
+            // A package of one model version has no current version name (momc writes only the
+            // version hashes then): its one .mom is the model.
+            version = soleModelNameInPackage(url);
+            if (version == nil)
+                return nil;
+        }
         if (![version isKindOfClass: [NSString class]] || [version length] == 0 ||
             ![version isEqualToString: [version lastPathComponent]] ||
             [version isEqualToString: @"."] || [version isEqualToString: @".."])

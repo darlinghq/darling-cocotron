@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Lubos Dolezel
 //
 // NSPersistentStoreRequest, NSBatchUpdateRequest, NSBatchDeleteRequest and the entity-name API

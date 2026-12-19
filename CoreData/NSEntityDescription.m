@@ -21,6 +21,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectContext.h>
 #import <CoreData/NSManagedObjectModel.h>
+#import <CoreData/NSFetchIndexDescription.h>
+#import <CoreData/NSFetchIndexElementDescription.h>
+
+@interface NSFetchIndexElementDescription (EntityOwner)
+- (void) _setProperty: (NSPropertyDescription *) property;
+@end
+
+@interface NSFetchIndexDescription (Owner)
+- (void) _setEntity: (NSEntityDescription *) entity;
+@end
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <CoreData/NSPropertyDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
@@ -153,7 +163,12 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
 
 - (void)_prepareAccessors {
     Class managedClass = NSClassFromString([self managedObjectClassName]);
-    if (!managedClass || ![managedClass isSubclassOfClass:[NSManagedObject class]])
+    // A class that is not there (a model compiled for Swift names its classes by module, as XcodeCloudKit.BuildEntity)
+    // gets plain NSManagedObjects, as -[NSManagedObject initWithObjectID:managedObjectContext:] makes them: the entity
+    // is prepared exactly as for the class name NSManagedObject.
+    if (!managedClass)
+        managedClass = [NSManagedObject class];
+    if (![managedClass isSubclassOfClass:[NSManagedObject class]])
         [NSException raise:NSInvalidArgumentException format:@"The managed class must exist and inherit NSManagedObject."];
     @synchronized(managedClass) {
         for (NSPropertyDescription *property in [self properties]) {
@@ -229,11 +244,25 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             [[coder decodeObjectForKey: @"NSVersionHashModifier"] retain];
     _isAbstract = [coder decodeBoolForKey: @"NSIsAbstract"];
 
+    [self setIndexes: [coder decodeObjectForKey: @"NSFetchIndexDescriptions"]];
+
     _selectorPropertyMap = [[NSMutableDictionary alloc] init];
 
     _hasBeenInstantiated = NO;
 
     return self;
+}
+
+- (NSArray *) indexes {
+    return _indexes ? _indexes : [NSArray array];
+}
+
+- (void) setIndexes: (NSArray *) value {
+    NSArray *copy = [value copy];
+    [_indexes release];
+    _indexes = copy;
+    for (NSFetchIndexDescription *index in _indexes)
+        [index _setEntity: self];
 }
 
 - (void) dealloc {
@@ -245,6 +274,7 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     [_userInfo release];
     [_versionHashModifier release];
     [_selectorPropertyMap release];
+    [_indexes release];
     [super dealloc];
 }
 
@@ -261,6 +291,7 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     [coder encodeObject: _userInfo forKey: @"NSUserInfo"];
     [coder encodeObject: _versionHashModifier forKey: @"NSVersionHashModifier"];
     [coder encodeBool: _isAbstract forKey: @"NSIsAbstract"];
+    [coder encodeObject: _indexes forKey: @"NSFetchIndexDescriptions"];
 }
 
 - copyWithZone: (NSZone *) zone {
@@ -272,6 +303,10 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     copy->_isAbstract = _isAbstract;
     copy->_userInfo = [_userInfo copyWithZone: zone];
     copy->_versionHashModifier = [_versionHashModifier copyWithZone: zone];
+    NSMutableArray *indexes = [NSMutableArray array];
+    for (NSFetchIndexDescription *index in _indexes)
+        [indexes addObject: [[index copy] autorelease]];
+    [copy setIndexes: indexes];
     copy->_superentity = nil;
     copy->_model = nil;
     copy->_hasBeenInstantiated = NO;
@@ -282,6 +317,15 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
             [propCopy _setEntity: copy];
             [copy->_properties setObject: propCopy forKey: key];
             [propCopy release];
+        }
+    }
+    for (NSFetchIndexDescription *index in [copy indexes]) {
+        for (NSFetchIndexElementDescription *element in [index elements]) {
+            NSString *name = [[element property] name];
+            NSPropertyDescription *mapped = name ? [copy->_properties objectForKey: name] : nil;
+            // An inherited property is not in _properties; such an element keeps the property it had.
+            if (mapped != nil)
+                [element _setProperty: mapped];
         }
     }
     return copy;

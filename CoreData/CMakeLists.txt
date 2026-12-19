@@ -32,6 +32,9 @@ set(CoreData_sources
     NSEntityDescription.m
     NSEntityMapping.m
     NSFetchedPropertyDescription.m
+    NSFetchedResultsController.m
+    NSFetchIndexDescription.m
+    NSFetchIndexElementDescription.m
     NSFetchRequest.m
     NSFetchRequestExpression.m
     NSInMemoryPersistentStore.m
@@ -57,7 +60,15 @@ set(CoreData_sources
     NSMergePolicy.m
 )
 
-set_source_files_properties(${CoreData_sources} LANGUAGE C)
+# The sources that need the modern Objective-C runtime (automatic property synthesis, Blocks); the ppc slice leaves them out.
+set(CoreData_modern_sources
+    NSCoreDataAdditions.m
+    NSCoreDataMigration.m
+    NSCoreDataConstants.m
+    NSCoreDataPrivateClasses.m
+)
+
+set_source_files_properties(${CoreData_sources} ${CoreData_modern_sources} LANGUAGE C)
 
 set(DYLIB_COMPAT_VERSION "1.0.0")
 set(DYLIB_CURRENT_VERSION "752.0.0")
@@ -69,11 +80,12 @@ generate_sdk_framework(CoreData
     HEADER "include/CoreData"
 )
 
-add_framework(CoreData
+add_separated_framework(CoreData
 	FAT
 	CURRENT_VERSION
 	SOURCES
 		${CoreData_sources}
+		${CoreData_modern_sources}
 	VERSION ${FRAMEWORK_VERSION}
 	DEPENDENCIES
 		objc
@@ -82,6 +94,31 @@ add_framework(CoreData
 		Foundation
 		sqlite3
 )
+
+# On macOS the Swift CoreData overlay (NSManagedObjectContext.fetch(_:), perform(schedule:_:), performAndWait(_:) and
+# the CocoaError.Code values of CoreData) is part of CoreData.framework, so applications bind its symbols to CoreData.
+# CoreData therefore re-exports the overlay, /usr/lib/swift/libswiftCoreData.dylib, which darling-swift builds from source
+# (target swiftCoreData) when a Swift toolchain is available (cmake/swift_toolchain.cmake). The same arrangement as
+# CoreText: the overlay links against CoreData, so CoreData re-exports an empty placeholder dylib that carries the
+# overlay's install name. The overlay exists for the 64-bit slices only; without a Swift toolchain CoreData is built
+# without the re-export.
+if (SWIFT_TOOLCHAIN_FOUND AND BUILD_TARGET_64BIT)
+	set(DYLIB_INSTALL_NAME "/usr/lib/swift/libswiftCoreData.dylib")
+	set(DARLING_LIB_64BIT_ONLY TRUE)
+	add_darling_library(swiftCoreData_placeholder SHARED swift_overlay_placeholder.c)
+	set(DARLING_LIB_64BIT_ONLY FALSE)
+	unset(DYLIB_INSTALL_NAME)
+	target_link_libraries(swiftCoreData_placeholder system)
+	set_target_properties(swiftCoreData_placeholder PROPERTIES
+		LINKER_LANGUAGE C
+		OUTPUT_NAME "swiftCoreData_placeholder")
+	foreach (arch IN LISTS DARLING_ARCHS_64BIT)
+		reexport(CoreData_${arch} swiftCoreData_placeholder
+			"${CMAKE_CURRENT_BINARY_DIR}/libswiftCoreData_placeholder.dylib")
+	endforeach ()
+elseif (NOT SWIFT_TOOLCHAIN_FOUND)
+	message(STATUS "CoreData: no Swift toolchain, so no Swift overlay to re-export")
+endif ()
 
 # The ppc slice (opt-in, see cmake/darling_ppc.cmake). CoreData was public API from Mac OS X 10.4; the API that takes a
 # Block, and the queues of contexts (libdispatch), are left out, as no PPC Mac had them.
