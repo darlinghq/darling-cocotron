@@ -17,13 +17,14 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// NSTabViewController: a view controller that shows its child view controllers as the tabs of an NSTabView. Known
-// gap: for the tab styles that show a segmented control or a toolbar the controller draws no control of its own; a
-// tab view that the program provides keeps showing its own tabs.
+// NSTabViewController: a view controller that shows its child view controllers as the tabs of an NSTabView. The two
+// segmented control styles put a segmented control above or below the tab view in the controller's view; a tab view
+// that the program provides keeps showing its own tabs. Known gaps: the toolbar style gives no toolbar yet, and a
+// tab's label that changes after the control was laid out is not copied to its segment until the next layout.
 // The values observed on macOS 26.7.3 (tier 2) and pinned by tests/appkit-tabviewcontroller.m: the default tab style
 // is the segmented control on top, the default transition options are NSViewControllerTransitionAllowUserInteraction,
 // the title propagation is on, the tab view that the controller makes for itself has no tabs and no border, the
-// controller's view is a plain view holding the tab view, and the first tab added is selected.
+// controller's view is a plain 500 x 500 view holding the tab view and the segmented control, and the first tab added is selected.
 // The error cases and the title were observed on macOS 26.1 (tier 2, black-box probes tabsvc-11, -12 and -14, run
 // headless; not yet repeated on 26.7.3): a nil item, an index outside 0...count, an item without a view controller, an
 // item whose view controller is not a child of the controller, and a selected index outside -1...count-1 all raise
@@ -35,6 +36,7 @@
 #import <AppKit/NSTabViewController.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSSegmentedControl.h>
 
 enum { TabFlagNoPropagation = 1, TabFlagInsertingItem = 2 };
 
@@ -59,7 +61,10 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 - (void) dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
     if (NS_EXTRA_ALLOCATED(NSTabViewController, self)) {
+        [EX->_segmentedControl setTarget: nil];
+        [EX->_segmentedControl release];
         if ([EX->_tabView delegate] == self)
             [EX->_tabView setDelegate: nil];
         [EX->_tabView release];
@@ -75,6 +80,7 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 
 - (void) setTabStyle: (NSTabViewControllerTabStyle) style {
     EX->_tabStyle = style;
+    [self _updateContainer];
 }
 
 - (NSViewControllerTransitionOptions) transitionOptions {
@@ -106,8 +112,9 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 
 - (NSTabView *) tabView {
     if (EX->_tabView == nil) {
-        EX->_tabView = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
+        EX->_tabView = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 500, 500)];
         [EX->_tabView setTabViewType: NSNoTabsNoBorder];
+        [EX->_tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
         [EX->_tabView setDelegate: self];
     }
     return EX->_tabView;
@@ -121,27 +128,101 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
     NSTabView *previous = EX->_tabView;
     EX->_tabView = [tabView retain];
     [EX->_tabView setDelegate: self];
+    [previous removeFromSuperview];
     [previous release];
     // The items the controller has go into the new tab view.
     for (NSTabViewItem *item in EX->_tabViewItems)
         if ([EX->_tabView indexOfTabViewItem: item] == NSNotFound)
             [EX->_tabView addTabViewItem: item];
-    if ([self isViewLoaded]) {
-        [[self view] setSubviews: [NSArray array]];
-        [EX->_tabView setFrame: [[self view] bounds]];
-        [EX->_tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-        [[self view] addSubview: EX->_tabView];
-    }
+    [self _updateContainer];
 }
 
+// macOS 26.1 (tabsvc-10-structure-out.txt:10-14, :17-18): the view is a plain NSView of 500 x 500 that holds the tab view
+// and, in the two segmented control styles, the control.
 - (void) loadView {
-    NSView *container = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)] autorelease];
-    NSTabView *tabView = [self tabView];
+    NSView *container = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 500, 500)] autorelease];
 
-    [tabView setFrame: [container bounds]];
-    [tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-    [container addSubview: tabView];
+    [container setPostsFrameChangedNotifications: YES];
+    [[NSNotificationCenter defaultCenter] addObserver: self
+                                             selector: @selector(_containerFrameChanged:)
+                                                 name: NSViewFrameDidChangeNotification
+                                               object: container];
     [self setView: container];
+    [self _updateContainer];
+}
+
+- (void) _containerFrameChanged: (NSNotification *) note {
+    [self _updateContainer];
+}
+
+// The segmented control of a style that has one: present even with no items (tabsvc-16-segmented-out.txt:4-5), absent
+// in the toolbar and unspecified styles (tabsvc-16-segmented-out.txt:67).
+- (void) _updateContainer {
+    if (![self isViewLoaded])
+        return;
+    NSView *container = [self view];
+    NSTabView *tabView = [self tabView];
+    NSTabViewControllerTabStyle style = EX->_tabStyle;
+    BOOL onTop = style == NSTabViewControllerTabStyleSegmentedControlOnTop;
+    BOOL wantControl = onTop || style == NSTabViewControllerTabStyleSegmentedControlOnBottom;
+    NSSegmentedControl *control = EX->_segmentedControl;
+
+    if (wantControl && control == nil) {
+        control = [[NSSegmentedControl alloc] initWithFrame: NSZeroRect];
+        [control setTarget: self];
+        [control setAction: @selector(_changeSelectedSegment:)];
+        // tabsvc-10-structure-out.txt:13 (autoresizing=2)
+        [control setAutoresizingMask: NSViewWidthSizable];
+        EX->_segmentedControl = control;
+    } else if (!wantControl && control != nil) {
+        [control setTarget: nil];
+        [control removeFromSuperview];
+        [control release];
+        control = EX->_segmentedControl = nil;
+    }
+    if ([tabView superview] != container)
+        [container addSubview: tabView];
+    [tabView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+    if (control != nil && [control superview] != container)
+        [container addSubview: control];
+
+    NSRect bounds = [container bounds];
+    if (control == nil) {
+        [tabView setFrame: bounds];
+        return;
+    }
+
+    NSArray *items = [tabView tabViewItems];
+    NSTabViewItem *selected = [tabView selectedTabViewItem];
+    [control setSegmentCount: [items count]];
+    for (NSUInteger i = 0; i < [items count]; i++)
+        [control setLabel: [[items objectAtIndex: i] label] ?: @"" forSegment: i];
+    [control setSelectedSegment: selected != nil ? [tabView indexOfTabViewItem: selected] : -1];
+
+    // Probed frames (tabsvc-10-structure-out.txt:13, :16, :52, :76 and tabsvc-16-segmented-out.txt:10, :45, :53, :60,
+    // :84): 24 high with items and 0 x 0 without, 3 from the container's edge, centred (a half point rounds up), and
+    // the tab view takes the rest minus 3 on each side of the control.
+    CGFloat height = [items count] > 0 ? 24 : 0, width = 0;
+    if (height > 0) {
+        [control sizeToFit];
+        width = [control frame].size.width;
+    }
+    CGFloat x = floor(NSMidX(bounds) - width / 2 + 0.5);
+    CGFloat y = onTop ? NSMaxY(bounds) - 3 - height : NSMinY(bounds) + 3;
+    [control setFrame: NSMakeRect(x, y, width, height)];
+    CGFloat reserved = height + 6;
+    [tabView setFrame: NSMakeRect(NSMinX(bounds), onTop ? NSMinY(bounds) : NSMinY(bounds) + reserved,
+                                  NSWidth(bounds), NSHeight(bounds) - reserved)];
+}
+
+// A click on a segment selects the tab; the control then shows the selection the delegate allowed
+// (tabsvc-16-segmented-out.txt:25-43).
+- (void) _changeSelectedSegment: (NSSegmentedControl *) sender {
+    NSInteger index = [sender selectedSegment];
+
+    if (index >= 0 && index < (NSInteger) [EX->_tabViewItems count])
+        [[self tabView] selectTabViewItemAtIndex: index];
+    [self _updateContainer];
 }
 
 - (NSArray *) tabViewItems {
@@ -264,9 +345,11 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 }
 
 - (void) tabView: (NSTabView *) tabView didSelectTabViewItem: (NSTabViewItem *) item {
+    [self _updateContainer];
 }
 
 - (void) tabViewDidChangeNumberOfTabViewItems: (NSTabView *) tabView {
+    [self _updateContainer];
 }
 
 @end

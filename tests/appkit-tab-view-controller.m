@@ -3,7 +3,7 @@
 // NSTabViewController keeps tab view items, one child view controller per item, and the selection. The defaults and the
 // behaviours the public documentation does not state were observed on macOS 26.1 (black-box probes tabsvc-10 to -18,
 // run headless; not yet repeated on 26.7.3). Checks of features that AppKit/NSTabViewController.m does not have yet sit
-// in #if 0 blocks named after the task that restores them (C3 segmented control, C4 toolbar, C5
+// in #if 0 blocks named after the task that restores them (C4 toolbar, C5
 // setTabView:); the rest runs and passes:
 //  - a fresh controller: style SegmentedControlOnTop, transition options AllowUserInteraction, title propagation on,
 //    no selection (-1); its view is a container, not the tab view, that holds a tab view without tabs and a segmented
@@ -47,7 +47,7 @@ static NSTabViewItem *makeItem(NSViewController *vc) {
     return [NSTabViewItem tabViewItemWithViewController: vc];
 }
 
-__attribute__((unused)) static NSSegmentedControl *segmentedControlOf(NSTabViewController *c) {
+static NSSegmentedControl *segmentedControlOf(NSTabViewController *c) {
     for (NSView *v in [[c view] subviews])
         if ([v isKindOfClass: [NSSegmentedControl class]])
             return (NSSegmentedControl *) v;
@@ -75,10 +75,15 @@ static void test_defaults(void) {
     CHECK(tv != nil && [tv isKindOfClass: [NSTabView class]] && ![c isViewLoaded] && [tv delegate] == c);
     CHECK([tv tabViewType] == NSNoTabsNoBorder);
     CHECK([c view] != tv && [tv isDescendantOf: [c view]]);
-#if 0 /* C3: container size and segmented control (tabsvc-10, tabsvc-16); restore with the segmented control */
-    CHECK(NSEqualSizes([[c view] frame].size, NSMakeSize(500, 500)));
-    CHECK(segmentedControlOf(c) != nil);
-#endif
+    // macOS 26.1: the view is a plain NSView of 500 x 500 (tabsvc-10-structure-out.txt:11, :16) that holds the tab view and,
+    // with no items, a segmented control of size 0 x 0 at the top centre with no segments and no selection
+    // (tabsvc-10-structure-out.txt:12-15; tabsvc-16-segmented-out.txt:4-6); the tab view leaves 6 points above it (:12).
+    CHECK([[c view] class] == [NSView class] && NSEqualSizes([[c view] frame].size, NSMakeSize(500, 500)));
+    NSSegmentedControl *empty = segmentedControlOf(c);
+    CHECK(empty != nil && [empty segmentCount] == 0 && [empty selectedSegment] == -1);
+    CHECK(NSEqualRects([empty frame], NSMakeRect(250, 497, 0, 0)));
+    CHECK(NSEqualRects([tv frame], NSMakeRect(0, 0, 500, 494)));
+    CHECK([empty autoresizingMask] == NSViewWidthSizable);
 
     [c setTransitionOptions: NSViewControllerTransitionSlideLeft | NSViewControllerTransitionAllowUserInteraction];
     CHECK([c transitionOptions] == (NSViewControllerTransitionSlideLeft | NSViewControllerTransitionAllowUserInteraction));
@@ -300,56 +305,112 @@ static void test_item_moves_and_leaves(void) {
     CHECK([[c tabViewItems] count] == 2 && [[c childViewControllers] count] == 2 && [[c tabViewItems] objectAtIndex: 0] == first);
 }
 
-#if 0 /* C3: segmented control (tabsvc-16); restore with C3 */
+// macOS 26.1: the tab view is type 6 (no tabs, no border) in every style (tabsvc-10-structure-out.txt:9 and the lines
+// after each "style changed"); a control exists in styles 0 and 1 only (tabsvc-16-segmented-out.txt:67); the control is 24
+// high with items, 3 points from the container's edge, centred (a half point rounds up), and the tab view takes the rest
+// minus 3 points on each side of the control. Frames are checked after the items are in and the container has its size,
+// as the probe did (it laid out first). A direct change between styles 0 and 1 gave transitional frames with a control
+// of height 0 (tabsvc-10-structure-out.txt:48-56, :136-144) and is not reproduced or tested; the changes below go
+// through the toolbar style, which macOS lays out normally (:173-191).
+static void checkControl(NSTabViewController *c, BOOL onTop, NSSize size, int line) {
+    NSSegmentedControl *s = segmentedControlOf(c);
+    CHECKV(s != nil, "line %d: no control", line);
+    if (s == nil)
+        return;
+    NSRect f = [s frame];
+    CGFloat x = floor((size.width - f.size.width) / 2 + 0.5);
+    CHECKV(f.size.width > 0 && f.size.height == 24, "line %d: size %g x %g", line, f.size.width, f.size.height);
+    CHECKV(f.origin.x == x && f.origin.y == (onTop ? size.height - 27 : 3), "line %d: origin %g, %g", line,
+           f.origin.x, f.origin.y);
+    NSRect t = [[c tabView] frame];
+    CHECKV(NSEqualRects(t, NSMakeRect(0, onTop ? 0 : 30, size.width, size.height - 30)), "line %d: tab view %g, %g, %g x %g",
+           line, t.origin.x, t.origin.y, t.size.width, t.size.height);
+    CHECK([[c tabView] tabViewType] == NSNoTabsNoBorder);
+}
+
 static void test_tab_style(void) {
-    NSTabViewControllerTabStyle styles[] = {NSTabViewControllerTabStyleSegmentedControlOnTop,
-        NSTabViewControllerTabStyleSegmentedControlOnBottom, NSTabViewControllerTabStyleToolbar,
-        NSTabViewControllerTabStyleUnspecified};
-    NSTabViewController *c = [[NSTabViewController alloc] init];
-    NSTabViewItem *ia = makeItem(makeChild(@"Alpha")), *ib = makeItem(makeChild(@"Beta"));
-    [c addTabViewItem: ia];
-    [c addTabViewItem: ib];
-    [c view];
-    for (int i = 0; i < 4; i++) {
-        [c setTabStyle: styles[i]];
-        CHECK([c tabStyle] == styles[i]);
-        CHECK((segmentedControlOf(c) != nil) == (i < 2));
-        CHECK([[c tabView] tabViewType] == NSNoTabsNoBorder && [[c tabView] isDescendantOf: [c view]]);
+    for (int bottom = 0; bottom < 2; bottom++) {
+        BOOL onTop = !bottom;
+        NSTabViewControllerTabStyle style = bottom ? NSTabViewControllerTabStyleSegmentedControlOnBottom
+                                                   : NSTabViewControllerTabStyleSegmentedControlOnTop;
+        NSTabViewController *c = [[NSTabViewController alloc] init];
+        NSTabViewItem *ia = makeItem(makeChild(@"Alpha")), *ib = makeItem(makeChild(@"Beta")),
+                      *ig = makeItem(makeChild(@"Gamma"));
+        [c setTabStyle: style];
+        [c addTabViewItem: ia];
+        [c addTabViewItem: ib];
+        [c addTabViewItem: ig];
+
+        // Loaded with the items in (tabsvc-10-structure-out.txt:19-27, :68-76, :117-125): 500 x 500, items, selection 0.
+        [c view];
+        checkControl(c, onTop, NSMakeSize(500, 500), __LINE__);
+        NSSegmentedControl *s = segmentedControlOf(c);
+        CHECK([s segmentCount] == 3 && [[s labelForSegment: 0] isEqual: @"Alpha"] &&
+              [[s labelForSegment: 1] isEqual: @"Beta"] && [[s labelForSegment: 2] isEqual: @"Gamma"]);
+        CHECK([s selectedSegment] == 0);
+        OBSERVE([s frame].size.width == 172); // macOS: 172 for these labels (tabsvc-16-segmented-out.txt:10); font dependent
+
+        // Resizing the view lays the control out again (tabsvc-10-structure-out.txt:28-37).
+        [[c view] setFrame: NSMakeRect(0, 0, 400, 300)];
+        checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
+
+        // The controller's selection moves the segment (tabsvc-16-segmented-out.txt:17-24).
+        [c setSelectedTabViewItemIndex: 2];
+        CHECK([s selectedSegment] == 2);
+
+        // A click on a segment selects the tab, and sendAction:to: reports it was sent (tabsvc-16-segmented-out.txt:25-34).
+        [s setSelectedSegment: 0];
+        CHECK([s sendAction: [s action] to: [s target]]);
+        CHECK([c selectedTabViewItemIndex] == 0 && [s selectedSegment] == 0);
+        [s setSelectedSegment: 1];
+        [s sendAction: [s action] to: [s target]];
+        CHECK([c selectedTabViewItemIndex] == 1 && [[c tabView] selectedTabViewItem] == ib);
+
+        // Removing and inserting items changes the segments; the selected item keeps its segment
+        // (tabsvc-16-segmented-out.txt:52-66).
+        [c removeTabViewItem: ig];
+        CHECK([s segmentCount] == 2 && [s selectedSegment] == 1);
+        checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
+        [c insertTabViewItem: makeItem(makeChild(@"Front")) atIndex: 0];
+        CHECK([s segmentCount] == 3 && [[s labelForSegment: 0] isEqual: @"Front"] &&
+              [[s labelForSegment: 1] isEqual: @"Alpha"] && [s selectedSegment] == 2);
+        checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
+
+        // The toolbar style and style -1 have no control and the tab view fills the view (tabsvc-16-segmented-out.txt:67;
+        // tabsvc-10-structure-out.txt:58-64, :107-113); the selection does not change (tabsvc-16-segmented-out.txt:68).
+        NSTabViewControllerTabStyle others[] = {NSTabViewControllerTabStyleToolbar, NSTabViewControllerTabStyleUnspecified};
+        for (int i = 0; i < 2; i++) {
+            [c setTabStyle: others[i]];
+            CHECK([c tabStyle] == others[i] && segmentedControlOf(c) == nil);
+            CHECK(NSEqualRects([[c tabView] frame], NSMakeRect(0, 0, 400, 300)) && [c selectedTabViewItemIndex] == 2);
+        }
+
+        // From there the control comes back at the style's edge (tabsvc-10-structure-out.txt:173-191) with the items.
+        [c setTabStyle: style];
+        checkControl(c, onTop, NSMakeSize(400, 300), __LINE__);
+        CHECK([segmentedControlOf(c) segmentCount] == 3 && [segmentedControlOf(c) selectedSegment] == 2);
     }
 
-    // The style is also honoured when it is set before the view loads.
-    NSTabViewController *early = [[NSTabViewController alloc] init];
-    [early setTabStyle: NSTabViewControllerTabStyleToolbar];
-    [early view];
-    CHECK(segmentedControlOf(early) == nil);
+    // The style is honoured when it is set before the view loads (tabsvc-10-structure-out.txt:164-168, :201-205): no
+    // control and a tab view of the whole view in the other styles.
+    NSTabViewControllerTabStyle others[] = {NSTabViewControllerTabStyleToolbar, NSTabViewControllerTabStyleUnspecified};
+    for (int i = 0; i < 2; i++) {
+        NSTabViewController *early = [[NSTabViewController alloc] init];
+        [early setTabStyle: others[i]];
+        [early addTabViewItem: makeItem(makeChild(@"Alpha"))];
+        [early view];
+        CHECK(segmentedControlOf(early) == nil && NSEqualRects([[early tabView] frame], NSMakeRect(0, 0, 500, 500)));
+    }
 
-    // The control is above the tab view in the first style and below it in the second.
-    [c setTabStyle: NSTabViewControllerTabStyleSegmentedControlOnTop];
-    CHECK(NSMinY([segmentedControlOf(c) frame]) >= NSMaxY([[c tabView] frame]) - 0.5);
-    [c setTabStyle: NSTabViewControllerTabStyleSegmentedControlOnBottom];
-    CHECK(NSMaxY([segmentedControlOf(c) frame]) <= NSMinY([[c tabView] frame]) + 0.5);
-
-    // The control shows the items and the selection, and choosing a segment selects the item.
-    NSSegmentedControl *control = segmentedControlOf(c);
-    CHECK([control segmentCount] == 2 && [[control labelForSegment: 0] isEqual: @"Alpha"] && [[control labelForSegment: 1] isEqual: @"Beta"]);
-    CHECK([control selectedSegment] == 0);
-    [c setSelectedTabViewItemIndex: 1];
-    CHECK([control selectedSegment] == 1);
-    [control setSelectedSegment: 0];
-    [[control target] performSelector: [control action] withObject: control];
-    CHECK([c selectedTabViewItemIndex] == 0);
-    [c addTabViewItem: makeItem(makeChild(@"Gamma"))];
-    CHECK([control segmentCount] == 3 && [[control labelForSegment: 2] isEqual: @"Gamma"]);
-
-    // A view that loads before the items are added still gets a control that shows them.
+    // A view that loads before the items are added gets a control that shows them (tabsvc-10-structure-out.txt:238-246:
+    // macOS lays it out only later, so the frame of the control is not pinned here).
     NSTabViewController *first = [[NSTabViewController alloc] init];
     [first view];
     [first addTabViewItem: makeItem(makeChild(@"One"))];
     [first addTabViewItem: makeItem(makeChild(@"Two"))];
     NSSegmentedControl *late = segmentedControlOf(first);
-    CHECK([late segmentCount] == 2 && [late frame].size.width > 20 && NSContainsRect([[first view] bounds], [late frame]));
+    CHECK([late segmentCount] == 2 && [late selectedSegment] == 0);
 }
-#endif
 
 #if 0 /* C4: toolbar style (tabsvc-17 is not available yet); restore with C4 */
 static void test_toolbar(void) {
@@ -467,8 +528,8 @@ int main(void) {
         test_children_and_items();
         test_remove_first_unloaded();
         test_item_moves_and_leaves();
-#if 0 /* C3: test_tab_style; C4: test_toolbar; C5: test_tab_view_replacement */
         test_tab_style();
+#if 0 /* C4: test_toolbar; C5: test_tab_view_replacement */
         test_toolbar();
         test_tab_view_replacement();
 #endif
