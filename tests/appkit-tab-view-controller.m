@@ -163,7 +163,6 @@ static void test_untitled_label(void) {
     CHECK([[makeItem([[NSViewController alloc] init]) label] isEqual: @"NSViewController"]);
 }
 
-// macOS 26.1, probe tabsvc-11 (view not loaded): -1 deselects the controller, and the title goes with it.
 // A removed item no longer has a tab view, so changing its label reaches nobody; the same after the tab view is gone.
 // -tabView == nil after the removal is for the native run to confirm.
 static void test_removed_item_label(void) {
@@ -187,8 +186,19 @@ static void test_removed_item_label(void) {
     CHECK([held tabView] == nil);
     [held setLabel: @"after free"];
     CHECK([[held label] isEqual: @"after free"]);
+
+    // An item that moved to another tab view stays with it when the first one goes (macOS behaviour not probed).
+    NSTabView *first = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
+    NSTabView *second = [[NSTabView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)];
+    NSTabViewItem *moved = [[NSTabViewItem alloc] initWithIdentifier: @"moved"];
+    [first addTabViewItem: moved];
+    [second addTabViewItem: moved];
+    [first release];
+    CHECK([moved tabView] == second);
+    [second release];
 }
 
+// macOS 26.1, probe tabsvc-11 (view not loaded): -1 deselects the controller, and the title goes with it.
 static void test_deselect_unloaded(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
     [c addTabViewItem: makeItem(makeChild(@"A"))];
