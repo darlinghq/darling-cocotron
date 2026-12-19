@@ -2582,10 +2582,14 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
     return kCGErrorSuccess;
 }
 
-// Probe X81: a record that starts with the mode number, 1, the width and the height; then 8, the row size at 8 bytes
-// a pixel, 32, 10, 3, the refresh rate in Hz, and the pixel encoding string "--RRRRRRRRRRGGGGGGGGGGBBBBBBBBBB" at
-// byte 48. Bytes 40..47 differ per mode and their meaning is unknown: left zero. GUESS: what macOS leaves untouched
-// past the record is left untouched (X81 dumped only bytes 0..95). GUESS: a mode number the display does not have gives kCGErrorIllegalArgument.
+// A record that starts with the mode number, 15, the width and the height; then 4, the row size at 4 bytes a pixel, 32,
+// 8, 3, the refresh rate in Hz, and the pixel encoding string "--------RRRRRRRRGGGGGGGGBBBBBBBB" at byte 48. This is what
+// macOS 10.14.4 and macOS 26.7.3 answered for a display with 8 bits per colour channel, which is what Darling's displays
+// have; macOS 26.1 (probe X81) answered a different record, with 1, 8 bytes a pixel and a 10-bit encoding, for a display
+// with 10 bits per channel. Bytes 40..47 differ per mode and their meaning is unknown: left zero. GUESS: what macOS
+// leaves untouched past the record is left untouched (X81 dumped only bytes 0..95). A mode number the display does not
+// have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered 1001); GUESS: the same for
+// one past the last mode.
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     NSArray *modes = [screen modes];
@@ -2597,16 +2601,16 @@ CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int mode
     uint32_t height = [[mode valueForKey: @"Height"] unsignedIntValue];
     uint32_t record[24] = { 0 };
     record[0] = (uint32_t) modeNumber;
-    record[1] = 1;
+    record[1] = 15;
     record[2] = width;
     record[3] = height;
-    record[4] = 8;
-    record[5] = width * 8;
+    record[4] = 4;
+    record[5] = width * 4;
     record[6] = 32;
-    record[7] = 10;
+    record[7] = 8;
     record[8] = 3;
     record[9] = (uint32_t) [[mode valueForKey: @"RefreshRate"] doubleValue];
-    memcpy((char *) record + 48, "--RRRRRRRRRRGGGGGGGGGGBBBBBBBBBB", 32);
+    memcpy((char *) record + 48, "--------RRRRRRRRGGGGGGGGBBBBBBBB", 32);
     memcpy(buffer, record, length < (int) sizeof(record) ? (size_t) (length > 0 ? length : 0) : sizeof(record));
     return kCGErrorSuccess;
 }

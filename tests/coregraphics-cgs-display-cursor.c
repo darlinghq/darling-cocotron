@@ -2,7 +2,7 @@
 /* The window server calls CGSGetCurrentCursorLocation, CGSGetCurrentDisplayMode, CGSGetDisplayBounds,
  * CGSGetDisplayModeDescriptionOfLength and CGSInputButtonState, which Xcode imports. On macOS 26.1 (probe X81) the
  * cursor location equals CGEventGetLocation, the display bounds equal CGDisplayBounds (a zero rectangle with a zero
- * result for an unknown display), the mode description starts with the mode number, 1, the width and the height, and
+ * result for an unknown display), the mode description of an 8 bits per channel display starts with the mode number, 15, the width and the height (macOS 10.14.4 and 26.7.3), and
  * with no button down the button state is 0. Needs a display; without one it prints SKIP and exits 77. */
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
@@ -49,10 +49,10 @@ int main(void) {
     uint32_t record[64];
     memset(record, 0xEE, sizeof(record));
     CHECK(describe(display, mode, record, sizeof(record)) == 0);
-    CHECK(record[0] == (uint32_t) mode && record[1] == 1);
+    CHECK(record[0] == (uint32_t) mode && record[1] == 15);
     CHECK(record[2] > 0);
     CHECK(record[3] > 0);
-    CHECK(memcmp((char *) record + 48, "--RRRRRRRRRRGGGGGGGGGGBBBBBBBBBB", 32) == 0);
+    CHECK(memcmp((char *) record + 48, "--------RRRRRRRRGGGGGGGGBBBBBBBB", 32) == 0);
 
     for (int i = 0; i < 3; i++)
         CHECK(button(i) == 0);

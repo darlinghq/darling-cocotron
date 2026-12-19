@@ -21,10 +21,11 @@ int main(void) {
     int failures = 0;
     for (int i = 0; i < 9; i++)
         if (table[i] != named[i]) failures++;
-    /* indices 11 to 22, the %g values X82 printed (a tolerance, as %g shows 6 digits) */
-    static const double observed[] = { -0.8, -0.6, -0.4, 0.23, 0.3, 0.56, 0.62, 0.4, 0, 0.707107, 0, 0 };
+    /* indices 10 to 20; the two entries after them differ between macOS releases and are not pinned (26.7.3 holds 14 and 21
+     * there, where 26.1 printed zeros) */
+    static const double observed[] = { -0.8, -0.6, -0.4, 0.23, 0.3, 0.56, 0.62, 0.4, 0, 0.707107 };
     if (fabs(table[10] + 0.2) > 1e-6) failures++;
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < 10; i++)
         if (fabs(table[11 + i] - observed[i]) > 1e-6) failures++;
     printf(failures ? "FAILED cgak-ct-default-weights\n" : "PASS cgak-ct-default-weights\n");
     return failures != 0;
