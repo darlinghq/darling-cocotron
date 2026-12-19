@@ -24,6 +24,8 @@
 
 @class NSSplitView, NSSplitViewItem;
 
+APPKIT_EXPORT const CGFloat NSSplitViewControllerAutomaticDimension;
+
 @interface NSSplitViewController : NSViewController {
     NSSplitView *_splitView;
     NSMutableArray *_splitViewItems;
@@ -45,5 +47,11 @@
 - (NSSplitViewItem *) splitViewItemForViewController: (NSViewController *) viewController;
 // Collapses the first item whose behavior is NSSplitViewItemBehaviorSidebar, or brings it back.
 - (void) toggleSidebar: (id) sender;
+
+// NSSplitViewDelegate: returns the proposed rectangle; a subclass may override it and call super.
+- (NSRect) splitView: (NSSplitView *) splitView
+       effectiveRect: (NSRect) proposedEffectiveRect
+        forDrawnRect: (NSRect) drawnRect
+    ofDividerAtIndex: (NSInteger) index;
 
 @end

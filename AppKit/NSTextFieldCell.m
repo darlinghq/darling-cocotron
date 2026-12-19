@@ -284,6 +284,17 @@ static BOOL isSystemTextColor(NSColor *color) {
            [color isEqual: [NSColor alternateSelectedControlTextColor]];
 }
 
+// A cell that draws a fully transparent background (such as [NSColor clearColor]) leaves
+// the emphasized selection behind it visible, just as when drawsBackground is NO.
+static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
+    if (![cell drawsBackground])
+        return NO;
+    NSColor *bg = [cell backgroundColor];
+    if (bg == nil)
+        return YES;
+    return [bg alphaComponent] > 0.0;
+}
+
 - (NSAttributedString *) attributedStringValue {
     // Reading the value validates the editing, as NSActionCell's readers do: this override replaces NSActionCell's.
     [self _validateEditing];
@@ -291,7 +302,7 @@ static BOOL isSystemTextColor(NSColor *color) {
     // On an emphasized (dark) background, as in a selected row of a table, a borderless, transparent cell
     // draws its system text colour as the selected text colour.
     BOOL onDarkBackground = [self isEnabled] && [self backgroundStyle] == NSBackgroundStyleEmphasized &&
-                            ![self isBezeled] && ![self drawsBackground];
+                            ![self isBezeled] && !drawsOpaqueBackground(self);
     NSColor *textColor = _textColor;
 
     if (onDarkBackground && isSystemTextColor(textColor))
@@ -416,12 +427,25 @@ static BOOL isSystemTextColor(NSColor *color) {
 // A cell that wraps its text needs more height as the width shrinks: the width is that of the
 // widest line the text breaks into (never more than offered) and the height that of all the
 // lines, capped at the height offered and at the lines the field may show.
+// -cellSize delegates to -cellSizeForBounds:{{0, 0}, {40000, 40000}} (matching macOS 26.1),
+// so subclasses overriding only -cellSizeForBounds: drive both -cellSize and -cellSizeForBounds:.
 - (NSSize) cellSizeForBounds: (NSRect) rect {
-    if (![self wraps])
-        return [super cellSizeForBounds: rect];
+    CGFloat maxW = rect.size.width > 0 ? rect.size.width : 0;
+    CGFloat maxH = rect.size.height > 0 ? rect.size.height : 0;
+    if (maxW == 0 && maxH == 0)
+        return NSZeroSize;
 
     NSSize inset = [self _textInsetSize];
-    NSSize room = NSMakeSize(MAX(rect.size.width - inset.width, 1), NSStringDrawerLargeDimension);
+    if (![self wraps]) {
+        NSSize size = [[self attributedStringValue] size];
+        NSSize adjusted = [self _adjustedCellSize: NSMakeSize(size.width + inset.width, size.height + inset.height)];
+        return NSMakeSize(MIN(maxW, adjusted.width), MIN(maxH, adjusted.height));
+    }
+
+    if (maxW == 0)
+        return NSZeroSize;
+
+    NSSize room = NSMakeSize(MAX(maxW - inset.width, 1), NSStringDrawerLargeDimension);
     NSInteger maximumLines = NS_EXTRA(NSTextFieldCell, self)->_maximumNumberOfLines;
     NSSize text = NSZeroSize;
     BOOL capped = NO;
@@ -445,14 +469,11 @@ static BOOL isSystemTextColor(NSColor *color) {
 
     NSSize size = [self _adjustedCellSize: NSMakeSize(text.width + inset.width, ceil(text.height) + inset.height)];
 
-    return NSMakeSize(MIN(rect.size.width, size.width), MIN(rect.size.height, size.height));
+    return NSMakeSize(MIN(maxW, size.width), MIN(maxH, size.height));
 }
 
 - (NSSize) cellSize {
-    NSSize size = [[self attributedStringValue] size];
-    NSSize inset = [self _textInsetSize];
-
-    return [self _adjustedCellSize: NSMakeSize(size.width + inset.width, size.height + inset.height)];
+    return [self cellSizeForBounds: NSMakeRect(0, 0, 40000, 40000)];
 }
 
 - (void) editWithFrame: (NSRect) frame

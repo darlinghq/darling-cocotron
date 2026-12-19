@@ -310,13 +310,16 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 // macOS 26.7.3 differs: 24/20/16 high and other widths, and Mojave's values are used), probe
 // mac-probes/combobox-searchfield-cellsize.m of the research notes.
 // Test: appkit-combobox-search-field-cell-size.m (test_quirk_search_field_cell_size)
-- (NSSize) cellSize {
+// Inherits -[NSTextFieldCell cellSize] -> -cellSizeForBounds:{{0, 0}, {40000, 40000}}.
+- (NSSize) cellSizeForBounds: (NSRect) rect {
     static const CGFloat insets[3] = {42, 41, 40};
     NSControlSize controlSize = [self controlSize];
     NSSize text = [[self attributedStringValue] size];
+    CGFloat width = ceil(text.width + insets[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)]);
+    CGFloat w = rect.size.width > 0 ? MIN(rect.size.width, width) : 0;
+    CGFloat h = rect.size.height > 0 ? MIN(rect.size.height, [self _aquaRoundedBezelHeight]) : 0;
 
-    return NSMakeSize(ceil(text.width + insets[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)]),
-                      [self _aquaRoundedBezelHeight]);
+    return NSMakeSize(w, h);
 }
 
 // QUIRK: macOS 26.1 black-box probe: titleRectForBounds:, searchTextRectForBounds: and drawingRectForBounds: all

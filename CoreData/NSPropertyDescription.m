@@ -57,12 +57,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     _entity = [coder decodeObjectForKey: @"NSEntity"];
     _propertyName = [[coder decodeObjectForKey: @"NSPropertyName"] copy];
+    _optional = [coder decodeBoolForKey: @"NSIsOptional"];
+    _transient = [coder decodeBoolForKey: @"NSIsTransient"];
 
     return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     NSInvalidAbstractInvocation();
+}
+
+- (void)_encodePropertyWithCoder:(NSCoder *)coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"%@ requires keyed coding", [self class]];
+
+    [coder encodeConditionalObject: _entity forKey: @"NSEntity"];
+    [coder encodeObject: _propertyName forKey: @"NSPropertyName"];
+    [coder encodeBool: _optional forKey: @"NSIsOptional"];
+    [coder encodeBool: _transient forKey: @"NSIsTransient"];
 }
 
 - (BOOL) isEqual: (id) object {
@@ -77,7 +89,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (id) copyWithZone: (NSZone *) zone {
-    return [self retain];
+    NSPropertyDescription *copy = [[[self class] allocWithZone: zone] init];
+    if (copy) {
+        copy->_entity = nil;
+        copy->_propertyName = [_propertyName copyWithZone: zone];
+        copy->_optional = _optional;
+        copy->_transient = _transient;
+        copy->_userInfo = [_userInfo copyWithZone: zone];
+        copy->_validationPredicates = [_validationPredicates copyWithZone: zone];
+        copy->_validationWarnings = [_validationWarnings copyWithZone: zone];
+    }
+    return copy;
 }
 
 - (NSEntityDescription *) entity {

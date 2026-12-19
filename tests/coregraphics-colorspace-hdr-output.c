@@ -24,6 +24,47 @@ static void check(CFStringRef name, int hdr) {
     CGColorSpaceRelease(space);
 }
 
+static void checkRequiredRGB(CFStringRef name, int hdr, int hlg) {
+    char buffer[64];
+    CFStringGetCString(name, buffer, sizeof buffer, kCFStringEncodingUTF8);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(name);
+    if (space == NULL) {
+        fprintf(stderr, "FAIL: CGColorSpaceCreateWithName(%s) returned NULL\n", buffer);
+        failures++;
+        return;
+    }
+    CFStringRef gotName = CGColorSpaceGetName(space);
+    if (gotName == NULL || !CFEqual(gotName, name)) {
+        fprintf(stderr, "FAIL: CGColorSpaceGetName(%s) mismatch\n", buffer);
+        failures++;
+    }
+    if (CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB) {
+        fprintf(stderr, "FAIL: CGColorSpaceGetModel(%s) != kCGColorSpaceModelRGB\n", buffer);
+        failures++;
+    }
+    if (CGColorSpaceGetNumberOfComponents(space) != 3) {
+        fprintf(stderr, "FAIL: CGColorSpaceGetNumberOfComponents(%s) != 3\n", buffer);
+        failures++;
+    }
+    if (CGColorSpaceUsesITUR_2100TF(space) != hdr) {
+        fprintf(stderr, "FAIL: CGColorSpaceUsesITUR_2100TF(%s) != %d\n", buffer, hdr);
+        failures++;
+    }
+    if (CGColorSpaceIsHLGBased(space) != hlg) {
+        fprintf(stderr, "FAIL: CGColorSpaceIsHLGBased(%s) != %d\n", buffer, hlg);
+        failures++;
+    }
+    if (CGColorSpaceIsHDR(space) != hdr) {
+        fprintf(stderr, "FAIL: CGColorSpaceIsHDR(%s) != %d\n", buffer, hdr);
+        failures++;
+    }
+    if (!CGColorSpaceSupportsOutput(space)) {
+        fprintf(stderr, "FAIL: CGColorSpaceSupportsOutput(%s) is false\n", buffer);
+        failures++;
+    }
+    CGColorSpaceRelease(space);
+}
+
 int main(void) {
     check(kCGColorSpaceSRGB, 0);
     check(kCGColorSpaceGenericRGB, 0);
@@ -42,6 +83,11 @@ int main(void) {
     check(kCGColorSpaceGenericLab, 0);
     check(kCGColorSpaceGenericXYZ, 0);
     check(kCGColorSpaceACESCGLinear, 0);
+
+    checkRequiredRGB(kCGColorSpaceDisplayP3_HLG, 1, 1);
+    checkRequiredRGB(kCGColorSpaceDisplayP3_PQ, 1, 0);
+    checkRequiredRGB(kCGColorSpaceITUR_2020_sRGBGamma, 0, 0);
+    checkRequiredRGB(kCGColorSpaceITUR_709_PQ, 1, 0);
 
     CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
     if (CGColorSpaceIsHDR(rgb) || !CGColorSpaceSupportsOutput(rgb)) {

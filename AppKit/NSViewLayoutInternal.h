@@ -23,7 +23,8 @@
 @interface NSView (NSViewLayoutInternal)
 // Sent to a view's superview by -invalidateIntrinsicContentSize. A container
 // that arranges its subviews from their intrinsic sizes without constraints
-// overrides it to arrange them again; the default does nothing.
+// overrides it to arrange them again; the default forwards to the superview so
+// an ancestor container (such as a toolbar item view) hears about descendant changes.
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview;
 // Sent to a view's superview when the view's content hugging priority changes, for a container
 // that arranges its subviews itself; the default does nothing.
