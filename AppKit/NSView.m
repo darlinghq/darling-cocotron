@@ -2707,8 +2707,13 @@ static int setWindowDepth;
         NSTrackingArea *area = [areas objectAtIndex: count];
 
         if ([area _isFromTagAPI] && [area _tag] == tag) {
+            NSTrackingArea *toolTipArea = [area _isToolTip] ? [area retain] : nil;
             [areas removeObjectAtIndex: count];
             [self _trackingAreasChanged];
+            if (toolTipArea != nil) {
+                [[self window] _toolTipAreaWasRemoved: toolTipArea];
+                [toolTipArea release];
+            }
             break;
         }
     }
@@ -2719,14 +2724,21 @@ static int setWindowDepth;
 }
 
 - (void) removeAllToolTips {
-    NSInteger count = [NS_EXTRA(NSView, self)->_trackingAreas count];
+    NSMutableArray *areas = NS_EXTRA(NSView, self)->_trackingAreas;
+    NSMutableArray *removed = [NSMutableArray array];
+    NSInteger count = [areas count];
 
     while (--count >= 0) {
-        if ([[NS_EXTRA(NSView, self)->_trackingAreas objectAtIndex: count] _isToolTip] == YES)
-            [NS_EXTRA(NSView, self)->_trackingAreas removeObjectAtIndex: count];
+        NSTrackingArea *area = [areas objectAtIndex: count];
+        if ([area _isToolTip]) {
+            [removed addObject: area];
+            [areas removeObjectAtIndex: count];
+        }
     }
 
     [self _trackingAreasChanged];
+    for (NSTrackingArea *area in removed)
+        [[self window] _toolTipAreaWasRemoved: area];
 }
 
 - (void) addCursorRect: (NSRect) rect cursor: (NSCursor *) cursor {

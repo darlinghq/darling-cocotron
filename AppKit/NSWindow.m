@@ -3775,6 +3775,68 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [toolTipWindow _dismiss];
 }
 
+- (void) _toolTipAreaWasRemoved: (NSTrackingArea *) area {
+    NSToolTipWindow *toolTipWindow = [NSToolTipWindow _existingSharedToolTipWindow];
+    if ([toolTipWindow _trackingWindow] == self &&
+        [toolTipWindow _trackingArea] == area)
+        [toolTipWindow _dismiss];
+}
+
+- (BOOL) _canUseToolTipArea: (NSTrackingArea *) area atPoint: (NSPoint) point {
+    if (![self isVisible] || [self _sheetContext] != nil ||
+        (![NSApp isActive] && ![self allowsToolTipsWhenApplicationIsInactive]))
+        return NO;
+
+    [self _resetTrackingAreas];
+    NSArray *registered = NS_EXTRA(NSWindow, self)->_trackingAreas;
+    return registered != nil && [registered indexOfObjectIdenticalTo: area] != NSNotFound &&
+           NSPointInRect(point, [area _rectInWindow]);
+}
+
+- (void) _updateToolTipForAreas: (NSArray *) areas atPoint: (NSPoint) point {
+    NSToolTipWindow *toolTipWindow = [NSToolTipWindow _existingSharedToolTipWindow];
+
+    // Tracking areas are collected back to front. Reconsider the containing
+    // areas so leaving an inner region can restore an outer tip without an enter.
+    // The array retains the areas across owner callbacks which can remove them.
+    for (NSTrackingArea *area in [areas reverseObjectEnumerator]) {
+        if (![self _canUseToolTipArea: area atPoint: point])
+            continue;
+        if ([toolTipWindow _trackingWindow] == self &&
+            [toolTipWindow _trackingArea] == area)
+            return;
+
+        NSView *view = [area _view];
+        id owner = [area owner];
+        NSString *text;
+        if ([owner respondsToSelector: @selector(view:stringForToolTip:point:userData:)]) {
+            text = [owner view: view
+                    stringForToolTip: [area _tag]
+                               point: [view convertPoint: point fromView: nil]
+                            userData: [area userInfo]];
+        } else {
+            text = [owner description];
+        }
+        if (text == nil || ![self _canUseToolTipArea: area atPoint: point])
+            continue;
+
+        toolTipWindow = [NSToolTipWindow sharedToolTipWindow];
+        [toolTipWindow _dismiss];
+        [toolTipWindow setToolTip: text];
+        [toolTipWindow _setTrackingArea: area inWindow: self];
+
+        NSTimeInterval delay = [[NSUserDefaults standardUserDefaults]
+                integerForKey: @"NSInitialToolTipDelay"] / 1000.;
+        [toolTipWindow performSelector: @selector(orderFront:)
+                            withObject: nil
+                            afterDelay: delay > 0. ? delay : 2.];
+        return;
+    }
+
+    if ([toolTipWindow _trackingWindow] == self)
+        [toolTipWindow _dismiss];
+}
+
 // A window that leaves the screen takes its tool tip with it, shown or waiting to show: no pointer event of the
 // window would end it later.
 - (void) _dismissToolTipOfWindow {
@@ -5788,7 +5850,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     BOOL cursorAreaExited = NO;
 
     BOOL cursorIsSet = NO;
-    BOOL raiseToolTipWindow = NO;
+    NSMutableArray *toolTipAreas = nil;
     NSPoint mousePoint = [self mouseLocationOutsideOfEventStream];
 
     // This collects only the active ones.
@@ -5801,46 +5863,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         id owner = [area owner];
 
         if ([area _isToolTip]) {
-            NSToolTipWindow *toolTipWindow =
-                    [NSToolTipWindow sharedToolTipWindow];
-
-            if ((![NSApp isActive] && ![self allowsToolTipsWhenApplicationIsInactive]) ||
-                [self _sheetContext] != nil) {
-                mouseIsInside = NO;
-            }
-
-            if (mouseWasInside && !mouseIsInside &&
-                [toolTipWindow _trackingArea] == area) {
-                [toolTipWindow _dismiss];
-            }
-            if (!mouseWasInside && mouseIsInside) {
-                // AllowsToolTipsWhenApplicationIsInactive
-                // is handled when rebuilding areas.
-                [NSObject cancelPreviousPerformRequestsWithTarget: toolTipWindow
-                                                         selector: @selector
-                                                         (orderFront:)
-                                                           object: nil];
-                [toolTipWindow orderOut: nil];
-                NSString *tooltip = nil;
-
-                if ([owner respondsToSelector: @selector
-                            (view:stringForToolTip:point:userData:)]) {
-                    NSPoint pt = [[area _view] convertPoint: mousePoint
-                                                   fromView: nil];
-                    tooltip = [owner view: [area _view]
-                            stringForToolTip: [area _tag]
-                                       point: pt
-                                    userData: [area userInfo]];
-                } else {
-                    tooltip = [owner description];
-                }
-
-                if (tooltip) {
-                    [toolTipWindow setToolTip: tooltip];
-                    // This gives us some protection when ToolTip areas overlap.
-                    [toolTipWindow _setTrackingArea: area inWindow: self];
-                    raiseToolTipWindow = YES;
-                }
+            if (mouseIsInside) {
+                if (toolTipAreas == nil)
+                    toolTipAreas = [NSMutableArray array];
+                [toolTipAreas addObject: area];
             }
         } else {
             // Not ToolTip.
@@ -6007,20 +6033,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         }
     }
 
-    if (raiseToolTipWindow) {
-        NSTimeInterval delay =
-                ((NSTimeInterval) [[NSUserDefaults standardUserDefaults]
-                        integerForKey: @"NSInitialToolTipDelay"]) /
-                1000.;
-
-        if (delay <= 0.) {
-            delay = 2.;
-        }
-        [[NSToolTipWindow sharedToolTipWindow]
-                performSelector: @selector(orderFront:)
-                     withObject: nil
-                     afterDelay: delay];
-    }
+    [self _updateToolTipForAreas: toolTipAreas atPoint: mousePoint];
 
     if (!cursorIsSet) {
         NSPoint check = [_contentView convertPoint: mousePoint fromView: nil];
