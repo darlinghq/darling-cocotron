@@ -188,6 +188,9 @@ set(AppKit_sources
 	NSPopUpWindow.m
 	NSScrollView.m
 	NSTextAttachmentCell.m
+	NSBannerView.m
+	NSTabBar.m
+	NSUserInterfaceTheme.m
 	NSInterfaceStyle.m
 	NSFontTypeface.m
 	NSBox.m
