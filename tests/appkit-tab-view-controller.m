@@ -390,6 +390,7 @@ static void test_tab_style(void) {
         NSTabViewControllerTabStyle others[] = {NSTabViewControllerTabStyleToolbar, NSTabViewControllerTabStyleUnspecified};
         for (int i = 0; i < 2; i++) {
             [c setTabStyle: others[i]];
+            [[c view] layoutSubtreeIfNeeded]; // the probe laid out first (tabsvc-10-structure-out.txt:58-64)
             CHECK([c tabStyle] == others[i] && segmentedControlOf(c) == nil);
             CHECK(NSEqualRects([[c tabView] frame], NSMakeRect(0, 0, 400, 300)) && [c selectedTabViewItemIndex] == 2);
         }
