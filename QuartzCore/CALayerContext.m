@@ -210,19 +210,6 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     _timer = nil;
 }
 
-- (void) assignTextureIdsToLayerTree: (CALayer *) layer {
-
-    if ([layer _textureId] == nil) {
-        GLuint texture;
-
-        glGenTextures(1, &texture);
-        [layer _setTextureId: [NSNumber numberWithUnsignedInt: texture]];
-    }
-
-    for (CALayer *child in layer.sublayers)
-        [self assignTextureIdsToLayerTree: child];
-}
-
 // A Metal layer is usually installed as some view's layer, and every view below
 // the topmost layer-backed one in a window contributes a sublayer, so the Metal
 // layer is rarely the context's root. Preparing only the root left a nested one
@@ -440,8 +427,6 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
         glDeleteTextures(i, deleteIds);
 
     [_deleteTextureIds removeAllObjects];
-
-    [self assignTextureIdsToLayerTree: layer];
 
     [self prepareMetalLayersInLayerTree: layer];
 

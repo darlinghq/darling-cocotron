@@ -22,13 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreGraphics/CGGeometry.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2Function *CGFunctionRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGFunction *CGFunctionRef;
-#endif
 
 typedef void (*CGFunctionEvaluateCallback)(void *info, const CGFloat *in, CGFloat *out);
 typedef void (*CGFunctionReleaseInfoCallback)(void *info);

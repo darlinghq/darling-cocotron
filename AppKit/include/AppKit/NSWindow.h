@@ -433,6 +433,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.
         NSApplicationPresentationOptions _fullScreenPresentationOptions;
         NSUInteger _firstResponderChangeDepth;
+        // Set by the private -_setIsPerformingRestoration:; NO by default.
+        BOOL _isPerformingRestoration;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 

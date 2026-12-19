@@ -1789,6 +1789,13 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
     return NULL;
 }
 
+// GUESS: private SPI, signature unverified (the arguments are ignored). false is the safe answer: this font has no
+// such feature setting.
+CORETEXT_EXPORT bool CTFontHasFeatureSettingWithTypeAndSelector(CTFontRef font, int type, int selector)
+{
+    return false;
+}
+
 bool CTFontGetGlyphsForCharacters(CTFontRef font, const UniChar *characters,
                                   CGGlyph *glyphs, CFIndex count)
 {
@@ -2080,6 +2087,13 @@ CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGG
 {
     // Darling does not draw sbix images, so for its layout no glyph has one.
     return 0;
+}
+
+CGImageRef CTFontCopyImageForGlyph(CTFontRef font, CGGlyph glyph, CFDictionaryRef options)
+{
+    // Test: tests/coretext-copy-image-for-glyph.c
+    // macOS returned NULL for an outline glyph (probe X58), and Darling draws no bitmap glyphs.
+    return NULL;
 }
 
 CGFloat CTFontGetAccessibilityBoldWeightOfWeight(CGFloat weight)

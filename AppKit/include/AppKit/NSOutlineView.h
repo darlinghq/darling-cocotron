@@ -87,6 +87,8 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
 - (nullable id) parentForItem: (nullable id) item;
 
 - (BOOL) isExpandable: (nullable id) item;
+- (NSInteger) numberOfChildrenOfItem: (nullable id) item;
+- (nullable id) child: (NSInteger) index ofItem: (nullable id) item;
 - (NSInteger) levelForItem: (nullable id) item;
 - (NSInteger) levelForRow: (NSInteger) row;
 - (BOOL) isItemExpanded: (nullable id) item;

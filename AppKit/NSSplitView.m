@@ -1167,8 +1167,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 
     NSEventType eventType;
 
-    [self _postNoteWillResize];
-
     do {
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
         NSPoint point;
@@ -1190,8 +1188,6 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
 
     if ([self dividerThickness] > 0)
         [[self window] invalidateCursorRectsForView: self];
-
-    [self _postNoteDidResize];
 }
 
 - (void) resetCursorRects {
@@ -1357,6 +1353,8 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
     if (!subview0Expanded && !subview1Expanded) {
         NSRect frame0 = [subview0 frame], frame1 = [subview1 frame];
 
+        [self _postNoteWillResize];
+
         if ([self isVertical]) {
             frame0.size.width = 0;
             frame1.size.width = 0;
@@ -1372,7 +1370,10 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
             [self _recordPreferredLengthOfSubview: subview0];
             [self _recordPreferredLengthOfSubview: subview1];
         }
-        [self adjustSubviews];
+        [self _adjustSubviewLengths];
+        [self _recordArrangement];
+        [self setNeedsDisplay: YES];
+        [self _postNoteDidResize];
         return;
     }
 
@@ -1489,9 +1490,21 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
         resize1.size.height = newLength1;
     }
 
+    // QUIRK: setPosition:ofDividerAtIndex: never calls -adjustSubviews, even in a subclass that overrides it. A subclass
+    // whose -adjustSubviews calls setPosition:ofDividerAtIndex: would recurse until the stack overflows if it did.
+    // Every call posts one NSSplitViewWillResizeSubviewsNotification, after the delegate queries and before the frames
+    // change, and one NSSplitViewDidResizeSubviewsNotification, both from inside the call: when a subview collapses or
+    // comes back, when the divider moves, and when the position is the one it already has.
+    // -mouseDown: therefore posts no pair of its own: each step of the drag is a setPosition call with its pair.
+    // Not documented. Evidence: black-box observation on macOS 26.1 (tier 1, probe x13c); a synthesized drag also posted
+    // one pair per step (unreliable, weak support).
+    // Test: tests/appkit-split-view-set-position-no-adjust.m
+    [self _postNoteWillResize];
+
     if (stateChanged) {
-        // A subview that comes back has the length it was given; record preferred lengths
-        // before adjustSubviews so holding-priority layout uses the newly uncollapsed size.
+        // A subview that comes back has the length it was given; the internal layout then lays everything out, dividers
+        // of collapsed subviews included. The preferred lengths are recorded first, so that holding-priority layout
+        // uses the newly uncollapsed size.
         [subview0 setHidden: hide0];
         [subview1 setHidden: hide1];
         if (!hide0)
@@ -1500,7 +1513,7 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
             [subview1 setFrame: resize1];
         if (recordLengths)
             [self _recordPreferredLengths];
-        [self adjustSubviews];
+        [self _adjustSubviewLengths];
     } else {
         if (!hide0) {
             [subview0 setFrame: resize0];
@@ -1518,6 +1531,7 @@ static CGFloat constrainTo(CGFloat value, CGFloat min, CGFloat max) {
         [self _recordPreferredLengths];
     [self setNeedsDisplay: YES];
     [self _autosaveSubviewLayoutIfNecessary];
+    [self _postNoteDidResize];
 }
 
 @end

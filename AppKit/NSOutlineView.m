@@ -259,7 +259,10 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         _markerCell = [[NSButtonCell alloc] initImageCell: nil];
         [_markerCell setBezelStyle: NSDisclosureBezelStyle];
 
-        [self setIndentationPerLevel: _standardRowHeight]; // square it off
+        // The documented default indentation is 16.
+        [self setIndentationPerLevel: [keyed containsValueForKey: @"NSOutlineViewIndentationPerLevelKey"]
+                                             ? [keyed decodeFloatForKey: @"NSOutlineViewIndentationPerLevelKey"]
+                                             : 16.0];
 
         [self setIndentationMarkerFollowsCell: YES];
         [self setAutoresizesOutlineColumn: YES];
@@ -269,7 +272,8 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 
         [self invalidateRowCache];
 
-        _outlineTableColumn = [[[self tableColumns] objectAtIndex: 0] retain];
+        if ([[self tableColumns] count] > 0)
+            _outlineTableColumn = [[[self tableColumns] objectAtIndex: 0] retain];
     } else {
         createItemMapTables(self);
 
@@ -366,6 +370,21 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         return ![boundNode(self, item) isLeaf];
     }
     return [_dataSource outlineView: self isItemExpandable: item];
+}
+
+// Public API: the item's child count and children, nil being the root. They come from the data source when it provides content,
+// else from the tree controller that "content" is bound to; with neither the outline view has no items (0 children, nil child).
+// Unlike the internal row building these do not cache or retain what they ask for.
+// The answers are live data source (or tree node) queries; Apple documents them as reflecting the loaded state, which differs
+// only before -reloadData.
+- (NSInteger) numberOfChildrenOfItem: (id) item {
+    if (usesDataSourceContent(self))
+        return [_dataSource outlineView: self numberOfChildrenOfItem: item];
+    return [[boundNode(self, item) childNodes] count];
+}
+
+- (id) child: (NSInteger) index ofItem: (id) item {
+    return childOfItemAtIndex(self, item, index);
 }
 
 - (NSInteger) levelForItem: (id) item {

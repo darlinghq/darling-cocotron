@@ -205,6 +205,18 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     return result;
 }
 
+// With a shadow in the graphics state, what an operation paints is painted as a group and composited with the shadow
+// (as for a transparency layer, which turns the shadow off inside itself). YES when a group was begun: the caller then
+// paints, ends the group with endTransparencyLayer and returns. NO when there is no shadow and nothing was begun.
+// (No blocks here: the PowerPC slice is built with a compiler that has none.)
+- (BOOL) beginShadowGroup {
+    if (O2ContextCurrentGState(self)->_shadowKernel == NULL)
+        return NO;
+
+    [self beginTransparencyLayerWithInfo: nil];
+    return YES;
+}
+
 - (void) beginTransparencyLayerWithInfo: (NSDictionary *) unused {
     O2LayerRef layer = O2LayerCreateWithContext(self, [self size], unused);
 
@@ -239,6 +251,9 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
             O2AffineTransformInvert(gState->_userSpaceTransform),
             gState->_deviceSpaceTransform);
     O2ContextSaveGState(self);
+    // A group is laid over what is there: copying it would clear everything the group left transparent.
+    if (O2ContextCurrentGState(self)->_blendMode == kO2BlendModeCopy)
+        O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
     O2GStateSetUserSpaceCTM(O2ContextCurrentGState(self),
                             O2AffineTransformIdentity);
     O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), base);
@@ -251,12 +266,10 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
         O2SurfaceGaussianBlur(shadow, O2LayerGetSurface(layer),
                               O2ContextCurrentGState(self)->_shadowKernel,
                               O2ContextCurrentGState(self)->_shadowColor);
-        O2ContextDrawImage(
-                self,
-                O2RectMake(O2ContextCurrentGState(self)->_shadowOffset.width,
-                           O2ContextCurrentGState(self)->_shadowOffset.height,
-                           size.width, size.height),
-                shadow);
+        O2Size shadowOffset = O2ContextCurrentGState(self)->_shadowOffset;
+        // the shadow itself and the group are painted without a shadow of their own
+        [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero blur: 0. color: nil];
+        O2ContextDrawImage(self, O2RectMake(shadowOffset.width, shadowOffset.height, size.width, size.height), shadow);
         [shadow release];
     }
 
@@ -552,6 +565,15 @@ ONYX2D_STATIC O2ColorRef matchColorToSurface(O2Context_builtin *self, O2ColorRef
     O2ColorSpaceRef surfaceSpace = O2ImageGetColorSpace(self->_surface);
     O2ColorSpaceRef colorSpace = O2ColorGetColorSpace(color);
     O2ColorProfile surfaceProfile, colorProfile;
+
+    // A device CMYK colour has no profile to match through; it is converted to the surface's RGB or gray.
+    if (O2ColorSpaceGetModel(colorSpace) == kO2ColorSpaceModelCMYK &&
+        O2ColorSpaceGetModel(surfaceSpace) != kO2ColorSpaceModelCMYK) {
+        *owned = O2ColorCreateCopyByMatchingToColorSpace(surfaceSpace, color);
+        if (*owned != NULL)
+            return *owned;
+    }
+
     CFStringRef surfaceName = O2ColorSpaceGetName(surfaceSpace);
     CFStringRef colorName = O2ColorSpaceGetName(colorSpace);
     if (surfaceName != NULL && colorName != NULL &&
@@ -797,6 +819,12 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
 }
 
 - (void) drawPath: (O2PathDrawingMode) drawingMode {
+    if ([self beginShadowGroup]) {
+        [self drawPath: drawingMode];
+        [self endTransparencyLayer];
+        return;
+    }
+
     O2GState *gState = O2ContextCurrentGState(self);
 
     if (tryFillAxisAlignedSolidRects(self, gState, drawingMode))
@@ -974,6 +1002,12 @@ static BOOL copyBitsPixel(O2Float value, long *pixel) {
 }
 
 - (void) drawShading: (O2Shading *) shading {
+    if ([self beginShadowGroup]) {
+        [self drawShading: shading];
+        [self endTransparencyLayer];
+        return;
+    }
+
     O2GState *gState = O2ContextCurrentGState(self);
     O2ClipState *clipState = O2GStateClipState(gState);
     O2Paint *paint;
@@ -1493,6 +1527,12 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
 }
 
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
+    if ([self beginShadowGroup]) {
+        [self drawImage: image inRect: rect];
+        [self endTransparencyLayer];
+        return;
+    }
+
     O2ImageRef converted = createImageInSurfaceSpace(self, image);
 
     if (converted != NULL) {

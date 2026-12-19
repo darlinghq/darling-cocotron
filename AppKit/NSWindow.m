@@ -1015,8 +1015,13 @@ static NSArray *onScreenWindowDescriptions(void) {
                              backing: (NSBackingStoreType) backing
                                defer: (BOOL) defer
 {
-    // Make sure NSApplication is initialized.
-    if (!NSApp) {
+    // Make sure NSApplication is initialized. A window that AppKit creates for its own use (the cache of an image
+    // that is drawn, say) does not create the application: the program that builds an image or a cursor before
+    // it makes its application object, or its application subclass, still finds NSApp unset.
+    // QUIRK: only a window of the program's own creates NSApp. Not documented. Evidence: black-box observation on
+    // macOS 26.7.3 (tier 2): NSApp stays nil through drawing into an image and creating a cursor from it, and is set by
+    // the first NSWindow. Test: tests/appkit-image-cache-leaves-nsapp-unset.m
+    if (!NSApp && !(styleMask & NSAppKitPrivateWindow)) {
         [NSApplication sharedApplication];
     }
     NS_EXTRA(NSWindow, self)->_styleMask = styleMask;
@@ -1174,6 +1179,12 @@ static NSArray *onScreenWindowDescriptions(void) {
     [delegate release];
     objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, nil);
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, nil);
+    // The toolbar does not retain its window; one that outlives this window (another owner
+    // holds it, or toolbars with one identifier follow each other's appearance) must not
+    // keep reaching the freed window.
+    [_toolbar _setWindow: nil];
+    [_toolbar release];
+    _toolbar = nil;
     [_backgroundView setNextResponder: nil];
     [_backgroundView _setWindow: nil];
     [self _dropPendingCursorRects];
@@ -2117,6 +2128,14 @@ static NSArray *onScreenWindowDescriptions(void) {
     [self setReleasedWhenClosed: NO];
 }
 
+// QUIRK: NSWindow responds to -document, which is the document of the window's window controller (nil without a
+// controller or a document). Not in the public NSWindow interface. Evidence: black-box observation on Mac OS X 10.14.4
+// (tier 2): a new window answers nil, and a window whose controller was added to an NSDocument answers that document,
+// and nil again once the controller's document is cleared. Test: tests/appkit-window-document.m
+- (id) document {
+    return [[self windowController] document];
+}
+
 - (void) setDocumentEdited: (BOOL) flag {
     NS_EXTRA(NSWindow, self)->_isDocumentEdited = flag;
     [self _updatePlatformWindowTitle];
@@ -2409,6 +2428,9 @@ static NSArray *onScreenWindowDescriptions(void) {
                           : value == NSWindowMiniaturizeButton ? @selector(miniaturize:)
                                                                : @selector(zoom:)];
         NS_EXTRA(NSWindow, self)->_standardWindowButtons[value] = button;
+        // The button gets its place in the frame view, so that it has a superview.
+        if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
+            [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
     }
     return NS_EXTRA(NSWindow, self)->_standardWindowButtons[value];
 }
@@ -3388,10 +3410,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (![self isVisible] || [self isMiniaturized])
         return NO;
     // Absorb any setViewsNeedDisplay:YES from _fitContentSizeToConstraints's resize;
-    // layoutSubtreeIfNeeded and drawing right after serve it in this cycle.
+    // -layoutIfNeeded and drawing right after serve it in this cycle.
     if (clearAfterFit)
         [self setViewsNeedDisplay: NO];
-    [_backgroundView layoutSubtreeIfNeeded];
+    [self layoutIfNeeded];
     return [self isVisible] && ![self isMiniaturized];
 }
 
@@ -3417,7 +3439,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) updateConstraintsIfNeeded {
-    [_contentView updateConstraintsForSubtreeIfNeeded];
+    [(_backgroundView != nil ? _backgroundView : _contentView) updateConstraintsForSubtreeIfNeeded];
 }
 
 /* Resizes the window to the size its content view's constraints ask for. The window resists
@@ -3463,8 +3485,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // A display cycle of the window: the constraints and the layout of a window on screen are brought up to date before
 // it draws, so the views it draws have their frames. Ordering a window in draws it at once, and with the same cycle:
 // a view whose needsLayout was set before then is laid out without another event or display request.
-// Test: tests/appkit-collection-view-scroll-position-none.m (a collection view set up before the window is ordered
-// front gets its content size).
+// Goes through -layoutIfNeeded so overrides and swizzles run in the cycle, as on macOS 26.1 (Mac probe X39).
+// Tests: tests/appkit-collection-view-scroll-position-none.m, tests/appkit-window-layout-if-needed.m
 - (void) _layoutAndDisplayIfNeeded {
     // Runs for a window that asked for a cycle (NSApplication calls this for every window at each wakeup); an app's own
     // setViewsNeedDisplay:NO means no cycle, layout included. The flag is cleared before the cycle so a request made during
@@ -3506,10 +3528,19 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
 }
 
+// Lays out the entire window view tree (including titlebar/toolbar views under _backgroundView,
+// as observed on macOS 26.1 in Mac probe X39). Constraint updates run via _fitContentSizeToConstraints
+// (or directly when _contentView is nil or the window is miniaturized) and layoutSubtreeIfNeeded only
+// when layout inputs changed, keeping idle display cycles O(1).
 - (void) layoutIfNeeded {
+    NSView *root = _backgroundView != nil ? _backgroundView : _contentView;
     [self _fitContentSizeToConstraints];
-    [self updateConstraintsIfNeeded];
-    [_contentView layoutSubtreeIfNeeded];
+    if ((_contentView == nil || [self isMiniaturized]) &&
+        root != nil &&
+        DarlingLayoutLastGeneration(root, DarlingLayoutKindLayout) != DarlingLayoutGeneration()) {
+        [self updateConstraintsIfNeeded];
+    }
+    [root layoutSubtreeIfNeeded];
 }
 
 - (void) display {
@@ -3630,7 +3661,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil)
         return;
     [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
-    [NS_EXTRA(NSWindow, self)->_cursorRectRoots release];
+    CFRelease((CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots);
     NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
 }
 
@@ -3644,20 +3675,41 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) invalidateCursorRectsForView: (NSView *) view {
     if (view == nil)
         return;
+    // The pending views are not retained: a view that is removed from the window, or released, while it waits must not
+    // be kept alive until the end of the run loop turn. -_forgetPendingCursorRectsForView: takes a view out when it
+    // leaves the window, and the pending set is only read for views that are still in it.
     if (NS_EXTRA(NSWindow, self)->_cursorRectRoots == nil) {
-        NS_EXTRA(NSWindow, self)->_cursorRectRoots = [[NSMutableSet alloc] init];
+        NS_EXTRA(NSWindow, self)->_cursorRectRoots = (NSMutableSet *) CFSetCreateMutable(NULL, 0, NULL);
         [self performSelector: @selector(_flushCursorRects) withObject: nil afterDelay: 0 inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
     }
-    [NS_EXTRA(NSWindow, self)->_cursorRectRoots addObject: view];
+    CFSetAddValue((CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots, view);
+}
+
+// The view is leaving this window (-[NSView _setWindow:]): it no longer waits for a cursor rect reset.
+- (void) _forgetPendingCursorRectsForView: (NSView *) view {
+    CFMutableSetRef roots = (CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots;
+    if (roots != NULL)
+        CFSetRemoveValue(roots, view);
 }
 
 - (void) _flushCursorRects {
-    NSMutableSet *roots = NS_EXTRA(NSWindow, self)->_cursorRectRoots;
-    if (roots == nil)
+    CFMutableSetRef pending = (CFMutableSetRef) NS_EXTRA(NSWindow, self)->_cursorRectRoots;
+    if (pending == NULL)
         return;
     NS_EXTRA(NSWindow, self)->_cursorRectRoots = nil;
     [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_flushCursorRects) object: nil];
-    // A reset may ask for more; that goes into a new set and its own turn.
+    // A reset may ask for more; that goes into a new set and its own turn. The resets run on retained copies of the
+    // pending views, because a reset can release other views.
+    NSMutableSet *roots = [[NSMutableSet alloc] init];
+    CFIndex count = CFSetGetCount(pending);
+    const void **values = count > 0 ? malloc(sizeof(void *) * count) : NULL;
+    if (values != NULL) {
+        CFSetGetValues(pending, values);
+        for (CFIndex i = 0; i < count; i++)
+            [roots addObject: (NSView *) values[i]];
+        free(values);
+    }
+    CFRelease(pending);
     for (NSView *root in roots) {
         if ([root window] != self)
             continue;
@@ -5222,6 +5274,27 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) _setTabbedFullHeightSidebarsAreIndependent: (BOOL) independent {
+}
+
+// QUIRK: sent by Xcode 26.3 to its windows (previously an unrecognized selector). The semantics are inferred from the
+// selector names and observed calls; no vendor code was read. The direction is stored in the slot the public
+// -keyViewSelectionDirection reads, the restoration flag is only stored, and the display preference of
+// -_setFrameFromString:preferActiveDisplay: is ignored because the frame string is applied as given.
+// Test: tests/appkit-window-private-setters.m
+- (void) _setKeyViewSelectionDirection: (NSSelectionDirection) direction {
+    NS_EXTRA(NSWindow, self)->_keyViewSelectionDirection = direction;
+}
+
+- (BOOL) _isPerformingRestoration {
+    return NS_EXTRA(NSWindow, self)->_isPerformingRestoration;
+}
+
+- (void) _setIsPerformingRestoration: (BOOL) performing {
+    NS_EXTRA(NSWindow, self)->_isPerformingRestoration = performing;
+}
+
+- (void) _setFrameFromString: (NSString *) value preferActiveDisplay: (BOOL) preferActive {
+    [self setFrameFromString: value];
 }
 
 - (void) setShowsContentSeparator: (BOOL) shows forEdge: (NSRectEdge) edge {

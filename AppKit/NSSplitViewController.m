@@ -146,6 +146,15 @@ static const char applyingLimitsKey;
     return NSZeroRect;
 }
 
+// The controller keeps the grab rectangle the split view proposes. GUESS: what the macOS controller changes, if anything, is not
+// observed. Defined so that a subclass calling super (an application does) gets a rectangle, not the catch-all stub forwarding below.
+- (NSRect) splitView: (NSSplitView *) splitView
+       effectiveRect: (NSRect) proposedEffectiveRect
+        forDrawnRect: (NSRect) drawnRect
+    ofDividerAtIndex: (NSInteger) index {
+    return proposedEffectiveRect;
+}
+
 // A layout pass (a resize of the window, adding an item) splits the space between the items without looking at their limits, so
 // once it is done every divider is put back where it is: setPosition:ofDividerAtIndex: clamps it to the limits above. The divider
 // positions of items that are within their limits do not change. Twice, because moving a divider moves the space of its neighbour.
