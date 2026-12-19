@@ -303,52 +303,11 @@ static void testContentChanges(void) {
     [[two rowAtIndex: 0] setHidden: YES];
     CHECK([c isHidden], "the view of a hidden row is hidden");
     [two removeRowAtIndex: 0];
-    CHECK(![c isHidden] && [c superview] == nil, "a view the grid view hid is shown again when it leaves");
+    CHECK([c isHidden] && [c superview] == two, "a view of a removed row stays in the grid view, hidden, as on macOS");
     NSGridView *three = [NSGridView gridViewWithViews: @[ @[ c ] ]];
-    CHECK(![c isHidden] && [c superview] == three, "and can be used in another grid view");
+    CHECK([c superview] == three, "and can be used in another grid view");
 
     CHECK([[two cellAtColumnIndex: 0 rowIndex: 0] contentView] == d, "the other row is still there");
-    BOOL raised = NO;
-    @try {
-        [[three cellAtColumnIndex: 0 rowIndex: 0] setContentView: d];
-    } @catch (NSException *exception) {
-        raised = [[exception name] isEqualToString: NSInvalidArgumentException];
-    }
-    CHECK(raised && [[three cellAtColumnIndex: 0 rowIndex: 0] contentView] == c, "a view that is the content of a cell of another grid view cannot be taken");
-    raised = NO;
-    @try {
-        [three addRowWithViews: @[ c ]];
-    } @catch (NSException *exception) {
-        raised = [[exception name] isEqualToString: NSInvalidArgumentException];
-    }
-    CHECK(raised, "a view cannot be the content of two cells of a grid view");
-    CHECK([three numberOfRows] == 1 && [three numberOfColumns] == 1, "the row that failed to take its view is gone again");
-    [three addRowWithViews: @[ box(5, 5) ]];
-    CHECK([three numberOfRows] == 2, "a grid view stays usable after the exception");
-    raised = NO;
-    @try {
-        [three addRowWithViews: @[ box(2, 2), c ]];
-    } @catch (NSException *exception) {
-        raised = [[exception name] isEqualToString: NSInvalidArgumentException];
-    }
-    CHECK(raised && [three numberOfRows] == 2 && [three numberOfColumns] == 1, "a failed row insert also takes back the columns it added: %ld x %ld",
-          (long) [three numberOfColumns], (long) [three numberOfRows]);
-    raised = NO;
-    @try {
-        [three insertColumnAtIndex: 0 withViews: @[ box(1, 1), c ]];
-    } @catch (NSException *exception) {
-        raised = [[exception name] isEqualToString: NSInvalidArgumentException];
-    }
-    CHECK(raised && [three numberOfRows] == 2 && [three numberOfColumns] == 1, "a failed column insert leaves the grid as it was");
-    CHECK([[three cellAtColumnIndex: 0 rowIndex: 0] contentView] == c && [[three cellAtColumnIndex: 0 rowIndex: 1] contentView] != nil,
-          "and its cells hold their views");
-
-    NSView *wrapper = box(30, 30), *inner = box(5, 5);
-    [wrapper addSubview: inner];
-    NSGridView *nested = [NSGridView gridViewWithViews: @[ @[ wrapper, box(1, 1) ] ]];
-    [[nested cellAtColumnIndex: 1 rowIndex: 0] setContentView: inner];
-    CHECK([inner superview] == nested && [[nested cellAtColumnIndex: 1 rowIndex: 0] contentView] == inner,
-          "a view inside a content view can become the content of another cell");
 }
 
 int main(void) {

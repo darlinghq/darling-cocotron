@@ -41,6 +41,7 @@ const CGFloat NSGridViewSizeForContent = FLT_MIN;
 - (NSInteger) _rowSpan;
 - (void) _setColumnSpan: (NSInteger) columnSpan rowSpan: (NSInteger) rowSpan;
 - (void) _dropContent;
+- (void) _checkNotHeldByAnotherCell: (NSView *) view grid: (NSGridView *) grid;
 @end
 
 // What the grid view remembers per cell, until its content view changes (see NaturalSize): the size it took and the size it gave.
@@ -130,23 +131,28 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     NSView *old = _contentView;
 
     _contentView = nil;
-    // A view the grid view hid, and what it remembered of the view, go with the view.
-    if (_hiddenByGrid)
-        [old setHidden: NO];
+    // The view stays a subview of the grid view, as macOS leaves it, with whatever hidden state it has.
     _hiddenByGrid = NO;
     objc_setAssociatedObject(self, &naturalSizesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (old != EmptyContentView() && [old superview] == [_row gridView])
-        [old removeFromSuperview];
     [old release];
 }
 
-// A grid view's cell holds the views that are its direct subviews; a view inside a content view
-// is not one.
-- (BOOL) _isContentOfAnotherCell: (NSView *) view {
-    NSView *parent = [view superview];
-    NSGridCell *owner = [parent isKindOfClass: [NSGridView class]] ? [(NSGridView *) parent cellForView: view] : nil;
+// A view of this grid view that another cell holds, or one inside that cell's content view, cannot
+// be taken. A view held by a cell of another grid view is taken from it (its cell goes empty).
+- (void) _checkNotHeldByAnotherCell: (NSView *) view grid: (NSGridView *) grid {
+    NSGridCell *owner = [grid cellForView: view];
 
-    return owner != nil && owner != self && [owner contentView] == view;
+    if (owner != nil && owner != self)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"Error: content view %@ is already being managed by GridView cell %p.  This is not supported.", view, owner];
+
+    NSGridView *source = [[view superview] isKindOfClass: [NSGridView class]] ? (NSGridView *) [view superview] : nil;
+    NSGridCell *taken = source != grid ? [source cellForView: view] : nil;
+
+    if (taken != nil) {
+        [taken _dropContent];
+        [source _arrangementChanged];
+    }
 }
 
 // The empty content view stands for "no content": it is never made a subview.
@@ -155,13 +161,17 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 
     if (view == _contentView)
         return;
-    if ([self _isContentOfAnotherCell: view])
-        [NSException raise: NSInvalidArgumentException format: @"%@ is the content view of another cell", view];
+    // The cell is already empty when the check raises, as on macOS.
     [self _dropContent];
-    _contentView = [view retain];
-    if (view != nil && view != EmptyContentView() && grid != nil && [view superview] != grid)
-        [grid addSubview: view];
-    [grid _arrangementChanged];
+    @try {
+        if (view != nil && view != EmptyContentView() && grid != nil)
+            [self _checkNotHeldByAnotherCell: view grid: grid];
+        _contentView = [view retain];
+        if (view != nil && view != EmptyContentView() && grid != nil && [view superview] != grid)
+            [grid addSubview: view];
+    } @finally {
+        [grid _arrangementChanged];
+    }
 }
 
 - (void) setXPlacement: (NSGridCellPlacement) placement {
@@ -613,16 +623,19 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     return [self insertRowAtIndex: [_gridRows count] withViews: views];
 }
 
-// A row of more views than the grid has columns adds columns. An insert that raises (a view that
-// another cell holds) takes the row and those columns out again; views already taken from their
-// old superviews are not put back. A row inserted inside a merged cell
-// becomes part of it.
+// A row of more views than the grid has columns adds columns. An insert that raises on a view that
+// another cell holds keeps the row and the columns it added, as on macOS. A row cannot be inserted
+// inside a merged cell.
 - (NSGridRow *) insertRowAtIndex: (NSInteger) index withViews: (NSArray *) views {
     [self _checkInsertIndex: index count: [_gridRows count] what: @"Row"];
+    if (index > 0 && index < (NSInteger) [_gridRows count])
+        for (NSInteger column = 0; column < [self numberOfColumns]; column++)
+            if ([self _cellAtColumn: column row: index - 1] == [self _cellAtColumn: column row: index])
+                [NSException raise: NSInternalInconsistencyException format: @"Inserting a row at index %ld would split a merged cell, and is not allowed.", (long) index];
 
     BOOL wasArranging = _arranging;
     NSGridRow *row = [[[NSGridRow alloc] init] autorelease];
-    NSInteger column, columnsBefore = [self numberOfColumns];
+    NSInteger column;
 
     _arranging = YES;
     @try {
@@ -630,33 +643,17 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
             [self addColumnWithViews: @[]];
         [row _setGridView: self];
         for (column = 0; column < [self numberOfColumns]; column++) {
-            NSGridCell *above = index > 0 ? [self _cellAtColumn: column row: index - 1] : nil;
-            NSGridCell *below = index < (NSInteger) [_gridRows count] ? [self _cellAtColumn: column row: index] : nil;
-            NSGridCell *cell = above != nil && above == below ? above : [[[NSGridCell alloc] init] autorelease];
+            NSGridCell *cell = [[[NSGridCell alloc] init] autorelease];
 
-            if (cell == above) {
-                if ([cell column] == [_gridColumns objectAtIndex: column])
-                    [cell _setColumnSpan: [cell _columnSpan] rowSpan: [cell _rowSpan] + 1];
-            } else {
-                [cell _setRow: row column: [_gridColumns objectAtIndex: column]];
-            }
+            [cell _setRow: row column: [_gridColumns objectAtIndex: column]];
             [[row _cells] addObject: cell];
         }
         [_gridRows insertObject: row atIndex: index];
         for (column = 0; column < (NSInteger) [views count]; column++) {
             NSGridCell *cell = [[row _cells] objectAtIndex: column];
 
-            if ([cell row] == row)
-                [self _setContentOfCell: cell toView: [views objectAtIndex: column]];
+            [self _setContentOfCell: cell toView: [views objectAtIndex: column]];
         }
-    } @catch (NSException *exception) {
-        NSInteger at = [self indexOfRow: row];
-
-        if (at != NSNotFound)
-            [self removeRowAtIndex: at];
-        while ([self numberOfColumns] > columnsBefore)
-            [self removeColumnAtIndex: [self numberOfColumns] - 1];
-        @throw;
     } @finally {
         _arranging = wasArranging;
         [self _arrangementChanged];
@@ -698,14 +695,15 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
     return [self insertColumnAtIndex: [_gridColumns count] withViews: views];
 }
 
-// A column of more views than the grid has rows adds rows. A column inserted inside a merged cell
-// becomes part of it.
+// A column of more views than the grid has rows adds rows. An insert that raises on a view that
+// another cell holds keeps the column and the rows it added, as on macOS. A column inserted inside
+// a merged cell becomes part of it.
 - (NSGridColumn *) insertColumnAtIndex: (NSInteger) index withViews: (NSArray *) views {
     [self _checkInsertIndex: index count: [_gridColumns count] what: @"Column"];
 
     BOOL wasArranging = _arranging;
     NSGridColumn *column = [[[NSGridColumn alloc] init] autorelease];
-    NSInteger row, rowsBefore = [self numberOfRows];
+    NSInteger row;
 
     _arranging = YES;
     @try {
@@ -733,14 +731,6 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
             if ([cell column] == column)
                 [self _setContentOfCell: cell toView: [views objectAtIndex: row]];
         }
-    } @catch (NSException *exception) {
-        NSInteger at = [self indexOfColumn: column];
-
-        if (at != NSNotFound)
-            [self removeColumnAtIndex: at];
-        while ([self numberOfRows] > rowsBefore)
-            [self removeRowAtIndex: [self numberOfRows] - 1];
-        @throw;
     } @finally {
         _arranging = wasArranging;
         [self _arrangementChanged];
@@ -789,8 +779,8 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
             NSGridCell *cell = rows ? [self _cellAtColumn: other row: line] : [self _cellAtColumn: line row: other];
 
             if ((rows ? [cell _rowSpan] : [cell _columnSpan]) > 1)
-                [NSException raise: NSInvalidArgumentException
-                            format: @"A %@ of a merged cell cannot be moved", rows ? @"row" : @"column"];
+                [NSException raise: NSInternalInconsistencyException
+                            format: @"The %@ at fromIndex contains a merged cell, and cannot be moved.", rows ? @"row" : @"column"];
         }
 }
 
@@ -831,8 +821,8 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 
 #pragma mark - Merging
 
-// The cell at the top-leading corner of the ranges covers them all; the others are dropped with
-// their content views. A cell already merged must lie inside the ranges.
+// The cell at the top-leading corner of the ranges covers them all; the others are dropped and
+// their content views stay in the grid view, outside any cell. A cell already merged must lie inside the ranges.
 - (void) mergeCellsInHorizontalRange: (NSRange) hRange verticalRange: (NSRange) vRange {
     if (hRange.length == 0 || vRange.length == 0)
         return;

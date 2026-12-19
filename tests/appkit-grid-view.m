@@ -149,6 +149,7 @@ static void testRowsAndColumns(void) {
     CHECK([[grid cellAtColumnIndex: 0 rowIndex: 0] contentView] == c, "a moved row keeps its cells");
     [grid removeRowAtIndex: 0];
     CHECK([grid numberOfRows] == 2 && [second gridView] == nil, "a removed row has no grid view");
+    CHECK([c superview] == grid && [grid cellForView: c] == nil, "a removed row leaves its views in the grid view, outside any cell");
 
     NSGridColumn *extra = [grid addColumnWithViews: @[ box(3, 3), box(4, 4) ]];
     CHECK([grid numberOfColumns] == 3 && [grid columnAtIndex: 2] == extra, "column added at the end");
@@ -159,6 +160,7 @@ static void testRowsAndColumns(void) {
     CHECK([[grid cellAtColumnIndex: 0 rowIndex: 0] contentView] == a && [grid columnAtIndex: 2] == front, "column moved to the end with its cells");
     [grid removeColumnAtIndex: 0];
     CHECK([grid numberOfColumns] == 3 && [b superview] == grid, "removing a column keeps the other views");
+    CHECK([a superview] == grid && [grid cellForView: a] == nil, "a removed column leaves its views in the grid view, outside any cell");
 
     NSGridColumn *grown = [grid addColumnWithViews: @[ box(1, 1), box(1, 1), box(1, 1) ]];
     CHECK([grid numberOfRows] == 3 && [grid columnAtIndex: 3] == grown, "a column of more views than rows adds rows");
@@ -175,10 +177,62 @@ static void testRowsAndColumns(void) {
     CHECK(old == b, "the cell to change holds the remaining view");
     [cell setContentView: replacement];
     CHECK([cell contentView] == replacement && [replacement superview] == grid, "a replacement content view is a subview");
+    CHECK([old superview] == grid && [grid cellForView: old] == nil, "the replaced view stays in the grid view, outside any cell");
     [cell setContentView: nil];
-    CHECK([cell contentView] == nil, "clearing a content view leaves the cell empty");
+    CHECK([cell contentView] == nil && [replacement superview] == grid, "clearing a content view leaves the cell empty and the view in the grid view");
     [cell setContentView: [NSGridCell emptyContentView]];
     CHECK([[NSGridCell emptyContentView] superview] == nil, "the empty content view is never a subview");
+}
+
+static NSView *named(NSString *name) {
+    NSView *view = box(10, 10);
+
+    [view setIdentifier: name];
+    return view;
+}
+
+// A view that a cell of the same grid view holds, or a view inside it, cannot be taken; the exception leaves the
+// cell empty and the rows and columns the call added. A view of another grid view is taken from its cell.
+static void testOwnership(void) {
+    NSView *a = named(@"A"), *b = named(@"B");
+    NSGridView *grid = [NSGridView gridViewWithViews: @[ @[ a, b ] ]];
+
+    CHECK(raises(NSInvalidArgumentException, ^{ [[grid cellAtColumnIndex: 1 rowIndex: 0] setContentView: a]; }), "a view of another cell cannot be taken");
+    CHECK([[grid cellAtColumnIndex: 1 rowIndex: 0] contentView] == nil && [[grid cellAtColumnIndex: 0 rowIndex: 0] contentView] == a,
+          "the target cell is left empty and the holder keeps its view");
+    CHECK([b superview] == grid && [grid cellForView: b] == nil, "the view it held stays in the grid view");
+
+    CHECK(raises(NSInvalidArgumentException, ^{ [grid addRowWithViews: @[ a ]]; }), "a row cannot take a view another cell holds");
+    CHECK([grid numberOfRows] == 2 && [[grid cellAtColumnIndex: 0 rowIndex: 1] contentView] == nil, "the row stays, empty");
+    CHECK(raises(NSInvalidArgumentException, ^{ [grid insertColumnAtIndex: 2 withViews: @[ a ]]; }), "a column cannot take a view another cell holds");
+    CHECK([grid numberOfColumns] == 3 && [[grid cellAtColumnIndex: 2 rowIndex: 0] contentView] == nil, "the column stays, empty");
+
+    NSView *c = named(@"C"), *wrapper = box(30, 30), *inner = named(@"I");
+    [wrapper addSubview: inner];
+    NSGridView *nested = [NSGridView gridViewWithViews: @[ @[ wrapper, c ] ]];
+    CHECK(raises(NSInvalidArgumentException, ^{ [[nested cellAtColumnIndex: 1 rowIndex: 0] setContentView: inner]; }),
+          "a view inside another cell's content view cannot be taken");
+    CHECK([inner superview] == wrapper && [nested cellForView: inner] == [nested cellAtColumnIndex: 0 rowIndex: 0], "it stays where it was");
+
+    NSView *twice = named(@"T");
+    NSGridView *same = [NSGridView gridViewWithNumberOfColumns: 2 rows: 1];
+    CHECK(raises(NSInvalidArgumentException, ^{ [same addRowWithViews: @[ twice, twice ]]; }), "the same view twice in a row raises");
+    CHECK([[same cellAtColumnIndex: 0 rowIndex: 1] contentView] == twice && [[same cellAtColumnIndex: 1 rowIndex: 1] contentView] == nil,
+          "the first cell keeps the view, the second is empty");
+
+    NSView *taken = named(@"X"), *plain = box(4, 4);
+    NSGridView *first = [NSGridView gridViewWithViews: @[ @[ taken ] ]];
+    NSGridView *second = [NSGridView gridViewWithNumberOfColumns: 1 rows: 1];
+    [[second cellAtColumnIndex: 0 rowIndex: 0] setContentView: taken];
+    CHECK([[second cellAtColumnIndex: 0 rowIndex: 0] contentView] == taken && [taken superview] == second, "a view of another grid view is taken");
+    CHECK([[first cellAtColumnIndex: 0 rowIndex: 0] contentView] == nil && [first cellForView: taken] == nil, "the other grid view's cell is left empty");
+    CHECK([[NSGridView gridViewWithViews: @[ @[ taken ] ]] cellForView: taken] != nil && [[second cellAtColumnIndex: 0 rowIndex: 0] contentView] == nil,
+          "also by a creation method");
+
+    [second addSubview: plain];
+    [[second cellAtColumnIndex: 0 rowIndex: 0] setContentView: plain];
+    CHECK([[second cellAtColumnIndex: 0 rowIndex: 0] contentView] == plain && [plain superview] == second && [[second subviews] count] == 1,
+          "a plain subview of the grid view can be the content");
 }
 
 static void testMerge(void) {
@@ -203,10 +257,17 @@ static void testMerge(void) {
               [grid cellAtColumnIndex: 1 rowIndex: 1] == merged, "every position of the merged area is the merged cell");
     CHECK([grid cellAtColumnIndex: 2 rowIndex: 0] != merged && [grid cellAtColumnIndex: 0 rowIndex: 2] != merged, "cells outside stay");
     CHECK([merged contentView] == views[0][0] && [views[0][0] superview] == grid, "the top-leading view is kept");
+    CHECK([views[0][1] superview] == grid && [views[1][0] superview] == grid && [views[1][1] superview] == grid &&
+              [grid cellForView: views[0][1]] == nil && [grid cellForView: views[1][1]] == nil,
+          "the other views of the area stay in the grid view, outside any cell");
     CHECK([merged row] == [grid rowAtIndex: 0] && [merged column] == [grid columnAtIndex: 0], "a merged cell reports its top-leading row and column");
     CHECK([grid numberOfRows] == 3 && [grid numberOfColumns] == 3, "merging does not change the grid");
 
     CHECK(raises(NSRangeException, ^{ [grid mergeCellsInHorizontalRange: NSMakeRange(2, 2) verticalRange: NSMakeRange(0, 1)]; }), "a range beyond the grid raises");
+    CHECK(raises(NSInternalInconsistencyException, ^{ [grid moveColumnAtIndex: 0 toIndex: 2]; }), "a column of a merged cell cannot be moved");
+    CHECK(raises(NSInternalInconsistencyException, ^{ [grid moveRowAtIndex: 0 toIndex: 2]; }), "a row of a merged cell cannot be moved");
+    CHECK(raises(NSInternalInconsistencyException, ^{ [grid insertRowAtIndex: 1 withViews: @[]]; }), "a row cannot be inserted inside a merged cell");
+    CHECK([grid numberOfRows] == 3 && [grid cellAtColumnIndex: 0 rowIndex: 2] != merged, "and the grid is unchanged");
 
     [grid insertColumnAtIndex: 1 withViews: @[]];
     CHECK([grid cellAtColumnIndex: 1 rowIndex: 0] == merged && [grid cellAtColumnIndex: 2 rowIndex: 0] == merged, "a column inserted inside a merged cell joins it");
@@ -254,6 +315,7 @@ int main(void) {
         testCreation();
         testDefaults();
         testRowsAndColumns();
+        testOwnership();
         testMerge();
         testArchiving();
     }
