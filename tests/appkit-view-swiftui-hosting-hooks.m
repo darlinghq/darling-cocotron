@@ -68,10 +68,17 @@ int main(void)
 	setInt(bar, setVib, 0);
 	expect(getInt(bar, getVib) == 0, "_setVibrantBlendingStyleForSubtree:0 resets it");
 
-	expect(getInt(view, getGlass) == 0, "_glassMaterialContext defaults to 0");
-	setInt(view, setGlass, 3);
-	expect(getInt(view, getGlass) == 3, "set_glassMaterialContext: round trips");
-	expect(getInt(bar, getGlass) == 0, "the glass material context is per view");
+	// The glass material context is an object (macOS 26.7.3: set_glassMaterialContext: takes id, _glassMaterialContext
+	// answers id and is nil for a new view); a scalar passed there would crash on macOS.
+	id (*getObj)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+	void (*setObj)(id, SEL, id) = (void (*)(id, SEL, id))objc_msgSend;
+	NSString *context = [NSString stringWithFormat: @"glass-%d", 3];
+	expect(getObj(view, getGlass) == nil, "_glassMaterialContext defaults to nil");
+	setObj(view, setGlass, context);
+	expect(getObj(view, getGlass) == context, "set_glassMaterialContext: round trips the object");
+	expect(getObj(bar, getGlass) == nil, "the glass material context is per view");
+	setObj(view, setGlass, nil);
+	expect(getObj(view, getGlass) == nil, "set_glassMaterialContext:nil resets it");
 
 	[pool drain];
 	printf(failures ? "FAIL\n" : "PASS\n");

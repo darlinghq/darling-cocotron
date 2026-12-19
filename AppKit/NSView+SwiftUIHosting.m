@@ -16,8 +16,8 @@ static const char glassMaterialKey;
 - (void) _setWantsToHostAutolayoutEngine:(BOOL)flag;
 - (BOOL) _wantsToHostAutolayoutEngine;
 - (void) _setVibrantBlendingStyleForSubtree:(NSInteger)style;
-- (void) set_glassMaterialContext:(NSInteger)context;
-- (NSInteger) _glassMaterialContext;
+- (void) set_glassMaterialContext:(id)context;
+- (id) _glassMaterialContext;
 @end
 
 @implementation NSView (SwiftUIHosting)
@@ -41,13 +41,14 @@ static const char glassMaterialKey;
                              [NSNumber numberWithInteger: style], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-- (void) set_glassMaterialContext:(NSInteger)context {
-    objc_setAssociatedObject(self, &glassMaterialKey, [NSNumber numberWithInteger: context],
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+// The context is an object, not a scalar: the setter takes an object and the getter answers one (nil by default),
+// as the Objective-C type encodings of both methods on macOS 26.7.3 show. It is retained.
+- (void) set_glassMaterialContext:(id)context {
+    objc_setAssociatedObject(self, &glassMaterialKey, context, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-- (NSInteger) _glassMaterialContext {
-    return [objc_getAssociatedObject(self, &glassMaterialKey) integerValue];
+- (id) _glassMaterialContext {
+    return objc_getAssociatedObject(self, &glassMaterialKey);
 }
 
 @end
