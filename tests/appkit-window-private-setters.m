@@ -55,14 +55,27 @@ int main(void)
 
 	SEL setFrame = @selector(_setFrameFromString:preferActiveDisplay:);
 	if ([w respondsToSelector: setFrame]) {
-		NSRect target = NSMakeRect(10, 20, 300, 200);
-		NSWindow *donor = [[[NSWindow alloc] initWithContentRect: target
-		                                               styleMask: NSWindowStyleMaskBorderless
+		// The private setter does what -setFrameFromString: does, on any window (the saved size is only applied to a
+		// resizable window, and the origin may be adjusted to the screen, so the result is compared with the public call
+		// on an identical window, not with the donor's frame).
+		NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskResizable;
+		NSWindow *donor = [[[NSWindow alloc] initWithContentRect: NSMakeRect(10, 20, 300, 200)
+		                                               styleMask: mask
 		                                                 backing: NSBackingStoreBuffered
 		                                                   defer: YES] autorelease];
+		NSWindow *viaPrivate = [[[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 300)
+		                                                    styleMask: mask
+		                                                      backing: NSBackingStoreBuffered
+		                                                        defer: YES] autorelease];
+		NSWindow *viaPublic = [[[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 300)
+		                                                   styleMask: mask
+		                                                     backing: NSBackingStoreBuffered
+		                                                       defer: YES] autorelease];
 		NSString *saved = [donor stringWithSavedFrame];
-		((void (*)(id, SEL, NSString *, BOOL)) objc_msgSend)(w, setFrame, saved, YES);
-		expect(NSEqualRects([w frame], [donor frame]), "_setFrameFromString:preferActiveDisplay: sets the frame");
+		((void (*)(id, SEL, NSString *, BOOL)) objc_msgSend)(viaPrivate, setFrame, saved, YES);
+		[viaPublic setFrameFromString: saved];
+		expect(NSEqualRects([viaPrivate frame], [viaPublic frame]), "_setFrameFromString:preferActiveDisplay: sets the frame like -setFrameFromString:");
+		expect(!NSEqualRects([viaPrivate frame], NSMakeRect(100, 100, 400, 300)), "the frame changed");
 	} else
 		expect(NO, "responds to _setFrameFromString:preferActiveDisplay:");
 
