@@ -269,8 +269,8 @@ static void testMerge(void) {
     CHECK(raises(NSInternalInconsistencyException, ^{ [grid insertRowAtIndex: 1 withViews: @[]]; }), "a row cannot be inserted inside a merged cell");
     CHECK([grid numberOfRows] == 3 && [grid cellAtColumnIndex: 0 rowIndex: 2] != merged, "and the grid is unchanged");
 
-    [grid insertColumnAtIndex: 1 withViews: @[]];
-    CHECK([grid cellAtColumnIndex: 1 rowIndex: 0] == merged && [grid cellAtColumnIndex: 2 rowIndex: 0] == merged, "a column inserted inside a merged cell joins it");
+    CHECK(raises(NSInternalInconsistencyException, ^{ [grid insertColumnAtIndex: 1 withViews: @[]]; }), "a column cannot be inserted inside a merged cell");
+    CHECK([grid numberOfColumns] == 3 && [grid cellAtColumnIndex: 2 rowIndex: 0] != merged, "and the grid is unchanged");
     [grid removeRowAtIndex: 0];
     CHECK([merged row] == [grid rowAtIndex: 0] && [merged contentView] == views[0][0], "removing the first row of a merged cell leaves it in the next");
     CHECK([views[0][0] superview] == grid, "and keeps its view");

@@ -696,10 +696,14 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
 }
 
 // A column of more views than the grid has rows adds rows. An insert that raises on a view that
-// another cell holds keeps the column and the rows it added, as on macOS. A column inserted inside
-// a merged cell becomes part of it.
+// another cell holds keeps the column and the rows it added, as on macOS. A column cannot be
+// inserted inside a merged cell.
 - (NSGridColumn *) insertColumnAtIndex: (NSInteger) index withViews: (NSArray *) views {
     [self _checkInsertIndex: index count: [_gridColumns count] what: @"Column"];
+    if (index > 0 && index < (NSInteger) [_gridColumns count])
+        for (NSInteger row = 0; row < [self numberOfRows]; row++)
+            if ([self _cellAtColumn: index - 1 row: row] == [self _cellAtColumn: index row: row])
+                [NSException raise: NSInternalInconsistencyException format: @"Inserting a column at index %ld would split a merged cell, and is not allowed.", (long) index];
 
     BOOL wasArranging = _arranging;
     NSGridColumn *column = [[[NSGridColumn alloc] init] autorelease];
@@ -713,23 +717,13 @@ static void RememberNaturalSize(NSGridCell *cell, NSSize natural) {
         [_gridColumns insertObject: column atIndex: index];
         for (row = 0; row < [self numberOfRows]; row++) {
             NSMutableArray *cells = [[_gridRows objectAtIndex: row] _cells];
-            NSGridCell *left = index > 0 ? [cells objectAtIndex: index - 1] : nil;
-            NSGridCell *right = index < (NSInteger) [cells count] ? [cells objectAtIndex: index] : nil;
-            NSGridCell *cell = left != nil && left == right ? left : [[[NSGridCell alloc] init] autorelease];
+            NSGridCell *cell = [[[NSGridCell alloc] init] autorelease];
 
-            if (cell == left) {
-                if ([cell row] == [_gridRows objectAtIndex: row])
-                    [cell _setColumnSpan: [cell _columnSpan] + 1 rowSpan: [cell _rowSpan]];
-            } else {
-                [cell _setRow: [_gridRows objectAtIndex: row] column: column];
-            }
+            [cell _setRow: [_gridRows objectAtIndex: row] column: column];
             [cells insertObject: cell atIndex: index];
         }
         for (row = 0; row < (NSInteger) [views count]; row++) {
-            NSGridCell *cell = [self _cellAtColumn: index row: row];
-
-            if ([cell column] == column)
-                [self _setContentOfCell: cell toView: [views objectAtIndex: row]];
+            [self _setContentOfCell: [self _cellAtColumn: index row: row] toView: [views objectAtIndex: row]];
         }
     } @finally {
         _arranging = wasArranging;
