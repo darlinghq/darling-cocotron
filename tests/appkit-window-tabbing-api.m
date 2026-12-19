@@ -94,15 +94,22 @@ int main(void)
         NSWindowTabGroup *group = [a tabGroup];
         SelectionObserver *observer = [[SelectionObserver alloc] init];
         [group addObserver:observer forKeyPath:@"selectedWindow" options:0 context:NULL];
+        // The order before the calls is printed too: macOS ended with the order c,d,b,a and b selected
+        // (T25), which the setup above may already give (the self-add of a in a group of four is not
+        // probed there), so the check compares after with before, not with a literal order.
+        NSArray *before = [group windows];
+        NSWindow *selectedBefore = [group selectedWindow];
+        printf("info: before the calls, positions of c,d,a,b: %lu %lu %lu %lu; selected position %lu\n",
+               (unsigned long)[before indexOfObject:c], (unsigned long)[before indexOfObject:d],
+               (unsigned long)[before indexOfObject:a], (unsigned long)[before indexOfObject:b],
+               (unsigned long)[before indexOfObject:selectedBefore]);
         [a selectNextTab:nil];
         [b selectNextTab:nil];
         [a selectPreviousTab:nil];
         [c selectPreviousTab:nil];
-        // T5 read only the selection and the order, 0.4 s after each call; it did not observe
-        // selectedWindow, so the number of notifications is printed, not asserted.
-        expect([group selectedWindow] == a && [[group windows] isEqualToArray:(@[ c, d, a, b ])],
-               "selectNextTab: and selectPreviousTab: leave the selection and the order alone (T5:6-19)");
-        printf("info: selectedWindow notifications during those calls: %lu (not probed)\n", (unsigned long)[observer changes]);
+        expect([group selectedWindow] == selectedBefore && [[group windows] isEqualToArray:before],
+               "selectNextTab: and selectPreviousTab: leave the selection and the order as they were (T5:6-19)");
+        expect([observer changes] == 0, "and send no selectedWindow notification (T25)");
         [group setSelectedWindow:c];
         [a selectNextTab:nil];
         [a selectPreviousTab:nil];
