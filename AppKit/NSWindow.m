@@ -3410,7 +3410,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (![self isVisible] || [self isMiniaturized])
         return NO;
     // Absorb any setViewsNeedDisplay:YES from _fitContentSizeToConstraints's resize;
-    // layoutSubtreeIfNeeded and drawing right after serve it in this cycle.
+    // -layoutIfNeeded and drawing right after serve it in this cycle.
     if (clearAfterFit)
         [self setViewsNeedDisplay: NO];
     [self layoutIfNeeded];
