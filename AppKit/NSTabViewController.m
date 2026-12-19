@@ -24,12 +24,24 @@
 // is the segmented control on top, the default transition options are NSViewControllerTransitionAllowUserInteraction,
 // the title propagation is on, the tab view that the controller makes for itself has no tabs and no border, the
 // controller's view is a plain view holding the tab view, and the first tab added is selected.
+// The error cases and the title were observed on macOS 26.1 (tier 2, black-box probes tabsvc-11, -12 and -14, run
+// headless; not yet repeated on 26.7.3): a nil item, an index outside 0...count, an item without a view controller, an
+// item whose view controller is not a child of the controller, and a selected index outside -1...count-1 all raise
+// NSInternalInconsistencyException; adding an item twice, or a second item for a view controller that already has
+// one, is ignored; the selected index -1 deselects; the title that follows the selected tab is not stored (it is the
+// own title when one was set, else the selected child's title while propagation is on, else nil).
 
 #import <AppKit/NSTabViewController.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSView.h>
 
 enum { TabFlagNoPropagation = 1 };
+
+static void tabViewControllerRequire(BOOL condition, NSString *description) {
+    if (!condition)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"Invalid parameter not satisfying: %@", description];
+}
 
 @implementation NSTabViewController
 
@@ -64,6 +76,14 @@ enum { TabFlagNoPropagation = 1 };
 
 - (void) setTransitionOptions: (NSViewControllerTransitionOptions) options {
     _transitionOptions = options;
+}
+
+- (NSString *) title {
+    NSString *own = [super title];
+
+    if (own != nil || (_flags & TabFlagNoPropagation))
+        return own;
+    return [[[_tabView selectedTabViewItem] viewController] title];
 }
 
 - (BOOL) canPropagateSelectedChildViewControllerTitle {
@@ -136,12 +156,12 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (void) insertTabViewItem: (NSTabViewItem *) item atIndex: (NSInteger) index {
-    if (item == nil)
+    tabViewControllerRequire(item != nil, @"tabViewItem != nil");
+    tabViewControllerRequire(index >= 0 && index <= (NSInteger) [_tabViewItems count],
+                             @"index <= [[_privateData tabViewItems] count] && index >= 0");
+    tabViewControllerRequire([item viewController] != nil, @"[tabViewItem viewController] != nil");
+    if ([self tabViewItemForViewController: [item viewController]] != nil)
         return;
-    if (index < 0 || index > (NSInteger) [_tabViewItems count])
-        [NSException raise: NSRangeException
-                    format: @"-[NSTabViewController insertTabViewItem:atIndex:]: index %ld is out of range",
-                            (long) index];
     [_tabViewItems insertObject: item atIndex: index];
     if ([item viewController] != nil)
         [self insertChildViewController: [item viewController] atIndex: index];
@@ -149,6 +169,9 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (void) removeTabViewItem: (NSTabViewItem *) item {
+    tabViewControllerRequire(item != nil, @"tabViewItem != nil");
+    tabViewControllerRequire([[item viewController] parentViewController] == self,
+                             @"[[tabViewItem viewController] parentViewController] == self");
     NSUInteger index = [_tabViewItems indexOfObjectIdenticalTo: item];
 
     if (index == NSNotFound)
@@ -175,8 +198,13 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (void) setSelectedTabViewItemIndex: (NSInteger) index {
-    if (index >= 0 && index < (NSInteger) [_tabViewItems count])
-        [[self tabView] selectTabViewItemAtIndex: index];
+    NSInteger count = [_tabViewItems count];
+
+    if (index < -1 || index >= count)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"Selected index (%ld) is outside of the valid bounds (0 - %ld)", (long) index,
+                            (long) count];
+    [[self tabView] selectTabViewItem: index < 0 ? nil : [_tabViewItems objectAtIndex: index]];
 }
 
 #pragma mark NSTabViewDelegate
@@ -189,8 +217,6 @@ enum { TabFlagNoPropagation = 1 };
 }
 
 - (void) tabView: (NSTabView *) tabView didSelectTabViewItem: (NSTabViewItem *) item {
-    if ([self canPropagateSelectedChildViewControllerTitle] && [item viewController] != nil)
-        [self setTitle: [[item viewController] title]];
 }
 
 - (void) tabViewDidChangeNumberOfTabViewItems: (NSTabView *) tabView {

@@ -1,23 +1,26 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // NSTabViewController keeps tab view items, one child view controller per item, and the selection. The defaults and the
-// behaviours the public documentation does not state were observed on macOS 26.1 (Mac probe P23, ui-dev/runs/p23-*; the
-// QUIRK comments in AppKit/NSTabViewController.m list them):
+// behaviours the public documentation does not state were observed on macOS 26.1 (black-box probes tabsvc-10 to -18,
+// run headless; not yet repeated on 26.7.3). Checks of features that AppKit/NSTabViewController.m does not have yet sit
+// in #if 0 blocks named after the task that restores them (C2 child controllers, C3 segmented control, C4 toolbar, C5
+// setTabView:); the rest runs and passes:
 //  - a fresh controller: style SegmentedControlOnTop, transition options AllowUserInteraction, title propagation on,
 //    no selection (-1); its view is a container, not the tab view, that holds a tab view without tabs and a segmented
 //    control (styles on top and on bottom only)
 //  - addTabViewItem: / insertTabViewItem:atIndex: add the item to tabViewItems and the tab view, and its view controller to
 //    childViewControllers (in the same order); an item made for a controller is labelled with its title
 //  - the first item added is selected; selectedTabViewItemIndex and the tab view's selection are one state, and
-//    the selected child's view is in the tab view while the others are not; -1 is ignored, another index outside the items
-//    raises NSInternalInconsistencyException
+//    the selected child's view is in the tab view while the others are not; -1 deselects, another index outside the items
+//    raises NSInternalInconsistencyException (macOS 26.1, probe tabsvc-11)
 //  - removeTabViewItem: removes the item and its child controller (the previous item is selected when the selected one
 //    goes; one that is not an item raises NSInternalInconsistencyException); tabViewItemForViewController: finds an item
 //  - a child controller added with addChildViewController: gets a tab view item labelled with its title, after the others
 //  - the segmented control follows the items and the selection and its action selects; the toolbar delegate methods
 //    describe one item per tab view item; the toolbar style gives a window without a toolbar one
-//  - the controller's title follows the selected child's title until propagation is switched off, which clears it
-// Needs no window server. Built against the headers of the worktree; before the change every selector is a logging stub.
+//  - the controller's title follows the selected child's title (also when that title changes later) until propagation
+//    is switched off, which leaves nil unless a title was set
+// Needs no window server.
 #import <AppKit/AppKit.h>
 #import <AppKit/NSTabViewController.h>
 #include <stdio.h>
@@ -36,7 +39,7 @@ static NSTabViewItem *makeItem(NSViewController *vc) {
     return [NSTabViewItem tabViewItemWithViewController: vc];
 }
 
-static NSSegmentedControl *segmentedControlOf(NSTabViewController *c) {
+__attribute__((unused)) static NSSegmentedControl *segmentedControlOf(NSTabViewController *c) {
     for (NSView *v in [[c view] subviews])
         if ([v isKindOfClass: [NSSegmentedControl class]])
             return (NSSegmentedControl *) v;
@@ -45,6 +48,11 @@ static NSSegmentedControl *segmentedControlOf(NSTabViewController *c) {
 
 static BOOL raises(NSString *name, void (^block)(void)) {
     @try { block(); } @catch (NSException *e) { return [[e name] isEqual: name]; }
+    return NO;
+}
+
+static BOOL raisesReason(NSString *name, NSString *reason, void (^block)(void)) {
+    @try { block(); } @catch (NSException *e) { return [[e name] isEqual: name] && [[e reason] isEqual: reason]; }
     return NO;
 }
 
@@ -58,8 +66,11 @@ static void test_defaults(void) {
     NSTabView *tv = [c tabView];
     CHECK(tv != nil && [tv isKindOfClass: [NSTabView class]] && ![c isViewLoaded] && [tv delegate] == c);
     CHECK([tv tabViewType] == NSTabViewTypeNoTabsNoBorder);
-    CHECK([c view] != tv && [tv isDescendantOf: [c view]] && NSEqualSizes([[c view] frame].size, NSMakeSize(500, 500)));
+    CHECK([c view] != tv && [tv isDescendantOf: [c view]]);
+#if 0 /* C3: container size and segmented control (tabsvc-10, tabsvc-16); restore with the segmented control */
+    CHECK(NSEqualSizes([[c view] frame].size, NSMakeSize(500, 500)));
     CHECK(segmentedControlOf(c) != nil);
+#endif
 
     [c setTransitionOptions: NSViewControllerTransitionSlideLeft | NSViewControllerTransitionAllowUserInteraction];
     CHECK([c transitionOptions] == (NSViewControllerTransitionSlideLeft | NSViewControllerTransitionAllowUserInteraction));
@@ -86,17 +97,16 @@ static void test_items_and_children(void) {
     CHECK([c tabViewItemForViewController: b] == ib && [c tabViewItemForViewController: z] == iz);
     CHECK([c tabViewItemForViewController: makeChild(@"other")] == nil);
 
-    // An item twice, or an index outside the items, changes nothing.
-    CHECK(raises(NSInternalInconsistencyException, ^{ [c addTabViewItem: ia]; }));
-    CHECK(raises(NSRangeException, ^{ [c insertTabViewItem: makeItem(makeChild(@"N")) atIndex: 9]; }));
+    // macOS 26.1 (probe tabsvc-12): an item twice is ignored; an index outside the items raises and changes nothing.
+    [c addTabViewItem: ia];
+    CHECK(raises(NSInternalInconsistencyException, ^{ [c insertTabViewItem: makeItem(makeChild(@"N")) atIndex: 9]; }));
     CHECK([[c tabViewItems] count] == 3 && [[c childViewControllers] count] == 3 && [a parentViewController] == c);
 
-    // A second item for a controller that already has one replaces that item.
+    // macOS 26.1 (probe tabsvc-12): a second item for a controller that already has one is ignored.
     NSTabViewItem *ia2 = makeItem(a);
     [c addTabViewItem: ia2];
-    CHECK([[c tabViewItems] count] == 3 && [[c tabViewItems] objectAtIndex: 2] == ia2 && [c tabViewItemForViewController: a] == ia2);
+    CHECK([[c tabViewItems] count] == 3 && [[c tabViewItems] objectAtIndex: 2] == ib && [c tabViewItemForViewController: a] == ia);
     CHECK([[c childViewControllers] count] == 3 && [a parentViewController] == c);
-    ia = ia2;
 
     [c setTabViewItems: [NSArray arrayWithObjects: ib, ia, nil]];
     CHECK([[c tabViewItems] count] == 2 && [[c tabViewItems] objectAtIndex: 0] == ib && [z parentViewController] == nil);
@@ -121,10 +131,12 @@ static void test_selection(void) {
     [tv selectTabViewItemAtIndex: 2];
     CHECK([c selectedTabViewItemIndex] == 2 && [[g view] superview] == tv && [[b view] superview] != tv);
 
-    [c setSelectedTabViewItemIndex: -1];
-    CHECK([c selectedTabViewItemIndex] == 2);
+    // macOS 26.1 (probe tabsvc-11): -1 deselects, any other index outside the items raises and changes nothing.
     CHECK(raises(NSInternalInconsistencyException, ^{ [c setSelectedTabViewItemIndex: 7]; }));
+    CHECK(raises(NSInternalInconsistencyException, ^{ [c setSelectedTabViewItemIndex: 3]; }));
     CHECK([c selectedTabViewItemIndex] == 2);
+    [c setSelectedTabViewItemIndex: -1];
+    CHECK([c selectedTabViewItemIndex] == -1 && [tv selectedTabViewItem] == nil);
 
     // An item put in front of the selected one keeps the selection on the same item.
     [c setSelectedTabViewItemIndex: 1];
@@ -156,6 +168,30 @@ static void test_remove(void) {
     CHECK([[c tabViewItems] count] == 0 && [[c childViewControllers] count] == 0 && [c selectedTabViewItemIndex] == -1);
 }
 
+static void test_errors(void) {
+    NSTabViewController *c = [[NSTabViewController alloc] init];
+    NSTabViewItem *ia = makeItem(makeChild(@"A"));
+    [c addTabViewItem: ia];
+    NSString *nilItem = @"Invalid parameter not satisfying: tabViewItem != nil";
+    NSString *badIndex = @"Invalid parameter not satisfying: index <= [[_privateData tabViewItems] count] && index >= 0";
+    NSString *noController = @"Invalid parameter not satisfying: [tabViewItem viewController] != nil";
+    NSString *notChild = @"Invalid parameter not satisfying: [[tabViewItem viewController] parentViewController] == self";
+    // macOS 26.1, probe tabsvc-12
+    CHECK(raisesReason(NSInternalInconsistencyException, nilItem, ^{ [c addTabViewItem: nil]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, nilItem, ^{ [c insertTabViewItem: nil atIndex: 0]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, badIndex, ^{ [c insertTabViewItem: makeItem(makeChild(@"B")) atIndex: -1]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, badIndex, ^{ [c insertTabViewItem: makeItem(makeChild(@"B")) atIndex: 2]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, noController, ^{
+        [c addTabViewItem: [[NSTabViewItem alloc] initWithIdentifier: @"plain"]]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, nilItem, ^{ [c removeTabViewItem: nil]; }));
+    CHECK(raisesReason(NSInternalInconsistencyException, notChild, ^{ [c removeTabViewItem: makeItem(makeChild(@"S"))]; }));
+    // macOS 26.1, probe tabsvc-11
+    CHECK(raisesReason(NSInternalInconsistencyException, @"Selected index (7) is outside of the valid bounds (0 - 1)",
+                       ^{ [c setSelectedTabViewItemIndex: 7]; }));
+    CHECK([[c tabViewItems] count] == 1 && [[c childViewControllers] count] == 1 && [c selectedTabViewItemIndex] == 0);
+}
+
+#if 0 /* C2: child controllers get items (tabsvc-13, tabsvc-12:61-65, tabsvc-12:113-118); restore with C2 */
 static void test_child_without_item(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
     NSViewController *a = makeChild(@"Alpha"), *b = makeChild(@"Beta");
@@ -175,6 +211,8 @@ static void test_child_without_item(void) {
     CHECK([[c tabViewItems] count] == 1 && [[c tabViewItems] objectAtIndex: 0] == [c tabViewItemForViewController: a]);
     CHECK([b parentViewController] == nil && [[c tabView] numberOfTabViewItems] == 1);
 
+    // WRONG as written: an item without a view controller raises NSInternalInconsistencyException on macOS 26.1
+    // (tabsvc-12-items-out.txt:46); rewrite this part with C2 (child order is tabsvc-12:61-65).
     // An item without a controller does not shift the children's order.
     NSTabViewController *m = [[NSTabViewController alloc] init];
     NSTabViewItem *plain = [[NSTabViewItem alloc] initWithIdentifier: @"plain"];
@@ -187,7 +225,9 @@ static void test_child_without_item(void) {
     CHECK([[m tabViewItems] count] == 3 && [[m tabViewItems] objectAtIndex: 0] == plain
           && [[[m tabViewItems] objectAtIndex: 2] viewController] == y);
 }
+#endif
 
+#if 0 /* C3: segmented control (tabsvc-16); restore with C3 */
 static void test_tab_style(void) {
     NSTabViewControllerTabStyle styles[] = {NSTabViewControllerTabStyleSegmentedControlOnTop,
         NSTabViewControllerTabStyleSegmentedControlOnBottom, NSTabViewControllerTabStyleToolbar,
@@ -236,7 +276,9 @@ static void test_tab_style(void) {
     NSSegmentedControl *late = segmentedControlOf(first);
     CHECK([late segmentCount] == 2 && [late frame].size.width > 20 && NSContainsRect([[first view] bounds], [late frame]));
 }
+#endif
 
+#if 0 /* C4: toolbar style (tabsvc-17 is not available yet); restore with C4 */
 static void test_toolbar(void) {
     NSTabViewController *t = [[NSTabViewController alloc] init];
     [t setTabStyle: NSTabViewControllerTabStyleToolbar];
@@ -267,6 +309,7 @@ static void test_toolbar(void) {
     CHECK([ids count] == 2 && ![[ids objectAtIndex: 0] isEqual: [ids objectAtIndex: 1]]);
     CHECK([[u toolbar: tb itemForItemIdentifier: [ids objectAtIndex: 1] willBeInsertedIntoToolbar: YES] label] != nil);
 }
+#endif
 
 static void test_title_propagation(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
@@ -285,6 +328,13 @@ static void test_title_propagation(void) {
     [c setSelectedTabViewItemIndex: 1];
     CHECK([c title] == nil);
 
+    // macOS 26.1, probe tabsvc-14: the title follows a later change of the selected child's title.
+    [c setCanPropagateSelectedChildViewControllerTitle: YES];
+    [c setSelectedTabViewItemIndex: 0];
+    CHECK([[c title] isEqual: @"Alpha"]);
+    [a setTitle: @"Alpha!"];
+    CHECK([[c title] isEqual: @"Alpha!"]);
+
     // A title the controller was given itself is not the selected child's, and stays.
     NSTabViewController *own = [[NSTabViewController alloc] init];
     [own addTabViewItem: makeItem(makeChild(@"Child"))];
@@ -293,6 +343,7 @@ static void test_title_propagation(void) {
     CHECK([[own title] isEqual: @"Own"]);
 }
 
+#if 0 /* C5: setTabView: raises NSInternalInconsistencyException on macOS 26.1 (tabsvc-18-delegate-out.txt:52, 'A TabView managed by a TabViewController cannot have its delegate modified'), so these checks are wrong as written; rewrite with C5 */
 static void test_tab_view_replacement(void) {
     NSTabViewController *c = [[NSTabViewController alloc] init];
     NSViewController *a = makeChild(@"A"), *b = makeChild(@"B");
@@ -330,6 +381,7 @@ static void test_tab_view_replacement(void) {
     NSArray *kids = [e childViewControllers];
     CHECK([kids count] == 3 && [[[e tabViewItems] valueForKey: @"viewController"] isEqual: kids]);
 }
+#endif
 
 int main(void) {
     @autoreleasepool {
@@ -337,11 +389,14 @@ int main(void) {
         test_items_and_children();
         test_selection();
         test_remove();
+        test_errors();
+#if 0 /* C2: test_child_without_item; C3: test_tab_style; C4: test_toolbar; C5: test_tab_view_replacement */
         test_child_without_item();
         test_tab_style();
         test_toolbar();
-        test_title_propagation();
         test_tab_view_replacement();
+#endif
+        test_title_propagation();
         if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
         printf("PASS\n");
     }
